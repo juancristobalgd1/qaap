@@ -43,12 +43,13 @@ import {
 import { resolveTranscriptComposerHarnessSelection, syncTranscriptPendingHarnessSwitchRow } from '@theia/qaap-transcript/lib/browser/qaap-transcript-harness-switch-row';
 import {
     isIdleComposerFocusStealable,
+    showRestoredComposerDraft,
 } from './mobile-projects-transcript-sticky-composer-helpers';
 import {
     parkWorkingControlFromAncestor,
 } from './qaap-sticky-composer-working-agents-popover';
 import { restoreStickyComposerTypingState, stashStickyComposerTypingState } from './qaap-sticky-composer-typing-state';
-import { isTranscriptComposerHandoffReadOnlyExtracted, syncTranscriptCloudHandoffExtracted, syncTranscriptTaskPrConsentBannerExtracted } from './mobile-projects-transcript-sticky-composer-ui-timeline';
+import { isTranscriptComposerHandoffLockedExtracted, syncTranscriptCloudHandoffExtracted, syncTranscriptTaskPrConsentBannerExtracted } from './mobile-projects-transcript-sticky-composer-ui-timeline';
 
 export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, host: HTMLElement,
     project: MobileProjectEntry,
@@ -142,9 +143,14 @@ export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobilePro
     syncStickyComposerRunAppOwner(host, activityOptions);
     const submitComposerFollowUp = (draft: string, forceDeliveryMode?: 'parallel' | 'interrupt'): void => {
         // The conversation lives in Qaaq cloud (or is moving): this computer takes no turns until it is brought back.
-        if (!isAgentsHubIdleConversationSummary(summary) && isTranscriptComposerHandoffReadOnlyExtracted(ctx)) {
-            MobileSnackbar.show(nls.localize('qaap/handoff/composerReadOnly',
-                'This conversation is running in the cloud. Bring it back to continue here.'), { kind: 'warning', duration: 3200 });
+        if (isTranscriptComposerHandoffLockedExtracted(ctx, summary)) {
+            // Reached only if the lease changed between the composer's own check and here: put the text back.
+            ctx.host.transcriptComposerDraft = draft;
+            showRestoredComposerDraft(host, draft);
+            syncTranscriptCloudHandoffExtracted(ctx);
+            MobileSnackbar.show(nls.localize('qaap/handoff/composerInQaaqCloudKept',
+                'This conversation is in Qaaq cloud. Your message was kept as a draft: copy it from the banner, or bring the conversation back.'),
+            { kind: 'warning', duration: 5000 });
             return;
         }
         if (hasPendingComposerContextEntries(ctx.host.transcriptComposerContext)) {
@@ -225,9 +231,20 @@ export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobilePro
             cwd,
         ),
         canSubmit: true,
-        isSubmitBlocked: () => qaapStopAck.isSendBlocked(ctx.host.transcriptLastConv?.id ?? summary.id),
+        // In Qaaq cloud the send is refused BEFORE the composer empties its input, so the typed text stays as a draft.
+        isSubmitBlocked: () => qaapStopAck.isSendBlocked(ctx.host.transcriptLastConv?.id ?? summary.id)
+            || isTranscriptComposerHandoffLockedExtracted(ctx, summary),
         hasPendingAttachments: () => hasPendingComposerContextEntries(ctx.host.transcriptComposerContext),
         onSubmitBlocked: () => {
+            if (isTranscriptComposerHandoffLockedExtracted(ctx, summary)) {
+                // The lock may not have rendered yet (the lease changed while the user typed): render it now, with the
+                // banner's "Copy your draft".
+                syncTranscriptCloudHandoffExtracted(ctx);
+                MobileSnackbar.show(nls.localize('qaap/handoff/composerInQaaqCloudKept',
+                    'This conversation is in Qaaq cloud. Your message was kept as a draft: copy it from the banner, or bring the conversation back.'),
+                { kind: 'warning', duration: 5000 });
+                return;
+            }
             if (hasPendingComposerContextEntries(ctx.host.transcriptComposerContext)) {
                 ctx.host.stickyComposerContextUi.notifyPendingComposerAttachments();
             }

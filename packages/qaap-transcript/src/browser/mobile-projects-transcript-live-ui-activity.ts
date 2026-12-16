@@ -229,6 +229,11 @@ export async function doRefreshOpenTranscriptConversationExtracted(ctx: MobilePr
                 ctx.host.transcriptStickyComposerUi.remountTranscriptStickyComposer();
             }
             if (fingerprintUnchanged && !forceStatusSettle) {
+                // A move to (or back from) Qaaq cloud changes only the lease, which the transcript fingerprint does not
+                // hash: without this the banner and the composer lock kept the pre-move state until the next message.
+                if (ctx.host.transcriptComposerSummary?.id === full.id) {
+                    ctx.host.transcriptStickyComposerUi.syncTranscriptCloudHandoff?.();
+                }
                 if (conversationUsesInteractiveApprovals(full)) {
                     ctx.syncTranscriptPendingApproval(full);
                 }

@@ -349,7 +349,7 @@ export class QaapCloudHandoffService {
                 ...(start ? { start: { message: start } } : {}),
                 ...(request.omitPaths?.length ? { omitPaths: request.omitPaths } : {}),
             });
-            this.notifySuccess(nls.localize('qaap/handoff/moved', 'Moved to Qaaq cloud'));
+            this.notifyMoved(conversationId);
             return 'moved';
         } catch (error) {
             if (progress) {
@@ -517,6 +517,16 @@ export class QaapCloudHandoffService {
 
     protected endProgress(): void {
         MobileSnackbar.dismiss();
+    }
+
+    /** "Moved to Qaaq cloud" with "Open in cloud" (this conversation on the cloud web app, in the system browser). */
+    protected notifyMoved(conversationId: string): void {
+        MobileSnackbar.show(nls.localize('qaap/handoff/moved', 'Moved to Qaaq cloud'), {
+            kind: 'success',
+            duration: 8000,
+            actionLabel: nls.localize('qaap/handoff/banner/openInCloud', 'Open in cloud'),
+            onAction: () => this.openOnWeb(conversationId),
+        });
     }
 
     protected notifySuccess(message: string): void {
