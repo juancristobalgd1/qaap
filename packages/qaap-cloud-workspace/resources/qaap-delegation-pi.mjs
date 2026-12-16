@@ -31,7 +31,11 @@ export function readPiDelegationConfig(env = process.env) {
                 && Array.isArray(entry.config.args)
             )
             : [];
-        return { serverName: parsed.serverName, config, extraServers };
+        return {
+            serverName: parsed.serverName,
+            config,
+            ...(extraServers.length ? { extraServers } : {}),
+        };
     } catch {
         return undefined;
     }

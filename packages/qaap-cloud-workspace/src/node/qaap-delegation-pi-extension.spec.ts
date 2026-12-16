@@ -88,4 +88,26 @@ describe('qaap-delegation-pi extension', () => {
             delete process.env[QAAP_AGENT_DELEGATION_PI_CONFIG_ENV];
         }
     });
+
+    it('registers optional extraServers (e.g. Freefall) alongside the per-task Qaaq server', async () => {
+        const mod = await importExtension();
+        const calls: unknown[][] = [];
+        const pi = { registerMcpServer: (...args: unknown[]): void => { calls.push(args); } };
+        const config = { command: 'node', args: ['/shim.mjs'], exposure: 'direct' };
+        const freefallConfig = { command: '/usr/local/bin/freefall', args: ['mcp'], exposure: 'direct' };
+        process.env[QAAP_AGENT_DELEGATION_PI_CONFIG_ENV] = writeConfig({
+            serverName: SERVER,
+            config,
+            extraServers: [{ serverName: 'freefall', config: freefallConfig }],
+        });
+        try {
+            mod.default(pi);
+            expect(calls).to.deep.equal([
+                [SERVER, config],
+                ['freefall', freefallConfig],
+            ]);
+        } finally {
+            delete process.env[QAAP_AGENT_DELEGATION_PI_CONFIG_ENV];
+        }
+    });
 });
