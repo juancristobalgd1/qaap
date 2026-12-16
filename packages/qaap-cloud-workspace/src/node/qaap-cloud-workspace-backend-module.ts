@@ -44,6 +44,11 @@ import { QaapAgentGitEndpoint } from './qaap-agent-git-endpoint';
 import { QaapAgentBgEndpoint } from './qaap-agent-bg-endpoint';
 import { QaapAgentBackgroundJobService } from './qaap-agent-background-job-service';
 import { QaapAgentPreviewService } from './qaap-agent-preview-service';
+import {
+    QaapBrowserDriver,
+    QaapBrowserDriverRegistry,
+} from './qaap-browser-driver';
+import { QaapBuiltinBrowserDriver } from './qaap-builtin-browser-driver';
 import { QaapPreviewPageInspector } from './qaap-preview-page-inspector';
 import { QaapAgentDelegationService } from './qaap-agent-delegation-service';
 import { QaapAgentHookConfigLoader } from './qaap-agent-hook-config-loader';
@@ -544,6 +549,10 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
     bind(QaapPreviewPageInspector).toSelf().inSingletonScope();
     bind(QaapAgentPreviewLiveBroker).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapAgentPreviewLiveBroker);
+    bindRootContributionProvider(bind, QaapBrowserDriver);
+    bind(QaapBuiltinBrowserDriver).toSelf().inSingletonScope();
+    bind(QaapBrowserDriver).toService(QaapBuiltinBrowserDriver);
+    bind(QaapBrowserDriverRegistry).toSelf().inSingletonScope();
     bind(QaapAgentPreviewService).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapAgentPreviewService);
     bind(QaapAgentPreviewEndpoint).toSelf().inSingletonScope();

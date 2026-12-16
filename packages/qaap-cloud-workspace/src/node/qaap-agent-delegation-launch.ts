@@ -108,6 +108,19 @@ export const QAAP_AGENT_PREVIEW_GUIDANCE = [
 ].join(' ');
 
 /**
+ * Model-facing guidance for the `preview-server` toolset (dev-server lifecycle only, when the user has disabled
+ * Qaaq's built-in browser driver plugin in favor of another browser controller or manual verification).
+ */
+export const QAAP_AGENT_PREVIEW_SERVER_GUIDANCE = [
+    'You run and supervise this project\'s app with the qaaq preview server tools (preview_start, preview_status, preview_logs,',
+    'preview_restart, preview_stop). Qaap supervises the process, so it keeps running after your turn and opens in the Preview tab.',
+    'When the user wants the app running, started, previewed or checked, in any wording or language, call preview_start;',
+    'never start a dev server from the shell. Only status "ready" means the app is up: on "failed" or "exited" read failure',
+    'and logTail, fix the cause in the project and call preview_start again.',
+    'Never cite localhost or a port to the user: the app is live in the Preview tab.',
+].join(' ');
+
+/**
  * Model-facing guidance for the `office` toolset (the Office viewers for PDF, DOCX, XLSX and PPTX files in the right panel).
  * Only added to a turn whose MCP token carries `office`, which needs the office switch on. Not user-facing, so not localized.
  */
@@ -146,7 +159,8 @@ export const QAAP_AGENT_AUTOMATIONS_GUIDANCE = [
 export function buildQaapAgentMcpGuidance(toolsets: readonly QaapAgentMcpToolset[] = ['delegate'], userMcpGuidance?: string): string {
     return [
         ...(toolsets.includes('delegate') ? [QAAP_AGENT_DELEGATION_GUIDANCE] : []),
-        ...(toolsets.includes('preview') ? [QAAP_AGENT_PREVIEW_GUIDANCE] : []),
+        ...(toolsets.includes('preview') ? [QAAP_AGENT_PREVIEW_GUIDANCE]
+            : toolsets.includes('preview-server') ? [QAAP_AGENT_PREVIEW_SERVER_GUIDANCE] : []),
         ...(toolsets.includes('office') ? [QAAP_AGENT_OFFICE_GUIDANCE] : []),
         ...(toolsets.includes('terminal') ? [QAAP_AGENT_TERMINAL_GUIDANCE] : []),
         ...(toolsets.includes('automations') ? [QAAP_AGENT_AUTOMATIONS_GUIDANCE] : []),

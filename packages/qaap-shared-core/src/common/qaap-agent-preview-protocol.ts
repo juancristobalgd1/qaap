@@ -76,6 +76,8 @@ export interface QaapPreviewConfigResponse {
     readonly previewService: boolean;
     readonly agentPreviewTools: boolean;
     readonly agentDriven: boolean;
+    /** Whether a browser-driver plugin (such as `qaaq-browser@qaaq-builtin`) is active for this user. */
+    readonly browserDriverEnabled?: boolean;
 }
 
 export type QaapAgentPreviewOperation =
@@ -104,13 +106,49 @@ export const QAAP_AGENT_PREVIEW_ROUTES: Readonly<Record<QaapAgentPreviewOperatio
     console: '/console',
 };
 
-/** MCP tool name → operation. The shim lists exactly these tools for the `preview` toolset. */
+/** MCP tool name → operation. The shim lists these tools for the full `preview` toolset. */
 export const QAAP_AGENT_PREVIEW_TOOLS: Readonly<Record<string, QaapAgentPreviewOperation>> = {
     'preview_start': 'start',
     'preview_status': 'status',
     'preview_logs': 'logs',
     'preview_stop': 'stop',
     'preview_restart': 'restart',
+    'preview_snapshot': 'snapshot',
+    'preview_navigate': 'navigate',
+    'preview_interact': 'interact',
+    'preview_evaluate': 'evaluate',
+    'preview_console': 'console',
+};
+
+/** Dev-server lifecycle operations (always available even when no browser-driver plugin is active). */
+export const QAAP_AGENT_PREVIEW_LIFECYCLE_OPERATIONS: ReadonlySet<QaapAgentPreviewOperation> = new Set([
+    'start',
+    'status',
+    'logs',
+    'stop',
+    'restart',
+]);
+
+/** Browser-driving operations owned by an active {@link QaapBrowserDriver} plugin (default: `qaaq-browser@qaaq-builtin`). */
+export const QAAP_AGENT_PREVIEW_BROWSER_OPERATIONS: ReadonlySet<QaapAgentPreviewOperation> = new Set([
+    'snapshot',
+    'navigate',
+    'interact',
+    'evaluate',
+    'console',
+]);
+
+/** MCP tool name → operation for the dev-server lifecycle subset (`preview-server` toolset). */
+export const QAAP_AGENT_PREVIEW_LIFECYCLE_TOOLS: Readonly<Record<string, QaapAgentPreviewOperation>> = {
+    'preview_start': 'start',
+    'preview_status': 'status',
+    'preview_logs': 'logs',
+    'preview_stop': 'stop',
+    'preview_restart': 'restart',
+};
+
+/** MCP tool name → operation for the browser-control subset (gated by the active browser-driver plugin). */
+export const QAAP_AGENT_PREVIEW_BROWSER_TOOLS: Readonly<Record<string, QaapAgentPreviewOperation>> = {
     'preview_snapshot': 'snapshot',
     'preview_navigate': 'navigate',
     'preview_interact': 'interact',
@@ -127,8 +165,10 @@ export const QAAP_AGENT_PREVIEW_READ_OPERATIONS: ReadonlySet<QaapAgentPreviewOpe
  * `automations` exposes `qaaq_create_scheduled_task` and `qaaq_list_scheduled_tasks` for attended human chat turns.
  * `terminal` exposes `terminal_list`, `terminal_create`, `terminal_write`, `terminal_read`, `terminal_close`.
  * `office` exposes `office_open`, `office_state`, `office_read`, `office_goto`, `office_find` (`qaap-agent-office-protocol.ts`).
+ * `preview` exposes both dev-server lifecycle and browser-driver tools; `preview-server` exposes dev-server lifecycle
+ * only when the user disabled the built-in browser driver plugin (leaving browser control free for another plugin).
  */
-export type QaapAgentMcpToolset = 'delegate' | 'preview' | 'terminal' | 'user' | 'automations' | 'office';
+export type QaapAgentMcpToolset = 'delegate' | 'preview' | 'preview-server' | 'terminal' | 'user' | 'automations' | 'office';
 /** Shim env: comma-separated toolsets it lists. Absent means `delegate` only (the shim's original contract). */
 export const QAAP_AGENT_MCP_TOOLSETS_ENV = 'QAAP_AGENT_MCP_TOOLSETS';
 

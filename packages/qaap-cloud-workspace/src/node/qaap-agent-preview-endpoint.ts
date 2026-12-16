@@ -125,6 +125,7 @@ export class QaapAgentPreviewEndpoint implements BackendApplicationContribution 
             previewService: isQaapPreviewServiceEnabled(env),
             agentPreviewTools: isQaapAgentPreviewToolsEnabled(env),
             agentDriven: isQaapPreviewAgentDrivenEnabled(env),
+            browserDriverEnabled: this.previews.hasActiveBrowserDriver?.(ctx.userLogin) ?? true,
         };
         res.json(response);
     }

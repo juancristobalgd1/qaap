@@ -9,7 +9,9 @@ import { nls } from '@theia/core/lib/common/nls';
 import { inject, injectable, named } from '@theia/core/shared/inversify';
 import { isQaapHostedEnvironment } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
 import { isQaapTenantBackendMode } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
+import { QAAP_BROWSER_PLUGIN_ID, QAAP_BUILTIN_MARKETPLACE } from '../common/qaap-browser-plugin';
 import { QAAP_OFFICE_FORMATS, QAAP_OFFICE_MARKETPLACE } from '../common/qaap-office-apps';
+import { browserPluginInstalledRecord } from './qaap-browser-plugin';
 import {
     parseQaapMarketplace,
     QAAP_MARKETPLACE_MANIFEST_PATH,
@@ -215,7 +217,10 @@ export class QaapPluginCatalogService {
         const installed = new Map(this.store.listInstalled(owner).map(plugin => [plugin.id, plugin]));
         const needle = query.q?.trim().toLowerCase() ?? '';
         const entries: QaapPluginCatalogEntryDTO[] = query.tab === undefined || query.tab === 'public' || query.tab === 'community'
-            ? this.officeApps(owner).map(plugin => this.toOfficeEntryDto(plugin)).filter(entry => !needle || matchesQuery(entry, needle))
+            ? [
+                ...this.builtinPlugins(owner).map(plugin => this.toBuiltinEntryDto(plugin)),
+                ...this.officeApps(owner).map(plugin => this.toOfficeEntryDto(plugin)),
+            ].filter(entry => !needle || matchesQuery(entry, needle))
             : [];
         for (const record of this.store.listMarketplaces(owner)) {
             if (!record.enabled || (query.tab !== undefined && record.tab !== query.tab)) {
@@ -234,8 +239,30 @@ export class QaapPluginCatalogService {
 
     /** The owner's installed plugins. */
     listInstalled(owner: string): QaapInstalledPluginDTO[] {
-        const installed = this.store.listInstalled(owner).filter(plugin => plugin.marketplace !== QAAP_OFFICE_MARKETPLACE);
-        return [...this.officeApps(owner), ...installed].map(plugin => this.toInstalledDto(plugin));
+        const installed = this.store.listInstalled(owner).filter(plugin =>
+            plugin.marketplace !== QAAP_OFFICE_MARKETPLACE && plugin.marketplace !== QAAP_BUILTIN_MARKETPLACE,
+        );
+        return [...this.builtinPlugins(owner), ...this.officeApps(owner), ...installed].map(plugin => this.toInstalledDto(plugin));
+    }
+
+    protected builtinPlugins(owner: string): QaapInstalledPluginRecord[] {
+        const browser = browserPluginInstalledRecord(owner, QAAP_BROWSER_PLUGIN_ID, this.store.getInstalled(owner, QAAP_BROWSER_PLUGIN_ID));
+        return browser ? [browser] : [];
+    }
+
+    protected toBuiltinEntryDto(plugin: QaapInstalledPluginRecord): QaapPluginCatalogEntryDTO {
+        const { id, name, marketplace, version, sha, enabled, installedAt } = plugin;
+        return {
+            id, name, marketplace, version,
+            description: plugin.manifest.description ?? '',
+            author: 'Qaaq',
+            category: nls.localize('qaap/plugins/builtInDriversCategory', 'Built-in drivers'),
+            keywords: ['browser', 'preview', 'playwright', 'automation', 'skydive', 'freefall'],
+            iconUrl: qaapPluginIconUrl(name, marketplace, undefined),
+            installable: false,
+            bundled: true,
+            installed: { version, sha, enabled, installedAt },
+        };
     }
 
     protected officeApps(owner: string): QaapInstalledPluginRecord[] {
@@ -388,7 +415,7 @@ export class QaapPluginCatalogService {
             description: plugin.manifest.description,
             iconUrl: qaapPluginIconUrl(plugin.name, plugin.marketplace, entry?.iconUrl),
             apps: plugin.manifest.apps?.map(({ id, title }) => ({ id, title })),
-            ...(plugin.marketplace === QAAP_OFFICE_MARKETPLACE ? { bundled: true } : {}),
+            ...(plugin.marketplace === QAAP_OFFICE_MARKETPLACE || plugin.marketplace === QAAP_BUILTIN_MARKETPLACE ? { bundled: true } : {}),
             components: { skills: plugin.components.skills, commands: plugin.components.commands },
             unsupportedComponents: plugin.unsupported,
         };
@@ -408,7 +435,9 @@ export class QaapPluginCatalogService {
     }
 
     protected isBuiltInName(name: string): boolean {
-        return name === QAAP_OFFICE_MARKETPLACE || QAAP_PLUGIN_BUILT_IN_MARKETPLACES.some(builtIn => builtIn.name === name);
+        return name === QAAP_OFFICE_MARKETPLACE
+            || name === QAAP_BUILTIN_MARKETPLACE
+            || QAAP_PLUGIN_BUILT_IN_MARKETPLACES.some(builtIn => builtIn.name === name);
     }
 }
 

@@ -193,6 +193,6 @@ describe('QaapAgentPreviewEndpoint', () => {
         };
         (endpoint as unknown as { handleConfig(req: unknown, res: unknown): void }).handleConfig({ header: () => undefined }, res);
         expect(status).to.equal(200);
-        expect(payload).to.deep.equal({ previewService: true, agentPreviewTools: true, agentDriven: true });
+        expect(payload).to.deep.equal({ previewService: true, agentPreviewTools: true, agentDriven: true, browserDriverEnabled: true });
     });
 });

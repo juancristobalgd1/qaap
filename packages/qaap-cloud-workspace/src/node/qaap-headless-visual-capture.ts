@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { inject, injectable, postConstruct } from '@theia/core/shared/inversify';
+import { inject, injectable, optional, postConstruct } from '@theia/core/shared/inversify';
 import { nls } from '@theia/core/lib/common/nls';
 import * as fs from 'fs';
 import * as fsp from 'fs/promises';
@@ -50,6 +50,7 @@ import {
 } from '@theia/qaap-shared-core/lib/common/qaap-preview-launch-plan';
 import { conversationNeedsVisualVerificationEvidence, type QaapAgentConversation } from '../common/qaap-agent-conversation';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
+import { QaapBrowserDriverRegistry } from './qaap-browser-driver';
 import { QaapPreviewSupervisor } from './qaap-preview-supervisor';
 import { waitForQaapPreviewServer } from './qaap-preview-readiness';
 
@@ -836,6 +837,9 @@ export class QaapHeadlessVisualCaptureService {
     @inject(QaapDevPreviewEndpoint)
     protected readonly previewEndpoint: QaapDevPreviewEndpoint;
 
+    @inject(QaapBrowserDriverRegistry) @optional()
+    protected readonly browserDrivers?: QaapBrowserDriverRegistry;
+
     protected readonly inFlight = new Set<string>();
     /** One headless attempt per settled turn (`conversationId:messageCount`). */
     protected readonly attemptedTurns = new Set<string>();
@@ -919,6 +923,18 @@ export class QaapHeadlessVisualCaptureService {
         }
         const target = [...conv.messages].reverse().find(message => message.role === 'agent');
         if (!target || agentMessageHasVisualVerificationMarker(target)) {
+            return;
+        }
+        if (this.browserDrivers && !this.browserDrivers.hasActiveDriver(conv.ownerLogin)) {
+            await this.store.recordVisualVerificationFailure(
+                conversationId,
+                nls.localize(
+                    'qaap/headlessCapture/browserDriverDisabled',
+                    'Automatic visual verification was skipped because no browser driver plugin is enabled. Enable Qaaq Browser in Plugins to capture screenshots and recordings.',
+                ),
+                target.id,
+                false,
+            );
             return;
         }
         const captureDirective = parseQaapCaptureDirective(target);

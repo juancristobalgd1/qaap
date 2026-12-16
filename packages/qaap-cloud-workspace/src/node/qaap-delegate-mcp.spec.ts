@@ -61,6 +61,7 @@ describe('qaap-delegate-mcp drift guard', () => {
     it('duplicated preview constants equal the preview protocol', async () => {
         const shim = await importQaapDelegateShim();
         expect({ ...(shim.PREVIEW_TOOLS as object) }).to.deep.equal({ ...previewProtocol.QAAP_AGENT_PREVIEW_TOOLS });
+        expect({ ...(shim.PREVIEW_LIFECYCLE_TOOLS as object) }).to.deep.equal({ ...previewProtocol.QAAP_AGENT_PREVIEW_LIFECYCLE_TOOLS });
         expect({ ...(shim.PREVIEW_ROUTES as object) }).to.deep.equal({ ...previewProtocol.QAAP_AGENT_PREVIEW_ROUTES });
         expect(shim.PREVIEW_API_PATH).to.equal(previewProtocol.QAAP_AGENT_PREVIEW_API_PATH);
         expect(shim.TOOLSETS_ENV).to.equal(previewProtocol.QAAP_AGENT_MCP_TOOLSETS_ENV);

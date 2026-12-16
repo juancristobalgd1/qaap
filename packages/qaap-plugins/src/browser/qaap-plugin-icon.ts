@@ -5,9 +5,9 @@
 
 import { QAAP_PLUGINS_API_PATH } from '../common/qaap-plugin-types';
 
-export function createQaapPluginIcon(url: string | undefined, className: string): HTMLElement {
+export function createQaapPluginIcon(url: string | undefined, className: string, fallbackCodicon = 'codicon-extensions'): HTMLElement {
     const fallback = document.createElement('span');
-    fallback.className = `${className} qaap-plugin-icon-fallback codicon codicon-extensions`;
+    fallback.className = `${className} qaap-plugin-icon-fallback codicon ${fallbackCodicon}`;
     fallback.setAttribute('aria-hidden', 'true');
     if (!url || !(url.startsWith(`${QAAP_PLUGINS_API_PATH}/icons/`) || /^https:\/\//i.test(url))) {
         return fallback;
