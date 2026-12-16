@@ -12,8 +12,8 @@ import {
     QAAP_BROWSER_PLUGIN_ID,
     QAAP_BROWSER_PLUGIN_NAME,
     QAAP_BUILTIN_MARKETPLACE,
-    QAAP_FREEFALL_PLUGIN_ID,
-    QAAP_FREEFALL_PLUGIN_NAME,
+    QAAP_DIVE_PLUGIN_ID,
+    QAAP_DIVE_PLUGIN_NAME,
 } from '../common/qaap-browser-plugin';
 import { QAAP_PLUGINS_API_PATH, QAAP_PLUGINS_FLAG_ENV, QaapPluginError } from '../common/qaap-plugin-types';
 import { findQaapPluginIcon } from './qaap-plugin-icons';
@@ -149,43 +149,43 @@ describe('bundled Qaaq Browser plugin', () => {
         expect((caught as QaapPluginError).code).to.equal('reserved-name');
     });
 
-    it('ships Freefall disabled by default with its icon and enforces single active built-in browser driver per owner', async () => {
+    it('ships QaaqDive disabled by default with its icon and enforces single active built-in browser driver per owner', async () => {
         const installed = catalog.listInstalled('alice');
-        const freefall = installed.find(plugin => plugin.id === QAAP_FREEFALL_PLUGIN_ID);
-        expect(freefall).to.not.equal(undefined);
-        expect(freefall?.bundled).to.equal(true);
-        expect(freefall?.enabled).to.equal(false);
-        expect(freefall?.iconUrl).to.equal(`${QAAP_PLUGINS_API_PATH}/icons/${QAAP_BUILTIN_MARKETPLACE}/${QAAP_FREEFALL_PLUGIN_NAME}.png`);
-        const iconFile = findQaapPluginIcon(QAAP_FREEFALL_PLUGIN_NAME, QAAP_BUILTIN_MARKETPLACE);
+        const dive = installed.find(plugin => plugin.id === QAAP_DIVE_PLUGIN_ID);
+        expect(dive).to.not.equal(undefined);
+        expect(dive?.bundled).to.equal(true);
+        expect(dive?.enabled).to.equal(false);
+        expect(dive?.iconUrl).to.equal(`${QAAP_PLUGINS_API_PATH}/icons/${QAAP_BUILTIN_MARKETPLACE}/${QAAP_DIVE_PLUGIN_NAME}.png`);
+        const iconFile = findQaapPluginIcon(QAAP_DIVE_PLUGIN_NAME, QAAP_BUILTIN_MARKETPLACE);
         expect(iconFile).to.be.a('string');
         expect(fs.existsSync(iconFile!)).to.equal(true);
 
-        const catalogEntries = await catalog.getCatalog('alice', { tab: 'public', q: 'freefall' });
-        const freefallEntry = catalogEntries.find(item => item.id === QAAP_FREEFALL_PLUGIN_ID);
-        expect(freefallEntry?.author).to.equal('Walid Boulanouar (OSS)');
-        expect(freefallEntry?.bundled).to.equal(true);
-        expect(freefallEntry?.installed?.enabled).to.equal(false);
+        const catalogEntries = await catalog.getCatalog('alice', { tab: 'public', q: 'qaaqdive' });
+        const diveEntry = catalogEntries.find(item => item.id === QAAP_DIVE_PLUGIN_ID);
+        expect(diveEntry?.author).to.equal('Qaaq');
+        expect(diveEntry?.bundled).to.equal(true);
+        expect(diveEntry?.installed?.enabled).to.equal(false);
 
-        // Enabling Freefall automatically disables sibling Qaaq Browser for alice only.
-        const enabledFreefall = await installer.setEnabled('alice', QAAP_FREEFALL_PLUGIN_ID, true);
-        expect(enabledFreefall.enabled).to.equal(true);
-        expect(reader.isPluginEnabled('alice', QAAP_FREEFALL_PLUGIN_ID, false)).to.equal(true);
+        // Enabling QaaqDive automatically disables sibling Qaaq Browser for alice only.
+        const enabledDive = await installer.setEnabled('alice', QAAP_DIVE_PLUGIN_ID, true);
+        expect(enabledDive.enabled).to.equal(true);
+        expect(reader.isPluginEnabled('alice', QAAP_DIVE_PLUGIN_ID, false)).to.equal(true);
         expect(reader.isPluginEnabled('alice', QAAP_BROWSER_PLUGIN_ID, true)).to.equal(false);
         expect(reader.isPluginEnabled('bob', QAAP_BROWSER_PLUGIN_ID, true)).to.equal(true);
-        expect(reader.isPluginEnabled('bob', QAAP_FREEFALL_PLUGIN_ID, false)).to.equal(false);
+        expect(reader.isPluginEnabled('bob', QAAP_DIVE_PLUGIN_ID, false)).to.equal(false);
 
-        // Re-enabling Qaaq Browser automatically disables Freefall for alice.
+        // Re-enabling Qaaq Browser automatically disables QaaqDive for alice.
         const reenabledBrowser = await installer.setEnabled('alice', QAAP_BROWSER_PLUGIN_ID, true);
         expect(reenabledBrowser.enabled).to.equal(true);
         expect(reader.isPluginEnabled('alice', QAAP_BROWSER_PLUGIN_ID, true)).to.equal(true);
-        expect(reader.isPluginEnabled('alice', QAAP_FREEFALL_PLUGIN_ID, false)).to.equal(false);
+        expect(reader.isPluginEnabled('alice', QAAP_DIVE_PLUGIN_ID, false)).to.equal(false);
 
         // Disabling the active driver still allows running with zero browser drivers enabled.
         await installer.setEnabled('alice', QAAP_BROWSER_PLUGIN_ID, false);
         expect(reader.isPluginEnabled('alice', QAAP_BROWSER_PLUGIN_ID, true)).to.equal(false);
-        expect(reader.isPluginEnabled('alice', QAAP_FREEFALL_PLUGIN_ID, false)).to.equal(false);
+        expect(reader.isPluginEnabled('alice', QAAP_DIVE_PLUGIN_ID, false)).to.equal(false);
 
         // Neither built-in driver is ever returned as a filesystem skill pack.
-        expect(reader.listEnabled('alice').some(plugin => plugin.id === QAAP_FREEFALL_PLUGIN_ID)).to.equal(false);
+        expect(reader.listEnabled('alice').some(plugin => plugin.id === QAAP_DIVE_PLUGIN_ID)).to.equal(false);
     });
 });

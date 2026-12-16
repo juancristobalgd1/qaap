@@ -23,6 +23,7 @@ import {
     isQaapPreviewServiceEnabled,
     parseQaapPreviewConsoleRequest,
     parseQaapPreviewEvaluateRequest,
+    parseQaapPreviewFlowRequest,
     parseQaapPreviewInteractRequest,
     parseQaapPreviewLogsRequest,
     parseQaapPreviewNavigateRequest,
@@ -59,6 +60,7 @@ const PARSERS: Readonly<Record<QaapAgentPreviewOperation, (body: unknown) => Qaa
     snapshot: parseQaapPreviewSnapshotRequest,
     navigate: parseQaapPreviewNavigateRequest,
     interact: parseQaapPreviewInteractRequest,
+    flow: parseQaapPreviewFlowRequest,
     evaluate: parseQaapPreviewEvaluateRequest,
     console: parseQaapPreviewConsoleRequest,
 };
@@ -207,8 +209,9 @@ export class QaapAgentPreviewEndpoint implements BackendApplicationContribution 
                                 : operation === 'snapshot' ? await this.previews.snapshot(caller, value)
                                     : operation === 'navigate' ? await this.previews.navigate(caller, value)
                                         : operation === 'interact' ? await this.previews.interact(caller, value)
-                                            : operation === 'evaluate' ? await this.previews.evaluate(caller, value)
-                                                : await this.previews.console(caller, value);
+                                            : operation === 'flow' ? await this.previews.flow(caller, value)
+                                                : operation === 'evaluate' ? await this.previews.evaluate(caller, value)
+                                                    : await this.previews.console(caller, value);
             if (!res.headersSent) {
                 res.json(result);
             }

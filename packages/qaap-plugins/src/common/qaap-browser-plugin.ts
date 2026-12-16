@@ -14,16 +14,16 @@ export const QAAP_BROWSER_PLUGIN_NAME = 'qaaq-browser';
 /** Stable plugin id of Qaaq's built-in integrated browser controller (`qaaq-browser@qaaq-builtin`). */
 export const QAAP_BROWSER_PLUGIN_ID = `${QAAP_BROWSER_PLUGIN_NAME}${QAAP_PLUGIN_ID_SEPARATOR}${QAAP_BUILTIN_MARKETPLACE}`;
 
-/** Plugin name of the Freefall (open-source Skydive alternative) browser/screen controller. */
-export const QAAP_FREEFALL_PLUGIN_NAME = 'freefall';
+/** Plugin name of QaaqDive — Qaaq's instant, zero-turn chained browser-flow driver for the integrated Preview. */
+export const QAAP_DIVE_PLUGIN_NAME = 'qaaqdive';
 
-/** Stable plugin id of the Freefall browser/screen controller (`freefall@qaaq-builtin`). */
-export const QAAP_FREEFALL_PLUGIN_ID = `${QAAP_FREEFALL_PLUGIN_NAME}${QAAP_PLUGIN_ID_SEPARATOR}${QAAP_BUILTIN_MARKETPLACE}`;
+/** Stable plugin id of QaaqDive (`qaaqdive@qaaq-builtin`). */
+export const QAAP_DIVE_PLUGIN_ID = `${QAAP_DIVE_PLUGIN_NAME}${QAAP_PLUGIN_ID_SEPARATOR}${QAAP_BUILTIN_MARKETPLACE}`;
 
 /** Ordered list of all bundled browser-driver plugin ids (mutually exclusive when enabled). */
 export const QAAP_BUILTIN_BROWSER_DRIVER_PLUGIN_IDS: readonly string[] = [
     QAAP_BROWSER_PLUGIN_ID,
-    QAAP_FREEFALL_PLUGIN_ID,
+    QAAP_DIVE_PLUGIN_ID,
 ];
 
 export function isQaapBuiltinMarketplace(marketplace: string): boolean {
@@ -34,8 +34,8 @@ export function isQaapBrowserPluginId(id: string): boolean {
     return id === QAAP_BROWSER_PLUGIN_ID;
 }
 
-export function isQaapFreefallPluginId(id: string): boolean {
-    return id === QAAP_FREEFALL_PLUGIN_ID;
+export function isQaapDivePluginId(id: string): boolean {
+    return id === QAAP_DIVE_PLUGIN_ID;
 }
 
 export function isQaapBuiltinBrowserDriverPluginId(id: string): boolean {

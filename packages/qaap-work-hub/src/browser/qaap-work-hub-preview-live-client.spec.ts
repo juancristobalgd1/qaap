@@ -319,4 +319,86 @@ describe('QaapWorkHubPreviewLiveClient', () => {
         ]);
         client.dispose();
     });
+
+    it('routes QaaqDive flow commands to the native browser bridge when available', async () => {
+        const root = document.createElement('div');
+        document.body.append(root);
+        const flowRequests: unknown[] = [];
+        const posted: Array<Record<string, unknown>> = [];
+        const chrome: EmbeddedAgentPreviewChrome = {
+            root,
+            frame: document.createElement('iframe'),
+            controller: {} as EmbeddedAgentPreviewChrome['controller'],
+            setUrl: () => undefined,
+            setVersion: () => undefined,
+            getCurrentUrl: () => 'http://127.0.0.1:41234/qaap-preview/prev-1/',
+            hasUnsavedUrlDraft: () => false,
+            isFrameFocused: () => false,
+            navigate: () => undefined,
+            reload: () => undefined,
+            ensureNativeViewReady: async () => 'view-1',
+            dispose: () => undefined,
+        };
+        const bridge = {
+            agentFlow: async (_viewId: string, req: unknown) => {
+                flowRequests.push(req);
+                return {
+                    ok: true,
+                    completedSteps: 2,
+                    totalSteps: 2,
+                    durationMs: 58,
+                    url: 'http://127.0.0.1:41234/qaap-preview/prev-1/done',
+                    readiness: 'render_ready' as const,
+                    steps: [
+                        { index: 0, op: 'fill' as const, ok: true, ms: 25, matched: 'Email' },
+                        { index: 1, op: 'click' as const, ok: true, ms: 33, matched: 'Submit' },
+                    ],
+                    issues: [],
+                    note: 'untrusted',
+                };
+            },
+        } as unknown as QaapNativeBrowserBridge;
+        const host: QaapWorkHubPreviewLiveHost = {
+            isVisible: () => true,
+            getActiveTarget: () => ({ project, summary }),
+            getActiveTab: () => 'preview',
+            openAndMountPreview: () => undefined,
+            stagePreviewReady: () => undefined,
+            getMountedPreviewChrome: () => chrome,
+        };
+
+        const client = new QaapWorkHubPreviewLiveClient(host, {
+            isAuxPanelLayout: () => true,
+            getNativeBridge: () => bridge,
+            fetchImpl: (async (_url: unknown, init?: RequestInit) => {
+                posted.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+                return { ok: true, status: 200 } as Response;
+            }) as typeof fetch,
+        });
+
+        client.handleEvent({
+            kind: 'command',
+            requestId: 'req-flow-1',
+            conversationId: 'conv-1',
+            previewId: 'prev-1',
+            previewPath: '/qaap-preview/prev-1/',
+            operation: 'flow',
+            request: {
+                steps: [
+                    { op: 'fill', target: 'Email', value: 'demo@qaap.dev' },
+                    { op: 'click', target: 'Submit' },
+                ],
+                fast: true,
+            },
+            timestamp: Date.now(),
+        });
+
+        await new Promise(resolve => setTimeout(resolve, 40));
+
+        expect(flowRequests).to.have.lengthOf(1);
+        expect(posted).to.have.lengthOf(1);
+        expect(posted[0]).to.deep.include({ requestId: 'req-flow-1', handled: true, ok: true });
+        expect((posted[0].result as { durationMs: number; steps: unknown[] }).steps).to.have.lengthOf(2);
+        client.dispose();
+    });
 });

@@ -216,12 +216,14 @@ export interface QaapAgentDefaultWorkflowOptions {
      */
     readonly previewTools?: boolean | 'mcp' | 'cli';
     /**
-     * Whether a browser-driver plugin (such as `qaaq-browser@qaaq-builtin`) is active for this owner.
+     * Whether a browser-driver plugin (such as `qaaq-browser@qaaq-builtin` or `qaaqdive@qaaq-builtin`) is active for this owner.
      * Defaults to `true`. When `false`, dev-server lifecycle tools (`preview_start/status/logs/restart/stop`) stay
      * documented while browser-driving instructions (`preview_snapshot/navigate/interact/evaluate/console` and
-     * headless visual evidence) are omitted so another browser plugin (e.g. Freefall / MCP) can drive Preview cleanly.
+     * headless visual evidence) are omitted so another browser plugin can drive Preview cleanly.
      */
     readonly previewBrowserTools?: boolean;
+    /** When true, QaaqDive (`qaaqdive@qaaq-builtin`) is active and `preview_flow` is available for instant multi-step UI flows. */
+    readonly previewFlowTools?: boolean;
     /** The turn gets the integrated terminal tools (MCP `terminal_*` or `qaaq-terminal` CLI fallback). */
     readonly terminalTools?: boolean | 'mcp' | 'cli';
     /** When true, mention the sealed `qaaq-git` CLI for pushing feature branches and opening PRs. */
@@ -336,6 +338,7 @@ export function buildAgentDevPreviewPromptBlock(): string {
 export function buildAgentPreviewToolsPromptBlock(
     transport: 'mcp' | 'cli' = 'mcp',
     includeBrowserTools = true,
+    includeFlowTools = false,
 ): string {
     if (transport === 'cli') {
         const commands = includeBrowserTools
@@ -372,7 +375,9 @@ export function buildAgentPreviewToolsPromptBlock(
         ].join('\n');
     }
     const tools = includeBrowserTools
-        ? 'preview_start, preview_status, preview_logs, preview_restart, preview_stop, preview_snapshot, preview_navigate, preview_interact, preview_evaluate and preview_console'
+        ? (includeFlowTools
+            ? 'preview_start, preview_status, preview_logs, preview_restart, preview_stop, preview_flow, preview_snapshot, preview_navigate, preview_interact, preview_evaluate and preview_console'
+            : 'preview_start, preview_status, preview_logs, preview_restart, preview_stop, preview_snapshot, preview_navigate, preview_interact, preview_evaluate and preview_console')
         : 'preview_start, preview_status, preview_logs, preview_restart and preview_stop';
     return [
         PREVIEW_TOOLS_MARKER,
@@ -390,6 +395,9 @@ export function buildAgentPreviewToolsPromptBlock(
         '- On "starting" (timeout) call preview_status with waitSec instead of starting it again. After changing .env, config or dependencies that hot reload'
             + ' does not pick up, call preview_restart.',
         ...(includeBrowserTools ? [
+            ...(includeFlowTools ? [
+                '- QaaqDive (`preview_flow`) is enabled: prefer a single `preview_flow` call with chained steps (`goto`, `fill`, `click`, `press`, `select`, `wait`, `assert`) and semantic `target` labels (button text, input label, placeholder, aria-label, or CSS selector) to test entire multi-step flows instantaneously without per-click turns.',
+            ] : []),
             '- Before you tell the user the app works, call preview_snapshot on the page you changed and read its issues, interactive elements and text.'
                 + ' To test interactive user flows (clicking buttons, filling forms, navigating routes, checking JS state or console errors), use preview_navigate,'
                 + ' preview_interact, preview_evaluate and preview_console on the persistent browser session. Ask for a screenshot only when the layout matters.',
@@ -623,9 +631,10 @@ export function appendAgentDefaultWorkflowToPrompt(
         blocks.push(buildAgentSearchHygienePromptBlock());
     }
     const includeBrowserTools = options.previewBrowserTools !== false;
+    const includeFlowTools = includeBrowserTools && options.previewFlowTools === true;
     if (options.previewTools) {
         if (!prompt.includes(PREVIEW_TOOLS_MARKER)) {
-            blocks.push(buildAgentPreviewToolsPromptBlock(options.previewTools === 'cli' ? 'cli' : 'mcp', includeBrowserTools));
+            blocks.push(buildAgentPreviewToolsPromptBlock(options.previewTools === 'cli' ? 'cli' : 'mcp', includeBrowserTools, includeFlowTools));
         }
     } else if (!prompt.includes(DEV_PREVIEW_MARKER)) {
         blocks.push(buildAgentDevPreviewPromptBlock());

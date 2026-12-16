@@ -567,7 +567,7 @@ const QAAP_DELEGATION_TOOL_NAMES = [
     'qaaq_delegate', 'qaaq_task_wait', 'qaaq_list_agents', 'qaaq_task_status', 'qaaq_task_cancel', 'qaaq_child_apply',
     'qaaq_create_scheduled_task', 'qaaq_list_scheduled_tasks',
     'preview_start', 'preview_status', 'preview_logs', 'preview_stop', 'preview_restart', 'preview_snapshot',
-    'preview_navigate', 'preview_interact', 'preview_evaluate', 'preview_console',
+    'preview_navigate', 'preview_interact', 'preview_flow', 'preview_evaluate', 'preview_console',
     'terminal_list', 'terminal_create', 'terminal_write', 'terminal_read', 'terminal_close',
 ];
 

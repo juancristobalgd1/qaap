@@ -432,7 +432,12 @@ function ensureQaapAgentStage() {
 
                 const reduced = isReducedMotion();
                 const dist = Math.hypot(tx - sx, ty - sy);
-                const dur = reduced ? 0 : Math.min(440, Math.max(190, Math.round(170 + dist * 0.42)));
+                const fast = opts.fast === true;
+                const dur = reduced
+                    ? 0
+                    : fast
+                        ? Math.min(125, Math.max(55, Math.round(50 + dist * 0.14)))
+                        : Math.min(440, Math.max(190, Math.round(170 + dist * 0.42)));
 
                 cursorWrap.style.transition = 'none';
                 cursorWrap.style.transform = 'translate3d(' + sx + 'px,' + sy + 'px,0)';
@@ -445,9 +450,9 @@ function ensureQaapAgentStage() {
 
                 if (dur > 0 && dist > 2) {
                     await nextFrame();
-                    cursorWrap.style.transition = 'transform ' + dur + 'ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease';
+                    cursorWrap.style.transition = 'transform ' + dur + 'ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease';
                     cursorWrap.style.transform = 'translate3d(' + tx + 'px,' + ty + 'px,0)';
-                    await wait(dur + 18);
+                    await wait(dur + (fast ? 8 : 18));
                 } else {
                     cursorWrap.style.transform = 'translate3d(' + tx + 'px,' + ty + 'px,0)';
                 }
@@ -457,11 +462,11 @@ function ensureQaapAgentStage() {
                 if (opts.press) {
                     cursorWrap.classList.add('is-pressing');
                     api.spawnRipple(tx, ty);
-                    await wait(reduced ? 0 : 75);
+                    await wait(reduced ? 0 : (fast ? 18 : 75));
                     if (typeof opts.onPress === 'function') {
                         opts.onPress();
                     }
-                    await wait(reduced ? 0 : 70);
+                    await wait(reduced ? 0 : (fast ? 20 : 70));
                     cursorWrap.classList.remove('is-pressing');
                 } else if (typeof opts.onPress === 'function') {
                     opts.onPress();
@@ -553,6 +558,66 @@ function queryByText(rawText) {
     }
     return best;
 }
+function looksLikeCssSelector(raw) {
+    const s = String(raw || '').trim();
+    return /^[#.\[:]/.test(s) || s.startsWith('text=') || s.includes(':has-text(') || /[>~+\[\]#.]/.test(s);
+}
+function findControlForLabel(label) {
+    if (!label) return null;
+    if (label.control && isVisibleEl(label.control)) return label.control;
+    const forId = label.getAttribute('for');
+    if (forId) {
+        const linked = document.getElementById(forId);
+        if (linked && isVisibleEl(linked)) return linked;
+    }
+    const nested = label.querySelector('input:not([type="hidden"]), textarea, select, [contenteditable="true"]');
+    return nested && isVisibleEl(nested) ? nested : null;
+}
+function queryBySemanticTarget(rawTarget, preferInput) {
+    const raw = String(rawTarget || '').trim();
+    if (!raw) return null;
+    const needle = raw.replace(/\\s+/g, ' ').toLowerCase();
+    if (looksLikeCssSelector(raw)) {
+        const direct = queryBySelector(raw);
+        if (direct) return direct;
+    }
+    if (preferInput) {
+        const labels = Array.from(document.querySelectorAll('label')).filter(isVisibleEl);
+        for (const exact of [true, false]) {
+            for (const lbl of labels) {
+                const txt = elText(lbl).toLowerCase();
+                if (!txt) continue;
+                if (exact ? txt === needle : txt.includes(needle)) {
+                    const ctrl = findControlForLabel(lbl);
+                    if (ctrl) return ctrl;
+                }
+            }
+        }
+        const inputs = Array.from(document.querySelectorAll(
+            'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]), textarea, select, [contenteditable="true"], [role="textbox"], [role="combobox"], [role="searchbox"]'
+        )).filter(isVisibleEl);
+        const attrScore = (el) => {
+            const fields = [
+                el.getAttribute('aria-label'),
+                el.getAttribute('placeholder'),
+                el.getAttribute('title'),
+                el.getAttribute('name'),
+                el.getAttribute('data-testid'),
+                el.id,
+            ].filter(Boolean).map(v => String(v).replace(/\\s+/g, ' ').trim().toLowerCase());
+            if (fields.some(f => f === needle)) return 2;
+            if (fields.some(f => f.includes(needle))) return 1;
+            return 0;
+        };
+        const exactInput = inputs.find(el => attrScore(el) === 2);
+        if (exactInput) return exactInput;
+        const partialInput = inputs.find(el => attrScore(el) === 1);
+        if (partialInput) return partialInput;
+    }
+    const byText = queryByText(raw);
+    if (byText) return byText;
+    return queryBySelector(raw);
+}
 `;
 
 /**
@@ -589,6 +654,7 @@ export interface QaapBrowserPreparedTarget {
  */
 export function buildQaapBrowserInteractScript(params: {
     readonly action: QaapNativeBrowserInteractAction;
+    readonly target?: string;
     readonly selector?: string;
     readonly text?: string;
     readonly value?: string;
@@ -596,11 +662,13 @@ export function buildQaapBrowserInteractScript(params: {
     readonly y?: number;
     readonly deltaY?: number;
     readonly performClickInDom?: boolean;
+    readonly fast?: boolean;
 }): string {
     const serialized = JSON.stringify(params);
     return `(async () => {
         ${RESOLVE_AND_HIGHLIGHT_HELPERS}
         const p = ${serialized};
+        const fast = p.fast === true;
         const badgeLabel = p.action === 'click' ? 'Click'
             : p.action === 'hover' ? 'Hover'
             : p.action === 'fill' ? 'Fill'
@@ -614,6 +682,7 @@ export function buildQaapBrowserInteractScript(params: {
         if (p.action === 'scroll') {
             let target = null;
             if (p.selector) target = queryBySelector(p.selector);
+            else if (p.target) target = queryBySemanticTarget(p.target, false);
             const delta = typeof p.deltaY === 'number' ? p.deltaY : 400;
             if (target) {
                 target.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
@@ -625,10 +694,11 @@ export function buildQaapBrowserInteractScript(params: {
                         rect: r,
                         label: badgeLabel,
                         press: false,
+                        fast,
                     });
                 }
                 if (target.scrollHeight > target.clientHeight) {
-                    target.scrollBy({ top: delta, behavior: 'smooth' });
+                    target.scrollBy({ top: delta, behavior: fast ? 'instant' : 'smooth' });
                 }
             } else {
                 if (stage) {
@@ -637,14 +707,15 @@ export function buildQaapBrowserInteractScript(params: {
                         y: (window.innerHeight || 600) / 2,
                         label: badgeLabel,
                         press: false,
+                        fast,
                     });
                 }
-                window.scrollBy({ top: delta, behavior: 'smooth' });
+                window.scrollBy({ top: delta, behavior: fast ? 'instant' : 'smooth' });
             }
             return { ok: true, performedInDom: true };
         }
 
-        if (p.action === 'click' && p.x !== undefined && p.y !== undefined && !p.selector && !p.text) {
+        if (p.action === 'click' && p.x !== undefined && p.y !== undefined && !p.selector && !p.target && !p.text) {
             const hit = typeof document.elementFromPoint === 'function' ? document.elementFromPoint(p.x, p.y) : null;
             let performed = false;
             const doDomClick = () => {
@@ -661,6 +732,7 @@ export function buildQaapBrowserInteractScript(params: {
                     rect: hit ? hit.getBoundingClientRect() : null,
                     label: badgeLabel,
                     press: true,
+                    fast,
                     onPress: doDomClick,
                 });
             } else {
@@ -682,6 +754,8 @@ export function buildQaapBrowserInteractScript(params: {
         const textIsInputContent = p.action === 'fill' || p.action === 'type' || p.action === 'select';
         if (p.selector) {
             target = queryBySelector(p.selector);
+        } else if (p.target) {
+            target = queryBySemanticTarget(p.target, textIsInputContent);
         } else if (p.text && !textIsInputContent) {
             target = queryByText(p.text);
         } else if (p.action === 'type') {
@@ -690,6 +764,7 @@ export function buildQaapBrowserInteractScript(params: {
 
         if (!target) {
             const desc = p.selector ? 'selector "' + p.selector + '"'
+                : p.target ? 'target "' + p.target + '"'
                 : (p.text && !textIsInputContent) ? 'text "' + p.text + '"'
                 : 'target';
             return { ok: false, error: 'Could not find visible element matching ' + desc + '.' };
@@ -700,6 +775,7 @@ export function buildQaapBrowserInteractScript(params: {
         const cx = rect.left + rect.width / 2;
         const cy = rect.top + rect.height / 2;
         const inViewport = rect.width > 0 && rect.height > 0 && cx >= 0 && cy >= 0 && cx <= window.innerWidth && cy <= window.innerHeight;
+        const matchedLabel = elText(target).slice(0, 64) || target.tagName.toLowerCase();
 
         if (p.action === 'fill') {
             const isEditableInput = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
@@ -726,11 +802,11 @@ export function buildQaapBrowserInteractScript(params: {
                 }
             };
             if (stage) {
-                await stage.moveAndAct({ x: cx, y: cy, rect, label: badgeLabel, press: true, onPress: doFill });
+                await stage.moveAndAct({ x: cx, y: cy, rect, label: badgeLabel, press: true, fast, onPress: doFill });
             } else {
                 doFill();
             }
-            return { ok: true, cx, cy, inViewport, tag: target.tagName.toLowerCase(), performedInDom: true };
+            return { ok: true, cx, cy, inViewport, tag: target.tagName.toLowerCase(), label: matchedLabel, performedInDom: true };
         }
 
         if (p.action === 'select') {
@@ -749,11 +825,11 @@ export function buildQaapBrowserInteractScript(params: {
                 target.dispatchEvent(new Event('change', { bubbles: true }));
             };
             if (stage) {
-                await stage.moveAndAct({ x: cx, y: cy, rect, label: badgeLabel, press: true, onPress: doSelect });
+                await stage.moveAndAct({ x: cx, y: cy, rect, label: badgeLabel, press: true, fast, onPress: doSelect });
             } else {
                 doSelect();
             }
-            return { ok: true, cx, cy, inViewport, tag: 'select', performedInDom: true };
+            return { ok: true, cx, cy, inViewport, tag: 'select', label: matchedLabel, performedInDom: true };
         }
 
         if (p.action === 'type') {
@@ -775,11 +851,11 @@ export function buildQaapBrowserInteractScript(params: {
                 }
             };
             if (stage) {
-                await stage.moveAndAct({ x: cx, y: cy, rect, label: badgeLabel, press: true, onPress: doType });
+                await stage.moveAndAct({ x: cx, y: cy, rect, label: badgeLabel, press: true, fast, onPress: doType });
             } else {
                 doType();
             }
-            return { ok: true, cx, cy, inViewport, tag: target.tagName.toLowerCase(), performedInDom: performed };
+            return { ok: true, cx, cy, inViewport, tag: target.tagName.toLowerCase(), label: matchedLabel, performedInDom: performed };
         }
 
         if (p.action === 'hover') {
@@ -796,11 +872,11 @@ export function buildQaapBrowserInteractScript(params: {
                 }
             };
             if (stage) {
-                await stage.moveAndAct({ x: cx, y: cy, rect, label: badgeLabel, press: false, onPress: doHover });
+                await stage.moveAndAct({ x: cx, y: cy, rect, label: badgeLabel, press: false, fast, onPress: doHover });
             } else {
                 doHover();
             }
-            return { ok: true, cx, cy, inViewport, tag: target.tagName.toLowerCase(), performedInDom: performed };
+            return { ok: true, cx, cy, inViewport, tag: target.tagName.toLowerCase(), label: matchedLabel, performedInDom: performed };
         }
 
         if (p.action === 'click') {
@@ -816,17 +892,85 @@ export function buildQaapBrowserInteractScript(params: {
                 }
             };
             if (stage) {
-                await stage.moveAndAct({ x: cx, y: cy, rect, label: badgeLabel, press: true, onPress: doClick });
+                await stage.moveAndAct({ x: cx, y: cy, rect, label: badgeLabel, press: true, fast, onPress: doClick });
             } else {
                 doClick();
             }
-            return { ok: true, cx, cy, inViewport, tag: target.tagName.toLowerCase(), performedInDom: shouldClickInDom };
+            return { ok: true, cx, cy, inViewport, tag: target.tagName.toLowerCase(), label: matchedLabel, performedInDom: shouldClickInDom };
         }
 
         if (stage) {
             stage.setBorder(true, 3800);
         }
-        return { ok: true, cx, cy, inViewport, tag: target.tagName.toLowerCase(), performedInDom: false };
+        return { ok: true, cx, cy, inViewport, tag: target.tagName.toLowerCase(), label: matchedLabel, performedInDom: false };
+    })()`;
+}
+
+/**
+ * Builds a fast DOM assertion / wait-probe script used by QaaqDive `preview_flow` (`assert` and `wait` steps).
+ * Checks visible element/text presence (or absence when `absent: true`) and optional `urlIncludes`.
+ */
+export function buildQaapBrowserProbeScript(params: {
+    readonly target?: string;
+    readonly selector?: string;
+    readonly text?: string;
+    readonly urlIncludes?: string;
+    readonly absent?: boolean;
+    readonly highlight?: boolean;
+}): string {
+    const serialized = JSON.stringify(params);
+    return `(() => {
+        ${RESOLVE_AND_HIGHLIGHT_HELPERS}
+        const p = ${serialized};
+        if (p.urlIncludes) {
+            const href = String(window.location.href || '');
+            const matchesUrl = href.includes(p.urlIncludes);
+            if (p.absent ? matchesUrl : !matchesUrl) {
+                return {
+                    ok: false,
+                    error: p.absent
+                        ? 'Expected URL not to include "' + p.urlIncludes + '", got "' + href + '".'
+                        : 'Expected URL to include "' + p.urlIncludes + '", got "' + href + '".',
+                };
+            }
+        }
+        if (p.selector || p.target || p.text) {
+            let found = null;
+            if (p.selector) {
+                const el = queryBySelector(p.selector);
+                found = el && isVisibleEl(el) ? el : null;
+            } else if (p.target) {
+                const el = queryBySemanticTarget(p.target, false);
+                found = el && isVisibleEl(el) ? el : null;
+            } else if (p.text) {
+                const needle = String(p.text).replace(/\\s+/g, ' ').trim().toLowerCase();
+                const bodyText = ((document.body && (document.body.innerText || document.body.textContent)) || '').replace(/\\s+/g, ' ').toLowerCase();
+                if (needle && bodyText.includes(needle)) {
+                    found = queryByText(p.text) || document.body;
+                }
+            }
+            const desc = p.selector ? 'selector "' + p.selector + '"'
+                : p.target ? 'target "' + p.target + '"'
+                : 'text "' + p.text + '"';
+            if (p.absent) {
+                if (found) {
+                    return { ok: false, error: 'Expected ' + desc + ' to be absent, but it is visible.' };
+                }
+                return { ok: true, label: 'absent:' + desc };
+            }
+            if (!found) {
+                return { ok: false, error: 'Could not find visible ' + desc + '.' };
+            }
+            if (p.highlight && found instanceof Element && found !== document.body) {
+                const stage = ensureQaapAgentStage();
+                if (stage) {
+                    stage.setBorder(true, 2600);
+                    stage.showTargetBox(found.getBoundingClientRect());
+                }
+            }
+            return { ok: true, tag: found.tagName ? found.tagName.toLowerCase() : 'text', label: elText(found).slice(0, 64) };
+        }
+        return { ok: true, label: p.urlIncludes || 'ok' };
     })()`;
 }
 

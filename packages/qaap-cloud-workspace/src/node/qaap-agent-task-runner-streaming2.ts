@@ -457,6 +457,7 @@ export function buildAgentCommandExtracted(ctx: QaapAgentTaskRunnerContext, prom
         const previewTransport = ctx.agentPreviewToolsTransport?.(id)
             ?? (ctx.agentPreviewToolsAvailable?.(id) ? 'mcp' : 'none');
         const previewBrowserTools = ctx.agentBrowserDriverEnabled?.(ownerLogin) ?? true;
+        const previewFlowTools = previewBrowserTools && (ctx.agentBrowserFlowEnabled?.(ownerLogin) ?? false);
         const terminalTransport = ctx.agentTerminalToolsTransport?.(id) ?? 'none';
         const workflowPrompt = appendAgentDefaultWorkflowToPrompt(
             runnerPrompt,
@@ -467,6 +468,7 @@ export function buildAgentCommandExtracted(ctx: QaapAgentTaskRunnerContext, prom
                 ...(agentQuestions ? { agentQuestions: true } : {}),
                 ...(previewTransport !== 'none' ? { previewTools: previewTransport } : {}),
                 ...(!previewBrowserTools ? { previewBrowserTools: false } : {}),
+                ...(previewFlowTools ? { previewFlowTools: true } : {}),
                 ...(terminalTransport !== 'none' ? { terminalTools: terminalTransport } : {}),
                 ...(ctx.agentGitCliAvailable?.() ? { gitCli: true } : {}),
                 ...(ctx.agentBgCliAvailable?.(cwd) ? { bgCli: true } : {}),

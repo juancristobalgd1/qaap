@@ -10,6 +10,7 @@ import {
     boundQaapBrowserSnapshotText,
     buildQaapBrowserAgentAuraScript,
     buildQaapBrowserInteractScript,
+    buildQaapBrowserProbeScript,
     resolveQaapPreviewRouteUrl,
     type QaapBrowserPreparedTarget,
 } from './qaap-browser-agent-scripts';
@@ -134,6 +135,76 @@ describe('qaap-browser-agent-scripts', () => {
                 const typeRes = await Promise.resolve(dom.window.eval(typeScript)) as QaapBrowserPreparedTarget;
                 expect(typeRes.ok).to.equal(true);
                 expect((dom.window.document.getElementById('name') as HTMLInputElement).value).to.equal('Alice Smith');
+            } finally {
+                dom.window.close();
+            }
+        });
+
+        it('resolves semantic targets (label, placeholder, button text) with fast QaaqDive glide and probes assertions', async () => {
+            const dom = new JSDOM(
+                `<!doctype html><html><body>
+                    <label for="email-input">Work Email</label>
+                    <input id="email-input" type="email" placeholder="you@company.com" value="" />
+                    <button id="save-btn">Create Account</button>
+                    <div id="status" style="display:none">Account Ready</div>
+                </body></html>`,
+                { url: 'http://127.0.0.1:41234/qaap-preview/demo/signup', runScripts: 'outside-only' },
+            );
+            try {
+                Object.defineProperty(dom.window, 'matchMedia', {
+                    value: () => ({ matches: true }),
+                    configurable: true,
+                });
+                const rect = { left: 40, top: 60, right: 200, bottom: 100, width: 160, height: 40, x: 40, y: 60, toJSON: () => ({}) };
+                for (const el of Array.from(dom.window.document.querySelectorAll('label, input, button, div'))) {
+                    el.getBoundingClientRect = () => rect;
+                }
+                const statusEl = dom.window.document.getElementById('status')!;
+                dom.window.document.getElementById('save-btn')!.addEventListener('click', () => {
+                    statusEl.style.display = 'block';
+                });
+
+                // Semantic fill by <label> text with fast: true reuses Qaaq's native cursor stage.
+                const fillRes = await Promise.resolve(dom.window.eval(buildQaapBrowserInteractScript({
+                    action: 'fill',
+                    target: 'Work Email',
+                    value: 'jc@qaap.dev',
+                    performClickInDom: true,
+                    fast: true,
+                }))) as QaapBrowserPreparedTarget;
+                expect(fillRes.ok).to.equal(true);
+                expect((dom.window.document.getElementById('email-input') as HTMLInputElement).value).to.equal('jc@qaap.dev');
+                expect(dom.window.document.getElementById(QAAP_AGENT_LIVE_STAGE_ID)).to.not.equal(null);
+
+                // Semantic click by visible button text.
+                const clickRes = await Promise.resolve(dom.window.eval(buildQaapBrowserInteractScript({
+                    action: 'click',
+                    target: 'Create Account',
+                    performClickInDom: true,
+                    fast: true,
+                }))) as QaapBrowserPreparedTarget;
+                expect(clickRes.ok).to.equal(true);
+                expect(clickRes.label).to.equal('Create Account');
+
+                // Probe assertion verifies visible text + URL substring, and absent checks work cleanly.
+                const okProbe = dom.window.eval(buildQaapBrowserProbeScript({
+                    text: 'Account Ready',
+                    urlIncludes: '/signup',
+                    highlight: true,
+                })) as { ok: boolean };
+                expect(okProbe.ok).to.equal(true);
+
+                const absentProbe = dom.window.eval(buildQaapBrowserProbeScript({
+                    text: 'Error 500',
+                    absent: true,
+                })) as { ok: boolean };
+                expect(absentProbe.ok).to.equal(true);
+
+                const failProbe = dom.window.eval(buildQaapBrowserProbeScript({
+                    target: 'Nonexistent Button',
+                })) as { ok: boolean; error?: string };
+                expect(failProbe.ok).to.equal(false);
+                expect(failProbe.error).to.include('Nonexistent Button');
             } finally {
                 dom.window.close();
             }

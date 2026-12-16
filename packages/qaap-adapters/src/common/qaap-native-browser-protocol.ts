@@ -87,6 +87,7 @@ export type QaapNativeBrowserInteractAction = 'click' | 'fill' | 'type' | 'press
 export interface QaapNativeBrowserInteractRequest {
     readonly action: QaapNativeBrowserInteractAction;
     readonly baseUrl?: string;
+    readonly target?: string;
     readonly selector?: string;
     readonly text?: string;
     readonly value?: string;
@@ -98,6 +99,59 @@ export interface QaapNativeBrowserInteractRequest {
     readonly screenshot?: boolean;
     readonly viewport?: 'desktop' | 'mobile';
     readonly httpStatus?: number;
+}
+
+export type QaapNativeBrowserFlowStepAction = 'goto' | 'click' | 'fill' | 'type' | 'press' | 'select' | 'hover' | 'scroll' | 'wait' | 'assert';
+
+export interface QaapNativeBrowserFlowStep {
+    readonly op: QaapNativeBrowserFlowStepAction;
+    readonly path?: string;
+    readonly target?: string;
+    readonly selector?: string;
+    readonly text?: string;
+    readonly value?: string;
+    readonly key?: string;
+    readonly x?: number;
+    readonly y?: number;
+    readonly deltaY?: number;
+    readonly urlIncludes?: string;
+    readonly absent?: boolean;
+    readonly timeoutMs?: number;
+    readonly waitMs?: number;
+}
+
+export interface QaapNativeBrowserFlowRequest {
+    readonly steps: readonly QaapNativeBrowserFlowStep[];
+    readonly baseUrl?: string;
+    readonly fast?: boolean;
+    readonly includeSnapshot?: boolean;
+    readonly screenshot?: boolean;
+    readonly viewport?: 'desktop' | 'mobile';
+    readonly httpStatus?: number;
+}
+
+export interface QaapNativeBrowserFlowStepOutcome {
+    readonly index: number;
+    readonly op: QaapNativeBrowserFlowStepAction;
+    readonly ok: boolean;
+    readonly ms: number;
+    readonly matched?: string;
+    readonly error?: string;
+}
+
+export interface QaapNativeBrowserFlowResult {
+    readonly ok: boolean;
+    readonly completedSteps: number;
+    readonly totalSteps: number;
+    readonly durationMs: number;
+    readonly url: string;
+    readonly title?: string;
+    readonly readiness: 'render_ready' | 'failed';
+    readonly steps: readonly QaapNativeBrowserFlowStepOutcome[];
+    readonly issues: readonly string[];
+    readonly snapshot?: QaapNativeBrowserSnapshotResult;
+    readonly image?: { readonly data: string; readonly mimeType: 'image/png' };
+    readonly note: string;
 }
 
 export interface QaapNativeBrowserEvaluateRequest {
@@ -155,6 +209,7 @@ export interface QaapNativeBrowserService extends JsonRpcServer<QaapNativeBrowse
     agentSnapshot?(viewId: string, request: QaapNativeBrowserSnapshotRequest): Promise<QaapNativeBrowserSnapshotResult>;
     agentNavigate?(viewId: string, request: QaapNativeBrowserNavigateRequest): Promise<QaapNativeBrowserSnapshotResult>;
     agentInteract?(viewId: string, request: QaapNativeBrowserInteractRequest): Promise<QaapNativeBrowserSnapshotResult>;
+    agentFlow?(viewId: string, request: QaapNativeBrowserFlowRequest): Promise<QaapNativeBrowserFlowResult>;
     agentEvaluate?(viewId: string, request: QaapNativeBrowserEvaluateRequest): Promise<QaapNativeBrowserEvaluateResult>;
     agentConsole?(viewId: string, request: QaapNativeBrowserConsoleRequest): Promise<QaapNativeBrowserConsoleResult>;
 }

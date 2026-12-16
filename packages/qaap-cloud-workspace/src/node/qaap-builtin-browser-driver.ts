@@ -10,11 +10,13 @@ import {
     describeQaapAgentPreviewAction,
     type QaapAgentPreviewConsoleResult,
     type QaapAgentPreviewEvaluateResult,
+    type QaapAgentPreviewFlowResult,
     type QaapAgentPreviewLiveBrowserOperation,
     type QaapAgentPreviewOperation,
     type QaapAgentPreviewSnapshotResult,
     type QaapPreviewConsoleRequest,
     type QaapPreviewEvaluateRequest,
+    type QaapPreviewFlowRequest,
     type QaapPreviewInteractRequest,
     type QaapPreviewNavigateRequest,
     type QaapPreviewSnapshotRequest,
@@ -31,10 +33,11 @@ import { QaapPreviewPageInspector } from './qaap-preview-page-inspector';
 @injectable()
 export class QaapBuiltinBrowserDriver implements QaapBrowserDriver {
 
-    readonly id = 'qaaq-browser';
-    readonly pluginId = QAAP_BROWSER_PLUGIN_ID;
-    readonly defaultEnabled = true;
-    readonly priority = 0;
+    readonly id: string = 'qaaq-browser';
+    readonly pluginId: string = QAAP_BROWSER_PLUGIN_ID;
+    readonly defaultEnabled: boolean = true;
+    readonly priority: number = 0;
+    readonly supportsFlow: boolean = false;
 
     @inject(QaapPreviewPageInspector)
     protected readonly inspector: QaapPreviewPageInspector;
@@ -88,6 +91,24 @@ export class QaapBuiltinBrowserDriver implements QaapBrowserDriver {
         } catch (error) {
             throw new QaapAgentPreviewError('internal',
                 `Qaap could not perform browser interaction (${request.action}): ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`);
+        }
+    }
+
+    async flow(target: QaapBrowserDriverTarget, request: QaapPreviewFlowRequest): Promise<QaapAgentPreviewFlowResult> {
+        const liveTimeout = Math.min(10_000 + request.steps.length * 4000, 60_000);
+        const live = await this.tryLiveBrowserCommand<QaapAgentPreviewFlowResult>(target, 'flow', request, liveTimeout);
+        if (live) {
+            return live;
+        }
+        const initialGotoPath = request.steps[0]?.op === 'goto' ? request.steps[0].path : undefined;
+        if (target.ownership === 'agent') {
+            this.notifyLiveEnsureOpen(target, 'flow', request, initialGotoPath);
+        }
+        try {
+            return await this.inspector.flow(target.entryKey, target.baseUrl, request, target.httpStatus);
+        } catch (error) {
+            throw new QaapAgentPreviewError('internal',
+                `Qaap could not run preview flow: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`);
         }
     }
 
@@ -146,6 +167,7 @@ export class QaapBuiltinBrowserDriver implements QaapBrowserDriver {
             | QaapPreviewSnapshotRequest
             | QaapPreviewNavigateRequest
             | QaapPreviewInteractRequest
+            | QaapPreviewFlowRequest
             | QaapPreviewEvaluateRequest
             | QaapPreviewConsoleRequest,
         timeoutMs?: number,

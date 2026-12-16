@@ -219,10 +219,12 @@ describe('qaap-delegate-mcp over stdio', function (): void {
             }
         };
         const delegate = Object.keys(protocol.QAAP_AGENT_DELEGATION_TOOLS).sort();
-        const preview = Object.keys(previewProtocol.QAAP_AGENT_PREVIEW_TOOLS).sort();
+        const previewDive = Object.keys(previewProtocol.QAAP_AGENT_PREVIEW_TOOLS).sort();
+        const preview = previewDive.filter(tool => tool !== 'preview_flow');
         const automations = Object.keys(automationsProtocol.QAAP_AGENT_AUTOMATIONS_TOOLS).sort();
         expect(await names({})).to.deep.equal(delegate);
         expect(await names({ QAAP_AGENT_MCP_TOOLSETS: 'preview' })).to.deep.equal(preview);
+        expect(await names({ QAAP_AGENT_MCP_TOOLSETS: 'preview-dive' })).to.deep.equal(previewDive);
         expect(await names({ QAAP_AGENT_MCP_TOOLSETS: 'automations' })).to.deep.equal(automations);
         expect(await names({ QAAP_AGENT_MCP_TOOLSETS: 'delegate,preview,automations' })).to.deep.equal([...delegate, ...preview, ...automations].sort());
     });
@@ -247,7 +249,7 @@ describe('qaap-delegate-mcp over stdio', function (): void {
     });
 
     it('forwards preview tools to the preview routes, refuses tools of an unlisted toolset, and returns screenshots as images', async () => {
-        const shim = startQaapDelegateShim(configuredEnv({ QAAP_AGENT_MCP_TOOLSETS: 'preview' }));
+        const shim = startQaapDelegateShim(configuredEnv({ QAAP_AGENT_MCP_TOOLSETS: 'preview-dive' }));
         try {
             for (const [name, route] of Object.entries(previewProtocol.QAAP_AGENT_PREVIEW_ROUTES)) {
                 handler = respondJson(200, { status: 'ready' });
@@ -304,7 +306,7 @@ describe('qaap-delegate-mcp over stdio', function (): void {
             }
         };
         const office = Object.keys(officeProtocol.QAAP_AGENT_OFFICE_TOOLS).sort();
-        const preview = Object.keys(previewProtocol.QAAP_AGENT_PREVIEW_TOOLS).sort();
+        const preview = Object.keys(previewProtocol.QAAP_AGENT_PREVIEW_TOOLS).filter(tool => tool !== 'preview_flow').sort();
         expect(await names({ QAAP_AGENT_MCP_TOOLSETS: 'preview,office' })).to.deep.equal([...preview, ...office].sort());
         const shim = startQaapDelegateShim(configuredEnv({ QAAP_AGENT_MCP_TOOLSETS: 'preview' }));
         try {

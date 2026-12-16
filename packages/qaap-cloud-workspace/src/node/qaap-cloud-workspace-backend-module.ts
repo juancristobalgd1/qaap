@@ -49,7 +49,7 @@ import {
     QaapBrowserDriverRegistry,
 } from './qaap-browser-driver';
 import { QaapBuiltinBrowserDriver } from './qaap-builtin-browser-driver';
-import { QaapFreefallBrowserDriver } from './qaap-freefall-browser-driver';
+import { QaapDiveBrowserDriver } from './qaap-dive-browser-driver';
 import { QaapPreviewPageInspector } from './qaap-preview-page-inspector';
 import { QaapAgentDelegationService } from './qaap-agent-delegation-service';
 import { QaapAgentHookConfigLoader } from './qaap-agent-hook-config-loader';
@@ -553,8 +553,8 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
     bindRootContributionProvider(bind, QaapBrowserDriver);
     bind(QaapBuiltinBrowserDriver).toSelf().inSingletonScope();
     bind(QaapBrowserDriver).toService(QaapBuiltinBrowserDriver);
-    bind(QaapFreefallBrowserDriver).toSelf().inSingletonScope();
-    bind(QaapBrowserDriver).toService(QaapFreefallBrowserDriver);
+    bind(QaapDiveBrowserDriver).toSelf().inSingletonScope();
+    bind(QaapBrowserDriver).toService(QaapDiveBrowserDriver);
     bind(QaapBrowserDriverRegistry).toSelf().inSingletonScope();
     bind(QaapAgentPreviewService).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapAgentPreviewService);

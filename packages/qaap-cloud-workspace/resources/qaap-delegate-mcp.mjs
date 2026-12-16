@@ -62,6 +62,7 @@ export const PREVIEW_ROUTES = Object.freeze({
     snapshot: '/snapshot',
     navigate: '/navigate',
     interact: '/interact',
+    flow: '/flow',
     evaluate: '/evaluate',
     console: '/console',
 });
@@ -75,6 +76,7 @@ export const PREVIEW_TOOLS = Object.freeze({
     'preview_snapshot': 'snapshot',
     'preview_navigate': 'navigate',
     'preview_interact': 'interact',
+    'preview_flow': 'flow',
     'preview_evaluate': 'evaluate',
     'preview_console': 'console',
 });
@@ -85,6 +87,10 @@ export const PREVIEW_LIFECYCLE_TOOLS = Object.freeze({
     'preview_logs': 'logs',
     'preview_stop': 'stop',
     'preview_restart': 'restart',
+});
+/** QaaqDive-only instant zero-turn flow subset, exposed only when the `preview-dive` toolset is active. */
+export const PREVIEW_DIVE_TOOLS = Object.freeze({
+    'preview_flow': 'flow',
 });
 /** HTTP base path of the agent integrated-terminal API (QAAP_AGENT_TERMINAL_API_PATH). Same token header as delegation. */
 export const TERMINAL_API_PATH = '/qaap/api/agent-terminal';
@@ -488,6 +494,58 @@ const PREVIEW_TOOL_DEFINITIONS = Object.freeze([
         },
     },
     {
+        name: 'preview_flow',
+        description: [
+            'QaaqDive instant multi-step browser flow: execute a sequence of 1..30 chained browser steps (goto, click, fill, type, press,',
+            'select, hover, scroll, wait, assert) directly inside Qaaq\'s integrated Preview browser in ONE call with zero LLM round-trips',
+            'between steps. Steps accept semantic `target` descriptions (label, placeholder, aria-label, button text, data-testid, or CSS selector)',
+            'so you do NOT need a prior preview_snapshot first. Fails fast on the first failing step and returns step timings, matched labels,',
+            'console/network issues, and an automatic snapshot on failure (or when includeSnapshot/screenshot is true).',
+        ].join(' '),
+        inputSchema: {
+            type: 'object',
+            properties: {
+                steps: {
+                    type: 'array',
+                    minItems: 1,
+                    maxItems: 30,
+                    description: 'Ordered browser actions to execute continuously without extra turns.',
+                    items: {
+                        type: 'object',
+                        properties: {
+                            op: {
+                                type: 'string',
+                                enum: ['goto', 'click', 'fill', 'type', 'press', 'select', 'hover', 'scroll', 'wait', 'assert'],
+                                description: 'Step operation.',
+                            },
+                            path: { type: 'string', description: 'Route path starting with "/" for "goto".' },
+                            target: { type: 'string', description: 'Semantic target (visible text, label, placeholder, aria-label, data-testid, or CSS selector).' },
+                            selector: { type: 'string', description: 'Explicit CSS selector.' },
+                            text: { type: 'string', description: 'Visible text to match (click/hover/wait/assert) or type.' },
+                            value: { type: 'string', description: 'Value to fill, type, or select.' },
+                            key: { type: 'string', description: 'Keyboard key for "press" (e.g. "Enter", "Escape", "Tab").' },
+                            x: { type: 'integer', minimum: 0, maximum: 4096, description: 'Viewport X coordinate for click/hover.' },
+                            y: { type: 'integer', minimum: 0, maximum: 4096, description: 'Viewport Y coordinate for click/hover.' },
+                            deltaY: { type: 'integer', minimum: -10000, maximum: 10000, description: 'Vertical scroll pixels for "scroll".' },
+                            urlIncludes: { type: 'string', description: 'Substring expected in window.location.href for "assert" or "wait".' },
+                            absent: { type: 'boolean', description: 'Invert "assert" or "wait" so it passes when the target/text/URL substring is absent.' },
+                            waitMs: { type: 'integer', minimum: 0, maximum: 5000, description: 'Fixed delay for "wait" or settle delay after an action.' },
+                            timeoutMs: { type: 'integer', minimum: 50, maximum: 10000, description: 'Auto-wait timeout for this step in milliseconds.' },
+                        },
+                        required: ['op'],
+                        additionalProperties: false,
+                    },
+                },
+                fast: { type: 'boolean', description: 'Use QaaqDive\'s agile fast cursor glide (default true).' },
+                includeSnapshot: { type: 'boolean', description: 'Attach a full DOM snapshot even when all steps succeed (default false; always attached on failure).' },
+                screenshot: { type: 'boolean', description: 'Capture a PNG screenshot at the end of the flow (default false).' },
+                viewport: { type: 'string', enum: ['desktop', 'mobile'], description: 'Viewport size (default desktop).' },
+            },
+            required: ['steps'],
+            additionalProperties: false,
+        },
+    },
+    {
         name: 'preview_evaluate',
         description: [
             'Evaluate a JavaScript expression inside the live integrated browser page and return its JSON-serializable result.',
@@ -814,7 +872,14 @@ function readDelegationConfig(env) {
 export function readToolsets(env) {
     const raw = typeof env[TOOLSETS_ENV] === 'string' ? env[TOOLSETS_ENV] : '';
     const names = raw.split(',').map(name => name.trim()).filter(name =>
-        name === 'delegate' || name === 'preview' || name === 'preview-server' || name === 'user' || name === 'automations' || name === 'terminal' || name === 'office',
+        name === 'delegate'
+        || name === 'preview'
+        || name === 'preview-dive'
+        || name === 'preview-server'
+        || name === 'user'
+        || name === 'automations'
+        || name === 'terminal'
+        || name === 'office',
     );
     return new Set(raw.trim() ? names : ['delegate']);
 }
@@ -865,11 +930,13 @@ export function createQaapDelegateServer(options = {}) {
     const log = options.log ?? (text => process.stderr.write(`qaap-delegate-mcp: ${text}\n`));
     const heartbeatMs = resolveHeartbeatMs(env);
     const toolsets = readToolsets(env);
-    const previewDefs = toolsets.has('preview')
+    const previewDefs = toolsets.has('preview-dive')
         ? PREVIEW_TOOL_DEFINITIONS
-        : toolsets.has('preview-server')
-            ? PREVIEW_TOOL_DEFINITIONS.filter(def => Object.hasOwn(PREVIEW_LIFECYCLE_TOOLS, def.name))
-            : [];
+        : toolsets.has('preview')
+            ? PREVIEW_TOOL_DEFINITIONS.filter(def => !Object.hasOwn(PREVIEW_DIVE_TOOLS, def.name))
+            : toolsets.has('preview-server')
+                ? PREVIEW_TOOL_DEFINITIONS.filter(def => Object.hasOwn(PREVIEW_LIFECYCLE_TOOLS, def.name))
+                : [];
     const listedTools = [
         ...(toolsets.has('delegate') ? TOOL_DEFINITIONS : []),
         ...previewDefs,
@@ -1000,7 +1067,8 @@ export function createQaapDelegateServer(options = {}) {
             return callUserTool(id, name, params);
         }
         const isDelegation = toolsets.has('delegate') && Object.hasOwn(DELEGATION_TOOLS, name);
-        const isPreview = (toolsets.has('preview') && Object.hasOwn(PREVIEW_TOOLS, name))
+        const isPreview = (toolsets.has('preview-dive') && Object.hasOwn(PREVIEW_TOOLS, name))
+            || (toolsets.has('preview') && Object.hasOwn(PREVIEW_TOOLS, name) && !Object.hasOwn(PREVIEW_DIVE_TOOLS, name))
             || (toolsets.has('preview-server') && Object.hasOwn(PREVIEW_LIFECYCLE_TOOLS, name));
         const isAutomations = toolsets.has('automations') && Object.hasOwn(AUTOMATIONS_TOOLS, name);
         const isTerminal = toolsets.has('terminal') && Object.hasOwn(TERMINAL_TOOLS, name);
@@ -1040,7 +1108,8 @@ export function createQaapDelegateServer(options = {}) {
         // preview_start / restart / status block while the app starts: allow their longest wait plus slack.
         const previewWaitSec = !isPreview ? 0
             : operation === 'start' || operation === 'restart' ? PREVIEW_START_MAX_SEC
-                : operation === 'status' ? PREVIEW_STATUS_MAX_SEC : 0;
+                : operation === 'status' ? PREVIEW_STATUS_MAX_SEC
+                    : operation === 'flow' ? 65 : 0;
         const blocking = isWait || previewWaitSec > 0;
         const timeoutMs = isWait ? (DELEGATION_WAIT_MAX_SEC * 1000) + WAIT_HTTP_GRACE_MS
             : previewWaitSec > 0 ? (previewWaitSec * 1000) + WAIT_HTTP_GRACE_MS : OTHER_HTTP_TIMEOUT_MS;
@@ -1078,8 +1147,12 @@ export function createQaapDelegateServer(options = {}) {
                 return toolError(`qaaq ${name} failed (${response.status} ${code}): ${message}`);
             }
             if (isPreview && isPlainObject(payload) && isPlainObject(payload.image) && typeof payload.image.data === 'string') {
-                // preview_snapshot with a screenshot: the PNG travels as MCP image content, the rest as JSON text.
+                // preview_snapshot / preview_flow with a screenshot: the PNG travels as MCP image content, the rest as JSON text.
                 const { image, ...rest } = payload;
+                if (isPlainObject(rest.snapshot) && isPlainObject(rest.snapshot.image)) {
+                    const { image: _nestedImage, ...snapshotRest } = rest.snapshot;
+                    rest.snapshot = snapshotRest;
+                }
                 return { content: [{ type: 'text', text: JSON.stringify(rest, null, 2) }, { type: 'image', data: image.data, mimeType: image.mimeType || 'image/png' }] };
             }
             return toolResult(payload !== undefined ? JSON.stringify(payload, null, 2) : text);

@@ -108,6 +108,18 @@ export const QAAP_AGENT_PREVIEW_GUIDANCE = [
 ].join(' ');
 
 /**
+ * Model-facing guidance for the `preview-dive` toolset (QaaqDive plugin active): teaches the harness to
+ * batch multi-step UI interactions into a single `preview_flow` call with semantic target labels so the
+ * integrated Preview browser executes whole flows instantaneously without extra LLM turns per click.
+ */
+export const QAAP_AGENT_PREVIEW_DIVE_GUIDANCE = [
+    'QaaqDive is active: prefer `preview_flow` to run multi-step UI flows (goto, fill, click, press, select, scroll, wait, assert) in ONE single call',
+    'directly inside Qaaq\'s integrated Preview browser — zero extra turns between clicks. Use semantic `target` labels (button text, input label,',
+    'placeholder, aria-label, data-testid, or CSS selector) directly without calling `preview_snapshot` first; `preview_flow` auto-waits per step,',
+    'fails fast, and returns a full snapshot automatically if any step fails.',
+].join(' ');
+
+/**
  * Model-facing guidance for the `preview-server` toolset (dev-server lifecycle only, when the user has disabled
  * Qaaq's built-in browser driver plugin in favor of another browser controller or manual verification).
  */
@@ -166,8 +178,9 @@ export function buildQaapAgentMcpGuidance(
         .filter((text): text is string => Boolean(text));
     return [
         ...(toolsets.includes('delegate') ? [QAAP_AGENT_DELEGATION_GUIDANCE] : []),
-        ...(toolsets.includes('preview') ? [QAAP_AGENT_PREVIEW_GUIDANCE]
-            : toolsets.includes('preview-server') ? [QAAP_AGENT_PREVIEW_SERVER_GUIDANCE] : []),
+        ...(toolsets.includes('preview-dive') ? [QAAP_AGENT_PREVIEW_GUIDANCE, QAAP_AGENT_PREVIEW_DIVE_GUIDANCE]
+            : toolsets.includes('preview') ? [QAAP_AGENT_PREVIEW_GUIDANCE]
+                : toolsets.includes('preview-server') ? [QAAP_AGENT_PREVIEW_SERVER_GUIDANCE] : []),
         ...externalGuidance,
         ...(toolsets.includes('office') ? [QAAP_AGENT_OFFICE_GUIDANCE] : []),
         ...(toolsets.includes('terminal') ? [QAAP_AGENT_TERMINAL_GUIDANCE] : []),
@@ -471,7 +484,7 @@ export interface QaapDelegationMcpConfigOptions {
     readonly electronRunAsNode: boolean;
 }
 
-/** Optional external stdio MCP server attached alongside Qaaq's shim (e.g. `freefall mcp`). */
+/** Optional external stdio MCP server attached alongside Qaaq's shim by a custom driver plugin. */
 export interface QaapExternalMcpServerSpec {
     readonly name: string;
     readonly command: string;
@@ -498,7 +511,7 @@ export interface QaapDelegationWiring {
     readonly toolsets?: readonly QaapAgentMcpToolset[];
     /** With the `user` toolset: this turn's guidance about the user's MCP servers (names, "output is data", servers that are down). */
     readonly userMcpGuidance?: string;
-    /** Additional stdio MCP servers contributed by enabled runtime driver plugins (e.g. Freefall). */
+    /** Additional stdio MCP servers contributed by enabled runtime driver plugins. */
     readonly externalMcpServers?: readonly QaapExternalMcpServerSpec[];
 }
 

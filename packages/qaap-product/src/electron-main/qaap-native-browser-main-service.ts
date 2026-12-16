@@ -18,6 +18,9 @@ import {
     type QaapNativeBrowserEnsureOptions,
     type QaapNativeBrowserEvaluateRequest,
     type QaapNativeBrowserEvaluateResult,
+    type QaapNativeBrowserFlowRequest,
+    type QaapNativeBrowserFlowResult,
+    type QaapNativeBrowserFlowStepOutcome,
     type QaapNativeBrowserInteractRequest,
     type QaapNativeBrowserNavigateRequest,
     type QaapNativeBrowserService,
@@ -32,6 +35,7 @@ import {
     buildQaapBrowserEvaluateScript,
     buildQaapBrowserInteractScript,
     buildQaapBrowserPageReadScript,
+    buildQaapBrowserProbeScript,
     resolveQaapPreviewRouteUrl,
     type QaapBrowserPageReadPayload,
     type QaapBrowserPreparedTarget,
@@ -695,6 +699,7 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
         wc: WebContents,
         script: string,
         maxWaitMs: number = 2400,
+        pollIntervalMs: number = 150,
     ): Promise<QaapBrowserPreparedTarget> {
         const deadline = Date.now() + maxWaitMs;
         let last: QaapBrowserPreparedTarget = { ok: false, error: 'Target element not found.' };
@@ -703,7 +708,7 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
             if (last?.ok || Date.now() >= deadline) {
                 return last;
             }
-            await this.sleep(150);
+            await this.sleep(pollIntervalMs);
         }
     }
 
@@ -725,11 +730,12 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
         }
 
         if (request.action === 'press') {
-            if (request.selector || request.text) {
+            if (request.selector || request.target || request.text) {
                 const prepared = await this.runInteractScriptWithAutoWait(
                     wc,
                     buildQaapBrowserInteractScript({
                         action: 'click',
+                        target: request.target,
                         selector: request.selector,
                         text: request.text,
                         performClickInDom: true,
@@ -745,6 +751,7 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
                 wc,
                 buildQaapBrowserInteractScript({
                     action: request.action,
+                    target: request.target,
                     selector: request.selector,
                     text: request.text,
                     value: request.value,
@@ -782,6 +789,240 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
             screenshot: request.screenshot,
             issueStartIndex: startIdx,
         });
+    }
+
+    async agentFlow(viewId: string, request: QaapNativeBrowserFlowRequest): Promise<QaapNativeBrowserFlowResult> {
+        const entry = this.requireLiveView(viewId);
+        const wc = entry.view.webContents;
+        await this.ensureViewLoaded(entry, request.baseUrl);
+        const startIdx = entry.consoleEntries.length;
+        const flowStartedAt = Date.now();
+        const fast = request.fast !== false;
+        const steps: QaapNativeBrowserFlowStepOutcome[] = [];
+        let ok = true;
+
+        for (let i = 0; i < request.steps.length; i++) {
+            const step = request.steps[i];
+            const stepStartedAt = Date.now();
+            try {
+                if (step.op === 'goto') {
+                    const base = request.baseUrl || wc.getURL() || entry.url;
+                    const targetUrl = resolveQaapPreviewRouteUrl(base, step.path ?? '/');
+                    if (!isAllowedQaapNativeBrowserUrl(targetUrl, entry.shellOrigin)) {
+                        throw new Error(`Navigation target "${targetUrl}" is not allowed.`);
+                    }
+                    this.setViewAgentAura(wc, true);
+                    if (targetUrl !== wc.getURL()) {
+                        await this.navigate(viewId, targetUrl);
+                    }
+                    await this.waitForViewReady(entry, step.timeoutMs ?? 8000);
+                    this.setViewAgentAura(wc, true);
+                    steps.push({
+                        index: i,
+                        op: step.op,
+                        ok: true,
+                        ms: Date.now() - stepStartedAt,
+                        matched: targetUrl,
+                    });
+                } else if (step.op === 'wait') {
+                    this.setViewAgentAura(wc, true);
+                    if (step.target || step.selector || step.text || step.urlIncludes) {
+                        const probe = await this.runInteractScriptWithAutoWait(
+                            wc,
+                            buildQaapBrowserProbeScript({
+                                target: step.target,
+                                selector: step.selector,
+                                text: step.text,
+                                urlIncludes: step.urlIncludes,
+                                absent: step.absent,
+                                highlight: false,
+                            }),
+                            step.timeoutMs ?? 2500,
+                            50,
+                        );
+                        if (!probe?.ok) {
+                            throw new Error(probe?.error ?? 'Wait condition timed out.');
+                        }
+                        steps.push({
+                            index: i,
+                            op: step.op,
+                            ok: true,
+                            ms: Date.now() - stepStartedAt,
+                            ...(probe.label ? { matched: probe.label } : {}),
+                        });
+                    } else {
+                        const ms = Math.min(Math.max(0, step.waitMs ?? 300), MAX_WAIT_MS);
+                        await this.sleep(ms);
+                        steps.push({
+                            index: i,
+                            op: step.op,
+                            ok: true,
+                            ms: Date.now() - stepStartedAt,
+                        });
+                    }
+                } else if (step.op === 'assert') {
+                    const probe = await this.runInteractScriptWithAutoWait(
+                        wc,
+                        buildQaapBrowserProbeScript({
+                            target: step.target,
+                            selector: step.selector,
+                            text: step.text,
+                            urlIncludes: step.urlIncludes,
+                            absent: step.absent,
+                            highlight: true,
+                        }),
+                        step.timeoutMs ?? 1500,
+                        50,
+                    );
+                    if (!probe?.ok) {
+                        throw new Error(probe?.error ?? 'Assertion failed.');
+                    }
+                    steps.push({
+                        index: i,
+                        op: step.op,
+                        ok: true,
+                        ms: Date.now() - stepStartedAt,
+                        ...(probe.label ? { matched: probe.label } : {}),
+                    });
+                } else if (step.op === 'press') {
+                    let matchedLabel: string | undefined;
+                    if (step.target || step.selector || step.text) {
+                        const prepared = await this.runInteractScriptWithAutoWait(
+                            wc,
+                            buildQaapBrowserInteractScript({
+                                action: 'click',
+                                target: step.target,
+                                selector: step.selector,
+                                text: step.text,
+                                performClickInDom: true,
+                                fast,
+                            }),
+                            step.timeoutMs ?? 2000,
+                            50,
+                        );
+                        if (!prepared?.ok) {
+                            throw new Error(prepared?.error ?? 'Target element not found for press.');
+                        }
+                        matchedLabel = prepared.label;
+                    }
+                    this.dispatchNativeKeyPress(wc, step.key ?? 'Enter');
+                    await this.sleep(fast ? 30 : 80);
+                    steps.push({
+                        index: i,
+                        op: step.op,
+                        ok: true,
+                        ms: Date.now() - stepStartedAt,
+                        matched: matchedLabel || (step.key ?? 'Enter'),
+                    });
+                } else {
+                    const prepared = await this.runInteractScriptWithAutoWait(
+                        wc,
+                        buildQaapBrowserInteractScript({
+                            action: step.op,
+                            target: step.target,
+                            selector: step.selector,
+                            text: step.text,
+                            value: step.value,
+                            x: step.x,
+                            y: step.y,
+                            deltaY: step.deltaY,
+                            performClickInDom: false,
+                            fast,
+                        }),
+                        step.timeoutMs ?? 2000,
+                        50,
+                    );
+                    if (!prepared?.ok) {
+                        throw new Error(prepared?.error ?? `Could not perform ${step.op}.`);
+                    }
+                    if (!prepared.performedInDom) {
+                        if (step.op === 'click' && prepared.cx !== undefined && prepared.cy !== undefined) {
+                            const x = Math.round(prepared.cx);
+                            const y = Math.round(prepared.cy);
+                            wc.sendInputEvent({ type: 'mouseMove', x, y });
+                            wc.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
+                            wc.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
+                        } else if (step.op === 'hover' && prepared.cx !== undefined && prepared.cy !== undefined) {
+                            wc.sendInputEvent({ type: 'mouseMove', x: Math.round(prepared.cx), y: Math.round(prepared.cy) });
+                        } else if (step.op === 'type') {
+                            await wc.insertText(step.value ?? step.text ?? '');
+                        }
+                    }
+                    if (step.op === 'click') {
+                        await this.waitForViewReady(entry, 2500);
+                    }
+                    if (step.waitMs && step.waitMs > 0) {
+                        await this.sleep(Math.min(step.waitMs, MAX_WAIT_MS));
+                    } else if (fast) {
+                        await this.sleep(24);
+                    }
+                    steps.push({
+                        index: i,
+                        op: step.op,
+                        ok: true,
+                        ms: Date.now() - stepStartedAt,
+                        ...(prepared.label ? { matched: prepared.label } : {}),
+                    });
+                }
+            } catch (error) {
+                ok = false;
+                steps.push({
+                    index: i,
+                    op: step.op,
+                    ok: false,
+                    ms: Date.now() - stepStartedAt,
+                    error: error instanceof Error ? error.message : String(error),
+                });
+                break;
+            }
+        }
+
+        const durationMs = Date.now() - flowStartedAt;
+        const recentErrors = entry.consoleEntries
+            .slice(startIdx)
+            .filter(item => item.kind === 'error' || item.kind === 'network')
+            .slice(-15)
+            .map(item => item.text);
+        const needSnapshot = !ok || request.includeSnapshot === true || request.screenshot === true;
+        let snapshot: QaapNativeBrowserSnapshotResult | undefined;
+        let currentUrl = wc.getURL() || entry.url;
+        let title = entry.title;
+        if (needSnapshot) {
+            snapshot = await this.readViewSnapshot(entry, {
+                httpStatus: request.httpStatus,
+                screenshot: request.screenshot,
+                issueStartIndex: startIdx,
+            });
+            currentUrl = snapshot.url;
+            title = snapshot.title ?? title;
+        } else {
+            const pageMeta = await wc.executeJavaScript('({ url: window.location.href, title: document.title || "" })', true)
+                .catch(() => undefined) as { readonly url?: string; readonly title?: string } | undefined;
+            if (pageMeta?.url) {
+                currentUrl = pageMeta.url;
+            }
+            if (pageMeta?.title) {
+                title = pageMeta.title;
+            }
+        }
+
+        const completedSteps = steps.filter(item => item.ok).length;
+        const readiness: QaapNativeBrowserFlowResult['readiness'] = (!ok || recentErrors.length > 0) ? 'failed' : 'render_ready';
+
+        return {
+            ok,
+            completedSteps,
+            totalSteps: request.steps.length,
+            durationMs,
+            url: currentUrl,
+            ...(title ? { title } : {}),
+            readiness,
+            steps,
+            issues: recentErrors,
+            ...(snapshot ? { snapshot } : {}),
+            ...(snapshot?.image ? { image: snapshot.image } : {}),
+            note: QAAP_BROWSER_AGENT_UNTRUSTED_NOTE,
+        };
     }
 
     protected dispatchNativeKeyPress(wc: WebContents, rawKey: string): void {

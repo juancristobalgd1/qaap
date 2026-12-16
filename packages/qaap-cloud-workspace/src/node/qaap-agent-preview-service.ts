@@ -20,6 +20,7 @@ import {
     type QaapAgentPreviewEvaluateResult,
     type QaapAgentPreviewFailure,
     type QaapAgentPreviewFailureKind,
+    type QaapAgentPreviewFlowResult,
     type QaapAgentPreviewLogsResult,
     type QaapAgentPreviewOperation,
     type QaapAgentPreviewSnapshotResult,
@@ -27,6 +28,7 @@ import {
     type QaapAgentPreviewStatus,
     type QaapPreviewConsoleRequest,
     type QaapPreviewEvaluateRequest,
+    type QaapPreviewFlowRequest,
     type QaapPreviewInteractRequest,
     type QaapPreviewLogsRequest,
     type QaapPreviewNavigateRequest,
@@ -441,6 +443,18 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
         const driver = this.resolveBrowserDriver(caller);
         const { entry, baseUrl } = await this.requireReadyPreviewForBrowser(caller);
         return driver.interact(this.browserDriverTargetFor(caller, entry, baseUrl), request);
+    }
+
+    async flow(caller: QaapAgentPreviewCaller, request: QaapPreviewFlowRequest): Promise<QaapAgentPreviewFlowResult> {
+        const driver = this.resolveBrowserDriver(caller);
+        if (!driver.supportsFlow || !driver.flow) {
+            throw new QaapAgentPreviewError(
+                'disabled',
+                'Instant multi-step flows require the QaaqDive plugin. Enable QaaqDive in Plugins.',
+            );
+        }
+        const { entry, baseUrl } = await this.requireReadyPreviewForBrowser(caller);
+        return driver.flow(this.browserDriverTargetFor(caller, entry, baseUrl), request);
     }
 
     async evaluate(caller: QaapAgentPreviewCaller, request: QaapPreviewEvaluateRequest): Promise<QaapAgentPreviewEvaluateResult> {

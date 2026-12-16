@@ -89,7 +89,7 @@ export interface QaapCodexDelegationMcp {
     readonly instructions: string;
     /** Toolsets the shim lists (`QAAP_AGENT_MCP_TOOLSETS`, not a secret, so it is written to the overlay); absent: delegate. */
     readonly toolsets?: readonly string[];
-    /** Additional stdio MCP servers supplied by enabled Qaap plugins (e.g. Freefall browser driver). */
+    /** Additional stdio MCP servers supplied by enabled Qaap plugins. */
     readonly externalMcpServers?: readonly { readonly name: string; readonly command: string; readonly args: readonly string[] }[];
 }
 

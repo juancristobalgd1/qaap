@@ -8,15 +8,24 @@ import {
     QAAP_AGENT_PREVIEW_UNTRUSTED_NOTE,
     type QaapAgentPreviewConsoleResult,
     type QaapAgentPreviewEvaluateResult,
+    type QaapAgentPreviewFlowResult,
     type QaapAgentPreviewSnapshotResult,
     type QaapPreviewConsoleEntry,
     type QaapPreviewConsoleRequest,
     type QaapPreviewEvaluateRequest,
+    type QaapPreviewFlowRequest,
+    type QaapPreviewFlowStepOutcome,
     type QaapPreviewInteractRequest,
     type QaapPreviewInteractiveElement,
     type QaapPreviewNavigateRequest,
     type QaapPreviewSnapshotRequest,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
+import {
+    buildQaapBrowserInteractScript,
+    buildQaapBrowserProbeScript,
+    resolveQaapPreviewRouteUrl,
+    type QaapBrowserPreparedTarget,
+} from '@theia/qaap-adapters/lib/common/qaap-browser-agent-scripts';
 import {
     inspectQaapHeadlessPage,
     loadPlaywrightCore,
@@ -136,6 +145,15 @@ export class QaapPreviewPageInspector {
         request: QaapPreviewEvaluateRequest,
     ): Promise<QaapAgentPreviewEvaluateResult> {
         return this.enqueue(() => this.doEvaluate(sessionKey, baseUrl, request));
+    }
+
+    flow(
+        sessionKey: string,
+        baseUrl: string,
+        request: QaapPreviewFlowRequest,
+        httpStatus?: number,
+    ): Promise<QaapAgentPreviewFlowResult> {
+        return this.enqueue(() => this.doFlow(sessionKey, baseUrl, request, httpStatus));
     }
 
     console(sessionKey: string, request: QaapPreviewConsoleRequest): Promise<QaapAgentPreviewConsoleResult> {
@@ -515,6 +533,227 @@ export class QaapPreviewPageInspector {
             url: String(session.page.url?.() ?? session.origin),
             value: serialized,
             errors,
+            note: QAAP_AGENT_PREVIEW_UNTRUSTED_NOTE,
+        };
+    }
+
+    protected async runPlaywrightScriptWithAutoWait(
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        page: any,
+        script: string,
+        maxWaitMs: number = 2000,
+    ): Promise<QaapBrowserPreparedTarget> {
+        const deadline = Date.now() + maxWaitMs;
+        let last: QaapBrowserPreparedTarget = { ok: false, error: 'Target element not found.' };
+        while (true) {
+            last = await page.evaluate(script) as QaapBrowserPreparedTarget;
+            if (last?.ok || Date.now() >= deadline) {
+                return last;
+            }
+            await page.waitForTimeout(50);
+        }
+    }
+
+    protected async doFlow(
+        sessionKey: string,
+        baseUrl: string,
+        request: QaapPreviewFlowRequest,
+        httpStatus?: number,
+    ): Promise<QaapAgentPreviewFlowResult> {
+        const hadSession = this.sessions.has(sessionKey);
+        const session = await this.ensureLiveSession(sessionKey, baseUrl, request.viewport);
+        const startIdx = hadSession ? session.consoleEntries.length : 0;
+        const { page } = session;
+        const fast = request.fast !== false;
+        const flowStartedAt = Date.now();
+        const steps: QaapPreviewFlowStepOutcome[] = [];
+        let ok = true;
+
+        for (let i = 0; i < request.steps.length; i++) {
+            const step = request.steps[i];
+            const stepStartedAt = Date.now();
+            try {
+                if (step.op === 'goto') {
+                    const targetUrl = resolveQaapPreviewRouteUrl(baseUrl, step.path ?? '/');
+                    if (String(page.url?.() ?? '') !== targetUrl) {
+                        await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: step.timeoutMs ?? 15_000 });
+                    }
+                    await page.waitForTimeout(fast ? 60 : 180);
+                    steps.push({
+                        index: i,
+                        op: step.op,
+                        ok: true,
+                        ms: Date.now() - stepStartedAt,
+                        matched: targetUrl,
+                    });
+                } else if (step.op === 'wait') {
+                    if (step.target || step.selector || step.text || step.urlIncludes) {
+                        const probe = await this.runPlaywrightScriptWithAutoWait(
+                            page,
+                            buildQaapBrowserProbeScript({
+                                target: step.target,
+                                selector: step.selector,
+                                text: step.text,
+                                urlIncludes: step.urlIncludes,
+                                absent: step.absent,
+                                highlight: false,
+                            }),
+                            step.timeoutMs ?? 2500,
+                        );
+                        if (!probe?.ok) {
+                            throw new Error(probe?.error ?? 'Wait condition timed out.');
+                        }
+                        steps.push({
+                            index: i,
+                            op: step.op,
+                            ok: true,
+                            ms: Date.now() - stepStartedAt,
+                            ...(probe.label ? { matched: probe.label } : {}),
+                        });
+                    } else {
+                        await page.waitForTimeout(Math.min(Math.max(0, step.waitMs ?? 300), 5000));
+                        steps.push({
+                            index: i,
+                            op: step.op,
+                            ok: true,
+                            ms: Date.now() - stepStartedAt,
+                        });
+                    }
+                } else if (step.op === 'assert') {
+                    const probe = await this.runPlaywrightScriptWithAutoWait(
+                        page,
+                        buildQaapBrowserProbeScript({
+                            target: step.target,
+                            selector: step.selector,
+                            text: step.text,
+                            urlIncludes: step.urlIncludes,
+                            absent: step.absent,
+                            highlight: false,
+                        }),
+                        step.timeoutMs ?? 1500,
+                    );
+                    if (!probe?.ok) {
+                        throw new Error(probe?.error ?? 'Assertion failed.');
+                    }
+                    steps.push({
+                        index: i,
+                        op: step.op,
+                        ok: true,
+                        ms: Date.now() - stepStartedAt,
+                        ...(probe.label ? { matched: probe.label } : {}),
+                    });
+                } else if (step.op === 'press') {
+                    let matchedLabel: string | undefined;
+                    if (step.target || step.selector || step.text) {
+                        const prepared = await this.runPlaywrightScriptWithAutoWait(
+                            page,
+                            buildQaapBrowserInteractScript({
+                                action: 'click',
+                                target: step.target,
+                                selector: step.selector,
+                                text: step.text,
+                                performClickInDom: true,
+                                fast,
+                            }),
+                            step.timeoutMs ?? 2000,
+                        );
+                        if (!prepared?.ok) {
+                            throw new Error(prepared?.error ?? 'Target element not found for press.');
+                        }
+                        matchedLabel = prepared.label;
+                    }
+                    await page.keyboard.press(step.key ?? 'Enter');
+                    await page.waitForTimeout(fast ? 30 : 80);
+                    steps.push({
+                        index: i,
+                        op: step.op,
+                        ok: true,
+                        ms: Date.now() - stepStartedAt,
+                        matched: matchedLabel || (step.key ?? 'Enter'),
+                    });
+                } else {
+                    const prepared = await this.runPlaywrightScriptWithAutoWait(
+                        page,
+                        buildQaapBrowserInteractScript({
+                            action: step.op,
+                            target: step.target,
+                            selector: step.selector,
+                            text: step.text,
+                            value: step.value,
+                            x: step.x,
+                            y: step.y,
+                            deltaY: step.deltaY,
+                            performClickInDom: true,
+                            fast,
+                        }),
+                        step.timeoutMs ?? 2000,
+                    );
+                    if (!prepared?.ok) {
+                        throw new Error(prepared?.error ?? `Could not perform ${step.op}.`);
+                    }
+                    if (step.waitMs && step.waitMs > 0) {
+                        await page.waitForTimeout(Math.min(step.waitMs, 5000));
+                    } else if (fast) {
+                        await page.waitForTimeout(24);
+                    }
+                    steps.push({
+                        index: i,
+                        op: step.op,
+                        ok: true,
+                        ms: Date.now() - stepStartedAt,
+                        ...(prepared.label ? { matched: prepared.label } : {}),
+                    });
+                }
+            } catch (error) {
+                ok = false;
+                steps.push({
+                    index: i,
+                    op: step.op,
+                    ok: false,
+                    ms: Date.now() - stepStartedAt,
+                    error: error instanceof Error ? error.message : String(error),
+                });
+                break;
+            }
+        }
+
+        this.touchSession(session);
+        const durationMs = Date.now() - flowStartedAt;
+        const recentErrors = session.consoleEntries
+            .slice(startIdx)
+            .filter(entry => entry.kind === 'error' || entry.kind === 'network')
+            .slice(-15)
+            .map(entry => entry.text);
+        const needSnapshot = !ok || request.includeSnapshot === true || request.screenshot === true;
+        let snapshot: QaapAgentPreviewSnapshotResult | undefined;
+        let currentUrl = String(page.url?.() ?? session.origin);
+        let title = '';
+        if (needSnapshot) {
+            snapshot = await this.readSessionSnapshot(session, {
+                httpStatus,
+                screenshot: request.screenshot,
+                issueStartIndex: startIdx,
+            });
+            currentUrl = snapshot.url;
+            title = snapshot.title ?? '';
+        } else {
+            title = String(await page.title().catch(() => '') ?? '');
+        }
+        const completedSteps = steps.filter(item => item.ok).length;
+        const readiness: QaapAgentPreviewFlowResult['readiness'] = (!ok || recentErrors.length > 0) ? 'failed' : 'render_ready';
+
+        return {
+            ok,
+            completedSteps,
+            totalSteps: request.steps.length,
+            durationMs,
+            url: currentUrl,
+            ...(title ? { title } : {}),
+            readiness,
+            steps,
+            issues: recentErrors,
+            ...(snapshot ? { snapshot } : {}),
+            ...(snapshot?.image ? { image: snapshot.image } : {}),
             note: QAAP_AGENT_PREVIEW_UNTRUSTED_NOTE,
         };
     }
