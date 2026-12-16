@@ -274,7 +274,7 @@ LABEL org.qaap.writer-lock="1"
 
 # Agent upgrades are explicit release changes. QAIQ_COMMIT below is also read by CI.
 ARG QAIQ_REPO=https://github.com/juancristobalgd1/qaiq.git
-ARG CODEX_CLI_VERSION=0.144.5
+ARG CODEX_CLI_VERSION=0.177.4
 ARG CLAUDE_CODE_VERSION=2.1.261
 ARG COPILOT_CLI_VERSION=1.0.91
 ARG ANTIGRAVITY_CLI_VERSION=0.1.1

@@ -141,7 +141,7 @@ Edit `.env`:
 | `OPENROUTER_API_KEY` | `sk-or-…` | Self-hosted / skip-auth only. Signed-in users never receive server provider keys: QAIQ provider keys are BYOK, each user adds their own in Settings → BYOK (production runs without this var) |
 | `QAAP_DEFAULT_AGENT` | unset | Default agent; unset uses the first installed, signed-in harness |
 | `QAAP_MOBILE_ENTRY` | unset (on) | Signed-in phones boot `bundle-mobile.js` (Work Hub without IDE code); a failure falls back to `bundle.js` for the tab. `0` is the kill switch: every phone loads `bundle.js` |
-| `CODEX_CLI_VERSION` | `0.144.5` | Codex CLI version for a source build |
+| `CODEX_CLI_VERSION` | `0.177.4` | Codex CLI version for a source build |
 | `CLAUDE_CODE_VERSION` | `latest` | Claude Code CLI version for a source build |
 | `ANTIGRAVITY_CLI_VERSION` | `latest` | Antigravity CLI version for a source build |
 | `AGY_CLI_VERSION` | `1.5.9` | Google's Antigravity CLI (`agy`) pinned in the Dockerfile (`ARG`, with its URL and sha512); not a compose build arg, bump it in the Dockerfile |
@@ -430,7 +430,7 @@ Pin agent CLI versions for reproducible source builds. Codex is deliberately pin
 cached Docker layer cannot detect that the npm dist-tag `latest` moved:
 
 ```bash
-CODEX_CLI_VERSION=0.144.5
+CODEX_CLI_VERSION=0.177.4
 CLAUDE_CODE_VERSION=2.1.159
 ANTIGRAVITY_CLI_VERSION=latest
 ```
