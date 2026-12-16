@@ -80,6 +80,9 @@ export class QaapConversationWorktreeService {
     @inject(QaapGithubOauthEndpoint) @optional()
     protected readonly github: QaapGithubOauthEndpoint | undefined;
 
+    /** Single-flight deduplication for concurrent missing-worktree restores targeting the same path. */
+    protected readonly pendingRestores = new Map<string, Promise<'exists' | 'restored' | 'unavailable'>>();
+
     async previewVersion(cwd: string): Promise<QaapPreviewVersion | undefined> {
         const revision = (await this.git(cwd, ['rev-parse', 'HEAD'], true).catch(() => '')).trim();
         if (!revision) {
@@ -598,6 +601,128 @@ export class QaapConversationWorktreeService {
         } catch (error) {
             console.warn(`[qaap-worktree] cleanup failed: ${this.errorMessage(error)}`);
             return false;
+        }
+    }
+
+    /**
+     * Recreates a managed conversation worktree whose directory vanished (for example under an
+     * ephemeral container temp root after a redeploy) while its branch still lives in `baseCwd`
+     * (locally or at `origin/<branch>`). Re-registers the worktree in {@link worktreeRegistry}.
+     */
+    async restoreWorktree(input: {
+        readonly worktreePath: string;
+        readonly branch: string;
+        readonly baseCwd: string;
+        readonly ownerLogin?: string;
+    }): Promise<'exists' | 'restored' | 'unavailable'> {
+        const key = path.resolve(input.worktreePath ?? '');
+        const existing = this.pendingRestores.get(key);
+        if (existing) {
+            return existing;
+        }
+        const promise = this.restoreWorktreeOnce(input).finally(() => {
+            if (this.pendingRestores.get(key) === promise) {
+                this.pendingRestores.delete(key);
+            }
+        });
+        this.pendingRestores.set(key, promise);
+        return promise;
+    }
+
+    protected async restoreWorktreeOnce(input: {
+        readonly worktreePath: string;
+        readonly branch: string;
+        readonly baseCwd: string;
+        readonly ownerLogin?: string;
+    }): Promise<'exists' | 'restored' | 'unavailable'> {
+        try {
+            const worktreePath = path.resolve(input.worktreePath ?? '');
+            const baseCwd = path.resolve(input.baseCwd ?? '');
+            const branch = (input.branch ?? '').trim();
+            if (!branch || !this.isManagedWorktreePath(worktreePath) || worktreePath === baseCwd) {
+                return 'unavailable';
+            }
+            if (this.isDirectory(worktreePath)) {
+                if (input.ownerLogin?.trim() && this.isDirectory(baseCwd)) {
+                    this.worktreeRegistry?.register(input.ownerLogin.trim(), baseCwd, worktreePath);
+                }
+                return 'exists';
+            }
+            if (!this.isDirectory(baseCwd)) {
+                return 'unavailable';
+            }
+            await this.assertGitRepo(baseCwd);
+            const validBranch = await this.git(baseCwd, ['check-ref-format', `refs/heads/${branch}`])
+                .then(() => true)
+                .catch(() => false);
+            if (!validBranch) {
+                return 'unavailable';
+            }
+            await this.ensureTenantContainerReady(baseCwd);
+            await this.mutatingGit(baseCwd, ['worktree', 'prune']).catch(() => undefined);
+            const localHead = (await this.git(baseCwd, ['rev-parse', '--verify', '--quiet', '--end-of-options', `refs/heads/${branch}^{commit}`])
+                .catch(() => '')).trim();
+            const remoteHead = localHead
+                ? ''
+                : (await this.git(baseCwd, ['rev-parse', '--verify', '--quiet', '--end-of-options', `refs/remotes/origin/${branch}^{commit}`])
+                    .catch(() => '')).trim();
+            if (!localHead && !remoteHead) {
+                return 'unavailable';
+            }
+            this.tenantSpawn.provisionTenantDir(baseCwd, path.dirname(worktreePath));
+            if (localHead) {
+                await this.mutatingGit(baseCwd, ['worktree', 'add', '--', worktreePath, branch]);
+            } else {
+                await this.mutatingGit(baseCwd, ['worktree', 'add', '-b', branch, '--', worktreePath, `refs/remotes/origin/${branch}`]);
+            }
+            if (input.ownerLogin?.trim()) {
+                this.worktreeRegistry?.register(input.ownerLogin.trim(), baseCwd, worktreePath);
+            }
+            return 'restored';
+        } catch (error) {
+            console.warn(`[qaap-worktree] restore failed for ${input.worktreePath} (${input.branch}): ${this.errorMessage(error)}`);
+            return 'unavailable';
+        }
+    }
+
+    /**
+     * Removes a managed conversation worktree after its linked pull request was merged, ONLY when
+     * the working tree has zero uncommitted changes. Never discards dirty edits.
+     */
+    async removeCleanWorktreeAfterMerge(input: {
+        readonly worktreePath: string;
+        readonly branch: string;
+        readonly baseCwd: string;
+    }): Promise<'removed' | 'dirty' | 'missing'> {
+        try {
+            const worktreePath = path.resolve(input.worktreePath ?? '');
+            const baseCwd = path.resolve(input.baseCwd ?? '');
+            const branch = (input.branch ?? '').trim();
+            if (!branch || !this.isManagedWorktreePath(worktreePath) || worktreePath === baseCwd || !this.isDirectory(baseCwd)) {
+                return 'missing';
+            }
+            if (!this.isDirectory(worktreePath)) {
+                await this.ensureTenantContainerReady(baseCwd);
+                await this.mutatingGit(baseCwd, ['worktree', 'prune']).catch(() => undefined);
+                return 'missing';
+            }
+            const status = await this.git(worktreePath, ['status', '--porcelain']);
+            if (status.trim().length > 0) {
+                return 'dirty';
+            }
+            await this.ensureTenantContainerReady(baseCwd);
+            await this.removeWorktree(baseCwd, worktreePath);
+            await this.mutatingGit(baseCwd, ['worktree', 'prune']).catch(() => undefined);
+            if (branch.startsWith('qaap/worktree/')) {
+                await this.deleteBranch(baseCwd, branch).catch(() => undefined);
+            } else {
+                // Safe delete (`-d`, never `-D`) for custom branches so unmerged local commits are never lost.
+                await this.mutatingGit(baseCwd, ['branch', '-d', '--', branch]).catch(() => undefined);
+            }
+            return 'removed';
+        } catch (error) {
+            console.warn(`[qaap-worktree] post-merge cleanup skipped for ${input.worktreePath}: ${this.errorMessage(error)}`);
+            return 'dirty';
         }
     }
 

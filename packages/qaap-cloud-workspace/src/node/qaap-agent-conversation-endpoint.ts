@@ -15,6 +15,7 @@ import { nls } from '@theia/core/lib/common/nls';
 import { resolveAgentBrand } from '@theia/qaap-shared-core/lib/common/qaap-agent-branding';
 import { Application, Request, Response } from '@theia/core/shared/express';
 import { BackendApplicationContribution } from '@theia/core/lib/node';
+import * as fs from 'fs';
 import * as path from 'path';
 import * as http from 'http';
 import * as https from 'https';
@@ -285,6 +286,23 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             if (!conv) {
                 return;
             }
+            // If an active conversation's ephemeral worktree vanished (e.g. after a container
+            // redeploy), warm-restore it in the background from its branch so diffs, files, and
+            // follow-up turns work seamlessly without re-creating already-merged worktrees.
+            if (conv.worktreeBranch
+                && conv.parallelBaseCwd
+                && conv.cwd !== conv.parallelBaseCwd
+                && conv.pullRequestWatch?.stopReason !== 'merged'
+                && conv.linkedPullRequest?.state !== 'merged'
+                && this.worktrees?.restoreWorktree
+                && !fs.existsSync(conv.cwd)) {
+                void this.worktrees.restoreWorktree({
+                    worktreePath: conv.cwd,
+                    branch: conv.worktreeBranch,
+                    baseCwd: conv.parallelBaseCwd,
+                    ownerLogin: conv.ownerLogin,
+                });
+            }
             const limit = parsePositivePageLimit(req.query.limit, CONVERSATION_PAGE_DEFAULT_LIMIT, CONVERSATION_PAGE_MAX_LIMIT);
             const beforeMessageId = firstString(req.query.before);
             const beforeIndexRaw = firstString(req.query.beforeIndex);
@@ -324,6 +342,23 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             const conv = this.getConversationIfOwned(req, res, req.params.id, { compact });
             if (!conv) {
                 return;
+            }
+            // If an active conversation's ephemeral worktree vanished (e.g. after a container
+            // redeploy), warm-restore it in the background from its branch so diffs, files, and
+            // follow-up turns work seamlessly without re-creating already-merged worktrees.
+            if (conv.worktreeBranch
+                && conv.parallelBaseCwd
+                && conv.cwd !== conv.parallelBaseCwd
+                && conv.pullRequestWatch?.stopReason !== 'merged'
+                && conv.linkedPullRequest?.state !== 'merged'
+                && this.worktrees?.restoreWorktree
+                && !fs.existsSync(conv.cwd)) {
+                void this.worktrees.restoreWorktree({
+                    worktreePath: conv.cwd,
+                    branch: conv.worktreeBranch,
+                    baseCwd: conv.parallelBaseCwd,
+                    ownerLogin: conv.ownerLogin,
+                });
             }
             const limitRaw = firstString(req.query.limit);
             const limit = limitRaw !== undefined
@@ -551,7 +586,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
         app.post(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/retry`, (req, res) => {
             void (async () => {
                 const owned = this.getConversationIfOwned(req, res, req.params.id);
-                if (!owned || !await this.restoreMissingClone(this.auth.authenticate(req), owned.cwd, res)) {
+                if (!owned || !await this.ensureConversationWorkspaceReady(this.auth.authenticate(req), owned, res)) {
                     return;
                 }
                 try {
@@ -1172,6 +1207,35 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
         return true;
     }
 
+    /**
+     * Ensures both the repository clone and, for isolated worktree conversations, the managed
+     * worktree directory exist on disk before a turn or retry executes.
+     */
+    protected async ensureConversationWorkspaceReady(
+        ctx: QaapGithubAuthContext,
+        conv: {
+            readonly cwd: string;
+            readonly parallelBaseCwd?: string;
+            readonly worktreeBranch?: string;
+            readonly ownerLogin?: string;
+        },
+        res: Response,
+    ): Promise<boolean> {
+        const baseCwd = conv.parallelBaseCwd?.trim() || conv.cwd;
+        if (!await this.restoreMissingClone(ctx, baseCwd, res)) {
+            return false;
+        }
+        if (conv.worktreeBranch && conv.parallelBaseCwd && conv.cwd !== conv.parallelBaseCwd && this.worktrees?.restoreWorktree) {
+            await this.worktrees.restoreWorktree({
+                worktreePath: conv.cwd,
+                branch: conv.worktreeBranch,
+                baseCwd: conv.parallelBaseCwd,
+                ownerLogin: conv.ownerLogin,
+            });
+        }
+        return true;
+    }
+
     protected async handlePostMessage(req: Request, res: Response): Promise<void> {
         const body = (req.body ?? {}) as Partial<QaapPostAgentMessageRequest>;
         const content = typeof body.content === 'string' ? body.content.trim() : '';
@@ -1203,7 +1267,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                     : QAAP_DEFAULT_DELIVERY_MODE;
             const parent = this.store.get(req.params.id);
             const ctx = this.auth.authenticate(req);
-            if (parent && !await this.restoreMissingClone(ctx, parent.cwd, res)) {
+            if (parent && !await this.ensureConversationWorkspaceReady(ctx, parent, res)) {
                 return;
             }
             if (this.rejectUnavailableHarness(res, agent, content, !!parent?.delegation)) {

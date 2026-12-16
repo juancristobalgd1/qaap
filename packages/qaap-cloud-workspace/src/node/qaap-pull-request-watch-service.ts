@@ -61,6 +61,7 @@ import {
 } from '../common/qaap-pull-request-autofix';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import type { QaapPullRequestWatchRecordOptions } from './qaap-agent-conversation-store-pr-watch';
+import { QaapConversationWorktreeService } from './qaap-conversation-worktree';
 import { QaapTaskPullRequestService } from './qaap-task-pull-request-service';
 import { QaapWebPushService } from './qaap-web-push-service';
 
@@ -215,6 +216,9 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
 
     @inject(QaapBackgroundWorkGate) @optional()
     protected readonly workGate: QaapBackgroundWorkGate | undefined;
+
+    @inject(QaapConversationWorktreeService) @optional()
+    protected readonly worktrees: QaapConversationWorktreeService | undefined;
 
     protected github: QaapPullRequestWatchGithub = DEFAULT_GITHUB;
     protected sweepTimer: ReturnType<typeof setInterval> | undefined;
@@ -617,8 +621,24 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
                     reviews: [],
                     comments: [],
                 });
+                let cleanedWorktree = false;
+                if (prState === 'merged'
+                    && conv.worktreeBranch
+                    && conv.parallelBaseCwd
+                    && conv.cwd !== conv.parallelBaseCwd
+                    && conv.status !== 'streaming'
+                    && this.worktrees?.removeCleanWorktreeAfterMerge) {
+                    const cleanup = await this.worktrees.removeCleanWorktreeAfterMerge({
+                        worktreePath: conv.cwd,
+                        branch: conv.worktreeBranch,
+                        baseCwd: conv.parallelBaseCwd,
+                    }).catch(() => 'dirty' as const);
+                    cleanedWorktree = cleanup === 'removed';
+                }
                 const notice = prState === 'merged'
-                    ? nls.localize('qaap/prWatch/noticeMerged', 'Pull request #{0} was merged — stopped watching.', String(watch.number))
+                    ? (cleanedWorktree
+                        ? nls.localize('qaap/prWatch/noticeMergedCleaned', 'Pull request #{0} was merged — cleaned up worktree and stopped watching.', String(watch.number))
+                        : nls.localize('qaap/prWatch/noticeMerged', 'Pull request #{0} was merged — stopped watching.', String(watch.number)))
                     : nls.localize('qaap/prWatch/noticeClosed', 'Pull request #{0} was closed — stopped watching.', String(watch.number));
                 const stopped: QaapPullRequestWatch = {
                     ...watch,

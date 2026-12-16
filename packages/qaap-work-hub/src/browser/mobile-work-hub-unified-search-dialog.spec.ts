@@ -81,4 +81,56 @@ describe('MobileWorkHubUnifiedSearchDialog', () => {
         expect(dialog.node.textContent).to.not.contain('Work Hub');
         dialog.dispose();
     });
+
+    it('finds chats by worktree branch name or PR number and shows the branch in the row detail', () => {
+        const project = { id: 'p-1', name: 'DOMINIQ', uri: 'file:///workspace/DOMINIQ' } as never;
+        const chats = [
+            {
+                project,
+                summary: {
+                    id: 'conv-a',
+                    cwd: '/tmp/qaap-worktrees/alice/a',
+                    agentId: 'codex',
+                    title: 'Fix domino state sync',
+                    status: 'idle',
+                    createdAt: 1,
+                    updatedAt: 100,
+                    messageCount: 2,
+                    worktreeBranch: 'qa/dot-domino-a',
+                    linkedPullRequest: { number: 764, title: 'Domino sync', url: 'https://github.com/o/r/pull/764', state: 'open' },
+                },
+            },
+            {
+                project,
+                summary: {
+                    id: 'conv-b',
+                    cwd: '/workspace/DOMINIQ',
+                    agentId: 'claude',
+                    title: 'Other task',
+                    status: 'idle',
+                    createdAt: 1,
+                    updatedAt: 50,
+                    messageCount: 2,
+                },
+            },
+        ] as never;
+        const dialog = new MobileWorkHubUnifiedSearchDialog(
+            registry, chats, () => undefined, () => undefined, document.createElement('button'), 'chats',
+        );
+        dialog.show();
+        const input = dialog.node.querySelector<HTMLInputElement>('input')!;
+        input.value = 'qa/dot-domino-a';
+        input.dispatchEvent(new window.Event('input', { bubbles: true }));
+        let rows = Array.from(dialog.node.querySelectorAll<HTMLElement>('.theia-mobile-work-hub-unified-search-result'));
+        expect(rows).to.have.length(1);
+        expect(rows[0].querySelector('.theia-mobile-work-hub-unified-search-result-title')?.textContent).to.equal('Fix domino state sync');
+        expect(rows[0].querySelector('.theia-mobile-work-hub-unified-search-result-detail')?.textContent).to.equal('DOMINIQ · qa/dot-domino-a · codex');
+
+        input.value = '#764';
+        input.dispatchEvent(new window.Event('input', { bubbles: true }));
+        rows = Array.from(dialog.node.querySelectorAll<HTMLElement>('.theia-mobile-work-hub-unified-search-result'));
+        expect(rows).to.have.length(1);
+        expect(rows[0].querySelector('.theia-mobile-work-hub-unified-search-result-title')?.textContent).to.equal('Fix domino state sync');
+        dialog.dispose();
+    });
 });
