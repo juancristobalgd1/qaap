@@ -37,9 +37,12 @@ import {
 import { QaapCodexGateOverlayBuilder } from './qaap-codex-gate-overlay';
 import {
     QAAP_AGENT_FREEFALL_GUIDANCE,
+    QAAP_FREEFALL_APP_BRAIN_MANIFEST_REL,
+    QAAP_FREEFALL_APP_BRAIN_PYTHON_REL,
     QAAP_FREEFALL_BIN_ENV,
     QaapFreefallBrowserDriver,
     resolveQaapFreefallBin,
+    resolveQaapFreefallCommand,
 } from './qaap-freefall-browser-driver';
 import { QaapHeadlessVisualCaptureService } from './qaap-headless-visual-capture';
 import { importQaapDelegateShim } from './test/qaap-delegate-mcp-client';
@@ -298,7 +301,20 @@ describe('QaapBrowserDriverRegistry and browser plugin gating', () => {
             expect(resolveQaapFreefallBin({ [QAAP_FREEFALL_BIN_ENV]: fakeBin })).to.equal(fakeBin);
             expect(resolveQaapFreefallBin({ PATH: tempDir })).to.equal(fakeBin);
             expect(resolveQaapFreefallBin({ [QAAP_FREEFALL_BIN_ENV]: path.join(tempDir, 'missing') })).to.equal(undefined);
-            expect(resolveQaapFreefallBin({ PATH: '' })).to.equal(undefined);
+            expect(resolveQaapFreefallBin({ PATH: '' }, { platform: 'linux' })).to.equal(undefined);
+
+            // Official macOS Freefall.app bundle fallback (`python3 -m freefall.cli mcp`).
+            const fakeApp = path.join(tempDir, 'Freefall.app');
+            const fakePython = path.join(fakeApp, QAAP_FREEFALL_APP_BRAIN_PYTHON_REL);
+            const fakeManifest = path.join(fakeApp, QAAP_FREEFALL_APP_BRAIN_MANIFEST_REL);
+            fs.mkdirSync(path.dirname(fakePython), { recursive: true });
+            fs.writeFileSync(fakePython, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+            fs.writeFileSync(fakeManifest, '{"freefall":{"version":"0.2.0"}}', 'utf8');
+            expect(resolveQaapFreefallCommand({ PATH: '' }, { platform: 'darwin', appBundlePaths: [fakeApp] })).to.deep.equal({
+                command: fakePython,
+                args: ['-m', 'freefall.cli', 'mcp'],
+            });
+            expect(resolveQaapFreefallCommand({ PATH: '' }, { platform: 'linux', appBundlePaths: [fakeApp] })).to.equal(undefined);
 
             const calls: string[] = [];
             const builtin = stubDriver({ id: 'qaaq-browser', pluginId: QAAP_BROWSER_PLUGIN_ID, defaultEnabled: true, priority: 0, calls });
@@ -327,7 +343,10 @@ describe('QaapBrowserDriverRegistry and browser plugin gating', () => {
 
             // When Freefall binary is missing on the host, the driver reports unavailable and never crashes turns.
             const missingFreefall = new QaapFreefallBrowserDriver();
-            Object.assign(missingFreefall, { envProvider: () => ({ PATH: '' }) });
+            Object.assign(missingFreefall, {
+                envProvider: () => ({ PATH: '' }),
+                resolveOptions: { platform: 'darwin', appBundlePaths: [path.join(tempDir, 'Missing.app')] },
+            });
             const missingRegistry = makeRegistry([builtin, missingFreefall], states);
             expect(missingRegistry.resolveForOwner('alice')).to.equal(undefined);
             expect(missingRegistry.resolveExternalMcpServer('alice')).to.equal(undefined);
