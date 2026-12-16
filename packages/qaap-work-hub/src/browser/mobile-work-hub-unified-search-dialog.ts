@@ -209,7 +209,10 @@ export class MobileWorkHubUnifiedSearchDialog {
                     'qaap/mobileProjects/untitledChat',
                     'Untitled chat',
                 );
-                const detail = `${chat.project.name} · ${chat.summary.agentId}`;
+                const branch = chat.summary.worktreeBranch?.trim();
+                const detail = branch
+                    ? `${chat.project.name} · ${branch} · ${chat.summary.agentId}`
+                    : `${chat.project.name} · ${chat.summary.agentId}`;
                 this.appendResult(label, detail, () => {
                     this.close(false);
                     this.onOpenChat(chat);
@@ -251,6 +254,12 @@ export class MobileWorkHubUnifiedSearchDialog {
             summary.title,
             summary.agentId,
             summary.lastMessagePreview,
+            summary.worktreeBranch,
+            summary.taskPullRequest?.branch,
+            summary.linkedPullRequest ? `#${summary.linkedPullRequest.number}` : undefined,
+            summary.linkedPullRequest?.title,
+            summary.taskPullRequest ? `#${summary.taskPullRequest.number}` : undefined,
+            summary.pullRequestWatch ? `#${summary.pullRequestWatch.number}` : undefined,
             project.name,
             project.github?.fullName,
         ].some(value => value?.toLocaleLowerCase().includes(query)));

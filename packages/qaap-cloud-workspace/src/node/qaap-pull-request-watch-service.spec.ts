@@ -528,6 +528,62 @@ describe('QaapPullRequestWatchService', () => {
         expect((error as { status?: number } | undefined)?.status).to.equal(403);
         expect(h.conversations.get('conv-1')?.pullRequestWatch).to.equal(undefined);
     });
+
+    it('cleans up an isolated clean worktree automatically when its watched pull request merges', async () => {
+        const cleanedCalls: Array<{ worktreePath: string; branch: string; baseCwd: string; mergedHeadSha?: string }> = [];
+        const h = createHarness(makeConversation({
+            cwd: '/tmp/qaap-worktrees/alice/wt-1',
+            parallelBaseCwd: '/workspace/repo',
+            worktreeBranch: 'qaap/worktree/wt-1',
+        }));
+        Object.assign(h.service, {
+            worktrees: {
+                removeCleanWorktreeAfterMerge: async (input: { worktreePath: string; branch: string; baseCwd: string; mergedHeadSha?: string }) => {
+                    cleanedCalls.push(input);
+                    return 'removed' as const;
+                },
+            },
+        });
+        await h.service.startWatch('conv-1');
+        h.pull = { ...h.pull, state: 'closed', merged: true, headSha: 'a'.repeat(40) };
+        await h.service.sweep(h.clock + 60_000);
+        expect(cleanedCalls).to.deep.equal([{
+            worktreePath: '/tmp/qaap-worktrees/alice/wt-1',
+            branch: 'qaap/worktree/wt-1',
+            baseCwd: '/workspace/repo',
+            mergedHeadSha: 'a'.repeat(40),
+        }]);
+        const notes = traceNotes(h);
+        expect(notes[notes.length - 1]).to.equal('Pull request #42 was merged — cleaned up worktree and stopped watching.');
+        expect(h.conversations.get('conv-1')?.pullRequestWatch?.stopReason).to.equal('merged');
+    });
+
+    it('skips post-merge worktree cleanup if a new turn started streaming while getPull was in flight', async () => {
+        let cleaned = 0;
+        const h = createHarness(makeConversation({
+            cwd: '/tmp/qaap-worktrees/alice/wt-2',
+            parallelBaseCwd: '/workspace/repo',
+            worktreeBranch: 'qaap/worktree/wt-2',
+        }));
+        Object.assign(h.service, {
+            worktrees: {
+                removeCleanWorktreeAfterMerge: async () => {
+                    cleaned++;
+                    return 'removed' as const;
+                },
+            },
+        });
+        await h.service.startWatch('conv-1');
+        const originalGetPull = (h.service as unknown as { github: { getPull: (...args: unknown[]) => Promise<unknown> } }).github.getPull;
+        (h.service as unknown as { github: { getPull: (...args: unknown[]) => Promise<unknown> } }).github.getPull = async (...args: unknown[]) => {
+            const current = h.conversations.get('conv-1')!;
+            h.conversations.set('conv-1', { ...current, status: 'streaming' });
+            return originalGetPull(...args);
+        };
+        h.pull = { ...h.pull, state: 'closed', merged: true, headSha: 'b'.repeat(40) };
+        await h.service.sweep(h.clock + 60_000);
+        expect(cleaned).to.equal(0);
+    });
 });
 
 describe('QaapPullRequestWatchService autofix', () => {
