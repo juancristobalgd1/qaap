@@ -1457,7 +1457,8 @@
     }
 
     function activateBundleStylesheet(mobileEntry) {
-        if (document.querySelector('link[href*="bundle.css"]') || document.querySelector('link[href*="bundle-mobile.css"]')) {
+        if (document.querySelector('link[href*="bundle.css"]:not([data-qaap-boot-preload-style])')
+            || document.querySelector('link[href*="bundle-mobile.css"]:not([data-qaap-boot-preload-style])')) {
             return;
         }
         var stylesheetMeta = document.querySelector('meta[name="qaap-bundle-css"]');
@@ -1527,7 +1528,12 @@
     // Work Hub reads the frontend only issues once all of its modules are loaded, seconds after
     // the session is known (7-12 s into a cold load). Start them with the bundle; the frontend
     // takes the responses through @theia/qaap-adapters' qaap-boot-prefetch.ts.
-    var BOOT_PREFETCH_PATHS = ['/qaap/api/github/project-sessions', '/qaap/api/user-settings'];
+    var BOOT_PREFETCH_PATHS = [
+        '/qaap/api/github/project-sessions',
+        '/qaap/api/user-settings',
+        '/qaap/api/agent-conversations/all',
+        '/qaap/api/agent-tasks/all'
+    ];
 
     function prefetchWorkHubData() {
         if (bootsIntoIde || window.__qaapBootPrefetch || typeof fetch !== 'function' || !isSignedIn()) {
@@ -2155,6 +2161,7 @@
     // app code. They preload the entry the last session probe chose (bundle-mobile.js while
     // QAAP_MOBILE_ENTRY is on); loadBundle() requests the identical URL, so the module is reused.
     function speculativePreloadBundle() {
+        var useMobile = false;
         var href = resolveBundleUrl();
         if (isMobileWorkHubMode()) {
             if (bootsIntoIde || !isSignedIn()) {
@@ -2162,20 +2169,80 @@
             }
             if (rememberedServerMobileEntry() && !mobileEntryFailedBefore()) {
                 href = mobileBundleUrl();
+                useMobile = true;
             }
         }
         try {
-            if (document.querySelector('link[data-qaap-boot-preload]')) {
-                return;
+            var head = document.head || document.documentElement;
+            if (!document.querySelector('link[data-qaap-boot-preload]')) {
+                var link = document.createElement('link');
+                link.rel = 'modulepreload';
+                link.href = href;
+                link.as = 'script';
+                link.crossOrigin = 'anonymous';
+                link.setAttribute('data-qaap-boot-preload', '');
+                head.appendChild(link);
+                bootMark('bundle-preloaded');
             }
-            var link = document.createElement('link');
-            link.rel = 'modulepreload';
-            link.href = href;
-            link.as = 'script';
-            link.crossOrigin = 'anonymous';
-            link.setAttribute('data-qaap-boot-preload', '');
-            (document.head || document.documentElement).appendChild(link);
-            bootMark('bundle-preloaded');
+            // Preload the heaviest static JS chunks in parallel with /auth/session instead of
+            // waiting for the tiny entry shim (bundle.js) to execute first.
+            var preloadMetaName = useMobile ? 'qaap-boot-preloads-mobile' : 'qaap-boot-preloads';
+            var preloadMeta = document.querySelector('meta[name="' + preloadMetaName + '"]');
+            var preloadContent = preloadMeta ? (preloadMeta.getAttribute('content') || '') : '';
+            if (preloadContent) {
+                preloadContent.split(/\s+/).forEach(function (file) {
+                    if (!/^chunk-[A-Z0-9]+\.js$/.test(file)) {
+                        return;
+                    }
+                    if (document.querySelector('link[data-qaap-boot-preload-chunk="' + file + '"]')) {
+                        return;
+                    }
+                    var chunkLink = document.createElement('link');
+                    chunkLink.rel = 'modulepreload';
+                    chunkLink.href = './' + file;
+                    chunkLink.as = 'script';
+                    chunkLink.crossOrigin = 'anonymous';
+                    chunkLink.setAttribute('data-qaap-boot-preload-chunk', file);
+                    head.appendChild(chunkLink);
+                });
+            }
+            // On signed-in reloads, preload the bundle + Work Hub boot stylesheets too so CSS
+            // downloads concurrently with /auth/session.
+            if (isSignedIn()) {
+                var styleMeta = document.querySelector('meta[name="qaap-bundle-css"]');
+                var styleHref = styleMeta ? styleMeta.getAttribute('content') : '';
+                if (styleHref) {
+                    if (useMobile) {
+                        styleHref = styleHref.replace('bundle.css', 'bundle-mobile.css');
+                    }
+                    if (!document.querySelector('link[href*="bundle.css"], link[href*="bundle-mobile.css"]')) {
+                        var cssPreload = document.createElement('link');
+                        cssPreload.rel = 'preload';
+                        cssPreload.setAttribute('as', 'style');
+                        cssPreload.href = styleHref;
+                        cssPreload.setAttribute('data-qaap-boot-preload-style', 'bundle');
+                        head.appendChild(cssPreload);
+                    }
+                }
+                var bootCssMeta = document.querySelector('meta[name="qaap-boot-stylesheets"]');
+                var bootCssContent = bootCssMeta ? (bootCssMeta.getAttribute('content') || '') : '';
+                if (bootCssContent) {
+                    bootCssContent.split(/\s+/).forEach(function (file) {
+                        if (!/^chunk-[A-Z0-9]+\.css$/.test(file)) {
+                            return;
+                        }
+                        if (document.querySelector('link[data-qaap-boot-preload-style="' + file + '"], link[rel="stylesheet"][data-qaap-lazy][href$="/' + file + '"]')) {
+                            return;
+                        }
+                        var sheetPreload = document.createElement('link');
+                        sheetPreload.rel = 'preload';
+                        sheetPreload.setAttribute('as', 'style');
+                        sheetPreload.href = './' + file;
+                        sheetPreload.setAttribute('data-qaap-boot-preload-style', file);
+                        head.appendChild(sheetPreload);
+                    });
+                }
+            }
         } catch (_) { /* ignore */ }
     }
 

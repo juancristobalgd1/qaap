@@ -18,6 +18,7 @@ import { lastUserMessageAt, summarizeDisplayedBackgroundJobs, type QaapAgentBack
 import type { QaapAgentEffortLevel } from './qaap-agent-effort';
 import type { QaapTaskPlan, QaapTaskPlanEditRequest } from './qaap-task-plan';
 import { fetchQaapGetWithTransientRetry } from '@theia/qaap-adapters/lib/common/qaap-transient-get';
+import { takeQaapBootPrefetch } from './qaap-boot-prefetch';
 import { resolveQaapRetryBackoffDelayMs } from '@theia/qaap-adapters/lib/common/qaap-retry-backoff';
 import type { QaapCreateAgentTaskQaiqModel } from './qaap-agent-task-client';
 import { buildConversationListMetrics, type QaapSidebarGitActionKind } from './qaap-agent-conversation-list-metrics';
@@ -815,9 +816,11 @@ export interface QaapCreateConversationBody {
 }
 
 export async function listAllConversationGroups(options?: { readonly onRetry?: () => void }): Promise<QaapAgentConversationGroupDTO[]> {
-    const response = await fetchQaapGetWithTransientRetry(`${QAAP_AGENT_CONVERSATION_API_PATH}/all`, { credentials: 'include' }, {
-        onRetry: options?.onRetry,
-    });
+    const allEndpoint = `${QAAP_AGENT_CONVERSATION_API_PATH}/all`;
+    const response = await takeQaapBootPrefetch(allEndpoint, 20_000)
+        ?? await fetchQaapGetWithTransientRetry(allEndpoint, { credentials: 'include' }, {
+            onRetry: options?.onRetry,
+        });
     if (!response.ok) {
         throw await QaapUserFacingErrors.fromResponse(response);
     }
