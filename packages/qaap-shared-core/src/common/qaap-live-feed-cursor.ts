@@ -302,6 +302,34 @@ export class QaapLiveFeedCursor {
         return this.epoch === undefined ? '' : `?lastEventId=${encodeURIComponent(`${this.epoch}:${this.lastSeq}`)}`;
     }
 
+    /**
+     * Seeds the live cursor from an HTTP `/all` snapshot so an SSE fallback or reconnect replays
+     * intervening events instead of silently missing changes made between prefetch and stream open.
+     */
+    seedFromSnapshot(
+        epoch: string | undefined,
+        seq: number | undefined,
+        options?: { readonly resetForReplay?: boolean },
+    ): boolean {
+        if (!epoch || typeof seq !== 'number' || !Number.isInteger(seq) || seq < 0) {
+            return false;
+        }
+        if (this.epoch === undefined || options?.resetForReplay) {
+            if (this.epoch !== undefined && this.epoch !== epoch) {
+                this.threadSeq.clear();
+            }
+            this.epoch = epoch;
+            this.lastSeq = seq;
+            this.persist();
+            return true;
+        }
+        if (this.epoch === epoch && seq > this.lastSeq) {
+            this.advance(seq);
+            return true;
+        }
+        return false;
+    }
+
     protected onMessageFrame(frame: QaapLiveFeedFrame, seq: number, viaSse: boolean): void {
         const id = frame.conversationId;
         if (id === undefined) {

@@ -60,6 +60,8 @@ function patchIndexForFreshAssets(html, buildVersion) {
 
 const BOOT_STYLESHEETS_META = /[ \t]*<meta name="qaap-boot-stylesheets" content="[^"]*">\n?/g;
 const BOOT_STYLESHEET_FILE = /^chunk-[A-Z0-9]+\.css$/;
+const BOOT_PRELOADS_META = /[ \t]*<meta name="qaap-boot-preloads(?:-mobile)?" content="[^"]*">\n?/g;
+const BOOT_PRELOAD_FILE = /^chunk-[A-Z0-9]+\.js$/;
 
 /**
  * Publish the `?qaap-lazy-boot` stylesheets (content-hashed file names, in cascade order) for the
@@ -75,4 +77,29 @@ function injectBootStylesheets(html, files) {
     return stripped.replace('</head>', `<meta name="qaap-boot-stylesheets" content="${escapeAttribute(valid.join(' '))}">\n</head>`);
 }
 
-module.exports = { deferIdeAssetsOnPhones, injectBootStylesheets, patchIndexForFreshAssets };
+/**
+ * Publish the heaviest content-hashed JS chunks reachable from `bundle.js` (`full`) and
+ * `bundle-mobile.js` (`mobile`) so the login gate can `<link rel="modulepreload">` them while
+ * `/qaap/api/auth/session` is still in flight instead of waiting for `bundle.js` to execute.
+ * Idempotent: a previous build's metas are replaced.
+ */
+function injectBootPreloads(html, preloads) {
+    const stripped = html.replace(BOOT_PRELOADS_META, '');
+    const full = (preloads && Array.isArray(preloads.full) ? preloads.full : [])
+        .filter(file => typeof file === 'string' && BOOT_PRELOAD_FILE.test(file));
+    const mobile = (preloads && Array.isArray(preloads.mobile) ? preloads.mobile : [])
+        .filter(file => typeof file === 'string' && BOOT_PRELOAD_FILE.test(file));
+    const tags = [];
+    if (full.length) {
+        tags.push(`<meta name="qaap-boot-preloads" content="${escapeAttribute(full.join(' '))}">`);
+    }
+    if (mobile.length) {
+        tags.push(`<meta name="qaap-boot-preloads-mobile" content="${escapeAttribute(mobile.join(' '))}">`);
+    }
+    if (!tags.length) {
+        return stripped;
+    }
+    return stripped.replace('</head>', `${tags.join('\n')}\n</head>`);
+}
+
+module.exports = { deferIdeAssetsOnPhones, injectBootPreloads, injectBootStylesheets, patchIndexForFreshAssets };

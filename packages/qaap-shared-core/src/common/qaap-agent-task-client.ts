@@ -12,6 +12,7 @@ import type { QaapAgentEffortLevel } from './qaap-agent-effort';
 import { QaapUserFacingErrors } from '@theia/qaap-adapters/lib/common/qaap-user-facing-error';
 import { isQaapWorkspaceContainerPath } from '@theia/qaap-adapters/lib/common/qaap-workspace-container-path';
 import { fetchQaapGetWithTransientRetry } from '@theia/qaap-adapters/lib/common/qaap-transient-get';
+import { takeQaapBootPrefetch } from './qaap-boot-prefetch';
 import {
     QAAP_HARNESS_DEFINITIONS,
     isUiHiddenVpsAgent,
@@ -678,7 +679,8 @@ async function requestAgentTaskListAll(forceRefresh: boolean, refreshAgent?: str
     const endpoint = forceRefresh
         ? `${QAAP_AGENT_TASK_API_PATH}/all?refresh=1${refreshAgent ? `&agent=${encodeURIComponent(refreshAgent)}` : ''}`
         : `${QAAP_AGENT_TASK_API_PATH}/all`;
-    const response = await fetchQaapGetWithTransientRetry(endpoint, { credentials: 'include', cache: 'no-store' });
+    const response = (!forceRefresh ? await takeQaapBootPrefetch(endpoint, 20_000) : undefined)
+        ?? await fetchQaapGetWithTransientRetry(endpoint, { credentials: 'include', cache: 'no-store' });
     if (!response.ok) {
         throw new Error(response.statusText);
     }

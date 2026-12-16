@@ -3,7 +3,7 @@
 const { expect } = require('chai');
 const vm = require('node:vm');
 const { JSDOM } = require('jsdom');
-const { injectBootStylesheets, patchIndexForFreshAssets } = require('./qaap-frontend-asset-policy.cjs');
+const { injectBootPreloads, injectBootStylesheets, patchIndexForFreshAssets } = require('./qaap-frontend-asset-policy.cjs');
 
 const MOBILE_QUERY = '(max-width: 767px), (pointer: coarse)';
 
@@ -93,5 +93,28 @@ describe('Qaap frontend asset policy', () => {
             dom.window.close();
         }
         expect(injectBootStylesheets(once, [])).to.equal(source);
+    });
+
+    it('publishes full and mobile boot chunk preloads once, rejecting invalid paths', () => {
+        const once = injectBootPreloads(source, {
+            full: ['chunk-AAA111.js', 'chunk-BBB222.js'],
+            mobile: ['chunk-MMM111.js'],
+        });
+        const twice = injectBootPreloads(once, {
+            full: ['chunk-CCC333.js', '../evil.js', 'chunk-BAD.js?v=1'],
+            mobile: ['chunk-NNN222.js'],
+        });
+        expect(twice.match(/name="qaap-boot-preloads"/g)).to.have.length(1);
+        expect(twice.match(/name="qaap-boot-preloads-mobile"/g)).to.have.length(1);
+        const dom = parseIndex(twice, true);
+        try {
+            expect(dom.window.document.querySelector('meta[name="qaap-boot-preloads"]')?.getAttribute('content'))
+                .to.equal('chunk-CCC333.js');
+            expect(dom.window.document.querySelector('meta[name="qaap-boot-preloads-mobile"]')?.getAttribute('content'))
+                .to.equal('chunk-NNN222.js');
+        } finally {
+            dom.window.close();
+        }
+        expect(injectBootPreloads(once, { full: [], mobile: [] })).to.equal(source);
     });
 });

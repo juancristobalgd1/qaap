@@ -12,6 +12,8 @@ const SESSION = '/qaap/api/auth/session';
 const HEALTH = '/qaap/api/health';
 const PROJECT_SESSIONS = '/qaap/api/github/project-sessions';
 const USER_SETTINGS = '/qaap/api/user-settings';
+const CONVERSATIONS_ALL = '/qaap/api/agent-conversations/all';
+const TASKS_ALL = '/qaap/api/agent-tasks/all';
 const SIGNED_IN_USER = { provider: 'github', login: 'octocat', name: 'The Octocat' };
 
 describe('Qaap login gate', () => {
@@ -240,7 +242,7 @@ describe('Qaap login gate', () => {
             expect(stored.some(key => run.window.localStorage.getItem(key) === 'true')).to.equal(true);
             // The callback trusts the session endpoint only; it never asks for the auth config.
             // The confirmed session then starts the Work Hub data reads with the bundle.
-            expect(run.requests).to.deep.equal([SESSION, PROJECT_SESSIONS, USER_SETTINGS]);
+            expect(run.requests).to.deep.equal([SESSION, PROJECT_SESSIONS, USER_SETTINGS, CONVERSATIONS_ALL, TASKS_ALL]);
         });
 
         it('retries a callback session check that timed out on a slow link instead of showing sign-in again', async () => {
@@ -443,13 +445,64 @@ describe('Qaap login gate', () => {
                 return pathname === SESSION ? { ok: true, body: { signedIn: true, user: SIGNED_IN_USER } } : { ok: true, body: {} };
             });
             await run.bundleAppended;
-            expect(run.requests).to.include.members([PROJECT_SESSIONS, USER_SETTINGS]);
+            const expectedPaths = [PROJECT_SESSIONS, USER_SETTINGS, CONVERSATIONS_ALL, TASKS_ALL];
+            expect(run.requests).to.include.members(expectedPaths);
             const prefetch = (run.window as unknown as {
                 __qaapBootPrefetch?: Record<string, { startedAt: number; response: Promise<unknown> }>;
             }).__qaapBootPrefetch;
-            expect(Object.keys(prefetch ?? {}).sort()).to.deep.equal([PROJECT_SESSIONS, USER_SETTINGS].sort());
+            expect(Object.keys(prefetch ?? {}).sort()).to.deep.equal([...expectedPaths].sort());
             expect(prefetch?.[PROJECT_SESSIONS].startedAt).to.be.a('number');
             expect(prefetch?.[PROJECT_SESSIONS].response.then).to.be.a('function');
+            expect(prefetch?.[CONVERSATIONS_ALL].response.then).to.be.a('function');
+            expect(prefetch?.[TASKS_ALL].response.then).to.be.a('function');
+        });
+
+        it('speculatively preloads heavy boot chunks and stylesheets while /auth/session is in flight, never on unsigned phones', async () => {
+            const signedInRun = start(pathname => {
+                if (pathname === CONFIG) {
+                    return { ok: true, body: { skipAuth: false } };
+                }
+                return pathname === SESSION ? { ok: true, body: { signedIn: true, user: SIGNED_IN_USER } } : { ok: true, body: {} };
+            }, undefined, {
+                headHtml: [
+                    '<meta name="qaap-bundle-css" content="./bundle.css?qaap-build=b1">',
+                    '<meta name="qaap-boot-stylesheets" content="chunk-CSS111.css">',
+                    '<meta name="qaap-boot-preloads" content="chunk-HEAVY1.js chunk-HEAVY2.js ../ignored.js">',
+                ].join(''),
+                beforeRun: window => {
+                    window.localStorage.setItem('theia:/:qaap.auth.signedIn', 'true');
+                },
+            });
+            await signedInRun.bundleAppended;
+            const chunkPreloads = [...signedInRun.document.querySelectorAll('link[rel="modulepreload"][data-qaap-boot-preload-chunk]')]
+                .map(el => el.getAttribute('href'));
+            expect(chunkPreloads).to.deep.equal(['./chunk-HEAVY1.js', './chunk-HEAVY2.js']);
+            const stylePreloads = [...signedInRun.document.querySelectorAll('link[rel="preload"][as="style"][data-qaap-boot-preload-style]')]
+                .map(el => el.getAttribute('href'));
+            expect(stylePreloads).to.deep.equal(['./bundle.css?qaap-build=b1', './chunk-CSS111.css']);
+            // Activating the real stylesheet must still happen despite the speculative preload link.
+            expect(signedInRun.document.querySelector('link#qaap-bundle-css[rel="stylesheet"]')?.getAttribute('href'))
+                .to.equal('./bundle.css?qaap-build=b1');
+
+            const unsignedPhoneRun = start(pathname => {
+                if (pathname === CONFIG) {
+                    return { ok: true, body: { skipAuth: false, githubOAuth: true } };
+                }
+                return pathname === SESSION ? { ok: true, body: { signedIn: false } } : undefined;
+            }, undefined, {
+                headHtml: [
+                    '<meta name="qaap-bundle-css" content="./bundle.css?qaap-build=b1">',
+                    '<meta name="qaap-boot-stylesheets" content="chunk-CSS111.css">',
+                    '<meta name="qaap-boot-preloads" content="chunk-HEAVY1.js">',
+                    '<meta name="qaap-boot-preloads-mobile" content="chunk-MOB1.js">',
+                ].join(''),
+                beforeRun: window => {
+                    stubMobileViewport(window);
+                },
+            });
+            await unsignedPhoneRun.waitFor(() => unsignedPhoneRun.document.getElementById('qaap-login-github') !== null, 'sign-in gate');
+            expect(unsignedPhoneRun.document.querySelectorAll('link[data-qaap-boot-preload-chunk]')).to.have.length(0);
+            expect(unsignedPhoneRun.document.querySelectorAll('link[data-qaap-boot-preload-style]')).to.have.length(0);
         });
 
         it('does not read Work Hub data when the tab reloads into the classic IDE', async () => {

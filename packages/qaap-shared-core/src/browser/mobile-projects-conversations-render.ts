@@ -7,7 +7,7 @@ import {
     QAAP_INITIAL_CONVERSATION_MESSAGE_LIMIT,
     cancelConversation,
     getConversation,
-    listAllConversationGroups,
+    listAllConversationGroupsSnapshot,
     mergeConversationTailWithLoadedOlder,
     registerConversationLiveCancel,
     type QaapAgentConversationDTO,
@@ -304,7 +304,7 @@ export function removeSnapshotExtracted(ctx: MobileProjectsConversationsContext,
 
 export async function primeFromAllExtracted(ctx: MobileProjectsConversationsContext): Promise<void> {
         try {
-            const groups = await listAllConversationGroups({
+            const snapshot = await listAllConversationGroupsSnapshot({
                 onRetry: () => {
                     if (ctx.snapshotState !== 'reconnecting') {
                         ctx.snapshotState = 'reconnecting';
@@ -312,7 +312,26 @@ export async function primeFromAllExtracted(ctx: MobileProjectsConversationsCont
                     }
                 },
             });
-            ctx.applyConversationGroups(groups);
+            ctx.applyConversationGroups(snapshot.groups);
+            const feed = ensureLiveFeedExtracted(ctx);
+            const sseOpenedWithoutCursor = ctx.transport === 'sse'
+                && Boolean(ctx.source)
+                && !String(ctx.source?.url ?? '').includes('lastEventId=');
+            if (snapshot.fromBootPrefetch && sseOpenedWithoutCursor) {
+                if (feed?.seedFromSnapshot(snapshot.epoch, snapshot.seq, { resetForReplay: true })) {
+                    // The SSE stream opened cold before the prefetched snapshot resolved: reopen
+                    // with `?lastEventId=<epoch>:<seq>` so the server replays intervening events.
+                    ctx.closeSse();
+                    ctx.openSseStream();
+                } else {
+                    // No cursor available (legacy payload or liveV2 disabled): fetch a fresh network
+                    // snapshot now that the SSE stream is already open (boot prefetch is single-use).
+                    ctx.lastPrimeFromAllAt = 0;
+                    void ctx.primeFromAll();
+                }
+            } else {
+                feed?.seedFromSnapshot(snapshot.epoch, snapshot.seq);
+            }
         } catch {
             ctx.lastPrimeFromAllAt = 0;
             if (ctx.snapshotState !== 'ready') {

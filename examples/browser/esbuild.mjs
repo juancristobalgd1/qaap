@@ -365,10 +365,62 @@ const writeMetafilePlugin = {
  * before the `sourceMappingURL` comment so every mapped line keeps its position.
  */
 const MODULE_PRELOAD_ENTRIES = ['bundle.js', 'bundle-mobile.js'];
+const BOOT_PRELOADS_FILE = path.join(FRONTEND_OUT_DIR, '..', '.qaap-boot-preloads.json');
+/** Cap speculative `<link rel="modulepreload">` hints to the heaviest critical chunks so they do not crowd `/auth/session`. */
+const BOOT_PRELOAD_CHUNK_LIMIT = 12;
+
+function collectHeavyBootChunks(metafile, entryFile) {
+    const byBasename = new Map(
+        Object.entries(metafile.outputs).map(([output, meta]) => [path.basename(output), meta]),
+    );
+    const entry = byBasename.get(entryFile);
+    if (!entry) {
+        return [];
+    }
+    const visited = new Set();
+    const queue = [];
+    for (const imported of entry.imports || []) {
+        if (imported.external) {
+            continue;
+        }
+        const name = path.basename(imported.path);
+        if (PRUNABLE_CHUNK.test(name) && name.endsWith('.js') && !visited.has(name)) {
+            visited.add(name);
+            queue.push(name);
+        }
+    }
+    while (queue.length > 0) {
+        const current = queue.shift();
+        const meta = byBasename.get(current);
+        for (const imported of meta?.imports || []) {
+            if (imported.external || imported.kind !== 'import-statement') {
+                continue;
+            }
+            const name = path.basename(imported.path);
+            if (PRUNABLE_CHUNK.test(name) && name.endsWith('.js') && !visited.has(name)) {
+                visited.add(name);
+                queue.push(name);
+            }
+        }
+    }
+    return [...visited]
+        .sort((a, b) => (byBasename.get(b)?.bytes ?? 0) - (byBasename.get(a)?.bytes ?? 0))
+        .slice(0, BOOT_PRELOAD_CHUNK_LIMIT);
+}
 
 function appendModulePreloads(metafile) {
     for (const entryFile of MODULE_PRELOAD_ENTRIES) {
         appendModulePreloadsTo(metafile, entryFile);
+    }
+    try {
+        const preloads = {
+            full: collectHeavyBootChunks(metafile, 'bundle.js'),
+            mobile: collectHeavyBootChunks(metafile, 'bundle-mobile.js'),
+        };
+        fs.mkdirSync(path.dirname(BOOT_PRELOADS_FILE), { recursive: true });
+        fs.writeFileSync(BOOT_PRELOADS_FILE, JSON.stringify(preloads) + '\n', 'utf8');
+    } catch (error) {
+        console.warn('[qaap] boot preload manifest skipped:', error);
     }
 }
 

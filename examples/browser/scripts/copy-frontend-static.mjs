@@ -17,7 +17,7 @@ import resolvePackagePath from 'resolve-package-path';
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const qaapRoot = path.dirname(resolvePackagePath('@theia/qaap-product', root));
 const requireFromBrowserScript = createRequire(import.meta.url);
-const { injectBootStylesheets, patchIndexForFreshAssets: patchFreshAssets } = requireFromBrowserScript(
+const { injectBootPreloads, injectBootStylesheets, patchIndexForFreshAssets: patchFreshAssets } = requireFromBrowserScript(
     path.join(qaapRoot, 'resources', 'qaap-frontend-asset-policy.cjs'),
 );
 const libFrontend = path.join(root, 'lib', 'frontend');
@@ -88,6 +88,21 @@ function patchIndexForBootStylesheets(indexPath) {
     fs.writeFileSync(indexPath, injectBootStylesheets(fs.readFileSync(indexPath, 'utf8'), files), 'utf8');
 }
 
+/** Heaviest static boot JS chunks for speculative modulepreload (written by esbuild.mjs). */
+function patchIndexForBootPreloads(indexPath) {
+    const preloadsPath = path.join(root, 'lib', '.qaap-boot-preloads.json');
+    if (!fs.existsSync(indexPath) || !fs.existsSync(preloadsPath)) {
+        return;
+    }
+    const raw = JSON.parse(fs.readFileSync(preloadsPath, 'utf8'));
+    const filterExisting = list => (Array.isArray(list) ? list : [])
+        .filter(file => typeof file === 'string' && fs.existsSync(path.join(libFrontend, file)));
+    fs.writeFileSync(indexPath, injectBootPreloads(fs.readFileSync(indexPath, 'utf8'), {
+        full: filterExisting(raw?.full),
+        mobile: filterExisting(raw?.mobile),
+    }), 'utf8');
+}
+
 /**
  * Code-split chunks are content-addressed (`chunk-<hash>.js`) and served `immutable`, so their
  * bytes must never change after esbuild hashed them and their imports must stay bare. Never
@@ -150,12 +165,14 @@ patchIndexForLoginGate(libIndex);
 // content-hashed and need no stamp (see verifyFrontendChunkGraph).
 patchIndexForFreshAssets(libIndex);
 patchIndexForBootStylesheets(libIndex);
+patchIndexForBootPreloads(libIndex);
 // `theia start` serves the generated source index directly in development, while
 // the bundled/static server serves lib/frontend/index.html. Keep both entry points
 // versioned so a browser cannot bypass the fresh bundle through the dev server.
 patchIndexForLoginGate(srcIndex);
 patchIndexForFreshAssets(srcIndex);
 patchIndexForBootStylesheets(srcIndex);
+patchIndexForBootPreloads(srcIndex);
 copyIfExists(srcManifest, path.join(libFrontend, 'manifest.webmanifest'));
 // Service worker must sit at the same scope as index.html so it can control the whole app.
 copyIfExists(srcServiceWorker, path.join(libFrontend, 'service-worker.js'));
