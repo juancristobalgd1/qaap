@@ -185,6 +185,7 @@ describe('QaapAgentTaskEndpoint WebSocket models-changed owner scoping', () => {
         const previousStoreDir = setNativeModelCatalogStoreDirForTests(nodePath.join(sandbox, 'store'));
         clearNativeAgentModelCache();
 
+        const boundPorts: number[] = [];
         const server = http.createServer();
         const endpoint = Object.create(QaapAgentTaskEndpoint.prototype) as QaapAgentTaskEndpoint;
         Object.assign(endpoint, {
@@ -200,7 +201,7 @@ describe('QaapAgentTaskEndpoint WebSocket models-changed owner scoping', () => {
                 ownsWorkspacePath: () => true,
             },
             runner: {
-                bindHelperApiUrl: () => undefined,
+                bindHelperApiUrl: (p: number) => { boundPorts.push(p); },
                 listAllGroupedByCwd: () => [],
                 isAgentConfigured: () => true,
                 isQaiqInstalled: () => false,
@@ -212,6 +213,7 @@ describe('QaapAgentTaskEndpoint WebSocket models-changed owner scoping', () => {
         endpoint.onStart(server);
         await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
         const { port } = server.address() as AddressInfo;
+        expect(boundPorts).to.deep.equal([port]);
 
         const connect = (user: string): Promise<{ ws: WsClient; messages: Array<Record<string, unknown>> }> => new Promise((resolve, reject) => {
             const messages: Array<Record<string, unknown>> = [];
