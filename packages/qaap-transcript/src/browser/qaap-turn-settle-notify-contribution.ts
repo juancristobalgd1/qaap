@@ -63,6 +63,9 @@ export class QaapTurnSettleNotifyContribution implements FrontendApplicationCont
                 if (pending !== undefined) {
                     clearTimeout(pending);
                     this.pendingSettle.delete(summary.id);
+                } else if (previous !== 'streaming') {
+                    // Genuine new turn on this conversation: allow its settlement to notify again.
+                    this.notifier.resetNotified(summary.id);
                 }
                 if (!this.streamingSince.has(summary.id)) {
                     this.streamingSince.set(summary.id, Date.now());
@@ -98,7 +101,7 @@ export class QaapTurnSettleNotifyContribution implements FrontendApplicationCont
         const outcome = isFailedRunSummary(latest) ? 'failed' : 'completed';
         // Work Hub turns run on the backend, so the IDE chat's `qaap-agent-completed` event never
         // fires for them: chime here (the sound honours the Completion Sound setting itself).
-        this.completionSound.play('completed');
+        this.completionSound.play(outcome === 'failed' ? 'attention' : 'completed');
         // Route activation to the Work Hub panel via a window event: this summary-layer
         // contribution has no reference to the panel/navigation UI, so a direct callback isn't
         // available. The panel listens for `QAAP_NAVIGATE_TO_CONVERSATION_EVENT` and opens the

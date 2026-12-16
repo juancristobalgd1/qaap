@@ -73,4 +73,15 @@ describe('QaapTurnSettleNotifier', () => {
             FakeNotification.permission = 'granted';
         }
     });
+
+    it('re-arms notifications for a subsequent turn after resetNotified', () => {
+        const notifier = new QaapTurnSettleNotifier();
+        notifier.notifyTurnSettled('c-multi', { title: 'Task', outcome: 'completed' });
+        notifier.notifyTurnSettled('c-multi', { title: 'Task', outcome: 'completed' });
+        expect(constructed).to.equal(1);
+
+        notifier.resetNotified('c-multi');
+        notifier.notifyTurnSettled('c-multi', { title: 'Task', outcome: 'failed' });
+        expect(constructed).to.equal(2);
+    });
 });

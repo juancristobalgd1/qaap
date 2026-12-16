@@ -1,0 +1,190 @@
+// *****************************************************************************
+// Copyright (C) 2026 Theia contributors and Qaap product fork.
+// SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+// *****************************************************************************
+
+import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
+
+const disableImportJSDOM = enableJSDOM();
+
+import { expect } from 'chai';
+import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
+import type { MobileProjectsSessionsSidebarUiContext } from './mobile-projects-sessions-sidebar-ui-context';
+import {
+    collectWorkHubControlTowerModel,
+    createWorkHubControlTowerSection,
+} from './mobile-work-hub-control-tower-ui';
+
+disableImportJSDOM();
+
+function makeProject(id: string, name: string): MobileProjectEntry {
+    return {
+        id,
+        name,
+        status: 'idle',
+    } as MobileProjectEntry;
+}
+
+function makeSummary(
+    id: string,
+    title: string,
+    overrides?: Partial<QaapAgentConversationSummaryDTO>,
+): QaapAgentConversationSummaryDTO {
+    return {
+        id,
+        title,
+        cwd: `/repo/${id}`,
+        status: 'idle',
+        updatedAt: 1000,
+        createdAt: 1000,
+        messageCount: 2,
+        lastMessageRole: 'agent',
+        ...overrides,
+    } as QaapAgentConversationSummaryDTO;
+}
+
+describe('mobile-work-hub-control-tower-ui', () => {
+    let disableJSDOM: (() => void) | undefined;
+
+    before(() => {
+        disableJSDOM = enableJSDOM();
+    });
+
+    after(() => {
+        disableJSDOM?.();
+    });
+
+    beforeEach(() => {
+        document.body.innerHTML = '';
+    });
+
+    function buildContext(options: {
+        projects: MobileProjectEntry[];
+        byProject: Record<string, QaapAgentConversationSummaryDTO[]>;
+        stateById?: Record<string, string>;
+        unreadIds?: ReadonlySet<string>;
+        transcriptOpenSummaryId?: string;
+    }): {
+        ctx: MobileProjectsSessionsSidebarUiContext;
+        opened: Array<{ projectId: string; conversationId: string }>;
+        refreshes: number;
+    } {
+        const opened: Array<{ projectId: string; conversationId: string }> = [];
+        let refreshes = 0;
+        const ctx = {
+            controlTowerSelectedBucket: undefined,
+            controlTowerExpandedAll: false,
+            beginSessionsSidebarConversationActivation: (): void => undefined,
+            refreshWorkHubSessionsSidebarList: (): void => { refreshes++; },
+            host: {
+                transcriptOpenSummaryId: options.transcriptOpenSummaryId,
+                openConversationSummary: async (project: MobileProjectEntry, summary: QaapAgentConversationSummaryDTO): Promise<void> => {
+                    opened.push({ projectId: project.id, conversationId: summary.id });
+                },
+                conversationIndexUi: {
+                    conversationsForProject: (project: MobileProjectEntry) => options.byProject[project.id] ?? [],
+                    compareConversationOrder: (a: QaapAgentConversationSummaryDTO, b: QaapAgentConversationSummaryDTO) =>
+                        (b.updatedAt ?? 0) - (a.updatedAt ?? 0),
+                    summaryToTaskView: (summary: QaapAgentConversationSummaryDTO) => ({
+                        id: summary.id,
+                        title: summary.title,
+                        state: options.stateById?.[summary.id] ?? (summary.status === 'streaming' ? 'running' : 'idle'),
+                    }),
+                    isConversationUnread: (summary: QaapAgentConversationSummaryDTO) => options.unreadIds?.has(summary.id) ?? false,
+                },
+            },
+        } as unknown as MobileProjectsSessionsSidebarUiContext;
+        return {
+            ctx,
+            opened,
+            get refreshes(): number { return refreshes; },
+        };
+    }
+
+    it('renders nothing when no conversations are actionable across projects', () => {
+        const p1 = makeProject('p1', 'DOMINIQ');
+        const { ctx } = buildContext({
+            projects: [p1],
+            byProject: { p1: [makeSummary('c1', 'Done task')] },
+        });
+        const model = collectWorkHubControlTowerModel(ctx, [p1]);
+        expect(model.totalCount).to.equal(0);
+        expect(createWorkHubControlTowerSection(ctx, model, { onActivate: () => undefined })).to.equal(undefined);
+    });
+
+    it('surfaces cross-project needs-you, working, and ready buckets and jumps to the conversation on click', () => {
+        const p1 = makeProject('p1', 'DOMINIQ');
+        const p2 = makeProject('p2', 'Khalea');
+        const harness = buildContext({
+            projects: [p1, p2],
+            byProject: {
+                p1: [
+                    makeSummary('c-block', 'Approve migration', { updatedAt: 2000 }),
+                    makeSummary('c-unread', 'Finished audit', { updatedAt: 3000 }),
+                ],
+                p2: [
+                    makeSummary('c-run', 'Refactor feed', { status: 'streaming', updatedAt: 4000 }),
+                ],
+            },
+            stateById: {
+                'c-block': 'needs-input',
+                'c-run': 'running',
+            },
+            unreadIds: new Set(['c-unread']),
+        });
+
+        const model = collectWorkHubControlTowerModel(harness.ctx, [p1, p2]);
+        expect(model.counts).to.deep.equal({ 'needs-you': 1, working: 1, ready: 1 });
+
+        let activated = 0;
+        const section = createWorkHubControlTowerSection(harness.ctx, model, {
+            onActivate: () => { activated++; },
+        });
+        expect(section).to.not.equal(undefined);
+        document.body.append(section!);
+
+        const pills = Array.from(section!.querySelectorAll<HTMLButtonElement>('.qaap-work-hub-control-tower-pill'));
+        expect(pills.map(p => p.dataset.qaapControlTowerBucket)).to.deep.equal(['needs-you', 'working', 'ready']);
+        expect(pills[0].getAttribute('aria-selected')).to.equal('true');
+
+        // Clicking the row opens the exact project + conversation and triggers onActivate.
+        const row = section!.querySelector<HTMLButtonElement>('.qaap-work-hub-control-tower-row');
+        expect(row?.dataset.qaapControlTowerConversationId).to.equal('c-block');
+        expect(row?.textContent).to.contain('DOMINIQ');
+        row!.click();
+        expect(harness.opened).to.deep.equal([{ projectId: 'p1', conversationId: 'c-block' }]);
+        expect(activated).to.equal(1);
+
+        // Clicking the active pill collapses the tray to 'none' and triggers a sidebar refresh.
+        pills[0].click();
+        expect(harness.ctx.controlTowerSelectedBucket).to.equal('none');
+        expect(harness.refreshes).to.equal(1);
+
+        // Clicking Working selects 'working'.
+        pills[1].click();
+        expect(harness.ctx.controlTowerSelectedBucket).to.equal('working');
+        expect(harness.refreshes).to.equal(2);
+    });
+
+    it('caps visible rows at 4 with a Show all toggle when a bucket has more items', () => {
+        const p1 = makeProject('p1', 'qaap');
+        const summaries = Array.from({ length: 6 }, (_, i) =>
+            makeSummary(`run-${i}`, `Parallel task ${i}`, { status: 'streaming', updatedAt: 1000 + i }),
+        );
+        const harness = buildContext({
+            projects: [p1],
+            byProject: { p1: summaries },
+        });
+        const model = collectWorkHubControlTowerModel(harness.ctx, [p1]);
+        const section = createWorkHubControlTowerSection(harness.ctx, model, { onActivate: () => undefined })!;
+        expect(section.querySelectorAll('.qaap-work-hub-control-tower-row')).to.have.lengthOf(4);
+        const moreBtn = section.querySelector<HTMLButtonElement>('.qaap-work-hub-control-tower-more');
+        expect(moreBtn?.textContent).to.equal('Show all (6)');
+        moreBtn!.click();
+        expect(harness.ctx.controlTowerExpandedAll).to.equal(true);
+        const expandedSection = createWorkHubControlTowerSection(harness.ctx, model, { onActivate: () => undefined })!;
+        expect(expandedSection.querySelectorAll('.qaap-work-hub-control-tower-row')).to.have.lengthOf(6);
+        expect(expandedSection.querySelector('.qaap-work-hub-control-tower-more')?.textContent).to.equal('Show less');
+    });
+});

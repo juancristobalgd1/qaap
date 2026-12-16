@@ -10,6 +10,7 @@ import { MobileWorkHubSessionsSidebar, isDesktopSessionsSidebarLayout } from './
 import { createQaapViewModeSwitch } from './qaap-workbench-account-menu';
 import { onSessionsSidebarViewModeChangeExtracted } from './mobile-projects-sessions-sidebar-ui-timeline';
 import { buildWorkHubSessionsSidebarRowFingerprint, buildWorkHubSessionsSidebarVisibleStructureFingerprint, QAAP_SESSIONS_SIDEBAR_ROW_FP_ATTR, QAAP_SESSIONS_SIDEBAR_STRUCTURE_FP_ATTR } from '../common/qaap-work-hub-sessions-sidebar-fingerprint';
+import { buildSessionsSidebarControlTowerFingerprint } from './mobile-work-hub-control-tower-ui';
 import { expandConversationSlots, partitionAgentConversations } from '@theia/qaap-shared-core/lib/common/qaap-isolated-fork-grouping';
 import { isQaapAgentTaskUnreadReply, resolveQaapAgentTaskVisualStatus } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-visual-status';
 import { SESSIONS_SIDEBAR_INTERACTION_GUARD_MS, SESSIONS_SIDEBAR_STREAM_REFRESH_MS } from './mobile-projects-sessions-sidebar-ui';
@@ -253,6 +254,9 @@ export function buildSessionsSidebarStructureFingerprintExtracted(ctx: MobilePro
         conversation: entry.summary,
         pinned: entry.pinned,
     }));
+    const controlTowerFingerprint = !query && ctx.host.conversationIndexUi
+        ? buildSessionsSidebarControlTowerFingerprint(ctx, projects)
+        : undefined;
     return buildWorkHubSessionsSidebarVisibleStructureFingerprint({
         query,
         transcriptOpenSummaryId: ctx.host.transcriptOpenSummaryId,
@@ -261,6 +265,7 @@ export function buildSessionsSidebarStructureFingerprintExtracted(ctx: MobilePro
         visibleProjectGroupIds,
         pinnedSectionProjectIds: pinnedGroups.map(group => group.project.id),
         visibleSlots,
+        controlTowerFingerprint,
     });
 }
 

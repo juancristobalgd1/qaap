@@ -87,6 +87,7 @@ export function buildWorkHubSessionsSidebarVisibleStructureFingerprint(
         readonly visibleProjectGroupIds: readonly string[];
         readonly pinnedSectionProjectIds: readonly string[];
         readonly visibleSlots: readonly WorkHubSessionsSidebarVisibleStructureSlot[];
+        readonly controlTowerFingerprint?: string;
     },
 ): string {
     const parts: string[] = [
@@ -94,6 +95,9 @@ export function buildWorkHubSessionsSidebarVisibleStructureFingerprint(
         `o:${options.transcriptOpenSummaryId ?? ''}`,
         `e:${[...options.expandedProjectIds].sort().join(',')}`,
     ];
+    if (options.controlTowerFingerprint) {
+        parts.push(`ct:${options.controlTowerFingerprint}`);
+    }
     const visibleCounts = [...options.visibleConversationCountByProjectId.entries()]
         .sort(([left], [right]) => left.localeCompare(right));
     for (const [projectId, count] of visibleCounts) {
