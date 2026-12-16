@@ -14,7 +14,6 @@ import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mob
 import {
     buildQaapControlTowerFingerprint,
     buildQaapControlTowerModel,
-    QAAP_CONTROL_TOWER_BUCKET_ORDER,
     QAAP_CONTROL_TOWER_PREVIEW_LIMIT,
     resolveActiveQaapControlTowerBucket,
     type QaapControlTowerBucketId,
@@ -90,7 +89,7 @@ export function buildSessionsSidebarControlTowerFingerprint(
     );
 }
 
-function bucketLabel(bucket: QaapControlTowerBucketId): string {
+export function controlTowerBucketLabel(bucket: QaapControlTowerBucketId): string {
     switch (bucket) {
         case 'needs-you':
             return nls.localize('qaap/controlTower/bucketNeedsYou', 'Needs you');
@@ -101,7 +100,7 @@ function bucketLabel(bucket: QaapControlTowerBucketId): string {
     }
 }
 
-function createBucketPillIcon(bucket: QaapControlTowerBucketId): HTMLElement {
+export function createControlTowerBucketIcon(bucket: QaapControlTowerBucketId): HTMLElement {
     const icon = document.createElement('span');
     icon.setAttribute('aria-hidden', 'true');
     if (bucket === 'working') {
@@ -109,8 +108,8 @@ function createBucketPillIcon(bucket: QaapControlTowerBucketId): HTMLElement {
         return icon;
     }
     icon.className = bucket === 'needs-you'
-        ? 'codicon codicon-warning qaap-work-hub-control-tower-pill-icon'
-        : 'codicon codicon-pass qaap-work-hub-control-tower-pill-icon';
+        ? 'codicon codicon-warning qaap-work-hub-control-tower-pill-icon theia-mod-needs-you'
+        : 'codicon codicon-pass qaap-work-hub-control-tower-pill-icon theia-mod-ready';
     return icon;
 }
 
@@ -138,71 +137,54 @@ function rowStatusBadgeText(item: WorkHubControlTowerItem): string {
 }
 
 /**
- * Renders the actionable cross-project Control Tower strip + collapsible triage tray
- * at the top of the Work Hub sessions sidebar. Returns `undefined` when nothing is actionable.
+ * Renders the filtered cross-project Control Tower task list when the user explicitly selected
+ * a status filter (`Needs you`, `Working`, or `Ready`) from the sidebar Filter & sort menu.
+ * Returns `undefined` when no status filter is active so it uses zero vertical space by default.
  */
 export function createWorkHubControlTowerSection(
     ctx: MobileProjectsSessionsSidebarUiContext,
     model: WorkHubControlTowerModel,
     options: { readonly onActivate: () => void },
 ): HTMLElement | undefined {
-    if (model.totalCount === 0) {
+    const activeBucket = resolveActiveQaapControlTowerBucket(model, ctx.controlTowerSelectedBucket);
+    if (!activeBucket) {
         return undefined;
     }
-    const activeBucket = resolveActiveQaapControlTowerBucket(model, ctx.controlTowerSelectedBucket);
 
     const section = document.createElement('section');
     section.className = 'qaap-work-hub-control-tower';
     section.setAttribute('aria-label', nls.localize('qaap/controlTower/regionLabel', 'Active tasks triage'));
 
-    const pills = document.createElement('div');
-    pills.className = 'qaap-work-hub-control-tower-pills';
-    pills.setAttribute('role', 'tablist');
-    pills.setAttribute('aria-label', nls.localize('qaap/controlTower/bucketsLabel', 'Task status groups'));
-
-    for (const bucket of QAAP_CONTROL_TOWER_BUCKET_ORDER) {
-        const count = model.counts[bucket];
-        if (count === 0) {
-            continue;
-        }
-        const selected = activeBucket === bucket;
-        const pill = document.createElement('button');
-        pill.type = 'button';
-        pill.role = 'tab';
-        pill.className = `qaap-work-hub-control-tower-pill theia-mod-${bucket}`;
-        pill.dataset.qaapControlTowerBucket = bucket;
-        pill.setAttribute('aria-selected', String(selected));
-        pill.setAttribute('aria-expanded', String(selected));
-        if (selected) {
-            pill.classList.add('theia-mod-active');
-        }
-        const label = document.createElement('span');
-        label.className = 'qaap-work-hub-control-tower-pill-label';
-        label.textContent = bucketLabel(bucket);
-        const countEl = document.createElement('span');
-        countEl.className = 'qaap-work-hub-control-tower-pill-count';
-        countEl.textContent = String(count);
-        pill.append(createBucketPillIcon(bucket), label, countEl);
-        pill.addEventListener('click', event => {
-            event.stopPropagation();
-            if (activeBucket === bucket) {
-                ctx.controlTowerSelectedBucket = 'none';
-            } else {
-                ctx.controlTowerSelectedBucket = bucket;
-                ctx.controlTowerExpandedAll = false;
-            }
-            ctx.refreshWorkHubSessionsSidebarList(true);
-        });
-        pills.append(pill);
-    }
-
-    section.append(pills);
-
-    if (!activeBucket) {
-        return section;
-    }
-
     const items = model.buckets[activeBucket];
+
+    const header = document.createElement('div');
+    header.className = `qaap-work-hub-control-tower-active-filter theia-mod-${activeBucket}`;
+    header.dataset.qaapControlTowerBucket = activeBucket;
+
+    const label = document.createElement('span');
+    label.className = 'qaap-work-hub-control-tower-pill-label';
+    label.textContent = controlTowerBucketLabel(activeBucket);
+
+    const countEl = document.createElement('span');
+    countEl.className = 'qaap-work-hub-control-tower-pill-count';
+    countEl.textContent = String(items.length);
+
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.className = 'qaap-work-hub-control-tower-clear codicon codicon-close';
+    const clearLabel = nls.localize('qaap/controlTower/clearFilter', 'Clear status filter');
+    clearBtn.title = clearLabel;
+    clearBtn.setAttribute('aria-label', clearLabel);
+    clearBtn.addEventListener('click', event => {
+        event.stopPropagation();
+        ctx.controlTowerSelectedBucket = 'none';
+        ctx.controlTowerExpandedAll = false;
+        ctx.refreshWorkHubSessionsSidebarList(true);
+    });
+
+    header.append(createControlTowerBucketIcon(activeBucket), label, countEl, clearBtn);
+    section.append(header);
+
     const visibleItems = ctx.controlTowerExpandedAll
         ? items
         : items.slice(0, QAAP_CONTROL_TOWER_PREVIEW_LIMIT);

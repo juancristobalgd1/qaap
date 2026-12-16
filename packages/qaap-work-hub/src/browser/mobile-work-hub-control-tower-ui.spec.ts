@@ -113,7 +113,7 @@ describe('mobile-work-hub-control-tower-ui', () => {
         expect(createWorkHubControlTowerSection(ctx, model, { onActivate: () => undefined })).to.equal(undefined);
     });
 
-    it('surfaces cross-project needs-you, working, and ready buckets and jumps to the conversation on click', () => {
+    it('renders nothing by default to preserve vertical sidebar space, and renders the filtered list once a bucket is selected', () => {
         const p1 = makeProject('p1', 'DOMINIQ');
         const p2 = makeProject('p2', 'Khalea');
         const harness = buildContext({
@@ -137,6 +137,11 @@ describe('mobile-work-hub-control-tower-ui', () => {
         const model = collectWorkHubControlTowerModel(harness.ctx, [p1, p2]);
         expect(model.counts).to.deep.equal({ 'needs-you': 1, working: 1, ready: 1 });
 
+        // Default (no filter selected): renders nothing so sidebar vertical space is preserved.
+        expect(createWorkHubControlTowerSection(harness.ctx, model, { onActivate: () => undefined })).to.equal(undefined);
+
+        // Selecting a filter bucket renders the active filter bar + matching cross-project rows.
+        harness.ctx.controlTowerSelectedBucket = 'needs-you';
         let activated = 0;
         const section = createWorkHubControlTowerSection(harness.ctx, model, {
             onActivate: () => { activated++; },
@@ -144,9 +149,8 @@ describe('mobile-work-hub-control-tower-ui', () => {
         expect(section).to.not.equal(undefined);
         document.body.append(section!);
 
-        const pills = Array.from(section!.querySelectorAll<HTMLButtonElement>('.qaap-work-hub-control-tower-pill'));
-        expect(pills.map(p => p.dataset.qaapControlTowerBucket)).to.deep.equal(['needs-you', 'working', 'ready']);
-        expect(pills[0].getAttribute('aria-selected')).to.equal('true');
+        const activeHeader = section!.querySelector<HTMLElement>('.qaap-work-hub-control-tower-active-filter');
+        expect(activeHeader?.dataset.qaapControlTowerBucket).to.equal('needs-you');
 
         // Clicking the row opens the exact project + conversation and triggers onActivate.
         const row = section!.querySelector<HTMLButtonElement>('.qaap-work-hub-control-tower-row');
@@ -156,15 +160,12 @@ describe('mobile-work-hub-control-tower-ui', () => {
         expect(harness.opened).to.deep.equal([{ projectId: 'p1', conversationId: 'c-block' }]);
         expect(activated).to.equal(1);
 
-        // Clicking the active pill collapses the tray to 'none' and triggers a sidebar refresh.
-        pills[0].click();
+        // Clicking the Clear button resets the filter to 'none' and refreshes the sidebar.
+        const clearBtn = section!.querySelector<HTMLButtonElement>('.qaap-work-hub-control-tower-clear');
+        expect(clearBtn).to.not.equal(undefined);
+        clearBtn!.click();
         expect(harness.ctx.controlTowerSelectedBucket).to.equal('none');
         expect(harness.refreshes).to.equal(1);
-
-        // Clicking Working selects 'working'.
-        pills[1].click();
-        expect(harness.ctx.controlTowerSelectedBucket).to.equal('working');
-        expect(harness.refreshes).to.equal(2);
     });
 
     it('caps visible rows at 4 with a Show all toggle when a bucket has more items', () => {
@@ -176,6 +177,7 @@ describe('mobile-work-hub-control-tower-ui', () => {
             projects: [p1],
             byProject: { p1: summaries },
         });
+        harness.ctx.controlTowerSelectedBucket = 'working';
         const model = collectWorkHubControlTowerModel(harness.ctx, [p1]);
         const section = createWorkHubControlTowerSection(harness.ctx, model, { onActivate: () => undefined })!;
         expect(section.querySelectorAll('.qaap-work-hub-control-tower-row')).to.have.lengthOf(4);

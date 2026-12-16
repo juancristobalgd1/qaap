@@ -1349,6 +1349,19 @@ describe('mobile-work-hub-sessions-sidebar', () => {
         expect(sidebar.isVisible()).to.equal(true);
         expect(sidebar.node.hidden).to.equal(false);
         expect(sidebar.node.classList.contains('theia-mod-visible')).to.equal(true);
+
+        // Selecting an option in a body-mounted head popover (Filter & sort, Add project) must also
+        // keep the overlay drawer open instead of treating it as an outside click.
+        const popover = document.createElement('div');
+        popover.className = 'theia-mobile-work-hub-sessions-sidebar-head-popover theia-mod-sort';
+        const option = document.createElement('button');
+        option.type = 'button';
+        popover.append(option);
+        document.body.append(popover);
+        option.click();
+        expect(sidebar.isVisible()).to.equal(true);
+        expect(sidebar.node.hidden).to.equal(false);
+        popover.remove();
         sidebar.hide();
     });
 });

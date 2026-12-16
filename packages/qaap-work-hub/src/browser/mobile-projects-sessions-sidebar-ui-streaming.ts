@@ -18,7 +18,16 @@ import {
 } from '../common/qaap-sessions-sidebar-conversation-limit';
 import { MOBILE_PROJECTS_SESSIONS_SIDEBAR_CONVERSATIONS_PAGE_SIZE, SESSIONS_SIDEBAR_PROJECT_SORT_MODES } from './mobile-projects-sessions-sidebar-ui';
 import { partitionAgentConversations } from '@theia/qaap-shared-core/lib/common/qaap-isolated-fork-grouping';
-import { collectWorkHubControlTowerModel, createWorkHubControlTowerSection } from './mobile-work-hub-control-tower-ui';
+import {
+    QAAP_CONTROL_TOWER_BUCKET_ORDER,
+    resolveActiveQaapControlTowerBucket,
+} from '../common/qaap-work-hub-control-tower';
+import {
+    collectWorkHubControlTowerModel,
+    controlTowerBucketLabel,
+    createControlTowerBucketIcon,
+    createWorkHubControlTowerSection,
+} from './mobile-work-hub-control-tower-ui';
 
 export function createSessionsSidebarSignInHintExtracted(options?: { readonly compact?: boolean }): HTMLElement {
         const hint = document.createElement('div');
@@ -40,8 +49,11 @@ export function createSessionsSidebarSignInHintExtracted(options?: { readonly co
         return hint;
 }
 
-/** The Projects section head (sort + add project), painted in every state of the list. */
-export function createSessionsSidebarProjectsHeadExtracted(ctx: MobileProjectsSessionsSidebarUiContext): HTMLElement {
+/** The Projects section head (filter/sort + add project), painted in every state of the list. */
+export function createSessionsSidebarProjectsHeadExtracted(
+    ctx: MobileProjectsSessionsSidebarUiContext,
+    activeStatusFilter?: boolean,
+): HTMLElement {
     const sectionHead = document.createElement('div');
     sectionHead.className = 'theia-mobile-tasks-inbox-section-head theia-mod-sessions-sidebar-projects-head';
     const sectionLabel = document.createElement('span');
@@ -53,10 +65,14 @@ export function createSessionsSidebarProjectsHeadExtracted(ctx: MobileProjectsSe
     const sortBtn = document.createElement('button');
     sortBtn.type = 'button';
     sortBtn.className = 'theia-mobile-work-hub-sessions-sidebar-head-action theia-mod-sort';
+    if (activeStatusFilter) {
+        sortBtn.classList.add('theia-mod-filter-active');
+    }
     const sortIcon = createLucideSortIcon();
     sortBtn.append(sortIcon);
-    sortBtn.title = nls.localize('qaap/sessionsSidebar/sort/title', 'Sort projects');
-    sortBtn.setAttribute('aria-label', nls.localize('qaap/sessionsSidebar/sort/title', 'Sort projects'));
+    const filterAndSortLabel = nls.localize('qaap/sessionsSidebar/filterAndSort/title', 'Filter and sort');
+    sortBtn.title = filterAndSortLabel;
+    sortBtn.setAttribute('aria-label', filterAndSortLabel);
     sortBtn.setAttribute('aria-haspopup', 'menu');
     sortBtn.setAttribute('aria-expanded', 'false');
     sortBtn.addEventListener('click', event => {
@@ -245,19 +261,23 @@ export function renderWorkHubSessionsSidebarListExtracted(ctx: MobileProjectsSes
         };
         ctx.seedSessionsSidebarAccordionDefaults(projects);
         ctx.ensureSessionsSidebarActiveProjectExpanded(projects);
-        if (!query && ctx.host.conversationIndexUi) {
-            const controlTowerModel = collectWorkHubControlTowerModel(ctx, projects);
-            const controlTowerSection = createWorkHubControlTowerSection(ctx, controlTowerModel, { onActivate });
-            if (controlTowerSection) {
-                host.append(controlTowerSection);
-            }
-        }
+        const controlTowerModel = !query && ctx.host.conversationIndexUi
+            ? collectWorkHubControlTowerModel(ctx, projects)
+            : undefined;
+        const controlTowerSection = controlTowerModel
+            ? createWorkHubControlTowerSection(ctx, controlTowerModel, { onActivate })
+            : undefined;
         const pinnedGroups = ctx.collectSessionsSidebarPinnedGroups(projects, query);
         const bypassConversationLimit = query.length > 0;
-        if (pinnedGroups.length > 0) {
+        if (!controlTowerSection && pinnedGroups.length > 0) {
             host.append(ctx.createSessionsSidebarPinnedSection(pinnedGroups, onActivate, bypassConversationLimit));
         }
-        const sectionHead = createSessionsSidebarProjectsHeadExtracted(ctx);
+        const sectionHead = createSessionsSidebarProjectsHeadExtracted(ctx, Boolean(controlTowerSection));
+        if (controlTowerSection) {
+            host.append(sectionHead, controlTowerSection);
+            ctx.bindSessionsSidebarThreadStoreSubscriptions?.();
+            return;
+        }
         const list = document.createElement('div');
         list.className = 'theia-mobile-work-hub-sessions-sidebar-projects-list';
         let visibleCount = 0;
@@ -813,7 +833,7 @@ function bindSessionsSidebarHeadPopoverKeyboard(
         initialIndex = 0,
         onDismiss: () => void,
 ): () => void {
-        const items = [...popover.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]')];
+        const items = [...popover.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)')];
         const focusAt = (index: number): void => {
             if (items.length === 0) {
                 return;
@@ -857,7 +877,95 @@ export function toggleSessionsSidebarProjectSortPopoverExtracted(ctx: MobileProj
         const popover = document.createElement('div');
         popover.className = 'theia-mobile-work-hub-sessions-sidebar-head-popover theia-mod-sort';
         popover.setAttribute('role', 'menu');
-        popover.setAttribute('aria-label', nls.localize('qaap/sessionsSidebar/sort/title', 'Sort projects'));
+        popover.setAttribute('aria-label', nls.localize('qaap/sessionsSidebar/filterAndSort/title', 'Filter and sort'));
+
+        const projects = Array.isArray(ctx.host?.projects)
+            ? [...ctx.host.projects].sort((a, b) => ctx.compareSessionsSidebarProjectOrder(a, b))
+            : [];
+        const controlTowerModel = ctx.host?.conversationIndexUi
+            ? collectWorkHubControlTowerModel(ctx, projects)
+            : undefined;
+        const activeBucket = controlTowerModel
+            ? resolveActiveQaapControlTowerBucket(controlTowerModel, ctx.controlTowerSelectedBucket)
+            : undefined;
+
+        if (controlTowerModel) {
+            const filterHeading = document.createElement('div');
+            filterHeading.className = 'theia-mobile-work-hub-sessions-sidebar-head-popover-heading';
+            filterHeading.textContent = nls.localize('qaap/sessionsSidebar/filter/heading', 'Filter by status');
+            popover.append(filterHeading);
+
+            const appendFilterItem = (
+                bucket: 'all' | (typeof QAAP_CONTROL_TOWER_BUCKET_ORDER)[number],
+                labelText: string,
+                checked: boolean,
+                count?: number,
+                icon?: HTMLElement,
+            ): void => {
+                const item = document.createElement('button');
+                item.type = 'button';
+                item.className = 'theia-mobile-work-hub-sessions-sidebar-head-popover-item';
+                item.dataset.qaapSidebarStatusFilter = bucket;
+                item.setAttribute('role', 'menuitemradio');
+                item.setAttribute('aria-checked', checked ? 'true' : 'false');
+                const empty = count === 0 && !checked;
+                if (empty) {
+                    item.disabled = true;
+                }
+                if (icon) {
+                    item.append(icon);
+                }
+                const label = document.createElement('span');
+                label.className = 'theia-mobile-work-hub-sessions-sidebar-head-popover-item-label';
+                label.textContent = labelText;
+                item.append(label);
+                if (count !== undefined) {
+                    const countBadge = document.createElement('span');
+                    countBadge.className = 'theia-mobile-work-hub-sessions-sidebar-head-popover-count';
+                    countBadge.textContent = String(count);
+                    item.append(countBadge);
+                }
+                const check = document.createElement('span');
+                check.className = 'codicon codicon-check theia-mobile-work-hub-sessions-sidebar-head-popover-item-check';
+                check.setAttribute('aria-hidden', 'true');
+                check.style.visibility = checked ? 'visible' : 'hidden';
+                item.append(check);
+                item.addEventListener('click', () => {
+                    ctx.controlTowerSelectedBucket = bucket === 'all' ? 'none' : bucket;
+                    ctx.controlTowerExpandedAll = false;
+                    ctx.closeSessionsSidebarHeadPopovers();
+                    ctx.refreshWorkHubSessionsSidebarList(true);
+                });
+                popover.append(item);
+            };
+
+            appendFilterItem(
+                'all',
+                nls.localize('qaap/sessionsSidebar/filter/allTasks', 'All tasks'),
+                activeBucket === undefined,
+            );
+            for (const bucket of QAAP_CONTROL_TOWER_BUCKET_ORDER) {
+                const count = controlTowerModel.counts[bucket];
+                appendFilterItem(
+                    bucket,
+                    controlTowerBucketLabel(bucket),
+                    activeBucket === bucket,
+                    count,
+                    createControlTowerBucketIcon(bucket),
+                );
+            }
+
+            const divider = document.createElement('div');
+            divider.className = 'theia-mobile-work-hub-sessions-sidebar-head-popover-divider';
+            divider.setAttribute('role', 'separator');
+            popover.append(divider);
+
+            const sortHeading = document.createElement('div');
+            sortHeading.className = 'theia-mobile-work-hub-sessions-sidebar-head-popover-heading';
+            sortHeading.textContent = nls.localize('qaap/sessionsSidebar/sort/title', 'Sort projects');
+            popover.append(sortHeading);
+        }
+
         const currentMode = ctx.getSessionsSidebarProjectSortMode();
         for (const entry of SESSIONS_SIDEBAR_PROJECT_SORT_MODES) {
             const item = document.createElement('button');
@@ -888,10 +996,17 @@ export function toggleSessionsSidebarProjectSortPopoverExtracted(ctx: MobileProj
             ctx.closeSessionsSidebarHeadPopovers();
         });
         const originalClose = ctx.closeSessionsSidebarHeadPopovers.bind(ctx);
+        const enabledMenuItems = [...popover.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)')];
+        const initialFocusIndex = controlTowerModel
+            ? Math.max(
+                0,
+                enabledMenuItems.findIndex(item => item.dataset.qaapSidebarStatusFilter === (activeBucket ?? 'all')),
+            )
+            : Math.max(0, SESSIONS_SIDEBAR_PROJECT_SORT_MODES.findIndex(entry => entry.id === currentMode));
         const keyboardCleanup = bindSessionsSidebarHeadPopoverKeyboard(
             popover,
             anchor,
-            Math.max(0, SESSIONS_SIDEBAR_PROJECT_SORT_MODES.findIndex(entry => entry.id === currentMode)),
+            initialFocusIndex,
             () => ctx.closeSessionsSidebarHeadPopovers(),
         );
         ctx.closeSessionsSidebarHeadPopovers = (): void => {
