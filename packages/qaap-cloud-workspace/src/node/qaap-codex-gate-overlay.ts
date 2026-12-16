@@ -123,6 +123,15 @@ export type QaapCodexHookTrustProbe = (codexHome: string, cwd: string, env: Node
 export class QaapCodexGateOverlayBuilder {
 
     protected readonly verifiedVersions = new Set<string>();
+    /** Deduplicates concurrent `verifyOnce` hook-trust probes so parallel Codex turns share one `codex app-server`. */
+    protected readonly pendingVerifications = new Map<string, Promise<void>>();
+    /** Stat-keyed `codex --version` cache: avoids re-spawning `codex --version` when the binary on disk is unchanged. */
+    protected static readonly codexVersionCache = new Map<string, string>();
+
+    /** Clears the stat-keyed `codex --version` cache (primarily for tests). */
+    static resetCodexVersionCache(): void {
+        QaapCodexGateOverlayBuilder.codexVersionCache.clear();
+    }
 
     constructor(protected readonly probe: QaapCodexHookTrustProbe = QaapCodexGateOverlayBuilder.probeWithAppServer) { }
 
@@ -170,7 +179,7 @@ export class QaapCodexGateOverlayBuilder {
             let sourceConfig: string | undefined;
             if (drop) {
                 // Root cannot read the owner's 0600 files without CAP_DAC_OVERRIDE: they are read as the agent.
-                const [authText, configText] = this.readAsAgent(drop, [sourceAuth, sourceConfigPath]);
+                const [authText, configText] = await this.readAsAgentAsync(drop, [sourceAuth, sourceConfigPath]);
                 initialAuth = authText === undefined ? undefined : { text: authText, uid: drop.uid, gid: drop.gid ?? drop.uid };
                 sourceConfig = configText;
             } else {
@@ -206,7 +215,7 @@ export class QaapCodexGateOverlayBuilder {
             });
             if (drop) {
                 // The agent creates the task dir, codex-home and the files itself; root only checks the result.
-                if (!this.buildAsAgent(drop, { taskDir, codexHome, files })) {
+                if (!(await this.buildAsAgentAsync(drop, { taskDir, codexHome, files }))) {
                     // This is also the real reachability test: tenant access is granted by ACLs (runc) or a shared group
                     // (gVisor), which mode bits do not show, so only acting as the agent proves the base is reachable.
                     throw new Error(`Could not create the Codex overlay as the agent user (uid ${drop.uid}) in ${path.dirname(taskDir)}: `
@@ -273,13 +282,30 @@ export class QaapCodexGateOverlayBuilder {
         if (this.verifiedVersions.has(version)) {
             return;
         }
-        const status = await this.probe(codexHome, cwd, env, identity, codexBin);
-        if (status !== 'trusted') {
-            throw new Error(`Codex does not trust the Qaap safety hook (${status}, codex ${version}); refusing to run Codex without the gate.`);
+        const inFlightKey = `${version}\0${codexBin ?? 'codex'}\0${identity ? `${identity.uid}:${identity.gid ?? identity.uid}` : 'self'}`;
+        const existing = version !== 'unknown' ? this.pendingVerifications.get(inFlightKey) : undefined;
+        if (existing) {
+            return existing;
         }
-        // An unknown version (the probe failed) must not stand for every future codex: verify again next time.
+        const run = (async (): Promise<void> => {
+            const status = await this.probe(codexHome, cwd, env, identity, codexBin);
+            if (status !== 'trusted') {
+                throw new Error(`Codex does not trust the Qaap safety hook (${status}, codex ${version}); refusing to run Codex without the gate.`);
+            }
+            // An unknown version (the probe failed) must not stand for every future codex: verify again next time.
+            if (version !== 'unknown') {
+                this.verifiedVersions.add(version);
+            }
+        })();
         if (version !== 'unknown') {
-            this.verifiedVersions.add(version);
+            this.pendingVerifications.set(inFlightKey, run);
+        }
+        try {
+            await run;
+        } finally {
+            if (this.pendingVerifications.get(inFlightKey) === run) {
+                this.pendingVerifications.delete(inFlightKey);
+            }
         }
     }
 
@@ -839,6 +865,95 @@ export class QaapCodexGateOverlayBuilder {
         return result.status === 0 ? String(result.stdout) : undefined;
     }
 
+    /** Runs an agent script asynchronously so overlay staging never freezes the Node event loop. */
+    protected spawnAgentScriptAsync(owner: { uid: number; gid?: number } | undefined, script: string, input: object): Promise<string | undefined> {
+        return new Promise(resolve => {
+            let child: ReturnType<typeof spawn>;
+            try {
+                child = spawn(process.execPath, ['-e', script], {
+                    ...(owner ? { uid: owner.uid, gid: owner.gid ?? owner.uid } : {}),
+                    cwd: '/',
+                    env: qaapNodeChildEnv({ PATH: process.env.PATH ?? '/usr/bin:/bin' }),
+                    stdio: ['pipe', 'pipe', 'ignore'],
+                });
+            } catch {
+                resolve(undefined);
+                return;
+            }
+            let settled = false;
+            const chunks: Buffer[] = [];
+            let totalBytes = 0;
+            const maxBytes = 16 * 1024 * 1024;
+            const finish = (value: string | undefined): void => {
+                if (settled) {
+                    return;
+                }
+                settled = true;
+                clearTimeout(timer);
+                resolve(value);
+            };
+            const timer = setTimeout(() => {
+                try {
+                    child.kill();
+                } catch {
+                    // ignore
+                }
+                finish(undefined);
+            }, 30000);
+            timer.unref?.();
+            child.stdout?.on('data', (chunk: Buffer | string) => {
+                const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+                totalBytes += buf.length;
+                if (totalBytes > maxBytes) {
+                    try {
+                        child.kill();
+                    } catch {
+                        // ignore
+                    }
+                    finish(undefined);
+                    return;
+                }
+                chunks.push(buf);
+            });
+            child.on('error', () => finish(undefined));
+            child.on('close', code => {
+                finish(code === 0 ? Buffer.concat(chunks).toString('utf8') : undefined);
+            });
+            try {
+                child.stdin?.end(JSON.stringify(input));
+            } catch {
+                finish(undefined);
+            }
+        });
+    }
+
+    protected async buildAsAgentAsync(
+        owner: { uid: number; gid?: number },
+        input: { taskDir: string; codexHome: string; files: Array<{ path: string; text: string }> },
+    ): Promise<boolean> {
+        if (this.buildAsAgent !== QaapCodexGateOverlayBuilder.prototype.buildAsAgent) {
+            return this.buildAsAgent(owner, input);
+        }
+        return (await this.spawnAgentScriptAsync(owner, QaapCodexGateOverlayBuilder.AGENT_BUILD_SCRIPT, input)) !== undefined;
+    }
+
+    protected async readAsAgentAsync(owner: { uid: number; gid?: number }, files: string[]): Promise<(string | undefined)[]> {
+        if (this.readAsAgent !== QaapCodexGateOverlayBuilder.prototype.readAsAgent) {
+            return this.readAsAgent(owner, files);
+        }
+        const output = await this.spawnAgentScriptAsync(owner, QaapCodexGateOverlayBuilder.AGENT_READ_SCRIPT, { files, maxBytes: MAX_SECRET_FILE_BYTES });
+        try {
+            const parsed: unknown = output === undefined ? undefined : JSON.parse(output);
+            if (Array.isArray(parsed) && parsed.length === files.length) {
+                return parsed.map(entry => typeof entry === 'string' ? entry : undefined);
+            }
+        } catch {
+            // handled below
+        }
+        console.warn('[qaap-codex-gate] could not read the Codex login as the agent user; continuing without it');
+        return files.map(() => undefined);
+    }
+
     /** Creates the task dir, `codex-home` and the files as `owner`. Returns false on any failure. Overridable for tests. */
     protected buildAsAgent(owner: { uid: number; gid?: number }, input: { taskDir: string; codexHome: string; files: Array<{ path: string; text: string }> }): boolean {
         return this.spawnAgentScript(owner, QaapCodexGateOverlayBuilder.AGENT_BUILD_SCRIPT, input) !== undefined;
@@ -1007,7 +1122,49 @@ export class QaapCodexGateOverlayBuilder {
      * CLI under the backend uid. That uid cannot be signalled by the backend, so `timeout` (as the agent) enforces
      * the deadline. Specs assert the uid/gid through {@link codexVersionInvocation}, since they cannot switch uid.
      */
+    protected static resolveCodexBinaryCacheKey(env: NodeJS.ProcessEnv, codexBin: string, identity?: { uid: number; gid?: number }): string | undefined {
+        const uidKey = identity ? `${identity.uid}:${identity.gid ?? identity.uid}` : 'self';
+        let resolved: string | undefined;
+        if (path.isAbsolute(codexBin) || codexBin.includes(path.sep)) {
+            resolved = codexBin;
+        } else {
+            const rawPath = env.PATH ?? process.env.PATH ?? '';
+            for (const dir of rawPath.split(path.delimiter)) {
+                if (!dir) {
+                    continue;
+                }
+                const candidate = path.join(dir, codexBin);
+                try {
+                    const st = fs.statSync(candidate);
+                    if (st.isFile()) {
+                        resolved = candidate;
+                        break;
+                    }
+                } catch {
+                    // keep scanning PATH
+                }
+            }
+        }
+        if (!resolved) {
+            return undefined;
+        }
+        try {
+            const real = fs.realpathSync(resolved);
+            const stat = fs.statSync(real);
+            return `${real}\0${stat.dev}:${stat.ino}:${stat.mtimeMs}:${stat.size}\0${uidKey}`;
+        } catch {
+            return undefined;
+        }
+    }
+
     protected static codexVersion(env: NodeJS.ProcessEnv, codexBin: string = 'codex', identity?: { uid: number; gid?: number }): Promise<string> {
+        const cacheKey = QaapCodexGateOverlayBuilder.resolveCodexBinaryCacheKey(env, codexBin, identity);
+        if (cacheKey) {
+            const cached = QaapCodexGateOverlayBuilder.codexVersionCache.get(cacheKey);
+            if (cached) {
+                return Promise.resolve(cached);
+            }
+        }
         const invocation = QaapCodexGateOverlayBuilder.codexVersionInvocation(codexBin, identity);
         return new Promise(resolve => {
             const fail = (error: Error): void => {
@@ -1020,7 +1177,11 @@ export class QaapCodexGateOverlayBuilder {
                         fail(error);
                         return;
                     }
-                    resolve(stdout.trim());
+                    const version = stdout.trim();
+                    if (cacheKey && version && version !== 'unknown') {
+                        QaapCodexGateOverlayBuilder.codexVersionCache.set(cacheKey, version);
+                    }
+                    resolve(version);
                 });
             } catch (error) {
                 // A uid/gid the process may not switch to throws synchronously (EPERM): unknown, never a rejection.

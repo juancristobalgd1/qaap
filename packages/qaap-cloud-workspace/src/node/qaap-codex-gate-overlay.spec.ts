@@ -704,6 +704,58 @@ describe('QaapCodexGateOverlayBuilder', () => {
         expect(probes).to.equal(1);
     });
 
+    it('deduplicates concurrent hook-trust probes for parallel Codex turns of the same version', async () => {
+        let probes = 0;
+        let releaseProbe: (() => void) | undefined;
+        const builder = new QaapCodexGateOverlayBuilder(async () => {
+            probes++;
+            await new Promise<void>(resolve => { releaseProbe = resolve; });
+            return 'trusted';
+        });
+        await withCodexVersion('codex-cli 0.177.4', async () => {
+            const p1 = builder.create(options({ taskId: 'par-a' }));
+            const p2 = builder.create(options({ taskId: 'par-b' }));
+            // Yield microtasks so both creates reach verifyOnce before the first probe resolves.
+            await new Promise(resolve => setImmediate(resolve));
+            expect(probes).to.equal(1);
+            releaseProbe?.();
+            const [ov1, ov2] = await Promise.all([p1, p2]);
+            ov1.dispose();
+            ov2.dispose();
+        });
+        expect(probes).to.equal(1);
+    });
+
+    it('caches codex --version by binary stat and invalidates when the binary changes on disk', async () => {
+        if (process.platform === 'win32') {
+            return;
+        }
+        QaapCodexGateOverlayBuilder.resetCodexVersionCache();
+        const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-codex-ver-cache-'));
+        const fakeCodex = path.join(binDir, 'codex');
+        const counterFile = path.join(binDir, 'count');
+        try {
+            fs.writeFileSync(fakeCodex, `#!/bin/sh\necho x >> "${counterFile}"\necho "codex-cli 0.177.4"\n`, { mode: 0o755 });
+            const statics = QaapCodexGateOverlayBuilder as unknown as {
+                codexVersion: (env: NodeJS.ProcessEnv, codexBin?: string) => Promise<string>;
+            };
+            const v1 = await statics.codexVersion(process.env, fakeCodex);
+            const v2 = await statics.codexVersion(process.env, fakeCodex);
+            expect(v1).to.equal('codex-cli 0.177.4');
+            expect(v2).to.equal('codex-cli 0.177.4');
+            expect(fs.readFileSync(counterFile, 'utf8').trim().split('\n')).to.have.lengthOf(1);
+
+            // Replace the binary on disk (different size/mtime) -> cache misses and re-probes.
+            fs.writeFileSync(fakeCodex, `#!/bin/sh\necho x >> "${counterFile}"\necho "codex-cli 0.178.0-updated"\n`, { mode: 0o755 });
+            const v3 = await statics.codexVersion(process.env, fakeCodex);
+            expect(v3).to.equal('codex-cli 0.178.0-updated');
+            expect(fs.readFileSync(counterFile, 'utf8').trim().split('\n')).to.have.lengthOf(2);
+        } finally {
+            QaapCodexGateOverlayBuilder.resetCodexVersionCache();
+            fs.rmSync(binDir, { recursive: true, force: true });
+        }
+    });
+
     it('probes again while the Codex version is unknown (its probe failed)', async () => {
         let probes = 0;
         const builder = new QaapCodexGateOverlayBuilder(async () => {

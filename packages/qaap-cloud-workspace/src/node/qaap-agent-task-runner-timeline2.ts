@@ -145,6 +145,7 @@ import {
     sampleCodexPromptSuggestion,
     shouldWatchCodexPromptSuggestion,
 } from './qaap-codex-prompt-suggestions';
+import { QaapCodexAppServerPool } from './qaap-codex-app-server-pool';
 
 export function enforceAgentTaskChangeScopeLimitExtracted(
     ctx: QaapAgentTaskRunnerContext,
@@ -785,6 +786,12 @@ async function spawnProcessWhenReadyStepsExtracted(ctx: QaapAgentTaskRunnerConte
         try {
             let prompt = (request.prompt ?? '').trim();
             if (prompt) {
+                // Overlap auth probe settling with pre-turn hooks so independent waits run concurrently.
+                const signInAgentId = ctx.normalizeAgentId(request.agent);
+                const signInPromise = signInAgentId
+                    ? ctx.awaitAgentSessionSettled(signInAgentId, task.ownerLogin)
+                    : undefined;
+                signInPromise?.catch(() => undefined);
                 // SessionStart / UserPromptSubmit hooks (doc/qaap-agent-hooks.md): may block or extend the prompt.
                 progress.stage = 'pre-turn-hooks';
                 const hookedPrompt = await applyPreTurnAgentHooks(ctx, task, prompt, request.agent);
@@ -808,9 +815,8 @@ async function spawnProcessWhenReadyStepsExtracted(ctx: QaapAgentTaskRunnerConte
                 }
                 // A Pro model needs a confirmed sign-in: give a pending probe its budget before the guard decides.
                 progress.stage = 'sign-in-check';
-                const signInAgentId = ctx.normalizeAgentId(request.agent);
-                if (signInAgentId) {
-                    await ctx.awaitAgentSessionSettled(signInAgentId, task.ownerLogin);
+                if (signInPromise) {
+                    await signInPromise;
                 }
                 ctx.recordTaskLatencyMark(task.id, 'sign_in_check_end');
                 // A Stop during the sign-in probe wait must not reach buildAgentCommand or spawnProcess.
@@ -1188,6 +1194,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
             }
             if (childEnv.QAAP_GATE_TOKEN && harnessAdapter.gateWiring === 'codex-hook') {
                 // Fails closed: if the overlay cannot be built or Codex does not trust its hook, nothing runs.
+                ctx.recordTaskLatencyMark(task.id, 'codex_overlay_start');
                 codexGateOverlay = await DEFAULT_QAAP_CODEX_GATE_OVERLAY_BUILDER.create({
                     taskId: task.id,
                     cwd: task.cwd,
@@ -1212,6 +1219,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                         }
                         : {}),
                 }, childEnv);
+                ctx.recordTaskLatencyMark(task.id, 'codex_overlay_end');
                 childEnv.CODEX_HOME = codexGateOverlay.codexHome;
                 if (codexGateOverlay.delegationSkipped) {
                     // The owner's shell policy could not be merged safely: no delegation this turn, and the token
@@ -1822,11 +1830,15 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
             // without delaying turn settlement or mutating the thread.
             if (!turnFailed && codexThreadIdWatcher?.threadId && childEnv && ctx.onDidReceivePromptSuggestionEmitter) {
                 const sampleEnv = buildCodexPromptSuggestionEnv(childEnv, codexSourceHome);
+                const identity = ctx.resolveAgentSpawnIdentity(task.cwd);
+                const poolKey = `${task.ownerLogin ?? ''}:${identity?.uid ?? ''}:${identity?.gid ?? ''}`;
                 void sampleCodexPromptSuggestion({
                     cwd: task.cwd,
                     threadId: codexThreadIdWatcher.threadId,
                     env: sampleEnv,
                     codexBin: codexLaunchBin,
+                    pool: QaapCodexAppServerPool.shared,
+                    poolKey,
                     spawnAppServer: (command, options) => ctx.spawnAgentCommand(command, options),
                     killProcessTree: proc => ctx.killAgentProcessTree(proc),
                 }).then(suggestion => {
