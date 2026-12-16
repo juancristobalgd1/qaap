@@ -3,13 +3,15 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import * as path from 'path';
 import { nls } from '@theia/core/lib/common/nls';
+import { findQaapPackageFile } from '@theia/qaap-shared-core/lib/node/qaap-package-file';
 import {
     QAAP_BROWSER_PLUGIN_ID,
     QAAP_BROWSER_PLUGIN_NAME,
     QAAP_BUILTIN_MARKETPLACE,
 } from '../common/qaap-browser-plugin';
-import { QaapPluginDetailsDTO } from '../common/qaap-plugin-types';
+import { QAAP_PLUGINS_API_PATH, QaapPluginDetailsDTO } from '../common/qaap-plugin-types';
 import { QaapInstalledPluginRecord } from './qaap-plugin-store';
 
 const BUNDLED_VERSION = '1.0.0';
@@ -65,4 +67,21 @@ export function browserPluginInstalledRecord(
         components: { skills: [], commands: [] },
         unsupported: [],
     };
+}
+
+export function browserPluginIconUrl(name: string): string | undefined {
+    return name === QAAP_BROWSER_PLUGIN_NAME
+        ? `${QAAP_PLUGINS_API_PATH}/icons/${QAAP_BUILTIN_MARKETPLACE}/${name}.png`
+        : undefined;
+}
+
+export function browserPluginIconFile(name: string): string | undefined {
+    if (name !== QAAP_BROWSER_PLUGIN_NAME) {
+        return undefined;
+    }
+    const relative = path.join('src', 'icons', QAAP_BUILTIN_MARKETPLACE, `${name}.png`);
+    return findQaapPackageFile('@theia/qaap-plugins', relative, {
+        directCandidate: path.join(__dirname, '../..', relative),
+        startDirectory: __dirname,
+    });
 }

@@ -8,8 +8,9 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { QaapSqliteConnectionRegistry } from '@theia/qaap-persistence/lib/node/qaap-sqlite-store';
-import { QAAP_BROWSER_PLUGIN_ID, QAAP_BUILTIN_MARKETPLACE } from '../common/qaap-browser-plugin';
-import { QAAP_PLUGINS_FLAG_ENV, QaapPluginError } from '../common/qaap-plugin-types';
+import { QAAP_BROWSER_PLUGIN_ID, QAAP_BROWSER_PLUGIN_NAME, QAAP_BUILTIN_MARKETPLACE } from '../common/qaap-browser-plugin';
+import { QAAP_PLUGINS_API_PATH, QAAP_PLUGINS_FLAG_ENV, QaapPluginError } from '../common/qaap-plugin-types';
+import { findQaapPluginIcon } from './qaap-plugin-icons';
 import { QaapInstalledPluginsReader } from './qaap-installed-plugins-reader';
 import { QaapPluginCatalogService } from './qaap-plugin-catalog-service';
 import { QaapPluginGithubClient } from './qaap-plugin-github';
@@ -70,6 +71,10 @@ describe('bundled Qaaq Browser plugin', () => {
         expect(browser?.bundled).to.equal(true);
         expect(browser?.enabled).to.equal(true);
         expect(browser?.marketplace).to.equal(QAAP_BUILTIN_MARKETPLACE);
+        expect(browser?.iconUrl).to.equal(`${QAAP_PLUGINS_API_PATH}/icons/${QAAP_BUILTIN_MARKETPLACE}/${QAAP_BROWSER_PLUGIN_NAME}.png`);
+        const iconFile = findQaapPluginIcon(QAAP_BROWSER_PLUGIN_NAME, QAAP_BUILTIN_MARKETPLACE);
+        expect(iconFile).to.be.a('string');
+        expect(fs.existsSync(iconFile!)).to.equal(true);
 
         const entries = await catalog.getCatalog('alice', { tab: 'public', q: 'browser' });
         const entry = entries.find(item => item.id === QAAP_BROWSER_PLUGIN_ID);
