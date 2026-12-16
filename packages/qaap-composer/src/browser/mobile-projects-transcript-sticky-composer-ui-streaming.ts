@@ -321,6 +321,12 @@ export async function refreshComposerPushCreatePrStateIfNeededExtracted(ctx: Mob
     if (!project.github || !ctx.isComposerBackgroundWorkAllowed()) {
         return;
     }
+    // While a turn runs the action stays hidden, and `updatedAt` moves on every streamed delta: reading now would run
+    // git status/diff-stat on every activity refresh. The first render after the turn settles sees a conversation
+    // newer than the cached read and reads once.
+    if (ctx.host.transcriptComposerSummary?.id === summary.id && ctx.isTranscriptStickyComposerAgentWorking?.()) {
+        return;
+    }
     const now = Date.now();
     const conv = ctx.host.transcriptLastConv?.id === summary.id ? ctx.host.transcriptLastConv : undefined;
     const changedAt = Math.max(conv?.updatedAt ?? 0, summary.updatedAt ?? 0) || undefined;

@@ -210,6 +210,25 @@ describe('qaap-sticky-composer-push-create-pr', () => {
             expect(streaming.resolveComposerPushCreatePrHandlerExtracted(ctx, github, summary, false)).to.be.a('function');
         });
 
+        it('does not read while the turn streams (updatedAt moves on every delta), then reads once when it settles', async () => {
+            const ctx = createCtx();
+            let working = true;
+            (ctx as unknown as { isTranscriptStickyComposerAgentWorking: () => boolean }).isTranscriptStickyComposerAgentWorking = () => working;
+            const host = ctx.host as { transcriptLastConv?: { id: string; updatedAt: number } };
+            for (let delta = 1; delta <= 5; delta++) {
+                host.transcriptLastConv = { id: 'conv-1', updatedAt: delta * 100 };
+                await streaming.refreshComposerPushCreatePrStateIfNeededExtracted(ctx, github, summary);
+            }
+            expect(requests.filter(request => request.url.includes('/changes?root=')).length).to.equal(0);
+            // The turn settles: one read, then cached for that conversation version.
+            working = false;
+            host.transcriptLastConv = { id: 'conv-1', updatedAt: 900 };
+            await streaming.refreshComposerPushCreatePrStateIfNeededExtracted(ctx, github, summary);
+            await streaming.refreshComposerPushCreatePrStateIfNeededExtracted(ctx, github, summary);
+            expect(requests.filter(request => request.url.includes('/changes?root=')).length).to.equal(1);
+            expect(streaming.resolveComposerPushCreatePrHandlerExtracted(ctx, github, summary, false)).to.be.a('function');
+        });
+
         it('compares conversation versions only with each other, never with the local clock', () => {
             const read = readStickyComposerPushCreatePrState({ files: [] }, 5_000, 9_999_999_999_999);
             expect(isStickyComposerPushCreatePrStateStale(read, 5_001, 9_999_999_999_999)).to.equal(false);
