@@ -10699,6 +10699,63 @@ button.theia-mobile-projects-sticky-composer-context-usage-btn {
   color: var(--theia-foreground);
 }
 
+/* 1-tap live Steer CTA shown next to Queue while the agent is streaming and the user typed a redirect. */
+.theia-mobile-projects-sticky-composer-steer {
+  font-family: var(--theia-ui-font-family, sans-serif);
+  font-size: var(--q-text-meta, 12px);
+  font-weight: 600;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  height: 36px;
+  padding: 0 11px;
+  border: 1px solid color-mix(in srgb, var(--theia-button-background, var(--q-accent, #2563eb)) 45%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--theia-button-background, var(--q-accent, #2563eb)) 16%, transparent);
+  color: var(--theia-foreground);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease,
+    scale 120ms ease;
+}
+
+.theia-mobile-projects-sticky-composer-steer[hidden] {
+  display: none;
+}
+
+.theia-mobile-projects-sticky-composer-steer .codicon {
+  font-family: codicon;
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.theia-mobile-projects-sticky-composer-steer:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--theia-button-background, var(--q-accent, #2563eb)) 26%, transparent);
+}
+
+.theia-mobile-projects-sticky-composer-steer:active:not(:disabled) {
+  scale: 0.96;
+}
+
+.theia-mobile-projects-sticky-composer-steer:focus-visible {
+  outline: 2px solid var(--theia-focusBorder);
+  outline-offset: 2px;
+}
+
+@media (max-width: 767px) {
+  .theia-mobile-projects-sticky-composer-steer {
+    height: 32px;
+    padding: 0 9px;
+    font-size: 11px;
+  }
+}
+
 /* Send: a round arrow-up button, as in T3 Code. Theme colours only; the grey tone steps up when text is ready. */
 .theia-mobile-projects-sticky-composer-send {
   font: inherit;

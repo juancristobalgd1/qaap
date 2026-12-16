@@ -340,6 +340,28 @@ export class MobileProjectsStickyComposerColumnUi {
             );
         };
 
+        const steerBtn = document.createElement('button');
+        steerBtn.type = 'button';
+        steerBtn.className = 'theia-mobile-projects-sticky-composer-steer';
+        steerBtn.hidden = true;
+        const steerShortcut = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
+            ? '⌘↵'
+            : 'Ctrl+↵';
+        const steerTitle = nls.localize(
+            'qaap/mobileProjects/steerNowTitle',
+            'Steer now ({0}) — interrupt current turn and apply this instruction immediately',
+            steerShortcut,
+        );
+        steerBtn.title = steerTitle;
+        steerBtn.setAttribute('aria-label', steerTitle);
+        const steerIcon = document.createElement('span');
+        steerIcon.className = 'codicon codicon-zap';
+        steerIcon.setAttribute('aria-hidden', 'true');
+        const steerText = document.createElement('span');
+        steerText.className = 'theia-mobile-projects-sticky-composer-steer-label';
+        steerText.textContent = nls.localize('qaap/mobileProjects/steerNowLabel', 'Steer');
+        steerBtn.append(steerIcon, steerText);
+
         let lastSendIcon: 'send' | 'stop' | undefined;
         let promptSuggestion: QaapComposerPromptSuggestionController | undefined;
         const stopClickGuard = new QaapComposerStopClickGuard();
@@ -364,6 +386,10 @@ export class MobileProjectsStickyComposerColumnUi {
             sendBtn.classList.toggle('theia-mod-ready', !showStop && has && options.canSubmit && !submitBlocked);
             sendBtn.classList.toggle('theia-mod-stopping', submitBlocked && !stopRetryable);
             const nextIcon: 'send' | 'stop' = showStop ? 'stop' : 'send';
+            const pendingAttachments = options.hasPendingAttachments?.() ?? false;
+            const showSteer = working && has && options.canSubmit && !submitBlocked && !pendingAttachments && !!options.onSubmitInterrupt;
+            steerBtn.hidden = !showSteer;
+            steerBtn.disabled = !showSteer;
             if (showStop) {
                 sendBtn.disabled = false;
                 sendBtn.title = stopLabel;
@@ -374,7 +400,10 @@ export class MobileProjectsStickyComposerColumnUi {
                 }
             } else {
                 const stoppingLabel = nls.localize('qaap/mobileProjects/stopAckPending', 'Stopping…');
-                const idleLabel = submitBlocked && !stopRetryable ? stoppingLabel : sendLabel;
+                const queueLabel = nls.localize('qaap/mobileProjects/queueFollowUp', 'Queue follow-up (Enter)');
+                const idleLabel = submitBlocked && !stopRetryable
+                    ? stoppingLabel
+                    : (working && has ? queueLabel : sendLabel);
                 sendBtn.disabled = !has || !options.canSubmit || submitBlocked;
                 sendBtn.title = idleLabel;
                 sendBtn.setAttribute('aria-label', idleLabel);
@@ -561,6 +590,14 @@ export class MobileProjectsStickyComposerColumnUi {
                 submit();
             }
         });
+        bindStickyComposerControlClick(steerBtn, ev => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            if (!options.onSubmitInterrupt) {
+                return;
+            }
+            dispatchSubmit(draft => options.onSubmitInterrupt!(draft));
+        });
         bindStickyComposerControlClick(sendBtn, ev => {
             ev.preventDefault();
             ev.stopPropagation();
@@ -578,6 +615,7 @@ export class MobileProjectsStickyComposerColumnUi {
         const inputActions = document.createElement('div');
         inputActions.className = 'theia-mobile-projects-sticky-composer-input-actions';
         inputActions.append(expandBtn);
+        inputActions.append(steerBtn);
         inputActions.append(sendBtn);
 
         const inputBody = document.createElement('div');
