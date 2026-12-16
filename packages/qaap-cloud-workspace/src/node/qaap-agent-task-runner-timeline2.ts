@@ -139,6 +139,12 @@ import {
     type QaapAgentFinalResult,
 } from './qaap-agent-final-result-watcher';
 import { commandRequestsQaapPromptSuggestions, QAAP_PROMPT_SUGGESTION_WAIT_MS, QaapPromptSuggestionWatcher } from './qaap-claude-prompt-suggestions';
+import {
+    buildCodexPromptSuggestionEnv,
+    QaapCodexThreadIdWatcher,
+    sampleCodexPromptSuggestion,
+    shouldWatchCodexPromptSuggestion,
+} from './qaap-codex-prompt-suggestions';
 
 export function enforceAgentTaskChangeScopeLimitExtracted(
     ctx: QaapAgentTaskRunnerContext,
@@ -950,6 +956,8 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
         let child: ChildProcess;
         let childEnv: NodeJS.ProcessEnv | undefined;
         let codexGateOverlay: QaapCodexGateOverlay | undefined;
+        let codexSourceHome: string | undefined;
+        let codexLaunchBin: string | undefined;
         let spawnCommand = task.command;
         let delegation: QaapDelegationWiring | undefined;
         let previewCliStaged = false;
@@ -1174,13 +1182,17 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                 gateWired: ctx.toolGateWired(),
                 gateToken: childEnv.QAAP_GATE_TOKEN,
             });
+            codexLaunchBin = launchPlan.binaryPath;
+            if (harnessAdapter.gateWiring === 'codex-hook') {
+                codexSourceHome = resolveCodexAgentHome(childEnv);
+            }
             if (childEnv.QAAP_GATE_TOKEN && harnessAdapter.gateWiring === 'codex-hook') {
                 // Fails closed: if the overlay cannot be built or Codex does not trust its hook, nothing runs.
                 codexGateOverlay = await DEFAULT_QAAP_CODEX_GATE_OVERLAY_BUILDER.create({
                     taskId: task.id,
                     cwd: task.cwd,
                     folderTrusted: ctx.isProjectFolderTrusted(task.ownerLogin, task.cwd),
-                    sourceCodexHome: resolveCodexAgentHome(childEnv),
+                    sourceCodexHome: codexSourceHome ?? resolveCodexAgentHome(childEnv),
                     // A harness instance's trust check runs its own Codex binary (undefined keeps the PATH `codex`).
                     codexBin: launchPlan.binaryPath,
                     askTtlSec: Number(childEnv.QAAP_GATE_ASK_TTL_SEC) || 0,
@@ -1528,6 +1540,13 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
         const promptSuggestionWatcher = finalResultWatcher && commandRequestsQaapPromptSuggestions(task.command)
             ? new QaapPromptSuggestionWatcher()
             : undefined;
+        const codexThreadIdWatcher = shouldWatchCodexPromptSuggestion(
+            task,
+            harnessAdapter.gateWiring === 'codex-hook' ? 'codex' : harnessAdapter.agentId,
+            process.env,
+        )
+            ? new QaapCodexThreadIdWatcher()
+            : undefined;
         let settledBeforeExit = false;
         let promptSuggestionWaitTimer: ReturnType<typeof setTimeout> | undefined;
         const readPromptSuggestion = (chunkText: string): void => {
@@ -1661,6 +1680,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                     settleBeforeExit(finalResult);
                 }
             }
+            codexThreadIdWatcher?.push(chunkText);
         });
         // OpenCode keeps running after a quota error and prints nothing on stdout: stop the run here
         // so the task settles `failed` with the provider reason in its log, not after the idle timeout.
@@ -1796,6 +1816,24 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                 if (refused?.state === 'running') {
                     ctx.tasks.set(task.id, { ...refused, providerKeyVerdict: 'key_rejected' });
                 }
+            }
+            // After a successful attended Codex turn (and after `codexGateOverlay.dispose()` harvested
+            // the rollout into `codexSourceHome`), sample a predicted next prompt via `codex app-server`
+            // without delaying turn settlement or mutating the thread.
+            if (!turnFailed && codexThreadIdWatcher?.threadId && childEnv && ctx.onDidReceivePromptSuggestionEmitter) {
+                const sampleEnv = buildCodexPromptSuggestionEnv(childEnv, codexSourceHome);
+                void sampleCodexPromptSuggestion({
+                    cwd: task.cwd,
+                    threadId: codexThreadIdWatcher.threadId,
+                    env: sampleEnv,
+                    codexBin: codexLaunchBin,
+                    spawnAppServer: (command, options) => ctx.spawnAgentCommand(command, options),
+                    killProcessTree: proc => ctx.killAgentProcessTree(proc),
+                }).then(suggestion => {
+                    if (suggestion !== undefined) {
+                        ctx.onDidReceivePromptSuggestionEmitter?.fire({ taskId: task.id, text: suggestion });
+                    }
+                });
             }
             if (!turnFailed && QAAP_AGENT_VERIFY_ENABLED && !isConversationalTurnTask(ctx.tasks.get(task.id) ?? task)) {
                 void ctx.finishSuccessfulTaskAfterVerification(task, code ?? undefined);
