@@ -113,9 +113,11 @@ export const QAAP_AGENT_PREVIEW_GUIDANCE = [
  * integrated Preview browser executes whole flows instantaneously without extra LLM turns per click.
  */
 export const QAAP_AGENT_PREVIEW_DIVE_GUIDANCE = [
-    'QaaqDive is active: prefer `preview_flow` to run multi-step UI flows (goto, fill, click, press, select, scroll, wait, assert) in ONE single call',
-    'directly inside Qaaq\'s integrated Preview browser — zero extra turns between clicks. Use semantic `target` labels (button text, input label,',
-    'placeholder, aria-label, data-testid, or CSS selector) directly without calling `preview_snapshot` first; `preview_flow` auto-waits per step,',
+    'QaaqDive is active: prefer `preview_flow` (MCP tool ending in `_preview_flow`) to run multi-step UI flows in ONE single call directly inside',
+    'Qaaq\'s integrated Preview browser — zero extra turns between clicks. When asked to interact with the live app, call `preview_flow` IMMEDIATELY as your',
+    'first tool call without running `ls`/`cat`/`find` or `preview_snapshot` first. Example:',
+    '`{"steps":[{"op":"fill","target":"Email","value":"a@b.com"},{"op":"click","target":"Submit"},{"op":"assert","text":"Saved"}]}`.',
+    'Use semantic `target` labels (button text, input label, placeholder, aria-label, data-testid, or CSS selector); `preview_flow` auto-waits per step,',
     'fails fast, and returns a full snapshot automatically if any step fails.',
 ].join(' ');
 

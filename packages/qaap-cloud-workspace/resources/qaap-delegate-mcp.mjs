@@ -499,8 +499,8 @@ const PREVIEW_TOOL_DEFINITIONS = Object.freeze([
             'QaaqDive instant multi-step browser flow: execute a sequence of 1..30 chained browser steps (goto, click, fill, type, press,',
             'select, hover, scroll, wait, assert) directly inside Qaaq\'s integrated Preview browser in ONE call with zero LLM round-trips',
             'between steps. Steps accept semantic `target` descriptions (label, placeholder, aria-label, button text, data-testid, or CSS selector)',
-            'so you do NOT need a prior preview_snapshot first. Fails fast on the first failing step and returns step timings, matched labels,',
-            'console/network issues, and an automatic snapshot on failure (or when includeSnapshot/screenshot is true).',
+            'so you do NOT need a prior preview_snapshot first. Example: {"steps":[{"op":"fill","target":"Email","value":"a@b.com"},{"op":"click","target":"Submit"},{"op":"assert","text":"Saved"}]}.',
+            'Fails fast on the first failing step and returns step timings, matched labels, console/network issues, and an automatic snapshot on failure.',
         ].join(' '),
         inputSchema: {
             type: 'object',

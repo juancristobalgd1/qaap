@@ -396,11 +396,18 @@ export function buildAgentPreviewToolsPromptBlock(
             + ' does not pick up, call preview_restart.',
         ...(includeBrowserTools ? [
             ...(includeFlowTools ? [
-                '- QaaqDive (`preview_flow`) is enabled: prefer a single `preview_flow` call with chained steps (`goto`, `fill`, `click`, `press`, `select`, `wait`, `assert`) and semantic `target` labels (button text, input label, placeholder, aria-label, or CSS selector) to test entire multi-step flows instantaneously without per-click turns.',
-            ] : []),
-            '- Before you tell the user the app works, call preview_snapshot on the page you changed and read its issues, interactive elements and text.'
-                + ' To test interactive user flows (clicking buttons, filling forms, navigating routes, checking JS state or console errors), use preview_navigate,'
-                + ' preview_interact, preview_evaluate and preview_console on the persistent browser session. Ask for a screenshot only when the layout matters.',
+                '- QaaqDive (`preview_flow`) is enabled (your harness may prefix the MCP tool name as `qaaq_<id>_preview_flow` or `mcp__qaaq_<id>__preview_flow`).'
+                    + ' When the user asks to perform UI actions in the live app (add items, fill forms, click buttons, test a flow), call `preview_flow` IMMEDIATELY as your'
+                    + ' FIRST tool call with all steps chained in one array — do NOT inspect files (`ls`/`cat`/`find`) or call `preview_snapshot` first.'
+                    + ' Step schema example: `{"steps":[{"op":"fill","target":"Nueva tarea...","value":"Item 1"},{"op":"click","target":"Añadir"},{"op":"assert","text":"Item 1"}]}`.'
+                    + ' Supported ops: `goto` (`path`), `fill`/`type` (`target`/`selector`, `value`), `click`/`hover` (`target`/`selector`/`text`), `select` (`target`, `value`),'
+                    + ' `press` (`key`), `scroll` (`deltaY`), `wait` (`waitMs`/`target`/`text`), `assert` (`text`/`target`/`urlIncludes`, optional `absent`).'
+                    + ' `preview_flow` auto-waits per step, drives Qaaq\'s live cursor, and returns a full snapshot automatically if any step fails.',
+            ] : [
+                '- Before you tell the user the app works, call preview_snapshot on the page you changed and read its issues, interactive elements and text.'
+                    + ' To test interactive user flows (clicking buttons, filling forms, navigating routes, checking JS state or console errors), use preview_navigate,'
+                    + ' preview_interact, preview_evaluate and preview_console on the persistent browser session. Ask for a screenshot only when the layout matters.',
+            ]),
         ] : []),
         '- Never say the app is running unless preview_start or preview_status returned "ready" in this turn. Never cite localhost, 127.0.0.1 or a port to the'
             + ' user: say it is live in the Preview tab.',
