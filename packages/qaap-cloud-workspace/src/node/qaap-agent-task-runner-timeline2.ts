@@ -1534,6 +1534,16 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
             const suggestion = promptSuggestionWatcher?.push(chunkText);
             if (suggestion !== undefined) {
                 ctx.onDidReceivePromptSuggestionEmitter?.fire({ taskId: task.id, text: suggestion });
+                // Suggestion delivered: bound any lingering post-result exit to the short grace window.
+                if (settledBeforeExit && promptSuggestionWaitTimer) {
+                    clearTimeout(promptSuggestionWaitTimer);
+                    promptSuggestionWaitTimer = setTimeout(() => {
+                        if (child.exitCode === null && child.signalCode === null) {
+                            ctx.killAgentProcessTree(child);
+                        }
+                    }, QAAP_AGENT_EXIT_AFTER_RESULT_GRACE_MS);
+                    promptSuggestionWaitTimer.unref?.();
+                }
             }
         };
         // agy without a usable session waits 60 s for a pasted code: stop it on its first sign-in wait line.
@@ -1718,11 +1728,14 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
             endedAfterResult = finalResult;
             clearTimeout(exitAfterResultTimer);
             exitAfterResultTimer = undefined;
+            const waitMs = promptSuggestionWatcher?.suggestion !== undefined
+                ? QAAP_AGENT_EXIT_AFTER_RESULT_GRACE_MS
+                : QAAP_PROMPT_SUGGESTION_WAIT_MS;
             promptSuggestionWaitTimer = setTimeout(() => {
                 if (child.exitCode === null && child.signalCode === null) {
                     ctx.killAgentProcessTree(child);
                 }
-            }, QAAP_PROMPT_SUGGESTION_WAIT_MS);
+            }, waitMs);
             promptSuggestionWaitTimer.unref?.();
             settleProcessClose(null);
         };

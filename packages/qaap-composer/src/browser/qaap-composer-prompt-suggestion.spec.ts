@@ -124,4 +124,17 @@ describe('qaap-composer-prompt-suggestion', () => {
         expect(hint().hidden).to.equal(true);
         expect(controller.handleKeydown(key('Tab'))).to.equal(false);
     });
+
+    it('preserves a placeholder set by another controller (e.g. moved-to-cloud lock) when hiding', () => {
+        expect(input.placeholder).to.equal('run the tests');
+        input.disabled = true;
+        input.placeholder = 'This conversation is in Qaaq cloud';
+        controller.sync();
+        expect(controller.visibleText).to.equal(undefined);
+        expect(hint().hidden).to.equal(true);
+        expect(input.placeholder).to.equal('This conversation is in Qaaq cloud');
+        // Subsequent syncs while disabled must not overwrite the locked placeholder either.
+        controller.sync();
+        expect(input.placeholder).to.equal('This conversation is in Qaaq cloud');
+    });
 });

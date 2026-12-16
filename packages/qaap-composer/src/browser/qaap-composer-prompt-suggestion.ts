@@ -58,7 +58,8 @@ export interface QaapComposerPromptSuggestionController {
  */
 export function attachQaapComposerPromptSuggestion(options: QaapComposerPromptSuggestionOptions): QaapComposerPromptSuggestionController {
     const { input } = options;
-    const defaultPlaceholder = input.placeholder;
+    let savedPlaceholder: string | undefined;
+    let appliedPlaceholder: string | undefined;
     let shown: QaapComposerPromptSuggestionSource | undefined;
 
     const hint = input.ownerDocument.createElement('button');
@@ -95,9 +96,21 @@ export function attachQaapComposerPromptSuggestion(options: QaapComposerPromptSu
         shown = next;
         const text = next?.suggestion.text;
         input.classList.toggle('theia-mod-prompt-suggestion', !!text);
-        const placeholder = text ?? defaultPlaceholder;
-        if (input.placeholder !== placeholder) {
-            input.placeholder = placeholder;
+        if (text) {
+            if (appliedPlaceholder === undefined) {
+                savedPlaceholder = input.placeholder;
+            }
+            if (input.placeholder !== text) {
+                input.placeholder = text;
+            }
+            appliedPlaceholder = text;
+        } else if (appliedPlaceholder !== undefined) {
+            // Only restore when no other controller (e.g. a moved-to-cloud lock) already replaced our placeholder.
+            if (input.placeholder === appliedPlaceholder && savedPlaceholder !== undefined) {
+                input.placeholder = savedPlaceholder;
+            }
+            appliedPlaceholder = undefined;
+            savedPlaceholder = undefined;
         }
         hint.hidden = !text;
         if (text) {
