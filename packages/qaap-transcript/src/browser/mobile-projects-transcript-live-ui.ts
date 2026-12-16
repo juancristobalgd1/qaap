@@ -473,15 +473,20 @@ export class MobileProjectsTranscriptLiveUi {
     }
 
     /**
-     * Live channel (WebSocket / SSE) reconnected: events may have been missed while it was down, so
-     * always rehydrate the open task from the server and keep the active-task poll armed.
+     * Live channel (WebSocket / SSE) reconnected: keep the active-task poll armed, and only
+     * force a full `GET /:id` rehydration when protocol v2 cannot resume the open thread
+     * incrementally via `hello` / `focus(sinceSeq)` (e.g. v1 transport, SSE fallback, or no cursor).
      */
     handleTranscriptTransportReconnected(): void {
-        if (!this.host.transcriptOpenSummaryId) {
+        const conversationId = this.host.transcriptOpenSummaryId;
+        if (!conversationId) {
             return;
         }
         this.ensureTranscriptConversationRefresh();
         this.ensureTranscriptLiveController().ensureActivePoll();
+        if (this.host.conversations?.canResumeThreadIncrementally?.(conversationId)) {
+            return;
+        }
         void this.refreshOpenTranscriptConversation({ forcePoll: true });
     }
 
