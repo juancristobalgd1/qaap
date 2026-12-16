@@ -6,7 +6,10 @@
 import { nls } from '@theia/core/lib/common/nls';
 import { ConfirmDialog } from '@theia/core/lib/browser/dialogs';
 import {
+    conversationToSummary,
+    isFailedRunSummary,
     updateConversation,
+    type QaapAgentConversationDTO,
     type QaapAgentConversationSummaryDTO,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import {
@@ -145,7 +148,7 @@ export interface WorkHubControlTowerSectionOptions {
     /** Optional override for unit tests to avoid opening a real DOM ConfirmDialog. */
     readonly confirmArchiveFailed?: (count: number) => Promise<boolean>;
     /** Optional override for unit tests to stub the backend archive call. */
-    readonly archiveConversation?: (id: string) => Promise<unknown>;
+    readonly archiveConversation?: (id: string) => Promise<QaapAgentConversationDTO | void>;
 }
 
 /**
@@ -183,7 +186,7 @@ function collectFailedArchiveTargets(
                 continue;
             }
             for (const candidate of indexUi.conversationsForProject(item.project)) {
-                if (byId.has(candidate.id) || candidate.status !== 'failed') {
+                if (byId.has(candidate.id) || candidate.archived || !isFailedRunSummary(candidate)) {
                     continue;
                 }
                 if (titles.has((candidate.title ?? '').trim().toLowerCase())) {
@@ -294,7 +297,9 @@ export function createWorkHubControlTowerSection(
                 const openId = ctx.host.transcriptOpenSummaryId;
                 let closedOpen = false;
                 for (const summary of targets) {
-                    ctx.host.conversations?.removeSnapshot(summary.id, summary.cwd, summary.source);
+                    // Optimistically mark archived: true rather than removeSnapshot so we never leave
+                    // a deletedConversationIds tombstone that ignores later unarchives.
+                    ctx.host.conversations?.recordSnapshot({ ...summary, archived: true });
                     if (openId && summary.id === openId) {
                         closedOpen = true;
                     }
@@ -308,15 +313,22 @@ export function createWorkHubControlTowerSection(
                     ?? ((id: string) => updateConversation(id, { archived: true }));
                 const results = await Promise.allSettled(targets.map(summary => archiveFn(summary.id)));
                 let firstError: unknown;
+                let needsRefresh = false;
                 results.forEach((result, index) => {
                     if (result.status === 'rejected') {
                         firstError ??= result.reason;
-                        ctx.host.conversations?.restoreSnapshot(targets[index]);
+                        ctx.host.conversations?.recordSnapshot(targets[index]);
+                        needsRefresh = true;
+                    } else if (result.value && typeof result.value === 'object' && 'id' in result.value) {
+                        ctx.host.conversations?.recordSnapshot(conversationToSummary(result.value));
+                        needsRefresh = true;
                     }
                 });
-                if (firstError !== undefined) {
+                if (needsRefresh) {
                     ctx.refreshWorkHubSessionsSidebarList(true);
                     ctx.host.renderList?.();
+                }
+                if (firstError !== undefined) {
                     ctx.host.messageService?.error(nls.localize(
                         'qaap/controlTower/archiveFailedError',
                         'Could not archive failed runs: {0}',

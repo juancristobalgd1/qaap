@@ -239,11 +239,11 @@ describe('mobile-work-hub-control-tower-ui', () => {
         expect(listRenders).to.equal(1);
     });
 
-    it('archives failed runs across projects (including collapsed duplicates) only after confirmation, restoring on failure', async () => {
+    it('archives failed runs across projects (including collapsed Stopped: idle duplicates) via recordSnapshot without deletion tombstones, rolling back on failure', async () => {
         const p1 = makeProject('p1', 'DOMINIQ');
         const p2 = makeProject('p2', 'Khalea');
+        const recorded: QaapAgentConversationSummaryDTO[] = [];
         const removed: string[] = [];
-        const restored: string[] = [];
         const archived: string[] = [];
         const errors: string[] = [];
         const harness = buildContext({
@@ -251,7 +251,7 @@ describe('mobile-work-hub-control-tower-ui', () => {
             byProject: {
                 p1: [
                     makeSummary('c-f1', 'Deploy failed', { status: 'failed', updatedAt: 3000 }),
-                    makeSummary('c-f1-dup', 'Deploy failed', { status: 'failed', updatedAt: 2000 }),
+                    makeSummary('c-f1-dup', 'Deploy failed', { status: 'idle', lastMessageRole: 'agent', lastMessagePreview: 'Stopped: timed out', updatedAt: 2000 }),
                 ],
                 p2: [
                     makeSummary('c-f2', 'Test failed', { status: 'failed', updatedAt: 2500 }),
@@ -264,8 +264,8 @@ describe('mobile-work-hub-control-tower-ui', () => {
             },
         });
         (harness.ctx.host as unknown as Record<string, unknown>).conversations = {
+            recordSnapshot: (summary: QaapAgentConversationSummaryDTO) => { recorded.push(summary); },
             removeSnapshot: (id: string) => { removed.push(id); },
-            restoreSnapshot: (summary: QaapAgentConversationSummaryDTO) => { restored.push(summary.id); },
         };
         (harness.ctx.host as unknown as Record<string, unknown>).messageService = {
             error: (msg: string) => { errors.push(msg); },
@@ -274,7 +274,7 @@ describe('mobile-work-hub-control-tower-ui', () => {
         const model = collectWorkHubControlTowerModel(harness.ctx, [p1, p2]);
         harness.ctx.controlTowerSelectedBucket = 'needs-you';
 
-        // Cancel confirmation: nothing is removed or archived.
+        // Cancel confirmation: nothing is recorded or archived.
         const cancelSection = createWorkHubControlTowerSection(harness.ctx, model, {
             onActivate: () => undefined,
             confirmArchiveFailed: async () => false,
@@ -282,10 +282,11 @@ describe('mobile-work-hub-control-tower-ui', () => {
         });
         cancelSection!.querySelector<HTMLButtonElement>('[data-qaap-control-tower-bulk-action="archive-failed"]')!.click();
         await Promise.resolve();
-        expect(removed).to.deep.equal([]);
+        expect(recorded).to.deep.equal([]);
         expect(archived).to.deep.equal([]);
 
-        // Confirm: archives all 3 failed runs (including collapsed duplicate), restoring the one that fails.
+        // Confirm: records archived: true for all 3 failed runs (including collapsed Stopped: idle duplicate),
+        // never uses removeSnapshot, and rolls back only the failed one.
         let confirmedCount = 0;
         const confirmSection = createWorkHubControlTowerSection(harness.ctx, model, {
             onActivate: () => undefined,
@@ -305,9 +306,17 @@ describe('mobile-work-hub-control-tower-ui', () => {
             await Promise.resolve();
         }
         expect(confirmedCount).to.equal(3);
-        expect(removed.sort()).to.deep.equal(['c-f1', 'c-f1-dup', 'c-f2']);
+        expect(removed).to.deep.equal([]);
         expect(archived.sort()).to.deep.equal(['c-f1', 'c-f1-dup', 'c-f2']);
-        expect(restored).to.deep.equal(['c-f2']);
+        expect(recorded.slice(0, 3).map(s => ({ id: s.id, archived: s.archived })).sort((a, b) => a.id.localeCompare(b.id))).to.deep.equal([
+            { id: 'c-f1', archived: true },
+            { id: 'c-f1-dup', archived: true },
+            { id: 'c-f2', archived: true },
+        ]);
+        const rollback = recorded.slice(3);
+        expect(rollback).to.have.lengthOf(1);
+        expect(rollback[0].id).to.equal('c-f2');
+        expect(rollback[0].archived).to.equal(undefined);
         expect(errors).to.have.length(1);
     });
 });
