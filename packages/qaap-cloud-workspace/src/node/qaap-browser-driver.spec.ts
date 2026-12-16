@@ -4,8 +4,11 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import type { ContributionProvider } from '@theia/core/lib/common/contribution-provider';
-import { QAAP_BROWSER_PLUGIN_ID } from '@theia/qaap-plugins/lib/common/qaap-browser-plugin';
+import { QAAP_BROWSER_PLUGIN_ID, QAAP_FREEFALL_PLUGIN_ID } from '@theia/qaap-plugins/lib/common/qaap-browser-plugin';
 import type { QaapInstalledPluginsReader } from '@theia/qaap-plugins/lib/node/qaap-installed-plugins-reader';
 import {
     QaapAgentPreviewError,
@@ -17,13 +20,27 @@ import {
     appendAgentDefaultWorkflowToPrompt,
     buildAgentPreviewToolsPromptBlock,
 } from '../common/qaap-agent-default-workflow';
-import { buildQaapAgentMcpGuidance } from './qaap-agent-delegation-launch';
+import { buildQaapAcpDelegationMcpServers } from './harness/acp/qaap-acp-bridge-launch';
+import {
+    buildQaapAgentMcpGuidance,
+    buildQaapDelegationMcpConfig,
+    buildQaapDelegationPiConfig,
+    buildQaapGrokConfigToml,
+    withQaapDelegationOpencodeMcp,
+} from './qaap-agent-delegation-launch';
 import { QaapAgentPreviewService, type QaapAgentPreviewCaller } from './qaap-agent-preview-service';
 import {
     QaapBrowserDriverRegistry,
     type QaapBrowserDriver,
     type QaapBrowserDriverTarget,
 } from './qaap-browser-driver';
+import { QaapCodexGateOverlayBuilder } from './qaap-codex-gate-overlay';
+import {
+    QAAP_AGENT_FREEFALL_GUIDANCE,
+    QAAP_FREEFALL_BIN_ENV,
+    QaapFreefallBrowserDriver,
+    resolveQaapFreefallBin,
+} from './qaap-freefall-browser-driver';
 import { QaapHeadlessVisualCaptureService } from './qaap-headless-visual-capture';
 import { importQaapDelegateShim } from './test/qaap-delegate-mcp-client';
 
@@ -270,5 +287,156 @@ describe('QaapBrowserDriverRegistry and browser plugin gating', () => {
             retryable: false,
         });
         expect(settledCalls[0].message).to.include('Qaaq Browser');
+    });
+
+    it('resolves Freefall MCP driver when installed & enabled, keeps user preview fallback intact, and wires external MCP servers', async () => {
+        const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-freefall-bin-test-'));
+        try {
+            const fakeBin = path.join(tempDir, 'freefall');
+            fs.writeFileSync(fakeBin, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+
+            expect(resolveQaapFreefallBin({ [QAAP_FREEFALL_BIN_ENV]: fakeBin })).to.equal(fakeBin);
+            expect(resolveQaapFreefallBin({ PATH: tempDir })).to.equal(fakeBin);
+            expect(resolveQaapFreefallBin({ [QAAP_FREEFALL_BIN_ENV]: path.join(tempDir, 'missing') })).to.equal(undefined);
+            expect(resolveQaapFreefallBin({ PATH: '' })).to.equal(undefined);
+
+            const calls: string[] = [];
+            const builtin = stubDriver({ id: 'qaaq-browser', pluginId: QAAP_BROWSER_PLUGIN_ID, defaultEnabled: true, priority: 0, calls });
+            const freefall = new QaapFreefallBrowserDriver();
+            Object.assign(freefall, { envProvider: () => ({ [QAAP_FREEFALL_BIN_ENV]: fakeBin }) });
+            const states = new Map<string, boolean>([
+                ['alice:' + QAAP_BROWSER_PLUGIN_ID, false],
+                ['alice:' + QAAP_FREEFALL_PLUGIN_ID, true],
+            ]);
+            const registry = makeRegistry([builtin, freefall], states);
+
+            expect(registry.activeDriverId('bob')).to.equal('qaaq-browser');
+            expect(registry.usesBuiltinPreviewBrowserTools('bob')).to.equal(true);
+            expect(registry.resolveExternalMcpServer('bob')).to.equal(undefined);
+
+            expect(registry.activeDriverId('alice')).to.equal('freefall');
+            expect(registry.hasActiveDriver('alice')).to.equal(true);
+            expect(registry.usesBuiltinPreviewBrowserTools('alice')).to.equal(false);
+            const external = registry.resolveExternalMcpServer('alice');
+            expect(external).to.deep.equal({
+                name: 'freefall',
+                command: fakeBin,
+                args: ['mcp'],
+                guidance: QAAP_AGENT_FREEFALL_GUIDANCE,
+            });
+
+            // When Freefall binary is missing on the host, the driver reports unavailable and never crashes turns.
+            const missingFreefall = new QaapFreefallBrowserDriver();
+            Object.assign(missingFreefall, { envProvider: () => ({ PATH: '' }) });
+            const missingRegistry = makeRegistry([builtin, missingFreefall], states);
+            expect(missingRegistry.resolveForOwner('alice')).to.equal(undefined);
+            expect(missingRegistry.resolveExternalMcpServer('alice')).to.equal(undefined);
+
+            // Agent calls to Qaaq Browser ops get a clear `unavailable` error pointing at Freefall MCP,
+            // while user-owned preview checks still fall back to Qaaq Browser cleanly.
+            const service = new QaapAgentPreviewService();
+            Object.assign(service, { browserDrivers: registry, registry: { records: () => [] } });
+            const agentCaller: QaapAgentPreviewCaller = {
+                ownerLogin: 'alice',
+                conversationId: 'conv-ff',
+                cwd: '/tmp/repo',
+                canControl: true,
+                ownership: 'agent',
+            };
+            let agentErr: unknown;
+            try {
+                await service.console(agentCaller, {});
+            } catch (error) {
+                agentErr = error;
+            }
+            expect(agentErr).to.be.instanceOf(QaapAgentPreviewError);
+            expect((agentErr as QaapAgentPreviewError).code).to.equal('disabled');
+            expect((agentErr as QaapAgentPreviewError).message).to.include('freefall_observe');
+
+            const userConsole = await service.console({ ...agentCaller, ownership: 'user' }, {});
+            expect(userConsole.entries).to.deep.equal([]);
+            expect(calls).to.deep.equal(['qaaq-browser:console']);
+
+            // Guidance and harness MCP configs carry `freefall mcp` cleanly without overwriting user entries.
+            const guidance = buildQaapAgentMcpGuidance(['preview-server'], undefined, [external!]);
+            expect(guidance).to.include('preview_start');
+            expect(guidance).to.include('freefall_observe');
+
+            const mcpOptions = { nodeBin: '/usr/bin/node', shimPath: '/opt/shim.mjs', electronRunAsNode: false };
+            const wiring = {
+                mcpServerName: 'qaaq_test',
+                url: 'http://127.0.0.1:4873',
+                token: 'tok',
+                toolsets: ['preview-server'] as const,
+                externalMcpServers: [external!],
+            };
+            const claudeConfig = JSON.parse(buildQaapDelegationMcpConfig(mcpOptions, wiring)) as { mcpServers: Record<string, unknown> };
+            expect(claudeConfig.mcpServers.freefall).to.deep.equal({ type: 'stdio', command: fakeBin, args: ['mcp'] });
+
+            const opencodeConfig = JSON.parse(withQaapDelegationOpencodeMcp(undefined, mcpOptions, wiring, '/tmp/tok')) as { mcp: Record<string, unknown> };
+            expect(opencodeConfig.mcp.freefall).to.deep.equal({ type: 'local', command: [fakeBin, 'mcp'], enabled: true });
+            const inheritedOpenCode = JSON.stringify({
+                mcp: { freefall: { type: 'local', command: ['/custom/freefall', 'mcp', '--fast'], environment: { CUSTOM: '1' }, enabled: true } },
+            });
+            const opencodePreserved = JSON.parse(withQaapDelegationOpencodeMcp(inheritedOpenCode, mcpOptions, wiring, '/tmp/tok')) as { mcp: Record<string, unknown> };
+            expect(opencodePreserved.mcp.freefall).to.deep.equal({
+                type: 'local',
+                command: ['/custom/freefall', 'mcp', '--fast'],
+                environment: { CUSTOM: '1' },
+                enabled: true,
+            });
+
+            const piConfig = JSON.parse(buildQaapDelegationPiConfig(mcpOptions, wiring)) as {
+                serverName: string;
+                extraServers?: Array<{ serverName: string; config: { command: string; args: string[]; exposure: string } }>;
+            };
+            expect(piConfig.extraServers).to.deep.equal([{
+                serverName: 'freefall',
+                config: { command: fakeBin, args: ['mcp'], exposure: 'direct' },
+            }]);
+
+            const acpServers = JSON.parse(buildQaapAcpDelegationMcpServers(mcpOptions, wiring, '/tmp/tok')) as Array<{ name: string; command: string; args: string[] }>;
+            expect(acpServers.find(server => server.name === 'freefall')).to.deep.equal({ name: 'freefall', command: fakeBin, args: ['mcp'], env: [] });
+
+            const grokToml = buildQaapGrokConfigToml('', mcpOptions, wiring, '/tmp/tok');
+            expect(grokToml).to.include('[mcp_servers.freefall]');
+            expect(grokToml).to.include(`command = ${JSON.stringify(fakeBin)}`);
+            const grokExisting = buildQaapGrokConfigToml('[mcp_servers.freefall]\ncommand = "/custom/freefall"\n', mcpOptions, wiring, '/tmp/tok');
+            expect(grokExisting.match(/\[mcp_servers\.freefall\]/g)).to.have.length(1);
+
+            const codexToml = QaapCodexGateOverlayBuilder.renderConfigToml({
+                cwd: '/tmp/repo',
+                folderTrusted: true,
+                hookStateKey: '/tmp/hooks.json:x',
+                trustedHash: 'abc',
+                sourceConfig: undefined,
+                delegationMcp: {
+                    ...mcpOptions,
+                    serverName: 'qaaq_test',
+                    instructions: guidance,
+                    toolsets: ['preview-server'],
+                    externalMcpServers: [external!],
+                },
+            });
+            expect(codexToml).to.include('[mcp_servers.freefall]');
+            expect(codexToml).to.include(`command = ${JSON.stringify(fakeBin)}`);
+            const codexExisting = QaapCodexGateOverlayBuilder.renderConfigToml({
+                cwd: '/tmp/repo',
+                folderTrusted: true,
+                hookStateKey: '/tmp/hooks.json:x',
+                trustedHash: 'abc',
+                sourceConfig: '[mcp_servers.freefall]\ncommand = "/custom/freefall"\n',
+                delegationMcp: {
+                    ...mcpOptions,
+                    serverName: 'qaaq_test',
+                    instructions: guidance,
+                    toolsets: ['preview-server'],
+                    externalMcpServers: [external!],
+                },
+            });
+            expect(codexExisting.match(/\[mcp_servers\.freefall\]/g)).to.have.length(1);
+        } finally {
+            fs.rmSync(tempDir, { recursive: true, force: true });
+        }
     });
 });

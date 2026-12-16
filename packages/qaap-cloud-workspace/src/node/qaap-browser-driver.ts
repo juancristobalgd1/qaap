@@ -32,13 +32,22 @@ export interface QaapBrowserDriverTarget {
     readonly httpStatus?: number;
 }
 
+/** Optional external stdio MCP server provided by a third-party/OSS browser driver (e.g. `freefall mcp`). */
+export interface QaapBrowserDriverMcpServer {
+    readonly name: string;
+    readonly command: string;
+    readonly args: readonly string[];
+    readonly guidance?: string;
+}
+
 /**
  * Pluggable controller for Qaaq's integrated Preview browser.
  *
  * Each implementation is bound to a plugin id in `packages/qaap-plugins` so users can toggle Qaaq's
- * built-in browser driver (`qaaq-browser@qaaq-builtin`) off — or swap in a future driver plugin
- * (such as Freefall / Skydive-style vision automation) — without affecting the Preview tab or dev
- * server lifecycle (`preview_start`, `preview_status`, `preview_logs`, `preview_restart`, `preview_stop`).
+ * built-in browser driver (`qaaq-browser@qaaq-builtin`) off — or swap in an alternative driver plugin
+ * (such as `freefall@qaaq-builtin`, an open-source Skydive-style vision controller) — without affecting
+ * the Preview tab or dev server lifecycle (`preview_start`, `preview_status`, `preview_logs`,
+ * `preview_restart`, `preview_stop`).
  */
 export const QaapBrowserDriver = Symbol('QaapBrowserDriver');
 export interface QaapBrowserDriver {
@@ -50,8 +59,16 @@ export interface QaapBrowserDriver {
     readonly defaultEnabled?: boolean;
     /** Higher priority wins when multiple browser driver plugins are enabled for the same owner. */
     readonly priority?: number;
+    /**
+     * When true, agents drive the UI through this driver's own MCP server (see {@link externalMcpServer})
+     * rather than Qaaq's built-in `preview_snapshot`/`preview_interact` tools, while Qaaq still supplies
+     * the `preview-server` dev-server lifecycle tools.
+     */
+    readonly usesExternalMcpTools?: boolean;
     /** Optional runtime availability check (e.g. external daemon or platform requirement). */
     isAvailable?(ownerLogin: string | undefined): boolean;
+    /** Optional stdio MCP server to attach to agent turns while this driver is active. */
+    externalMcpServer?(ownerLogin: string | undefined): QaapBrowserDriverMcpServer | undefined;
     snapshot(target: QaapBrowserDriverTarget, request: QaapPreviewSnapshotRequest): Promise<QaapAgentPreviewSnapshotResult>;
     navigate(target: QaapBrowserDriverTarget, request: QaapPreviewNavigateRequest): Promise<QaapAgentPreviewSnapshotResult>;
     interact(target: QaapBrowserDriverTarget, request: QaapPreviewInteractRequest): Promise<QaapAgentPreviewSnapshotResult>;
@@ -86,6 +103,26 @@ export class QaapBrowserDriverRegistry {
     /** True when at least one browser driver plugin is enabled and available for `ownerLogin`. */
     hasActiveDriver(ownerLogin: string | undefined): boolean {
         return this.resolveForOwner(ownerLogin) !== undefined;
+    }
+
+    /** True when the active browser driver uses Qaaq's built-in `preview_snapshot`/`preview_interact` tools. */
+    usesBuiltinPreviewBrowserTools(ownerLogin: string | undefined): boolean {
+        const active = this.resolveForOwner(ownerLogin);
+        return active !== undefined && active.usesExternalMcpTools !== true;
+    }
+
+    /** Returns the external MCP server of the active browser driver (e.g. `freefall mcp`), if any. */
+    resolveExternalMcpServer(ownerLogin: string | undefined): QaapBrowserDriverMcpServer | undefined {
+        const active = this.resolveForOwner(ownerLogin);
+        if (!active?.externalMcpServer) {
+            return undefined;
+        }
+        return active.externalMcpServer(resolveQaapUserMcpAgentOwner(ownerLogin));
+    }
+
+    /** Returns the active driver's short id (`'qaaq-browser'`, `'freefall'`, or `undefined`). */
+    activeDriverId(ownerLogin: string | undefined): string | undefined {
+        return this.resolveForOwner(ownerLogin)?.id;
     }
 
     /** Returns the built-in fallback driver regardless of plugin toggle (used for manual user-triggered checks). */

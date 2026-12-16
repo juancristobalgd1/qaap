@@ -89,6 +89,8 @@ export interface QaapCodexDelegationMcp {
     readonly instructions: string;
     /** Toolsets the shim lists (`QAAP_AGENT_MCP_TOOLSETS`, not a secret, so it is written to the overlay); absent: delegate. */
     readonly toolsets?: readonly string[];
+    /** Additional stdio MCP servers supplied by enabled Qaap plugins (e.g. Freefall browser driver). */
+    readonly externalMcpServers?: readonly { readonly name: string; readonly command: string; readonly args: readonly string[] }[];
 }
 
 /** Owner `[mcp_servers.qaaq*]` tables are dropped when delegation is injected: none may pose as Qaap's server. */
@@ -424,8 +426,38 @@ export class QaapCodexGateOverlayBuilder {
                 `tool_timeout_sec = ${QAAP_CODEX_DELEGATION_TOOL_TIMEOUT_SEC}`,
                 '',
             );
+            for (const ext of mcp.externalMcpServers ?? []) {
+                if (QaapCodexGateOverlayBuilder.hasTomlMcpServerSection(source, ext.name)) {
+                    continue;
+                }
+                lines.push(
+                    `[mcp_servers.${ext.name}]`,
+                    `command = ${JSON.stringify(ext.command)}`,
+                    `args = [${ext.args.map(arg => JSON.stringify(arg)).join(', ')}]`,
+                    'startup_timeout_sec = 20',
+                    '',
+                );
+            }
         }
         return lines.join('\n');
+    }
+
+    /** True when the owner's TOML already defines `[mcp_servers.<name>]` (or a sub-table of it). */
+    static hasTomlMcpServerSection(toml: string, name: string): boolean {
+        const needle = name.toLowerCase();
+        for (const line of toml.split(/\r?\n/)) {
+            const header = /^\s*\[([^\]]+)\]\s*(?:#.*)?$/.exec(line);
+            if (!header) {
+                continue;
+            }
+            const section = header[1].trim().toLowerCase();
+            const match = /^mcp_servers\.(?:"([^"]+)"|'([^']+)'|([^.\s]+))/.exec(section);
+            const serverKey = match?.[1] ?? match?.[2] ?? match?.[3];
+            if (serverKey === needle) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** The `env` table of the Qaap MCP server: toolsets and node mode, both non-secret (the token comes via `env_vars`). */

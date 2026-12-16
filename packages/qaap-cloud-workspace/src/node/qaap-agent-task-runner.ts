@@ -2776,6 +2776,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         // `toolsets` is omitted for a delegation-only turn so its shim config stays exactly as before.
         const wiringToolsets = toolsets.includes('preview') || toolsets.includes('preview-server') || toolsets.includes('office') || toolsets.includes('terminal') || toolsets.includes('user') || toolsets.includes('automations') ? { toolsets } : {};
         const userMcpGuidance = wantsUser ? this.userMcpAgent?.guidance(task.id) : undefined;
+        const externalBrowserMcp = wantsPreview ? this.browserDrivers?.resolveExternalMcpServer(task.ownerLogin) : undefined;
         return {
             transport: transport as QaapDelegationWiring['transport'],
             mcpServerName: issued.mcpServerName,
@@ -2783,6 +2784,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
             token: issued.token,
             ...wiringToolsets,
             ...(userMcpGuidance ? { userMcpGuidance } : {}),
+            ...(externalBrowserMcp ? { externalMcpServers: [externalBrowserMcp] } : {}),
         };
     }
 
@@ -2941,7 +2943,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
      * @internal Used by the extracted qaap-agent-task-runner-* modules.
      */
     agentBrowserDriverEnabled(ownerLogin: string | undefined): boolean {
-        return this.browserDrivers ? this.browserDrivers.hasActiveDriver(ownerLogin) : true;
+        return this.browserDrivers ? this.browserDrivers.usesBuiltinPreviewBrowserTools(ownerLogin) : true;
     }
 
     /**
