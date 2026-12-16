@@ -555,8 +555,29 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                     return;
                 }
                 try {
-                    const force = (req.body as { force?: unknown } | undefined)?.force === true;
-                    const conv = await this.store.retry(req.params.id, { force });
+                    const body = (req.body ?? {}) as {
+                        force?: unknown;
+                        agentId?: unknown;
+                        agentModel?: unknown;
+                    };
+                    const force = body.force === true;
+                    const agentId = typeof body.agentId === 'string' && body.agentId.trim()
+                        ? body.agentId.trim()
+                        : undefined;
+                    if (agentId && this.rejectUnavailableHarness(res, agentId, '', !!owned.delegation)) {
+                        return;
+                    }
+                    const rawModel = body.agentModel;
+                    const agentModel = rawModel && typeof rawModel === 'object'
+                        && typeof (rawModel as { modelId?: unknown }).modelId === 'string'
+                        && (rawModel as { modelId: string }).modelId.trim()
+                        ? rawModel as QaapCreateAgentConversationRequest['agentModel']
+                        : undefined;
+                    const conv = await this.store.retry(req.params.id, {
+                        force,
+                        ...(agentId ? { agentId } : {}),
+                        ...(agentModel ? { agentModel } : {}),
+                    });
                     res.json(conv);
                 } catch (error) {
                     const message = error instanceof Error ? error.message : String(error);

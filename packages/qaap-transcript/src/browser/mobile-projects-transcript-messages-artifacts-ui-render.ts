@@ -189,6 +189,10 @@ export function createTranscriptAgentSegmentsRowExtracted(ctx: MobileProjectsTra
                         : undefined,
                     onOpenBilling: ctx.host.openBillingSheet ? () => ctx.host.openBillingSheet?.() : undefined,
                     onChangeModel: ctx.host.openTranscriptModelPicker ? () => ctx.host.openTranscriptModelPicker?.() : undefined,
+                    fallbackHarness: canRetry ? ctx.host.resolveFallbackHarnessForOpenConversation?.(agentId) : undefined,
+                    onContinueWithFallbackHarness: canRetry && ctx.host.continueOpenFailedConversationWithHarness
+                        ? (nextAgentId: string) => ctx.host.continueOpenFailedConversationWithHarness?.(nextAgentId)
+                        : undefined,
                     agentId,
                     agentMessage: failureMessage,
                 },

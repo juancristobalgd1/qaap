@@ -4885,6 +4885,46 @@ details.theia-mobile-turn-result-verdict[open] .theia-mobile-turn-result-verdict
   overflow-wrap: anywhere;
 }
 
+/* Recovery actions row ("Continue with <harness>" + "Change model") on usage-limit and model failures. */
+.theia-mobile-agent-turn-failure-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.theia-mobile-agent-turn-failure-switch-harness {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--theia-button-background, var(--q-accent, #2563eb));
+  border-radius: 10px;
+  background: var(--theia-button-background, var(--q-accent, #2563eb));
+  color: var(--theia-button-foreground, #ffffff);
+  font-family: var(--theia-ui-font-family, sans-serif);
+  font-size: var(--q-text-meta, 13px);
+  font-weight: 600;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.theia-mobile-agent-turn-failure-switch-harness:hover:not(:disabled) {
+  background: var(--theia-button-hoverBackground, var(--theia-button-background, #1d4ed8));
+}
+
+.theia-mobile-agent-turn-failure-switch-harness:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.theia-mobile-agent-turn-failure-switch-harness:focus-visible {
+  outline: 2px solid var(--theia-focusBorder);
+  outline-offset: 2px;
+}
+
 /* "Change model" on usage-limit and model-unavailable failures. */
 .theia-mobile-agent-turn-failure-change-model {
   align-self: flex-start;
@@ -4906,6 +4946,7 @@ details.theia-mobile-turn-result-verdict[open] .theia-mobile-turn-result-verdict
 
 /* Override `.codicon[class*='codicon-']` (0,2,0) so icon+label failure buttons keep the UI sans-serif
    font instead of falling back from codicon to the browser's default serif font. */
+.theia-mobile-agent-turn-failure-switch-harness.codicon,
 .theia-mobile-agent-turn-failure-change-model.codicon,
 .theia-mobile-agent-turn-failure-retry.codicon,
 .theia-mobile-agent-shell-body .theia-mobile-agent-auth-login-action.codicon {
@@ -4915,6 +4956,7 @@ details.theia-mobile-turn-result-verdict[open] .theia-mobile-turn-result-verdict
   line-height: 1.2;
 }
 
+.theia-mobile-agent-turn-failure-switch-harness.codicon::before,
 .theia-mobile-agent-turn-failure-change-model.codicon::before,
 .theia-mobile-agent-turn-failure-retry.codicon::before,
 .theia-mobile-agent-shell-body .theia-mobile-agent-auth-login-action.codicon::before {

@@ -16,7 +16,12 @@ import {
     QaapAgentConversationSummaryDTO,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { resolveAgentConnectionFlow } from '@theia/qaap-shared-core/lib/common/qaap-agent-tui-command';
-import { invalidateAgentModelsCache, invalidateAgentTaskListAllCache } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
+import { invalidateAgentModelsCache, invalidateAgentTaskListAllCache, writeStoredAgent } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
+import {
+    selectFallbackHarnessForFailedTurn,
+    type QaapFallbackHarnessChoice,
+} from '@theia/qaap-shared-core/lib/common/qaap-harness-handoff-fallback';
+import { readComposerAgentCatalogSession } from '@theia/qaap-composer/lib/browser/composer-agent-catalog-session-cache';
 import { resolveAgentDisplayLabel } from '@theia/qaap-agents-ui/lib/browser/qaap-agent-ui';
 import { openAgentLoginDialogInBackground } from './qaap-agent-login-background';
 import { isConversationError } from '@theia/qaap-transcript/lib/browser/mobile-projects-transcript-messages-artifacts-helpers';
@@ -283,6 +288,64 @@ export function retryOpenFailedConversationTaskExtracted(ctx: MobileProjectsPane
         return;
     }
     void ctx.onRetryConversation(project, summary);
+}
+
+export function resolveFallbackHarnessForOpenConversationExtracted(
+    ctx: MobileProjectsPanelContext,
+    failedAgentId?: string,
+): QaapFallbackHarnessChoice | undefined {
+    const loaded = ctx.stickyComposerAgentsUi.getLoadedStickyComposerAgents();
+    const agents = loaded.length > 0 ? loaded : readComposerAgentCatalogSession();
+    const resolvedFailedId = failedAgentId?.trim()
+        || ctx.transcriptController.state.transcriptLastConv?.agentId
+        || ctx.transcriptController.state.transcriptOpenSummary?.agentId;
+    return selectFallbackHarnessForFailedTurn({
+        failedAgentId: resolvedFailedId,
+        agents,
+        disabledHarnessIds: new Set(ctx.stickyComposerAgentsUi.getDisabledHarnessIds()),
+    });
+}
+
+export async function continueOpenFailedConversationWithHarnessExtracted(
+    ctx: MobileProjectsPanelContext,
+    targetAgentId: string,
+): Promise<void> {
+    const normalizedAgentId = targetAgentId.trim();
+    if (!normalizedAgentId) {
+        return;
+    }
+    let project = ctx.transcriptController.state.transcriptOpenProject;
+    let summary = ctx.transcriptController.state.transcriptOpenSummary;
+    if (!project || !summary) {
+        project = ctx.resolveAgentsHubShellProject();
+        summary = project ? ctx.resolveAgentsHubShellSummary(project) : undefined;
+    }
+    const conversation = ctx.transcriptController.state.transcriptLastConv;
+    if (!project || !summary || isAgentsHubIdleConversationSummary(summary)) {
+        return;
+    }
+    if (!isConversationError(conversation) && summary.status !== 'failed') {
+        return;
+    }
+    const cwd = ctx.projectsService.getProjectCwd(project)
+        ?? ctx.preparedCwdByProjectId.get(project.id)
+        ?? summary.cwd;
+    // Resolve the target harness's stored model before pinning `stickyComposerPinnedAgentId`
+    // so an unset stored model can never inherit the failed harness's `stickyComposerAgentModel`.
+    const agentModel = ctx.stickyComposerAgentsUi.resolveStickyComposerAgentModel(normalizedAgentId, project, cwd);
+    ctx.stickyComposerPinnedAgentId = normalizedAgentId;
+    ctx.stickyComposerAgentModel = agentModel;
+    writeStoredAgent(cwd, normalizedAgentId);
+    if (!agentModel && cwd) {
+        void ctx.stickyComposerAgentsUi.ensureStickyComposerAgentModel(normalizedAgentId, cwd).then(() => {
+            ctx.stickyComposerRenderUi.renderStickyComposer();
+        });
+    }
+    ctx.stickyComposerRenderUi.renderStickyComposer();
+    await ctx.conversationActionsUi.onRetryConversation(project, summary, {
+        agentId: normalizedAgentId,
+        ...(agentModel ? { agentModel } : {}),
+    });
 }
 
 export function openAgentSignInTerminalExtracted(ctx: MobileProjectsPanelContext, agentId?: string, requestedProject?: MobileProjectEntry): void {

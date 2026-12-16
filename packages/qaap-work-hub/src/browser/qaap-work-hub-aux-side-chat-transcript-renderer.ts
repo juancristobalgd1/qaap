@@ -45,6 +45,8 @@ export function createQaapWorkHubSideChatTranscriptRenderer(
     own('retryOpenTranscriptStream', undefined);
     own('retryOpenFailedConversationTask', undefined);
     own('retryOpenTranscriptConversation', undefined);
+    own('resolveFallbackHarnessForOpenConversation', undefined);
+    own('continueOpenFailedConversationWithHarness', undefined);
     own('requestTranscriptPreview', undefined);
     own('maybeSyncTranscriptVisuallySettledChrome', () => undefined);
     own('transcriptUserScrollPinDispose', { dispose: () => undefined });

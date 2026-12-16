@@ -796,10 +796,11 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
             return conv;
         }
     }
+    const turnAgentOptions = internal?.ignoreMentionRouting ? { ignoreMentionRouting: true } : undefined;
     if (internal?.queueOnly && conv.status !== 'streaming' && (isLastTurnCancelled(conv) || conv.pendingUserMessagesPaused)) {
         // A late mirror of a follow-up queued on the client, arriving after Stop: keep it queued and
         // paused instead of starting a turn on a stopped conversation.
-        const turnAgentId = ctx.resolveTurnAgent(conv, content, agentOverride);
+        const turnAgentId = ctx.resolveTurnAgent(conv, content, agentOverride, turnAgentOptions);
         const sealedTurnModel = ctx.modelForTurnAgent(turnAgentId, agentModelOverride, conv.ownerLogin);
         const queued = ctx.enqueuePendingMessage(
             conv,
@@ -859,8 +860,8 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
                     ...(internal?.pluginIds?.length ? { pluginIds: internal.pluginIds } : {}),
                     ...(internal?.attachments?.length ? { attachments: internal.attachments } : {}),
                         },
-                        ctx.resolveTurnAgent(conv!, content, agentOverride),
-                        ctx.modelForTurnAgent(ctx.resolveTurnAgent(conv!, content, agentOverride), agentModelOverride, conv!.ownerLogin),
+                        ctx.resolveTurnAgent(conv!, content, agentOverride, turnAgentOptions),
+                        ctx.modelForTurnAgent(ctx.resolveTurnAgent(conv!, content, agentOverride, turnAgentOptions), agentModelOverride, conv!.ownerLogin),
                         internal?.clientMessageId,
                     );
                 }
@@ -878,8 +879,8 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
                     ...(internal?.pluginIds?.length ? { pluginIds: internal.pluginIds } : {}),
                     ...(internal?.attachments?.length ? { attachments: internal.attachments } : {}),
                         },
-                        ctx.resolveTurnAgent(conv, content, agentOverride),
-                        ctx.modelForTurnAgent(ctx.resolveTurnAgent(conv, content, agentOverride), agentModelOverride, conv.ownerLogin),
+                        ctx.resolveTurnAgent(conv, content, agentOverride, turnAgentOptions),
+                        ctx.modelForTurnAgent(ctx.resolveTurnAgent(conv, content, agentOverride, turnAgentOptions), agentModelOverride, conv.ownerLogin),
                         internal?.clientMessageId,
                     );
                 }
@@ -887,7 +888,7 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
                 // conversation transcript and session.
             } else {
                 // Default: 'queue' — enqueue the message, don't spawn a peer run.
-                const turnAgentId = ctx.resolveTurnAgent(conv, content, agentOverride);
+                const turnAgentId = ctx.resolveTurnAgent(conv, content, agentOverride, turnAgentOptions);
                 const sealedTurnModel = ctx.modelForTurnAgent(turnAgentId, agentModelOverride, conv.ownerLogin);
                 return ctx.enqueuePendingMessage(
                     conv,
@@ -907,7 +908,7 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
             }
         }
     }
-    const turnAgentId = ctx.resolveTurnAgent(conv, content, agentOverride);
+    const turnAgentId = ctx.resolveTurnAgent(conv, content, agentOverride, turnAgentOptions);
     const normalizedTurnAgentId = turnAgentId.trim().toLowerCase();
     const lastModelTurn = [...conv.messages].reverse().find(message =>
         message.role === 'user' && message.turnAgentModel && message.turnAgentId,
@@ -1108,6 +1109,10 @@ export interface QaapConversationRetryOptions {
      * wait for the agent process to exit, then re-post the last user message.
      */
     readonly force?: boolean;
+    /** Optional explicit harness override for 1-click fallback continuation of a failed turn. */
+    readonly agentId?: string;
+    /** Optional model override paired with `agentId` (never reuses a previous harness's model). */
+    readonly agentModel?: QaapCreateAgentTaskRequest['agentModel'];
 }
 
 export async function retryExtracted(ctx: QaapAgentConversationStoreContext, id: string, options?: QaapConversationRetryOptions): Promise<QaapAgentConversation> {
@@ -1152,7 +1157,18 @@ export async function retryExtracted(ctx: QaapAgentConversationStoreContext, id:
     if (failedIndex < 0) {
         throw new Error('No failed message to retry.');
     }
+    const requestedAgentId = options?.agentId?.trim() || undefined;
+    if (requestedAgentId && !ctx.isKnownAgentId(requestedAgentId)) {
+        throw new Error(`Unknown agent: ${requestedAgentId}`);
+    }
     const failedMessage = conv.messages[failedIndex];
+    const previousAgentId = (failedMessage.turnAgentId ?? conv.agentId).trim();
+    const switchingAgent = !!requestedAgentId && requestedAgentId.toLowerCase() !== previousAgentId.toLowerCase();
+    const targetAgentId = requestedAgentId ?? failedMessage.turnAgentId;
+    // Never carry the failed harness's model onto a different harness (e.g. a Claude model onto Codex).
+    const targetAgentModel = switchingAgent
+        ? options?.agentModel
+        : (options?.agentModel ?? failedMessage.turnAgentModel);
     // Trim back to just before the failed turn (also removes any partial agent reply that followed)
     const trimmed: QaapAgentConversation = {
         ...conv,
@@ -1163,13 +1179,13 @@ export async function retryExtracted(ctx: QaapAgentConversationStoreContext, id:
     ctx.conversations.set(id, trimmed);
     ctx.fire({ type: 'updated', conversation: toConversationSummary(trimmed) });
     // Retry is a recovery action for the failed turn, not a new composer submission. Preserve
-    // the execution identity sealed on that user message so changing the conversation picker
-    // after the failure cannot silently run the retry with a different agent or model.
+    // the execution identity sealed on that user message unless the caller explicitly passed a
+    // fallback harness/model override (e.g. 1-click "Continue with <other harness>" on quota limit).
     return ctx.postUserMessage(
         id,
         failedMessage.content,
-        failedMessage.turnAgentId,
-        failedMessage.turnAgentModel,
+        targetAgentId,
+        targetAgentModel,
         undefined,
         undefined,
         undefined,
@@ -1177,6 +1193,7 @@ export async function retryExtracted(ctx: QaapAgentConversationStoreContext, id:
         undefined,
         {
             retryAttempt: nextRetryAttempt(failedMessage),
+            ...(targetAgentId ? { ignoreMentionRouting: true } : {}),
             ...(failedMessage.contextPreamble ? { contextPreamble: failedMessage.contextPreamble } : {}),
             ...(failedMessage.pluginIds?.length ? { pluginIds: failedMessage.pluginIds } : {}),
             ...(failedMessage.attachments?.length ? { attachments: failedMessage.attachments } : {}),

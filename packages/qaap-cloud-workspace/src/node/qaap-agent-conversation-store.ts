@@ -943,8 +943,8 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
     }
 
     /** @internal Used by the extracted qaap-agent-conversation-store-* modules. */
-    public resolveTurnAgent(conv: QaapAgentConversation, userContent: string, explicit?: string): string {
-        return resolveTurnAgentExtracted(this, conv, userContent, explicit);
+    public resolveTurnAgent(conv: QaapAgentConversation, userContent: string, explicit?: string, options?: { readonly ignoreMentionRouting?: boolean }): string {
+        return resolveTurnAgentExtracted(this, conv, userContent, explicit, options);
     }
 
     /** @internal Used by the extracted qaap-agent-conversation-store-* modules. */

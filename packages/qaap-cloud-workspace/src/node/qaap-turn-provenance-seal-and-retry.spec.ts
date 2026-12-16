@@ -105,7 +105,9 @@ function installFakes(
             defaultAgent: () => QAIQ_AGENT_ID,
             normalizeAgentId: (agentId: string) => {
                 const normalized = agentId?.toLowerCase();
-                return normalized === QAIQ_AGENT_ID || normalized === SHELL_AGENT_ID || normalized === 'claude' ? normalized : undefined;
+                return normalized === QAIQ_AGENT_ID || normalized === SHELL_AGENT_ID || normalized === 'claude' || normalized === 'codex'
+                    ? normalized
+                    : undefined;
             },
             // Native catalogs are empty here: only a vendor equal to the harness id fits a native CLI.
             listModelsForAgent: () => [],
@@ -515,6 +517,107 @@ describe('turn-provenance sealing and fallback-model re-attribution (backend hal
             const userMessage = conv.messages.find(message => message.role === 'user')!;
             expect(userMessage.turnAgentModel).to.equal(undefined);
             expect(conv.agentModel, 'the stale model stops propagating').to.equal(undefined);
+        });
+    });
+
+    describe('explicit fallback harness retry (Continue with <other harness>)', () => {
+        it('switches turnAgentId, drops the failed harness model, and ignores stale @mentions in the retried prompt', async () => {
+            const store = new TestableQaapAgentConversationStore();
+            const spawnedRequests: QaapCreateAgentTaskRequest[] = [];
+            installFakes(store, request => {
+                spawnedRequests.push(request);
+                return { id: `task-${spawnedRequests.length}`, title: '', command: '', cwd: request.cwd, state: 'running', createdAt: 2 };
+            });
+            const claudeModel: QaapCreateAgentTaskQaiqModel = {
+                provider: 'anthropic',
+                vendor: 'claude',
+                modelId: 'claude-opus-4-6',
+            };
+            store.seed({
+                id: 'conv-quota',
+                cwd: '/repo',
+                agentId: 'claude',
+                title: 'Quota failure',
+                status: 'failed',
+                createdAt: 0,
+                updatedAt: 1,
+                agentModel: claudeModel,
+                qaiqModel: claudeModel,
+                messages: [
+                    {
+                        id: 'u-1',
+                        role: 'user',
+                        content: '@claude run npm install @angular/core and email ops@example.com',
+                        createdAt: 1,
+                        error: 'You\'ve hit your weekly limit · resets Dec 18, 5am (UTC)',
+                        turnAgentId: 'claude',
+                        turnAgentModel: claudeModel,
+                    },
+                    {
+                        id: 'a-1',
+                        role: 'agent',
+                        content: '',
+                        error: 'You\'ve hit your weekly limit · resets Dec 18, 5am (UTC)',
+                        createdAt: 1,
+                        runUserMessageId: 'u-1',
+                        turnAgentId: 'claude',
+                    },
+                ],
+            });
+
+            const retried = await store.retry('conv-quota', { agentId: 'codex' });
+            const retriedUser = retried.messages.find(message => message.role === 'user')!;
+            expect(retriedUser.turnAgentId).to.equal('codex');
+            expect(retriedUser.turnAgentModel, 'failed Claude model must never leak onto Codex').to.equal(undefined);
+            expect(retriedUser.content, 'literal @ tokens such as @angular/core and emails must stay unmodified')
+                .to.equal('@claude run npm install @angular/core and email ops@example.com');
+            expect(spawnedRequests).to.have.length(1);
+            expect(spawnedRequests[0].agent).to.equal('codex');
+            expect(spawnedRequests[0].agentModel).to.equal(undefined);
+            expect(spawnedRequests[0].prompt).to.not.include('\u2060');
+            expect(spawnedRequests[0].prompt).to.include('npm install @angular/core');
+            expect(spawnedRequests[0].prompt).to.include('ops@example.com');
+
+            // A subsequent plain retry preserves the sealed codex harness without mutating text either.
+            store.seed({
+                ...retried,
+                status: 'failed',
+                messages: retried.messages.map(m => m.id === retriedUser.id ? { ...m, error: 'transient failure' } : m),
+            });
+            const retriedAgain = await store.retry('conv-quota');
+            const retriedAgainUser = retriedAgain.messages.find(message => message.role === 'user')!;
+            expect(retriedAgainUser.turnAgentId).to.equal('codex');
+            expect(retriedAgainUser.content).to.equal('@claude run npm install @angular/core and email ops@example.com');
+            expect(spawnedRequests).to.have.length(2);
+            expect(spawnedRequests[1].agent).to.equal('codex');
+        });
+
+        it('rejects an unknown fallback harness id without trimming the failed turn', async () => {
+            const store = new TestableQaapAgentConversationStore();
+            installFakes(store, request => ({
+                id: 'task-1', title: '', command: '', cwd: request.cwd, state: 'running', createdAt: 2,
+            }));
+            store.seed({
+                id: 'conv-unknown',
+                cwd: '/repo',
+                agentId: 'claude',
+                title: 'Quota failure',
+                status: 'failed',
+                createdAt: 0,
+                updatedAt: 1,
+                messages: [
+                    { id: 'u-1', role: 'user', content: 'fix it', createdAt: 1, error: 'limit', turnAgentId: 'claude' },
+                ],
+            });
+
+            let err: Error | undefined;
+            try {
+                await store.retry('conv-unknown', { agentId: 'nonexistent-harness' });
+            } catch (e) {
+                err = e as Error;
+            }
+            expect(err?.message).to.include('Unknown agent');
+            expect(store.get('conv-unknown')?.messages).to.have.length(1);
         });
     });
 });

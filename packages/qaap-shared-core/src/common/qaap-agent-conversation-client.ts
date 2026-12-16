@@ -1682,15 +1682,34 @@ export interface QaapRetryConversationOptions {
      * last user message, waits for the agent process to exit, then re-posts that message.
      */
     readonly force?: boolean;
+    /**
+     * Optional alternate harness id to run the retried turn with (used by the 1-click quota/model
+     * fallback CTA so the failed turn continues in the same conversation on another harness).
+     */
+    readonly agentId?: string;
+    /** Optional model for the target harness when retrying with an explicit harness/model override. */
+    readonly agentModel?: QaapCreateAgentTaskQaiqModel;
 }
 
 export async function retryConversation(id: string, options?: QaapRetryConversationOptions): Promise<QaapAgentConversationDTO> {
+    const payload: Record<string, unknown> = {};
+    if (options?.force) {
+        payload.force = true;
+    }
+    const trimmedAgentId = options?.agentId?.trim();
+    if (trimmedAgentId) {
+        payload.agentId = trimmedAgentId;
+    }
+    if (options?.agentModel) {
+        payload.agentModel = options.agentModel;
+    }
+    const hasBody = Object.keys(payload).length > 0;
     const response = await fetch(`${QAAP_AGENT_CONVERSATION_API_PATH}/${encodeURIComponent(id)}/retry`, {
         method: 'POST',
         credentials: 'include',
-        ...(options?.force ? {
+        ...(hasBody ? {
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ force: true }),
+            body: JSON.stringify(payload),
         } : {}),
     });
     if (!response.ok) {

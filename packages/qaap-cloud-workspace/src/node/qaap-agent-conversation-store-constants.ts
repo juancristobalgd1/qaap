@@ -147,6 +147,11 @@ export interface PostUserMessageInternalOptions {
      * `@agent` mentions are neutralized and never pick the turn's agent.
      */
     readonly noMentionRouting?: boolean;
+    /**
+     * Suppress `@agent` mention routing when resolving the turn's harness without mutating the literal
+     * user text (preserves scoped npm packages like `@angular/core`, emails, and source literals).
+     */
+    readonly ignoreMentionRouting?: boolean;
     /** Keeps every backend-generated continuation charged to the original human turn. */
     readonly autoContinueRootMessageId?: string;
     /** Correlates a browser optimistic row with the persisted user message. */
