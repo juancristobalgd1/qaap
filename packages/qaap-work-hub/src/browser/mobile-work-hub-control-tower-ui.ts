@@ -4,7 +4,11 @@
 // *****************************************************************************
 
 import { nls } from '@theia/core/lib/common/nls';
-import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import { ConfirmDialog } from '@theia/core/lib/browser/dialogs';
+import {
+    updateConversation,
+    type QaapAgentConversationSummaryDTO,
+} from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import {
     isQaapAgentTaskUnreadReply,
     resolveQaapAgentTaskVisualStatus,
@@ -136,6 +140,61 @@ function rowStatusBadgeText(item: WorkHubControlTowerItem): string {
     return nls.localize(item.visualStatus.labelKey, item.visualStatus.label);
 }
 
+export interface WorkHubControlTowerSectionOptions {
+    readonly onActivate: () => void;
+    /** Optional override for unit tests to avoid opening a real DOM ConfirmDialog. */
+    readonly confirmArchiveFailed?: (count: number) => Promise<boolean>;
+    /** Optional override for unit tests to stub the backend archive call. */
+    readonly archiveConversation?: (id: string) => Promise<unknown>;
+}
+
+/**
+ * Collects all failed summaries represented by `failedItems`, including older collapsed failed
+ * duplicates with the same title in each project so archiving them does not resurface duplicates.
+ */
+function collectFailedArchiveTargets(
+    ctx: MobileProjectsSessionsSidebarUiContext,
+    failedItems: readonly WorkHubControlTowerItem[],
+): QaapAgentConversationSummaryDTO[] {
+    const byId = new Map<string, QaapAgentConversationSummaryDTO>();
+    const indexUi = ctx.host.conversationIndexUi;
+    const failedTitlesByProject = new Map<string, Set<string>>();
+    for (const item of failedItems) {
+        byId.set(item.conversationId, item.summary);
+        const normalizedTitle = (item.summary.title ?? '').trim().toLowerCase();
+        if (normalizedTitle) {
+            let set = failedTitlesByProject.get(item.projectId);
+            if (!set) {
+                set = new Set<string>();
+                failedTitlesByProject.set(item.projectId, set);
+            }
+            set.add(normalizedTitle);
+        }
+    }
+    if (indexUi) {
+        const seenProjects = new Set<string>();
+        for (const item of failedItems) {
+            if (seenProjects.has(item.projectId)) {
+                continue;
+            }
+            seenProjects.add(item.projectId);
+            const titles = failedTitlesByProject.get(item.projectId);
+            if (!titles || titles.size === 0) {
+                continue;
+            }
+            for (const candidate of indexUi.conversationsForProject(item.project)) {
+                if (byId.has(candidate.id) || candidate.status !== 'failed') {
+                    continue;
+                }
+                if (titles.has((candidate.title ?? '').trim().toLowerCase())) {
+                    byId.set(candidate.id, candidate);
+                }
+            }
+        }
+    }
+    return [...byId.values()];
+}
+
 /**
  * Renders the filtered cross-project Control Tower task list when the user explicitly selected
  * a status filter (`Needs you`, `Working`, or `Ready`) from the sidebar Filter & sort menu.
@@ -144,7 +203,7 @@ function rowStatusBadgeText(item: WorkHubControlTowerItem): string {
 export function createWorkHubControlTowerSection(
     ctx: MobileProjectsSessionsSidebarUiContext,
     model: WorkHubControlTowerModel,
-    options: { readonly onActivate: () => void },
+    options: WorkHubControlTowerSectionOptions,
 ): HTMLElement | undefined {
     const activeBucket = resolveActiveQaapControlTowerBucket(model, ctx.controlTowerSelectedBucket);
     if (!activeBucket) {
@@ -169,6 +228,105 @@ export function createWorkHubControlTowerSection(
     countEl.className = 'qaap-work-hub-control-tower-pill-count';
     countEl.textContent = String(items.length);
 
+    let bulkActionBtn: HTMLButtonElement | undefined;
+    if (activeBucket === 'ready') {
+        const unreadItems = items.filter(item => item.unreadReply);
+        if (unreadItems.length > 0 && ctx.host.unreadTrackerUi) {
+            bulkActionBtn = document.createElement('button');
+            bulkActionBtn.type = 'button';
+            bulkActionBtn.className = 'qaap-work-hub-control-tower-bulk-action';
+            bulkActionBtn.dataset.qaapControlTowerBulkAction = 'mark-all-read';
+            bulkActionBtn.textContent = nls.localize('qaap/controlTower/markAllRead', 'Mark read');
+            const title = nls.localize(
+                'qaap/controlTower/markAllReadTitle',
+                'Mark all {0} unread replies as read',
+                String(unreadItems.length),
+            );
+            bulkActionBtn.title = title;
+            bulkActionBtn.setAttribute('aria-label', title);
+            bulkActionBtn.addEventListener('click', event => {
+                event.stopPropagation();
+                ctx.host.unreadTrackerUi?.markConversationsRead(unreadItems.map(item => item.summary));
+                ctx.refreshWorkHubSessionsSidebarList(true);
+                ctx.host.renderList?.();
+            });
+        }
+    } else if (activeBucket === 'needs-you') {
+        const failedItems = items.filter(item => item.visualStatus.id === 'failed');
+        if (failedItems.length > 0) {
+            bulkActionBtn = document.createElement('button');
+            bulkActionBtn.type = 'button';
+            bulkActionBtn.className = 'qaap-work-hub-control-tower-bulk-action';
+            bulkActionBtn.dataset.qaapControlTowerBulkAction = 'archive-failed';
+            bulkActionBtn.textContent = nls.localize('qaap/controlTower/archiveFailed', 'Archive failed');
+            const targets = collectFailedArchiveTargets(ctx, failedItems);
+            const title = nls.localize(
+                'qaap/controlTower/archiveFailedTitle',
+                'Archive {0} failed runs across all projects',
+                String(targets.length),
+            );
+            bulkActionBtn.title = title;
+            bulkActionBtn.setAttribute('aria-label', title);
+            bulkActionBtn.addEventListener('click', async event => {
+                event.stopPropagation();
+                if (!bulkActionBtn || bulkActionBtn.disabled) {
+                    return;
+                }
+                const confirmed = options.confirmArchiveFailed
+                    ? await options.confirmArchiveFailed(targets.length)
+                    : Boolean(await new ConfirmDialog({
+                        title: nls.localize('qaap/controlTower/archiveFailedConfirmTitle', 'Archive failed runs'),
+                        msg: targets.length === 1
+                            ? nls.localize(
+                                'qaap/controlTower/archiveFailedConfirmOne',
+                                'Archive 1 failed run? You can still inspect archived chats later.',
+                            )
+                            : nls.localize(
+                                'qaap/controlTower/archiveFailedConfirmMany',
+                                'Archive {0} failed runs across all projects? You can still inspect archived chats later.',
+                                String(targets.length),
+                            ),
+                    }).open());
+                if (!confirmed) {
+                    return;
+                }
+                bulkActionBtn.disabled = true;
+                const openId = ctx.host.transcriptOpenSummaryId;
+                let closedOpen = false;
+                for (const summary of targets) {
+                    ctx.host.conversations?.removeSnapshot(summary.id, summary.cwd, summary.source);
+                    if (openId && summary.id === openId) {
+                        closedOpen = true;
+                    }
+                }
+                if (closedOpen) {
+                    ctx.host.transcriptSheetUi?.closeTranscriptSheet();
+                }
+                ctx.refreshWorkHubSessionsSidebarList(true);
+                ctx.host.renderList?.();
+                const archiveFn = options.archiveConversation
+                    ?? ((id: string) => updateConversation(id, { archived: true }));
+                const results = await Promise.allSettled(targets.map(summary => archiveFn(summary.id)));
+                let firstError: unknown;
+                results.forEach((result, index) => {
+                    if (result.status === 'rejected') {
+                        firstError ??= result.reason;
+                        ctx.host.conversations?.restoreSnapshot(targets[index]);
+                    }
+                });
+                if (firstError !== undefined) {
+                    ctx.refreshWorkHubSessionsSidebarList(true);
+                    ctx.host.renderList?.();
+                    ctx.host.messageService?.error(nls.localize(
+                        'qaap/controlTower/archiveFailedError',
+                        'Could not archive failed runs: {0}',
+                        firstError instanceof Error ? firstError.message : String(firstError),
+                    ));
+                }
+            });
+        }
+    }
+
     const clearBtn = document.createElement('button');
     clearBtn.type = 'button';
     clearBtn.className = 'qaap-work-hub-control-tower-clear codicon codicon-close';
@@ -182,7 +340,14 @@ export function createWorkHubControlTowerSection(
         ctx.refreshWorkHubSessionsSidebarList(true);
     });
 
-    header.append(createControlTowerBucketIcon(activeBucket), label, countEl, clearBtn);
+    const headerActions = document.createElement('div');
+    headerActions.className = 'qaap-work-hub-control-tower-active-actions';
+    if (bulkActionBtn) {
+        headerActions.append(bulkActionBtn);
+    }
+    headerActions.append(clearBtn);
+
+    header.append(createControlTowerBucketIcon(activeBucket), label, countEl, headerActions);
     section.append(header);
 
     const visibleItems = ctx.controlTowerExpandedAll

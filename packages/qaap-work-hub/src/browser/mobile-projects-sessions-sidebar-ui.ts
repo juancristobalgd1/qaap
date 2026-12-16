@@ -43,6 +43,9 @@ export interface MobileProjectsSessionsSidebarHost {
     transcriptOpenSummaryId: string | undefined;
     activeTasks?: import('@theia/qaap-shared-core/lib/browser/mobile-projects-active-tasks').MobileProjectsActiveTasks;
     conversations?: import('@theia/qaap-shared-core/lib/browser/mobile-projects-conversations').MobileProjectsConversations;
+    unreadTrackerUi?: import('./mobile-projects-unread-tracker-ui').MobileProjectsUnreadTrackerUi;
+    messageService?: import('@theia/core/lib/common/message-service').MessageService;
+    renderList?(): void;
     projectsService: import('@theia/qaap-shared-core/lib/browser/mobile-projects-service').MobileProjectsService;
     commands: import('@theia/core/lib/common/command').CommandRegistry;
     /** Shows each command's keybinding in the search dialog's Commands tab. */

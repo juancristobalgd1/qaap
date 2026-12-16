@@ -30,6 +30,14 @@ export class MobileProjectsUnreadTrackerUi {
         this.markRead(summary.id, Math.max(summary.updatedAt, summary.lastAgentActivityAt ?? 0));
     }
 
+    /** Bulk-acknowledges a list of conversations (e.g. "Mark read" in the Ready sidebar filter). */
+    markConversationsRead(summaries: readonly QaapAgentConversationSummaryDTO[]): void {
+        const now = Date.now();
+        for (const summary of summaries) {
+            this.markRead(summary.id, Math.max(summary.updatedAt ?? 0, summary.lastAgentActivityAt ?? 0, now));
+        }
+    }
+
     /**
      * A summary tick for the open conversation is being read live: advance the mark so the
      * row never lights up while the user is looking at it. Ticks for other conversations and

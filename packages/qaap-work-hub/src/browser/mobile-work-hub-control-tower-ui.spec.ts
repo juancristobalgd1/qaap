@@ -189,4 +189,125 @@ describe('mobile-work-hub-control-tower-ui', () => {
         expect(expandedSection.querySelectorAll('.qaap-work-hub-control-tower-row')).to.have.lengthOf(6);
         expect(expandedSection.querySelector('.qaap-work-hub-control-tower-more')?.textContent).to.equal('Show less');
     });
+
+    it('marks all unread replies in the Ready bucket as read in one click without affecting PR-only items', () => {
+        const p1 = makeProject('p1', 'DOMINIQ');
+        const unreadIds = new Set(['c-u1', 'c-u2']);
+        const markedRead: string[] = [];
+        let listRenders = 0;
+        const harness = buildContext({
+            projects: [p1],
+            byProject: {
+                p1: [
+                    makeSummary('c-u1', 'Reply one', { updatedAt: 2000 }),
+                    makeSummary('c-u2', 'Reply two', { updatedAt: 3000 }),
+                    makeSummary('c-pr', 'Open PR', {
+                        updatedAt: 4000,
+                        taskPullRequest: {
+                            owner: 'org',
+                            repo: 'repo',
+                            number: 12,
+                            url: 'https://github.com/org/repo/pull/12',
+                            branch: 'feat/pr',
+                            state: 'open',
+                            updatedAt: 4000,
+                        },
+                    }),
+                ],
+            },
+            unreadIds,
+        });
+        (harness.ctx.host as unknown as Record<string, unknown>).unreadTrackerUi = {
+            markConversationsRead: (summaries: readonly QaapAgentConversationSummaryDTO[]) => {
+                for (const summary of summaries) {
+                    markedRead.push(summary.id);
+                    unreadIds.delete(summary.id);
+                }
+            },
+        };
+        (harness.ctx.host as unknown as Record<string, unknown>).renderList = () => { listRenders++; };
+
+        const model = collectWorkHubControlTowerModel(harness.ctx, [p1]);
+        harness.ctx.controlTowerSelectedBucket = 'ready';
+        const section = createWorkHubControlTowerSection(harness.ctx, model, { onActivate: () => undefined });
+        const markReadBtn = section!.querySelector<HTMLButtonElement>('[data-qaap-control-tower-bulk-action="mark-all-read"]');
+        expect(markReadBtn).to.not.equal(undefined);
+        markReadBtn!.click();
+
+        expect(markedRead.sort()).to.deep.equal(['c-u1', 'c-u2']);
+        expect(harness.refreshes).to.equal(1);
+        expect(listRenders).to.equal(1);
+    });
+
+    it('archives failed runs across projects (including collapsed duplicates) only after confirmation, restoring on failure', async () => {
+        const p1 = makeProject('p1', 'DOMINIQ');
+        const p2 = makeProject('p2', 'Khalea');
+        const removed: string[] = [];
+        const restored: string[] = [];
+        const archived: string[] = [];
+        const errors: string[] = [];
+        const harness = buildContext({
+            projects: [p1, p2],
+            byProject: {
+                p1: [
+                    makeSummary('c-f1', 'Deploy failed', { status: 'failed', updatedAt: 3000 }),
+                    makeSummary('c-f1-dup', 'Deploy failed', { status: 'failed', updatedAt: 2000 }),
+                ],
+                p2: [
+                    makeSummary('c-f2', 'Test failed', { status: 'failed', updatedAt: 2500 }),
+                ],
+            },
+            stateById: {
+                'c-f1': 'failed',
+                'c-f1-dup': 'failed',
+                'c-f2': 'failed',
+            },
+        });
+        (harness.ctx.host as unknown as Record<string, unknown>).conversations = {
+            removeSnapshot: (id: string) => { removed.push(id); },
+            restoreSnapshot: (summary: QaapAgentConversationSummaryDTO) => { restored.push(summary.id); },
+        };
+        (harness.ctx.host as unknown as Record<string, unknown>).messageService = {
+            error: (msg: string) => { errors.push(msg); },
+        };
+
+        const model = collectWorkHubControlTowerModel(harness.ctx, [p1, p2]);
+        harness.ctx.controlTowerSelectedBucket = 'needs-you';
+
+        // Cancel confirmation: nothing is removed or archived.
+        const cancelSection = createWorkHubControlTowerSection(harness.ctx, model, {
+            onActivate: () => undefined,
+            confirmArchiveFailed: async () => false,
+            archiveConversation: async id => { archived.push(id); },
+        });
+        cancelSection!.querySelector<HTMLButtonElement>('[data-qaap-control-tower-bulk-action="archive-failed"]')!.click();
+        await Promise.resolve();
+        expect(removed).to.deep.equal([]);
+        expect(archived).to.deep.equal([]);
+
+        // Confirm: archives all 3 failed runs (including collapsed duplicate), restoring the one that fails.
+        let confirmedCount = 0;
+        const confirmSection = createWorkHubControlTowerSection(harness.ctx, model, {
+            onActivate: () => undefined,
+            confirmArchiveFailed: async count => {
+                confirmedCount = count;
+                return true;
+            },
+            archiveConversation: async id => {
+                archived.push(id);
+                if (id === 'c-f2') {
+                    throw new Error('network error');
+                }
+            },
+        });
+        confirmSection!.querySelector<HTMLButtonElement>('[data-qaap-control-tower-bulk-action="archive-failed"]')!.click();
+        for (let i = 0; i < 6; i++) {
+            await Promise.resolve();
+        }
+        expect(confirmedCount).to.equal(3);
+        expect(removed.sort()).to.deep.equal(['c-f1', 'c-f1-dup', 'c-f2']);
+        expect(archived.sort()).to.deep.equal(['c-f1', 'c-f1-dup', 'c-f2']);
+        expect(restored).to.deep.equal(['c-f2']);
+        expect(errors).to.have.length(1);
+    });
 });
