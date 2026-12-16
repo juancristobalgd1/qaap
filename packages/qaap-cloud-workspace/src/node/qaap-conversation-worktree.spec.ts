@@ -670,3 +670,153 @@ describe('QaapConversationWorktreeService.seedComposerAttachments', function ():
         expect(fs.readdirSync(path.join(baseRepo, '.qaap-attachments', 'cccccccc'))).to.deep.equal(['shot.png']);
     });
 });
+
+describe('QaapConversationWorktreeService restoreWorktree & removeCleanWorktreeAfterMerge', () => {
+    let baseRepo: string;
+    let worktreesRoot: string;
+    let savedWorktreesRoot: string | undefined;
+
+    function git(cwd: string, ...args: string[]): string {
+        return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    }
+
+    function createService(): QaapConversationWorktreeService {
+        const service = new QaapConversationWorktreeService();
+        Object.assign(service, {
+            tenantSpawn: {
+                wrapGitForTenant: (cwd: string, args: readonly string[]) => ({
+                    file: 'git',
+                    args: ['-c', 'core.hooksPath=/dev/null', '-C', cwd, ...args],
+                }),
+                prepareTenantIsolation: () => undefined,
+                provisionTenantDir: (_cwd: string, dir: string) => fs.mkdirSync(dir, { recursive: true }),
+            },
+        });
+        return service;
+    }
+
+    beforeEach(() => {
+        savedWorktreesRoot = process.env.QAAP_WORKTREES_ROOT;
+        worktreesRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-wt-restore-root-'));
+        process.env.QAAP_WORKTREES_ROOT = worktreesRoot;
+        baseRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-wt-restore-repo-'));
+        git(baseRepo, 'init', '-q', '-b', 'main');
+        git(baseRepo, 'config', 'user.email', 'test@qaap.local');
+        git(baseRepo, 'config', 'user.name', 'Test');
+        fs.writeFileSync(path.join(baseRepo, 'README.md'), 'hello\n');
+        git(baseRepo, 'add', 'README.md');
+        git(baseRepo, 'commit', '-q', '-m', 'init');
+    });
+
+    afterEach(() => {
+        if (savedWorktreesRoot === undefined) {
+            delete process.env.QAAP_WORKTREES_ROOT;
+        } else {
+            process.env.QAAP_WORKTREES_ROOT = savedWorktreesRoot;
+        }
+        fs.rmSync(baseRepo, { recursive: true, force: true });
+        fs.rmSync(worktreesRoot, { recursive: true, force: true });
+    });
+
+    it('recreates a vanished managed worktree from its surviving local branch at the exact commit', async () => {
+        const service = createService();
+        const created = await service.create(baseRepo, 'alice');
+        fs.writeFileSync(path.join(created.worktreePath, 'feature.txt'), 'kept commit\n');
+        git(created.worktreePath, 'add', 'feature.txt');
+        git(created.worktreePath, 'commit', '-q', '-m', 'feature commit');
+        const expectedSha = git(created.worktreePath, 'rev-parse', 'HEAD').trim();
+
+        // Simulate a container redeploy wiping the ephemeral worktree folder.
+        fs.rmSync(created.worktreePath, { recursive: true, force: true });
+        expect(fs.existsSync(created.worktreePath)).to.equal(false);
+
+        const [first, second] = await Promise.all([
+            service.restoreWorktree({
+                worktreePath: created.worktreePath,
+                branch: created.branch,
+                baseCwd: baseRepo,
+                ownerLogin: 'alice',
+            }),
+            service.restoreWorktree({
+                worktreePath: created.worktreePath,
+                branch: created.branch,
+                baseCwd: baseRepo,
+                ownerLogin: 'alice',
+            }),
+        ]);
+        expect(first).to.equal('restored');
+        expect(second).to.equal('restored');
+        expect(fs.readFileSync(path.join(created.worktreePath, 'feature.txt'), 'utf8')).to.equal('kept commit\n');
+        expect(git(created.worktreePath, 'rev-parse', 'HEAD').trim()).to.equal(expectedSha);
+
+        // A follow-up call hits the fast exists path.
+        expect(await service.restoreWorktree({
+            worktreePath: created.worktreePath,
+            branch: created.branch,
+            baseCwd: baseRepo,
+            ownerLogin: 'alice',
+        })).to.equal('exists');
+    });
+
+    it('restores a vanished worktree from refs/remotes/origin/<branch> when the local ref is missing', async () => {
+        const service = createService();
+        const created = await service.create(baseRepo, 'alice');
+        fs.writeFileSync(path.join(created.worktreePath, 'remote.txt'), 'from origin\n');
+        git(created.worktreePath, 'add', 'remote.txt');
+        git(created.worktreePath, 'commit', '-q', '-m', 'remote commit');
+        const sha = git(created.worktreePath, 'rev-parse', 'HEAD').trim();
+        git(baseRepo, 'update-ref', `refs/remotes/origin/${created.branch}`, sha);
+
+        fs.rmSync(created.worktreePath, { recursive: true, force: true });
+        git(baseRepo, 'worktree', 'prune');
+        git(baseRepo, 'branch', '-D', created.branch);
+
+        const result = await service.restoreWorktree({
+            worktreePath: created.worktreePath,
+            branch: created.branch,
+            baseCwd: baseRepo,
+            ownerLogin: 'alice',
+        });
+        expect(result).to.equal('restored');
+        expect(fs.readFileSync(path.join(created.worktreePath, 'remote.txt'), 'utf8')).to.equal('from origin\n');
+    });
+
+    it('removes a clean worktree only when local HEAD is included in mergedHeadSha and preserves dirty or ahead trees', async () => {
+        const service = createService();
+        const dirty = await service.create(baseRepo, 'alice');
+        const dirtySha = git(dirty.worktreePath, 'rev-parse', 'HEAD').trim();
+        fs.writeFileSync(path.join(dirty.worktreePath, 'uncommitted.txt'), 'wip\n');
+        expect(await service.removeCleanWorktreeAfterMerge({
+            worktreePath: dirty.worktreePath,
+            branch: dirty.branch,
+            baseCwd: baseRepo,
+            mergedHeadSha: dirtySha,
+        })).to.equal('dirty');
+        expect(fs.existsSync(dirty.worktreePath)).to.equal(true);
+
+        // Clean tree with a newer local commit NOT included in the merged PR head must be preserved.
+        const ahead = await service.create(baseRepo, 'alice');
+        const mergedSha = git(ahead.worktreePath, 'rev-parse', 'HEAD').trim();
+        fs.writeFileSync(path.join(ahead.worktreePath, 'extra.txt'), 'unpushed commit\n');
+        git(ahead.worktreePath, 'add', 'extra.txt');
+        git(ahead.worktreePath, 'commit', '-q', '-m', 'local commit after push');
+        expect(await service.removeCleanWorktreeAfterMerge({
+            worktreePath: ahead.worktreePath,
+            branch: ahead.branch,
+            baseCwd: baseRepo,
+            mergedHeadSha: mergedSha,
+        })).to.equal('dirty');
+        expect(fs.existsSync(ahead.worktreePath)).to.equal(true);
+
+        // Clean tree whose HEAD matches mergedHeadSha is removed cleanly.
+        const clean = await service.create(baseRepo, 'alice');
+        const cleanSha = git(clean.worktreePath, 'rev-parse', 'HEAD').trim();
+        expect(await service.removeCleanWorktreeAfterMerge({
+            worktreePath: clean.worktreePath,
+            branch: clean.branch,
+            baseCwd: baseRepo,
+            mergedHeadSha: cleanSha,
+        })).to.equal('removed');
+        expect(fs.existsSync(clean.worktreePath)).to.equal(false);
+    });
+});
