@@ -141,7 +141,9 @@ jobs:
       # The shipped Caddy config must validate, and the theia proxy must keep holding requests during restarts.
       - name: Caddy config validates and holds requests
         run: |
-          docker run --rm -v "$PWD/deploy/caddy:/etc/caddy:ro" -e QAAP_PUBLIC_HOST=example.com caddy:2 \
+          CADDY_IMAGE=mirror.gcr.io/library/caddy:2
+          docker pull "$CADDY_IMAGE" || { CADDY_IMAGE=caddy:2; docker pull "$CADDY_IMAGE"; }
+          docker run --rm -v "$PWD/deploy/caddy:/etc/caddy:ro" -e QAAP_PUBLIC_HOST=example.com "$CADDY_IMAGE" \
             caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
           for f in deploy/caddy/Caddyfile deploy/caddy/previews/duckdns.caddy; do
             grep -q 'lb_try_duration' "$f" || { echo "::error::$f lost lb_try_duration (Caddy must hold requests during deploys)"; exit 1; }
