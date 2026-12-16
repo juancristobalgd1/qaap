@@ -24,6 +24,7 @@ import { buildQaapAcpDelegationMcpServers } from './harness/acp/qaap-acp-bridge-
 import {
     buildQaapAgentMcpGuidance,
     buildQaapDelegationMcpConfig,
+    buildQaapDelegationPiConfig,
     buildQaapGrokConfigToml,
     withQaapDelegationOpencodeMcp,
 } from './qaap-agent-delegation-launch';
@@ -374,6 +375,25 @@ describe('QaapBrowserDriverRegistry and browser plugin gating', () => {
 
             const opencodeConfig = JSON.parse(withQaapDelegationOpencodeMcp(undefined, mcpOptions, wiring, '/tmp/tok')) as { mcp: Record<string, unknown> };
             expect(opencodeConfig.mcp.freefall).to.deep.equal({ type: 'local', command: [fakeBin, 'mcp'], enabled: true });
+            const inheritedOpenCode = JSON.stringify({
+                mcp: { freefall: { type: 'local', command: ['/custom/freefall', 'mcp', '--fast'], environment: { CUSTOM: '1' }, enabled: true } },
+            });
+            const opencodePreserved = JSON.parse(withQaapDelegationOpencodeMcp(inheritedOpenCode, mcpOptions, wiring, '/tmp/tok')) as { mcp: Record<string, unknown> };
+            expect(opencodePreserved.mcp.freefall).to.deep.equal({
+                type: 'local',
+                command: ['/custom/freefall', 'mcp', '--fast'],
+                environment: { CUSTOM: '1' },
+                enabled: true,
+            });
+
+            const piConfig = JSON.parse(buildQaapDelegationPiConfig(mcpOptions, wiring)) as {
+                serverName: string;
+                extraServers?: Array<{ serverName: string; config: { command: string; args: string[]; exposure: string } }>;
+            };
+            expect(piConfig.extraServers).to.deep.equal([{
+                serverName: 'freefall',
+                config: { command: fakeBin, args: ['mcp'], exposure: 'direct' },
+            }]);
 
             const acpServers = JSON.parse(buildQaapAcpDelegationMcpServers(mcpOptions, wiring, '/tmp/tok')) as Array<{ name: string; command: string; args: string[] }>;
             expect(acpServers.find(server => server.name === 'freefall')).to.deep.equal({ name: 'freefall', command: fakeBin, args: ['mcp'], env: [] });

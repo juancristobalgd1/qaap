@@ -23,7 +23,15 @@ export function readPiDelegationConfig(env = process.env) {
             || typeof config?.command !== 'string' || !Array.isArray(config.args)) {
             return undefined;
         }
-        return { serverName: parsed.serverName, config };
+        const extraServers = Array.isArray(parsed?.extraServers)
+            ? parsed.extraServers.filter(entry =>
+                typeof entry?.serverName === 'string'
+                && /^[a-z0-9_-]{1,64}$/i.test(entry.serverName)
+                && typeof entry?.config?.command === 'string'
+                && Array.isArray(entry.config.args)
+            )
+            : [];
+        return { serverName: parsed.serverName, config, extraServers };
     } catch {
         return undefined;
     }
@@ -38,5 +46,12 @@ export default function qaapDelegation(pi) {
         pi.registerMcpServer(wiring.serverName, wiring.config);
     } catch (error) {
         process.stderr.write(`[qaap] could not register the delegation server (${error instanceof Error ? error.name : 'error'})\n`);
+    }
+    for (const extra of wiring.extraServers ?? []) {
+        try {
+            pi.registerMcpServer(extra.serverName, extra.config);
+        } catch (error) {
+            process.stderr.write(`[qaap] could not register MCP server ${extra.serverName} (${error instanceof Error ? error.name : 'error'})\n`);
+        }
     }
 }

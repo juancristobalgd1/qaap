@@ -536,7 +536,18 @@ export function buildQaapDelegationMcpConfig(
  * `exposure: 'direct'` declares the tools to the model like built-ins; `timeout` (seconds) outlasts the longest
  * wait. Holds the token: write it only with {@link writeQaapDelegationMcpConfigFile}.
  */
-export function buildQaapDelegationPiConfig(options: QaapDelegationMcpConfigOptions, wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets'>): string {
+export function buildQaapDelegationPiConfig(
+    options: QaapDelegationMcpConfigOptions,
+    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'externalMcpServers'>,
+): string {
+    const extraServers = (wiring.externalMcpServers ?? []).map(server => ({
+        serverName: server.name,
+        config: {
+            command: server.command,
+            args: [...server.args],
+            exposure: 'direct',
+        },
+    }));
     return JSON.stringify({
         serverName: wiring.mcpServerName,
         config: {
@@ -546,6 +557,7 @@ export function buildQaapDelegationPiConfig(options: QaapDelegationMcpConfigOpti
             exposure: 'direct',
             timeout: QAAP_AGENT_DELEGATION_WAIT_MAX_SEC + 60,
         },
+        ...(extraServers.length ? { extraServers } : {}),
     });
 }
 
@@ -879,10 +891,12 @@ export function withQaapDelegationOpencodeMcp(
     const inheritedMcp = config.mcp && typeof config.mcp === 'object' && !Array.isArray(config.mcp) ? config.mcp as Record<string, unknown> : {};
     const mcp = Object.fromEntries(Object.entries(inheritedMcp).filter(([name]) => !name.toLowerCase().startsWith(QAAP_AGENT_DELEGATION_MCP_SERVER_NAME)));
     const externalEntries = Object.fromEntries(
-        (wiring.externalMcpServers ?? []).map(server => [
-            server.name,
-            { type: 'local', command: [server.command, ...server.args], enabled: true },
-        ]),
+        (wiring.externalMcpServers ?? [])
+            .filter(server => !(server.name in mcp))
+            .map(server => [
+                server.name,
+                { type: 'local', command: [server.command, ...server.args], enabled: true },
+            ]),
     );
     return JSON.stringify({
         ...config,
