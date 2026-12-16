@@ -215,6 +215,8 @@ export interface QaapConversationTaskRef {
     readonly userMessageId: string;
     readonly turnAgentId: string;
     agentMessageId?: string;
+    /** Epoch ms when the first visible assistant/tool output was emitted for this turn. */
+    firstAssistantOutputAt?: number;
     readonly startSha?: string;
     /**
      * Set while the task log streams a post-agent phase (verification command, independent reviewer): its output is

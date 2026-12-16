@@ -230,6 +230,7 @@ export interface QaapAgentTaskRunnerContext {
         ownerLogin?: string,
         effort?: QaapAgentEffortLevel,
         interactiveQuestions?: boolean,
+        precomputedGitStatus?: string,
     ): QaapAgentCommandBuildResult;
     readProjectInfo(cwd: string): string | undefined;
     loadProjectInfoFromDisk(cwd: string): string | undefined;
@@ -240,7 +241,7 @@ export interface QaapAgentTaskRunnerContext {
     buildRepoMap(cwd: string): string | undefined;
     buildRepoTree(cwd: string): string | undefined;
     buildRecentlyChangedFiles(cwd: string): string | undefined;
-    readGitStatusSnapshot(cwd: string): string | undefined;
+    readGitStatusSnapshot(cwd: string, precomputedStatus?: string): string | undefined;
     readRepoMemory(cwd: string): string | undefined;
     readResearchLedger(cwd: string): string | undefined;
     resolveAgentId(prompt: string, agentId: string | undefined, ownerLogin?: string): string;
@@ -300,6 +301,8 @@ export interface QaapAgentTaskRunnerContext {
     resolveReviewerCandidates(task: QaapAgentTask): string[];
     hasEditedFilesForVerification(task: QaapAgentTask, env: NodeJS.ProcessEnv): Promise<boolean>;
     captureWorktreeBaseline(cwd: string): Pick<QaapAgentTask, 'worktreeBaselineFingerprint' | 'worktreeBaselineStatus' | 'worktreeBaselinePaths' | 'worktreeBaselineHead' | 'sensitiveBaselineHashes'>;
+    /** Optional: starts the one-time tenant-backend workspace access sweep in the background during `/warm`. */
+    warmTenantWorkspaceAccess?(cwd: string): void;
     /** Optional: starts the turn's git and search reads in parallel (see qaap-agent-turn-context-prefetch.ts). */
     prefetchTurnContext?(cwd: string, userQuery: string | undefined): Promise<void>;
     /** Optional: drops the turn's prefetched results when the turn ends before reading them (e.g. a Stop). */

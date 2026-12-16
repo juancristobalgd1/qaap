@@ -592,6 +592,74 @@ class QaapAgentSpawnSkippedError extends Error {
     }
 }
 
+interface PrestartedSpawnPrep {
+    readonly promise: Promise<void>;
+    adopted: boolean;
+    aborted: boolean;
+}
+
+/**
+ * In-flight isolation + sandbox preparation started right after the worktree baseline finishes
+ * so cold sandbox startup overlaps with hooks, sign-in checks, plugin staging and command building.
+ * Consumed once by {@link spawnProcessExtracted}; aborted and released in `finally` on any early exit.
+ */
+const prestartedSpawnPrepByTask = new Map<string, PrestartedSpawnPrep>();
+
+async function prepareIsolationAndSandbox(
+    ctx: QaapAgentTaskRunnerContext,
+    task: QaapAgentTask,
+    options?: { readonly isAborted?: () => boolean; readonly skipPolicyCheck?: boolean },
+): Promise<void> {
+    if (!options?.skipPolicyCheck) {
+        ctx.enforceAgentIsolationPolicy();
+    }
+    ctx.recordTaskLatencyMark(task.id, 'tenant_isolation_start');
+    await ctx.ensureAgentCwdOwnershipAsync(task.cwd);
+    ctx.recordTaskLatencyMark(task.id, 'tenant_isolation_end');
+    if (options?.isAborted?.() || ctx.tasks.get(task.id)?.state !== 'running') {
+        throw new QaapAgentSpawnSkippedError();
+    }
+    if (ctx.acquireTaskSandbox) {
+        ctx.recordTaskLatencyMark(task.id, 'task_sandbox_start');
+        await ctx.acquireTaskSandbox(task);
+        ctx.recordTaskLatencyMark(task.id, 'task_sandbox_end');
+        if (options?.isAborted?.() || ctx.tasks.get(task.id)?.state !== 'running') {
+            ctx.releaseTaskSandbox?.(task.id);
+            throw new QaapAgentSpawnSkippedError();
+        }
+    }
+}
+
+function startPrestartedSpawnPrep(ctx: QaapAgentTaskRunnerContext, task: QaapAgentTask): PrestartedSpawnPrep {
+    const entry: PrestartedSpawnPrep = {
+        promise: Promise.resolve(),
+        adopted: false,
+        aborted: false,
+    };
+    const promise = prepareIsolationAndSandbox(ctx, task, { isAborted: () => entry.aborted });
+    // Prevent Node unhandledRejection if the turn exits before spawnProcess adopts `promise`.
+    promise.catch(() => undefined);
+    const created: PrestartedSpawnPrep = {
+        promise,
+        get adopted(): boolean { return entry.adopted; },
+        set adopted(value: boolean) { entry.adopted = value; },
+        get aborted(): boolean { return entry.aborted; },
+        set aborted(value: boolean) { entry.aborted = value; },
+    };
+    prestartedSpawnPrepByTask.set(task.id, created);
+    return created;
+}
+
+function takePrestartedSpawnPrep(taskId: string): PrestartedSpawnPrep | undefined {
+    const entry = prestartedSpawnPrepByTask.get(taskId);
+    if (!entry) {
+        return undefined;
+    }
+    prestartedSpawnPrepByTask.delete(taskId);
+    entry.adopted = true;
+    return entry;
+}
+
 /** Longest a pre-spawn step may wait on another subsystem before the task fails with its stage. */
 export const QAAP_TASK_START_STEP_TIMEOUT_MS = 60_000;
 
@@ -665,9 +733,11 @@ async function spawnProcessWhenReadyStepsExtracted(ctx: QaapAgentTaskRunnerConte
             await withStartStepTimeout(ctx, ctx.preferenceService.ready);
         }
         progress.stage = 'spawn-gate';
+        ctx.recordTaskLatencyMark(task.id, 'spawn_gate_start');
         // Bounded caller preparation (e.g. the conversation's pre-turn worktree snapshot) must
         // finish before the agent can write.
         await withStartStepTimeout(ctx, awaitQaapAgentTaskSpawnGate(request));
+        ctx.recordTaskLatencyMark(task.id, 'spawn_gate_end');
         // Stop can arrive while preference initialization is pending, before a child exists.
         // Do not resurrect a task that cancel() has already transitioned out of running.
         if (ctx.tasks.get(task.id)?.state !== 'running') {
@@ -677,7 +747,9 @@ async function spawnProcessWhenReadyStepsExtracted(ctx: QaapAgentTaskRunnerConte
         // those synchronous readers find their results ready. It runs before the baseline (which is one of
         // them) and before buildAgentCommand; on timeout or failure the readers fall back to their own reads.
         progress.stage = 'turn-context-prefetch';
+        ctx.recordTaskLatencyMark(task.id, 'turn_context_prefetch_start');
         await prefetchTurnContextBounded(ctx, task.cwd, request.userQuery);
+        ctx.recordTaskLatencyMark(task.id, 'turn_context_prefetch_end');
         // A Stop can land while the prefetch is pending (up to its bound). cancel() has already settled the
         // task, so end here exactly as the spawn gate does: keep the state, write nothing, spawn nothing. The
         // markedTask snapshot is taken only after this check, so the write-back below cannot restore 'running'.
@@ -698,137 +770,152 @@ async function spawnProcessWhenReadyStepsExtracted(ctx: QaapAgentTaskRunnerConte
             ...(snapshotted.length > 0 ? { sensitiveSnapshotDir } : {}),
         };
         ctx.tasks.set(task.id, task);
+        ctx.recordTaskLatencyMark(task.id, 'worktree_baseline_end');
         void ctx.persist();
-        let prompt = (request.prompt ?? '').trim();
-        if (prompt) {
-            // SessionStart / UserPromptSubmit hooks (doc/qaap-agent-hooks.md): may block or extend the prompt.
-            progress.stage = 'pre-turn-hooks';
-            const hookedPrompt = await applyPreTurnAgentHooks(ctx, task, prompt, request.agent);
-            // A Stop during the hooks settled the task: end as the spawn gate does, keep its state, and never write
-            // the pre-hook snapshot back over it.
-            if (ctx.tasks.get(task.id)?.state !== 'running') {
-                ctx.discardTurnContextPrefetch?.(task.cwd, request.userQuery);
-                return;
-            }
-            if (hookedPrompt === undefined) {
-                return;
-            }
-            prompt = hookedPrompt;
-            // Classified on the hooked, mention-stripped prompt so it matches what buildAgentCommand sees.
-            progress.stage = 'prompt-classification';
-            if (isConversationalTurn(ctx.stripLeadingAgentMention(prompt), request.userQuery)) {
-                // Re-read the stored task: `task` is the snapshot taken before the hooks ran.
-                task = { ...(ctx.tasks.get(task.id) ?? task), conversationalTurn: true };
-                ctx.tasks.set(task.id, task);
-            }
-            // A Pro model needs a confirmed sign-in: give a pending probe its budget before the guard decides.
-            progress.stage = 'sign-in-check';
-            const signInAgentId = ctx.normalizeAgentId(request.agent);
-            if (signInAgentId) {
-                await ctx.awaitAgentSessionSettled(signInAgentId, task.ownerLogin);
-            }
-            // A Stop during the sign-in probe wait must not reach buildAgentCommand or spawnProcess.
-            if (ctx.tasks.get(task.id)?.state !== 'running') {
-                ctx.discardTurnContextPrefetch?.(task.cwd, request.userQuery);
-                return;
-            }
-            progress.stage = 'agent-command';
-            try {
-                ctx.recordTaskLatencyMark(task.id, 'build_agent_command_start');
-                const autoApprove = task.autoApprove !== false;
-                const agentModel = ctx.resolveAgentModelForRequest(request, prompt, task.ownerLogin);
-                // Every agent CLI gets its own preview port in the preamble (not the one in .qaap/preview.json).
-                const livePreviewPortHint = buildLivePreviewPortHint(ctx.reservedDevPreviewPort?.(task));
-                // The note about the user's MCP servers this turn does not get rides in the preamble, which every harness's prompt
-                // carries (argv, prompt file, stdin or plain), whatever its toolsets. It stays out of the prompt text itself, so
-                // the conversational classification of the prompt is unchanged (a greeting keeps its no-context path).
-                const detachedHintNote = formatQaapUserMcpDetachedHintNote(ctx.userMcpDetachedHintForTask?.(task));
-                // The owner's enabled plugins (flag on): read-only copies, native flags or a preamble per harness. Staged before the
-                // command is built so the preamble rides in the prompt; the native flags are appended to the command below.
-                const pluginTurn = await ctx.prepareAgentPluginsForTurn?.(task, ctx.normalizeAgentId(request.agent), quoteShellArg, request.pluginIds);
-                const turnPreamble = [request.contextPreamble?.trim(), livePreviewPortHint, detachedHintNote, pluginTurn?.preamble].filter(Boolean).join('\n\n');
-                const { command, stdinPrompt, stdinPromptMode, agentId, promptTempDir, agentQuestions } = ctx.buildAgentCommand(
-                    prompt,
-                    request.agent,
-                    autoApprove,
-                    agentModel,
-                    task.cwd,
-                    turnPreamble,
-                    request.interactionModeId,
-                    request.approvalPolicyId,
-                    request.toolApprovalRules,
-                    request.userQuery,
-                    task.readOnlyWorkspace,
-                    task.ownerLogin,
-                    request.effort,
-                    task.interactiveQuestions === true,
-                );
-                ctx.recordTaskLatencyMark(task.id, 'build_agent_command_end');
-                if (stdinPrompt) {
-                    ctx.stdinPrompts.set(task.id, {
-                        text: stdinPrompt,
-                        mode: stdinPromptMode ?? 'qaiq-stdio',
-                    });
+        // Baseline and secret snapshots are now captured, so tenant ACL/group prep and per-task
+        // sandbox startup can safely overlap with hooks, sign-in checks, plugin staging and command building.
+        const prestartedPrep = startPrestartedSpawnPrep(ctx, task);
+        try {
+            let prompt = (request.prompt ?? '').trim();
+            if (prompt) {
+                // SessionStart / UserPromptSubmit hooks (doc/qaap-agent-hooks.md): may block or extend the prompt.
+                progress.stage = 'pre-turn-hooks';
+                const hookedPrompt = await applyPreTurnAgentHooks(ctx, task, prompt, request.agent);
+                ctx.recordTaskLatencyMark(task.id, 'pre_turn_hooks_end');
+                // A Stop during the hooks settled the task: end as the spawn gate does, keep its state, and never write
+                // the pre-hook snapshot back over it.
+                if (ctx.tasks.get(task.id)?.state !== 'running') {
+                    ctx.discardTurnContextPrefetch?.(task.cwd, request.userQuery);
+                    return;
                 }
-                if (promptTempDir) {
-                    ctx.promptTempDirs.set(task.id, promptTempDir);
+                if (hookedPrompt === undefined) {
+                    return;
                 }
-                const commandTask = ctx.tasks.get(task.id) ?? task;
-                // Codex is decided by the harness adapter the command speaks, not by the id: harness instances carry other ids.
-                const harnessKind = QAAP_HARNESS_ADAPTER_REGISTRY.forApprovalProtocol(command, agentId).agentId;
-                const isCodexHarness = harnessKind === 'codex';
-                // A turn with attachments: harnesses that confine file tools to the workspace get the owner's attachment
-                // directory as one extra directory (flag right after the binary). The OS keeps it read-only: the directory
-                // is backend-owned and the agent uid only holds r-x / r-- on it.
-                const withAttachmentDir = request.attachmentReadDirectory
-                    ? insertQaapAttachmentReadDirArgs(command, harnessKind, request.attachmentReadDirectory, quoteShellArg)
-                    : command;
-                const next: QaapAgentTask = {
-                    ...commandTask,
-                    // Codex reads the turn's images natively (`--image`); every harness also has their path lines in the prompt.
-                    command: appendQaapAgentPluginArgs(insertQaapCodexImageArgs(withAttachmentDir, isCodexHarness, request.imagePaths, quoteShellArg), pluginTurn),
-                    agentId,
-                    ...(request.userQuery?.trim() ? { userRequest: request.userQuery.trim().slice(0, USER_REQUEST_MAX_CHARS) } : {}),
-                    ...(request.attachmentPromptLines?.length ? { attachmentPromptLines: request.attachmentPromptLines } : {}),
-                    ...(request.attachmentReadDirectory ? { attachmentReadDirectory: request.attachmentReadDirectory } : {}),
-                    // Resolved here, not by the caller: only now is the concrete backend known (an
-                    // unpinned dispatch falls through to the runner's own default agent).
-                    ...(task.readOnlyWorkspace
-                        ? { readOnlyEnforcement: ctx.noteReadOnlyEnforcement(task.id, agentId) }
-                        : {}),
-                    ...(agentModel ? { agentModel, qaiqModel: agentModel } : {}),
-                    // From here on the flag means "the gate will show this turn's questions": an
-                    // attended turn on a harness or policy without the stdio channel loses it.
-                    interactiveQuestions: agentQuestions === true ? true : undefined,
-                };
-                ctx.tasks.set(task.id, next);
-                void ctx.persist();
-                await ctx.spawnProcess(next);
-                return;
-            } catch (error) {
-                const message = error instanceof Error ? error.message : String(error);
-                fs.mkdirSync(path.dirname(ctx.logPath(task.id)), { recursive: true });
-                fs.writeFileSync(ctx.logPath(task.id), `${message}\n`, 'utf8');
-                if (error instanceof QaapAgentSignInRequiredError) {
-                    // Refused before spawn for a sign-in: another model of the same agent cannot fix it either.
-                    const current = ctx.tasks.get(task.id);
-                    if (current) {
-                        ctx.tasks.set(task.id, { ...current, preflightFailure: 'sign_in_required' });
+                prompt = hookedPrompt;
+                // Classified on the hooked, mention-stripped prompt so it matches what buildAgentCommand sees.
+                progress.stage = 'prompt-classification';
+                if (isConversationalTurn(ctx.stripLeadingAgentMention(prompt), request.userQuery)) {
+                    // Re-read the stored task: `task` is the snapshot taken before the hooks ran.
+                    task = { ...(ctx.tasks.get(task.id) ?? task), conversationalTurn: true };
+                    ctx.tasks.set(task.id, task);
+                }
+                // A Pro model needs a confirmed sign-in: give a pending probe its budget before the guard decides.
+                progress.stage = 'sign-in-check';
+                const signInAgentId = ctx.normalizeAgentId(request.agent);
+                if (signInAgentId) {
+                    await ctx.awaitAgentSessionSettled(signInAgentId, task.ownerLogin);
+                }
+                ctx.recordTaskLatencyMark(task.id, 'sign_in_check_end');
+                // A Stop during the sign-in probe wait must not reach buildAgentCommand or spawnProcess.
+                if (ctx.tasks.get(task.id)?.state !== 'running') {
+                    ctx.discardTurnContextPrefetch?.(task.cwd, request.userQuery);
+                    return;
+                }
+                progress.stage = 'agent-command';
+                try {
+                    ctx.recordTaskLatencyMark(task.id, 'build_agent_command_start');
+                    const autoApprove = task.autoApprove !== false;
+                    const agentModel = ctx.resolveAgentModelForRequest(request, prompt, task.ownerLogin);
+                    // Every agent CLI gets its own preview port in the preamble (not the one in .qaap/preview.json).
+                    const livePreviewPortHint = buildLivePreviewPortHint(ctx.reservedDevPreviewPort?.(task));
+                    // The note about the user's MCP servers this turn does not get rides in the preamble, which every harness's prompt
+                    // carries (argv, prompt file, stdin or plain), whatever its toolsets. It stays out of the prompt text itself, so
+                    // the conversational classification of the prompt is unchanged (a greeting keeps its no-context path).
+                    const detachedHintNote = formatQaapUserMcpDetachedHintNote(ctx.userMcpDetachedHintForTask?.(task));
+                    // The owner's enabled plugins (flag on): read-only copies, native flags or a preamble per harness. Staged before the
+                    // command is built so the preamble rides in the prompt; the native flags are appended to the command below.
+                    const pluginTurn = await ctx.prepareAgentPluginsForTurn?.(task, ctx.normalizeAgentId(request.agent), quoteShellArg, request.pluginIds);
+                    const turnPreamble = [request.contextPreamble?.trim(), livePreviewPortHint, detachedHintNote, pluginTurn?.preamble].filter(Boolean).join('\n\n');
+                    const { command, stdinPrompt, stdinPromptMode, agentId, promptTempDir, agentQuestions } = ctx.buildAgentCommand(
+                        prompt,
+                        request.agent,
+                        autoApprove,
+                        agentModel,
+                        task.cwd,
+                        turnPreamble,
+                        request.interactionModeId,
+                        request.approvalPolicyId,
+                        request.toolApprovalRules,
+                        request.userQuery,
+                        task.readOnlyWorkspace,
+                        task.ownerLogin,
+                        request.effort,
+                        task.interactiveQuestions === true,
+                        task.worktreeBaselineStatus,
+                    );
+                    ctx.recordTaskLatencyMark(task.id, 'build_agent_command_end');
+                    if (stdinPrompt) {
+                        ctx.stdinPrompts.set(task.id, {
+                            text: stdinPrompt,
+                            mode: stdinPromptMode ?? 'qaiq-stdio',
+                        });
                     }
-                }
-                if (error instanceof QaapQaiqProviderKeyMissingError) {
-                    // Refused before spawn for a missing key: no other model of this agent can fix it.
-                    const current = ctx.tasks.get(task.id);
-                    if (current) {
-                        ctx.tasks.set(task.id, { ...current, preflightFailure: 'provider_key_missing' });
+                    if (promptTempDir) {
+                        ctx.promptTempDirs.set(task.id, promptTempDir);
                     }
+                    const commandTask = ctx.tasks.get(task.id) ?? task;
+                    // Codex is decided by the harness adapter the command speaks, not by the id: harness instances carry other ids.
+                    const harnessKind = QAAP_HARNESS_ADAPTER_REGISTRY.forApprovalProtocol(command, agentId).agentId;
+                    const isCodexHarness = harnessKind === 'codex';
+                    // A turn with attachments: harnesses that confine file tools to the workspace get the owner's attachment
+                    // directory as one extra directory (flag right after the binary). The OS keeps it read-only: the directory
+                    // is backend-owned and the agent uid only holds r-x / r-- on it.
+                    const withAttachmentDir = request.attachmentReadDirectory
+                        ? insertQaapAttachmentReadDirArgs(command, harnessKind, request.attachmentReadDirectory, quoteShellArg)
+                        : command;
+                    const next: QaapAgentTask = {
+                        ...commandTask,
+                        // Codex reads the turn's images natively (`--image`); every harness also has their path lines in the prompt.
+                        command: appendQaapAgentPluginArgs(insertQaapCodexImageArgs(withAttachmentDir, isCodexHarness, request.imagePaths, quoteShellArg), pluginTurn),
+                        agentId,
+                        ...(request.userQuery?.trim() ? { userRequest: request.userQuery.trim().slice(0, USER_REQUEST_MAX_CHARS) } : {}),
+                        ...(request.attachmentPromptLines?.length ? { attachmentPromptLines: request.attachmentPromptLines } : {}),
+                        ...(request.attachmentReadDirectory ? { attachmentReadDirectory: request.attachmentReadDirectory } : {}),
+                        // Resolved here, not by the caller: only now is the concrete backend known (an
+                        // unpinned dispatch falls through to the runner's own default agent).
+                        ...(task.readOnlyWorkspace
+                            ? { readOnlyEnforcement: ctx.noteReadOnlyEnforcement(task.id, agentId) }
+                            : {}),
+                        ...(agentModel ? { agentModel, qaiqModel: agentModel } : {}),
+                        // From here on the flag means "the gate will show this turn's questions": an
+                        // attended turn on a harness or policy without the stdio channel loses it.
+                        interactiveQuestions: agentQuestions === true ? true : undefined,
+                    };
+                    ctx.tasks.set(task.id, next);
+                    void ctx.persist();
+                    await ctx.spawnProcess(next);
+                    return;
+                } catch (error) {
+                    const message = error instanceof Error ? error.message : String(error);
+                    fs.mkdirSync(path.dirname(ctx.logPath(task.id)), { recursive: true });
+                    fs.writeFileSync(ctx.logPath(task.id), `${message}\n`, 'utf8');
+                    if (error instanceof QaapAgentSignInRequiredError) {
+                        // Refused before spawn for a sign-in: another model of the same agent cannot fix it either.
+                        const current = ctx.tasks.get(task.id);
+                        if (current) {
+                            ctx.tasks.set(task.id, { ...current, preflightFailure: 'sign_in_required' });
+                        }
+                    }
+                    if (error instanceof QaapQaiqProviderKeyMissingError) {
+                        // Refused before spawn for a missing key: no other model of this agent can fix it.
+                        const current = ctx.tasks.get(task.id);
+                        if (current) {
+                            ctx.tasks.set(task.id, { ...current, preflightFailure: 'provider_key_missing' });
+                        }
+                    }
+                    ctx.finishTask(task.id, 'failed', 1);
+                    return;
                 }
-                ctx.finishTask(task.id, 'failed', 1);
-                return;
+            }
+            progress.stage = 'spawn';
+            await ctx.spawnProcess(task);
+        } finally {
+            if (!prestartedPrep.adopted) {
+                prestartedPrep.aborted = true;
+                prestartedSpawnPrepByTask.delete(task.id);
+                ctx.releaseTaskSandbox?.(task.id);
             }
         }
-        progress.stage = 'spawn';
-        await ctx.spawnProcess(task);
 }
 
 export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, task: QaapAgentTask): Promise<void> {
@@ -871,9 +958,31 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
         // ACP mode of this harness (per-harness flag): the turn runs through the ACP bridge, which prints Claude stream-json.
         const acpFlavor = resolveQaapAcpFlavor(ctx.resolveTaskAgentId(task));
         try {
+            const prestarted = takePrestartedSpawnPrep(task.id);
             ctx.enforceAgentIsolationPolicy();
-            await ctx.ensureAgentCwdOwnershipAsync(task.cwd);
-            await ctx.acquireTaskSandbox?.(task);
+            const isolationAndSandbox = prestarted
+                ? prestarted.promise
+                : prepareIsolationAndSandbox(ctx, task, { skipPolicyCheck: true });
+            // The user's own MCP servers (5 s connect budget each) do not depend on the sandbox or
+            // child env, so connect them in parallel with isolation and cold sandbox startup.
+            const userMcpPromise = ctx.prepareUserMcpTurn && ctx.tasks.get(task.id)?.state === 'running'
+                ? (async (): Promise<void> => {
+                    ctx.recordTaskLatencyMark(task.id, 'user_mcp_start');
+                    try {
+                        await ctx.prepareUserMcpTurn!(task);
+                    } finally {
+                        ctx.recordTaskLatencyMark(task.id, 'user_mcp_end');
+                    }
+                })()
+                : undefined;
+            if (userMcpPromise) {
+                const [envOutcome] = await Promise.allSettled([isolationAndSandbox, userMcpPromise]);
+                if (envOutcome.status === 'rejected') {
+                    throw envOutcome.reason;
+                }
+            } else {
+                await isolationAndSandbox;
+            }
             // Bail out before recording a command start for a task Stop already settled.
             if (ctx.tasks.get(task.id)?.state !== 'running') {
                 throw new QaapAgentSpawnSkippedError();
@@ -915,8 +1024,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
             // Only the harness process gets gate credentials: issuing a token revokes the previous one.
             ctx.applyToolGateEnv(childEnv, task, { acpBridge: acpFlavor !== undefined });
             // Delegation / preview MCP (flag-gated): a separate token and a per-task server name.
-            // The user's own MCP servers: connect the attached ones (5 s each) and snapshot their tools for this turn.
-            await ctx.prepareUserMcpTurn?.(task);
+            // User MCP tools were already snapshotted in parallel with sandbox startup above.
             delegation = ctx.applyAgentDelegationEnv?.(childEnv, task);
             let delegationPlacement: QaapDelegationPlacement | undefined;
             // Why the turn lost its Qaap MCP server below, for the one-line notice of a turn that had user MCP tools.
