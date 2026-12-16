@@ -115,6 +115,60 @@ describe('sessions sidebar head popovers', () => {
         expect(document.querySelector('[role="menu"]')).to.equal(null);
     });
 
+    it('includes Control Tower status filter options with live counts in the Filter and sort popover', () => {
+        const anchor = document.createElement('button');
+        document.body.append(anchor);
+        let refreshes = 0;
+        const project = { id: 'p1', name: 'DOMINIQ', status: 'idle' };
+        const ctx: any = {
+            sessionsSidebarSortPopover: undefined,
+            sessionsSidebarAddProjectPopover: undefined,
+            sessionsSidebarStatusLegendPopover: undefined,
+            controlTowerSelectedBucket: undefined,
+            controlTowerExpandedAll: false,
+            getSessionsSidebarProjectSortMode: () => 'updatedAt',
+            setSessionsSidebarProjectSortMode: () => undefined,
+            compareSessionsSidebarProjectOrder: () => 0,
+            refreshWorkHubSessionsSidebarList: () => { refreshes++; },
+            closeSessionsSidebarHeadPopovers(): void {
+                this.sessionsSidebarSortPopover?.remove();
+                this.sessionsSidebarSortPopover = undefined;
+            },
+            host: {
+                projects: [project],
+                conversationIndexUi: {
+                    conversationsForProject: () => [
+                        { id: 'c-fail', title: 'Broken build', cwd: '/repo', status: 'failed', updatedAt: 2000, createdAt: 1000, messageCount: 2, lastMessageRole: 'agent' },
+                        { id: 'c-run', title: 'Running task', cwd: '/repo', status: 'streaming', updatedAt: 3000, createdAt: 1000, messageCount: 2, lastMessageRole: 'agent' },
+                    ],
+                    compareConversationOrder: (a: any, b: any) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0),
+                    summaryToTaskView: (s: any) => ({ id: s.id, title: s.title, state: s.status === 'streaming' ? 'running' : s.status }),
+                    isConversationUnread: () => false,
+                },
+            },
+        };
+
+        toggleSessionsSidebarProjectSortPopoverExtracted(ctx, anchor);
+        const filterItems = [...document.querySelectorAll<HTMLButtonElement>('[data-qaap-sidebar-status-filter]')];
+        expect(filterItems.map(el => el.dataset.qaapSidebarStatusFilter)).to.deep.equal(['all', 'needs-you', 'working', 'ready']);
+        expect(filterItems[0].getAttribute('aria-checked')).to.equal('true');
+        expect(filterItems[1].disabled).to.equal(false);
+        expect(filterItems[2].disabled).to.equal(false);
+        expect(filterItems[3].disabled).to.equal(true); // 0 ready tasks
+
+        filterItems[1].click();
+        expect(ctx.controlTowerSelectedBucket).to.equal('needs-you');
+        expect(refreshes).to.equal(1);
+        expect(document.querySelector('[role="menu"]')).to.equal(null);
+
+        // While searching, status filters are omitted so the popover matches the search-filtered list.
+        ctx.host.query = 'Broken';
+        toggleSessionsSidebarProjectSortPopoverExtracted(ctx, anchor);
+        expect(document.querySelectorAll('[data-qaap-sidebar-status-filter]').length).to.equal(0);
+        expect(document.querySelectorAll('[role="menuitemradio"]').length).to.equal(4);
+        ctx.closeSessionsSidebarHeadPopovers();
+    });
+
 });
 
 describe('sessions sidebar row fingerprint stamping', () => {

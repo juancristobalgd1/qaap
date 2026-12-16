@@ -172,30 +172,18 @@ export function buildQaapControlTowerModel<TProject, TSummary>(
 }
 
 /**
- * Resolves which Control Tower bucket tray should be expanded right now.
- * - Explicit `'none'` keeps the tray collapsed to the compact pill strip.
- * - Explicit bucket stays active while non-empty; otherwise falls back to automatic selection.
- * - Automatic selection expands `'needs-you'` when anything needs attention, else `'working'`
- *   while agents are actively running/queued, and keeps `'ready'` collapsed to pills until clicked
- *   so passive unread/PR items never steal vertical space.
+ * Resolves which Control Tower status filter bucket is currently active.
+ * Opt-in only (selected via the sidebar Filter & sort menu) so the sidebar never auto-expands
+ * a triage strip above Projects. Clears automatically when the chosen bucket empties.
  */
 export function resolveActiveQaapControlTowerBucket<TProject, TSummary>(
     model: QaapControlTowerModel<TProject, TSummary>,
     selection: QaapControlTowerBucketSelection,
 ): QaapControlTowerBucketId | undefined {
-    if (model.totalCount === 0 || selection === 'none') {
+    if (model.totalCount === 0 || !selection || selection === 'none') {
         return undefined;
     }
-    if (selection && model.counts[selection] > 0) {
-        return selection;
-    }
-    if (model.counts['needs-you'] > 0) {
-        return 'needs-you';
-    }
-    if (model.buckets.working.some(item => item.visualStatus.id === 'running' || item.visualStatus.id === 'queued')) {
-        return 'working';
-    }
-    return undefined;
+    return model.counts[selection] > 0 ? selection : undefined;
 }
 
 /**

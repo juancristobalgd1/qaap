@@ -258,7 +258,13 @@ export class MobileWorkHubSessionsSidebar {
         // collapses the drawer (hide() routes to the sheet's onClose) — except the control that opened it.
         const keepOpenSelector = settings
             ? '.theia-qaap-account-menu, .theia-mobile-work-hub-settings-sidebar-toggle-open'
-            : '.theia-qaap-account-menu, .theia-mobile-work-hub-preferences, .theia-mobile-projects-sessions-menu, .theia-mobile-work-hub-pull-request-header-sidebar-toggle';
+            : [
+                '.theia-qaap-account-menu',
+                '.theia-mobile-work-hub-preferences',
+                '.theia-mobile-projects-sessions-menu',
+                '.theia-mobile-work-hub-pull-request-header-sidebar-toggle',
+                '.theia-mobile-work-hub-sessions-sidebar-head-popover',
+            ].join(', ');
         if (path.some(node => node instanceof Element && node.matches(keepOpenSelector))) {
             return;
         }

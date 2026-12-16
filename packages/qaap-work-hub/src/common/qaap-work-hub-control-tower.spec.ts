@@ -113,28 +113,24 @@ describe('qaap-work-hub-control-tower', () => {
         ]);
     });
 
-    it('auto-expands needs-you first, then running working, and keeps ready collapsed by default', () => {
+    it('stays inactive by default until a status filter bucket is explicitly chosen and clears when empty', () => {
         const onlyReady = buildQaapControlTowerModel([
             candidate('unread-1', 'idle', { unreadReply: true }),
         ]);
         expect(resolveActiveQaapControlTowerBucket(onlyReady, undefined)).to.equal(undefined);
+        expect(resolveActiveQaapControlTowerBucket(onlyReady, 'none')).to.equal(undefined);
         expect(resolveActiveQaapControlTowerBucket(onlyReady, 'ready')).to.equal('ready');
-
-        const workingOnly = buildQaapControlTowerModel([
-            candidate('run-1', 'running'),
-            candidate('unread-1', 'idle', { unreadReply: true }),
-        ]);
-        expect(resolveActiveQaapControlTowerBucket(workingOnly, undefined)).to.equal('working');
-        expect(resolveActiveQaapControlTowerBucket(workingOnly, 'none')).to.equal(undefined);
+        expect(resolveActiveQaapControlTowerBucket(onlyReady, 'needs-you')).to.equal(undefined);
 
         const urgentAndWorking = buildQaapControlTowerModel([
             candidate('run-1', 'running'),
             candidate('fail-1', 'failed'),
         ]);
-        expect(resolveActiveQaapControlTowerBucket(urgentAndWorking, undefined)).to.equal('needs-you');
+        expect(resolveActiveQaapControlTowerBucket(urgentAndWorking, undefined)).to.equal(undefined);
+        expect(resolveActiveQaapControlTowerBucket(urgentAndWorking, 'needs-you')).to.equal('needs-you');
         expect(resolveActiveQaapControlTowerBucket(urgentAndWorking, 'working')).to.equal('working');
-        // Falls back cleanly when a previously selected bucket empties.
-        expect(resolveActiveQaapControlTowerBucket(urgentAndWorking, 'ready')).to.equal('needs-you');
+        // Clears cleanly when a previously selected bucket empties.
+        expect(resolveActiveQaapControlTowerBucket(urgentAndWorking, 'ready')).to.equal(undefined);
     });
 
     it('produces stable fingerprints that react to bucket, count, and active conversation changes', () => {
