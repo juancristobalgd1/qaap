@@ -24,6 +24,7 @@ import {
     type QaapBrowserDriver,
     type QaapBrowserDriverTarget,
 } from './qaap-browser-driver';
+import { QaapHeadlessVisualCaptureService } from './qaap-headless-visual-capture';
 import { importQaapDelegateShim } from './test/qaap-delegate-mcp-client';
 
 function stubDriver(options: {
@@ -234,5 +235,40 @@ describe('QaapBrowserDriverRegistry and browser plugin gating', () => {
         expect(fullPrompt).to.include('preview_start');
         expect(fullPrompt).to.not.include('preview_snapshot');
         expect(fullPrompt).to.not.include('[QAAP visual verification]');
+    });
+
+    it('settles pending visual verification instead of hanging when all browser driver plugins are disabled', async () => {
+        const builtin = stubDriver({ id: 'qaaq-browser', pluginId: QAAP_BROWSER_PLUGIN_ID, defaultEnabled: true });
+        const states = new Map<string, boolean>([
+            ['alice:' + QAAP_BROWSER_PLUGIN_ID, false],
+        ]);
+        const registry = makeRegistry([builtin], states);
+        const settledCalls: Array<{ id: string; message: string; targetId?: string; retryable?: boolean }> = [];
+        const store = {
+            get: () => ({
+                id: 'conv-visual-1',
+                ownerLogin: 'alice',
+                cwd: '/tmp/repo',
+                status: 'idle',
+                visualVerificationPending: true,
+                messages: [
+                    { id: 'u1', role: 'user', content: 'Update the UI', createdAt: 1 },
+                    { id: 'a1', role: 'agent', content: 'Updated UI. [QAAP capture]', createdAt: 2 },
+                ],
+            }),
+            recordVisualVerificationFailure: async (id: string, message: string, targetId?: string, retryable?: boolean) => {
+                settledCalls.push({ id, message, targetId, retryable });
+            },
+        };
+        const capture = new QaapHeadlessVisualCaptureService();
+        Object.assign(capture, { store, browserDrivers: registry });
+        await (capture as unknown as { captureConversation(id: string): Promise<void> }).captureConversation('conv-visual-1');
+        expect(settledCalls).to.have.length(1);
+        expect(settledCalls[0]).to.deep.include({
+            id: 'conv-visual-1',
+            targetId: 'a1',
+            retryable: false,
+        });
+        expect(settledCalls[0].message).to.include('Qaaq Browser');
     });
 });

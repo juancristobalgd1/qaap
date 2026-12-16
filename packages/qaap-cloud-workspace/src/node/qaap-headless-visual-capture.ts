@@ -921,11 +921,20 @@ export class QaapHeadlessVisualCaptureService {
         if (!conv || !conversationNeedsVisualVerificationEvidence(conv)) {
             return;
         }
-        if (this.browserDrivers && !this.browserDrivers.hasActiveDriver(conv.ownerLogin)) {
-            return;
-        }
         const target = [...conv.messages].reverse().find(message => message.role === 'agent');
         if (!target || agentMessageHasVisualVerificationMarker(target)) {
+            return;
+        }
+        if (this.browserDrivers && !this.browserDrivers.hasActiveDriver(conv.ownerLogin)) {
+            await this.store.recordVisualVerificationFailure(
+                conversationId,
+                nls.localize(
+                    'qaap/headlessCapture/browserDriverDisabled',
+                    'Automatic visual verification was skipped because no browser driver plugin is enabled. Enable Qaaq Browser in Plugins to capture screenshots and recordings.',
+                ),
+                target.id,
+                false,
+            );
             return;
         }
         const captureDirective = parseQaapCaptureDirective(target);
