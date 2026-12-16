@@ -9,7 +9,12 @@ import {
     takeQaapBootPrefetch,
     type QaapBootPrefetchHost,
 } from './qaap-boot-prefetch';
-import { listAllConversationGroups, QAAP_AGENT_CONVERSATION_API_PATH } from './qaap-agent-conversation-client';
+import {
+    listAllConversationGroups,
+    listAllConversationGroupsSnapshot,
+    QAAP_AGENT_CONVERSATION_API_PATH,
+} from './qaap-agent-conversation-client';
+import { QaapLiveFeedCursor } from './qaap-live-feed-cursor';
 import { fetchAgentTaskListAll, invalidateAgentTaskListAllCache, QAAP_AGENT_TASK_API_PATH } from './qaap-agent-task-client';
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -89,5 +94,34 @@ describe('qaap-shared-core boot prefetch consumption', () => {
             },
         };
         expect(await takeQaapBootPrefetch(path, 10_000)).to.equal(undefined);
+    });
+
+    it('preserves snapshot epoch/seq from boot prefetch so SSE fallback can resume and replay intervening events', async () => {
+        const path = `${QAAP_AGENT_CONVERSATION_API_PATH}/all`;
+        (globalThis as QaapBootPrefetchHost).__qaapBootPrefetch = {
+            [path]: {
+                startedAt: Date.now(),
+                response: Promise.resolve(jsonResponse({
+                    groups: [{ cwd: '/repo', conversations: [] }],
+                    epoch: 'epoch-boot-1',
+                    seq: 42,
+                })),
+            },
+        };
+
+        const snapshot = await listAllConversationGroupsSnapshot();
+        expect(snapshot.fromBootPrefetch).to.equal(true);
+        expect(snapshot.epoch).to.equal('epoch-boot-1');
+        expect(snapshot.seq).to.equal(42);
+
+        const cursor = new QaapLiveFeedCursor({
+            send: () => true,
+            applyFrame: () => undefined,
+            applyResync: () => undefined,
+            fetchThread: async () => undefined,
+        });
+        expect(cursor.sseResumeQuery()).to.equal('');
+        expect(cursor.seedFromSnapshot(snapshot.epoch, snapshot.seq, { resetForReplay: true })).to.equal(true);
+        expect(cursor.sseResumeQuery()).to.equal('?lastEventId=epoch-boot-1%3A42');
     });
 });

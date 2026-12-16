@@ -815,17 +815,41 @@ export interface QaapCreateConversationBody {
     readonly fanOut?: boolean;
 }
 
-export async function listAllConversationGroups(options?: { readonly onRetry?: () => void }): Promise<QaapAgentConversationGroupDTO[]> {
+export interface QaapConversationGroupsSnapshot {
+    readonly groups: QaapAgentConversationGroupDTO[];
+    readonly epoch?: string;
+    readonly seq?: number;
+    readonly fromBootPrefetch: boolean;
+}
+
+export async function listAllConversationGroupsSnapshot(
+    options?: { readonly onRetry?: () => void },
+): Promise<QaapConversationGroupsSnapshot> {
     const allEndpoint = `${QAAP_AGENT_CONVERSATION_API_PATH}/all`;
-    const response = await takeQaapBootPrefetch(allEndpoint, 20_000)
+    const prefetched = await takeQaapBootPrefetch(allEndpoint, 20_000);
+    const response = prefetched
         ?? await fetchQaapGetWithTransientRetry(allEndpoint, { credentials: 'include' }, {
             onRetry: options?.onRetry,
         });
     if (!response.ok) {
         throw await QaapUserFacingErrors.fromResponse(response);
     }
-    const body = await response.json() as { groups?: QaapAgentConversationGroupDTO[] };
-    return body.groups ?? [];
+    const body = await response.json() as {
+        groups?: QaapAgentConversationGroupDTO[];
+        epoch?: unknown;
+        seq?: unknown;
+    };
+    return {
+        groups: body.groups ?? [],
+        ...(typeof body.epoch === 'string' && body.epoch.length > 0 ? { epoch: body.epoch } : {}),
+        ...(typeof body.seq === 'number' && Number.isInteger(body.seq) && body.seq >= 0 ? { seq: body.seq } : {}),
+        fromBootPrefetch: prefetched !== undefined,
+    };
+}
+
+export async function listAllConversationGroups(options?: { readonly onRetry?: () => void }): Promise<QaapAgentConversationGroupDTO[]> {
+    const snapshot = await listAllConversationGroupsSnapshot(options);
+    return snapshot.groups;
 }
 
 /** Default number of recent messages loaded when first opening a thread (older chunks load on upward scroll). */
