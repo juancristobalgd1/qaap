@@ -796,10 +796,11 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
             return conv;
         }
     }
+    const turnAgentOptions = internal?.ignoreMentionRouting ? { ignoreMentionRouting: true } : undefined;
     if (internal?.queueOnly && conv.status !== 'streaming' && (isLastTurnCancelled(conv) || conv.pendingUserMessagesPaused)) {
         // A late mirror of a follow-up queued on the client, arriving after Stop: keep it queued and
         // paused instead of starting a turn on a stopped conversation.
-        const turnAgentId = ctx.resolveTurnAgent(conv, content, agentOverride);
+        const turnAgentId = ctx.resolveTurnAgent(conv, content, agentOverride, turnAgentOptions);
         const sealedTurnModel = ctx.modelForTurnAgent(turnAgentId, agentModelOverride, conv.ownerLogin);
         const queued = ctx.enqueuePendingMessage(
             conv,
@@ -859,8 +860,8 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
                     ...(internal?.pluginIds?.length ? { pluginIds: internal.pluginIds } : {}),
                     ...(internal?.attachments?.length ? { attachments: internal.attachments } : {}),
                         },
-                        ctx.resolveTurnAgent(conv!, content, agentOverride),
-                        ctx.modelForTurnAgent(ctx.resolveTurnAgent(conv!, content, agentOverride), agentModelOverride, conv!.ownerLogin),
+                        ctx.resolveTurnAgent(conv!, content, agentOverride, turnAgentOptions),
+                        ctx.modelForTurnAgent(ctx.resolveTurnAgent(conv!, content, agentOverride, turnAgentOptions), agentModelOverride, conv!.ownerLogin),
                         internal?.clientMessageId,
                     );
                 }
@@ -878,8 +879,8 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
                     ...(internal?.pluginIds?.length ? { pluginIds: internal.pluginIds } : {}),
                     ...(internal?.attachments?.length ? { attachments: internal.attachments } : {}),
                         },
-                        ctx.resolveTurnAgent(conv, content, agentOverride),
-                        ctx.modelForTurnAgent(ctx.resolveTurnAgent(conv, content, agentOverride), agentModelOverride, conv.ownerLogin),
+                        ctx.resolveTurnAgent(conv, content, agentOverride, turnAgentOptions),
+                        ctx.modelForTurnAgent(ctx.resolveTurnAgent(conv, content, agentOverride, turnAgentOptions), agentModelOverride, conv.ownerLogin),
                         internal?.clientMessageId,
                     );
                 }
@@ -887,7 +888,7 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
                 // conversation transcript and session.
             } else {
                 // Default: 'queue' — enqueue the message, don't spawn a peer run.
-                const turnAgentId = ctx.resolveTurnAgent(conv, content, agentOverride);
+                const turnAgentId = ctx.resolveTurnAgent(conv, content, agentOverride, turnAgentOptions);
                 const sealedTurnModel = ctx.modelForTurnAgent(turnAgentId, agentModelOverride, conv.ownerLogin);
                 return ctx.enqueuePendingMessage(
                     conv,
@@ -907,7 +908,7 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
             }
         }
     }
-    const turnAgentId = ctx.resolveTurnAgent(conv, content, agentOverride);
+    const turnAgentId = ctx.resolveTurnAgent(conv, content, agentOverride, turnAgentOptions);
     const normalizedTurnAgentId = turnAgentId.trim().toLowerCase();
     const lastModelTurn = [...conv.messages].reverse().find(message =>
         message.role === 'user' && message.turnAgentModel && message.turnAgentId,
@@ -1192,7 +1193,7 @@ export async function retryExtracted(ctx: QaapAgentConversationStoreContext, id:
         undefined,
         {
             retryAttempt: nextRetryAttempt(failedMessage),
-            ...(switchingAgent ? { noMentionRouting: true } : {}),
+            ...(targetAgentId ? { ignoreMentionRouting: true } : {}),
             ...(failedMessage.contextPreamble ? { contextPreamble: failedMessage.contextPreamble } : {}),
             ...(failedMessage.pluginIds?.length ? { pluginIds: failedMessage.pluginIds } : {}),
             ...(failedMessage.attachments?.length ? { attachments: failedMessage.attachments } : {}),

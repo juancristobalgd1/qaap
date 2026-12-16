@@ -324,7 +324,7 @@ export interface QaapAgentConversationStoreContext {
 
     // ─── Prompt / agent routing ──────────────────────────────────────────────
     resolveAgentIdForAgentMessage(conv: QaapAgentConversation, agentMessage: QaapAgentMessage): string;
-    resolveTurnAgent(conv: QaapAgentConversation, userContent: string, explicit?: string): string;
+    resolveTurnAgent(conv: QaapAgentConversation, userContent: string, explicit?: string, options?: { readonly ignoreMentionRouting?: boolean }): string;
     isKnownAgentId(agentId: string): boolean;
     modelForTurnAgent(turnAgentId: string, model: QaapCreateAgentTaskRequest['agentModel'], ownerLogin?: string): QaapCreateAgentTaskRequest['agentModel'];
     extractAgentMentionFromUserMessage(content: string): string | undefined;

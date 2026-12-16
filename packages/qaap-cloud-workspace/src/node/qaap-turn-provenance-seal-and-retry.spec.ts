@@ -547,7 +547,7 @@ describe('turn-provenance sealing and fallback-model re-attribution (backend hal
                     {
                         id: 'u-1',
                         role: 'user',
-                        content: '@claude refactor the parser',
+                        content: '@claude run npm install @angular/core and email ops@example.com',
                         createdAt: 1,
                         error: 'You\'ve hit your weekly limit · resets Dec 18, 5am (UTC)',
                         turnAgentId: 'claude',
@@ -569,9 +569,27 @@ describe('turn-provenance sealing and fallback-model re-attribution (backend hal
             const retriedUser = retried.messages.find(message => message.role === 'user')!;
             expect(retriedUser.turnAgentId).to.equal('codex');
             expect(retriedUser.turnAgentModel, 'failed Claude model must never leak onto Codex').to.equal(undefined);
+            expect(retriedUser.content, 'literal @ tokens such as @angular/core and emails must stay unmodified')
+                .to.equal('@claude run npm install @angular/core and email ops@example.com');
             expect(spawnedRequests).to.have.length(1);
             expect(spawnedRequests[0].agent).to.equal('codex');
             expect(spawnedRequests[0].agentModel).to.equal(undefined);
+            expect(spawnedRequests[0].prompt).to.not.include('\u2060');
+            expect(spawnedRequests[0].prompt).to.include('npm install @angular/core');
+            expect(spawnedRequests[0].prompt).to.include('ops@example.com');
+
+            // A subsequent plain retry preserves the sealed codex harness without mutating text either.
+            store.seed({
+                ...retried,
+                status: 'failed',
+                messages: retried.messages.map(m => m.id === retriedUser.id ? { ...m, error: 'transient failure' } : m),
+            });
+            const retriedAgain = await store.retry('conv-quota');
+            const retriedAgainUser = retriedAgain.messages.find(message => message.role === 'user')!;
+            expect(retriedAgainUser.turnAgentId).to.equal('codex');
+            expect(retriedAgainUser.content).to.equal('@claude run npm install @angular/core and email ops@example.com');
+            expect(spawnedRequests).to.have.length(2);
+            expect(spawnedRequests[1].agent).to.equal('codex');
         });
 
         it('rejects an unknown fallback harness id without trimming the failed turn', async () => {

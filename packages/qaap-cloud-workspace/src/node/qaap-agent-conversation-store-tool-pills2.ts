@@ -344,9 +344,18 @@ export function publishFinalizedAgentMessageExtracted(ctx: QaapAgentConversation
         }
 }
 
-export function resolveTurnAgentExtracted(ctx: QaapAgentConversationStoreContext, conv: QaapAgentConversation, userContent: string, explicit?: string): string {
+export function resolveTurnAgentExtracted(
+        ctx: QaapAgentConversationStoreContext,
+        conv: QaapAgentConversation,
+        userContent: string,
+        explicit?: string,
+        options?: { readonly ignoreMentionRouting?: boolean },
+): string {
         // A delegated child always runs the harness it was started on: no mention re-routes it (not even `@shell`).
-        const fromMention = conv.delegation ? undefined : ctx.extractAgentMentionFromUserMessage(userContent);
+        // Retries / fallback handoffs may also suppress mention routing while preserving literal `@` text.
+        const fromMention = (conv.delegation || options?.ignoreMentionRouting)
+            ? undefined
+            : ctx.extractAgentMentionFromUserMessage(userContent);
         if (fromMention) {
             assertAgentAllowedOnHostedRuntime(fromMention);
             return fromMention;
