@@ -18,6 +18,7 @@ import {
 } from '../common/qaap-sessions-sidebar-conversation-limit';
 import { MOBILE_PROJECTS_SESSIONS_SIDEBAR_CONVERSATIONS_PAGE_SIZE, SESSIONS_SIDEBAR_PROJECT_SORT_MODES } from './mobile-projects-sessions-sidebar-ui';
 import { partitionAgentConversations } from '@theia/qaap-shared-core/lib/common/qaap-isolated-fork-grouping';
+import { collectWorkHubControlTowerModel, createWorkHubControlTowerSection } from './mobile-work-hub-control-tower-ui';
 
 export function createSessionsSidebarSignInHintExtracted(options?: { readonly compact?: boolean }): HTMLElement {
         const hint = document.createElement('div');
@@ -244,6 +245,13 @@ export function renderWorkHubSessionsSidebarListExtracted(ctx: MobileProjectsSes
         };
         ctx.seedSessionsSidebarAccordionDefaults(projects);
         ctx.ensureSessionsSidebarActiveProjectExpanded(projects);
+        if (!query && ctx.host.conversationIndexUi) {
+            const controlTowerModel = collectWorkHubControlTowerModel(ctx, projects);
+            const controlTowerSection = createWorkHubControlTowerSection(ctx, controlTowerModel, { onActivate });
+            if (controlTowerSection) {
+                host.append(controlTowerSection);
+            }
+        }
         const pinnedGroups = ctx.collectSessionsSidebarPinnedGroups(projects, query);
         const bypassConversationLimit = query.length > 0;
         if (pinnedGroups.length > 0) {

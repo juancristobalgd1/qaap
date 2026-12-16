@@ -41,6 +41,11 @@ export class QaapTurnSettleNotifier {
     /** Read on every call so a toggle change in Work Hub takes effect without re-creating the notifier. */
     protected readonly settings = new QaapWorkHubNotificationSettings();
 
+    /** Clears the dedupe entry so a subsequent turn in the same conversation can notify when it settles. */
+    resetNotified(conversationId: string): void {
+        this.notifiedConversationIds.delete(conversationId);
+    }
+
     /**
      * Announce that a conversation's turn has settled. No-ops unless the document is hidden, the
      * Notification API is available and permission has already been granted, and this conversation
