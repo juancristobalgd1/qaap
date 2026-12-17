@@ -587,6 +587,22 @@ describe('qaap-sticky-composer-activity-stack', () => {
             expect(button?.classList.contains('theia-mod-preview-cancelable')).to.equal(false);
         });
 
+        it('puts a dot on View Preview while the preview has a newer version, and patches it away', () => {
+            const base = { diffStats: { added: 2, removed: 1 }, hasFileActivity: true, onReview: () => undefined, onOpenPreview: () => undefined };
+            const host = renderStickyComposerChangesPill({ ...base, previewHasNewVersion: true })!;
+            document.body.append(host);
+            const preview = (): HTMLButtonElement | null => host.querySelector<HTMLButtonElement>('.theia-mod-preview');
+            expect(preview()?.classList.contains('theia-mod-new-version')).to.equal(true);
+            expect(preview()?.querySelector('.theia-mobile-sticky-composer-next-action-dot')).to.not.equal(null);
+            expect(preview()?.getAttribute('aria-label')).to.contain('newer version');
+
+            expect(buildStickyComposerChangesPillFingerprint({ ...base, previewHasNewVersion: true }))
+                .to.not.equal(buildStickyComposerChangesPillFingerprint(base));
+            patchStickyComposerChangesPillHost(host, base);
+            expect(preview()?.classList.contains('theia-mod-new-version')).to.equal(false);
+            expect(preview()?.querySelector('.theia-mobile-sticky-composer-next-action-dot')).to.equal(null);
+        });
+
         it('hides preview and run actions when the composer has no file activity', () => {
             const host = renderStickyComposerChangesPill({
                 onRunApp: () => undefined,

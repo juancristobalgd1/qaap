@@ -48,7 +48,7 @@ export function shouldReloadPreviewAfterTurn(doc: Document, win: Window | undefi
 /** The parts of a preview surface the post-turn reload uses (see `QaapPreviewSurfaceHandle`). */
 export interface PreviewReloadSurface {
     readonly frame: HTMLIFrameElement;
-    readonly picker: { requestReloadAfterEdit(): boolean };
+    readonly picker: { requestReloadAfterEdit(onSkipped?: () => void): boolean };
 }
 
 export interface PreviewReloadTargetInput<S extends PreviewReloadSurface> {
@@ -79,24 +79,31 @@ export function resolvePreviewSurfacesToReloadAfterTurn<S extends PreviewReloadS
 }
 
 /**
+ * What a post-turn reload request did: `reloading` (the page reloads, a `load` follows), `asked`
+ * (the page was asked through the bridge; it reloads or answers that HMR already applied the edit)
+ * or `current` (nothing to reload: HMR page, parked frame, proxy failure page, no bridge).
+ */
+export type PreviewReloadAfterTurnOutcome = 'reloading' | 'asked' | 'current';
+
+/**
  * Reloads one preview after an editing turn. A same-origin page is checked and reloaded here; a
  * preview on an isolated (cross-origin) host — the default locally and on desktop — is asked
- * through the preview bridge, which skips the reload itself when the page has HMR.
+ * through the preview bridge, which skips the reload itself when the page has HMR and then calls
+ * `onSkipped`.
  */
-export function reloadPreviewSurfaceAfterTurn(surface: PreviewReloadSurface, parentHref: string): void {
+export function reloadPreviewSurfaceAfterTurn(surface: PreviewReloadSurface, parentHref: string, onSkipped?: () => void): PreviewReloadAfterTurnOutcome {
     const src = surface.frame.src;
     if (!src || src === 'about:blank') {
-        return;
+        return 'current';
     }
     let crossOrigin: boolean;
     try {
         crossOrigin = new URL(src, parentHref).origin !== new URL(parentHref).origin;
     } catch {
-        return;
+        return 'current';
     }
     if (crossOrigin) {
-        surface.picker.requestReloadAfterEdit();
-        return;
+        return surface.picker.requestReloadAfterEdit(onSkipped) ? 'asked' : 'current';
     }
     let win: Window | undefined;
     let doc: Document | undefined;
@@ -104,11 +111,28 @@ export function reloadPreviewSurfaceAfterTurn(surface: PreviewReloadSurface, par
         win = surface.frame.contentWindow ?? undefined;
         doc = surface.frame.contentDocument ?? undefined;
     } catch {
-        surface.picker.requestReloadAfterEdit();
-        return;
+        return surface.picker.requestReloadAfterEdit(onSkipped) ? 'asked' : 'current';
     }
     if (!win || !doc || !shouldReloadPreviewAfterTurn(doc, win)) {
-        return;
+        return 'current';
     }
     win.location.reload();
+    return 'reloading';
+}
+
+/** Reloads a preview because the user asked to, whatever the page is (HMR included). */
+export function forceReloadPreviewSurface(surface: PreviewReloadSurface, parentHref: string): void {
+    const src = surface.frame.src;
+    if (!src || src === 'about:blank') {
+        return;
+    }
+    try {
+        if (new URL(src, parentHref).origin === new URL(parentHref).origin && surface.frame.contentWindow) {
+            surface.frame.contentWindow.location.reload();
+            return;
+        }
+    } catch {
+        // Cross-origin or malformed: navigate the frame again instead.
+    }
+    surface.frame.src = src;
 }

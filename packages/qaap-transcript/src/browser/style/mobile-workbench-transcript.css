@@ -5066,3 +5066,14 @@ details.theia-mobile-turn-result-verdict[open] .theia-mobile-turn-result-verdict
 .theia-mobile-agent-transcript-older-loader-status {
   opacity: 0.85;
 }
+
+/* "View Preview" when the agent changed the app and the open preview has not reloaded yet. */
+.theia-mobile-sticky-composer-next-action-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-left: 1px;
+  border-radius: 50%;
+  background: var(--theia-activityBarBadge-background);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--theia-activityBarBadge-background) 22%, transparent);
+}

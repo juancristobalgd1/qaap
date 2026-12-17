@@ -9,10 +9,12 @@ import { QaapPreviewReloadAfterTurnTracker, type QaapPreviewReloadSummary } from
 import {
     type PreviewReloadSurface,
     qaapPreviewDocumentHasLiveReload,
+    forceReloadPreviewSurface,
     reloadPreviewSurfaceAfterTurn,
     resolvePreviewSurfacesToReloadAfterTurn,
     shouldReloadPreviewAfterTurn,
 } from './qaap-preview-live-reload-detect';
+import { QaapPreviewNewVersionNotices } from './qaap-preview-new-version';
 
 function summary(status: QaapPreviewReloadSummary['status'], added = 0, removed = 0): QaapPreviewReloadSummary {
     return { id: 'c1', status, linesAdded: added, linesRemoved: removed };
@@ -191,7 +193,7 @@ describe('which preview reloads after an editing turn', () => {
 
     it('asks a cross-origin (isolated host) preview to reload through the bridge', () => {
         const preview = surface('http://abc.localhost:3000/');
-        reloadPreviewSurfaceAfterTurn(preview, parentHref);
+        expect(reloadPreviewSurfaceAfterTurn(preview, parentHref)).to.equal('asked');
         expect(preview.bridgeRequests()).to.equal(1);
     });
 
@@ -199,12 +201,45 @@ describe('which preview reloads after an editing turn', () => {
         let reloads = 0;
         const page = document.implementation.createHTMLDocument('static');
         const preview = surface('http://localhost:3000/qaap-preview/p1/', page, () => { reloads++; });
-        reloadPreviewSurfaceAfterTurn(preview, parentHref);
+        expect(reloadPreviewSurfaceAfterTurn(preview, parentHref)).to.equal('reloading');
         expect(reloads).to.equal(1);
         expect(preview.bridgeRequests()).to.equal(0);
 
         const parked = surface('about:blank');
-        reloadPreviewSurfaceAfterTurn(parked, parentHref);
+        expect(reloadPreviewSurfaceAfterTurn(parked, parentHref)).to.equal('current');
         expect(parked.bridgeRequests()).to.equal(0);
+    });
+});
+
+describe('preview new-version notice', () => {
+    it('marks, notifies, and clears per conversation', () => {
+        const notices = new QaapPreviewNewVersionNotices();
+        const changes: string[] = [];
+        notices.onDidChange(id => changes.push(id));
+        notices.mark('c1');
+        notices.mark('c1');
+        expect(notices.has('c1')).to.equal(true);
+        expect(notices.has('c2')).to.equal(false);
+        notices.clear('c1');
+        expect(notices.has('c1')).to.equal(false);
+        expect(changes).to.deep.equal(['c1', 'c1']);
+    });
+
+    it('reloadNow clears the dot and asks the preview owner to reload', () => {
+        const notices = new QaapPreviewNewVersionNotices();
+        const reloaded: string[] = [];
+        notices.setForceReloadHandler(id => reloaded.push(id));
+        notices.mark('c1');
+        notices.reloadNow('c1');
+        expect(notices.has('c1')).to.equal(false);
+        expect(reloaded).to.deep.equal(['c1']);
+    });
+
+    it('forces a cross-origin preview to navigate again', () => {
+        const frame = { src: 'http://abc.localhost:3000/', contentWindow: undefined } as unknown as HTMLIFrameElement;
+        let assigned = '';
+        Object.defineProperty(frame, 'src', { get: () => 'http://abc.localhost:3000/', set: (value: string) => { assigned = value; } });
+        forceReloadPreviewSurface({ frame, picker: { requestReloadAfterEdit: () => true } }, 'http://localhost:3000/');
+        expect(assigned).to.equal('http://abc.localhost:3000/');
     });
 });

@@ -62,6 +62,8 @@ export const ELEMENT_ANNOTATION_REANCHOR_RESULT_TYPE = 'theia-mini-browser:annot
  * also reaches previews on an isolated (cross-origin) host.
  */
 export const ELEMENT_RELOAD_AFTER_EDIT_TYPE = 'theia-mini-browser:reload-after-edit';
+/** Iframe → parent: the page skipped that reload because a dev server client already applies edits. */
+export const ELEMENT_RELOAD_AFTER_EDIT_SKIPPED_TYPE = 'theia-mini-browser:reload-after-edit-skipped';
 
 export interface AnnotationElementReference {
     readonly selector: string;
