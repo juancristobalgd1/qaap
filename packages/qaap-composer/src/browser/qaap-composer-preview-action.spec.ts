@@ -354,6 +354,20 @@ describe('qaap-composer-preview-action', () => {
                 .to.deep.equal([`${ORIGIN}/qaap-preview/u-alice-x-1/`, `${ORIGIN}/qaap-dev/5173/`]);
         });
 
+        it('drops a project preview URL another Qaap backend issued', () => {
+            // The desktop backend and a :3000 dev server share ~/.qaap; the other backend's preview host refuses to be framed here.
+            const desktop = 'http://localhost:54321';
+            const foreignIsolated = 'http://a606d8ae45e8b7201554f37e2b7ad469.localhost:3000/web/';
+            expect(resolveComposerFallbackPreviewUrls(started, foreignIsolated, desktop)).to.deep.equal([`${desktop}/qaap-dev/5173/`]);
+            expect(resolveComposerFallbackPreviewUrls(started, 'http://localhost:3000/qaap-preview/u-alice-x-1/', desktop))
+                .to.deep.equal([`${desktop}/qaap-dev/5173/`]);
+            // This backend's own preview, and a plain dev-server URL, are kept.
+            expect(resolveComposerFallbackPreviewUrls(started, `${desktop}/qaap-preview/u-alice-x-1/`, desktop))
+                .to.deep.equal([`${desktop}/qaap-preview/u-alice-x-1/`, `${desktop}/qaap-dev/5173/`]);
+            expect(resolveComposerFallbackPreviewUrls(started, 'http://localhost:5173/', desktop))
+                .to.deep.equal(['http://localhost:5173/', `${desktop}/qaap-dev/5173/`]);
+        });
+
         it('never resurrects a stale project URL in a conversation unrelated to running the app', () => {
             const unrelated = conversation([{ role: 'user', content: 'rename the helper' }, { role: 'agent', content: 'Renamed.' }]);
             expect(composerConversationInvolvesPreview(unrelated, ORIGIN)).to.equal(false);

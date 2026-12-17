@@ -18,6 +18,8 @@ import {
     parseQaapDevPreviewPort,
     QAAP_DEV_PREVIEW_WAITING_MAX_MS,
     findQaapIdentityPreviewUrl,
+    dropQaapPreviewUrlFromAnotherBackend,
+    isQaapPreviewUrlFromAnotherBackend,
     parseQaapIsolatedPreviewUrl,
     parseQaapPreviewUrlIdentity,
 } from './qaap-dev-preview';
@@ -268,5 +270,55 @@ describe('qaap-dev-preview', () => {
         const bodyOrder = ['<main>', 'data-qaap-preview-bridge-loader', 'data-qaap-preview-history-base', 'data-qaap-preview-diagnostics', '</body>']
             .map(marker => body.indexOf(marker));
         expect(bodyOrder).to.deep.equal([...bodyOrder].sort((a, b) => a - b));
+    });
+});
+
+describe('isQaapPreviewUrlFromAnotherBackend', () => {
+    const DESKTOP = 'http://localhost:54321';
+    const DEV_SERVER = 'http://localhost:3000';
+    const LABEL = 'a606d8ae45e8b7201554f37e2b7ad469';
+
+    it('flags an isolated *.localhost preview host on another port', () => {
+        expect(isQaapPreviewUrlFromAnotherBackend(`http://${LABEL}.localhost:3000/web/`, DESKTOP)).to.equal(true);
+        expect(isQaapPreviewUrlFromAnotherBackend(`http://${LABEL}.localhost:54321/web/`, DESKTOP)).to.equal(false);
+        expect(isQaapPreviewUrlFromAnotherBackend(`http://${LABEL}.localhost:3000/`, DEV_SERVER)).to.equal(false);
+    });
+
+    it('flags an isolated *.localhost preview host when this app is not on loopback', () => {
+        expect(isQaapPreviewUrlFromAnotherBackend(`http://${LABEL}.localhost:3000/`, 'https://qaaq.dev')).to.equal(true);
+        // A hosted isolated preview domain on the same (default) port belongs to the hosted backend.
+        expect(isQaapPreviewUrlFromAnotherBackend(`https://${LABEL}.preview.qaaq.dev/`, 'https://qaaq.dev')).to.equal(false);
+    });
+
+    it('flags an identity path on another origin', () => {
+        expect(isQaapPreviewUrlFromAnotherBackend(`${DEV_SERVER}/qaap-preview/u-alice-x-1/`, DESKTOP)).to.equal(true);
+        expect(isQaapPreviewUrlFromAnotherBackend(`${DESKTOP}/qaap-preview/u-alice-x-1/app`, DESKTOP)).to.equal(false);
+        expect(isQaapPreviewUrlFromAnotherBackend('https://staging.qaaq.dev/qaap-preview/u-alice-x-1/', 'https://qaaq.dev')).to.equal(true);
+    });
+
+    it('flags a legacy port path on another origin', () => {
+        expect(isQaapPreviewUrlFromAnotherBackend(`${DEV_SERVER}/qaap-dev/5173/`, DESKTOP)).to.equal(true);
+        expect(isQaapPreviewUrlFromAnotherBackend(`${DESKTOP}/qaap-dev/5173/`, DESKTOP)).to.equal(false);
+    });
+
+    it('treats loopback aliases on the same port as the same backend', () => {
+        expect(isQaapPreviewUrlFromAnotherBackend('http://127.0.0.1:54321/qaap-dev/5173/', DESKTOP)).to.equal(false);
+        expect(isQaapPreviewUrlFromAnotherBackend('http://127.0.0.1:3000/qaap-preview/u-alice-x-1/', DESKTOP)).to.equal(true);
+    });
+
+    it('never flags a URL that is not a Qaap preview', () => {
+        expect(isQaapPreviewUrlFromAnotherBackend('http://localhost:5173/', DESKTOP)).to.equal(false);
+        expect(isQaapPreviewUrlFromAnotherBackend('http://localhost:3000/', DESKTOP)).to.equal(false);
+        expect(isQaapPreviewUrlFromAnotherBackend('https://example.com/qaap-docs', DESKTOP)).to.equal(false);
+        expect(isQaapPreviewUrlFromAnotherBackend('/qaap-preview/u-alice-x-1/', DESKTOP)).to.equal(false);
+        expect(isQaapPreviewUrlFromAnotherBackend(undefined, DESKTOP)).to.equal(false);
+        expect(isQaapPreviewUrlFromAnotherBackend('not a url', DESKTOP)).to.equal(false);
+    });
+
+    it('drops only foreign preview URLs', () => {
+        expect(dropQaapPreviewUrlFromAnotherBackend(`http://${LABEL}.localhost:3000/web/`, DESKTOP)).to.equal(undefined);
+        expect(dropQaapPreviewUrlFromAnotherBackend(`${DESKTOP}/qaap-preview/u-alice-x-1/`, DESKTOP)).to.equal(`${DESKTOP}/qaap-preview/u-alice-x-1/`);
+        expect(dropQaapPreviewUrlFromAnotherBackend('http://localhost:5173/', DESKTOP)).to.equal('http://localhost:5173/');
+        expect(dropQaapPreviewUrlFromAnotherBackend(undefined, DESKTOP)).to.equal(undefined);
     });
 });

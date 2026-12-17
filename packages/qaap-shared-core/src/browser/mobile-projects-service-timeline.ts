@@ -21,6 +21,7 @@ import { QAAP_GITHUB_SIGN_IN_REQUIRED_CODE } from '@theia/qaap-adapters/lib/comm
 import { isQaapWorkspaceContainerPath } from '@theia/qaap-adapters/lib/common/qaap-workspace-container-path';
 import type { QaapGithubRepositorySummary } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import { MobileProjectEntry, mobileProjectColorForName } from './mobile-projects-types';
+import { dropQaapPreviewUrlFromAnotherBackend, isQaapPreviewUrlFromAnotherBackend } from '../common/qaap-dev-preview';
 import { findProjectMatchingWorkspaceCwd } from '../common/qaap-composer-workspace-project';
 import {
     mergeSessionMaps,
@@ -93,7 +94,8 @@ export async function recordProjectSessionExtracted(ctx: MobileProjectsServiceCo
 
 export async function recordProjectPreviewUrlExtracted(ctx: MobileProjectsServiceContext, project: MobileProjectEntry, previewUrl: string): Promise<void> {
         const repoKey = ctx.projectSessionKey(project);
-        if (!repoKey) {
+        // Never persist a preview another Qaap backend issued: the sessions are shared through ~/.qaap.
+        if (!repoKey || isQaapPreviewUrlFromAnotherBackend(previewUrl)) {
             return;
         }
         await ctx.recordProjectSession({
@@ -107,12 +109,12 @@ export async function resolveProjectPreviewUrlExtracted(ctx: MobileProjectsServi
         const repoKey = ctx.projectSessionKey(project);
         const cwdRepoKey = cwd ? `ws:${new URI(cwd).withScheme('file').toString()}` : undefined;
         if (!repoKey && !cwdRepoKey) {
-            return project.previewUrl;
+            return dropQaapPreviewUrlFromAnotherBackend(project.previewUrl);
         }
         const sessions = await ctx.loadSessionMap();
-        return (repoKey ? sessions.get(repoKey)?.previewUrl : undefined)
-            ?? (cwdRepoKey ? sessions.get(cwdRepoKey)?.previewUrl : undefined)
-            ?? project.previewUrl;
+        return dropQaapPreviewUrlFromAnotherBackend(repoKey ? sessions.get(repoKey)?.previewUrl : undefined)
+            ?? dropQaapPreviewUrlFromAnotherBackend(cwdRepoKey ? sessions.get(cwdRepoKey)?.previewUrl : undefined)
+            ?? dropQaapPreviewUrlFromAnotherBackend(project.previewUrl);
 }
 
 export function touchProjectActivityExtracted(ctx: MobileProjectsServiceContext, project: MobileProjectEntry): void {
@@ -284,7 +286,8 @@ export function applySessionToEntryExtracted(ctx: MobileProjectsServiceContext, 
             cost: session.cost ?? entry.cost,
             lastActive: lastActiveAt ? ctx.relativeUpdatedAt(lastActiveAt) : entry.lastActive,
             lastActiveAt,
-            previewUrl: session.previewUrl ?? entry.previewUrl,
+            // A preview another Qaap backend issued (shared ~/.qaap) is stale for this app.
+            previewUrl: dropQaapPreviewUrlFromAnotherBackend(session.previewUrl) ?? dropQaapPreviewUrlFromAnotherBackend(entry.previewUrl),
             progress: status === 'working' ? Math.max(entry.progress, 0.2) : entry.progress,
             agents: status === 'working' || status === 'review'
                 ? (entry.agents.length > 0 ? entry.agents : [{ role: 'ai', color: '#3B6FA0' }])

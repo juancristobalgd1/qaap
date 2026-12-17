@@ -16,6 +16,7 @@ import {
 } from '@theia/qaap-shared-core/lib/common/qaap-transcript-preview-offer';
 import { probeQaapDevPreviewPort, probeQaapIdentityPreview } from '@theia/qaap-shared-core/lib/browser/qaap-dev-preview-client';
 import {
+    dropQaapPreviewUrlFromAnotherBackend,
     findQaapIdentityPreviewUrl,
     isLocalQaapPreviewOrigin,
     parseQaapDevPreviewRequestPath,
@@ -354,7 +355,9 @@ export function beginTranscriptDevPreviewRequestExtracted(ctx: MobileProjectsTra
 export function resolveTranscriptPreviewUrlExtracted(ctx: MobileProjectsTranscriptSurfacesUiContext, project: MobileProjectEntry,
         conv: QaapAgentConversationDTO | undefined,): string | undefined {
         const conversationScopeId = ctx.previewScopeId(conv ? { id: conv.id } : undefined);
-        const storedUrl = project.previewUrl ? normalizePreviewUrlForSameOrigin(project.previewUrl) : undefined;
+        // A preview URL another Qaap backend issued (shared ~/.qaap) is never restored here.
+        const ownStoredUrl = dropQaapPreviewUrlFromAnotherBackend(project.previewUrl, window.location.origin);
+        const storedUrl = ownStoredUrl ? normalizePreviewUrlForSameOrigin(ownStoredUrl) : undefined;
         const bootstrapUrl = ctx.bootstrapRunningPreviewUrl(project);
         // On the hosted multi-project runtime, an identity-scoped URL is authoritative. Agent
         // prose can still mention the package's hard-coded localhost/default port (for example
