@@ -139,6 +139,10 @@ export interface QaapAgentMessageDTO {
     readonly content: string;
     /** Correlates a persisted user row with the client-only optimistic row it confirms. */
     readonly clientMessageId?: string;
+    /** IDs of pending messages merged into this batched user turn. */
+    readonly batchedFromMessageIds?: readonly string[];
+    /** Client correlation IDs of pending messages merged into this batched user turn. */
+    readonly batchedFromClientMessageIds?: readonly string[];
     readonly traceEvents?: QaapTranscriptTraceEventDTO[];
     readonly segments?: QaapAgentMessageSegmentDTO[];
     readonly createdAt: number;
@@ -158,6 +162,18 @@ export interface QaapTranscriptUserImagePreview {
     readonly wsRelativePath?: string;
 }
 
+export interface QaapConversationCheckpointFileDTO {
+    readonly path: string;
+    readonly status: string;
+    readonly added: number;
+    readonly removed: number;
+}
+
+export interface QaapConversationCheckpointFileSummaryDTO {
+    readonly total: number;
+    readonly files: readonly QaapConversationCheckpointFileDTO[];
+}
+
 export interface QaapConversationCheckpointDTO {
     readonly id: string;
     readonly messageId: string;
@@ -165,8 +181,20 @@ export interface QaapConversationCheckpointDTO {
     readonly commit: string;
     readonly ref: string;
     readonly capturedAt: number;
+    readonly kind?: 'pre-turn';
     readonly added?: number;
     readonly removed?: number;
+    readonly fileSummary?: QaapConversationCheckpointFileSummaryDTO;
+}
+
+export interface QaapPendingUserMessageDTO {
+    readonly id: string;
+    readonly content: string;
+    readonly createdAt: number;
+    readonly turnAgentId?: string;
+    readonly turnAgentModel?: QaapCreateAgentTaskQaiqModel;
+    readonly clientMessageId?: string;
+    readonly pluginIds?: readonly string[];
 }
 
 export interface QaapAgentConversationDTO {
@@ -200,6 +228,8 @@ export interface QaapAgentConversationDTO {
     readonly contextUsage?: QaapAgentContextUsage;
     readonly contextWindowSize?: number;
     readonly contextUsageEstimated?: boolean;
+    readonly pendingUserMessages?: QaapPendingUserMessageDTO[];
+    readonly pendingUserMessagesPaused?: boolean;
 }
 
 export interface QaapGitHistoryCommit {

@@ -115,7 +115,7 @@ class TestConversationStore extends QaapAgentConversationStore {
 
     configureForTest(taskRunner: QaapAgentTaskRunner): void {
         (this as unknown as { sseBatcher: QaapAgentConversationSseBatcher }).sseBatcher =
-            new QaapAgentConversationSseBatcher(() => { /* ignore SSE fanout in tests */ });
+            new QaapAgentConversationSseBatcher(event => { this.onDidChangeEmitter.fire(event); });
         (this as unknown as { taskRunner: QaapAgentTaskRunner }).taskRunner = taskRunner;
     }
 
@@ -366,6 +366,44 @@ describe('QaapAgentConversationStore delivery mode: queue (default)', function (
         expect(batchedMessage!.content).to.include('queued 1');
         expect(batchedMessage!.content).to.include('queued 2');
         expect(batchedMessage!.content).to.include('queued 3');
+    });
+
+    it('records batchedFromClientMessageIds on drained batches and deduplicates retries of any batch member', async () => {
+        const { store } = createStore();
+        const drainedEvents: Array<{ drainedCount: number; drainedMessageIds?: readonly string[]; drainedClientMessageIds?: readonly string[] }> = [];
+        store.onDidChange(event => {
+            if (event.type === 'pending-drained') {
+                drainedEvents.push({
+                    drainedCount: event.drainedCount,
+                    drainedMessageIds: event.drainedMessageIds,
+                    drainedClientMessageIds: event.drainedClientMessageIds,
+                });
+            }
+        });
+
+        const conv1 = store.postUserMessage('c1', 'first');
+        const firstUserMessageId = conv1.messages.find(m => m.role === 'user')!.id;
+        store.postUserMessage('c1', 'queued 1', undefined, undefined, undefined, undefined, undefined, undefined, undefined, { clientMessageId: 'cm-1' });
+        store.postUserMessage('c1', 'queued 2', undefined, undefined, undefined, undefined, undefined, undefined, undefined, { clientMessageId: 'cm-2' });
+        store.postUserMessage('c1', 'queued 3', undefined, undefined, undefined, undefined, undefined, undefined, undefined, { clientMessageId: 'cm-3' });
+
+        const queuedIds = store.get('c1')!.pendingUserMessages!.map(m => m.id);
+        await store.settleRun('c1', firstUserMessageId, 'task-1');
+        await waitForPendingDrain();
+
+        const batched = store.get('c1')!.messages.find(m => m.role === 'user' && m.batchedFromMessageIds?.length === 3);
+        expect(batched?.batchedFromMessageIds).to.deep.equal(queuedIds);
+        expect(batched?.batchedFromClientMessageIds).to.deep.equal(['cm-1', 'cm-2', 'cm-3']);
+        expect(drainedEvents).to.deep.equal([{
+            drainedCount: 3,
+            drainedMessageIds: queuedIds,
+            drainedClientMessageIds: ['cm-1', 'cm-2', 'cm-3'],
+        }]);
+
+        // Retrying the 2nd or 3rd member of the already-drained batch must be a no-op (no duplicate queue row).
+        store.postUserMessage('c1', 'queued 2', undefined, undefined, undefined, undefined, undefined, undefined, undefined, { clientMessageId: 'cm-2' });
+        store.postUserMessage('c1', 'queued 3', undefined, undefined, undefined, undefined, undefined, undefined, undefined, { clientMessageId: 'cm-3' });
+        expect(store.get('c1')!.pendingUserMessages).to.be.undefined;
     });
 
     it('drains the pending queue even when the agent turn fails', async () => {

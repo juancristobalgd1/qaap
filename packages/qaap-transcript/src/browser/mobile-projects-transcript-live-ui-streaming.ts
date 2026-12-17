@@ -7,6 +7,10 @@ import {
     type QaapAgentConversationSummaryDTO,
     type QaapAgentMessageDTO,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import {
+    collectDeliveredUserMessageIds,
+    isPendingUserMessageDelivered,
+} from '@theia/qaap-shared-core/lib/common/qaap-pending-user-messages-merge';
 import { conversationUsesInteractiveApprovals } from '@theia/qaap-shared-core/lib/common/qaap-agent-interactive-approvals';
 import { resolveMessagePreviewText } from '@theia/qaap-shared-core/lib/common/qaap-agent-message-content';
 import { resolveThreadPreviewRoot } from '@theia/qaap-shared-core/lib/common/qaap-thread-preview-root';
@@ -50,13 +54,27 @@ export function applyTranscriptSseRenderExtracted(ctx: MobileProjectsTranscriptL
     const next = qaapStopAck.isStopOverlayActive(incoming.id) ? overlayPendingStopOnConversation(incoming) : incoming;
     const prevConv = ctx.host.transcriptLastConv;
     // Prefer the open summary's settled status so post-settle visual evidence rebuilds
-    // the agent row (pending chip → img/video) instead of a streaming text patch.
+    // the agent row (pending chip → img/video) instead of a streaming text patch. Never
+    // downgrade a brand-new user turn (e.g. a drained queue batch starting right after idle).
     const openStatus = ctx.host.transcriptOpenSummary?.status;
-    const renderConv = openStatus
+    let renderConv = eventMessage.role === 'agent'
+        && openStatus
         && openStatus !== 'streaming'
         && next.status === 'streaming'
         ? { ...next, status: openStatus }
         : next;
+    // Coalesced SSE frames can be queued before a user submit / cancel / pending-queued event
+    // updates `transcriptLastConv.pendingUserMessages`. Carry the fresher queue state forward
+    // while still dropping any pending messages already delivered in `renderConv.messages`.
+    if (prevConv && prevConv.id === renderConv.id) {
+        const deliveredIds = collectDeliveredUserMessageIds(renderConv.messages);
+        const freshPending = prevConv.pendingUserMessages?.filter(item => !isPendingUserMessageDelivered(item, deliveredIds));
+        renderConv = {
+            ...renderConv,
+            pendingUserMessages: freshPending?.length ? freshPending : undefined,
+            pendingUserMessagesPaused: freshPending?.length ? prevConv.pendingUserMessagesPaused : undefined,
+        };
+    }
     if (!chatHost) {
         // Keep memory/cache in sync even while the chat host is briefly detached
         // during Agents Hub remount — so the next paint / final visual poll sees evidence.
@@ -105,8 +123,18 @@ export function applyTranscriptSseRenderExtracted(ctx: MobileProjectsTranscriptL
                 ? { visualVerificationPending: undefined }
                 : {}),
         };
+        if (ctx.host.transcriptComposerSummary?.id === renderConv.id) {
+            ctx.host.transcriptComposerSummary = ctx.host.transcriptOpenSummary;
+        }
     }
     if (renderConv.status === 'streaming') {
+        if (ctx.host.transcriptLastStatus !== 'streaming') {
+            ctx.host.transcriptLastStatus = 'streaming';
+            ctx.reconcileConversationListSummary(renderConv);
+            ctx.host.transcriptStickyComposerUi.remountTranscriptStickyComposer();
+            ctx.host.transcriptComposerSendRefresh?.();
+            ctx.host.transcriptHeaderUi.refreshTranscriptExecutionChrome();
+        }
         ctx.scheduleTranscriptComposerActivityRefresh(renderConv);
     }
 }

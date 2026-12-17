@@ -256,6 +256,33 @@ describe('applyConversationMessageDelta', () => {
             'agent-peer',
         ]);
     });
+
+    it('replaces a pending-user-dispatch optimistic row from Send now without duplicating the user bubble', () => {
+        const conv = {
+            ...baseConv(),
+            messages: [
+                ...baseConv().messages,
+                {
+                    id: 'pending-user-dispatch-srv-pending-9',
+                    role: 'user' as const,
+                    content: 'PAR-NOW-1',
+                    createdAt: 15,
+                },
+            ],
+        };
+        const next = applyConversationMessageDelta(conv, {
+            id: 'user-real-dispatched',
+            role: 'user',
+            content: 'PAR-NOW-1',
+            clientMessageId: 'pending-user-original-client-id',
+            createdAt: 16,
+        });
+
+        expect(next.messages.map(message => message.id)).to.deep.equal([
+            'user-1',
+            'user-real-dispatched',
+        ]);
+    });
 });
 
 describe('appendOptimisticPendingUserMessage', () => {
@@ -306,5 +333,34 @@ describe('appendOptimisticPendingUserMessage', () => {
         ], pending('como estas?'));
 
         expect(messages.map(message => message.id)).to.deep.equal(['user-real', 'agent-peer']);
+    });
+});
+
+describe('drained queue batch SSE delta on idle conversation', () => {
+    it('accepts a new user message on an idle conversation, transitions to streaming, and clears all batched pending rows', () => {
+        const idleWithQueue: QaapAgentConversationDTO = {
+            ...baseConv(),
+            status: 'idle',
+            pendingUserMessages: [
+                { id: 'q1', content: 'SUMA M-11', createdAt: 20, clientMessageId: 'cm-1' },
+                { id: 'q2', content: 'SUMA K-44', createdAt: 21, clientMessageId: 'cm-2' },
+                { id: 'q3', content: 'SUMA P-79', createdAt: 22, clientMessageId: 'cm-3' },
+            ],
+        };
+        const drainedBatch = {
+            id: 'user-batch',
+            role: 'user' as const,
+            content: 'SUMA M-11\n\n---\n\nSUMA K-44\n\n---\n\nSUMA P-79',
+            createdAt: 30,
+            clientMessageId: 'cm-1',
+            batchedFromMessageIds: ['q1', 'q2', 'q3'],
+            batchedFromClientMessageIds: ['cm-1', 'cm-2', 'cm-3'],
+        };
+
+        expect(canApplySseMessageDelta(idleWithQueue, 'conv-1', drainedBatch)).to.equal(true);
+        const next = applyConversationMessageDelta(idleWithQueue, drainedBatch);
+        expect(next.status).to.equal('streaming');
+        expect(next.pendingUserMessages).to.equal(undefined);
+        expect(next.messages.at(-1)?.id).to.equal('user-batch');
     });
 });

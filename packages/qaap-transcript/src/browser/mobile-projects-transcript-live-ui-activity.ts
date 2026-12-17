@@ -177,12 +177,12 @@ export async function doRefreshOpenTranscriptConversationExtracted(ctx: MobilePr
             ? overlayPendingStopOnConversation(cachedSnapshot)
             : cachedSnapshot;
         if (localSnapshot && localSnapshot.messages.length > 0) {
-            ctx.host.transcriptLastConv = localSnapshot;
             const cacheFingerprint = ctx.conversationTranscriptFingerprint(localSnapshot);
             if (ctx.host.transcriptLastFingerprint !== cacheFingerprint) {
                 ctx.host.transcriptLastFingerprint = cacheFingerprint;
                 ctx.host.transcriptMessagesUi.renderTranscriptMessages(activeChatHost, localSnapshot);
             }
+            ctx.host.transcriptLastConv = localSnapshot;
         }
         // A GET that started before a Stop settled may predate the acknowledgement: its streaming
         // answer must not repaint the stopped run as working.
@@ -206,29 +206,28 @@ export async function doRefreshOpenTranscriptConversationExtracted(ctx: MobilePr
             const full = qaapStopAck.isStopOverlayActive(mergedAnswered.id)
                 ? overlayPendingStopOnConversation(mergedAnswered)
                 : mergedAnswered;
+            const previousConv = ctx.host.transcriptLastConv;
             const fingerprint = ctx.conversationTranscriptFingerprint(full);
             const fingerprintUnchanged = fingerprint === ctx.host.transcriptLastFingerprint;
             const forceStatusSettle = options?.forceStatusSettle
                 || shouldForceTranscriptRenderOnStatusSettle(
-                    ctx.host.transcriptLastConv,
+                    previousConv,
                     full,
                     fingerprintUnchanged,
                 );
-            ctx.host.transcriptLastConv = full;
-            if (!fingerprintUnchanged || forceStatusSettle) {
-                // Stamp fingerprint BEFORE caching so the synchronous threadStore subscriber does
-                // not trigger a duplicate full render ahead of the paint below.
-                ctx.host.transcriptLastFingerprint = fingerprint;
-            }
-            ctx.cacheTranscriptConversation(full);
-            const reconciledSummary = ctx.reconcileConversationListSummary(full);
-            ctx.host.transcriptOpenSummary = reconciledSummary;
-            if (ctx.host.transcriptComposerSummary?.id === full.id
-                && ctx.host.transcriptComposerPrefsConvId !== full.id) {
-                ctx.host.transcriptStickyComposerUi.applyTranscriptComposerPrefsFromConversation(full, activeProject, activeSummary);
-                ctx.host.transcriptStickyComposerUi.remountTranscriptStickyComposer();
-            }
             if (fingerprintUnchanged && !forceStatusSettle) {
+                ctx.host.transcriptLastConv = full;
+                ctx.cacheTranscriptConversation(full);
+                const reconciledSummary = ctx.reconcileConversationListSummary(full);
+                ctx.host.transcriptOpenSummary = reconciledSummary;
+                if (ctx.host.transcriptComposerSummary?.id === full.id) {
+                    ctx.host.transcriptComposerSummary = reconciledSummary;
+                }
+                if (ctx.host.transcriptComposerSummary?.id === full.id
+                    && ctx.host.transcriptComposerPrefsConvId !== full.id) {
+                    ctx.host.transcriptStickyComposerUi.applyTranscriptComposerPrefsFromConversation(full, activeProject, activeSummary);
+                    ctx.host.transcriptStickyComposerUi.remountTranscriptStickyComposer();
+                }
                 // A move to (or back from) Qaaq cloud changes only the lease, which the transcript fingerprint does not
                 // hash: without this the banner and the composer lock kept the pre-move state until the next message.
                 if (ctx.host.transcriptComposerSummary?.id === full.id) {
@@ -249,7 +248,27 @@ export async function doRefreshOpenTranscriptConversationExtracted(ctx: MobilePr
             if (full.status === 'streaming') {
                 ctx.touchTranscriptSemanticProgressFromConversation(full);
             }
+            // Paint BEFORE publishing `transcriptLastConv` and caching: the streaming patcher diffs
+            // `full` against `transcriptLastConv`, so publishing first makes prev === next and turns
+            // streaming refreshes (including queue changes) into skipped no-ops.
             ctx.host.transcriptMessagesUi.renderTranscriptMessages(activeChatHost, full);
+            ctx.host.transcriptLastConv = full;
+            // Stamp fingerprint BEFORE caching so the synchronous threadStore subscriber does
+            // not trigger a duplicate full render after the paint above.
+            ctx.host.transcriptLastFingerprint = fingerprint;
+            ctx.cacheTranscriptConversation(full);
+            const reconciledSummary = ctx.reconcileConversationListSummary(full);
+            ctx.host.transcriptOpenSummary = reconciledSummary;
+            if (ctx.host.transcriptComposerSummary?.id === full.id) {
+                ctx.host.transcriptComposerSummary = reconciledSummary;
+            }
+            let composerRemounted = false;
+            if (ctx.host.transcriptComposerSummary?.id === full.id
+                && ctx.host.transcriptComposerPrefsConvId !== full.id) {
+                ctx.host.transcriptStickyComposerUi.applyTranscriptComposerPrefsFromConversation(full, activeProject, activeSummary);
+                ctx.host.transcriptStickyComposerUi.remountTranscriptStickyComposer();
+                composerRemounted = true;
+            }
             // Never block first message paint on preview port-probing / project fetches.
             void ctx.host.syncTranscriptPreviewFromConversation(activeProject, activeSummary, full);
             if (conversationUsesInteractiveApprovals(full)) {
@@ -265,12 +284,22 @@ export async function doRefreshOpenTranscriptConversationExtracted(ctx: MobilePr
                 ctx.host.executionSurfaceTabsUi.syncExecutionSurfaceChrome(activeProject);
             }
             ctx.host.handleTranscriptStatusForAutoVerify(activeProject, activeSummary, full.status);
+            const previousStatus = ctx.host.transcriptLastStatus;
             if (full.status !== 'streaming') {
                 ctx.host.transcriptLastSseDeltaAt = undefined;
                 ctx.clearTranscriptSemanticProgressClock();
                 ctx.syncTranscriptConversationSettledChrome();
             } else {
                 ctx.host.transcriptLastStatus = full.status;
+                if (previousStatus !== 'streaming') {
+                    // Turn resumed from idle (drained queue batch, PR wake, goal loop, another tab):
+                    // flip the composer to Stop + streaming glow and refresh header/sidebar chrome.
+                    if (!composerRemounted) {
+                        ctx.host.transcriptStickyComposerUi.remountTranscriptStickyComposer();
+                    }
+                    ctx.host.transcriptComposerSendRefresh?.();
+                    ctx.host.transcriptHeaderUi.refreshTranscriptExecutionChrome();
+                }
             }
             if (full.status === 'streaming') {
                 ctx.scheduleTranscriptApprovalRefresh();

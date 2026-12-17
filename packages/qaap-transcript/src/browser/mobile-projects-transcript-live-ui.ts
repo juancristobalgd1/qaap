@@ -14,7 +14,10 @@ import {
 import {
     type QaapAgentApprovalRequestDTO,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-approval-client';
-import type { ConversationLiveMessageEvent } from '@theia/qaap-shared-core/lib/browser/mobile-projects-conversations';
+import type {
+    ConversationLiveMessageEvent,
+    ConversationPendingQueueEvent,
+} from '@theia/qaap-shared-core/lib/browser/mobile-projects-conversations';
 import { findTranscriptToolApproval } from '../common/qaap-transcript-approval-inline';
 import {
     removeTranscriptPendingApprovalHosts,
@@ -38,7 +41,7 @@ import type { TranscriptExecutionSurfaceTabsApi, TranscriptStickyComposerApi } f
 import type { MobileProjectsTranscriptHeaderUi } from './mobile-projects-transcript-header-ui';
 import { QaapAgUiTranscriptLiveBridge } from './qaap-ag-ui-transcript-live-bridge';
 import { applyCachedTranscriptOnOpenExtracted, doRefreshOpenTranscriptConversationExtracted, isTrustedOpenTranscriptCache, reconcileConversationListSummaryExtracted, refreshOpenTranscriptConversationExtracted, renderOpenTranscriptPlaceholderExtracted, resolveOpenTranscriptConversationExtracted, scheduleTranscriptConversationRefreshExtracted } from './mobile-projects-transcript-live-ui-activity';
-import { applyOptimisticConversationCancelExtracted, applyOptimisticRunCancelExtracted, applyOptimisticFailedTaskRetryExtracted, applyOptimisticStreamTimeoutRetryExtracted, bindOpenTranscriptThreadStoreExtracted, clearTranscriptSemanticProgressClockExtracted, ensureVisibilityResumeListenerExtracted, flushPendingSseRenderExtracted, handleTranscriptSseMessageExtracted, isActiveTranscriptNearBottomExtracted, pauseTranscriptBackgroundRendersExtracted, readOpenTranscriptRollbackSnapshotExtracted, resolveLiveSseMessageExtracted, restoreOpenTranscriptSnapshotExtracted, resyncOpenTranscriptStreamAfterTimeoutExtracted, schedulePendingSseRenderExtracted, scheduleSseDeltaResyncExtracted, seedTranscriptSemanticProgressClockExtracted, touchTranscriptSemanticProgressFromConversationExtracted } from './mobile-projects-transcript-live-ui-render';
+import { applyOptimisticConversationCancelExtracted, applyOptimisticRunCancelExtracted, applyOptimisticFailedTaskRetryExtracted, applyOptimisticStreamTimeoutRetryExtracted, bindOpenTranscriptThreadStoreExtracted, clearTranscriptSemanticProgressClockExtracted, ensureVisibilityResumeListenerExtracted, flushPendingSseRenderExtracted, handleTranscriptPendingQueueEventExtracted, handleTranscriptSseMessageExtracted, isActiveTranscriptNearBottomExtracted, pauseTranscriptBackgroundRendersExtracted, readOpenTranscriptRollbackSnapshotExtracted, resolveLiveSseMessageExtracted, restoreOpenTranscriptSnapshotExtracted, resyncOpenTranscriptStreamAfterTimeoutExtracted, schedulePendingSseRenderExtracted, scheduleSseDeltaResyncExtracted, seedTranscriptSemanticProgressClockExtracted, touchTranscriptSemanticProgressFromConversationExtracted } from './mobile-projects-transcript-live-ui-render';
 import { onTranscriptPreviewStartStalledExtracted } from './mobile-projects-transcript-live-ui-streaming';
 import { QaapPreviewStartingWatchdog } from './qaap-preview-starting-watchdog';
 import { applyTranscriptSseRenderExtracted, ensureBootstrapPreviewListenerExtracted, ensureTranscriptDevPreviewWatchExtracted, finalizeTranscriptDevPreviewAfterSettleExtracted, kickoffTranscriptDevPreviewBootstrapExtracted, maybeActivateTranscriptDevPreviewExtracted, maybeReportTranscriptPreviewBootstrapFailureExtracted, maybeSyncTranscriptVisuallySettledChromeExtracted, onTranscriptUserMessageSubmittedExtracted, openReadyTranscriptPreviewUrlExtracted, resolveTranscriptRefreshContextExtracted, scheduleTranscriptComposerActivityRefreshExtracted, stopTranscriptComposerActivityRefreshExtracted, syncTranscriptConversationSettledChromeExtracted } from './mobile-projects-transcript-live-ui-streaming';
@@ -250,6 +253,10 @@ export class MobileProjectsTranscriptLiveUi {
 
     handleTranscriptSseMessage(event: ConversationLiveMessageEvent): void {
         handleTranscriptSseMessageExtracted(this, event);
+    }
+
+    handleTranscriptPendingQueueEvent(event: ConversationPendingQueueEvent): void {
+        handleTranscriptPendingQueueEventExtracted(this, event);
     }
 
     /** @internal Used by the extracted mobile-projects-transcript-live-ui-* modules. */

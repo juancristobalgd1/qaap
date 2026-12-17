@@ -10,6 +10,7 @@ import {
 import {
     appendBeforeTranscriptLiveStatus,
 } from '../common/qaap-transcript-live-status';
+import { syncTranscriptQueuedMessageRowsExtracted } from './mobile-projects-transcript-messages-render-ui-render';
 import { recordTranscriptRenderMetric } from '@theia/qaap-transcript-overlay/lib/common/qaap-transcript-render-metrics';
 import { attachTranscriptScrollToBottomButton } from '@theia/qaap-transcript-overlay/lib/browser/qaap-transcript-scroll-to-bottom';
 import { attachTranscriptInfiniteScroll } from '@theia/qaap-transcript-overlay/lib/browser/qaap-transcript-infinite-scroll';
@@ -129,6 +130,18 @@ export function tryPatchStreamingTranscriptMessagesExtracted(ctx: MobileProjects
         if (patchKind === 'activity-only') {
             recordTranscriptRenderMetric('render_patch_activity');
             ctx.syncTranscriptActivityRow(messageHost, conv);
+            syncTranscriptQueuedMessageRowsExtracted(ctx, messageHost, conv);
+            ctx.host.transcriptLastConv = conv;
+            ctx.host.transcriptLastRenderedConversationId = conv.id;
+            ctx.host.transcriptLastRenderedMessageId = conv.messages.at(-1)?.id;
+            ctx.artifactsUi.ensurePinnedTranscriptLiveStatus(conv);
+            ctx.applyTranscriptScrollAfterMutation(messageHost, anchor);
+            return true;
+        }
+
+        if (patchKind === 'queue-only') {
+            recordTranscriptRenderMetric('render_patch_activity');
+            syncTranscriptQueuedMessageRowsExtracted(ctx, messageHost, conv);
             ctx.host.transcriptLastConv = conv;
             ctx.host.transcriptLastRenderedConversationId = conv.id;
             ctx.host.transcriptLastRenderedMessageId = conv.messages.at(-1)?.id;
@@ -160,6 +173,7 @@ export function tryPatchStreamingTranscriptMessagesExtracted(ctx: MobileProjects
             ctx.host.transcriptLastRenderedConversationId = conv.id;
             ctx.host.transcriptLastRenderedMessageId = conv.messages.at(-1)?.id;
             ctx.syncTranscriptActivityRow(messageHost, conv);
+            syncTranscriptQueuedMessageRowsExtracted(ctx, messageHost, conv);
             ctx.scrollTranscriptToLastUserTurn(messageHost, { asPositionTurn: true });
             ctx.artifactsUi.ensurePinnedTranscriptLiveStatus(conv);
             return true;
@@ -182,6 +196,7 @@ export function tryPatchStreamingTranscriptMessagesExtracted(ctx: MobileProjects
                 ctx.markTranscriptMessageRow(existing, lastAgent.id, isTranscriptAgentTailStreaming(conv));
                 ctx.artifactsUi.ensureTranscriptLiveStatusForStreamingRow(existing, conv);
                 ctx.removeTranscriptActivityRow(messageHost);
+                syncTranscriptQueuedMessageRowsExtracted(ctx, messageHost, conv);
                 ctx.host.transcriptLastConv = conv;
                 ctx.host.transcriptLastRenderedConversationId = conv.id;
                 ctx.host.transcriptLastRenderedMessageId = lastAgent.id;
@@ -246,6 +261,7 @@ export function tryPatchStreamingTranscriptMessagesExtracted(ctx: MobileProjects
         ctx.host.transcriptLastConv = conv;
         ctx.host.transcriptLastRenderedConversationId = conv.id;
         ctx.host.transcriptLastRenderedMessageId = lastAgent.id;
+        syncTranscriptQueuedMessageRowsExtracted(ctx, messageHost, conv);
         // Live-status is the scroller tail — re-pin after message append/replace.
         ctx.artifactsUi.ensurePinnedTranscriptLiveStatus(conv);
         if (appendedUserMessageIndex >= 0) {
@@ -299,7 +315,7 @@ export function tryPatchStreamingTranscriptVirtualExtracted(ctx: MobileProjectsT
             ? ctx.findAppendedUserMessageIndex(ctx.host.transcriptLastConv, conv)
             : -1;
 
-        if (patchKind === 'activity-only') {
+        if (patchKind === 'activity-only' || patchKind === 'queue-only') {
             recordTranscriptRenderMetric('render_patch_activity');
             recordTranscriptRenderMetric('render_patch_activity_in_place');
             ctx.host.transcriptLastConv = conv;

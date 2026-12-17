@@ -14,7 +14,14 @@ import {
     resolveTranscriptStreamingAgentSegments,
     seedTranscriptSemanticProgressClock,
 } from '../common/qaap-transcript-semantic-progress';
-import type { ConversationLiveMessageEvent } from '@theia/qaap-shared-core/lib/browser/mobile-projects-conversations';
+import type {
+    ConversationLiveMessageEvent,
+    ConversationPendingQueueEvent,
+} from '@theia/qaap-shared-core/lib/browser/mobile-projects-conversations';
+import {
+    collectDeliveredUserMessageIds,
+    isPendingUserMessageDelivered,
+} from '@theia/qaap-shared-core/lib/common/qaap-pending-user-messages-merge';
 import {
     applyConversationMessageDelta,
     canApplySseMessageDelta,
@@ -299,6 +306,74 @@ export function handleTranscriptSseMessageExtracted(ctx: MobileProjectsTranscrip
         ctx.applyTranscriptSseRender(next, message);
 }
 
+/**
+ * Apply a live `pending-queued` or `pending-drained` SSE event directly to the open transcript
+ * so queue changes appear and clear immediately during streaming (without being skipped by the
+ * 12s SSE refetch grace window).
+ */
+export function handleTranscriptPendingQueueEventExtracted(
+        ctx: MobileProjectsTranscriptLiveUiContext,
+        event: ConversationPendingQueueEvent,
+): void {
+        if (!ctx.isActiveTranscriptConversation(event.conversationId)) {
+            return;
+        }
+        ctx.touchTranscriptTransportEvent();
+        const base = ctx.host.transcriptLastConv;
+        if (!base || base.id !== event.conversationId) {
+            void ctx.refreshOpenTranscriptConversation({ forcePoll: true });
+            return;
+        }
+        let nextPending = base.pendingUserMessages ?? [];
+        if (event.type === 'pending-queued') {
+            const deliveredIds = collectDeliveredUserMessageIds(base.messages);
+            if (!isPendingUserMessageDelivered(event.message, deliveredIds)) {
+                const existingIndex = nextPending.findIndex(item =>
+                    item.id === event.message.id
+                    || (!!event.message.clientMessageId && (
+                        item.clientMessageId === event.message.clientMessageId
+                        || item.id === event.message.clientMessageId
+                    ))
+                );
+                if (existingIndex >= 0) {
+                    nextPending = nextPending.map((item, idx) => (idx === existingIndex ? event.message : item));
+                } else {
+                    nextPending = [...nextPending, event.message];
+                }
+            }
+        } else {
+            const drainedIds = new Set<string>([
+                ...(event.drainedMessageIds ?? []),
+                ...(event.drainedClientMessageIds ?? []),
+            ]);
+            if (drainedIds.size > 0) {
+                nextPending = nextPending.filter(item =>
+                    !drainedIds.has(item.id)
+                    && !(item.clientMessageId && drainedIds.has(item.clientMessageId))
+                );
+            } else if (event.drainedCount > 0) {
+                nextPending = nextPending.slice(Math.min(event.drainedCount, nextPending.length));
+            }
+        }
+        const next: QaapAgentConversationDTO = {
+            ...base,
+            pendingUserMessages: nextPending.length > 0 ? nextPending : undefined,
+            pendingUserMessagesPaused: nextPending.length > 0 ? base.pendingUserMessagesPaused : undefined,
+        };
+        const chatHost = ctx.resolveActiveTranscriptChatHost();
+        if (chatHost) {
+            ctx.host.transcriptMessagesUi.renderTranscriptMessages(chatHost, next);
+        }
+        ctx.host.transcriptLastConv = next;
+        ctx.host.transcriptLastFingerprint = mergeConversationTranscriptFingerprint(base, next);
+        ctx.cacheTranscriptConversation(next);
+        if (event.type === 'pending-drained') {
+            // Re-sync once via GET so the drained user message and new turn are never missed
+            // if the accompanying SSE `message` frame was dropped.
+            void ctx.refreshOpenTranscriptConversation({ forcePoll: true });
+        }
+}
+
 export function scheduleSseDeltaResyncExtracted(ctx: MobileProjectsTranscriptLiveUiContext): void {
         if (ctx.sseDeltaResyncTimer !== undefined) {
             return;
@@ -505,6 +580,12 @@ export function bindOpenTranscriptThreadStoreExtracted(ctx: MobileProjectsTransc
                 ctx.host.transcriptLastFingerprint = fingerprint;
                 ctx.host.transcriptMessagesUi.renderTranscriptMessages(chatHost, document);
                 if (document.status === 'streaming') {
+                    if (ctx.host.transcriptLastStatus !== 'streaming') {
+                        ctx.host.transcriptLastStatus = 'streaming';
+                        ctx.host.transcriptStickyComposerUi.remountTranscriptStickyComposer();
+                        ctx.host.transcriptComposerSendRefresh?.();
+                        ctx.host.transcriptHeaderUi.refreshTranscriptExecutionChrome();
+                    }
                     ctx.touchTranscriptSemanticProgressFromConversation(document);
                     ctx.scheduleTranscriptComposerActivityRefresh(document);
                     ctx.scheduleTranscriptApprovalRefresh();
