@@ -436,6 +436,8 @@ export interface QaapAgentTaskRunnerContext {
     agentPreviewToolsTransport?(agentId: string): import('@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol').QaapAgentPreviewTransport;
     /** Whether at least one browser-driver plugin is enabled for `ownerLogin`. */
     agentBrowserDriverEnabled?(ownerLogin: string | undefined): boolean;
+    /** Whether the active browser-driver plugin supports instant `preview_flow` chains (QaaqDive). */
+    agentBrowserFlowEnabled?(ownerLogin: string | undefined): boolean;
     /** Issues preview-only credentials for harnesses using the `qaaq-preview` CLI fallback. */
     applyAgentPreviewCliEnv?(
         env: NodeJS.ProcessEnv,

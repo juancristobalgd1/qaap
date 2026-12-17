@@ -48,11 +48,106 @@ export function resolveQaapPreviewRouteUrl(previewBaseUrl: string, requestedPath
     return base.toString();
 }
 
+/**
+ * Shared JS helpers for checkboxes, radios and switches ("toggles"): detection, accessible name, the label of the
+ * row a toggle lives in, and the structural selector used when a toggle has no id/name/aria attributes.
+ */
+export const QAAP_TOGGLE_HELPERS = `
+function qaapNorm(value) {
+    return String(value || '').replace(/\\s+/g, ' ').trim();
+}
+function qaapIsToggle(el) {
+    if (!el || el.nodeType !== 1) return false;
+    const tag = el.tagName.toLowerCase();
+    const type = (el.getAttribute('type') || '').toLowerCase();
+    const role = (el.getAttribute('role') || '').toLowerCase();
+    return (tag === 'input' && (type === 'checkbox' || type === 'radio')) || role === 'checkbox' || role === 'switch' || role === 'radio';
+}
+function qaapTogglesIn(root) {
+    if (!root || !root.querySelectorAll) return [];
+    const found = Array.from(root.querySelectorAll('input, [role="checkbox"], [role="switch"], [role="radio"]')).filter(qaapIsToggle);
+    return qaapIsToggle(root) ? [root].concat(found) : found;
+}
+function qaapToggleChecked(el) {
+    if (el instanceof HTMLInputElement) return el.checked;
+    return (el.getAttribute('aria-checked') || '').toLowerCase() === 'true';
+}
+function qaapToggleName(el) {
+    const aria = qaapNorm(el.getAttribute('aria-label'));
+    if (aria) return aria;
+    const labelledBy = el.getAttribute('aria-labelledby');
+    if (labelledBy) {
+        const text = qaapNorm(labelledBy.split(/\\s+/).map(id => {
+            const ref = document.getElementById(id);
+            return ref ? (ref.textContent || '') : '';
+        }).join(' '));
+        if (text) return text;
+    }
+    const labels = el.labels ? Array.from(el.labels) : [];
+    for (const label of labels) {
+        const text = qaapNorm(label.textContent);
+        if (text) return text;
+    }
+    return el.getAttribute('role') ? qaapNorm(el.textContent) : '';
+}
+/** Visible text of an element without the text of its buttons, links and form fields. */
+function qaapOwnLabelText(root) {
+    const parts = [];
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let node = walker.nextNode();
+    while (node) {
+        const parent = node.parentElement;
+        if (parent && !parent.closest('button, a, select, textarea, option, script, style, [role="button"]')) {
+            parts.push(node.textContent || '');
+        }
+        node = walker.nextNode();
+    }
+    return qaapNorm(parts.join(' '));
+}
+/** The closest ancestor (bounded depth) holding this toggle alone and some text: the toggle's row. */
+function qaapToggleRow(el, maxDepth) {
+    let current = el.parentElement;
+    for (let depth = 0; current && depth < (maxDepth || 6); depth++, current = current.parentElement) {
+        if (current === document.body || current === document.documentElement) return null;
+        if (qaapTogglesIn(current).length > 1) return null;
+        const text = qaapOwnLabelText(current);
+        if (text) return { row: current, text };
+    }
+    return null;
+}
+function qaapCssPath(el) {
+    const parts = [];
+    let current = el;
+    for (let depth = 0; current && current.nodeType === 1 && depth < 8; depth++) {
+        if (current.id) {
+            parts.unshift('#' + (typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(current.id) : current.id));
+            break;
+        }
+        const tag = current.tagName.toLowerCase();
+        const parent = current.parentElement;
+        if (!parent) {
+            parts.unshift(tag);
+            break;
+        }
+        const same = Array.from(parent.children).filter(child => child.tagName === current.tagName);
+        parts.unshift(same.length > 1 ? tag + ':nth-of-type(' + (same.indexOf(current) + 1) + ')' : tag);
+        if (parent === document.body) {
+            parts.unshift('body');
+            break;
+        }
+        current = parent;
+    }
+    return parts.join(' > ');
+}
+`;
+
 /** Shared DOM script that collects visible interactive elements with stable selectors. */
 export const QAAP_COLLECT_INTERACTIVE_ELEMENTS_SCRIPT = `(() => {
+    ${QAAP_TOGGLE_HELPERS}
     const out = [];
     const seen = new Set();
-    const nodes = document.querySelectorAll('a[href], button, input, select, textarea, [role="button"], [role="link"], [role="tab"], [role="menuitem"]');
+    const nodes = document.querySelectorAll('a[href], button, input, select, textarea, [role="button"], [role="link"], [role="tab"], [role="menuitem"], '
+        + '[role="checkbox"], [role="switch"], [role="radio"]');
     for (const el of nodes) {
         if (out.length >= 40) break;
         const rect = el.getBoundingClientRect();
@@ -60,23 +155,32 @@ export const QAAP_COLLECT_INTERACTIVE_ELEMENTS_SCRIPT = `(() => {
         const style = getComputedStyle(el);
         if (style.visibility === 'hidden' || style.display === 'none' || style.opacity === '0') continue;
         const tag = el.tagName.toLowerCase();
-        const id = el.id ? '#' + CSS.escape(el.id) : '';
+        const id = el.id ? '#' + (typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(el.id) : el.id) : '';
         const testId = el.getAttribute('data-testid');
         const aria = el.getAttribute('aria-label');
         const name = el.getAttribute('name');
         const placeholder = el.getAttribute('placeholder');
-        const rawText = (el.innerText || el.value || aria || placeholder || '').replace(/\\s+/g, ' ').trim().slice(0, 80);
+        const type = el.getAttribute('type');
+        const toggle = qaapIsToggle(el);
+        // A checkbox's value is "on" and a password's value is secret: neither is a name.
+        const value = toggle || (type && type.toLowerCase() === 'password') ? '' : el.value;
+        const row = toggle && !aria ? qaapToggleRow(el, 6) : null;
+        const toggleName = toggle ? (qaapToggleName(el) || (row ? row.text : '')) : '';
+        const rawText = (toggle ? toggleName : (el.innerText || value || aria || placeholder || '')).replace(/\\s+/g, ' ').trim().slice(0, 80);
         let selector = id;
         if (!selector && testId) selector = '[data-testid="' + testId.replace(/"/g, '\\\\"') + '"]';
         if (!selector && aria) selector = tag + '[aria-label="' + aria.replace(/"/g, '\\\\"') + '"]';
-        if (!selector && name) selector = tag + '[name="' + name.replace(/"/g, '\\\\"') + '"]';
+        if (!selector && name && !toggle) selector = tag + '[name="' + name.replace(/"/g, '\\\\"') + '"]';
         if (!selector && placeholder) selector = tag + '[placeholder="' + placeholder.replace(/"/g, '\\\\"') + '"]';
         if (!selector && rawText && (tag === 'button' || tag === 'a')) selector = tag + ':has-text("' + rawText.replace(/"/g, '\\\\"').slice(0, 48) + '")';
+        if (!selector && toggle) selector = qaapCssPath(el);
         if (!selector) continue;
         if (seen.has(selector)) continue;
         seen.add(selector);
         const role = el.getAttribute('role') || undefined;
-        out.push({ tag, ...(role ? { role } : {}), ...(rawText ? { text: rawText } : {}), selector });
+        const hint = placeholder ? { placeholder: placeholder.slice(0, 80) } : {};
+        const state = toggle ? { checked: qaapToggleChecked(el) } : {};
+        out.push({ tag, ...(role ? { role } : {}), ...(type ? { type } : {}), ...hint, ...(rawText ? { text: rawText } : {}), ...state, selector });
     }
     return out;
 })()`;
@@ -307,6 +411,7 @@ function ensureQaapAgentStage() {
         (document.documentElement || document.body).appendChild(host);
 
         const POS_KEY = '__qaap_agent_cursor_pos__';
+        let motionGeneration = 0;
         let borderTimer = 0;
         let cursorFadeTimer = 0;
         let boxFadeTimer = 0;
@@ -347,6 +452,11 @@ function ensureQaapAgentStage() {
         };
 
         const api = {
+            cancelMotion() {
+                motionGeneration++;
+                cursorWrap.classList.remove('is-pressing', 'is-visible');
+                api.setBorder(false);
+            },
             setBorder(active, holdMs) {
                 if (borderTimer) { clearTimeout(borderTimer); borderTimer = 0; }
                 if (!active) {
@@ -404,6 +514,10 @@ function ensureQaapAgentStage() {
                 setTimeout(() => { inner.remove(); outer.remove(); }, 700);
             },
             async moveAndAct(opts) {
+                const generation = motionGeneration;
+                const checkActive = () => {
+                    if (generation !== motionGeneration) { throw new Error('Preview action cancelled.'); }
+                };
                 const vw = Math.max(window.innerWidth || 800, 1);
                 const vh = Math.max(window.innerHeight || 600, 1);
                 const tx = Math.max(4, Math.min(vw - 4, Math.round(opts.x)));
@@ -432,7 +546,12 @@ function ensureQaapAgentStage() {
 
                 const reduced = isReducedMotion();
                 const dist = Math.hypot(tx - sx, ty - sy);
-                const dur = reduced ? 0 : Math.min(440, Math.max(190, Math.round(170 + dist * 0.42)));
+                const fast = opts.fast === true;
+                const dur = reduced
+                    ? 0
+                    : fast
+                        ? Math.min(125, Math.max(55, Math.round(50 + dist * 0.14)))
+                        : Math.min(440, Math.max(190, Math.round(170 + dist * 0.42)));
 
                 cursorWrap.style.transition = 'none';
                 cursorWrap.style.transform = 'translate3d(' + sx + 'px,' + sy + 'px,0)';
@@ -445,23 +564,27 @@ function ensureQaapAgentStage() {
 
                 if (dur > 0 && dist > 2) {
                     await nextFrame();
-                    cursorWrap.style.transition = 'transform ' + dur + 'ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease';
+                    checkActive();
+                    cursorWrap.style.transition = 'transform ' + dur + 'ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease';
                     cursorWrap.style.transform = 'translate3d(' + tx + 'px,' + ty + 'px,0)';
-                    await wait(dur + 18);
+                    await wait(dur + (fast ? 8 : 18));
                 } else {
                     cursorWrap.style.transform = 'translate3d(' + tx + 'px,' + ty + 'px,0)';
                 }
 
+                checkActive();
                 savePos(tx, ty);
 
                 if (opts.press) {
                     cursorWrap.classList.add('is-pressing');
                     api.spawnRipple(tx, ty);
-                    await wait(reduced ? 0 : 75);
+                    await wait(reduced ? 0 : (fast ? 18 : 75));
+                    checkActive();
                     if (typeof opts.onPress === 'function') {
                         opts.onPress();
                     }
-                    await wait(reduced ? 0 : 70);
+                    await wait(reduced ? 0 : (fast ? 20 : 70));
+                    checkActive();
                     cursorWrap.classList.remove('is-pressing');
                 } else if (typeof opts.onPress === 'function') {
                     opts.onPress();
@@ -491,6 +614,96 @@ function ensureQaapAgentStage() {
  */
 const RESOLVE_AND_HIGHLIGHT_HELPERS = `
 ${QAAP_AGENT_STAGE_HELPER}
+${QAAP_TOGGLE_HELPERS}
+function qaapToggleUsable(el) {
+    if (isVisibleEl(el)) return true;
+    // Custom checkboxes often hide the native input behind a visible label.
+    return !!(el.labels && Array.from(el.labels).some(isVisibleEl));
+}
+function qaapToggleDescription(el) {
+    const row = qaapToggleRow(el, 6);
+    return (qaapToggleName(el) || (row ? row.text : '') || qaapCssPath(el)).slice(0, 60);
+}
+/**
+ * Closest single toggle around an anchor. A list item, table row or label holding the anchor decides alone (one toggle
+ * = it, several = ambiguous). Otherwise walk up at most 3 generic levels, never to <body>; several toggles count as
+ * ambiguous only within 2 levels, so page-wide containers never make unrelated text "ambiguous".
+ */
+function qaapToggleNear(anchor) {
+    const row = anchor.closest('li, tr, [role="row"], [role="listitem"], label');
+    if (row && row !== document.body) {
+        const inRow = qaapTogglesIn(row).filter(qaapToggleUsable);
+        if (inRow.length === 1) return { toggle: inRow[0] };
+        if (inRow.length > 1) return { ambiguous: inRow };
+    }
+    let current = anchor;
+    for (let depth = 0; current && depth <= 3; depth++, current = current.parentElement) {
+        if (current === document.body || current === document.documentElement) break;
+        const toggles = qaapTogglesIn(current).filter(qaapToggleUsable);
+        if (toggles.length === 1) return { toggle: toggles[0] };
+        if (toggles.length > 1) return depth <= 2 ? { ambiguous: toggles } : {};
+    }
+    return {};
+}
+/**
+ * Resolves a check/uncheck target to one checkbox, radio or switch: a selector, a toggle whose own label/aria-label/
+ * name matches, or the single toggle in the same row/list item/label as the visible text that matches.
+ */
+function qaapResolveToggle(p) {
+    if (p.selector) {
+        const el = queryBySelector(p.selector);
+        if (!el) return { error: 'Could not find visible element matching selector "' + p.selector + '".' };
+        if (qaapIsToggle(el)) return { toggle: el };
+        const near = qaapToggleNear(el);
+        if (near.toggle) return near;
+        const several = near.ambiguous ? near.ambiguous.slice(0, 5).map(t => '"' + qaapToggleDescription(t) + '"').join(', ') : '';
+        return { error: several ? 'Selector "' + p.selector + '" contains several checkboxes: ' + several + '.'
+            : 'No checkbox, radio or switch found at selector "' + p.selector + '".' };
+    }
+    const raw = qaapNorm(p.target || p.text);
+    const needle = raw.toLowerCase();
+    if (!needle) return { error: 'check/uncheck needs target, selector or text.' };
+    const toggles = qaapTogglesIn(document.body).filter(qaapToggleUsable);
+    const ownNames = el => [qaapToggleName(el), el.getAttribute('name'), el.id, el.getAttribute('data-testid'), el.getAttribute('title')]
+        .filter(Boolean).map(value => qaapNorm(value).toLowerCase());
+    const describe = list => list.slice(0, 5).map(t => '"' + qaapToggleDescription(t) + '"').join(', ');
+    for (const exact of [true, false]) {
+        const direct = toggles.filter(el => ownNames(el).some(name => exact ? name === needle : name.includes(needle)));
+        if (direct.length === 1) return { toggle: direct[0] };
+        if (direct.length > 1) return { error: 'Several checkboxes match "' + raw + '": ' + describe(direct) + '. Use a more specific target or a selector.' };
+        const anchors = Array.from(document.body.querySelectorAll('*')).filter(el => {
+            if (qaapIsToggle(el) || !isVisibleEl(el) || el.closest('script, style')) return false;
+            const text = qaapNorm(el.innerText || el.textContent).toLowerCase();
+            if (!(exact ? text === needle : (text.includes(needle) && text.length <= needle.length + 80))) return false;
+            // Leaf-most match only: skip an element whose child matches too.
+            return !Array.from(el.children).some(child => {
+                const childText = qaapNorm(child.innerText || child.textContent).toLowerCase();
+                return exact ? childText === needle : childText.includes(needle);
+            });
+        });
+        const resolved = [];
+        let ambiguous = null;
+        for (const anchor of anchors) {
+            const near = qaapToggleNear(anchor);
+            if (near.toggle && !resolved.includes(near.toggle)) resolved.push(near.toggle);
+            else if (near.ambiguous && !ambiguous) ambiguous = near.ambiguous;
+        }
+        if (resolved.length === 1) return { toggle: resolved[0] };
+        if (resolved.length > 1) return { error: 'Several rows match "' + raw + '": ' + describe(resolved) + '. Use a more specific target or a selector.' };
+        if (ambiguous) return { error: 'The text "' + raw + '" sits next to several checkboxes: ' + describe(ambiguous) + '. Use a more specific target or a selector.' };
+    }
+    return { error: 'No checkbox, radio or switch found for "' + raw + '"' + (toggles.length ? '. Checkboxes on the page: ' + describe(toggles) + '.' : ' (the page has none).') };
+}
+/** For a click on plain, non-interactive text: a hint when its row holds exactly one toggle. Never changes the click. */
+function qaapClickToggleHint(target) {
+    const interactive = 'a, button, input, select, textarea, label, summary, [role="button"], [role="link"], [role="checkbox"], [role="switch"], '
+        + '[role="radio"], [role="menuitem"], [role="tab"], [contenteditable="true"]';
+    if (!target || qaapIsToggle(target) || target.closest(interactive)) {
+        return undefined;
+    }
+    const near = qaapToggleNear(target);
+    return near.toggle ? 'This row has a checkbox; to tick it use op "check" (or "uncheck") with the same target.' : undefined;
+}
 function isVisibleEl(el) {
     if (!el || !(el instanceof Element)) return false;
     const rect = el.getBoundingClientRect();
@@ -553,6 +766,70 @@ function queryByText(rawText) {
     }
     return best;
 }
+function looksLikeCssSelector(raw) {
+    const s = String(raw || '').trim();
+    return /^[#.\[:]/.test(s) || s.startsWith('text=') || s.includes(':has-text(') || /[>~+\[\]#.]/.test(s);
+}
+function findControlForLabel(label) {
+    if (!label) return null;
+    if (label.control && isVisibleEl(label.control)) return label.control;
+    const forId = label.getAttribute('for');
+    if (forId) {
+        const linked = document.getElementById(forId);
+        if (linked && isVisibleEl(linked)) return linked;
+    }
+    const nested = label.querySelector('input:not([type="hidden"]), textarea, select, [contenteditable="true"]');
+    return nested && isVisibleEl(nested) ? nested : null;
+}
+function queryBySemanticTarget(rawTarget, preferInput) {
+    const raw = String(rawTarget || '').trim();
+    if (!raw) return null;
+    const needle = raw.replace(/\\s+/g, ' ').toLowerCase();
+    if (looksLikeCssSelector(raw)) {
+        const direct = queryBySelector(raw);
+        if (direct) return direct;
+    }
+    const attrScore = (el) => {
+        const fields = [
+            el.getAttribute('aria-label'),
+            el.getAttribute('placeholder'),
+            el.getAttribute('title'),
+            el.getAttribute('name'),
+            el.getAttribute('data-testid'),
+            el.id,
+        ].filter(Boolean).map(v => String(v).replace(/\\s+/g, ' ').trim().toLowerCase());
+        if (fields.some(f => f === needle)) return 2;
+        if (fields.some(f => f.includes(needle))) return 1;
+        return 0;
+    };
+    if (preferInput) {
+        const labels = Array.from(document.querySelectorAll('label')).filter(isVisibleEl);
+        for (const exact of [true, false]) {
+            for (const lbl of labels) {
+                const txt = elText(lbl).toLowerCase();
+                if (!txt) continue;
+                if (exact ? txt === needle : txt.includes(needle)) {
+                    const ctrl = findControlForLabel(lbl);
+                    if (ctrl) return ctrl;
+                }
+            }
+        }
+        const inputs = Array.from(document.querySelectorAll(
+            'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]), textarea, select, [contenteditable="true"], [role="textbox"], [role="combobox"], [role="searchbox"]'
+        )).filter(isVisibleEl);
+        const exactInput = inputs.find(el => attrScore(el) === 2);
+        if (exactInput) return exactInput;
+        const partialInput = inputs.find(el => attrScore(el) === 1);
+        if (partialInput) return partialInput;
+    }
+    // An exact accessibility name or test id wins over a partial visible-text match.
+    const semantic = Array.from(document.querySelectorAll('[aria-label],[placeholder],[title],[name],[data-testid],[id]'))
+        .find(el => attrScore(el) === 2 && isVisibleEl(el));
+    if (semantic) return semantic;
+    const byText = queryByText(raw);
+    if (byText) return byText;
+    return queryBySelector(raw);
+}
 `;
 
 /**
@@ -579,6 +856,12 @@ export interface QaapBrowserPreparedTarget {
     readonly tag?: string;
     readonly label?: string;
     readonly performedInDom?: boolean;
+    /** Final state after `check` / `uncheck`. */
+    readonly checked?: boolean;
+    /** True when `check` / `uncheck` found the toggle already in the wanted state. */
+    readonly unchanged?: boolean;
+    /** Advice for the agent (for example: a clicked row has a checkbox, use op "check"). */
+    readonly hint?: string;
 }
 
 /**
@@ -589,6 +872,7 @@ export interface QaapBrowserPreparedTarget {
  */
 export function buildQaapBrowserInteractScript(params: {
     readonly action: QaapNativeBrowserInteractAction;
+    readonly target?: string;
     readonly selector?: string;
     readonly text?: string;
     readonly value?: string;
@@ -596,17 +880,21 @@ export function buildQaapBrowserInteractScript(params: {
     readonly y?: number;
     readonly deltaY?: number;
     readonly performClickInDom?: boolean;
+    readonly fast?: boolean;
 }): string {
     const serialized = JSON.stringify(params);
     return `(async () => {
         ${RESOLVE_AND_HIGHLIGHT_HELPERS}
         const p = ${serialized};
+        const fast = p.fast === true;
         const badgeLabel = p.action === 'click' ? 'Click'
             : p.action === 'hover' ? 'Hover'
             : p.action === 'fill' ? 'Fill'
             : p.action === 'type' ? 'Type'
             : p.action === 'select' ? 'Select'
             : p.action === 'scroll' ? 'Scroll'
+            : p.action === 'check' ? 'Check'
+            : p.action === 'uncheck' ? 'Uncheck'
             : 'Agent';
 
         const stage = ensureQaapAgentStage();
@@ -614,6 +902,7 @@ export function buildQaapBrowserInteractScript(params: {
         if (p.action === 'scroll') {
             let target = null;
             if (p.selector) target = queryBySelector(p.selector);
+            else if (p.target) target = queryBySemanticTarget(p.target, false);
             const delta = typeof p.deltaY === 'number' ? p.deltaY : 400;
             if (target) {
                 target.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
@@ -625,10 +914,11 @@ export function buildQaapBrowserInteractScript(params: {
                         rect: r,
                         label: badgeLabel,
                         press: false,
+                        fast,
                     });
                 }
                 if (target.scrollHeight > target.clientHeight) {
-                    target.scrollBy({ top: delta, behavior: 'smooth' });
+                    target.scrollBy({ top: delta, behavior: fast ? 'instant' : 'smooth' });
                 }
             } else {
                 if (stage) {
@@ -637,14 +927,15 @@ export function buildQaapBrowserInteractScript(params: {
                         y: (window.innerHeight || 600) / 2,
                         label: badgeLabel,
                         press: false,
+                        fast,
                     });
                 }
-                window.scrollBy({ top: delta, behavior: 'smooth' });
+                window.scrollBy({ top: delta, behavior: fast ? 'instant' : 'smooth' });
             }
             return { ok: true, performedInDom: true };
         }
 
-        if (p.action === 'click' && p.x !== undefined && p.y !== undefined && !p.selector && !p.text) {
+        if (p.action === 'click' && p.x !== undefined && p.y !== undefined && !p.selector && !p.target && !p.text) {
             const hit = typeof document.elementFromPoint === 'function' ? document.elementFromPoint(p.x, p.y) : null;
             let performed = false;
             const doDomClick = () => {
@@ -661,6 +952,7 @@ export function buildQaapBrowserInteractScript(params: {
                     rect: hit ? hit.getBoundingClientRect() : null,
                     label: badgeLabel,
                     press: true,
+                    fast,
                     onPress: doDomClick,
                 });
             } else {
@@ -678,10 +970,56 @@ export function buildQaapBrowserInteractScript(params: {
             };
         }
 
+        if (p.action === 'check' || p.action === 'uncheck') {
+            const want = p.action === 'check';
+            const resolvedToggle = qaapResolveToggle(p);
+            if (!resolvedToggle.toggle) {
+                return { ok: false, error: resolvedToggle.error || 'No checkbox found.' };
+            }
+            const toggle = resolvedToggle.toggle;
+            const label = qaapToggleDescription(toggle);
+            const isRadio = (toggle.getAttribute('type') || toggle.getAttribute('role') || '').toLowerCase() === 'radio';
+            if (!want && isRadio && qaapToggleChecked(toggle)) {
+                return { ok: false, error: 'Radio "' + label + '" cannot be unchecked directly; check another option instead.' };
+            }
+            const hit = qaapToggleUsable(toggle) && !isVisibleEl(toggle) && toggle.labels && toggle.labels[0] ? toggle.labels[0] : toggle;
+            try { hit.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); } catch {}
+            const toggleRect = hit.getBoundingClientRect();
+            const tx = toggleRect.left + toggleRect.width / 2;
+            const ty = toggleRect.top + toggleRect.height / 2;
+            const before = qaapToggleChecked(toggle);
+            if (before !== want) {
+                const doToggle = () => {
+                    if (toggle instanceof HTMLElement) {
+                        toggle.focus?.();
+                        toggle.click();
+                    }
+                };
+                if (stage) {
+                    await stage.moveAndAct({ x: tx, y: ty, rect: toggleRect, label: badgeLabel, press: true, fast, onPress: doToggle });
+                } else {
+                    doToggle();
+                }
+            } else if (stage) {
+                stage.setBorder(true, 2600);
+                stage.showTargetBox(toggleRect);
+            }
+            const after = qaapToggleChecked(toggle);
+            if (after !== want) {
+                return { ok: false, error: 'Clicking "' + label + '" did not ' + p.action + ' it (still ' + (after ? 'checked' : 'unchecked') + ').' };
+            }
+            return {
+                ok: true, cx: tx, cy: ty, inViewport: true, tag: toggle.tagName.toLowerCase(), label,
+                performedInDom: true, checked: after, ...(before === want ? { unchanged: true } : {}),
+            };
+        }
+
         let target = null;
         const textIsInputContent = p.action === 'fill' || p.action === 'type' || p.action === 'select';
         if (p.selector) {
             target = queryBySelector(p.selector);
+        } else if (p.target) {
+            target = queryBySemanticTarget(p.target, textIsInputContent);
         } else if (p.text && !textIsInputContent) {
             target = queryByText(p.text);
         } else if (p.action === 'type') {
@@ -690,6 +1028,7 @@ export function buildQaapBrowserInteractScript(params: {
 
         if (!target) {
             const desc = p.selector ? 'selector "' + p.selector + '"'
+                : p.target ? 'target "' + p.target + '"'
                 : (p.text && !textIsInputContent) ? 'text "' + p.text + '"'
                 : 'target';
             return { ok: false, error: 'Could not find visible element matching ' + desc + '.' };
@@ -700,6 +1039,7 @@ export function buildQaapBrowserInteractScript(params: {
         const cx = rect.left + rect.width / 2;
         const cy = rect.top + rect.height / 2;
         const inViewport = rect.width > 0 && rect.height > 0 && cx >= 0 && cy >= 0 && cx <= window.innerWidth && cy <= window.innerHeight;
+        const matchedLabel = elText(target).slice(0, 64) || target.tagName.toLowerCase();
 
         if (p.action === 'fill') {
             const isEditableInput = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
@@ -726,11 +1066,11 @@ export function buildQaapBrowserInteractScript(params: {
                 }
             };
             if (stage) {
-                await stage.moveAndAct({ x: cx, y: cy, rect, label: badgeLabel, press: true, onPress: doFill });
+                await stage.moveAndAct({ x: cx, y: cy, rect, label: badgeLabel, press: true, fast, onPress: doFill });
             } else {
                 doFill();
             }
-            return { ok: true, cx, cy, inViewport, tag: target.tagName.toLowerCase(), performedInDom: true };
+            return { ok: true, cx, cy, inViewport, tag: target.tagName.toLowerCase(), label: matchedLabel, performedInDom: true };
         }
 
         if (p.action === 'select') {
@@ -749,11 +1089,11 @@ export function buildQaapBrowserInteractScript(params: {
                 target.dispatchEvent(new Event('change', { bubbles: true }));
             };
             if (stage) {
-                await stage.moveAndAct({ x: cx, y: cy, rect, label: badgeLabel, press: true, onPress: doSelect });
+                await stage.moveAndAct({ x: cx, y: cy, rect, label: badgeLabel, press: true, fast, onPress: doSelect });
             } else {
                 doSelect();
             }
-            return { ok: true, cx, cy, inViewport, tag: 'select', performedInDom: true };
+            return { ok: true, cx, cy, inViewport, tag: 'select', label: matchedLabel, performedInDom: true };
         }
 
         if (p.action === 'type') {
@@ -775,11 +1115,11 @@ export function buildQaapBrowserInteractScript(params: {
                 }
             };
             if (stage) {
-                await stage.moveAndAct({ x: cx, y: cy, rect, label: badgeLabel, press: true, onPress: doType });
+                await stage.moveAndAct({ x: cx, y: cy, rect, label: badgeLabel, press: true, fast, onPress: doType });
             } else {
                 doType();
             }
-            return { ok: true, cx, cy, inViewport, tag: target.tagName.toLowerCase(), performedInDom: performed };
+            return { ok: true, cx, cy, inViewport, tag: target.tagName.toLowerCase(), label: matchedLabel, performedInDom: performed };
         }
 
         if (p.action === 'hover') {
@@ -796,11 +1136,11 @@ export function buildQaapBrowserInteractScript(params: {
                 }
             };
             if (stage) {
-                await stage.moveAndAct({ x: cx, y: cy, rect, label: badgeLabel, press: false, onPress: doHover });
+                await stage.moveAndAct({ x: cx, y: cy, rect, label: badgeLabel, press: false, fast, onPress: doHover });
             } else {
                 doHover();
             }
-            return { ok: true, cx, cy, inViewport, tag: target.tagName.toLowerCase(), performedInDom: performed };
+            return { ok: true, cx, cy, inViewport, tag: target.tagName.toLowerCase(), label: matchedLabel, performedInDom: performed };
         }
 
         if (p.action === 'click') {
@@ -816,17 +1156,89 @@ export function buildQaapBrowserInteractScript(params: {
                 }
             };
             if (stage) {
-                await stage.moveAndAct({ x: cx, y: cy, rect, label: badgeLabel, press: true, onPress: doClick });
+                await stage.moveAndAct({ x: cx, y: cy, rect, label: badgeLabel, press: true, fast, onPress: doClick });
             } else {
                 doClick();
             }
-            return { ok: true, cx, cy, inViewport, tag: target.tagName.toLowerCase(), performedInDom: shouldClickInDom };
+            const toggleHint = qaapClickToggleHint(target);
+            return {
+                ok: true, cx, cy, inViewport, tag: target.tagName.toLowerCase(), label: matchedLabel, performedInDom: shouldClickInDom,
+                ...(toggleHint ? { hint: toggleHint } : {}),
+            };
         }
 
         if (stage) {
             stage.setBorder(true, 3800);
         }
-        return { ok: true, cx, cy, inViewport, tag: target.tagName.toLowerCase(), performedInDom: false };
+        return { ok: true, cx, cy, inViewport, tag: target.tagName.toLowerCase(), label: matchedLabel, performedInDom: false };
+    })()`;
+}
+
+/**
+ * Builds a fast DOM assertion / wait-probe script used by QaaqDive `preview_flow` (`assert` and `wait` steps).
+ * Checks visible element/text presence (or absence when `absent: true`) and optional `urlIncludes`.
+ */
+export function buildQaapBrowserProbeScript(params: {
+    readonly target?: string;
+    readonly selector?: string;
+    readonly text?: string;
+    readonly urlIncludes?: string;
+    readonly absent?: boolean;
+    readonly highlight?: boolean;
+}): string {
+    const serialized = JSON.stringify(params);
+    return `(() => {
+        ${RESOLVE_AND_HIGHLIGHT_HELPERS}
+        const p = ${serialized};
+        if (p.urlIncludes) {
+            const href = String(window.location.href || '');
+            const matchesUrl = href.includes(p.urlIncludes);
+            if (p.absent ? matchesUrl : !matchesUrl) {
+                return {
+                    ok: false,
+                    error: p.absent
+                        ? 'Expected URL not to include "' + p.urlIncludes + '", got "' + href + '".'
+                        : 'Expected URL to include "' + p.urlIncludes + '", got "' + href + '".',
+                };
+            }
+        }
+        if (p.selector || p.target || p.text) {
+            let found = null;
+            if (p.selector) {
+                const el = queryBySelector(p.selector);
+                found = el && isVisibleEl(el) ? el : null;
+            } else if (p.target) {
+                const el = queryBySemanticTarget(p.target, false);
+                found = el && isVisibleEl(el) ? el : null;
+            } else if (p.text) {
+                const needle = String(p.text).replace(/\\s+/g, ' ').trim().toLowerCase();
+                const bodyText = ((document.body && (document.body.innerText || document.body.textContent)) || '').replace(/\\s+/g, ' ').toLowerCase();
+                if (needle && bodyText.includes(needle)) {
+                    found = queryByText(p.text) || document.body;
+                }
+            }
+            const desc = p.selector ? 'selector "' + p.selector + '"'
+                : p.target ? 'target "' + p.target + '"'
+                : 'text "' + p.text + '"';
+            if (p.absent) {
+                if (found) {
+                    return { ok: false, error: 'Expected ' + desc + ' to be absent, but it is visible.' };
+                }
+                return { ok: true, label: 'absent:' + desc };
+            }
+            if (!found) {
+                return { ok: false, error: 'Could not find visible ' + desc + '.' };
+            }
+            if (p.highlight && found instanceof Element && found !== document.body) {
+                const stage = ensureQaapAgentStage();
+                if (stage) {
+                    stage.setBorder(true, 2600);
+                    stage.showTargetBox(found.getBoundingClientRect());
+                }
+            }
+            return { ok: true, tag: found.tagName ? found.tagName.toLowerCase() : 'text', label: elText(found).slice(0, 64) };
+        }
+        return { ok: true, label: p.urlIncludes || 'ok' };
     })()`;
 }
 
@@ -876,3 +1288,6 @@ export interface QaapBrowserPageReadPayload {
     readonly elements: QaapNativeBrowserInteractiveElement[];
     readonly url: string;
 }
+
+/** Invalidate a pending press without affecting subsequent commands on the same page. */
+export const QAAP_CANCEL_BROWSER_ACTION_SCRIPT = 'window.__qaapAgentStage?.cancelMotion?.()';

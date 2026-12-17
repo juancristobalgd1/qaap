@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import { json } from 'body-parser';
 import type { Application, Request, Response } from '@theia/core/shared/express';
 import * as http from 'http';
 import * as net from 'net';
@@ -121,7 +122,14 @@ describe('QaapDevPreviewEndpoint proxy transport', () => {
         before(async () => {
             upstream = http.createServer((req, res) => upstreamHandler(req, res));
             front = http.createServer((req, res) => {
-                void endpoint.forwardHttp(req as unknown as Request, res as unknown as Response, upstreamPort, req.url ?? '/', frontPrefix);
+                const forward = (): void => {
+                    void endpoint.forwardHttp(req as unknown as Request, res as unknown as Response, upstreamPort, req.url ?? '/', frontPrefix);
+                };
+                if (req.url === '/parsed') {
+                    json()(req, res, forward);
+                } else {
+                    forward();
+                }
             });
             await new Promise<void>(resolve => upstream.listen(0, '127.0.0.1', resolve));
             await new Promise<void>(resolve => front.listen(0, '127.0.0.1', resolve));
@@ -134,7 +142,7 @@ describe('QaapDevPreviewEndpoint proxy transport', () => {
             front.close();
         });
 
-        const request = (method: string, path: string, headers: http.OutgoingHttpHeaders = {}): Promise<ProxiedResponse> =>
+        const request = (method: string, path: string, headers: http.OutgoingHttpHeaders = {}, body?: string): Promise<ProxiedResponse> =>
             new Promise((resolve, reject) => {
                 const req = http.request({ host: '127.0.0.1', port: frontPort, method, path, headers }, res => {
                     const chunks: Buffer[] = [];
@@ -142,8 +150,26 @@ describe('QaapDevPreviewEndpoint proxy transport', () => {
                     res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') }));
                 });
                 req.on('error', reject);
-                req.end();
+                req.end(body);
             });
+
+        it('forwards JSON after body-parser and preserves the original bytes on unparsed routes', async () => {
+            upstreamHandler = (req, res) => {
+                const chunks: Buffer[] = [];
+                req.on('data', chunk => chunks.push(chunk));
+                req.on('end', () => {
+                    res.setHeader('x-body-length', req.headers['content-length'] ?? '');
+                    res.end(Buffer.concat(chunks));
+                });
+            };
+            const input = '{ "text": "niño" }';
+            const headers = { 'content-type': 'application/json', 'content-length': Buffer.byteLength(input) };
+            const parsed = await request('POST', '/parsed', headers, input);
+            expect(parsed.body).to.equal('{"text":"niño"}');
+            expect(parsed.headers['x-body-length']).to.equal(String(Buffer.byteLength(parsed.body)));
+            expect((await request('POST', '/raw', headers, input)).body).to.equal(input);
+            expect((await request('PATCH', '/parsed', { 'content-type': 'application/json' })).body).to.equal('');
+        });
 
         const moduleSource = 'import "/src/a.js";';
 

@@ -746,7 +746,8 @@ describe('QaapConversationWorktreeService restoreWorktree & removeCleanWorktreeA
         ]);
         expect(first).to.equal('restored');
         expect(second).to.equal('restored');
-        expect(fs.readFileSync(path.join(created.worktreePath, 'feature.txt'), 'utf8')).to.equal('kept commit\n');
+        // Windows checkouts may convert line endings (core.autocrlf); the content is what matters.
+        expect(fs.readFileSync(path.join(created.worktreePath, 'feature.txt'), 'utf8').replace(/\r\n/g, '\n')).to.equal('kept commit\n');
         expect(git(created.worktreePath, 'rev-parse', 'HEAD').trim()).to.equal(expectedSha);
 
         // A follow-up call hits the fast exists path.
@@ -778,7 +779,8 @@ describe('QaapConversationWorktreeService restoreWorktree & removeCleanWorktreeA
             ownerLogin: 'alice',
         });
         expect(result).to.equal('restored');
-        expect(fs.readFileSync(path.join(created.worktreePath, 'remote.txt'), 'utf8')).to.equal('from origin\n');
+        // Windows checkouts may convert line endings (core.autocrlf); the content is what matters.
+        expect(fs.readFileSync(path.join(created.worktreePath, 'remote.txt'), 'utf8').replace(/\r\n/g, '\n')).to.equal('from origin\n');
     });
 
     it('removes a clean worktree only when local HEAD is included in mergedHeadSha and preserves dirty or ahead trees', async () => {

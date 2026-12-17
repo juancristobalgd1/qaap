@@ -10,7 +10,7 @@ import { taskPullRequestAwaitsConsent } from '@theia/qaap-shared-core/lib/common
 export const TASK_PR_CONSENT_BANNER_CLASS = 'theia-mobile-sticky-composer-task-pr-consent';
 
 /**
- * Questions answered from the banner (`<conversation>|<owner/repo>`). Allow answers with the conversation as it was
+ * Questions answered from the confirmation (`<conversation>|<owner/repo>`). Allow answers with the conversation as it was
  * before the pull request sync, still `awaiting-consent`; without this the next refresh would ask again.
  * Forgotten once the conversation stops waiting, so a later question (another repository) is asked.
  */
@@ -21,19 +21,24 @@ export function resetTaskPullRequestConsentAnswers(): void {
     answeredConsentKeys.clear();
 }
 
-/**
- * "PR ready: allow Qaap to open PRs on <owner/repo>?" with its answers, above the task composer.
- *
- * The backend asks the question as a notice in the transcript, which renders as plain text: it reads like
- * something to click and does nothing. The only answer used to be hidden in the task card's "⋯" menu. This
- * banner puts Allow / Not now where the question is read, for as long as the task pull request waits.
- */
-export interface TaskPullRequestConsentBannerInput {
-    /** Composer column the banner sits above. */
-    readonly anchor: HTMLElement;
+/** Input of {@link resolveTaskPullRequestConsentAction}. */
+export interface TaskPullRequestConsentActionInput {
     readonly summary: Pick<QaapAgentConversationSummaryDTO, 'id' | 'taskPullRequest' | 'taskPullRequestEnabled'>;
     /** Answers the question (`POST …/task-pull-request/consent`); rejects when it failed. */
     readonly respond: (allow: boolean) => Promise<void>;
+}
+
+/**
+ * "Create PR & watch CI" in the composer's Changes menu. Selecting it only opens the confirmation for the displayed
+ * repository: publication still needs the explicit answer there.
+ */
+export interface TaskPullRequestConsentMenuAction {
+    /** `owner/repo` the pull request would be opened on. */
+    readonly repository: string;
+    /** `<conversation>|<owner/repo>`: changes when the question changes, so menus re-render. */
+    readonly key: string;
+    /** Opens the confirmation next to `anchor` (the menu button that offered the action). */
+    readonly onSelect: (anchor: HTMLElement) => void;
 }
 
 /** True while the task pull request is ready and only the owner's one-time consent is missing. */
@@ -43,54 +48,79 @@ export function taskPullRequestConsentPending(
     return !!summary && summary.taskPullRequestEnabled !== false && taskPullRequestAwaitsConsent(summary.taskPullRequest);
 }
 
-/** Shows, updates or removes the banner so it matches `input.summary`. Idempotent: call it on every composer refresh. */
-export function syncTaskPullRequestConsentBanner(input: TaskPullRequestConsentBannerInput): void {
-    const parent = input.anchor.parentElement;
-    const existing = parent?.querySelector<HTMLElement>(`:scope > .${TASK_PR_CONSENT_BANNER_CLASS}`) ?? undefined;
+/** The Changes-menu action while the question waits, else `undefined`. Call it on every composer refresh. */
+export function resolveTaskPullRequestConsentAction(input: TaskPullRequestConsentActionInput): TaskPullRequestConsentMenuAction | undefined {
     if (!taskPullRequestConsentPending(input.summary)) {
-        existing?.remove();
         for (const answered of answeredConsentKeys) {
             if (answered.startsWith(`${input.summary.id}|`)) {
                 answeredConsentKeys.delete(answered);
             }
         }
-        return;
+        return undefined;
     }
     const pr = input.summary.taskPullRequest!;
     const repository = `${pr.owner}/${pr.repo}`;
     const key = `${input.summary.id}|${repository}`;
-    if (!parent || answeredConsentKeys.has(key)) {
-        existing?.remove();
-        return;
+    if (answeredConsentKeys.has(key)) {
+        return undefined;
     }
-    if (existing?.dataset.consentKey === key) {
-        return;
-    }
-    existing?.remove();
-    input.anchor.before(createBanner(input, repository, key));
+    return {
+        repository,
+        key,
+        onSelect: anchor => openTaskPullRequestConsentPopover(anchor, input, repository, key),
+    };
 }
 
-function createBanner(input: TaskPullRequestConsentBannerInput, repository: string, key: string): HTMLElement {
-    const banner = document.createElement('div');
+/** Shows the confirmation in the top layer, above `anchor`; at most one is open. */
+function openTaskPullRequestConsentPopover(anchor: HTMLElement, input: TaskPullRequestConsentActionInput, repository: string, key: string): void {
+    const doc = anchor.ownerDocument;
+    const view = doc.defaultView ?? window;
+    doc.querySelector(`.${TASK_PR_CONSENT_BANNER_CLASS}`)?.remove();
+    const banner = doc.createElement('div');
     banner.className = TASK_PR_CONSENT_BANNER_CLASS;
+    banner.id = `${TASK_PR_CONSENT_BANNER_CLASS}-popup-${input.summary.id}`;
     banner.dataset.consentKey = key;
-    banner.setAttribute('role', 'group');
-    const icon = document.createElement('span');
+    banner.setAttribute('popover', 'auto');
+    banner.setAttribute('role', 'dialog');
+    const rect = anchor.getBoundingClientRect();
+    const width = Math.min(360, view.innerWidth - 24);
+    banner.style.left = `${Math.max(12, Math.min(rect.left, view.innerWidth - width - 12))}px`;
+    banner.style.bottom = `${view.innerHeight - rect.top + 8}px`;
+    banner.style.maxHeight = `${Math.max(0, rect.top - 20)}px`;
+    const close = (): void => {
+        if (typeof banner.hidePopover === 'function' && banner.matches(':popover-open')) {
+            banner.hidePopover();
+        }
+        banner.remove();
+    };
+    banner.addEventListener('toggle', event => {
+        if ((event as ToggleEvent).newState === 'closed') {
+            banner.remove();
+        }
+    });
+    const icon = doc.createElement('span');
     icon.className = `codicon codicon-git-pull-request ${TASK_PR_CONSENT_BANNER_CLASS}-icon`;
     icon.setAttribute('aria-hidden', 'true');
-    const text = document.createElement('span');
+    const text = doc.createElement('span');
     text.className = `${TASK_PR_CONSENT_BANNER_CLASS}-text`;
     text.id = `${TASK_PR_CONSENT_BANNER_CLASS}-${input.summary.id}`;
-    text.textContent = nls.localize('qaap/taskPullRequest/traceConsent', 'PR ready: allow Qaap to open PRs on {0}?', repository);
+    text.textContent = nls.localize('qaap/taskPullRequest/askTaskPr', 'Create a pull request for this task on {0}?', repository);
+    const detail = doc.createElement('span');
+    detail.className = `${TASK_PR_CONSENT_BANNER_CLASS}-detail`;
+    detail.textContent = nls.localize('qaap/taskPullRequest/taskScope', 'Later changes in this task will update the same PR.');
+    text.append(detail);
     banner.setAttribute('aria-labelledby', text.id);
-    const actions = document.createElement('div');
+    const actions = doc.createElement('div');
     actions.className = `${TASK_PR_CONSENT_BANNER_CLASS}-actions`;
     const allow = createButton(
-        nls.localize('qaap/mobileProjects/taskPrAllow', 'Allow PRs on {0}', repository),
-        nls.localize('qaap/mobileProjects/taskPrAllowTitle', 'Let Qaap push task branches and open pull requests on {0} from now on.', repository),
+        doc,
+        nls.localize('qaap/mobileProjects/taskPrCreateWatch', 'Create PR & watch CI'),
+        nls.localize('qaap/mobileProjects/taskPrCreateWatchTitle',
+            'Push this task’s changes to a separate branch on {0}, update its PR on later turns and follow checks.', repository),
         true,
     );
     const notNow = createButton(
+        doc,
         nls.localize('qaap/mobileProjects/taskPrNotNow', 'Not now'),
         nls.localize('qaap/mobileProjects/taskPrNotNowTitle', 'Do not open a pull request for this task.'),
         false,
@@ -105,7 +135,7 @@ function createBanner(input: TaskPullRequestConsentBannerInput, repository: stri
         input.respond(allowed).then(
             () => {
                 answeredConsentKeys.add(key);
-                banner.remove();
+                close();
             },
             () => {
                 // The caller reported the error; leave the question answerable.
@@ -125,11 +155,17 @@ function createBanner(input: TaskPullRequestConsentBannerInput, repository: stri
     });
     actions.append(allow, notNow);
     banner.append(icon, text, actions);
-    return banner;
+    doc.body.append(banner);
+    if (typeof banner.showPopover === 'function') {
+        banner.showPopover();
+    } else {
+        banner.classList.add('theia-mod-open');
+    }
+    allow.focus();
 }
 
-function createButton(label: string, title: string, primary: boolean): HTMLButtonElement {
-    const button = document.createElement('button');
+function createButton(doc: Document, label: string, title: string, primary: boolean): HTMLButtonElement {
+    const button = doc.createElement('button');
     button.type = 'button';
     button.className = `${TASK_PR_CONSENT_BANNER_CLASS}-action${primary ? ' theia-mod-primary' : ''}`;
     button.textContent = label;

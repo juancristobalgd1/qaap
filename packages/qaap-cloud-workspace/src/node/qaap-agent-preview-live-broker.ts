@@ -39,7 +39,7 @@ interface PendingLiveCommand {
     readonly requestId: string;
     readonly ownerKey: string;
     readonly payload: QaapAgentLiveCommandEvent;
-    /** Whether a timeout tells the running client to stop (`cancel` frame). Office commands do; preview commands keep their behaviour. */
+    /** Whether a timeout tells the running client to stop. */
     readonly cancelOnTimeout: boolean;
     /** Ordered remaining candidate clients to try sequentially (only ONE client executes a command at a time). */
     readonly queue: LiveStreamClient[];
@@ -75,7 +75,8 @@ export class QaapAgentPreviewLiveBroker implements BackendApplicationContributio
 
     dispose(): void {
         for (const pending of [...this.pending.values()]) {
-            this.settlePending(pending, undefined);
+            this.settlePending(pending, this.uncertainCommandOutcome(pending));
+            this.cancelActive(pending);
         }
         for (const set of [...this.clientsByOwner.values()]) {
             for (const client of [...set]) {
@@ -161,8 +162,9 @@ export class QaapAgentPreviewLiveBroker implements BackendApplicationContributio
         ownerLogin: string,
         command: Omit<QaapAgentPreviewLiveCommandEvent, 'kind' | 'requestId' | 'timestamp'>,
         timeoutMs: number = DEFAULT_COMMAND_TIMEOUT_MS,
+        signal?: AbortSignal,
     ): Promise<QaapAgentPreviewLiveCommandOutcome | undefined> {
-        return this.dispatchLiveCommand(ownerLogin, { ...command, kind: 'command' }, timeoutMs, false);
+        return this.dispatchLiveCommand(ownerLogin, { ...command, kind: 'command' }, timeoutMs, command.operation === 'flow' || !!signal, signal);
     }
 
     /**
@@ -187,7 +189,11 @@ export class QaapAgentPreviewLiveBroker implements BackendApplicationContributio
         command: QaapAgentLiveCommandInput<QaapAgentLiveCommandEvent>,
         timeoutMs: number,
         cancelOnTimeout: boolean,
+        signal?: AbortSignal,
     ): Promise<QaapAgentPreviewLiveCommandOutcome | undefined> {
+        if (signal?.aborted) {
+            return Promise.resolve({ ok: false, error: 'Preview command cancelled.' });
+        }
         const ownerKey = canonicalQaapTenantLogin(ownerLogin);
         const set = this.clientsByOwner.get(ownerKey);
         if (!set || set.size === 0) {
@@ -213,11 +219,23 @@ export class QaapAgentPreviewLiveBroker implements BackendApplicationContributio
                 cancelOnTimeout,
                 queue: candidates,
                 timer: setTimeout(() => {
-                    this.cancelActive(entry);
-                    this.settlePending(entry, undefined);
+                    const outcome = this.uncertainCommandOutcome(entry);
+                    this.settlePending(entry, outcome);
+                    if (entry.cancelOnTimeout) {
+                        this.cancelActive(entry);
+                    }
                 }, Math.max(1000, timeoutMs)),
-                resolve,
+                resolve: outcome => {
+                    signal?.removeEventListener('abort', abort);
+                    resolve(outcome);
+                },
             };
+            const abort = (): void => {
+                // Remove first: a broken SSE write must not redispatch to another tab.
+                this.settlePending(entry, { ok: false, error: 'Preview command cancelled.' });
+                this.cancelActive(entry);
+            };
+            signal?.addEventListener('abort', abort, { once: true });
             entry.timer.unref?.();
             this.pending.set(requestId, entry);
             this.dispatchToNextClient(entry);
@@ -297,7 +315,7 @@ export class QaapAgentPreviewLiveBroker implements BackendApplicationContributio
     /** Tells the client that is running `entry` to stop, when the command asked for it. Best effort. */
     protected cancelActive(entry: PendingLiveCommand): void {
         const client = entry.activeClient;
-        if (!entry.cancelOnTimeout || !client || client.closed) {
+        if (!client || client.closed) {
             return;
         }
         const cancel: QaapAgentPreviewLiveEvent = { kind: 'cancel', requestId: entry.requestId, timestamp: Date.now() };
@@ -317,6 +335,18 @@ export class QaapAgentPreviewLiveBroker implements BackendApplicationContributio
         entry.resolve(outcome);
     }
 
+    // A dispatched flow can already have mutated the page. Only an explicit decline is safe to replay.
+    protected uncertainCommandOutcome(entry: PendingLiveCommand): QaapAgentPreviewLiveCommandOutcome | undefined {
+        if (entry.activeClient && entry.payload.kind === 'command' && entry.payload.operation === 'flow') {
+            return { ok: false, error: 'Preview flow lost contact with the browser. Check the page before retrying. Some steps may have run.' };
+        }
+        if (entry.activeClient && entry.cancelOnTimeout && entry.payload.kind === 'command'
+            && ['interact', 'evaluate', 'navigate'].includes(entry.payload.operation)) {
+            return { ok: false, error: 'Preview command interrupted. Check the page before retrying.' };
+        }
+        return undefined;
+    }
+
     protected closeClient(client: LiveStreamClient): void {
         if (client.closed) {
             return;
@@ -332,6 +362,11 @@ export class QaapAgentPreviewLiveBroker implements BackendApplicationContributio
         }
         for (const entry of [...this.pending.values()]) {
             if (entry.ownerKey === client.ownerKey && entry.activeClient === client) {
+                const uncertain = this.uncertainCommandOutcome(entry);
+                if (uncertain) {
+                    this.settlePending(entry, uncertain);
+                    continue;
+                }
                 entry.activeClient = undefined;
                 this.dispatchToNextClient(entry);
             }

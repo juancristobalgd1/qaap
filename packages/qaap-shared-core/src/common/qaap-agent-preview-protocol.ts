@@ -89,6 +89,7 @@ export type QaapAgentPreviewOperation =
     | 'snapshot'
     | 'navigate'
     | 'interact'
+    | 'flow'
     | 'evaluate'
     | 'console';
 
@@ -102,11 +103,12 @@ export const QAAP_AGENT_PREVIEW_ROUTES: Readonly<Record<QaapAgentPreviewOperatio
     snapshot: '/snapshot',
     navigate: '/navigate',
     interact: '/interact',
+    flow: '/flow',
     evaluate: '/evaluate',
     console: '/console',
 };
 
-/** MCP tool name → operation. The shim lists these tools for the full `preview` toolset. */
+/** MCP tool name → operation. The shim lists these tools for the full `preview` / `preview-dive` toolsets. */
 export const QAAP_AGENT_PREVIEW_TOOLS: Readonly<Record<string, QaapAgentPreviewOperation>> = {
     'preview_start': 'start',
     'preview_status': 'status',
@@ -116,6 +118,7 @@ export const QAAP_AGENT_PREVIEW_TOOLS: Readonly<Record<string, QaapAgentPreviewO
     'preview_snapshot': 'snapshot',
     'preview_navigate': 'navigate',
     'preview_interact': 'interact',
+    'preview_flow': 'flow',
     'preview_evaluate': 'evaluate',
     'preview_console': 'console',
 };
@@ -129,11 +132,12 @@ export const QAAP_AGENT_PREVIEW_LIFECYCLE_OPERATIONS: ReadonlySet<QaapAgentPrevi
     'restart',
 ]);
 
-/** Browser-driving operations owned by an active {@link QaapBrowserDriver} plugin (default: `qaaq-browser@qaaq-builtin`). */
+/** Browser-driving operations owned by an active {@link QaapBrowserDriver} plugin (default: `qaaq-browser@qaaq-builtin` or `qaaqdive@qaaq-builtin`). */
 export const QAAP_AGENT_PREVIEW_BROWSER_OPERATIONS: ReadonlySet<QaapAgentPreviewOperation> = new Set([
     'snapshot',
     'navigate',
     'interact',
+    'flow',
     'evaluate',
     'console',
 ]);
@@ -152,6 +156,7 @@ export const QAAP_AGENT_PREVIEW_BROWSER_TOOLS: Readonly<Record<string, QaapAgent
     'preview_snapshot': 'snapshot',
     'preview_navigate': 'navigate',
     'preview_interact': 'interact',
+    'preview_flow': 'flow',
     'preview_evaluate': 'evaluate',
     'preview_console': 'console',
 };
@@ -168,7 +173,7 @@ export const QAAP_AGENT_PREVIEW_READ_OPERATIONS: ReadonlySet<QaapAgentPreviewOpe
  * `preview` exposes both dev-server lifecycle and browser-driver tools; `preview-server` exposes dev-server lifecycle
  * only when the user disabled the built-in browser driver plugin (leaving browser control free for another plugin).
  */
-export type QaapAgentMcpToolset = 'delegate' | 'preview' | 'preview-server' | 'terminal' | 'user' | 'automations' | 'office';
+export type QaapAgentMcpToolset = 'delegate' | 'preview' | 'preview-dive' | 'preview-server' | 'terminal' | 'user' | 'automations' | 'office';
 /** Shim env: comma-separated toolsets it lists. Absent means `delegate` only (the shim's original contract). */
 export const QAAP_AGENT_MCP_TOOLSETS_ENV = 'QAAP_AGENT_MCP_TOOLSETS';
 
@@ -201,7 +206,7 @@ export function isQaapAgentPreviewToolCall(toolName: string | undefined, serverN
     return qaapAgentPreviewMcpOperation(toolName, serverName) !== undefined;
 }
 
-const TRANSCRIPT_PREVIEW_TOOL_PATTERN = /^(?:mcp__qaaq_[0-9a-f]{16}__|mcp_qaaq_[0-9a-f]{16}_|qaaq_[0-9a-f]{16}[_/-])?(preview_(?:start|status|logs|stop|restart|snapshot|navigate|interact|evaluate|console))$/;
+const TRANSCRIPT_PREVIEW_TOOL_PATTERN = /^(?:mcp__qaaq_[0-9a-f]{16}__|mcp_qaaq_[0-9a-f]{16}_|qaaq_[0-9a-f]{16}[_/-])?(preview_(?:start|status|logs|stop|restart|snapshot|navigate|interact|flow|evaluate|console))$/;
 
 /**
  * Recognizes a Qaap preview tool name as persisted in a transcript (where the per-turn nonce is not
@@ -284,6 +289,54 @@ export interface QaapPreviewInteractRequest {
     readonly y?: number;
     readonly deltaY?: number;
     readonly waitMs?: number;
+    readonly screenshot?: boolean;
+    readonly viewport?: 'desktop' | 'mobile';
+}
+
+export type QaapPreviewFlowStepAction = 'goto' | 'click' | 'fill' | 'type' | 'press' | 'select' | 'hover' | 'scroll' | 'wait' | 'assert' | 'check' | 'uncheck';
+
+export const QAAP_PREVIEW_FLOW_STEP_ACTIONS: readonly QaapPreviewFlowStepAction[] = [
+    'goto', 'click', 'fill', 'type', 'press', 'select', 'hover', 'scroll', 'wait', 'assert', 'check', 'uncheck',
+];
+
+export const QAAP_PREVIEW_FLOW_MAX_STEPS = 30;
+export const QAAP_PREVIEW_FLOW_MAX_STEP_TIMEOUT_MS = 10_000;
+
+export interface QaapPreviewFlowStep {
+    readonly op: QaapPreviewFlowStepAction;
+    /** Route path for `goto` (starting with `/`). */
+    readonly path?: string;
+    /** Semantic target: visible text, label, placeholder, aria-label, name, data-testid, or CSS selector. */
+    readonly target?: string;
+    /** Explicit CSS selector (optional alternative to `target`). */
+    readonly selector?: string;
+    /** Text to click/hover/wait/assert or type. */
+    readonly text?: string;
+    /** Value to fill, type, or select. */
+    readonly value?: string;
+    /** Key name for `press` (e.g. `"Enter"`, `"Escape"`, `"Tab"`). */
+    readonly key?: string;
+    readonly x?: number;
+    readonly y?: number;
+    readonly deltaY?: number;
+    /** Substring that `window.location.href` must include for `assert`. */
+    readonly urlIncludes?: string;
+    /** When true on `assert`, asserts that `target`/`selector`/`text` is NOT visible. */
+    readonly absent?: boolean;
+    /** Per-step auto-wait timeout in milliseconds (default 2000, max 10000). */
+    readonly timeoutMs?: number;
+    /** Fixed sleep duration in milliseconds for `wait` (max 5000). */
+    readonly waitMs?: number;
+}
+
+export interface QaapPreviewFlowRequest {
+    /** Ordered sequence of 1..30 browser actions executed continuously without LLM round-trips. */
+    readonly steps: readonly QaapPreviewFlowStep[];
+    /** Fast agile cursor glide (~90ms/step, default true). */
+    readonly fast?: boolean;
+    /** Include full DOM snapshot even when all steps succeed (always included on failure or screenshot). */
+    readonly includeSnapshot?: boolean;
+    /** Also return a PNG screenshot of the final state (default false). */
     readonly screenshot?: boolean;
     readonly viewport?: 'desktop' | 'mobile';
 }
@@ -676,6 +729,153 @@ export function parseQaapPreviewInteractRequest(body: unknown): QaapPreviewParse
     };
 }
 
+/** Validates a QaaqDive `preview_flow` body (1..30 chained browser steps executed in one turn). */
+export function parseQaapPreviewFlowRequest(body: unknown): QaapPreviewParseResult<QaapPreviewFlowRequest> {
+    const input = body === undefined || body === null ? {} : body;
+    if (!isRecord(input)) {
+        return { ok: false, error: 'The request must be a JSON object.' };
+    }
+    const extra = unknownKeys(input, ['steps', 'fast', 'includeSnapshot', 'screenshot', 'viewport']);
+    if (extra) {
+        return { ok: false, error: `Unknown field: ${extra}.` };
+    }
+    if (!Array.isArray(input.steps) || input.steps.length === 0 || input.steps.length > QAAP_PREVIEW_FLOW_MAX_STEPS) {
+        return { ok: false, error: `steps must be a non-empty array of at most ${QAAP_PREVIEW_FLOW_MAX_STEPS} steps.` };
+    }
+    const fast = optionalBool(input, 'fast');
+    if (!fast.ok) {
+        return fast;
+    }
+    const includeSnapshot = optionalBool(input, 'includeSnapshot');
+    if (!includeSnapshot.ok) {
+        return includeSnapshot;
+    }
+    const screenshot = optionalBool(input, 'screenshot');
+    if (!screenshot.ok) {
+        return screenshot;
+    }
+    if (input.viewport !== undefined && input.viewport !== 'desktop' && input.viewport !== 'mobile') {
+        return { ok: false, error: 'viewport must be "desktop" or "mobile".' };
+    }
+    const parsedSteps: QaapPreviewFlowStep[] = [];
+    for (let i = 0; i < input.steps.length; i++) {
+        const raw = input.steps[i];
+        if (!isRecord(raw)) {
+            return { ok: false, error: `steps[${i}] must be a JSON object.` };
+        }
+        const stepExtra = unknownKeys(raw, [
+            'op', 'path', 'target', 'selector', 'text', 'value', 'key', 'x', 'y', 'deltaY', 'urlIncludes', 'absent', 'timeoutMs', 'waitMs',
+        ]);
+        if (stepExtra) {
+            return { ok: false, error: `steps[${i}] has unknown field: ${stepExtra}.` };
+        }
+        if (typeof raw.op !== 'string' || !(QAAP_PREVIEW_FLOW_STEP_ACTIONS as readonly string[]).includes(raw.op)) {
+            return { ok: false, error: `steps[${i}].op must be one of: ${QAAP_PREVIEW_FLOW_STEP_ACTIONS.join(', ')}.` };
+        }
+        const op = raw.op as QaapPreviewFlowStepAction;
+        const stepPath = urlPath(raw, 'path');
+        if (!stepPath.ok) {
+            return { ok: false, error: `steps[${i}]: ${stepPath.error}` };
+        }
+        if (raw.target !== undefined && (typeof raw.target !== 'string' || !raw.target.trim() || raw.target.length > 512 || hasControl(raw.target))) {
+            return { ok: false, error: `steps[${i}].target must be a non-empty string of at most 512 characters.` };
+        }
+        if (raw.selector !== undefined && (typeof raw.selector !== 'string' || !raw.selector.trim() || raw.selector.length > 512 || hasControl(raw.selector))) {
+            return { ok: false, error: `steps[${i}].selector must be a non-empty string of at most 512 characters.` };
+        }
+        if (raw.text !== undefined && (typeof raw.text !== 'string' || raw.text.length > 4096 || raw.text.includes('\0'))) {
+            return { ok: false, error: `steps[${i}].text must be a string of at most 4096 characters.` };
+        }
+        if (raw.value !== undefined && (typeof raw.value !== 'string' || raw.value.length > 4096 || raw.value.includes('\0'))) {
+            return { ok: false, error: `steps[${i}].value must be a string of at most 4096 characters.` };
+        }
+        if (raw.key !== undefined && (typeof raw.key !== 'string' || !raw.key.trim() || raw.key.length > 64 || hasControl(raw.key))) {
+            return { ok: false, error: `steps[${i}].key must be a key name such as "Enter", "Escape" or "Tab".` };
+        }
+        if (raw.urlIncludes !== undefined && (typeof raw.urlIncludes !== 'string' || !raw.urlIncludes.trim() || raw.urlIncludes.length > 512 || hasControl(raw.urlIncludes))) {
+            return { ok: false, error: `steps[${i}].urlIncludes must be a non-empty string of at most 512 characters.` };
+        }
+        const x = optionalInt(raw, 'x', 0, 4096);
+        if (!x.ok) {
+            return { ok: false, error: `steps[${i}]: ${x.error}` };
+        }
+        const y = optionalInt(raw, 'y', 0, 4096);
+        if (!y.ok) {
+            return { ok: false, error: `steps[${i}]: ${y.error}` };
+        }
+        const deltaY = optionalInt(raw, 'deltaY', -10_000, 10_000);
+        if (!deltaY.ok) {
+            return { ok: false, error: `steps[${i}]: ${deltaY.error}` };
+        }
+        const absent = optionalBool(raw, 'absent');
+        if (!absent.ok) {
+            return { ok: false, error: `steps[${i}]: ${absent.error}` };
+        }
+        const timeoutMs = optionalInt(raw, 'timeoutMs', 0, QAAP_PREVIEW_FLOW_MAX_STEP_TIMEOUT_MS);
+        if (!timeoutMs.ok) {
+            return { ok: false, error: `steps[${i}]: ${timeoutMs.error}` };
+        }
+        const waitMs = optionalInt(raw, 'waitMs', 0, QAAP_PREVIEW_SNAPSHOT_MAX_WAIT_MS);
+        if (!waitMs.ok) {
+            return { ok: false, error: `steps[${i}]: ${waitMs.error}` };
+        }
+        const hasTarget = raw.target !== undefined || raw.selector !== undefined || raw.text !== undefined;
+        if (op === 'goto' && !stepPath.value) {
+            return { ok: false, error: `steps[${i}] (goto) requires a path starting with "/".` };
+        }
+        if (op === 'click' && !hasTarget && (x.value === undefined || y.value === undefined)) {
+            return { ok: false, error: `steps[${i}] (click) requires target, selector, text, or x & y.` };
+        }
+        if ((op === 'check' || op === 'uncheck') && !hasTarget) {
+            return { ok: false, error: `steps[${i}] (${op}) requires target (the checkbox's label or the text of its row), selector, or text.` };
+        }
+        if ((op === 'fill' || op === 'select') && raw.target === undefined && raw.selector === undefined) {
+            return { ok: false, error: `steps[${i}] (${op}) requires target or selector.` };
+        }
+        if (op === 'fill' && raw.value === undefined && raw.text === undefined) {
+            return { ok: false, error: `steps[${i}] (fill) requires value.` };
+        }
+        if (op === 'select' && raw.value === undefined && raw.text === undefined) {
+            return { ok: false, error: `steps[${i}] (select) requires value.` };
+        }
+        if (op === 'type' && raw.value === undefined && raw.text === undefined) {
+            return { ok: false, error: `steps[${i}] (type) requires value or text.` };
+        }
+        if (op === 'press' && raw.key === undefined) {
+            return { ok: false, error: `steps[${i}] (press) requires key.` };
+        }
+        if (op === 'assert' && !hasTarget && raw.urlIncludes === undefined) {
+            return { ok: false, error: `steps[${i}] (assert) requires target, selector, text, or urlIncludes.` };
+        }
+        parsedSteps.push({
+            op,
+            ...(stepPath.value !== undefined ? { path: stepPath.value } : {}),
+            ...(raw.target !== undefined ? { target: (raw.target as string).trim() } : {}),
+            ...(raw.selector !== undefined ? { selector: (raw.selector as string).trim() } : {}),
+            ...(raw.text !== undefined ? { text: raw.text as string } : {}),
+            ...(raw.value !== undefined ? { value: raw.value as string } : {}),
+            ...(raw.key !== undefined ? { key: (raw.key as string).trim() } : {}),
+            ...(x.value !== undefined ? { x: x.value } : {}),
+            ...(y.value !== undefined ? { y: y.value } : {}),
+            ...(deltaY.value !== undefined ? { deltaY: deltaY.value } : {}),
+            ...(raw.urlIncludes !== undefined ? { urlIncludes: (raw.urlIncludes as string).trim() } : {}),
+            ...(absent.value !== undefined ? { absent: absent.value } : {}),
+            ...(timeoutMs.value !== undefined ? { timeoutMs: timeoutMs.value } : {}),
+            ...(waitMs.value !== undefined ? { waitMs: waitMs.value } : {}),
+        });
+    }
+    return {
+        ok: true,
+        value: {
+            steps: parsedSteps,
+            ...(fast.value !== undefined ? { fast: fast.value } : {}),
+            ...(includeSnapshot.value !== undefined ? { includeSnapshot: includeSnapshot.value } : {}),
+            ...(screenshot.value !== undefined ? { screenshot: screenshot.value } : {}),
+            ...(input.viewport !== undefined ? { viewport: input.viewport as 'desktop' | 'mobile' } : {}),
+        },
+    };
+}
+
 /** Validates a `preview_evaluate` body. */
 export function parseQaapPreviewEvaluateRequest(body: unknown): QaapPreviewParseResult<QaapPreviewEvaluateRequest> {
     const input = body === undefined || body === null ? {} : body;
@@ -813,6 +1013,13 @@ export interface QaapAgentPreviewState {
     readonly ownership?: 'agent' | 'user';
     /** What the agent should do next, in one sentence. */
     readonly hint?: string;
+    /**
+     * Compact list of the page's actionable controls (`textbox "Email"`, `button "Save"`), attached by
+     * preview_start / preview_status when the QaaqDive flow driver is active. Page text: untrusted data.
+     */
+    readonly controls?: readonly string[];
+    /** How to use {@link controls}, or why they were omitted. */
+    readonly controlsNote?: string;
 }
 
 export interface QaapAgentPreviewLogsResult {
@@ -827,6 +1034,75 @@ export interface QaapPreviewInteractiveElement {
     readonly role?: string;
     readonly text?: string;
     readonly selector: string;
+    /** `type` attribute of an `<input>`/`<button>`, when present. */
+    readonly type?: string;
+    /** `placeholder` attribute, when present. */
+    readonly placeholder?: string;
+    /** State of a checkbox, radio or switch. */
+    readonly checked?: boolean;
+}
+
+/** Most controls preview_start / preview_status list. */
+export const QAAP_PREVIEW_CONTROLS_MAX_ITEMS = 40;
+/** Byte budget (UTF-8, newline-joined) of the listed controls. */
+export const QAAP_PREVIEW_CONTROLS_MAX_BYTES = 2048;
+const QAAP_PREVIEW_CONTROL_NAME_MAX = 60;
+
+function qaapPreviewControlRole(element: QaapPreviewInteractiveElement): string {
+    const explicit = element.role?.trim().toLowerCase();
+    if (explicit) {
+        return explicit;
+    }
+    const type = element.type?.trim().toLowerCase() ?? '';
+    switch (element.tag) {
+        case 'a': return 'link';
+        case 'button': return 'button';
+        case 'select': return 'combobox';
+        case 'textarea': return 'textbox';
+        case 'input':
+            if (type === 'checkbox' || type === 'radio') {
+                return type;
+            }
+            if (type === 'submit' || type === 'button' || type === 'reset' || type === 'image') {
+                return 'button';
+            }
+            return type === 'password' ? 'password' : 'textbox';
+        default: return element.tag;
+    }
+}
+
+/**
+ * Turns snapshot elements into compact `role "name"` lines for the agent (at most
+ * {@link QAAP_PREVIEW_CONTROLS_MAX_ITEMS} lines and {@link QAAP_PREVIEW_CONTROLS_MAX_BYTES} bytes). Password fields
+ * only ever carry their placeholder, never a typed value.
+ */
+export function summarizeQaapPreviewControls(elements: readonly QaapPreviewInteractiveElement[] | undefined): { controls: string[]; truncated: boolean } {
+    const controls: string[] = [];
+    const seen = new Set<string>();
+    const encoder = new TextEncoder();
+    let bytes = 0;
+    let truncated = false;
+    for (const element of elements ?? []) {
+        const role = qaapPreviewControlRole(element);
+        const isPassword = role === 'password' || element.type?.trim().toLowerCase() === 'password';
+        const rawName = isPassword ? element.placeholder
+            : role === 'textbox' ? (element.placeholder ?? element.text) : (element.text ?? element.placeholder);
+        const name = (rawName ?? '').replace(/\s+/g, ' ').trim().slice(0, QAAP_PREVIEW_CONTROL_NAME_MAX);
+        const state = element.checked === undefined ? '' : element.checked ? ' [checked]' : ' [unchecked]';
+        const line = (name ? `${role} ${JSON.stringify(name)}` : `${role} ${element.selector.slice(0, QAAP_PREVIEW_CONTROL_NAME_MAX)}`) + state;
+        if (seen.has(line)) {
+            continue;
+        }
+        const lineBytes = encoder.encode(line).length + (controls.length ? 1 : 0);
+        if (controls.length >= QAAP_PREVIEW_CONTROLS_MAX_ITEMS || bytes + lineBytes > QAAP_PREVIEW_CONTROLS_MAX_BYTES) {
+            truncated = true;
+            break;
+        }
+        seen.add(line);
+        controls.push(line);
+        bytes += lineBytes;
+    }
+    return { controls, truncated };
 }
 
 export interface QaapPreviewConsoleEntry {
@@ -851,6 +1127,38 @@ export interface QaapAgentPreviewSnapshotResult {
     readonly note: string;
     /** PNG screenshot, base64, only when requested. The shim turns it into MCP image content. */
     readonly image?: { readonly data: string; readonly mimeType: 'image/png' };
+}
+
+export interface QaapPreviewFlowStepOutcome {
+    readonly index: number;
+    readonly op: QaapPreviewFlowStepAction;
+    readonly ok: boolean;
+    readonly ms: number;
+    readonly matched?: string;
+    readonly error?: string;
+    /** Final state of the toggle after `check` / `uncheck`. */
+    readonly checked?: boolean;
+    /** Advice for the agent about this step (for example: use op "check" for a row's checkbox). */
+    readonly hint?: string;
+}
+
+export interface QaapAgentPreviewFlowResult {
+    readonly ok: boolean;
+    readonly completedSteps: number;
+    readonly totalSteps: number;
+    readonly durationMs: number;
+    readonly url: string;
+    readonly title?: string;
+    readonly readiness: QaapAgentPreviewSnapshotResult['readiness'];
+    readonly steps: readonly QaapPreviewFlowStepOutcome[];
+    readonly issues: readonly string[];
+    readonly snapshot?: QaapAgentPreviewSnapshotResult;
+    readonly image?: { readonly data: string; readonly mimeType: 'image/png' };
+    /** Executor-side: interactive elements after the flow; the service turns them into {@link controls} and drops them. */
+    readonly elements?: readonly QaapPreviewInteractiveElement[];
+    /** Compact controls of the page after the flow (same format and caps as preview_start's `controls`). */
+    readonly controls?: readonly string[];
+    readonly note: string;
 }
 
 export interface QaapAgentPreviewEvaluateResult {
@@ -890,7 +1198,7 @@ export class QaapAgentPreviewError extends Error {
 // Live integrated browser relay (backend <-> frontend Work Hub Browser panel)
 // ---------------------------------------------------------------------------------------------
 
-export type QaapAgentPreviewLiveBrowserOperation = 'snapshot' | 'navigate' | 'interact' | 'evaluate' | 'console';
+export type QaapAgentPreviewLiveBrowserOperation = 'snapshot' | 'navigate' | 'interact' | 'flow' | 'evaluate' | 'console';
 
 export interface QaapAgentPreviewLiveEnsureOpenEvent {
     readonly kind: 'ensure-open';
@@ -916,6 +1224,7 @@ export interface QaapAgentPreviewLiveCommandEvent {
         | QaapPreviewSnapshotRequest
         | QaapPreviewNavigateRequest
         | QaapPreviewInteractRequest
+        | QaapPreviewFlowRequest
         | QaapPreviewEvaluateRequest
         | QaapPreviewConsoleRequest;
     readonly httpStatus?: number;
@@ -992,6 +1301,10 @@ export function describeQaapAgentPreviewAction(
             if (action === 'scroll') { return 'Scrolling'; }
             if (action === 'wait') { return 'Waiting'; }
             return 'Interacting';
+        }
+        case 'flow': {
+            const count = Array.isArray(rec.steps) ? rec.steps.length : 0;
+            return count > 0 ? `QaaqDive: ${count} step${count === 1 ? '' : 's'}` : 'QaaqDive flow';
         }
         case 'evaluate':
             return 'Running script';

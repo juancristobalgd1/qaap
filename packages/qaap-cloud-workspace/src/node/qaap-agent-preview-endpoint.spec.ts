@@ -12,6 +12,7 @@ import { QaapToolGateTokenService } from './qaap-tool-gate-token-service';
 
 interface FakeTask {
     readonly cwd: string;
+    readonly state?: 'running' | 'cancelled';
     readonly readOnlyWorkspace?: boolean;
     readonly delegationRole?: 'parent' | 'child';
 }
@@ -92,7 +93,18 @@ describe('QaapAgentPreviewEndpoint', () => {
         const result = await endpoint.call('start', token, { script: 'start' });
         expect(result.status).to.equal(200);
         expect(endpoint.calls[0].caller).to.deep.include({ ownerLogin: 'alice', conversationId: 'conv-1', cwd: '/work/alice/app', canControl: true, ownership: 'agent' });
+        expect(endpoint.calls[0].caller.signal?.aborted).to.equal(false);
         expect(endpoint.calls[0].body).to.deep.equal({ script: 'start' });
+        endpoint.tokenService.revoke('task-1');
+        expect(endpoint.calls[0].caller.signal?.aborted).to.equal(true);
+        expect((await endpoint.call('start', token, { script: 'start' })).status).not.to.equal(200);
+        expect(endpoint.calls).to.have.length(1);
+    });
+
+    it('refuses late requests for a stopped task even if its grant was issued late', async () => {
+        const { endpoint, token } = setup({ cwd: '/work/alice/app', state: 'cancelled' });
+        expect((await endpoint.call('start', token, { script: 'start' })).status).to.equal(403);
+        expect(endpoint.calls).to.have.length(0);
     });
 
     it('lets an ownerless local task (desktop, no signed-in user) use its preview as the local login', async () => {

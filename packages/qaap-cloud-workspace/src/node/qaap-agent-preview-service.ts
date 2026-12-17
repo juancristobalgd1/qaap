@@ -20,6 +20,7 @@ import {
     type QaapAgentPreviewEvaluateResult,
     type QaapAgentPreviewFailure,
     type QaapAgentPreviewFailureKind,
+    type QaapAgentPreviewFlowResult,
     type QaapAgentPreviewLogsResult,
     type QaapAgentPreviewOperation,
     type QaapAgentPreviewSnapshotResult,
@@ -27,6 +28,7 @@ import {
     type QaapAgentPreviewStatus,
     type QaapPreviewConsoleRequest,
     type QaapPreviewEvaluateRequest,
+    type QaapPreviewFlowRequest,
     type QaapPreviewInteractRequest,
     type QaapPreviewLogsRequest,
     type QaapPreviewNavigateRequest,
@@ -34,6 +36,7 @@ import {
     type QaapPreviewStartRequest,
     type QaapPreviewStatusRequest,
     type QaapPreviewVersion,
+    summarizeQaapPreviewControls,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
 import { QAAP_IDENTITY_PREVIEW_PREFIX } from '@theia/qaap-shared-core/lib/common/qaap-dev-preview';
 import {
@@ -92,6 +95,7 @@ const LOG_TAIL_LINES = 60;
 
 /** Who calls, as derived from the authenticated token or session (never from the request body). */
 export interface QaapAgentPreviewCaller {
+    readonly signal?: AbortSignal;
     readonly ownerLogin: string;
     /** Conversation whose preview is addressed (a delegated child addresses its parent's). */
     readonly conversationId: string;
@@ -302,6 +306,7 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
         const key = this.keyOf(caller);
         const timeoutMs = (request.timeoutSec ?? QAAP_PREVIEW_START_DEFAULT_TIMEOUT_SEC) * 1000;
         const entry = await this.withLock(key, async () => {
+            caller.signal?.throwIfAborted();
             const plan = this.resolvePlan(caller.cwd, request);
             const current = this.entries.get(key);
             if (current && !request.restart && this.isLive(current) && current.plan.signature === plan.signature) {
@@ -317,16 +322,19 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
             if (current) {
                 await this.retire(current, 'restarted');
             }
+            caller.signal?.throwIfAborted();
             return this.launch(caller, plan);
         });
         let state = await this.awaitReadiness(entry, timeoutMs);
+        caller.signal?.throwIfAborted();
         if (state.status === 'failed' && entry.failure?.kind === 'port-foreign' && entry.port > 0) {
             state = await this.retryOnFreePort(caller, entry, timeoutMs);
         }
         if (state.status === 'ready' && caller.ownership === 'agent') {
             this.notifyLiveEnsureOpen(caller, entry, request.restart ? 'restart' : 'start', request, state.url);
         }
-        return state;
+        const latest = this.entries.get(key);
+        return this.withPageControls(caller, latest && latest.identity.previewId === state.previewId ? latest : entry, state);
     }
 
     /**
@@ -340,6 +348,7 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
         const heldBy = failed.failure?.message ?? '';
         const key = this.keyOf(caller);
         const retry = await this.withLock(key, async () => {
+            caller.signal?.throwIfAborted();
             if (this.entries.get(key) !== failed) {
                 // Something else (a stop, another start) took over meanwhile.
                 return undefined;
@@ -372,10 +381,75 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
         }
         entry.lastUseAt = this.now();
         if (entry.status === 'starting' && (request.waitSec ?? 0) > 0) {
-            return this.awaitReadiness(entry, (request.waitSec ?? 0) * 1000);
+            return this.withPageControls(caller, entry, await this.awaitReadiness(entry, (request.waitSec ?? 0) * 1000));
         }
         await this.refresh(entry);
-        return this.toState(entry);
+        return this.withPageControls(caller, entry, this.toState(entry));
+    }
+
+    /**
+     * Longest wait for the page-controls list on preview_start / preview_status; past it the list is omitted. Right
+     * after a start the Preview tab is still mounting, so the capture usually runs headless (~2.5 s measured locally).
+     */
+    protected readonly pageControlsBudgetMs: number = 3000;
+
+    /**
+     * When the QaaqDive flow driver is active and the preview is ready, attaches a compact list of the page's actionable
+     * controls so the agent can write its first preview_flow without reading source files. Reuses the driver's snapshot
+     * (live Preview tab, else headless); never delays the result past {@link pageControlsBudgetMs} and never fails it.
+     */
+    protected async withPageControls(
+        caller: QaapAgentPreviewCaller,
+        entry: QaapAgentPreviewEntry,
+        state: QaapAgentPreviewState,
+    ): Promise<QaapAgentPreviewState> {
+        if (state.status !== 'ready' || caller.ownership !== 'agent') {
+            return state;
+        }
+        let driver: QaapBrowserDriver;
+        try {
+            driver = this.resolveBrowserDriver(caller);
+        } catch {
+            return state;
+        }
+        if (!driver.supportsFlow) {
+            return state;
+        }
+        const omitted = (why: string): QaapAgentPreviewState => ({
+            ...state,
+            controlsNote: `Page controls ${why}; call preview_snapshot if you need them.`,
+        });
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+            const host = await this.previewEndpoint.resolveTargetHost(entry.port, entry.ownerLogin) ?? '127.0.0.1';
+            const baseUrl = `http://${host.includes(':') ? `[${host}]` : host}:${entry.port}/`;
+            const capture = driver.snapshot(this.browserDriverTargetFor(caller, entry, baseUrl), { path: '/' });
+            capture.catch(() => undefined);
+            const timeout = new Promise<undefined>(resolve => {
+                timer = setTimeout(() => resolve(undefined), this.pageControlsBudgetMs);
+            });
+            const snapshot = await Promise.race([capture, timeout]);
+            if (!snapshot) {
+                return omitted(`were not captured within ${(this.pageControlsBudgetMs / 1000).toFixed(1)} s`);
+            }
+            const { controls, truncated } = summarizeQaapPreviewControls(snapshot.elements);
+            if (!controls.length) {
+                return omitted('were not found on "/"');
+            }
+            return {
+                ...state,
+                controls,
+                controlsNote: `Actionable controls on "/"${truncated ? ' (truncated)' : ''}: in preview_flow target them by this visible`
+                    + ` text/label/placeholder; do not read source files to find selectors. ${QAAP_AGENT_PREVIEW_UNTRUSTED_NOTE}`,
+            };
+        } catch (error) {
+            const reason = (error instanceof Error ? error.message : String(error)).split('\n')[0].slice(0, 160);
+            return omitted(`could not be captured (${reason})`);
+        } finally {
+            if (timer) {
+                clearTimeout(timer);
+            }
+        }
     }
 
     logs(caller: QaapAgentPreviewCaller, request: QaapPreviewLogsRequest = {}): QaapAgentPreviewLogsResult {
@@ -401,6 +475,7 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
         this.assertControl(caller);
         const key = this.keyOf(caller);
         return this.withLock(key, async () => {
+            caller.signal?.throwIfAborted();
             const entry = this.entries.get(key);
             if (!entry) {
                 return { status: 'none', hint: 'No preview of this conversation is running.' };
@@ -441,6 +516,25 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
         const driver = this.resolveBrowserDriver(caller);
         const { entry, baseUrl } = await this.requireReadyPreviewForBrowser(caller);
         return driver.interact(this.browserDriverTargetFor(caller, entry, baseUrl), request);
+    }
+
+    async flow(caller: QaapAgentPreviewCaller, request: QaapPreviewFlowRequest): Promise<QaapAgentPreviewFlowResult> {
+        const driver = this.resolveBrowserDriver(caller);
+        if (!driver.supportsFlow || !driver.flow) {
+            throw new QaapAgentPreviewError(
+                'disabled',
+                'Instant multi-step flows require the QaaqDive plugin. Enable QaaqDive in Plugins.',
+            );
+        }
+        const { entry, baseUrl } = await this.requireReadyPreviewForBrowser(caller);
+        return this.withFlowControls(await driver.flow(this.browserDriverTargetFor(caller, entry, baseUrl), request));
+    }
+
+    /** Replaces the executor's raw post-flow elements with the compact `controls` list preview_start returns. */
+    protected withFlowControls(result: QaapAgentPreviewFlowResult): QaapAgentPreviewFlowResult {
+        const { elements, ...rest } = result;
+        const { controls } = summarizeQaapPreviewControls(elements ?? result.snapshot?.elements);
+        return controls.length ? { ...rest, controls } : rest;
     }
 
     async evaluate(caller: QaapAgentPreviewCaller, request: QaapPreviewEvaluateRequest): Promise<QaapAgentPreviewEvaluateResult> {
@@ -495,9 +589,11 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
         entry: QaapAgentPreviewEntry,
         baseUrl: string,
     ): QaapBrowserDriverTarget {
+        caller.signal?.throwIfAborted();
         const previewPath = this.previewPathFor(entry);
         const publicUrl = this.publicUrlFor(previewPath);
         return {
+            ...(caller.signal ? { signal: caller.signal } : {}),
             ownerLogin: caller.ownerLogin,
             conversationId: caller.conversationId,
             ownership: caller.ownership,
@@ -522,7 +618,7 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
         publicUrl?: string,
         subPath?: string,
     ): void {
-        if (!this.liveBroker?.hasClients(caller.ownerLogin)) {
+        if (caller.signal?.aborted || !this.liveBroker?.hasClients(caller.ownerLogin)) {
             return;
         }
         const previewPath = this.previewPathFor(entry);

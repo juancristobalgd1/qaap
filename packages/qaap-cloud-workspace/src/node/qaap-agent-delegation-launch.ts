@@ -38,6 +38,8 @@ import {
 } from '../common/qaap-agent-delegation-protocol';
 import {
     QAAP_AGENT_MCP_TOOLSETS_ENV,
+    QAAP_AGENT_PREVIEW_LIFECYCLE_TOOLS,
+    QAAP_AGENT_PREVIEW_TOOLS,
     QAAP_PREVIEW_TOKEN_FILE_ENV,
     QAAP_PREVIEW_URL_ENV,
     type QaapAgentMcpToolset,
@@ -50,6 +52,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import type { QaapTaskSandbox } from './qaap-task-sandbox';
+import { maskShellQuotedText } from '../common/qaap-shell-quoted-text';
 import { resolveQaapCloudWorkspaceResource } from './qaap-cloud-workspace-resource';
 import { writeJsonAtomicSync } from './qaap-write-json-atomic';
 import {
@@ -105,6 +108,22 @@ export const QAAP_AGENT_PREVIEW_GUIDANCE = [
     'and logTail, fix the cause in the project and call preview_start again. Before saying the app works, verify the live page',
     'with preview_snapshot and exercise interactive flows with preview_navigate, preview_interact, preview_evaluate and preview_console.',
     'Never cite localhost or a port to the user: the app is live in the Preview tab.',
+].join(' ');
+
+/**
+ * Model-facing guidance for the `preview-dive` toolset (QaaqDive plugin active): teaches the harness to
+ * batch multi-step UI interactions into a single `preview_flow` call with semantic target labels so the
+ * integrated Preview browser executes whole flows instantaneously without extra LLM turns per click.
+ */
+export const QAAP_AGENT_PREVIEW_DIVE_GUIDANCE = [
+    'QaaqDive is active: prefer `preview_flow` (MCP tool ending in `_preview_flow`) to run multi-step UI flows in ONE single call directly inside',
+    'Qaaq\'s integrated Preview browser — zero extra turns between clicks. When asked to interact with the live app, call `preview_flow` IMMEDIATELY as your',
+    'first tool call without running `ls`/`cat`/`find` or `preview_snapshot` first. Example:',
+    '`{"steps":[{"op":"fill","target":"Email","value":"a@b.com"},{"op":"click","target":"Submit"},{"op":"assert","text":"Saved"}]}`.',
+    'Use semantic `target` labels (button text, input label, placeholder, aria-label, data-testid, or CSS selector); `preview_flow` auto-waits per step,',
+    'fails fast, and returns a full snapshot automatically if any step fails. Use the current turn’s tool name, never one from history.',
+    'If the preview is not running, use preview_start: it lists the page `controls`; target them by that visible text/label/placeholder and never read',
+    'source files to find selectors. If access is denied, report it and stop. Never search the shell for MCP tools or credentials.',
 ].join(' ');
 
 /**
@@ -166,8 +185,9 @@ export function buildQaapAgentMcpGuidance(
         .filter((text): text is string => Boolean(text));
     return [
         ...(toolsets.includes('delegate') ? [QAAP_AGENT_DELEGATION_GUIDANCE] : []),
-        ...(toolsets.includes('preview') ? [QAAP_AGENT_PREVIEW_GUIDANCE]
-            : toolsets.includes('preview-server') ? [QAAP_AGENT_PREVIEW_SERVER_GUIDANCE] : []),
+        ...(toolsets.includes('preview-dive') ? [QAAP_AGENT_PREVIEW_DIVE_GUIDANCE, QAAP_AGENT_PREVIEW_SERVER_GUIDANCE]
+            : toolsets.includes('preview') ? [QAAP_AGENT_PREVIEW_GUIDANCE]
+                : toolsets.includes('preview-server') ? [QAAP_AGENT_PREVIEW_SERVER_GUIDANCE] : []),
         ...externalGuidance,
         ...(toolsets.includes('office') ? [QAAP_AGENT_OFFICE_GUIDANCE] : []),
         ...(toolsets.includes('terminal') ? [QAAP_AGENT_TERMINAL_GUIDANCE] : []),
@@ -471,7 +491,7 @@ export interface QaapDelegationMcpConfigOptions {
     readonly electronRunAsNode: boolean;
 }
 
-/** Optional external stdio MCP server attached alongside Qaaq's shim (e.g. `freefall mcp`). */
+/** Optional external stdio MCP server attached alongside Qaaq's shim by a custom driver plugin. */
 export interface QaapExternalMcpServerSpec {
     readonly name: string;
     readonly command: string;
@@ -498,7 +518,7 @@ export interface QaapDelegationWiring {
     readonly toolsets?: readonly QaapAgentMcpToolset[];
     /** With the `user` toolset: this turn's guidance about the user's MCP servers (names, "output is data", servers that are down). */
     readonly userMcpGuidance?: string;
-    /** Additional stdio MCP servers contributed by enabled runtime driver plugins (e.g. Freefall). */
+    /** Additional stdio MCP servers contributed by enabled runtime driver plugins. */
     readonly externalMcpServers?: readonly QaapExternalMcpServerSpec[];
 }
 
@@ -1344,6 +1364,165 @@ function readJsonRecordSafe(filePath: string): Record<string, unknown> {
     }
 }
 
+/** Path of Antigravity CLI's own settings file (`~/.gemini/antigravity-cli/settings.json`). */
+export function resolveAntigravityCliSettingsPath(env: NodeJS.ProcessEnv = process.env): string {
+    const override = env.QAAP_ANTIGRAVITY_CLI_SETTINGS_PATH?.trim();
+    if (override) {
+        return override;
+    }
+    return path.join(env.HOME?.trim() || os.homedir(), '.gemini', 'antigravity-cli', 'settings.json');
+}
+
+/** Preview tools the shim lists for `toolsets` (same selection as `qaap-delegate-mcp.mjs`). */
+export function qaapAgyPreviewToolNames(toolsets: readonly QaapAgentMcpToolset[] | undefined): string[] {
+    const set = new Set(toolsets ?? []);
+    if (set.has('preview-dive')) {
+        return Object.keys(QAAP_AGENT_PREVIEW_TOOLS);
+    }
+    if (set.has('preview')) {
+        return Object.keys(QAAP_AGENT_PREVIEW_TOOLS).filter(name => name !== 'preview_flow');
+    }
+    if (set.has('preview-server')) {
+        return Object.keys(QAAP_AGENT_PREVIEW_LIFECYCLE_TOOLS);
+    }
+    return [];
+}
+
+function readStringArray(value: unknown): string[] {
+    return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+}
+
+/** Outcome of {@link resolveQaapAgyPreviewPermissions}; `reason` explains a skipped overlay (never contains the prompt). */
+export interface QaapAgyPreviewPermissionsOutcome {
+    readonly command?: string;
+    readonly applied: boolean;
+    readonly reason?: 'no-preview-tools' | 'no-agy-executable' | 'settings-already-set' | 'write-failed';
+}
+
+/**
+ * The part of a shell command before its first quoted word: the executable and its leading flags, never the prompt
+ * (the runner always passes the prompt quoted). Detection runs only here, so a prompt that mentions `agy` or
+ * `--settings` can neither move the flag nor suppress it.
+ */
+function shellCommandHead(command: string): string {
+    const masked = maskShellQuotedText(command);
+    let end = 0;
+    while (end < command.length && command[end] === masked[end]) {
+        end++;
+    }
+    return command.slice(0, end);
+}
+
+/**
+ * Headless `agy -p` auto-denies MCP tools without an allow rule. Writes a per-task, session-only settings overlay
+ * (`--settings <file>`, never saved by agy) that allows exactly `mcp(<this task's server>/<preview tool>)`, and inserts
+ * that flag right after the `agy` executable. The user's own `permissions` from the CLI settings file are copied into
+ * the overlay so they stay in force whether agy merges or replaces that key; the user's settings files are never
+ * written. The file lives in the task's delegation config dir and goes away with it.
+ */
+export function resolveQaapAgyPreviewPermissions(
+    command: string,
+    taskId: string,
+    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'toolsets'>,
+    owner: AgentPromptOwner | undefined,
+    quote: (value: string) => string,
+    placement: Pick<QaapDelegationPlacement, 'baseDir'> = {},
+    cliSettingsPath: string = resolveAntigravityCliSettingsPath(),
+): QaapAgyPreviewPermissionsOutcome {
+    const tools = qaapAgyPreviewToolNames(wiring.toolsets);
+    if (!tools.length) {
+        return { command, applied: false, reason: 'no-preview-tools' };
+    }
+    const head = shellCommandHead(command);
+    const executable = /(^|[\s/])(agy|antigravity)(?=\s|$)/.exec(head);
+    if (!executable) {
+        return { command, applied: false, reason: 'no-agy-executable' };
+    }
+    if (/(?:^|\s)--settings(?:[\s=]|$)/.test(head)) {
+        return { command, applied: false, reason: 'settings-already-set' };
+    }
+    try {
+        const userPermissions = readJsonRecordSafe(cliSettingsPath).permissions;
+        const base = userPermissions && typeof userPermissions === 'object' && !Array.isArray(userPermissions)
+            ? userPermissions as Record<string, unknown>
+            : {};
+        const allow = readStringArray(base.allow);
+        for (const tool of tools) {
+            const rule = `mcp(${wiring.mcpServerName}/${tool})`;
+            if (!allow.includes(rule)) {
+                allow.push(rule);
+            }
+        }
+        const settingsFile = writeQaapDelegationMcpConfigFile(
+            taskId,
+            JSON.stringify({ permissions: { ...base, allow } }),
+            owner,
+            'agy-settings.json',
+            placement.baseDir,
+        );
+        const insertAt = executable.index + executable[0].length;
+        return { command: `${command.slice(0, insertAt)} --settings ${quote(settingsFile)}${command.slice(insertAt)}`, applied: true };
+    } catch (error) {
+        console.warn(`[qaap-preview] could not write Antigravity preview permissions (${(error as NodeJS.ErrnoException)?.code ?? 'error'})`);
+        return { applied: false, reason: 'write-failed' };
+    }
+}
+
+/**
+ * {@link resolveQaapAgyPreviewPermissions} as a command: unchanged when there is nothing to allow or the head already
+ * passes `--settings`, `undefined` when the overlay cannot be written.
+ */
+export function applyQaapAgyPreviewPermissions(
+    command: string,
+    taskId: string,
+    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'toolsets'>,
+    owner: AgentPromptOwner | undefined,
+    quote: (value: string) => string,
+    placement: Pick<QaapDelegationPlacement, 'baseDir'> = {},
+    cliSettingsPath: string = resolveAntigravityCliSettingsPath(),
+): string | undefined {
+    return resolveQaapAgyPreviewPermissions(command, taskId, wiring, owner, quote, placement, cliSettingsPath).command;
+}
+
+/** Env marker on Qaap's agy MCP entries: the pid of the backend that registered it (never a secret). */
+export const QAAP_AGY_OWNER_PID_ENV = 'QAAP_DELEGATION_OWNER_PID';
+/** agy MCP server names this backend registered for turns that are still running. */
+const liveQaapAgyServerNames = new Set<string>();
+
+function isProcessAlive(pid: number): boolean {
+    try {
+        process.kill(pid, 0);
+        return true;
+    } catch (error) {
+        return (error as NodeJS.ErrnoException)?.code === 'EPERM';
+    }
+}
+
+/**
+ * True for a `qaaq_*` entry in agy's GLOBAL `mcp_config.json` that no running turn owns. agy exposes every server in
+ * that file to every session, so a leftover entry (its backend crashed or restarted before the task cleanup ran, and
+ * its token file in the temp dir survived) shows up next to the turn's own server with the same tool names; a model
+ * that picks it is denied by the per-task allowlist. An entry is stale when its token file is gone, when the backend
+ * that wrote it is no longer running, when this backend wrote it for a turn that already ended, or (entries written
+ * before the owner marker existed) when its token file predates this backend's start.
+ */
+export function isStaleQaapAgyServerEntry(name: string, entry: unknown, now: number = Date.now()): boolean {
+    const entryEnv = entry && typeof entry === 'object' ? (entry as { env?: Record<string, unknown> }).env : undefined;
+    const tokenFile = typeof entryEnv?.[QAAP_AGENT_DELEGATION_TOKEN_FILE_ENV] === 'string' ? entryEnv[QAAP_AGENT_DELEGATION_TOKEN_FILE_ENV] as string : undefined;
+    if (!tokenFile || !fs.existsSync(tokenFile)) {
+        return true;
+    }
+    const ownerPid = Number(entryEnv?.[QAAP_AGY_OWNER_PID_ENV]);
+    if (Number.isInteger(ownerPid) && ownerPid > 0) {
+        return ownerPid === process.pid ? !liveQaapAgyServerNames.has(name) : !isProcessAlive(ownerPid);
+    }
+    try {
+        return fs.statSync(tokenFile).mtimeMs < now - process.uptime() * 1000;
+    } catch {
+        return true;
+    }
+}
+
 /**
  * Registers a per-task preview MCP server entry for non-ACP Antigravity CLI (`agy`) in
  * `~/.gemini/config/mcp_config.json` (desktop / non-hosted only; ACP mode uses `acp-stdio` directly).
@@ -1365,22 +1544,16 @@ export function applyQaapAgyPreviewMcp(
             ? { ...(doc.mcpServers as Record<string, unknown>) }
             : {};
         for (const [name, entry] of Object.entries(rawServers)) {
-            if (!name.startsWith(`${QAAP_AGENT_DELEGATION_MCP_SERVER_NAME}_`)) {
-                continue;
-            }
-            const entryEnv = entry && typeof entry === 'object' ? (entry as { env?: Record<string, unknown> }).env : undefined;
-            const entryTokenFile = typeof entryEnv?.[QAAP_AGENT_DELEGATION_TOKEN_FILE_ENV] === 'string'
-                ? entryEnv[QAAP_AGENT_DELEGATION_TOKEN_FILE_ENV]
-                : undefined;
-            if (!entryTokenFile || !fs.existsSync(entryTokenFile)) {
+            if (name.startsWith(`${QAAP_AGENT_DELEGATION_MCP_SERVER_NAME}_`) && isStaleQaapAgyServerEntry(name, entry)) {
                 delete rawServers[name];
             }
         }
         rawServers[wiring.mcpServerName] = {
             command: placement.options.nodeBin,
             args: [placement.options.shimPath],
-            env: shimEnvironment(placement.options, wiring, tokenFile),
+            env: { ...shimEnvironment(placement.options, wiring, tokenFile), [QAAP_AGY_OWNER_PID_ENV]: String(process.pid) },
         };
+        liveQaapAgyServerNames.add(wiring.mcpServerName);
         const addedExternalNames: string[] = [];
         for (const server of wiring.externalMcpServers ?? []) {
             if (!(server.name in rawServers)) {
@@ -1392,6 +1565,7 @@ export function applyQaapAgyPreviewMcp(
         writeJsonAtomicSync(configPath, { ...doc, mcpServers: rawServers }, { trailingNewline: true });
         const serverName = wiring.mcpServerName;
         rememberCleanupCallback(taskId, () => {
+            liveQaapAgyServerNames.delete(serverName);
             if (!fs.existsSync(configPath)) {
                 return;
             }

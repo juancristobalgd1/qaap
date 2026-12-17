@@ -434,9 +434,15 @@ export class QaapAgentTaskEndpoint implements BackendApplicationContribution {
 
     /** Capture the port the backend is listening on so spawned agents can call back via HTTP. */
     onStart(server: http.Server | https.Server): void {
-        const address = server.address();
-        if (address && typeof address === 'object') {
-            this.runner.bindHelperApiUrl(address.port);
+        const bindPort = (): void => {
+            const address = server.address();
+            if (address && typeof address === 'object') {
+                this.runner.bindHelperApiUrl(address.port);
+            }
+        };
+        bindPort();
+        if (!server.listening) {
+            server.once('listening', bindPort);
         }
         this.attachWebSocketServer(server);
     }

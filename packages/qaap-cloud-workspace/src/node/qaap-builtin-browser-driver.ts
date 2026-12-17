@@ -10,11 +10,13 @@ import {
     describeQaapAgentPreviewAction,
     type QaapAgentPreviewConsoleResult,
     type QaapAgentPreviewEvaluateResult,
+    type QaapAgentPreviewFlowResult,
     type QaapAgentPreviewLiveBrowserOperation,
     type QaapAgentPreviewOperation,
     type QaapAgentPreviewSnapshotResult,
     type QaapPreviewConsoleRequest,
     type QaapPreviewEvaluateRequest,
+    type QaapPreviewFlowRequest,
     type QaapPreviewInteractRequest,
     type QaapPreviewNavigateRequest,
     type QaapPreviewSnapshotRequest,
@@ -31,10 +33,11 @@ import { QaapPreviewPageInspector } from './qaap-preview-page-inspector';
 @injectable()
 export class QaapBuiltinBrowserDriver implements QaapBrowserDriver {
 
-    readonly id = 'qaaq-browser';
-    readonly pluginId = QAAP_BROWSER_PLUGIN_ID;
-    readonly defaultEnabled = true;
-    readonly priority = 0;
+    readonly id: string = 'qaaq-browser';
+    readonly pluginId: string = QAAP_BROWSER_PLUGIN_ID;
+    readonly defaultEnabled: boolean = true;
+    readonly priority: number = 0;
+    readonly supportsFlow: boolean = false;
 
     @inject(QaapPreviewPageInspector)
     protected readonly inspector: QaapPreviewPageInspector;
@@ -52,7 +55,7 @@ export class QaapBuiltinBrowserDriver implements QaapBrowserDriver {
         }
         const url = `${target.baseUrl.replace(/\/+$/, '')}${request.path ?? '/'}`;
         try {
-            return await this.inspector.snapshot(url, request, target.httpStatus);
+            return await this.inspector.snapshot(url, request, target.httpStatus, target.signal);
         } catch (error) {
             throw new QaapAgentPreviewError('internal',
                 `Qaap could not load the page in its headless browser: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`);
@@ -68,7 +71,7 @@ export class QaapBuiltinBrowserDriver implements QaapBrowserDriver {
             this.notifyLiveEnsureOpen(target, 'navigate', request, request.path);
         }
         try {
-            return await this.inspector.navigate(target.entryKey, target.baseUrl, request, target.httpStatus);
+            return await this.inspector.navigate(target.entryKey, target.baseUrl, request, target.httpStatus, target.signal);
         } catch (error) {
             throw new QaapAgentPreviewError('internal',
                 `Qaap could not navigate the preview browser: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`);
@@ -84,10 +87,30 @@ export class QaapBuiltinBrowserDriver implements QaapBrowserDriver {
             this.notifyLiveEnsureOpen(target, 'interact', request);
         }
         try {
-            return await this.inspector.interact(target.entryKey, target.baseUrl, request, target.httpStatus);
+            return await this.inspector.interact(target.entryKey, target.baseUrl, request, target.httpStatus, target.signal);
         } catch (error) {
             throw new QaapAgentPreviewError('internal',
                 `Qaap could not perform browser interaction (${request.action}): ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`);
+        }
+    }
+
+    async flow(target: QaapBrowserDriverTarget, request: QaapPreviewFlowRequest): Promise<QaapAgentPreviewFlowResult> {
+        // Include mounting, each auto-wait, explicit delays and cursor motion. The protocol bounds all three.
+        const liveTimeout = request.steps.reduce((budget, step) =>
+            budget + (step.timeoutMs ?? (step.op === 'goto' ? 8000 : 2500)) + (step.waitMs ?? 300) + 1000, 15_000);
+        const live = await this.tryLiveBrowserCommand<QaapAgentPreviewFlowResult>(target, 'flow', request, liveTimeout);
+        if (live) {
+            return live;
+        }
+        const initialGotoPath = request.steps[0]?.op === 'goto' ? request.steps[0].path : undefined;
+        if (target.ownership === 'agent') {
+            this.notifyLiveEnsureOpen(target, 'flow', request, initialGotoPath);
+        }
+        try {
+            return await this.inspector.flow(target.entryKey, target.baseUrl, request, target.httpStatus, target.signal);
+        } catch (error) {
+            throw new QaapAgentPreviewError('internal',
+                `Qaap could not run preview flow: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`);
         }
     }
 
@@ -98,7 +121,7 @@ export class QaapBuiltinBrowserDriver implements QaapBrowserDriver {
             return live;
         }
         try {
-            return await this.inspector.evaluate(target.entryKey, target.baseUrl, request);
+            return await this.inspector.evaluate(target.entryKey, target.baseUrl, request, target.signal);
         } catch (error) {
             throw new QaapAgentPreviewError('internal',
                 `Qaap could not evaluate JavaScript in the preview browser: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`);
@@ -125,6 +148,7 @@ export class QaapBuiltinBrowserDriver implements QaapBrowserDriver {
         request?: unknown,
         subPath?: string,
     ): void {
+        target.signal?.throwIfAborted();
         if (!this.liveBroker?.hasClients(target.ownerLogin)) {
             return;
         }
@@ -146,10 +170,12 @@ export class QaapBuiltinBrowserDriver implements QaapBrowserDriver {
             | QaapPreviewSnapshotRequest
             | QaapPreviewNavigateRequest
             | QaapPreviewInteractRequest
+            | QaapPreviewFlowRequest
             | QaapPreviewEvaluateRequest
             | QaapPreviewConsoleRequest,
         timeoutMs?: number,
     ): Promise<T | undefined> {
+        target.signal?.throwIfAborted();
         if (!this.liveBroker?.hasClients(target.ownerLogin)) {
             return undefined;
         }
@@ -166,7 +192,9 @@ export class QaapBuiltinBrowserDriver implements QaapBrowserDriver {
                 actionLabel: describeQaapAgentPreviewAction(operation, request),
             },
             timeoutMs,
+            target.signal,
         );
+        target.signal?.throwIfAborted();
         if (!outcome) {
             return undefined;
         }

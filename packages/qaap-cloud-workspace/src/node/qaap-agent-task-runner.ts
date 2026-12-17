@@ -2733,9 +2733,10 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
             this.noteUserMcpSkipped(task.id, 'no-sandbox-shared-root');
         }
         const wantsPreviewBrowser = wantsPreview && this.agentBrowserDriverEnabled(task.ownerLogin);
+        const wantsPreviewFlow = wantsPreviewBrowser && this.agentBrowserFlowEnabled(task.ownerLogin);
         const toolsets: QaapAgentMcpToolset[] = [
             ...(wantsDelegate ? ['delegate' as const] : []),
-            ...(wantsPreview ? [wantsPreviewBrowser ? 'preview' as const : 'preview-server' as const] : []),
+            ...(wantsPreview ? [wantsPreviewFlow ? 'preview-dive' as const : wantsPreviewBrowser ? 'preview' as const : 'preview-server' as const] : []),
             ...(wantsOffice ? ['office' as const] : []),
             ...(wantsTerminal ? ['terminal' as const] : []),
             ...(wantsAutomations ? ['automations' as const] : []),
@@ -2758,8 +2759,10 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
             return skip('no-gate-token');
         }
         const origin = this.resolveAgentReachableOrigin(task.cwd);
-        // The `user` toolset's token scope is `mcp`; `preview-server` shares the `preview` token scope.
-        const scopes = toolsets.map(toolset => toolset === 'user' ? 'mcp' as const : toolset === 'preview-server' ? 'preview' as const : toolset);
+        // The `user` toolset's token scope is `mcp`; `preview-server` and `preview-dive` share the `preview` token scope.
+        const scopes = toolsets.map(toolset => toolset === 'user'
+            ? 'mcp' as const
+            : (toolset === 'preview-server' || toolset === 'preview-dive') ? 'preview' as const : toolset);
         const issued = origin ? this.toolGateTokens.issueAgentMcp(task.id, task.ownerLogin, task.cwd, scopes, 0) : undefined;
         if (!origin || !issued) {
             return skip(origin ? 'no-token-issued' : 'no-reachable-origin');
@@ -2774,7 +2777,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
             env.MCP_TOOL_TIMEOUT = String(QAAP_DELEGATION_MCP_TOOL_TIMEOUT_MS);
         }
         // `toolsets` is omitted for a delegation-only turn so its shim config stays exactly as before.
-        const wiringToolsets = toolsets.includes('preview') || toolsets.includes('preview-server') || toolsets.includes('office') || toolsets.includes('terminal') || toolsets.includes('user') || toolsets.includes('automations') ? { toolsets } : {};
+        const wiringToolsets = toolsets.includes('preview') || toolsets.includes('preview-dive') || toolsets.includes('preview-server') || toolsets.includes('office') || toolsets.includes('terminal') || toolsets.includes('user') || toolsets.includes('automations') ? { toolsets } : {};
         const userMcpGuidance = wantsUser ? this.userMcpAgent?.guidance(task.id) : undefined;
         const externalBrowserMcp = wantsPreview ? this.browserDrivers?.resolveExternalMcpServer(task.ownerLogin) : undefined;
         return {
@@ -2944,6 +2947,14 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
      */
     agentBrowserDriverEnabled(ownerLogin: string | undefined): boolean {
         return this.browserDrivers ? this.browserDrivers.usesBuiltinPreviewBrowserTools(ownerLogin) : true;
+    }
+
+    /**
+     * Whether the active browser-driver plugin supports instant `preview_flow` chains (QaaqDive).
+     * @internal Used by the extracted qaap-agent-task-runner-* modules.
+     */
+    agentBrowserFlowEnabled(ownerLogin: string | undefined): boolean {
+        return this.browserDrivers ? this.browserDrivers.supportsFlow(ownerLogin) : false;
     }
 
     /**

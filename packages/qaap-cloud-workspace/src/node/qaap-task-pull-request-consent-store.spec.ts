@@ -29,6 +29,20 @@ describe('QaapTaskPullRequestConsentStore', () => {
         fs.rmSync(dir, { recursive: true, force: true });
     });
 
+    it('limits a composer grant to one user, task and repository, even across a restart', () => {
+        const file = path.join(dir, 'consent.sqlite');
+        const store = new SpecConsentStore(file);
+        store.allowTask('Alice', 'Acme', 'Demo', 'task1');
+        store.close();
+        const reopened = new SpecConsentStore(file);
+        expect(reopened.isAllowed('alice', 'acme', 'demo', 'task1')).to.equal(true);
+        expect(reopened.isAllowed('alice', 'acme', 'demo')).to.equal(false);
+        expect(reopened.isAllowed('alice', 'acme', 'demo', 'task2')).to.equal(false);
+        expect(reopened.isAllowed('alice', 'acme', 'other', 'task1')).to.equal(false);
+        expect(reopened.isAllowed('bob', 'acme', 'demo', 'task1')).to.equal(false);
+        reopened.close();
+    });
+
     it('records one consent per user and repository and survives a new instance', () => {
         const file = path.join(dir, 'nested', 'consent.sqlite');
         const store = new SpecConsentStore(file);

@@ -280,6 +280,7 @@ export interface QaapConversationCheckpoint {
     readonly ref: string;
     readonly capturedAt: number;
     readonly added?: number;
+    readonly fileSummary?: import('@theia/qaap-shared-core/lib/common/qaap-turn-diff-stats').QaapTurnFileSummary;
     readonly removed?: number;
     /**
      * Set on the undo snapshot taken before a restore/rewind: the checkpoint commit that restore

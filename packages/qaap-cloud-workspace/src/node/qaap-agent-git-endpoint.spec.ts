@@ -165,11 +165,13 @@ describe('QaapAgentGitEndpoint', () => {
         gitToken: string;
         gateToken: string;
         linkedPrs: unknown[];
+        watches: unknown[];
     } {
         const tokens = new QaapToolGateTokenService();
         const gitToken = tokens.issueAgentGit('t1', 'alice', '/repos/users/alice/octo/demo');
         const gateToken = tokens.issue('t1', 'alice', '/repos/users/alice/octo/demo');
         const linkedPrs: unknown[] = [];
+        const watches: unknown[] = [];
         const endpoint = new TestableAgentGitEndpoint();
         Object.assign(endpoint, {
             tokens,
@@ -178,7 +180,11 @@ describe('QaapAgentGitEndpoint', () => {
                     ? { id: 't1', cwd: '/repos/users/alice/octo/demo', ownerLogin: 'alice', readOnlyWorkspace: options.readOnly === true }
                     : undefined,
                 taskToConversation: new Map([['t1', { conversationId: 'conv-1' }]]),
-                update: (_id: string, patch: { linkedPullRequest?: unknown }) => { linkedPrs.push(patch.linkedPullRequest); },
+                update: (id: string, patch: { linkedPullRequest?: unknown }) => {
+                    linkedPrs.push(patch.linkedPullRequest);
+                    return { id, ...patch };
+                },
+                recordPullRequestWatch: (_id: string, watch: unknown) => watches.push(watch),
             },
             hostedPush: {
                 push: async (req: QaapHostedGitPushRequest) => { endpoint.pushed.push(req); },
@@ -192,7 +198,7 @@ describe('QaapAgentGitEndpoint', () => {
             },
             sessions: undefined,
         });
-        return { endpoint, tokens, gitToken, gateToken, linkedPrs };
+        return { endpoint, tokens, gitToken, gateToken, linkedPrs, watches };
     }
 
     it('pushes a feature branch through QaapHostedGitPush with force=false and never exposes the GitHub token', async () => {
@@ -261,7 +267,7 @@ describe('QaapAgentGitEndpoint', () => {
     });
 
     it('pushes and creates a pull request in one call and links it to the conversation', async () => {
-        const { endpoint, gitToken, linkedPrs } = createHarness();
+        const { endpoint, gitToken, linkedPrs, watches } = createHarness();
         const response = makeRes();
         await endpoint.callPr(makeReq(gitToken, { title: 'Add E2E test', body: 'Details', draft: true }), response.res);
         expect(response.statusCode).to.equal(200);
@@ -288,6 +294,8 @@ describe('QaapAgentGitEndpoint', () => {
             draft: true,
         });
         expect(linkedPrs).to.have.length(1);
+        expect(watches).to.have.length(1);
+        expect(watches[0]).to.include({ mode: 'notify', state: 'watching', number: 42 });
     });
 
     it('falls back to the local clone\'s default branch when GitHub metadata is unavailable', async () => {

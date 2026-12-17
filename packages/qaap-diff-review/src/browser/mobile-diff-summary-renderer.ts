@@ -175,7 +175,7 @@ export function createMobileDiffSummaryElement(
             const name = document.createElement('span');
             name.className = 'theia-mobile-diff-summary-file-name';
             name.textContent = file.name;
-            name.title = file.name;
+            name.title = file.path ?? file.name;
             main.append(fileIcon, name);
             row.append(main);
 
@@ -275,10 +275,10 @@ export function createMobileDiffSummaryElement(
             }
             fileList.append(row);
         }
-        if (files.length > 6) {
+        if (fileCount > 6) {
             const more = document.createElement('div');
             more.className = 'theia-mobile-diff-summary-more';
-            more.textContent = `+${files.length - 6} more`;
+            more.textContent = nls.localize('qaap/mobileProjects/turnMoreFiles', '+{0} more', String(fileCount - 6));
             fileList.append(more);
         }
         summary.append(fileList);

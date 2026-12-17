@@ -63,10 +63,10 @@ export interface QaapTaskPullRequestDivergence {
 }
 
 /** POST body of `/agent-conversations/:id/task-pull-request/consent`. */
-export interface QaapTaskPullRequestConsentRequest {
-    /** `true`: allow Qaap to open PRs on this repository from now on. `false` ("Not now"): turn it off for this conversation. */
-    readonly allow: boolean;
-}
+export type QaapTaskPullRequestConsentRequest =
+    | { readonly allow: boolean; readonly allowTask?: never; readonly taskRepository?: never }
+    // A separate field makes older servers reject task-only grants instead of allowing the entire repo.
+    | { readonly allowTask: boolean; readonly taskRepository: string; readonly allow?: never };
 
 /** True when the task pull request needs the human: red, awaiting consent, sign-in, or a failed update. */
 export function taskPullRequestNeedsAttention(pr: QaapTaskPullRequest | undefined): boolean {

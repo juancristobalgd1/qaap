@@ -11,7 +11,7 @@ import {
     type QaapAgentMessageDTO,
     type QaapMessageDeliveryMode,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
-import { syncTaskPullRequestConsentBanner } from './qaap-task-pr-consent-banner';
+import { resolveTaskPullRequestConsentAction, type TaskPullRequestConsentMenuAction } from './qaap-task-pr-consent-banner';
 import { applyQaapCloudHandoffComposerReadOnly, syncQaapCloudHandoffBanner } from './qaap-cloud-handoff-banner';
 import { isAgentsHubIdleConversationSummary } from '@theia/qaap-shared-core/lib/common/qaap-agents-hub-landing';
 import {
@@ -200,33 +200,47 @@ export function syncComposerActivityFingerprintExtracted(ctx: MobileProjectsTran
     ctx.lastComposerChangesPillFingerprint = buildStickyComposerChangesPillFingerprint(options);
 }
 
+type TranscriptTaskPrState = Pick<QaapAgentConversationDTO, 'id' | 'taskPullRequest' | 'taskPullRequestEnabled' | 'linkedPullRequest'>;
+
+/** Newest task-PR state seen per composer context (a live update can land before the transcript stores it). */
+const latestTaskPrStateByContext = new WeakMap<object, TranscriptTaskPrState>();
+/** Last `<conversation>#<consent key>` the activity stack was refreshed for. */
+const lastTaskPrConsentKeyByContext = new WeakMap<object, string>();
+
 /**
- * Shows the task pull request's "allow Qaap to open PRs on …?" question with its answers above the composer
- * while it waits (see {@link syncTaskPullRequestConsentBanner}); removes it once answered.
+ * "Create PR & watch CI" for the Changes menu while the task pull request waits for the owner's consent
+ * (see {@link resolveTaskPullRequestConsentAction}); `undefined` once answered or when there is nothing to ask.
  */
-export function syncTranscriptTaskPrConsentBannerExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext,
-    latest?: Pick<QaapAgentConversationDTO, 'id' | 'taskPullRequest' | 'taskPullRequestEnabled'>,): void {
-    const host = ctx.host.transcriptComposerHost;
+export function resolveTranscriptTaskPrConsentExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext,
+    latest?: TranscriptTaskPrState,): TaskPullRequestConsentMenuAction | undefined {
     const mounted = ctx.host.transcriptComposerSummary;
-    const anchor = host?.querySelector<HTMLElement>('.theia-mobile-projects-sticky-composer-column');
-    if (!host?.isConnected || !mounted || !anchor) {
-        return;
+    if (!mounted) {
+        return undefined;
     }
+    if (latest?.id === mounted.id) {
+        latestTaskPrStateByContext.set(ctx, latest);
+    }
+    const remembered = latestTaskPrStateByContext.get(ctx);
+    const lastConv = ctx.host.transcriptLastConv;
     // A live conversation update or the open summary are newer than the copy the composer was mounted with.
-    const state = latest?.id === mounted.id
-        ? latest
-        : ctx.host.transcriptOpenSummary?.id === mounted.id ? ctx.host.transcriptOpenSummary : mounted;
-    const summary = ctx.host.transcriptOpenSummary?.id === mounted.id ? ctx.host.transcriptOpenSummary : mounted;
-    syncTaskPullRequestConsentBanner({
-        anchor,
-        summary: { id: mounted.id, taskPullRequest: state.taskPullRequest, taskPullRequestEnabled: state.taskPullRequestEnabled },
+    const state: TranscriptTaskPrState = remembered?.id === mounted.id
+        ? remembered
+        : lastConv?.id === mounted.id
+            ? lastConv
+            : ctx.host.transcriptOpenSummary?.id === mounted.id ? ctx.host.transcriptOpenSummary : mounted;
+    const linked = state.linkedPullRequest;
+    const proposal = linked?.number && linked.state === 'open' ? undefined : state.taskPullRequest;
+    return resolveTaskPullRequestConsentAction({
+        summary: { id: mounted.id, taskPullRequest: proposal, taskPullRequestEnabled: state.taskPullRequestEnabled },
         respond: async allow => {
             try {
-                const full = await respondTaskPullRequestConsent(summary.id, allow);
+                const full = await respondTaskPullRequestConsent(mounted.id, allow, `${proposal!.owner}/${proposal!.repo}`);
+                const summary = ctx.host.transcriptOpenSummary?.id === mounted.id ? ctx.host.transcriptOpenSummary : mounted;
+                latestTaskPrStateByContext.set(ctx, full);
                 ctx.host.conversations?.recordSnapshot(conversationToSummary(full));
                 ctx.applyGitActionTranscriptConversation(summary, full);
                 if (allow) {
-                    MobileSnackbar.show(nls.localize('qaap/mobileProjects/taskPrAllowed', 'Allowed: Qaap is opening the pull request'),
+                    MobileSnackbar.show(nls.localize('qaap/mobileProjects/taskPrOpening', 'Opening the pull request…'),
                         { kind: 'success', duration: 2200 });
                 }
             } catch (error) {
@@ -236,9 +250,29 @@ export function syncTranscriptTaskPrConsentBannerExtracted(ctx: MobileProjectsTr
                     error instanceof Error ? error.message : String(error),
                 ));
                 throw error;
+            } finally {
+                syncTranscriptTaskPrConsentBannerExtracted(ctx);
             }
         },
     });
+}
+
+/**
+ * Keeps "Create PR & watch CI" in the Changes menu in step with the task pull request: re-renders the activity
+ * stack when the question appears, changes repository or is answered (here or from the task card menu).
+ */
+export function syncTranscriptTaskPrConsentBannerExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext,
+    latest?: TranscriptTaskPrState,): void {
+    const mounted = ctx.host.transcriptComposerSummary;
+    if (!ctx.host.transcriptComposerHost?.isConnected || !mounted) {
+        return;
+    }
+    const current = `${mounted.id}#${resolveTranscriptTaskPrConsentExtracted(ctx, latest)?.key ?? ''}`;
+    const previous = lastTaskPrConsentKeyByContext.get(ctx);
+    lastTaskPrConsentKeyByContext.set(ctx, current);
+    if (previous !== undefined && previous !== current) {
+        ctx.refreshComposerActivityStack();
+    }
 }
 
 /**
@@ -374,7 +408,6 @@ export function refreshComposerActivityStackExtracted(ctx: MobileProjectsTranscr
     if (!host?.isConnected || !project || !summary) {
         return;
     }
-    syncTranscriptTaskPrConsentBannerExtracted(ctx);
     syncTranscriptCloudHandoffExtracted(ctx);
     const wrap = host.querySelector<HTMLElement>('.theia-mobile-projects-sticky-composer-inner');
     const card = wrap?.querySelector('.theia-mobile-projects-sticky-composer-card.theia-mod-codex');
@@ -449,6 +482,7 @@ export function refreshComposerActivityStackExtracted(ctx: MobileProjectsTranscr
             wrap.insertBefore(pillEl, card);
         }
     }
+    syncTranscriptTaskPrConsentBannerExtracted(ctx);
     ctx.syncComposerActivityFingerprint(summary, project, activityOptions);
     ctx.syncTranscriptQueuedFollowUpBubbles(summary);
     ctx.host.updateWorkingPillChrome();

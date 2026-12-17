@@ -65,6 +65,9 @@ import { parseRewindRestoreOptions } from '@theia/qaap-shared-core/lib/common/qa
 import { QaapRewindConfirmationRequiredError } from './qaap-agent-conversation-rewind-preview-git';
 import { QaapBillingStore } from './qaap-billing-store';
 import { QaapConversationWorktreeService } from './qaap-conversation-worktree';
+import { computeTreeDiff } from '@theia/qaap-shared-core/lib/node/qaap-git-tree-diff';
+import { summarizeTurnFiles } from '@theia/qaap-shared-core/lib/common/qaap-turn-diff-stats';
+import { findPreTurnCheckpoint } from './qaap-agent-conversation-store-pre-turn-checkpoint';
 import { readDirtyWorkspace, resolveTaskIsolationMode } from './qaap-task-workspace-dirty';
 import { QaapAgentGoalLoopError, QaapAgentGoalLoopRunner } from './qaap-agent-goal-loop-runner';
 import type { QaapAgentGoalLoopResponse, QaapStartAgentGoalLoopRequest } from '../common/qaap-agent-goal-loop';
@@ -621,6 +624,29 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 }
             })();
         });
+        // Old turns saved only totals. Resolve both immutable objects server-side from the owned conversation.
+        app.get(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/checkpoints/:checkpointId/files`, QaapAsyncRoute.wrap('qaap-agent-conversation', async (req, res) => {
+            const conv = this.getConversationIfOwned(req, res, req.params.id);
+            if (!conv) {
+                return;
+            }
+            const post = conv.checkpoints?.find(cp => cp.id === req.params.checkpointId && !cp.kind && !cp.restoredFrom);
+            if (post?.fileSummary) {
+                res.json(post.fileSummary);
+                return;
+            }
+            const pre = post && findPreTurnCheckpoint(conv, post.messageId);
+            if (!post || !pre || pre.capturedAt > post.capturedAt || post.added === undefined || post.removed === undefined) {
+                res.sendStatus(404);
+                return;
+            }
+            const diff = await computeTreeDiff(conv.cwd, pre.commit, post.commit, (cwd, args) => this.store.readGit(cwd, args));
+            if (!diff || diff.added !== post.added || diff.removed !== post.removed) {
+                res.sendStatus(404);
+                return;
+            }
+            res.json(summarizeTurnFiles(diff.files));
+        }));
         app.post(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/checkpoints/:checkpointId/restore`, (req, res) => {
             void (async () => {
                 if (!this.getConversationIfOwned(req, res, req.params.id)) {
@@ -1674,8 +1700,10 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
     /** Allow (one-time consent for the owner and repository) or "Not now" for a task pull request. */
     protected async handleTaskPullRequestConsent(req: Request, res: Response): Promise<void> {
         const body = (req.body ?? {}) as Partial<QaapTaskPullRequestConsentRequest>;
-        if (typeof body.allow !== 'boolean') {
-            res.status(400).json({ error: '"allow" must be a boolean.' });
+        const taskOnly = body.allowTask !== undefined || body.taskRepository !== undefined;
+        const allow = taskOnly ? body.allowTask : body.allow;
+        if (typeof allow !== 'boolean' || (taskOnly && (body.allow !== undefined || typeof body.taskRepository !== 'string' || !body.taskRepository.trim()))) {
+            res.status(400).json({ error: 'Expected allow or allowTask with taskRepository.' });
             return;
         }
         if (!this.taskPullRequests) {
@@ -1683,7 +1711,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             return;
         }
         try {
-            const conv = await this.taskPullRequests.respondToConsent(req.params.id, body.allow);
+            const conv = await this.taskPullRequests.respondToConsent(req.params.id, allow, body.taskRepository);
             if (!conv) {
                 res.status(404).json({ error: 'Conversation not found.' });
                 return;

@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import * as crypto from 'crypto';
+import * as fs from 'fs';
 import * as path from 'path';
 import { nls } from '@theia/core/lib/common/nls';
 import { findQaapPackageFile } from '@theia/qaap-shared-core/lib/node/qaap-package-file';
@@ -11,8 +13,8 @@ import {
     QAAP_BROWSER_PLUGIN_NAME,
     QAAP_BUILTIN_BROWSER_DRIVER_PLUGIN_IDS,
     QAAP_BUILTIN_MARKETPLACE,
-    QAAP_FREEFALL_PLUGIN_ID,
-    QAAP_FREEFALL_PLUGIN_NAME,
+    QAAP_DIVE_PLUGIN_ID,
+    QAAP_DIVE_PLUGIN_NAME,
 } from '../common/qaap-browser-plugin';
 import { QAAP_PLUGINS_API_PATH, QaapPluginDetailsDTO } from '../common/qaap-plugin-types';
 import { QaapInstalledPluginRecord } from './qaap-plugin-store';
@@ -24,20 +26,20 @@ const BUNDLED_TIMESTAMP = 0;
 function browserPluginDescription(): string {
     return nls.localize(
         'qaap/plugins/qaaqBrowserDescription',
-        'Drives Qaaq\'s integrated Preview browser for agents (snapshots, navigation, clicks, JS evaluation, console logs, and visual verification). Disable to use another browser controller (such as Freefall or a custom MCP browser) while keeping the Preview tab and dev server running.',
+        'Drives Qaaq\'s integrated Preview browser for agents (snapshots, navigation, clicks, JS evaluation, console logs, and visual verification). Disable or switch to QaaqDive while keeping the Preview tab and dev server running.',
     );
 }
 
-function freefallPluginDescription(): string {
+function qaaqDivePluginDescription(): string {
     return nls.localize(
-        'qaap/plugins/freefallDescription',
-        'Open-source Skydive-style vision & screen automation driver (github.com/walidboulanouar/freefall). When enabled on macOS with the `freefall` CLI installed, agents control the browser via `freefall mcp` (freefall_observe, freefall_run_task, freefall_act, freefall_decide, freefall_stop) while Qaaq keeps the Preview tab and dev server running.',
+        'qaap/plugins/qaaqDiveDescription',
+        'Instant, zero-turn browser automation driver for Qaaq\'s integrated Preview. Lets the active harness chain multi-step flows (goto, fill, click, select, press, scroll, wait, assert) in a single call using semantic target labels and Qaaq\'s live cursor — no voice or external apps.',
     );
 }
 
 /**
  * Virtual installed record for bundled browser-driver plugins (`qaaq-browser@qaaq-builtin` and
- * `freefall@qaaq-builtin`). Qaaq Browser starts enabled by default; Freefall starts disabled (opt-in)
+ * `qaaqdive@qaaq-builtin`). Qaaq Browser starts enabled by default; QaaqDive starts disabled (opt-in)
  * and takes over as the active browser driver when enabled.
  */
 export function browserPluginInstalledRecord(
@@ -77,18 +79,18 @@ export function browserPluginInstalledRecord(
             unsupported: [],
         };
     }
-    if (id === QAAP_FREEFALL_PLUGIN_ID) {
-        const description = freefallPluginDescription();
+    if (id === QAAP_DIVE_PLUGIN_ID) {
+        const description = qaaqDivePluginDescription();
         const details: QaapPluginDetailsDTO = {
             manifest: {
-                name: nls.localize('qaap/plugins/freefallTitle', 'Freefall'),
+                name: nls.localize('qaap/plugins/qaaqDiveTitle', 'QaaqDive'),
                 description,
                 version: BUNDLED_VERSION,
-                author: 'Walid Boulanouar (OSS)',
+                author: 'Qaaq',
             },
             skills: [],
             commands: [],
-            mcpServers: ['freefall'],
+            mcpServers: ['qaaqdive'],
             agents: 0,
             hooks: false,
             unsupportedComponents: [],
@@ -96,8 +98,8 @@ export function browserPluginInstalledRecord(
         };
         return {
             owner,
-            id: QAAP_FREEFALL_PLUGIN_ID,
-            name: QAAP_FREEFALL_PLUGIN_NAME,
+            id: QAAP_DIVE_PLUGIN_ID,
+            name: QAAP_DIVE_PLUGIN_NAME,
             marketplace: QAAP_BUILTIN_MARKETPLACE,
             version: BUNDLED_VERSION,
             sha: BUNDLED_SHA,
@@ -127,12 +129,34 @@ export function listBuiltinBrowserPlugins(
     return records;
 }
 
-const BUILTIN_ICON_NAMES = new Set<string>([QAAP_BROWSER_PLUGIN_NAME, QAAP_FREEFALL_PLUGIN_NAME]);
+const BUILTIN_ICON_NAMES = new Set<string>([QAAP_BROWSER_PLUGIN_NAME, QAAP_DIVE_PLUGIN_NAME]);
+
+const builtinIconVersions = new Map<string, string>();
+
+/**
+ * Short content hash of a built-in icon, added to its URL: the icon route allows a day of browser caching, so a new
+ * logo (same file name) would otherwise keep showing the old one until the cache expired.
+ */
+function builtinIconVersion(name: string): string | undefined {
+    if (!builtinIconVersions.has(name)) {
+        const file = browserPluginIconFile(name);
+        let version = '';
+        try {
+            version = file ? crypto.createHash('sha1').update(fs.readFileSync(file)).digest('hex').slice(0, 10) : '';
+        } catch {
+            version = '';
+        }
+        builtinIconVersions.set(name, version);
+    }
+    return builtinIconVersions.get(name) || undefined;
+}
 
 export function browserPluginIconUrl(name: string): string | undefined {
-    return BUILTIN_ICON_NAMES.has(name)
-        ? `${QAAP_PLUGINS_API_PATH}/icons/${QAAP_BUILTIN_MARKETPLACE}/${name}.png`
-        : undefined;
+    if (!BUILTIN_ICON_NAMES.has(name)) {
+        return undefined;
+    }
+    const version = builtinIconVersion(name);
+    return `${QAAP_PLUGINS_API_PATH}/icons/${QAAP_BUILTIN_MARKETPLACE}/${name}.png${version ? `?v=${version}` : ''}`;
 }
 
 export function browserPluginIconFile(name: string): string | undefined {

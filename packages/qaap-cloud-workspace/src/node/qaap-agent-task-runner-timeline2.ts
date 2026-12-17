@@ -37,6 +37,7 @@ import { replaceAgentTerminalToolsPromptBlockWithCli } from '../common/qaap-agen
 import {
     appendQaapDelegationLaunchArgs,
     applyQaapAgyPreviewMcp,
+    resolveQaapAgyPreviewPermissions,
     applyQaapCopilotPreviewMcp,
     applyQaapCursorPreviewMcp,
     applyQaapGeminiPreviewMcp,
@@ -935,6 +936,11 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
         console.warn(formatTaskStartLog('spawn', task.id)); // [qaap-task-start] every process start (create, drain, retry, resume)
         fs.mkdirSync(path.dirname(ctx.logPath(task.id)), { recursive: true });
         const logStream = fs.createWriteStream(ctx.logPath(task.id), { flags: 'w' });
+        // The task log is best effort: a log folder removed under a running task (cleanup, disk full) must not
+        // surface as an uncaught stream error that takes the backend down.
+        logStream.on('error', error => {
+            console.warn(`[qaap-task-log] task=${task.id} log write failed: ${error instanceof Error ? error.message : String(error)}`);
+        });
         const stdinPromptEntry = ctx.stdinPrompts.get(task.id);
         const stdinPrompt = typeof stdinPromptEntry === 'string'
             ? { text: stdinPromptEntry, mode: 'qaiq-stdio' }
@@ -1138,9 +1144,29 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                     }
                 } else if (delegation?.transport === 'antigravity-mcp-config' && delegationPlacement) {
                     const isGeminiBin = /\bgemini\b/.test(spawnCommand) && !/\bagy\b/.test(spawnCommand);
-                    const wired = isGeminiBin
+                    let wired = isGeminiBin
                         ? applyQaapGeminiPreviewMcp(childEnv, task.id, delegation, owner, delegationPlacement)
                         : (!isQaapHostedEnvironment() && applyQaapAgyPreviewMcp(childEnv, task.id, delegation, owner, delegationPlacement));
+                    if (wired && !isGeminiBin) {
+                        // Headless agy auto-denies MCP tools without an allow rule: allow this task's preview tools.
+                        const agyPermissions = resolveQaapAgyPreviewPermissions(spawnCommand, task.id, delegation, owner, quoteShellArg, delegationPlacement);
+                        if (!agyPermissions.applied) {
+                            console.debug(`[qaap-preview] agy settings overlay skipped for task ${task.id}: ${agyPermissions.reason}`);
+                        }
+                        // Whether the turn's preview tools are allowed in headless agy (the prompt is never logged).
+                        ctx.observability?.record('agent.preview.wiring', {
+                            taskId: task.id,
+                            agentId: 'antigravity',
+                            mcpServerName: delegation.mcpServerName,
+                            settingsOverlay: agyPermissions.applied,
+                            ...(agyPermissions.reason ? { settingsOverlaySkipped: agyPermissions.reason } : {}),
+                        });
+                        if (agyPermissions.command) {
+                            spawnCommand = agyPermissions.command;
+                        } else {
+                            wired = false;
+                        }
+                    }
                     if (!wired) {
                         delegation = undefined;
                         delegationDropReason = 'antigravity-config-failed';
@@ -1424,7 +1450,9 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                         }
                         continue;
                     }
-                    const previewToolsMode = (delegation?.toolsets?.includes('preview') || delegation?.toolsets?.includes('preview-server'))
+                    const previewToolsMode = (delegation?.toolsets?.includes('preview')
+                        || delegation?.toolsets?.includes('preview-dive')
+                        || delegation?.toolsets?.includes('preview-server'))
                         ? 'mcp' as const
                         : (previewCliStaged ? 'cli' as const : undefined);
                     const gateOutcome = (ctx.toolGate ?? DEFAULT_QAAP_TOOL_GATE_SERVICE).evaluateQaiqControlRequest({

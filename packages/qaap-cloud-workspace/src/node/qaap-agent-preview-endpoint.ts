@@ -23,6 +23,7 @@ import {
     isQaapPreviewServiceEnabled,
     parseQaapPreviewConsoleRequest,
     parseQaapPreviewEvaluateRequest,
+    parseQaapPreviewFlowRequest,
     parseQaapPreviewInteractRequest,
     parseQaapPreviewLogsRequest,
     parseQaapPreviewNavigateRequest,
@@ -59,6 +60,7 @@ const PARSERS: Readonly<Record<QaapAgentPreviewOperation, (body: unknown) => Qaa
     snapshot: parseQaapPreviewSnapshotRequest,
     navigate: parseQaapPreviewNavigateRequest,
     interact: parseQaapPreviewInteractRequest,
+    flow: parseQaapPreviewFlowRequest,
     evaluate: parseQaapPreviewEvaluateRequest,
     console: parseQaapPreviewConsoleRequest,
 };
@@ -207,12 +209,17 @@ export class QaapAgentPreviewEndpoint implements BackendApplicationContribution 
                                 : operation === 'snapshot' ? await this.previews.snapshot(caller, value)
                                     : operation === 'navigate' ? await this.previews.navigate(caller, value)
                                         : operation === 'interact' ? await this.previews.interact(caller, value)
-                                            : operation === 'evaluate' ? await this.previews.evaluate(caller, value)
-                                                : await this.previews.console(caller, value);
+                                            : operation === 'flow' ? await this.previews.flow(caller, value)
+                                                : operation === 'evaluate' ? await this.previews.evaluate(caller, value)
+                                                    : await this.previews.console(caller, value);
             if (!res.headersSent) {
                 res.json(result);
             }
         } catch (error) {
+            if (error instanceof Error && error.name === 'AbortError') {
+                this.fail(res, 'forbidden', 'This preview command was cancelled.');
+                return;
+            }
             if (error instanceof QaapAgentPreviewError) {
                 this.fail(res, error.code, error.message);
                 return;
@@ -246,7 +253,7 @@ export class QaapAgentPreviewEndpoint implements BackendApplicationContribution 
         }
         const turn = this.store.taskToConversation.get(result.grant.taskId);
         const task = this.store.findTaskById(result.grant.taskId);
-        if (!turn || !task) {
+        if (!turn || !task || (task.state && task.state !== 'running')) {
             throw new QaapAgentPreviewError('forbidden', 'The preview token is not attached to a conversation turn.');
         }
         const conversation = this.store.get(turn.conversationId);
@@ -254,6 +261,7 @@ export class QaapAgentPreviewEndpoint implements BackendApplicationContribution 
         const child = task.delegationRole === 'child' || !!parentId;
         const readOnly = task.readOnlyWorkspace === true;
         const caller: QaapAgentPreviewCaller = {
+            signal: this.tokens.previewSignal(result.grant.taskId),
             ownerLogin: owner,
             // A delegated child addresses its parent's preview (D3).
             conversationId: child && parentId ? parentId : turn.conversationId,

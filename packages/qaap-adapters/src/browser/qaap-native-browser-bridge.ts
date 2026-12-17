@@ -10,6 +10,8 @@ import type {
     QaapNativeBrowserConsoleResult,
     QaapNativeBrowserEvaluateRequest,
     QaapNativeBrowserEvaluateResult,
+    QaapNativeBrowserFlowRequest,
+    QaapNativeBrowserFlowResult,
     QaapNativeBrowserInteractRequest,
     QaapNativeBrowserNavigateRequest,
     QaapNativeBrowserSnapshotRequest,
@@ -36,6 +38,8 @@ export interface QaapNativeBrowserBridge {
     agentSnapshot?(viewId: string, request: QaapNativeBrowserSnapshotRequest): Promise<QaapNativeBrowserSnapshotResult>;
     agentNavigate?(viewId: string, request: QaapNativeBrowserNavigateRequest): Promise<QaapNativeBrowserSnapshotResult>;
     agentInteract?(viewId: string, request: QaapNativeBrowserInteractRequest): Promise<QaapNativeBrowserSnapshotResult>;
+    cancelAgentCommand?(viewId: string, requestId: string): Promise<void>;
+    agentFlow?(viewId: string, request: QaapNativeBrowserFlowRequest): Promise<QaapNativeBrowserFlowResult>;
     agentEvaluate?(viewId: string, request: QaapNativeBrowserEvaluateRequest): Promise<QaapNativeBrowserEvaluateResult>;
     agentConsole?(viewId: string, request: QaapNativeBrowserConsoleRequest): Promise<QaapNativeBrowserConsoleResult>;
 }

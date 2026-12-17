@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { newPublicationWatch } from './qaap-agent-conversation-store-task-pr';
 import { execFile } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -378,7 +379,7 @@ export class QaapAgentGitEndpoint implements BackendApplicationContribution {
             opened = { base, number: existing, url: `https://github.com/${project.owner}/${project.repo}/pull/${existing}`, draft: false, existing: true };
         }
         if (caller.conversationId) {
-            this.store.update(caller.conversationId, {
+            const updated = this.store.update(caller.conversationId, {
                 linkedPullRequest: {
                     owner: project.owner,
                     repo: project.repo,
@@ -389,6 +390,12 @@ export class QaapAgentGitEndpoint implements BackendApplicationContribution {
                     draft: opened.draft,
                 },
             });
+            if (updated?.linkedPullRequest) {
+                const watch = newPublicationWatch(updated, updated.linkedPullRequest);
+                if (watch) {
+                    this.store.recordPullRequestWatch(caller.conversationId, watch);
+                }
+            }
         }
         return opened;
     }

@@ -167,6 +167,7 @@ async function main() {
         QAAP_AGENT_AUTO_CONTINUE: '0',
         QAAP_AGENT_REVIEW: 'off',
         QAAP_TASK_PR: '1',
+        QAAP_PR_AUTOFIX: '0',
         QAAP_TASK_PR_DEBOUNCE_MS: '1500',
         QAAP_TASK_PR_TEST_TOKEN: 'gho_task_pr_e2e',
         QAAP_GITHUB_API_BASE_URL: `http://127.0.0.1:${stub.port}`,
@@ -228,7 +229,10 @@ async function main() {
         const patches = () => stub.requests.filter(request => request.method === 'PATCH' && /\/repos\/acme\/demo\/pulls\/\d+$/.test(request.url));
         const beforeConsent = { creates: creates().length, head: remoteHead() };
 
-        const allowed = await api('POST', `${CONVERSATIONS}/${id}/task-pull-request/consent`, { allow: true });
+        const consentUrl = `${CONVERSATIONS}/${id}/task-pull-request/consent`;
+        const mismatched = await api('POST', consentUrl, { allowTask: true, taskRepository: 'acme/other' });
+        const malformed = await api('POST', consentUrl, { allow: true, taskRepository: 'acme/demo' });
+        const allowed = await api('POST', consentUrl, { allowTask: true, taskRepository: 'acme/demo' });
         const conv = await waitFor('the task pull request', 60_000, async () => {
             const current = await api('GET', `${CONVERSATIONS}/${id}`);
             return current.json?.taskPullRequest?.number || current.json?.taskPullRequest?.lastError ? current.json : undefined;
@@ -273,7 +277,10 @@ async function main() {
         const checks = [
             [asked.taskPullRequest?.state === 'awaiting-consent', 'consent asked before the first push'],
             [beforeConsent.creates === 0 && beforeConsent.head === '', `no PR and no branch before consent (creates ${beforeConsent.creates}, head ${beforeConsent.head || 'none'})`],
-            [allowed.status === 200, `consent Allow returned HTTP ${allowed.status}`],
+            [mismatched.status === 400 && malformed.status === 400, 'rejects stale and ambiguous consent'],
+            [allowed.status === 200, `task-only consent returned HTTP ${allowed.status}`],
+            [conv.pullRequestWatch?.mode === 'notify' && conv.pullRequestWatch?.state === 'watching'
+                && conv.pullRequestWatch.number === conv.taskPullRequest.number, 'watches the published PR without launching a model turn'],
             [!conv.taskPullRequest?.lastError, `task pull request error ${JSON.stringify(conv.taskPullRequest?.lastError)}`],
             [conv.taskPullRequest?.number === 1, `task pull request number ${conv.taskPullRequest?.number}`],
             [branchFiles.includes('feature.ts'), `bare remote ${ref} has feature.ts (${branchFiles.join(', ')})`],

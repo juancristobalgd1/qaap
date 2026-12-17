@@ -50,6 +50,10 @@ export interface QaapNativeBrowserInteractiveElement {
     readonly role?: string;
     readonly text?: string;
     readonly selector: string;
+    readonly type?: string;
+    readonly placeholder?: string;
+    /** State of a checkbox, radio or switch. */
+    readonly checked?: boolean;
 }
 
 export interface QaapNativeBrowserConsoleEntry {
@@ -61,6 +65,7 @@ export interface QaapNativeBrowserConsoleEntry {
 }
 
 export interface QaapNativeBrowserSnapshotRequest {
+    readonly requestId?: string;
     readonly path?: string;
     readonly baseUrl?: string;
     readonly screenshot?: boolean;
@@ -71,6 +76,7 @@ export interface QaapNativeBrowserSnapshotRequest {
 }
 
 export interface QaapNativeBrowserNavigateRequest {
+    readonly requestId?: string;
     readonly path?: string;
     readonly baseUrl?: string;
     readonly reload?: boolean;
@@ -82,11 +88,13 @@ export interface QaapNativeBrowserNavigateRequest {
     readonly httpStatus?: number;
 }
 
-export type QaapNativeBrowserInteractAction = 'click' | 'fill' | 'type' | 'press' | 'select' | 'hover' | 'scroll' | 'wait';
+export type QaapNativeBrowserInteractAction = 'click' | 'fill' | 'type' | 'press' | 'select' | 'hover' | 'scroll' | 'wait' | 'check' | 'uncheck';
 
 export interface QaapNativeBrowserInteractRequest {
+    readonly requestId?: string;
     readonly action: QaapNativeBrowserInteractAction;
     readonly baseUrl?: string;
+    readonly target?: string;
     readonly selector?: string;
     readonly text?: string;
     readonly value?: string;
@@ -100,7 +108,67 @@ export interface QaapNativeBrowserInteractRequest {
     readonly httpStatus?: number;
 }
 
+export type QaapNativeBrowserFlowStepAction = 'goto' | 'click' | 'fill' | 'type' | 'press' | 'select' | 'hover' | 'scroll' | 'wait' | 'assert' | 'check' | 'uncheck';
+
+export interface QaapNativeBrowserFlowStep {
+    readonly op: QaapNativeBrowserFlowStepAction;
+    readonly path?: string;
+    readonly target?: string;
+    readonly selector?: string;
+    readonly text?: string;
+    readonly value?: string;
+    readonly key?: string;
+    readonly x?: number;
+    readonly y?: number;
+    readonly deltaY?: number;
+    readonly urlIncludes?: string;
+    readonly absent?: boolean;
+    readonly timeoutMs?: number;
+    readonly waitMs?: number;
+}
+
+export interface QaapNativeBrowserFlowRequest {
+    readonly requestId?: string;
+    readonly steps: readonly QaapNativeBrowserFlowStep[];
+    readonly baseUrl?: string;
+    readonly fast?: boolean;
+    readonly includeSnapshot?: boolean;
+    readonly screenshot?: boolean;
+    readonly viewport?: 'desktop' | 'mobile';
+    readonly httpStatus?: number;
+}
+
+export interface QaapNativeBrowserFlowStepOutcome {
+    readonly index: number;
+    readonly op: QaapNativeBrowserFlowStepAction;
+    readonly ok: boolean;
+    readonly ms: number;
+    readonly matched?: string;
+    readonly error?: string;
+    /** Final state of the toggle after `check` / `uncheck`. */
+    readonly checked?: boolean;
+    readonly hint?: string;
+}
+
+export interface QaapNativeBrowserFlowResult {
+    readonly ok: boolean;
+    readonly completedSteps: number;
+    readonly totalSteps: number;
+    readonly durationMs: number;
+    readonly url: string;
+    readonly title?: string;
+    readonly readiness: 'render_ready' | 'failed';
+    readonly steps: readonly QaapNativeBrowserFlowStepOutcome[];
+    readonly issues: readonly string[];
+    readonly snapshot?: QaapNativeBrowserSnapshotResult;
+    readonly image?: { readonly data: string; readonly mimeType: 'image/png' };
+    /** Interactive elements after the flow (only without a snapshot), for the refreshed `controls` list. */
+    readonly elements?: readonly QaapNativeBrowserInteractiveElement[];
+    readonly note: string;
+}
+
 export interface QaapNativeBrowserEvaluateRequest {
+    readonly requestId?: string;
     readonly expression: string;
     readonly baseUrl?: string;
     readonly awaitPromise?: boolean;
@@ -155,6 +223,8 @@ export interface QaapNativeBrowserService extends JsonRpcServer<QaapNativeBrowse
     agentSnapshot?(viewId: string, request: QaapNativeBrowserSnapshotRequest): Promise<QaapNativeBrowserSnapshotResult>;
     agentNavigate?(viewId: string, request: QaapNativeBrowserNavigateRequest): Promise<QaapNativeBrowserSnapshotResult>;
     agentInteract?(viewId: string, request: QaapNativeBrowserInteractRequest): Promise<QaapNativeBrowserSnapshotResult>;
+    cancelAgentCommand?(viewId: string, requestId: string): Promise<void>;
+    agentFlow?(viewId: string, request: QaapNativeBrowserFlowRequest): Promise<QaapNativeBrowserFlowResult>;
     agentEvaluate?(viewId: string, request: QaapNativeBrowserEvaluateRequest): Promise<QaapNativeBrowserEvaluateResult>;
     agentConsole?(viewId: string, request: QaapNativeBrowserConsoleRequest): Promise<QaapNativeBrowserConsoleResult>;
 }

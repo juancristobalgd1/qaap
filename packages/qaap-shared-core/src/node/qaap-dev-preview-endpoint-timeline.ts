@@ -42,6 +42,20 @@ export async function forwardHttpExtracted(ctx: QaapDevPreviewEndpointContext, i
         delete headers['if-none-match'];
         delete headers['if-modified-since'];
 
+        // The path-based preview can run after global Express JSON parsers. Piping an
+        // exhausted stream with its original Content-Length stalls upstream form submits.
+        // Leave unconsumed streams (including isolated-host requests and uploads) untouched.
+        const parsedJson = incoming.readableEnded && incoming.body !== undefined
+            && /^application\/json(?:\s*;|$)/i.test(incoming.headers['content-type'] ?? '')
+            && (Number(incoming.headers['content-length']) > 0 || incoming.headers['transfer-encoding'])
+            ? Buffer.from(JSON.stringify(incoming.body)) : undefined;
+        if (parsedJson) {
+            delete headers['transfer-encoding'];
+            delete headers['content-encoding'];
+            headers['content-type'] = 'application/json; charset=utf-8';
+            headers['content-length'] = parsedJson.length;
+        }
+
         const proxyReq = http.request({
             hostname: targetHost,
             port: targetPort,
@@ -189,7 +203,11 @@ export async function forwardHttpExtracted(ctx: QaapDevPreviewEndpointContext, i
                 proxyReq.destroy();
             }
         });
-        incoming.pipe(proxyReq);
+        if (parsedJson) {
+            proxyReq.end(parsedJson);
+        } else {
+            incoming.pipe(proxyReq);
+        }
 }
 
 const DEV_PREVIEW_HEADERS_TIMEOUT_MS = 60_000;

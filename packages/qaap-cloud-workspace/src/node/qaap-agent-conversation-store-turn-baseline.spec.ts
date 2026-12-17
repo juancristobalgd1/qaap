@@ -115,6 +115,9 @@ describe('captureTurnGitState baseline', function (): void {
         // The task (pill, Changes list) counts hello.txt from turn 1 as well; the turn counts only a.ts.
         expect(state?.gitStats).to.deep.equal({ added: 2, removed: 0, files: 2 });
         expect(state?.turnStats).to.deep.equal({ added: 1, removed: 0, files: 1 });
+        expect(state?.checkpoint?.fileSummary).to.deep.equal({
+            total: 1, files: [{ path: 'a.ts', status: 'M', added: 1, removed: 0 }],
+        });
         expect(state?.baselineApproximate).to.equal(undefined);
     });
 

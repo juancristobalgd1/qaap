@@ -38,6 +38,17 @@ describe('task pull request conversation state', () => {
         expect(on?.taskPullRequestEnabled).to.equal(undefined);
     });
 
+    it('watches a newly published PR, but never restarts it after Stop', () => {
+        const { ctx } = fakeContext(CONV);
+        const link = { owner: 'acme', repo: 'demo', branch: 'qaap/task/c1', number: 42, state: 'open' as const };
+        const pr = { ...link, updatedAt: 1 };
+        const published = recordTaskPullRequestExtracted(ctx, 'c1', pr, { linkedPullRequest: link })!;
+        expect(published.pullRequestWatch).to.include({ mode: 'notify', number: 42, state: 'watching' });
+        const stopped = { ...published.pullRequestWatch!, state: 'stopped' as const, stopReason: 'user' as const };
+        ctx.conversations.set('c1', { ...published, pullRequestWatch: stopped });
+        expect(recordTaskPullRequestExtracted(ctx, 'c1', pr, { linkedPullRequest: link })?.pullRequestWatch).to.equal(stopped);
+    });
+
     it('records the task PR, links the thread and adds a timeline note', () => {
         const { ctx } = fakeContext(CONV);
         const next = recordTaskPullRequestExtracted(ctx, 'c1', {

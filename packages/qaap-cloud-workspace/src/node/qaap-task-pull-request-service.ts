@@ -270,14 +270,17 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
     }
 
     /**
-     * Answers "allow Qaap to open PRs on <owner/repo>?". Allow records the one-time consent of the
-     * owner for that repository and syncs at once; "Not now" turns "Create PR when done" off for
-     * this conversation (the user can turn it back on).
+     * The composer grants consent for one task. Only the repository menu grants ongoing access.
+     * "Not now" turns "Create PR when done" off for this conversation.
      */
-    async respondToConsent(conversationId: string, allow: boolean): Promise<QaapAgentConversation | undefined> {
+    async respondToConsent(conversationId: string, allow: boolean, taskRepository?: string): Promise<QaapAgentConversation | undefined> {
         const conv = this.store.get(conversationId);
         if (!conv) {
             return undefined;
+        }
+        if (taskRepository !== undefined && (conv.taskPullRequest?.state !== 'awaiting-consent' || this.alreadyPublished(conv)
+            || taskRepository !== `${conv.taskPullRequest.owner}/${conv.taskPullRequest.repo}` || conv.taskPullRequestEnabled === false)) {
+            throw new Error(nls.localize('qaap/taskPullRequest/staleConsent', 'The pull request proposal has changed. Refresh the task and try again.'));
         }
         if (!allow) {
             return this.store.update(conversationId, { taskPullRequestEnabled: false });
@@ -286,7 +289,11 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
         if (!project || !this.consents) {
             throw new Error(nls.localize('qaap/taskPullRequest/consentNoRepository', 'This task is not in a GitHub repository Qaap can open pull requests on.'));
         }
-        this.consents.allow(this.ownerLogin(conv), project.owner, project.repo);
+        if (taskRepository !== undefined) {
+            this.consents.allowTask(this.ownerLogin(conv), project.owner, project.repo, conversationId);
+        } else {
+            this.consents.allow(this.ownerLogin(conv), project.owner, project.repo);
+        }
         const enabled = conv.taskPullRequestEnabled === false ? this.store.update(conversationId, { taskPullRequestEnabled: true }) : conv;
         void this.sync(conversationId);
         return enabled;
@@ -296,9 +303,14 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
         return conv.ownerLogin?.trim() || QAAP_SKIP_AUTH_USER_LOGIN;
     }
 
+    /** A manual or harness publication can beat the quiet-period timer. Never create a competing task PR. */
+    protected alreadyPublished(conv: QaapAgentConversation): boolean {
+        return !conv.taskPullRequest?.number && !!conv.linkedPullRequest?.number && conv.linkedPullRequest.state === 'open';
+    }
+
     protected async syncNow(conversationId: string): Promise<void> {
         const conv = this.store.get(conversationId);
-        if (!conv || conv.archived || conv.taskPullRequestEnabled === false || !this.isQuiescent(conv)) {
+        if (!conv || conv.archived || conv.taskPullRequestEnabled === false || this.alreadyPublished(conv) || !this.isQuiescent(conv)) {
             return;
         }
         const state = conv.taskPullRequest;
@@ -346,7 +358,7 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
             }
             const repository = `${destination.owner}/${destination.repo}`;
             this.recordBlocked(conversationId, state, { ...current, state: 'awaiting-consent', lastError: undefined },
-                nls.localize('qaap/taskPullRequest/traceConsent', 'PR ready: allow Qaap to open PRs on {0}?', repository), true);
+                nls.localize('qaap/taskPullRequest/askTaskPr', 'Create a pull request for this task on {0}?', repository), true);
             return;
         }
         const token = this.resolveToken(conv);
@@ -506,7 +518,7 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
     }
 
     protected isConsentGiven(conv: QaapAgentConversation, destination: QaapTaskPullRequestDestination): boolean {
-        return !!this.consents?.isAllowed(this.ownerLogin(conv), destination.owner, destination.repo);
+        return !!this.consents?.isAllowed(this.ownerLogin(conv), destination.owner, destination.repo, conv.id);
     }
 
     /** True when at least one turn changed the tree (the work is "ready" for a PR). */

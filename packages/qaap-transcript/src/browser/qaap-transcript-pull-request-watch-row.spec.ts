@@ -55,6 +55,16 @@ describe('syncTranscriptPullRequestWatchRow', () => {
         host = undefined;
     });
 
+    it('keeps a single status row as CI progresses on a published PR', () => {
+        host = createRealChatHost();
+        for (const [checks, label] of [['pending', 'Checks running'], ['failed', 'Checks failed'], ['passed', 'Checks passed']] as const) {
+            syncTranscriptPullRequestWatchRow(host, { id: 'c1', pullRequestWatch: { ...WATCHING, mode: 'notify', checks } });
+            const rows = host.querySelectorAll(`.${TRANSCRIPT_PR_WATCH_ROW_CLASS}`);
+            expect(rows).to.have.length(1);
+            expect(rows[0].textContent).to.include(`PR #544 · ${label}`);
+        }
+    });
+
     it('renders the watching row with label, Details and Stop, and removes it when stopped', () => {
         host = createRealChatHost();
         const opened: QaapPullRequestWatchSummary[] = [];

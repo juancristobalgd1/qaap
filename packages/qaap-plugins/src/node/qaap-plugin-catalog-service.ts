@@ -258,7 +258,7 @@ export class QaapPluginCatalogService {
             description: plugin.manifest.description ?? '',
             author,
             category: nls.localize('qaap/plugins/builtInDriversCategory', 'Built-in drivers'),
-            keywords: ['browser', 'preview', 'playwright', 'automation', 'skydive', 'freefall'],
+            keywords: ['browser', 'preview', 'playwright', 'automation', 'skydive', 'qaaqdive', 'flow'],
             iconUrl: qaapPluginIconUrl(name, marketplace, undefined),
             installable: false,
             bundled: true,
