@@ -9,6 +9,7 @@ import type { QaapAgentReadOnlyEnforcement } from './qaap-agent-readonly-workspa
 import type { QaapAgentFailureKind } from '@theia/qaap-shared-core/lib/common/qaap-agent-failure-message';
 import type { QaapAgentClosingReport } from './qaap-agent-closing-report';
 import type { QaapTurnUsage } from './qaap-turn-usage';
+import type { QaapAgentToolPlan } from './qaap-agent-tool-plan';
 
 /** HTTP base path for the background agent-task endpoints. */
 export const QAAP_AGENT_TASK_API_PATH = '/qaap/api/agent-tasks';
@@ -192,6 +193,12 @@ export interface QaapAgentTask {
      * constraints ("only that text", "do not push").
      */
     readonly userRequest?: string;
+    /**
+     * On-demand tools (`QAAP_AGENT_TOOLS_ON_DEMAND`): the turn's hot/cold toolset decision, taken once when the command
+     * is built and read again when the harness is spawned, so the prompt and the listed tools always agree. Absent:
+     * every granted toolset is listed with its full guidance (the behaviour before).
+     */
+    readonly agentToolPlan?: QaapAgentToolPlan;
     /**
      * One line per composer attachment of the turn's user message (absolute storage path, type, size). Repeated in the
      * verification fix and adversarial review prompts so those turns can open the same files.

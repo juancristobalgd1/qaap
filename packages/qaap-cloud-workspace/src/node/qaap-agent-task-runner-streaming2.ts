@@ -76,7 +76,8 @@ import {
     QAAP_AGENT_TASK_MODELS_ENV,
     type QaapNativeModelRoutingTable,
 } from '../common/qaap-agent-native-model-routing';
-import { appendAgentDefaultWorkflowToPrompt } from '../common/qaap-agent-default-workflow';
+import { appendAgentDefaultWorkflowToPrompt, buildAgentPreviewToolsPromptBlock, buildAgentTerminalToolsPromptBlock } from '../common/qaap-agent-default-workflow';
+import { isQaapAgentToolCategoryHot, type QaapAgentToolPlan } from '../common/qaap-agent-tool-plan';
 import { isConversationalTurn } from '../common/qaap-agent-conversational-turn';
 import { prependAgentTaskContextToPrompt, type QaapAgentRepoContext } from '../common/qaap-agent-task-context';
 import { buildQaapAgentRepoProfile } from './qaap-agent-repo-profile';
@@ -428,7 +429,8 @@ export function buildAgentCommandExtracted(ctx: QaapAgentTaskRunnerContext, prom
         ownerLogin?: string,
         effort?: QaapAgentEffortLevel,
         interactiveQuestions?: boolean,
-        precomputedGitStatus?: string,): QaapAgentCommandBuildResult {
+        precomputedGitStatus?: string,
+        toolPlan?: QaapAgentToolPlan,): QaapAgentCommandBuildResult {
         const id = ctx.resolveAgentId(prompt, agentId, ownerLogin);
         const turnPrompt = ctx.stripLeadingAgentMention(prompt);
         // Fail the turn rather than send a blank message: workflow and repo context added below
@@ -459,6 +461,10 @@ export function buildAgentCommandExtracted(ctx: QaapAgentTaskRunnerContext, prom
         const previewBrowserTools = ctx.agentBrowserDriverEnabled?.(ownerLogin) ?? true;
         const previewFlowTools = previewBrowserTools && (ctx.agentBrowserFlowEnabled?.(ownerLogin) ?? false);
         const terminalTransport = ctx.agentTerminalToolsTransport?.(id) ?? 'none';
+        // On-demand tools: a cold MCP toolset gets a one-line stub (same marker), and a workspace with no web signal
+        // drops the web-only blocks. Without a plan every block is as before.
+        const previewOnDemand = toolPlan && previewTransport === 'mcp' && !isQaapAgentToolCategoryHot(toolPlan, 'preview') ? toolPlan.access : undefined;
+        const terminalOnDemand = toolPlan && terminalTransport === 'mcp' && !isQaapAgentToolCategoryHot(toolPlan, 'terminal') ? toolPlan.access : undefined;
         const workflowPrompt = appendAgentDefaultWorkflowToPrompt(
             runnerPrompt,
             id,
@@ -472,8 +478,20 @@ export function buildAgentCommandExtracted(ctx: QaapAgentTaskRunnerContext, prom
                 ...(terminalTransport !== 'none' ? { terminalTools: terminalTransport } : {}),
                 ...(ctx.agentGitCliAvailable?.() ? { gitCli: true } : {}),
                 ...(ctx.agentBgCliAvailable?.(cwd) ? { bgCli: true } : {}),
+                ...(previewOnDemand ? { previewToolsOnDemand: previewOnDemand } : {}),
+                ...(terminalOnDemand ? { terminalToolsOnDemand: terminalOnDemand } : {}),
+                ...(toolPlan && !isQaapAgentToolCategoryHot(toolPlan, 'preview') ? { webProject: false } : {}),
             },
         );
+        // Which full MCP tool blocks the prompt really carries (a conversational turn carries none), so the system-prompt
+        // guidance of the same toolset is not sent twice.
+        const promptPreviewVariant = previewFlowTools ? 'flow' as const : previewBrowserTools ? 'browser' as const : 'server' as const;
+        const resolvedToolPlan: QaapAgentToolPlan | undefined = toolPlan ? {
+            ...toolPlan,
+            ...(previewTransport === 'mcp' && workflowPrompt.includes(buildAgentPreviewToolsPromptBlock('mcp', previewBrowserTools, previewFlowTools))
+                ? { promptPreviewBlock: promptPreviewVariant } : {}),
+            ...(terminalTransport === 'mcp' && workflowPrompt.includes(buildAgentTerminalToolsPromptBlock('mcp')) ? { promptTerminalBlock: true } : {}),
+        } : undefined;
         // Inject important project context for every agent: cross-project context from the request
         // body, the per-project info artifact, the repo's own agent instructions (CLAUDE.md /
         // AGENTS.md), and a shallow repo map — so a stateless CLI starts warm instead of cold.
@@ -585,6 +603,7 @@ export function buildAgentCommandExtracted(ctx: QaapAgentTaskRunnerContext, prom
             command = `${command} ${promptTransport.flag} ${quoteShellArgHelper(written.file)}`;
         }
         command = adapter.applyApprovalPolicy(command, useStdioApprovals ? { ...approvalOptions, stdioGated: true } : approvalOptions);
+        const planField = resolvedToolPlan ? { toolPlan: resolvedToolPlan } : {};
         if (useStdioApprovals) {
             return {
                 command: `${command} ${QAIQ_STDIO_APPROVAL_FLAGS}`,
@@ -593,12 +612,13 @@ export function buildAgentCommandExtracted(ctx: QaapAgentTaskRunnerContext, prom
                 agentId: id,
                 promptTempDir,
                 ...(agentQuestions ? { agentQuestions: true } : {}),
+                ...planField,
             };
         }
         if (promptTransport.kind === 'plain-stdin') {
-            return { command, stdinPrompt: agentPrompt, stdinPromptMode: 'plain', agentId: id, promptTempDir };
+            return { command, stdinPrompt: agentPrompt, stdinPromptMode: 'plain', agentId: id, promptTempDir, ...planField };
         }
-        return { command, agentId: id, promptTempDir };
+        return { command, agentId: id, promptTempDir, ...planField };
 }
 
 function hasNonEmptyClaudeMd(cwd: string): boolean {

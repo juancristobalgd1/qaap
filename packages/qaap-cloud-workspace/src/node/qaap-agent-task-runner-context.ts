@@ -65,6 +65,8 @@ export interface QaapAgentCommandBuildResult {
     promptTempDir?: string;
     /** The prompt allows `AskUserQuestion` and the stdio gate will show it to the user (see QaapAgentTask.interactiveQuestions). */
     agentQuestions?: boolean;
+    /** On-demand tools: the plan the prompt was built with, plus the full tool blocks it carries (see QaapAgentTask.agentToolPlan). */
+    toolPlan?: import('../common/qaap-agent-tool-plan').QaapAgentToolPlan;
 }
 
 /** Options of {@link QaapAgentTaskRunnerContext.runGenericCommand}. */
@@ -234,7 +236,17 @@ export interface QaapAgentTaskRunnerContext {
         effort?: QaapAgentEffortLevel,
         interactiveQuestions?: boolean,
         precomputedGitStatus?: string,
+        toolPlan?: import('../common/qaap-agent-tool-plan').QaapAgentToolPlan,
     ): QaapAgentCommandBuildResult;
+    /**
+     * On-demand tools: the turn's hot/cold plan, or undefined when `QAAP_AGENT_TOOLS_ON_DEMAND` is off (every granted
+     * toolset listed, as before). Never throws.
+     */
+    planAgentTools?(
+        task: QaapAgentTask,
+        request: Pick<QaapCreateAgentTaskRequest, 'agent' | 'userQuery' | 'pluginIds' | 'attachmentPromptLines'>,
+        prompt: string,
+    ): import('../common/qaap-agent-tool-plan').QaapAgentToolPlan | undefined;
     readProjectInfo(cwd: string): string | undefined;
     loadProjectInfoFromDisk(cwd: string): string | undefined;
     readAgentInstructions(cwd: string): string | undefined;

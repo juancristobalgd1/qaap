@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { createHash, randomBytes } from 'crypto';
+import { createHash, createHmac, randomBytes } from 'crypto';
 import { injectable } from '@theia/core/shared/inversify';
 import { QAAP_AGENT_DELEGATION_MAX_DEPTH } from '../common/qaap-agent-delegation-protocol';
 
@@ -78,6 +78,11 @@ interface StoredGrant extends QaapToolGateTokenGrant {
 export class QaapToolGateTokenService {
 
     protected readonly grants = new Map<string, StoredGrant>();
+    /**
+     * Per-process secret behind the per-conversation MCP server names ({@link issueAgentMcp} `stableNameKey`): the name
+     * is an HMAC of the conversation, so it is unguessable from outside and changes when the backend restarts.
+     */
+    protected readonly serverNameSecret = randomBytes(32);
     protected readonly tokenHashByTask = new Map<string, string>();
     /** The separate delegation token of a task (scope `delegate` only), by task id. */
     protected readonly delegationHashByTask = new Map<string, string>();
@@ -180,6 +185,11 @@ export class QaapToolGateTokenService {
      * Issues (or replaces) the task's Qaap MCP token holding `scopes` (`delegate`, `preview` and/or `mcp`, never
      * `gate`), with a fresh random server name. `delegate` is dropped at depth ≥ max (children never delegate);
      * undefined when no scope is left. It replaces the task's previous MCP token, like {@link issueDelegation}.
+     *
+     * `options.stableNameKey` (flag `QAAP_MCP_SERVER_NAME_PER_CONVERSATION`, owner + conversation): the server name is
+     * `qaaq_` + 16 hex of HMAC-SHA256(per-process secret, key) instead of random, so every turn of one conversation
+     * spells its tools the same way and the harness's prompt-cache prefix survives across turns. Only the NAME is
+     * stable: the token, its scopes, its expiry and its revocation stay per turn, exactly as without the key.
      */
     issueAgentMcp(
         taskId: string,
@@ -187,6 +197,7 @@ export class QaapToolGateTokenService {
         workspace: string,
         scopes: readonly QaapAgentMcpTokenScope[],
         delegationDepth: number = 0,
+        options: { readonly stableNameKey?: string } = {},
     ): QaapDelegationGrantIssued | undefined {
         const depthOk = Number.isInteger(delegationDepth) && delegationDepth >= 0 && delegationDepth < QAAP_AGENT_DELEGATION_MAX_DEPTH;
         const granted = [...new Set(scopes)].filter(scope => scope === 'preview' || scope === 'office' || scope === 'mcp'
@@ -197,7 +208,9 @@ export class QaapToolGateTokenService {
         this.revokeDelegation(taskId);
         const token = randomBytes(32).toString('hex');
         const hash = this.hash(token);
-        const mcpServerName = `qaaq_${randomBytes(8).toString('hex')}`;
+        const mcpServerName = options.stableNameKey
+            ? `qaaq_${createHmac('sha256', this.serverNameSecret).update(`qaap-mcp-server-name\0${options.stableNameKey}`).digest('hex').slice(0, 16)}`
+            : `qaaq_${randomBytes(8).toString('hex')}`;
         this.grants.set(hash, {
             taskId, owner, workspace, scopes: granted, mcpServerName, expiresAt: this.now() + QAAP_TOOL_GATE_TOKEN_MAX_AGE_MS,
             ...(granted.includes('preview') ? { previewLifetime: new AbortController() } : {}),
