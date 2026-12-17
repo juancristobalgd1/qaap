@@ -41,8 +41,12 @@ const WEB_GENERATION_MARKER = '[QAAP web generation quality]';
 const VISUAL_EVIDENCE_MARKER = '[QAAP visual evidence]';
 const BACKGROUND_JOBS_MARKER = '[QAAP background jobs]';
 
-/** Harnesses whose tool set includes Claude Code's `TodoWrite` (Claude Code and its QAIQ fork). */
-const TODO_WRITE_HARNESS_IDS: ReadonlySet<string> = new Set(['claude', 'qaiq', 'openclaude']);
+/**
+ * Harnesses with a todo tool: Claude Code's `TodoWrite` (Claude Code and its QAIQ fork) and OpenCode's `todowrite`.
+ * OpenCode used to get the plain-checklist variant although it has the tool: it wrote a todo list anyway and, told
+ * to keep a checklist in its reply instead, never updated it, so the plan stayed at "Step 1/4".
+ */
+const TODO_WRITE_HARNESS_IDS: ReadonlySet<string> = new Set(['claude', 'qaiq', 'openclaude', 'opencode']);
 
 /**
  * The planning block. Only harnesses that really have `TodoWrite` are told to call it; the others get the
@@ -54,8 +58,9 @@ export function buildAgentPlanningPromptBlock(agentId?: string): string {
     if (hasTodoWrite) {
         return [
             PLANNING_MARKER,
-            'For any task with three or more steps, call TodoWrite with a short plan before you start editing, then mark each item completed as you finish it.',
+            'For any task with three or more steps, call your todo tool (TodoWrite / todowrite) with a short plan before you start editing, then call it again to mark each item completed as you finish it.',
             'Keep exactly one item in_progress at a time so the user can follow your progress live; do not leave finished items unmarked.',
+            'Before your final message, update the list one last time: every step you did is completed; a step you skipped stays pending and your reply says why. If an earlier turn left a list, update that list instead of ignoring it.',
             'Skip the todo list only for trivial one-step changes (a single edit, a one-line answer).',
         ].join('\n');
     }
