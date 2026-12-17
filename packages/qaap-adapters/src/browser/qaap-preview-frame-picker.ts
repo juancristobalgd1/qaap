@@ -16,6 +16,7 @@ import {
     ELEMENT_PICKER_MESSAGE_TYPE,
     ELEMENT_PICKER_START_TYPE,
     ELEMENT_REFRESH_RESPONSE_TYPE,
+    ELEMENT_RELOAD_AFTER_EDIT_TYPE,
     ELEMENT_SET_MODE_TYPE,
     PickedElement,
     type PreviewInteractionMode,
@@ -396,6 +397,19 @@ export class QaapPreviewFramePicker {
             return false;
         }
         return (event.data as { channelId?: unknown }).channelId === this.bridgeChannelId;
+    }
+
+    /**
+     * Asks the page to reload because an agent turn edited the app. Goes through the bridge, so it
+     * also works for a preview on an isolated (cross-origin) host; the page skips the reload when a
+     * dev server client (HMR / live reload) already applies edits. False when the frame is gone.
+     */
+    requestReloadAfterEdit(): boolean {
+        const raw = this.frame.src;
+        if (!raw || raw === 'about:blank') {
+            return false;
+        }
+        return this.postBridgeMessage({ type: ELEMENT_RELOAD_AFTER_EDIT_TYPE });
     }
 
     protected postBridgeMessage(message: Record<string, unknown>): boolean {

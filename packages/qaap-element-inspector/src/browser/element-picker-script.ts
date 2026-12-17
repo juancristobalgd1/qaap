@@ -17,10 +17,19 @@ import {
     ELEMENT_ANNOTATION_CANCEL_TYPE,
     ELEMENT_ANNOTATION_REANCHOR_TYPE,
     ELEMENT_ANNOTATION_REANCHOR_RESULT_TYPE,
+    ELEMENT_RELOAD_AFTER_EDIT_TYPE,
     PICKED_ATTRIBUTE
 } from './element-inspector-types';
 
 const BRIDGE_GLOBAL = '__theiaMiniBrowserBridge__';
+
+/** Script URLs of dev-server clients that already push edits into the page (HMR / live reload). */
+export const PREVIEW_LIVE_RELOAD_SCRIPT_PATTERN = /\/@vite\/client|webpack-hmr|webpack-dev-server|react-refresh|\/_next\/static\/chunks\/webpack|livereload\.js|browser-sync|__parcel_hmr|\/@react-refresh/i;
+
+/** Globals those clients install in the page. */
+export const PREVIEW_LIVE_RELOAD_GLOBALS: readonly string[] = [
+    '__vite_plugin_react_preamble_installed__', '__NEXT_HMR_CB', '__webpack_dev_server_client__', 'LiveReload', '___browserSync___'
+];
 const PICKER_GLOBAL = '__theiaMiniBrowserElementPicker__';
 const OVERLAY_ID = 'theia-mini-browser-picker-overlay';
 const LABEL_ID = 'theia-mini-browser-picker-label';
@@ -71,6 +80,9 @@ export function buildElementBridgeScript(options?: ElementBridgeScriptOptions): 
     const ANNOTATION_CANCEL = ${JSON.stringify(ELEMENT_ANNOTATION_CANCEL_TYPE)};
     const REANCHOR = ${JSON.stringify(ELEMENT_ANNOTATION_REANCHOR_TYPE)};
     const REANCHOR_RES = ${JSON.stringify(ELEMENT_ANNOTATION_REANCHOR_RESULT_TYPE)};
+    const RELOAD_AFTER_EDIT = ${JSON.stringify(ELEMENT_RELOAD_AFTER_EDIT_TYPE)};
+    const LIVE_RELOAD_SCRIPT = ${PREVIEW_LIVE_RELOAD_SCRIPT_PATTERN.toString()};
+    const LIVE_RELOAD_GLOBALS = ${JSON.stringify(PREVIEW_LIVE_RELOAD_GLOBALS)};
     const CHANNEL_ID = ${JSON.stringify(options?.channelId ?? '')};
     const PARENT_ORIGIN = ${JSON.stringify(options?.parentOrigin ?? '')};
 
@@ -459,6 +471,15 @@ export function buildElementBridgeScript(options?: ElementBridgeScriptOptions): 
                 pickerScript.textContent = data.script;
                 document.documentElement.appendChild(pickerScript);
                 pickerScript.remove();
+            } else if (data.type === RELOAD_AFTER_EDIT) {
+                // A dev server client (Vite/webpack HMR, livereload…) already applies the edit;
+                // reloading would only throw away the page state.
+                const hasLiveReload = Array.from(document.querySelectorAll('script[src]'))
+                    .some(script => LIVE_RELOAD_SCRIPT.test(script.getAttribute('src') || ''))
+                    || LIVE_RELOAD_GLOBALS.some(name => window[name] !== undefined);
+                if (!hasLiveReload) {
+                    window.location.reload();
+                }
             } else if (data.type === REANCHOR) {
                 const items = (data.payload && data.payload.items) || data.items || [];
                 const results = Array.isArray(items) ? items.map(resolveReanchorItem) : [];

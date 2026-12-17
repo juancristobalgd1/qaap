@@ -56,6 +56,12 @@ export const ELEMENT_ANNOTATION_CANCEL_TYPE = 'theia-mini-browser:annotation-can
 export const ELEMENT_ANNOTATION_REANCHOR_TYPE = 'theia-mini-browser:annotation-reanchor';
 /** Iframe → parent: re-anchored marker positions. */
 export const ELEMENT_ANNOTATION_REANCHOR_RESULT_TYPE = 'theia-mini-browser:annotation-reanchor-result';
+/**
+ * Parent → iframe: an agent turn edited the previewed app. The page reloads itself unless a dev
+ * server client (HMR / live reload) already pushes edits into it. Sent through the bridge so it
+ * also reaches previews on an isolated (cross-origin) host.
+ */
+export const ELEMENT_RELOAD_AFTER_EDIT_TYPE = 'theia-mini-browser:reload-after-edit';
 
 export interface AnnotationElementReference {
     readonly selector: string;
