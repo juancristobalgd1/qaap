@@ -8,12 +8,12 @@ QaaqDive, office, terminal, automations, delegation) was listed with its full JS
 On-demand tools keep the **grant** exactly as it was (the same `wants*` checks in `QaapAgentTaskRunner`, the same token
 scopes) and only change what is **listed**:
 
-| Switch (all default off = previous behaviour) | Effect |
+| Switch (default off = previous behaviour, except the server name, see below) | Effect |
 |---|---|
 | `QAAP_AGENT_TOOL_METRICS=1` | Log the offered tool groups, first reported step input and delay to the first observable assistant output when available |
 | `QAAP_AGENT_TOOLS_ON_DEMAND=1` | Per-turn hot/cold plan; cold toolsets reachable through `qaaq_tools` / `qaaq_call`; prompt stubs; system-prompt guidance deduplicated; web-only workflow blocks only for web workspaces |
 | `QAAP_CLAUDE_TOOL_SEARCH=1` | `ENABLE_TOOL_SEARCH=true` for the `claude` harness (not OpenClaude/QAIQ, not with a custom `ANTHROPIC_BASE_URL`, never over an owner-set value): Claude Code defers MCP schemas itself |
-| `QAAP_MCP_SERVER_NAME_PER_CONVERSATION=1` | The Qaap MCP server keeps one (HMAC) name per conversation instead of a random one per turn, so tool names, and with them the prompt-cache prefix, are stable across turns |
+| `QAAP_MCP_SERVER_NAME_PER_CONVERSATION` (**default on**, `0` turns it off) | The Qaap MCP server keeps one (HMAC) name per conversation instead of a random one per turn, so tool names, and with them the prompt-cache prefix, are stable across turns. On by default since models re-used the previous turn's names from the history and hit "unavailable tool" |
 
 Direct Antigravity sessions keep the full tool list and a per-task server name. Their session permissions refer to specific preview methods, and the MCP config is shared across processes. CLI-only transports also keep their existing command guidance.
 

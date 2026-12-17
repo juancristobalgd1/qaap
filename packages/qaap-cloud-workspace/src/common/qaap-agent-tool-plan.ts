@@ -189,11 +189,15 @@ export function hasCustomAnthropicBaseUrl(env: NodeJS.ProcessEnv | Record<string
     }
 }
 
-/** One Qaap MCP server name per conversation instead of per turn (default off: a random name per turn). */
+/**
+ * One Qaap MCP server name per conversation instead of per turn. Default on: with a random name
+ * per turn, models re-used the previous turn's tool names from the history (`qaaq_<old>_preview_*`)
+ * and hit "unavailable tool". `0` / `false` / `off` restores a random name per turn.
+ */
 export const QAAP_MCP_SERVER_NAME_PER_CONVERSATION_ENV = 'QAAP_MCP_SERVER_NAME_PER_CONVERSATION';
 
-/** True when `QAAP_MCP_SERVER_NAME_PER_CONVERSATION` is on (`1` / `true`). */
+/** False only when `QAAP_MCP_SERVER_NAME_PER_CONVERSATION` is `0` / `false` / `off`. */
 export function isQaapMcpServerNamePerConversationEnabled(env: NodeJS.ProcessEnv | Record<string, string | undefined>): boolean {
     const value = env[QAAP_MCP_SERVER_NAME_PER_CONVERSATION_ENV]?.trim().toLowerCase();
-    return value === '1' || value === 'true';
+    return value !== '0' && value !== 'false' && value !== 'off';
 }

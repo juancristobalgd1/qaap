@@ -372,7 +372,7 @@ describe('on-demand agent tools', () => {
             expect(off.ENABLE_TOOL_SEARCH).to.equal(undefined);
         });
 
-        it('keeps one server name per conversation with the flag, a random one per turn without it, never for children', () => {
+        it('keeps one server name per conversation by default, a random one per turn when turned off, never for children', () => {
             const tokens = new QaapToolGateTokenService();
             const instance = runner(tokens, { conversationIdForTask: () => 'conv-1' });
             const name = (t: QaapAgentTask): string => {
@@ -382,9 +382,10 @@ describe('on-demand agent tools', () => {
             };
             const first = task('pi', 'pi --mode json -p', { id: 'turn-1' });
             const second = task('pi', 'pi --mode json -p', { id: 'turn-2' });
-            expect(name(first)).to.not.equal(name(second));
-            process.env.QAAP_MCP_SERVER_NAME_PER_CONVERSATION = '1';
             expect(name(first)).to.equal(name(second));
+            process.env.QAAP_MCP_SERVER_NAME_PER_CONVERSATION = '0';
+            expect(name(first)).to.not.equal(name(second));
+            delete process.env.QAAP_MCP_SERVER_NAME_PER_CONVERSATION;
             const child = task('pi', 'pi --mode json -p', { id: 'turn-3', delegationRole: 'child' });
             expect(name(child)).to.not.equal(name(first));
         });
