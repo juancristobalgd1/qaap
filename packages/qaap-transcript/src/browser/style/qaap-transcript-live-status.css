@@ -35,8 +35,26 @@
 .theia-mobile-agent-transcript>.theia-mobile-agent-live-status {
   display: flex !important;
   flex: 0 0 auto;
-  margin-top: -6px;
+  margin-top: 10px;
   background: var(--q-bg, var(--qaap-bg, var(--theia-editor-background, #0a0a0a)));
+}
+
+/* Let the scroller measure both lines, including when a translated counter wraps. */
+@media (max-width: 767px) {
+  .theia-mobile-agent-transcript>.theia-mobile-agent-live-status {
+    display: grid !important;
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: 3px;
+    margin-top: 12px;
+    padding-block: 6px;
+  }
+
+  .theia-mobile-agent-live-status>.qaap-transcript-live-status-meta {
+    grid-column: 2;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }
 
 .theia-mobile-agent-transcript .theia-mobile-agent-transcript-msg .theia-mobile-agent-live-status,
