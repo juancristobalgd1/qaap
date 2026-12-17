@@ -205,7 +205,7 @@ export function syncComposerActivityFingerprintExtracted(ctx: MobileProjectsTran
  * while it waits (see {@link syncTaskPullRequestConsentBanner}); removes it once answered.
  */
 export function syncTranscriptTaskPrConsentBannerExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext,
-    latest?: Pick<QaapAgentConversationDTO, 'id' | 'taskPullRequest' | 'taskPullRequestEnabled'>,): void {
+    latest?: Pick<QaapAgentConversationDTO, 'id' | 'taskPullRequest' | 'taskPullRequestEnabled' | 'linkedPullRequest'>,): void {
     const host = ctx.host.transcriptComposerHost;
     const mounted = ctx.host.transcriptComposerSummary;
     const anchor = host?.querySelector<HTMLElement>('.theia-mobile-projects-sticky-composer-column');
@@ -217,16 +217,18 @@ export function syncTranscriptTaskPrConsentBannerExtracted(ctx: MobileProjectsTr
         ? latest
         : ctx.host.transcriptOpenSummary?.id === mounted.id ? ctx.host.transcriptOpenSummary : mounted;
     const summary = ctx.host.transcriptOpenSummary?.id === mounted.id ? ctx.host.transcriptOpenSummary : mounted;
+    const linked = state.linkedPullRequest;
+    const proposal = linked?.number && linked.state === 'open' ? undefined : state.taskPullRequest;
     syncTaskPullRequestConsentBanner({
         anchor,
-        summary: { id: mounted.id, taskPullRequest: state.taskPullRequest, taskPullRequestEnabled: state.taskPullRequestEnabled },
+        summary: { id: mounted.id, taskPullRequest: proposal, taskPullRequestEnabled: state.taskPullRequestEnabled },
         respond: async allow => {
             try {
-                const full = await respondTaskPullRequestConsent(summary.id, allow);
+                const full = await respondTaskPullRequestConsent(summary.id, allow, `${proposal!.owner}/${proposal!.repo}`);
                 ctx.host.conversations?.recordSnapshot(conversationToSummary(full));
                 ctx.applyGitActionTranscriptConversation(summary, full);
                 if (allow) {
-                    MobileSnackbar.show(nls.localize('qaap/mobileProjects/taskPrAllowed', 'Allowed: Qaap is opening the pull request'),
+                    MobileSnackbar.show(nls.localize('qaap/mobileProjects/taskPrOpening', 'Opening the pull request…'),
                         { kind: 'success', duration: 2200 });
                 }
             } catch (error) {

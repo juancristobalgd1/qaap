@@ -22,7 +22,7 @@ export function resetTaskPullRequestConsentAnswers(): void {
 }
 
 /**
- * "PR ready: allow Qaap to open PRs on <owner/repo>?" with its answers, above the task composer.
+ * "Create a pull request for this task on <owner/repo>?" with its answers, above the task composer.
  *
  * The backend asks the question as a notice in the transcript, which renders as plain text: it reads like
  * something to click and does nothing. The only answer used to be hidden in the task card's "⋯" menu. This
@@ -81,13 +81,18 @@ function createBanner(input: TaskPullRequestConsentBannerInput, repository: stri
     const text = document.createElement('span');
     text.className = `${TASK_PR_CONSENT_BANNER_CLASS}-text`;
     text.id = `${TASK_PR_CONSENT_BANNER_CLASS}-${input.summary.id}`;
-    text.textContent = nls.localize('qaap/taskPullRequest/traceConsent', 'PR ready: allow Qaap to open PRs on {0}?', repository);
+    text.textContent = nls.localize('qaap/taskPullRequest/askTaskPr', 'Create a pull request for this task on {0}?', repository);
+    const detail = document.createElement('span');
+    detail.className = `${TASK_PR_CONSENT_BANNER_CLASS}-detail`;
+    detail.textContent = nls.localize('qaap/taskPullRequest/taskScope', 'Later changes in this task will update the same PR.');
+    text.append(detail);
     banner.setAttribute('aria-labelledby', text.id);
     const actions = document.createElement('div');
     actions.className = `${TASK_PR_CONSENT_BANNER_CLASS}-actions`;
     const allow = createButton(
-        nls.localize('qaap/mobileProjects/taskPrAllow', 'Allow PRs on {0}', repository),
-        nls.localize('qaap/mobileProjects/taskPrAllowTitle', 'Let Qaap push task branches and open pull requests on {0} from now on.', repository),
+        nls.localize('qaap/mobileProjects/taskPrCreateWatch', 'Create PR & watch CI'),
+        nls.localize('qaap/mobileProjects/taskPrCreateWatchTitle',
+            'Push this task’s changes to a separate branch on {0}, update its PR on later turns and follow checks.', repository),
         true,
     );
     const notNow = createButton(

@@ -1674,8 +1674,10 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
     /** Allow (one-time consent for the owner and repository) or "Not now" for a task pull request. */
     protected async handleTaskPullRequestConsent(req: Request, res: Response): Promise<void> {
         const body = (req.body ?? {}) as Partial<QaapTaskPullRequestConsentRequest>;
-        if (typeof body.allow !== 'boolean') {
-            res.status(400).json({ error: '"allow" must be a boolean.' });
+        const taskOnly = body.allowTask !== undefined || body.taskRepository !== undefined;
+        const allow = taskOnly ? body.allowTask : body.allow;
+        if (typeof allow !== 'boolean' || (taskOnly && (body.allow !== undefined || typeof body.taskRepository !== 'string' || !body.taskRepository.trim()))) {
+            res.status(400).json({ error: 'Expected allow or allowTask with taskRepository.' });
             return;
         }
         if (!this.taskPullRequests) {
@@ -1683,7 +1685,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             return;
         }
         try {
-            const conv = await this.taskPullRequests.respondToConsent(req.params.id, body.allow);
+            const conv = await this.taskPullRequests.respondToConsent(req.params.id, allow, body.taskRepository);
             if (!conv) {
                 res.status(404).json({ error: 'Conversation not found.' });
                 return;

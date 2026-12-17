@@ -1435,13 +1435,13 @@ export async function updateConversation(id: string, patch: QaapUpdateConversati
     return response.json() as Promise<QaapAgentConversationDTO>;
 }
 
-/** Answers the one-time "allow Qaap to open PRs on <owner/repo>?" question of a task pull request. */
-export async function respondTaskPullRequestConsent(id: string, allow: boolean): Promise<QaapAgentConversationDTO> {
+/** The composer passes the displayed repository for a task-only grant. The repository menu explicitly grants ongoing access. */
+export async function respondTaskPullRequestConsent(id: string, allow: boolean, taskRepository?: string): Promise<QaapAgentConversationDTO> {
     const response = await fetch(`${QAAP_AGENT_CONVERSATION_API_PATH}/${encodeURIComponent(id)}/task-pull-request/consent`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ allow }),
+        body: JSON.stringify(taskRepository === undefined ? { allow } : { allowTask: allow, taskRepository }),
     });
     if (!response.ok) {
         throw await QaapUserFacingErrors.fromResponse(response);

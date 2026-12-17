@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import type { QaapLinkedPullRequest } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
+import { pullRequestWatchUrl, type QaapPullRequestWatch } from '@theia/qaap-shared-core/lib/common/qaap-pull-request-watch';
 import type { QaapTaskPullRequest } from '@theia/qaap-shared-core/lib/common/qaap-task-pull-request';
 import { QAAP_NOTICE_TRACE_ID_PREFIX } from '@theia/qaap-shared-core/lib/common/qaap-transcript-trace-model';
 import { type QaapAgentConversation, toConversationSummary } from '../common/qaap-agent-conversation';
@@ -17,6 +18,23 @@ export interface QaapTaskPullRequestRecordOptions {
     readonly traceNote?: string;
     /** The note is a neutral question or status, not a failure (shown without "Error:"). */
     readonly traceNotice?: boolean;
+}
+
+/**
+ * Only arm on a trusted GitHub publish, never on a client-supplied link or a conversation refresh.
+ * Keep explicit watches and respect Stop across subsequent pushes to the same PR.
+ */
+export function newPublicationWatch(conv: QaapAgentConversation, link: QaapLinkedPullRequest): QaapPullRequestWatch | undefined {
+    const current = conv.pullRequestWatch;
+    if (conv.archived || !link.number || link.state !== 'open' || current?.state === 'watching'
+        || (current?.number === link.number && current.owner.toLowerCase() === link.owner.toLowerCase() && current.repo.toLowerCase() === link.repo.toLowerCase())) {
+        return undefined;
+    }
+    const target = { owner: link.owner, repo: link.repo, number: link.number };
+    return {
+        ...target, url: pullRequestWatchUrl(target), startedAt: Date.now(), startedBy: 'task-pr',
+        state: 'watching', mode: 'notify', lastSeen: { reviewIds: [], commentIds: [] },
+    };
 }
 
 /** Stores the conversation's task pull request state, announces it and persists it. */
@@ -34,7 +52,8 @@ export function recordTaskPullRequestExtracted(
     const link = options.linkedPullRequest;
     const existing = conv.linkedPullRequest;
     if (link && (!existing?.number || (existing.owner === link.owner && existing.repo === link.repo && existing.number === link.number))) {
-        next = { ...next, linkedPullRequest: { ...existing, ...link } };
+        const watch = newPublicationWatch(conv, link);
+        next = { ...next, linkedPullRequest: { ...existing, ...link }, ...(watch ? { pullRequestWatch: watch } : {}) };
     }
     let tracedMessageId: string | undefined;
     const traceNote = options.traceNote;

@@ -53,8 +53,8 @@ describe('qaap-task-pr-consent-banner', () => {
         const column = mountComposer();
         syncTaskPullRequestConsentBanner({ anchor: column, summary: { id: 't1', taskPullRequest: awaiting }, respond: async () => undefined });
         expect(banner()?.nextElementSibling).to.equal(column);
-        expect(banner()?.textContent).to.contain('PR ready: allow Qaap to open PRs on acme/demo?');
-        expect(buttons().map(button => button.textContent)).to.deep.equal(['Allow PRs on acme/demo', 'Not now']);
+        expect(banner()?.textContent).to.contain('Create a pull request for this task on acme/demo?');
+        expect(buttons().map(button => button.textContent)).to.deep.equal(['Create PR & watch CI', 'Not now']);
         // Idempotent: a refresh keeps the same element.
         const first = banner();
         syncTaskPullRequestConsentBanner({ anchor: column, summary: { id: 't1', taskPullRequest: awaiting }, respond: async () => undefined });

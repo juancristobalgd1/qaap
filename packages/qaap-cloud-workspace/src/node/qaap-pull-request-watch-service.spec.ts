@@ -250,6 +250,28 @@ describe('QaapPullRequestWatchService', () => {
         expect(resolvePullRequestWatchIntervalMs({ QAAP_PR_WATCH_INTERVAL_MS: '45000' })).to.equal(45_000);
     });
 
+    it('reports CI transitions once and stops on merge without starting model turns', async () => {
+        const h = createHarness(makeConversation({
+            pullRequestWatch: {
+                owner: 'acme', repo: 'demo', number: 42, startedBy: 'task-pr', startedAt: 1,
+                state: 'watching', mode: 'notify', lastSeen: { reviewIds: [], commentIds: [] },
+            },
+        }));
+        const notices = (): string[] => (h.conversations.get('conv-1')!.messages[1].traceEvents ?? [])
+            .map(event => (event as { message?: string }).message ?? '');
+        for (const conclusion of ['success', 'success', 'failure', 'failure', 'success']) {
+            h.checks = [{ name: 'ci', status: 'completed', conclusion }];
+            await h.service.sweep(h.clock);
+            h.clock += 60_000;
+        }
+        expect(notices()).to.deep.equal(['Checks passed on PR #42.', 'Checks failed on PR #42.', 'Checks passed on PR #42.']);
+        h.pull = { ...h.pull, state: 'closed', merged: true };
+        await h.service.sweep(h.clock);
+        expect(notices().at(-1)).to.include('merged');
+        expect(h.conversations.get('conv-1')!.pullRequestWatch?.state).to.equal('stopped');
+        expect(h.posted).to.have.length(0);
+    });
+
     it('wakes a quiescent conversation once when checks fail after baseline', async () => {
         const h = createHarness();
         await h.service.startWatch('conv-1');

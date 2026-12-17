@@ -624,8 +624,11 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
                 // Re-read the conversation after the async GitHub call so a turn that started
                 // while `getPull` was in flight never loses its working directory.
                 const latestConv = this.store.get(conversationId);
+                if (!this.isCurrentWatch(latestConv?.pullRequestWatch, watch)) {
+                    return;
+                }
                 let cleanedWorktree = false;
-                if (prState === 'merged'
+                if (prState === 'merged' && watch.mode !== 'notify'
                     && latestConv
                     && latestConv.worktreeBranch
                     && latestConv.parallelBaseCwd
@@ -660,6 +663,9 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
                     pausedForToken: undefined,
                 };
                 this.store.recordPullRequestWatch(conversationId, stopped, { traceNote: notice, traceNotice: true });
+                if (watch.mode === 'notify') {
+                    this.notifyOwner(conv, stopped, notice);
+                }
                 return;
             }
 
@@ -681,7 +687,7 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
 
             // Re-read after async GitHub calls in case the user stopped the watch mid-poll.
             const fresh = this.store.get(conversationId);
-            if (!fresh || fresh.pullRequestWatch?.state !== 'watching') {
+            if (!fresh || !this.isCurrentWatch(fresh.pullRequestWatch, watch)) {
                 return;
             }
             const currentWatch = fresh.pullRequestWatch;
@@ -701,7 +707,26 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
                 consecutiveFailures: 0,
                 pausedForToken: undefined,
             };
-            if (currentWatch.mode === 'autofix') {
+            if (currentWatch.mode === 'notify') {
+                const number = String(currentWatch.number);
+                const notes: string[] = [];
+                if (trusted.events.some(event => event.kind === 'checks-failed')) {
+                    notes.push(nls.localize('qaap/prWatch/failedNotice', 'Checks failed on PR #{0}.', number));
+                } else if (trusted.events.some(event => event.kind === 'checks-passed')
+                    || (!currentWatch.lastSeen.prState && diff.lastSeen.checks === 'passed')) {
+                    notes.push(nls.localize('qaap/prWatch/passedNotice', 'Checks passed on PR #{0}.', number));
+                }
+                if (trusted.events.some(event => event.kind === 'review' || event.kind === 'comment')) {
+                    notes.push(nls.localize('qaap/prWatch/reviewNotice', 'New feedback on PR #{0}.', number));
+                }
+                if (trusted.events.some(event => event.kind === 'conflict')) {
+                    notes.push(nls.localize('qaap/prWatch/conflictNotice', 'PR #{0} has a merge conflict.', number));
+                }
+                this.recordWatch(conversationId, currentWatch, baseNext, this.notesOption(notes));
+                if (notes.length) {
+                    this.notifyOwner(fresh, currentWatch, notes.join(' '));
+                }
+            } else if (currentWatch.mode === 'autofix') {
                 await this.handleAutofixPoll(fresh, baseNext, trusted.events, trusted.ignored, pull, token, now);
             } else {
                 this.handleWatchPoll(fresh, baseNext, trusted.events, trusted.ignored, now);
@@ -712,7 +737,7 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
                 return;
             }
             const latest = this.store.get(conversationId)?.pullRequestWatch;
-            if (!latest || latest.state !== 'watching') {
+            if (!this.isCurrentWatch(latest, watch)) {
                 return;
             }
             if (error instanceof GithubApiError && error.status === 401) {
@@ -1149,7 +1174,7 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
         void this.push.notify({
             title: `Qaap: ${watch.owner}/${watch.repo}#${watch.number}`,
             body,
-            tag: `qaap-pr-autofix:${conv.id}`,
+            tag: watch.mode === 'notify' ? `qaap-pr-watch:${conv.id}` : `qaap-pr-autofix:${conv.id}`,
             ...(conv.ownerLogin ? { userLogin: conv.ownerLogin } : {}),
             route: 'conversation',
             conversationId: conv.id,
@@ -1350,6 +1375,11 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
             console.warn(`[qaap-pr-watch] failed to wake conversation ${conv.id}:`, error);
             return undefined;
         }
+    }
+
+    protected isCurrentWatch(current: QaapPullRequestWatch | undefined, previous: QaapPullRequestWatch): current is QaapPullRequestWatch {
+        return current?.state === 'watching' && current.startedAt === previous.startedAt && current.mode === previous.mode
+            && current.number === previous.number && sameRepository(current, previous);
     }
 
     protected untrustedNote(watch: QaapPullRequestWatch, ignored: number): string {

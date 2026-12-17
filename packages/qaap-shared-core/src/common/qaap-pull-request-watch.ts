@@ -43,7 +43,7 @@ export interface QaapPullRequestWatchLastSeen {
 }
 
 /** `watch`: wake on every change (started by the user or the agent). `autofix`: the task PR's fix loop. */
-export type QaapPullRequestWatchMode = 'watch' | 'autofix';
+export type QaapPullRequestWatchMode = 'watch' | 'autofix' | 'notify';
 
 /** Why the autofix loop handed the pull request back to the user. */
 export type QaapPullRequestAutofixStopReason =
@@ -134,6 +134,7 @@ export interface QaapPullRequestWatchSummary {
     readonly startedBy: QaapPullRequestWatch['startedBy'];
     readonly stopReason?: QaapPullRequestWatch['stopReason'];
     readonly mode?: QaapPullRequestWatchMode;
+    readonly checks?: QaapPullRequestWatchChecksState;
     readonly autofix?: QaapPullRequestAutofixSummary;
     /** The owner's GitHub token is missing: the watch waits for the next sign-in. */
     readonly pausedForToken?: boolean;
@@ -162,6 +163,7 @@ export function summarizePullRequestWatch(watch: QaapPullRequestWatch | undefine
         startedBy: watch.startedBy,
         ...(watch.stopReason ? { stopReason: watch.stopReason } : {}),
         ...(watch.mode === 'autofix' ? { mode: 'autofix' as const } : {}),
+        ...(watch.mode === 'notify' ? { mode: 'notify' as const, checks: watch.lastSeen.checks } : {}),
         ...(watch.mode === 'autofix' && watch.autofix ? {
             autofix: {
                 state: watch.autofix.state,

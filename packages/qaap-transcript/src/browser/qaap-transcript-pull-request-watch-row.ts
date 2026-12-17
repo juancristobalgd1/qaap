@@ -130,6 +130,14 @@ export function describePullRequestWatchRow(watch: QaapPullRequestWatchSummary):
     if (watch.pausedForToken) {
         return nls.localize('qaap/prWatch/pausedLabel', 'Paused · Sign in to GitHub to keep watching pull request #{0}', number);
     }
+    if (watch.mode === 'notify') {
+        switch (watch.checks) {
+            case 'failed': return nls.localize('qaap/prWatch/ciFailed', 'PR #{0} · Checks failed', number);
+            case 'passed': return nls.localize('qaap/prWatch/ciPassed', 'PR #{0} · Checks passed', number);
+            case 'pending': return nls.localize('qaap/prWatch/ciPending', 'PR #{0} · Checks running', number);
+            default: return nls.localize('qaap/prWatch/ciWatching', 'Watching PR #{0}', number);
+        }
+    }
     const autofix = watch.mode === 'autofix' ? watch.autofix : undefined;
     if (!autofix) {
         return nls.localize('qaap/prWatch/waitingLabel', 'Waiting · Watching pull request #{0}', number);

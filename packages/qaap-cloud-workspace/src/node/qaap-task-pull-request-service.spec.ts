@@ -109,8 +109,11 @@ interface FakeStore {
 
 class FakeConsents {
     readonly allowed = new Set<string>(['octo:acme/demo']);
-    isAllowed(login: string, owner: string, repo: string): boolean {
-        return this.allowed.has(`${login}:${owner}/${repo}`);
+    allowTask(login: string, owner: string, repo: string, id: string): void {
+        this.allowed.add(`${id}:${login}:${owner}/${repo}`);
+    }
+    isAllowed(login: string, owner: string, repo: string, id?: string): boolean {
+        return this.allowed.has(`${login}:${owner}/${repo}`) || this.allowed.has(`${id}:${login}:${owner}/${repo}`);
     }
     allow(login: string, owner: string, repo: string): void {
         this.allowed.add(`${login}:${owner}/${repo}`);
@@ -463,7 +466,7 @@ describe('QaapTaskPullRequestService', function (): void {
         expect(git(remote, ['for-each-ref', 'refs/heads/qaap'])).to.equal('');
         expect(fake.records).to.have.length(1);
         expect(fake.records[0].pr.state).to.equal('awaiting-consent');
-        expect(fake.records[0].options?.traceNote).to.equal('PR ready: allow Qaap to open PRs on acme/demo?');
+        expect(fake.records[0].options?.traceNote).to.equal('Create a pull request for this task on acme/demo?');
         expect(fake.records[0].options?.traceNotice).to.equal(true);
 
         await service.respondToConsent('c1', true);
@@ -527,6 +530,32 @@ describe('QaapTaskPullRequestService', function (): void {
         expect(git(remote, ['for-each-ref', 'refs/heads/qaap'])).to.equal('');
     });
 
+    it('does not create another PR if the harness published before the quiet period ended', async () => {
+        turn('u1', 't1', () => fs.writeFileSync(path.join(repo, 'feature.ts'), 'export const x = 1;\n'));
+        fake.tasks = [task('t1')];
+        fake.conv = { ...fake.conv, linkedPullRequest: { owner: 'acme', repo: 'demo', number: 12, state: 'open' } };
+        await service.sync('c1');
+        expect(github.calls).to.deep.equal([]);
+        expect(fake.records).to.deep.equal([]);
+    });
+
+    it('publishes the task branch only after confirmation for the displayed repository', async () => {
+        service.fakeConsents.allowed.clear();
+        turn('u1', 't1', () => fs.writeFileSync(path.join(repo, 'feature.ts'), 'export const x = 1;\n'));
+        fake.tasks = [task('t1')];
+        await service.sync('c1');
+        expect(fake.conv.taskPullRequest?.state).to.equal('awaiting-consent');
+        const stale = await service.respondToConsent('c1', true, 'acme/other').catch(error => error);
+        expect(stale).to.be.instanceOf(Error);
+        expect(service.fakeConsents.allowed.size).to.equal(0);
+        expect(github.calls).to.deep.equal([]);
+        await service.respondToConsent('c1', true, 'acme/demo');
+        await service.sync('c1');
+        expect(service.fakeConsents.isAllowed('octo', 'acme', 'demo')).to.equal(false);
+        expect(github.methods()).to.deep.equal(['createPull']);
+        expect(fake.records.at(-1)!.pr).to.include({ state: 'open', number: 7 });
+    });
+
     it('does not ask "PR ready" after a failed turn, even when it left real changes; a later successful turn asks', async () => {
         service.fakeConsents.allowed.clear();
         turn('u1', 't1', () => {
@@ -552,7 +581,7 @@ describe('QaapTaskPullRequestService', function (): void {
         await service.sync('c1');
         expect(fake.records).to.have.length(1);
         expect(fake.records[0].pr.state).to.equal('awaiting-consent');
-        expect(fake.records[0].options?.traceNote).to.equal('PR ready: allow Qaap to open PRs on acme/demo?');
+        expect(fake.records[0].options?.traceNote).to.equal('Create a pull request for this task on acme/demo?');
         expect(github.calls).to.deep.equal([]);
     });
 

@@ -279,7 +279,7 @@ export function patchStickyComposerChangesPillHost(
     const fileCount = options.changedFileCount ?? (files.length > 0
         ? files.length
         : ((stats?.added ?? 0) > 0 || (stats?.removed ?? 0) > 0 ? 1 : 0));
-    const hasCommitAction = !!options.onCommitAction && !!options.hasCommittableChanges;
+    const hasCommitAction = !!options.onCommitAction && !!options.hasCommittableChanges && !(options.onReview && stickyComposerHasChangesToReview(options));
     const showApproveCommit = hasCommitAction && !options.hideApproveCommit;
     const hasNextActions = stickyComposerShowsRunPreview(options) || !!options.cloudMove || !!options.pushCreatePr;
     const hasChangesMenu = buildChangesMenuItems(options).length > 0;
@@ -307,7 +307,7 @@ export function patchStickyComposerChangesPillHost(
             return false;
         }
         const changesMenuBtn = changesGroup.querySelector<HTMLButtonElement>('.theia-mobile-sticky-composer-commit-menu');
-        if (!!changesMenuBtn !== hasChangesMenu) {
+        if (!!changesMenuBtn !== hasChangesMenu || changesGroup.dataset.menuActions !== changesMenuKey(options)) {
             return false;
         }
         pill.setAttribute('aria-label', buildChangesPillAriaLabel(fileCount, stats));
@@ -337,8 +337,8 @@ export function patchStickyComposerChangesPillHost(
             // Accept/Discard act on changes already written to disk, so they must stay reachable once
             // the changes exist. Gating on agentWorking wedged the menu disabled whenever that
             // client-derived signal went stale after a turn finished (backend idle, but the composer
-            // summary/DOM lagged) — only a running bulk Accept/Discard should disable it.
-            changesMenuBtn.disabled = !!options.changedFilesBulkBusy;
+            // summary/DOM lagged) — only a running Git operation should disable it.
+            changesMenuBtn.disabled = !!options.changedFilesBulkBusy || !!options.commitBusy;
         }
     }
 
@@ -488,6 +488,7 @@ function renderStickyComposerChangedFilesSection(options: StickyComposerActivity
     if (options.onReview && stickyComposerHasChangesToReview(options)) {
         const changesGroup = document.createElement('div');
         changesGroup.className = 'theia-mobile-sticky-composer-changes-group';
+        changesGroup.dataset.menuActions = changesMenuKey(options);
 
         const pill = document.createElement('button');
         pill.type = 'button';
@@ -522,9 +523,7 @@ function renderStickyComposerChangedFilesSection(options: StickyComposerActivity
                 changesGroup,
                 nls.localize('qaap/mobileProjects/changesOptions', 'Changes options'),
                 changesMenuItems,
-                // Only a running bulk Accept/Discard disables the menu — not agentWorking, whose stale
-                // value locked the user out of managing on-disk changes after a finished turn.
-                !!options.changedFilesBulkBusy,
+                !!options.changedFilesBulkBusy || !!options.commitBusy,
             ));
         }
         row.append(changesGroup);
@@ -533,7 +532,7 @@ function renderStickyComposerChangedFilesSection(options: StickyComposerActivity
     // Commit is tied to real git state: it shows only when there is something to
     // commit (staged after Accept, or still-unstaged), and drops off once a
     // Discard leaves the tree clean.
-    if (options.onCommitAction && options.hasCommittableChanges) {
+    if (options.onCommitAction && options.hasCommittableChanges && !(options.onReview && stickyComposerHasChangesToReview(options))) {
         row.append(renderChangesCommitGroup(options));
     }
 
@@ -546,9 +545,21 @@ function renderStickyComposerChangedFilesSection(options: StickyComposerActivity
     return section;
 }
 
-/** "Accept" / "Discard" entries for the Changes split-button menu. */
+function changesMenuKey(options: StickyComposerActivityStackOptions): string {
+    return [!!options.onKeepAll, !!options.onUndoAll, !!options.onCommitAction && !!options.hasCommittableChanges, !!options.hideApproveCommit].join('|');
+}
+
+/** Manual Git actions share the review menu. Accept is optional, never a prerequisite. */
 function buildChangesMenuItems(options: StickyComposerActivityStackOptions): StickyComposerSplitMenuItem[] {
     const items: StickyComposerSplitMenuItem[] = [];
+    if (options.onCommitAction && options.hasCommittableChanges) {
+        if (!options.hideApproveCommit) {
+            items.push({ label: nls.localize('qaap/mobileProjects/commit', 'Commit'), onSelect: () => options.onCommitAction?.('commit') });
+        }
+        for (const option of stickyComposerCommitMenuOptions()) {
+            items.push({ label: option.label, onSelect: () => options.onCommitAction?.(option.action) });
+        }
+    }
     if (options.onKeepAll) {
         items.push({
             label: nls.localize('qaap/mobileProjects/changesAccept', 'Accept'),
@@ -740,8 +751,10 @@ function createStickyComposerSplitMenu(
         }
         const view = menuBtn.ownerDocument.defaultView ?? window;
         const rect = menuBtn.getBoundingClientRect();
-        const width = dropdown.offsetWidth;
         const margin = 8;
+        dropdown.style.maxHeight = `${Math.max(0, rect.top - 2 * margin)}px`;
+        dropdown.style.overflowY = 'auto';
+        const width = dropdown.offsetWidth;
         let left = rect.right - width;
         left = Math.min(left, view.innerWidth - margin - width);
         left = Math.max(margin, left);
@@ -807,7 +820,9 @@ function createStickyComposerSplitMenu(
             ev.preventDefault();
             ev.stopPropagation();
             closeMenu();
-            item.onSelect();
+            if (group.isConnected && !menuBtn.disabled) {
+                item.onSelect();
+            }
         });
         dropdown.append(itemBtn);
     }
@@ -816,7 +831,7 @@ function createStickyComposerSplitMenu(
     return menuWrap;
 }
 
-/** Split button beside the Changes pill: primary "Commit & Push" + a menu with the other git workflows. */
+/** Standalone Commit remains available after review when staged changes are still on disk. */
 function renderChangesCommitGroup(options: StickyComposerActivityStackOptions): HTMLElement {
     const disabled = !!options.commitBusy;
 
@@ -829,7 +844,7 @@ function renderChangesCommitGroup(options: StickyComposerActivityStackOptions): 
         commitBtn.type = 'button';
         commitBtn.className = 'theia-mobile-sticky-composer-commit-btn';
         commitBtn.disabled = disabled;
-        commitBtn.textContent = nls.localize('qaap/mobileProjects/approveAndCommit', 'Approve & Commit');
+        commitBtn.textContent = nls.localize('qaap/mobileProjects/commit', 'Commit');
         commitBtn.addEventListener('click', ev => {
             ev.preventDefault();
             ev.stopPropagation();

@@ -301,7 +301,9 @@ export function buildTranscriptComposerActivityOptionsExtracted(ctx: MobileProje
  */
 export function resolveComposerPushCreatePrHandlerExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, project: MobileProjectEntry,
     summary: QaapAgentConversationSummaryDTO, agentWorking: boolean,): (() => void) | undefined {
-    if (agentWorking || !isStickyComposerPushCreatePrOffered(!!project.github, ctx.composerPushCreatePrStateByConversationId.get(summary.id))) {
+    if (agentWorking || summary.linkedPullRequest?.state === 'open' || summary.taskPullRequest?.number
+        || (summary.taskPullRequestEnabled !== false && summary.taskPullRequest?.state === 'awaiting-consent')
+        || !isStickyComposerPushCreatePrOffered(!!project.github, ctx.composerPushCreatePrStateByConversationId.get(summary.id))) {
         return undefined;
     }
     const cwd = ctx.resolveComposerWorkspaceRoot(project, summary);

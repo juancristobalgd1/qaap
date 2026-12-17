@@ -29,8 +29,15 @@ export class QaapTaskPullRequestConsentStore {
 
     protected sqliteStore: QaapSqliteStore | undefined;
 
-    isAllowed(login: string, owner: string, repo: string): boolean {
-        return !!this.getStore().get<QaapTaskPullRequestConsent>(this.key(login, owner, repo));
+    isAllowed(login: string, owner: string, repo: string, conversationId?: string): boolean {
+        const key = this.key(login, owner, repo);
+        return !!this.getStore().get<QaapTaskPullRequestConsent>(key)
+            || (!!conversationId && !!this.getStore().get(`task:${encodeURIComponent(conversationId)}:${key}`));
+    }
+
+    allowTask(login: string, owner: string, repo: string, conversationId: string): void {
+        const key = this.key(login, owner, repo);
+        this.getStore().set(`task:${encodeURIComponent(conversationId)}:${key}`, { allowedAt: Date.now() });
     }
 
     allow(login: string, owner: string, repo: string, now: number = Date.now()): QaapTaskPullRequestConsent {

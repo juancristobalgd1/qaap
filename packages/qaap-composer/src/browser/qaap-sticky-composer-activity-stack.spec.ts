@@ -306,7 +306,7 @@ describe('qaap-sticky-composer-activity-stack', () => {
             expect(host!.querySelector('.theia-mobile-sticky-composer-changes-pill')).to.exist;
         });
 
-        it('renders the commit split-button beside the Changes pill and fires the workflow actions', () => {
+        it('keeps Git actions in Changes and commits directly without first accepting', () => {
             const actions: string[] = [];
             const host = renderStickyComposerChangesPill({
                 diffStats: { added: 4, removed: 2 },
@@ -317,10 +317,8 @@ describe('qaap-sticky-composer-activity-stack', () => {
             document.body.append(host!);
 
             const commitBtn = host!.querySelector<HTMLButtonElement>('.theia-mobile-sticky-composer-commit-btn');
-            expect(commitBtn).to.exist;
-            expect(commitBtn!.textContent).to.equal('Approve & Commit');
-            commitBtn!.click();
-            expect(actions).to.deep.equal(['commit']);
+            expect(commitBtn).to.equal(null);
+            expect(host!.querySelectorAll('.theia-mobile-sticky-composer-commit-menu')).to.have.length(1);
 
             const menuBtn = host!.querySelector<HTMLButtonElement>('.theia-mobile-sticky-composer-commit-menu');
             const dropdown = host!.querySelector<HTMLElement>('.theia-mobile-sticky-composer-commit-dropdown');
@@ -332,12 +330,16 @@ describe('qaap-sticky-composer-activity-stack', () => {
 
             const items = Array.from(dropdown!.querySelectorAll<HTMLButtonElement>('.theia-mobile-sticky-composer-commit-dropdown-item'));
             expect(items.map(item => item.textContent)).to.deep.equal([
+                'Commit',
                 'Create Branch & Commit',
                 'Create Branch, Commit & Push',
                 'Commit & Push',
                 'Commit & Create PR',
             ]);
             items[0].click();
+            expect(actions).to.deep.equal(['commit']);
+            menuBtn!.click();
+            items[1].click();
             expect(actions).to.deep.equal(['commit', 'create-branch-commit']);
             expect(dropdown!.hidden).to.equal(true);
         });
@@ -544,10 +546,8 @@ describe('qaap-sticky-composer-activity-stack', () => {
             });
             document.body.append(host!);
 
-            const group = host!.querySelector<HTMLElement>('.theia-mobile-sticky-composer-commit-group');
-            expect(group).to.exist;
-            expect(group!.classList.contains('theia-mod-busy')).to.equal(true);
-            expect(host!.querySelector<HTMLButtonElement>('.theia-mobile-sticky-composer-commit-btn')!.disabled).to.equal(true);
+            expect(host!.querySelector('.theia-mobile-sticky-composer-commit-group')).to.equal(null);
+            expect(host!.querySelector<HTMLButtonElement>('.theia-mobile-sticky-composer-changes-pill')!.disabled).to.equal(false);
             expect(host!.querySelector<HTMLButtonElement>('.theia-mobile-sticky-composer-commit-menu')!.disabled).to.equal(true);
         });
 

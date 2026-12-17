@@ -61,12 +61,16 @@ suscrito a los eventos del store de conversaciones:
 ## Correcciones tras la revisión (#286)
 
 - **Consentimiento.** "Create PR when done" se puede apagar por conversación desde el menú de la tarea
-  (`taskPullRequestEnabled`, PATCH). Antes del primer push hace falta un consentimiento único por usuario y
-  repositorio, guardado en el servidor (`QaapTaskPullRequestConsentStore`, SQLite de las conversaciones,
-  espacio `task-pr-consent`). Sin él no se sube nada: la conversación queda en `awaiting-consent` ("PR ready:
-  allow Qaap to open PRs on owner/repo?") y el menú ofrece Allow / Not now
-  (`POST /agent-conversations/:id/task-pull-request/consent`). Los hilos plan/ask y los turnos de solo
-  lectura no generan PR.
+  (`taskPullRequestEnabled`, PATCH). Sin permiso, la conversación queda en `awaiting-consent` antes del
+  primer push. El composer propone crear la PR y seguir la CI. Al confirmar, el servidor guarda un permiso
+  limitado al usuario, la tarea y el repositorio mostrado (`allowTask` y `taskRepository`). Los siguientes
+  cambios de esa tarea actualizan la PR. «Ahora no» desactiva la publicación para esa conversación.
+  El menú de la tarea conserva la opción explícita de autorizar todo el repositorio (`allow`). Ambas opciones
+  usan `POST /agent-conversations/:id/task-pull-request/consent`. Los turnos de solo lectura no generan PR.
+- **Seguimiento.** Al publicar, Qaaq sigue los checks de la PR en GitHub y avisa de cambios, revisiones
+  de colaboradores, conflictos, cierre y fusión. El modo `notify` no ejecuta al modelo, no fusiona y no
+  borra el worktree. Respeta las vigilancias activas y la parada manual. La corrección automática sigue
+  sujeta a `QAAP_PR_AUTOFIX`. El seguimiento termina al cerrar o fusionar la PR y no cubre despliegues posteriores.
 - **Token en per-tenant.** Ver `doc/qaap-github-token-boundary.md`, "Task pull requests". Se reutiliza la
   aserción HMAC del proxy: el guard guarda el token en memoria (`QaapGithubOwnerTokenCache`).
 - **Divergencia.** Antes de cada push se mira la cabeza remota (`ls-remote` sellado). Si otra persona subió
