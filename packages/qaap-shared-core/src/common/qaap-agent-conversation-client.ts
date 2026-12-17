@@ -310,6 +310,7 @@ export interface QaapConversationCheckpointDTO {
     readonly ref: string;
     readonly capturedAt: number;
     readonly added?: number;
+    readonly fileSummary?: import('./qaap-turn-diff-stats').QaapTurnFileSummary;
     readonly removed?: number;
     /** On a restore/rewind undo snapshot: the checkpoint commit the restore wrote back. */
     readonly restoredFrom?: string;

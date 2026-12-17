@@ -3,6 +3,16 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+/** Bounded preview for the transcript. The review surface owns the full list. */
+export interface QaapTurnFileSummary {
+    readonly total: number;
+    readonly files: readonly { readonly path: string; readonly status: string; readonly added: number; readonly removed: number }[];
+}
+
+export function summarizeTurnFiles(files: QaapTurnFileSummary['files']): QaapTurnFileSummary {
+    return { total: files.length, files: files.slice(0, 6).map(({ path, status, added, removed }) => ({ path, status, added, removed })) };
+}
+
 /** The checkpoint fields the diff helpers read. */
 export interface QaapTurnDiffCheckpointLike {
     readonly messageId: string;
@@ -43,6 +53,13 @@ export function resolveTaskBaselineCommit(conv: QaapTurnDiffConversationLike): s
  * when that turn settled (the user message before the agent reply owns it). Undefined when there is none.
  */
 export function resolveTurnCheckpointStats(conv: QaapTurnDiffConversationLike, agentMessageId: string): { readonly added: number; readonly removed: number } | undefined {
+    const last = resolveTurnCheckpoint(conv, agentMessageId);
+    return last ? { added: last.added ?? 0, removed: last.removed ?? 0 } : undefined;
+}
+
+export function resolveTurnCheckpoint<T extends QaapTurnDiffCheckpointLike>(
+    conv: QaapTurnDiffConversationLike & { readonly checkpoints?: readonly T[] }, agentMessageId: string,
+): T | undefined {
     const index = conv.messages.findIndex(message => message.id === agentMessageId);
     if (index < 0) {
         return undefined;
@@ -57,9 +74,9 @@ export function resolveTurnCheckpointStats(conv: QaapTurnDiffConversationLike, a
     if (!userMessageId) {
         return undefined;
     }
-    const settled = (conv.checkpoints ?? []).filter(checkpoint =>
+    const checkpoints: readonly T[] = conv.checkpoints ?? [];
+    const settled = checkpoints.filter(checkpoint =>
         checkpoint.messageId === userMessageId && checkpoint.kind !== 'pre-turn'
         && checkpoint.added !== undefined && checkpoint.removed !== undefined);
-    const last = settled[settled.length - 1];
-    return last ? { added: last.added ?? 0, removed: last.removed ?? 0 } : undefined;
+    return settled[settled.length - 1];
 }

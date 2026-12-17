@@ -39,6 +39,7 @@ import { type QaapConversationTaskRef } from './qaap-agent-conversation-store-co
 import { findPreTurnCheckpoint, publishDiscardCheckpointAfterExit } from './qaap-agent-conversation-store-pre-turn-checkpoint';
 import { cwdIsGitRepository } from './qaap-agent-conversation-store-git';
 import { snapshotWorktreeTreeForStore } from './qaap-agent-conversation-store-thought-brief2';
+import { summarizeTurnFiles } from '@theia/qaap-shared-core/lib/common/qaap-turn-diff-stats';
 import { computeTreeDiff } from '@theia/qaap-shared-core/lib/node/qaap-git-tree-diff';
 
 export function applyAccumulatorStructuredOutputExtracted(ctx: QaapAgentConversationStoreContext, taskId: string,
@@ -149,7 +150,10 @@ export async function captureTurnGitState(ctx: QaapAgentConversationStoreContext
                     const gitStats = taskDiff ? toDiffStats(taskDiff) : turnStats;
                     // Same tree as the diffs above: the worktree is scanned once for this settle.
                     const checkpoint = await ctx.captureCheckpoint(cwd, conversationId, userMessageId, label, turnStats, treeId);
-                    return { gitStats, turnStats, checkpoint };
+                    return {
+                        gitStats, turnStats,
+                        checkpoint: checkpoint ? { ...checkpoint, fileSummary: summarizeTurnFiles(turnDiff.files) } : undefined,
+                    };
                 }
             }
             const gitStats = await ctx.computeGitDiffStats(cwd, startSha);

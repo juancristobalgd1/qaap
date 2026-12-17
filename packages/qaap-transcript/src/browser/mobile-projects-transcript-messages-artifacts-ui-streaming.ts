@@ -1,7 +1,7 @@
 import type { MobileProjectsTranscriptMessagesArtifactsUiContext } from './mobile-projects-transcript-messages-artifacts-ui-context';
 import { createMobileDiffHunkReviewHttpServices } from '@theia/qaap-diff-review/lib/browser/mobile-diff-summary-hunk-review';
 import { resolveAgentMessageTiming } from '@theia/qaap-shared-core/lib/common/qaap-transcript-turn-status';
-import { resolveTurnCheckpointStats } from '@theia/qaap-shared-core/lib/common/qaap-turn-diff-stats';
+import { resolveTurnCheckpoint, type QaapTurnFileSummary } from '@theia/qaap-shared-core/lib/common/qaap-turn-diff-stats';
 import { resolveTranscriptDiscardChangesHandler } from './mobile-projects-transcript-messages-artifacts-ui-render';
 import { resolveTranscriptTurnRetryAttempt } from '../common/qaap-transcript-turn-recovery';
 // Extracted from mobile-projects-transcript-messages-artifacts-ui.ts
@@ -11,7 +11,7 @@ import { localizeAgentFailureShortReason } from '@theia/qaap-shared-core/lib/com
 import { findQaapClosingReport } from '@theia/qaap-shared-core/lib/common/qaap-transcript-trace-model';
 import { createMobileTurnResultFooterElement } from './mobile-turn-result-footer';
 import { parseMobileTurnClosingReport } from './mobile-turn-closing-report';
-import { type QaapAgentConversationDTO, type QaapAgentConversationSummaryDTO, type QaapAgentMessageDTO, type QaapAgentMessageSegmentDTO, conversationToSummary } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import { QAAP_AGENT_CONVERSATION_API_PATH, type QaapAgentConversationDTO, type QaapAgentConversationSummaryDTO, type QaapAgentMessageDTO, type QaapAgentMessageSegmentDTO, conversationToSummary } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { hasTranscriptActivityStats, resolveTranscriptActivityStats, resolveTranscriptThinkingContent } from '../common/qaap-agent-transcript-segments';
 import { resolveLastUserPromptChars, shouldShowTranscriptThoughtBrief } from '../common/qaap-transcript-stream-status';
 import type { TranscriptActivityNavigationItem } from '../common/qaap-transcript-activity-navigation';
@@ -210,6 +210,38 @@ function appendTurnResultFooter(
     }
 }
 
+// Only old snapshots need this request. Share it across transcript refreshes and keep the cache bounded.
+const historicalFiles = new Map<string, Promise<QaapTurnFileSummary | undefined>>();
+
+function loadHistoricalFiles(card: HTMLElement, conversationId: string, checkpointId: string, apply: (files: QaapTurnFileSummary) => void): void {
+    if (typeof IntersectionObserver === 'undefined') {
+        return;
+    }
+    const observer = new IntersectionObserver(entries => {
+        if (!entries.some(entry => entry.isIntersecting)) {
+            return;
+        }
+        observer.disconnect();
+        const url = `${QAAP_AGENT_CONVERSATION_API_PATH}/${encodeURIComponent(conversationId)}/checkpoints/${encodeURIComponent(checkpointId)}/files`;
+        let request = historicalFiles.get(url);
+        if (!request) {
+            request = fetch(url, { credentials: 'include' })
+                .then(async response => response.ok ? await response.json() as QaapTurnFileSummary : undefined)
+                .catch(() => undefined);
+            if (historicalFiles.size >= 64) {
+                historicalFiles.delete(historicalFiles.keys().next().value!);
+            }
+            historicalFiles.set(url, request);
+        }
+        void request.then(summary => {
+            if (card.isConnected && summary?.files?.length) {
+                apply(summary);
+            }
+        });
+    });
+    observer.observe(card);
+}
+
 export function appendMobileDiffSummaryExtracted(ctx: MobileProjectsTranscriptMessagesArtifactsUiContext, segmentsBody: HTMLElement,
         segments: readonly QaapAgentMessageSegmentDTO[],
         turn?: { readonly conv?: QaapAgentConversationDTO; readonly message?: QaapAgentMessageDTO },): void {
@@ -219,7 +251,8 @@ export function appendMobileDiffSummaryExtracted(ctx: MobileProjectsTranscriptMe
         ctx.removeTranscriptLiveStatusWithOrb(segmentsBody);
         const mutableSegments = [...segments];
         // The turn's own totals, from the checkpoint the backend wrote when this turn settled.
-        const turnStats = turn?.conv && turn.message ? resolveTurnCheckpointStats(turn.conv, turn.message.id) : undefined;
+        const checkpoint = turn?.conv && turn.message ? resolveTurnCheckpoint(turn.conv, turn.message.id) : undefined;
+        const turnStats = checkpoint ? { added: checkpoint.added ?? 0, removed: checkpoint.removed ?? 0 } : undefined;
         const changedFiles = ctx.enrichChangedFilesWithComposerGitStats(
             ctx.resolversUi.resolveTranscriptChangedFiles(mutableSegments),
         );
@@ -230,35 +263,32 @@ export function appendMobileDiffSummaryExtracted(ctx: MobileProjectsTranscriptMe
                 ctx.host.executionSurfaceTabsUi.selectTranscriptTab('review', project, convSummary);
             }
         };
-        if (changedFiles.length > 0) {
-            // The per-file rows carry task-measured counts. The turn's own totals go beside the card's title (never a
-            // second card) when they differ from the rows' sum (later turns of a task) or the rows have no counts yet.
-            const fileStats = changedFiles.reduce(
-                (acc, f) => ({
-                    added: acc.added + (f.added ?? 0),
-                    removed: acc.removed + (f.removed ?? 0),
-                    hasLineCounts: acc.hasLineCounts || f.added !== undefined || f.removed !== undefined,
-                }),
-                { added: 0, removed: 0, hasLineCounts: false },
-            );
-            const turnDiffersFromFiles = !fileStats.hasLineCounts
-                || (turnStats !== undefined && (turnStats.added !== fileStats.added || turnStats.removed !== fileStats.removed));
-            const headerStats = turnStats && (turnStats.added > 0 || turnStats.removed > 0) && turnDiffersFromFiles
-                ? turnStats
-                : undefined;
+        const renderFiles = (snapshot?: QaapTurnFileSummary): HTMLElement => {
+            const files = snapshot ? snapshot.files.map(file => ({
+                name: file.path.split('/').pop() ?? file.path,
+                path: file.path,
+                type: file.status === 'A' ? 'add' : file.status === 'D' ? 'delete' : 'modify',
+                added: file.added,
+                removed: file.removed,
+            })) : changedFiles.map(file => ({
+                name: file.path.split('/').pop() ?? file.path,
+                path: file.path,
+                reviewPath: file.fullPath,
+                type: file.kind === 'created' ? 'add' : 'modify',
+                added: file.added,
+                removed: file.removed,
+            }));
+            const headerStats = turnStats && (turnStats.added > 0 || turnStats.removed > 0)
+                && ((snapshot && snapshot.total > files.length)
+                    || files.reduce((total, file) => total + (file.added ?? 0), 0) !== turnStats.added
+                    || files.reduce((total, file) => total + (file.removed ?? 0), 0) !== turnStats.removed)
+                ? turnStats : undefined;
             const diffSummary = createMobileDiffSummaryElement(
-                changedFiles.length,
-                changedFiles.filter(f => f.kind === 'created').length,
-                changedFiles.filter(f => f.kind === 'edited').length,
-                0,
-                changedFiles.map(f => ({
-                    name: f.path.split('/').pop() ?? f.path,
-                    path: f.path,
-                    reviewPath: f.fullPath,
-                    type: f.kind === 'created' ? 'add' : 'modify',
-                    added: f.added,
-                    removed: f.removed,
-                })),
+                snapshot?.total ?? files.length,
+                files.filter(file => file.type === 'add').length,
+                files.filter(file => file.type === 'modify').length,
+                files.filter(file => file.type === 'delete').length,
+                files,
                 openReview,
                 {
                     headerStats,
@@ -277,18 +307,25 @@ export function appendMobileDiffSummaryExtracted(ctx: MobileProjectsTranscriptMe
                 },
             );
             appendTurnResultFooter(ctx, diffSummary, turn);
-            // Last child = below process accordion + closing narrative summary.
-            segmentsBody.append(diffSummary);
+            return diffSummary;
+        };
+        if (checkpoint?.fileSummary?.files.length || changedFiles.length > 0) {
+            segmentsBody.append(renderFiles(checkpoint?.fileSummary?.files.length ? checkpoint.fileSummary : undefined));
         } else {
             // No per-file change set — fall back to aggregate line stats
             // (parsed from diff hunks embedded in tool output). Use the
             // line-level summary builder so we render "+N / -N" without
             // claiming a misleading file count.
-            const diffStats = ctx.resolversUi.resolveTranscriptDiffStats(mutableSegments) ?? turnStats;
+            const diffStats = turnStats ?? ctx.resolversUi.resolveTranscriptDiffStats(mutableSegments);
             if (diffStats && (diffStats.added > 0 || diffStats.removed > 0)) {
                 const diffSummary = createMobileLineDiffSummaryElement(diffStats.added, diffStats.removed, openReview);
                 appendTurnResultFooter(ctx, diffSummary, turn);
                 segmentsBody.append(diffSummary);
+                if (turn?.conv && checkpoint && !checkpoint.fileSummary && turn.conv.checkpoints?.some(
+                    cp => cp.messageId === checkpoint.messageId && cp.kind === 'pre-turn',
+                )) {
+                    loadHistoricalFiles(diffSummary, turn.conv.id, checkpoint.id, summary => diffSummary.replaceWith(renderFiles(summary)));
+                }
             }
         }
 }

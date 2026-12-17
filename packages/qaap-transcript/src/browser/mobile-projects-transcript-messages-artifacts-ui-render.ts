@@ -1,4 +1,5 @@
 import type { MobileClosingNarrativeAction } from './mobile-projects-transcript-messages-artifacts-ui';
+import { resolveTurnCheckpoint } from '@theia/qaap-shared-core/lib/common/qaap-turn-diff-stats';
 import { agentMessageHasVisualVerificationMarker } from '@theia/qaap-shared-core/lib/common/qaap-visual-verification';
 import type { MobileProjectsTranscriptMessagesArtifactsUiContext } from './mobile-projects-transcript-messages-artifacts-ui-context';
 import { resolveAgentMessageTiming } from '@theia/qaap-shared-core/lib/common/qaap-transcript-turn-status';
@@ -151,6 +152,14 @@ export function createTranscriptAgentSegmentsRowExtracted(ctx: MobileProjectsTra
             // stopped closing state under whatever partial answer streamed.
             if (ctx.isAgentMessageCancelled(options?.message ?? ctx.resolveLastAgentMessage(conv))) {
                 body.append(createMobileStoppedTurnLineElement());
+            }
+            // A compact transcript drops tool segments, but the turn's settled checkpoint still knows what it
+            // changed: show "Changes in this turn" (it lists the files) like the timeline path does.
+            const turnMessage = options?.message ?? ctx.resolveLastAgentMessage(conv);
+            const turnCheckpoint = conv && turnMessage?.id ? resolveTurnCheckpoint(conv, turnMessage.id) : undefined;
+            if (turnCheckpoint && ((turnCheckpoint.added ?? 0) > 0 || (turnCheckpoint.removed ?? 0) > 0)
+                && ctx.shouldShowMobileDiffSummary(conv, streaming)) {
+                ctx.appendMobileDiffSummary(body, segments, { conv, message: turnMessage });
             }
         }
 
