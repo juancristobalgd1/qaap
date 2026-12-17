@@ -389,6 +389,12 @@ describe('on-demand agent tools', () => {
             expect(name(child)).to.not.equal(name(first));
         });
 
+        it('leaves direct Antigravity preview permissions bound to concrete tool names', () => {
+            process.env.QAAP_AGENT_TOOLS_ON_DEMAND = '1';
+            const instance = runner(new QaapToolGateTokenService(), { resolveAgentId: () => 'antigravity', reservedDevPreviewPort: () => undefined });
+            expect(instance.planAgentTools(task('antigravity', 'agy'), { userQuery: 'write a test' }, 'p')).to.equal(undefined);
+        });
+
         it('plans nothing with the flag off, and plans from the turn signals with it on', () => {
             const instance = runner(new QaapToolGateTokenService(), { resolveAgentId: () => 'opencode', reservedDevPreviewPort: () => undefined });
             const t = task('opencode', 'opencode run', { cwd: fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-plan-')) });

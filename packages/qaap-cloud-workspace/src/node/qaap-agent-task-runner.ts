@@ -2772,7 +2772,10 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         const scopes = toolsets.map(toolset => toolset === 'user'
             ? 'mcp' as const
             : (toolset === 'preview-server' || toolset === 'preview-dive') ? 'preview' as const : toolset);
-        const issued = origin ? this.toolGateTokens.issueAgentMcp(task.id, task.ownerLogin, task.cwd, scopes, 0, this.stableMcpServerNameOptions(task)) : undefined;
+        const issued = origin ? this.toolGateTokens.issueAgentMcp(
+            task.id, task.ownerLogin, task.cwd, scopes, 0,
+            transport === 'antigravity-mcp-config' ? {} : this.stableMcpServerNameOptions(task),
+        ) : undefined;
         if (!origin || !issued) {
             return skip(origin ? 'no-token-issued' : 'no-reachable-origin');
         }
@@ -3069,6 +3072,13 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         }
         try {
             const agentId = this.resolveAgentId(prompt, request.agent, task.ownerLogin);
+            const capabilities = resolveQaapRuntimeHarnessCapabilities(agentId);
+            const transport = capabilities.previewMcp ?? capabilities.delegateMcp;
+            // Direct agy shares a config file across turns and grants permissions by concrete
+            // tool name. Keep the per-task names and original tools until it supports scoped dispatch.
+            if (!transport || transport === 'antigravity-mcp-config' || !QaapAgentTaskRunner.PREVIEW_TOOL_TRANSPORTS.has(transport)) {
+                return undefined;
+            }
             const conversationId = this.conversationIdForTask?.(task.id);
             return this.agentToolPlanner().plan({
                 userQuery: request.userQuery,
