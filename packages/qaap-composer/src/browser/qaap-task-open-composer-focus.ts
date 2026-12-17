@@ -32,6 +32,7 @@ const OPEN_MODAL_SELECTOR = 'dialog[open], .theia-dialog-shade';
 interface TaskOpenFocusRequest {
     readonly conversationId: string;
     readonly requestedAt: number;
+    readonly caretToEnd?: boolean;
 }
 
 let pendingRequest: TaskOpenFocusRequest | undefined;
@@ -40,8 +41,16 @@ let pendingRequest: TaskOpenFocusRequest | undefined;
 let lastClaimedRequest: TaskOpenFocusRequest | undefined;
 
 /** Files the request: the user just opened `conversationId`. Replaces an earlier request. */
-export function requestTaskComposerFocusOnOpen(conversationId: string, now: number = Date.now()): void {
-    pendingRequest = { conversationId, requestedAt: now };
+export function requestTaskComposerFocusOnOpen(
+    conversationId: string,
+    now: number = Date.now(),
+    options?: { readonly caretToEnd?: boolean },
+): void {
+    pendingRequest = {
+        conversationId,
+        requestedAt: now,
+        ...(options?.caretToEnd ? { caretToEnd: true } : {}),
+    };
     lastClaimedRequest = undefined;
 }
 
@@ -132,6 +141,10 @@ export function focusTaskComposerOnOpen(
     }
     const active = doc.activeElement;
     if (active === input) {
+        if (lastClaimedRequest?.caretToEnd && input.value.length > 0) {
+            input.setSelectionRange(input.value.length, input.value.length);
+            return true;
+        }
         return false;
     }
     if (active && active !== doc.body && (isOtherEditableField(active, input) || isInForeignDialog(active, input))) {
@@ -144,5 +157,8 @@ export function focusTaskComposerOnOpen(
         return false;
     }
     input.focus({ preventScroll: true });
+    if (doc.activeElement === input && input.value.length > 0) {
+        input.setSelectionRange(input.value.length, input.value.length);
+    }
     return doc.activeElement === input;
 }

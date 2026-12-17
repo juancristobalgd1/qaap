@@ -241,6 +241,7 @@ export class MobileProjectsTranscriptSheetUi {
             this.host.transcriptLiveUi.renderOpenTranscriptPlaceholder(chatHost, summary);
         }
         this.host.transcriptComposerPrefsConvId = undefined;
+        this.host.transcriptComposerPinnedAgentId = undefined;
         this.host.transcriptComposerAgentModel = undefined;
         void this.host.transcriptComposerUi.refreshTranscriptComposerAgents(project);
         this.host.transcriptStickyComposerUi.mountTranscriptStickyComposer(chatInputHost, project, summary, chatHost);
