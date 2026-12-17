@@ -96,6 +96,18 @@ export async function forwardHttpExtracted(ctx: QaapDevPreviewEndpointContext, i
             }
 
             const statusCode = proxyRes.statusCode ?? 502;
+            if (isQaapViteEnvProbeMiss(targetPath, incoming.method, statusCode)) {
+                // Qaap's own `/@vite/env` probe (see injectQaapPreviewViteEnvBootstrap) on a server that is not
+                // Vite: the page's import is catch-guarded, but the browser still logs the 403/404 as a failed
+                // resource in the app's console. Answer with an empty module so the app's console stays its own.
+                proxyRes.resume();
+                outgoing.writeHead(200, {
+                    'content-type': 'text/javascript; charset=utf-8',
+                    'cache-control': 'private, no-store',
+                });
+                outgoing.end('export {};\n');
+                return;
+            }
             if (statusCode >= 200 && statusCode < 300) {
                 // Live dev previews must never serve stale HTTP-cached HTML/JS/CSS after an agent edit.
                 responseHeaders['cache-control'] = 'private, no-store, no-cache, must-revalidate';
@@ -595,3 +607,12 @@ export function firstHeaderValueExtracted(ctx: QaapDevPreviewEndpointContext, va
         return value?.split(',')[0]?.trim();
 }
 
+/** Path of the env module Qaap's preview bootstrap imports from the app's dev server. */
+const QAAP_VITE_ENV_PROBE_PATH = /\/@vite\/env(?:\?.*)?$/;
+
+/** A GET of `/@vite/env` the dev server does not serve (it is not Vite): see the empty-module answer above. */
+export function isQaapViteEnvProbeMiss(targetPath: string, method: string | undefined, statusCode: number): boolean {
+    return (method ?? 'GET').toUpperCase() === 'GET'
+        && QAAP_VITE_ENV_PROBE_PATH.test(targetPath)
+        && (statusCode === 403 || statusCode === 404);
+}
