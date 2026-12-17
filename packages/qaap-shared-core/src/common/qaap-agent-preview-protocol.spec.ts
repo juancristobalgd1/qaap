@@ -9,7 +9,9 @@ import {
     isQaapAgentPreviewToolsEnabled,
     isQaapPreviewServiceEnabled,
     parseQaapPreviewFlowRequest,
+    parseQaapPreviewInteractRequest,
     parseQaapPreviewLogsRequest,
+    parseQaapPreviewNavigateRequest,
     parseQaapPreviewSnapshotRequest,
     parseQaapPreviewStartRequest,
     parseQaapPreviewStatusRequest,
@@ -93,6 +95,35 @@ describe('qaap-agent-preview-protocol', () => {
             expect(parseQaapPreviewSnapshotRequest({ path: '/todos', screenshot: true, viewport: 'mobile', waitMs: 1000 }).ok).to.equal(true);
             expect(parseQaapPreviewSnapshotRequest({ path: 'https://evil.example/' }).ok).to.equal(false);
             expect(parseQaapPreviewSnapshotRequest({ viewport: 'tablet' }).ok).to.equal(false);
+        });
+    });
+
+    describe('exact viewport size', () => {
+        it('accepts width and height together on every browser tool that takes a viewport', () => {
+            expect(parseQaapPreviewSnapshotRequest({ width: 516, height: 601 }))
+                .to.deep.equal({ ok: true, value: { width: 516, height: 601 } });
+            expect(parseQaapPreviewNavigateRequest({ path: '/', viewport: 'mobile', width: 400, height: 700 }))
+                .to.deep.equal({ ok: true, value: { path: '/', viewport: 'mobile', width: 400, height: 700 } });
+            expect(parseQaapPreviewInteractRequest({ action: 'scroll', deltaY: 100, width: 516, height: 601 }))
+                .to.deep.equal({ ok: true, value: { action: 'scroll', deltaY: 100, width: 516, height: 601 } });
+            const flow = parseQaapPreviewFlowRequest({ steps: [{ op: 'goto', path: '/' }], width: 3840, height: 2160 });
+            expect(flow.ok && flow.value.width).to.equal(3840);
+            expect(flow.ok && flow.value.height).to.equal(2160);
+        });
+
+        it('keeps the request unchanged without width and height', () => {
+            expect(parseQaapPreviewSnapshotRequest({ viewport: 'mobile' })).to.deep.equal({ ok: true, value: { viewport: 'mobile' } });
+        });
+
+        it('rejects sizes out of range, non-integers and a lone width or height', () => {
+            expect(parseQaapPreviewSnapshotRequest({ width: 239, height: 600 }).ok).to.equal(false);
+            expect(parseQaapPreviewSnapshotRequest({ width: 3841, height: 600 }).ok).to.equal(false);
+            expect(parseQaapPreviewSnapshotRequest({ width: 800, height: 2161 }).ok).to.equal(false);
+            expect(parseQaapPreviewSnapshotRequest({ width: 516.5, height: 601 }).ok).to.equal(false);
+            expect(parseQaapPreviewSnapshotRequest({ width: '516', height: 601 }).ok).to.equal(false);
+            const lone = parseQaapPreviewNavigateRequest({ width: 516 });
+            expect(lone.ok).to.equal(false);
+            expect(!lone.ok && lone.error).to.contain('together');
         });
     });
 });

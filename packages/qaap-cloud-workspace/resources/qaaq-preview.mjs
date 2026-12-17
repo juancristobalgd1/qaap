@@ -43,10 +43,10 @@ const USAGE = [
     '  logs     [--lines <n>] [--stream all|stdout|stderr] [--grep <text>]',
     '  restart  [--cwd <dir>] [--script <name>] [--port <n>] [--ready-path </path>] [--timeout <sec>] [-- <argv...>]',
     '  stop                                        Stop the running preview',
-    '  snapshot [--path </path>] [--viewport desktop|mobile] [--wait-ms <n>] [--screenshot]',
-    '  navigate [--path </path>] [--reload] [--back] [--forward] [--viewport desktop|mobile] [--wait-ms <n>] [--screenshot]',
-    '  interact --action <click|fill|type|press|select|hover|scroll|wait> [--selector <css>] [--value <v>] [--text <t>] [--key <k>] [--x <n>] [--y <n>] [--delta-y <n>] [--wait-ms <n>] [--screenshot]',
-    '  flow     --steps <json> [--no-fast] [--snapshot] [--viewport desktop|mobile] [--screenshot]',
+    '  snapshot [--path </path>] [--viewport desktop|mobile] [--width <px> --height <px>] [--wait-ms <n>] [--screenshot]',
+    '  navigate [--path </path>] [--reload] [--back] [--forward] [--viewport desktop|mobile] [--width <px> --height <px>] [--wait-ms <n>] [--screenshot]',
+    '  interact --action <click|fill|type|press|select|hover|scroll|wait> [--selector <css>] [--value <v>] [--text <t>] [--key <k>] [--x <n>] [--y <n>] [--delta-y <n>] [--viewport desktop|mobile] [--width <px> --height <px>] [--wait-ms <n>] [--screenshot]',
+    '  flow     --steps <json> [--no-fast] [--snapshot] [--viewport desktop|mobile] [--width <px> --height <px>] [--screenshot]',
     '           QaaqDive: run 1..30 chained steps in one call. Target controls by the visible text/label/placeholder',
     '           that `start`/`status` list under "controls"; do not read source files to find selectors. Tick a checkbox',
     '           with {"op":"check","target":"<its label or row text>"} (uncheck likewise), not click. e.g.',
@@ -137,6 +137,10 @@ export function parsePreviewCliArgs(argv) {
             body.path = takeValue(i++, arg);
         } else if ((operation === 'snapshot' || operation === 'navigate' || operation === 'interact') && arg === '--viewport') {
             body.viewport = takeValue(i++, arg);
+        } else if ((operation === 'snapshot' || operation === 'navigate' || operation === 'interact' || operation === 'flow') && arg === '--width') {
+            body.width = parsePositiveInt(takeValue(i++, arg), arg);
+        } else if ((operation === 'snapshot' || operation === 'navigate' || operation === 'interact' || operation === 'flow') && arg === '--height') {
+            body.height = parsePositiveInt(takeValue(i++, arg), arg);
         } else if ((operation === 'snapshot' || operation === 'navigate' || operation === 'interact') && arg === '--wait-ms') {
             body.waitMs = parsePositiveInt(takeValue(i++, arg), arg);
         } else if ((operation === 'snapshot' || operation === 'navigate' || operation === 'interact') && arg === '--screenshot') {

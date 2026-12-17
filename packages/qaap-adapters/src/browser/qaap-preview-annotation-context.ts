@@ -72,6 +72,26 @@ export function formatPreviewFeedbackChipTitle(
     );
 }
 
+/** Exact viewport bounds the agent preview tools accept (`width` / `height`, mirrored from the shared preview protocol). */
+const PREVIEW_TOOL_VIEWPORT_WIDTH_RANGE = { min: 240, max: 3840 } as const;
+const PREVIEW_TOOL_VIEWPORT_HEIGHT_RANGE = { min: 240, max: 2160 } as const;
+
+/**
+ * Agent-facing line telling how to verify at the annotated size with the preview tools, or `undefined` when the
+ * recorded size is unusable. The size is clamped into the range the tools accept.
+ */
+export function formatPreviewFeedbackVerifySizeHint(viewport: PreviewAnnotation['viewport']): string | undefined {
+    if (!Number.isFinite(viewport.width) || !Number.isFinite(viewport.height) || viewport.width <= 0 || viewport.height <= 0) {
+        return undefined;
+    }
+    const clamp = (value: number, range: { readonly min: number; readonly max: number }): number =>
+        Math.min(range.max, Math.max(range.min, Math.round(value)));
+    const width = clamp(viewport.width, PREVIEW_TOOL_VIEWPORT_WIDTH_RANGE);
+    const height = clamp(viewport.height, PREVIEW_TOOL_VIEWPORT_HEIGHT_RANGE);
+    const mode = viewport.mode === 'mobile' ? 'viewport=mobile ' : '';
+    return `- Verify at this size: pass ${mode}width=${width} height=${height} to the preview tools.`;
+}
+
 export function formatPreviewFeedbackAgentContext(annotations: readonly PreviewAnnotation[]): string {
     const lines: string[] = [
         'Preview feedback annotations (compact context — not full DOM):',
@@ -82,6 +102,10 @@ export function formatPreviewFeedbackAgentContext(annotations: readonly PreviewA
         lines.push(`- Comment: ${item.comment}`);
         lines.push(`- Route: ${item.route}`);
         lines.push(`- Viewport: ${item.viewport.mode} ${item.viewport.width}x${item.viewport.height}`);
+        const verifyHint = formatPreviewFeedbackVerifySizeHint(item.viewport);
+        if (verifyHint) {
+            lines.push(verifyHint);
+        }
         if (item.anchor.kind === 'element') {
             lines.push(`- Selector: ${item.anchor.selector}`);
             lines.push(`- Position in element: x=${item.anchor.xRatio.toFixed(3)}, y=${item.anchor.yRatio.toFixed(3)}`);

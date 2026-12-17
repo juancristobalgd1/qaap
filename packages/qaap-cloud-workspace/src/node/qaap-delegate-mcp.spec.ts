@@ -271,6 +271,50 @@ describe('qaap-delegate-mcp over stdio', function (): void {
         }
     });
 
+    it('offers exact width and height next to every preview viewport preset and forwards them to the backend', async () => {
+        const shim = startQaapDelegateShim(configuredEnv({ QAAP_AGENT_MCP_TOOLSETS: 'preview-dive' }));
+        try {
+            const tools = (await shim.request('tools/list')).result.tools as QaapShimMessage[];
+            const withViewport = tools.filter(tool => tool.inputSchema.properties?.viewport);
+            expect(withViewport.map(tool => tool.name).sort())
+                .to.deep.equal(['preview_flow', 'preview_interact', 'preview_navigate', 'preview_snapshot']);
+            for (const tool of withViewport) {
+                const { width, height } = tool.inputSchema.properties;
+                expect(width, tool.name).to.include({
+                    type: 'integer', minimum: previewProtocol.QAAP_PREVIEW_VIEWPORT_MIN_WIDTH, maximum: previewProtocol.QAAP_PREVIEW_VIEWPORT_MAX_WIDTH,
+                });
+                expect(height, tool.name).to.include({
+                    type: 'integer', minimum: previewProtocol.QAAP_PREVIEW_VIEWPORT_MIN_HEIGHT, maximum: previewProtocol.QAAP_PREVIEW_VIEWPORT_MAX_HEIGHT,
+                });
+                expect(width.description, tool.name).to.match(/exact width/i);
+            }
+            const snapshotTool = tools.find(tool => tool.name === 'preview_snapshot')!;
+            expect(snapshotTool.description).to.contain('width and height');
+
+            for (const name of ['preview_snapshot', 'preview_navigate', 'preview_interact', 'preview_flow']) {
+                handler = respondJson(200, { url: 'http://x/', text: 'ok' });
+                const args: Record<string, unknown> = { width: 516, height: 601 };
+                if (name === 'preview_interact') {
+                    args.action = 'wait';
+                } else if (name === 'preview_flow') {
+                    args.steps = [{ op: 'goto', path: '/' }];
+                }
+                const reply = await shim.request('tools/call', { name, arguments: args });
+                expect(reply.result.isError, name).to.equal(undefined);
+                expect(received[received.length - 1].body, name).to.deep.equal(args);
+                // The backend accepts what the shim forwards.
+                const parse = name === 'preview_snapshot' ? previewProtocol.parseQaapPreviewSnapshotRequest
+                    : name === 'preview_navigate' ? previewProtocol.parseQaapPreviewNavigateRequest
+                        : name === 'preview_interact' ? previewProtocol.parseQaapPreviewInteractRequest
+                            : previewProtocol.parseQaapPreviewFlowRequest;
+                const parsed = parse(received[received.length - 1].body);
+                expect(parsed.ok && (parsed.value as { width?: number }).width, name).to.equal(516);
+            }
+        } finally {
+            await shim.close();
+        }
+    });
+
     it('lists exactly the office tools for the office toolset and forwards them to the office routes', async () => {
         const shim = startQaapDelegateShim(configuredEnv({ QAAP_AGENT_MCP_TOOLSETS: 'office' }));
         try {
