@@ -8,6 +8,7 @@ import { nls } from '@theia/core/lib/common/nls';
 import type { QaapGitCommitWorkflowAction } from '@theia/qaap-shared-core/lib/common/qaap-git-review';
 import { QaapLiveTaskDiff } from '@theia/qaap-shared-core/lib/common/qaap-live-task-diff';
 import type { StickyComposerChangedFileView } from '@theia/qaap-transcript/lib/browser/qaap-transcript-host-contracts';
+import type { TaskPullRequestConsentMenuAction } from './qaap-task-pr-consent-banner';
 
 /** Outcome of {@link selectComposerPillChanges}. */
 export interface ComposerPillChangesSelection {
@@ -122,6 +123,11 @@ export interface StickyComposerActivityStackOptions {
      * stays available after the commit menu is gone, so commits made elsewhere can still reach GitHub.
      */
     pushCreatePr?: () => void;
+    /**
+     * The task's pull request waits for the owner's one-time consent: "Create PR & watch CI" joins the Changes
+     * (or Commit options) menu and opens the confirmation for the repository. Without a menu it is a row chip.
+     */
+    taskPrConsent?: TaskPullRequestConsentMenuAction;
 }
 
 /** The composer's "Move to cloud" chip. */
@@ -196,7 +202,7 @@ function stickyComposerHasPostEditWork(options: StickyComposerActivityStackOptio
 
 /** A clean branch that is ahead of the default branch keeps the row with Push & create PR alone. */
 function stickyComposerHasWorkRow(options: StickyComposerActivityStackOptions): boolean {
-    return stickyComposerHasPostEditWork(options) || !!options.pushCreatePr;
+    return stickyComposerHasPostEditWork(options) || !!options.pushCreatePr || !!options.taskPrConsent;
 }
 
 /** The row also carries "Move to cloud", so it renders for any open conversation that can move. */
@@ -258,6 +264,7 @@ export function buildStickyComposerChangesPillFingerprint(options: StickyCompose
         options.changedFilesBulkBusy ? 1 : 0,
         options.cloudMove ? (options.cloudMove.busy ? 'cloud-busy' : options.cloudMove.disabled ? 'cloud-wait' : 'cloud') : '',
         options.pushCreatePr ? 1 : 0,
+        options.taskPrConsent?.key ?? '',
     ].join('|');
 }
 
@@ -281,13 +288,16 @@ export function patchStickyComposerChangesPillHost(
         : ((stats?.added ?? 0) > 0 || (stats?.removed ?? 0) > 0 ? 1 : 0));
     const hasCommitAction = !!options.onCommitAction && !!options.hasCommittableChanges && !(options.onReview && stickyComposerHasChangesToReview(options));
     const showApproveCommit = hasCommitAction && !options.hideApproveCommit;
-    const hasNextActions = stickyComposerShowsRunPreview(options) || !!options.cloudMove || !!options.pushCreatePr;
+    const hasNextActions = stickyComposerHasNextActions(options);
     const hasChangesMenu = buildChangesMenuItems(options).length > 0;
     const existingCommitGroup = row.querySelector(':scope > .theia-mobile-sticky-composer-commit-group');
     if (!!existingCommitGroup !== hasCommitAction) {
         return false;
     }
     if (!!existingCommitGroup?.querySelector('.theia-mobile-sticky-composer-commit-btn') !== showApproveCommit) {
+        return false;
+    }
+    if (existingCommitGroup instanceof HTMLElement && (existingCommitGroup.dataset.taskPr ?? '') !== (options.taskPrConsent?.key ?? '')) {
         return false;
     }
     const existingNextActions = row.querySelector(':scope > .theia-mobile-sticky-composer-next-actions');
@@ -546,7 +556,13 @@ function renderStickyComposerChangedFilesSection(options: StickyComposerActivity
 }
 
 function changesMenuKey(options: StickyComposerActivityStackOptions): string {
-    return [!!options.onKeepAll, !!options.onUndoAll, !!options.onCommitAction && !!options.hasCommittableChanges, !!options.hideApproveCommit].join('|');
+    return [
+        !!options.onKeepAll,
+        !!options.onUndoAll,
+        !!options.onCommitAction && !!options.hasCommittableChanges,
+        !!options.hideApproveCommit,
+        options.taskPrConsent?.key ?? '',
+    ].join('|');
 }
 
 /** Manual Git actions share the review menu. Accept is optional, never a prerequisite. */
@@ -559,6 +575,10 @@ function buildChangesMenuItems(options: StickyComposerActivityStackOptions): Sti
         for (const option of stickyComposerCommitMenuOptions()) {
             items.push({ label: option.label, onSelect: () => options.onCommitAction?.(option.action) });
         }
+    }
+    const taskPrItem = stickyComposerTaskPrMenuItem(options);
+    if (taskPrItem) {
+        items.push(taskPrItem);
     }
     if (options.onKeepAll) {
         items.push({
@@ -575,8 +595,31 @@ function buildChangesMenuItems(options: StickyComposerActivityStackOptions): Sti
     return items;
 }
 
+function stickyComposerTaskPrMenuItem(options: StickyComposerActivityStackOptions): StickyComposerSplitMenuItem | undefined {
+    const consent = options.taskPrConsent;
+    return consent && {
+        label: nls.localize('qaap/mobileProjects/taskPrCreateWatch', 'Create PR & watch CI'),
+        onSelect: trigger => consent.onSelect(trigger),
+    };
+}
+
+/** The Changes group (review pending) or the Commit options group carries a menu for "Create PR & watch CI". */
+function stickyComposerHasChangesOrCommitMenu(options: StickyComposerActivityStackOptions): boolean {
+    const reviewGroup = !!options.onReview && stickyComposerHasChangesToReview(options);
+    return reviewGroup || (!!options.onCommitAction && !!options.hasCommittableChanges);
+}
+
+/** Without a menu to hold it, "Create PR & watch CI" is a chip in the row. */
+function stickyComposerTaskPrNeedsChip(options: StickyComposerActivityStackOptions): boolean {
+    return !!options.taskPrConsent && !stickyComposerHasChangesOrCommitMenu(options);
+}
+
+function stickyComposerHasNextActions(options: StickyComposerActivityStackOptions): boolean {
+    return stickyComposerShowsRunPreview(options) || !!options.cloudMove || !!options.pushCreatePr || stickyComposerTaskPrNeedsChip(options);
+}
+
 function renderChangesNextActions(options: StickyComposerActivityStackOptions): HTMLElement | undefined {
-    if (!stickyComposerShowsRunPreview(options) && !options.cloudMove && !options.pushCreatePr) {
+    if (!stickyComposerHasNextActions(options)) {
         return undefined;
     }
     const group = document.createElement('div');
@@ -595,6 +638,16 @@ function patchChangesNextActions(group: HTMLElement, options: StickyComposerActi
             iconClass: 'codicon-git-pull-request',
             onClick: options.pushCreatePr,
         }));
+    }
+    const taskPrConsent = options.taskPrConsent;
+    if (taskPrConsent && stickyComposerTaskPrNeedsChip(options)) {
+        const chip = createChangesNextActionButton({
+            className: 'theia-mod-task-pr',
+            label: nls.localize('qaap/mobileProjects/taskPrCreateWatch', 'Create PR & watch CI'),
+            iconClass: 'codicon-git-pull-request',
+            onClick: () => taskPrConsent.onSelect(chip),
+        });
+        group.append(chip);
     }
     if (options.cloudMove) {
         group.append(createCloudMoveNextActionButton(options.cloudMove));
@@ -704,7 +757,8 @@ function createNextActionIcon(iconClass: string): HTMLElement {
 
 interface StickyComposerSplitMenuItem {
     readonly label: string;
-    readonly onSelect: () => void;
+    /** `trigger` is the menu button, for popups that anchor to it. */
+    readonly onSelect: (trigger: HTMLElement) => void;
 }
 
 /**
@@ -821,7 +875,7 @@ function createStickyComposerSplitMenu(
             ev.stopPropagation();
             closeMenu();
             if (group.isConnected && !menuBtn.disabled) {
-                item.onSelect();
+                item.onSelect(menuBtn);
             }
         });
         dropdown.append(itemBtn);
@@ -855,12 +909,16 @@ function renderChangesCommitGroup(options: StickyComposerActivityStackOptions): 
     const menuWrap = createStickyComposerSplitMenu(
         group,
         nls.localize('qaap/mobileProjects/commitOptions', 'Commit options'),
-        stickyComposerCommitMenuOptions().map(option => ({
-            label: option.label,
-            onSelect: () => options.onCommitAction?.(option.action),
-        })),
+        [
+            ...stickyComposerCommitMenuOptions().map(option => ({
+                label: option.label,
+                onSelect: () => options.onCommitAction?.(option.action),
+            })),
+            ...[stickyComposerTaskPrMenuItem(options)].filter((item): item is StickyComposerSplitMenuItem => !!item),
+        ],
         disabled,
     );
+    group.dataset.taskPr = options.taskPrConsent?.key ?? '';
 
     // Same bloom layer as the composer's border beam; CSS only shows it while theia-mod-busy is set.
     const borderBeamBloom = document.createElement('div');

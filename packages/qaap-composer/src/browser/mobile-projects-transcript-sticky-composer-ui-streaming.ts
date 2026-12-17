@@ -32,7 +32,7 @@ import {
     isStickyComposerPushCreatePrStateStale,
     readStickyComposerPushCreatePrState,
 } from './qaap-sticky-composer-push-create-pr';
-import { resolveTranscriptComposerCloudMoveExtracted } from './mobile-projects-transcript-sticky-composer-ui-timeline';
+import { resolveTranscriptComposerCloudMoveExtracted, resolveTranscriptTaskPrConsentExtracted } from './mobile-projects-transcript-sticky-composer-ui-timeline';
 import {
     composerConversationInvolvesPreview,
     resolveComposerPreviewCandidate,
@@ -292,6 +292,7 @@ export function buildTranscriptComposerActivityOptionsExtracted(ctx: MobileProje
         commitBusy: ctx.composerCommitBusy || ctx.composerChangedFilesBulkBusy,
         cloudMove: resolveTranscriptComposerCloudMoveExtracted(ctx, agentWorking),
         pushCreatePr: resolveComposerPushCreatePrHandlerExtracted(ctx, project, summary, agentWorking),
+        taskPrConsent: resolveTranscriptTaskPrConsentExtracted(ctx),
     };
 }
 
