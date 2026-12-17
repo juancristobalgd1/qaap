@@ -53,6 +53,7 @@ import {
     isPreviewSlotOccludedByOverlay,
 } from './qaap-native-browser-bridge';
 import { QAAP_NATIVE_BROWSER_MIN_VISIBLE_PX } from '../common/qaap-native-browser-protocol';
+import { ELEMENT_PICKER_CANCEL_TYPE, ELEMENT_PICKER_MESSAGE_TYPE } from '@theia/qaap-element-inspector/lib/browser/element-inspector-types';
 import {
     mountPreviewOverflowMenu,
     previewNotify,
@@ -793,19 +794,39 @@ export function mountEmbeddedAgentPreviewChrome(
     const workbench = document.createElement('div');
     workbench.className = 'theia-mini-browser-workbench-controls';
 
+    /**
+     * Desktop: Annotate and Select run on the in-page bridge of the `<iframe>`, which the native
+     * WebContentsView does not have. Set once the native view exists (below); it swaps to the frame
+     * for the session and back afterwards. Web builds run `start` directly.
+     */
+    let runInPreviewFrame: ((start: () => void, kind: 'select' | 'annotate' | 'inspector') => void) | undefined;
     const pickHandler = (): void => {
-        if (surfaceHandle) {
-            surfaceHandle.picker.startElementPicker();
-            return;
+        const start = (): void => {
+            if (surfaceHandle) {
+                surfaceHandle.picker.startElementPicker();
+                return;
+            }
+            options.onPickElement?.();
+        };
+        if (runInPreviewFrame) {
+            runInPreviewFrame(start, 'select');
+        } else {
+            start();
         }
-        options.onPickElement?.();
     };
     const inspectorHandler = (): void => {
-        if (surfaceHandle) {
-            void surfaceHandle.picker.openElementInspector();
-            return;
+        const start = (): void => {
+            if (surfaceHandle) {
+                void surfaceHandle.picker.openElementInspector();
+                return;
+            }
+            options.onToggleInspector?.();
+        };
+        if (runInPreviewFrame) {
+            runInPreviewFrame(start, 'inspector');
+        } else {
+            start();
         }
-        options.onToggleInspector?.();
     };
 
     let inlineInspector: QaapPreviewInlineInspector | undefined;
@@ -820,11 +841,18 @@ export function mountEmbeddedAgentPreviewChrome(
     }
 
     const annotateHandler = (): void => {
-        if (surfaceHandle) {
-            surfaceHandle.picker.startAnnotateMode();
-            return;
+        const start = (): void => {
+            if (surfaceHandle) {
+                surfaceHandle.picker.startAnnotateMode();
+                return;
+            }
+            options.onAnnotate?.();
+        };
+        if (runInPreviewFrame) {
+            runInPreviewFrame(start, 'annotate');
+        } else {
+            start();
         }
-        options.onAnnotate?.();
     };
     const editBtn = createPreviewEditButton({
         onSelectSelection: pickHandler,
@@ -899,6 +927,13 @@ export function mountEmbeddedAgentPreviewChrome(
     let nativeCanGoForward = false;
     let nativeBoundsRaf: number | undefined;
     let lastNativeBoundsSig = '';
+    /** Annotate / Select session running in the `<iframe>` instead of the native view. */
+    let interactionFrameActive = false;
+    let nativePlaceholder: HTMLImageElement | undefined;
+    const removeNativePlaceholder = (): void => {
+        nativePlaceholder?.remove();
+        nativePlaceholder = undefined;
+    };
     if (nativeBridge) {
         // Native WebContentsView paints over frameSlot; keep the fallback iframe hidden to avoid double loads.
         frame.style.display = 'none';
@@ -932,12 +967,14 @@ export function mountEmbeddedAgentPreviewChrome(
         }
         const isRealUrl = !!currentUrl && currentUrl !== 'about:blank' && !root.classList.contains('theia-mod-empty-preview');
         const rect = frameSlot.getBoundingClientRect();
-        const visible = isRealUrl
+        const slotShown = isRealUrl
+            && !interactionFrameActive
             && isPreviewElementVisible(frameSlot)
             && rect.width >= QAAP_NATIVE_BROWSER_MIN_VISIBLE_PX
             && rect.height >= QAAP_NATIVE_BROWSER_MIN_VISIBLE_PX
-            && !hasLocalSlotOverlay()
-            && !isPreviewSlotOccludedByOverlay(rect, document, root);
+            && !hasLocalSlotOverlay();
+        const occluded = slotShown && isPreviewSlotOccludedByOverlay(rect, document, root);
+        const visible = slotShown && !occluded;
         const bounds = {
             x: Math.max(0, Math.round(rect.left)),
             y: Math.max(0, Math.round(rect.top)),
@@ -950,8 +987,39 @@ export function mountEmbeddedAgentPreviewChrome(
         if (sig === lastNativeBoundsSig) {
             return;
         }
+        const wasShown = lastNativeBoundsSig.startsWith('1:');
         lastNativeBoundsSig = sig;
-        void nativeBridge.setBounds(nativeViewId, bounds, visible);
+        if (visible) {
+            removeNativePlaceholder();
+            void nativeBridge.setBounds(nativeViewId, bounds, true);
+            return;
+        }
+        if (!occluded || !wasShown || !nativeBridge.capturePlaceholder) {
+            removeNativePlaceholder();
+            void nativeBridge.setBounds(nativeViewId, bounds, false);
+            return;
+        }
+        // A menu or popover opens over the page: the native view paints above every DOM element,
+        // so it has to hide. Paint a still of the page in its place instead of an empty slot.
+        const viewId = nativeViewId;
+        void nativeBridge.capturePlaceholder(viewId)
+            .catch(() => undefined)
+            .then(dataUrl => {
+                if (lastNativeBoundsSig !== '0') {
+                    return;
+                }
+                if (dataUrl && !interactionFrameActive) {
+                    const image = nativePlaceholder ?? document.createElement('img');
+                    image.className = 'qaap-native-browser-placeholder';
+                    image.alt = '';
+                    image.src = dataUrl;
+                    if (!image.isConnected) {
+                        frameSlot.append(image);
+                    }
+                    nativePlaceholder = image;
+                }
+                void nativeBridge.setBounds(viewId, bounds, false);
+            });
     };
 
     const scheduleNativeBoundsSync = (): void => {
@@ -964,6 +1032,91 @@ export function mountEmbeddedAgentPreviewChrome(
             syncNativeBoundsNow();
         }
     };
+
+    if (nativeBridge && nativeViewId) {
+        let watchTimer: number | undefined;
+        let urlAtStart = '';
+        /** Select started and the user has neither picked an element nor cancelled yet. */
+        let selectPending = false;
+        const onPickerMessage = (event: MessageEvent): void => {
+            if (!interactionFrameActive || event.source !== frame.contentWindow) {
+                return;
+            }
+            const type = (event.data as { type?: unknown } | undefined)?.type;
+            if (type === ELEMENT_PICKER_MESSAGE_TYPE || type === ELEMENT_PICKER_CANCEL_TYPE) {
+                selectPending = false;
+            }
+        };
+        window.addEventListener('message', onPickerMessage);
+        const inspectorOpen = (): boolean => inlineInspector?.isOpen() ?? false;
+        const leaveInteractionFrame = (): void => {
+            if (!interactionFrameActive) {
+                return;
+            }
+            if (watchTimer !== undefined) {
+                window.clearInterval(watchTimer);
+                watchTimer = undefined;
+            }
+            interactionFrameActive = false;
+            selectPending = false;
+            root.classList.remove('qaap-mod-native-interaction');
+            frame.style.display = 'none';
+            // The user may have navigated inside the frame; the native view follows.
+            const reached = currentUrl;
+            frame.src = 'about:blank';
+            if (reached && reached !== urlAtStart && reached !== 'about:blank') {
+                void nativeBridge.navigate(nativeViewId, reached);
+            }
+            lastNativeBoundsSig = '';
+            scheduleNativeBoundsSync();
+        };
+        runInPreviewFrame = (start, kind) => {
+            if (interactionFrameActive) {
+                selectPending = selectPending || kind === 'select';
+                start();
+                return;
+            }
+            const target = currentUrl;
+            if (!target || target === 'about:blank') {
+                start();
+                return;
+            }
+            interactionFrameActive = true;
+            selectPending = kind === 'select';
+            urlAtStart = target;
+            removeNativePlaceholder();
+            root.classList.add('qaap-mod-native-interaction');
+            frame.style.display = '';
+            lastNativeBoundsSig = '';
+            syncNativeBoundsNow();
+            const onLoad = (): void => {
+                frame.removeEventListener('load', onLoad);
+                if (!interactionFrameActive) {
+                    return;
+                }
+                start();
+                // The session ends once nothing uses the frame any more: no pick pending, back to
+                // browse mode (annotations sent or the toolbar closed) and the inspector closed.
+                watchTimer = window.setInterval(() => {
+                    if (!selectPending && (surfaceHandle?.picker.getInteractionMode() ?? 'browse') === 'browse' && !inspectorOpen()) {
+                        leaveInteractionFrame();
+                    }
+                }, 600);
+            };
+            frame.addEventListener('load', onLoad);
+            blockedFrameGuard.arm(target);
+            frame.src = target;
+        };
+        disposables.push({
+            dispose: () => {
+                if (watchTimer !== undefined) {
+                    window.clearInterval(watchTimer);
+                }
+                window.removeEventListener('message', onPickerMessage);
+                runInPreviewFrame = undefined;
+            },
+        });
+    }
 
     if (nativeBridge && nativeViewId) {
         disposables.push(nativeBridge.subscribe(nativeViewId, event => {

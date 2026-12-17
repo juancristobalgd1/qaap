@@ -130,6 +130,7 @@ export class QaapNativeBrowserFrontendContribution implements FrontendApplicatio
             ...(this.service.agentFlow ? { agentFlow: (viewId, request) => this.service.agentFlow!(viewId, request) } : {}),
             ...(this.service.agentEvaluate ? { agentEvaluate: (viewId, request) => this.service.agentEvaluate!(viewId, request) } : {}),
             ...(this.service.agentConsole ? { agentConsole: (viewId, request) => this.service.agentConsole!(viewId, request) } : {}),
+            ...(this.service.capturePlaceholder ? { capturePlaceholder: viewId => this.service.capturePlaceholder!(viewId) } : {}),
         };
 
         this.disposables.push(registerQaapNativeBrowserBridge(bridge));

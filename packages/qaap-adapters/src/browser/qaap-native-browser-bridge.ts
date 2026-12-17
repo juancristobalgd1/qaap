@@ -42,6 +42,8 @@ export interface QaapNativeBrowserBridge {
     agentFlow?(viewId: string, request: QaapNativeBrowserFlowRequest): Promise<QaapNativeBrowserFlowResult>;
     agentEvaluate?(viewId: string, request: QaapNativeBrowserEvaluateRequest): Promise<QaapNativeBrowserEvaluateResult>;
     agentConsole?(viewId: string, request: QaapNativeBrowserConsoleRequest): Promise<QaapNativeBrowserConsoleResult>;
+    /** JPEG data URL of what the view shows, painted in its place while it is hidden behind a menu. */
+    capturePlaceholder?(viewId: string): Promise<string | undefined>;
 }
 
 let activeNativeBrowserBridge: QaapNativeBrowserBridge | undefined;

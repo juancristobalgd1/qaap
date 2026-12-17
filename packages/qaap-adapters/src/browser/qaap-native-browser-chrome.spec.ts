@@ -135,6 +135,12 @@ describe('mountEmbeddedAgentPreviewChrome with Electron native WebContentsView b
             Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: stub });
             restores.push(() => { delete (window as unknown as Record<string, unknown>).matchMedia; });
         }
+        const globals = globalThis as unknown as Record<string, unknown>;
+        if (typeof globals.requestAnimationFrame !== 'function') {
+            globals.requestAnimationFrame = (callback: (time: number) => void) => setTimeout(() => callback(Date.now()), 0);
+            globals.cancelAnimationFrame = (handle: ReturnType<typeof setTimeout>) => clearTimeout(handle);
+            restores.push(() => { delete globals.requestAnimationFrame; delete globals.cancelAnimationFrame; });
+        }
         return () => restores.forEach(restore => restore());
     }
 
@@ -242,5 +248,41 @@ describe('mountEmbeddedAgentPreviewChrome with Electron native WebContentsView b
         overlay.classList.add('hidden');
         overlay.style.display = 'none';
         expect(isPreviewSlotOccludedByOverlay(rightBrowserSlot, document)).to.equal(false);
+    });
+
+    it('runs Annotate in the frame on desktop and returns to the native view afterwards', async () => {
+        const bridge = new FakeNativeBrowserBridge();
+        unregisterBridge = registerQaapNativeBrowserBridge(bridge);
+        const host = document.createElement('div');
+        document.body.append(host);
+        let annotateStarts = 0;
+        const chrome = mountEmbeddedAgentPreviewChrome(host, {
+            url: 'http://abc.localhost:3000/',
+            onAnnotate: () => { annotateStarts++; },
+        });
+        mounted.push(chrome);
+        await Promise.resolve();
+        expect(chrome.frame.style.display).to.equal('none');
+
+        chrome.root.querySelector<HTMLButtonElement>('.qaap-preview-edit-button')!.click();
+        const annotate = Array.from(document.querySelectorAll<HTMLElement>('.qaap-preview-edit-item'))
+            .find(item => item.textContent?.includes('Annotate'));
+        expect(annotate, 'Annotate menu item').to.not.equal(undefined);
+        annotate!.click();
+
+        // The frame takes over (the native view has no in-page bridge) and loads the same page.
+        expect(chrome.root.classList.contains('qaap-mod-native-interaction')).to.equal(true);
+        expect(chrome.frame.style.display).to.equal('');
+        expect(chrome.frame.getAttribute('src')).to.equal('http://abc.localhost:3000/');
+        expect(bridge.boundsCalls.at(-1)?.visible).to.equal(false);
+        expect(annotateStarts).to.equal(0);
+        chrome.frame.dispatchEvent(new window.Event('load'));
+        expect(annotateStarts).to.equal(1);
+
+        // Nothing keeps the session open (browse mode, no inspector): back to the native view.
+        await new Promise(resolve => setTimeout(resolve, 700));
+        expect(chrome.root.classList.contains('qaap-mod-native-interaction')).to.equal(false);
+        expect(chrome.frame.style.display).to.equal('none');
+        expect(chrome.frame.getAttribute('src')).to.equal('about:blank');
     });
 });

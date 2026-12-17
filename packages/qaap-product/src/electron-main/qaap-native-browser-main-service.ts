@@ -382,6 +382,22 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
         entry.view.setVisible(true);
     }
 
+    async capturePlaceholder(viewId: string): Promise<string | undefined> {
+        const entry = this.views.get(viewId);
+        if (!entry || entry.destroyed || !entry.visible || entry.view.webContents.isDestroyed()) {
+            return undefined;
+        }
+        try {
+            const image = await entry.view.webContents.capturePage();
+            if (image.isEmpty()) {
+                return undefined;
+            }
+            return `data:image/jpeg;base64,${image.toJPEG(80).toString('base64')}`;
+        } catch {
+            return undefined;
+        }
+    }
+
     async goBack(viewId: string): Promise<void> {
         const entry = this.views.get(viewId);
         if (!entry || entry.destroyed || entry.view.webContents.isDestroyed()) {
