@@ -35,7 +35,7 @@ import { syncOpenTranscriptPullRequestWatchRow } from '@theia/qaap-transcript/li
 import { syncOpenTranscriptBackgroundJobsRow } from '@theia/qaap-transcript/lib/browser/qaap-transcript-background-jobs-row';
 import { resolveGoalLoopPillLabel } from '@theia/qaap-shared-core/lib/common/qaap-agent-goal-loop-labels';
 import {
-    resolveLatestTranscriptTodos,
+    resolveCurrentTurnTranscriptTodos,
     resolveTodoStepProgress,
 } from '@theia/qaap-transcript/lib/common/qaap-transcript-todo-step';
 
@@ -532,7 +532,7 @@ export function resolveActiveConversationTodoStepProgressExtracted(ctx: MobilePr
             }
             return undefined;
         }
-        const items = resolveLatestTranscriptTodos(messages);
+        const items = resolveCurrentTurnTranscriptTodos(messages);
         const progress = items ? resolveTodoStepProgress(items) : undefined;
         ctx.lastStepPillConversationId = conversationId;
         ctx.lastStepPillProgress = progress;
