@@ -16,7 +16,12 @@ export interface ComposerGitActionDisplayMetadata {
     readonly files?: number;
     readonly insertions?: number;
     readonly deletions?: number;
+    /** Why a `failed` action failed, shown on its card (the snackbar alone vanished before it could be read). */
+    readonly error?: string;
 }
+
+/** Longest failure reason kept on a git action card. */
+export const COMPOSER_GIT_ACTION_ERROR_MAX_CHARS = 400;
 
 export function createComposerGitActionDisplayMarker(metadata: ComposerGitActionDisplayMetadata): string {
     const encoded = encodeURIComponent(JSON.stringify(metadata)).replace(/-/g, '%2D');
@@ -54,6 +59,9 @@ export function parseComposerGitActionDisplayMarker(text: string): ComposerGitAc
             ...(typeof parsed.files === 'number' && parsed.files >= 0 ? { files: parsed.files } : {}),
             ...(typeof parsed.insertions === 'number' && parsed.insertions >= 0 ? { insertions: parsed.insertions } : {}),
             ...(typeof parsed.deletions === 'number' && parsed.deletions >= 0 ? { deletions: parsed.deletions } : {}),
+            ...(status === 'failed' && typeof parsed.error === 'string' && parsed.error.trim()
+                ? { error: parsed.error.trim().slice(0, COMPOSER_GIT_ACTION_ERROR_MAX_CHARS) }
+                : {}),
         };
     } catch {
         return undefined;

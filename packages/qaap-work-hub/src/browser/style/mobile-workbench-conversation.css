@@ -12522,3 +12522,19 @@ body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects.theia-mod-sticky-
     font-size: 13px;
     opacity: 0.7;
 }
+
+/* Why a git action failed, under its label (the snackbar alone vanished before it could be read). */
+.theia-mobile-agent-transcript-git-action-pill.theia-mod-failed {
+  flex-wrap: wrap;
+}
+
+.theia-mobile-agent-transcript-git-action-error {
+  flex: 1 0 100%;
+  padding-left: 24px;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+  color: var(--theia-descriptionForeground);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

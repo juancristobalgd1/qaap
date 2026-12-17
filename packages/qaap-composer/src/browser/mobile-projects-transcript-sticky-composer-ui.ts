@@ -504,7 +504,7 @@ export class MobileProjectsTranscriptStickyComposerUi {
     }
 
     /** @internal Used by the extracted mobile-projects-transcript-sticky-composer-ui-* modules. */
-    public buildGitActionMetadata(action: QaapGitCommitWorkflowAction, status: ComposerGitActionDisplayMetadata['status'], options: { readonly branch?: string; readonly stat?: { files: number; insertions: number; deletions: number }; } = {},): ComposerGitActionDisplayMetadata {
+    public buildGitActionMetadata(action: QaapGitCommitWorkflowAction, status: ComposerGitActionDisplayMetadata['status'], options: { readonly branch?: string; readonly stat?: { files: number; insertions: number; deletions: number }; readonly error?: string; } = {},): ComposerGitActionDisplayMetadata {
         return buildGitActionMetadataExtracted(this, action, status, options);
     }
 
@@ -514,8 +514,8 @@ export class MobileProjectsTranscriptStickyComposerUi {
     }
 
     /** @internal Used by the extracted mobile-projects-transcript-sticky-composer-ui-* modules. */
-    public markPendingGitActionFailed(summary: QaapAgentConversationSummaryDTO, action: QaapGitCommitWorkflowAction,): void {
-        markPendingGitActionFailedExtracted(this, summary, action);
+    public markPendingGitActionFailed(summary: QaapAgentConversationSummaryDTO, action: QaapGitCommitWorkflowAction, error?: string,): void {
+        markPendingGitActionFailedExtracted(this, summary, action, error);
     }
 
     /** @internal Used by the extracted mobile-projects-transcript-sticky-composer-ui-* modules. */
@@ -529,7 +529,7 @@ export class MobileProjectsTranscriptStickyComposerUi {
     }
 
     /** @internal Used by the extracted mobile-projects-transcript-sticky-composer-ui-* modules. */
-    public async recordComposerGitActionInTranscript(summary: QaapAgentConversationSummaryDTO, action: QaapGitCommitWorkflowAction, options: { readonly branch?: string; readonly stat?: { files: number; insertions: number; deletions: number }; readonly status: 'completed' | 'failed'; readonly replaceMessageId?: string; readonly baselineCommit?: string; },): Promise<void> {
+    public async recordComposerGitActionInTranscript(summary: QaapAgentConversationSummaryDTO, action: QaapGitCommitWorkflowAction, options: { readonly branch?: string; readonly stat?: { files: number; insertions: number; deletions: number }; readonly status: 'completed' | 'failed'; readonly error?: string; readonly replaceMessageId?: string; readonly baselineCommit?: string; },): Promise<void> {
         return recordComposerGitActionInTranscriptExtracted(this, summary, action, options);
     }
 

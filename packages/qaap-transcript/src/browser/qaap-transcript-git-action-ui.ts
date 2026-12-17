@@ -97,14 +97,28 @@ export function createTranscriptGitActionPill(metadata: ComposerGitActionDisplay
 
     const label = document.createElement('span');
     label.className = 'theia-mobile-agent-transcript-git-action-label';
-    label.textContent = metadata.label;
+    // A failed action must read as failed, not as the same label still in progress.
+    label.textContent = metadata.status === 'failed'
+        ? nls.localize('qaap/mobileProjects/transcriptGitActionFailed', '{0} failed', metadata.label)
+        : metadata.label;
 
     pill.append(icon, label);
+    if (metadata.status === 'failed' && metadata.error) {
+        const reason = document.createElement('span');
+        reason.className = 'theia-mobile-agent-transcript-git-action-error';
+        reason.textContent = metadata.error;
+        pill.append(reason);
+    }
     return pill;
 }
 
 function buildTranscriptGitActionAriaLabel(metadata: ComposerGitActionDisplayMetadata): string {
-    const parts = [metadata.label];
+    const parts = [metadata.status === 'failed'
+        ? nls.localize('qaap/mobileProjects/transcriptGitActionFailed', '{0} failed', metadata.label)
+        : metadata.label];
+    if (metadata.status === 'failed' && metadata.error) {
+        parts.push(metadata.error);
+    }
     const branch = metadata.branch?.trim();
     if (branch) {
         parts.push(branch);

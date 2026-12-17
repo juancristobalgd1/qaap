@@ -77,7 +77,7 @@ export function appendRunningGitActionToTranscriptExtracted(ctx: MobileProjectsT
 }
 
 export function markPendingGitActionFailedExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, summary: QaapAgentConversationSummaryDTO,
-    action: QaapGitCommitWorkflowAction,): void {
+    action: QaapGitCommitWorkflowAction, error?: string,): void {
     const pendingId = ctx.pendingGitActionMessageId;
     const base = ctx.host.transcriptLastConv?.id === summary.id
         ? ctx.host.transcriptLastConv
@@ -85,7 +85,7 @@ export function markPendingGitActionFailedExtracted(ctx: MobileProjectsTranscrip
     if (!pendingId || !base) {
         return;
     }
-    const metadata = ctx.buildGitActionMetadata(action, 'failed');
+    const metadata = ctx.buildGitActionMetadata(action, 'failed', { error });
     const next: QaapAgentConversationDTO = {
         ...base,
         updatedAt: Date.now(),
@@ -121,6 +121,7 @@ export async function recordComposerGitActionInTranscriptExtracted(ctx: MobilePr
         readonly branch?: string;
         readonly stat?: { files: number; insertions: number; deletions: number };
         readonly status: 'completed' | 'failed';
+        readonly error?: string;
         readonly replaceMessageId?: string;
         /** Task baseline the commit answered; the conversation keeps it for the next commit and the Changes list. */
         readonly baselineCommit?: string;
@@ -129,6 +130,7 @@ export async function recordComposerGitActionInTranscriptExtracted(ctx: MobilePr
         const updated = await recordConversationGitAction(summary.id, ctx.buildGitActionMetadata(action, options.status, {
             branch: options.branch,
             stat: options.stat,
+            error: options.error,
         }), {
             replaceMessageId: options.replaceMessageId,
             baselineCommit: options.baselineCommit,

@@ -1614,6 +1614,9 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             ...(typeof value.files === 'number' && value.files >= 0 ? { files: value.files } : {}),
             ...(typeof value.insertions === 'number' && value.insertions >= 0 ? { insertions: value.insertions } : {}),
             ...(typeof value.deletions === 'number' && value.deletions >= 0 ? { deletions: value.deletions } : {}),
+            ...(value.status === 'failed' && typeof value.error === 'string' && value.error.trim()
+                ? { error: value.error.trim().slice(0, 400) }
+                : {}),
         };
     }
 
