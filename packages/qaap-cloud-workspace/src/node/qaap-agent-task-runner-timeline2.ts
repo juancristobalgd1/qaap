@@ -139,6 +139,7 @@ import {
     QaapOpencodeFinalStepWatcher,
     type QaapAgentFinalResult,
 } from './qaap-agent-final-result-watcher';
+import { QaapAgentFirstStepMetrics } from './qaap-agent-first-step-metrics';
 import { commandRequestsQaapPromptSuggestions, QAAP_PROMPT_SUGGESTION_WAIT_MS, QaapPromptSuggestionWatcher } from './qaap-claude-prompt-suggestions';
 import {
     buildCodexPromptSuggestionEnv,
@@ -969,6 +970,8 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
         const finishAntigravitySettings = (): void => {
             restoreAntigravitySettings?.();
         };
+        let firstStepMetrics: QaapAgentFirstStepMetrics | undefined;
+        const measureTools = process.env.QAAP_AGENT_TOOL_METRICS === '1';
         let child: ChildProcess;
         let childEnv: NodeJS.ProcessEnv | undefined;
         let codexGateOverlay: QaapCodexGateOverlay | undefined;
@@ -1051,11 +1054,11 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
             // Delegation / preview MCP (flag-gated): a separate token and a per-task server name.
             // User MCP tools were already snapshotted in parallel with sandbox startup above.
             delegation = ctx.applyAgentDelegationEnv?.(childEnv, task);
-            if (delegation?.toolPlan) {
+            if (delegation && (measureTools || delegation.toolPlan)) {
                 // On-demand tools: what the shim lists in full versus what the turn is granted (for before/after measurements).
                 const granted = delegation.toolsets ?? ['delegate'];
                 const listed = (delegation.hotToolsets ?? granted).join(',') || '-';
-                console.info(`[qaap-tools] task=${task.id} access=${delegation.toolPlan.access} granted=${granted.join(',')} listed=${listed}`);
+                console.info(`[qaap-tools] task=${task.id} access=${delegation.toolPlan?.access ?? 'all'} granted=${granted.join(',')} listed=${listed}`);
             }
             let delegationPlacement: QaapDelegationPlacement | undefined;
             // Why the turn lost its Qaap MCP server below, for the one-line notice of a turn that had user MCP tools.
@@ -1319,6 +1322,10 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                 }
             }
             // Pipes stay attached (no unref()), so logging and stdio approvals are unaffected.
+            if (measureTools) {
+                firstStepMetrics = new QaapAgentFirstStepMetrics(Date.now(), sample =>
+                    console.info(`[qaap-tools] task=${task.id} ${JSON.stringify(sample)}`));
+            }
             child = ctx.spawnAgentCommand(spawnCommand, {
                 cwd: task.cwd,
                 env: childEnv,
@@ -1677,6 +1684,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                 readPromptSuggestion(chunkText);
                 return;
             }
+            firstStepMetrics?.push(chunkText, Date.now());
             opencodeSilentStartWatch?.pushStdout(chunkText);
             if (finalResultWatcher && !exitAfterResultTimer) {
                 const finalResult = finalResultWatcher.push(chunkText);

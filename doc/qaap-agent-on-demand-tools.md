@@ -10,9 +10,12 @@ scopes) and only change what is **listed**:
 
 | Switch (all default off = previous behaviour) | Effect |
 |---|---|
+| `QAAP_AGENT_TOOL_METRICS=1` | Log the offered tool groups, first reported step input and delay to the first observable assistant output when available |
 | `QAAP_AGENT_TOOLS_ON_DEMAND=1` | Per-turn hot/cold plan; cold toolsets reachable through `qaaq_tools` / `qaaq_call`; prompt stubs; system-prompt guidance deduplicated; web-only workflow blocks only for web workspaces |
 | `QAAP_CLAUDE_TOOL_SEARCH=1` | `ENABLE_TOOL_SEARCH=true` for the `claude` harness (not OpenClaude/QAIQ, not with a custom `ANTHROPIC_BASE_URL`, never over an owner-set value): Claude Code defers MCP schemas itself |
 | `QAAP_MCP_SERVER_NAME_PER_CONVERSATION=1` | The Qaap MCP server keeps one (HMAC) name per conversation instead of a random one per turn, so tool names, and with them the prompt-cache prefix, are stable across turns |
+
+Direct Antigravity sessions keep the full tool list and a per-task server name. Their session permissions refer to specific preview methods, and the MCP config is shared across processes. CLI-only transports also keep their existing command guidance.
 
 ## How a turn is planned
 
@@ -68,15 +71,43 @@ A **cold** toolset is never a missing capability:
 
 | Scenario | Tools OFF → ON | Workflow OFF → ON | MCP guidance (Claude/Codex/Pi/ACP) OFF → ON | First-step total OFF → ON (OpenCode) |
 |---|---|---|---|---|
-| Browser-only (web repo, preview running) | 4,781 → 3,198 | 4,241 → 4,109 | 724 → 0 | 9,022 → 7,307 (−1,715) |
-| Plain coding, non-web repo | 4,781 → 300 | 4,241 → 2,874 | 724 → 0 | 9,022 → 3,174 (−5,848) |
-| Office document | 4,781 → 972 | 4,220 → 2,853 | 724 → 124 | 9,001 → 3,825 (−5,176) |
-| Scheduling request | 4,781 → 757 | 4,220 → 2,853 | 724 → 107 | 9,001 → 3,610 (−5,391) |
+| Browser-only (web repo, preview running) | 4,844 → 3,261 | 4,281 → 4,149 | 724 → 0 | 9,125 → 7,410 (−1,715) |
+| Plain coding, non-web repo | 4,844 → 300 | 4,281 → 2,874 | 724 → 0 | 9,125 → 3,174 (−5,951) |
+| Office document | 4,844 → 972 | 4,260 → 2,853 | 724 → 124 | 9,104 → 3,825 (−5,279) |
+| Scheduling request | 4,844 → 757 | 4,260 → 2,853 | 724 → 107 | 9,104 → 3,610 (−5,494) |
 
 With `QAAP_AGENT_DELEGATION` on, `delegate` adds 1,383 tokens of schemas + 279 of guidance to every OFF row, and
 ≈0 to the ON rows unless the turn delegates.
 
-## Not done / owner decisions
+## Reading the measurements
+
+Run the script again with `--default-browser` and a separate dump directory to compare the two browser configurations.
+On this revision the browser tool definitions alone cost 2,197 tokens for the built-in browser and 3,002 with QaaqDive.
+The corresponding preview instructions add 658 and 1,008 tokens. Exact provider serialization and cache reuse vary.
+
+A local OpenCode run with DeepSeek V4.1 Flash Free used the same four-item list and real MCP schemas with simulated
+preview responses. Each mode ran three times. The default prompt required a separate result for each action and
+the QaaqDive prompt requested one batch. Both modes reached the same final list every time.
+
+| Median per completed task | Built-in browser | QaaqDive |
+|---|---:|---:|
+| Tool calls | 8 | 1 |
+| Total reported tokens including cache reads | 158,282 | 36,938 |
+| Input excluding cache reads | 16,477 | 16,991 |
+| Output | 621 | 194 |
+
+This comparison measures repeated model context, not a billing estimate. Real screens, dynamic decisions and retries
+can change the result. A separate single-step smoke test with the same model requested only an OK response.
+Switching on the catalog reduced reported first input from 25,110 to 23,014 tokens for browser work, 25,069 to
+18,000 for plain coding, 25,251 to 18,773 for Office, and 25,146 to 18,468 for scheduling.
+
+The optional metrics log contains task IDs, tool group names and numeric counts only. `firstOutputMs` runs from
+process launch to the first visible text or tool event. Buffered CLI output can arrive later than the first model
+token. `firstStepInputTokens` includes cache reads and writes for OpenCode and Claude. Codex already includes cache
+reads and reports a turn total, so a turn with observed tool calls omits this field. Unsupported formats omit
+unknown measurements. No usage ledger or billing values are changed.
+
+## Remaining work
 
 * `tools/list_changed` "load" mode (design phase 6): not implemented; the catalog works on every harness without it.
 * Schema description diet (e.g. `preview_flow`, 851 chars): deliberately untouched, the first-call guidance in it is

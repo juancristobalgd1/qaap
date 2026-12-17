@@ -10,6 +10,7 @@
  * guidance and the default workflow blocks, for four scenarios. Needs compiled packages (`npm run compile`).
  *
  *   node scripts/qaap-agent-tool-tokens.js            # table (characters and ≈ tokens at 4 chars/token)
+ *   node scripts/qaap-agent-tool-tokens.js --default-browser # measure the built-in browser instead of QaaqDive
  *   node scripts/qaap-agent-tool-tokens.js --dump DIR # also writes every payload to DIR for an exact tokenizer
  */
 'use strict';
@@ -27,7 +28,8 @@ const { buildQaapAgentMcpGuidance } = require(lib('node/qaap-agent-delegation-la
 // The toolsets an attended OpenCode turn gets with the QaaqDive plugin and office tools on (the measured turn);
 // `delegate` too when QAAP_AGENT_DELEGATION is on (`--with-delegate`).
 const withDelegate = process.argv.includes('--with-delegate');
-const GRANTED = [...(withDelegate ? ['delegate'] : []), 'preview-dive', 'office', 'terminal', 'automations'];
+const dive = !process.argv.includes('--default-browser');
+const GRANTED = [...(withDelegate ? ['delegate'] : []), dive ? 'preview-dive' : 'preview', 'office', 'terminal', 'automations'];
 
 const SCENARIOS = [
     { id: 'browser-only', query: 'Open the preview, click Login with a wrong password and tell me what error shows.', signals: { previewEntryPoint: true, previewActive: true } },
@@ -47,7 +49,7 @@ function workflow(query, plan) {
     const previewCold = plan && !isQaapAgentToolCategoryHot(plan, 'preview');
     const terminalCold = plan && !isQaapAgentToolCategoryHot(plan, 'terminal');
     return appendAgentDefaultWorkflowToPrompt('', 'opencode', {
-        gitAvailable: true, userQuery: query, previewTools: 'mcp', previewFlowTools: true, terminalTools: 'mcp', gitCli: true, bgCli: true,
+        gitAvailable: true, userQuery: query, previewTools: 'mcp', previewFlowTools: dive, terminalTools: 'mcp', gitCli: true, bgCli: true,
         ...(previewCold ? { previewToolsOnDemand: plan.access, webProject: false } : {}),
         ...(terminalCold ? { terminalToolsOnDemand: plan.access } : {}),
     });
@@ -67,7 +69,7 @@ async function main() {
             if (plan) {
                 plan = {
                     ...plan,
-                    ...(prompt.includes(buildAgentPreviewToolsPromptBlock('mcp', true, true)) ? { promptPreviewBlock: 'flow' } : {}),
+                    ...(prompt.includes(buildAgentPreviewToolsPromptBlock('mcp', true, dive)) ? { promptPreviewBlock: dive ? 'flow' : 'browser' } : {}),
                     ...(prompt.includes(buildAgentTerminalToolsPromptBlock('mcp')) ? { promptTerminalBlock: true } : {}),
                 };
             }
