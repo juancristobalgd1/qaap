@@ -44,3 +44,71 @@ export function shouldReloadPreviewAfterTurn(doc: Document, win: Window | undefi
     }
     return !qaapPreviewDocumentIsProxyFailure(doc);
 }
+
+/** The parts of a preview surface the post-turn reload uses (see `QaapPreviewSurfaceHandle`). */
+export interface PreviewReloadSurface {
+    readonly frame: HTMLIFrameElement;
+    readonly picker: { requestReloadAfterEdit(): boolean };
+}
+
+export interface PreviewReloadTargetInput<S extends PreviewReloadSurface> {
+    /** File URI of the root the thread's preview belongs to. */
+    readonly threadRootUri: string;
+    readonly bootstrapRootUri?: string;
+    readonly bootstrapPreviewUrl?: string;
+    surfacesForPreviewUrl(url: string): readonly S[];
+    activeSurface(): S | undefined;
+}
+
+/**
+ * The previews to reload after a turn that edited files: those of the preview the bootstrap runs
+ * for the thread's own root; otherwise — the agent started the app itself and the bootstrap never
+ * adopted it — the preview the user is looking at, unless that is the bootstrap preview of another
+ * project.
+ */
+export function resolvePreviewSurfacesToReloadAfterTurn<S extends PreviewReloadSurface>(input: PreviewReloadTargetInput<S>): readonly S[] {
+    const active = input.activeSurface();
+    if (input.bootstrapPreviewUrl && input.bootstrapRootUri) {
+        const bootstrapSurfaces = input.surfacesForPreviewUrl(input.bootstrapPreviewUrl);
+        if (input.bootstrapRootUri === input.threadRootUri) {
+            return bootstrapSurfaces;
+        }
+        return active && !bootstrapSurfaces.includes(active) ? [active] : [];
+    }
+    return active ? [active] : [];
+}
+
+/**
+ * Reloads one preview after an editing turn. A same-origin page is checked and reloaded here; a
+ * preview on an isolated (cross-origin) host — the default locally and on desktop — is asked
+ * through the preview bridge, which skips the reload itself when the page has HMR.
+ */
+export function reloadPreviewSurfaceAfterTurn(surface: PreviewReloadSurface, parentHref: string): void {
+    const src = surface.frame.src;
+    if (!src || src === 'about:blank') {
+        return;
+    }
+    let crossOrigin: boolean;
+    try {
+        crossOrigin = new URL(src, parentHref).origin !== new URL(parentHref).origin;
+    } catch {
+        return;
+    }
+    if (crossOrigin) {
+        surface.picker.requestReloadAfterEdit();
+        return;
+    }
+    let win: Window | undefined;
+    let doc: Document | undefined;
+    try {
+        win = surface.frame.contentWindow ?? undefined;
+        doc = surface.frame.contentDocument ?? undefined;
+    } catch {
+        surface.picker.requestReloadAfterEdit();
+        return;
+    }
+    if (!win || !doc || !shouldReloadPreviewAfterTurn(doc, win)) {
+        return;
+    }
+    win.location.reload();
+}

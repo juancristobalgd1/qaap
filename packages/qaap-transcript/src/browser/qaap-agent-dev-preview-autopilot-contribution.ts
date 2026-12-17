@@ -23,7 +23,7 @@ import {
     type QaapVisualFlowStepReport,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { deriveVisualFlowSteps } from '@theia/qaap-shared-core/lib/common/qaap-visual-flow-plan';
-import { QaapPreviewSurfaceRegistry } from '@theia/qaap-adapters/lib/browser/qaap-preview-surface-registry';
+import { QaapPreviewSurfaceHandle, QaapPreviewSurfaceRegistry } from '@theia/qaap-adapters/lib/browser/qaap-preview-surface-registry';
 import { captureSameOriginPreview } from '@theia/qaap-adapters/lib/browser/qaap-preview-overflow-actions';
 import {
     qaapPreviewDocumentIsProxyFailure,
@@ -42,7 +42,7 @@ import { shouldCaptureSettledVisualTurn } from '@theia/qaap-shared-core/lib/comm
 import { isPreviewRootBootingInBootstrap } from './qaap-autopilot-boot-guard';
 import URI from '@theia/core/lib/common/uri';
 import { QaapPreviewReloadAfterTurnTracker } from '../common/qaap-preview-reload-after-turn';
-import { shouldReloadPreviewAfterTurn } from './qaap-preview-live-reload-detect';
+import { reloadPreviewSurfaceAfterTurn, resolvePreviewSurfacesToReloadAfterTurn } from './qaap-preview-live-reload-detect';
 
 // A cold dev server can spend well over 10s compiling its first page on a loaded VPS, so give
 // the first reload → readyState poll a 30s budget rather than the original 10s.
@@ -110,7 +110,12 @@ export class QaapAgentDevPreviewAutopilotContribution implements FrontendApplica
     /**
      * After a turn that edited files, reload the open preview of that project so it shows the new
      * version. Skipped for a page that already updates itself (HMR / live reload), a suspended
-     * frame (it reloads when shown again), a cross-origin preview, or a preview of another project.
+     * frame (it reloads when shown again) or a preview of another project.
+     *
+     * The preview is either the one the bootstrap runs for this thread's root, or — when the agent
+     * started the app itself and the bootstrap never adopted it — the preview the user is looking
+     * at. A preview on an isolated (cross-origin) host, the default locally and on desktop, is
+     * reloaded through the preview bridge, which also checks for HMR inside the page.
      */
     protected async reloadProjectPreviewAfterTurn(summary: QaapAgentConversationSummaryDTO): Promise<void> {
         const conversation = await getConversation(summary.id);
@@ -119,28 +124,26 @@ export class QaapAgentDevPreviewAutopilotContribution implements FrontendApplica
             return;
         }
         const previewRoot = resolveThreadPreviewRoot(conversation);
-        const previewUrl = this.bootstrap.previewUrl;
-        const bootstrapRoot = this.bootstrap.descriptor?.rootUri.toString();
-        // Fail closed: only the preview the bootstrap runs for this thread's own root.
-        if (!previewUrl || !previewRoot || !bootstrapRoot || bootstrapRoot !== URI.fromFilePath(previewRoot).toString()) {
+        if (!previewRoot) {
             return;
         }
-        if (this.isCrossOriginPreview(previewUrl)) {
-            return;
+        for (const surface of this.resolveSurfacesToReloadAfterTurn(URI.fromFilePath(previewRoot).toString())) {
+            this.reloadPreviewSurfaceAfterTurn(surface);
         }
-        const frame = this.previewSurfaces.getSurfaceForPreviewUrl(previewUrl)?.frame;
-        let win: Window | undefined;
-        let doc: Document | undefined;
-        try {
-            win = frame?.contentWindow ?? undefined;
-            doc = frame?.contentDocument ?? undefined;
-        } catch {
-            return;
-        }
-        if (!win || !doc || !shouldReloadPreviewAfterTurn(doc, win)) {
-            return;
-        }
-        win.location.reload();
+    }
+
+    protected resolveSurfacesToReloadAfterTurn(threadRootUri: string): readonly QaapPreviewSurfaceHandle[] {
+        return resolvePreviewSurfacesToReloadAfterTurn({
+            threadRootUri,
+            bootstrapRootUri: this.bootstrap.descriptor?.rootUri.toString(),
+            bootstrapPreviewUrl: this.bootstrap.previewUrl,
+            surfacesForPreviewUrl: url => this.previewSurfaces.getSurfacesForPreviewUrl(url),
+            activeSurface: () => this.previewSurfaces.getActiveSurface(),
+        });
+    }
+
+    protected reloadPreviewSurfaceAfterTurn(surface: QaapPreviewSurfaceHandle): void {
+        reloadPreviewSurfaceAfterTurn(surface, window.location.href);
     }
 
     protected async scanConversationSettlements(): Promise<void> {

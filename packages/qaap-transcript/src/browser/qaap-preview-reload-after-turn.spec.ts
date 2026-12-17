@@ -6,7 +6,13 @@
 import { expect } from 'chai';
 import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 import { QaapPreviewReloadAfterTurnTracker, type QaapPreviewReloadSummary } from '../common/qaap-preview-reload-after-turn';
-import { qaapPreviewDocumentHasLiveReload, shouldReloadPreviewAfterTurn } from './qaap-preview-live-reload-detect';
+import {
+    type PreviewReloadSurface,
+    qaapPreviewDocumentHasLiveReload,
+    reloadPreviewSurfaceAfterTurn,
+    resolvePreviewSurfacesToReloadAfterTurn,
+    shouldReloadPreviewAfterTurn,
+} from './qaap-preview-live-reload-detect';
 
 function summary(status: QaapPreviewReloadSummary['status'], added = 0, removed = 0): QaapPreviewReloadSummary {
     return { id: 'c1', status, linesAdded: added, linesRemoved: removed };
@@ -125,5 +131,80 @@ describe('qaap preview reload after an editing turn', () => {
             page.body.innerHTML = '<h1>Project</h1><p>Static content.</p>';
             expect(shouldReloadPreviewAfterTurn(page, undefined)).to.equal(false);
         });
+    });
+});
+
+describe('which preview reloads after an editing turn', () => {
+    let disableJSDOM: () => void;
+
+    before(() => {
+        disableJSDOM = enableJSDOM();
+    });
+
+    after(() => {
+        disableJSDOM();
+    });
+
+    interface FakeSurface extends PreviewReloadSurface {
+        readonly bridgeRequests: () => number;
+    }
+
+    function surface(src: string, sameOriginDocument?: Document, onReload?: () => void): FakeSurface {
+        let requests = 0;
+        const frame: Record<string, unknown> = { src };
+        if (sameOriginDocument) {
+            frame.contentWindow = { location: { href: src, reload: onReload ?? (() => undefined) } };
+            frame.contentDocument = sameOriginDocument;
+        }
+        return {
+            frame: frame as unknown as HTMLIFrameElement,
+            picker: { requestReloadAfterEdit: () => { requests++; return true; } },
+            bridgeRequests: () => requests,
+        };
+    }
+
+    const root = 'file:///work/app';
+    const parentHref = 'http://localhost:3000/';
+
+    it('reloads the bootstrap preview of the thread\'s own project', () => {
+        const preview = surface('http://localhost:3000/qaap-preview/p1/');
+        expect(resolvePreviewSurfacesToReloadAfterTurn({
+            threadRootUri: root, bootstrapRootUri: root, bootstrapPreviewUrl: preview.frame.src,
+            surfacesForPreviewUrl: () => [preview], activeSurface: () => undefined,
+        })).to.deep.equal([preview]);
+    });
+
+    it('falls back to the preview on screen when the agent started the app itself', () => {
+        const preview = surface('http://abc.localhost:3000/');
+        expect(resolvePreviewSurfacesToReloadAfterTurn({
+            threadRootUri: root, surfacesForPreviewUrl: () => [], activeSurface: () => preview,
+        })).to.deep.equal([preview]);
+    });
+
+    it('never reloads the bootstrap preview of another project', () => {
+        const other = surface('http://localhost:3000/qaap-preview/other/');
+        expect(resolvePreviewSurfacesToReloadAfterTurn({
+            threadRootUri: root, bootstrapRootUri: 'file:///work/other', bootstrapPreviewUrl: other.frame.src,
+            surfacesForPreviewUrl: () => [other], activeSurface: () => other,
+        })).to.deep.equal([]);
+    });
+
+    it('asks a cross-origin (isolated host) preview to reload through the bridge', () => {
+        const preview = surface('http://abc.localhost:3000/');
+        reloadPreviewSurfaceAfterTurn(preview, parentHref);
+        expect(preview.bridgeRequests()).to.equal(1);
+    });
+
+    it('reloads a same-origin static preview directly and skips a suspended frame', () => {
+        let reloads = 0;
+        const page = document.implementation.createHTMLDocument('static');
+        const preview = surface('http://localhost:3000/qaap-preview/p1/', page, () => { reloads++; });
+        reloadPreviewSurfaceAfterTurn(preview, parentHref);
+        expect(reloads).to.equal(1);
+        expect(preview.bridgeRequests()).to.equal(0);
+
+        const parked = surface('about:blank');
+        reloadPreviewSurfaceAfterTurn(parked, parentHref);
+        expect(parked.bridgeRequests()).to.equal(0);
     });
 });
