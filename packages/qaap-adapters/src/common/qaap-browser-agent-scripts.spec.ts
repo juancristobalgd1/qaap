@@ -7,6 +7,7 @@ import { expect } from 'chai';
 import { JSDOM } from 'jsdom';
 import {
     QAAP_AGENT_LIVE_STAGE_ID,
+    QAAP_COLLECT_INTERACTIVE_ELEMENTS_SCRIPT,
     boundQaapBrowserSnapshotText,
     buildQaapBrowserAgentAuraScript,
     buildQaapBrowserInteractScript,
@@ -16,6 +17,26 @@ import {
 } from './qaap-browser-agent-scripts';
 
 describe('qaap-browser-agent-scripts', () => {
+
+    describe('QAAP_COLLECT_INTERACTIVE_ELEMENTS_SCRIPT', () => {
+        it('reports type and placeholder and never a password field\'s value', () => {
+            const dom = new JSDOM(
+                `<!doctype html><html><body>
+                    <input name="todo" type="text" placeholder="Nueva tarea..." />
+                    <input name="pw" type="password" value="hunter2" />
+                    <button name="add">Añadir</button>
+                </body></html>`,
+                { runScripts: 'outside-only' },
+            );
+            dom.window.HTMLElement.prototype.getBoundingClientRect = () => ({ width: 10, height: 10 }) as DOMRect;
+            const elements = dom.window.eval(QAAP_COLLECT_INTERACTIVE_ELEMENTS_SCRIPT) as Array<Record<string, string>>;
+            expect(elements[0]).to.include({ tag: 'input', type: 'text', placeholder: 'Nueva tarea...', text: 'Nueva tarea...' });
+            expect(elements[1]).to.include({ tag: 'input', type: 'password', selector: 'input[name="pw"]' });
+            expect(JSON.stringify(elements)).to.not.include('hunter2');
+            expect(elements[2]).to.include({ tag: 'button', selector: 'button[name="add"]' }); // jsdom has no innerText
+            dom.window.close();
+        });
+    });
 
     describe('resolveQaapPreviewRouteUrl', () => {
         it('preserves /qaap-preview/<id> prefix so app routes never escape to the Qaap shell', () => {
@@ -145,7 +166,7 @@ describe('qaap-browser-agent-scripts', () => {
                 `<!doctype html><html><body>
                     <label for="email-input">Work Email</label>
                     <input id="email-input" type="email" placeholder="you@company.com" value="" />
-                    <button id="save-btn">Create Account</button>
+                    <button id="save-btn" data-testid="save-account" title="Confirm registration">Create Account</button>
                     <div id="status" style="display:none">Account Ready</div>
                 </body></html>`,
                 { url: 'http://127.0.0.1:41234/qaap-preview/demo/signup', runScripts: 'outside-only' },
@@ -175,6 +196,14 @@ describe('qaap-browser-agent-scripts', () => {
                 expect(fillRes.ok).to.equal(true);
                 expect((dom.window.document.getElementById('email-input') as HTMLInputElement).value).to.equal('jc@qaap.dev');
                 expect(dom.window.document.getElementById(QAAP_AGENT_LIVE_STAGE_ID)).to.not.equal(null);
+
+                for (const target of ['save-account', 'Confirm registration']) {
+                    expect((dom.window.eval(buildQaapBrowserProbeScript({ target })) as { ok: boolean }).ok).to.equal(true);
+                }
+                const hover = await dom.window.eval(buildQaapBrowserInteractScript({
+                    action: 'hover', target: 'save-account', fast: true,
+                })) as QaapBrowserPreparedTarget;
+                expect(hover.ok).to.equal(true);
 
                 // Semantic click by visible button text.
                 const clickRes = await Promise.resolve(dom.window.eval(buildQaapBrowserInteractScript({

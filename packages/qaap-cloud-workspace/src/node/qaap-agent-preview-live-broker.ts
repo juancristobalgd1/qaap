@@ -214,7 +214,7 @@ export class QaapAgentPreviewLiveBroker implements BackendApplicationContributio
                 queue: candidates,
                 timer: setTimeout(() => {
                     this.cancelActive(entry);
-                    this.settlePending(entry, undefined);
+                    this.settlePending(entry, this.uncertainFlowOutcome(entry));
                 }, Math.max(1000, timeoutMs)),
                 resolve,
             };
@@ -317,6 +317,14 @@ export class QaapAgentPreviewLiveBroker implements BackendApplicationContributio
         entry.resolve(outcome);
     }
 
+    // A dispatched flow can already have mutated the page. Only an explicit decline is safe to replay.
+    protected uncertainFlowOutcome(entry: PendingLiveCommand): QaapAgentPreviewLiveCommandOutcome | undefined {
+        if (entry.activeClient && entry.payload.kind === 'command' && entry.payload.operation === 'flow') {
+            return { ok: false, error: 'Preview flow lost contact with the browser. Check the page before retrying. Some steps may have run.' };
+        }
+        return undefined;
+    }
+
     protected closeClient(client: LiveStreamClient): void {
         if (client.closed) {
             return;
@@ -332,6 +340,11 @@ export class QaapAgentPreviewLiveBroker implements BackendApplicationContributio
         }
         for (const entry of [...this.pending.values()]) {
             if (entry.ownerKey === client.ownerKey && entry.activeClient === client) {
+                const uncertain = this.uncertainFlowOutcome(entry);
+                if (uncertain) {
+                    this.settlePending(entry, uncertain);
+                    continue;
+                }
                 entry.activeClient = undefined;
                 this.dispatchToNextClient(entry);
             }

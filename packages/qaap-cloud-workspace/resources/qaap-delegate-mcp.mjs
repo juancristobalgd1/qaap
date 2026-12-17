@@ -377,7 +377,8 @@ const PREVIEW_TOOL_DEFINITIONS = Object.freeze([
             'supervised (it keeps running after your turn, with hot reload), checks the port it gave the app and returns',
             'status "ready" with the preview path, or "failed"/"exited" with the cause and the last log lines. Call it whenever',
             'the user wants the app running, started, previewed or checked, in any wording. On failure fix the cause in the',
-            'project and call it again. Calling it again with the same command returns the running preview.',
+            'project and call it again. Calling it again with the same command returns the running preview. With QaaqDive, "ready"',
+            'also lists the page\'s `controls` (role + visible text) for preview_flow targets.',
         ].join(' '),
         inputSchema: { type: 'object', properties: { ...START_PROPERTIES, restart: { type: 'boolean', description: 'Stop and start again even if it is running.' } }, additionalProperties: false },
     },
@@ -499,7 +500,8 @@ const PREVIEW_TOOL_DEFINITIONS = Object.freeze([
             'QaaqDive instant multi-step browser flow: execute a sequence of 1..30 chained browser steps (goto, click, fill, type, press,',
             'select, hover, scroll, wait, assert) directly inside Qaaq\'s integrated Preview browser in ONE call with zero LLM round-trips',
             'between steps. Steps accept semantic `target` descriptions (label, placeholder, aria-label, button text, data-testid, or CSS selector)',
-            'so you do NOT need a prior preview_snapshot first. Example: {"steps":[{"op":"fill","target":"Email","value":"a@b.com"},{"op":"click","target":"Submit"},{"op":"assert","text":"Saved"}]}.',
+            'so you do NOT need a prior preview_snapshot first. Target controls by the visible text/label/placeholder listed in preview_start\'s',
+            '`controls`; do not read source files to discover selectors. Example: {"steps":[{"op":"fill","target":"Email","value":"a@b.com"},{"op":"click","target":"Submit"},{"op":"assert","text":"Saved"}]}.',
             'Fails fast on the first failing step and returns step timings, matched labels, console/network issues, and an automatic snapshot on failure.',
         ].join(' '),
         inputSchema: {
@@ -1109,7 +1111,8 @@ export function createQaapDelegateServer(options = {}) {
         const previewWaitSec = !isPreview ? 0
             : operation === 'start' || operation === 'restart' ? PREVIEW_START_MAX_SEC
                 : operation === 'status' ? PREVIEW_STATUS_MAX_SEC
-                    : operation === 'flow' ? 65 : 0;
+                    // 30 steps × (10s auto-wait + 5s delay + 1s motion), plus 15s for mounting.
+                    : operation === 'flow' ? 495 : 0;
         const blocking = isWait || previewWaitSec > 0;
         const timeoutMs = isWait ? (DELEGATION_WAIT_MAX_SEC * 1000) + WAIT_HTTP_GRACE_MS
             : previewWaitSec > 0 ? (previewWaitSec * 1000) + WAIT_HTTP_GRACE_MS : OTHER_HTTP_TIMEOUT_MS;

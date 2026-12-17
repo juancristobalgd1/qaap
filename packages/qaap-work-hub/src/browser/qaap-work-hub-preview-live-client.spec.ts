@@ -320,6 +320,62 @@ describe('QaapWorkHubPreviewLiveClient', () => {
         client.dispose();
     });
 
+    it('keeps the first flow in the visible frame while an isolated preview is being replaced', async () => {
+        const url = 'http://127.0.0.1:41234/qaap-preview/prev-1/';
+        const root = document.createElement('div');
+        const frame = document.createElement('iframe');
+        root.append(frame);
+        document.body.append(root);
+        let reads = 0;
+        Object.defineProperty(frame, 'contentWindow', {
+            get: () => {
+                if (++reads === 1) {
+                    throw new Error('Cross-origin navigation pending');
+                }
+                return { location: { href: url }, document: { readyState: 'complete', title: 'Visible preview' } };
+            },
+        });
+        const navigations: string[] = [];
+        const chrome = {
+            root, frame,
+            getCurrentUrl: () => 'http://isolated.localhost:41234/',
+            hasUnsavedUrlDraft: () => false,
+            setUrl: (target: string) => navigations.push(target),
+            setAgentActivity: () => undefined,
+        } as unknown as EmbeddedAgentPreviewChrome;
+        const host: QaapWorkHubPreviewLiveHost = {
+            isVisible: () => true,
+            getActiveTarget: () => ({ project, summary }),
+            getActiveTab: () => 'preview',
+            openAndMountPreview: () => undefined,
+            stagePreviewReady: () => undefined,
+            getMountedPreviewChrome: () => chrome,
+        };
+        let resolveResult: (value: QaapAgentPreviewLiveResultPayload) => void;
+        const posted = new Promise<QaapAgentPreviewLiveResultPayload>(resolve => { resolveResult = resolve; });
+        const client = new QaapWorkHubPreviewLiveClient(host, {
+            isAuxPanelLayout: () => true,
+            fetchImpl: (async (_url: unknown, init?: RequestInit) => {
+                resolveResult(JSON.parse(String(init?.body)));
+                return { ok: true, status: 200 } as Response;
+            }) as typeof fetch,
+        });
+        try {
+            client.handleEvent({
+                kind: 'command', requestId: 'live-flow', conversationId: 'conv-1',
+                previewId: 'prev-1', previewPath: '/qaap-preview/prev-1/',
+                operation: 'flow', request: { steps: [{ op: 'wait', waitMs: 1 }] }, timestamp: Date.now(),
+            });
+            const outcome = await posted;
+            expect(navigations).to.deep.equal([url]);
+            expect(outcome).to.deep.include({ handled: true, ok: true });
+            expect(outcome.result).to.deep.include({ ok: true, url, completedSteps: 1 });
+        } finally {
+            client.dispose();
+            root.remove();
+        }
+    });
+
     it('routes QaaqDive flow commands to the native browser bridge when available', async () => {
         const root = document.createElement('div');
         document.body.append(root);

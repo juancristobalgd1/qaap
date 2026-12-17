@@ -88,7 +88,9 @@ const COLLECT_INTERACTIVE_ELEMENTS_SCRIPT = `(() => {
         const aria = el.getAttribute('aria-label');
         const name = el.getAttribute('name');
         const placeholder = el.getAttribute('placeholder');
-        const rawText = (el.innerText || el.value || aria || placeholder || '').replace(/\\s+/g, ' ').trim().slice(0, 80);
+        const type = el.getAttribute('type');
+        const value = type && type.toLowerCase() === 'password' ? '' : el.value;
+        const rawText = (el.innerText || value || aria || placeholder || '').replace(/\\s+/g, ' ').trim().slice(0, 80);
         let selector = id;
         if (!selector && testId) selector = '[data-testid="' + testId.replace(/"/g, '\\\\"') + '"]';
         if (!selector && aria) selector = tag + '[aria-label="' + aria.replace(/"/g, '\\\\"') + '"]';
@@ -99,7 +101,8 @@ const COLLECT_INTERACTIVE_ELEMENTS_SCRIPT = `(() => {
         if (seen.has(selector)) continue;
         seen.add(selector);
         const role = el.getAttribute('role') || undefined;
-        out.push({ tag, ...(role ? { role } : {}), ...(rawText ? { text: rawText } : {}), selector });
+        const hint = placeholder ? { placeholder: placeholder.slice(0, 80) } : {};
+        out.push({ tag, ...(role ? { role } : {}), ...(type ? { type } : {}), ...hint, ...(rawText ? { text: rawText } : {}), selector });
     }
     return out;
 })()`;

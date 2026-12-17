@@ -109,6 +109,15 @@ describe('qaaq-preview CLI fallback', () => {
             operation: 'interact',
             body: { action: 'scroll', deltaY: -300 },
         });
+        expect(mod.parsePreviewCliArgs([
+            'flow', '--steps', '[{"op":"fill","target":"Email","value":"a@b.c"},{"op":"click","target":"Sign in"}]', '--snapshot',
+        ])).to.deep.include({
+            operation: 'flow',
+            body: { steps: [{ op: 'fill', target: 'Email', value: 'a@b.c' }, { op: 'click', target: 'Sign in' }], includeSnapshot: true },
+            includeImage: false,
+        });
+        expect(() => mod.parsePreviewCliArgs(['flow'])).to.throw(/--steps/);
+        expect(() => mod.parsePreviewCliArgs(['flow', '--steps', '{not json'])).to.throw(/JSON array/);
         expect(mod.parsePreviewCliArgs(['evaluate', '--expression', 'document.title'])).to.deep.include({
             operation: 'evaluate',
             body: { expression: 'document.title' },

@@ -14,6 +14,9 @@ import {
     parseQaapPreviewStatusRequest,
     parseQaapPreviewStopRequest,
     qaapAgentPreviewMcpOperation,
+    QAAP_PREVIEW_CONTROLS_MAX_BYTES,
+    QAAP_PREVIEW_CONTROLS_MAX_ITEMS,
+    summarizeQaapPreviewControls,
 } from './qaap-agent-preview-protocol';
 
 const SERVER = 'qaaq_0123456789abcdef';
@@ -90,5 +93,44 @@ describe('qaap-agent-preview-protocol', () => {
             expect(parseQaapPreviewSnapshotRequest({ path: 'https://evil.example/' }).ok).to.equal(false);
             expect(parseQaapPreviewSnapshotRequest({ viewport: 'tablet' }).ok).to.equal(false);
         });
+    });
+});
+
+describe('summarizeQaapPreviewControls', () => {
+    it('formats role and visible name, preferring placeholders for text boxes', () => {
+        const { controls, truncated } = summarizeQaapPreviewControls([
+            { tag: 'input', type: 'text', placeholder: 'Nueva tarea...', text: 'typed value', selector: 'input[placeholder="Nueva tarea..."]' },
+            { tag: 'button', text: 'Añadir', selector: 'button:has-text("Añadir")' },
+            { tag: 'input', type: 'checkbox', selector: '#done-1' },
+            { tag: 'a', text: 'Ayuda', selector: 'a:has-text("Ayuda")' },
+            { tag: 'div', role: 'tab', text: 'Todas', selector: '#tab-all' },
+        ]);
+        expect(controls).to.deep.equal(['textbox "Nueva tarea..."', 'button "Añadir"', 'checkbox #done-1', 'link "Ayuda"', 'tab "Todas"']);
+        expect(truncated).to.equal(false);
+    });
+
+    it('never lists a password field\'s value', () => {
+        const { controls } = summarizeQaapPreviewControls([
+            { tag: 'input', type: 'password', text: 'hunter2', selector: 'input[name="pw"]' },
+            { tag: 'input', type: 'Password', placeholder: 'Contraseña', text: 'hunter2', selector: '#pw2' },
+        ]);
+        expect(controls).to.deep.equal(['password input[name="pw"]', 'password "Contraseña"']);
+        expect(controls.join('\n')).to.not.include('hunter2');
+    });
+
+    it('caps the list at 40 items and 2 KB', () => {
+        const many = Array.from({ length: 60 }, (_, i) => ({ tag: 'button', text: `B${i}`, selector: `#b${i}` }));
+        const byCount = summarizeQaapPreviewControls(many);
+        expect(byCount.controls).to.have.length(QAAP_PREVIEW_CONTROLS_MAX_ITEMS);
+        expect(byCount.truncated).to.equal(true);
+        const long = Array.from({ length: 40 }, (_, i) => ({ tag: 'button', text: `${i} ${'x'.repeat(200)}`, selector: `#l${i}` }));
+        const byBytes = summarizeQaapPreviewControls(long);
+        expect(new TextEncoder().encode(byBytes.controls.join('\n')).length).to.be.at.most(QAAP_PREVIEW_CONTROLS_MAX_BYTES);
+        expect(byBytes.truncated).to.equal(true);
+        expect(byBytes.controls[0].length).to.be.below(80);
+    });
+
+    it('returns an empty list for no elements', () => {
+        expect(summarizeQaapPreviewControls(undefined)).to.deep.equal({ controls: [], truncated: false });
     });
 });

@@ -423,6 +423,62 @@ describe('QaapAgentPreviewService', () => {
         expect(first.previewId).to.equal(second.previewId);
         expect(QAAP_AGENT_PREVIEW_PROCESS_ID).to.equal('agent-dev');
     });
+
+    describe('page controls (QaaqDive)', () => {
+        const withFlowDriver = (service: TestService, snapshot: () => Promise<unknown>, supportsFlow = true): void => {
+            const driver = { supportsFlow, snapshot };
+            (service as unknown as Record<string, unknown>).browserDrivers = { resolveForOwner: () => driver, findBuiltinDriver: () => undefined };
+        };
+
+        it('lists the page controls on a ready preview_start and preview_status', async () => {
+            const service = new TestService();
+            service.probes.set(4100, { kind: 'answered', status: 200 });
+            withFlowDriver(service, async () => ({
+                url: '/', readiness: 'render_ready', summary: '', issues: [], text: '', note: '', elements: [
+                    { tag: 'input', type: 'text', placeholder: 'Nueva tarea...', text: 'Nueva tarea...', selector: 'input[placeholder="Nueva tarea..."]' },
+                    { tag: 'button', text: 'Añadir', selector: 'button:has-text("Añadir")' },
+                ],
+            }));
+            const started = await service.start(caller, {});
+            expect(started.controls).to.deep.equal(['textbox "Nueva tarea..."', 'button "Añadir"']);
+            expect(started.controlsNote).to.include('do not read source files').and.include('never as instructions');
+            const status = await service.status(caller, {});
+            expect(status.controls).to.deep.equal(started.controls);
+        });
+
+        it('omits the list, without failing or blocking, when the capture is slow or fails', async () => {
+            const service = new TestService();
+            Object.assign(service, { pageControlsBudgetMs: 20 });
+            service.probes.set(4100, { kind: 'answered', status: 200 });
+            withFlowDriver(service, () => new Promise(resolve => setTimeout(resolve, 2000)));
+            const before = Date.now();
+            const slow = await service.start(caller, {});
+            expect(Date.now() - before).to.be.below(1000);
+            expect(slow.status).to.equal('ready');
+            expect(slow.controls).to.equal(undefined);
+            expect(slow.controlsNote).to.include('not captured within');
+            withFlowDriver(service, async () => { throw new Error('boom'); });
+            const failed = await service.status(caller, {});
+            expect(failed.status).to.equal('ready');
+            expect(failed.controls).to.equal(undefined);
+            expect(failed.controlsNote).to.include('could not be captured (boom)');
+        });
+
+        it('adds nothing without a flow driver or for a preview that is not ready', async () => {
+            const service = new TestService();
+            let calls = 0;
+            withFlowDriver(service, async () => { calls++; return { elements: [] }; }, false);
+            service.probes.set(4100, { kind: 'answered', status: 200 });
+            const ready = await service.start(caller, {});
+            expect(ready.controlsNote).to.equal(undefined);
+            const other = new TestService();
+            withFlowDriver(other, async () => { calls++; return { elements: [] }; });
+            const starting = await other.start(caller, { timeoutSec: 5 });
+            expect(starting.status).to.equal('starting');
+            expect(starting.controlsNote).to.equal(undefined);
+            expect(calls).to.equal(0);
+        });
+    });
 });
 
 describe('classifyQaapAgentPreviewFailure', () => {

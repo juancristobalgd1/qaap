@@ -95,7 +95,9 @@ export class QaapBuiltinBrowserDriver implements QaapBrowserDriver {
     }
 
     async flow(target: QaapBrowserDriverTarget, request: QaapPreviewFlowRequest): Promise<QaapAgentPreviewFlowResult> {
-        const liveTimeout = Math.min(10_000 + request.steps.length * 4000, 60_000);
+        // Include mounting, each auto-wait, explicit delays and cursor motion. The protocol bounds all three.
+        const liveTimeout = request.steps.reduce((budget, step) =>
+            budget + (step.timeoutMs ?? (step.op === 'goto' ? 8000 : 2500)) + (step.waitMs ?? 300) + 1000, 15_000);
         const live = await this.tryLiveBrowserCommand<QaapAgentPreviewFlowResult>(target, 'flow', request, liveTimeout);
         if (live) {
             return live;

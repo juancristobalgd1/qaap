@@ -65,7 +65,9 @@ export const QAAP_COLLECT_INTERACTIVE_ELEMENTS_SCRIPT = `(() => {
         const aria = el.getAttribute('aria-label');
         const name = el.getAttribute('name');
         const placeholder = el.getAttribute('placeholder');
-        const rawText = (el.innerText || el.value || aria || placeholder || '').replace(/\\s+/g, ' ').trim().slice(0, 80);
+        const type = el.getAttribute('type');
+        const value = type && type.toLowerCase() === 'password' ? '' : el.value;
+        const rawText = (el.innerText || value || aria || placeholder || '').replace(/\\s+/g, ' ').trim().slice(0, 80);
         let selector = id;
         if (!selector && testId) selector = '[data-testid="' + testId.replace(/"/g, '\\\\"') + '"]';
         if (!selector && aria) selector = tag + '[aria-label="' + aria.replace(/"/g, '\\\\"') + '"]';
@@ -76,7 +78,8 @@ export const QAAP_COLLECT_INTERACTIVE_ELEMENTS_SCRIPT = `(() => {
         if (seen.has(selector)) continue;
         seen.add(selector);
         const role = el.getAttribute('role') || undefined;
-        out.push({ tag, ...(role ? { role } : {}), ...(rawText ? { text: rawText } : {}), selector });
+        const hint = placeholder ? { placeholder: placeholder.slice(0, 80) } : {};
+        out.push({ tag, ...(role ? { role } : {}), ...(type ? { type } : {}), ...hint, ...(rawText ? { text: rawText } : {}), selector });
     }
     return out;
 })()`;
@@ -581,6 +584,19 @@ function queryBySemanticTarget(rawTarget, preferInput) {
         const direct = queryBySelector(raw);
         if (direct) return direct;
     }
+    const attrScore = (el) => {
+        const fields = [
+            el.getAttribute('aria-label'),
+            el.getAttribute('placeholder'),
+            el.getAttribute('title'),
+            el.getAttribute('name'),
+            el.getAttribute('data-testid'),
+            el.id,
+        ].filter(Boolean).map(v => String(v).replace(/\\s+/g, ' ').trim().toLowerCase());
+        if (fields.some(f => f === needle)) return 2;
+        if (fields.some(f => f.includes(needle))) return 1;
+        return 0;
+    };
     if (preferInput) {
         const labels = Array.from(document.querySelectorAll('label')).filter(isVisibleEl);
         for (const exact of [true, false]) {
@@ -596,24 +612,15 @@ function queryBySemanticTarget(rawTarget, preferInput) {
         const inputs = Array.from(document.querySelectorAll(
             'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]), textarea, select, [contenteditable="true"], [role="textbox"], [role="combobox"], [role="searchbox"]'
         )).filter(isVisibleEl);
-        const attrScore = (el) => {
-            const fields = [
-                el.getAttribute('aria-label'),
-                el.getAttribute('placeholder'),
-                el.getAttribute('title'),
-                el.getAttribute('name'),
-                el.getAttribute('data-testid'),
-                el.id,
-            ].filter(Boolean).map(v => String(v).replace(/\\s+/g, ' ').trim().toLowerCase());
-            if (fields.some(f => f === needle)) return 2;
-            if (fields.some(f => f.includes(needle))) return 1;
-            return 0;
-        };
         const exactInput = inputs.find(el => attrScore(el) === 2);
         if (exactInput) return exactInput;
         const partialInput = inputs.find(el => attrScore(el) === 1);
         if (partialInput) return partialInput;
     }
+    // An exact accessibility name or test id wins over a partial visible-text match.
+    const semantic = Array.from(document.querySelectorAll('[aria-label],[placeholder],[title],[name],[data-testid],[id]'))
+        .find(el => attrScore(el) === 2 && isVisibleEl(el));
+    if (semantic) return semantic;
     const byText = queryByText(raw);
     if (byText) return byText;
     return queryBySelector(raw);

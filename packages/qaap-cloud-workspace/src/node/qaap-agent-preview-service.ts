@@ -36,6 +36,7 @@ import {
     type QaapPreviewStartRequest,
     type QaapPreviewStatusRequest,
     type QaapPreviewVersion,
+    summarizeQaapPreviewControls,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
 import { QAAP_IDENTITY_PREVIEW_PREFIX } from '@theia/qaap-shared-core/lib/common/qaap-dev-preview';
 import {
@@ -328,7 +329,8 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
         if (state.status === 'ready' && caller.ownership === 'agent') {
             this.notifyLiveEnsureOpen(caller, entry, request.restart ? 'restart' : 'start', request, state.url);
         }
-        return state;
+        const latest = this.entries.get(key);
+        return this.withPageControls(caller, latest && latest.identity.previewId === state.previewId ? latest : entry, state);
     }
 
     /**
@@ -374,10 +376,75 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
         }
         entry.lastUseAt = this.now();
         if (entry.status === 'starting' && (request.waitSec ?? 0) > 0) {
-            return this.awaitReadiness(entry, (request.waitSec ?? 0) * 1000);
+            return this.withPageControls(caller, entry, await this.awaitReadiness(entry, (request.waitSec ?? 0) * 1000));
         }
         await this.refresh(entry);
-        return this.toState(entry);
+        return this.withPageControls(caller, entry, this.toState(entry));
+    }
+
+    /**
+     * Longest wait for the page-controls list on preview_start / preview_status; past it the list is omitted. Right
+     * after a start the Preview tab is still mounting, so the capture usually runs headless (~2.5 s measured locally).
+     */
+    protected readonly pageControlsBudgetMs: number = 3000;
+
+    /**
+     * When the QaaqDive flow driver is active and the preview is ready, attaches a compact list of the page's actionable
+     * controls so the agent can write its first preview_flow without reading source files. Reuses the driver's snapshot
+     * (live Preview tab, else headless); never delays the result past {@link pageControlsBudgetMs} and never fails it.
+     */
+    protected async withPageControls(
+        caller: QaapAgentPreviewCaller,
+        entry: QaapAgentPreviewEntry,
+        state: QaapAgentPreviewState,
+    ): Promise<QaapAgentPreviewState> {
+        if (state.status !== 'ready' || caller.ownership !== 'agent') {
+            return state;
+        }
+        let driver: QaapBrowserDriver;
+        try {
+            driver = this.resolveBrowserDriver(caller);
+        } catch {
+            return state;
+        }
+        if (!driver.supportsFlow) {
+            return state;
+        }
+        const omitted = (why: string): QaapAgentPreviewState => ({
+            ...state,
+            controlsNote: `Page controls ${why}; call preview_snapshot if you need them.`,
+        });
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+            const host = await this.previewEndpoint.resolveTargetHost(entry.port, entry.ownerLogin) ?? '127.0.0.1';
+            const baseUrl = `http://${host.includes(':') ? `[${host}]` : host}:${entry.port}/`;
+            const capture = driver.snapshot(this.browserDriverTargetFor(caller, entry, baseUrl), { path: '/' });
+            capture.catch(() => undefined);
+            const timeout = new Promise<undefined>(resolve => {
+                timer = setTimeout(() => resolve(undefined), this.pageControlsBudgetMs);
+            });
+            const snapshot = await Promise.race([capture, timeout]);
+            if (!snapshot) {
+                return omitted(`were not captured within ${(this.pageControlsBudgetMs / 1000).toFixed(1)} s`);
+            }
+            const { controls, truncated } = summarizeQaapPreviewControls(snapshot.elements);
+            if (!controls.length) {
+                return omitted('were not found on "/"');
+            }
+            return {
+                ...state,
+                controls,
+                controlsNote: `Actionable controls on "/"${truncated ? ' (truncated)' : ''}: in preview_flow target them by this visible`
+                    + ` text/label/placeholder; do not read source files to find selectors. ${QAAP_AGENT_PREVIEW_UNTRUSTED_NOTE}`,
+            };
+        } catch (error) {
+            const reason = (error instanceof Error ? error.message : String(error)).split('\n')[0].slice(0, 160);
+            return omitted(`could not be captured (${reason})`);
+        } finally {
+            if (timer) {
+                clearTimeout(timer);
+            }
+        }
     }
 
     logs(caller: QaapAgentPreviewCaller, request: QaapPreviewLogsRequest = {}): QaapAgentPreviewLogsResult {

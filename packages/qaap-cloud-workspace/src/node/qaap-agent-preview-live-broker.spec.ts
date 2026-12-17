@@ -94,6 +94,25 @@ describe('QaapAgentPreviewLiveBroker', () => {
         expect(outcome).to.equal(undefined);
     });
 
+    for (const reason of ['disconnect', 'timeout']) {
+        it(`does not replay an in-flight flow after ${reason}`, async () => {
+            const other = createFakeSseClient();
+            const active = createFakeSseClient();
+            for (const client of [other, active]) {
+                broker.attachStream('alice', client.req as unknown as Request, client.res as unknown as Response);
+            }
+            const result = broker.dispatchCommand('alice', {
+                conversationId: 'conv-1', previewId: 'prev-1', previewPath: '/qaap-preview/prev-1/',
+                operation: 'flow', request: { steps: [{ op: 'click', target: 'Save' }] },
+            }, 1000);
+            if (reason === 'disconnect') {
+                active.close();
+            }
+            expect((await result)?.ok).to.equal(false);
+            expect(extractLiveEvents(other.res.chunks).filter(event => event.kind === 'command')).to.have.length(0);
+        });
+    }
+
     it('streams ensure-open events only to the matching owner', () => {
         const alice = createFakeSseClient();
         const bob = createFakeSseClient();

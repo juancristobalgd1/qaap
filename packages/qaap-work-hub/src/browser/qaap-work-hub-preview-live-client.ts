@@ -570,6 +570,21 @@ export class QaapWorkHubPreviewLiveClient implements Disposable {
         baseUrl: string,
         event: QaapAgentPreviewLiveCommandEvent,
     ): Promise<Omit<QaapAgentPreviewLiveResultPayload, 'requestId'> | undefined> {
+        // Mounting the path-based preview over an isolated host is asynchronous. Reading
+        // contentWindow.document immediately can still hit the old cross-origin document.
+        // Never replay this visible flow in a second browser just because the mount is pending.
+        if (event.operation === 'flow' && new URL(baseUrl).origin === window.location.origin) {
+            // The transcript cache deliberately preserves user navigation on re-render.
+            // A flow needs the requested preview, just like an explicit preview_navigate.
+            if (!this.matchesPreviewBase(chrome.getCurrentUrl(), baseUrl) && !chrome.hasUnsavedUrlDraft()) {
+                chrome.setUrl(baseUrl);
+            }
+            const mounted = await this.waitForFlowFrame(baseUrl, event.conversationId);
+            if (!mounted) {
+                return { handled: true, ok: false, error: 'The active preview did not become ready for the browser flow.' };
+            }
+            chrome = mounted;
+        }
         const frame = chrome.frame;
         if (!frame || frame.style.display === 'none') {
             return undefined;
@@ -584,7 +599,7 @@ export class QaapWorkHubPreviewLiveClient implements Disposable {
         // so Playwright can capture a real PNG cleanly. Once the Web iframe already owns mutated
         // session state, keep subsequent commands in the SAME iframe session so a screenshot request
         // never silently reads or acts on a disconnected unmutated Playwright browser.
-        if (wantsScreenshot && !alreadyOwnsIframeSession) {
+        if (wantsScreenshot && !alreadyOwnsIframeSession && event.operation !== 'flow') {
             return undefined;
         }
         let win: (Window & { eval(code: string): unknown }) | undefined;
@@ -632,7 +647,9 @@ export class QaapWorkHubPreviewLiveClient implements Disposable {
 
             // Wait for a freshly-mounted iframe to finish loading its real preview document
             // before running snapshot, interact, or evaluate.
-            await this.ensureIframeLoaded(frame, baseUrl);
+            if (event.operation !== 'flow') {
+                await this.ensureIframeLoaded(frame, baseUrl);
+            }
             win = frame.contentWindow as (Window & { eval(code: string): unknown }) | undefined;
             if (!win || !win.document) {
                 return undefined;
@@ -767,7 +784,8 @@ export class QaapWorkHubPreviewLiveClient implements Disposable {
                     const stepStartedAt = Date.now();
                     try {
                         win = frame.contentWindow as (Window & { eval(code: string): unknown }) | undefined;
-                        if (!win || !win.document) {
+                        if (!win || !win.document || !frame.isConnected || !this.matchesTarget(event.conversationId)
+                            || !this.matchesPreviewBase(win.location.href, baseUrl)) {
                             throw new Error('Preview iframe is no longer available.');
                         }
                         if (step.op === 'goto') {
@@ -996,6 +1014,26 @@ export class QaapWorkHubPreviewLiveClient implements Disposable {
         };
     }
 
+    protected async waitForFlowFrame(baseUrl: string, conversationId: string): Promise<EmbeddedAgentPreviewChrome | undefined> {
+        const deadline = Date.now() + 8000;
+        while (!this.disposed && Date.now() < deadline && this.matchesTarget(conversationId)) {
+            const chrome = this.host.getMountedPreviewChrome();
+            const frame = chrome?.frame;
+            if (frame?.isConnected && frame.style.display !== 'none') {
+                try {
+                    const win = frame.contentWindow;
+                    if (win && this.matchesPreviewBase(win.location.href, baseUrl) && win.document.readyState !== 'loading') {
+                        return chrome;
+                    }
+                } catch {
+                    // The previous isolated document is still being replaced.
+                }
+            }
+            await this.sleep(60);
+        }
+        return undefined;
+    }
+
     protected async ensureIframeLoaded(frame: HTMLIFrameElement, expectedBaseUrl: string): Promise<void> {
         const deadline = Date.now() + 8000;
         while (!this.disposed && frame.isConnected && Date.now() < deadline) {
@@ -1026,7 +1064,21 @@ export class QaapWorkHubPreviewLiveClient implements Disposable {
             if (!win) {
                 return { ok: false, error: 'Preview iframe is no longer available.' };
             }
-            last = await Promise.resolve(win.eval(script)) as QaapBrowserPreparedTarget;
+            // A navigation can discard the iframe's timers in the middle of a cursor
+            // animation, leaving its promise pending forever. Use the parent clock and
+            // stop without replaying an action that may already have taken effect.
+            let timer: number | undefined;
+            try {
+                last = await Promise.race([
+                    Promise.resolve(win.eval(script)) as Promise<QaapBrowserPreparedTarget>,
+                    new Promise<never>((_, reject) => {
+                        timer = window.setTimeout(() => reject(new Error('Preview action interrupted. Check the page before retrying.')),
+                            Math.max(0, deadline - Date.now()) + 1000);
+                    }),
+                ]);
+            } finally {
+                window.clearTimeout(timer);
+            }
             if (last?.ok || Date.now() >= deadline) {
                 return last;
             }

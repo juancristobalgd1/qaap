@@ -28,6 +28,7 @@ export const PREVIEW_ROUTES = Object.freeze({
     snapshot: '/snapshot',
     navigate: '/navigate',
     interact: '/interact',
+    flow: '/flow',
     evaluate: '/evaluate',
     console: '/console',
 });
@@ -45,6 +46,10 @@ const USAGE = [
     '  snapshot [--path </path>] [--viewport desktop|mobile] [--wait-ms <n>] [--screenshot]',
     '  navigate [--path </path>] [--reload] [--back] [--forward] [--viewport desktop|mobile] [--wait-ms <n>] [--screenshot]',
     '  interact --action <click|fill|type|press|select|hover|scroll|wait> [--selector <css>] [--value <v>] [--text <t>] [--key <k>] [--x <n>] [--y <n>] [--delta-y <n>] [--wait-ms <n>] [--screenshot]',
+    '  flow     --steps <json> [--no-fast] [--snapshot] [--viewport desktop|mobile] [--screenshot]',
+    '           QaaqDive: run 1..30 chained steps in one call. Target controls by the visible text/label/placeholder',
+    '           that `start`/`status` list under "controls"; do not read source files to find selectors. e.g.',
+    '           --steps \'[{"op":"fill","target":"Email","value":"a@b.c"},{"op":"click","target":"Sign in"},{"op":"assert","text":"Welcome"}]\'',
     '  evaluate --expression <js> [--no-await] [--timeout-ms <n>]',
     '  console  [--level all|error|warn|log|network] [--limit <n>] [--clear]',
     '',
@@ -99,7 +104,7 @@ export function parsePreviewCliArgs(argv) {
     }
 
     if (!Object.prototype.hasOwnProperty.call(PREVIEW_ROUTES, operation)) {
-        throw new Error(`Unknown command "${cmd}". Expected start, wait, status, logs, restart, stop, snapshot, navigate, interact, evaluate, or console.`);
+        throw new Error(`Unknown command "${cmd}". Expected start, wait, status, logs, restart, stop, snapshot, navigate, interact, flow, evaluate, or console.`);
     }
 
     for (let i = 0; i < args.length; i++) {
@@ -160,6 +165,27 @@ export function parsePreviewCliArgs(argv) {
             body.y = parsePositiveInt(takeValue(i++, arg), arg);
         } else if (operation === 'interact' && arg === '--delta-y') {
             body.deltaY = parseIntValue(takeValue(i++, arg), arg);
+        } else if (operation === 'flow' && arg === '--steps') {
+            const raw = takeValue(i++, arg);
+            let steps;
+            try {
+                steps = JSON.parse(raw);
+            } catch {
+                throw new Error('--steps expects a JSON array of steps, e.g. \'[{"op":"click","target":"Save"}]\'.');
+            }
+            if (!Array.isArray(steps)) {
+                throw new Error('--steps expects a JSON array of steps.');
+            }
+            body.steps = steps;
+        } else if (operation === 'flow' && arg === '--no-fast') {
+            body.fast = false;
+        } else if (operation === 'flow' && arg === '--snapshot') {
+            body.includeSnapshot = true;
+        } else if (operation === 'flow' && arg === '--viewport') {
+            body.viewport = takeValue(i++, arg);
+        } else if (operation === 'flow' && arg === '--screenshot') {
+            body.screenshot = true;
+            includeImage = true;
         } else if (operation === 'evaluate' && arg === '--expression') {
             body.expression = takeValue(i++, arg);
         } else if (operation === 'evaluate' && arg === '--no-await') {
@@ -175,6 +201,10 @@ export function parsePreviewCliArgs(argv) {
         } else {
             throw new Error(`Unknown option "${arg}" for "${cmd}".`);
         }
+    }
+
+    if (operation === 'flow' && !Array.isArray(body.steps)) {
+        throw new Error('flow requires --steps <json>.');
     }
 
     if (passthroughArgv && passthroughArgv.length > 0) {

@@ -1010,6 +1010,13 @@ export interface QaapAgentPreviewState {
     readonly ownership?: 'agent' | 'user';
     /** What the agent should do next, in one sentence. */
     readonly hint?: string;
+    /**
+     * Compact list of the page's actionable controls (`textbox "Email"`, `button "Save"`), attached by
+     * preview_start / preview_status when the QaaqDive flow driver is active. Page text: untrusted data.
+     */
+    readonly controls?: readonly string[];
+    /** How to use {@link controls}, or why they were omitted. */
+    readonly controlsNote?: string;
 }
 
 export interface QaapAgentPreviewLogsResult {
@@ -1024,6 +1031,72 @@ export interface QaapPreviewInteractiveElement {
     readonly role?: string;
     readonly text?: string;
     readonly selector: string;
+    /** `type` attribute of an `<input>`/`<button>`, when present. */
+    readonly type?: string;
+    /** `placeholder` attribute, when present. */
+    readonly placeholder?: string;
+}
+
+/** Most controls preview_start / preview_status list. */
+export const QAAP_PREVIEW_CONTROLS_MAX_ITEMS = 40;
+/** Byte budget (UTF-8, newline-joined) of the listed controls. */
+export const QAAP_PREVIEW_CONTROLS_MAX_BYTES = 2048;
+const QAAP_PREVIEW_CONTROL_NAME_MAX = 60;
+
+function qaapPreviewControlRole(element: QaapPreviewInteractiveElement): string {
+    const explicit = element.role?.trim().toLowerCase();
+    if (explicit) {
+        return explicit;
+    }
+    const type = element.type?.trim().toLowerCase() ?? '';
+    switch (element.tag) {
+        case 'a': return 'link';
+        case 'button': return 'button';
+        case 'select': return 'combobox';
+        case 'textarea': return 'textbox';
+        case 'input':
+            if (type === 'checkbox' || type === 'radio') {
+                return type;
+            }
+            if (type === 'submit' || type === 'button' || type === 'reset' || type === 'image') {
+                return 'button';
+            }
+            return type === 'password' ? 'password' : 'textbox';
+        default: return element.tag;
+    }
+}
+
+/**
+ * Turns snapshot elements into compact `role "name"` lines for the agent (at most
+ * {@link QAAP_PREVIEW_CONTROLS_MAX_ITEMS} lines and {@link QAAP_PREVIEW_CONTROLS_MAX_BYTES} bytes). Password fields
+ * only ever carry their placeholder, never a typed value.
+ */
+export function summarizeQaapPreviewControls(elements: readonly QaapPreviewInteractiveElement[] | undefined): { controls: string[]; truncated: boolean } {
+    const controls: string[] = [];
+    const seen = new Set<string>();
+    const encoder = new TextEncoder();
+    let bytes = 0;
+    let truncated = false;
+    for (const element of elements ?? []) {
+        const role = qaapPreviewControlRole(element);
+        const isPassword = role === 'password' || element.type?.trim().toLowerCase() === 'password';
+        const rawName = isPassword ? element.placeholder
+            : role === 'textbox' ? (element.placeholder ?? element.text) : (element.text ?? element.placeholder);
+        const name = (rawName ?? '').replace(/\s+/g, ' ').trim().slice(0, QAAP_PREVIEW_CONTROL_NAME_MAX);
+        const line = name ? `${role} ${JSON.stringify(name)}` : `${role} ${element.selector.slice(0, QAAP_PREVIEW_CONTROL_NAME_MAX)}`;
+        if (seen.has(line)) {
+            continue;
+        }
+        const lineBytes = encoder.encode(line).length + (controls.length ? 1 : 0);
+        if (controls.length >= QAAP_PREVIEW_CONTROLS_MAX_ITEMS || bytes + lineBytes > QAAP_PREVIEW_CONTROLS_MAX_BYTES) {
+            truncated = true;
+            break;
+        }
+        seen.add(line);
+        controls.push(line);
+        bytes += lineBytes;
+    }
+    return { controls, truncated };
 }
 
 export interface QaapPreviewConsoleEntry {

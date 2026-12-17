@@ -118,7 +118,9 @@ export const QAAP_AGENT_PREVIEW_DIVE_GUIDANCE = [
     'first tool call without running `ls`/`cat`/`find` or `preview_snapshot` first. Example:',
     '`{"steps":[{"op":"fill","target":"Email","value":"a@b.com"},{"op":"click","target":"Submit"},{"op":"assert","text":"Saved"}]}`.',
     'Use semantic `target` labels (button text, input label, placeholder, aria-label, data-testid, or CSS selector); `preview_flow` auto-waits per step,',
-    'fails fast, and returns a full snapshot automatically if any step fails.',
+    'fails fast, and returns a full snapshot automatically if any step fails. Use the current turn’s tool name, never one from history.',
+    'If the preview is not running, use preview_start: it lists the page `controls`; target them by that visible text/label/placeholder and never read',
+    'source files to find selectors. If access is denied, report it and stop. Never search the shell for MCP tools or credentials.',
 ].join(' ');
 
 /**
@@ -180,7 +182,7 @@ export function buildQaapAgentMcpGuidance(
         .filter((text): text is string => Boolean(text));
     return [
         ...(toolsets.includes('delegate') ? [QAAP_AGENT_DELEGATION_GUIDANCE] : []),
-        ...(toolsets.includes('preview-dive') ? [QAAP_AGENT_PREVIEW_GUIDANCE, QAAP_AGENT_PREVIEW_DIVE_GUIDANCE]
+        ...(toolsets.includes('preview-dive') ? [QAAP_AGENT_PREVIEW_DIVE_GUIDANCE, QAAP_AGENT_PREVIEW_SERVER_GUIDANCE]
             : toolsets.includes('preview') ? [QAAP_AGENT_PREVIEW_GUIDANCE]
                 : toolsets.includes('preview-server') ? [QAAP_AGENT_PREVIEW_SERVER_GUIDANCE] : []),
         ...externalGuidance,

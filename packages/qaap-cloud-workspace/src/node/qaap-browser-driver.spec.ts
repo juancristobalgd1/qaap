@@ -328,6 +328,8 @@ describe('QaapBrowserDriverRegistry and browser plugin gating', () => {
         const diveGuidance = buildQaapAgentMcpGuidance(['preview-dive']);
         expect(diveGuidance).to.include('preview_flow');
         expect(diveGuidance).to.include(QAAP_AGENT_PREVIEW_DIVE_GUIDANCE);
+        expect(diveGuidance).not.to.include('exercise interactive flows with preview_navigate');
+        expect(diveGuidance).to.include('preview_start');
         const workflowPrompt = appendAgentDefaultWorkflowToPrompt('Test the signup flow', 'claude', {
             previewTools: 'mcp',
             previewBrowserTools: true,
@@ -419,6 +421,20 @@ describe('QaapBrowserDriverRegistry and browser plugin gating', () => {
             { steps: [{ op: 'click', target: 'Sign in' }] },
         );
         expect(aliceResult.ok).to.equal(true);
+        expect(flowCalls).to.have.length(1);
+
+        let budget = 0;
+        Object.assign(dive, { liveBroker: {
+            hasClients: () => true,
+            dispatchCommand: async (_owner: string, _command: unknown, timeoutMs: number) => {
+                budget = timeoutMs;
+                return { ok: true, result: stubFlowResult };
+            },
+        } });
+        await service.flow({ ...bobCaller, ownerLogin: 'alice' }, {
+            steps: [...Array.from({ length: 13 }, () => ({ op: 'wait' as const, waitMs: 5000 })), { op: 'click', target: 'Save' }],
+        });
+        expect(budget).to.be.greaterThan(65_000);
         expect(flowCalls).to.have.length(1);
     });
 
