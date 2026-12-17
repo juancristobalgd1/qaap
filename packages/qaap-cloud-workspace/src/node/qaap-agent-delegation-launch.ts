@@ -1392,15 +1392,35 @@ function readStringArray(value: unknown): string[] {
     return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 }
 
+/** Outcome of {@link resolveQaapAgyPreviewPermissions}; `reason` explains a skipped overlay (never contains the prompt). */
+export interface QaapAgyPreviewPermissionsOutcome {
+    readonly command?: string;
+    readonly applied: boolean;
+    readonly reason?: 'no-preview-tools' | 'no-agy-executable' | 'settings-already-set' | 'write-failed';
+}
+
+/**
+ * The part of a shell command before its first quoted word: the executable and its leading flags, never the prompt
+ * (the runner always passes the prompt quoted). Detection runs only here, so a prompt that mentions `agy` or
+ * `--settings` can neither move the flag nor suppress it.
+ */
+function shellCommandHead(command: string): string {
+    const masked = maskShellQuotedText(command);
+    let end = 0;
+    while (end < command.length && command[end] === masked[end]) {
+        end++;
+    }
+    return command.slice(0, end);
+}
+
 /**
  * Headless `agy -p` auto-denies MCP tools without an allow rule. Writes a per-task, session-only settings overlay
- * (`--settings <file>`, never saved by agy) that allows exactly `mcp(<this task's server>/<preview tool>)`, and returns
- * the command with that flag. The user's own `permissions` from the CLI settings file are copied into the overlay so
- * they stay in force whether agy merges or replaces that key; the user's settings files are never written. The file
- * lives in the task's delegation config dir and goes away with it. Returns `command` unchanged when there is nothing to
- * allow or the command already passes `--settings`, and `undefined` when the file cannot be written.
+ * (`--settings <file>`, never saved by agy) that allows exactly `mcp(<this task's server>/<preview tool>)`, and inserts
+ * that flag right after the `agy` executable. The user's own `permissions` from the CLI settings file are copied into
+ * the overlay so they stay in force whether agy merges or replaces that key; the user's settings files are never
+ * written. The file lives in the task's delegation config dir and goes away with it.
  */
-export function applyQaapAgyPreviewPermissions(
+export function resolveQaapAgyPreviewPermissions(
     command: string,
     taskId: string,
     wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'toolsets'>,
@@ -1408,13 +1428,18 @@ export function applyQaapAgyPreviewPermissions(
     quote: (value: string) => string,
     placement: Pick<QaapDelegationPlacement, 'baseDir'> = {},
     cliSettingsPath: string = resolveAntigravityCliSettingsPath(),
-): string | undefined {
+): QaapAgyPreviewPermissionsOutcome {
     const tools = qaapAgyPreviewToolNames(wiring.toolsets);
-    // Detect on the unquoted text only: the prompt is on argv and may mention `agy` or `--settings`.
-    const unquoted = maskShellQuotedText(command);
-    const executable = /\b(agy|antigravity)\b/.exec(unquoted);
-    if (!tools.length || !executable || /(?:^|\s)--settings(?:[\s=]|$)/.test(unquoted)) {
-        return command;
+    if (!tools.length) {
+        return { command, applied: false, reason: 'no-preview-tools' };
+    }
+    const head = shellCommandHead(command);
+    const executable = /(^|[\s/])(agy|antigravity)(?=\s|$)/.exec(head);
+    if (!executable) {
+        return { command, applied: false, reason: 'no-agy-executable' };
+    }
+    if (/(?:^|\s)--settings(?:[\s=]|$)/.test(head)) {
+        return { command, applied: false, reason: 'settings-already-set' };
     }
     try {
         const userPermissions = readJsonRecordSafe(cliSettingsPath).permissions;
@@ -1436,10 +1461,65 @@ export function applyQaapAgyPreviewPermissions(
             placement.baseDir,
         );
         const insertAt = executable.index + executable[0].length;
-        return `${command.slice(0, insertAt)} --settings ${quote(settingsFile)}${command.slice(insertAt)}`;
+        return { command: `${command.slice(0, insertAt)} --settings ${quote(settingsFile)}${command.slice(insertAt)}`, applied: true };
     } catch (error) {
         console.warn(`[qaap-preview] could not write Antigravity preview permissions (${(error as NodeJS.ErrnoException)?.code ?? 'error'})`);
-        return undefined;
+        return { applied: false, reason: 'write-failed' };
+    }
+}
+
+/**
+ * {@link resolveQaapAgyPreviewPermissions} as a command: unchanged when there is nothing to allow or the head already
+ * passes `--settings`, `undefined` when the overlay cannot be written.
+ */
+export function applyQaapAgyPreviewPermissions(
+    command: string,
+    taskId: string,
+    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'toolsets'>,
+    owner: AgentPromptOwner | undefined,
+    quote: (value: string) => string,
+    placement: Pick<QaapDelegationPlacement, 'baseDir'> = {},
+    cliSettingsPath: string = resolveAntigravityCliSettingsPath(),
+): string | undefined {
+    return resolveQaapAgyPreviewPermissions(command, taskId, wiring, owner, quote, placement, cliSettingsPath).command;
+}
+
+/** Env marker on Qaap's agy MCP entries: the pid of the backend that registered it (never a secret). */
+export const QAAP_AGY_OWNER_PID_ENV = 'QAAP_DELEGATION_OWNER_PID';
+/** agy MCP server names this backend registered for turns that are still running. */
+const liveQaapAgyServerNames = new Set<string>();
+
+function isProcessAlive(pid: number): boolean {
+    try {
+        process.kill(pid, 0);
+        return true;
+    } catch (error) {
+        return (error as NodeJS.ErrnoException)?.code === 'EPERM';
+    }
+}
+
+/**
+ * True for a `qaaq_*` entry in agy's GLOBAL `mcp_config.json` that no running turn owns. agy exposes every server in
+ * that file to every session, so a leftover entry (its backend crashed or restarted before the task cleanup ran, and
+ * its token file in the temp dir survived) shows up next to the turn's own server with the same tool names; a model
+ * that picks it is denied by the per-task allowlist. An entry is stale when its token file is gone, when the backend
+ * that wrote it is no longer running, when this backend wrote it for a turn that already ended, or (entries written
+ * before the owner marker existed) when its token file predates this backend's start.
+ */
+export function isStaleQaapAgyServerEntry(name: string, entry: unknown, now: number = Date.now()): boolean {
+    const entryEnv = entry && typeof entry === 'object' ? (entry as { env?: Record<string, unknown> }).env : undefined;
+    const tokenFile = typeof entryEnv?.[QAAP_AGENT_DELEGATION_TOKEN_FILE_ENV] === 'string' ? entryEnv[QAAP_AGENT_DELEGATION_TOKEN_FILE_ENV] as string : undefined;
+    if (!tokenFile || !fs.existsSync(tokenFile)) {
+        return true;
+    }
+    const ownerPid = Number(entryEnv?.[QAAP_AGY_OWNER_PID_ENV]);
+    if (Number.isInteger(ownerPid) && ownerPid > 0) {
+        return ownerPid === process.pid ? !liveQaapAgyServerNames.has(name) : !isProcessAlive(ownerPid);
+    }
+    try {
+        return fs.statSync(tokenFile).mtimeMs < now - process.uptime() * 1000;
+    } catch {
+        return true;
     }
 }
 
@@ -1464,22 +1544,16 @@ export function applyQaapAgyPreviewMcp(
             ? { ...(doc.mcpServers as Record<string, unknown>) }
             : {};
         for (const [name, entry] of Object.entries(rawServers)) {
-            if (!name.startsWith(`${QAAP_AGENT_DELEGATION_MCP_SERVER_NAME}_`)) {
-                continue;
-            }
-            const entryEnv = entry && typeof entry === 'object' ? (entry as { env?: Record<string, unknown> }).env : undefined;
-            const entryTokenFile = typeof entryEnv?.[QAAP_AGENT_DELEGATION_TOKEN_FILE_ENV] === 'string'
-                ? entryEnv[QAAP_AGENT_DELEGATION_TOKEN_FILE_ENV]
-                : undefined;
-            if (!entryTokenFile || !fs.existsSync(entryTokenFile)) {
+            if (name.startsWith(`${QAAP_AGENT_DELEGATION_MCP_SERVER_NAME}_`) && isStaleQaapAgyServerEntry(name, entry)) {
                 delete rawServers[name];
             }
         }
         rawServers[wiring.mcpServerName] = {
             command: placement.options.nodeBin,
             args: [placement.options.shimPath],
-            env: shimEnvironment(placement.options, wiring, tokenFile),
+            env: { ...shimEnvironment(placement.options, wiring, tokenFile), [QAAP_AGY_OWNER_PID_ENV]: String(process.pid) },
         };
+        liveQaapAgyServerNames.add(wiring.mcpServerName);
         const addedExternalNames: string[] = [];
         for (const server of wiring.externalMcpServers ?? []) {
             if (!(server.name in rawServers)) {
@@ -1491,6 +1565,7 @@ export function applyQaapAgyPreviewMcp(
         writeJsonAtomicSync(configPath, { ...doc, mcpServers: rawServers }, { trailingNewline: true });
         const serverName = wiring.mcpServerName;
         rememberCleanupCallback(taskId, () => {
+            liveQaapAgyServerNames.delete(serverName);
             if (!fs.existsSync(configPath)) {
                 return;
             }

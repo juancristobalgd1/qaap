@@ -37,7 +37,7 @@ import { replaceAgentTerminalToolsPromptBlockWithCli } from '../common/qaap-agen
 import {
     appendQaapDelegationLaunchArgs,
     applyQaapAgyPreviewMcp,
-    applyQaapAgyPreviewPermissions,
+    resolveQaapAgyPreviewPermissions,
     applyQaapCopilotPreviewMcp,
     applyQaapCursorPreviewMcp,
     applyQaapGeminiPreviewMcp,
@@ -1144,9 +1144,20 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                         : (!isQaapHostedEnvironment() && applyQaapAgyPreviewMcp(childEnv, task.id, delegation, owner, delegationPlacement));
                     if (wired && !isGeminiBin) {
                         // Headless agy auto-denies MCP tools without an allow rule: allow this task's preview tools.
-                        const agyCommand = applyQaapAgyPreviewPermissions(spawnCommand, task.id, delegation, owner, quoteShellArg, delegationPlacement);
-                        if (agyCommand) {
-                            spawnCommand = agyCommand;
+                        const agyPermissions = resolveQaapAgyPreviewPermissions(spawnCommand, task.id, delegation, owner, quoteShellArg, delegationPlacement);
+                        if (!agyPermissions.applied) {
+                            console.debug(`[qaap-preview] agy settings overlay skipped for task ${task.id}: ${agyPermissions.reason}`);
+                        }
+                        // Whether the turn's preview tools are allowed in headless agy (the prompt is never logged).
+                        ctx.observability?.record('agent.preview.wiring', {
+                            taskId: task.id,
+                            agentId: 'antigravity',
+                            mcpServerName: delegation.mcpServerName,
+                            settingsOverlay: agyPermissions.applied,
+                            ...(agyPermissions.reason ? { settingsOverlaySkipped: agyPermissions.reason } : {}),
+                        });
+                        if (agyPermissions.command) {
+                            spawnCommand = agyPermissions.command;
                         } else {
                             wired = false;
                         }

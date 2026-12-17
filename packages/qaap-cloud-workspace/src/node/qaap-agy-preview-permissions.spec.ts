@@ -8,10 +8,15 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
+    QAAP_AGY_OWNER_PID_ENV,
+    applyQaapAgyPreviewMcp,
     applyQaapAgyPreviewPermissions,
+    isStaleQaapAgyServerEntry,
     qaapAgyPreviewToolNames,
     releaseQaapDelegationMcpConfigFile,
+    resolveQaapAgyPreviewPermissions,
 } from './qaap-agent-delegation-launch';
+import { quoteShellArg } from './qaap-agent-task-runner-utils';
 
 const SERVER = 'qaaq_0123456789abcdef';
 const quote = (value: string): string => `'${value.split('\'').join('\'\\\'\'')}'`;
@@ -74,5 +79,81 @@ describe('applyQaapAgyPreviewPermissions', () => {
         const mention = applyQaapAgyPreviewPermissions('agy -p \'use --settings or agy\'', 't-agy', { mcpServerName: SERVER, toolsets: ['preview'] },
             undefined, quote, { baseDir: tmp }, userSettings)!;
         expect(mention).to.match(/^agy --settings '[^']+' -p 'use --settings or agy'$/);
+    });
+
+    it('injects after the executable for a real quoted prompt that mentions agy, --settings and apostrophes', () => {
+        const prompt = "[QAAP task context]\nIt's the user's repo: don't run `agy --settings x.json` or \"agy -p\" yourself.\n"
+            + "Juega una partida de dominó — l'équipe 'gagne'.\n---\n--settings agy antigravity";
+        const command = `agy -p ${quoteShellArg(prompt)} --model gemini-4-carbon-low`;
+        const outcome = resolveQaapAgyPreviewPermissions(command, 't-agy', { mcpServerName: SERVER, toolsets: ['preview-dive'] },
+            undefined, quoteShellArg, { baseDir: tmp }, userSettings);
+        expect(outcome.applied).to.equal(true);
+        expect(outcome.command).to.match(/^agy --settings \S+ -p '/);
+        expect(outcome.command!.endsWith(`-p ${quoteShellArg(prompt)} --model gemini-4-carbon-low`), 'the prompt is untouched').to.equal(true);
+        const executableOnly = resolveQaapAgyPreviewPermissions(`/opt/bin/agy -p ${quoteShellArg(prompt)}`, 't-agy', { mcpServerName: SERVER, toolsets: ['preview'] },
+            undefined, quoteShellArg, { baseDir: tmp }, userSettings);
+        expect(executableOnly.applied).to.equal(true);
+        expect(executableOnly.command).to.match(/^\/opt\/bin\/agy --settings \S+ -p '/);
+        const notAgy = resolveQaapAgyPreviewPermissions(`gemini -p ${quoteShellArg(prompt)}`, 't-agy', { mcpServerName: SERVER, toolsets: ['preview'] },
+            undefined, quoteShellArg, { baseDir: tmp }, userSettings);
+        expect(notAgy).to.deep.include({ applied: false, reason: 'no-agy-executable' });
+        const ownFlag = resolveQaapAgyPreviewPermissions(`agy --settings /a.json -p ${quoteShellArg(prompt)}`, 't-agy', { mcpServerName: SERVER, toolsets: ['preview'] },
+            undefined, quoteShellArg, { baseDir: tmp }, userSettings);
+        expect(ownFlag).to.deep.include({ applied: false, reason: 'settings-already-set' });
+    });
+});
+
+describe('Antigravity MCP config: stale qaaq_* entries', () => {
+    let tmp: string;
+
+    beforeEach(() => {
+        tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-agy-stale-'));
+    });
+
+    afterEach(() => {
+        releaseQaapDelegationMcpConfigFile('t-live');
+        fs.rmSync(tmp, { recursive: true, force: true });
+    });
+
+    const tokenFile = (name: string, ageMs: number = 0): string => {
+        const file = path.join(tmp, `${name}.token`);
+        fs.writeFileSync(file, 'x');
+        if (ageMs) {
+            const when = new Date(Date.now() - ageMs);
+            fs.utimesSync(file, when, when);
+        }
+        return file;
+    };
+    const entry = (file: string, pid?: number): unknown => ({
+        command: 'node',
+        env: { QAAP_DELEGATION_TOKEN_FILE: file, ...(pid ? { [QAAP_AGY_OWNER_PID_ENV]: String(pid) } : {}) },
+    });
+
+    it('treats entries of dead backends, ended turns and pre-restart legacy turns as stale', () => {
+        const uptimeMs = process.uptime() * 1000;
+        expect(isStaleQaapAgyServerEntry('qaaq_a', entry(path.join(tmp, 'missing')))).to.equal(true);
+        expect(isStaleQaapAgyServerEntry('qaaq_b', entry(tokenFile('b'), 2 ** 22 + 12345)), 'owner backend not running').to.equal(true);
+        expect(isStaleQaapAgyServerEntry('qaaq_c', entry(tokenFile('c'), process.pid)), 'this backend, turn already ended').to.equal(true);
+        expect(isStaleQaapAgyServerEntry('qaaq_d', entry(tokenFile('d'), process.ppid)), 'another running backend').to.equal(false);
+        expect(isStaleQaapAgyServerEntry('qaaq_e', entry(tokenFile('e', uptimeMs + 60_000))), 'legacy entry from before this backend started').to.equal(true);
+        expect(isStaleQaapAgyServerEntry('qaaq_f', entry(tokenFile('f'))), 'legacy entry written since').to.equal(false);
+    });
+
+    it('drops a crashed turn leftover server, keeps live ones and the user ones, and marks its own entry', () => {
+        const config = path.join(tmp, 'mcp_config.json');
+        fs.writeFileSync(config, JSON.stringify({ mcpServers: {
+            notebooks: { command: 'keep' },
+            qaaq_leftover00000000: entry(tokenFile('leftover', process.uptime() * 1000 + 60_000)),
+            qaaq_otherbackend0000: entry(tokenFile('other'), process.ppid),
+        } }));
+        const wiring = { mcpServerName: 'qaaq_live000000000000', url: 'http://127.0.0.1:3000', token: 'tok', toolsets: ['preview-dive' as const] };
+        const options = { nodeBin: 'node', shimPath: '/shim.mjs', electronRunAsNode: false };
+        expect(applyQaapAgyPreviewMcp({}, 't-live', wiring, undefined, { options, baseDir: tmp }, config)).to.equal(true);
+        const servers = JSON.parse(fs.readFileSync(config, 'utf8')).mcpServers;
+        expect(Object.keys(servers).sort()).to.deep.equal(['notebooks', 'qaaq_live000000000000', 'qaaq_otherbackend0000']);
+        expect(servers.qaaq_live000000000000.env[QAAP_AGY_OWNER_PID_ENV]).to.equal(String(process.pid));
+        expect(isStaleQaapAgyServerEntry('qaaq_live000000000000', servers.qaaq_live000000000000), 'a running turn is never stale').to.equal(false);
+        releaseQaapDelegationMcpConfigFile('t-live');
+        expect(Object.keys(JSON.parse(fs.readFileSync(config, 'utf8')).mcpServers).sort()).to.deep.equal(['notebooks', 'qaaq_otherbackend0000']);
     });
 });
