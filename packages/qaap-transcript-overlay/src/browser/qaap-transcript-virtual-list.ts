@@ -479,6 +479,16 @@ export class TranscriptVirtualList implements Disposable {
         }
     }
 
+    /** Vertical gap between rows in the window (CSS `row-gap`), in whole pixels. */
+    protected resolveRowGap(): number {
+        const view = this.window.ownerDocument?.defaultView;
+        if (!view || typeof view.getComputedStyle !== 'function') {
+            return 0;
+        }
+        const gap = parseFloat(view.getComputedStyle(this.window).rowGap);
+        return Number.isFinite(gap) && gap > 0 ? Math.ceil(gap) : 0;
+    }
+
     protected measureMounted(): void {
         if (this.disposed) {
             return;
@@ -494,6 +504,10 @@ export class TranscriptVirtualList implements Disposable {
         const streamingTailActive = [...this.mounted.values()].some(row =>
             row.classList.contains('theia-mod-streaming'),
         );
+        // The window lays rows out with a CSS `gap`; a row's slot is its height plus that gap.
+        // Leaving it out made the window taller than the spacer, so the last rows overflowed
+        // onto the live-status row below the virtual root.
+        const rowGap = this.resolveRowGap();
         for (const [index, row] of this.mounted) {
             // While streaming, skip already-measured historical rows so token ticks stay fast,
             // but STILL measure newly-mounted (sizes[index] === 0) historical rows so scrolling
@@ -501,7 +515,8 @@ export class TranscriptVirtualList implements Disposable {
             if (streamingTailActive && !row.classList.contains('theia-mod-streaming') && this.sizes[index] > 0) {
                 continue;
             }
-            const height = Math.ceil(row.getBoundingClientRect().height);
+            const rowHeight = Math.ceil(row.getBoundingClientRect().height);
+            const height = rowHeight > 0 ? rowHeight + rowGap : 0;
             if (height > 0 && this.sizes[index] !== height) {
                 // Rows fully above the viewport shift everything below them when
                 // corrected; track the delta so the scroll position can be anchored.
