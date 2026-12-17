@@ -14,6 +14,7 @@ const FULL_BODY = [
     '- Comment: Make this button darker',
     '- Route: /checkout',
     '- Viewport: mobile 375x812',
+    '- Verify at this size: pass viewport=mobile width=375 height=812 to the preview tools.',
     '- Selector: .cart > button.checkout',
     '- Position in element: x=0.512, y=0.334',
     '- Document position: x=0.480, y=0.712',

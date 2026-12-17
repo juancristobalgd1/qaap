@@ -51,6 +51,31 @@ const MOBILE_VIEWPORT = { width: 390, height: 844 } as const;
 const DEFAULT_SETTLE_MS = 700;
 const INTERACT_SETTLE_MS = 350;
 
+/** Viewport a preview browser call resolves to: the preset mode plus the exact size in CSS pixels. */
+export interface QaapPreviewResolvedViewport {
+    readonly mode: 'desktop' | 'mobile';
+    readonly width: number;
+    readonly height: number;
+}
+
+/**
+ * Resolves the viewport of a preview browser call. An exact `width` + `height` wins over the preset size (the preset
+ * still picks mobile emulation); a preset alone keeps its fixed size; nothing requested returns `undefined`.
+ */
+export function resolveQaapPreviewViewport(
+    request: { readonly viewport?: 'desktop' | 'mobile'; readonly width?: number; readonly height?: number },
+): QaapPreviewResolvedViewport | undefined {
+    const mode = request.viewport ?? 'desktop';
+    if (request.width !== undefined && request.height !== undefined) {
+        return { mode, width: request.width, height: request.height };
+    }
+    if (!request.viewport) {
+        return undefined;
+    }
+    const preset = mode === 'mobile' ? MOBILE_VIEWPORT : DESKTOP_VIEWPORT;
+    return { mode, width: preset.width, height: preset.height };
+}
+
 /** Collapses whitespace runs and truncates visible page text for a tool result. */
 export function boundQaapSnapshotText(text: string, max: number = QAAP_PREVIEW_SNAPSHOT_TEXT_MAX_CHARS): string {
     const collapsed = text.replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
@@ -67,7 +92,7 @@ interface LivePreviewBrowserSession {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     readonly page: any;
     readonly cleanupEnv: () => Promise<void>;
-    viewport: 'desktop' | 'mobile';
+    viewport: QaapPreviewResolvedViewport;
     readonly consoleEntries: QaapPreviewConsoleEntry[];
     lastUsedAt: number;
     idleTimer: ReturnType<typeof setTimeout>;
@@ -212,16 +237,17 @@ export class QaapPreviewPageInspector {
     protected async ensureLiveSession(
         sessionKey: string,
         baseUrl: string,
-        requestedViewport?: 'desktop' | 'mobile',
+        requestedViewport?: QaapPreviewResolvedViewport,
         signal?: AbortSignal,
     ): Promise<LivePreviewBrowserSession> {
         const origin = new URL(baseUrl).origin;
         const existing = this.sessions.get(sessionKey);
         if (existing && existing.origin === origin && !existing.page.isClosed?.()) {
             this.touchSession(existing);
-            if (requestedViewport && requestedViewport !== existing.viewport) {
-                const size = requestedViewport === 'mobile' ? MOBILE_VIEWPORT : DESKTOP_VIEWPORT;
-                await existing.page.setViewportSize({ ...size });
+            if (requestedViewport && (requestedViewport.mode !== existing.viewport.mode
+                || requestedViewport.width !== existing.viewport.width
+                || requestedViewport.height !== existing.viewport.height)) {
+                await existing.page.setViewportSize({ width: requestedViewport.width, height: requestedViewport.height });
                 existing.viewport = requestedViewport;
             }
             return existing;
@@ -249,10 +275,10 @@ export class QaapPreviewPageInspector {
                 args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu'],
                 env: launchEnv.env,
             });
-            const viewport = requestedViewport ?? 'desktop';
-            const mobile = viewport === 'mobile';
+            const viewport = requestedViewport ?? { mode: 'desktop', ...DESKTOP_VIEWPORT };
+            const mobile = viewport.mode === 'mobile';
             const context = await browser.newContext({
-                viewport: { ...(mobile ? MOBILE_VIEWPORT : DESKTOP_VIEWPORT) },
+                viewport: { width: viewport.width, height: viewport.height },
                 ...(mobile ? { isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : {}),
             });
             const page = await context.newPage();
@@ -396,7 +422,7 @@ export class QaapPreviewPageInspector {
     ): Promise<QaapAgentPreviewSnapshotResult> {
         const targetUrl = request.path ? new URL(request.path, baseUrl).toString() : baseUrl;
         const hadSession = this.sessions.has(sessionKey);
-        const session = await this.ensureLiveSession(sessionKey, targetUrl, request.viewport, signal);
+        const session = await this.ensureLiveSession(sessionKey, targetUrl, resolveQaapPreviewViewport(request), signal);
         signal?.throwIfAborted();
         // On a brand-new session, ensureLiveSession() just performed the initial navigation to targetUrl;
         // start from index 0 so console/page/network errors from that initial load are reported instead of skipped.
@@ -428,7 +454,7 @@ export class QaapPreviewPageInspector {
         signal?: AbortSignal,
     ): Promise<QaapAgentPreviewSnapshotResult> {
         const hadSession = this.sessions.has(sessionKey);
-        const session = await this.ensureLiveSession(sessionKey, baseUrl, request.viewport, signal);
+        const session = await this.ensureLiveSession(sessionKey, baseUrl, resolveQaapPreviewViewport(request), signal);
         signal?.throwIfAborted();
         const startIdx = hadSession ? session.consoleEntries.length : 0;
         const { page } = session;
@@ -566,7 +592,7 @@ export class QaapPreviewPageInspector {
         signal?: AbortSignal,
     ): Promise<QaapAgentPreviewFlowResult> {
         const hadSession = this.sessions.has(sessionKey);
-        const session = await this.ensureLiveSession(sessionKey, baseUrl, request.viewport, signal);
+        const session = await this.ensureLiveSession(sessionKey, baseUrl, resolveQaapPreviewViewport(request), signal);
         signal?.throwIfAborted();
         const startIdx = hadSession ? session.consoleEntries.length : 0;
         const { page } = session;
@@ -791,9 +817,10 @@ export class QaapPreviewPageInspector {
                 env: launchEnv.env,
             });
             signal?.throwIfAborted();
-            const mobile = request.viewport === 'mobile';
+            const viewport = resolveQaapPreviewViewport(request) ?? { mode: 'desktop', ...DESKTOP_VIEWPORT };
+            const mobile = viewport.mode === 'mobile';
             const context = await browser.newContext({
-                viewport: { ...(mobile ? MOBILE_VIEWPORT : DESKTOP_VIEWPORT) },
+                viewport: { width: viewport.width, height: viewport.height },
                 ...(mobile ? { isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : {}),
             });
             const page = await context.newPage();

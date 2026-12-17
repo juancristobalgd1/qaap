@@ -260,6 +260,10 @@ export interface QaapPreviewSnapshotRequest {
     readonly screenshot?: boolean;
     readonly fullPage?: boolean;
     readonly viewport?: 'desktop' | 'mobile';
+    /** Exact viewport width in CSS pixels; with {@link height} it wins over the `viewport` preset. */
+    readonly width?: number;
+    /** Exact viewport height in CSS pixels; with {@link width} it wins over the `viewport` preset. */
+    readonly height?: number;
     readonly waitMs?: number;
 }
 
@@ -269,6 +273,10 @@ export interface QaapPreviewNavigateRequest {
     readonly back?: boolean;
     readonly forward?: boolean;
     readonly viewport?: 'desktop' | 'mobile';
+    /** Exact viewport width in CSS pixels; with {@link height} it wins over the `viewport` preset. */
+    readonly width?: number;
+    /** Exact viewport height in CSS pixels; with {@link width} it wins over the `viewport` preset. */
+    readonly height?: number;
     readonly waitMs?: number;
     readonly screenshot?: boolean;
 }
@@ -291,6 +299,10 @@ export interface QaapPreviewInteractRequest {
     readonly waitMs?: number;
     readonly screenshot?: boolean;
     readonly viewport?: 'desktop' | 'mobile';
+    /** Exact viewport width in CSS pixels; with {@link height} it wins over the `viewport` preset. */
+    readonly width?: number;
+    /** Exact viewport height in CSS pixels; with {@link width} it wins over the `viewport` preset. */
+    readonly height?: number;
 }
 
 export type QaapPreviewFlowStepAction = 'goto' | 'click' | 'fill' | 'type' | 'press' | 'select' | 'hover' | 'scroll' | 'wait' | 'assert' | 'check' | 'uncheck';
@@ -339,6 +351,10 @@ export interface QaapPreviewFlowRequest {
     /** Also return a PNG screenshot of the final state (default false). */
     readonly screenshot?: boolean;
     readonly viewport?: 'desktop' | 'mobile';
+    /** Exact viewport width in CSS pixels; with {@link height} it wins over the `viewport` preset. */
+    readonly width?: number;
+    /** Exact viewport height in CSS pixels; with {@link width} it wins over the `viewport` preset. */
+    readonly height?: number;
 }
 
 export interface QaapPreviewEvaluateRequest {
@@ -363,6 +379,11 @@ export const QAAP_PREVIEW_STATUS_MAX_WAIT_SEC = 120;
 export const QAAP_PREVIEW_LOGS_DEFAULT_LINES = 100;
 export const QAAP_PREVIEW_LOGS_MAX_LINES = 500;
 export const QAAP_PREVIEW_SNAPSHOT_MAX_WAIT_MS = 5000;
+/** Bounds of an exact preview viewport (`width` / `height` on the browser tools), in CSS pixels. */
+export const QAAP_PREVIEW_VIEWPORT_MIN_WIDTH = 240;
+export const QAAP_PREVIEW_VIEWPORT_MAX_WIDTH = 3840;
+export const QAAP_PREVIEW_VIEWPORT_MIN_HEIGHT = 240;
+export const QAAP_PREVIEW_VIEWPORT_MAX_HEIGHT = 2160;
 const MAX_ARGV = 65;
 const MAX_ARG_LENGTH = 1024;
 const MAX_ENV_KEYS = 32;
@@ -397,6 +418,22 @@ function optionalInt(body: Record<string, unknown>, key: string, min: number, ma
         return { ok: false, error: `${key} must be an integer between ${min} and ${max}.` };
     }
     return { ok: true, value };
+}
+
+/** Validates the optional exact `width` / `height` pair; both or neither. */
+function optionalViewportSize(body: Record<string, unknown>): QaapPreviewParseResult<{ width: number; height: number } | undefined> {
+    const width = optionalInt(body, 'width', QAAP_PREVIEW_VIEWPORT_MIN_WIDTH, QAAP_PREVIEW_VIEWPORT_MAX_WIDTH);
+    if (!width.ok) {
+        return width;
+    }
+    const height = optionalInt(body, 'height', QAAP_PREVIEW_VIEWPORT_MIN_HEIGHT, QAAP_PREVIEW_VIEWPORT_MAX_HEIGHT);
+    if (!height.ok) {
+        return height;
+    }
+    if ((width.value === undefined) !== (height.value === undefined)) {
+        return { ok: false, error: 'width and height must be given together.' };
+    }
+    return { ok: true, value: width.value !== undefined && height.value !== undefined ? { width: width.value, height: height.value } : undefined };
 }
 
 function optionalBool(body: Record<string, unknown>, key: string): QaapPreviewParseResult<boolean | undefined> {
@@ -564,7 +601,7 @@ export function parseQaapPreviewSnapshotRequest(body: unknown): QaapPreviewParse
     if (!isRecord(input)) {
         return { ok: false, error: 'The request must be a JSON object.' };
     }
-    const extra = unknownKeys(input, ['path', 'screenshot', 'fullPage', 'viewport', 'waitMs']);
+    const extra = unknownKeys(input, ['path', 'screenshot', 'fullPage', 'viewport', 'waitMs', 'width', 'height']);
     if (extra) {
         return { ok: false, error: `Unknown field: ${extra}.` };
     }
@@ -583,6 +620,10 @@ export function parseQaapPreviewSnapshotRequest(body: unknown): QaapPreviewParse
     if (input.viewport !== undefined && input.viewport !== 'desktop' && input.viewport !== 'mobile') {
         return { ok: false, error: 'viewport must be "desktop" or "mobile".' };
     }
+    const viewportSize = optionalViewportSize(input);
+    if (!viewportSize.ok) {
+        return viewportSize;
+    }
     const waitMs = optionalInt(input, 'waitMs', 0, QAAP_PREVIEW_SNAPSHOT_MAX_WAIT_MS);
     if (!waitMs.ok) {
         return waitMs;
@@ -594,6 +635,7 @@ export function parseQaapPreviewSnapshotRequest(body: unknown): QaapPreviewParse
             ...(screenshot.value !== undefined ? { screenshot: screenshot.value } : {}),
             ...(fullPage.value !== undefined ? { fullPage: fullPage.value } : {}),
             ...(input.viewport !== undefined ? { viewport: input.viewport as 'desktop' | 'mobile' } : {}),
+            ...(viewportSize.value ?? {}),
             ...(waitMs.value !== undefined ? { waitMs: waitMs.value } : {}),
         },
     };
@@ -605,7 +647,7 @@ export function parseQaapPreviewNavigateRequest(body: unknown): QaapPreviewParse
     if (!isRecord(input)) {
         return { ok: false, error: 'The request must be a JSON object.' };
     }
-    const extra = unknownKeys(input, ['path', 'reload', 'back', 'forward', 'viewport', 'waitMs', 'screenshot']);
+    const extra = unknownKeys(input, ['path', 'reload', 'back', 'forward', 'viewport', 'waitMs', 'screenshot', 'width', 'height']);
     if (extra) {
         return { ok: false, error: `Unknown field: ${extra}.` };
     }
@@ -632,6 +674,10 @@ export function parseQaapPreviewNavigateRequest(body: unknown): QaapPreviewParse
     if (input.viewport !== undefined && input.viewport !== 'desktop' && input.viewport !== 'mobile') {
         return { ok: false, error: 'viewport must be "desktop" or "mobile".' };
     }
+    const viewportSize = optionalViewportSize(input);
+    if (!viewportSize.ok) {
+        return viewportSize;
+    }
     const waitMs = optionalInt(input, 'waitMs', 0, QAAP_PREVIEW_SNAPSHOT_MAX_WAIT_MS);
     if (!waitMs.ok) {
         return waitMs;
@@ -644,6 +690,7 @@ export function parseQaapPreviewNavigateRequest(body: unknown): QaapPreviewParse
             ...(back.value !== undefined ? { back: back.value } : {}),
             ...(forward.value !== undefined ? { forward: forward.value } : {}),
             ...(input.viewport !== undefined ? { viewport: input.viewport as 'desktop' | 'mobile' } : {}),
+            ...(viewportSize.value ?? {}),
             ...(waitMs.value !== undefined ? { waitMs: waitMs.value } : {}),
             ...(screenshot.value !== undefined ? { screenshot: screenshot.value } : {}),
         },
@@ -656,7 +703,7 @@ export function parseQaapPreviewInteractRequest(body: unknown): QaapPreviewParse
     if (!isRecord(input)) {
         return { ok: false, error: 'The request must be a JSON object.' };
     }
-    const extra = unknownKeys(input, ['action', 'selector', 'text', 'value', 'key', 'x', 'y', 'deltaY', 'waitMs', 'screenshot', 'viewport']);
+    const extra = unknownKeys(input, ['action', 'selector', 'text', 'value', 'key', 'x', 'y', 'deltaY', 'waitMs', 'screenshot', 'viewport', 'width', 'height']);
     if (extra) {
         return { ok: false, error: `Unknown field: ${extra}.` };
     }
@@ -699,6 +746,10 @@ export function parseQaapPreviewInteractRequest(body: unknown): QaapPreviewParse
     if (input.viewport !== undefined && input.viewport !== 'desktop' && input.viewport !== 'mobile') {
         return { ok: false, error: 'viewport must be "desktop" or "mobile".' };
     }
+    const viewportSize = optionalViewportSize(input);
+    if (!viewportSize.ok) {
+        return viewportSize;
+    }
     if ((action === 'fill' || action === 'type') && !input.selector && input.text === undefined && input.value === undefined) {
         return { ok: false, error: `${action} requires selector and text/value.` };
     }
@@ -725,6 +776,7 @@ export function parseQaapPreviewInteractRequest(body: unknown): QaapPreviewParse
             ...(waitMs.value !== undefined ? { waitMs: waitMs.value } : {}),
             ...(screenshot.value !== undefined ? { screenshot: screenshot.value } : {}),
             ...(input.viewport !== undefined ? { viewport: input.viewport as 'desktop' | 'mobile' } : {}),
+            ...(viewportSize.value ?? {}),
         },
     };
 }
@@ -735,7 +787,7 @@ export function parseQaapPreviewFlowRequest(body: unknown): QaapPreviewParseResu
     if (!isRecord(input)) {
         return { ok: false, error: 'The request must be a JSON object.' };
     }
-    const extra = unknownKeys(input, ['steps', 'fast', 'includeSnapshot', 'screenshot', 'viewport']);
+    const extra = unknownKeys(input, ['steps', 'fast', 'includeSnapshot', 'screenshot', 'viewport', 'width', 'height']);
     if (extra) {
         return { ok: false, error: `Unknown field: ${extra}.` };
     }
@@ -756,6 +808,10 @@ export function parseQaapPreviewFlowRequest(body: unknown): QaapPreviewParseResu
     }
     if (input.viewport !== undefined && input.viewport !== 'desktop' && input.viewport !== 'mobile') {
         return { ok: false, error: 'viewport must be "desktop" or "mobile".' };
+    }
+    const viewportSize = optionalViewportSize(input);
+    if (!viewportSize.ok) {
+        return viewportSize;
     }
     const parsedSteps: QaapPreviewFlowStep[] = [];
     for (let i = 0; i < input.steps.length; i++) {
@@ -872,6 +928,7 @@ export function parseQaapPreviewFlowRequest(body: unknown): QaapPreviewParseResu
             ...(includeSnapshot.value !== undefined ? { includeSnapshot: includeSnapshot.value } : {}),
             ...(screenshot.value !== undefined ? { screenshot: screenshot.value } : {}),
             ...(input.viewport !== undefined ? { viewport: input.viewport as 'desktop' | 'mobile' } : {}),
+            ...(viewportSize.value ?? {}),
         },
     };
 }

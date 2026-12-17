@@ -49,6 +49,7 @@ const ANNOTATE_SEND_ARGS: QaapAttachComposerContextArgs = {
         `- Comment: ${COMMENT}`,
         '- Route: /',
         '- Viewport: desktop 479x666',
+        '- Verify at this size: pass width=479 height=666 to the preview tools.',
         `- Selector: ${SELECTOR}`,
         '- Position in element: x=0.491, y=0.857',
         '- Document position: x=0.500, y=0.400',
