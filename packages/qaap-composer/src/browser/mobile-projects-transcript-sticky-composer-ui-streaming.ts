@@ -558,6 +558,8 @@ export async function runComposerCommitActionExtracted(ctx: MobileProjectsTransc
         const result = await response.json().catch(() => ({})) as {
             branch?: string;
             stat?: { files: number; insertions: number; deletions: number };
+            commitHash?: string;
+            commitMessage?: string;
             pushedTo?: QaapGitPushDestination;
             baseCommit?: string;
         };
@@ -606,6 +608,8 @@ export async function runComposerCommitActionExtracted(ctx: MobileProjectsTransc
         void ctx.recordComposerGitActionInTranscript(summary, action, {
             branch: result.branch,
             stat: result.stat,
+            commitHash: result.commitHash,
+            commitMessage: result.commitMessage,
             status: 'completed',
             replaceMessageId: pendingGitActionId,
             baselineCommit: result.baseCommit,
@@ -638,12 +642,16 @@ export function buildGitActionMetadataExtracted(ctx: MobileProjectsTranscriptSti
     options: {
         readonly branch?: string;
         readonly stat?: { files: number; insertions: number; deletions: number };
+        readonly commitHash?: string;
+        readonly commitMessage?: string;
     } = {},): ComposerGitActionDisplayMetadata {
     return {
         action,
         label: ctx.resolveGitCommitWorkflowLabel(action),
         status,
         ...(options.branch ? { branch: options.branch } : {}),
+        ...(options.commitHash ? { commitHash: options.commitHash } : {}),
+        ...(options.commitMessage ? { commitMessage: options.commitMessage } : {}),
         ...(options.stat ? {
             files: options.stat.files,
             insertions: options.stat.insertions,

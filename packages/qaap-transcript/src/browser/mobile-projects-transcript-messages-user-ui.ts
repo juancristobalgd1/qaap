@@ -105,7 +105,13 @@ export class MobileProjectsTranscriptMessagesUserUi {
         // actions. tabIndex -1 keeps it out of the Tab order (the action buttons stay tabbable).
         wrap.tabIndex = -1;
 
-        const plainText = this.contentUi.cleanTranscriptDisplayText(displayContent).trim();
+        const gitActionCopyText = messageView.gitActionInvocation
+            ? [
+                messageView.gitActionInvocation.commitHash,
+                messageView.gitActionInvocation.commitMessage ?? messageView.gitActionInvocation.label,
+            ].filter(Boolean).join(' ').trim()
+            : '';
+        const plainText = this.contentUi.cleanTranscriptDisplayText(displayContent).trim() || gitActionCopyText;
         const summary = this.host.transcriptComposerSummary;
         const isTheiaChat = summary?.source === 'theia-chat';
         const actionsEnabled = conv.status !== 'streaming' && !msg.id.startsWith('pending-user-') && !gitActionOnly;
