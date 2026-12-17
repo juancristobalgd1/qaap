@@ -11,6 +11,7 @@ import {
 } from './qaap-agent-message-wire-delta';
 import { applyQaapJsonPatch, type QaapJsonPatchOperation } from './qaap-ag-ui-json-patch';
 import { createAgUiCliStreamEmitter } from './qaap-cli-ag-ui-stream';
+import { unwrapQaapDispatchedToolRecord } from './qaap-agent-mcp-catalog-protocol';
 import { filterQaiqStreamProcessLogLines } from './qaap-qaiq-stream';
 import { resolveAgentMessageDisplayContent } from './qaap-transcript-trace-model';
 import type { QaapTranscriptTraceEventDTO } from './qaap-transcript-trace-model';
@@ -343,12 +344,14 @@ function patchTraceToolCall(
             if (nextArgs === event.args && nextResult === event.result && nextStatus === event.status) {
                 return event;
             }
-            return {
+            const next = {
                 ...event,
                 ...(patch.args !== undefined || patch.argsAppend !== undefined ? { args: nextArgs } : {}),
                 ...(patch.result !== undefined ? { result: nextResult } : {}),
                 ...(patch.status ? { status: nextStatus } : {}),
             };
+            // Once its arguments are complete, an on-demand `qaaq_call` is shown as the Qaap tool it ran (display only).
+            return next.status === 'running' || next.status === 'pending' ? next : unwrapQaapDispatchedToolRecord(next);
         },
     );
     if (traceEvents === state.traceEvents && toolArgsById === state.toolArgsById) {

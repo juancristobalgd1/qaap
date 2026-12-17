@@ -570,6 +570,9 @@ const QAAP_DELEGATION_TOOL_NAMES = [
     'preview_navigate', 'preview_interact', 'preview_flow', 'preview_evaluate', 'preview_console',
     'terminal_list', 'terminal_create', 'terminal_write', 'terminal_read', 'terminal_close',
 ];
+/** On-demand Qaap tools (`qaap-agent-mcp-catalog-protocol.ts`): the catalog and the dispatcher of the same server. */
+const QAAP_CATALOG_TOOL_NAME = 'qaaq_tools';
+const QAAP_DISPATCH_TOOL_NAME = 'qaaq_call';
 
 /**
  * Whether a permission request is a call to this turn's own delegation server (`qaaq_<16 hex>`, from --mcp-servers),
@@ -584,14 +587,28 @@ export function isOwnDelegationToolCall(kind, names, serverNames, rawInput = {},
     if (kind !== 'other' || !Array.isArray(serverNames) || serverNames.length === 0) {
         return false;
     }
-    const tools = QAAP_DELEGATION_TOOL_NAMES.join('|');
-    const patterns = serverNames
-        .filter(name => typeof name === 'string' && /^qaaq_[0-9a-f]{8,}$/.test(name))
-        .map(name => new RegExp(`^(?:Run )?(?:mcp_)?${name}(?:-|_|__)(?:${tools})$`));
-    if (!names.some(value => typeof value === 'string' && patterns.some(pattern => pattern.test(value.trim())))) {
+    const servers = serverNames.filter(name => typeof name === 'string' && /^qaaq_[0-9a-f]{8,}$/.test(name));
+    const named = tools => {
+        const patterns = servers.map(name => new RegExp(`^(?:Run )?(?:mcp_)?${name}(?:-|_|__)(?:${tools.join('|')})$`));
+        return names.some(value => typeof value === 'string' && patterns.some(pattern => pattern.test(value.trim())));
+    };
+    // The catalog only returns static schemas of tools this turn was granted. A dispatched call is judged as the tool
+    // it runs, with that tool's own arguments: never a broader rule. Both still pass the input check below.
+    let toolInput = rawInput;
+    if (named([QAAP_CATALOG_TOOL_NAME])) {
+        toolInput = rawInput;
+    } else if (named([QAAP_DISPATCH_TOOL_NAME])) {
+        // Grok wraps an MCP call's input as { variant: 'UseTool', tool_name, tool_input }.
+        const outer = isPlainObject(rawInput) ? rawInput : {};
+        const raw = isPlainObject(outer.tool_input) ? outer.tool_input : outer;
+        if (typeof raw.tool !== 'string' || !QAAP_DELEGATION_TOOL_NAMES.includes(raw.tool)) {
+            return false;
+        }
+        toolInput = isPlainObject(raw.arguments) ? raw.arguments : {};
+    } else if (!named(QAAP_DELEGATION_TOOL_NAMES)) {
         return false;
     }
-    const input = canonicalToolInput(kind, rawInput, [], cwd);
+    const input = canonicalToolInput(kind, toolInput, [], cwd);
     return !['command', 'file_path', 'url', 'destination', 'content', 'new_string', 'pattern'].some(key => input[key] !== undefined);
 }
 
