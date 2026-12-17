@@ -23,6 +23,7 @@ import { resolveQaapUserMcpAgentOwner } from './user-mcp/qaap-user-mcp-agent-ser
 
 /** Target metadata passed to a {@link QaapBrowserDriver} for a ready preview. */
 export interface QaapBrowserDriverTarget {
+    readonly signal?: AbortSignal;
     readonly ownerLogin: string;
     readonly conversationId: string;
     readonly ownership: 'agent' | 'user';

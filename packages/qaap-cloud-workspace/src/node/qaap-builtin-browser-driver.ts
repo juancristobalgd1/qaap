@@ -55,7 +55,7 @@ export class QaapBuiltinBrowserDriver implements QaapBrowserDriver {
         }
         const url = `${target.baseUrl.replace(/\/+$/, '')}${request.path ?? '/'}`;
         try {
-            return await this.inspector.snapshot(url, request, target.httpStatus);
+            return await this.inspector.snapshot(url, request, target.httpStatus, target.signal);
         } catch (error) {
             throw new QaapAgentPreviewError('internal',
                 `Qaap could not load the page in its headless browser: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`);
@@ -71,7 +71,7 @@ export class QaapBuiltinBrowserDriver implements QaapBrowserDriver {
             this.notifyLiveEnsureOpen(target, 'navigate', request, request.path);
         }
         try {
-            return await this.inspector.navigate(target.entryKey, target.baseUrl, request, target.httpStatus);
+            return await this.inspector.navigate(target.entryKey, target.baseUrl, request, target.httpStatus, target.signal);
         } catch (error) {
             throw new QaapAgentPreviewError('internal',
                 `Qaap could not navigate the preview browser: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`);
@@ -87,7 +87,7 @@ export class QaapBuiltinBrowserDriver implements QaapBrowserDriver {
             this.notifyLiveEnsureOpen(target, 'interact', request);
         }
         try {
-            return await this.inspector.interact(target.entryKey, target.baseUrl, request, target.httpStatus);
+            return await this.inspector.interact(target.entryKey, target.baseUrl, request, target.httpStatus, target.signal);
         } catch (error) {
             throw new QaapAgentPreviewError('internal',
                 `Qaap could not perform browser interaction (${request.action}): ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`);
@@ -107,7 +107,7 @@ export class QaapBuiltinBrowserDriver implements QaapBrowserDriver {
             this.notifyLiveEnsureOpen(target, 'flow', request, initialGotoPath);
         }
         try {
-            return await this.inspector.flow(target.entryKey, target.baseUrl, request, target.httpStatus);
+            return await this.inspector.flow(target.entryKey, target.baseUrl, request, target.httpStatus, target.signal);
         } catch (error) {
             throw new QaapAgentPreviewError('internal',
                 `Qaap could not run preview flow: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`);
@@ -121,7 +121,7 @@ export class QaapBuiltinBrowserDriver implements QaapBrowserDriver {
             return live;
         }
         try {
-            return await this.inspector.evaluate(target.entryKey, target.baseUrl, request);
+            return await this.inspector.evaluate(target.entryKey, target.baseUrl, request, target.signal);
         } catch (error) {
             throw new QaapAgentPreviewError('internal',
                 `Qaap could not evaluate JavaScript in the preview browser: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`);
@@ -148,6 +148,7 @@ export class QaapBuiltinBrowserDriver implements QaapBrowserDriver {
         request?: unknown,
         subPath?: string,
     ): void {
+        target.signal?.throwIfAborted();
         if (!this.liveBroker?.hasClients(target.ownerLogin)) {
             return;
         }
@@ -174,6 +175,7 @@ export class QaapBuiltinBrowserDriver implements QaapBrowserDriver {
             | QaapPreviewConsoleRequest,
         timeoutMs?: number,
     ): Promise<T | undefined> {
+        target.signal?.throwIfAborted();
         if (!this.liveBroker?.hasClients(target.ownerLogin)) {
             return undefined;
         }
@@ -190,7 +192,9 @@ export class QaapBuiltinBrowserDriver implements QaapBrowserDriver {
                 actionLabel: describeQaapAgentPreviewAction(operation, request),
             },
             timeoutMs,
+            target.signal,
         );
+        target.signal?.throwIfAborted();
         if (!outcome) {
             return undefined;
         }

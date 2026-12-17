@@ -411,6 +411,7 @@ function ensureQaapAgentStage() {
         (document.documentElement || document.body).appendChild(host);
 
         const POS_KEY = '__qaap_agent_cursor_pos__';
+        let motionGeneration = 0;
         let borderTimer = 0;
         let cursorFadeTimer = 0;
         let boxFadeTimer = 0;
@@ -451,6 +452,11 @@ function ensureQaapAgentStage() {
         };
 
         const api = {
+            cancelMotion() {
+                motionGeneration++;
+                cursorWrap.classList.remove('is-pressing', 'is-visible');
+                api.setBorder(false);
+            },
             setBorder(active, holdMs) {
                 if (borderTimer) { clearTimeout(borderTimer); borderTimer = 0; }
                 if (!active) {
@@ -508,6 +514,10 @@ function ensureQaapAgentStage() {
                 setTimeout(() => { inner.remove(); outer.remove(); }, 700);
             },
             async moveAndAct(opts) {
+                const generation = motionGeneration;
+                const checkActive = () => {
+                    if (generation !== motionGeneration) { throw new Error('Preview action cancelled.'); }
+                };
                 const vw = Math.max(window.innerWidth || 800, 1);
                 const vh = Math.max(window.innerHeight || 600, 1);
                 const tx = Math.max(4, Math.min(vw - 4, Math.round(opts.x)));
@@ -554,6 +564,7 @@ function ensureQaapAgentStage() {
 
                 if (dur > 0 && dist > 2) {
                     await nextFrame();
+                    checkActive();
                     cursorWrap.style.transition = 'transform ' + dur + 'ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease';
                     cursorWrap.style.transform = 'translate3d(' + tx + 'px,' + ty + 'px,0)';
                     await wait(dur + (fast ? 8 : 18));
@@ -561,16 +572,19 @@ function ensureQaapAgentStage() {
                     cursorWrap.style.transform = 'translate3d(' + tx + 'px,' + ty + 'px,0)';
                 }
 
+                checkActive();
                 savePos(tx, ty);
 
                 if (opts.press) {
                     cursorWrap.classList.add('is-pressing');
                     api.spawnRipple(tx, ty);
                     await wait(reduced ? 0 : (fast ? 18 : 75));
+                    checkActive();
                     if (typeof opts.onPress === 'function') {
                         opts.onPress();
                     }
                     await wait(reduced ? 0 : (fast ? 20 : 70));
+                    checkActive();
                     cursorWrap.classList.remove('is-pressing');
                 } else if (typeof opts.onPress === 'function') {
                     opts.onPress();
@@ -1274,3 +1288,6 @@ export interface QaapBrowserPageReadPayload {
     readonly elements: QaapNativeBrowserInteractiveElement[];
     readonly url: string;
 }
+
+/** Invalidate a pending press without affecting subsequent commands on the same page. */
+export const QAAP_CANCEL_BROWSER_ACTION_SCRIPT = 'window.__qaapAgentStage?.cancelMotion?.()';

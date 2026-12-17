@@ -89,8 +89,8 @@ export class QaapPreviewPageInspector {
     protected queue: Promise<unknown> = Promise.resolve();
     protected readonly sessions = new Map<string, LivePreviewBrowserSession>();
 
-    snapshot(url: string, request: QaapPreviewSnapshotRequest, httpStatus?: number): Promise<QaapAgentPreviewSnapshotResult> {
-        return this.enqueue(() => this.doSnapshot(url, request, httpStatus));
+    snapshot(url: string, request: QaapPreviewSnapshotRequest, httpStatus?: number, signal?: AbortSignal): Promise<QaapAgentPreviewSnapshotResult> {
+        return this.enqueue(() => this.doSnapshot(url, request, httpStatus, signal));
     }
 
     navigate(
@@ -98,8 +98,9 @@ export class QaapPreviewPageInspector {
         baseUrl: string,
         request: QaapPreviewNavigateRequest,
         httpStatus?: number,
+        signal?: AbortSignal,
     ): Promise<QaapAgentPreviewSnapshotResult> {
-        return this.enqueue(() => this.doNavigate(sessionKey, baseUrl, request, httpStatus));
+        return this.enqueueBrowserCommand(sessionKey, signal, () => this.doNavigate(sessionKey, baseUrl, request, httpStatus, signal));
     }
 
     interact(
@@ -107,16 +108,18 @@ export class QaapPreviewPageInspector {
         baseUrl: string,
         request: QaapPreviewInteractRequest,
         httpStatus?: number,
+        signal?: AbortSignal,
     ): Promise<QaapAgentPreviewSnapshotResult> {
-        return this.enqueue(() => this.doInteract(sessionKey, baseUrl, request, httpStatus));
+        return this.enqueueBrowserCommand(sessionKey, signal, () => this.doInteract(sessionKey, baseUrl, request, httpStatus, signal));
     }
 
     evaluate(
         sessionKey: string,
         baseUrl: string,
         request: QaapPreviewEvaluateRequest,
+        signal?: AbortSignal,
     ): Promise<QaapAgentPreviewEvaluateResult> {
-        return this.enqueue(() => this.doEvaluate(sessionKey, baseUrl, request));
+        return this.enqueueBrowserCommand(sessionKey, signal, () => this.doEvaluate(sessionKey, baseUrl, request, signal));
     }
 
     flow(
@@ -124,8 +127,9 @@ export class QaapPreviewPageInspector {
         baseUrl: string,
         request: QaapPreviewFlowRequest,
         httpStatus?: number,
+        signal?: AbortSignal,
     ): Promise<QaapAgentPreviewFlowResult> {
-        return this.enqueue(() => this.doFlow(sessionKey, baseUrl, request, httpStatus));
+        return this.enqueueBrowserCommand(sessionKey, signal, () => this.doFlow(sessionKey, baseUrl, request, httpStatus, signal));
     }
 
     console(sessionKey: string, request: QaapPreviewConsoleRequest): Promise<QaapAgentPreviewConsoleResult> {
@@ -174,6 +178,22 @@ export class QaapPreviewPageInspector {
         await Promise.all(keys.map(key => this.closeSession(key)));
     }
 
+    /** Only the command holding the serial queue can close the private Playwright session. */
+    protected enqueueBrowserCommand<T>(key: string, signal: AbortSignal | undefined, work: () => Promise<T>): Promise<T> {
+        return this.enqueue(async () => {
+            signal?.throwIfAborted();
+            const abort = (): void => { this.closeSession(key).catch(() => undefined); };
+            signal?.addEventListener('abort', abort, { once: true });
+            try {
+                const result = await work();
+                signal?.throwIfAborted();
+                return result;
+            } finally {
+                signal?.removeEventListener('abort', abort);
+            }
+        });
+    }
+
     protected enqueue<T>(work: () => Promise<T>): Promise<T> {
         const run = this.queue.then(work, work);
         this.queue = run.catch(() => undefined);
@@ -193,6 +213,7 @@ export class QaapPreviewPageInspector {
         sessionKey: string,
         baseUrl: string,
         requestedViewport?: 'desktop' | 'mobile',
+        signal?: AbortSignal,
     ): Promise<LivePreviewBrowserSession> {
         const origin = new URL(baseUrl).origin;
         const existing = this.sessions.get(sessionKey);
@@ -296,6 +317,7 @@ export class QaapPreviewPageInspector {
                 }
             });
 
+            signal?.throwIfAborted();
             const idleTimer = setTimeout(() => {
                 void this.closeSession(sessionKey);
             }, LIVE_SESSION_IDLE_MS);
@@ -370,10 +392,12 @@ export class QaapPreviewPageInspector {
         baseUrl: string,
         request: QaapPreviewNavigateRequest,
         httpStatus?: number,
+        signal?: AbortSignal,
     ): Promise<QaapAgentPreviewSnapshotResult> {
         const targetUrl = request.path ? new URL(request.path, baseUrl).toString() : baseUrl;
         const hadSession = this.sessions.has(sessionKey);
-        const session = await this.ensureLiveSession(sessionKey, targetUrl, request.viewport);
+        const session = await this.ensureLiveSession(sessionKey, targetUrl, request.viewport, signal);
+        signal?.throwIfAborted();
         // On a brand-new session, ensureLiveSession() just performed the initial navigation to targetUrl;
         // start from index 0 so console/page/network errors from that initial load are reported instead of skipped.
         const startIdx = hadSession ? session.consoleEntries.length : 0;
@@ -387,6 +411,7 @@ export class QaapPreviewPageInspector {
             await session.page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 20_000 });
         }
         await session.page.waitForTimeout(request.waitMs ?? DEFAULT_SETTLE_MS);
+        signal?.throwIfAborted();
         this.touchSession(session);
         return this.readSessionSnapshot(session, {
             httpStatus,
@@ -400,9 +425,11 @@ export class QaapPreviewPageInspector {
         baseUrl: string,
         request: QaapPreviewInteractRequest,
         httpStatus?: number,
+        signal?: AbortSignal,
     ): Promise<QaapAgentPreviewSnapshotResult> {
         const hadSession = this.sessions.has(sessionKey);
-        const session = await this.ensureLiveSession(sessionKey, baseUrl, request.viewport);
+        const session = await this.ensureLiveSession(sessionKey, baseUrl, request.viewport, signal);
+        signal?.throwIfAborted();
         const startIdx = hadSession ? session.consoleEntries.length : 0;
         const { page } = session;
         const timeout = 10_000;
@@ -424,6 +451,7 @@ export class QaapPreviewPageInspector {
                 if (request.selector) {
                     await page.locator(request.selector).first().click({ timeout });
                 }
+                signal?.throwIfAborted();
                 await page.keyboard.type(request.text ?? request.value ?? '');
                 break;
             case 'press':
@@ -460,6 +488,7 @@ export class QaapPreviewPageInspector {
         if (request.action !== 'wait') {
             await page.waitForTimeout(request.waitMs ?? INTERACT_SETTLE_MS);
         }
+        signal?.throwIfAborted();
         this.touchSession(session);
         return this.readSessionSnapshot(session, {
             httpStatus,
@@ -472,8 +501,10 @@ export class QaapPreviewPageInspector {
         sessionKey: string,
         baseUrl: string,
         request: QaapPreviewEvaluateRequest,
+        signal?: AbortSignal,
     ): Promise<QaapAgentPreviewEvaluateResult> {
-        const session = await this.ensureLiveSession(sessionKey, baseUrl);
+        const session = await this.ensureLiveSession(sessionKey, baseUrl, undefined, signal);
+        signal?.throwIfAborted();
         const startIdx = session.consoleEntries.length;
         const timeoutMs = request.timeoutMs ?? 5000;
         const awaitPromise = request.awaitPromise !== false;
@@ -487,6 +518,7 @@ export class QaapPreviewPageInspector {
                 timer.unref?.();
             }),
         ]);
+        signal?.throwIfAborted();
         this.touchSession(session);
         let serialized: unknown = value;
         try {
@@ -531,9 +563,11 @@ export class QaapPreviewPageInspector {
         baseUrl: string,
         request: QaapPreviewFlowRequest,
         httpStatus?: number,
+        signal?: AbortSignal,
     ): Promise<QaapAgentPreviewFlowResult> {
         const hadSession = this.sessions.has(sessionKey);
-        const session = await this.ensureLiveSession(sessionKey, baseUrl, request.viewport);
+        const session = await this.ensureLiveSession(sessionKey, baseUrl, request.viewport, signal);
+        signal?.throwIfAborted();
         const startIdx = hadSession ? session.consoleEntries.length : 0;
         const { page } = session;
         const fast = request.fast !== false;
@@ -542,6 +576,7 @@ export class QaapPreviewPageInspector {
         let ok = true;
 
         for (let i = 0; i < request.steps.length; i++) {
+            signal?.throwIfAborted();
             const step = request.steps[i];
             const stepStartedAt = Date.now();
             try {
@@ -634,6 +669,7 @@ export class QaapPreviewPageInspector {
                         }
                         matchedLabel = prepared.label;
                     }
+                    signal?.throwIfAborted();
                     await page.keyboard.press(step.key ?? 'Enter');
                     await page.waitForTimeout(fast ? 30 : 80);
                     steps.push({
@@ -691,6 +727,7 @@ export class QaapPreviewPageInspector {
             }
         }
 
+        signal?.throwIfAborted();
         this.touchSession(session);
         const durationMs = Date.now() - flowStartedAt;
         const recentErrors = session.consoleEntries
@@ -737,18 +774,23 @@ export class QaapPreviewPageInspector {
         };
     }
 
-    protected async doSnapshot(url: string, request: QaapPreviewSnapshotRequest, httpStatus?: number): Promise<QaapAgentPreviewSnapshotResult> {
+    protected async doSnapshot(url: string, request: QaapPreviewSnapshotRequest, httpStatus?: number, signal?: AbortSignal): Promise<QaapAgentPreviewSnapshotResult> {
+        signal?.throwIfAborted();
         const { chromium } = loadPlaywrightCore();
         const launchEnv = await prepareHeadlessChromiumLaunchEnv();
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         let browser: any;
+        const cancel = (): void => { browser?.close().catch(() => undefined); };
+        signal?.addEventListener('abort', cancel, { once: true });
         try {
+            signal?.throwIfAborted();
             browser = await chromium.launch({
                 executablePath: resolveHeadlessChromiumExecutable(),
                 headless: true,
                 args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu'],
                 env: launchEnv.env,
             });
+            signal?.throwIfAborted();
             const mobile = request.viewport === 'mobile';
             const context = await browser.newContext({
                 viewport: { ...(mobile ? MOBILE_VIEWPORT : DESKTOP_VIEWPORT) },
@@ -780,6 +822,7 @@ export class QaapPreviewPageInspector {
                 ...(image ? { image } : {}),
             };
         } finally {
+            signal?.removeEventListener('abort', cancel);
             await browser?.close().catch(() => undefined);
             await launchEnv.cleanup();
         }

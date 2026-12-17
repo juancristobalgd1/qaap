@@ -450,6 +450,60 @@ describe('QaapWorkHubPreviewLiveClient', () => {
         }
     });
 
+    it('stops an active sequence and queued input, then accepts a fresh command on the same page', async () => {
+        const url = 'http://127.0.0.1:41234/qaap-preview/prev-1/';
+        const app = new JSDOM('<button>Play</button>', { url, runScripts: 'outside-only' });
+        const frame = document.createElement('iframe');
+        document.body.append(frame);
+        Object.defineProperty(frame, 'contentWindow', { get: () => app.window });
+        const chrome = { root: frame, frame, getCurrentUrl: () => url, setAgentActivity: () => undefined } as unknown as EmbeddedAgentPreviewChrome;
+        const submitted: string[] = [];
+        let started: () => void;
+        const waiting = new Promise<void>(resolve => { started = resolve; });
+        class Client extends QaapWorkHubPreviewLiveClient {
+            protected override sleep(ms: number): Promise<void> {
+                if (ms === 5000) {
+                    started();
+                }
+                return super.sleep(ms);
+            }
+            protected override async postResult(payload: QaapAgentPreviewLiveResultPayload): Promise<void> {
+                submitted.push(payload.requestId);
+            }
+            drain(): Promise<void> {
+                return this.commandChain;
+            }
+        }
+        const client = new Client({
+            isVisible: () => true,
+            getActiveTarget: () => ({ project, summary }),
+            getActiveTab: () => 'preview',
+            openAndMountPreview: () => undefined,
+            stagePreviewReady: () => undefined,
+            getMountedPreviewChrome: () => chrome,
+        }, { isAuxPanelLayout: () => true });
+        const command = {
+            kind: 'command', conversationId: 'conv-1', previewId: 'prev-1', previewPath: '/qaap-preview/prev-1/', timestamp: Date.now(),
+        } as const;
+        try {
+            client.handleEvent({ ...command, requestId: 'active', operation: 'flow', request: {
+                steps: [{ op: 'wait', waitMs: 5000 }, { op: 'click', target: 'Play' }],
+            } });
+            client.handleEvent({ ...command, requestId: 'queued', operation: 'evaluate', request: { expression: 'document.title = "queued"' } });
+            await waiting;
+            for (const requestId of ['active', 'queued']) {
+                client.handleEvent({ kind: 'cancel', requestId, timestamp: Date.now() });
+            }
+            client.handleEvent({ ...command, requestId: 'fresh', operation: 'flow', request: { steps: [{ op: 'wait', waitMs: 1 }] } });
+            await client.drain();
+            expect(submitted).to.deep.equal(['fresh']);
+            expect(app.window.document.title).to.equal('');
+        } finally {
+            client.dispose();
+            app.window.close();
+        }
+    });
+
     it('routes QaaqDive flow commands to the native browser bridge when available', async () => {
         const root = document.createElement('div');
         document.body.append(root);

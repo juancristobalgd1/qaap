@@ -124,6 +124,9 @@ export class QaapNativeBrowserFrontendContribution implements FrontendApplicatio
             ...(this.service.agentSnapshot ? { agentSnapshot: (viewId, request) => this.service.agentSnapshot!(viewId, request) } : {}),
             ...(this.service.agentNavigate ? { agentNavigate: (viewId, request) => this.service.agentNavigate!(viewId, request) } : {}),
             ...(this.service.agentInteract ? { agentInteract: (viewId, request) => this.service.agentInteract!(viewId, request) } : {}),
+            ...(this.service.cancelAgentCommand ? {
+                cancelAgentCommand: (viewId, requestId) => this.service.cancelAgentCommand!(viewId, requestId),
+            } : {}),
             ...(this.service.agentFlow ? { agentFlow: (viewId, request) => this.service.agentFlow!(viewId, request) } : {}),
             ...(this.service.agentEvaluate ? { agentEvaluate: (viewId, request) => this.service.agentEvaluate!(viewId, request) } : {}),
             ...(this.service.agentConsole ? { agentConsole: (viewId, request) => this.service.agentConsole!(viewId, request) } : {}),

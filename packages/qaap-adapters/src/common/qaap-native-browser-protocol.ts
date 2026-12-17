@@ -65,6 +65,7 @@ export interface QaapNativeBrowserConsoleEntry {
 }
 
 export interface QaapNativeBrowserSnapshotRequest {
+    readonly requestId?: string;
     readonly path?: string;
     readonly baseUrl?: string;
     readonly screenshot?: boolean;
@@ -75,6 +76,7 @@ export interface QaapNativeBrowserSnapshotRequest {
 }
 
 export interface QaapNativeBrowserNavigateRequest {
+    readonly requestId?: string;
     readonly path?: string;
     readonly baseUrl?: string;
     readonly reload?: boolean;
@@ -89,6 +91,7 @@ export interface QaapNativeBrowserNavigateRequest {
 export type QaapNativeBrowserInteractAction = 'click' | 'fill' | 'type' | 'press' | 'select' | 'hover' | 'scroll' | 'wait' | 'check' | 'uncheck';
 
 export interface QaapNativeBrowserInteractRequest {
+    readonly requestId?: string;
     readonly action: QaapNativeBrowserInteractAction;
     readonly baseUrl?: string;
     readonly target?: string;
@@ -125,6 +128,7 @@ export interface QaapNativeBrowserFlowStep {
 }
 
 export interface QaapNativeBrowserFlowRequest {
+    readonly requestId?: string;
     readonly steps: readonly QaapNativeBrowserFlowStep[];
     readonly baseUrl?: string;
     readonly fast?: boolean;
@@ -164,6 +168,7 @@ export interface QaapNativeBrowserFlowResult {
 }
 
 export interface QaapNativeBrowserEvaluateRequest {
+    readonly requestId?: string;
     readonly expression: string;
     readonly baseUrl?: string;
     readonly awaitPromise?: boolean;
@@ -218,6 +223,7 @@ export interface QaapNativeBrowserService extends JsonRpcServer<QaapNativeBrowse
     agentSnapshot?(viewId: string, request: QaapNativeBrowserSnapshotRequest): Promise<QaapNativeBrowserSnapshotResult>;
     agentNavigate?(viewId: string, request: QaapNativeBrowserNavigateRequest): Promise<QaapNativeBrowserSnapshotResult>;
     agentInteract?(viewId: string, request: QaapNativeBrowserInteractRequest): Promise<QaapNativeBrowserSnapshotResult>;
+    cancelAgentCommand?(viewId: string, requestId: string): Promise<void>;
     agentFlow?(viewId: string, request: QaapNativeBrowserFlowRequest): Promise<QaapNativeBrowserFlowResult>;
     agentEvaluate?(viewId: string, request: QaapNativeBrowserEvaluateRequest): Promise<QaapNativeBrowserEvaluateResult>;
     agentConsole?(viewId: string, request: QaapNativeBrowserConsoleRequest): Promise<QaapNativeBrowserConsoleResult>;

@@ -216,6 +216,10 @@ export class QaapAgentPreviewEndpoint implements BackendApplicationContribution 
                 res.json(result);
             }
         } catch (error) {
+            if (error instanceof Error && error.name === 'AbortError') {
+                this.fail(res, 'forbidden', 'This preview command was cancelled.');
+                return;
+            }
             if (error instanceof QaapAgentPreviewError) {
                 this.fail(res, error.code, error.message);
                 return;
@@ -249,7 +253,7 @@ export class QaapAgentPreviewEndpoint implements BackendApplicationContribution 
         }
         const turn = this.store.taskToConversation.get(result.grant.taskId);
         const task = this.store.findTaskById(result.grant.taskId);
-        if (!turn || !task) {
+        if (!turn || !task || (task.state && task.state !== 'running')) {
             throw new QaapAgentPreviewError('forbidden', 'The preview token is not attached to a conversation turn.');
         }
         const conversation = this.store.get(turn.conversationId);
@@ -257,6 +261,7 @@ export class QaapAgentPreviewEndpoint implements BackendApplicationContribution 
         const child = task.delegationRole === 'child' || !!parentId;
         const readOnly = task.readOnlyWorkspace === true;
         const caller: QaapAgentPreviewCaller = {
+            signal: this.tokens.previewSignal(result.grant.taskId),
             ownerLogin: owner,
             // A delegated child addresses its parent's preview (D3).
             conversationId: child && parentId ? parentId : turn.conversationId,

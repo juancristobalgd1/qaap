@@ -7,6 +7,7 @@ import { expect } from 'chai';
 import { JSDOM } from 'jsdom';
 import {
     QAAP_AGENT_LIVE_STAGE_ID,
+    QAAP_CANCEL_BROWSER_ACTION_SCRIPT,
     QAAP_COLLECT_INTERACTIVE_ELEMENTS_SCRIPT,
     boundQaapBrowserSnapshotText,
     buildQaapBrowserAgentAuraScript,
@@ -45,6 +46,21 @@ describe('qaap-browser-agent-scripts', () => {
         };
         const run = async (dom: JSDOM, params: Parameters<typeof buildQaapBrowserInteractScript>[0]): Promise<QaapBrowserPreparedTarget> =>
             Promise.resolve(dom.window.eval(buildQaapBrowserInteractScript({ performClickInDom: true, fast: true, ...params }))) as Promise<QaapBrowserPreparedTarget>;
+
+        it('cancels a pending cursor press without disabling the next one', async () => {
+            const dom = todoPage();
+            try {
+                const box = dom.window.document.querySelector('input')!;
+                const pending = run(dom, { action: 'check', target: 'Comprar leche' });
+                dom.window.eval(QAAP_CANCEL_BROWSER_ACTION_SCRIPT);
+                expect((await pending.catch(() => ({ ok: false }))).ok).to.equal(false);
+                expect(box.checked).to.equal(false);
+                expect((await run(dom, { action: 'check', target: 'Comprar leche' })).ok).to.equal(true);
+                expect(box.checked).to.equal(true);
+            } finally {
+                dom.window.close();
+            }
+        });
 
         it('ticks the checkbox in the row whose text matches, and is idempotent', async () => {
             const dom = todoPage();

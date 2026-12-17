@@ -95,6 +95,7 @@ const LOG_TAIL_LINES = 60;
 
 /** Who calls, as derived from the authenticated token or session (never from the request body). */
 export interface QaapAgentPreviewCaller {
+    readonly signal?: AbortSignal;
     readonly ownerLogin: string;
     /** Conversation whose preview is addressed (a delegated child addresses its parent's). */
     readonly conversationId: string;
@@ -305,6 +306,7 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
         const key = this.keyOf(caller);
         const timeoutMs = (request.timeoutSec ?? QAAP_PREVIEW_START_DEFAULT_TIMEOUT_SEC) * 1000;
         const entry = await this.withLock(key, async () => {
+            caller.signal?.throwIfAborted();
             const plan = this.resolvePlan(caller.cwd, request);
             const current = this.entries.get(key);
             if (current && !request.restart && this.isLive(current) && current.plan.signature === plan.signature) {
@@ -320,9 +322,11 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
             if (current) {
                 await this.retire(current, 'restarted');
             }
+            caller.signal?.throwIfAborted();
             return this.launch(caller, plan);
         });
         let state = await this.awaitReadiness(entry, timeoutMs);
+        caller.signal?.throwIfAborted();
         if (state.status === 'failed' && entry.failure?.kind === 'port-foreign' && entry.port > 0) {
             state = await this.retryOnFreePort(caller, entry, timeoutMs);
         }
@@ -344,6 +348,7 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
         const heldBy = failed.failure?.message ?? '';
         const key = this.keyOf(caller);
         const retry = await this.withLock(key, async () => {
+            caller.signal?.throwIfAborted();
             if (this.entries.get(key) !== failed) {
                 // Something else (a stop, another start) took over meanwhile.
                 return undefined;
@@ -470,6 +475,7 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
         this.assertControl(caller);
         const key = this.keyOf(caller);
         return this.withLock(key, async () => {
+            caller.signal?.throwIfAborted();
             const entry = this.entries.get(key);
             if (!entry) {
                 return { status: 'none', hint: 'No preview of this conversation is running.' };
@@ -583,9 +589,11 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
         entry: QaapAgentPreviewEntry,
         baseUrl: string,
     ): QaapBrowserDriverTarget {
+        caller.signal?.throwIfAborted();
         const previewPath = this.previewPathFor(entry);
         const publicUrl = this.publicUrlFor(previewPath);
         return {
+            ...(caller.signal ? { signal: caller.signal } : {}),
             ownerLogin: caller.ownerLogin,
             conversationId: caller.conversationId,
             ownership: caller.ownership,
@@ -610,7 +618,7 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
         publicUrl?: string,
         subPath?: string,
     ): void {
-        if (!this.liveBroker?.hasClients(caller.ownerLogin)) {
+        if (caller.signal?.aborted || !this.liveBroker?.hasClients(caller.ownerLogin)) {
             return;
         }
         const previewPath = this.previewPathFor(entry);

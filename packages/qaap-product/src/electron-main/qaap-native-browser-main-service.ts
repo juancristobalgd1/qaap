@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { BrowserWindow, shell, webContents, WebContentsView, type Session, type WebContents } from 'electron';
+import { setTimeout as delay } from 'timers/promises';
 import { injectable } from '@theia/core/shared/inversify';
 import type { ElectronMainApplicationContribution } from '@theia/core/lib/electron-main/electron-main-application';
 import {
@@ -33,6 +34,7 @@ import {
     QAAP_BROWSER_AGENT_UNTRUSTED_NOTE,
     QAAP_COLLECT_INTERACTIVE_ELEMENTS_SCRIPT,
     boundQaapBrowserSnapshotText,
+    QAAP_CANCEL_BROWSER_ACTION_SCRIPT,
     buildQaapBrowserAgentAuraScript,
     buildQaapBrowserEvaluateScript,
     buildQaapBrowserInteractScript,
@@ -527,10 +529,6 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
         return entry;
     }
 
-    protected sleep(ms: number): Promise<void> {
-        return new Promise(resolve => setTimeout(resolve, Math.max(0, ms)));
-    }
-
     protected waitForViewReady(entry: ManagedNativeBrowserView, timeoutMs: number = DEFAULT_LOAD_WAIT_MS): Promise<void> {
         const wc = entry.view.webContents;
         if (!wc.isLoadingMainFrame()) {
@@ -628,10 +626,45 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
         void wc.executeJavaScript(buildQaapBrowserAgentAuraScript(active, holdMs), true).catch(() => undefined);
     }
 
+    protected readonly agentCommands = new Map<string, { viewId: string; controller: AbortController }>();
+
+    async cancelAgentCommand(viewId: string, requestId: string): Promise<void> {
+        const command = this.agentCommands.get(requestId);
+        if (command?.viewId === viewId) {
+            command.controller.abort();
+        }
+    }
+
+    protected async withAgentCommand<T>(viewId: string, requestId: string | undefined, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+        const controller = new AbortController();
+        if (!requestId) {
+            return run(controller.signal);
+        }
+        const wc = this.requireLiveView(viewId).view.webContents;
+        const cancel = (): void => {
+            if (!wc.isDestroyed()) {
+                wc.executeJavaScript(QAAP_CANCEL_BROWSER_ACTION_SCRIPT, true).catch(() => undefined);
+            }
+        };
+        this.agentCommands.set(requestId, { viewId, controller });
+        controller.signal.addEventListener('abort', cancel, { once: true });
+        try {
+            return await run(controller.signal);
+        } finally {
+            controller.signal.removeEventListener('abort', cancel);
+            this.agentCommands.delete(requestId);
+        }
+    }
+
     async agentSnapshot(viewId: string, request: QaapNativeBrowserSnapshotRequest): Promise<QaapNativeBrowserSnapshotResult> {
+        return this.withAgentCommand(viewId, request.requestId, signal => this.doAgentSnapshot(viewId, request, signal));
+    }
+
+    protected async doAgentSnapshot(viewId: string, request: QaapNativeBrowserSnapshotRequest, signal: AbortSignal): Promise<QaapNativeBrowserSnapshotResult> {
         const entry = this.requireLiveView(viewId);
         const startIdx = entry.consoleEntries.length;
         await this.ensureViewLoaded(entry, request.baseUrl);
+        signal.throwIfAborted();
         const base = request.baseUrl || entry.view.webContents.getURL() || entry.url;
         if (request.path && base) {
             const targetUrl = resolveQaapPreviewRouteUrl(base, request.path);
@@ -643,7 +676,7 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
         this.setViewAgentAura(entry.view.webContents, true);
         const waitMs = Math.min(Math.max(0, request.waitMs ?? 200), MAX_WAIT_MS);
         if (waitMs > 0) {
-            await this.sleep(waitMs);
+            await delay(waitMs, undefined, { signal });
         }
         return this.readViewSnapshot(entry, {
             httpStatus: request.httpStatus,
@@ -653,6 +686,10 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
     }
 
     async agentNavigate(viewId: string, request: QaapNativeBrowserNavigateRequest): Promise<QaapNativeBrowserSnapshotResult> {
+        return this.withAgentCommand(viewId, request.requestId, signal => this.doAgentNavigate(viewId, request, signal));
+    }
+
+    protected async doAgentNavigate(viewId: string, request: QaapNativeBrowserNavigateRequest, signal: AbortSignal): Promise<QaapNativeBrowserSnapshotResult> {
         const entry = this.requireLiveView(viewId);
         const wc = entry.view.webContents;
         const startIdx = entry.consoleEntries.length;
@@ -681,10 +718,11 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
             }
             await this.waitForViewReady(entry);
         }
+        signal.throwIfAborted();
         this.setViewAgentAura(wc, true);
         const waitMs = Math.min(Math.max(0, request.waitMs ?? DEFAULT_NAVIGATE_SETTLE_MS), MAX_WAIT_MS);
         if (waitMs > 0) {
-            await this.sleep(waitMs);
+            await delay(waitMs, undefined, { signal });
         }
         return this.readViewSnapshot(entry, {
             httpStatus: request.httpStatus,
@@ -698,6 +736,7 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
      * or animations right after `preview_start` / route changes don't flake with "element not found".
      */
     protected async runInteractScriptWithAutoWait(
+        signal: AbortSignal,
         wc: WebContents,
         script: string,
         maxWaitMs: number = 2400,
@@ -706,24 +745,31 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
         const deadline = Date.now() + maxWaitMs;
         let last: QaapBrowserPreparedTarget = { ok: false, error: 'Target element not found.' };
         while (true) {
+            signal.throwIfAborted();
             last = await wc.executeJavaScript(script, true) as QaapBrowserPreparedTarget;
+            signal.throwIfAborted();
             if (last?.ok || Date.now() >= deadline) {
                 return last;
             }
-            await this.sleep(pollIntervalMs);
+            await delay(pollIntervalMs, undefined, { signal });
         }
     }
 
     async agentInteract(viewId: string, request: QaapNativeBrowserInteractRequest): Promise<QaapNativeBrowserSnapshotResult> {
+        return this.withAgentCommand(viewId, request.requestId, signal => this.doAgentInteract(viewId, request, signal));
+    }
+
+    protected async doAgentInteract(viewId: string, request: QaapNativeBrowserInteractRequest, signal: AbortSignal): Promise<QaapNativeBrowserSnapshotResult> {
         const entry = this.requireLiveView(viewId);
         const wc = entry.view.webContents;
         await this.ensureViewLoaded(entry, request.baseUrl);
+        signal.throwIfAborted();
         const startIdx = entry.consoleEntries.length;
 
         if (request.action === 'wait') {
             this.setViewAgentAura(wc, true);
             const ms = Math.min(Math.max(0, request.waitMs ?? 500), MAX_WAIT_MS);
-            await this.sleep(ms);
+            await delay(ms, undefined, { signal });
             return this.readViewSnapshot(entry, {
                 httpStatus: request.httpStatus,
                 screenshot: request.screenshot,
@@ -734,6 +780,7 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
         if (request.action === 'press') {
             if (request.selector || request.target || request.text) {
                 const prepared = await this.runInteractScriptWithAutoWait(
+                    signal,
                     wc,
                     buildQaapBrowserInteractScript({
                         action: 'click',
@@ -750,6 +797,7 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
             this.dispatchNativeKeyPress(wc, request.key ?? 'Enter');
         } else {
             const prepared = await this.runInteractScriptWithAutoWait(
+                signal,
                 wc,
                 buildQaapBrowserInteractScript({
                     action: request.action,
@@ -784,7 +832,7 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
         const waitMs = Math.min(Math.max(0, request.waitMs ?? DEFAULT_INTERACT_SETTLE_MS), MAX_WAIT_MS);
         await this.waitForViewReady(entry, 4000);
         if (waitMs > 0) {
-            await this.sleep(waitMs);
+            await delay(waitMs, undefined, { signal });
         }
         return this.readViewSnapshot(entry, {
             httpStatus: request.httpStatus,
@@ -794,9 +842,14 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
     }
 
     async agentFlow(viewId: string, request: QaapNativeBrowserFlowRequest): Promise<QaapNativeBrowserFlowResult> {
+        return this.withAgentCommand(viewId, request.requestId, signal => this.doAgentFlow(viewId, request, signal));
+    }
+
+    protected async doAgentFlow(viewId: string, request: QaapNativeBrowserFlowRequest, signal: AbortSignal): Promise<QaapNativeBrowserFlowResult> {
         const entry = this.requireLiveView(viewId);
         const wc = entry.view.webContents;
         await this.ensureViewLoaded(entry, request.baseUrl);
+        signal.throwIfAborted();
         const startIdx = entry.consoleEntries.length;
         const flowStartedAt = Date.now();
         const fast = request.fast !== false;
@@ -804,6 +857,7 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
         let ok = true;
 
         for (let i = 0; i < request.steps.length; i++) {
+            signal.throwIfAborted();
             const step = request.steps[i];
             const stepStartedAt = Date.now();
             try {
@@ -818,6 +872,7 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
                         await this.navigate(viewId, targetUrl);
                     }
                     await this.waitForViewReady(entry, step.timeoutMs ?? 8000);
+                    signal.throwIfAborted();
                     this.setViewAgentAura(wc, true);
                     steps.push({
                         index: i,
@@ -830,6 +885,7 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
                     this.setViewAgentAura(wc, true);
                     if (step.target || step.selector || step.text || step.urlIncludes) {
                         const probe = await this.runInteractScriptWithAutoWait(
+                            signal,
                             wc,
                             buildQaapBrowserProbeScript({
                                 target: step.target,
@@ -854,7 +910,7 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
                         });
                     } else {
                         const ms = Math.min(Math.max(0, step.waitMs ?? 300), MAX_WAIT_MS);
-                        await this.sleep(ms);
+                        await delay(ms, undefined, { signal });
                         steps.push({
                             index: i,
                             op: step.op,
@@ -864,6 +920,7 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
                     }
                 } else if (step.op === 'assert') {
                     const probe = await this.runInteractScriptWithAutoWait(
+                        signal,
                         wc,
                         buildQaapBrowserProbeScript({
                             target: step.target,
@@ -890,6 +947,7 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
                     let matchedLabel: string | undefined;
                     if (step.target || step.selector || step.text) {
                         const prepared = await this.runInteractScriptWithAutoWait(
+                            signal,
                             wc,
                             buildQaapBrowserInteractScript({
                                 action: 'click',
@@ -908,7 +966,7 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
                         matchedLabel = prepared.label;
                     }
                     this.dispatchNativeKeyPress(wc, step.key ?? 'Enter');
-                    await this.sleep(fast ? 30 : 80);
+                    await delay(fast ? 30 : 80, undefined, { signal });
                     steps.push({
                         index: i,
                         op: step.op,
@@ -918,6 +976,7 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
                     });
                 } else {
                     const prepared = await this.runInteractScriptWithAutoWait(
+                        signal,
                         wc,
                         buildQaapBrowserInteractScript({
                             action: step.op,
@@ -954,9 +1013,9 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
                         await this.waitForViewReady(entry, 2500);
                     }
                     if (step.waitMs && step.waitMs > 0) {
-                        await this.sleep(Math.min(step.waitMs, MAX_WAIT_MS));
+                        await delay(Math.min(step.waitMs, MAX_WAIT_MS), undefined, { signal });
                     } else if (fast) {
-                        await this.sleep(24);
+                        await delay(24, undefined, { signal });
                     }
                     steps.push({
                         index: i,
@@ -981,6 +1040,7 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
             }
         }
 
+        signal.throwIfAborted();
         const durationMs = Date.now() - flowStartedAt;
         const recentErrors = entry.consoleEntries
             .slice(startIdx)
@@ -1067,9 +1127,14 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
     }
 
     async agentEvaluate(viewId: string, request: QaapNativeBrowserEvaluateRequest): Promise<QaapNativeBrowserEvaluateResult> {
+        return this.withAgentCommand(viewId, request.requestId, signal => this.doAgentEvaluate(viewId, request, signal));
+    }
+
+    protected async doAgentEvaluate(viewId: string, request: QaapNativeBrowserEvaluateRequest, signal: AbortSignal): Promise<QaapNativeBrowserEvaluateResult> {
         const entry = this.requireLiveView(viewId);
         const wc = entry.view.webContents;
         await this.ensureViewLoaded(entry, request.baseUrl);
+        signal.throwIfAborted();
         this.setViewAgentAura(wc, true);
         const startIdx = entry.consoleEntries.length;
         const timeoutMs = Math.min(Math.max(500, request.timeoutMs ?? 5000), 15_000);
@@ -1077,10 +1142,18 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
             buildQaapBrowserEvaluateScript(request.expression, request.awaitPromise !== false),
             true,
         ) as Promise<{ readonly ok: boolean; readonly value?: unknown; readonly truncated?: boolean; readonly error?: string }>;
+        // Pending arbitrary JS has no cooperative cancellation point. Discard its document.
+        const cancel = (): void => {
+            if (!wc.isDestroyed()) {
+                wc.reload();
+            }
+        };
+        signal.addEventListener('abort', cancel, { once: true });
         const outcome = await Promise.race([
             evalPromise,
             new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`JavaScript evaluation timed out after ${timeoutMs}ms.`)), timeoutMs)),
-        ]);
+        ]).finally(() => signal.removeEventListener('abort', cancel));
+        signal.throwIfAborted();
         if (!outcome?.ok) {
             throw new Error(outcome?.error ?? 'JavaScript evaluation failed.');
         }

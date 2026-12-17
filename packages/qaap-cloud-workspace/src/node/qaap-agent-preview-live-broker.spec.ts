@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import { QaapToolGateTokenService } from './qaap-tool-gate-token-service';
 import { EventEmitter } from 'events';
 import type { Request, Response } from '@theia/core/shared/express';
 import { QaapAgentPreviewLiveBroker } from './qaap-agent-preview-live-broker';
@@ -92,6 +93,40 @@ describe('QaapAgentPreviewLiveBroker', () => {
             request: {},
         });
         expect(outcome).to.equal(undefined);
+    });
+
+    it('revokes live and queued browser work for one task only, with no replay or stale completion', async () => {
+        const tokens = new QaapToolGateTokenService();
+        const tab = createFakeSseClient();
+        broker.attachStream('alice', tab.req as unknown as Request, tab.res as unknown as Response);
+        tokens.issueAgentMcp('stopped', 'alice', '/work', ['preview']);
+        tokens.issueAgentMcp('other', 'alice', '/work', ['preview']);
+        const stopped = tokens.previewSignal('stopped')!;
+        const flow = (signal: AbortSignal) => broker.dispatchCommand('alice', {
+            conversationId: 'conv-1', previewId: 'p', previewPath: '/qaap-preview/p/',
+            operation: 'flow', request: { steps: [{ op: 'click', target: 'Save' }] },
+        }, 5000, signal);
+        const first = flow(stopped);
+        const second = broker.dispatchCommand('alice', {
+            conversationId: 'conv-1', previewId: 'p', previewPath: '/qaap-preview/p/',
+            operation: 'interact', request: { action: 'click', text: 'Start' },
+        }, 5000, stopped);
+        const other = flow(tokens.previewSignal('other')!);
+        const ids = extractLiveEvents(tab.res.chunks).map(event => String(event.requestId));
+        tokens.revoke('stopped');
+        expect(stopped.aborted).to.equal(true);
+        expect((await first)?.ok).to.equal(false);
+        expect((await second)?.ok).to.equal(false);
+        expect((await flow(stopped))?.ok).to.equal(false);
+        const events = extractLiveEvents(tab.res.chunks);
+        expect(events).to.have.length(5);
+        expect(events.filter(event => event.kind === 'cancel').map(event => event.requestId)).to.deep.equal(ids.slice(0, 2));
+        expect(broker.submitResult('alice', { requestId: ids[0], handled: false })).to.equal(false);
+        expect(broker.submitResult('alice', { requestId: ids[2], handled: true, ok: true, result: {} })).to.equal(true);
+        expect((await other)?.ok).to.equal(true);
+        tokens.issueAgentMcp('stopped', 'alice', '/work', ['preview']);
+        expect(tokens.previewSignal('stopped')?.aborted).to.equal(false);
+        expect(stopped.aborted).to.equal(true);
     });
 
     for (const reason of ['disconnect', 'timeout']) {

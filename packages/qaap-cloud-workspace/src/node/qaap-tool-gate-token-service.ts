@@ -63,6 +63,7 @@ export type QaapToolGateAuthorizeResult =
     | { readonly ok: false; readonly reason: QaapToolGateAuthorizeFailure };
 
 interface StoredGrant extends QaapToolGateTokenGrant {
+    readonly previewLifetime?: AbortController;
     readonly expiresAt: number;
     readonly scopes: readonly QaapToolGateTokenScope[];
     readonly mcpServerName?: string;
@@ -197,9 +198,18 @@ export class QaapToolGateTokenService {
         const token = randomBytes(32).toString('hex');
         const hash = this.hash(token);
         const mcpServerName = `qaaq_${randomBytes(8).toString('hex')}`;
-        this.grants.set(hash, { taskId, owner, workspace, scopes: granted, mcpServerName, expiresAt: this.now() + QAAP_TOOL_GATE_TOKEN_MAX_AGE_MS });
+        this.grants.set(hash, {
+            taskId, owner, workspace, scopes: granted, mcpServerName, expiresAt: this.now() + QAAP_TOOL_GATE_TOKEN_MAX_AGE_MS,
+            ...(granted.includes('preview') ? { previewLifetime: new AbortController() } : {}),
+        });
         this.delegationHashByTask.set(taskId, hash);
         return { token, mcpServerName };
+    }
+
+    /** Bound to this exact grant, so cancellation cannot spill into a retry or a different task. */
+    previewSignal(taskId: string): AbortSignal | undefined {
+        const hash = this.delegationHashByTask.get(taskId);
+        return hash ? this.grants.get(hash)?.previewLifetime?.signal : undefined;
     }
 
     /** The MCP server name of the task's live delegation grant, if any. */
@@ -295,6 +305,7 @@ export class QaapToolGateTokenService {
         }
         if (grant.expiresAt <= this.now()) {
             this.grants.delete(hash);
+            grant.previewLifetime?.abort();
             if (this.tokenHashByTask.get(grant.taskId) === hash) {
                 this.tokenHashByTask.delete(grant.taskId);
             }
@@ -359,8 +370,10 @@ export class QaapToolGateTokenService {
     protected revokeDelegation(taskId: string): void {
         const hash = this.delegationHashByTask.get(taskId);
         if (hash) {
+            const lifetime = this.grants.get(hash)?.previewLifetime;
             this.grants.delete(hash);
             this.delegationHashByTask.delete(taskId);
+            lifetime?.abort();
         }
     }
 
