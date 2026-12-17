@@ -37,6 +37,7 @@ import { replaceAgentTerminalToolsPromptBlockWithCli } from '../common/qaap-agen
 import {
     appendQaapDelegationLaunchArgs,
     applyQaapAgyPreviewMcp,
+    applyQaapAgyPreviewPermissions,
     applyQaapCopilotPreviewMcp,
     applyQaapCursorPreviewMcp,
     applyQaapGeminiPreviewMcp,
@@ -1138,9 +1139,18 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                     }
                 } else if (delegation?.transport === 'antigravity-mcp-config' && delegationPlacement) {
                     const isGeminiBin = /\bgemini\b/.test(spawnCommand) && !/\bagy\b/.test(spawnCommand);
-                    const wired = isGeminiBin
+                    let wired = isGeminiBin
                         ? applyQaapGeminiPreviewMcp(childEnv, task.id, delegation, owner, delegationPlacement)
                         : (!isQaapHostedEnvironment() && applyQaapAgyPreviewMcp(childEnv, task.id, delegation, owner, delegationPlacement));
+                    if (wired && !isGeminiBin) {
+                        // Headless agy auto-denies MCP tools without an allow rule: allow this task's preview tools.
+                        const agyCommand = applyQaapAgyPreviewPermissions(spawnCommand, task.id, delegation, owner, quoteShellArg, delegationPlacement);
+                        if (agyCommand) {
+                            spawnCommand = agyCommand;
+                        } else {
+                            wired = false;
+                        }
+                    }
                     if (!wired) {
                         delegation = undefined;
                         delegationDropReason = 'antigravity-config-failed';

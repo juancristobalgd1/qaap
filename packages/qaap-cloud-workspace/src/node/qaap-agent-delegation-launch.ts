@@ -38,6 +38,8 @@ import {
 } from '../common/qaap-agent-delegation-protocol';
 import {
     QAAP_AGENT_MCP_TOOLSETS_ENV,
+    QAAP_AGENT_PREVIEW_LIFECYCLE_TOOLS,
+    QAAP_AGENT_PREVIEW_TOOLS,
     QAAP_PREVIEW_TOKEN_FILE_ENV,
     QAAP_PREVIEW_URL_ENV,
     type QaapAgentMcpToolset,
@@ -50,6 +52,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import type { QaapTaskSandbox } from './qaap-task-sandbox';
+import { maskShellQuotedText } from '../common/qaap-shell-quoted-text';
 import { resolveQaapCloudWorkspaceResource } from './qaap-cloud-workspace-resource';
 import { writeJsonAtomicSync } from './qaap-write-json-atomic';
 import {
@@ -1358,6 +1361,85 @@ function readJsonRecordSafe(filePath: string): Record<string, unknown> {
         return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
     } catch {
         return {};
+    }
+}
+
+/** Path of Antigravity CLI's own settings file (`~/.gemini/antigravity-cli/settings.json`). */
+export function resolveAntigravityCliSettingsPath(env: NodeJS.ProcessEnv = process.env): string {
+    const override = env.QAAP_ANTIGRAVITY_CLI_SETTINGS_PATH?.trim();
+    if (override) {
+        return override;
+    }
+    return path.join(env.HOME?.trim() || os.homedir(), '.gemini', 'antigravity-cli', 'settings.json');
+}
+
+/** Preview tools the shim lists for `toolsets` (same selection as `qaap-delegate-mcp.mjs`). */
+export function qaapAgyPreviewToolNames(toolsets: readonly QaapAgentMcpToolset[] | undefined): string[] {
+    const set = new Set(toolsets ?? []);
+    if (set.has('preview-dive')) {
+        return Object.keys(QAAP_AGENT_PREVIEW_TOOLS);
+    }
+    if (set.has('preview')) {
+        return Object.keys(QAAP_AGENT_PREVIEW_TOOLS).filter(name => name !== 'preview_flow');
+    }
+    if (set.has('preview-server')) {
+        return Object.keys(QAAP_AGENT_PREVIEW_LIFECYCLE_TOOLS);
+    }
+    return [];
+}
+
+function readStringArray(value: unknown): string[] {
+    return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+}
+
+/**
+ * Headless `agy -p` auto-denies MCP tools without an allow rule. Writes a per-task, session-only settings overlay
+ * (`--settings <file>`, never saved by agy) that allows exactly `mcp(<this task's server>/<preview tool>)`, and returns
+ * the command with that flag. The user's own `permissions` from the CLI settings file are copied into the overlay so
+ * they stay in force whether agy merges or replaces that key; the user's settings files are never written. The file
+ * lives in the task's delegation config dir and goes away with it. Returns `command` unchanged when there is nothing to
+ * allow or the command already passes `--settings`, and `undefined` when the file cannot be written.
+ */
+export function applyQaapAgyPreviewPermissions(
+    command: string,
+    taskId: string,
+    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'toolsets'>,
+    owner: AgentPromptOwner | undefined,
+    quote: (value: string) => string,
+    placement: Pick<QaapDelegationPlacement, 'baseDir'> = {},
+    cliSettingsPath: string = resolveAntigravityCliSettingsPath(),
+): string | undefined {
+    const tools = qaapAgyPreviewToolNames(wiring.toolsets);
+    // Detect on the unquoted text only: the prompt is on argv and may mention `agy` or `--settings`.
+    const unquoted = maskShellQuotedText(command);
+    const executable = /\b(agy|antigravity)\b/.exec(unquoted);
+    if (!tools.length || !executable || /(?:^|\s)--settings(?:[\s=]|$)/.test(unquoted)) {
+        return command;
+    }
+    try {
+        const userPermissions = readJsonRecordSafe(cliSettingsPath).permissions;
+        const base = userPermissions && typeof userPermissions === 'object' && !Array.isArray(userPermissions)
+            ? userPermissions as Record<string, unknown>
+            : {};
+        const allow = readStringArray(base.allow);
+        for (const tool of tools) {
+            const rule = `mcp(${wiring.mcpServerName}/${tool})`;
+            if (!allow.includes(rule)) {
+                allow.push(rule);
+            }
+        }
+        const settingsFile = writeQaapDelegationMcpConfigFile(
+            taskId,
+            JSON.stringify({ permissions: { ...base, allow } }),
+            owner,
+            'agy-settings.json',
+            placement.baseDir,
+        );
+        const insertAt = executable.index + executable[0].length;
+        return `${command.slice(0, insertAt)} --settings ${quote(settingsFile)}${command.slice(insertAt)}`;
+    } catch (error) {
+        console.warn(`[qaap-preview] could not write Antigravity preview permissions (${(error as NodeJS.ErrnoException)?.code ?? 'error'})`);
+        return undefined;
     }
 }
 
