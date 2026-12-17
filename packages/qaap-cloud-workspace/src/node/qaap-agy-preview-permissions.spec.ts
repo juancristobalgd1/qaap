@@ -94,7 +94,7 @@ describe('applyQaapAgyPreviewPermissions', () => {
         const executableOnly = resolveQaapAgyPreviewPermissions(`/opt/bin/agy -p ${quoteShellArg(prompt)}`, 't-agy', { mcpServerName: SERVER, toolsets: ['preview'] },
             undefined, quoteShellArg, { baseDir: tmp }, userSettings);
         expect(executableOnly.applied).to.equal(true);
-        expect(executableOnly.command).to.match(/^\/opt\/bin\/agy --settings \S+ -p '/);
+        expect(executableOnly.command).to.match(/^\/opt\/bin\/agy --settings \S+ -p ['"]/);
         const notAgy = resolveQaapAgyPreviewPermissions(`gemini -p ${quoteShellArg(prompt)}`, 't-agy', { mcpServerName: SERVER, toolsets: ['preview'] },
             undefined, quoteShellArg, { baseDir: tmp }, userSettings);
         expect(notAgy).to.deep.include({ applied: false, reason: 'no-agy-executable' });
