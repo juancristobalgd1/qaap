@@ -94,6 +94,30 @@ describe('TranscriptVirtualList follow-tail after spacer thrash', () => {
         }
     };
 
+    it('counts the gap between rows so the last row never overflows the spacer', () => {
+        const list = new TranscriptVirtualList({
+            scrollHost: host,
+            defaultItemHeight: 100,
+            renderItem: index => {
+                const row = document.createElement('div');
+                row.textContent = `row-${index}`;
+                row.getBoundingClientRect = () => ({ height: 100, width: 300, top: 0, left: 0, bottom: 100, right: 300, x: 0, y: 0, toJSON: () => ({}) });
+                return row;
+            },
+        });
+        const windowEl = host.querySelector<HTMLElement>('.theia-transcript-virtual-window')!;
+        windowEl.style.rowGap = '14px';
+        list.setItemCount(3);
+        flushRaf();
+        list.requestMeasureImmediate();
+        flushRaf();
+        flushRaf();
+        // Three 100px rows laid out with a 14px gap: the spacer reserves each row and its gap.
+        const spacer = host.querySelector<HTMLElement>('.theia-transcript-virtual-spacer')!;
+        expect(Number.parseFloat(spacer.style.height)).to.equal(3 * (100 + 14));
+        list.dispose();
+    });
+
     it('keeps following when item count grows the spacer after a clamped shrink', () => {
         const list = new TranscriptVirtualList({
             scrollHost: host,
