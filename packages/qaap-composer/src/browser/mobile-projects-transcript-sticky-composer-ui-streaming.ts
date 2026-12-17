@@ -1,6 +1,7 @@
 import type { MobileProjectsTranscriptStickyComposerUiContext } from './mobile-projects-transcript-sticky-composer-ui-context';
 // Extracted from mobile-projects-transcript-sticky-composer-ui.ts
 
+import { resolveComposerModelAfterFallback } from './qaap-composer-model-after-fallback';
 import { qaapPreviewNewVersionNotices } from '@theia/qaap-transcript/lib/browser/qaap-preview-new-version';
 import { nls } from '@theia/core/lib/common/nls';
 import { evaluateVerifyCommitReadiness, invalidateVerifyWorkspaceSnapshots } from '@theia/qaap-diff-review/lib/common/qaap-verify-commit-readiness';
@@ -221,6 +222,12 @@ export function buildTranscriptComposerActivityOptionsExtracted(ctx: MobileProje
     summary: QaapAgentConversationSummaryDTO,): StickyComposerActivityStackOptions {
     subscribeToPreviewNewVersion(ctx);
     const conv = ctx.host.transcriptLastConv?.id === summary.id ? ctx.host.transcriptLastConv : undefined;
+    const modelAfterFallback = resolveComposerModelAfterFallback(conv?.messages, ctx.host.transcriptComposerAgentModel);
+    if (modelAfterFallback) {
+        // The turn now runs on the fallback model; show it. Remount outside this options pass.
+        ctx.host.transcriptComposerAgentModel = modelAfterFallback;
+        window.setTimeout(() => ctx.remountTranscriptStickyComposer(), 0);
+    }
     const activityFiles = ctx.resolveComposerActivityFilesForStack(project, summary, conv);
     void ctx.refreshComposerActivityGitFilesIfNeeded(project, summary, conv, activityFiles);
     void ctx.refreshComposerPushCreatePrStateIfNeeded(project, summary);

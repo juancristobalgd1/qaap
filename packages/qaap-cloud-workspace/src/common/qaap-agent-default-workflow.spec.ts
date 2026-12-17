@@ -189,13 +189,20 @@ describe('buildAgentPlanningPromptBlock', () => {
 
 describe('buildAgentPlanningPromptBlock per harness', () => {
     it('names TodoWrite only for harnesses that have it', () => {
-        for (const agent of ['claude', 'qaiq', 'openclaude']) {
+        for (const agent of ['claude', 'qaiq', 'openclaude', 'opencode']) {
             expect(buildAgentPlanningPromptBlock(agent), agent).to.include('TodoWrite');
         }
+        expect(buildAgentPlanningPromptBlock('opencode')).to.include('todowrite');
+    });
+
+    it('asks for a final update of the list and to keep an earlier turn\'s list', () => {
+        const block = buildAgentPlanningPromptBlock('opencode');
+        expect(block).to.include('Before your final message, update the list one last time');
+        expect(block).to.include('If an earlier turn left a list, update that list');
     });
 
     it('gives Pi and other harnesses a neutral checklist instead of TodoWrite', () => {
-        for (const agent of ['pi', 'codex', 'opencode', 'cursor']) {
+        for (const agent of ['pi', 'codex', 'cursor']) {
             const block = buildAgentPlanningPromptBlock(agent);
             expect(block, agent).to.include('[QAAP planning]');
             expect(block, agent).to.not.include('TodoWrite');

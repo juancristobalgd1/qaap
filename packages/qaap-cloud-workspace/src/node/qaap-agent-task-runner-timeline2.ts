@@ -18,6 +18,7 @@ import {
     resolveOpencodeSilentStartTimeoutMs,
     startOpencodeSilentStartWatch,
 } from './qaap-opencode-silent-start-watch';
+import { agentProcessRunsCommand, listProcesses, resolveOpencodeMidTurnStallMs, startOpencodeMidTurnStallWatch } from './qaap-opencode-mid-turn-stall-watch';
 import {
     opencodeGatePluginSeeded,
     resolveOpencodeArmTimeoutMs,
@@ -1662,6 +1663,34 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                 },
             })
             : undefined;
+        // The same free model can also go quiet in the middle of a turn, after it already answered: cut that too once
+        // nothing comes for QAAP_OPENCODE_MID_TURN_STALL_MS and no command is running, so the next free model takes over
+        // instead of the turn sitting until the runner's no-output timer pauses it.
+        const midTurnStallMs = silentStartTimeoutMs !== undefined
+            ? resolveOpencodeMidTurnStallMs(childEnv ?? process.env)
+            : undefined;
+        const opencodeMidTurnStallWatch = midTurnStallMs !== undefined && child.pid !== undefined
+            ? startOpencodeMidTurnStallWatch({
+                timeoutMs: midTurnStallMs,
+                isRunning: () => ctx.tasks.get(task.id)?.state === 'running',
+                isWaitingForUser: () => !!ctx.pendingQaiqControlRequests.get(task.id)?.length,
+                runsCommand: async silentForSeconds => {
+                    const processes = await listProcesses();
+                    return processes && child.pid !== undefined ? agentProcessRunsCommand(child.pid, processes, silentForSeconds) : undefined;
+                },
+                onStalled: () => {
+                    // Same line and settle as the silent-start cut: the fallback reads it as "the free model did not answer".
+                    logStream.write(formatOpencodeSilentStartLogLine(midTurnStallMs), () => {
+                        if (ctx.tasks.get(task.id)?.state !== 'running') {
+                            return;
+                        }
+                        clearIdleTimer();
+                        ctx.killAgentProcessTree(child);
+                        ctx.finishTask(task.id, 'failed', 1);
+                    });
+                },
+            })
+            : undefined;
         // Every harness but OpenCode (which keeps its watchers below): a sign-in, quota or model error that the CLI prints
         // while it keeps running ends the turn at once, instead of after the CLI's own exit or the idle timeout.
         const agentFatalStreamErrorWatchers = requestedAdapter.spawnQuirks.watchesFatalStderr
@@ -1686,6 +1715,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
             }
             firstStepMetrics?.push(chunkText, Date.now());
             opencodeSilentStartWatch?.pushStdout(chunkText);
+            opencodeMidTurnStallWatch?.pushStdout(chunkText);
             if (finalResultWatcher && !exitAfterResultTimer) {
                 const finalResult = finalResultWatcher.push(chunkText);
                 if (finalResult) {
@@ -1830,6 +1860,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
         const settleProcessClose = (exitCode: number | null): void => {
             clearTimeout(exitAfterResultTimer);
             opencodeSilentStartWatch?.stop();
+            opencodeMidTurnStallWatch?.stop();
             // The turn's usage from its final result line, kept on the task: the conversation settle copies it to the turn verdict.
             // Only with delegation on (its cost totals read it): with the flag off the persisted task is unchanged.
             const turnUsage = isQaapAgentDelegationEnabled(process.env)

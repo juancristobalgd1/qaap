@@ -273,12 +273,16 @@ export function createTranscriptStreamMetaExtracted(ctx: MobileProjectsTranscrip
             // Same clock as the "Starting the agent" label: never moves back on a relaunch.
             const elapsedMs = turnElapsedAnchor.resolveElapsedMs(conv.id, turnStart, true) ?? 0;
             const parts = [formatTranscriptStreamElapsed(elapsedMs)];
-            // Keep the token meter visible for the whole stream (incl. ~0).
+            // Keep the token meter visible for the whole stream.
             // Output estimate of the in-flight turn, labelled so it is not confused with the
             // provider context total shown by the context ring.
-            const outputTokens = formatTranscriptStreamOutputTokens(resolveTranscriptTurnStreamChars(
+            const streamChars = resolveTranscriptTurnStreamChars(
                 ctx.host.transcriptLastConv?.id === conv.id ? ctx.host.transcriptLastConv.messages : conv.messages,
-            ));
+            );
+            // Nothing streamed yet: say so rather than "~0 output tokens", which reads as a hang.
+            const outputTokens = streamChars > 0
+                ? formatTranscriptStreamOutputTokens(streamChars)
+                : nls.localize('qaap/transcript/liveStatusWaitingForModel', 'waiting for the model');
             if (outputTokens) {
                 parts.push(outputTokens);
             }
