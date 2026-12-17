@@ -936,6 +936,11 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
         console.warn(formatTaskStartLog('spawn', task.id)); // [qaap-task-start] every process start (create, drain, retry, resume)
         fs.mkdirSync(path.dirname(ctx.logPath(task.id)), { recursive: true });
         const logStream = fs.createWriteStream(ctx.logPath(task.id), { flags: 'w' });
+        // The task log is best effort: a log folder removed under a running task (cleanup, disk full) must not
+        // surface as an uncaught stream error that takes the backend down.
+        logStream.on('error', error => {
+            console.warn(`[qaap-task-log] task=${task.id} log write failed: ${error instanceof Error ? error.message : String(error)}`);
+        });
         const stdinPromptEntry = ctx.stdinPrompts.get(task.id);
         const stdinPrompt = typeof stdinPromptEntry === 'string'
             ? { text: stdinPromptEntry, mode: 'qaiq-stdio' }
