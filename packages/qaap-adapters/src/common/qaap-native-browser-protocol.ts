@@ -71,6 +71,9 @@ export interface QaapNativeBrowserSnapshotRequest {
     readonly screenshot?: boolean;
     readonly fullPage?: boolean;
     readonly viewport?: 'desktop' | 'mobile';
+    /** Exact viewport width in CSS pixels (with `height`); the native view keeps its pane size and reports it. */
+    readonly width?: number;
+    readonly height?: number;
     readonly waitMs?: number;
     readonly httpStatus?: number;
 }
@@ -83,6 +86,9 @@ export interface QaapNativeBrowserNavigateRequest {
     readonly back?: boolean;
     readonly forward?: boolean;
     readonly viewport?: 'desktop' | 'mobile';
+    /** Exact viewport width in CSS pixels (with `height`); the native view keeps its pane size and reports it. */
+    readonly width?: number;
+    readonly height?: number;
     readonly waitMs?: number;
     readonly screenshot?: boolean;
     readonly httpStatus?: number;
@@ -105,6 +111,9 @@ export interface QaapNativeBrowserInteractRequest {
     readonly waitMs?: number;
     readonly screenshot?: boolean;
     readonly viewport?: 'desktop' | 'mobile';
+    /** Exact viewport width in CSS pixels (with `height`); the native view keeps its pane size and reports it. */
+    readonly width?: number;
+    readonly height?: number;
     readonly httpStatus?: number;
 }
 
@@ -135,6 +144,9 @@ export interface QaapNativeBrowserFlowRequest {
     readonly includeSnapshot?: boolean;
     readonly screenshot?: boolean;
     readonly viewport?: 'desktop' | 'mobile';
+    /** Exact viewport width in CSS pixels (with `height`); the native view keeps its pane size and reports it. */
+    readonly width?: number;
+    readonly height?: number;
     readonly httpStatus?: number;
 }
 
@@ -273,4 +285,22 @@ export function sanitizeQaapNativeBrowserBounds(bounds: QaapNativeBrowserBounds)
     const width = Number.isFinite(bounds.width) ? Math.max(0, Math.round(bounds.width)) : 0;
     const height = Number.isFinite(bounds.height) ? Math.max(0, Math.round(bounds.height)) : 0;
     return { x, y, width, height };
+}
+
+/**
+ * The native preview is the user's visible pane, so an agent call never resizes it. When the call asked for an exact
+ * `width` x `height` that differs from the pane, returns a sentence for the snapshot summary; otherwise `undefined`.
+ */
+export function describeQaapNativeBrowserViewportMismatch(
+    requested: { readonly width?: number; readonly height?: number },
+    pane: { readonly width: number; readonly height: number },
+): string | undefined {
+    if (requested.width === undefined || requested.height === undefined) {
+        return undefined;
+    }
+    if (pane.width <= 0 || pane.height <= 0 || (requested.width === pane.width && requested.height === pane.height)) {
+        return undefined;
+    }
+    return `Requested viewport ${requested.width}x${requested.height}, but the desktop preview pane is ${pane.width}x${pane.height}`
+        + ' and is not resized for agent calls.';
 }

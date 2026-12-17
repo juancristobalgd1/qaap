@@ -5,6 +5,7 @@
 
 import { expect } from 'chai';
 import {
+    describeQaapNativeBrowserViewportMismatch,
     isAllowedQaapNativeBrowserUrl,
     sanitizeQaapNativeBrowserBounds,
 } from './qaap-native-browser-protocol';
@@ -39,5 +40,13 @@ describe('qaap-native-browser-protocol', () => {
             width: 0,
             height: 0,
         });
+    });
+
+    it('reports an exact requested size that the visible native pane does not match', () => {
+        expect(describeQaapNativeBrowserViewportMismatch({}, { width: 800, height: 600 })).to.equal(undefined);
+        expect(describeQaapNativeBrowserViewportMismatch({ width: 516, height: 601 }, { width: 516, height: 601 })).to.equal(undefined);
+        expect(describeQaapNativeBrowserViewportMismatch({ width: 516, height: 601 }, { width: 0, height: 0 })).to.equal(undefined);
+        expect(describeQaapNativeBrowserViewportMismatch({ width: 516, height: 601 }, { width: 800, height: 600 }))
+            .to.equal('Requested viewport 516x601, but the desktop preview pane is 800x600 and is not resized for agent calls.');
     });
 });

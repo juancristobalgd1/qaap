@@ -4,7 +4,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import { buildAnnotateChatAttachArgs } from './qaap-preview-annotation-context';
+import { buildAnnotateChatAttachArgs, formatPreviewFeedbackVerifySizeHint } from './qaap-preview-annotation-context';
 import type { PreviewAnnotation } from './qaap-preview-annotation-types';
 
 function annotation(partial: Partial<PreviewAnnotation> & Pick<PreviewAnnotation, 'id' | 'comment'>): PreviewAnnotation {
@@ -84,5 +84,21 @@ describe('qaap-preview-annotation-context', () => {
         expect(args?.contextBody).to.contain('- Selector: button.primary');
         expect(args?.contextBody).to.contain('- Route: /home');
         expect(args?.contextBody).to.contain('Probar vista 3D');
+    });
+
+    it('tells the agent how to verify at the annotated size, right after the viewport line', () => {
+        const confirmed = [annotation({ id: 'a1', comment: 'Fix overlap', viewport: { mode: 'desktop', width: 516, height: 601 } })];
+        const lines = buildAnnotateChatAttachArgs(confirmed, '/home', 'desktop')!.contextBody.split('\n');
+        const viewportIndex = lines.indexOf('- Viewport: desktop 516x601');
+        expect(viewportIndex).to.be.greaterThan(-1);
+        expect(lines[viewportIndex + 1]).to.equal('- Verify at this size: pass width=516 height=601 to the preview tools.');
+    });
+
+    it('keeps mobile emulation in the verify hint and clamps the size into the tool range', () => {
+        expect(formatPreviewFeedbackVerifySizeHint({ mode: 'mobile', width: 390, height: 844 }))
+            .to.equal('- Verify at this size: pass viewport=mobile width=390 height=844 to the preview tools.');
+        expect(formatPreviewFeedbackVerifySizeHint({ mode: 'desktop', width: 120.6, height: 5000 }))
+            .to.equal('- Verify at this size: pass width=240 height=2160 to the preview tools.');
+        expect(formatPreviewFeedbackVerifySizeHint({ mode: 'desktop', width: 0, height: 600 })).to.equal(undefined);
     });
 });

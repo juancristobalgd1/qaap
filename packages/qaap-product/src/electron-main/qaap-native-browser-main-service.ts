@@ -10,6 +10,7 @@ import type { ElectronMainApplicationContribution } from '@theia/core/lib/electr
 import {
     isAllowedQaapNativeBrowserUrl,
     QAAP_NATIVE_BROWSER_MIN_VISIBLE_PX,
+    describeQaapNativeBrowserViewportMismatch,
     sanitizeQaapNativeBrowserBounds,
     type QaapNativeBrowserBounds,
     type QaapNativeBrowserClient,
@@ -572,7 +573,12 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
 
     protected async readViewSnapshot(
         entry: ManagedNativeBrowserView,
-        options: { readonly httpStatus?: number; readonly screenshot?: boolean; readonly issueStartIndex?: number },
+        options: {
+            readonly httpStatus?: number;
+            readonly screenshot?: boolean;
+            readonly issueStartIndex?: number;
+            readonly requestedSize?: { readonly width?: number; readonly height?: number };
+        },
     ): Promise<QaapNativeBrowserSnapshotResult> {
         const wc = entry.view.webContents;
         const pageData = await wc.executeJavaScript(buildQaapBrowserPageReadScript(), true)
@@ -611,13 +617,16 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
         const summary = recentErrors.length > 0
             ? `Page loaded at ${currentUrl} with ${recentErrors.length} runtime/network error(s).`
             : `Page rendered at ${currentUrl}.`;
+        const sizeMismatch = options.requestedSize
+            ? describeQaapNativeBrowserViewportMismatch(options.requestedSize, entry.bounds)
+            : undefined;
 
         return {
             url: currentUrl,
             ...(options.httpStatus !== undefined ? { httpStatus: options.httpStatus } : {}),
             ...(pageData?.title ? { title: pageData.title } : {}),
             readiness,
-            summary,
+            summary: sizeMismatch ? `${summary} ${sizeMismatch}` : summary,
             issues: recentErrors,
             text: boundQaapBrowserSnapshotText(pageData?.text ?? ''),
             ...(Array.isArray(pageData?.elements) && pageData.elements.length > 0 ? { elements: pageData.elements } : {}),
@@ -698,6 +707,7 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
             httpStatus: request.httpStatus,
             screenshot: request.screenshot,
             issueStartIndex: startIdx,
+            requestedSize: request,
         });
     }
 
@@ -744,6 +754,7 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
             httpStatus: request.httpStatus,
             screenshot: request.screenshot,
             issueStartIndex: startIdx,
+            requestedSize: request,
         });
     }
 
@@ -790,6 +801,7 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
                 httpStatus: request.httpStatus,
                 screenshot: request.screenshot,
                 issueStartIndex: startIdx,
+                requestedSize: request,
             });
         }
 
@@ -854,6 +866,7 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
             httpStatus: request.httpStatus,
             screenshot: request.screenshot,
             issueStartIndex: startIdx,
+            requestedSize: request,
         });
     }
 
@@ -1073,6 +1086,7 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
                 httpStatus: request.httpStatus,
                 screenshot: request.screenshot,
                 issueStartIndex: startIdx,
+                requestedSize: request,
             });
             currentUrl = snapshot.url;
             title = snapshot.title ?? title;
