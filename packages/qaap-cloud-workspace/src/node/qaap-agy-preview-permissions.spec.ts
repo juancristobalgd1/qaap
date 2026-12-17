@@ -88,7 +88,8 @@ describe('applyQaapAgyPreviewPermissions', () => {
         const outcome = resolveQaapAgyPreviewPermissions(command, 't-agy', { mcpServerName: SERVER, toolsets: ['preview-dive'] },
             undefined, quoteShellArg, { baseDir: tmp }, userSettings);
         expect(outcome.applied).to.equal(true);
-        expect(outcome.command).to.match(/^agy --settings \S+ -p '/);
+        // The settings path and prompt use the platform's shell quoting (single quotes on POSIX, double on Windows).
+        expect(outcome.command).to.match(/^agy --settings \S+ -p ['"]/);
         expect(outcome.command!.endsWith(`-p ${quoteShellArg(prompt)} --model gemini-4-carbon-low`), 'the prompt is untouched').to.equal(true);
         const executableOnly = resolveQaapAgyPreviewPermissions(`/opt/bin/agy -p ${quoteShellArg(prompt)}`, 't-agy', { mcpServerName: SERVER, toolsets: ['preview'] },
             undefined, quoteShellArg, { baseDir: tmp }, userSettings);

@@ -47,7 +47,9 @@ async function marketplaceRepository(
     return { sha: SHA_1, files, archive: await makeTarball(entries) };
 }
 
-describe('QaapInstalledPluginsReader', () => {
+describe('QaapInstalledPluginsReader', function (): void {
+    // Real plugin folders on disk: cold Windows runners need more than mocha's 2 s default.
+    this.timeout(10_000);
     let dir: string;
     let previousFlag: string | undefined;
     let previousConfigRoot: string | undefined;
