@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import * as crypto from 'crypto';
+import * as fs from 'fs';
 import * as path from 'path';
 import { nls } from '@theia/core/lib/common/nls';
 import { findQaapPackageFile } from '@theia/qaap-shared-core/lib/node/qaap-package-file';
@@ -129,10 +131,32 @@ export function listBuiltinBrowserPlugins(
 
 const BUILTIN_ICON_NAMES = new Set<string>([QAAP_BROWSER_PLUGIN_NAME, QAAP_DIVE_PLUGIN_NAME]);
 
+const builtinIconVersions = new Map<string, string>();
+
+/**
+ * Short content hash of a built-in icon, added to its URL: the icon route allows a day of browser caching, so a new
+ * logo (same file name) would otherwise keep showing the old one until the cache expired.
+ */
+function builtinIconVersion(name: string): string | undefined {
+    if (!builtinIconVersions.has(name)) {
+        const file = browserPluginIconFile(name);
+        let version = '';
+        try {
+            version = file ? crypto.createHash('sha1').update(fs.readFileSync(file)).digest('hex').slice(0, 10) : '';
+        } catch {
+            version = '';
+        }
+        builtinIconVersions.set(name, version);
+    }
+    return builtinIconVersions.get(name) || undefined;
+}
+
 export function browserPluginIconUrl(name: string): string | undefined {
-    return BUILTIN_ICON_NAMES.has(name)
-        ? `${QAAP_PLUGINS_API_PATH}/icons/${QAAP_BUILTIN_MARKETPLACE}/${name}.png`
-        : undefined;
+    if (!BUILTIN_ICON_NAMES.has(name)) {
+        return undefined;
+    }
+    const version = builtinIconVersion(name);
+    return `${QAAP_PLUGINS_API_PATH}/icons/${QAAP_BUILTIN_MARKETPLACE}/${name}.png${version ? `?v=${version}` : ''}`;
 }
 
 export function browserPluginIconFile(name: string): string | undefined {

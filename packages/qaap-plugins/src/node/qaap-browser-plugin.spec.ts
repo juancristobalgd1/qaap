@@ -77,7 +77,8 @@ describe('bundled Qaaq Browser plugin', () => {
         expect(browser?.bundled).to.equal(true);
         expect(browser?.enabled).to.equal(true);
         expect(browser?.marketplace).to.equal(QAAP_BUILTIN_MARKETPLACE);
-        expect(browser?.iconUrl).to.equal(`${QAAP_PLUGINS_API_PATH}/icons/${QAAP_BUILTIN_MARKETPLACE}/${QAAP_BROWSER_PLUGIN_NAME}.png`);
+        // Versioned by content hash so a new logo is not hidden by the day-long browser cache of the icon route.
+        expect(browser?.iconUrl).to.match(new RegExp(`^${QAAP_PLUGINS_API_PATH}/icons/${QAAP_BUILTIN_MARKETPLACE}/${QAAP_BROWSER_PLUGIN_NAME}\\.png\\?v=[0-9a-f]{10}$`));
         const iconFile = findQaapPluginIcon(QAAP_BROWSER_PLUGIN_NAME, QAAP_BUILTIN_MARKETPLACE);
         expect(iconFile).to.be.a('string');
         expect(fs.existsSync(iconFile!)).to.equal(true);
@@ -155,7 +156,7 @@ describe('bundled Qaaq Browser plugin', () => {
         expect(dive).to.not.equal(undefined);
         expect(dive?.bundled).to.equal(true);
         expect(dive?.enabled).to.equal(false);
-        expect(dive?.iconUrl).to.equal(`${QAAP_PLUGINS_API_PATH}/icons/${QAAP_BUILTIN_MARKETPLACE}/${QAAP_DIVE_PLUGIN_NAME}.png`);
+        expect(dive?.iconUrl).to.match(new RegExp(`^${QAAP_PLUGINS_API_PATH}/icons/${QAAP_BUILTIN_MARKETPLACE}/${QAAP_DIVE_PLUGIN_NAME}\\.png\\?v=[0-9a-f]{10}$`));
         const iconFile = findQaapPluginIcon(QAAP_DIVE_PLUGIN_NAME, QAAP_BUILTIN_MARKETPLACE);
         expect(iconFile).to.be.a('string');
         expect(fs.existsSync(iconFile!)).to.equal(true);
