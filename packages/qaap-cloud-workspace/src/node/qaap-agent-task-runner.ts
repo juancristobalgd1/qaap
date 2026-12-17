@@ -88,8 +88,17 @@ import { QaapWorkHubRoutineStore } from './qaap-work-hub-routine-store';
 import { QaapAgentTerminalService } from './qaap-agent-terminal-service';
 
 /** Task fields the delegation wiring reads. */
-type QaapAgentDelegationTaskFields = Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'cwd' | 'agentId' | 'command' | 'delegationRole' | 'readOnlyWorkspace' | 'startedByPerson'>;
+type QaapAgentDelegationTaskFields = Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'cwd' | 'agentId' | 'command' | 'delegationRole' | 'readOnlyWorkspace' | 'startedByPerson' | 'agentToolPlan'>;
 import { resolveQaapHarnessCapabilities } from '@theia/qaap-shared-core/lib/common/qaap-harness-capabilities';
+import {
+    hasCustomAnthropicBaseUrl,
+    isQaapAgentToolsOnDemandEnabled,
+    isQaapClaudeToolSearchEnabled,
+    isQaapMcpServerNamePerConversationEnabled,
+    QaapAgentToolPlanner,
+    resolveQaapAgentHotToolsets,
+    type QaapAgentToolPlan,
+} from '../common/qaap-agent-tool-plan';
 import { QaapProjectFolderTrustStore, resolveProjectFolderTrustRoot } from './qaap-project-folder-trust-store';
 import { QaapHostedWorktreeRegistry } from '@theia/qaap-shared-core/lib/node/qaap-hosted-worktree-registry';
 import { QaapBackendLifecycle } from '@theia/qaap-shared-core/lib/node/qaap-backend-lifecycle';
@@ -1656,8 +1665,8 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
     }
 
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
-    public buildAgentCommand(prompt: string, agentId: string | undefined, autoApprove: boolean, agentModel?: QaapCreateAgentTaskQaiqModel, cwd?: string, contextPreamble?: string, interactionModeId?: string, approvalPolicyId?: string, toolApprovalRules?: QaapCreateAgentTaskRequest['toolApprovalRules'], userQuery?: string, readOnlyWorkspace?: boolean, ownerLogin?: string, effort?: QaapAgentEffortLevel, interactiveQuestions?: boolean, precomputedGitStatus?: string,): QaapAgentCommandBuildResult {
-        return buildAgentCommandExtracted(this, prompt, agentId, autoApprove, agentModel, cwd, contextPreamble, interactionModeId, approvalPolicyId, toolApprovalRules, userQuery, readOnlyWorkspace, ownerLogin, effort, interactiveQuestions, precomputedGitStatus);
+    public buildAgentCommand(prompt: string, agentId: string | undefined, autoApprove: boolean, agentModel?: QaapCreateAgentTaskQaiqModel, cwd?: string, contextPreamble?: string, interactionModeId?: string, approvalPolicyId?: string, toolApprovalRules?: QaapCreateAgentTaskRequest['toolApprovalRules'], userQuery?: string, readOnlyWorkspace?: boolean, ownerLogin?: string, effort?: QaapAgentEffortLevel, interactiveQuestions?: boolean, precomputedGitStatus?: string, toolPlan?: QaapAgentToolPlan,): QaapAgentCommandBuildResult {
+        return buildAgentCommandExtracted(this, prompt, agentId, autoApprove, agentModel, cwd, contextPreamble, interactionModeId, approvalPolicyId, toolApprovalRules, userQuery, readOnlyWorkspace, ownerLogin, effort, interactiveQuestions, precomputedGitStatus, toolPlan);
     }
 
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
@@ -2763,7 +2772,10 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         const scopes = toolsets.map(toolset => toolset === 'user'
             ? 'mcp' as const
             : (toolset === 'preview-server' || toolset === 'preview-dive') ? 'preview' as const : toolset);
-        const issued = origin ? this.toolGateTokens.issueAgentMcp(task.id, task.ownerLogin, task.cwd, scopes, 0) : undefined;
+        const issued = origin ? this.toolGateTokens.issueAgentMcp(
+            task.id, task.ownerLogin, task.cwd, scopes, 0,
+            transport === 'antigravity-mcp-config' ? {} : this.stableMcpServerNameOptions(task),
+        ) : undefined;
         if (!origin || !issued) {
             return skip(origin ? 'no-token-issued' : 'no-reachable-origin');
         }
@@ -2776,8 +2788,16 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
             // A wait may block for minutes; keep Claude Code's MCP tool-call timeout above it.
             env.MCP_TOOL_TIMEOUT = String(QAAP_DELEGATION_MCP_TOOL_TIMEOUT_MS);
         }
-        // `toolsets` is omitted for a delegation-only turn so its shim config stays exactly as before.
-        const wiringToolsets = toolsets.includes('preview') || toolsets.includes('preview-dive') || toolsets.includes('preview-server') || toolsets.includes('office') || toolsets.includes('terminal') || toolsets.includes('user') || toolsets.includes('automations') ? { toolsets } : {};
+        // On-demand tools: the plan the prompt was built with decides which granted toolsets the shim lists in full; the
+        // rest stay reachable through its catalog. The grant (token scopes above) is the same either way.
+        const hotToolsets = resolveQaapAgentHotToolsets(toolsets, task.agentToolPlan);
+        if (transport === 'claude-mcp-config' && this.claudeToolSearchApplies(task, env)) {
+            // Claude Code defers MCP tool schemas behind its own Tool Search (same tools, loaded when it needs them).
+            env.ENABLE_TOOL_SEARCH = 'true';
+        }
+        // `toolsets` is omitted for a delegation-only turn so its shim config stays exactly as before (unless the catalog
+        // needs it: an on-demand turn whose only toolset is cold).
+        const wiringToolsets = hotToolsets || toolsets.includes('preview') || toolsets.includes('preview-dive') || toolsets.includes('preview-server') || toolsets.includes('office') || toolsets.includes('terminal') || toolsets.includes('user') || toolsets.includes('automations') ? { toolsets } : {};
         const userMcpGuidance = wantsUser ? this.userMcpAgent?.guidance(task.id) : undefined;
         const externalBrowserMcp = wantsPreview ? this.browserDrivers?.resolveExternalMcpServer(task.ownerLogin) : undefined;
         return {
@@ -2786,6 +2806,8 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
             url: origin,
             token: issued.token,
             ...wiringToolsets,
+            ...(hotToolsets ? { hotToolsets } : {}),
+            ...(task.agentToolPlan ? { toolPlan: task.agentToolPlan } : {}),
             ...(userMcpGuidance ? { userMcpGuidance } : {}),
             ...(externalBrowserMcp ? { externalMcpServers: [externalBrowserMcp] } : {}),
         };
@@ -3012,6 +3034,130 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
             return 'cli';
         }
         return QaapAgentTaskRunner.PREVIEW_TOOL_TRANSPORTS.has(transport) ? 'mcp' : 'cli';
+    }
+
+    /**
+     * Flag `QAAP_MCP_SERVER_NAME_PER_CONVERSATION`: a top-level conversation turn's Qaap MCP server keeps one name for
+     * the whole conversation (an HMAC, see {@link QaapToolGateTokenService.issueAgentMcp}), so harness prompt caches
+     * survive across turns. Delegated children and turns without a conversation keep a random name per turn.
+     *
+     * Why this is safe: the name is not a credential. Every call still needs the turn's own token (per turn, scoped,
+     * revoked when the turn ends or the next one is issued). The name only scopes the gate's auto-allow of Qaap's closed
+     * list of tool names; a server that reused it could only be one the harness itself starts (a project MCP config),
+     * which already runs code of its own without any tool call, and it cannot reach a Qaap endpoint without the token.
+     * The name stays unguessable (keyed HMAC with a per-process secret), is never shared across owners or
+     * conversations, and changes when the backend restarts.
+     */
+    protected stableMcpServerNameOptions(task: QaapAgentDelegationTaskFields): { readonly stableNameKey?: string } {
+        if (!isQaapMcpServerNamePerConversationEnabled(process.env) || task.delegationRole === 'child') {
+            return {};
+        }
+        const conversationId = this.conversationIdForTask?.(task.id);
+        return conversationId ? { stableNameKey: `${task.ownerLogin ?? ''}\0${conversationId}` } : {};
+    }
+
+    /**
+     * On-demand tools (`QAAP_AGENT_TOOLS_ON_DEMAND`): the turn's hot/cold plan from what the runner knows at turn start
+     * (see {@link QaapAgentToolPlanner}). Undefined when the flag is off, for delegated children (their toolsets are already
+     * narrow) and for a turn whose harness has no MCP transport. Never throws: any error means "no plan" (all hot).
+     * @internal Used by the extracted qaap-agent-task-runner-* modules.
+     */
+    planAgentTools(
+        task: QaapAgentTask,
+        request: Pick<QaapCreateAgentTaskRequest, 'agent' | 'userQuery' | 'pluginIds' | 'attachmentPromptLines'>,
+        prompt: string,
+    ): QaapAgentToolPlan | undefined {
+        if (!isQaapAgentToolsOnDemandEnabled(process.env) || task.delegationRole === 'child') {
+            return undefined;
+        }
+        try {
+            const agentId = this.resolveAgentId(prompt, request.agent, task.ownerLogin);
+            const capabilities = resolveQaapRuntimeHarnessCapabilities(agentId);
+            const transport = capabilities.previewMcp ?? capabilities.delegateMcp;
+            // Direct agy shares a config file across turns and grants permissions by concrete
+            // tool name. Keep the per-task names and original tools until it supports scoped dispatch.
+            if (!transport || transport === 'antigravity-mcp-config' || !QaapAgentTaskRunner.PREVIEW_TOOL_TRANSPORTS.has(transport)) {
+                return undefined;
+            }
+            const conversationId = this.conversationIdForTask?.(task.id);
+            return this.agentToolPlanner().plan({
+                userQuery: request.userQuery,
+                previewActive: this.reservedDevPreviewPort(task) !== undefined,
+                previewEntryPoint: QaapAgentTaskRunner.workspaceLooksPreviewable(task.cwd),
+                terminalsOpen: this.agentTerminalService?.hasLiveTerminal(task.ownerLogin, task.cwd) === true,
+                officeDocument: (request.attachmentPromptLines ?? []).some(line => /\.(?:pdf|docx?|xlsx?|pptx?)\b/i.test(line))
+                    || (request.pluginIds ?? []).some(id => /office|pdf|document|spreadsheet|presentation/i.test(id)),
+                delegatedBefore: conversationId !== undefined && this.conversationDelegated(conversationId),
+                nativeToolSearch: this.claudeToolSearchApplies({ ...task, agentId }, process.env),
+            });
+        } catch (error) {
+            console.warn(`[qaap-tools] on-demand plan skipped: ${error instanceof Error ? error.message : String(error)}`);
+            return undefined;
+        }
+    }
+
+    /** The planner behind {@link planAgentTools}; a product variant may override it. */
+    protected agentToolPlanner(): QaapAgentToolPlanner {
+        return QaapAgentToolPlanner.shared;
+    }
+
+    /** True when a child task of a turn of `conversationId` exists (it delegated before). */
+    protected conversationDelegated(conversationId: string): boolean {
+        for (const candidate of this.tasks.values()) {
+            if (candidate.delegationRole === 'child' && candidate.parentId && this.conversationIdForTask?.(candidate.parentId) === conversationId) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * A cheap, synchronous "could this workspace run a web preview" check for the on-demand plan: a Qaap launch plan,
+     * a package.json with a dev/start/serve/develop/preview script or a web framework dependency, a root index.html, or
+     * a Django manage.py. Any read error counts as "yes" (hot), never as "no".
+     */
+    static workspaceLooksPreviewable(cwd: string): boolean {
+        try {
+            if (fs.existsSync(path.join(cwd, '.qaap', 'preview.json')) || fs.existsSync(path.join(cwd, 'index.html'))
+                || fs.existsSync(path.join(cwd, 'manage.py'))) {
+                return true;
+            }
+            const packageJsonPath = path.join(cwd, 'package.json');
+            if (!fs.existsSync(packageJsonPath)) {
+                return false;
+            }
+            const pkg = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8')) as {
+                readonly scripts?: Record<string, unknown>;
+                readonly dependencies?: Record<string, unknown>;
+                readonly devDependencies?: Record<string, unknown>;
+            };
+            const scripts = Object.keys(pkg.scripts ?? {});
+            if (scripts.some(name => /^(?:dev|start|serve|develop|preview)(?::|$)/.test(name))) {
+                return true;
+            }
+            const deps = [...Object.keys(pkg.dependencies ?? {}), ...Object.keys(pkg.devDependencies ?? {})];
+            return deps.some(name => /^(?:react|react-dom|vue|svelte|next|nuxt|vite|astro|@angular\/core|solid-js|express|fastify|koa|hono)$/.test(name));
+        } catch {
+            return true;
+        }
+    }
+
+    /**
+     * Whether a Claude Code turn should defer MCP tool schemas behind Claude Code's native Tool Search
+     * (`ENABLE_TOOL_SEARCH=true`): flag `QAAP_CLAUDE_TOOL_SEARCH` on, the `claude` harness itself (not OpenClaude / QAIQ,
+     * which run against custom endpoints), no custom `ANTHROPIC_BASE_URL` (a proxy may not support deferred tools), and
+     * no `ENABLE_TOOL_SEARCH` the owner already set (theirs wins).
+     * @internal Used by the extracted qaap-agent-task-runner-* modules.
+     */
+    claudeToolSearchApplies(task: Pick<QaapAgentTask, 'agentId'> & Partial<Pick<QaapAgentTask, 'command'>>, env: NodeJS.ProcessEnv): boolean {
+        if (!isQaapClaudeToolSearchEnabled(process.env) || env.ENABLE_TOOL_SEARCH !== undefined) {
+            return false;
+        }
+        const agentId = (task.agentId ?? '').trim().toLowerCase();
+        if (agentId !== 'claude') {
+            return false;
+        }
+        return !hasCustomAnthropicBaseUrl(env);
     }
 
     /**

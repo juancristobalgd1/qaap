@@ -32,6 +32,7 @@ import type { QaapAgentMessageSegment } from './qaap-qaiq-stream';
 import type { QaapAgentContextUsage } from './qaap-agent-context-usage';
 import { QaapQaiqStreamAccumulator } from './qaap-qaiq-stream';
 import { isQaapAcpBridgeLog, QaapAcpSniffingStreamAccumulator } from './qaap-acp-bridge-stream';
+import { unwrapQaapDispatchedToolRecord } from './qaap-agent-mcp-catalog-protocol';
 import {
     mergeStreamTraceEvents,
     segmentsToTraceEvents,
@@ -80,8 +81,86 @@ export function createAgentStreamAccumulator(agentId: string | undefined): QaapA
     return undefined;
 }
 
+/**
+ * Display only: tool segments of an on-demand `qaaq_call` shown as the Qaap tool they ran
+ * ({@link unwrapQaapDispatchedToolRecord}). Returns `segments` itself when nothing changed.
+ */
+export function unwrapQaapDispatchedToolSegments<T extends readonly QaapAgentMessageSegment[]>(segments: T): T | QaapAgentMessageSegment[] {
+    let changed = false;
+    const out = segments.map(segment => {
+        if (segment.type !== 'tool' || !segment.finished) {
+            return segment;
+        }
+        const next = unwrapQaapDispatchedToolRecord(segment);
+        changed = changed || next !== segment;
+        return next;
+    });
+    return changed ? out : segments;
+}
+
+/** {@link unwrapQaapDispatchedToolSegments} for trace events (`tool_call` once it is no longer running). */
+export function unwrapQaapDispatchedTraceEvents<T extends readonly QaapTranscriptTraceEventDTO[]>(events: T): T | QaapTranscriptTraceEventDTO[] {
+    let changed = false;
+    const out = events.map(event => {
+        if (event.type !== 'tool_call' || event.status === 'running' || event.status === 'pending') {
+            return event;
+        }
+        const next = unwrapQaapDispatchedToolRecord(event);
+        changed = changed || next !== event;
+        return next;
+    });
+    return changed ? out : events;
+}
+
+/**
+ * Decorates a stream accumulator so on-demand `qaaq_call` tool calls read as the Qaap tool they ran (display only;
+ * the gate judges the call itself). Everything else is passed through unchanged.
+ */
+export class QaapDispatchUnwrappingStreamAccumulator implements QaapAgentStreamAccumulator {
+
+    readonly getTurnUsage?: () => QaapAgentContextUsage | undefined;
+    readonly getProviderRetry?: () => QaapProviderRetryStatus | undefined;
+
+    constructor(protected readonly inner: QaapAgentStreamAccumulator) {
+        if (inner.getTurnUsage) {
+            this.getTurnUsage = () => inner.getTurnUsage!();
+        }
+        if (inner.getProviderRetry) {
+            this.getProviderRetry = () => inner.getProviderRetry!();
+        }
+    }
+
+    push(chunk: string): readonly QaapAgentMessageSegment[] {
+        return unwrapQaapDispatchedToolSegments(this.inner.push(chunk));
+    }
+
+    getSegments(): readonly QaapAgentMessageSegment[] {
+        return unwrapQaapDispatchedToolSegments(this.inner.getSegments());
+    }
+
+    getDisplayText(): string {
+        return this.inner.getDisplayText();
+    }
+
+    getTraceEvents(): readonly QaapTranscriptTraceEventDTO[] {
+        return unwrapQaapDispatchedTraceEvents(this.inner.getTraceEvents());
+    }
+}
+
 /** Parse a full agent log for transcript replay (SSE settle, history rows). */
 export function parseAgentLogForTranscript(
+    agentId: string | undefined,
+    log: string,
+): { content: string; segments: QaapAgentMessageSegment[]; traceEvents: QaapTranscriptTraceEventDTO[] } {
+    const parsed = parseAgentLogForTranscriptUnwrapped(agentId, log);
+    const segments = unwrapQaapDispatchedToolSegments(parsed.segments);
+    const traceEvents = unwrapQaapDispatchedTraceEvents(parsed.traceEvents);
+    return segments === parsed.segments && traceEvents === parsed.traceEvents
+        ? parsed
+        : { ...parsed, segments: [...segments], traceEvents: [...traceEvents] };
+}
+
+function parseAgentLogForTranscriptUnwrapped(
     agentId: string | undefined,
     log: string,
 ): { content: string; segments: QaapAgentMessageSegment[]; traceEvents: QaapTranscriptTraceEventDTO[] } {

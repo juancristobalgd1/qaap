@@ -12,6 +12,7 @@ import {
     qaapAgentTerminalMcpOperation,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-terminal-protocol';
 import { isQaapUserMcpToolCall } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
+import { isQaapAgentMcpCatalogToolCall, resolveQaapAgentMcpDispatchedToolName } from '@theia/qaap-shared-core/lib/common/qaap-agent-mcp-catalog-protocol';
 import * as fs from 'fs';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
@@ -325,33 +326,39 @@ export class QaapToolGateService {
         }
         // A request-approval run shows a shell command that leaves the worktree to the user, even past a hook allow.
         forceAsk = forceAsk || shellEscapeNeedsAsk;
-        if (!forceAsk && !env.strictReadOnly && !env.readOnlyWorkspace && isQaapDelegationToolAutoAllowed(req.rawToolName, env.delegationServer, env.autoApprove)) {
+        // On-demand Qaap tools: `qaaq_tools` only returns static schemas of tools this turn was granted, and a `qaaq_call`
+        // of the task's own server is judged as the tool it runs (same rule as the direct call, never a broader one).
+        if (!forceAsk && isQaapAgentMcpCatalogToolCall(req.rawToolName, env.delegationServer)) {
+            return { kind: 'allow', source: 'policy', ...(updatedInput ? { updatedInput } : {}) };
+        }
+        const policyToolName = resolveQaapAgentMcpDispatchedToolName(req.rawToolName, input, env.delegationServer) ?? req.rawToolName;
+        if (!forceAsk && !env.strictReadOnly && !env.readOnlyWorkspace && isQaapDelegationToolAutoAllowed(policyToolName, env.delegationServer, env.autoApprove)) {
             return { kind: 'allow', source: 'policy', ...(updatedInput ? { updatedInput } : {}) };
         }
         // Preview tools of the task's own server never need approval (decision D1), read-only turns included: the
         // backend lets those only read the preview (D7) and answers process changes with a clear refusal.
-        if (!forceAsk && isQaapAgentPreviewToolCall(req.rawToolName, env.delegationServer)) {
+        if (!forceAsk && isQaapAgentPreviewToolCall(policyToolName, env.delegationServer)) {
             return { kind: 'allow', source: 'policy', ...(updatedInput ? { updatedInput } : {}) };
         }
         // Office viewer tools of the task's own server: same rule as the preview tools. Read-only turns and children may
         // only read the viewer; the endpoint refuses control operations for them.
-        if (!forceAsk && isQaapAgentOfficeToolCall(req.rawToolName, env.delegationServer)) {
+        if (!forceAsk && isQaapAgentOfficeToolCall(policyToolName, env.delegationServer)) {
             return { kind: 'allow', source: 'policy', ...(updatedInput ? { updatedInput } : {}) };
         }
         // Integrated terminal tools of the task's own server: read-only turns may only list/read; writable turns may
         // create, write and close terminals without a separate card (the endpoint still enforces tenant + workspace cwd).
-        const terminalOp = qaapAgentTerminalMcpOperation(req.rawToolName, env.delegationServer);
+        const terminalOp = qaapAgentTerminalMcpOperation(policyToolName, env.delegationServer);
         if (!forceAsk && !env.strictReadOnly && terminalOp !== undefined
             && (!env.readOnlyWorkspace || QAAP_AGENT_TERMINAL_READ_OPERATIONS.has(terminalOp))) {
             return { kind: 'allow', source: 'policy', ...(updatedInput ? { updatedInput } : {}) };
         }
         // Scheduled-task tools of the task's own server (only granted to attended writable human chat turns).
-        if (!forceAsk && !env.strictReadOnly && !env.readOnlyWorkspace && isQaapAgentAutomationsToolCall(req.rawToolName, env.delegationServer)) {
+        if (!forceAsk && !env.strictReadOnly && !env.readOnlyWorkspace && isQaapAgentAutomationsToolCall(policyToolName, env.delegationServer)) {
             return { kind: 'allow', source: 'policy', ...(updatedInput ? { updatedInput } : {}) };
         }
         // The user's MCP tools of the task's own server: the gateway endpoint that runs the call makes the one decision
         // (ask, read-only refusal, limits), full access included, so the gate adds no second card. A hook ask still wins.
-        if (!forceAsk && env.userMcpTools && isQaapUserMcpToolCall(req.rawToolName, env.delegationServer)) {
+        if (!forceAsk && env.userMcpTools && isQaapUserMcpToolCall(policyToolName, env.delegationServer)) {
             return { kind: 'allow', source: 'gateway', ...(updatedInput ? { updatedInput } : {}) };
         }
         const request = requestFor(input);

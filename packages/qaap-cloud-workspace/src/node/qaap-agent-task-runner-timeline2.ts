@@ -139,6 +139,7 @@ import {
     QaapOpencodeFinalStepWatcher,
     type QaapAgentFinalResult,
 } from './qaap-agent-final-result-watcher';
+import { QaapAgentFirstStepMetrics } from './qaap-agent-first-step-metrics';
 import { commandRequestsQaapPromptSuggestions, QAAP_PROMPT_SUGGESTION_WAIT_MS, QaapPromptSuggestionWatcher } from './qaap-claude-prompt-suggestions';
 import {
     buildCodexPromptSuggestionEnv,
@@ -840,7 +841,9 @@ async function spawnProcessWhenReadyStepsExtracted(ctx: QaapAgentTaskRunnerConte
                     // command is built so the preamble rides in the prompt; the native flags are appended to the command below.
                     const pluginTurn = await ctx.prepareAgentPluginsForTurn?.(task, ctx.normalizeAgentId(request.agent), quoteShellArg, request.pluginIds);
                     const turnPreamble = [request.contextPreamble?.trim(), livePreviewPortHint, detachedHintNote, pluginTurn?.preamble].filter(Boolean).join('\n\n');
-                    const { command, stdinPrompt, stdinPromptMode, agentId, promptTempDir, agentQuestions } = ctx.buildAgentCommand(
+                    // On-demand tools (flag): one hot/cold decision per turn, used by the prompt now and by the MCP wiring at spawn.
+                    const plannedTools = ctx.planAgentTools?.(task, request, prompt);
+                    const { command, stdinPrompt, stdinPromptMode, agentId, promptTempDir, agentQuestions, toolPlan } = ctx.buildAgentCommand(
                         prompt,
                         request.agent,
                         autoApprove,
@@ -856,6 +859,7 @@ async function spawnProcessWhenReadyStepsExtracted(ctx: QaapAgentTaskRunnerConte
                         request.effort,
                         task.interactiveQuestions === true,
                         task.worktreeBaselineStatus,
+                        plannedTools,
                     );
                     ctx.recordTaskLatencyMark(task.id, 'build_agent_command_end');
                     if (stdinPrompt) {
@@ -883,6 +887,7 @@ async function spawnProcessWhenReadyStepsExtracted(ctx: QaapAgentTaskRunnerConte
                         command: appendQaapAgentPluginArgs(insertQaapCodexImageArgs(withAttachmentDir, isCodexHarness, request.imagePaths, quoteShellArg), pluginTurn),
                         agentId,
                         ...(request.userQuery?.trim() ? { userRequest: request.userQuery.trim().slice(0, USER_REQUEST_MAX_CHARS) } : {}),
+                        ...(toolPlan ? { agentToolPlan: toolPlan } : commandTask.agentToolPlan ? { agentToolPlan: undefined } : {}),
                         ...(request.attachmentPromptLines?.length ? { attachmentPromptLines: request.attachmentPromptLines } : {}),
                         ...(request.attachmentReadDirectory ? { attachmentReadDirectory: request.attachmentReadDirectory } : {}),
                         // Resolved here, not by the caller: only now is the concrete backend known (an
@@ -965,6 +970,8 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
         const finishAntigravitySettings = (): void => {
             restoreAntigravitySettings?.();
         };
+        let firstStepMetrics: QaapAgentFirstStepMetrics | undefined;
+        const measureTools = process.env.QAAP_AGENT_TOOL_METRICS === '1';
         let child: ChildProcess;
         let childEnv: NodeJS.ProcessEnv | undefined;
         let codexGateOverlay: QaapCodexGateOverlay | undefined;
@@ -1047,6 +1054,12 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
             // Delegation / preview MCP (flag-gated): a separate token and a per-task server name.
             // User MCP tools were already snapshotted in parallel with sandbox startup above.
             delegation = ctx.applyAgentDelegationEnv?.(childEnv, task);
+            if (delegation && (measureTools || delegation.toolPlan)) {
+                // On-demand tools: what the shim lists in full versus what the turn is granted (for before/after measurements).
+                const granted = delegation.toolsets ?? ['delegate'];
+                const listed = (delegation.hotToolsets ?? granted).join(',') || '-';
+                console.info(`[qaap-tools] task=${task.id} access=${delegation.toolPlan?.access ?? 'all'} granted=${granted.join(',')} listed=${listed}`);
+            }
             let delegationPlacement: QaapDelegationPlacement | undefined;
             // Why the turn lost its Qaap MCP server below, for the one-line notice of a turn that had user MCP tools.
             const hadUserMcpTools = delegation?.toolsets?.includes('user') === true;
@@ -1074,7 +1087,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                         spawnCommand,
                         file,
                         quoteShellArg,
-                        buildQaapAgentMcpGuidance(delegation.toolsets, delegation.userMcpGuidance, delegation.externalMcpServers),
+                        buildQaapAgentMcpGuidance(delegation.toolsets, delegation.userMcpGuidance, delegation.externalMcpServers, delegation.toolPlan),
                     );
                 } else if (delegation?.transport === 'opencode-config' && delegationPlacement) {
                     // Delegation and preview only next to the armed gate plugin: without it OpenCode's own rules refuse the tools
@@ -1244,8 +1257,9 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                             delegationMcp: {
                                 ...(delegationPlacement?.options ?? currentQaapDelegationMcpConfigOptions()),
                                 serverName: delegation.mcpServerName,
-                                instructions: buildQaapAgentMcpGuidance(delegation.toolsets, delegation.userMcpGuidance, delegation.externalMcpServers),
+                                instructions: buildQaapAgentMcpGuidance(delegation.toolsets, delegation.userMcpGuidance, delegation.externalMcpServers, delegation.toolPlan),
                                 ...(delegation.toolsets ? { toolsets: delegation.toolsets } : {}),
+                                ...(delegation.toolsets && delegation.hotToolsets ? { hotToolsets: delegation.hotToolsets } : {}),
                                 ...(delegation.externalMcpServers?.length ? { externalMcpServers: delegation.externalMcpServers } : {}),
                             },
                         }
@@ -1308,6 +1322,10 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                 }
             }
             // Pipes stay attached (no unref()), so logging and stdio approvals are unaffected.
+            if (measureTools) {
+                firstStepMetrics = new QaapAgentFirstStepMetrics(Date.now(), sample =>
+                    console.info(`[qaap-tools] task=${task.id} ${JSON.stringify(sample)}`));
+            }
             child = ctx.spawnAgentCommand(spawnCommand, {
                 cwd: task.cwd,
                 env: childEnv,
@@ -1666,6 +1684,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                 readPromptSuggestion(chunkText);
                 return;
             }
+            firstStepMetrics?.push(chunkText, Date.now());
             opencodeSilentStartWatch?.pushStdout(chunkText);
             if (finalResultWatcher && !exitAfterResultTimer) {
                 const finalResult = finalResultWatcher.push(chunkText);

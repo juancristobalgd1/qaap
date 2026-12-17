@@ -28,6 +28,13 @@
  * {@link resolveQaapDelegationPlacement}.
  */
 
+import { QAAP_AGENT_MCP_HOT_TOOLSETS_ENV } from '@theia/qaap-shared-core/lib/common/qaap-agent-mcp-catalog-protocol';
+import {
+    isQaapAgentToolCategoryHot,
+    type QaapAgentPromptPreviewBlock,
+    type QaapAgentToolCategory,
+    type QaapAgentToolPlan,
+} from '../common/qaap-agent-tool-plan';
 import {
     QAAP_AGENT_DELEGATION_MCP_SERVER_NAME,
     QAAP_AGENT_DELEGATION_PI_CONFIG_ENV,
@@ -179,19 +186,27 @@ export function buildQaapAgentMcpGuidance(
     toolsets: readonly QaapAgentMcpToolset[] = ['delegate'],
     userMcpGuidance?: string,
     externalMcpServers?: readonly QaapExternalMcpServerSpec[],
+    plan?: QaapAgentToolPlan,
 ): string {
     const externalGuidance = (externalMcpServers ?? [])
         .map(server => server.guidance?.trim())
         .filter((text): text is string => Boolean(text));
+    // On-demand tools (a plan exists): a cold toolset's rules come with `qaaq_tools describe` (or the prompt stub), and a
+    // hot toolset whose full workflow block is already in the prompt is not repeated here. Without a plan: as before.
+    const hot = (category: QaapAgentToolCategory): boolean => isQaapAgentToolCategoryHot(plan, category);
+    const previewVariant: QaapAgentPromptPreviewBlock | undefined = toolsets.includes('preview-dive') ? 'flow'
+        : toolsets.includes('preview') ? 'browser'
+            : toolsets.includes('preview-server') ? 'server' : undefined;
+    const previewGuidance = !previewVariant || !hot('preview') || (plan?.promptPreviewBlock !== undefined && plan.promptPreviewBlock === previewVariant) ? []
+        : previewVariant === 'flow' ? [QAAP_AGENT_PREVIEW_DIVE_GUIDANCE, QAAP_AGENT_PREVIEW_SERVER_GUIDANCE]
+            : previewVariant === 'browser' ? [QAAP_AGENT_PREVIEW_GUIDANCE] : [QAAP_AGENT_PREVIEW_SERVER_GUIDANCE];
     return [
-        ...(toolsets.includes('delegate') ? [QAAP_AGENT_DELEGATION_GUIDANCE] : []),
-        ...(toolsets.includes('preview-dive') ? [QAAP_AGENT_PREVIEW_DIVE_GUIDANCE, QAAP_AGENT_PREVIEW_SERVER_GUIDANCE]
-            : toolsets.includes('preview') ? [QAAP_AGENT_PREVIEW_GUIDANCE]
-                : toolsets.includes('preview-server') ? [QAAP_AGENT_PREVIEW_SERVER_GUIDANCE] : []),
+        ...(toolsets.includes('delegate') && hot('delegate') ? [QAAP_AGENT_DELEGATION_GUIDANCE] : []),
+        ...previewGuidance,
         ...externalGuidance,
-        ...(toolsets.includes('office') ? [QAAP_AGENT_OFFICE_GUIDANCE] : []),
-        ...(toolsets.includes('terminal') ? [QAAP_AGENT_TERMINAL_GUIDANCE] : []),
-        ...(toolsets.includes('automations') ? [QAAP_AGENT_AUTOMATIONS_GUIDANCE] : []),
+        ...(toolsets.includes('office') && hot('office') ? [QAAP_AGENT_OFFICE_GUIDANCE] : []),
+        ...(toolsets.includes('terminal') && hot('terminal') && plan?.promptTerminalBlock !== true ? [QAAP_AGENT_TERMINAL_GUIDANCE] : []),
+        ...(toolsets.includes('automations') && hot('automations') ? [QAAP_AGENT_AUTOMATIONS_GUIDANCE] : []),
         ...(toolsets.includes('user') && userMcpGuidance ? [userMcpGuidance] : []),
     ].join('\n\n');
 }
@@ -520,12 +535,20 @@ export interface QaapDelegationWiring {
     readonly userMcpGuidance?: string;
     /** Additional stdio MCP servers contributed by enabled runtime driver plugins. */
     readonly externalMcpServers?: readonly QaapExternalMcpServerSpec[];
+    /**
+     * On-demand tools: the toolsets the shim lists in full ({@link QAAP_AGENT_MCP_HOT_TOOLSETS_ENV}); the rest of
+     * `toolsets` is reachable through its catalog. Absent: every toolset is listed (the behaviour before).
+     */
+    readonly hotToolsets?: readonly QaapAgentMcpToolset[];
+    /** On-demand tools: the turn's plan, for the system-prompt guidance ({@link buildQaapAgentMcpGuidance}). */
+    readonly toolPlan?: QaapAgentToolPlan;
 }
 
 /** The shim's environment: the credentials (or, with `tokenFile`, only the path of the token file), and node mode for an Electron binary. */
-function shimEnvironment(options: QaapDelegationMcpConfigOptions, wiring: Pick<QaapDelegationWiring, 'url' | 'token' | 'toolsets'>, tokenFile?: string): Record<string, string> {
+function shimEnvironment(options: QaapDelegationMcpConfigOptions, wiring: Pick<QaapDelegationWiring, 'url' | 'token' | 'toolsets' | 'hotToolsets'>, tokenFile?: string): Record<string, string> {
     return {
         ...(wiring.toolsets ? { [QAAP_AGENT_MCP_TOOLSETS_ENV]: wiring.toolsets.join(',') } : {}),
+        ...(wiring.toolsets && wiring.hotToolsets ? { [QAAP_AGENT_MCP_HOT_TOOLSETS_ENV]: wiring.hotToolsets.join(',') } : {}),
         [QAAP_AGENT_DELEGATION_URL_ENV]: wiring.url,
         ...(tokenFile ? { [QAAP_AGENT_DELEGATION_TOKEN_FILE_ENV]: tokenFile } : { [QAAP_AGENT_DELEGATION_TOKEN_ENV]: wiring.token }),
         ...(options.electronRunAsNode ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
@@ -535,7 +558,7 @@ function shimEnvironment(options: QaapDelegationMcpConfigOptions, wiring: Pick<Q
 /** Claude's `--mcp-config` content. Holds the token: write it only with {@link writeQaapDelegationMcpConfigFile}. */
 export function buildQaapDelegationMcpConfig(
     options: QaapDelegationMcpConfigOptions,
-    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'externalMcpServers'>,
+    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'hotToolsets' | 'externalMcpServers'>,
 ): string {
     const externalEntries = Object.fromEntries(
         (wiring.externalMcpServers ?? []).map(server => [
@@ -558,7 +581,7 @@ export function buildQaapDelegationMcpConfig(
  */
 export function buildQaapDelegationPiConfig(
     options: QaapDelegationMcpConfigOptions,
-    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'externalMcpServers'>,
+    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'hotToolsets' | 'externalMcpServers'>,
 ): string {
     const extraServers = (wiring.externalMcpServers ?? []).map(server => ({
         serverName: server.name,
@@ -896,7 +919,7 @@ export function writeQaapDelegationTokenFile(taskId: string, token: string, owne
 export function withQaapDelegationOpencodeMcp(
     inherited: string | undefined,
     options: QaapDelegationMcpConfigOptions,
-    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'externalMcpServers'>,
+    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'hotToolsets' | 'externalMcpServers'>,
     tokenFile: string,
 ): string {
     let config: Record<string, unknown> = {};
@@ -941,7 +964,7 @@ export function withQaapDelegationOpencodeMcp(
 export function applyQaapOpencodeDelegation(
     env: NodeJS.ProcessEnv,
     taskId: string,
-    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'externalMcpServers'>,
+    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'hotToolsets' | 'externalMcpServers'>,
     owner: AgentPromptOwner | undefined,
     writeTokenFile: typeof writeQaapDelegationTokenFile = writeQaapDelegationTokenFile,
     placement: QaapDelegationPlacement = { options: currentQaapDelegationMcpConfigOptions() },
@@ -1033,7 +1056,7 @@ export function applyQaapPiDelegation(
     env: NodeJS.ProcessEnv,
     command: string,
     taskId: string,
-    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'userMcpGuidance' | 'externalMcpServers'>,
+    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'hotToolsets' | 'userMcpGuidance' | 'externalMcpServers' | 'toolPlan'>,
     owner: AgentPromptOwner | undefined,
     quote: (value: string) => string,
     writeConfigFile: typeof writeQaapDelegationMcpConfigFile = writeQaapDelegationMcpConfigFile,
@@ -1043,7 +1066,7 @@ export function applyQaapPiDelegation(
         const extension = stagePiExtension(taskId, owner, placement);
         const file = writeConfigFile(taskId, buildQaapDelegationPiConfig(placement.options, wiring), owner, 'pi-delegation.json', placement.baseDir);
         env[QAAP_AGENT_DELEGATION_PI_CONFIG_ENV] = file;
-        return `${command.trimEnd()} -e builtin:mcp -e ${quote(extension)} --append-system-prompt ${quote(buildQaapAgentMcpGuidance(wiring.toolsets, wiring.userMcpGuidance, wiring.externalMcpServers))}`;
+        return `${command.trimEnd()} -e builtin:mcp -e ${quote(extension)} --append-system-prompt ${quote(buildQaapAgentMcpGuidance(wiring.toolsets, wiring.userMcpGuidance, wiring.externalMcpServers, wiring.toolPlan))}`;
     } catch (error) {
         releaseQaapDelegationMcpConfigFile(taskId);
         console.warn(`[qaap-delegation] could not write the Pi delegation config file; the turn runs without delegation (${(error as NodeJS.ErrnoException)?.code ?? 'error'})`);
@@ -1057,7 +1080,7 @@ export function applyQaapPiDelegation(
  */
 export function buildQaapCopilotMcpConfig(
     options: QaapDelegationMcpConfigOptions,
-    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'externalMcpServers'>,
+    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'hotToolsets' | 'externalMcpServers'>,
     tokenFile: string,
 ): string {
     const externalEntries = Object.fromEntries(
@@ -1087,7 +1110,7 @@ export function buildQaapCopilotMcpConfig(
 export function applyQaapCopilotPreviewMcp(
     command: string,
     taskId: string,
-    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'externalMcpServers'>,
+    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'hotToolsets' | 'externalMcpServers'>,
     owner: AgentPromptOwner | undefined,
     quote: (value: string) => string,
     placement: QaapDelegationPlacement = { options: currentQaapDelegationMcpConfigOptions() },
@@ -1115,7 +1138,7 @@ export function applyQaapCopilotPreviewMcp(
 export function buildQaapGrokConfigToml(
     sourceConfig: string | undefined,
     options: QaapDelegationMcpConfigOptions,
-    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'externalMcpServers'>,
+    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'hotToolsets' | 'externalMcpServers'>,
     tokenFile: string,
 ): string {
     const lines = (sourceConfig ?? '').split(/\r?\n/);
@@ -1172,7 +1195,7 @@ export function buildQaapGrokConfigToml(
 export function applyQaapGrokPreviewMcp(
     env: NodeJS.ProcessEnv,
     taskId: string,
-    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'externalMcpServers'>,
+    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'hotToolsets' | 'externalMcpServers'>,
     owner: AgentPromptOwner | undefined,
     placement: QaapDelegationPlacement = { options: currentQaapDelegationMcpConfigOptions() },
     sourceGrokHome?: string,
@@ -1216,7 +1239,7 @@ export function applyQaapGrokPreviewMcp(
 /** Cursor plugin `.mcp.json` content pointing at Qaap's shim (token in a separate 0600 file). */
 export function buildQaapCursorPluginMcpJson(
     options: QaapDelegationMcpConfigOptions,
-    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'externalMcpServers'>,
+    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'hotToolsets' | 'externalMcpServers'>,
     tokenFile: string,
 ): string {
     const externalEntries = Object.fromEntries(
@@ -1244,7 +1267,7 @@ export function buildQaapCursorPluginMcpJson(
 export function applyQaapCursorPreviewMcp(
     command: string,
     taskId: string,
-    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'externalMcpServers'>,
+    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'hotToolsets' | 'externalMcpServers'>,
     owner: AgentPromptOwner | undefined,
     quote: (value: string) => string,
     placement: QaapDelegationPlacement = { options: currentQaapDelegationMcpConfigOptions() },
@@ -1290,7 +1313,7 @@ export function applyQaapCursorPreviewMcp(
 export function applyQaapGeminiPreviewMcp(
     env: NodeJS.ProcessEnv,
     taskId: string,
-    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'externalMcpServers'>,
+    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'hotToolsets' | 'externalMcpServers'>,
     owner: AgentPromptOwner | undefined,
     placement: QaapDelegationPlacement = { options: currentQaapDelegationMcpConfigOptions() },
 ): boolean {
@@ -1532,7 +1555,7 @@ export function isStaleQaapAgyServerEntry(name: string, entry: unknown, now: num
 export function applyQaapAgyPreviewMcp(
     env: NodeJS.ProcessEnv,
     taskId: string,
-    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'externalMcpServers'>,
+    wiring: Pick<QaapDelegationWiring, 'mcpServerName' | 'url' | 'token' | 'toolsets' | 'hotToolsets' | 'externalMcpServers'>,
     owner: AgentPromptOwner | undefined,
     placement: QaapDelegationPlacement = { options: currentQaapDelegationMcpConfigOptions() },
     configPath: string = resolveAntigravityMcpConfigPath(env),

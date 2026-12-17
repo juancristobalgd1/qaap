@@ -13,6 +13,7 @@ import { quoteShellArg } from './qaap-agent-task-runner-utils';
 import { withSelfEnforcedDeadline } from './qaap-exec-file-group';
 import { QAAP_AGENT_DELEGATION_ENV_PREFIX, QAAP_AGENT_DELEGATION_TOKEN_ENV, QAAP_AGENT_DELEGATION_URL_ENV } from '../common/qaap-agent-delegation-protocol';
 import { QAAP_AGENT_MCP_TOOLSETS_ENV } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
+import { QAAP_AGENT_MCP_HOT_TOOLSETS_ENV } from '@theia/qaap-shared-core/lib/common/qaap-agent-mcp-catalog-protocol';
 import { resolveQaapCloudWorkspaceResource } from './qaap-cloud-workspace-resource';
 import { nls } from '@theia/core/lib/common/nls';
 import { qaapNodeChildEnv } from '@theia/qaap-shared-core/lib/node/qaap-node-child-env';
@@ -89,6 +90,8 @@ export interface QaapCodexDelegationMcp {
     readonly instructions: string;
     /** Toolsets the shim lists (`QAAP_AGENT_MCP_TOOLSETS`, not a secret, so it is written to the overlay); absent: delegate. */
     readonly toolsets?: readonly string[];
+    /** On-demand tools: the toolsets the shim lists in full (`QAAP_AGENT_MCP_HOT_TOOLSETS`, not a secret); absent: all of them. */
+    readonly hotToolsets?: readonly string[];
     /** Additional stdio MCP servers supplied by enabled Qaap plugins. */
     readonly externalMcpServers?: readonly { readonly name: string; readonly command: string; readonly args: readonly string[] }[];
 }
@@ -461,9 +464,10 @@ export class QaapCodexGateOverlayBuilder {
     }
 
     /** The `env` table of the Qaap MCP server: toolsets and node mode, both non-secret (the token comes via `env_vars`). */
-    static shimEnvTable(mcp: Pick<QaapCodexDelegationMcp, 'electronRunAsNode' | 'toolsets'>): string[] {
+    static shimEnvTable(mcp: Pick<QaapCodexDelegationMcp, 'electronRunAsNode' | 'toolsets' | 'hotToolsets'>): string[] {
         const entries = [
             ...(mcp.toolsets ? [`${QAAP_AGENT_MCP_TOOLSETS_ENV} = ${JSON.stringify(mcp.toolsets.join(','))}`] : []),
+            ...(mcp.toolsets && mcp.hotToolsets ? [`${QAAP_AGENT_MCP_HOT_TOOLSETS_ENV} = ${JSON.stringify(mcp.hotToolsets.join(','))}`] : []),
             ...(mcp.electronRunAsNode ? ['ELECTRON_RUN_AS_NODE = "1"'] : []),
         ];
         return entries.length ? [`env = { ${entries.join(', ')} }`] : [];

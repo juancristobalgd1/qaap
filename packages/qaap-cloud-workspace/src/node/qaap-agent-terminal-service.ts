@@ -262,6 +262,20 @@ export class QaapAgentTerminalService {
         }
     }
 
+    /**
+     * True when `ownerLogin` can see a live integrated terminal whose known cwd is inside `cwd` (or not known yet).
+     * Synchronous and side-effect free: a turn-start relevance signal for on-demand tools, never an access check.
+     */
+    hasLiveTerminal(ownerLogin: string | undefined, cwd: string): boolean {
+        const caller: QaapAgentTerminalCaller = { ownerLogin: ownerLogin ?? '', cwd, canControl: false };
+        for (const entry of this.terminals.values()) {
+            if (entry.alive && this.canAccess(entry, caller) && (!entry.cwd || isPathInside(entry.cwd, cwd))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     async list(caller: QaapAgentTerminalCaller): Promise<QaapAgentTerminalListResult> {
         const summaries: QaapAgentTerminalSummary[] = [];
         for (const entry of this.terminals.values()) {

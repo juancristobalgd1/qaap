@@ -15,6 +15,7 @@ import { isQaapAgentPreviewToolCall } from '@theia/qaap-shared-core/lib/common/q
 import { isQaapAgentOfficeToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-office-protocol';
 import { isQaapAgentTerminalToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-terminal-protocol';
 import { isQaapUserMcpToolCall } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
+import { isQaapAgentMcpCatalogToolCall, resolveQaapAgentMcpDispatchedToolName } from '@theia/qaap-shared-core/lib/common/qaap-agent-mcp-catalog-protocol';
 
 const VERIFICATION_SUBAGENT_TYPE = 'verification';
 
@@ -130,13 +131,17 @@ export function resolveQaiqControlRequestAutoDecision(
     if (findQaiqDevServerGuardDenial(request)) {
         return { action: 'deny' };
     }
-    if (isQaapDelegationToolAutoAllowed(request.toolName, options.delegationServer, autoApprove)
-        || isQaapAgentPreviewToolCall(request.toolName, options.delegationServer)
-        || isQaapAgentOfficeToolCall(request.toolName, options.delegationServer)
-        || isQaapAgentTerminalToolCall(request.toolName, options.delegationServer)
-        || isQaapAgentAutomationsToolCall(request.toolName, options.delegationServer)
+    // On-demand Qaap tools: the catalog only returns static schemas; a `qaaq_call` of the task's own server is judged as
+    // the tool it runs (exactly the direct call's rule).
+    const policyToolName = resolveQaapAgentMcpDispatchedToolName(request.toolName, request.toolInput, options.delegationServer) ?? request.toolName;
+    if (isQaapAgentMcpCatalogToolCall(request.toolName, options.delegationServer)
+        || isQaapDelegationToolAutoAllowed(policyToolName, options.delegationServer, autoApprove)
+        || isQaapAgentPreviewToolCall(policyToolName, options.delegationServer)
+        || isQaapAgentOfficeToolCall(policyToolName, options.delegationServer)
+        || isQaapAgentTerminalToolCall(policyToolName, options.delegationServer)
+        || isQaapAgentAutomationsToolCall(policyToolName, options.delegationServer)
         // The user's MCP tools: the gateway endpoint that runs the call asks the user itself (one decision, no second card).
-        || (options.userMcpTools === true && isQaapUserMcpToolCall(request.toolName, options.delegationServer))) {
+        || (options.userMcpTools === true && isQaapUserMcpToolCall(policyToolName, options.delegationServer))) {
         return { action: 'allow' };
     }
     const readOnly = classifyReadOnlyShellRequest(command, request, options);

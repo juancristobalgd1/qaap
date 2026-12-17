@@ -47,7 +47,7 @@ import {
 import type { QaapConversationTaskRef } from './qaap-agent-conversation-store-constants';
 import type { QaapAgentTaskCancelOptions } from './qaap-agent-task-runner-streaming2';
 import type { QaapPersistedWorkflowRun } from './qaap-workflow-run-store';
-import { mergeAccumulatorTraceEvents } from '@theia/qaap-shared-core/lib/common/qaap-cli-transcript-stream';
+import { mergeAccumulatorTraceEvents, QaapDispatchUnwrappingStreamAccumulator } from '@theia/qaap-shared-core/lib/common/qaap-cli-transcript-stream';
 import { preferTraceFirstAgentMessageStorage, materializeAgentMessageForApi } from '@theia/qaap-shared-core/lib/common/qaap-transcript-trace-backfill';
 import {
     computeAgentMessageWireDelta,
@@ -512,7 +512,9 @@ export function ensureAgentStream(
 ): QaapAgentStreamAccumulator | undefined {
     let stream = agentStreamByTaskId.get(taskId);
     if (!stream) {
-        stream = QAAP_HARNESS_ADAPTER_REGISTRY.get(agentId).createStreamAccumulator(agentId);
+        const created = QAAP_HARNESS_ADAPTER_REGISTRY.get(agentId).createStreamAccumulator(agentId);
+        // On-demand Qaap tools: a `qaaq_call` reads as the tool it ran in the transcript (display only).
+        stream = created ? new QaapDispatchUnwrappingStreamAccumulator(created) : undefined;
         if (stream) {
             agentStreamByTaskId.set(taskId, stream);
         }
