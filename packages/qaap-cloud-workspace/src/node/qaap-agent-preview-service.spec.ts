@@ -464,6 +464,24 @@ describe('QaapAgentPreviewService', () => {
             expect(failed.controlsNote).to.include('could not be captured (boom)');
         });
 
+        it('turns the flow executor\'s post-flow elements into compact controls', async () => {
+            const service = new TestService();
+            service.probes.set(4100, { kind: 'answered', status: 200 });
+            const driver = {
+                supportsFlow: true,
+                snapshot: async () => ({ elements: [] }),
+                flow: async () => ({
+                    ok: true, completedSteps: 1, totalSteps: 1, durationMs: 5, url: '/', readiness: 'render_ready', steps: [], issues: [], note: '',
+                    elements: [{ tag: 'input', type: 'checkbox', text: 'Comprar leche', checked: true, selector: 'li > input' }],
+                }),
+            };
+            (service as unknown as Record<string, unknown>).browserDrivers = { resolveForOwner: () => driver, findBuiltinDriver: () => undefined };
+            await service.start(caller, {});
+            const result = await service.flow(caller, { steps: [{ op: 'check', target: 'Comprar leche' }] });
+            expect(result.controls).to.deep.equal(['checkbox "Comprar leche" [checked]']);
+            expect(result.elements, 'raw elements are not sent to the agent').to.equal(undefined);
+        });
+
         it('adds nothing without a flow driver or for a preview that is not ready', async () => {
             const service = new TestService();
             let calls = 0;

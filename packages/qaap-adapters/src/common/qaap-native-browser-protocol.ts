@@ -50,6 +50,10 @@ export interface QaapNativeBrowserInteractiveElement {
     readonly role?: string;
     readonly text?: string;
     readonly selector: string;
+    readonly type?: string;
+    readonly placeholder?: string;
+    /** State of a checkbox, radio or switch. */
+    readonly checked?: boolean;
 }
 
 export interface QaapNativeBrowserConsoleEntry {
@@ -82,7 +86,7 @@ export interface QaapNativeBrowserNavigateRequest {
     readonly httpStatus?: number;
 }
 
-export type QaapNativeBrowserInteractAction = 'click' | 'fill' | 'type' | 'press' | 'select' | 'hover' | 'scroll' | 'wait';
+export type QaapNativeBrowserInteractAction = 'click' | 'fill' | 'type' | 'press' | 'select' | 'hover' | 'scroll' | 'wait' | 'check' | 'uncheck';
 
 export interface QaapNativeBrowserInteractRequest {
     readonly action: QaapNativeBrowserInteractAction;
@@ -101,7 +105,7 @@ export interface QaapNativeBrowserInteractRequest {
     readonly httpStatus?: number;
 }
 
-export type QaapNativeBrowserFlowStepAction = 'goto' | 'click' | 'fill' | 'type' | 'press' | 'select' | 'hover' | 'scroll' | 'wait' | 'assert';
+export type QaapNativeBrowserFlowStepAction = 'goto' | 'click' | 'fill' | 'type' | 'press' | 'select' | 'hover' | 'scroll' | 'wait' | 'assert' | 'check' | 'uncheck';
 
 export interface QaapNativeBrowserFlowStep {
     readonly op: QaapNativeBrowserFlowStepAction;
@@ -137,6 +141,9 @@ export interface QaapNativeBrowserFlowStepOutcome {
     readonly ms: number;
     readonly matched?: string;
     readonly error?: string;
+    /** Final state of the toggle after `check` / `uncheck`. */
+    readonly checked?: boolean;
+    readonly hint?: string;
 }
 
 export interface QaapNativeBrowserFlowResult {
@@ -151,6 +158,8 @@ export interface QaapNativeBrowserFlowResult {
     readonly issues: readonly string[];
     readonly snapshot?: QaapNativeBrowserSnapshotResult;
     readonly image?: { readonly data: string; readonly mimeType: 'image/png' };
+    /** Interactive elements after the flow (only without a snapshot), for the refreshed `controls` list. */
+    readonly elements?: readonly QaapNativeBrowserInteractiveElement[];
     readonly note: string;
 }
 

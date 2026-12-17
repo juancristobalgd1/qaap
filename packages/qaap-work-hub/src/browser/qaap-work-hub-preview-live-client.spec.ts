@@ -376,6 +376,80 @@ describe('QaapWorkHubPreviewLiveClient', () => {
         }
     });
 
+    it('runs check/uncheck by row text in the visible frame and returns the refreshed controls', async () => {
+        const url = 'http://127.0.0.1:41234/qaap-preview/prev-1/';
+        const app = new JSDOM(
+            `<!doctype html><html><head><title>Todos</title></head><body>
+                <ul><li><input type="checkbox"><span>Comprar leche</span></li><li><input type="checkbox"><span>Probar QaaqDive</span></li></ul>
+                <p id="count">Pendientes: 2</p>
+            </body></html>`,
+            { url, runScripts: 'outside-only' },
+        );
+        Object.defineProperty(app.window, 'matchMedia', { value: () => ({ matches: true }), configurable: true });
+        const rect = { left: 10, top: 10, right: 50, bottom: 30, width: 40, height: 20, x: 10, y: 10, toJSON: () => ({}) };
+        app.window.HTMLElement.prototype.getBoundingClientRect = () => rect as DOMRect;
+        const boxes = Array.from(app.window.document.querySelectorAll('input')) as HTMLInputElement[];
+        for (const box of boxes) {
+            box.addEventListener('change', () => {
+                app.window.document.getElementById('count')!.textContent = `Pendientes: ${boxes.filter(b => !b.checked).length}`;
+            });
+        }
+        const root = document.createElement('div');
+        const frame = document.createElement('iframe');
+        root.append(frame);
+        document.body.append(root);
+        Object.defineProperty(frame, 'contentWindow', { get: () => app.window });
+        const chrome = {
+            root, frame,
+            getCurrentUrl: () => url,
+            hasUnsavedUrlDraft: () => false,
+            setUrl: () => undefined,
+            setAgentActivity: () => undefined,
+        } as unknown as EmbeddedAgentPreviewChrome;
+        const host: QaapWorkHubPreviewLiveHost = {
+            isVisible: () => true,
+            getActiveTarget: () => ({ project, summary }),
+            getActiveTab: () => 'preview',
+            openAndMountPreview: () => undefined,
+            stagePreviewReady: () => undefined,
+            getMountedPreviewChrome: () => chrome,
+        };
+        let resolveResult: (value: QaapAgentPreviewLiveResultPayload) => void;
+        const posted = new Promise<QaapAgentPreviewLiveResultPayload>(resolve => { resolveResult = resolve; });
+        const client = new QaapWorkHubPreviewLiveClient(host, {
+            isAuxPanelLayout: () => true,
+            fetchImpl: (async (_url: unknown, init?: RequestInit) => {
+                resolveResult(JSON.parse(String(init?.body)));
+                return { ok: true, status: 200 } as Response;
+            }) as typeof fetch,
+        });
+        try {
+            client.handleEvent({
+                kind: 'command', requestId: 'live-check', conversationId: 'conv-1',
+                previewId: 'prev-1', previewPath: '/qaap-preview/prev-1/',
+                operation: 'flow', request: { fast: true, steps: [
+                    { op: 'check', target: 'Comprar leche' },
+                    { op: 'check', target: 'Comprar leche' },
+                    { op: 'uncheck', target: 'Probar QaaqDive' },
+                    { op: 'assert', text: 'Pendientes: 1' },
+                ] }, timestamp: Date.now(),
+            });
+            const outcome = await posted;
+            expect(outcome).to.deep.include({ handled: true, ok: true });
+            const result = outcome.result as { ok: boolean; steps: Array<Record<string, unknown>>; elements?: Array<Record<string, unknown>> };
+            expect(result.ok, JSON.stringify(result.steps)).to.equal(true);
+            expect(result.steps.slice(0, 3).map(step => [step.checked, step.matched])).to.deep.equal([
+                [true, 'Comprar leche'], [true, 'Comprar leche (already checked)'], [false, 'Probar QaaqDive (already unchecked)'],
+            ]);
+            expect(boxes.map(box => box.checked)).to.deep.equal([true, false]);
+            expect(result.elements?.map(el => [el.text, el.checked])).to.deep.equal([['Comprar leche', true], ['Probar QaaqDive', false]]);
+        } finally {
+            client.dispose();
+            root.remove();
+            app.window.close();
+        }
+    });
+
     it('routes QaaqDive flow commands to the native browser bridge when available', async () => {
         const root = document.createElement('div');
         document.body.append(root);

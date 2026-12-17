@@ -498,10 +498,11 @@ const PREVIEW_TOOL_DEFINITIONS = Object.freeze([
         name: 'preview_flow',
         description: [
             'QaaqDive instant multi-step browser flow: execute a sequence of 1..30 chained browser steps (goto, click, fill, type, press,',
-            'select, hover, scroll, wait, assert) directly inside Qaaq\'s integrated Preview browser in ONE call with zero LLM round-trips',
+            'select, hover, scroll, wait, assert, check, uncheck) directly inside Qaaq\'s integrated Preview browser in ONE call with zero LLM round-trips',
             'between steps. Steps accept semantic `target` descriptions (label, placeholder, aria-label, button text, data-testid, or CSS selector)',
             'so you do NOT need a prior preview_snapshot first. Target controls by the visible text/label/placeholder listed in preview_start\'s',
-            '`controls`; do not read source files to discover selectors. Example: {"steps":[{"op":"fill","target":"Email","value":"a@b.com"},{"op":"click","target":"Submit"},{"op":"assert","text":"Saved"}]}.',
+            '`controls`; do not read source files to discover selectors. To tick a checkbox use check/uncheck with its label or its row\'s',
+            'text (e.g. a todo\'s title), not click. The result lists the page\'s `controls` again. Example: {"steps":[{"op":"fill","target":"Email","value":"a@b.com"},{"op":"click","target":"Submit"},{"op":"assert","text":"Saved"}]}.',
             'Fails fast on the first failing step and returns step timings, matched labels, console/network issues, and an automatic snapshot on failure.',
         ].join(' '),
         inputSchema: {
@@ -517,11 +518,11 @@ const PREVIEW_TOOL_DEFINITIONS = Object.freeze([
                         properties: {
                             op: {
                                 type: 'string',
-                                enum: ['goto', 'click', 'fill', 'type', 'press', 'select', 'hover', 'scroll', 'wait', 'assert'],
+                                enum: ['goto', 'click', 'fill', 'type', 'press', 'select', 'hover', 'scroll', 'wait', 'assert', 'check', 'uncheck'],
                                 description: 'Step operation.',
                             },
                             path: { type: 'string', description: 'Route path starting with "/" for "goto".' },
-                            target: { type: 'string', description: 'Semantic target (visible text, label, placeholder, aria-label, data-testid, or CSS selector).' },
+                            target: { type: 'string', description: 'Semantic target (visible text, label, placeholder, aria-label, data-testid, or CSS selector). For check/uncheck: the checkbox label or the text of its row.' },
                             selector: { type: 'string', description: 'Explicit CSS selector.' },
                             text: { type: 'string', description: 'Visible text to match (click/hover/wait/assert) or type.' },
                             value: { type: 'string', description: 'Value to fill, type, or select.' },

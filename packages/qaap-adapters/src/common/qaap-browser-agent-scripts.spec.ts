@@ -18,6 +18,116 @@ import {
 
 describe('qaap-browser-agent-scripts', () => {
 
+    describe('check / uncheck toggles', () => {
+        const todoPage = (extra: string = ''): JSDOM => {
+            const dom = new JSDOM(
+                `<!doctype html><html><body>
+                    <ul id="list">
+                        <li><input type="checkbox"><span>Comprar leche</span><button>Borrar</button></li>
+                        <li><input type="checkbox"><span>Probar QaaqDive</span><button>Borrar</button></li>
+                    </ul>
+                    <label><input type="checkbox" name="terms"> Acepto los términos</label>
+                    ${extra}
+                    <p id="count">Pendientes: 2</p>
+                </body></html>`,
+                { runScripts: 'outside-only' },
+            );
+            Object.defineProperty(dom.window, 'matchMedia', { value: () => ({ matches: true }), configurable: true });
+            const rect = { left: 10, top: 10, right: 50, bottom: 30, width: 40, height: 20, x: 10, y: 10, toJSON: () => ({}) };
+            dom.window.HTMLElement.prototype.getBoundingClientRect = () => rect as DOMRect;
+            const boxes = Array.from(dom.window.document.querySelectorAll('#list input')) as HTMLInputElement[];
+            for (const box of boxes) {
+                box.addEventListener('change', () => {
+                    dom.window.document.getElementById('count')!.textContent = `Pendientes: ${boxes.filter(b => !b.checked).length}`;
+                });
+            }
+            return dom;
+        };
+        const run = async (dom: JSDOM, params: Parameters<typeof buildQaapBrowserInteractScript>[0]): Promise<QaapBrowserPreparedTarget> =>
+            Promise.resolve(dom.window.eval(buildQaapBrowserInteractScript({ performClickInDom: true, fast: true, ...params }))) as Promise<QaapBrowserPreparedTarget>;
+
+        it('ticks the checkbox in the row whose text matches, and is idempotent', async () => {
+            const dom = todoPage();
+            try {
+                const boxes = Array.from(dom.window.document.querySelectorAll('#list input')) as HTMLInputElement[];
+                const first = await run(dom, { action: 'check', target: 'Comprar leche' });
+                expect(first).to.include({ ok: true, checked: true, label: 'Comprar leche' });
+                expect(first.unchanged).to.equal(undefined);
+                expect(boxes.map(b => b.checked)).to.deep.equal([true, false]);
+                expect(dom.window.document.getElementById('count')!.textContent).to.equal('Pendientes: 1');
+                const again = await run(dom, { action: 'check', target: 'Comprar leche' });
+                expect(again).to.include({ ok: true, checked: true, unchanged: true });
+                expect(boxes[0].checked, 'a second check never toggles back').to.equal(true);
+                expect(await run(dom, { action: 'uncheck', target: 'Comprar leche' })).to.include({ ok: true, checked: false });
+                expect(await run(dom, { action: 'uncheck', target: 'Comprar leche' })).to.include({ ok: true, checked: false, unchanged: true });
+            } finally {
+                dom.window.close();
+            }
+        });
+
+        it('resolves a checkbox by its own label or name', async () => {
+            const dom = todoPage();
+            try {
+                const terms = dom.window.document.querySelector('input[name="terms"]') as HTMLInputElement;
+                expect(await run(dom, { action: 'check', target: 'Acepto los términos' })).to.include({ ok: true, checked: true });
+                expect(terms.checked).to.equal(true);
+                expect(await run(dom, { action: 'uncheck', target: 'terms' })).to.include({ ok: true, checked: false });
+                expect(terms.checked).to.equal(false);
+            } finally {
+                dom.window.close();
+            }
+        });
+
+        it('fails clearly, listing the candidates, when the text is ambiguous or has no checkbox', async () => {
+            const dom = todoPage('<div><span>Doble</span><input type="checkbox" aria-label="Opción A"><input type="checkbox" aria-label="Opción B"></div>');
+            try {
+                const ambiguous = await run(dom, { action: 'check', target: 'Doble' });
+                expect(ambiguous.ok).to.equal(false);
+                expect(ambiguous.error).to.contain('several checkboxes').and.contain('"Opción A"').and.contain('"Opción B"');
+                const twoRows = await run(dom, { action: 'check', target: 'Borrar' });
+                expect(twoRows.ok).to.equal(false);
+                expect(twoRows.error).to.contain('Several rows match').and.contain('"Comprar leche"').and.contain('"Probar QaaqDive"');
+                const none = await run(dom, { action: 'check', target: 'Pendientes: 2' });
+                expect(none.ok).to.equal(false);
+                expect(none.error).to.contain('No checkbox').and.contain('Checkboxes on the page');
+            } finally {
+                dom.window.close();
+            }
+        });
+
+        it('keeps a click on row text as a click but adds a hint to use check', async () => {
+            const dom = todoPage();
+            try {
+                const box = dom.window.document.querySelector('#list input') as HTMLInputElement;
+                const click = await run(dom, { action: 'click', target: 'Comprar leche' });
+                expect(click.ok).to.equal(true);
+                expect(click.hint).to.contain('op "check"');
+                expect(box.checked, 'the click is not redirected to the checkbox').to.equal(false);
+                const button = await run(dom, { action: 'click', text: 'Acepto los términos' });
+                expect(button.hint, 'a label is interactive: no hint').to.equal(undefined);
+            } finally {
+                dom.window.close();
+            }
+        });
+
+        it('lists each row\'s checkbox with its row text and state', async () => {
+            const dom = todoPage();
+            try {
+                (dom.window.document.querySelector('#list input') as HTMLInputElement).checked = true;
+                const elements = dom.window.eval(QAAP_COLLECT_INTERACTIVE_ELEMENTS_SCRIPT) as Array<Record<string, unknown>>;
+                const boxes = elements.filter(el => el.type === 'checkbox');
+                expect(boxes.map(el => [el.text, el.checked])).to.deep.equal([
+                    ['Comprar leche', true], ['Probar QaaqDive', false], ['Acepto los términos', false],
+                ]);
+                expect(new Set(boxes.map(el => el.selector)).size, 'distinct structural selectors').to.equal(3);
+                const firstSelector = String(boxes[0].selector);
+                expect(dom.window.document.querySelector(firstSelector)).to.equal(dom.window.document.querySelector('#list input'));
+            } finally {
+                dom.window.close();
+            }
+        });
+    });
+
     describe('QAAP_COLLECT_INTERACTIVE_ELEMENTS_SCRIPT', () => {
         it('reports type and placeholder and never a password field\'s value', () => {
             const dom = new JSDOM(

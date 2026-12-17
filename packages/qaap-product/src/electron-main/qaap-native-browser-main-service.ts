@@ -22,6 +22,7 @@ import {
     type QaapNativeBrowserFlowResult,
     type QaapNativeBrowserFlowStepOutcome,
     type QaapNativeBrowserInteractRequest,
+    type QaapNativeBrowserInteractiveElement,
     type QaapNativeBrowserNavigateRequest,
     type QaapNativeBrowserService,
     type QaapNativeBrowserSnapshotRequest,
@@ -30,6 +31,7 @@ import {
 } from '@theia/qaap-adapters/lib/common/qaap-native-browser-protocol';
 import {
     QAAP_BROWSER_AGENT_UNTRUSTED_NOTE,
+    QAAP_COLLECT_INTERACTIVE_ELEMENTS_SCRIPT,
     boundQaapBrowserSnapshotText,
     buildQaapBrowserAgentAuraScript,
     buildQaapBrowserEvaluateScript,
@@ -961,7 +963,9 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
                         op: step.op,
                         ok: true,
                         ms: Date.now() - stepStartedAt,
-                        ...(prepared.label ? { matched: prepared.label } : {}),
+                        ...(prepared.label ? { matched: prepared.unchanged ? `${prepared.label} (already ${prepared.checked ? 'checked' : 'unchecked'})` : prepared.label } : {}),
+                        ...(prepared.checked !== undefined ? { checked: prepared.checked } : {}),
+                        ...(prepared.hint ? { hint: prepared.hint } : {}),
                     });
                 }
             } catch (error) {
@@ -985,6 +989,7 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
             .map(item => item.text);
         const needSnapshot = !ok || request.includeSnapshot === true || request.screenshot === true;
         let snapshot: QaapNativeBrowserSnapshotResult | undefined;
+        let elements: QaapNativeBrowserInteractiveElement[] | undefined;
         let currentUrl = wc.getURL() || entry.url;
         let title = entry.title;
         if (needSnapshot) {
@@ -996,6 +1001,9 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
             currentUrl = snapshot.url;
             title = snapshot.title ?? title;
         } else {
+            // Refresh the agent's view of the page (new rows, their checkboxes) without a full snapshot.
+            const collected = await wc.executeJavaScript(QAAP_COLLECT_INTERACTIVE_ELEMENTS_SCRIPT, true).catch(() => undefined);
+            elements = Array.isArray(collected) ? collected as QaapNativeBrowserInteractiveElement[] : undefined;
             const pageMeta = await wc.executeJavaScript('({ url: window.location.href, title: document.title || "" })', true)
                 .catch(() => undefined) as { readonly url?: string; readonly title?: string } | undefined;
             if (pageMeta?.url) {
@@ -1021,6 +1029,7 @@ export class QaapNativeBrowserMainService implements QaapNativeBrowserService, E
             issues: recentErrors,
             ...(snapshot ? { snapshot } : {}),
             ...(snapshot?.image ? { image: snapshot.image } : {}),
+            ...(elements?.length ? { elements } : {}),
             note: QAAP_BROWSER_AGENT_UNTRUSTED_NOTE,
         };
     }

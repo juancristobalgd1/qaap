@@ -8,6 +8,7 @@ import {
     isQaapAgentPreviewToolCall,
     isQaapAgentPreviewToolsEnabled,
     isQaapPreviewServiceEnabled,
+    parseQaapPreviewFlowRequest,
     parseQaapPreviewLogsRequest,
     parseQaapPreviewSnapshotRequest,
     parseQaapPreviewStartRequest,
@@ -132,5 +133,23 @@ describe('summarizeQaapPreviewControls', () => {
 
     it('returns an empty list for no elements', () => {
         expect(summarizeQaapPreviewControls(undefined)).to.deep.equal({ controls: [], truncated: false });
+    });
+});
+
+describe('preview_flow check / uncheck steps', () => {
+    it('accepts check and uncheck with a target, selector or text, and requires one', () => {
+        const parsed = parseQaapPreviewFlowRequest({ steps: [{ op: 'check', target: 'Comprar leche' }, { op: 'uncheck', selector: '#done' }, { op: 'check', text: 'Terms' }] });
+        expect(parsed.ok).to.equal(true);
+        const missing = parseQaapPreviewFlowRequest({ steps: [{ op: 'check' }] });
+        expect(missing.ok).to.equal(false);
+        expect(missing.ok ? '' : missing.error).to.contain('(check) requires target');
+    });
+
+    it('marks checkbox state in the compact controls', () => {
+        const { controls } = summarizeQaapPreviewControls([
+            { tag: 'input', type: 'checkbox', text: 'Comprar leche', checked: true, selector: 'li > input' },
+            { tag: 'input', type: 'checkbox', text: 'Probar QaaqDive', checked: false, selector: 'li:nth-of-type(2) > input' },
+        ]);
+        expect(controls).to.deep.equal(['checkbox "Comprar leche" [checked]', 'checkbox "Probar QaaqDive" [unchecked]']);
     });
 });

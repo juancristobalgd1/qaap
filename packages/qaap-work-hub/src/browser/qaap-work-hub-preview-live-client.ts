@@ -28,6 +28,7 @@ import {
 import { QAAP_DEFAULT_PREVIEW_CONVERSATION_ID } from '@theia/qaap-shared-core/lib/common/qaap-preview-identity';
 import {
     QAAP_BROWSER_AGENT_UNTRUSTED_NOTE,
+    QAAP_COLLECT_INTERACTIVE_ELEMENTS_SCRIPT,
     boundQaapBrowserSnapshotText,
     buildQaapBrowserAgentAuraScript,
     buildQaapBrowserEvaluateScript,
@@ -937,7 +938,9 @@ export class QaapWorkHubPreviewLiveClient implements Disposable {
                                 op: step.op,
                                 ok: true,
                                 ms: Date.now() - stepStartedAt,
-                                ...(prepared.label ? { matched: prepared.label } : {}),
+                                ...(prepared.label ? { matched: prepared.unchanged ? `${prepared.label} (already ${prepared.checked ? 'checked' : 'unchecked'})` : prepared.label } : {}),
+                                ...(prepared.checked !== undefined ? { checked: prepared.checked } : {}),
+                                ...(prepared.hint ? { hint: prepared.hint } : {}),
                             });
                         }
                     } catch (error) {
@@ -962,6 +965,16 @@ export class QaapWorkHubPreviewLiveClient implements Disposable {
                 const currentUrl = finalSnapshot?.url || currentWin?.location?.href || baseUrl;
                 const title = finalSnapshot?.title || currentWin?.document?.title || undefined;
                 const completedSteps = steps.filter(item => item.ok).length;
+                // Refresh the agent's view of the page (new rows, their checkboxes) without a full snapshot.
+                let elements: QaapAgentPreviewFlowResult['elements'];
+                if (!finalSnapshot) {
+                    try {
+                        const collected = (currentWin as (Window & { eval(code: string): unknown }) | null)?.eval(QAAP_COLLECT_INTERACTIVE_ELEMENTS_SCRIPT);
+                        elements = Array.isArray(collected) ? collected as QaapAgentPreviewFlowResult['elements'] : undefined;
+                    } catch {
+                        elements = undefined;
+                    }
+                }
 
                 const result: QaapAgentPreviewFlowResult = {
                     ok,
@@ -974,6 +987,7 @@ export class QaapWorkHubPreviewLiveClient implements Disposable {
                     steps,
                     issues: [],
                     ...(finalSnapshot ? { snapshot: finalSnapshot } : {}),
+                    ...(elements?.length ? { elements } : {}),
                     note: QAAP_BROWSER_AGENT_UNTRUSTED_NOTE,
                 };
                 return { handled: true, ok: true, result };

@@ -21,6 +21,7 @@ import {
     type QaapPreviewSnapshotRequest,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
 import {
+    QAAP_COLLECT_INTERACTIVE_ELEMENTS_SCRIPT,
     buildQaapBrowserInteractScript,
     buildQaapBrowserProbeScript,
     resolveQaapPreviewRouteUrl,
@@ -72,40 +73,8 @@ interface LivePreviewBrowserSession {
     idleTimer: ReturnType<typeof setTimeout>;
 }
 
-const COLLECT_INTERACTIVE_ELEMENTS_SCRIPT = `(() => {
-    const out = [];
-    const seen = new Set();
-    const nodes = document.querySelectorAll('a[href], button, input, select, textarea, [role="button"], [role="link"], [role="tab"], [role="menuitem"]');
-    for (const el of nodes) {
-        if (out.length >= 40) break;
-        const rect = el.getBoundingClientRect();
-        if (rect.width < 1 || rect.height < 1) continue;
-        const style = getComputedStyle(el);
-        if (style.visibility === 'hidden' || style.display === 'none' || style.opacity === '0') continue;
-        const tag = el.tagName.toLowerCase();
-        const id = el.id ? '#' + CSS.escape(el.id) : '';
-        const testId = el.getAttribute('data-testid');
-        const aria = el.getAttribute('aria-label');
-        const name = el.getAttribute('name');
-        const placeholder = el.getAttribute('placeholder');
-        const type = el.getAttribute('type');
-        const value = type && type.toLowerCase() === 'password' ? '' : el.value;
-        const rawText = (el.innerText || value || aria || placeholder || '').replace(/\\s+/g, ' ').trim().slice(0, 80);
-        let selector = id;
-        if (!selector && testId) selector = '[data-testid="' + testId.replace(/"/g, '\\\\"') + '"]';
-        if (!selector && aria) selector = tag + '[aria-label="' + aria.replace(/"/g, '\\\\"') + '"]';
-        if (!selector && name) selector = tag + '[name="' + name.replace(/"/g, '\\\\"') + '"]';
-        if (!selector && placeholder) selector = tag + '[placeholder="' + placeholder.replace(/"/g, '\\\\"') + '"]';
-        if (!selector && rawText && (tag === 'button' || tag === 'a')) selector = tag + ':has-text("' + rawText.replace(/"/g, '\\\\"').slice(0, 48) + '")';
-        if (!selector) continue;
-        if (seen.has(selector)) continue;
-        seen.add(selector);
-        const role = el.getAttribute('role') || undefined;
-        const hint = placeholder ? { placeholder: placeholder.slice(0, 80) } : {};
-        out.push({ tag, ...(role ? { role } : {}), ...(type ? { type } : {}), ...hint, ...(rawText ? { text: rawText } : {}), selector });
-    }
-    return out;
-})()`;
+/** Same element collection as the live and native browsers (toggles named by their row, password values never read). */
+const COLLECT_INTERACTIVE_ELEMENTS_SCRIPT = QAAP_COLLECT_INTERACTIVE_ELEMENTS_SCRIPT;
 
 /**
  * Drives headless Chromium for agent preview tools:
@@ -704,7 +673,9 @@ export class QaapPreviewPageInspector {
                         op: step.op,
                         ok: true,
                         ms: Date.now() - stepStartedAt,
-                        ...(prepared.label ? { matched: prepared.label } : {}),
+                        ...(prepared.label ? { matched: prepared.unchanged ? `${prepared.label} (already ${prepared.checked ? 'checked' : 'unchecked'})` : prepared.label } : {}),
+                        ...(prepared.checked !== undefined ? { checked: prepared.checked } : {}),
+                        ...(prepared.hint ? { hint: prepared.hint } : {}),
                     });
                 }
             } catch (error) {
@@ -729,6 +700,7 @@ export class QaapPreviewPageInspector {
             .map(entry => entry.text);
         const needSnapshot = !ok || request.includeSnapshot === true || request.screenshot === true;
         let snapshot: QaapAgentPreviewSnapshotResult | undefined;
+        let elements: QaapPreviewInteractiveElement[] | undefined;
         let currentUrl = String(page.url?.() ?? session.origin);
         let title = '';
         if (needSnapshot) {
@@ -741,6 +713,9 @@ export class QaapPreviewPageInspector {
             title = snapshot.title ?? '';
         } else {
             title = String(await page.title().catch(() => '') ?? '');
+            // Refresh the agent's view of the page (new rows, their checkboxes) without a full snapshot.
+            const collected = await page.evaluate(COLLECT_INTERACTIVE_ELEMENTS_SCRIPT).catch(() => undefined);
+            elements = Array.isArray(collected) ? collected as QaapPreviewInteractiveElement[] : undefined;
         }
         const completedSteps = steps.filter(item => item.ok).length;
         const readiness: QaapAgentPreviewFlowResult['readiness'] = (!ok || recentErrors.length > 0) ? 'failed' : 'render_ready';
@@ -757,6 +732,7 @@ export class QaapPreviewPageInspector {
             issues: recentErrors,
             ...(snapshot ? { snapshot } : {}),
             ...(snapshot?.image ? { image: snapshot.image } : {}),
+            ...(elements?.length ? { elements } : {}),
             note: QAAP_AGENT_PREVIEW_UNTRUSTED_NOTE,
         };
     }

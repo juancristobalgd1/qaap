@@ -405,7 +405,8 @@ export function buildAgentPreviewToolsPromptBlock(
                     + ' If access is denied or the tool is missing, report that immediately and stop.'
                     + ' Step schema example: `{"steps":[{"op":"fill","target":"Nueva tarea...","value":"Item 1"},{"op":"click","target":"Añadir"},{"op":"assert","text":"Item 1"}]}`.'
                     + ' Supported ops: `goto` (`path`), `fill`/`type` (`target`/`selector`, `value`), `click`/`hover` (`target`/`selector`/`text`), `select` (`target`, `value`),'
-                    + ' `press` (`key`), `scroll` (`deltaY`), `wait` (`waitMs`/`target`/`text`), `assert` (`text`/`target`/`urlIncludes`, optional `absent`).'
+                    + ' `press` (`key`), `scroll` (`deltaY`), `wait` (`waitMs`/`target`/`text`), `assert` (`text`/`target`/`urlIncludes`, optional `absent`),'
+                    + ' `check`/`uncheck` (`target` = the checkbox label or its row text, e.g. a todo title; use these, not `click`, to tick a box).'
                     + ' `preview_flow` auto-waits per step, drives Qaaq\'s live cursor, and returns a full snapshot automatically if any step fails.',
             ] : [
                 '- Before you tell the user the app works, call preview_snapshot on the page you changed and read its issues, interactive elements and text.'

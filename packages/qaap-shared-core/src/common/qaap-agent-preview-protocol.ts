@@ -293,10 +293,10 @@ export interface QaapPreviewInteractRequest {
     readonly viewport?: 'desktop' | 'mobile';
 }
 
-export type QaapPreviewFlowStepAction = 'goto' | 'click' | 'fill' | 'type' | 'press' | 'select' | 'hover' | 'scroll' | 'wait' | 'assert';
+export type QaapPreviewFlowStepAction = 'goto' | 'click' | 'fill' | 'type' | 'press' | 'select' | 'hover' | 'scroll' | 'wait' | 'assert' | 'check' | 'uncheck';
 
 export const QAAP_PREVIEW_FLOW_STEP_ACTIONS: readonly QaapPreviewFlowStepAction[] = [
-    'goto', 'click', 'fill', 'type', 'press', 'select', 'hover', 'scroll', 'wait', 'assert',
+    'goto', 'click', 'fill', 'type', 'press', 'select', 'hover', 'scroll', 'wait', 'assert', 'check', 'uncheck',
 ];
 
 export const QAAP_PREVIEW_FLOW_MAX_STEPS = 30;
@@ -826,6 +826,9 @@ export function parseQaapPreviewFlowRequest(body: unknown): QaapPreviewParseResu
         if (op === 'click' && !hasTarget && (x.value === undefined || y.value === undefined)) {
             return { ok: false, error: `steps[${i}] (click) requires target, selector, text, or x & y.` };
         }
+        if ((op === 'check' || op === 'uncheck') && !hasTarget) {
+            return { ok: false, error: `steps[${i}] (${op}) requires target (the checkbox's label or the text of its row), selector, or text.` };
+        }
         if ((op === 'fill' || op === 'select') && raw.target === undefined && raw.selector === undefined) {
             return { ok: false, error: `steps[${i}] (${op}) requires target or selector.` };
         }
@@ -1035,6 +1038,8 @@ export interface QaapPreviewInteractiveElement {
     readonly type?: string;
     /** `placeholder` attribute, when present. */
     readonly placeholder?: string;
+    /** State of a checkbox, radio or switch. */
+    readonly checked?: boolean;
 }
 
 /** Most controls preview_start / preview_status list. */
@@ -1083,7 +1088,8 @@ export function summarizeQaapPreviewControls(elements: readonly QaapPreviewInter
         const rawName = isPassword ? element.placeholder
             : role === 'textbox' ? (element.placeholder ?? element.text) : (element.text ?? element.placeholder);
         const name = (rawName ?? '').replace(/\s+/g, ' ').trim().slice(0, QAAP_PREVIEW_CONTROL_NAME_MAX);
-        const line = name ? `${role} ${JSON.stringify(name)}` : `${role} ${element.selector.slice(0, QAAP_PREVIEW_CONTROL_NAME_MAX)}`;
+        const state = element.checked === undefined ? '' : element.checked ? ' [checked]' : ' [unchecked]';
+        const line = (name ? `${role} ${JSON.stringify(name)}` : `${role} ${element.selector.slice(0, QAAP_PREVIEW_CONTROL_NAME_MAX)}`) + state;
         if (seen.has(line)) {
             continue;
         }
@@ -1130,6 +1136,10 @@ export interface QaapPreviewFlowStepOutcome {
     readonly ms: number;
     readonly matched?: string;
     readonly error?: string;
+    /** Final state of the toggle after `check` / `uncheck`. */
+    readonly checked?: boolean;
+    /** Advice for the agent about this step (for example: use op "check" for a row's checkbox). */
+    readonly hint?: string;
 }
 
 export interface QaapAgentPreviewFlowResult {
@@ -1144,6 +1154,10 @@ export interface QaapAgentPreviewFlowResult {
     readonly issues: readonly string[];
     readonly snapshot?: QaapAgentPreviewSnapshotResult;
     readonly image?: { readonly data: string; readonly mimeType: 'image/png' };
+    /** Executor-side: interactive elements after the flow; the service turns them into {@link controls} and drops them. */
+    readonly elements?: readonly QaapPreviewInteractiveElement[];
+    /** Compact controls of the page after the flow (same format and caps as preview_start's `controls`). */
+    readonly controls?: readonly string[];
     readonly note: string;
 }
 

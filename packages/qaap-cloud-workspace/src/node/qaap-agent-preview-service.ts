@@ -521,7 +521,14 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
             );
         }
         const { entry, baseUrl } = await this.requireReadyPreviewForBrowser(caller);
-        return driver.flow(this.browserDriverTargetFor(caller, entry, baseUrl), request);
+        return this.withFlowControls(await driver.flow(this.browserDriverTargetFor(caller, entry, baseUrl), request));
+    }
+
+    /** Replaces the executor's raw post-flow elements with the compact `controls` list preview_start returns. */
+    protected withFlowControls(result: QaapAgentPreviewFlowResult): QaapAgentPreviewFlowResult {
+        const { elements, ...rest } = result;
+        const { controls } = summarizeQaapPreviewControls(elements ?? result.snapshot?.elements);
+        return controls.length ? { ...rest, controls } : rest;
     }
 
     async evaluate(caller: QaapAgentPreviewCaller, request: QaapPreviewEvaluateRequest): Promise<QaapAgentPreviewEvaluateResult> {
