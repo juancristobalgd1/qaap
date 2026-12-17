@@ -33,7 +33,12 @@ describe('qaap-transcript-live-status', () => {
             streamChars: 0,
             tokenCount: 0,
             activityTitle: 'Planning next moves',
-        })).to.equal('12s · ~0 tokens');
+        })).to.equal('12s · waiting for the model');
+        expect(formatTranscriptLiveStatusMeta({
+            elapsedMs: 129_000,
+            streamChars: 0,
+            activityTitle: 'Taking longer than expected',
+        })).to.equal('2m 9s · no reply from the model yet');
         expect(resolveTranscriptLiveStatusTokenCount({
             streamChars: 400,
             contextUsage: { inputTokens: 10_000, outputTokens: 420 },

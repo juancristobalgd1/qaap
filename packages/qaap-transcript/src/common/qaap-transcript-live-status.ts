@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { nls } from '@theia/core/lib/common/nls';
 import {
     formatTranscriptOutputTokenCount,
     formatTranscriptStreamElapsed,
@@ -188,12 +189,23 @@ export function clearLegacyTranscriptStreamFooterHost(chatHost: HTMLElement): vo
     footerHost.replaceChildren();
 }
 
+/** After this long with nothing from the model, the live status says so. */
+export const TRANSCRIPT_LIVE_STATUS_SLOW_FIRST_REPLY_MS = 60_000;
+
 export function formatTranscriptLiveStatusMeta(snapshot: TranscriptLiveStatusSnapshot): string {
     const parts: string[] = [formatTranscriptStreamElapsed(snapshot.elapsedMs)];
     const rawTokens = Math.max(0, snapshot.tokenCount !== undefined
         ? snapshot.tokenCount
         : Math.round(snapshot.streamChars / 4));
     const estimated = snapshot.tokenCountEstimated ?? snapshot.tokenCount === undefined;
+    if (rawTokens === 0) {
+        // "~0 output tokens" for minutes reads as a hang. Say what is going on instead: the model has
+        // not sent anything yet, and after a minute, that this is taking long.
+        parts.push(snapshot.elapsedMs >= TRANSCRIPT_LIVE_STATUS_SLOW_FIRST_REPLY_MS
+            ? nls.localize('qaap/transcript/liveStatusNoReplyYet', 'no reply from the model yet')
+            : nls.localize('qaap/transcript/liveStatusWaitingForModel', 'waiting for the model'));
+        return parts.join(' · ');
+    }
     // An estimate only covers what this turn has streamed so far; label it as output so it is
     // not read against the provider context total of the context ring.
     parts.push((estimated ? formatTranscriptOutputTokenCount(rawTokens) : formatTranscriptTokenCount(rawTokens))
