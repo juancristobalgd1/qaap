@@ -321,6 +321,38 @@
   color: var(--theia-foreground);
 }
 
+body.qaap-theme-light .theia-mobile-agent-transcript-content .theia-mobile-agent-code-text .theia-mobile-agent-token.theia-mod-key {
+  color: #0451a5;
+}
+
+body.qaap-theme-light .theia-mobile-agent-transcript-content .theia-mobile-agent-code-text .theia-mobile-agent-token.theia-mod-string {
+  color: #a31515;
+}
+
+body.qaap-theme-light .theia-mobile-agent-transcript-content .theia-mobile-agent-code-text .theia-mobile-agent-token.theia-mod-number {
+  color: #098658;
+}
+
+body.qaap-theme-light .theia-mobile-agent-transcript-content .theia-mobile-agent-code-text .theia-mobile-agent-token.theia-mod-keyword {
+  color: #0000ff;
+}
+
+body.qaap-theme-light .theia-mobile-agent-transcript-content .theia-mobile-agent-code-text .theia-mobile-agent-token.theia-mod-function {
+  color: #795e26;
+}
+
+body.qaap-theme-light .theia-mobile-agent-transcript-content .theia-mobile-agent-code-text .theia-mobile-agent-token.theia-mod-parameter {
+  color: #001080;
+}
+
+body.qaap-theme-light .theia-mobile-agent-transcript-content .theia-mobile-agent-code-text .theia-mobile-agent-token.theia-mod-comment {
+  color: #008000;
+}
+
+body.qaap-theme-light .theia-mobile-agent-transcript-content .theia-mobile-agent-code-text .theia-mobile-agent-token.theia-mod-path {
+  color: #005fb8;
+}
+
 @media (max-width: 767px), (pointer: coarse) {
   .theia-mobile-agent-transcript-content.theia-mod-markdown {
     font-size: 14px;

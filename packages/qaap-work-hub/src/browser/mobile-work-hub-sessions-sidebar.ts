@@ -849,7 +849,7 @@ export class MobileWorkHubSessionsSidebar {
         this.scrollTouchDispose = installMobileVerticalTouchScroll(this.scrollHost);
     }
 
-    hide(): void {
+    hide(options?: { readonly persistDesktopCollapse?: boolean }): void {
         if (!this.visible) {
             document.body.classList.remove(QAAP_MOBILE_SESSIONS_SIDEBAR_BODY_CLASS);
             return;
@@ -861,7 +861,13 @@ export class MobileWorkHubSessionsSidebar {
         delete this.scrollHost.dataset.theiaMobileScrollY;
         this.resizeDispose.dispose();
         this.hideDismissHint();
-        markDesktopSessionsSidebarCollapsed(this.delegate.storageScope?.());
+        // Only an explicit collapse in Work Hub should persist across tabs/reloads; panel teardown
+        // (e.g. switching to Desktop IDE) or dismissing an overlay in IDE mode must not collapse
+        // the user's docked Work Hub sidebar.
+        if (options?.persistDesktopCollapse !== false
+            && !document.body.classList.contains('theia-mobile-mod-desktop-ide')) {
+            markDesktopSessionsSidebarCollapsed(this.delegate.storageScope?.());
+        }
         this.visible = false;
         this.root.classList.remove('theia-mod-visible');
         this.root.setAttribute('aria-hidden', 'true');
