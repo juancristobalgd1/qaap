@@ -108,6 +108,11 @@ export interface StickyComposerActivityStackOptions {
     /** While a preview starts, the chip stays clickable and stops it (the chip must never be a dead end). */
     onStopPreview?: () => void;
     onOpenPreview?: () => void;
+    /**
+     * The agent changed the app after the open preview last loaded and it has not reloaded yet:
+     * "View Preview" shows a dot, and opening it reloads the preview.
+     */
+    previewHasNewVersion?: boolean;
     /** When set, a commit split-button (primary action + options menu) renders beside the Changes pill. */
     onCommitAction?: (action: QaapGitCommitWorkflowAction) => void;
     /** Hide only the primary Approve & Commit button while keeping the existing options menu. */
@@ -259,6 +264,7 @@ export function buildStickyComposerChangesPillFingerprint(options: StickyCompose
         options.previewStarting ? 1 : 0,
         options.onStopPreview ? 1 : 0,
         options.onOpenPreview ? 1 : 0,
+        options.previewHasNewVersion ? 1 : 0,
         options.onKeepAll ? 1 : 0,
         options.onUndoAll ? 1 : 0,
         options.changedFilesBulkBusy ? 1 : 0,
@@ -662,12 +668,22 @@ function appendRunPreviewNextAction(group: HTMLElement, options: StickyComposerA
     // is already up, so the next step is opening it; without one it first has
     // to be started. Never show both.
     if (options.onOpenPreview) {
-        group.append(createChangesNextActionButton({
-            className: 'theia-mod-preview',
+        const button = createChangesNextActionButton({
+            className: options.previewHasNewVersion ? 'theia-mod-preview theia-mod-new-version' : 'theia-mod-preview',
             label: nls.localize('qaap/mobileProjects/viewPreview', 'View Preview'),
+            hint: options.previewHasNewVersion
+                ? nls.localize('qaap/mobileProjects/viewPreviewNewVersion', 'View Preview — a newer version is ready, opening reloads it')
+                : undefined,
             iconClass: 'codicon-globe',
             onClick: options.onOpenPreview,
-        }));
+        });
+        if (options.previewHasNewVersion) {
+            const dot = document.createElement('span');
+            dot.className = 'theia-mobile-sticky-composer-next-action-dot';
+            dot.setAttribute('aria-hidden', 'true');
+            button.append(dot);
+        }
+        group.append(button);
     } else if (options.previewStarting && options.onStopPreview) {
         // Still starting: spinner look, but a click stops the start instead of being a dead end.
         group.append(createChangesNextActionButton({

@@ -16,6 +16,7 @@ import {
     ELEMENT_PICKER_MESSAGE_TYPE,
     ELEMENT_PICKER_START_TYPE,
     ELEMENT_REFRESH_RESPONSE_TYPE,
+    ELEMENT_RELOAD_AFTER_EDIT_SKIPPED_TYPE,
     ELEMENT_RELOAD_AFTER_EDIT_TYPE,
     ELEMENT_SET_MODE_TYPE,
     PickedElement,
@@ -71,6 +72,8 @@ export class QaapPreviewFramePicker {
     protected notifyHandler: ((message: string, kind?: 'info' | 'warn') => void) | undefined;
     protected composerSession: AnnotationComposerSessionControls | undefined;
     protected readonly bridgeChannelId = generateUuid();
+    /** Called when the page answers a reload request with "already live (HMR), not reloaded". */
+    protected reloadSkippedHandler: (() => void) | undefined;
 
     constructor(
         protected readonly frame: HTMLIFrameElement,
@@ -285,6 +288,10 @@ export class QaapPreviewFramePicker {
                 void this.handlePickedElement(data.payload);
             } else if (data.type === ELEMENT_REFRESH_RESPONSE_TYPE && data.payload) {
                 this.inspectorService.refreshed(data.payload);
+            } else if (data.type === ELEMENT_RELOAD_AFTER_EDIT_SKIPPED_TYPE) {
+                const handler = this.reloadSkippedHandler;
+                this.reloadSkippedHandler = undefined;
+                handler?.();
             } else if (data.type === ELEMENT_PICKER_CANCEL_TYPE) {
                 // in-frame script cleans up
             }
@@ -404,11 +411,13 @@ export class QaapPreviewFramePicker {
      * also works for a preview on an isolated (cross-origin) host; the page skips the reload when a
      * dev server client (HMR / live reload) already applies edits. False when the frame is gone.
      */
-    requestReloadAfterEdit(): boolean {
+    requestReloadAfterEdit(onSkipped?: () => void): boolean {
         const raw = this.frame.src;
         if (!raw || raw === 'about:blank') {
             return false;
         }
+        this.installPickerListener();
+        this.reloadSkippedHandler = onSkipped;
         return this.postBridgeMessage({ type: ELEMENT_RELOAD_AFTER_EDIT_TYPE });
     }
 

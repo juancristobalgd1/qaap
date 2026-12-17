@@ -42,7 +42,8 @@ import { shouldCaptureSettledVisualTurn } from '@theia/qaap-shared-core/lib/comm
 import { isPreviewRootBootingInBootstrap } from './qaap-autopilot-boot-guard';
 import URI from '@theia/core/lib/common/uri';
 import { QaapPreviewReloadAfterTurnTracker } from '../common/qaap-preview-reload-after-turn';
-import { reloadPreviewSurfaceAfterTurn, resolvePreviewSurfacesToReloadAfterTurn } from './qaap-preview-live-reload-detect';
+import { forceReloadPreviewSurface, reloadPreviewSurfaceAfterTurn, resolvePreviewSurfacesToReloadAfterTurn } from './qaap-preview-live-reload-detect';
+import { qaapPreviewNewVersionNotices } from './qaap-preview-new-version';
 
 // A cold dev server can spend well over 10s compiling its first page on a loaded VPS, so give
 // the first reload → readyState poll a 30s budget rather than the original 10s.
@@ -84,6 +85,9 @@ export class QaapAgentDevPreviewAutopilotContribution implements FrontendApplica
 
     onStart(): void {
         this.conversations.start();
+        qaapPreviewNewVersionNotices.setForceReloadHandler(conversationId => {
+            void this.forceReloadProjectPreview(conversationId).catch(() => undefined);
+        });
         this.conversations.onDidChangeDetail(event => {
             if (event.kind === 'snapshot' || event.kind === 'created' || event.kind === 'deleted') {
                 this.scanTurnsForPreviewReload();
@@ -128,7 +132,19 @@ export class QaapAgentDevPreviewAutopilotContribution implements FrontendApplica
             return;
         }
         for (const surface of this.resolveSurfacesToReloadAfterTurn(URI.fromFilePath(previewRoot).toString())) {
-            this.reloadPreviewSurfaceAfterTurn(surface);
+            this.reloadPreviewSurfaceAfterTurn(surface, summary.id);
+        }
+    }
+
+    /** "View Preview" with the new-version dot: reload the thread's preview even if it has HMR. */
+    protected async forceReloadProjectPreview(conversationId: string): Promise<void> {
+        const conversation = await getConversation(conversationId);
+        const previewRoot = resolveThreadPreviewRoot(conversation);
+        if (!previewRoot) {
+            return;
+        }
+        for (const surface of this.resolveSurfacesToReloadAfterTurn(URI.fromFilePath(previewRoot).toString())) {
+            forceReloadPreviewSurface(surface, window.location.href);
         }
     }
 
@@ -142,8 +158,27 @@ export class QaapAgentDevPreviewAutopilotContribution implements FrontendApplica
         });
     }
 
-    protected reloadPreviewSurfaceAfterTurn(surface: QaapPreviewSurfaceHandle): void {
-        reloadPreviewSurfaceAfterTurn(surface, window.location.href);
+    /**
+     * Asks one preview to reload. Until it loads again (or says HMR already applied the edit), the
+     * composer's "View Preview" chip carries a dot: if the reload never happens — the page hangs,
+     * the bridge is gone — the user still sees there is a newer version and can reload from there.
+     */
+    protected reloadPreviewSurfaceAfterTurn(surface: QaapPreviewSurfaceHandle, conversationId: string): void {
+        const frame = surface.frame;
+        const onLoad = (): void => {
+            frame.removeEventListener('load', onLoad);
+            qaapPreviewNewVersionNotices.clear(conversationId);
+        };
+        frame.addEventListener('load', onLoad);
+        const outcome = reloadPreviewSurfaceAfterTurn(surface, window.location.href, () => {
+            frame.removeEventListener('load', onLoad);
+            qaapPreviewNewVersionNotices.clear(conversationId);
+        });
+        if (outcome === 'current') {
+            frame.removeEventListener('load', onLoad);
+            return;
+        }
+        qaapPreviewNewVersionNotices.mark(conversationId);
     }
 
     protected async scanConversationSettlements(): Promise<void> {

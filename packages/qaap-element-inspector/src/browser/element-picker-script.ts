@@ -18,6 +18,7 @@ import {
     ELEMENT_ANNOTATION_REANCHOR_TYPE,
     ELEMENT_ANNOTATION_REANCHOR_RESULT_TYPE,
     ELEMENT_RELOAD_AFTER_EDIT_TYPE,
+    ELEMENT_RELOAD_AFTER_EDIT_SKIPPED_TYPE,
     PICKED_ATTRIBUTE
 } from './element-inspector-types';
 
@@ -81,6 +82,7 @@ export function buildElementBridgeScript(options?: ElementBridgeScriptOptions): 
     const REANCHOR = ${JSON.stringify(ELEMENT_ANNOTATION_REANCHOR_TYPE)};
     const REANCHOR_RES = ${JSON.stringify(ELEMENT_ANNOTATION_REANCHOR_RESULT_TYPE)};
     const RELOAD_AFTER_EDIT = ${JSON.stringify(ELEMENT_RELOAD_AFTER_EDIT_TYPE)};
+    const RELOAD_AFTER_EDIT_SKIPPED = ${JSON.stringify(ELEMENT_RELOAD_AFTER_EDIT_SKIPPED_TYPE)};
     const LIVE_RELOAD_SCRIPT = ${PREVIEW_LIVE_RELOAD_SCRIPT_PATTERN.toString()};
     const LIVE_RELOAD_GLOBALS = ${JSON.stringify(PREVIEW_LIVE_RELOAD_GLOBALS)};
     const CHANNEL_ID = ${JSON.stringify(options?.channelId ?? '')};
@@ -477,7 +479,9 @@ export function buildElementBridgeScript(options?: ElementBridgeScriptOptions): 
                 const hasLiveReload = Array.from(document.querySelectorAll('script[src]'))
                     .some(script => LIVE_RELOAD_SCRIPT.test(script.getAttribute('src') || ''))
                     || LIVE_RELOAD_GLOBALS.some(name => window[name] !== undefined);
-                if (!hasLiveReload) {
+                if (hasLiveReload) {
+                    bridge.postToParent({ type: RELOAD_AFTER_EDIT_SKIPPED });
+                } else {
                     window.location.reload();
                 }
             } else if (data.type === REANCHOR) {

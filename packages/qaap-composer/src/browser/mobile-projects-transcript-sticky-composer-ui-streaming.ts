@@ -1,6 +1,7 @@
 import type { MobileProjectsTranscriptStickyComposerUiContext } from './mobile-projects-transcript-sticky-composer-ui-context';
 // Extracted from mobile-projects-transcript-sticky-composer-ui.ts
 
+import { qaapPreviewNewVersionNotices } from '@theia/qaap-transcript/lib/browser/qaap-preview-new-version';
 import { nls } from '@theia/core/lib/common/nls';
 import { evaluateVerifyCommitReadiness, invalidateVerifyWorkspaceSnapshots } from '@theia/qaap-diff-review/lib/common/qaap-verify-commit-readiness';
 import { confirmVerifyCommitReadiness } from '@theia/qaap-diff-review/lib/browser/qaap-verify-commit-confirm';
@@ -205,8 +206,20 @@ export async function refreshComposerActivityGitFilesIfNeededExtracted(ctx: Mobi
     }
 }
 
+/** Contexts already repainting their activity row when a preview gets (or loses) a newer version. */
+const previewNewVersionSubscribers = new WeakSet<MobileProjectsTranscriptStickyComposerUiContext>();
+
+function subscribeToPreviewNewVersion(ctx: MobileProjectsTranscriptStickyComposerUiContext): void {
+    if (previewNewVersionSubscribers.has(ctx)) {
+        return;
+    }
+    previewNewVersionSubscribers.add(ctx);
+    qaapPreviewNewVersionNotices.onDidChange(() => ctx.refreshComposerActivityStack());
+}
+
 export function buildTranscriptComposerActivityOptionsExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, project: MobileProjectEntry,
     summary: QaapAgentConversationSummaryDTO,): StickyComposerActivityStackOptions {
+    subscribeToPreviewNewVersion(ctx);
     const conv = ctx.host.transcriptLastConv?.id === summary.id ? ctx.host.transcriptLastConv : undefined;
     const activityFiles = ctx.resolveComposerActivityFilesForStack(project, summary, conv);
     void ctx.refreshComposerActivityGitFilesIfNeeded(project, summary, conv, activityFiles);
@@ -281,8 +294,14 @@ export function buildTranscriptComposerActivityOptionsExtracted(ctx: MobileProje
             ? () => ctx.host.transcriptSurfacesUi?.stopTranscriptPreview?.(project, summary)
             : undefined,
         onOpenPreview: previewChips.showViewPreview
-            ? () => { void ctx.openComposerPreview(project.id); }
+            ? () => {
+                if (qaapPreviewNewVersionNotices.has(summary.id)) {
+                    qaapPreviewNewVersionNotices.reloadNow(summary.id);
+                }
+                void ctx.openComposerPreview(project.id);
+            }
             : undefined,
+        previewHasNewVersion: previewChips.showViewPreview && qaapPreviewNewVersionNotices.has(summary.id),
         onKeepAll: () => { void ctx.keepAllComposerChangedFiles(project, summary); },
         onUndoAll: () => { void ctx.undoAllComposerChangedFiles(project, summary); },
         changedFilesBulkBusy: ctx.composerChangedFilesBulkBusy,

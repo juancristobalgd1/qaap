@@ -5,7 +5,7 @@
 
 import { expect } from 'chai';
 import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
-import { ELEMENT_RELOAD_AFTER_EDIT_TYPE } from './element-inspector-types';
+import { ELEMENT_RELOAD_AFTER_EDIT_SKIPPED_TYPE, ELEMENT_RELOAD_AFTER_EDIT_TYPE } from './element-inspector-types';
 import { buildElementBridgeScript } from './element-picker-script';
 
 const PARENT_ORIGIN = 'http://localhost:3000';
@@ -13,6 +13,7 @@ const CHANNEL_ID = 'channel-reload';
 
 interface FakePreviewPage {
     readonly reloads: () => number;
+    readonly posted: unknown[];
     post(data: unknown, origin?: string, fromParent?: boolean): void;
 }
 
@@ -23,7 +24,8 @@ interface FakePreviewPage {
 function loadBridge(doc: Document, globals: Record<string, unknown> = {}): FakePreviewPage {
     let reloadCount = 0;
     const listeners: ((event: MessageEvent) => void)[] = [];
-    const parent = {};
+    const posted: unknown[] = [];
+    const parent = { postMessage: (message: unknown) => { posted.push(message); } };
     const fakeWindow: Record<string, unknown> = {
         ...globals,
         parent,
@@ -39,6 +41,7 @@ function loadBridge(doc: Document, globals: Record<string, unknown> = {}): FakeP
     new Function('window', 'document', script)(fakeWindow, doc);
     return {
         reloads: () => reloadCount,
+        posted,
         post: (data, origin = PARENT_ORIGIN, fromParent = true) => {
             const event = { data, origin, source: fromParent ? parent : {} } as unknown as MessageEvent;
             listeners.forEach(listener => listener(event));
@@ -77,6 +80,8 @@ describe('element bridge: reload after an agent edit', () => {
         const viteBridge = loadBridge(vite);
         viteBridge.post(reloadMessage);
         expect(viteBridge.reloads()).to.equal(0);
+        // Qaap learns the page is current, so the "new version" dot goes away.
+        expect(viteBridge.posted).to.deep.include({ type: ELEMENT_RELOAD_AFTER_EDIT_SKIPPED_TYPE, channelId: CHANNEL_ID });
 
         const next = loadBridge(document.implementation.createHTMLDocument('next'), { __NEXT_HMR_CB: () => undefined });
         next.post(reloadMessage);
