@@ -77,6 +77,27 @@ export function resolveLatestTranscriptTodosFromMessages(
 }
 
 /**
+ * The checklist of the agent's current turn: the latest TodoWrite of the last agent message, and
+ * nothing once the user has sent a newer message. A plan from an earlier turn — finished,
+ * cancelled, or followed by a turn that never touched it — is not the plan being worked on, so
+ * carrying it forward showed a stale "Step 1/4" with nothing ticked.
+ */
+export function resolveCurrentTurnTranscriptTodos(
+    messages: readonly QaapAgentMessageDTO[],
+): QaapTranscriptTodoItem[] | undefined {
+    for (let index = messages.length - 1; index >= 0; index--) {
+        const message = messages[index];
+        if (message.role === 'agent') {
+            return resolveLatestTranscriptTodosFromSegments(resolveAgentMessageSegments(message));
+        }
+        if (message.role === 'user') {
+            return undefined;
+        }
+    }
+    return undefined;
+}
+
+/**
  * Convenience entry: accept either conversation messages or a single turn's segments.
  * Empty arrays return undefined.
  */

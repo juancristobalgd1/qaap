@@ -6,6 +6,7 @@
 import { expect } from 'chai';
 import type { QaapAgentMessageDTO, QaapAgentMessageSegmentDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import {
+    resolveCurrentTurnTranscriptTodos,
     resolveLatestTranscriptTodos,
     resolveTodoStepProgress,
 } from './qaap-transcript-todo-step';
@@ -135,5 +136,35 @@ describe('resolveLatestTranscriptTodos', () => {
             args: '{"path":"a.ts"}',
             finished: true,
         }])).to.equal(undefined);
+    });
+});
+
+describe('resolveCurrentTurnTranscriptTodos', () => {
+    const user = (id: string): QaapAgentMessageDTO => ({ id, role: 'user', content: 'go', createdAt: 1 });
+    const agent = (id: string, todos?: Array<{ content: string; status: string }>): QaapAgentMessageDTO => ({
+        id,
+        role: 'agent',
+        content: '',
+        createdAt: 2,
+        segments: todos
+            ? [{ type: 'tool', toolUseId: `${id}-todo`, name: 'todowrite', args: JSON.stringify({ todos }), finished: true }]
+            : [{ type: 'tool', toolUseId: `${id}-edit`, name: 'Edit', args: '{"path":"a.ts"}', finished: true }],
+    });
+    const plan = [{ content: 'Inspect', status: 'in_progress' }, { content: 'Apply', status: 'pending' }];
+
+    it('shows the plan the agent is working on in its current turn', () => {
+        expect(resolveCurrentTurnTranscriptTodos([user('u1'), agent('a1', plan)])).to.deep.equal([
+            { label: 'Inspect', status: 'in_progress' },
+            { label: 'Apply', status: 'pending' },
+        ]);
+    });
+
+    it('drops a plan from an earlier turn that a later turn never updated', () => {
+        // Cancelled planning turn, then a continuation that did the work without touching the plan.
+        expect(resolveCurrentTurnTranscriptTodos([user('u1'), agent('a1', plan), user('u2'), agent('a2')])).to.equal(undefined);
+    });
+
+    it('drops the previous plan as soon as the user sends a new message', () => {
+        expect(resolveCurrentTurnTranscriptTodos([user('u1'), agent('a1', plan), user('u2')])).to.equal(undefined);
     });
 });
