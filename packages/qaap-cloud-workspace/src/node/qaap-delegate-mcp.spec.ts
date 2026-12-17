@@ -286,7 +286,7 @@ describe('qaap-delegate-mcp over stdio', function (): void {
                 expect(height, tool.name).to.include({
                     type: 'integer', minimum: previewProtocol.QAAP_PREVIEW_VIEWPORT_MIN_HEIGHT, maximum: previewProtocol.QAAP_PREVIEW_VIEWPORT_MAX_HEIGHT,
                 });
-                expect(width.description, tool.name).to.match(/exact viewport width/i);
+                expect(width.description, tool.name).to.match(/exact width/i);
             }
             const snapshotTool = tools.find(tool => tool.name === 'preview_snapshot')!;
             expect(snapshotTool.description).to.contain('width and height');
