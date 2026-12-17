@@ -3,6 +3,7 @@ import type { MobileProjectsTranscriptSurfacesUiContext } from './mobile-project
 // Extracted from mobile-projects-transcript-surfaces-ui.ts
 
 import { nls } from '@theia/core/lib/common/nls';
+import { isQaapPreviewUrlFromAnotherBackend } from '@theia/qaap-shared-core/lib/common/qaap-dev-preview';
 import { resolveWorkspaceHostFsPath } from '@theia/qaap-shared-core/lib/browser/qaap-project-bootstrap-shell';
 import { normalizePreviewUrlForSameOrigin } from '@theia/qaap-adapters/lib/browser/qaap-preview-url-utils';
 import { resolveTranscriptPreviewOpenUrl } from '@theia/qaap-transcript/lib/browser/qaap-transcript-preview-effective-url';
@@ -124,7 +125,8 @@ export function setMountedPreviewUrlExtracted(ctx: MobileProjectsTranscriptSurfa
 
 export function setProbeReadyPreviewUrlExtracted(ctx: MobileProjectsTranscriptSurfacesUiContext, conversationScopeId: string, url: string | undefined): void {
     const state = ctx.previewRuntimeFor(conversationScopeId);
-    if (url === undefined) {
+    // A preview another Qaap backend issued is stale here: drop it so re-claim / re-resolve runs.
+    if (url === undefined || isQaapPreviewUrlFromAnotherBackend(url, window.location.origin)) {
         delete state.probeReadyUrl;
     } else {
         state.probeReadyUrl = normalizePreviewUrlForSameOrigin(url);

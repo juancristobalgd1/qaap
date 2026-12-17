@@ -11,6 +11,7 @@ import {
     mountEmbeddedAgentPreviewChrome,
 } from '@theia/qaap-adapters/lib/browser/qaap-agent-preview-chrome';
 import { normalizePreviewUrlForSameOrigin } from '@theia/qaap-adapters/lib/browser/qaap-preview-url-utils';
+import { isQaapPreviewUrlFromAnotherBackend } from '@theia/qaap-shared-core/lib/common/qaap-dev-preview';
 import { resolveTranscriptPreviewOpenUrl } from '@theia/qaap-transcript/lib/browser/qaap-transcript-preview-effective-url';
 import {
     isDirtyWorkspaceCancelled,
@@ -269,6 +270,10 @@ export function mountTranscriptEmbeddedPreviewExtracted(ctx: MobileProjectsTrans
             bootstrap: ctx.host.projectBootstrap,
             appliesToProject: ctx.bootstrapAppliesToProject(project),
         });
+        if (isQaapPreviewUrlFromAnotherBackend(normalized, window.location.origin)) {
+            // Issued by another Qaap backend sharing ~/.qaap: its host refuses to be framed here.
+            return;
+        }
         const conversationScopeId = ctx.previewScopeId(summary);
         const turnStamp = resolvePreviewConversationTurnStamp(ctx.host.transcriptLastConv);
 

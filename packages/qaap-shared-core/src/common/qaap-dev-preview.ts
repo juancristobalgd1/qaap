@@ -596,3 +596,58 @@ export function findQaapIdentityPreviewUrl(
 ): string | undefined {
     return candidates.find(candidate => !!candidate && !!parseQaapPreviewUrlIdentity(candidate, publicOrigin));
 }
+
+function effectivePort(url: URL): string {
+    return url.port || (url.protocol === 'https:' ? '443' : '80');
+}
+
+/**
+ * True when `url` is a Qaap preview URL (isolated `<32 hex>.<base>` host, `/qaap-preview/:id/…` or
+ * `/qaap-dev/:port/…`) that another Qaap backend issued, so this app must never load it. The
+ * desktop app and a browser dev server on the same machine share `~/.qaap` (projects, conversations,
+ * remembered preview URLs); a preview host of one backend answers with `frame-ancestors` of its own
+ * origin, so the other backend's Browser pane stays blank. Callers treat such a URL as stale and fall
+ * back to this backend's own preview (re-claim / re-resolve).
+ *
+ * Non-Qaap URLs (a user-typed `http://localhost:5173`, a public site) and relative paths are never
+ * foreign. Loopback aliases (`localhost` / `127.0.0.1` / `[::1]`) on the same port are the same backend.
+ */
+export function isQaapPreviewUrlFromAnotherBackend(url: string | undefined, currentOrigin: string = resolveDevPreviewPublicOrigin()): boolean {
+    const trimmed = url?.trim();
+    if (!trimmed || !/^https?:\/\//i.test(trimmed)) {
+        return false;
+    }
+    let parsed: URL;
+    let current: URL;
+    try {
+        parsed = new URL(trimmed);
+        current = new URL(normalizePublicOrigin(currentOrigin));
+    } catch {
+        return false;
+    }
+    const currentIsLoopback = isLocalQaapPreviewOrigin(current.origin);
+    const isolated = parseQaapIsolatedPreviewUrl(trimmed);
+    if (isolated) {
+        if (parsed.hostname.endsWith('.localhost') && !currentIsLoopback) {
+            return true;
+        }
+        return effectivePort(parsed) !== effectivePort(current);
+    }
+    const isQaapPath = !!parseQaapIdentityPreviewRequestPath(parsed.pathname) || !!parseQaapDevPreviewRequestPath(parsed.pathname);
+    if (!isQaapPath) {
+        return false;
+    }
+    if (parsed.origin === current.origin) {
+        return false;
+    }
+    const sameLoopbackBackend = currentIsLoopback
+        && isLocalQaapPreviewOrigin(parsed.origin)
+        && parsed.protocol === current.protocol
+        && effectivePort(parsed) === effectivePort(current);
+    return !sameLoopbackBackend;
+}
+
+/** `url` unless it is a preview URL another Qaap backend issued (see {@link isQaapPreviewUrlFromAnotherBackend}). */
+export function dropQaapPreviewUrlFromAnotherBackend(url: string | undefined, currentOrigin: string = resolveDevPreviewPublicOrigin()): string | undefined {
+    return url && isQaapPreviewUrlFromAnotherBackend(url, currentOrigin) ? undefined : url;
+}

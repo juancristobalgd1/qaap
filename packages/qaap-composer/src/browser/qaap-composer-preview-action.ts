@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { parseQaapPreviewUrlIdentity, type QaapDevPreviewProbeResponse } from '@theia/qaap-shared-core/lib/common/qaap-dev-preview';
+import { isQaapPreviewUrlFromAnotherBackend, parseQaapPreviewUrlIdentity, type QaapDevPreviewProbeResponse } from '@theia/qaap-shared-core/lib/common/qaap-dev-preview';
 import type { QaapBootstrapPhase } from '@theia/qaap-shared-core/lib/browser/qaap-project-bootstrap-types';
 import { extractDevPreviewPortFromUrl } from '@theia/qaap-shared-core/lib/browser/qaap-transcript-preview-bootstrap';
 import type { QaapAgentConversationDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
@@ -188,7 +188,8 @@ export function resolveComposerFallbackPreviewUrls(
         return [];
     }
     const urls: string[] = [];
-    if (adoptedProjectPreviewUrl) {
+    // A preview URL another Qaap backend issued (shared ~/.qaap) is never offered or verified here.
+    if (adoptedProjectPreviewUrl && !(origin && isQaapPreviewUrlFromAnotherBackend(adoptedProjectPreviewUrl, origin))) {
         urls.push(adoptedProjectPreviewUrl);
     }
     const announced = conv ? findTranscriptPreviewUrlFromConversation(conv, origin) : undefined;
