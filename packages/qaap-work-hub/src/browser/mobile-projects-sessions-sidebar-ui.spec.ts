@@ -162,6 +162,32 @@ describe('mobile-projects-sessions-sidebar-ui', () => {
         expect(projects.map(project => project.id)).to.deep.equal([]);
     });
 
+    // Live audit (Dec 2026): after merging the project's other threads, the one thread left ran in a task worktree;
+    // the open workspace was the source's only card and the worktree got a second `proj_3` card.
+    it('mergeSessionsSidebarProjects folds a task worktree under the current workspace when it is the source\'s only card', () => {
+        const source = '/tmp/audit/proj';
+        const worktree = '/tmp/audit/home/.qaap/qaap-worktrees/_dev/ca4dfff8';
+        const current = {
+            id: `ws:file://${source}`,
+            name: 'proj',
+            status: 'idle',
+            uri: { toString: () => `file://${source}`, path: { toString: () => source } },
+            isCurrent: true,
+        } as unknown as MobileProjectEntry;
+        const ctx = {
+            host: {
+                conversations: { threadStore: { listAllSummaries: () => [{
+                    id: '0c2a1152', cwd: worktree, parallelBaseCwd: source, worktreeBranch: 'qaap/worktree/ca4dfff8', worktreeOrdinal: 3,
+                }] } },
+                projectsService: { resolveCurrentWorkspaceProject: () => current },
+            },
+        };
+
+        const projects = mergeSessionsSidebarProjectsExtracted(ctx as unknown as MobileProjectsSessionsSidebarUiContext, []);
+
+        expect(projects.map(project => project.name)).to.deep.equal(['proj']);
+    });
+
     it('renders Projects section for projects that have no agent sessions yet', () => {
         const project = {
             id: 'ws:file:///Users/jc/qaap',

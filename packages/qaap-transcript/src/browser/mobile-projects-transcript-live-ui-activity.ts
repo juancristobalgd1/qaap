@@ -190,7 +190,11 @@ export async function doRefreshOpenTranscriptConversationExtracted(ctx: MobilePr
         try {
             const answered = await ctx.resolveOpenTranscriptConversation(activeSummary);
             if (!answered) {
-                throw new Error('Conversation not found');
+                // The thread is gone (merged or closed from its worktree, deleted in another tab): the server's
+                // change frame can trigger this refetch before the action's own response lands. A warning here
+                // would replace the action's success toast with "Conversation not found", so stay quiet.
+                console.warn('[qaap] transcript refresh: conversation not found', activeSummary.id);
+                return;
             }
             if (!ctx.isActiveTranscriptConversation(activeSummary.id) || !activeChatHost.isConnected) {
                 return;
