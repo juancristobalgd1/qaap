@@ -249,6 +249,27 @@ describe('qaap-agent-native-models', () => {
                 .to.equal(path.join('/srv/agent', '.codex'));
         });
 
+        it('uses the local browser developer’s CLI sign-in and keeps explicit CODEX_HOME first', () => {
+            const local = { QAAP_LOCAL_DEV: '1', QAAP_SKIP_AUTH: '1', HOME: path.resolve('test-home') };
+            expect(resolveCodexAgentHome(local)).to.equal(path.join(local.HOME, '.codex'));
+            expect(resolveCodexAgentHome({ ...local, CODEX_HOME: '/custom/codex' })).to.equal('/custom/codex');
+        });
+
+        it('never infers local Codex credentials from a hosted, nested or isolated browser process', () => {
+            const local = { QAAP_LOCAL_DEV: '1', QAAP_SKIP_AUTH: '1', HOME: path.resolve('test-home') };
+            for (const override of [
+                { QAAP_LOCAL_DEV: '0' }, { QAAP_SKIP_AUTH: '0' }, { QAAP_NESTED_PREVIEW: '1' },
+                { NODE_ENV: 'production' }, { QAAP_CLOUD_MODE: 'docker' }, { QAAP_TENANT_BACKEND_MODE: '1', QAAP_CLOUD_MODE: 'local' },
+                { QAAP_TENANT_LOGIN: 'alice' }, { QAAP_AGENT_UID: '1001' }, { HOME: 'relative' },
+            ]) {
+                expect(resolveCodexAgentHome({ ...local, ...override }), JSON.stringify(override)).to.equal('/home/theia/.qaap/.qaap-agent-storage/home/.codex');
+            }
+            expect(resolveCodexAgentHome({ ...local, QAAP_TENANT_AGENT_STORAGE_ROOT: '/data/agent' })).to.equal('/data/agent/home/.codex');
+            expect(resolveCodexAgentHome({ ...local, QAAP_TENANT_CONFIG_ROOT: '/tenant' })).to.equal('/tenant/.qaap-agent-storage/home/.codex');
+            expect(resolveCodexAgentHome({ ...local, QAAP_TENANT_AGENT_STORAGE_ROOT: 'off', QAAP_AGENT_HOME: '/srv/agent' }))
+                .to.equal(path.join('/srv/agent', '.codex'));
+        });
+
         it('resolves the desktop Codex home to the user\'s own ~/.codex, never the tenant container path', () => {
             expect(resolveCodexAgentHome({ QAAP_DESKTOP: '1', HOME: '/Users/dev' })).to.equal(path.join('/Users/dev', '.codex'));
             expect(resolveCodexAgentHome({ QAAP_DESKTOP: 'true', HOME: '/Users/dev', QAAP_TENANT_AGENT_STORAGE_ROOT: '/data/agent-storage' }))

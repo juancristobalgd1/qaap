@@ -13,6 +13,8 @@ import { normalizeAntigravityCliBin, type QaapAntigravityCliBin } from '@theia/q
 import { NATIVE_MODEL_CATALOG_EXCLUDED_AGENT_IDS } from '@theia/qaap-shared-core/lib/common/qaap-builtin-agents';
 import { resolveQaapHarnessBaseId } from '@theia/qaap-shared-core/lib/common/qaap-harness-launch-settings';
 import { isQaapDesktopRuntime } from '@theia/qaap-adapters/lib/common/qaap-desktop-runtime';
+import { isQaapHostedEnvironment } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
+import { isQaapTenantBackendMode } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
 import { resolveAgentSpawnIdentity } from './qaap-agent-spawn-identity';
 import { QaapTenantAgentStorageEnv } from './qaap-tenant-agent-storage-env';
 import { resolveTrustedSystemExecutable } from './qaap-trusted-executable';
@@ -877,8 +879,8 @@ export interface CodexCacheIdentity {
 }
 
 /**
- * Codex home the agent CLI reads. Codex honours `CODEX_HOME`; on the desktop app (`QAAP_DESKTOP=1`, no
- * tenant containers) it is the user's own `~/.codex`, the home `codex login` wrote and the auth probe
+ * Codex home the agent CLI reads. Codex honours `CODEX_HOME`; on desktop and the single-user
+ * local browser dev server it is the user's own `~/.codex`, the home `codex login` wrote and the auth probe
  * read; otherwise it is `.codex` under the tenant agent storage home (`<storage root>/home`, the HOME the
  * agent's sign-in lives in) when that storage is enabled; otherwise under the agent HOME
  * (`QAAP_AGENT_HOME`, default `/home/qaap-agent`).
@@ -894,6 +896,17 @@ export function resolveCodexAgentHome(env: NodeJS.ProcessEnv = process.env): str
     }
     if (isQaapDesktopRuntime(env) || isQaapDesktopRuntime(process.env)) {
         return path.join(env.HOME?.trim() || os.homedir(), '.codex');
+    }
+    // start:browser runs the CLI as the signed-in developer. A nested preview can inherit
+    // QAAP_LOCAL_DEV, so require a standalone local backend and respect isolated storage.
+    const home = env.HOME?.trim();
+    if (home && path.isAbsolute(home)
+        && /^(1|true)$/i.test(env.QAAP_LOCAL_DEV?.trim() ?? '')
+        && /^(1|true)$/i.test(env.QAAP_SKIP_AUTH?.trim() ?? '')
+        && !isQaapHostedEnvironment(env) && !isQaapTenantBackendMode(env)
+        && !env.QAAP_NESTED_PREVIEW && !env.QAAP_TENANT_LOGIN && !env.QAAP_AGENT_UID
+        && !env.QAAP_TENANT_CONFIG_ROOT && !env.QAAP_TENANT_AGENT_STORAGE_ROOT && !env.QAAP_AGENT_HOME) {
+        return path.join(home, '.codex');
     }
     const storageRoot = QaapTenantAgentStorageEnv.resolveRoot(env, QaapTenantAgentStorageEnv.defaultTenantBackendRoot(env));
     if (storageRoot) {
