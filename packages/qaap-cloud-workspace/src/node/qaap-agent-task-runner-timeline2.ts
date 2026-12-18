@@ -861,6 +861,7 @@ async function spawnProcessWhenReadyStepsExtracted(ctx: QaapAgentTaskRunnerConte
                         task.interactiveQuestions === true,
                         task.worktreeBaselineStatus,
                         plannedTools,
+                        ctx.taskPullRequestFlowForTask?.(task.id),
                     );
                     ctx.recordTaskLatencyMark(task.id, 'build_agent_command_end');
                     if (stdinPrompt) {

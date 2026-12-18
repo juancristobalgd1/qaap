@@ -430,7 +430,8 @@ export function buildAgentCommandExtracted(ctx: QaapAgentTaskRunnerContext, prom
         effort?: QaapAgentEffortLevel,
         interactiveQuestions?: boolean,
         precomputedGitStatus?: string,
-        toolPlan?: QaapAgentToolPlan,): QaapAgentCommandBuildResult {
+        toolPlan?: QaapAgentToolPlan,
+        taskPullRequestFlow?: boolean,): QaapAgentCommandBuildResult {
         const id = ctx.resolveAgentId(prompt, agentId, ownerLogin);
         const turnPrompt = ctx.stripLeadingAgentMention(prompt);
         // Fail the turn rather than send a blank message: workflow and repo context added below
@@ -471,6 +472,7 @@ export function buildAgentCommandExtracted(ctx: QaapAgentTaskRunnerContext, prom
             {
                 gitAvailable,
                 userQuery,
+                ...(taskPullRequestFlow ? { taskPullRequestFlow: true } : {}),
                 ...(agentQuestions ? { agentQuestions: true } : {}),
                 ...(previewTransport !== 'none' ? { previewTools: previewTransport } : {}),
                 ...(!previewBrowserTools ? { previewBrowserTools: false } : {}),

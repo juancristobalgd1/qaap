@@ -695,8 +695,8 @@ export async function fetchGithubPullRequestDetail(
     const [filesPreview, checks, reviews, timeline] = await Promise.all([
         fetchGithubPullRequestFiles(accessToken, owner, repo, number),
         fetchGithubPullRequestChecks(accessToken, owner, repo, pull.head.sha).catch(() => undefined),
-        fetchGithubPullRequestReviews(accessToken, owner, repo, number).catch(() => undefined),
-        fetchGithubPullRequestTimeline(accessToken, owner, repo, number).catch(() => undefined),
+        fetchGithubPullRequestReviews(accessToken, owner, repo, number).catch(error => warnGithubDetailExtraFailed('reviews', error)),
+        fetchGithubPullRequestTimeline(accessToken, owner, repo, number).catch(error => warnGithubDetailExtraFailed('timeline', error)),
     ]);
     return {
         ...githubPullToSummary(owner, repo, pull, filesPreview),
@@ -706,6 +706,8 @@ export async function fetchGithubPullRequestDetail(
             .map(user => ({ login: user.login!, avatarUrl: user.avatar_url ?? undefined })),
         commits: typeof pull.commits === 'number' ? pull.commits : undefined,
         checks,
+        // The list mappers cannot see the checks, so the roll-up is derived here, from the check runs and statuses.
+        tests: githubPullRequestTestsFromChecks(checks),
         reviews,
         timeline,
     };
@@ -781,6 +783,16 @@ export async function fetchGithubRepositoryPullRequestRefs(
     }));
 }
 
+/**
+ * A best-effort part of the pull request detail (checks, reviews, timeline) failed: the detail still loads without it,
+ * so say why in the backend log (the HTTP status, never the token). A 403 here is a token without that permission.
+ */
+function warnGithubDetailExtraFailed(what: string, error: unknown): undefined {
+    const status = error instanceof GithubApiError ? `HTTP ${error.status}` : 'request failed';
+    console.warn(`[qaap-github] pull request ${what} unavailable (${status}); the detail shows none.`);
+    return undefined;
+}
+
 async function githubGetJson<T>(accessToken: string, url: string): Promise<T> {
     const response = await fetchGithubRepositoryRequest(url, { headers: githubHeaders(accessToken) });
     if (!response.ok) {
@@ -798,9 +810,15 @@ export async function fetchGithubPullRequestChecks(accessToken: string, owner: s
             app?: { slug?: string | null } | null;
             output?: { title?: string | null; summary?: string | null; annotations_count?: number | null } | null;
         }> }>(
-            accessToken, `${base}/check-runs?per_page=100`).catch(() => ({ check_runs: [] })),
+            accessToken, `${base}/check-runs?per_page=100`).catch(error => {
+            warnGithubDetailExtraFailed('check runs', error);
+            return { check_runs: [] };
+        }),
         githubGetJson<{ statuses?: Array<{ context?: string; state?: string; target_url?: string | null; description?: string | null }> }>(
-            accessToken, `${base}/status?per_page=100`).catch(() => ({ statuses: [] })),
+            accessToken, `${base}/status?per_page=100`).catch(error => {
+            warnGithubDetailExtraFailed('commit statuses', error);
+            return { statuses: [] };
+        }),
     ]);
     const checks = new Map<string, QaapGithubPullRequestCheck>();
     for (const run of runs.check_runs ?? []) {
@@ -834,6 +852,23 @@ export async function fetchGithubPullRequestChecks(accessToken: string, owner: s
         });
     }
     return [...checks.values()];
+}
+
+/**
+ * The `tests` state of a pull request from the checks of its head commit, the same roll-up the detail's checks summary
+ * shows: a check still running makes it `pending`, else any failing conclusion makes it `failing`, else `passing`.
+ * No checks at all stays `unknown` ("No CI checks reported").
+ */
+export function githubPullRequestTestsFromChecks(checks: readonly QaapGithubPullRequestCheck[] | undefined): QaapGithubPullRequestSummary['tests'] {
+    if (!checks || checks.length === 0) {
+        return 'unknown';
+    }
+    if (checks.some(check => check.status !== 'completed')) {
+        return 'pending';
+    }
+    const failed = checks.some(check => check.conclusion === 'failure' || check.conclusion === 'timed_out'
+        || check.conclusion === 'cancelled' || check.conclusion === 'action_required');
+    return failed ? 'failing' : 'passing';
 }
 
 const GITHUB_REVIEW_STATES: Record<string, QaapGithubPullRequestReview['state']> = {

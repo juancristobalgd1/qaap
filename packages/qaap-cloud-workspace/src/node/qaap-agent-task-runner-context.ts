@@ -150,6 +150,8 @@ export interface QaapAgentTaskRunnerContext {
     activeVerificationPasses: number;
     verificationPassWaiters: Array<() => void>;
     conversationIdForTask?: (taskId: string) => string | undefined;
+    /** Whether the task's conversation runs a task pull request flow (Qaap commits the turn): see `isTaskPullRequestFlowActive`. */
+    taskPullRequestFlowForTask?: (taskId: string) => boolean;
     suppressCompletionPushForConversation?: (conversationId: string) => boolean;
     suppressCompletionPushForTask?: (task: QaapAgentTask) => boolean | Promise<boolean>;
 
@@ -237,6 +239,7 @@ export interface QaapAgentTaskRunnerContext {
         interactiveQuestions?: boolean,
         precomputedGitStatus?: string,
         toolPlan?: import('../common/qaap-agent-tool-plan').QaapAgentToolPlan,
+        taskPullRequestFlow?: boolean,
     ): QaapAgentCommandBuildResult;
     /**
      * On-demand tools: the turn's hot/cold plan, or undefined when `QAAP_AGENT_TOOLS_ON_DEMAND` is off (every granted

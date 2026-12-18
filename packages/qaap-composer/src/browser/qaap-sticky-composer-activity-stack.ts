@@ -8,7 +8,16 @@ import { nls } from '@theia/core/lib/common/nls';
 import type { QaapGitCommitWorkflowAction } from '@theia/qaap-shared-core/lib/common/qaap-git-review';
 import { QaapLiveTaskDiff } from '@theia/qaap-shared-core/lib/common/qaap-live-task-diff';
 import type { StickyComposerChangedFileView } from '@theia/qaap-transcript/lib/browser/qaap-transcript-host-contracts';
-import type { TaskPullRequestConsentMenuAction } from './qaap-task-pr-consent-banner';
+import {
+    createTaskPullRequestConsentButton,
+    taskPullRequestConsentQuestion,
+    type TaskPullRequestConsentMenuAction,
+} from './qaap-task-pr-consent-banner';
+
+/** The inline consent card above the Changes row ("Create PR & watch CI" / "Not now"). */
+export const STICKY_COMPOSER_TASK_PR_CARD_CLASS = 'theia-mobile-sticky-composer-task-pr-card';
+/** Set on the changes-pill host while the card is in it: the host stacks the card above the row. */
+export const STICKY_COMPOSER_TASK_PR_HOST_CLASS = 'theia-mod-task-pr-card';
 
 /** Outcome of {@link selectComposerPillChanges}. */
 export interface ComposerPillChangesSelection {
@@ -129,8 +138,8 @@ export interface StickyComposerActivityStackOptions {
      */
     pushCreatePr?: () => void;
     /**
-     * The task's pull request waits for the owner's one-time consent: "Create PR & watch CI" joins the Changes
-     * (or Commit options) menu and opens the confirmation for the repository. Without a menu it is a row chip.
+     * The task's pull request waits for the owner's one-time consent: a card above the Changes row asks it with
+     * "Create PR & watch CI" and "Not now", and the same action also joins the Changes (or Commit options) menu.
      */
     taskPrConsent?: TaskPullRequestConsentMenuAction;
 }
@@ -292,6 +301,10 @@ export function patchStickyComposerChangesPillHost(
     const fileCount = options.changedFileCount ?? (files.length > 0
         ? files.length
         : ((stats?.added ?? 0) > 0 || (stats?.removed ?? 0) > 0 ? 1 : 0));
+    const existingCard = host.querySelector<HTMLElement>(`:scope > .${STICKY_COMPOSER_TASK_PR_CARD_CLASS}`);
+    if (existingCard?.dataset.consentKey !== options.taskPrConsent?.key) {
+        return false;
+    }
     const hasCommitAction = !!options.onCommitAction && !!options.hasCommittableChanges && !(options.onReview && stickyComposerHasChangesToReview(options));
     const showApproveCommit = hasCommitAction && !options.hideApproveCommit;
     const hasNextActions = stickyComposerHasNextActions(options);
@@ -386,9 +399,73 @@ export function renderStickyComposerChangesPill(options: StickyComposerActivityS
     }
     const host = document.createElement('div');
     host.className = 'theia-mobile-sticky-composer-changes-pill-host';
-    host.append(renderStickyComposerChangedFilesSection(options));
+    if (options.taskPrConsent) {
+        // The host stacks its children: the card takes a full-width line above the Changes / Run app row.
+        host.classList.add(STICKY_COMPOSER_TASK_PR_HOST_CLASS);
+        host.append(renderStickyComposerTaskPrCard(options.taskPrConsent));
+    }
+    // A consent-only host has no Changes, Commit, Push or Move row to show: the card is its whole content.
+    if (stickyComposerHasPostEditWork(options) || !!options.pushCreatePr || !!options.cloudMove) {
+        host.append(renderStickyComposerChangedFilesSection(options));
+    }
     publishPillStripHeight(host);
     return host;
+}
+
+/**
+ * "Create PR & watch CI" asked inline, above the Changes row, so it is discoverable without opening the menu.
+ * Answers go through the same path as the menu confirmation; the card leaves once the answer is recorded.
+ */
+function renderStickyComposerTaskPrCard(consent: TaskPullRequestConsentMenuAction): HTMLElement {
+    const card = document.createElement('div');
+    card.className = STICKY_COMPOSER_TASK_PR_CARD_CLASS;
+    card.dataset.consentKey = consent.key;
+    card.setAttribute('role', 'group');
+    const question = taskPullRequestConsentQuestion(consent.repository);
+    card.setAttribute('aria-label', question);
+
+    const icon = document.createElement('span');
+    icon.className = 'codicon codicon-git-pull-request';
+    icon.setAttribute('aria-hidden', 'true');
+    const text = document.createElement('span');
+    text.className = `${STICKY_COMPOSER_TASK_PR_CARD_CLASS}-text`;
+    text.textContent = question;
+    const actions = document.createElement('div');
+    actions.className = `${STICKY_COMPOSER_TASK_PR_CARD_CLASS}-actions`;
+    const allow = createTaskPullRequestConsentButton(document, true, consent.repository);
+    const notNow = createTaskPullRequestConsentButton(document, false, consent.repository);
+    const answer = (allowed: boolean): void => {
+        if (card.classList.contains('theia-mod-busy')) {
+            return;
+        }
+        card.classList.add('theia-mod-busy');
+        allow.disabled = true;
+        notNow.disabled = true;
+        consent.respond(allowed).then(
+            () => {
+                card.remove();
+            },
+            () => {
+                // The caller reports the error; leave the question answerable.
+                card.classList.remove('theia-mod-busy');
+                allow.disabled = false;
+                notNow.disabled = false;
+            },
+        );
+    };
+    allow.addEventListener('click', ev => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        answer(true);
+    });
+    notNow.addEventListener('click', ev => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        answer(false);
+    });
+    actions.append(allow, notNow);
+    card.append(icon, text, actions);
+    return card;
 }
 
 /**
@@ -609,19 +686,8 @@ function stickyComposerTaskPrMenuItem(options: StickyComposerActivityStackOption
     };
 }
 
-/** The Changes group (review pending) or the Commit options group carries a menu for "Create PR & watch CI". */
-function stickyComposerHasChangesOrCommitMenu(options: StickyComposerActivityStackOptions): boolean {
-    const reviewGroup = !!options.onReview && stickyComposerHasChangesToReview(options);
-    return reviewGroup || (!!options.onCommitAction && !!options.hasCommittableChanges);
-}
-
-/** Without a menu to hold it, "Create PR & watch CI" is a chip in the row. */
-function stickyComposerTaskPrNeedsChip(options: StickyComposerActivityStackOptions): boolean {
-    return !!options.taskPrConsent && !stickyComposerHasChangesOrCommitMenu(options);
-}
-
 function stickyComposerHasNextActions(options: StickyComposerActivityStackOptions): boolean {
-    return stickyComposerShowsRunPreview(options) || !!options.cloudMove || !!options.pushCreatePr || stickyComposerTaskPrNeedsChip(options);
+    return stickyComposerShowsRunPreview(options) || !!options.cloudMove || !!options.pushCreatePr;
 }
 
 function renderChangesNextActions(options: StickyComposerActivityStackOptions): HTMLElement | undefined {
@@ -644,16 +710,6 @@ function patchChangesNextActions(group: HTMLElement, options: StickyComposerActi
             iconClass: 'codicon-git-pull-request',
             onClick: options.pushCreatePr,
         }));
-    }
-    const taskPrConsent = options.taskPrConsent;
-    if (taskPrConsent && stickyComposerTaskPrNeedsChip(options)) {
-        const chip = createChangesNextActionButton({
-            className: 'theia-mod-task-pr',
-            label: nls.localize('qaap/mobileProjects/taskPrCreateWatch', 'Create PR & watch CI'),
-            iconClass: 'codicon-git-pull-request',
-            onClick: () => taskPrConsent.onSelect(chip),
-        });
-        group.append(chip);
     }
     if (options.cloudMove) {
         group.append(createCloudMoveNextActionButton(options.cloudMove));

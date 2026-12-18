@@ -5,6 +5,7 @@
 
 import { expect } from 'chai';
 import { execFileSync } from 'child_process';
+import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -62,6 +63,10 @@ class FakeGithub implements QaapTaskPullRequestGithub {
     readonly calls: GithubCall[] = [];
     body = '';
     draft = false;
+    /** What GitHub reports for the pull request now (merged or closed on GitHub, whatever the local state says). */
+    observed: { state: 'open' | 'closed'; merged: boolean } = { state: 'open', merged: false };
+    /** When set, reading the pull request fails with it (a transient GitHub failure). */
+    getPullError: Error | undefined;
 
     async createPull(token: string, input: Parameters<QaapTaskPullRequestGithub['createPull']>[1]): Promise<QaapGithubPullRequestRecord> {
         this.calls.push({ method: 'createPull', args: [token, input] });
@@ -71,6 +76,9 @@ class FakeGithub implements QaapTaskPullRequestGithub {
     }
     async getPull(token: string, owner: string, repo: string, pullNumber: number): Promise<QaapGithubPullRequestRecord> {
         this.calls.push({ method: 'getPull', args: [token, owner, repo, pullNumber] });
+        if (this.getPullError) {
+            throw this.getPullError;
+        }
         return this.record();
     }
     async updatePull(token: string, input: Parameters<QaapTaskPullRequestGithub['updatePull']>[1]): Promise<QaapGithubPullRequestRecord> {
@@ -94,7 +102,8 @@ class FakeGithub implements QaapTaskPullRequestGithub {
     }
     protected record(): QaapGithubPullRequestRecord {
         return {
-            number: 7, url: 'https://github.com/acme/demo/pull/7', nodeId: 'PR_node', authorLogin: 'octo-desk', body: this.body, draft: this.draft, state: 'open', merged: false,
+            number: 7, url: 'https://github.com/acme/demo/pull/7', nodeId: 'PR_node', authorLogin: 'octo-desk', body: this.body, draft: this.draft,
+            state: this.observed.state, merged: this.observed.merged,
         };
     }
     methods(): string[] {
@@ -138,6 +147,7 @@ class SpecTaskPullRequestService extends QaapTaskPullRequestService {
                     return fake.conv;
                 },
                 get: (id: string) => id === fake.conv.id ? fake.conv : undefined,
+                conversations: { values: () => [fake.conv] },
                 onDidChange: fake.emitter.event,
                 getActiveTaskIdsForConversation: () => [],
                 taskRunner: { list: () => fake.tasks },
@@ -160,6 +170,9 @@ class SpecTaskPullRequestService extends QaapTaskPullRequestService {
     /** When set, the push of the branch head fails with this message. */
     pushFailure: string | undefined;
     protected override resolveToken(): string | undefined {
+        return this.token;
+    }
+    override resolveOwnerToken(): string | undefined {
         return this.token;
     }
     protected override async pushCommit(destination: QaapTaskPullRequestDestination, token: string, sha: string, ref: string, cwd: string, force = false): Promise<void> {
@@ -312,7 +325,7 @@ describe('QaapTaskPullRequestService', function (): void {
         expect(input.draft).to.equal(true);
         expect(input.title).to.equal('[needs attention] Add feature');
         expect(input.body).to.contain('error TS1005');
-        expect(github.calls[1].args[4]).to.equal(QAAP_TASK_PR_ATTENTION_LABEL);
+        expect(github.calls.find(call => call.method === 'addLabel')?.args[4]).to.equal(QAAP_TASK_PR_ATTENTION_LABEL);
         expect(fake.records.at(-1)!.pr.state).to.equal('draft-needs-attention');
     });
 
@@ -361,11 +374,12 @@ describe('QaapTaskPullRequestService', function (): void {
         fake.tasks = [task('t1'), task('t2')];
         await service.sync('c1');
 
-        expect(github.methods()).to.deep.equal(['createPull', 'getPull', 'updatePull']);
+        // Two reads: GitHub's state is checked before the turn is published (observation), then the body is patched.
+        expect(github.methods()).to.deep.equal(['createPull', 'getPull', 'getPull', 'updatePull']);
         const head = git(remote, ['rev-parse', 'refs/heads/qaap/task/c1']).trim();
         expect(git(remote, ['rev-parse', `${head}^`]).trim()).to.equal(firstHead);
         expect(git(remote, ['show', `${head}:feature.ts`])).to.equal('export const x = 2;\n');
-        const patch = github.calls[2].args[1] as { number: number; body: string };
+        const patch = github.calls.find(call => call.method === 'updatePull')!.args[1] as { number: number; body: string };
         expect(patch.number).to.equal(7);
         expect(patch.body.startsWith('Human intro')).to.equal(true);
         expect(patch.body.split(QAAP_TASK_PR_EVIDENCE_START)).to.have.length(2);
@@ -385,6 +399,148 @@ describe('QaapTaskPullRequestService', function (): void {
         expect(fake.records).to.have.length(1);
         expect(fake.records[0].pr).to.include({ state: 'needs-sign-in', lastError: 'no GitHub token: sign in again' });
         expect(fake.records[0].options?.traceNote).to.equal('no GitHub token: sign in again');
+    });
+
+    it('re-syncs a needs-sign-in task PR once a token is available, and makes no GitHub call while none is', async () => {
+        const savedDebounce = process.env.QAAP_TASK_PR_DEBOUNCE_MS;
+        process.env.QAAP_TASK_PR_DEBOUNCE_MS = '0';
+        const settle = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 50));
+        try {
+            service.token = undefined;
+            turn('u1', 't1', () => fs.writeFileSync(path.join(repo, 'feature.ts'), 'export const x = 1;\n'));
+            fake.tasks = [task('t1')];
+            await service.sync('c1');
+            expect(fake.records.at(-1)!.pr.state).to.equal('needs-sign-in');
+            const recordsBefore = fake.records.length;
+
+            await service.retryNeedsSignIn();
+            await settle();
+            expect(github.calls).to.deep.equal([]);
+            expect(fake.records).to.have.length(recordsBefore);
+
+            service.token = 'gho_spec';
+            await service.retryNeedsSignIn();
+            // The re-sync runs real git after the zero-delay timer: poll until its PR request lands (bounded).
+            for (let attempt = 0; attempt < 400 && !github.methods().includes('createPull'); attempt++) {
+                await settle();
+            }
+            expect(github.methods()).to.include('createPull');
+            expect(fake.records.at(-1)!.pr).to.include({ state: 'open', number: 7 });
+        } finally {
+            if (savedDebounce === undefined) {
+                delete process.env.QAAP_TASK_PR_DEBOUNCE_MS;
+            } else {
+                process.env.QAAP_TASK_PR_DEBOUNCE_MS = savedDebounce;
+            }
+        }
+    });
+
+    it('starts a fresh branch and PR for a change after its PR was merged, and never pushes to the merged branch', async () => {
+        turn('u1', 't1', () => fs.writeFileSync(path.join(repo, 'feature.ts'), 'export const x = 1;\n'));
+        fake.tasks = [task('t1')];
+        await service.sync('c1');
+        const mergedHead = headCommit();
+
+        service.recordFinishedPullRequest('c1', { owner: 'acme', repo: 'demo', number: 99 }, 'merged');
+        expect(fake.records.at(-1)!.pr.state).to.equal('open');
+        service.recordFinishedPullRequest('c1', { owner: 'acme', repo: 'demo', number: 7 }, 'merged');
+        expect(fake.records.at(-1)!.pr.state).to.equal('merged');
+
+        turn('u2', 't2', () => fs.writeFileSync(path.join(repo, 'feature2.ts'), 'export const y = 2;\n'));
+        fake.tasks = [task('t1'), task('t2')];
+        await service.sync('c1');
+
+        expect(headCommit()).to.equal(mergedHead);
+        expect(git(remote, ['show', 'refs/heads/qaap/task/c1-2:feature2.ts'])).to.equal('export const y = 2;\n');
+        const createCalls = github.calls.filter(call => call.method === 'createPull');
+        expect(createCalls).to.have.length(2);
+        expect((createCalls.at(-1)!.args[1] as { head: string }).head).to.equal('qaap/task/c1-2');
+        expect(github.methods()).to.not.include('updatePull');
+        expect(fake.records.at(-1)!.pr).to.include({ branch: 'qaap/task/c1-2', state: 'open' });
+    });
+
+    /** Moves the remote base (`main`) on from another clone, as merging the previous PR would; this checkout keeps its old origin ref. */
+    function advanceRemoteBase(file: string, content: string): string {
+        const other = path.join(work, `other-${randomUUID()}`);
+        git(work, ['clone', '-q', remote, other]);
+        fs.writeFileSync(path.join(other, file), content);
+        git(other, ['add', '-A']);
+        git(other, ['commit', '-qm', `merged ${file}`]);
+        git(other, ['push', '-q', 'origin', 'main']);
+        return git(remote, ['rev-parse', 'refs/heads/main']).trim();
+    }
+
+    it('cuts the branch after a merged pull request from the base\'s current remote head, and says it follows that PR', async () => {
+        turn('u1', 't1', () => fs.writeFileSync(path.join(repo, 'feature.ts'), 'export const x = 1;\n'));
+        fake.tasks = [task('t1')];
+        await service.sync('c1');
+        const initialBase = git(remote, ['rev-parse', 'refs/heads/main']).trim();
+
+        const mainHead = advanceRemoteBase('team.html', '<h1>team</h1>\n');
+        expect(mainHead).to.not.equal(initialBase);
+        service.recordFinishedPullRequest('c1', { owner: 'acme', repo: 'demo', number: 7 }, 'merged');
+
+        turn('u2', 't2', () => fs.writeFileSync(path.join(repo, 'feature2.ts'), 'export const y = 2;\n'));
+        fake.tasks = [task('t1'), task('t2')];
+        await service.sync('c1');
+
+        const head = headCommit('refs/heads/qaap/task/c1-2');
+        expect(git(remote, ['rev-parse', `${head}^`]).trim()).to.equal(mainHead);
+        expect(git(remote, ['show', `${head}:team.html`])).to.equal('<h1>team</h1>\n');
+        expect(fake.records.at(-1)!.pr).to.include({ branch: 'qaap/task/c1-2', baseSha: mainHead });
+        expect(github.body).to.include('Follows #7, which was merged.');
+        expect(github.body).to.not.include('someone else pushed');
+    });
+
+    it('reads the task PR from GitHub before writing: merged there while still open locally, the next turn never touches it', async () => {
+        turn('u1', 't1', () => fs.writeFileSync(path.join(repo, 'feature.ts'), 'export const x = 1;\n'));
+        fake.tasks = [task('t1')];
+        await service.sync('c1');
+        const firstHead = headCommit();
+        const mainHead = advanceRemoteBase('team.html', '<h1>team</h1>\n');
+
+        // Merged on GitHub; the watch has not polled yet, so the local record still says "open".
+        github.observed = { state: 'closed', merged: true };
+        expect(fake.records.at(-1)!.pr.state).to.equal('open');
+        github.calls.splice(0);
+
+        turn('u2', 't2', () => fs.writeFileSync(path.join(repo, 'feature2.ts'), 'export const y = 2;\n'));
+        fake.tasks = [task('t1'), task('t2')];
+        await service.sync('c1');
+
+        // No label, draft, body or push reaches the merged PR (the old branch stays where it was).
+        const writes = github.calls.filter(call => ['updatePull', 'addLabel', 'removeLabel', 'setDraft'].includes(call.method));
+        expect(writes).to.deep.equal([]);
+        expect(headCommit()).to.equal(firstHead);
+        // The change goes to a new branch, cut from the base as it is now, and says it follows the merged PR.
+        const head = headCommit('refs/heads/qaap/task/c1-2');
+        expect(git(remote, ['rev-parse', `${head}^`]).trim()).to.equal(mainHead);
+        expect(fake.records.some(record => record.pr.branch === 'qaap/task/c1' && record.pr.state === 'merged')).to.equal(true);
+        expect(fake.records.at(-1)!.pr).to.include({ branch: 'qaap/task/c1-2', state: 'open' });
+        expect(github.body).to.include('Follows #7, which was merged.');
+    });
+
+    it('falls back to the previous base, with a transcript note, when the turns do not apply cleanly to the current base', async () => {
+        turn('u1', 't1', () => fs.writeFileSync(path.join(repo, 'feature.ts'), 'export const x = 1;\n'));
+        fake.tasks = [task('t1')];
+        await service.sync('c1');
+        const initialBase = git(remote, ['rev-parse', 'refs/heads/main']).trim();
+
+        // The base gained a different feature2.ts: the new turn's file collides with it.
+        advanceRemoteBase('feature2.ts', 'export const other = 3;\n');
+        service.recordFinishedPullRequest('c1', { owner: 'acme', repo: 'demo', number: 7 }, 'closed');
+
+        turn('u2', 't2', () => fs.writeFileSync(path.join(repo, 'feature2.ts'), 'export const y = 2;\n'));
+        fake.tasks = [task('t1'), task('t2')];
+        await service.sync('c1');
+
+        const head = headCommit('refs/heads/qaap/task/c1-2');
+        expect(git(remote, ['rev-parse', `${head}^`]).trim()).to.equal(initialBase);
+        const last = fake.records.at(-1)!;
+        expect(last.pr.state).to.equal('open');
+        expect(last.options).to.include({ traceNotice: true });
+        expect(last.options?.traceNote).to.be.a('string');
+        expect(github.body).to.include('Follows #7, which was closed.');
     });
 
     it('does nothing while the conversation is still busy or in plan mode', async () => {
@@ -813,9 +969,10 @@ describe('QaapTaskPullRequestService', function (): void {
         const head = headCommit();
         expect(git(remote, ['rev-parse', `${head}^`]).trim()).to.equal(foreign);
         expect(branchFiles()).to.include('review.txt');
-        expect(github.methods()).to.deep.equal(['createPull', 'getPull', 'updatePull']);
+        // Two reads: GitHub's state is checked before the turn is published (observation), then the body is patched.
+        expect(github.methods()).to.deep.equal(['createPull', 'getPull', 'getPull', 'updatePull']);
         expect(fake.records.at(-1)!.pr.divergence).to.include({ resolution: 'built-on-remote', remoteSha: foreign });
-        expect((github.calls[2].args[1] as { body: string }).body).to.contain('on top of theirs');
+        expect((github.calls.find(call => call.method === 'updatePull')!.args[1] as { body: string }).body).to.contain('on top of theirs');
     });
 
     it('moves to a new branch when the remote branch was replaced by unrelated history', async () => {

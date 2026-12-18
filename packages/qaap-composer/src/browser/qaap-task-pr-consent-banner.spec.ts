@@ -7,10 +7,12 @@ import { expect } from 'chai';
 import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 import type { QaapTaskPullRequest } from '@theia/qaap-shared-core/lib/common/qaap-task-pull-request';
 import {
+    createTaskPullRequestConsentButton,
     resetTaskPullRequestConsentAnswers,
     resolveTaskPullRequestConsentAction,
     TASK_PR_CONSENT_BANNER_CLASS,
     taskPullRequestConsentPending,
+    taskPullRequestConsentQuestion,
 } from './qaap-task-pr-consent-banner';
 
 describe('qaap-task-pr-consent-banner', () => {
@@ -97,6 +99,24 @@ describe('qaap-task-pr-consent-banner', () => {
         await settle();
         expect(banner()).to.not.equal(null);
         expect(buttons().every(button => !button.disabled)).to.equal(true);
+    });
+
+    it('the composer card answers through the same respond path and is not offered again', async () => {
+        const answers: boolean[] = [];
+        const input = { summary: { id: 't1', taskPullRequest: awaiting }, respond: async (allow: boolean) => { answers.push(allow); } };
+        await resolveTaskPullRequestConsentAction(input)!.respond(false);
+        expect(answers).to.deep.equal([false]);
+        expect(resolveTaskPullRequestConsentAction(input)).to.equal(undefined);
+    });
+
+    it('the card and the confirmation share the consent button labels', () => {
+        const primary = createTaskPullRequestConsentButton(document, true, 'acme/demo');
+        const notNow = createTaskPullRequestConsentButton(document, false, 'acme/demo');
+        expect(primary.textContent).to.equal('Create PR & watch CI');
+        expect(primary.classList.contains('theia-mod-primary')).to.equal(true);
+        expect(notNow.textContent).to.equal('Not now');
+        expect(notNow.classList.contains('theia-mod-primary')).to.equal(false);
+        expect(taskPullRequestConsentQuestion('acme/demo')).to.equal('Create a pull request for this task on acme/demo?');
     });
 
     it('is not offered when the question was answered elsewhere (task card menu)', () => {

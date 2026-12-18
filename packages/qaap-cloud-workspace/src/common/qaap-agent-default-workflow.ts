@@ -212,6 +212,12 @@ export function buildAgentParallelToolsPromptBlock(): string {
 export interface QaapAgentDefaultWorkflowOptions {
     /** When false, omit git-status/branch instructions (ephemeral workspaces without `.git`). */
     readonly gitAvailable?: boolean;
+    /**
+     * The conversation has an active task pull request flow (see `isTaskPullRequestFlowActive`): Qaap commits and pushes
+     * the turn's changes, so the agent is told not to commit. It replaces the "leave your changes uncommitted" sentence.
+     * Absent or false: the block is the same as before.
+     */
+    readonly taskPullRequestFlow?: boolean;
     /** Latest clean user request, used to attach narrow task-specific contracts. */
     readonly userQuery?: string;
     /** The user can answer `AskUserQuestion` mid-turn (attended Claude Code turn behind the stdio gate). */
@@ -311,8 +317,12 @@ export function buildAgentDefaultWorkflowPromptBlock(options: QaapAgentDefaultWo
         DEFAULT_WORKFLOW_MARKER,
         // Commits belong to the user: Qaap shows the turn's diff with "Approve & Commit", and the
         // Task→PR service builds pull requests from turn checkpoints with the owner's token. An agent
-        // that commits on its own empties the review panel and bypasses that approval.
-        'For coding tasks, leave your changes uncommitted in the working tree: Qaap shows them to the user for review, and the user approves and commits them.',
+        // that commits on its own empties the review panel and bypasses that approval. In a task pull
+        // request flow Qaap itself commits the turn, so the agent is told the opposite instead.
+        ...(options.taskPullRequestFlow
+            ? ['Qaap commits and pushes your changes to the task\'s pull request when your turn ends: do not run git commit or git push yourself unless '
+                + 'the user asks; if a commit fails because .git is read-only, that is expected.']
+            : ['For coding tasks, leave your changes uncommitted in the working tree: Qaap shows them to the user for review, and the user approves and commits them.']),
         gitLine,
         'Start every task by using Read, Glob, or Grep on the repository — never end a turn with only planning/thinking text.',
         'Implement the change, run the most relevant verification you can find, and summarize the result with changed files and test status.',

@@ -29,7 +29,9 @@ export type QaapConversationSummaryField =
     | 'visualVerificationPending'
     | 'goalLoop'
     | 'turnPhase'
-    | 'discardCheckpointId';
+    | 'discardCheckpointId'
+    | 'taskPullRequest'
+    | 'taskPullRequestEnabled';
 
 export type QaapConversationChangeKind =
     | 'snapshot'
@@ -79,6 +81,9 @@ const SUMMARY_FIELD_KEYS: readonly (keyof QaapAgentConversationSummaryDTO)[] = [
     'goalLoopStopReason',
     'turnPhase',
     'discardCheckpointId',
+    // The task pull request state changes after the turn settled (awaiting consent, opened, watching): no status change.
+    'taskPullRequest',
+    'taskPullRequestEnabled',
 ];
 
 function fieldFromSummaryKey(key: keyof QaapAgentConversationSummaryDTO): QaapConversationSummaryField | undefined {
