@@ -15,6 +15,7 @@ import {
     type QaapAgentConversationSummaryDTO,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { type ComposerGitActionDisplayMetadata } from '@theia/qaap-shared-core/lib/common/qaap-composer-git-action-display';
+import { buildGitCommitActionDisplayMetadata, type QaapGitCommitActionFacts } from '@theia/qaap-shared-core/lib/common/qaap-git-commit-action-record';
 import { resolveThreadPreviewRoot } from '@theia/qaap-shared-core/lib/common/qaap-thread-preview-root';
 import { formatCommitFeedback } from '@theia/qaap-diff-review/lib/common/qaap-commit-feedback';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
@@ -659,25 +660,7 @@ export async function runComposerCommitActionExtracted(ctx: MobileProjectsTransc
 
 export function buildGitActionMetadataExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, action: QaapGitCommitWorkflowAction,
     status: ComposerGitActionDisplayMetadata['status'],
-    options: {
-        readonly branch?: string;
-        readonly stat?: { files: number; insertions: number; deletions: number };
-        readonly error?: string;
-        readonly commitHash?: string;
-        readonly commitMessage?: string;
-    } = {},): ComposerGitActionDisplayMetadata {
-    return {
-        action,
-        label: ctx.resolveGitCommitWorkflowLabel(action),
-        status,
-        ...(options.branch ? { branch: options.branch } : {}),
-        ...(options.commitHash ? { commitHash: options.commitHash } : {}),
-        ...(options.commitMessage ? { commitMessage: options.commitMessage } : {}),
-        ...(options.stat ? {
-            files: options.stat.files,
-            insertions: options.stat.insertions,
-            deletions: options.stat.deletions,
-        } : {}),
-        ...(status === 'failed' && options.error?.trim() ? { error: options.error.trim().slice(0, 400) } : {}),
-    };
+    options: QaapGitCommitActionFacts = {},
+): ComposerGitActionDisplayMetadata {
+    return buildGitCommitActionDisplayMetadata(action, status, options);
 }

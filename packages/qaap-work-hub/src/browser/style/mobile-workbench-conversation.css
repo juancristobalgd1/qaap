@@ -4592,6 +4592,39 @@ body.qaap-theme-light .theia-mobile-agent-transcript-skill-pill {
   width: 100%;
 }
 
+/* The real-chat user rules (right-aligned, 74% bubble width) outrank the git-action record above, so the
+ * commit card stretches with selectors that win that cascade: it sits on the reading column's left edge and
+ * spans it like the "N files changed" card. */
+.theia-mobile-agent-transcript-real-chat>.theia-mobile-agent-transcript:not(.theia-mod-empty-chat)>.theia-mobile-agent-transcript-user-wrap.theia-mod-git-action-record,
+.theia-mobile-agent-transcript-real-chat>.theia-mobile-agent-transcript:not(.theia-mod-empty-chat)>.theia-mobile-agent-transcript-harness-switch-seam>.theia-mobile-agent-transcript-user-wrap.theia-mod-git-action-record {
+  /* Stretch inside the reading column only: its width cap comes from the shared row rule. */
+  align-items: stretch;
+}
+
+.theia-mobile-agent-transcript-real-chat>.theia-mobile-agent-transcript:not(.theia-mod-empty-chat)>.theia-mobile-agent-transcript-user-wrap.theia-mod-git-action-record>.theia-mobile-agent-transcript-msg.theia-mod-user,
+.theia-mobile-agent-transcript-real-chat>.theia-mobile-agent-transcript:not(.theia-mod-empty-chat)>.theia-mobile-agent-transcript-harness-switch-seam>.theia-mobile-agent-transcript-user-wrap.theia-mod-git-action-record>.theia-mobile-agent-transcript-msg.theia-mod-user {
+  align-self: stretch;
+  max-width: none;
+  margin-inline: 0;
+}
+
+/* Queued follow-ups batched into one turn: tight paragraph spacing so each message reads as its own line. */
+.theia-mobile-agent-transcript-msg.theia-mod-user.theia-mod-batched .theia-mobile-agent-transcript-content p {
+  margin: 0 0 4px;
+}
+
+.theia-mobile-agent-transcript-msg.theia-mod-user.theia-mod-batched .theia-mobile-agent-transcript-content p:last-child {
+  margin-bottom: 0;
+}
+
+/* The server joins batched messages with a markdown rule: keep it a thin divider, not a tall blank gap. */
+.theia-mobile-agent-transcript-msg.theia-mod-user.theia-mod-batched .theia-mobile-agent-transcript-content hr {
+  margin: 6px 0;
+  border: 0;
+  border-top: 1px solid var(--theia-widget-border, var(--theia-panel-border));
+  opacity: 0.6;
+}
+
 .theia-mobile-agent-transcript-msg.theia-mod-user.theia-mod-git-action {
   padding: 0;
   border: none;
@@ -4637,7 +4670,11 @@ body.qaap-theme-light .theia-mobile-agent-transcript-skill-pill {
 }
 
 .theia-mobile-agent-transcript-git-action-branch {
-  flex: 1 1 auto;
+  /* An inline chip sized to its branch name; long names truncate instead of stretching the header. */
+  flex: 0 1 auto;
+  align-self: center;
+  max-width: 100%;
+  width: fit-content;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

@@ -57,7 +57,7 @@ export interface MobileProjectsOverlayFactoryHost {
     selectHubLandingView(view: import('@theia/qaap-shared-core/lib/browser/mobile-projects-types').MobileProjectsHubView): void;
     toggleConversationAutoApproveById(conversationId: string): Promise<void>;
     renderList(): void;
-    conversations?: Pick<import('@theia/qaap-shared-core/lib/browser/mobile-projects-conversations').MobileProjectsConversations, 'removeSnapshot'>;
+    conversations?: Pick<import('@theia/qaap-shared-core/lib/browser/mobile-projects-conversations').MobileProjectsConversations, 'recordSnapshot'>;
     transcriptSheetUi?: Pick<import('./mobile-projects-transcript-sheet-ui').MobileProjectsTranscriptSheetUi, 'closeTranscriptSheet'>;
     projectRowsUi: import('./mobile-projects-project-rows-ui').MobileProjectsProjectRowsUi;
 }
@@ -79,7 +79,9 @@ export class MobileProjectsOverlayFactoryUi {
                 }
             },
             onWorktreeConversationClosed: summary => {
-                this.host.conversations?.removeSnapshot(summary.id, summary.cwd, summary.source);
+                // The server archives the conversation (history kept under the source repository). Mark it archived
+                // rather than removeSnapshot: a deletion tombstone would hide it even after an Unarchive.
+                this.host.conversations?.recordSnapshot({ ...summary, archived: true });
                 if (this.host.transcriptLastConv?.id === summary.id) {
                     this.host.transcriptSheetUi?.closeTranscriptSheet();
                 }

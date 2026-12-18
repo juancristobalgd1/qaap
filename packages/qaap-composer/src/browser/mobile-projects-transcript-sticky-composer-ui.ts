@@ -15,6 +15,7 @@ import {
     type QaapAgentConversationSummaryDTO,
     type QaapMessageDeliveryMode,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import type { QaapGitCommitActionFacts } from '@theia/qaap-shared-core/lib/common/qaap-git-commit-action-record';
 import { type ComposerGitActionDisplayMetadata } from '@theia/qaap-shared-core/lib/common/qaap-composer-git-action-display';
 import {
     type QaapAgentTaskAgentOption,
@@ -60,7 +61,6 @@ import { type StickyComposerActivityStackOptions } from './qaap-sticky-composer-
 import { syncTranscriptQueuedBubbles } from '@theia/qaap-transcript-overlay/lib/browser/qaap-transcript-queued-bubbles';
 import {
     mapGitChangedFileToComposerView as mapGitChangedFileToComposerViewHelper,
-    resolveGitCommitWorkflowLabel as resolveGitCommitWorkflowLabelHelper,
     isComposerBackgroundWorkAllowed as isComposerBackgroundWorkAllowedHelper,
 } from './mobile-projects-transcript-sticky-composer-helpers';
 // Re-export public API functions from the helpers module.
@@ -74,7 +74,7 @@ import { applyTranscriptComposerPrefsExtracted, applyTranscriptComposerPrefsFrom
 import { remountTranscriptStickyComposerExtracted, submitTranscriptComposerDraftExtracted } from './mobile-projects-transcript-sticky-composer-ui-live-status';
 import { clearComposerPreviewHealthTimerExtracted, enqueueTranscriptFollowUpExtracted, fetchWorkspaceChangedFilesExtracted, hasComposerAgentActivityExtracted, hasComposerCommittableChangesFromGitExtracted, hasComposerFileActivityExtracted, onTranscriptComposerAttachExtracted, openComposerPreviewExtracted, resolveChangedFilesStatsExtracted, resolveComposerActivityFilesForStackExtracted, resolveComposerPreviewRuntimeExtracted, resolveComposerUploadTargetDirExtracted, resolveComposerWorkspaceRootExtracted, resolveTranscriptContextUsageTargetExtracted, resolveTranscriptTheiaChatModelExtracted, resumeComposerPreviewProbeWhenVisibleExtracted, runComposerPreviewHealthCheckExtracted, scheduleComposerPreviewHealthCheckExtracted,scheduleIdleComposerFocusRetentionExtracted, shouldRefetchComposerGitSnapshotExtracted, syncComposerPreviewAvailabilityExtracted, syncTranscriptComposerQuickActionsVisibilityExtracted } from './mobile-projects-transcript-sticky-composer-ui-render';
 import { buildGitActionMetadataExtracted, buildTranscriptComposerActivityOptionsExtracted, refreshComposerPushCreatePrStateIfNeededExtracted, keepAllComposerChangedFilesExtracted, launchComposerDevPreviewExtracted, refreshComposerActivityGitFilesIfNeededExtracted, runComposerCommitActionExtracted, runComposerGitFileActionExtracted, syncComposerGitSnapshotExtracted, undoAllComposerChangedFilesExtracted } from './mobile-projects-transcript-sticky-composer-ui-streaming';
-import { syncTranscriptCloudHandoffExtracted } from './mobile-projects-transcript-sticky-composer-ui-timeline';
+import { type ComposerGitActionRecordOptions, syncTranscriptCloudHandoffExtracted } from './mobile-projects-transcript-sticky-composer-ui-timeline';
 import { appendRunningGitActionToTranscriptExtracted, applyGitActionTranscriptConversationExtracted, buildComposerActivityFingerprintExtracted, dispatchQueuedFollowUpInParallelExtracted, flushTranscriptFollowUpQueueExtracted, interruptQueuedFollowUpExtracted, isTranscriptFollowUpReadyExtracted, markPendingGitActionFailedExtracted, recordComposerGitActionInTranscriptExtracted, refreshComposerActivityStackExtracted, refreshTranscriptComposerActivityIfNeededExtracted, handleTranscriptQueuedMessageActionExtracted, sendQueuedFollowUpNowExtracted, syncComposerActivityFingerprintExtracted } from './mobile-projects-transcript-sticky-composer-ui-timeline';
 import { mountTranscriptStickyComposerAsyncExtracted } from './mobile-projects-transcript-sticky-composer-ui-tool-pills';
 import type { StickyComposerChangedFileView, TranscriptTurnResultState } from '@theia/qaap-transcript/lib/browser/qaap-transcript-host-contracts';
@@ -518,7 +518,11 @@ export class MobileProjectsTranscriptStickyComposerUi {
     }
 
     /** @internal Used by the extracted mobile-projects-transcript-sticky-composer-ui-* modules. */
-    public buildGitActionMetadata(action: QaapGitCommitWorkflowAction, status: ComposerGitActionDisplayMetadata['status'], options: { readonly branch?: string; readonly stat?: { files: number; insertions: number; deletions: number }; readonly commitHash?: string; readonly commitMessage?: string; readonly error?: string; } = {},): ComposerGitActionDisplayMetadata {
+    public buildGitActionMetadata(
+        action: QaapGitCommitWorkflowAction,
+        status: ComposerGitActionDisplayMetadata['status'],
+        options: QaapGitCommitActionFacts = {},
+    ): ComposerGitActionDisplayMetadata {
         return buildGitActionMetadataExtracted(this, action, status, options);
     }
 
@@ -538,12 +542,11 @@ export class MobileProjectsTranscriptStickyComposerUi {
     }
 
     /** @internal Used by the extracted mobile-projects-transcript-sticky-composer-ui-* modules. */
-    public resolveGitCommitWorkflowLabel(action: QaapGitCommitWorkflowAction): string {
-        return resolveGitCommitWorkflowLabelHelper(action);
-    }
-
-    /** @internal Used by the extracted mobile-projects-transcript-sticky-composer-ui-* modules. */
-    public async recordComposerGitActionInTranscript(summary: QaapAgentConversationSummaryDTO, action: QaapGitCommitWorkflowAction, options: { readonly branch?: string; readonly stat?: { files: number; insertions: number; deletions: number }; readonly commitHash?: string; readonly commitMessage?: string; readonly error?: string; readonly status: 'completed' | 'failed'; readonly replaceMessageId?: string; readonly baselineCommit?: string; },): Promise<void> {
+    public async recordComposerGitActionInTranscript(
+        summary: QaapAgentConversationSummaryDTO,
+        action: QaapGitCommitWorkflowAction,
+        options: ComposerGitActionRecordOptions,
+    ): Promise<void> {
         return recordComposerGitActionInTranscriptExtracted(this, summary, action, options);
     }
 

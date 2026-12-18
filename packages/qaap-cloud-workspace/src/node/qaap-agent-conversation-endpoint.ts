@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { COMPOSER_GIT_ACTION_ERROR_MAX_CHARS, type ComposerGitActionDisplayMetadata } from '@theia/qaap-shared-core/lib/common/qaap-composer-git-action-display';
 import { QaapTaskPullRequestService } from './qaap-task-pull-request-service';
 import { QaapPullRequestWatchError, QaapPullRequestWatchService } from './qaap-pull-request-watch-service';
 import { QaapAgentBackgroundJobError, QaapAgentBackgroundJobService } from './qaap-agent-background-job-service';
@@ -1585,8 +1586,8 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
         res.status(201).json(conv);
     }
 
-    protected sanitizeGitActionMetadata(body: unknown): import('@theia/qaap-shared-core/lib/common/qaap-composer-git-action-display').ComposerGitActionDisplayMetadata | undefined {
-        const value = (body ?? {}) as Partial<import('@theia/qaap-shared-core/lib/common/qaap-composer-git-action-display').ComposerGitActionDisplayMetadata>;
+    protected sanitizeGitActionMetadata(body: unknown): ComposerGitActionDisplayMetadata | undefined {
+        const value = (body ?? {}) as Partial<ComposerGitActionDisplayMetadata>;
         const action = typeof value.action === 'string' ? value.action.trim() : '';
         const label = typeof value.label === 'string' ? value.label.trim().slice(0, 120) : '';
         if (!action || !label) {
@@ -1621,7 +1622,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             ...(typeof value.insertions === 'number' && value.insertions >= 0 ? { insertions: value.insertions } : {}),
             ...(typeof value.deletions === 'number' && value.deletions >= 0 ? { deletions: value.deletions } : {}),
             ...(value.status === 'failed' && typeof value.error === 'string' && value.error.trim()
-                ? { error: value.error.trim().slice(0, 400) }
+                ? { error: value.error.trim().slice(0, COMPOSER_GIT_ACTION_ERROR_MAX_CHARS) }
                 : {}),
             ...(commitHash ? { commitHash } : {}),
             ...(commitMessage ? { commitMessage } : {}),
@@ -1999,7 +2000,17 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 ownerLogin,
             }) satisfies QaapApplyConversationWorktreeResponse;
             if (result.ok) {
-                this.store.delete(conv.id);
+                // The worktree directory is gone (merged, kept as a branch or discarded): keep the history, archived, under the source repository
+                // (its card in the sidebar) and drop every worktree-only field so nothing points at the removed directory.
+                this.store.updateHandoffConversation(conv.id, current => ({
+                    ...current,
+                    archived: true,
+                    updatedAt: Date.now(),
+                    cwd: baseCwd,
+                    parallelBaseCwd: undefined,
+                    worktreeBranch: undefined,
+                    worktreeOrdinal: undefined,
+                }));
             }
             res.json(result);
         } catch (error) {

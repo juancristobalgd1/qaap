@@ -22,6 +22,7 @@ import {
 } from '@theia/qaap-shared-core/lib/common/qaap-cloud-handoff-ui-model';
 import { nls } from '@theia/core/lib/common/nls';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
+import type { QaapGitCommitActionFacts } from '@theia/qaap-shared-core/lib/common/qaap-git-commit-action-record';
 import { createComposerGitActionDisplayMarker } from '@theia/qaap-shared-core/lib/common/qaap-composer-git-action-display';
 import { requestTaskComposerFocusOnOpen } from './qaap-task-open-composer-focus';
 import { isTranscriptAgentExecutionBusy } from '@theia/qaap-shared-core/lib/common/qaap-transcript-turn-status';
@@ -116,34 +117,27 @@ export function applyGitActionTranscriptConversationExtracted(ctx: MobileProject
     }
 }
 
-export async function recordComposerGitActionInTranscriptExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, summary: QaapAgentConversationSummaryDTO,
+export interface ComposerGitActionRecordOptions extends QaapGitCommitActionFacts {
+    readonly status: 'completed' | 'failed';
+    readonly replaceMessageId?: string;
+    /** Task baseline the commit answered; the conversation keeps it for the next commit and the Changes list. */
+    readonly baselineCommit?: string;
+}
+
+export async function recordComposerGitActionInTranscriptExtracted(
+    ctx: MobileProjectsTranscriptStickyComposerUiContext,
+    summary: QaapAgentConversationSummaryDTO,
     action: QaapGitCommitWorkflowAction,
-    options: {
-        readonly branch?: string;
-        readonly stat?: { files: number; insertions: number; deletions: number };
-        readonly commitHash?: string;
-        readonly commitMessage?: string;
-        readonly status: 'completed' | 'failed';
-        readonly error?: string;
-        readonly replaceMessageId?: string;
-        /** Task baseline the commit answered; the conversation keeps it for the next commit and the Changes list. */
-        readonly baselineCommit?: string;
-    },): Promise<void> {
-    const metadataOptions = {
-        branch: options.branch,
-        stat: options.stat,
-        commitHash: options.commitHash,
-        commitMessage: options.commitMessage,
-        error: options.error,
-    };
+    options: ComposerGitActionRecordOptions,
+): Promise<void> {
     try {
-        const updated = await recordConversationGitAction(summary.id, ctx.buildGitActionMetadata(action, options.status, metadataOptions), {
+        const updated = await recordConversationGitAction(summary.id, ctx.buildGitActionMetadata(action, options.status, options), {
             replaceMessageId: options.replaceMessageId,
             baselineCommit: options.baselineCommit,
         });
         if (!updated || ctx.host.transcriptOpenSummary?.id !== summary.id) {
             if (options.status === 'completed' && ctx.host.transcriptLastConv?.id === summary.id && options.replaceMessageId) {
-                const metadata = ctx.buildGitActionMetadata(action, 'completed', metadataOptions);
+                const metadata = ctx.buildGitActionMetadata(action, 'completed', options);
                 const next: QaapAgentConversationDTO = {
                     ...ctx.host.transcriptLastConv,
                     updatedAt: Date.now(),
@@ -158,7 +152,7 @@ export async function recordComposerGitActionInTranscriptExtracted(ctx: MobilePr
         ctx.applyGitActionTranscriptConversation(summary, updated);
     } catch {
         if (options.status === 'completed' && ctx.host.transcriptLastConv?.id === summary.id && options.replaceMessageId) {
-            const metadata = ctx.buildGitActionMetadata(action, 'completed', metadataOptions);
+            const metadata = ctx.buildGitActionMetadata(action, 'completed', options);
             const next: QaapAgentConversationDTO = {
                 ...ctx.host.transcriptLastConv,
                 updatedAt: Date.now(),
