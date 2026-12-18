@@ -8,6 +8,7 @@ import type { QaapGithubPullRequestSummary } from '@theia/qaap-adapters/lib/comm
 import { nls } from '@theia/core/lib/common/nls';
 import { type QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { resolveQaapGitPrVisualStatus } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-visual-status';
+import { formatPullRequestDiffStat } from '@theia/qaap-shared-core/lib/common/qaap-pull-request-diff-stat';
 import {
     buildReviewHubPullRequestItems,
     buildWorkHubInboxItems,
@@ -422,10 +423,13 @@ export class MobileProjectsWorkHubInboxUi {
         branchChip.textContent = `${pullRequest.branch} → ${pullRequest.base}`;
         foot.append(branchChip);
 
-        const stats = document.createElement('span');
-        stats.className = 'theia-mobile-projects-inbox-pr-stats';
-        stats.textContent = `+${pullRequest.adds} -${pullRequest.dels}`;
-        foot.append(stats);
+        const stats = formatPullRequestDiffStat(pullRequest);
+        if (stats) {
+            const statsSpan = document.createElement('span');
+            statsSpan.className = 'theia-mobile-projects-inbox-pr-stats';
+            statsSpan.textContent = stats;
+            foot.append(statsSpan);
+        }
 
         if (agentActivity === 'agent-active') {
             const agentBadge = document.createElement('span');

@@ -190,6 +190,7 @@ export class QaapExternalTaskLauncher {
 
     /** Posts a status back to the issue with the requester's token; a failure is logged, never fatal. */
     async postStatus(origin: QaapExternalTaskOrigin, status: QaapExternalTaskStatus): Promise<boolean> {
+        await this.pullRequests.prepareOwnerToken(origin.requester);
         const token = this.pullRequests.resolveOwnerToken(origin.requester);
         if (!token) {
             console.warn(`[qaap-external-task] no GitHub token for ${origin.requester}: ${status.kind} not posted to ${origin.owner}/${origin.repo}#${origin.issueNumber}`);

@@ -15,6 +15,11 @@ export interface QaapTaskPullRequest {
     readonly url?: string;
     /** GraphQL node id, used to flip the draft state. */
     readonly nodeId?: string;
+    /**
+     * GitHub login that opened the pull request (the token's user); the autofix author check uses it for a
+     * skip-auth desktop owner.
+     */
+    readonly authorLogin?: string;
     /** Head branch name (`qaap/task/<conversationId>`). */
     readonly branch: string;
     readonly baseBranch?: string;

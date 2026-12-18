@@ -10,6 +10,8 @@ import {
     buildPullRequestWakeMessage,
     classifyPullRequestWatchAuthor,
     cleanCiLogTail,
+    QAAP_PR_WATCH_DEFAULT_TRUSTED_BOTS,
+    resolvePullRequestWatchTrustedBots,
     isConversationPullRequestAutofixEnabled,
     isPullRequestAutofixEnabled,
     isPullRequestWatchHumanRequest,
@@ -55,6 +57,40 @@ describe('qaap-pull-request-autofix', () => {
         it('asks for the permission of anyone else', () => {
             expect(classifyPullRequestWatchAuthor({ author: 'bob', authorAssociation: 'MEMBER', body: 'fix' } as never, 'alice')).to.equal('check-permission');
         });
+
+        it('trusts a configured review bot, and only that bot', () => {
+            const trusted = resolvePullRequestWatchTrustedBots({});
+            expect(classifyPullRequestWatchAuthor({ author: 'chatgpt-codex-connector[bot]', authorType: 'Bot', kind: 'review', body: 'P1: fix it' }, 'alice', trusted))
+                .to.equal('trusted-bot');
+            expect(classifyPullRequestWatchAuthor({ author: 'helper[bot]', authorType: 'Bot', kind: 'review', body: 'hi' }, 'alice', trusted)).to.equal('drop');
+            expect(classifyPullRequestWatchAuthor({ author: 'github-actions[bot]', authorType: 'Bot', kind: 'review', body: 'log' }, 'alice',
+                resolvePullRequestWatchTrustedBots({ QAAP_PR_WATCH_TRUSTED_BOTS: 'github-actions[bot]' }))).to.equal('drop');
+        });
+
+        it('trusts a trusted bot\'s review and inline review comment, but drops its issue comment (a status edited in place)', () => {
+            const bot = { author: 'chatgpt-codex-connector[bot]', authorType: 'Bot' };
+            expect(classifyPullRequestWatchAuthor({ ...bot, kind: 'review', body: 'Looks risky' }, 'alice')).to.equal('trusted-bot');
+            expect(classifyPullRequestWatchAuthor({ ...bot, kind: 'comment', commentKind: 'review', body: 'P1: null check' }, 'alice'))
+                .to.equal('trusted-bot');
+            expect(classifyPullRequestWatchAuthor({ ...bot, kind: 'comment', commentKind: 'issue', body: '<!-- codex-pull-request-review-summary -->' }, 'alice'))
+                .to.equal('drop');
+            expect(classifyPullRequestWatchAuthor({ ...bot, body: 'no kind at all' }, 'alice')).to.equal('drop');
+        });
+
+        it('drops a trusted bot whose text carries a Qaap marker', () => {
+            expect(classifyPullRequestWatchAuthor({ author: 'chatgpt-codex-connector[bot]', authorType: 'Bot', kind: 'review', body: `${QAAP_PR_AUTOFIX_COMMENT_MARKER}\nx` }, 'alice'))
+                .to.equal('drop');
+        });
+    });
+
+    it('resolves the trusted review bots from the environment', () => {
+        expect([...resolvePullRequestWatchTrustedBots({})].sort()).to.deep.equal([...QAAP_PR_WATCH_DEFAULT_TRUSTED_BOTS].sort());
+        expect([...resolvePullRequestWatchTrustedBots({ QAAP_PR_WATCH_TRUSTED_BOTS: '  ' })]).to.have.length(QAAP_PR_WATCH_DEFAULT_TRUSTED_BOTS.length);
+        expect(resolvePullRequestWatchTrustedBots({ QAAP_PR_WATCH_TRUSTED_BOTS: 'off' }).size).to.equal(0);
+        expect(resolvePullRequestWatchTrustedBots({ QAAP_PR_WATCH_TRUSTED_BOTS: 'NONE' }).size).to.equal(0);
+        expect([...resolvePullRequestWatchTrustedBots({ QAAP_PR_WATCH_TRUSTED_BOTS: ' My-Bot[bot] , ,other[bot]' })].sort())
+            .to.deep.equal(['my-bot[bot]', 'other[bot]']);
+        expect(resolvePullRequestWatchTrustedBots({ QAAP_PR_WATCH_TRUSTED_BOTS: 'github-actions[bot],x[bot]' }).has('github-actions[bot]')).to.equal(false);
     });
 
     it('treats change requests and non-empty comments as requests, never approvals', () => {

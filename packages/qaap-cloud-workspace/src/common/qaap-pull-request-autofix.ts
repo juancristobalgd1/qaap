@@ -77,23 +77,66 @@ function sameLogin(a: string | undefined, b: string | undefined): boolean {
     return !!a && !!b && a.toLowerCase() === b.toLowerCase();
 }
 
+/** `QAAP_PR_WATCH_TRUSTED_BOTS`: comma-separated bot logins whose reviews reach the agent; `off` disables them. */
+export const QAAP_PR_WATCH_TRUSTED_BOTS_ENV = 'QAAP_PR_WATCH_TRUSTED_BOTS';
+/** Review bots trusted by default (their text is still fenced as untrusted data). */
+export const QAAP_PR_WATCH_DEFAULT_TRUSTED_BOTS: readonly string[] = ['chatgpt-codex-connector[bot]', 'copilot-pull-request-reviewer[bot]'];
+/** Never trusted, even when configured: workflow comments can carry text controlled by a fork. */
+const QAAP_PR_WATCH_NEVER_TRUSTED_BOTS = new Set(['github-actions[bot]']);
+
+/**
+ * The bot logins (lower-cased) whose reviews and comments reach the agent. Unset or blank: the defaults;
+ * `off`, `none`, `0` or `false`: no bots. Otherwise a comma-separated list. `github-actions[bot]` is always removed.
+ */
+export function resolvePullRequestWatchTrustedBots(env: NodeJS.ProcessEnv = process.env): ReadonlySet<string> {
+    const raw = env[QAAP_PR_WATCH_TRUSTED_BOTS_ENV]?.trim() ?? '';
+    const lowered = raw.toLowerCase();
+    let logins: readonly string[];
+    if (!lowered) {
+        logins = QAAP_PR_WATCH_DEFAULT_TRUSTED_BOTS;
+    } else if (['off', 'none', '0', 'false'].includes(lowered)) {
+        logins = [];
+    } else {
+        logins = raw.split(',');
+    }
+    return new Set(logins
+        .map(login => login.trim().toLowerCase())
+        .filter(login => !!login && !QAAP_PR_WATCH_NEVER_TRUSTED_BOTS.has(login)));
+}
+
 /**
  * First pass of the trust filter on a review or comment, before any API call:
- * - `drop`: never reaches the agent and is not counted (Qaap's own text, bots, the owner's chatter).
+ * - `drop`: never reaches the agent and is not counted (Qaap's own text, untrusted bots, the owner's chatter).
+ *   Qaap's marker wins over everything, so a trusted bot quoting a Qaap marker is dropped too.
+ * - `trusted-bot`: a bot listed in `trustedBots` (for example Codex review) whose event is a review or an inline
+ *   review comment. A trusted bot's issue comment (a status or summary that is edited in place) is dropped.
  * - `trusted`: the owner addressing Qaap with `@qaap …` (an agent with the owner's `gh` could write as
  *   the owner, so only an explicit mention counts, and Qaap's markers never do).
  * - `check-permission`: anyone else; reaches the agent only with write access to the repository.
  */
 export function classifyPullRequestWatchAuthor(
-    event: { readonly author: string; readonly authorType?: string; readonly body: string },
+    event: {
+        readonly author: string;
+        readonly authorType?: string;
+        readonly body: string;
+        /** `review` or `comment` (the watch event kind). */
+        readonly kind?: string;
+        /** For a comment: `issue` (conversation) or `review` (inline on the diff). */
+        readonly commentKind?: string;
+    },
     ownerLogin: string | undefined,
-): 'drop' | 'trusted' | 'check-permission' {
+    trustedBots: ReadonlySet<string> = resolvePullRequestWatchTrustedBots(),
+): 'drop' | 'trusted' | 'trusted-bot' | 'check-permission' {
     const author = event.author.trim();
     if (!author || QAAP_ANY_MARKER.test(event.body)) {
         return 'drop';
     }
     if (event.authorType?.toLowerCase() === 'bot' || author.toLowerCase().endsWith('[bot]')) {
-        return 'drop';
+        if (!trustedBots.has(author.toLowerCase()) || QAAP_PR_WATCH_NEVER_TRUSTED_BOTS.has(author.toLowerCase())) {
+            return 'drop';
+        }
+        const inline = event.kind === 'review' || (event.kind === 'comment' && event.commentKind === 'review');
+        return inline ? 'trusted-bot' : 'drop';
     }
     if (sameLogin(author, ownerLogin)) {
         return startsWithOwnerMention(event.body) ? 'trusted' : 'drop';

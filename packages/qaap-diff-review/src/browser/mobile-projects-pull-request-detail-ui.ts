@@ -13,6 +13,7 @@ import type {
     QaapGithubPullRequestTimelineEvent,
 } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import { nls } from '@theia/core/lib/common/nls';
+import { formatPullRequestDiffStat, hasPullRequestDiffStat } from '@theia/qaap-shared-core/lib/common/qaap-pull-request-diff-stat';
 import * as markdownit from '@theia/core/shared/markdown-it';
 
 export interface MobileProjectsPullRequestDetailHost {
@@ -234,15 +235,22 @@ export class MobileProjectsPullRequestDetailUi {
         const fileIcon = document.createElement('span');
         fileIcon.className = 'codicon codicon-diff';
         fileIcon.setAttribute('aria-hidden', 'true');
-        const files = document.createElement('span');
-        files.textContent = nls.localize('qaap/pullRequests/fileCount', '{0} files', String(pullRequest.files));
-        const adds = document.createElement('span');
-        adds.className = 'qaap-pr-adds';
-        adds.textContent = `+${pullRequest.adds}`;
-        const dels = document.createElement('span');
-        dels.className = 'qaap-pr-dels';
-        dels.textContent = `−${pullRequest.dels}`;
-        stats.append(fileIcon, files, adds, dels);
+        const parts: HTMLElement[] = [fileIcon];
+        if (Number.isFinite(pullRequest.files)) {
+            const files = document.createElement('span');
+            files.textContent = nls.localize('qaap/pullRequests/fileCount', '{0} files', String(pullRequest.files));
+            parts.push(files);
+        }
+        if (hasPullRequestDiffStat(pullRequest)) {
+            const adds = document.createElement('span');
+            adds.className = 'qaap-pr-adds';
+            adds.textContent = `+${pullRequest.adds}`;
+            const dels = document.createElement('span');
+            dels.className = 'qaap-pr-dels';
+            dels.textContent = `−${pullRequest.dels}`;
+            parts.push(adds, dels);
+        }
+        stats.append(...parts);
         branches.append(refs, stats);
 
         header.append(title, byline, branches);
@@ -1012,13 +1020,15 @@ export class MobileProjectsPullRequestDetailUi {
         code.className = 'theia-mobile-work-hub-pull-request-code';
         const intro = document.createElement('p');
         intro.className = 'theia-mobile-work-hub-pull-request-code-summary';
-        intro.textContent = nls.localize(
-            'qaap/pullRequests/codeSummary',
-            '{0} files changed · +{1} -{2}',
-            String(pullRequest.files),
-            String(pullRequest.adds),
-            String(pullRequest.dels),
-        );
+        intro.textContent = hasPullRequestDiffStat(pullRequest) && Number.isFinite(pullRequest.files)
+            ? nls.localize(
+                'qaap/pullRequests/codeSummary',
+                '{0} files changed · +{1} -{2}',
+                String(pullRequest.files),
+                String(pullRequest.adds),
+                String(pullRequest.dels),
+            )
+            : nls.localize('qaap/pullRequests/codeSummaryUnknown', 'Changes are not loaded yet');
         code.append(intro);
         if (pullRequest.filesPreview.length === 0) {
             code.append(this.createEmptyCodeState());
@@ -1092,7 +1102,7 @@ export class MobileProjectsPullRequestDetailUi {
         text.textContent = `${pullRequest.branch}  ›  ${pullRequest.base}`;
         const stats = document.createElement('span');
         stats.className = 'theia-mobile-work-hub-pull-request-branch-stats';
-        stats.textContent = `+${pullRequest.adds} -${pullRequest.dels}`;
+        stats.textContent = formatPullRequestDiffStat(pullRequest) ?? '';
         branch.append(icon, text, stats);
         return branch;
     }

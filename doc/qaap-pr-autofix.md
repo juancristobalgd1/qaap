@@ -67,7 +67,17 @@ Se comprueba en cada sondeo, no solo al armar.
 de cualquiera sin citar:
 
 - **Se descarta sin contarlo:** el texto con un marcador de Qaap (`<!-- qaap:… -->`), los bots (`user.type`
-  `Bot` o login `…[bot]`) y los comentarios del dueño que no empiezan por `@qaap`.
+  `Bot` o login `…[bot]`) salvo los revisores de confianza de abajo, y los comentarios del dueño que no empiezan
+  por `@qaap`.
+- **Revisores automáticos de confianza** (`QAAP_PR_WATCH_TRUSTED_BOTS`; por defecto
+  `chatgpt-codex-connector[bot]` y `copilot-pull-request-reviewer[bot]`; `off` los apaga; `github-actions[bot]`
+  nunca entra, porque un workflow puede publicar texto de un fork):
+  - solo cuentan sus **reviews y comentarios inline**. Sus comentarios en el hilo general son estado (Codex edita
+    ahí su "Codex Review Summary: Running") y se descartan;
+  - llegan al agente citados como datos no fiables, en el watch manual y en el autofix;
+  - en autofix, un despertar solo de bots **gasta intento** (el bucle bot↔agente se corta en el tope), pero no
+    reinicia el contador ni reanuda un bucle parado, y no aplica la regla "turno sin cambios" (el agente puede
+    explicar por qué una sugerencia no procede).
 - **El `@qaap` del dueño:** el agente puede tener sus credenciales (el `gh` en escritorio, el MCP de GitHub en
   hosted) y escribir como él. Por eso:
   - solo cuenta en modo autofix, donde todo despertar tiene tope; un watch normal nunca pasa texto del dueño;
@@ -244,6 +254,10 @@ Por eso la respuesta de `/busy` lleva un campo aparte, `unattended`.
   de las **2 h** siguientes al último movimiento de la cabeza.
 - **Quién lo mira:** solo el reaper. Los deploys, las migraciones de runtime y las recreaciones diferidas
   siguen mirando `busy`, así que el autofix nunca las bloquea.
+- **Escritorio sin sesión de Qaap** (skip-auth, dueño `_dev`): el PR de tarea y el vigilante usan la credencial de
+  escritorio (`GH_TOKEN`, `GITHUB_TOKEN`, `gh auth token`, la del Work Hub) solo para ese dueño. El autor de la
+  PR (`taskPullRequest.authorLogin`, guardado al crearla) hace de dueño: la PR debe ser suya para que el autofix
+  siga, y sus comentarios necesitan `@qaap` como los de cualquier dueño. Sin autor registrado, falla cerrado.
 - **Sin token** (la caché del token dura 12 h, en memoria), el watch queda en pausa (`pausedForToken`) sin
   contar fallos y se reanuda en el siguiente inicio de sesión. Antes, un backend reiniciado mataba el watch a
   los 3 sondeos. Un 401 hace lo mismo y además olvida el token.
@@ -306,6 +320,5 @@ del agente con ese cwd y push de ese SHA.
 - Que el agente resuelva los conflictos (ver arriba).
 - Webhook como acelerador del sondeo.
 - ETag/peticiones condicionales para ahorrar cuota.
-- Lista de bots de confianza configurable por el operador (por ejemplo, un revisor automático).
 - Enlace a la tarea en el comentario del PR: no existe hoy un constructor de URL pública de una
   conversación.

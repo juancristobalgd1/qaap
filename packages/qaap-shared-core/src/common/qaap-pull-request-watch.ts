@@ -294,6 +294,8 @@ export interface QaapPullRequestWatchAuthored {
     readonly createdAt?: number;
     /** Set by the trust filter: the owner's own `@qaap …` (never resumes a stopped autofix loop). */
     readonly viaOwnerMention?: boolean;
+    /** Set by the trust filter: a configured trusted review bot (for example Codex review). Never resets or resumes an autofix loop. */
+    readonly viaTrustedBot?: boolean;
 }
 
 export interface QaapPullRequestWatchReview extends QaapPullRequestWatchAuthored {
