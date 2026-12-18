@@ -4,9 +4,40 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import { QaapCodexStreamAccumulator } from './qaap-codex-stream';
+import { joinCodexMessageItemText, QaapCodexStreamAccumulator } from './qaap-codex-stream';
+
+describe('joinCodexMessageItemText', () => {
+    it('keeps the text as-is when no text run precedes it', () => {
+        expect(joinCodexMessageItemText(undefined, 'Hola.')).to.equal('Hola.');
+        expect(joinCodexMessageItemText({ type: 'tool' }, 'Hola.')).to.equal('Hola.');
+    });
+
+    it('separates a message from a preceding text run with a paragraph break', () => {
+        expect(joinCodexMessageItemText({ type: 'text' }, 'Añadida la función sum.')).to.equal('\n\nAñadida la función sum.');
+    });
+});
 
 describe('QaapCodexStreamAccumulator', () => {
+    it('separates two consecutive agent_message items with a paragraph break', () => {
+        const acc = new QaapCodexStreamAccumulator();
+        acc.push([
+            '{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"Validación pasada, solicitados."}}',
+            '{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"Añadida la función sum."}}',
+        ].join('\n') + '\n');
+        expect(acc.getSegments()).to.deep.equal([
+            { type: 'text', content: 'Validación pasada, solicitados.\n\nAñadida la función sum.' },
+        ]);
+    });
+
+    it('concatenates streamed msg text chunks without inserting separators', () => {
+        const acc = new QaapCodexStreamAccumulator();
+        acc.push([
+            '{"msg":{"type":"text","content":"Hola "}}',
+            '{"msg":{"type":"text","content":"mundo."}}',
+        ].join('\n') + '\n');
+        expect(acc.getSegments()).to.deep.equal([{ type: 'text', content: 'Hola mundo.' }]);
+    });
+
     it('parses codex exec --json agent_message and command_execution items', () => {
         const acc = new QaapCodexStreamAccumulator();
         acc.push([

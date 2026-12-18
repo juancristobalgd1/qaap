@@ -214,7 +214,7 @@ export class QaapCodexStreamAccumulator {
         }
         if (isCodexMessageItem(itemType)) {
             if (item.text?.trim()) {
-                this.appendText(item.text);
+                this.appendText(joinCodexMessageItemText(this.segments[this.segments.length - 1], item.text));
             }
             return;
         }
@@ -317,6 +317,15 @@ export class QaapCodexStreamAccumulator {
         this.itemsById.set(toolUseId, this.segments.length);
         this.segments.push(segment);
     }
+}
+
+/**
+ * Text of a completed `agent_message` item, prefixed with a paragraph break when it follows another
+ * text run. Codex emits one item per assistant message, so two messages with no tool between them
+ * would otherwise run together ("...solicitados.Añadida..."). Streamed token chunks never pass here.
+ */
+export function joinCodexMessageItemText(previous: { readonly type: string } | undefined, text: string): string {
+    return previous?.type === 'text' ? `\n\n${text}` : text;
 }
 
 function isCodexMessageItem(itemType: string): boolean {

@@ -102,9 +102,13 @@ export function resolveTranscriptStreamingActivityFromSegments(
     }
     const hasText = segments.some(segment => segment.type === 'text' && (segment.content?.trim() ?? '').length > 0);
     if (hasText) {
+        // Once the turn has run a tool, "Preparing the response" lies: the agent is still working between steps.
+        const hasToolActivity = segments.some(segment => segment.type === 'tool');
         return {
             kind: 'writing',
-            title: nls.localize('qaap/mobileProjects/transcriptActivityWriting', 'Preparing the response'),
+            title: hasToolActivity
+                ? nls.localize('qaap/mobileProjects/status/working', 'Working')
+                : nls.localize('qaap/mobileProjects/transcriptActivityWriting', 'Preparing the response'),
             detail: nls.localize('qaap/mobileProjects/transcriptActivityWritingDetail', 'Composing the next visible update.'),
         };
     }

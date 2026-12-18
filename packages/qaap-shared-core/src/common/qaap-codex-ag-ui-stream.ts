@@ -128,7 +128,9 @@ export class QaapCodexAgUiStreamEmitter implements QaapCliAgUiStreamEmitter {
             return events;
         }
         if (isCodexMessageItem(itemType)) {
-            return item.text?.trim() ? this.appendText(item.text) : [];
+            // A completed agent_message is one whole assistant message: when a text run is already
+            // open (the previous message had no tool in between), separate the two with a paragraph break.
+            return item.text?.trim() ? this.appendText(this.liveTextId ? `\n\n${item.text}` : item.text) : [];
         }
         if (isCodexReasoningItem(itemType)) {
             const events = item.text?.trim() ? this.appendThought(item.text) : [];
