@@ -36,6 +36,8 @@ export interface MobileProjectsComposerHeaderHost {
 }
 
 export class MobileProjectsComposerHeaderUi {
+    protected stickyComposerFabLiftObserver: ResizeObserver | undefined;
+
     constructor(protected readonly host: MobileProjectsComposerHeaderHost) { }
 
     syncHeaderComposerSurfacePicker(): void {
@@ -56,6 +58,20 @@ export class MobileProjectsComposerHeaderUi {
         const lift = composerVisible ? Math.round(this.host.stickyComposerHost.getBoundingClientRect().height) : 0;
         this.host.stickyComposerFabLiftPx = lift;
         this.host.root.style.setProperty('--theia-mobile-projects-fab-lift', `${lift}px`);
+        this.observeStickyComposerFabLift();
+    }
+
+    /**
+     * The composer grows and shrinks on its own (Changes / Run app row appearing, a multi-line
+     * draft, a pill row patched in place). Re-measure whenever its box changes so the transcript's
+     * bottom reserve (`--theia-mobile-projects-fab-lift`) never lags behind the real composer height.
+     */
+    protected observeStickyComposerFabLift(): void {
+        if (this.stickyComposerFabLiftObserver || typeof ResizeObserver === 'undefined') {
+            return;
+        }
+        this.stickyComposerFabLiftObserver = new ResizeObserver(() => this.updateStickyComposerFabLift());
+        this.stickyComposerFabLiftObserver.observe(this.host.stickyComposerHost);
     }
 
     resolveStickyComposerProject(projects: MobileProjectEntry[]): MobileProjectEntry | undefined {
