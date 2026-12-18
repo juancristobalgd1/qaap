@@ -116,6 +116,8 @@ interface Harness {
     readonly conversations: Map<string, QaapAgentConversation>;
     readonly posted: Array<{ conversationId: string; content: string; root: string; agentId: string }>;
     readonly events: Emitter<QaapAgentConversationEvent>;
+    /** A user Stop on a conversation (the store fires this from `cancel`, idle conversations included). */
+    readonly cancelRequests: Emitter<string>;
     activeTasks: Set<string>;
     spawnBudget: Map<string, number>;
     sandboxed: boolean;
@@ -144,6 +146,7 @@ function conversation(overrides: Partial<QaapAgentConversation> = {}): QaapAgent
 function createHarness(initial: QaapAgentConversation[] = [conversation()]): Harness {
     const conversations = new Map(initial.map(conv => [conv.id, conv]));
     const events = new Emitter<QaapAgentConversationEvent>();
+    const cancelRequests = new Emitter<string>();
     const posted: Harness['posted'] = [];
     const state = {
         activeTasks: new Set<string>(), spawnBudget: new Map<string, number>(), sandboxed: false,
@@ -157,6 +160,7 @@ function createHarness(initial: QaapAgentConversation[] = [conversation()]): Har
     const store = {
         conversations,
         onDidChange: events.event,
+        onDidRequestCancel: cancelRequests.event,
         whenReady: async () => undefined,
         get: (id: string) => conversations.get(id),
         recordBackgroundJobs: (id: string, mutate: (jobs: readonly QaapAgentBackgroundJob[]) => readonly QaapAgentBackgroundJob[]) =>
@@ -189,6 +193,7 @@ function createHarness(initial: QaapAgentConversation[] = [conversation()]): Har
         conversations,
         posted,
         events,
+        cancelRequests,
         get activeTasks(): Set<string> { return state.activeTasks; },
         set activeTasks(value: Set<string>) { state.activeTasks = value; },
         get spawnBudget(): Map<string, number> { return state.spawnBudget; },
@@ -383,6 +388,49 @@ describe('QaapAgentBackgroundJobService', () => {
         expect(h.service.readLog('conv-a', 'bg-1')).to.contain('stopped by the agent');
         h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
         expect(h.posted).to.have.length(0);
+    });
+
+    it('a Stop on the idle conversation stops its running job at once, which settles stopped and never resumes the agent', async () => {
+        const h = make();
+        await h.service.start(caller(), 'npm test');
+        h.cancelRequests.fire('conv-a');
+        expect(h.conversations.get('conv-a')!.backgroundJobs![0]).to.deep.include({ state: 'stopping', stoppedBy: 'user' });
+        expect(h.service.signals.map(signal => signal.signal)).to.deep.equal(['SIGTERM']);
+        // The process exits 0 after the signal: the job still ends as stopped, so nothing is reported to the agent.
+        h.service.children[0].exit(0);
+        expect(h.conversations.get('conv-a')!.backgroundJobs![0]).to.deep.include({ state: 'stopped', stoppedBy: 'user' });
+        expect(h.service.hasPendingResume('conv-a')).to.equal(false);
+        h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS * 4);
+        expect(h.posted).to.have.length(0);
+    });
+
+    it('a Stop drops the resume a finished job was waiting to post', async () => {
+        const h = make();
+        await h.service.start(caller(), 'npm ci');
+        h.service.children[0].exit(0);
+        expect(h.service.hasPendingResume('conv-a')).to.equal(true);
+        h.cancelRequests.fire('conv-a');
+        expect(h.service.hasPendingResume('conv-a')).to.equal(false);
+        h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
+        expect(h.posted).to.have.length(0);
+    });
+
+    it('a job end whose resume is refused still announces the change, so waiters re-read the conversation', async () => {
+        const h = make([conversation({ interactionModeId: 'plan' })]);
+        await h.service.start(caller(), 'npm ci');
+        const updated: string[] = [];
+        h.events.event(event => {
+            if (event.type === 'updated') {
+                updated.push(event.conversation.id);
+            }
+        });
+        h.service.children[0].exit(0);
+        expect(h.service.hasPendingResume('conv-a')).to.equal(true);
+        const before = updated.length;
+        h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
+        expect(h.posted).to.have.length(0);
+        expect(h.service.hasPendingResume('conv-a')).to.equal(false);
+        expect(updated.length).to.be.greaterThan(before);
     });
 
     it('never lets one conversation see or stop another conversation\'s jobs', async () => {

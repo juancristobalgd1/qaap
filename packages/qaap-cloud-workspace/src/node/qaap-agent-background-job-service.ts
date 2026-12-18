@@ -171,6 +171,8 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
     @postConstruct()
     protected init(): void {
         this.store.onDidChange(event => this.onConversationEvent(event));
+        // Fired for every Stop, idle conversations included: the store's cancel returns before any run to cancel.
+        this.store.onDidRequestCancel(conversationId => this.onStopRequested(conversationId));
     }
 
     onStart(): void {
@@ -317,14 +319,19 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
         if (!job || job.settled) {
             return persisted;
         }
+        this.requestStop(job, by);
+        return this.find(conversationId, jobId) ?? persisted;
+    }
+
+    /** Marks a live job `stopping` (once) and signals it; it settles as `stopped`. */
+    protected requestStop(job: LiveJob, by: QaapAgentBackgroundJobStopper): void {
         if (!job.stopReason) {
             job.stoppedBy = by;
-            this.store.recordBackgroundJobs(conversationId, jobs => jobs.map(entry => entry.id === jobId && entry.state === 'running'
+            this.store.recordBackgroundJobs(job.conversationId, jobs => jobs.map(entry => entry.id === job.id && entry.state === 'running'
                 ? { ...entry, state: 'stopping' as const, stoppedBy: by }
                 : entry));
         }
         this.terminate(job, 'stopped');
-        return this.find(conversationId, jobId) ?? persisted;
     }
 
     /** Stops every running job of a conversation (deleted conversation). */
@@ -334,6 +341,26 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
                 this.terminate(job, 'stopped');
             }
         }
+    }
+
+    /**
+     * A Stop reached the conversation (the user, or a parent's cascade for a delegated child). Its running jobs stop
+     * now, a resume that waits is dropped and nothing resumes the agent afterwards: a job stopped here settles as
+     * `stopped`, which is never reported (see `settle`).
+     */
+    protected onStopRequested(conversationId: string): void {
+        this.cancelPendingResume(conversationId);
+        this.unreported.delete(conversationId);
+        for (const job of [...this.live.values()]) {
+            if (job.conversationId === conversationId) {
+                this.requestStop(job, 'user');
+            }
+        }
+    }
+
+    /** True while the job end of the conversation waits for its resume (the agent is about to be resumed). */
+    hasPendingResume(conversationId: string): boolean {
+        return this.pendingResumes.has(conversationId);
     }
 
     protected onConversationEvent(event: QaapAgentConversationEvent): void {
@@ -407,21 +434,30 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
         this.closeFd(job.logFd);
         job.logFd = undefined;
         const endedAt = this.now();
-        const conv = this.store.recordBackgroundJobs(job.conversationId, jobs => jobs.map(entry => entry.id === job.id
-            ? { ...entry, state, ...(exitCode !== undefined ? { exitCode } : {}), ...(job.stoppedBy ? { stoppedBy: job.stoppedBy } : {}), endedAt }
-            : entry));
-        if (!conv) {
-            return;
-        }
+        const before = this.store.get(job.conversationId);
+        // The bookkeeping comes before the record: recording the job fires an update that waiters re-read, and the
+        // resume that is still to come must already be pending then, or the conversation would look finished meanwhile.
         // A job that ended while the agent's turn ran was visible to the agent (`qaaq-bg status`); a job the
         // user or agent stopped needs no report. Only jobs ending while the conversation waits are reported.
-        if (state !== 'stopped' && conv.status !== 'streaming' && this.store.getActiveTaskIdsForConversation(job.conversationId).length === 0) {
+        if (before && state !== 'stopped' && before.status !== 'streaming' && this.store.getActiveTaskIdsForConversation(job.conversationId).length === 0) {
             this.unreported.set(job.conversationId, [...(this.unreported.get(job.conversationId) ?? []), job.id]);
         }
         const stillRunning = [...this.live.values()].some(entry => entry.conversationId === job.conversationId);
         if (!stillRunning && (this.unreported.get(job.conversationId)?.length ?? 0) > 0) {
             this.scheduleResume(job.conversationId);
         }
+        const conv = this.store.recordBackgroundJobs(job.conversationId, jobs => jobs.map(entry => entry.id === job.id
+            ? { ...entry, state, ...(exitCode !== undefined ? { exitCode } : {}), ...(job.stoppedBy ? { stoppedBy: job.stoppedBy } : {}), endedAt }
+            : entry));
+        if (!conv) {
+            this.cancelPendingResume(job.conversationId);
+            this.unreported.delete(job.conversationId);
+        }
+    }
+
+    /** Fires an update for the conversation so its waiters re-read it: its pending resume is over, one way or another. */
+    protected announce(conversationId: string): void {
+        this.store.recordBackgroundJobs(conversationId, jobs => jobs);
     }
 
     protected scheduleResume(conversationId: string): void {
@@ -430,7 +466,9 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
         const lastUserMessageId = conv ? [...conv.messages].reverse().find(message => message.role === 'user')?.id : undefined;
         const timer = this.schedule(() => {
             this.pendingResumes.delete(conversationId);
-            this.maybeResume(conversationId, lastUserMessageId);
+            if (!this.maybeResume(conversationId, lastUserMessageId)) {
+                this.announce(conversationId);
+            }
         }, QAAP_AGENT_BG_RESUME_DELAY_MS);
         this.pendingResumes.set(conversationId, { timer, lastUserMessageId });
     }
@@ -451,7 +489,8 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
         const jobIds = this.unreported.get(conversationId) ?? [];
         this.unreported.delete(conversationId);
         const conv = this.store.get(conversationId);
-        if (!conv || jobIds.length === 0 || conv.archived) {
+        // A delegated child its parent stopped is never resumed: its jobs were stopped and nobody waits for them.
+        if (!conv || jobIds.length === 0 || conv.archived || conv.delegation?.cancelRequested === true) {
             return false;
         }
         const lastUser = [...conv.messages].reverse().find(message => message.role === 'user');
