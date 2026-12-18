@@ -17,6 +17,7 @@ import {
     parseQaapChildApplyRequest,
     parseQaapDelegateRequest,
     parseQaapTaskCancelRequest,
+    parseQaapTaskSendRequest,
     parseQaapTaskStatusRequest,
     parseQaapTaskWaitRequest,
     resolveQaapDelegationWaitSec,
@@ -34,7 +35,9 @@ describe('qaap-agent-delegation-protocol', () => {
     });
 
     it('maps every tool to a route', () => {
-        expect(Object.keys(QAAP_AGENT_DELEGATION_TOOLS)).to.have.length(6);
+        expect(Object.keys(QAAP_AGENT_DELEGATION_TOOLS)).to.have.length(7);
+        expect(QAAP_AGENT_DELEGATION_TOOLS['qaaq_task_send']).to.equal('send');
+        expect(QAAP_AGENT_DELEGATION_ROUTES.send).to.equal('/send');
         for (const operation of Object.values(QAAP_AGENT_DELEGATION_TOOLS)) {
             expect(QAAP_AGENT_DELEGATION_ROUTES[operation]).to.match(/^\/[a-z-]+$/);
         }
@@ -105,6 +108,18 @@ describe('qaap-agent-delegation-protocol', () => {
             expect(parseQaapTaskCancelRequest({ childId: 'c1', force: true }).ok).to.equal(false);
             expect(parseQaapChildApplyRequest({ childId: 'c1' })).to.deep.equal({ ok: true, value: { childId: 'c1', mode: 'apply' } });
             expect(parseQaapChildApplyRequest({ childId: 'c1', mode: 'rebase' }).ok).to.equal(false);
+            expect(parseQaapChildApplyRequest({ childId: 'c1', mode: 'discard' })).to.deep.equal({ ok: true, value: { childId: 'c1', mode: 'discard' } });
+        });
+
+        it('parses task send strictly: a child id and a non-empty prompt within the delegate limit', () => {
+            expect(parseQaapTaskSendRequest({ childId: 'c1', prompt: '  fix the typo  ' })).to.deep.equal({
+                ok: true, value: { childId: 'c1', prompt: 'fix the typo' },
+            });
+            expect(parseQaapTaskSendRequest({ childId: 'c1' }).ok).to.equal(false);
+            expect(parseQaapTaskSendRequest({ childId: 'c1', prompt: '   ' }).ok).to.equal(false);
+            expect(parseQaapTaskSendRequest({ childId: '../c1', prompt: 'x' }).ok).to.equal(false);
+            expect(parseQaapTaskSendRequest({ childId: 'c1', prompt: 'x'.repeat(QAAP_AGENT_DELEGATION_PROMPT_MAX_CHARS + 1) }).ok).to.equal(false);
+            expect(parseQaapTaskSendRequest({ childId: 'c1', prompt: 'x', mode: 'apply' }).ok).to.equal(false);
         });
     });
 });

@@ -14,6 +14,7 @@ import {
     parseQaapDelegateRequest,
     parseQaapListAgentsRequest,
     parseQaapTaskCancelRequest,
+    parseQaapTaskSendRequest,
     parseQaapTaskStatusRequest,
     parseQaapTaskWaitRequest,
     QAAP_AGENT_DELEGATION_API_PATH,
@@ -67,6 +68,7 @@ export class QaapAgentDelegationEndpoint implements BackendApplicationContributi
             status: { parse: parseQaapTaskStatusRequest, run: (ctx, request) => this.delegation.status(ctx, request) },
             cancel: { parse: parseQaapTaskCancelRequest, run: (ctx, request) => this.delegation.cancel(ctx, request) },
             childApply: { parse: parseQaapChildApplyRequest, run: (ctx, request) => this.delegation.childApply(ctx, request) },
+            send: { parse: parseQaapTaskSendRequest, run: (ctx, request) => this.delegation.send(ctx, request) },
             listAgents: { parse: parseQaapListAgentsRequest, run: ctx => this.delegation.listAgents(ctx) },
         };
         for (const operation of Object.keys(routes) as QaapAgentDelegationOperation[]) {

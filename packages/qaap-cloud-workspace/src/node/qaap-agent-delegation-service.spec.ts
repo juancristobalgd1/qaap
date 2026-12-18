@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import { createHash } from 'crypto';
 import {
     QAAP_AGENT_DELEGATION_MAX_CHILDREN_PER_TURN,
     QAAP_AGENT_DELEGATION_UNTRUSTED_CLOSE,
@@ -85,7 +86,10 @@ describe('QaapAgentDelegationService', function (): void {
         expect(child.state).to.equal('running');
         expect(child.isolation).to.equal('worktree');
         expect(child.branch).to.equal(conv.worktreeBranch);
-        expect(conv.delegation).to.deep.equal({ parentTurnId: 'turn-1', rootTurnId: 'turn-1', isolation: 'worktree', depth: 1, baseSha: 'base-sha' });
+        expect(conv.delegation).to.deep.equal({
+            parentTurnId: 'turn-1', rootTurnId: 'turn-1', isolation: 'worktree', depth: 1, baseSha: 'base-sha',
+            promptDigest: createHash('sha256').update('audit the parser').digest('hex'),
+        });
         expect(conv.cwd).to.equal(`/wt/${worktreeCalls()}`);
         expect(store.posted.map(post => post.content.split('\n\n---\n')[0])).to.deep.equal(['audit the parser']);
         expect(store.posted[0].content).to.contain('leave your changes uncommitted').and.to.contain('concise summary');

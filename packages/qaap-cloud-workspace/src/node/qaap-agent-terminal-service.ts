@@ -82,6 +82,8 @@ interface TrackedTerminal {
     droppedLines: number;
     readonly waiters: Set<() => void>;
     outputStream: NodeJS.ReadableStream | undefined;
+    /** The conversation whose agent opened this terminal (an agent-opened terminal only); see {@link QaapAgentTerminalService.closeConversationTerminals}. */
+    openedByConversationId?: string;
 }
 
 const SIGNAL_BYTES: Readonly<Record<QaapTerminalSignal, string>> = {
@@ -352,6 +354,7 @@ export class QaapAgentTerminalService {
         }
         this.attachOutputListener(entry);
         if (caller.conversationId) {
+            entry.openedByConversationId = caller.conversationId;
             this.liveBroker?.notifyTerminalOpen(caller.ownerLogin, {
                 conversationId: caller.conversationId,
                 terminalId: entry.id,
@@ -469,6 +472,39 @@ export class QaapAgentTerminalService {
             terminalId: entry.id,
             closed: true,
         };
+    }
+
+    /**
+     * Closes every live terminal that an agent of `conversationId` opened (its MCP terminal tool), and only those: user
+     * terminals and terminals of other conversations are never touched. Used when a delegated child is stopped, discarded
+     * or retired, so a process it started does not outlive it. Returns how many were closed; a terminal whose close
+     * fails is logged and left as it is.
+     */
+    async closeConversationTerminals(conversationId: string): Promise<number> {
+        const shellServer = this.getShellServer();
+        let closed = 0;
+        for (const entry of Array.from(this.terminals.values())) {
+            if (!entry.alive || entry.openedByConversationId !== conversationId) {
+                continue;
+            }
+            try {
+                if (shellServer) {
+                    const id = entry.id;
+                    const run = (): Promise<void> => shellServer.close(id);
+                    await (entry.ownerLogin ? this.runAsOwner(entry.ownerLogin, run) : run());
+                } else {
+                    entry.process.kill();
+                }
+            } catch (error) {
+                console.warn(`[qaap-agent-terminal] could not close terminal #${entry.id} of ${conversationId}:`, error instanceof Error ? error.message : String(error));
+                continue;
+            }
+            entry.alive = false;
+            entry.exitedAt = Date.now();
+            this.notifyWaiters(entry);
+            closed++;
+        }
+        return closed;
     }
 
     protected requireEntry(caller: QaapAgentTerminalCaller, terminalId: number): TrackedTerminal {

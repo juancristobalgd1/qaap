@@ -7,10 +7,13 @@ import { nls } from '@theia/core/lib/common/nls';
 import {
     conversationToSummary,
     getConversation,
+    type QaapAgentConversationDTO,
     type QaapAgentConversationSummaryDTO,
     type QaapAgentMessageSegmentDTO,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
+import { traceEventsToSegments, type QaapTranscriptTraceEventDTO } from '@theia/qaap-shared-core/lib/common/qaap-transcript-trace-model';
+import { MOBILE_PROCESS_ACCORDION_CLASS } from './mobile-process-accordion';
 import {
     collectTranscriptDelegationChildren,
     formatTranscriptDelegationCost,
@@ -18,6 +21,7 @@ import {
     parseTranscriptDelegationChildren,
     resolveTranscriptDelegationChipState,
     resolveTranscriptDelegationTotals,
+    isTranscriptDelegationChildChipKind,
     resolveTranscriptDelegationToolKind,
     type TranscriptDelegationChild,
     type TranscriptDelegationChildState,
@@ -38,6 +42,8 @@ export const TRANSCRIPT_DELEGATION_CARD_CLASS = 'theia-mobile-agent-delegation';
 export const TRANSCRIPT_DELEGATION_CHIP_ROW_CLASS = 'theia-mobile-agent-delegation-chips';
 export const TRANSCRIPT_DELEGATION_CHIP_CLASS = 'theia-mobile-agent-delegation-chip';
 export const TRANSCRIPT_DELEGATION_SUMMARY_CLASS = 'theia-mobile-agent-delegation-summary';
+/** Modifier on the card of one agent message's helpers, placed right after its process accordion. */
+export const TRANSCRIPT_DELEGATION_TURN_CARD_CLASS = 'theia-mobile-agent-delegation-turn';
 
 /** Host members the delegation UI reads. Structural, so the transcript layer never imports the Work Hub. */
 export interface TranscriptDelegationOpenHost {
@@ -165,10 +171,11 @@ export function createTranscriptDelegationToolCard(
     call: TranscriptDelegationToolCall,
     options: TranscriptDelegationCardOptions,
 ): HTMLElement | undefined {
-    if (resolveTranscriptDelegationToolKind(call.name) !== 'delegate') {
+    const kind = resolveTranscriptDelegationToolKind(call.name);
+    if (kind === undefined || !isTranscriptDelegationChildChipKind(kind)) {
         return undefined;
     }
-    const own = parseTranscriptDelegationChildren('delegate', call.result);
+    const own = parseTranscriptDelegationChildren(kind, call.result);
     if (own.length === 0) {
         return undefined;
     }
@@ -177,7 +184,7 @@ export function createTranscriptDelegationToolCard(
     card.className = TRANSCRIPT_DELEGATION_CARD_CLASS;
     card.setAttribute('aria-label', nls.localize('theia/qaap/delegation/cardLabel', 'Helpers'));
 
-    const firstDelegation = options.calls.find(candidate => resolveTranscriptDelegationToolKind(candidate.name) === 'delegate');
+    const firstDelegation = options.calls.find(candidate => isTranscriptDelegationChildChipKind(resolveTranscriptDelegationToolKind(candidate.name)));
     const showSummary = options.showSummary ?? firstDelegation?.toolUseId === call.toolUseId;
     if (showSummary) {
         const summary = createTranscriptDelegationSummary(doc, latest.values());
@@ -197,13 +204,141 @@ export function createTranscriptDelegationToolCard(
     return card;
 }
 
+/** True when a segment is a tool call that starts or continues a helper (`qaaq_delegate`, `qaaq_task_send`). */
+export function isTranscriptDelegationChildSegment(segment: QaapAgentMessageSegmentDTO): boolean {
+    return segment.type === 'tool' && isTranscriptDelegationChildChipKind(resolveTranscriptDelegationToolKind(segment.name));
+}
+
+/**
+ * The helpers card of ONE agent message: a chip for every child that the message's own segments started or
+ * continued, in first-appearance order, with the newest state from the conversation's calls. Shown once per turn
+ * right after the process accordion, so the helpers are visible without opening it. Undefined when the message
+ * delegated nothing.
+ */
+export function createTranscriptDelegationTurnCard(
+    doc: Document,
+    segments: readonly QaapAgentMessageSegmentDTO[],
+    options: TranscriptDelegationCardOptions,
+): HTMLElement | undefined {
+    const own = new Map<string, TranscriptDelegationChild>();
+    for (const segment of segments) {
+        if (segment.type !== 'tool') {
+            continue;
+        }
+        const kind = resolveTranscriptDelegationToolKind(segment.name);
+        if (kind === undefined || !isTranscriptDelegationChildChipKind(kind)) {
+            continue;
+        }
+        for (const child of parseTranscriptDelegationChildren(kind, segment.result)) {
+            if (!own.has(child.childId)) {
+                own.set(child.childId, child);
+            }
+        }
+    }
+    if (own.size === 0) {
+        return undefined;
+    }
+    const latest = collectTranscriptDelegationChildren(options.calls);
+    const children = Array.from(own.values(), ownChild => latest.get(ownChild.childId) ?? ownChild);
+    const card = doc.createElement('section');
+    card.className = `${TRANSCRIPT_DELEGATION_CARD_CLASS} ${TRANSCRIPT_DELEGATION_TURN_CARD_CLASS}`;
+    card.setAttribute('aria-label', nls.localize('theia/qaap/delegation/cardLabel', 'Helpers'));
+    const summary = createTranscriptDelegationSummary(doc, children);
+    if (summary) {
+        card.append(summary);
+    }
+    const row = doc.createElement('div');
+    row.className = TRANSCRIPT_DELEGATION_CHIP_ROW_CLASS;
+    for (const child of children) {
+        const state = resolveTranscriptDelegationChipState(child, options.liveStatus?.(child.childId));
+        row.append(createTranscriptDelegationChip(doc, child, state, options.openChild));
+    }
+    card.append(row);
+    return card;
+}
+
+/**
+ * Places `card` directly after the process accordion that is a direct child of `body`, replacing any turn card
+ * already there. Idempotent: calling it on every render or stream tick never duplicates the card. An unchanged
+ * card (same text) keeps its live node, so chip hover and focus and the running pulse survive the tick. Pass
+ * `undefined` to remove the card.
+ */
+export function syncTranscriptDelegationTurnCard(body: HTMLElement, card: HTMLElement | undefined): void {
+    const accordion = body.querySelector<HTMLElement>(`:scope > .${MOBILE_PROCESS_ACCORDION_CLASS}`);
+    const existing = Array.from(body.querySelectorAll<HTMLElement>(`:scope > .${TRANSCRIPT_DELEGATION_TURN_CARD_CLASS}`));
+    if (card && accordion && existing.length === 1 && accordion.nextElementSibling === existing[0]
+        && existing[0].textContent === card.textContent) {
+        return;
+    }
+    for (const stale of existing) {
+        stale.remove();
+    }
+    if (card && accordion) {
+        accordion.after(card);
+    }
+}
+
+/** The card options of a turn: calls of the given conversation (or the open one), live state and the opener. */
+export function createTranscriptDelegationTurnCardOptions(
+    host: TranscriptDelegationOpenHost & { readonly transcriptLastConv: QaapAgentConversationDTO | undefined },
+    conv: QaapAgentConversationDTO | undefined,
+): TranscriptDelegationCardOptions {
+    const threadStore = host.conversations?.threadStore;
+    return {
+        calls: listTranscriptDelegationCalls((conv ?? host.transcriptLastConv)?.messages),
+        liveStatus: childId => threadStore?.getSummary(childId)?.status,
+        openChild: childId => { void openTranscriptDelegationChild(host, childId).catch(() => undefined); },
+    };
+}
+
+/**
+ * Renders or refreshes the turn card of an agent message's segments inside its segments body. Creates no card
+ * (and removes a stale one) when the segments delegated nothing.
+ */
+export function syncTranscriptDelegationTurnCardForSegments(
+    body: HTMLElement,
+    segments: readonly QaapAgentMessageSegmentDTO[],
+    conv: QaapAgentConversationDTO | undefined,
+    host: TranscriptDelegationOpenHost & { readonly transcriptLastConv: QaapAgentConversationDTO | undefined },
+): void {
+    const card = segments.some(isTranscriptDelegationChildSegment)
+        ? createTranscriptDelegationTurnCard(body.ownerDocument, segments, createTranscriptDelegationTurnCardOptions(host, conv))
+        : undefined;
+    syncTranscriptDelegationTurnCard(body, card);
+}
+
+/** A message as the delegation calls are read from it: legacy `segments`, or `traceEvents` in a compact load. */
+export interface TranscriptDelegationCallsMessage {
+    readonly segments?: readonly QaapAgentMessageSegmentDTO[];
+    readonly traceEvents?: readonly QaapTranscriptTraceEventDTO[];
+}
+
+/** True for a tool call of the qaaq MCP server, the only kind that can start or continue a helper. */
+function isQaaqToolTraceEvent(event: QaapTranscriptTraceEventDTO): boolean {
+    return event.type === 'tool_call' && event.name.includes('qaaq_');
+}
+
+/**
+ * The segments of one message for delegation purposes. Non-empty `segments` win. Compact loads carry only
+ * `traceEvents`, so those are converted, but only when they hold a qaaq tool call (this runs on every render tick).
+ */
+function resolveTranscriptDelegationSegments(message: TranscriptDelegationCallsMessage): readonly QaapAgentMessageSegmentDTO[] {
+    if (message.segments?.length) {
+        return message.segments;
+    }
+    if (!message.traceEvents?.some(isQaaqToolTraceEvent)) {
+        return [];
+    }
+    return traceEventsToSegments(message.traceEvents);
+}
+
 /** Every tool call of a conversation's messages, in order, as the delegation core reads them. */
 export function listTranscriptDelegationCalls(
-    messages: readonly { readonly segments?: readonly QaapAgentMessageSegmentDTO[] }[] | undefined,
+    messages: readonly TranscriptDelegationCallsMessage[] | undefined,
 ): TranscriptDelegationToolCall[] {
     const calls: TranscriptDelegationToolCall[] = [];
     for (const message of messages ?? []) {
-        for (const segment of message.segments ?? []) {
+        for (const segment of resolveTranscriptDelegationSegments(message)) {
             if (segment.type === 'tool') {
                 calls.push({ toolUseId: segment.toolUseId, name: segment.name, args: segment.args, result: segment.result });
             }

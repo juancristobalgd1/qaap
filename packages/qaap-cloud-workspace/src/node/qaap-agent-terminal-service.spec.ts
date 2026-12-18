@@ -200,4 +200,22 @@ describe('QaapAgentTerminalService', () => {
         const read = service.read(caller('alice'), { terminalId: 91 });
         expect(read.lines).to.deep.equal(['vite v6.0.0 ready in 120ms']);
     });
+
+    it('closes only the live terminals an agent of the given conversation opened, and leaves user and other terminals alone', async () => {
+        const childOne = { ...caller('alice'), conversationId: 'child-1' };
+        const opened = await service.create(childOne, { waitMs: 0 });
+        const otherChild = await service.create({ ...caller('alice'), conversationId: 'child-2' }, { waitMs: 0 });
+        const userTerminal = await service.create(caller('alice'), { waitMs: 0 });
+        const second = await service.create(childOne, { waitMs: 0 });
+
+        const closed = await service.closeConversationTerminals('child-1');
+
+        expect(closed).to.equal(2);
+        expect(processes.get(opened.terminalId)!.killed).to.equal(true);
+        expect(processes.get(second.terminalId)!.killed).to.equal(true);
+        expect(processes.get(otherChild.terminalId)!.killed).to.equal(false);
+        expect(processes.get(userTerminal.terminalId)!.killed).to.equal(false);
+        expect(await service.closeConversationTerminals('child-1')).to.equal(0);
+        expect(await service.closeConversationTerminals('nobody')).to.equal(0);
+    });
 });

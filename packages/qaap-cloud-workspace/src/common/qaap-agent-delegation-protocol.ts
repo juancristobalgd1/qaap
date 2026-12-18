@@ -82,6 +82,7 @@ export const QAAP_AGENT_DELEGATION_ROUTES = {
     status: '/status',
     cancel: '/cancel',
     childApply: '/child-apply',
+    send: '/send',
     listAgents: '/list-agents',
 } as const;
 export type QaapAgentDelegationOperation = keyof typeof QAAP_AGENT_DELEGATION_ROUTES;
@@ -93,6 +94,7 @@ export const QAAP_AGENT_DELEGATION_TOOLS: Readonly<Record<string, QaapAgentDeleg
     'qaaq_task_status': 'status',
     'qaaq_task_cancel': 'cancel',
     'qaaq_child_apply': 'childApply',
+    'qaaq_task_send': 'send',
     'qaaq_list_agents': 'listAgents',
 };
 
@@ -296,6 +298,11 @@ export interface QaapDelegateRequest {
 }
 export interface QaapDelegateResponse {
     readonly child: QaapDelegatedChildStatus;
+    /**
+     * Set when the call did not start a new child but returned one that the same parent turn delegated before the
+     * server restarted (the store resumed the turn, and the resumed agent asked for the same task again).
+     */
+    readonly note?: string;
 }
 
 /**
@@ -343,6 +350,19 @@ export interface QaapTaskStatusResponse {
     readonly totals: QaapDelegationTotals;
 }
 
+/**
+ * `qaaq_task_send`: continue a finished child with a new instruction. The child keeps its conversation and, for a
+ * `worktree` child, its worktree (restored at the same path and branch when it was collected).
+ */
+export interface QaapTaskSendRequest {
+    readonly childId: string;
+    /** The follow-up instruction; required, at most {@link QAAP_AGENT_DELEGATION_PROMPT_MAX_CHARS} characters. */
+    readonly prompt: string;
+}
+export interface QaapTaskSendResponse {
+    readonly child: QaapDelegatedChildStatus;
+}
+
 /** `qaaq_task_cancel`: stop a child. Idempotent; cancelling a terminal child returns its state unchanged. */
 export interface QaapTaskCancelRequest {
     readonly childId: string;
@@ -353,6 +373,8 @@ export interface QaapTaskCancelResponse {
 
 /**
  * `qaaq_child_apply`: bring a terminal `worktree` child's change into the parent's workspace.
+ * - `discard`: removes the child's worktree and branch without bringing anything in (a failed, cancelled or unwanted
+ *   child may be discarded; an applied one too, to clean up). The child can no longer be continued with `qaaq_task_send`.
  * - `apply` (default): commit the child's work on its branch, then 3-way apply its diff onto the
  *   parent's tree WITHOUT committing, so verification, review and the task PR see one change.
  *   Conflicts are left as markers in the listed files for the parent to resolve.
@@ -361,11 +383,13 @@ export interface QaapTaskCancelResponse {
  */
 export interface QaapChildApplyRequest {
     readonly childId: string;
-    readonly mode?: 'apply' | 'merge';
+    readonly mode?: QaapChildApplyMode;
 }
+/** The modes of `qaaq_child_apply`. */
+export type QaapChildApplyMode = 'apply' | 'merge' | 'discard';
 export type QaapChildApplyResponse =
     | {
-        readonly ok: true; readonly mode: 'apply' | 'merge'; readonly files: readonly string[]; readonly conflicts: readonly string[];
+        readonly ok: true; readonly mode: QaapChildApplyMode; readonly files: readonly string[]; readonly conflicts: readonly string[];
         /** Changed paths that can run code or change agent/CI behaviour (agent configs, hooks, workflows, package scripts): review them. */
         readonly sensitiveFiles?: readonly string[];
     }
@@ -382,6 +406,8 @@ export type QaapChildApplyResponse =
 export type QaapChildApplyFailure = 'not-terminal' | 'not-completed' | 'readonly-child' | 'no-changes' | 'dirty-parent' | 'conflict' | 'failed'
     /** Already applied, or applied with conflicts: applying again would duplicate hunks. */
     | 'already-applied'
+    /** The child was discarded: its worktree is gone and it cannot be applied, merged or continued. */
+    | 'discarded'
     /** The parent turn is read-only (plan mode): it may not bring changes in. */
     | 'read-only-parent';
 
@@ -617,10 +643,28 @@ export function parseQaapChildApplyRequest(body: unknown): QaapDelegationParseRe
     if (!isChildId(record.childId)) {
         return fail('"childId" is required.');
     }
-    if (record.mode !== undefined && record.mode !== 'apply' && record.mode !== 'merge') {
-        return fail('"mode" must be "apply" or "merge".');
+    if (record.mode !== undefined && record.mode !== 'apply' && record.mode !== 'merge' && record.mode !== 'discard') {
+        return fail('"mode" must be "apply", "merge" or "discard".');
     }
-    return { ok: true, value: { childId: record.childId, mode: (record.mode as 'apply' | 'merge' | undefined) ?? 'apply' } };
+    return { ok: true, value: { childId: record.childId, mode: (record.mode as QaapChildApplyMode | undefined) ?? 'apply' } };
+}
+
+export function parseQaapTaskSendRequest(body: unknown): QaapDelegationParseResult<QaapTaskSendRequest> {
+    const record = asPlainObject(body, ['childId', 'prompt']);
+    if (typeof record === 'string') {
+        return fail(record);
+    }
+    if (!isChildId(record.childId)) {
+        return fail('"childId" is required.');
+    }
+    const prompt = typeof record.prompt === 'string' ? record.prompt.trim() : '';
+    if (!prompt) {
+        return fail('"prompt" is required.');
+    }
+    if (prompt.length > QAAP_AGENT_DELEGATION_PROMPT_MAX_CHARS) {
+        return fail(`"prompt" exceeds ${QAAP_AGENT_DELEGATION_PROMPT_MAX_CHARS} characters.`);
+    }
+    return { ok: true, value: { childId: record.childId, prompt } };
 }
 
 function isChildId(value: unknown): value is string {

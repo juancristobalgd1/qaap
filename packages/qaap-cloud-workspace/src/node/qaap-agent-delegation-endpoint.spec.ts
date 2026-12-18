@@ -90,7 +90,7 @@ describe('QaapAgentDelegationEndpoint', function (): void {
 
     it('answers 404 disabled for every route while the flag is off', async () => {
         harness.endpoint.testEnv = {};
-        for (const route of ['/delegate', '/wait', '/status', '/cancel', '/child-apply']) {
+        for (const route of ['/delegate', '/wait', '/status', '/cancel', '/child-apply', '/send']) {
             const response = await post(harness, route, {}, parentToken);
             expect(response.status, route).to.equal(404);
             expect(response.body.code).to.equal('disabled');
@@ -159,6 +159,7 @@ describe('QaapAgentDelegationEndpoint', function (): void {
             expect(response.status, route).to.equal(404);
             expect(response.body.code).to.equal('not-found');
         }
+        expect((await post(harness, '/send', { childId: foreign.childId, prompt: 'x' }, parentToken)).status).to.equal(404);
         expect((await post(harness, '/wait', { childIds: [foreign.childId], timeoutSec: 1 }, parentToken)).status).to.equal(404);
         expect(harness.store.cancelled).to.deep.equal([]);
     });

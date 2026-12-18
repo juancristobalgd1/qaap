@@ -156,7 +156,7 @@ describe('qaap-delegate-mcp over stdio', function (): void {
         }
     });
 
-    it('tools/list returns exactly the five protocol tools with strict schemas', async () => {
+    it('tools/list returns exactly the protocol tools with strict schemas', async () => {
         const shim = startQaapDelegateShim({});
         try {
             const tools = (await shim.request('tools/list')).result.tools as QaapShimMessage[];
@@ -171,7 +171,9 @@ describe('qaap-delegate-mcp over stdio', function (): void {
             expect(byName.qaaq_delegate.inputSchema.properties.isolation.enum).to.deep.equal(['worktree', 'readonly']);
             expect(byName.qaaq_task_wait.inputSchema.properties.mode.enum).to.deep.equal(['any', 'all']);
             expect(byName.qaaq_task_cancel.inputSchema.required).to.deep.equal(['childId']);
-            expect(byName.qaaq_child_apply.inputSchema.properties.mode.enum).to.deep.equal(['apply', 'merge']);
+            expect(byName.qaaq_task_send.inputSchema.required).to.deep.equal(['childId', 'prompt']);
+            expect(byName.qaaq_task_send.inputSchema.properties.prompt.maxLength).to.equal(20000);
+            expect(byName.qaaq_child_apply.inputSchema.properties.mode.enum).to.deep.equal(['apply', 'merge', 'discard']);
             expect(byName.qaaq_task_status.inputSchema.required).to.equal(undefined);
         } finally {
             await shim.close();
@@ -184,8 +186,10 @@ describe('qaap-delegate-mcp over stdio', function (): void {
             ['qaaq_delegate', { prompt: 'Explore the parser', isolation: 'readonly' }, '/delegate', { child: { childId: 'c1', state: 'queued' } }],
             ['qaaq_task_wait', { childIds: ['c1'], mode: 'all', timeoutSec: 1 }, '/wait', { finished: [], pending: [], timedOut: true, totals: {} }],
             ['qaaq_task_status', {}, '/status', { children: [], totals: {} }],
+            ['qaaq_task_send', { childId: 'c1', prompt: 'Also cover the empty input' }, '/send', { child: { childId: 'c1', state: 'running' } }],
             ['qaaq_task_cancel', { childId: 'c1' }, '/cancel', { child: { childId: 'c1', state: 'cancelled' } }],
             ['qaaq_child_apply', { childId: 'c1' }, '/child-apply', { ok: true, mode: 'apply', files: ['a.ts'], conflicts: [] }],
+            ['qaaq_child_apply', { childId: 'c1', mode: 'discard' }, '/child-apply', { ok: true, mode: 'discard', files: [], conflicts: [] }],
             ['qaaq_list_agents', {}, '/list-agents', { agents: [{ agent: 'codex', selectable: true, models: [] }] }],
         ];
         try {
@@ -571,7 +575,7 @@ describe('qaap-delegate-mcp over stdio', function (): void {
                 const reply = await shim.request('tools/call', { name: 'qaaq_task_status', arguments: {} });
                 expect(reply.result.isError).to.equal(true);
                 expect(reply.result.content[0].text).to.match(/delegation is not configured/);
-                expect((await shim.request('tools/list')).result.tools).to.have.length(6);
+                expect((await shim.request('tools/list')).result.tools).to.have.length(Object.keys(protocol.QAAP_AGENT_DELEGATION_TOOLS).length);
             } finally {
                 await shim.close();
             }

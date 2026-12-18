@@ -30,7 +30,11 @@ export class FakeStore {
         this.cancelRequests.fire(id);
     }
     readonly cancelled: string[] = [];
-    readonly posted: { id: string; content: string; interactionModeId?: string; agentOverride?: string; internal?: PostUserMessageInternalOptions }[] = [];
+    readonly posted: {
+        id: string; content: string; interactionModeId?: string; agentOverride?: string; internal?: PostUserMessageInternalOptions;
+        /** The approval policy the message was posted with (only when given, like the real store's arguments). */
+        autoApprove?: boolean; approvalPolicyId?: string; toolApprovalRules?: { readonly shell?: boolean; readonly network?: boolean };
+    }[] = [];
     /** Runner tasks by id (the endpoint reads `readOnlyWorkspace` of the token's task). */
     readonly tasks = new Map<string, { readonly id: string; readonly readOnlyWorkspace?: boolean }>();
     findTaskById(id: string): { readonly id: string; readonly readOnlyWorkspace?: boolean } | undefined {
@@ -91,7 +95,8 @@ export class FakeStore {
             ...(request.agentModel ? { agentModel: request.agentModel } : {}),
             title: request.title ?? '',
             status: 'idle',
-            createdAt: 0,
+            // Like the real store: a child made now belongs to this process (see the restart dedupe in the service).
+            createdAt: Date.now(),
             updatedAt: 0,
             messages: [],
             ...(ownerLogin ? { ownerLogin } : {}),
@@ -157,11 +162,16 @@ export class FakeStore {
         }
         return this.conversations.get(id);
     }
-    postUserMessage(id: string, content: string, agentOverride?: string, _m?: unknown, _auto?: unknown, interactionModeId?: string,
-        _p?: unknown, _r?: unknown, _l?: unknown, internal?: PostUserMessageInternalOptions): QaapAgentConversation {
+    postUserMessage(id: string, content: string, agentOverride?: string, _m?: unknown, autoApprove?: boolean, interactionModeId?: string,
+        approvalPolicyId?: string, toolApprovalRules?: { readonly shell?: boolean; readonly network?: boolean }, _l?: unknown,
+        internal?: PostUserMessageInternalOptions): QaapAgentConversation {
         // Mirrors the real store: model-written text is stored with its mentions neutralized.
         content = internal?.noMentionRouting ? neutralizeQaapAgentMentions(content) : content;
-        this.posted.push({ id, content, ...(interactionModeId ? { interactionModeId } : {}), ...(agentOverride ? { agentOverride } : {}), ...(internal ? { internal } : {}) });
+        this.posted.push({
+            id, content, ...(interactionModeId ? { interactionModeId } : {}), ...(agentOverride ? { agentOverride } : {}), ...(internal ? { internal } : {}),
+            ...(autoApprove !== undefined ? { autoApprove } : {}), ...(approvalPolicyId !== undefined ? { approvalPolicyId } : {}),
+            ...(toolApprovalRules !== undefined ? { toolApprovalRules } : {}),
+        });
         const conv = this.conversations.get(id)!;
         const next: QaapAgentConversation = {
             ...conv,

@@ -783,6 +783,25 @@ describe('QaapConversationWorktreeService restoreWorktree & removeCleanWorktreeA
         expect(fs.readFileSync(path.join(created.worktreePath, 'remote.txt'), 'utf8').replace(/\r\n/g, '\n')).to.equal('from origin\n');
     });
 
+    it('recreates a collected worktree from its start point once the branch is gone, and refuses a start point that is not a commit', async () => {
+        const service = createService();
+        const created = await service.create(baseRepo, 'alice');
+        fs.writeFileSync(path.join(created.worktreePath, 'pinned.txt'), 'pinned\n');
+        git(created.worktreePath, 'add', 'pinned.txt');
+        git(created.worktreePath, 'commit', '-q', '-m', 'pinned commit');
+        const pinnedSha = git(created.worktreePath, 'rev-parse', 'HEAD').trim();
+        await service.removeForDeletedConversation({ worktreePath: created.worktreePath, branch: created.branch, baseCwd: baseRepo });
+        expect(fs.existsSync(created.worktreePath)).to.equal(false);
+        expect(git(baseRepo, 'branch', '--list', created.branch).trim()).to.equal('');
+
+        const input = { worktreePath: created.worktreePath, branch: created.branch, baseCwd: baseRepo };
+        expect(await service.restoreWorktree({ ...input, startPoint: 'f'.repeat(40) })).to.equal('unavailable');
+        expect(await service.restoreWorktree({ ...input, startPoint: '--output=/tmp/qaap-not-a-file' })).to.equal('unavailable');
+        expect(await service.restoreWorktree({ ...input, startPoint: pinnedSha })).to.equal('restored');
+        expect(git(created.worktreePath, 'rev-parse', 'HEAD').trim()).to.equal(pinnedSha);
+        expect(fs.readFileSync(path.join(created.worktreePath, 'pinned.txt'), 'utf8').replace(/\r\n/g, '\n')).to.equal('pinned\n');
+    });
+
     it('removes a clean worktree only when local HEAD is included in mergedHeadSha and preserves dirty or ahead trees', async () => {
         const service = createService();
         const dirty = await service.create(baseRepo, 'alice');

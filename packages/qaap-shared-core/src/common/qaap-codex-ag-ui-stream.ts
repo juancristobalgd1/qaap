@@ -26,6 +26,17 @@ interface CodexStreamItem {
     readonly parent_tool_use_id?: string;
     /** `file_change`: the files the patch touched. */
     readonly changes?: readonly QaapCodexFileUpdateChange[];
+    /** `mcp_tool_call`: the MCP server (`tool` is the tool name), its JSON arguments, and the call's outcome. */
+    readonly server?: string;
+    readonly arguments?: unknown;
+    readonly result?: CodexMcpToolCallResult | null;
+    readonly error?: { readonly message?: string } | null;
+}
+
+/** `mcp_tool_call` result: the content parts the MCP tool returned, or its structured content. */
+interface CodexMcpToolCallResult {
+    readonly content?: readonly { readonly type?: string; readonly text?: string }[];
+    readonly structured_content?: unknown;
 }
 
 interface CodexStreamEvent {
@@ -124,7 +135,7 @@ export class QaapCodexAgUiStreamEmitter implements QaapCliAgUiStreamEmitter {
     protected consumeItemCompleted(itemId: string, itemType: string, item: CodexStreamItem): QaapAgUiEvent[] {
         if (isCodexCollabItem(itemType)) {
             const events = this.startTool(itemId, isCodexCollabSpawnTool((item.tool ?? itemType).toLowerCase()) ? 'Agent' : 'Task', buildCodexToolArgs(itemType, item));
-            events.push(...this.completeTool(itemId, extractCodexToolResult(item)));
+            events.push(...this.completeTool(itemId, extractCodexToolResult(itemType, item)));
             return events;
         }
         if (isCodexMessageItem(itemType)) {
@@ -139,7 +150,7 @@ export class QaapCodexAgUiStreamEmitter implements QaapCliAgUiStreamEmitter {
         }
         if (isCodexToolItem(itemType)) {
             const events = this.startTool(itemId, classifyCodexToolName(itemType, item), buildCodexToolArgs(itemType, item));
-            events.push(...this.completeTool(itemId, extractCodexToolResult(item)));
+            events.push(...this.completeTool(itemId, extractCodexToolResult(itemType, item)));
             return events;
         }
         return [];
@@ -265,12 +276,23 @@ function isCodexCollabSpawnTool(tool: string): boolean {
     return tool === 'spawn_agent' || tool.includes('spawn');
 }
 
+function readCodexText(value: unknown): string | undefined {
+    return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+function isCodexJsonObject(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && !!value && !Array.isArray(value);
+}
+
 function classifyCodexToolName(itemType: string, item: CodexStreamItem): string {
     if (itemType === 'command_execution' || itemType === 'shell_command') {
         return 'Bash';
     }
     if (itemType === 'mcp_tool_call') {
-        return 'mcp_tool_call';
+        // Claude Code's naming, so the transcript recognises MCP calls and delegation tools alike.
+        const server = readCodexText(item.server);
+        const tool = readCodexText(item.tool);
+        return server && tool ? `mcp__${server}__${tool}` : 'mcp_tool_call';
     }
     if (itemType === 'file_change' || itemType === 'apply_patch') {
         return 'Edit';
@@ -288,6 +310,9 @@ function buildCodexToolArgs(itemType: string, item: CodexStreamItem): string {
             return fileArgs;
         }
     }
+    if (itemType === 'mcp_tool_call' && isCodexJsonObject(item.arguments)) {
+        return JSON.stringify(item.arguments);
+    }
     if (item.command?.trim()) {
         return JSON.stringify({ command: item.command.trim() });
     }
@@ -297,10 +322,33 @@ function buildCodexToolArgs(itemType: string, item: CodexStreamItem): string {
     return JSON.stringify({ type: itemType });
 }
 
-function extractCodexToolResult(item: CodexStreamItem): string | undefined {
+function extractCodexToolResult(itemType: string, item: CodexStreamItem): string | undefined {
+    if (itemType === 'mcp_tool_call') {
+        return extractCodexMcpResult(item);
+    }
     // Codex ThreadItem `command_execution` stores stdout/stderr in
     // `aggregated_output` (see @theia/ai-codex CommandExecutionItem). Older /
     // alternate envelopes may still use output|stdout|stderr.
     const output = item.aggregated_output ?? item.output ?? item.stdout ?? item.stderr;
     return typeof output === 'string' && output.trim() ? output.trim() : undefined;
+}
+
+/**
+ * The outcome of an MCP call: the error message when it failed, else the text parts of its result
+ * (one per line), else its structured content as JSON.
+ */
+function extractCodexMcpResult(item: CodexStreamItem): string | undefined {
+    const errorMessage = readCodexText(item.error?.message);
+    if (errorMessage) {
+        return errorMessage;
+    }
+    const content = item.result?.content;
+    const text = Array.isArray(content)
+        ? content.map(part => readCodexText(part?.text)).filter((part): part is string => part !== undefined).join('\n')
+        : '';
+    if (text) {
+        return text;
+    }
+    const structured = item.result?.structured_content;
+    return structured ? JSON.stringify(structured) : undefined;
 }

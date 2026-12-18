@@ -3,6 +3,7 @@ import { createMobileDiffHunkReviewHttpServices } from '@theia/qaap-diff-review/
 import { resolveAgentMessageTiming } from '@theia/qaap-shared-core/lib/common/qaap-transcript-turn-status';
 import { resolveTurnCheckpoint, type QaapTurnFileSummary } from '@theia/qaap-shared-core/lib/common/qaap-turn-diff-stats';
 import { resolveTranscriptDiscardChangesHandler } from './mobile-projects-transcript-messages-artifacts-ui-render';
+import { syncTranscriptDelegationTurnCardForSegments } from './qaap-transcript-delegation-ui';
 import { resolveTranscriptTurnRetryAttempt } from '../common/qaap-transcript-turn-recovery';
 // Extracted from mobile-projects-transcript-messages-artifacts-ui.ts
 
@@ -94,6 +95,11 @@ export function syncRowProcessAccordionExtracted(ctx: MobileProjectsTranscriptMe
             turnStartMs,
             onStopTurn: ctx.resolveRunStopHandler(conv, message, isWorking) ?? (() => ctx.host.cancelOpenTranscriptStream?.()),
         });
+        // The helpers card of this message goes right after the accordion, so it appears as soon as a
+        // delegation tool returns. Runs last, after the accordion work; a turn without delegation does no DOM work.
+        if (segmentsBody) {
+            syncTranscriptDelegationTurnCardForSegments(segmentsBody, segments, conv, ctx.host);
+        }
 }
 
 export function upgradeToMobileExecutionEventTimelineExtracted(ctx: MobileProjectsTranscriptMessagesArtifactsUiContext, row: HTMLElement,

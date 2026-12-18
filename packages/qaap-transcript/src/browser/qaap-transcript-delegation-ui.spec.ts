@@ -5,18 +5,26 @@
 
 import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 import { expect } from 'chai';
-import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import type { QaapAgentConversationSummaryDTO, QaapAgentMessageSegmentDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
+import type { QaapTranscriptTraceEventDTO } from '@theia/qaap-shared-core/lib/common/qaap-transcript-trace-model';
 import type { TranscriptDelegationToolCall } from '../common/qaap-transcript-delegation-core';
 import {
     createTranscriptDelegationToolCard,
+    createTranscriptDelegationTurnCard,
     listTranscriptDelegationCalls,
     openTranscriptDelegationChild,
+    syncTranscriptDelegationTurnCard,
+    TRANSCRIPT_DELEGATION_CARD_CLASS,
     TRANSCRIPT_DELEGATION_CHIP_CLASS,
+    TRANSCRIPT_DELEGATION_SUMMARY_CLASS,
+    TRANSCRIPT_DELEGATION_TURN_CARD_CLASS,
 } from './qaap-transcript-delegation-ui';
 
 const DELEGATE = 'mcp__qaaq__qaaq_delegate';
 const STATUS = 'mcp__qaaq__qaaq_task_status';
+const SEND = 'mcp__qaaq__qaaq_task_send';
+const WAIT = 'mcp__qaaq__qaaq_task_wait';
 
 function delegateCall(toolUseId: string, childId: string, state = 'running', usage?: Record<string, unknown>): TranscriptDelegationToolCall {
     return {
@@ -29,6 +37,16 @@ function delegateCall(toolUseId: string, childId: string, state = 'running', usa
 
 function statusCall(toolUseId: string, children: Array<Record<string, unknown>>): TranscriptDelegationToolCall {
     return { toolUseId, name: STATUS, result: JSON.stringify({ children, totals: {} }) };
+}
+
+/** A tool trace event as a compact load carries it (no `segments`). */
+function toolTraceEvent(id: string, name: string, result: unknown, status = 'completed'): QaapTranscriptTraceEventDTO {
+    return { type: 'tool_call', id, name, args: '{}', status, result: JSON.stringify(result) } as QaapTranscriptTraceEventDTO;
+}
+
+/** A tool segment as the transcript stores it, built from a call. */
+function delegationSegment(call: TranscriptDelegationToolCall): QaapAgentMessageSegmentDTO {
+    return { type: 'tool', ...call, finished: true } as unknown as QaapAgentMessageSegmentDTO;
 }
 
 function chips(card: HTMLElement): HTMLButtonElement[] {
@@ -83,6 +101,19 @@ describe('qaap-transcript-delegation-ui', () => {
             const card = createTranscriptDelegationToolCard(document, delegated, { calls: [delegated, later] })!;
             expect(chips(card)[0].textContent).to.contain('Needs input');
             expect(chips(card)[0].textContent).to.contain('$0.50');
+        });
+
+        it('renders a chip for a continued child under qaaq_task_send, like qaaq_delegate', () => {
+            const sent: TranscriptDelegationToolCall = {
+                toolUseId: 't3',
+                name: SEND,
+                args: '{"childId":"c1","prompt":"fix it"}',
+                result: JSON.stringify({ child: { childId: 'c1', title: 'Helper c1', state: 'running', isolation: 'worktree' } }),
+            };
+            const card = createTranscriptDelegationToolCard(document, sent, { calls: [sent] })!;
+            expect(chips(card)).to.have.length(1);
+            expect(chips(card)[0].dataset.childId).to.equal('c1');
+            expect(chips(card)[0].textContent).to.contain('Running');
         });
 
         it('returns nothing while the call has no result, or for a non-delegation tool', () => {
@@ -158,6 +189,107 @@ describe('qaap-transcript-delegation-ui', () => {
         });
     });
 
+    describe('createTranscriptDelegationTurnCard', () => {
+        it('lists the helpers this message started or continued, deduped, in first-appearance order', () => {
+            const sent: TranscriptDelegationToolCall = {
+                toolUseId: 't3',
+                name: SEND,
+                args: '{"childId":"c1","prompt":"fix it"}',
+                result: JSON.stringify({ child: { childId: 'c1', title: 'Helper c1', state: 'running' } }),
+            };
+            const segments = [
+                delegationSegment(delegateCall('t1', 'c1', 'running')),
+                { type: 'text', content: 'Working on it.' } as unknown as QaapAgentMessageSegmentDTO,
+                delegationSegment(delegateCall('t2', 'c2', 'queued')),
+                delegationSegment(sent),
+            ];
+            const card = createTranscriptDelegationTurnCard(document, segments, { calls: [] })!;
+            expect(card.classList.contains(TRANSCRIPT_DELEGATION_CARD_CLASS)).to.equal(true);
+            expect(card.classList.contains(TRANSCRIPT_DELEGATION_TURN_CARD_CLASS)).to.equal(true);
+            expect(card.getAttribute('aria-label')).to.equal('Helpers');
+            expect(chips(card).map(chip => chip.dataset.childId)).to.deep.equal(['c1', 'c2']);
+            expect(card.querySelector(`.${TRANSCRIPT_DELEGATION_SUMMARY_CLASS}`)?.textContent).to.equal('2 helpers');
+        });
+
+        it('shows each helper with the newest state from the conversation calls', () => {
+            const delegated = delegateCall('t1', 'c1', 'running');
+            const later = statusCall('t2', [{ childId: 'c1', state: 'completed' }]);
+            const card = createTranscriptDelegationTurnCard(document, [delegationSegment(delegated)], { calls: [delegated, later] })!;
+            expect(chips(card)).to.have.length(1);
+            expect(chips(card)[0].textContent).to.contain('Done');
+        });
+
+        it('shows a compact helper as completed from the traceEvents-only task_wait result', () => {
+            const messages = [
+                { traceEvents: [toolTraceEvent('item_1', DELEGATE, { child: { childId: 'c1', title: 'Helper c1', state: 'running' } })] },
+                { traceEvents: [toolTraceEvent('item_12', WAIT, { finished: [{ childId: 'c1', state: 'completed' }], pending: [] })] },
+            ];
+            const calls = listTranscriptDelegationCalls(messages);
+            const card = createTranscriptDelegationTurnCard(document, [delegationSegment(calls[0])], { calls })!;
+            expect(chips(card)).to.have.length(1);
+            expect(chips(card)[0].textContent).to.contain('Done');
+            expect(chips(card)[0].classList.contains(`${TRANSCRIPT_DELEGATION_CHIP_CLASS}-completed`)).to.equal(true);
+            expect(chips(card)[0].classList.contains(`${TRANSCRIPT_DELEGATION_CHIP_CLASS}-running`)).to.equal(false);
+        });
+
+        it('returns undefined when the message delegated nothing, or the delegation has no result yet', () => {
+            const read = { type: 'tool', toolUseId: 'r1', name: 'Read', args: '{}', finished: true, result: 'ok' } as unknown as QaapAgentMessageSegmentDTO;
+            const text = { type: 'text', content: 'hi' } as unknown as QaapAgentMessageSegmentDTO;
+            expect(createTranscriptDelegationTurnCard(document, [read, text], { calls: [] })).to.equal(undefined);
+            expect(createTranscriptDelegationTurnCard(document, [delegationSegment({ toolUseId: 't1', name: DELEGATE, args: '{}' })], { calls: [] })).to.equal(undefined);
+        });
+    });
+
+    describe('syncTranscriptDelegationTurnCard', () => {
+        function turnCard(state: string): HTMLElement {
+            return createTranscriptDelegationTurnCard(document, [delegationSegment(delegateCall('t1', 'c1', state))], { calls: [] })!;
+        }
+
+        function turnBody(): HTMLElement {
+            const body = document.createElement('div');
+            body.innerHTML = '<div class="theia-mobile-process-accordion">process</div><div class="closing">answer</div>';
+            return body;
+        }
+
+        it('places the card directly after the process accordion', () => {
+            const body = turnBody();
+            const accordion = body.querySelector<HTMLElement>('.theia-mobile-process-accordion')!;
+            syncTranscriptDelegationTurnCard(body, turnCard('running'));
+            expect(accordion.nextElementSibling?.classList.contains(TRANSCRIPT_DELEGATION_TURN_CARD_CLASS)).to.equal(true);
+            expect(body.querySelectorAll(`.${TRANSCRIPT_DELEGATION_TURN_CARD_CLASS}`)).to.have.length(1);
+        });
+
+        it('is idempotent: repeated syncs keep one card and an unchanged card keeps its node', () => {
+            const body = turnBody();
+            syncTranscriptDelegationTurnCard(body, turnCard('running'));
+            const placed = body.querySelector(`.${TRANSCRIPT_DELEGATION_TURN_CARD_CLASS}`);
+            syncTranscriptDelegationTurnCard(body, turnCard('running'));
+            syncTranscriptDelegationTurnCard(body, turnCard('running'));
+            expect(body.querySelectorAll(`.${TRANSCRIPT_DELEGATION_TURN_CARD_CLASS}`)).to.have.length(1);
+            expect(body.querySelector(`.${TRANSCRIPT_DELEGATION_TURN_CARD_CLASS}`)).to.equal(placed);
+        });
+
+        it('replaces the card in place when a helper changes state', () => {
+            const body = turnBody();
+            syncTranscriptDelegationTurnCard(body, turnCard('running'));
+            syncTranscriptDelegationTurnCard(body, turnCard('completed'));
+            const cards = body.querySelectorAll(`.${TRANSCRIPT_DELEGATION_TURN_CARD_CLASS}`);
+            expect(cards).to.have.length(1);
+            expect(cards[0].textContent).to.contain('Done');
+            expect(body.querySelector('.theia-mobile-process-accordion')!.nextElementSibling).to.equal(cards[0]);
+        });
+
+        it('removes the card for undefined, and inserts nothing without an accordion', () => {
+            const body = turnBody();
+            syncTranscriptDelegationTurnCard(body, turnCard('running'));
+            syncTranscriptDelegationTurnCard(body, undefined);
+            expect(body.querySelectorAll(`.${TRANSCRIPT_DELEGATION_TURN_CARD_CLASS}`)).to.have.length(0);
+            const bare = document.createElement('div');
+            syncTranscriptDelegationTurnCard(bare, turnCard('running'));
+            expect(bare.children).to.have.length(0);
+        });
+    });
+
     describe('listTranscriptDelegationCalls', () => {
         it('keeps only tool segments, in order', () => {
             const calls = listTranscriptDelegationCalls([
@@ -166,6 +298,21 @@ describe('qaap-transcript-delegation-ui', () => {
                 {},
             ]);
             expect(calls.map(c => c.toolUseId)).to.deep.equal(['a', 'b']);
+        });
+
+        it('reads a compact message (traceEvents only), so a later task_wait result is seen', () => {
+            const delegate = toolTraceEvent('item_1', DELEGATE, { child: { childId: 'c1', title: 'Helper c1', state: 'running' } });
+            const wait = toolTraceEvent('item_12', WAIT, { finished: [{ childId: 'c1', state: 'completed' }], pending: [] });
+            const calls = listTranscriptDelegationCalls([{ traceEvents: [delegate] }, { traceEvents: [wait] }]);
+            expect(calls.map(c => [c.toolUseId, c.name])).to.deep.equal([['item_1', DELEGATE], ['item_12', WAIT]]);
+            expect(calls[1].result).to.contain('"state":"completed"');
+        });
+
+        it('lets non-empty segments win over traceEvents on the same message', () => {
+            const fromSegments = delegateCall('seg-1', 'c9', 'running');
+            const fromTrace = toolTraceEvent('trace-1', DELEGATE, { child: { childId: 'c8', title: 'Helper c8', state: 'running' } });
+            const calls = listTranscriptDelegationCalls([{ segments: [delegationSegment(fromSegments)], traceEvents: [fromTrace] }]);
+            expect(calls.map(c => c.toolUseId)).to.deep.equal(['seg-1']);
         });
     });
 
