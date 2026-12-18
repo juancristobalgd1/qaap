@@ -149,7 +149,9 @@ export function scheduleTranscriptApprovalRefreshExtracted(ctx: MobileProjectsTr
         const visible = isTranscriptDocumentVisible();
         const backoffMs = nextApprovalPollDelayMs(state, visible);
         // The agent is blocked until the user answers a secret card: keep the cadence short instead of backing off.
-        const delayMs = visible && secretCardAwaitedByHost.get(ctx.host) === true ? Math.min(backoffMs, SECRET_CARD_POLL_MAX_MS) : backoffMs;
+        // Not while polls fail: a backend that is down gets the normal backoff, not a request every 1.5 s.
+        const capSecretPoll = visible && secretCardAwaitedByHost.get(ctx.host) === true && state.failures === 0;
+        const delayMs = capSecretPoll ? Math.min(backoffMs, SECRET_CARD_POLL_MAX_MS) : backoffMs;
         ctx.host.transcriptApprovalRefreshTimer = window.setTimeout(() => {
             ctx.host.transcriptApprovalRefreshTimer = undefined;
             void ctx.refreshTranscriptApprovals();
@@ -330,6 +332,7 @@ export function syncTranscriptPendingApprovalExtracted(ctx: MobileProjectsTransc
                 onApproveConversation: () => submitDecision('approve-conversation'),
                 onReject: () => submitDecision('reject'),
                 onSecretSettled: onSettled,
+                listedApprovalIds: new Set(ctx.host.cachedAgentApprovals.map(item => item.id)),
                 onAnswer: async answers => {
                     if (!pending) {
                         return undefined;

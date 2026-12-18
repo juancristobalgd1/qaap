@@ -102,6 +102,8 @@ describe('QaapAgentSecretEndpoint', () => {
         tasks.clear();
         taskToConversation.clear();
         attachTask();
+        // The CLI was staged for the task: request_secret is usable (see the 'no consume token' case).
+        tokens.issueAgentSecretConsume('t1', 'alice', '/repo');
     });
 
     afterEach(() => {
@@ -150,6 +152,16 @@ describe('QaapAgentSecretEndpoint', () => {
             });
             const req = { header: () => mcp.token };
             expect(endpoint['authenticate'](req as never, 'secret')).to.deep.equal({ ok: false, code: 'forbidden' });
+        });
+
+        it('refuses request_secret when the CLI was not staged (no secret-consume token), before anything is parked', async () => {
+            // revoke() drops the task's consume token as well; only the MCP token is issued again.
+            tokens.revoke('t1');
+            const mcp = tokens.issueAgentMcp('t1', 'alice', '/repo', ['secret'])!;
+            const reply = await post(REQUEST, { label: 'Sudo', reason: 'install' }, mcp.token);
+            expect(reply.status).to.equal(403);
+            expect(reply.body).to.deep.equal({ error: QAAP_SECRET_ERROR_MESSAGES.forbidden, code: 'forbidden' });
+            expect(secrets.listPending('t1')).to.have.length(0);
         });
 
         it('refuses a child task and a read-only task before anything is parked', async () => {
@@ -267,6 +279,56 @@ describe('QaapAgentSecretEndpoint', () => {
                 expect(broken.status).to.equal(400);
             } finally {
                 Object.assign(console, originals);
+            }
+            expect(captured).to.deep.equal([]);
+        });
+
+        it('answers 400 behind a global body parser that runs first, and logs nothing', async () => {
+            const fakeValue = 'fake-secret-s1';
+            const otherTokens = new QaapToolGateTokenService();
+            const otherSecrets = new QaapAgentSecretService();
+            const endpoint = new QaapAgentSecretEndpoint();
+            Object.assign(endpoint, {
+                tokens: otherTokens,
+                secrets: otherSecrets,
+                store: { taskToConversation, findTaskById: (id: string) => tasks.get(id) },
+                env: () => ({}),
+            });
+            const app = express();
+            // Another contribution's global parser, mounted before the endpoint: its error skips the route-level handlers.
+            app.use(express.json());
+            endpoint.configure(app);
+            endpoint.onStart();
+            const localServer = http.createServer(app);
+            await new Promise<void>(resolve => localServer.listen(0, '127.0.0.1', resolve));
+            const localUrl = `http://127.0.0.1:${(localServer.address() as AddressInfo).port}`;
+            const mcp = otherTokens.issueAgentMcp('t1', 'alice', '/repo', ['secret'])!;
+            otherTokens.issueAgentSecretConsume('t1', 'alice', '/repo');
+
+            const captured: unknown[][] = [];
+            const originals = { log: console.log, info: console.info, warn: console.warn, error: console.error, debug: console.debug };
+            const capture = (...args: unknown[]): void => { captured.push(args); };
+            console.log = capture;
+            console.info = capture;
+            console.warn = capture;
+            console.error = capture;
+            console.debug = capture;
+            try {
+                const res = await fetch(`${localUrl}${REQUEST}`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', [QAAP_AGENT_DELEGATION_TOKEN_HEADER]: mcp.token },
+                    body: `{"label":"Sudo","reason":"install","values":{"value":"${fakeValue}"`,
+                });
+                const text = await res.text();
+                expect(res.status).to.equal(400);
+                expect(res.headers.get('cache-control')).to.equal('no-store');
+                expect(JSON.parse(text)).to.deep.equal({ error: QAAP_SECRET_ERROR_MESSAGES['invalid-request'], code: 'invalid-request' });
+                expect(text).to.not.include(fakeValue);
+            } finally {
+                Object.assign(console, originals);
+                localServer.closeAllConnections();
+                await new Promise(resolve => localServer.close(resolve));
+                otherSecrets.releaseTask('t1');
             }
             expect(captured).to.deep.equal([]);
         });

@@ -328,6 +328,16 @@ export class QaapToolGateTokenService {
         });
     }
 
+    /**
+     * Whether the task holds a live secret-consume token (issued when `qaaq-secret` was staged for it). Without one, a
+     * `request_secret` would park a card whose refs nothing can use.
+     */
+    hasAgentSecretConsume(taskId: string): boolean {
+        const hash = this.secretConsumeHashByTask.get(taskId);
+        const grant = hash ? this.grants.get(hash) : undefined;
+        return !!grant && grant.expiresAt > this.now() && grant.scopes.includes('secret-consume');
+    }
+
     /** The stored grant behind `token` if it is live; drops it when expired. */
     protected liveGrant(token: string | undefined): StoredGrant | undefined {
         if (!token) {

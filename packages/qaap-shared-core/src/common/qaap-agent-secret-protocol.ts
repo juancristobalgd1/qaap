@@ -120,7 +120,8 @@ export const QAAP_SECRET_ERROR_STATUS: Readonly<Record<QaapSecretErrorCode, numb
     'forbidden': 403,
     'too-many': 429,
     'cancelled': 409,
-    'expired': 408,
+    // 410, not 408: proxies retry a 408 (Request Timeout), which would re-park a request the user let expire.
+    'expired': 410,
     'aborted': 409,
     'used-or-expired': 410,
     'internal': 500,

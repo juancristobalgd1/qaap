@@ -206,6 +206,28 @@ describe('qaaq-secret CLI', () => {
             expect(result.stdout).to.equal('');
             expect(received.length).to.equal(before);
         });
+
+        it('does not echo an unknown command or option, which may be a value pasted by mistake', () => {
+            const pasted = 'pasted-value-XYZ';
+            expect(() => mod.parseSecretCliArgs([pasted, '--stdin', REF_A, '--', 'true'])).to.throw('Unknown command. Expected exec.');
+            expect(() => mod.parseSecretCliArgs(['exec', pasted, '--', 'true'])).to.throw('Unknown option for qaaq-secret exec.');
+            for (const argv of [[pasted], ['exec', pasted, '--', 'true']]) {
+                try {
+                    mod.parseSecretCliArgs(argv);
+                } catch (error) {
+                    expect((error as Error).message).to.not.include(pasted);
+                }
+            }
+        });
+
+        it('exits 2 for --file without QAAP_VAULT_FILE_DIR, before any ref is consumed', async () => {
+            const before = received.length;
+            const result = await runCli(['exec', '--file', `KEY=${REF_A}`, ...node('process.exit(0)')], { QAAP_VAULT_FILE_DIR: '' });
+            expect(result.code).to.equal(2);
+            expect(result.stderr).to.equal('qaaq-secret: --file needs QAAP_VAULT_FILE_DIR (run it inside a Qaap agent turn).\n');
+            expect(result.stdout).to.equal('');
+            expect(received.length, 'no consume call').to.equal(before);
+        });
     });
 
     describe('redaction', () => {
@@ -276,6 +298,12 @@ describe('qaaq-secret CLI', () => {
             const result = await runCli(['exec', '--env', `S=${REF_A}`, ...node(script)], { EXPECTED: VALUE_A });
             expect(result.code).to.equal(0);
             expect(result.stdout).to.equal('env-ok no-token');
+        });
+
+        it('does not give the command the file directory variable of the CLI', async () => {
+            handler = consumeAnswers({ [REF_A]: VALUE_A });
+            const result = await runCli(['exec', '--stdin', REF_A, ...node('process.exit(process.env.QAAP_VAULT_FILE_DIR ? 3 : 0)')]);
+            expect(result.code).to.equal(0);
         });
 
         it('delivers a --file value in a 0400 file in a private 0700 directory, both removed when the command exits', async () => {

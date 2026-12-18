@@ -194,6 +194,30 @@ describe('QaapAgentSecretService', () => {
         expect(clocked.consume('t1', 'alice', [result.refs.value])).to.deep.equal({ ok: false, code: 'used-or-expired' });
     });
 
+    it('matches owners case-insensitively: a request as JCrist takes a submit and a consume as jcrist', async () => {
+        const parked = park(service, { owner: 'JCrist' });
+        expect(service.submit('jcrist', 't1', parked.id, { values: { value: 'case-value' } })).to.deep.equal({ ok: true });
+        const result = await parked.outcome as { ok: true; refs: Record<string, string> };
+        expect(result.ok).to.equal(true);
+        expect(service.consume('t1', 'JCRIST', [result.refs.value])).to.deep.equal({ ok: true, values: { [result.refs.value]: 'case-value' } });
+    });
+
+    it('cancels for a differently cased owner, and still refuses another login', async () => {
+        const parked = park(service, { owner: 'JCrist' });
+        expect(service.cancel('mallory', 't1', parked.id)).to.equal(false);
+        expect(service.cancel(' jcrist ', 't1', parked.id)).to.equal(true);
+        expect(await parked.outcome).to.deep.equal({ ok: false, code: 'cancelled' });
+    });
+
+    it('discards refs that never reached their taker, so they cannot be consumed', async () => {
+        const parked = park(service, { names: ['email', 'password'] });
+        service.submit('alice', 't1', parked.id, { values: { email: 'a@b.c', password: 'pw' } });
+        const result = await parked.outcome as { ok: true; refs: Record<string, string> };
+        service.discard(Object.values(result.refs));
+        expect(service.consume('t1', 'alice', [result.refs.email])).to.deep.equal({ ok: false, code: 'used-or-expired' });
+        expect(service.consume('t1', 'alice', [result.refs.password])).to.deep.equal({ ok: false, code: 'used-or-expired' });
+    });
+
     it('releases a task: its pending requests end as aborted and its unused refs are gone, other tasks untouched', async () => {
         const answered = park(service);
         service.submit('alice', 't1', answered.id, { values: { value: 'released' } });

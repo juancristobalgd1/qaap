@@ -89,10 +89,17 @@ export function mountTranscriptPendingApprovalBar(
         readonly onAnswer?: (answers: QaapAgentQuestionAnswerDTO[]) => Promise<string | undefined>;
         /** `secret` cards: called once the backend accepted the values, or the request expired or was cancelled. */
         readonly onSecretSettled?: () => void;
+        /**
+         * Ids of every approval still listed for this conversation (not only the one mounted). Secret cards of listed ids
+         * keep their element, and so their typed values, across polls. Omitted: only `pending` counts as listed.
+         */
+        readonly listedApprovalIds?: ReadonlySet<string>;
     },
 ): void {
     // Keep the secret card element of a still-listed approval (typed values live in it); the rest is rebuilt below.
-    pruneTranscriptSecretCards(new Set(pending ? [pending.id] : []));
+    if (composerHost) {
+        pruneTranscriptSecretCards(composerHost, handlers.listedApprovalIds ?? new Set(pending ? [pending.id] : []));
+    }
     clearTranscriptPendingApprovalBar(composerHost);
     if (!pending || !composerHost) {
         return;
@@ -107,7 +114,7 @@ export function mountTranscriptPendingApprovalBar(
     const onAnswer = handlers.onAnswer;
     if (pending.kind === 'secret') {
         // Explicit branch: a secret is provided or cancelled, never allowed or rejected. No card, no bar.
-        const secretCard = getTranscriptSecretCard(pending, {
+        const secretCard = getTranscriptSecretCard(composerHost, pending, {
             submit: values => submitAgentSecret(pending.id, values),
             cancel: () => cancelAgentSecret(pending.id),
             ...(handlers.onSecretSettled ? { onSettled: handlers.onSecretSettled } : {}),

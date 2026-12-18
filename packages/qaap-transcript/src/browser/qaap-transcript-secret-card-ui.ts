@@ -27,30 +27,50 @@ export interface TranscriptSecretCardHandlers {
 }
 
 /**
- * Secret card elements by approval id. The inline approval bar is cleared and rebuilt on every render and poll; keeping
- * the same element (and so the typed values) while the id stays listed is what stops a poll from wiping the input.
+ * Secret card elements by approval id, per host (the composer host the inline approval bar mounts into). The bar is
+ * cleared and rebuilt on every render and poll; keeping the same element (and so the typed values) while the id stays
+ * listed is what stops a poll from wiping the input. A module-global map would let one host's card leak into another.
  */
-const secretCardsById = new Map<string, HTMLElement>();
+const secretCardsByHost = new WeakMap<HTMLElement, Map<string, HTMLElement>>();
 let secretInputCounter = 0;
 
-/** Drops cached secret cards whose approval is no longer listed. Values are dropped with the element. */
-export function pruneTranscriptSecretCards(listedIds: ReadonlySet<string>): void {
-    for (const id of [...secretCardsById.keys()]) {
+function cardsOf(host: HTMLElement): Map<string, HTMLElement> {
+    let cards = secretCardsByHost.get(host);
+    if (!cards) {
+        cards = new Map<string, HTMLElement>();
+        secretCardsByHost.set(host, cards);
+    }
+    return cards;
+}
+
+/**
+ * Drops the host's cached secret cards whose approval is no longer listed. Pass every approval still listed for the
+ * host, not only the one being mounted: a card of a listed approval that is merely not on screen keeps its typed values.
+ * Values are dropped with the element.
+ */
+export function pruneTranscriptSecretCards(host: HTMLElement, listedIds: ReadonlySet<string>): void {
+    const cards = secretCardsByHost.get(host);
+    if (!cards) {
+        return;
+    }
+    for (const id of [...cards.keys()]) {
         if (!listedIds.has(id)) {
-            secretCardsById.delete(id);
+            cards.delete(id);
         }
     }
 }
 
 /**
- * The card for a `secret` approval: the cached element when the id was seen before, otherwise a new one.
- * Returns undefined when the approval carries no fields to ask for.
+ * The card for a `secret` approval on `host`: the cached element when the id was seen before on that host, otherwise a
+ * new one. Returns undefined when the approval carries no fields to ask for.
  */
 export function getTranscriptSecretCard(
+    host: HTMLElement,
     pending: QaapAgentApprovalRequestDTO,
     handlers: TranscriptSecretCardHandlers,
 ): HTMLElement | undefined {
-    const cached = secretCardsById.get(pending.id);
+    const cards = cardsOf(host);
+    const cached = cards.get(pending.id);
     if (cached) {
         return cached;
     }
@@ -58,8 +78,13 @@ export function getTranscriptSecretCard(
         return undefined;
     }
     const card = buildTranscriptSecretCard(pending.secret, handlers);
-    secretCardsById.set(pending.id, card);
+    cards.set(pending.id, card);
     return card;
+}
+
+/** One value: non-empty, a single line (no CR, LF or NUL) and at most QAAP_SECRET_MAX_VALUE_BYTES UTF-8 bytes. */
+function isSendableSecretValue(value: string): boolean {
+    return value.length > 0 && !/[\r\n\u0000]/.test(value) && new TextEncoder().encode(value).length <= QAAP_SECRET_MAX_VALUE_BYTES;
 }
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] {
@@ -202,6 +227,11 @@ export function buildTranscriptSecretCard(secret: QaapSecretCardDTO, handlers: T
 
     const submit = (): void => {
         if (busy || !allFilled()) {
+            return;
+        }
+        // Checked here, before anything is sent: an invalid value stays in the inputs so the user can correct it.
+        if (!entries.every(entry => isSendableSecretValue(entry.input.value))) {
+            showError(nls.localize('theia/qaap/agentSecretInvalid', 'Each value must be one line of at most {0} bytes.', QAAP_SECRET_MAX_VALUE_BYTES));
             return;
         }
         const values: Record<string, string> = {};

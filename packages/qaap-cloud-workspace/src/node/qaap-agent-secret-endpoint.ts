@@ -46,7 +46,11 @@ export class QaapAgentSecretEndpoint implements BackendApplicationContribution {
     @inject(QaapAgentSecretService)
     protected readonly secrets: QaapAgentSecretService;
 
+    /** Kept from {@link configure} so {@link onStart} can mount the app-wide fallback after every other contribution. */
+    protected app: Application | undefined;
+
     configure(app: Application): void {
+        this.app = app;
         // A body the parser refuses is answered by the silent handler below; Express' default handler prints the
         // error stack, which quotes the body (that is, possibly a secret value).
         const refuseMalformed = (_error: unknown, _req: Request, res: Response, _next: NextFunction): void => this.refuseMalformed(res);
@@ -62,6 +66,21 @@ export class QaapAgentSecretEndpoint implements BackendApplicationContribution {
             refuseMalformed);
     }
 
+    /**
+     * Runs after every `configure()`, so this fallback sits behind the global body parsers other contributions register:
+     * in Express 4 an error from an earlier middleware skips the route-level handlers above and reaches Express' default
+     * handler, which prints the stack (and so the body). Logs nothing.
+     */
+    onStart(): void {
+        this.app?.use(QAAP_AGENT_SECRET_API_PATH, (error: unknown, _req: Request, res: Response, next: NextFunction): void => {
+            if (res.headersSent) {
+                next(error);
+                return;
+            }
+            res.status(400).set('Cache-Control', 'no-store').json({ error: QAAP_SECRET_ERROR_MESSAGES['invalid-request'], code: 'invalid-request' });
+        });
+    }
+
     protected async handleRequest(req: Request, res: Response): Promise<void> {
         res.setHeader('Cache-Control', 'no-store');
         const auth = this.authenticate(req, 'secret');
@@ -70,6 +89,11 @@ export class QaapAgentSecretEndpoint implements BackendApplicationContribution {
             return;
         }
         if (auth.readOnly || auth.child) {
+            this.fail(res, 'forbidden');
+            return;
+        }
+        // No consume token means the qaaq-secret CLI was not staged for this task: the refs could never be used.
+        if (!this.tokens.hasAgentSecretConsume(auth.caller.taskId)) {
             this.fail(res, 'forbidden');
             return;
         }
@@ -91,7 +115,9 @@ export class QaapAgentSecretEndpoint implements BackendApplicationContribution {
             this.fail(res, outcome.code);
             return;
         }
-        if (res.writableEnded || res.headersSent) {
+        if (res.writableEnded || res.headersSent || res.destroyed) {
+            // The values were stored but nobody can take the refs: wipe them rather than wait for the TTL.
+            this.secrets.discard(Object.values(outcome.refs));
             return;
         }
         if (parsed.value.single) {

@@ -17,6 +17,8 @@ import { QaapAsyncRoute } from '@theia/qaap-shared-core/lib/node/qaap-async-rout
 
 const SECRET_FAILED_MESSAGE = 'The secret request failed.';
 const SECRET_INVALID_MESSAGE = 'Invalid secret request.';
+/** `/:id/secret` and `/:id/secret-cancel`, relative to the approval API path. */
+const SECRET_ROUTE_PATH = new RegExp(`^/[^/]+(?:${QAAP_AGENT_SECRET_SUBMIT_ROUTE}|${QAAP_AGENT_SECRET_CANCEL_ROUTE})$`);
 
 /** HTTP surface for granular VPS agent tool / permission approvals. */
 @injectable()
@@ -28,7 +30,11 @@ export class QaapAgentApprovalEndpoint implements BackendApplicationContribution
     @inject(QaapGithubAuthGuard)
     protected readonly auth: QaapGithubAuthGuard;
 
+    /** Kept from {@link configure} so {@link onStart} can mount the secret fallback after every other contribution. */
+    protected app: Application | undefined;
+
     configure(app: Application): void {
+        this.app = app;
         app.get(QAAP_AGENT_APPROVAL_API_PATH, QaapAsyncRoute.wrap('qaap-agent-approval', (req, res) => this.handleList(req, res)));
         // The submitted values are never logged: a body the parser refuses is answered by the silent handler (Express'
         // default one prints the error stack, which quotes the body), and the routes catch their own errors.
@@ -50,6 +56,21 @@ export class QaapAgentApprovalEndpoint implements BackendApplicationContribution
         // Answers are short (labels plus at most a few thousand characters of free text).
         app.post(`${QAAP_AGENT_APPROVAL_API_PATH}/:id/answer`, json({ limit: '16kb' }),
             QaapAsyncRoute.wrap('qaap-agent-approval', (req, res) => this.handleAnswer(req, res)));
+    }
+
+    /**
+     * Runs after every `configure()`, so the fallback sits behind the global body parsers (see the secret endpoint).
+     * Only the two secret routes are answered here, `/:id/secret` and `/:id/secret-cancel`; anything else goes on to
+     * Express. Logs nothing.
+     */
+    onStart(): void {
+        this.app?.use(QAAP_AGENT_APPROVAL_API_PATH, (error: unknown, req: Request, res: Response, next: NextFunction): void => {
+            if (res.headersSent || !SECRET_ROUTE_PATH.test(req.path)) {
+                next(error);
+                return;
+            }
+            res.status(400).set('Cache-Control', 'no-store').json({ error: SECRET_INVALID_MESSAGE, code: 'invalid-request' });
+        });
     }
 
     protected async handleSecretSubmit(req: Request, res: Response): Promise<void> {

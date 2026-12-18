@@ -13,6 +13,7 @@ import {
     type QaapSecretRequestSpec,
     validateQaapSecretValues,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-secret-protocol';
+import { canonicalQaapTenantLogin } from './qaap-tenant-runtime-store';
 
 /** Who parked a secret request: the agent task that asked, its owner and the conversation it runs in. */
 export interface QaapSecretRequestCaller {
@@ -87,7 +88,7 @@ export class QaapAgentSecretService {
             this.pending.set(id, {
                 id,
                 taskId: caller.taskId,
-                ownerLogin: caller.ownerLogin,
+                ownerLogin: canonicalQaapTenantLogin(caller.ownerLogin),
                 label: spec.label,
                 reason: spec.reason,
                 fields: [...spec.fields],
@@ -124,7 +125,8 @@ export class QaapAgentSecretService {
     submit(ownerLogin: string, taskId: string, id: string, body: unknown): { ok: true } | { ok: false; code: 'invalid-request' | 'expired' } {
         this.sweep();
         const entry = this.pending.get(id);
-        if (!entry || entry.ownerLogin !== ownerLogin || entry.taskId !== taskId) {
+        const owner = canonicalQaapTenantLogin(ownerLogin);
+        if (!entry || entry.ownerLogin !== owner || entry.taskId !== taskId) {
             return { ok: false, code: 'expired' };
         }
         const validated = validateQaapSecretValues(entry.fields, body);
@@ -135,7 +137,7 @@ export class QaapAgentSecretService {
         const refs: Record<string, string> = {};
         for (const field of entry.fields) {
             const ref = `qsr_${randomBytes(16).toString('hex')}`;
-            this.refs.set(ref, { taskId, ownerLogin, value: Buffer.from(validated.values[field.name], 'utf8'), expiresAt });
+            this.refs.set(ref, { taskId, ownerLogin: owner, value: Buffer.from(validated.values[field.name], 'utf8'), expiresAt });
             refs[field.name] = ref;
         }
         this.finish(id, { ok: true, refs });
@@ -145,7 +147,7 @@ export class QaapAgentSecretService {
     /** The user declined a pending request: its waiter gets `cancelled`. False when there is no such request for them. */
     cancel(ownerLogin: string, taskId: string, id: string): boolean {
         const entry = this.pending.get(id);
-        if (!entry || entry.ownerLogin !== ownerLogin || entry.taskId !== taskId) {
+        if (!entry || entry.ownerLogin !== canonicalQaapTenantLogin(ownerLogin) || entry.taskId !== taskId) {
             return false;
         }
         return this.finish(id, { ok: false, code: 'cancelled' });
@@ -171,9 +173,10 @@ export class QaapAgentSecretService {
             return { ok: false, code: 'invalid-request' };
         }
         const now = this.now();
+        const owner = canonicalQaapTenantLogin(ownerLogin);
         for (const ref of unique) {
             const stored = this.refs.get(ref);
-            if (!stored || stored.expiresAt <= now || stored.taskId !== taskId || stored.ownerLogin !== ownerLogin) {
+            if (!stored || stored.expiresAt <= now || stored.taskId !== taskId || stored.ownerLogin !== owner) {
                 return { ok: false, code: 'used-or-expired' };
             }
         }
@@ -184,6 +187,13 @@ export class QaapAgentSecretService {
             this.wipe(ref);
         }
         return { ok: true, values };
+    }
+
+    /** Wipes refs that were stored but never reached their taker (the response could not be written). */
+    discard(refs: readonly string[]): void {
+        for (const ref of refs) {
+            this.wipe(ref);
+        }
     }
 
     /** The task ended: its pending requests end as `aborted` and its unused refs are wiped. */

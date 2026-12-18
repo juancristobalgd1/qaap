@@ -10,7 +10,7 @@
 // CLI (its message on stderr never contains a value), 127 when the command cannot be started.
 
 import { spawn } from 'node:child_process';
-import { constants as osConstants, tmpdir } from 'node:os';
+import { constants as osConstants } from 'node:os';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -93,7 +93,8 @@ export function parseSecretCliArgs(argv) {
         return { help: true };
     }
     if (cmd !== 'exec') {
-        throw new Error(`Unknown command "${cmd}". Expected exec.`);
+        // Never echo the argument: a value pasted by mistake must not land in the transcript.
+        throw new Error('Unknown command. Expected exec.');
     }
     let stdin;
     const env = [];
@@ -121,7 +122,8 @@ export function parseSecretCliArgs(argv) {
             names.add(binding.name);
             (arg === '--env' ? env : files).push(binding);
         } else {
-            throw new Error(`Unknown option "${arg}" for qaaq-secret exec.`);
+            // Never echo the argument: a value pasted by mistake must not land in the transcript.
+            throw new Error('Unknown option for qaaq-secret exec.');
         }
     }
     if (index >= args.length) {
@@ -247,6 +249,7 @@ function runCommand(spec, values, env, fail) {
     // The command gets no route or token of this CLI: a secret is for the command, not for further consumption.
     delete childEnv[SECRET_URL_ENV];
     delete childEnv[SECRET_TOKEN_FILE_ENV];
+    delete childEnv[SECRET_FILE_DIR_ENV];
     for (const { name, ref } of spec.env) {
         childEnv[name] = values[ref];
     }
@@ -259,7 +262,8 @@ function runCommand(spec, values, env, fail) {
     };
     try {
         if (spec.files.length > 0) {
-            fileDir = mkdtempSync(join(env[SECRET_FILE_DIR_ENV]?.trim() || tmpdir(), 'qaaq-secret-'));
+            // runSecretCli checked the directory before the refs were consumed; there is no fallback to the OS temp dir.
+            fileDir = mkdtempSync(join(env[SECRET_FILE_DIR_ENV].trim(), 'qaaq-secret-'));
             for (const { name, ref } of spec.files) {
                 const file = join(fileDir, name);
                 writeFileSync(file, values[ref], { flag: 'wx', mode: 0o400 });
@@ -347,6 +351,10 @@ export async function runSecretCli(argv, deps = {}) {
     if (spec.help) {
         process.stdout.write(`${USAGE}\n`);
         return 0;
+    }
+    // Checked before any ref is consumed, so a refused --file does not burn the values.
+    if (spec.files.length > 0 && !(env[SECRET_FILE_DIR_ENV] ?? '').trim()) {
+        return fail('--file needs QAAP_VAULT_FILE_DIR (run it inside a Qaap agent turn).');
     }
     let creds;
     try {

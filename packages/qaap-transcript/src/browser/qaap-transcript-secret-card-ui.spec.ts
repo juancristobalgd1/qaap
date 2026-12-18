@@ -229,4 +229,89 @@ describe('qaap transcript agent secret card', () => {
         expect(again).to.not.equal(first);
         expect(inputsOf(again)[0].value).to.equal('');
     });
+
+    it('keeps the cached cards of other listed approvals on the host, pruning only what is no longer listed', () => {
+        const composerHost = composerHostWithColumn();
+        const shown = pendingSecret('conv-1:secret:d4');
+        const hidden = pendingSecret('conv-1:secret:e5');
+        const noOptions = { onApprove: () => undefined, onReject: () => undefined };
+        // Both approvals are listed; only `shown` is mounted.
+        mountTranscriptPendingApprovalBar(composerHost, hidden, { ...noOptions, listedApprovalIds: new Set([hidden.id, shown.id]) });
+        const hiddenCard = composerHost.querySelector(`.${TRANSCRIPT_SECRET_CARD_CLASS}`) as HTMLElement;
+        typeInto(inputsOf(hiddenCard)[0], 'kept-while-listed');
+
+        mountTranscriptPendingApprovalBar(composerHost, shown, { ...noOptions, listedApprovalIds: new Set([hidden.id, shown.id]) });
+        mountTranscriptPendingApprovalBar(composerHost, hidden, { ...noOptions, listedApprovalIds: new Set([hidden.id, shown.id]) });
+        const back = composerHost.querySelector(`.${TRANSCRIPT_SECRET_CARD_CLASS}`) as HTMLElement;
+        expect(back).to.equal(hiddenCard);
+        expect(inputsOf(back)[0].value).to.equal('kept-while-listed');
+
+        // `hidden` is no longer listed: its cached card goes.
+        mountTranscriptPendingApprovalBar(composerHost, shown, { ...noOptions, listedApprovalIds: new Set([shown.id]) });
+        mountTranscriptPendingApprovalBar(composerHost, hidden, { ...noOptions, listedApprovalIds: new Set([hidden.id]) });
+        const fresh = composerHost.querySelector(`.${TRANSCRIPT_SECRET_CARD_CLASS}`) as HTMLElement;
+        expect(fresh).to.not.equal(hiddenCard);
+        expect(inputsOf(fresh)[0].value).to.equal('');
+    });
+
+    it('caches cards per host: the same approval id on two hosts gets two cards', () => {
+        const first = composerHostWithColumn();
+        const second = composerHostWithColumn();
+        const pending = pendingSecret('conv-1:secret:f6');
+        const noOptions = { onApprove: () => undefined, onReject: () => undefined };
+        mountTranscriptPendingApprovalBar(first, pending, noOptions);
+        mountTranscriptPendingApprovalBar(second, pending, noOptions);
+        const onFirst = first.querySelector(`.${TRANSCRIPT_SECRET_CARD_CLASS}`) as HTMLElement;
+        const onSecond = second.querySelector(`.${TRANSCRIPT_SECRET_CARD_CLASS}`) as HTMLElement;
+        expect(onSecond).to.not.equal(onFirst);
+        typeInto(inputsOf(onFirst)[0], 'only-first');
+        expect(inputsOf(onSecond)[0].value).to.equal('');
+
+        // Clearing the second host does not touch the first host's card.
+        mountTranscriptPendingApprovalBar(second, undefined, noOptions);
+        mountTranscriptPendingApprovalBar(first, pending, noOptions);
+        expect(first.querySelector(`.${TRANSCRIPT_SECRET_CARD_CLASS}`)).to.equal(onFirst);
+    });
+
+    it('refuses an over-long value on the client: a fixed error, nothing sent, the input kept', async () => {
+        const submitted: Record<string, string>[] = [];
+        const card = buildTranscriptSecretCard(SECRET, {
+            submit: async values => {
+                submitted.push({ ...values });
+                return OK;
+            },
+            cancel: async () => OK,
+        });
+        const [token, user] = inputsOf(card);
+        // 1025 two-byte characters: 2050 UTF-8 bytes, under the input's character limit but over the byte limit.
+        const tooLong = 'é'.repeat(1025);
+        typeInto(token, tooLong);
+        typeInto(user, 'jc');
+        (card.querySelector('.theia-mobile-agent-secret-provide') as HTMLButtonElement).click();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        const error = card.querySelector('.theia-mobile-agent-secret-error') as HTMLElement;
+        expect(error.hidden).to.equal(false);
+        expect(error.textContent).to.equal('Each value must be one line of at most 2048 bytes.');
+        expect(submitted).to.deep.equal([]);
+        expect(token.value).to.equal(tooLong);
+        expect(token.disabled).to.equal(false);
+    });
+
+    it('refuses a value with a NUL character on the client, and sends nothing', async () => {
+        const submitted: Record<string, string>[] = [];
+        const card = buildTranscriptSecretCard(SECRET, {
+            submit: async values => {
+                submitted.push({ ...values });
+                return OK;
+            },
+            cancel: async () => OK,
+        });
+        const [token, user] = inputsOf(card);
+        typeInto(token, 'ab\u0000cd');
+        typeInto(user, 'jc');
+        (card.querySelector('.theia-mobile-agent-secret-provide') as HTMLButtonElement).click();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect((card.querySelector('.theia-mobile-agent-secret-error') as HTMLElement).hidden).to.equal(false);
+        expect(submitted).to.deep.equal([]);
+    });
 });

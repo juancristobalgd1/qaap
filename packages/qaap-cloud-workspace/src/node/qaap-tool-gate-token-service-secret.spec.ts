@@ -70,4 +70,17 @@ describe('QaapToolGateTokenService secret scopes', () => {
         expect(tokens.hasScope('t1', 'secret-consume')).to.equal(true);
         expect(tokens.hasScope('t2', 'secret-consume')).to.equal(false);
     });
+
+    it('reports a live secret-consume token for its task only, and none once revoked', () => {
+        const tokens = new QaapToolGateTokenService();
+        expect(tokens.hasAgentSecretConsume('t1')).to.equal(false);
+        tokens.issueAgentSecretConsume('t1', 'alice', '/repo');
+        expect(tokens.hasAgentSecretConsume('t1')).to.equal(true);
+        expect(tokens.hasAgentSecretConsume('t2')).to.equal(false);
+        // An MCP token alone is not a consume token.
+        tokens.issueAgentMcp('t2', 'alice', '/repo', ['secret']);
+        expect(tokens.hasAgentSecretConsume('t2')).to.equal(false);
+        tokens.revoke('t1');
+        expect(tokens.hasAgentSecretConsume('t1')).to.equal(false);
+    });
 });
