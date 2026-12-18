@@ -37,6 +37,8 @@ import { reconcileExpandedReviewFiles, selectFileAfterRefresh } from './qaap-dif
 import { watchReviewRootFileChanges } from './qaap-diff-review-file-watch';
 import { QaapCommitMessageAi } from './qaap-commit-message-ai';
 import { QaapAsyncConcurrencyLimiter } from '@theia/qaap-shared-core/lib/browser/qaap-async-concurrency-limiter';
+import { recordConversationGitAction } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import { buildRecordableGitCommitAction, type QaapGitCommitActionFacts } from '@theia/qaap-shared-core/lib/common/qaap-git-commit-action-record';
 import { QaapLiveTaskDiff } from '@theia/qaap-shared-core/lib/common/qaap-live-task-diff';
 import {
     evaluateVerifyCommitReadiness,
@@ -94,15 +96,21 @@ export interface QaapDiffReviewRepositoryContext {
      * measured against it (pre-existing dirt and other tasks' edits are excluded). Omitted for global views.
      */
     baselineCommit?: string;
+    /**
+     * Conversation this view belongs to. A commit made from the view is recorded in that conversation as a Commit
+     * card. Omitted for repository-wide views.
+     */
+    conversationId?: string;
 }
 
 export namespace QaapDiffReviewRepositoryContext {
-    /** Same repository, workspace state and task baseline. */
+    /** Same repository, workspace state, task baseline and conversation. */
     export function equals(a: QaapDiffReviewRepositoryContext, b: QaapDiffReviewRepositoryContext): boolean {
         return a.rootUri === b.rootUri
             && a.rootFsPath === b.rootFsPath
             && a.isActiveWorkspace === b.isActiveWorkspace
-            && a.baselineCommit === b.baselineCommit;
+            && a.baselineCommit === b.baselineCommit
+            && a.conversationId === b.conversationId;
     }
 }
 
@@ -1377,11 +1385,34 @@ export class QaapDiffReviewWidget extends ReactWidget {
         }
     }
 
+    /**
+     * Records a finished commit workflow as a Commit card in the conversation this view belongs to. Fire-and-forget:
+     * the commit has already happened, so a failed record only logs.
+     */
+    protected recordCommitInConversation(conversationId: string | undefined, action: QaapGitCommitWorkflowAction, result: QaapGitCommitActionFacts & { readonly baseCommit?: string }): void {
+        const recordable = buildRecordableGitCommitAction({
+            action,
+            conversationId,
+            result: { ...result, baselineCommit: result.baseCommit },
+        });
+        if (!recordable) {
+            return;
+        }
+        void recordConversationGitAction(recordable.conversationId, recordable.metadata, { baselineCommit: recordable.baselineCommit })
+            .catch((error: unknown) => console.warn('[qaap-diff-review] could not record the commit in its conversation:', error));
+    }
+
     protected async runCommitAction(action: QaapGitCommitWorkflowAction): Promise<void> {
         this.closeMenu();
         if (this.runningBulkAction || !this.bulkActionsEnabled || this.files.length === 0 || !this.rootFsPath) {
             return;
         }
+        // One snapshot for the whole workflow: the shared view may be re-pointed at another conversation (another
+        // repository and baseline) while the message is generated or a dialog is open, and the commit, its baseline
+        // and the Commit card must all stay with the conversation the user started from.
+        const root = this.rootFsPath;
+        const baseCommit = this.activeBaseCommit();
+        const conversationId = this.repositoryContext?.conversationId;
         const readiness = this.readCommitReadiness();
         if (readiness) {
             const allowed = await confirmVerifyCommitReadiness(readiness, {
@@ -1399,7 +1430,7 @@ export class QaapDiffReviewWidget extends ReactWidget {
         this.update();
         try {
             // The AI writes the commit message automatically from the diff (Cursor-agents style).
-            const generated = await this.commitMessageAi?.generate(this.rootFsPath);
+            const generated = await this.commitMessageAi?.generate(root);
             let message = generated?.message;
             // A plain commit without a message opens the git extension's own input, when it runs on this page.
             if (!message && (action !== 'commit' || !this.commandRegistry.getCommand(GIT_COMMIT))) {
@@ -1427,12 +1458,15 @@ export class QaapDiffReviewWidget extends ReactWidget {
                     return;
                 }
             }
-            const baseCommit = this.activeBaseCommit();
             if (action === 'commit' && !message && baseCommit) {
                 // Theia's stage-all would stage the uncommitted changes that were there before the task.
                 throw new Error(nls.localize('qaap/diff/commitNeedsMessage', 'Write a commit message to commit only this task\'s changes.'));
             }
             if (action === 'commit' && !message) {
+                if (this.rootFsPath !== root) {
+                    // The git extension commits the workspace repository: never stage another one than the one reviewed.
+                    return;
+                }
                 await this.commands.executeCommand(GIT_STAGE_ALL);
                 await this.commands.executeCommand(GIT_COMMIT);
             } else {
@@ -1441,7 +1475,7 @@ export class QaapDiffReviewWidget extends ReactWidget {
                     headers: { 'Content-Type': 'application/json' },
                     credentials: 'include',
                     body: JSON.stringify({
-                        root: this.rootFsPath,
+                        root,
                         action,
                         branchName,
                         message,
@@ -1451,7 +1485,11 @@ export class QaapDiffReviewWidget extends ReactWidget {
                 if (!response.ok) {
                     throw await QaapUserFacingErrors.fromResponse(response, `commit workflow failed (${response.status})`);
                 }
-                const result = await response.json().catch(() => ({})) as { branch?: string; pushedTo?: QaapGitPushDestination };
+                const result = await response.json().catch(() => ({})) as QaapGitCommitActionFacts & {
+                    pushedTo?: QaapGitPushDestination;
+                    baseCommit?: string;
+                };
+                this.recordCommitInConversation(conversationId, action, result);
                 if (result.pushedTo) {
                     MobileSnackbar.show(
                         formatCommitFeedback(nls.localize('qaap/diffReview/commitDone', 'Changes committed'), result.branch, undefined, result.pushedTo),

@@ -581,6 +581,8 @@ describe('QaapAgentConversationEndpoint worktree apply', () => {
     } = {}): {
         endpoint: QaapAgentConversationEndpoint;
         deleted: string[];
+        updated: string[];
+        conversations: Map<string, Record<string, unknown>>;
         applied: Array<Record<string, unknown>>;
     } {
         const conv = {
@@ -593,19 +595,31 @@ describe('QaapAgentConversationEndpoint worktree apply', () => {
             ...overrides.conv,
         };
         const deleted: string[] = [];
+        const updated: string[] = [];
         const applied: Array<Record<string, unknown>> = [];
         const other = { id: 'other', cwd: overrides.activeThreadCwd ?? '/tmp/elsewhere' };
+        const conversations = new Map<string, Record<string, unknown>>([[conv.id, conv], [other.id, other]]);
         const endpoint = Object.create(QaapAgentConversationEndpoint.prototype) as QaapAgentConversationEndpoint;
         Object.assign(endpoint, {
             repoClaims: new Map(),
             store: {
                 taskRunner: { defaultAgentFresh: async () => 'opencode', defaultAgent: () => 'opencode' },
-                conversations: new Map([[conv.id, conv], [other.id, other]]),
-                get: (id: string) => id === conv.id ? conv : id === 'c1' ? { id: 'c1', cwd: '/tmp/project' } : undefined,
+                conversations,
+                get: (id: string) => id === conv.id ? conversations.get(conv.id) : id === 'c1' ? { id: 'c1', cwd: '/tmp/project' } : undefined,
                 getActiveTaskIdsForConversation: (id: string) => id === other.id ? ['task-2'] : overrides.live ? ['task-1'] : [],
                 delete: (id: string) => {
                     deleted.push(id);
                     return true;
+                },
+                updateHandoffConversation: (id: string, update: (current: Record<string, unknown>) => Record<string, unknown>) => {
+                    const current = conversations.get(id);
+                    if (!current) {
+                        return undefined;
+                    }
+                    updated.push(id);
+                    const next = update(current);
+                    conversations.set(id, next);
+                    return next;
                 },
             },
             worktrees: {
@@ -620,10 +634,10 @@ describe('QaapAgentConversationEndpoint worktree apply', () => {
             auth: fakeAuth({ kind: 'skip' }),
             requireAuth: () => ({ kind: 'skip' }),
         });
-        return { endpoint, deleted, applied };
+        return { endpoint, deleted, updated, conversations, applied };
     }
 
-    it('applies keep-branch and deletes the fork conversation', async () => {
+    it('applies keep-branch and archives the fork conversation under the base repository', async () => {
         const h = buildApplyEndpoint();
         const response = fakeRes();
         await (h.endpoint as unknown as { handleApplyWorktree(req: unknown, res: unknown): Promise<void> })
@@ -632,16 +646,28 @@ describe('QaapAgentConversationEndpoint worktree apply', () => {
         expect(h.applied).to.have.length(1);
         expect(h.applied[0].action).to.equal('keep-branch');
         expect(h.applied[0].baseCwd).to.equal('/tmp/project');
-        expect(h.deleted).to.deep.equal(['fork-1']);
+        expect(h.deleted).to.deep.equal([]);
+        const kept = h.conversations.get('fork-1') as Record<string, unknown>;
+        expect(kept).to.not.equal(undefined);
+        expect(kept.archived).to.equal(true);
+        expect(typeof kept.updatedAt).to.equal('number');
+        expect(kept.cwd).to.equal('/tmp/project');
+        expect(kept.parallelBaseCwd).to.equal(undefined);
+        expect(kept.worktreeBranch).to.equal(undefined);
+        expect(kept.worktreeOrdinal).to.equal(undefined);
+        expect(kept.forkedFromId).to.equal('c1');
         expect(response.body).to.deep.equal({ ok: true, branch: 'qaap/worktree/abcd1234' });
     });
 
-    it('does not delete the conversation when merge fails', async () => {
+    it('does not touch the conversation when merge fails', async () => {
         const h = buildApplyEndpoint({ applyResult: { ok: false, error: 'conflict' } });
         const response = fakeRes();
         await (h.endpoint as unknown as { handleApplyWorktree(req: unknown, res: unknown): Promise<void> })
             .handleApplyWorktree({ params: { id: 'fork-1' }, body: { action: 'merge' } }, response);
         expect(h.deleted).to.deep.equal([]);
+        expect(h.updated).to.deep.equal([]);
+        expect(h.conversations.get('fork-1')?.cwd).to.equal('/tmp/wt');
+        expect(h.conversations.get('fork-1')?.worktreeBranch).to.equal('qaap/worktree/abcd1234');
         expect(response.body).to.deep.equal({ ok: false, error: 'conflict' });
     });
 
@@ -663,7 +689,9 @@ describe('QaapAgentConversationEndpoint worktree apply', () => {
             .handleApplyWorktree({ params: { id: 'fork-1' }, body: { action: 'merge' } }, response);
         expect(response.statusCode).to.equal(200);
         expect(h.applied).to.have.length(1);
-        expect(h.deleted).to.deep.equal(['fork-1']);
+        expect(h.deleted).to.deep.equal([]);
+        expect(h.conversations.get('fork-1')?.archived).to.equal(true);
+        expect(h.conversations.get('fork-1')?.cwd).to.equal('/tmp/project');
     });
 
     it('rejects a live streaming fork with 409', async () => {
@@ -683,7 +711,10 @@ describe('QaapAgentConversationEndpoint worktree apply', () => {
             .handleApplyWorktree({ params: { id: 'fork-1' }, body: { action: 'merge' } }, response);
         expect(response.statusCode).to.equal(200);
         expect(h.applied[0].baseCwd).to.equal('/tmp/project');
-        expect(h.deleted).to.deep.equal(['fork-1']);
+        expect(h.deleted).to.deep.equal([]);
+        expect(h.conversations.get('fork-1')?.archived).to.equal(true);
+        expect(h.conversations.get('fork-1')?.cwd).to.equal('/tmp/project');
+        expect(h.conversations.get('fork-1')?.worktreeBranch).to.equal(undefined);
     });
 
     it('rejects a thread that shares the working tree (no worktree of its own)', async () => {

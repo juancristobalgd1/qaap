@@ -6,8 +6,7 @@
 // Pure helpers extracted from MobileProjectsTranscriptStickyComposerUi.
 // These functions operate only on their parameters and do not access instance state.
 
-import { nls } from '@theia/core/lib/common/nls';
-import type { QaapGitChangedFile, QaapGitCommitWorkflowAction } from '@theia/qaap-shared-core/lib/common/qaap-git-review';
+import type { QaapGitChangedFile } from '@theia/qaap-shared-core/lib/common/qaap-git-review';
 
 import { isTranscriptDocumentVisible } from '@theia/qaap-transcript/lib/common/qaap-transcript-document-visibility';
 import type { StickyComposerChangedFileView } from '@theia/qaap-transcript/lib/browser/qaap-transcript-host-contracts';
@@ -138,24 +137,6 @@ export function mapGitChangedFileToComposerView(file: QaapGitChangedFile): Stick
         removed: file.dels > 0 ? file.dels : undefined,
         staged: file.staged,
     };
-}
-
-// ─── Git commit workflow label ───────────────────────────────────────────────
-
-export function resolveGitCommitWorkflowLabel(action: QaapGitCommitWorkflowAction): string {
-    switch (action) {
-        case 'create-branch-commit':
-            return nls.localize('qaap/mobileProjects/createBranchAndCommit', 'Create Branch & Commit');
-        case 'create-branch-commit-push':
-            return nls.localize('qaap/mobileProjects/createBranchCommitPush', 'Create Branch, Commit & Push');
-        case 'commit':
-            return nls.localize('qaap/mobileProjects/commit', 'Commit');
-        case 'commit-create-pr':
-            return nls.localize('qaap/mobileProjects/commitCreatePr', 'Commit & Create PR');
-        case 'commit-push':
-        default:
-            return nls.localize('qaap/mobileProjects/commitPush', 'Commit & Push');
-    }
 }
 
 // ─── Background work guard ───────────────────────────────────────────────────

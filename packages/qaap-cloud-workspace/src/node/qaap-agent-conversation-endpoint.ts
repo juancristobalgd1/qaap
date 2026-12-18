@@ -1996,7 +1996,17 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 ownerLogin,
             }) satisfies QaapApplyConversationWorktreeResponse;
             if (result.ok) {
-                this.store.delete(conv.id);
+                // The worktree directory is gone (merged, kept as a branch or discarded): keep the history, archived, under the source repository
+                // (its card in the sidebar) and drop every worktree-only field so nothing points at the removed directory.
+                this.store.updateHandoffConversation(conv.id, current => ({
+                    ...current,
+                    archived: true,
+                    updatedAt: Date.now(),
+                    cwd: baseCwd,
+                    parallelBaseCwd: undefined,
+                    worktreeBranch: undefined,
+                    worktreeOrdinal: undefined,
+                }));
             }
             res.json(result);
         } catch (error) {
