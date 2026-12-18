@@ -106,6 +106,24 @@ describe('QaapHarnessAdapterRegistry', () => {
             expect(codex).to.deep.equal({});
         });
 
+        it('turns the Claude Code background tasks off for Claude turns only, unless the operator already chose', () => {
+            const claude: NodeJS.ProcessEnv = {};
+            QAAP_HARNESS_ADAPTER_REGISTRY.get('claude').applyChildEnv(claude, task('claude', 'claude -p'));
+            expect(claude.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS).to.equal('1');
+
+            const chosen: NodeJS.ProcessEnv = { CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '0' };
+            QAAP_HARNESS_ADAPTER_REGISTRY.get('claude').applyChildEnv(chosen, task('claude', 'claude -p'));
+            expect(chosen.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS).to.equal('0');
+
+            const openclaude: NodeJS.ProcessEnv = {};
+            QAAP_HARNESS_ADAPTER_REGISTRY.get('openclaude').applyChildEnv(openclaude, task('openclaude', 'openclaude -p'));
+            expect(openclaude.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS).to.equal(undefined);
+
+            const codex: NodeJS.ProcessEnv = {};
+            QAAP_HARNESS_ADAPTER_REGISTRY.get('codex').applyChildEnv(codex, task('codex', 'codex exec'));
+            expect(codex.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS).to.equal(undefined);
+        });
+
         it('gates OpenCode explicitly, by the approval protocol the command speaks', () => {
             const ask: NodeJS.ProcessEnv = {};
             QAAP_HARNESS_ADAPTER_REGISTRY.forApprovalProtocol('opencode run', 'opencode').applyPermissionEnv(ask, task('opencode', 'opencode run', false));

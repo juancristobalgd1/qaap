@@ -1871,8 +1871,9 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                 ctx.tasks.set(task.id, { ...usageTask, usage: turnUsage });
                 void ctx.persist();
             }
-            // Ended by Qaap after a complete result: settle on the result, not on the kill signal.
-            const code = exitCode === null && endedAfterResult ? (endedAfterResult.isError ? 1 : 0) : exitCode;
+            // Ended by Qaap after a complete result: settle on the result, whatever the process then exited with. A CLI
+            // that handles the SIGTERM Qaap sent exits 143 (or is SIGKILLed), and that is not a failed turn.
+            const code = endedAfterResult ? (endedAfterResult.isError ? 1 : 0) : exitCode;
             clearChangeScopeWatch();
             clearIdleTimer();
             finishAntigravitySettings();
