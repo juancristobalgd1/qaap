@@ -1602,6 +1602,12 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
         if (!allowed.has(action)) {
             return undefined;
         }
+        const commitHash = typeof value.commitHash === 'string' && /^[0-9a-f]{4,40}$/i.test(value.commitHash.trim())
+            ? value.commitHash.trim().slice(0, 16)
+            : undefined;
+        const commitMessage = typeof value.commitMessage === 'string'
+            ? value.commitMessage.split(/\r?\n/, 1)[0]?.trim().slice(0, 140) || undefined
+            : undefined;
         return {
             action: action as import('@theia/qaap-shared-core/lib/common/qaap-git-review').QaapGitCommitWorkflowAction,
             label,
@@ -1617,6 +1623,8 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             ...(value.status === 'failed' && typeof value.error === 'string' && value.error.trim()
                 ? { error: value.error.trim().slice(0, 400) }
                 : {}),
+            ...(commitHash ? { commitHash } : {}),
+            ...(commitMessage ? { commitMessage } : {}),
         };
     }
 

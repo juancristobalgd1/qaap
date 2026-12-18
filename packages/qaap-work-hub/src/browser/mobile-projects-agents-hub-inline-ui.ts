@@ -772,6 +772,7 @@ export class MobileProjectsAgentsHubInlineUi {
             this.host.renderSubtitle();
         }
         this.host.transcriptComposerPrefsConvId = undefined;
+        this.host.transcriptComposerPinnedAgentId = undefined;
         this.host.transcriptComposerAgentModel = undefined;
         this.host.transcriptComposerMountKey = undefined;
         void this.host.transcriptComposerUi.refreshTranscriptComposerAgents(project);

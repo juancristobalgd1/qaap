@@ -7,6 +7,11 @@ import {
     SHELL_AGENT_ID,
     writeStoredAgent,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
+import {
+    agentSupportsModelPicker,
+    writeStoredAgentModel,
+} from '@theia/qaap-shared-core/lib/common/qaap-agent-model-selection';
+import { requestTaskComposerFocusOnOpen } from '@theia/qaap-composer/lib/browser/qaap-task-open-composer-focus';
 import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { QAAP_WORK_HUB_GETTING_STARTED } from '@theia/qaap-shared-core/lib/common/mobile-work-hub-catalog';
 import { readQaapSignedIn } from '@theia/qaap-adapters/lib/browser/qaap-auth-session';
@@ -224,8 +229,14 @@ function isSessionsSidebarIdleNewTaskScreen(ctx: MobileProjectsSessionsSidebarUi
 function resolveNewTaskAgent(ctx: MobileProjectsSessionsSidebarUiContext, project: MobileProjectEntry): string {
     const cwd = ctx.host.projectsService.getProjectCwd(project);
     const selectedProjectAgent = ctx.host.transcriptStickyComposerUi.resolvePinnedAgentIdForProject(project);
+    const selectedProjectModel = ctx.host.transcriptStickyComposerUi.resolvePinnedAgentModelForProject?.(project);
     if (cwd && selectedProjectAgent) {
         writeStoredAgent(cwd, selectedProjectAgent);
+        // Preserve the model of the conversation the user just started a New task from, so paid
+        // harnesses (Codex, Claude) keep their active model instead of falling back to OpenCode.
+        if (selectedProjectModel?.modelId && agentSupportsModelPicker(selectedProjectAgent)) {
+            writeStoredAgentModel(cwd, selectedProjectAgent, selectedProjectModel);
+        }
     }
     return selectedProjectAgent
         ?? (cwd ? readStoredAgent(cwd) : undefined)
@@ -239,8 +250,11 @@ async function scopeIdleComposerToProject(ctx: MobileProjectsSessionsSidebarUiCo
     // Without activateAgentsHubProject, closeAgentsHubSession falls back to the workspace /
     // pinned project and the new section appears under the wrong repo.
     await ctx.host.activateAgentsHubProject(project);
-    ctx.host.resetAgentsHubIdleTranscriptShell(project);
+    // Reset composer defaults before mounting the idle shell so its first render and async catalog
+    // refresh already see the preserved harness and model, and request desktop textarea focus.
     ctx.host.transcriptStickyComposerUi.resetToProjectComposerDefaults(project, defaultAgent);
+    requestTaskComposerFocusOnOpen(QAAP_AGENTS_HUB_IDLE_CONVERSATION_ID);
+    ctx.host.resetAgentsHubIdleTranscriptShell(project);
     ctx.host.executionSurfaceTabsUi.setExecutionSurfaceTab(project, 'messages');
     if (ctx.host.visible) {
         ctx.host.renderHeader();
@@ -279,6 +293,7 @@ export async function openEmptyMobileChatSheetExtracted(ctx: MobileProjectsSessi
         updatedAt: Date.now(),
         messageCount: 0,
     };
+    requestTaskComposerFocusOnOpen(summary.id);
     await ctx.host.transcriptSheetUi.openTranscriptSheet(project, summary);
 }
 

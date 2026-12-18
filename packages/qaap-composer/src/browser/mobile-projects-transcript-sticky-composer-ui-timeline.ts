@@ -23,6 +23,7 @@ import {
 import { nls } from '@theia/core/lib/common/nls';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import { createComposerGitActionDisplayMarker } from '@theia/qaap-shared-core/lib/common/qaap-composer-git-action-display';
+import { requestTaskComposerFocusOnOpen } from './qaap-task-open-composer-focus';
 import { isTranscriptAgentExecutionBusy } from '@theia/qaap-shared-core/lib/common/qaap-transcript-turn-status';
 import {
     type TranscriptFollowUpEntry,
@@ -120,27 +121,29 @@ export async function recordComposerGitActionInTranscriptExtracted(ctx: MobilePr
     options: {
         readonly branch?: string;
         readonly stat?: { files: number; insertions: number; deletions: number };
+        readonly commitHash?: string;
+        readonly commitMessage?: string;
         readonly status: 'completed' | 'failed';
         readonly error?: string;
         readonly replaceMessageId?: string;
         /** Task baseline the commit answered; the conversation keeps it for the next commit and the Changes list. */
         readonly baselineCommit?: string;
     },): Promise<void> {
+    const metadataOptions = {
+        branch: options.branch,
+        stat: options.stat,
+        commitHash: options.commitHash,
+        commitMessage: options.commitMessage,
+        error: options.error,
+    };
     try {
-        const updated = await recordConversationGitAction(summary.id, ctx.buildGitActionMetadata(action, options.status, {
-            branch: options.branch,
-            stat: options.stat,
-            error: options.error,
-        }), {
+        const updated = await recordConversationGitAction(summary.id, ctx.buildGitActionMetadata(action, options.status, metadataOptions), {
             replaceMessageId: options.replaceMessageId,
             baselineCommit: options.baselineCommit,
         });
         if (!updated || ctx.host.transcriptOpenSummary?.id !== summary.id) {
             if (options.status === 'completed' && ctx.host.transcriptLastConv?.id === summary.id && options.replaceMessageId) {
-                const metadata = ctx.buildGitActionMetadata(action, 'completed', {
-                    branch: options.branch,
-                    stat: options.stat,
-                });
+                const metadata = ctx.buildGitActionMetadata(action, 'completed', metadataOptions);
                 const next: QaapAgentConversationDTO = {
                     ...ctx.host.transcriptLastConv,
                     updatedAt: Date.now(),
@@ -155,10 +158,7 @@ export async function recordComposerGitActionInTranscriptExtracted(ctx: MobilePr
         ctx.applyGitActionTranscriptConversation(summary, updated);
     } catch {
         if (options.status === 'completed' && ctx.host.transcriptLastConv?.id === summary.id && options.replaceMessageId) {
-            const metadata = ctx.buildGitActionMetadata(action, 'completed', {
-                branch: options.branch,
-                stat: options.stat,
-            });
+            const metadata = ctx.buildGitActionMetadata(action, 'completed', metadataOptions);
             const next: QaapAgentConversationDTO = {
                 ...ctx.host.transcriptLastConv,
                 updatedAt: Date.now(),
@@ -576,9 +576,33 @@ export async function flushTranscriptFollowUpQueueExtracted(ctx: MobileProjectsT
     await ctx.submitQueuedFollowUpEntry(project, summary, next);
 }
 
+function resolveServerPendingIdForEntry(
+    ctx: MobileProjectsTranscriptStickyComposerUiContext,
+    conversationId: string,
+    entry: TranscriptFollowUpEntry,
+    fallbackPendingId?: string,
+): string | undefined {
+    if (entry.serverPendingId) {
+        return entry.serverPendingId;
+    }
+    if (entry.clientMessageId && ctx.host.transcriptLastConv?.id === conversationId) {
+        const matched = ctx.host.transcriptLastConv.pendingUserMessages?.find(
+            item => item.clientMessageId === entry.clientMessageId,
+        );
+        if (matched?.id && !matched.id.startsWith('local-queue-')) {
+            return matched.id;
+        }
+    }
+    if (fallbackPendingId && !fallbackPendingId.startsWith('local-queue-')) {
+        return fallbackPendingId;
+    }
+    return undefined;
+}
+
 export async function sendQueuedFollowUpNowExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, project: MobileProjectEntry,
     summary: QaapAgentConversationSummaryDTO,
-    index: number,): Promise<void> {
+    index: number,
+    fallbackPending?: QaapPendingUserMessageDTO,): Promise<void> {
     const entry = ctx.host.transcriptFollowUpQueue.takeAt(summary.id, index);
     if (!entry) {
         return;
@@ -586,14 +610,17 @@ export async function sendQueuedFollowUpNowExtracted(ctx: MobileProjectsTranscri
     ctx.refreshComposerActivityStack();
     // A mirror still in flight leaves no serverPendingId yet, but its row carries the same clientMessageId:
     // dispatch that row instead of re-posting (a re-post with the same id would be a server no-op).
-    const rowForClientMessageId = entry.clientMessageId && ctx.host.transcriptLastConv?.id === summary.id
-        ? ctx.host.transcriptLastConv.pendingUserMessages?.find(item => item.clientMessageId === entry.clientMessageId)
-        : undefined;
-    const serverPendingId = entry.serverPendingId ?? rowForClientMessageId?.id;
+    const serverPendingId = resolveServerPendingIdForEntry(ctx, summary.id, entry, fallbackPending?.id);
     if (serverPendingId && ctx.host.transcriptMessagesUi?.dispatchQueuedMessage) {
+        const clientMessageId = entry.clientMessageId ?? fallbackPending?.clientMessageId;
         await ctx.host.transcriptMessagesUi.dispatchQueuedMessage(
             summary.id,
-            { id: serverPendingId, content: entry.draft, createdAt: Date.now() },
+            {
+                id: serverPendingId,
+                content: entry.draft,
+                createdAt: Date.now(),
+                ...(clientMessageId ? { clientMessageId } : {}),
+            },
             'parallel',
         );
         return;
@@ -645,7 +672,8 @@ export async function dispatchQueuedFollowUpInParallelExtracted(ctx: MobileProje
  * leaves the queue (its server copy is cancelled).
  */
 export function editQueuedFollowUpExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, summary: QaapAgentConversationSummaryDTO,
-    index: number,): void {
+    index: number,
+    fallbackPendingId?: string,): void {
     const entry = ctx.host.transcriptFollowUpQueue.peek(summary.id)[index];
     if (!entry) {
         return;
@@ -660,10 +688,12 @@ export function editQueuedFollowUpExtracted(ctx: MobileProjectsTranscriptStickyC
         attachComposerPlugin(ctx.host.transcriptComposerContext, plugin);
     }
     ctx.host.transcriptFollowUpQueue.removeAt(summary.id, index);
-    if (entry.serverPendingId && ctx.host.transcriptMessagesUi?.cancelQueuedMessage) {
-        void ctx.host.transcriptMessagesUi.cancelQueuedMessage(summary.id, entry.serverPendingId);
+    const serverPendingId = resolveServerPendingIdForEntry(ctx, summary.id, entry, fallbackPendingId);
+    if (serverPendingId && ctx.host.transcriptMessagesUi?.cancelQueuedMessage) {
+        void ctx.host.transcriptMessagesUi.cancelQueuedMessage(summary.id, serverPendingId);
     }
     ctx.syncTranscriptQueuedFollowUpBubbles(summary);
+    requestTaskComposerFocusOnOpen(summary.id, undefined, { caretToEnd: true });
     ctx.remountTranscriptStickyComposer();
 }
 
@@ -692,16 +722,19 @@ export async function handleTranscriptQueuedMessageActionExtracted(ctx: MobilePr
         .findIndex(entry => isQueueEntryForPendingMessage(entry, pending));
     if (summary && project && index >= 0) {
         if (action === 'edit') {
-            editQueuedFollowUpExtracted(ctx, summary, index);
+            editQueuedFollowUpExtracted(ctx, summary, index, pending.id);
             return;
         }
         if (action === 'send') {
-            await sendQueuedFollowUpNowExtracted(ctx, project, summary, index);
+            await sendQueuedFollowUpNowExtracted(ctx, project, summary, index, pending);
             return;
         }
         const removed = ctx.host.transcriptFollowUpQueue.takeAt(conversationId, index);
-        if (removed?.serverPendingId) {
-            await messagesUi?.cancelQueuedMessage(conversationId, removed.serverPendingId);
+        const serverPendingId = removed
+            ? resolveServerPendingIdForEntry(ctx, conversationId, removed, pending.id)
+            : (!pending.id.startsWith('local-queue-') ? pending.id : undefined);
+        if (serverPendingId) {
+            await messagesUi?.cancelQueuedMessage(conversationId, serverPendingId);
         }
         ctx.syncTranscriptQueuedFollowUpBubbles(summary);
         ctx.refreshComposerActivityStack();
@@ -721,5 +754,6 @@ export async function handleTranscriptQueuedMessageActionExtracted(ctx: MobilePr
         attachComposerPlugin(ctx.host.transcriptComposerContext, { id, name });
     }
     await messagesUi?.cancelQueuedMessage(conversationId, pending.id);
+    requestTaskComposerFocusOnOpen(conversationId, undefined, { caretToEnd: true });
     ctx.remountTranscriptStickyComposer();
 }

@@ -11,7 +11,7 @@ import type {
 import { usesStructuredAgentTranscript } from './qaap-structured-transcript-agents';
 
 /** How a live SSE update may patch the transcript DOM without a full rebuild. */
-export type QaapTranscriptStreamingPatchKind = 'none' | 'activity-only' | 'last-agent' | 'append-agent' | 'append-user';
+export type QaapTranscriptStreamingPatchKind = 'none' | 'activity-only' | 'queue-only' | 'last-agent' | 'append-agent' | 'append-user';
 
 const STRUCTURED_TRANSCRIPT_AGENTS = (agentId: string | undefined): boolean =>
     usesStructuredAgentTranscript(agentId);
@@ -80,6 +80,34 @@ function priorMessagesMatch(
     return true;
 }
 
+/** Fingerprint of the queued follow-up footer (items and paused flag). */
+export function fingerprintPendingQueue(
+    conv: Pick<QaapAgentConversationDTO, 'pendingUserMessages' | 'pendingUserMessagesPaused'>,
+): string {
+    const paused = conv.pendingUserMessagesPaused ? '1' : '0';
+    const pending = conv.pendingUserMessages;
+    if (!pending?.length) {
+        return `:${paused}`;
+    }
+    return `${pending.map(item => `${item.id}:${item.clientMessageId ?? ''}:${hashTranscriptText(item.content)}`).join(',')}:${paused}`;
+}
+
+/** Fingerprint of post-turn checkpoints and their file summaries so a settle refetch repaints Files Changed. */
+export function fingerprintCheckpoints(
+    conv: Pick<QaapAgentConversationDTO, 'checkpoints'>,
+): string {
+    const checkpoints = conv.checkpoints;
+    if (!checkpoints?.length) {
+        return '';
+    }
+    return checkpoints.map(cp => {
+        const files = cp.fileSummary?.files
+            .map(file => `${file.path}:${file.status}:${file.added ?? ''}:${file.removed ?? ''}`)
+            .join(',') ?? '';
+        return `${cp.id}:${cp.messageId}:${cp.kind ?? 'post'}:${cp.added ?? ''}:${cp.removed ?? ''}:${cp.fileSummary?.total ?? ''}:${files}`;
+    }).join(';');
+}
+
 /**
  * Fingerprint for transcript refresh debouncing. Hashes every segment so updates to
  * non-last tools/text during streaming are not skipped.
@@ -91,6 +119,8 @@ function fingerprintConversationHeader(conv: QaapAgentConversationDTO): string {
         String(conv.messages.length),
         String(conv.oldestLoadedIndex ?? 0),
         conv.hasOlderMessages ? '1' : '0',
+        `q:${fingerprintPendingQueue(conv)}`,
+        `cp:${fingerprintCheckpoints(conv)}`,
     ].join('|');
 }
 
@@ -311,10 +341,20 @@ export function resolveStreamingTranscriptPatchDecision(
                 return NONE('tail-empty');
             }
             const prevLast = prevMessages[prevMessages.length - 1];
-            return structuredAgentMessageChanged(prevLast, nextLast) ? { kind: 'last-agent' } : NONE('tail-unchanged');
+            if (structuredAgentMessageChanged(prevLast, nextLast)) {
+                return { kind: 'last-agent' };
+            }
+            return fingerprintPendingQueue(prev) !== fingerprintPendingQueue(next)
+                ? { kind: 'queue-only' }
+                : NONE('tail-unchanged');
         }
         const prevLast = prevMessages[prevMessages.length - 1];
-        return stdoutAgentContentChanged(prevLast, nextLast) ? { kind: 'last-agent' } : NONE('tail-unchanged');
+        if (stdoutAgentContentChanged(prevLast, nextLast)) {
+            return { kind: 'last-agent' };
+        }
+        return fingerprintPendingQueue(prev) !== fingerprintPendingQueue(next)
+            ? { kind: 'queue-only' }
+            : NONE('tail-unchanged');
     }
 
     // One or more rows appended at the tail: a new agent turn (possibly still
@@ -361,6 +401,9 @@ export function isStreamingTranscriptTailUnchanged(
         return false;
     }
     if (prev.messages.length !== next.messages.length) {
+        return false;
+    }
+    if (fingerprintPendingQueue(prev) !== fingerprintPendingQueue(next)) {
         return false;
     }
     const prevLast = prev.messages[prev.messages.length - 1];

@@ -218,25 +218,25 @@ export class MobileProjectsTranscriptMessagesRenderUi {
                 pendingUserMessages: nextPending.length > 0 ? nextPending : undefined,
             };
             this.host.conversations?.recordSnapshot(conversationToSummary(optimistic));
-            this.host.transcriptLastConv = optimistic;
             if (chatHost) {
                 this.renderTranscriptMessages(chatHost, optimistic);
             }
+            this.host.transcriptLastConv = optimistic;
         }
         try {
             const updated = await cancelQueuedConversationMessage(conversationId, queuedMessageId);
             this.host.conversations?.recordSnapshot(conversationToSummary(updated));
-            this.host.transcriptLastConv = updated;
             if (chatHost) {
                 this.renderTranscriptMessages(chatHost, updated);
             }
+            this.host.transcriptLastConv = updated;
         } catch (error) {
             if (previousConv) {
                 this.host.conversations?.recordSnapshot(conversationToSummary(previousConv));
-                this.host.transcriptLastConv = previousConv;
                 if (chatHost) {
                     this.renderTranscriptMessages(chatHost, previousConv);
                 }
+                this.host.transcriptLastConv = previousConv;
             }
             const detail = error instanceof Error ? error.message : String(error);
             this.host.messageService?.error(
@@ -257,14 +257,22 @@ export class MobileProjectsTranscriptMessagesRenderUi {
         const chatHost = this.host.transcriptChatHost;
         if (previousConv) {
             const nextPending = (previousConv.pendingUserMessages ?? []).filter(item => item.id !== pending.id);
+            // Always prefix the optimistic id with `pending-user-` so a live SSE `message` event
+            // arriving before the HTTP response replaces this bubble in place instead of appending
+            // a duplicate user bubble.
+            const optimisticId = pending.clientMessageId?.startsWith('pending-user-')
+                ? pending.clientMessageId
+                : `pending-user-dispatch-${pending.id}`;
             const optimistic: QaapAgentConversationDTO = {
                 ...previousConv,
                 status: 'streaming',
                 pendingUserMessages: nextPending.length > 0 ? nextPending : undefined,
+                pendingUserMessagesPaused: undefined,
                 messages: [
                     ...previousConv.messages,
                     {
-                        id: pending.clientMessageId ?? pending.id,
+                        id: optimisticId,
+                        ...(pending.clientMessageId ? { clientMessageId: pending.clientMessageId } : {}),
                         role: 'user',
                         content: pending.content,
                         createdAt: Date.now(),
@@ -272,25 +280,25 @@ export class MobileProjectsTranscriptMessagesRenderUi {
                 ],
             };
             this.host.conversations?.recordSnapshot(conversationToSummary(optimistic));
-            this.host.transcriptLastConv = optimistic;
             if (chatHost) {
                 this.renderTranscriptMessages(chatHost, optimistic);
             }
+            this.host.transcriptLastConv = optimistic;
         }
         try {
             const updated = await dispatchQueuedConversationMessage(conversationId, pending.id, deliveryMode);
             this.host.conversations?.recordSnapshot(conversationToSummary(updated));
-            this.host.transcriptLastConv = updated;
             if (chatHost) {
                 this.renderTranscriptMessages(chatHost, updated);
             }
+            this.host.transcriptLastConv = updated;
         } catch (error) {
             if (previousConv) {
                 this.host.conversations?.recordSnapshot(conversationToSummary(previousConv));
-                this.host.transcriptLastConv = previousConv;
                 if (chatHost) {
                     this.renderTranscriptMessages(chatHost, previousConv);
                 }
+                this.host.transcriptLastConv = previousConv;
             }
             const detail = error instanceof Error ? error.message : String(error);
             this.host.messageService?.error(isQaapAttachmentNotFoundError(error)

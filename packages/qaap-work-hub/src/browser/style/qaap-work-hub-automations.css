@@ -808,6 +808,13 @@
   background: color-mix(in srgb, var(--theia-foreground) 7%, transparent);
 }
 
+/* While Automations is open, suppress the background task's active row pill so only Automations reads as current. */
+.theia-mobile-work-hub-sessions-sidebar:has(.theia-mobile-work-hub-sessions-sidebar-nav-item.theia-mod-automations.theia-mod-active)
+  .theia-mobile-work-hub-sessions-sidebar-list
+  .theia-mobile-projects-task-row.theia-mod-current::before {
+  display: none;
+}
+
 /* ---- narrow viewports (keep the 767px breakpoint in sync with MOBILE_NARROW_VIEWPORT_MEDIA_QUERY) ---- */
 
 @media (max-width: 767px) {

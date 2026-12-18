@@ -18,6 +18,8 @@ export interface ComposerGitActionDisplayMetadata {
     readonly deletions?: number;
     /** Why a `failed` action failed, shown on its card (the snackbar alone vanished before it could be read). */
     readonly error?: string;
+    readonly commitHash?: string;
+    readonly commitMessage?: string;
 }
 
 /** Longest failure reason kept on a git action card. */
@@ -62,6 +64,8 @@ export function parseComposerGitActionDisplayMarker(text: string): ComposerGitAc
             ...(status === 'failed' && typeof parsed.error === 'string' && parsed.error.trim()
                 ? { error: parsed.error.trim().slice(0, COMPOSER_GIT_ACTION_ERROR_MAX_CHARS) }
                 : {}),
+            ...(typeof parsed.commitHash === 'string' && parsed.commitHash.trim() ? { commitHash: parsed.commitHash.trim() } : {}),
+            ...(typeof parsed.commitMessage === 'string' && parsed.commitMessage.trim() ? { commitMessage: parsed.commitMessage.trim() } : {}),
         };
     } catch {
         return undefined;

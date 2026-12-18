@@ -141,4 +141,31 @@ export class TranscriptFollowUpQueue {
         queue.splice(toIndex, 0, entry);
         return true;
     }
+
+    /**
+     * Remove every queued entry for `conversationId` whose `serverPendingId` or `clientMessageId`
+     * matches any identifier in `deliveredIds`. Returns `true` when at least one entry was pruned.
+     */
+    pruneByIds(conversationId: string, deliveredIds: ReadonlySet<string>): boolean {
+        if (deliveredIds.size === 0) {
+            return false;
+        }
+        const queue = this.byConversation.get(conversationId);
+        if (!queue?.length) {
+            return false;
+        }
+        let changed = false;
+        for (let index = queue.length - 1; index >= 0; index -= 1) {
+            const entry = queue[index];
+            if ((entry.serverPendingId && deliveredIds.has(entry.serverPendingId))
+                || (entry.clientMessageId && deliveredIds.has(entry.clientMessageId))) {
+                queue.splice(index, 1);
+                changed = true;
+            }
+        }
+        if (changed && !queue.length) {
+            this.byConversation.delete(conversationId);
+        }
+        return changed;
+    }
 }

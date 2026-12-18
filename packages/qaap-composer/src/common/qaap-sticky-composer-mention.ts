@@ -277,8 +277,9 @@ export function attachStickyComposerMentionUi(options: {
     };
 
     const positionPopover = (): void => {
-        const rect = input.getBoundingClientRect();
-        const gap = 6;
+        const wrapRect = inputWrap.getBoundingClientRect();
+        const rect = (wrapRect.width > 0 && wrapRect.height > 0) ? wrapRect : input.getBoundingClientRect();
+        const gap = 8;
         const horizontalInset = 8;
         const maxWidth = Math.max(0, window.innerWidth - horizontalInset * 2);
         const width = Math.min(rect.width, maxWidth);

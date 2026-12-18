@@ -32,6 +32,7 @@ import { qaapStopAck, type QaapStopAckDetail, type QaapStopAckOutcome } from '@t
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import { isAgentsHubIdleConversationSummary } from '@theia/qaap-shared-core/lib/common/qaap-agents-hub-landing';
 import { requestStopNewTaskStartup } from '../common/qaap-new-task-startup';
+import { requestTaskComposerFocusOnOpen } from '@theia/qaap-composer/lib/browser/qaap-task-open-composer-focus';
 import type { MobileProjectsConversationFlags } from '@theia/qaap-shared-core/lib/browser/mobile-projects-conversation-flags';
 import type { MobileProjectsConversations } from '@theia/qaap-shared-core/lib/browser/mobile-projects-conversations';
 import type { MobileProjectsTranscriptLiveUi } from '@theia/qaap-transcript/lib/browser/mobile-projects-transcript-live-ui';
@@ -87,6 +88,7 @@ export class MobileProjectsConversationActionsUi {
             const forked = conversationToSummary(full);
             this.host.conversations?.recordSnapshot(forked);
             this.refreshConversationLists();
+            requestTaskComposerFocusOnOpen(forked.id);
             await this.host.transcriptSheetUi.openTranscriptSheet(project, forked);
         } catch (error) {
             this.host.messageService?.error(nls.localize(

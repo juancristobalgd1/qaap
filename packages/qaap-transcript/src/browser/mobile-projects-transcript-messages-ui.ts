@@ -8,6 +8,7 @@ import { ClipboardService } from '@theia/core/lib/browser/clipboard-service';
 import { MessageService } from '@theia/core/lib/common/message-service';
 import { Disposable } from '@theia/core/lib/common/disposable';
 import { QaapLiveTaskDiff } from '@theia/qaap-shared-core/lib/common/qaap-live-task-diff';
+import { resolveTurnCheckpoint } from '@theia/qaap-shared-core/lib/common/qaap-turn-diff-stats';
 import {
     type QaapAgentConversationDTO,
     type QaapAgentConversationSummaryDTO,
@@ -278,20 +279,63 @@ export class MobileProjectsTranscriptMessagesUi {
         readonly statsBaselineCommit?: string;
     } {
         const segments = this.resolveComposerConversationSegments(conv, options);
-        const files = this.resolversUi.resolveTranscriptChangedFiles(segments);
+        const segmentFiles = this.resolversUi.resolveTranscriptChangedFiles(segments).map(file => ({
+            ...file,
+            ...this.resolversUi.resolveTranscriptFileDiffStats(segments, file.path),
+        }));
+        const filesByPath = new Map<string, { readonly path: string; readonly kind: 'edited' | 'created'; readonly added?: number; readonly removed?: number }>();
+        for (const file of segmentFiles) {
+            filesByPath.set(file.path, file);
+        }
+        // Shell-based agents (e.g. Codex running Bash in a worktree) often create/modify files
+        // without Emit/Edit tool segments: include backend post-turn checkpoint file summaries
+        // so both the Files Changed card and the composer Changes/Commit pill see the edits.
+        const relevantCheckpoints = (() => {
+            if (!conv?.checkpoints?.length) {
+                return [];
+            }
+            if (options?.allTurns) {
+                return conv.checkpoints.filter(cp => cp.kind !== 'pre-turn');
+            }
+            const lastAgentMessage = [...conv.messages].reverse().find(message => message.role === 'agent');
+            const latest = lastAgentMessage ? resolveTurnCheckpoint(conv, lastAgentMessage.id) : undefined;
+            return latest ? [latest] : [];
+        })();
+        let checkpointAdded = 0;
+        let checkpointRemoved = 0;
+        for (const checkpoint of relevantCheckpoints) {
+            checkpointAdded += checkpoint.added ?? 0;
+            checkpointRemoved += checkpoint.removed ?? 0;
+            for (const file of checkpoint.fileSummary?.files ?? []) {
+                if (!filesByPath.has(file.path)) {
+                    filesByPath.set(file.path, {
+                        path: file.path,
+                        kind: file.status === 'A' ? 'created' : 'edited',
+                        added: file.added,
+                        removed: file.removed,
+                    });
+                }
+            }
+        }
+        const files = [...filesByPath.values()];
         let stats = this.resolversUi.resolveTranscriptDiffStats(segments);
         let statsScope: 'turn' | 'task' | undefined = stats ? 'turn' : undefined;
+        if (!stats && (checkpointAdded > 0 || checkpointRemoved > 0)) {
+            stats = { added: checkpointAdded, removed: checkpointRemoved };
+            statsScope = options?.allTurns ? 'task' : 'turn';
+        }
         // Without a turn's own stats, the task total: the live Changes total when one was read, else the settled one.
         const taskTotals = QaapLiveTaskDiff.resolve(summary);
         if (!stats && summary && (taskTotals.added > 0 || taskTotals.removed > 0)) {
             stats = { added: taskTotals.added, removed: taskTotals.removed };
             statsScope = 'task';
         }
+        if (!stats && conv && ((conv.gitDiffAdded ?? 0) > 0 || (conv.gitDiffRemoved ?? 0) > 0)) {
+            stats = { added: conv.gitDiffAdded ?? 0, removed: conv.gitDiffRemoved ?? 0 };
+            statsScope = 'task';
+        }
         return {
-            files: files.map(file => ({
-                ...file,
-                ...this.resolversUi.resolveTranscriptFileDiffStats(segments, file.path),
-            })),
+            files,
             stats,
             statsScope,
             statsBaselineCommit: statsScope === 'task' ? summary?.baselineCommit : undefined,

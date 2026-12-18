@@ -11,6 +11,7 @@ import {
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import {
     resolveExplicitAgentForSubmit,
+    writeStoredAgent,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
 import {
     clearConversationComposerDraft,
@@ -34,7 +35,11 @@ import { clearComposerDraftRestored, markComposerDraftRestored, resolveComposerR
 import { collectComposerImagePreviews } from './qaap-sticky-composer-context-ui';
 import { resolveAgentDisplayLabel } from '@theia/qaap-agents-ui/lib/browser/qaap-agent-ui';
 import { confirmPaidModelSend, resolveSendAgentModel, sendModelBelongsToAgent, warnBlockedSend, warnChooseSendModel } from './qaap-paid-model-send-confirm';
-import { readStoredAgentModel } from '@theia/qaap-shared-core/lib/common/qaap-agent-model-selection';
+import {
+    agentSupportsModelPicker,
+    readStoredAgentModel,
+    writeStoredAgentModel,
+} from '@theia/qaap-shared-core/lib/common/qaap-agent-model-selection';
 import {
     composerContextRequests,
     composerPluginIds,
@@ -132,7 +137,7 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
     // A new task carries the model the chip shows for the chip's agent (same resolution as the toolbar);
     // an @mention of another agent carries that agent's stored pick, never the chip agent's model.
     const isNewTask = isAgentsHubIdleConversationSummary(summary);
-    const chipCwd = isNewTask ? ctx.host.projectsService.getProjectCwd(project) ?? summary.cwd : undefined;
+    const chipCwd = isNewTask ? ctx.host.projectsService?.getProjectCwd(project) ?? summary.cwd : undefined;
     const newTaskAgentModel = !isNewTask
         ? undefined
         : selectedAgentId === options.resolvedPinnedId
@@ -168,11 +173,20 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
         warnChooseSendModel(selectedAgentId ? resolveAgentDisplayLabel(selectedAgentId) : '', openModelPicker);
         return;
     }
-    const paidGateCwd = isNewTask ? (chipCwd || sendCwd) : sendCwd;
+    const projectCwd = ctx.host.projectsService?.getProjectCwd(project) ?? summary.cwd;
+    const paidGateCwd = projectCwd || sendCwd;
     if (!await confirmPaidModelSend(paidGateCwd, sendModel)) {
         restoreComposerSubmission();
         ctx.remountTranscriptStickyComposer();
         return;
+    }
+    // Persist the user's confirmed harness + model on the project root (even when sending from an
+    // ephemeral worktree) so fresh tabs / "New chat" open onto their active Codex/Claude choice.
+    if (projectCwd && selectedAgentId && selectedAgentId === options.resolvedPinnedId) {
+        writeStoredAgent(projectCwd, selectedAgentId);
+        if (sendModel?.modelId && agentSupportsModelPicker(selectedAgentId)) {
+            writeStoredAgentModel(projectCwd, selectedAgentId, sendModel);
+        }
     }
     if ((ctx.isTranscriptStickyComposerAgentWorking() || summary.status === 'streaming' || summary.status === 'settled') && !isAgentsHubIdleConversationSummary(summary)) {
         // Busy follow-up: Queue stays in the composer popover (Edit / Send now / wait).

@@ -262,8 +262,11 @@ export function refreshSummaryFromLiveMessageExtracted(ctx: MobileProjectsConver
             });
             return;
         }
+        const startsNewUserTurn = payload.message.role === 'user'
+            && payload.message.createdAt >= existing.updatedAt;
         const updated: QaapAgentConversationSummaryDTO = {
             ...existing,
+            status: startsNewUserTurn ? 'streaming' : existing.status,
             updatedAt: Math.max(existing.updatedAt, payload.message.createdAt),
             messageCount: payload.message.role === existing.lastMessageRole
                 ? existing.messageCount
@@ -302,7 +305,10 @@ export function refreshSummaryFromLiveDeltaExtracted(ctx: MobileProjectsConversa
         const previewDelta = ctx.resolvePreviewDelta(payload.delta);
         const updated: QaapAgentConversationSummaryDTO = {
             ...existing,
-            updatedAt: Date.now(),
+            // Only bump `updatedAt` to `Date.now()` while the summary is already streaming; bumping
+            // a stale `idle` summary to wall-clock `now` makes `preferQaapConversationSummary`
+            // reject subsequent server `updated(streaming)` events for the rest of the turn.
+            updatedAt: existing.status === 'streaming' ? Date.now() : existing.updatedAt,
             ...(previewDelta
                 ? { lastMessagePreview: excerpt(`${existing.lastMessagePreview ?? ''}${previewDelta}`) }
                 : {}),

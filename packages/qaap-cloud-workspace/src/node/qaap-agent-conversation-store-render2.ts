@@ -520,11 +520,17 @@ function drainPendingMessagesNow(ctx: QaapAgentConversationStoreContext, convers
         pendingUserMessages: remaining.length > 0 ? remaining : undefined,
     };
     ctx.conversations.set(conversationId, cleared);
+    const drainedMessageIds = batch.map(m => m.id);
+    const drainedClientMessageIds = batch
+        .map(m => m.clientMessageId)
+        .filter((clientId): clientId is string => typeof clientId === 'string' && clientId.length > 0);
     ctx.fire({
         type: 'pending-drained',
         conversationId,
         cwd: conv.cwd,
         drainedCount: batch.length,
+        drainedMessageIds,
+        ...(drainedClientMessageIds.length > 0 ? { drainedClientMessageIds } : {}),
     });
     ctx.fire({ type: 'updated', conversation: toConversationSummary(cleared) });
 
@@ -547,7 +553,6 @@ function drainPendingMessagesNow(ctx: QaapAgentConversationStoreContext, convers
         // Multiple messages: batch into a single turn to save tokens.
         // Join with a visual separator so the agent sees them as distinct inputs.
         const mergedContent = batch.map(m => m.content).join('\n\n---\n\n');
-        const batchedIds = batch.map(m => m.id);
         const first = batch[0];
         ctx.postUserMessage(
             conversationId,
@@ -561,7 +566,8 @@ function drainPendingMessagesNow(ctx: QaapAgentConversationStoreContext, convers
             undefined,
             {
                 clientMessageId: first.clientMessageId,
-                batchedFromMessageIds: batchedIds,
+                batchedFromMessageIds: drainedMessageIds,
+                ...(drainedClientMessageIds.length > 0 ? { batchedFromClientMessageIds: drainedClientMessageIds } : {}),
                 pluginIds: [...new Set(batch.flatMap(message => message.pluginIds ?? []))],
                 ...mergedQueuedAttachments(batch),
             },
@@ -679,6 +685,10 @@ export function maybeDrainAtToolRoundBoundaryExtracted(ctx: QaapAgentConversatio
         ctx.drainTimers.delete(conversationId);
     }
     const first = batch[0];
+    const drainedMessageIds = batch.map((message: QaapPendingUserMessage) => message.id);
+    const drainedClientMessageIds = batch
+        .map((message: QaapPendingUserMessage) => message.clientMessageId)
+        .filter((clientId): clientId is string => typeof clientId === 'string' && clientId.length > 0);
     const userMessage: QaapAgentMessage = {
         id: batch.length === 1 ? first.id : randomUUID(),
         role: 'user',
@@ -688,7 +698,8 @@ export function maybeDrainAtToolRoundBoundaryExtracted(ctx: QaapAgentConversatio
         ...(first.clientMessageId ? { clientMessageId: first.clientMessageId } : {}),
         ...(first.turnAgentId ? { turnAgentId: first.turnAgentId } : {}),
         ...(first.turnAgentModel ? { turnAgentModel: first.turnAgentModel } : {}),
-        ...(batch.length > 1 ? { batchedFromMessageIds: batch.map((message: QaapPendingUserMessage) => message.id) } : {}),
+        ...(batch.length > 1 ? { batchedFromMessageIds: drainedMessageIds } : {}),
+        ...(batch.length > 1 && drainedClientMessageIds.length > 0 ? { batchedFromClientMessageIds: drainedClientMessageIds } : {}),
     };
     const next: QaapAgentConversation = {
         ...conv,
@@ -702,6 +713,8 @@ export function maybeDrainAtToolRoundBoundaryExtracted(ctx: QaapAgentConversatio
         conversationId,
         cwd: conv.cwd,
         drainedCount: batch.length,
+        drainedMessageIds,
+        ...(drainedClientMessageIds.length > 0 ? { drainedClientMessageIds } : {}),
     });
     ctx.fire({ type: 'message', conversationId, cwd: next.cwd, message: userMessage });
     ctx.fire({ type: 'updated', conversation: toConversationSummary(next) });
@@ -788,7 +801,10 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
         // A queued submission is accepted before it becomes a transcript message. Include the
         // pending queue in the idempotency check so a retry cannot enqueue the same follow-up twice.
         const alreadyAccepted = conv.messages.some(message =>
-            message.role === 'user' && message.clientMessageId === internal.clientMessageId
+            message.role === 'user' && (
+                message.clientMessageId === internal.clientMessageId
+                || message.batchedFromClientMessageIds?.includes(internal.clientMessageId!)
+            )
         ) || (conv.pendingUserMessages ?? []).some(message =>
             message.clientMessageId === internal.clientMessageId
         );
@@ -959,6 +975,7 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
             visualRepairSourceAgentMessageId: internal.visualRepair.sourceAgentMessageId,
         } : {}),
         ...(internal?.batchedFromMessageIds ? { batchedFromMessageIds: internal.batchedFromMessageIds } : {}),
+        ...(internal?.batchedFromClientMessageIds?.length ? { batchedFromClientMessageIds: internal.batchedFromClientMessageIds } : {}),
         ...(internal?.goalLoopIteration ? { goalLoopIteration: internal.goalLoopIteration } : {}),
         ...(internal?.pullRequestWake ? { pullRequestWake: internal.pullRequestWake } : {}),
         ...(internal?.interactiveQuestions ? { sentByPerson: true } : {}),

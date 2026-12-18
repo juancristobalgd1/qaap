@@ -35,13 +35,15 @@ export function canApplySseMessageDelta(
         }
         return !!message.content?.trim();
     }
+    if (message.role === 'user') {
+        // A brand-new user message can start a turn directly from `idle` (e.g. drained queue
+        // batch, PR autofix wake, goal-loop iteration, or another browser tab).
+        return !!message.content?.trim();
+    }
     if (conv.status !== 'streaming') {
         return false;
     }
-    if (message.role === 'agent') {
-        return !!message.segments?.length || !!message.traceEvents?.length || !!message.content?.trim();
-    }
-    return !!message.content?.trim();
+    return !!message.segments?.length || !!message.traceEvents?.length || !!message.content?.trim();
 }
 
 /** Apply summary fields from an SSE `updated` event without refetching messages. */
@@ -195,6 +197,8 @@ export function applyConversationMessageDelta(
             && entry.id.startsWith('pending-user-')
             && (
                 entry.id === message.clientMessageId
+                || (!!message.clientMessageId && entry.clientMessageId === message.clientMessageId)
+                || (entry.id.startsWith('pending-user-dispatch-') && (entry.content ?? '') === (message.content ?? ''))
                 || (!message.clientMessageId && (entry.content ?? '') === (message.content ?? ''))
             )
         ) {
@@ -254,10 +258,33 @@ export function applyConversationMessageDelta(
             messages = conv.messages.concat(message);
         }
     }
+    let pendingUserMessages = conv.pendingUserMessages;
+    if (message.role === 'user' && pendingUserMessages?.length) {
+        const deliveredIds = new Set<string>([message.id]);
+        if (message.clientMessageId) {
+            deliveredIds.add(message.clientMessageId);
+        }
+        for (const batchedId of message.batchedFromMessageIds ?? []) {
+            deliveredIds.add(batchedId);
+        }
+        for (const batchedClientId of message.batchedFromClientMessageIds ?? []) {
+            deliveredIds.add(batchedClientId);
+        }
+        const remaining = pendingUserMessages.filter(item =>
+            !deliveredIds.has(item.id) && !(item.clientMessageId && deliveredIds.has(item.clientMessageId))
+        );
+        if (remaining.length !== pendingUserMessages.length) {
+            pendingUserMessages = remaining.length > 0 ? remaining : undefined;
+        }
+    }
+    const nextStatus = conv.status === 'streaming'
+        ? 'streaming'
+        : (index < 0 && message.role === 'user' ? 'streaming' : conv.status);
     return {
         ...conv,
         messages,
-        status: conv.status === 'streaming' ? 'streaming' : conv.status,
+        pendingUserMessages,
+        status: nextStatus,
         updatedAt,
     };
 }

@@ -254,6 +254,10 @@ export interface QaapAgentMessageDTO {
     readonly visualRepairProposedAt?: number;
     /** Correlates a persisted user row with the client-only optimistic row it confirms. */
     readonly clientMessageId?: string;
+    /** IDs of pending messages merged into this batched user turn. */
+    readonly batchedFromMessageIds?: readonly string[];
+    /** Client correlation IDs of pending messages merged into this batched user turn. */
+    readonly batchedFromClientMessageIds?: readonly string[];
     /** Structured Codex/Cursor-style execution trace. Preferred over parsing content. */
     readonly traceEvents?: QaapTranscriptTraceEventDTO[];
     /** Legacy transport shape retained for existing VPS agents. Prefer traceEvents for new providers. */
@@ -564,7 +568,8 @@ export function preferQaapConversationSummary(
     }
     if ((current.status === 'idle' || current.status === 'settled')
         && next.status === 'streaming'
-        && current.updatedAt >= next.updatedAt) {
+        && current.updatedAt >= next.updatedAt
+        && next.messageCount <= current.messageCount) {
         return current;
     }
     if (current.status === 'failed' && next.status === 'streaming') {

@@ -198,4 +198,102 @@ describe('MobileProjectsTranscriptComposerUi catalog refresh', () => {
         await ui.ensureComposerAgentCatalog(project);
         expect(loads).to.have.length(5);
     });
+
+    it('keeps a reopened Codex conversation on Codex and its model instead of falling back to OpenCode', async () => {
+        const codexModel = { provider: 'openai' as const, vendor: 'codex', modelId: 'gpt-6.3-astra' };
+        const bigPickle = { provider: 'openai' as const, vendor: 'opencode', modelId: 'opencode/big-pickle' };
+        const codexSummary = {
+            ...buildAgentsHubIdleConversationSummary('/workspace/project'),
+            id: 'conv-codex',
+            agentId: 'codex',
+            agentModel: codexModel,
+        };
+        const remounts = { count: 0 };
+        const host = {
+            transcriptComposerPinnedAgentId: undefined as string | undefined,
+            transcriptComposerAgentModel: undefined as { provider: string; vendor: string; modelId: string } | undefined,
+            transcriptComposerPrefsConvId: undefined as string | undefined,
+            transcriptComposerBackendAgents: [] as QaapAgentTaskAgentOption[],
+            transcriptComposerSummary: codexSummary as QaapAgentConversationSummaryDTO | undefined,
+            preparedCwdByProjectId: new Map<string, string>(),
+            projectsService: { getProjectCwd: () => '/workspace/project' },
+            loadBackendAgentSnapshot: async () => ({
+                agents: [
+                    { id: 'opencode', label: 'OpenCode', available: true, connectionState: 'connected' as const },
+                    { id: 'codex', label: 'Codex', available: true, connectionState: 'connected' as const },
+                ],
+                qaiqModels: [],
+                defaultAgent: 'opencode',
+            }),
+            activeTasks: { start: () => undefined, getAgents: () => [] },
+            stickyComposerAgentsUi: {
+                getComposerAgentPickerAgents: (agents: QaapAgentTaskAgentOption[]) => agents,
+                filterSelectableComposerAgents: (agents: QaapAgentTaskAgentOption[]) => agents.filter(a => a.available),
+                reconcileStickyComposerPinnedAgent: (pinned: string | undefined, _a: unknown, def: string | undefined) => pinned ?? def,
+                ensureStickyComposerAgentSelection: async () => ({ agentId: 'opencode', model: bigPickle }),
+                ensureStickyComposerAgentModel: async () => undefined,
+                waitForSelectableActiveTaskAgents: async () => undefined,
+            },
+            transcriptStickyComposerUi: { remountTranscriptStickyComposer: () => { remounts.count++; } },
+        };
+        const ui = new MobileProjectsTranscriptComposerUi(host as unknown as MobileProjectsTranscriptComposerHost);
+
+        await ui.refreshTranscriptComposerAgents(project);
+
+        expect(host.transcriptComposerPinnedAgentId).to.equal('codex');
+        expect(host.transcriptComposerAgentModel).to.deep.equal(codexModel);
+        expect(remounts.count).to.equal(1);
+    });
+
+    it('does not clobber a newly opened conversation when a pre-switch idle catalog refresh resolves later', async () => {
+        const codexModel = { provider: 'openai' as const, vendor: 'codex', modelId: 'gpt-6.3-astra' };
+        const bigPickle = { provider: 'openai' as const, vendor: 'opencode', modelId: 'opencode/big-pickle' };
+        const idleSummary = buildAgentsHubIdleConversationSummary('/workspace/project');
+        const codexSummary = { ...idleSummary, id: 'conv-codex-2', agentId: 'codex', agentModel: codexModel };
+        let releaseSelection!: (value: { agentId: string; model: typeof bigPickle }) => void;
+        const host = {
+            transcriptComposerPinnedAgentId: undefined as string | undefined,
+            transcriptComposerAgentModel: undefined as { provider: string; vendor: string; modelId: string } | undefined,
+            transcriptComposerPrefsConvId: undefined as string | undefined,
+            transcriptComposerBackendAgents: [] as QaapAgentTaskAgentOption[],
+            transcriptComposerSummary: idleSummary as QaapAgentConversationSummaryDTO | undefined,
+            preparedCwdByProjectId: new Map<string, string>(),
+            projectsService: { getProjectCwd: () => '/workspace/project' },
+            loadBackendAgentSnapshot: async () => ({
+                agents: [
+                    { id: 'opencode', label: 'OpenCode', available: true, connectionState: 'connected' as const },
+                    { id: 'codex', label: 'Codex', available: true, connectionState: 'connected' as const },
+                ],
+                qaiqModels: [],
+                defaultAgent: 'opencode',
+            }),
+            activeTasks: { start: () => undefined, getAgents: () => [] },
+            stickyComposerAgentsUi: {
+                getComposerAgentPickerAgents: (agents: QaapAgentTaskAgentOption[]) => agents,
+                filterSelectableComposerAgents: (agents: QaapAgentTaskAgentOption[]) => agents.filter(a => a.available),
+                reconcileStickyComposerPinnedAgent: (pinned: string | undefined, _a: unknown, def: string | undefined) => pinned ?? def,
+                ensureStickyComposerAgentSelection: () => new Promise<{ agentId: string; model: typeof bigPickle }>(resolve => {
+                    releaseSelection = resolve;
+                }),
+                waitForSelectableActiveTaskAgents: async () => undefined,
+            },
+            transcriptStickyComposerUi: { remountTranscriptStickyComposer: () => undefined },
+        };
+        const ui = new MobileProjectsTranscriptComposerUi(host as unknown as MobileProjectsTranscriptComposerHost);
+
+        const pendingRefresh = ui.refreshTranscriptComposerAgents(project);
+        // Wait until ensureStickyComposerAgentSelection is awaiting.
+        await waitUntil(() => typeof releaseSelection === 'function');
+        // User opens a Codex conversation while the idle catalog selection is still in flight.
+        host.transcriptComposerSummary = codexSummary;
+        host.transcriptComposerPrefsConvId = codexSummary.id;
+        host.transcriptComposerPinnedAgentId = 'codex';
+        host.transcriptComposerAgentModel = codexModel;
+
+        releaseSelection({ agentId: 'opencode', model: bigPickle });
+        await pendingRefresh;
+
+        expect(host.transcriptComposerPinnedAgentId).to.equal('codex');
+        expect(host.transcriptComposerAgentModel).to.deep.equal(codexModel);
+    });
 });

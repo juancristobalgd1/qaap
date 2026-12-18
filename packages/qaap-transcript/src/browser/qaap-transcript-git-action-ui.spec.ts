@@ -36,10 +36,22 @@ describe('transcript git action card', () => {
         expect(pill.getAttribute('aria-label')).to.contain(reason);
     });
 
-    it('keeps the plain label while running or done', () => {
+    it('keeps the plain label while running', () => {
         const running: HTMLElement = createTranscriptGitActionCard({ action: 'commit-push', label: 'Commit & Push', status: 'running' });
         expect(running.querySelector('.theia-mobile-agent-transcript-git-action-label')?.textContent).to.equal('Commit & Push');
-        expect(running.querySelector('.theia-mobile-agent-transcript-git-action-error')).to.equal(null);
+        expect(running.querySelectorAll('.theia-mobile-agent-transcript-git-action-error')).to.have.length(0);
+    });
+
+    it('preserves the commit hash and message on a completed card without a stale error', () => {
+        const done = parseComposerGitActionDisplayMarker(createComposerGitActionDisplayMarker({
+            action: 'commit-push', label: 'Commit & Push', status: 'completed', error: 'stale',
+            commitHash: 'abc1234', commitMessage: 'Update the board',
+        }));
+        const card: HTMLElement = createTranscriptGitActionCard(done);
+        expect(card.querySelector('.theia-mobile-agent-transcript-git-action-hash')?.textContent).to.equal('abc1234');
+        expect(card.querySelector('.theia-mobile-agent-transcript-git-action-message')?.textContent).to.equal('Update the board');
+        expect(card.querySelectorAll('.theia-mobile-agent-transcript-git-action-error')).to.have.length(0);
+        expect(card.querySelector('[role="status"]')?.getAttribute('aria-label')).to.contain('abc1234, Update the board');
     });
 
     it('round-trips the failure reason through the transcript marker, only for failed actions', () => {

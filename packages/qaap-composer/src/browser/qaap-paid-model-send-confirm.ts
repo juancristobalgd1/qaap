@@ -33,15 +33,23 @@ function paidSendStorageKey(cwd: string): string {
     return `${PAID_SEND_CONFIRMED_STORAGE_PREFIX}.${hashString(cwd)}`;
 }
 
-/** True when the owner already confirmed paid sends for this project in this browser session. */
+/** True when the owner already confirmed paid sends for this project (persisted across tabs/restarts). */
 export function hasConfirmedPaidSendForProject(cwd: string | undefined): boolean {
     if (!cwd) {
         return false;
     }
+    const key = paidSendStorageKey(cwd);
     try {
-        return window.sessionStorage.getItem(paidSendStorageKey(cwd)) === 'true';
+        if (window.sessionStorage.getItem(key) === 'true') {
+            return true;
+        }
     } catch {
-        // sessionStorage can be blocked: then the user is asked again, which is the safe direction.
+        /* sessionStorage unavailable — still check localStorage */
+    }
+    try {
+        return window.localStorage.getItem(key) === 'true';
+    } catch {
+        // Storage can be blocked: then the user is asked again, which is the safe direction.
         return false;
     }
 }
@@ -50,10 +58,16 @@ function rememberPaidSendForProject(cwd: string | undefined): void {
     if (!cwd) {
         return;
     }
+    const key = paidSendStorageKey(cwd);
     try {
-        window.sessionStorage.setItem(paidSendStorageKey(cwd), 'true');
+        window.sessionStorage.setItem(key, 'true');
     } catch {
-        /* sessionStorage unavailable: the next send asks again */
+        /* sessionStorage unavailable */
+    }
+    try {
+        window.localStorage.setItem(key, 'true');
+    } catch {
+        /* localStorage unavailable: sessionStorage still covers this tab */
     }
 }
 

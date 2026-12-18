@@ -3,7 +3,7 @@ import { FileUri } from '@theia/core/lib/common/file-uri';
 // Extracted from mobile-projects-sessions-sidebar-ui.ts
 
 import type { SessionsSidebarConversationEntry } from './mobile-projects-sessions-sidebar-ui';
-import { mergeConversationCwdProjects, worktreeSourceCwdOf } from './mobile-projects-sessions-sidebar-conversation-projects';
+import { conversationWorktreeSourceCwd, mergeConversationCwdProjects, worktreeSourceCwdOf } from './mobile-projects-sessions-sidebar-conversation-projects';
 import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import { MobileWorkHubSessionsSidebar, isDesktopSessionsSidebarLayout } from './mobile-work-hub-sessions-sidebar';
@@ -99,7 +99,23 @@ export function mergeSessionsSidebarProjectsExtracted(ctx: MobileProjectsSession
         || qaapProjectCloneIdentities(project).some(identity => currentIdentities.includes(identity)))) {
         return [...projects];
     }
-    return [current, ...projects];
+    const currentKey = currentUri?.toLowerCase().replace(/\/+$/, '');
+    const foldsWorktrees = !!currentKey && summaries.some(summary => {
+        const source = conversationWorktreeSourceCwd(summary);
+        return !!source && FileUri.create(source).toString().toLowerCase().replace(/\/+$/, '') === currentKey;
+    });
+    if (!foldsWorktrees) {
+        return [current, ...projects];
+    }
+    // The open workspace can be the only card of a repository whose remaining threads all run in task worktrees
+    // (the rest merged or deleted): the merge above saw no source card and gave each worktree a `<project>_<n>`
+    // card. Merge again with the current card in place so those worktree cards fold back under it.
+    return mergeConversationCwdProjects(
+        [current, ...projects],
+        summaries,
+        (projectId, uri) => projectsService.isProjectRemovalPending?.(projectId, uri) === true,
+        removedProjects,
+    );
 }
 
 export function seedSessionsSidebarProjectsForPaintExtracted(ctx: MobileProjectsSessionsSidebarUiContext): void {

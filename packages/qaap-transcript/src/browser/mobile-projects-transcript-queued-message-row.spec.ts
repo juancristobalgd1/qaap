@@ -78,6 +78,28 @@ describe('mobile-projects-transcript-queued-message-row', () => {
         expect(createTranscriptQueuedMessageRowsExtracted(createCtx([]), unrelated)).to.have.length(1);
     });
 
+    it('drops every queued row covered by a batched user message (batchedFromMessageIds and batchedFromClientMessageIds)', () => {
+        const queued1 = { id: 'q-1', content: 'SUMA Z-37', createdAt: 1, clientMessageId: 'cm-1' } as QaapPendingUserMessageDTO;
+        const queued2 = { id: 'q-2', content: 'SUMA A-08', createdAt: 2, clientMessageId: 'cm-2' } as QaapPendingUserMessageDTO;
+        const queued3 = { id: 'local-queue-2-r92', content: 'SUMA R-92', createdAt: 3, clientMessageId: 'cm-3' } as QaapPendingUserMessageDTO;
+        const queued4 = { id: 'q-4', content: 'STILL QUEUED', createdAt: 4, clientMessageId: 'cm-4' } as QaapPendingUserMessageDTO;
+        const withBatch = {
+            id: 'conv-batch',
+            pendingUserMessages: [queued1, queued2, queued3, queued4],
+            messages: [{
+                id: 'msg-batch',
+                role: 'user',
+                content: 'SUMA Z-37\n\n---\n\nSUMA A-08\n\n---\n\nSUMA R-92',
+                clientMessageId: 'cm-1',
+                batchedFromMessageIds: ['q-1', 'q-2', 'q-3'],
+                batchedFromClientMessageIds: ['cm-1', 'cm-2', 'cm-3'],
+            }],
+        } as unknown as QaapAgentConversationDTO;
+        const rows = createTranscriptQueuedMessageRowsExtracted(createCtx([]), withBatch);
+        expect(rows).to.have.length(1);
+        expect(rows[0].textContent).to.contain('STILL QUEUED');
+    });
+
     it('routes Send now and Edit to the queued message action at once', () => {
         const actions: [string, QaapPendingUserMessageDTO, QaapQueuedMessageAction][] = [];
         const [row] = createTranscriptQueuedMessageRowsExtracted(createCtx(actions), conv);

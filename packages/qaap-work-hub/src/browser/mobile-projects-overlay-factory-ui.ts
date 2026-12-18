@@ -57,6 +57,8 @@ export interface MobileProjectsOverlayFactoryHost {
     selectHubLandingView(view: import('@theia/qaap-shared-core/lib/browser/mobile-projects-types').MobileProjectsHubView): void;
     toggleConversationAutoApproveById(conversationId: string): Promise<void>;
     renderList(): void;
+    conversations?: Pick<import('@theia/qaap-shared-core/lib/browser/mobile-projects-conversations').MobileProjectsConversations, 'removeSnapshot'>;
+    transcriptSheetUi?: Pick<import('./mobile-projects-transcript-sheet-ui').MobileProjectsTranscriptSheetUi, 'closeTranscriptSheet'>;
     projectRowsUi: import('./mobile-projects-project-rows-ui').MobileProjectsProjectRowsUi;
 }
 
@@ -75,6 +77,13 @@ export class MobileProjectsOverlayFactoryUi {
                 if (this.host.visible) {
                     void this.host.applyActiveTasksRefresh();
                 }
+            },
+            onWorktreeConversationClosed: summary => {
+                this.host.conversations?.removeSnapshot(summary.id, summary.cwd, summary.source);
+                if (this.host.transcriptLastConv?.id === summary.id) {
+                    this.host.transcriptSheetUi?.closeTranscriptSheet();
+                }
+                this.host.renderList();
             },
             onOpenSessionsSidebar: () => this.host.openWorkHubSessionsSidebar(),
             buildVariantTaskRow: (project, summary, activeInfo, parentIds, options) => {

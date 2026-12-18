@@ -526,12 +526,16 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
                 nextBaseCommit = await this.readHeadCommit(root);
             }
             const stat = await this.readLastCommitStat(root);
+            const commitHash = (await this.git(root, ['rev-parse', '--short', 'HEAD']).catch(() => '')).trim() || undefined;
+            const commitMessage = message.split(/\r?\n/, 1)[0]?.trim() || undefined;
             const pushedTo = this.shouldPush(action) ? await this.pushCurrentBranch(root, this.auth.authenticate(req), action) : undefined;
             res.json({
                 ok: true,
                 action,
                 branch: branchName ?? await this.readCurrentBranch(root),
                 stat,
+                ...(commitHash ? { commitHash } : {}),
+                ...(commitMessage ? { commitMessage } : {}),
                 ...(pushedTo ? { pushedTo } : {}),
                 ...(indexWarning ? { warning: indexWarning } : {}),
                 ...(nextBaseCommit ? { baseCommit: nextBaseCommit } : {}),

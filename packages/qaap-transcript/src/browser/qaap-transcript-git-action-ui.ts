@@ -9,6 +9,8 @@ import type { ComposerGitActionDisplayMetadata } from '@theia/qaap-shared-core/l
 export function createTranscriptGitActionCard(metadata: ComposerGitActionDisplayMetadata): HTMLElement {
     const card = document.createElement('div');
     card.className = 'theia-mobile-agent-transcript-git-action-card';
+    card.classList.toggle('theia-mod-failed', metadata.status === 'failed');
+    card.classList.toggle('theia-mod-running', metadata.status === 'running');
 
     const statsRow = buildTranscriptGitActionStats(metadata);
     if (statsRow) {
@@ -91,8 +93,9 @@ export function createTranscriptGitActionPill(metadata: ComposerGitActionDisplay
     pill.setAttribute('role', 'status');
     pill.setAttribute('aria-label', buildTranscriptGitActionAriaLabel(metadata));
 
+    const isCommitOnly = metadata.action === 'commit' || metadata.action === 'create-branch-commit';
     const icon = document.createElement('span');
-    icon.className = 'codicon codicon-repo-push theia-mobile-agent-transcript-git-action-icon';
+    icon.className = `codicon ${isCommitOnly ? 'codicon-git-commit' : 'codicon-repo-push'} theia-mobile-agent-transcript-git-action-icon`;
     icon.setAttribute('aria-hidden', 'true');
 
     const label = document.createElement('span');
@@ -109,6 +112,25 @@ export function createTranscriptGitActionPill(metadata: ComposerGitActionDisplay
         reason.textContent = metadata.error;
         pill.append(reason);
     }
+
+    if (metadata.status === 'completed') {
+        const hash = metadata.commitHash?.trim();
+        const message = metadata.commitMessage?.trim();
+        if (hash) {
+            const hashEl = document.createElement('code');
+            hashEl.className = 'theia-mobile-agent-transcript-git-action-hash';
+            hashEl.textContent = hash;
+            pill.append(hashEl);
+        }
+        if (message) {
+            const msgEl = document.createElement('span');
+            msgEl.className = 'theia-mobile-agent-transcript-git-action-message';
+            msgEl.textContent = message;
+            msgEl.title = message;
+            pill.append(msgEl);
+        }
+    }
+
     return pill;
 }
 
@@ -118,6 +140,15 @@ function buildTranscriptGitActionAriaLabel(metadata: ComposerGitActionDisplayMet
         : metadata.label];
     if (metadata.status === 'failed' && metadata.error) {
         parts.push(metadata.error);
+    } else if (metadata.status === 'completed') {
+        const hash = metadata.commitHash?.trim();
+        const message = metadata.commitMessage?.trim();
+        if (hash) {
+            parts.push(hash);
+        }
+        if (message) {
+            parts.push(message);
+        }
     }
     const branch = metadata.branch?.trim();
     if (branch) {

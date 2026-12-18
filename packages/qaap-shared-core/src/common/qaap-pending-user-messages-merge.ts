@@ -5,8 +5,57 @@
 // *****************************************************************************
 
 import type { TranscriptFollowUpEntry } from '@theia/qaap-transcript-overlay/lib/common/qaap-transcript-follow-up-queue';
-import type { QaapAgentConversationDTO, QaapAgentConversationSummaryDTO, QaapPendingUserMessageDTO } from './qaap-agent-conversation-client';
+import type {
+    QaapAgentConversationDTO,
+    QaapAgentConversationSummaryDTO,
+    QaapAgentMessageDTO,
+    QaapPendingUserMessageDTO,
+} from './qaap-agent-conversation-client';
 import type { QaapTranscriptUserImagePreview } from './qaap-transcript-user-image-preview';
+
+/**
+ * Collect every identifier (server message id, client correlation id, and batched source ids)
+ * of user messages already present in a conversation transcript.
+ */
+export function collectDeliveredUserMessageIds(
+    messages: readonly Pick<QaapAgentMessageDTO, 'role' | 'id' | 'clientMessageId' | 'batchedFromMessageIds' | 'batchedFromClientMessageIds'>[] | undefined,
+): Set<string> {
+    const delivered = new Set<string>();
+    for (const message of messages ?? []) {
+        if (message.role !== 'user') {
+            continue;
+        }
+        delivered.add(message.id);
+        if (message.clientMessageId) {
+            delivered.add(message.clientMessageId);
+        }
+        for (const id of message.batchedFromMessageIds ?? []) {
+            delivered.add(id);
+        }
+        for (const id of message.batchedFromClientMessageIds ?? []) {
+            delivered.add(id);
+        }
+    }
+    return delivered;
+}
+
+/** Whether a pending queue row has already been delivered into the transcript. */
+export function isPendingUserMessageDelivered(
+    pending: Pick<QaapPendingUserMessageDTO, 'id' | 'clientMessageId'>,
+    deliveredIds: ReadonlySet<string>,
+): boolean {
+    return deliveredIds.has(pending.id)
+        || (!!pending.clientMessageId && deliveredIds.has(pending.clientMessageId));
+}
+
+/** Whether a local composer-queue entry has already been delivered into the transcript. */
+export function isLocalFollowUpEntryDelivered(
+    entry: Pick<TranscriptFollowUpEntry, 'serverPendingId' | 'clientMessageId'>,
+    deliveredIds: ReadonlySet<string>,
+): boolean {
+    return (!!entry.serverPendingId && deliveredIds.has(entry.serverPendingId))
+        || (!!entry.clientMessageId && deliveredIds.has(entry.clientMessageId));
+}
 
 /**
  * A queued message as the transcript paints it. Local composer-queue rows carry their attachment
@@ -48,12 +97,22 @@ export function resolveQueuedFollowUpBaseConversation(
 export function mergePendingUserMessagesWithLocalQueue(
     serverPending: readonly QaapPendingUserMessageDTO[] | undefined,
     localQueue: readonly TranscriptFollowUpEntry[],
+    sentMessages?: readonly Pick<QaapAgentMessageDTO, 'role' | 'id' | 'clientMessageId' | 'batchedFromMessageIds' | 'batchedFromClientMessageIds'>[],
 ): QaapQueuedPendingUserMessage[] {
-    const merged: QaapQueuedPendingUserMessage[] = [...(serverPending ?? [])];
+    const deliveredIds = sentMessages?.length ? collectDeliveredUserMessageIds(sentMessages) : undefined;
+    const merged: QaapQueuedPendingUserMessage[] = (serverPending ?? []).filter(item =>
+        !deliveredIds || !isPendingUserMessageDelivered(item, deliveredIds)
+    );
     const localDrafts = new Set(localQueue.map(entry => entry.draft));
 
     for (const [index, entry] of localQueue.entries()) {
+        if (deliveredIds && isLocalFollowUpEntryDelivered(entry, deliveredIds)) {
+            continue;
+        }
         if (entry.serverPendingId && merged.some(item => item.id === entry.serverPendingId)) {
+            continue;
+        }
+        if (entry.clientMessageId && merged.some(item => item.clientMessageId === entry.clientMessageId || item.id === entry.clientMessageId)) {
             continue;
         }
         if (merged.some(item => item.content === entry.draft)) {
@@ -64,7 +123,7 @@ export function mergePendingUserMessagesWithLocalQueue(
             content: entry.draft,
             createdAt: Date.now(),
             turnAgentId: entry.selectedAgentId,
-            clientMessageId: entry.serverPendingId,
+            clientMessageId: entry.clientMessageId ?? entry.serverPendingId,
             optimisticImagePreviews: entry.imagePreviews,
         });
     }
