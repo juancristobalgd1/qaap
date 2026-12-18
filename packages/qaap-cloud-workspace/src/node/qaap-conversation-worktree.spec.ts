@@ -799,7 +799,7 @@ describe('QaapConversationWorktreeService restoreWorktree & removeCleanWorktreeA
         expect(await service.restoreWorktree({ ...input, startPoint: '--output=/tmp/qaap-not-a-file' })).to.equal('unavailable');
         expect(await service.restoreWorktree({ ...input, startPoint: pinnedSha })).to.equal('restored');
         expect(git(created.worktreePath, 'rev-parse', 'HEAD').trim()).to.equal(pinnedSha);
-        expect(fs.readFileSync(path.join(created.worktreePath, 'pinned.txt'), 'utf8')).to.equal('pinned\n');
+        expect(fs.readFileSync(path.join(created.worktreePath, 'pinned.txt'), 'utf8').replace(/\r\n/g, '\n')).to.equal('pinned\n');
     });
 
     it('removes a clean worktree only when local HEAD is included in mergedHeadSha and preserves dirty or ahead trees', async () => {
