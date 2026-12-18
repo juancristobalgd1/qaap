@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import { buildBackgroundJobResumePrompt } from '@theia/qaap-shared-core/lib/common/qaap-agent-background-job';
 import { parseQaapPreviewLaunchConfigJson } from '@theia/qaap-shared-core/lib/common/qaap-preview-launch-plan';
 import {
     appendAgentDefaultWorkflowToPrompt,
@@ -404,6 +405,17 @@ describe('reply language pin', () => {
         expect(instructions.trimEnd().endsWith(buildAgentReplyLanguagePromptLine('es'))).to.equal(true);
         expect(instructions).to.include('Respond ONLY in Spanish; do not mix languages');
         expect(request).to.equal('arregla el bug de la pantalla de login');
+    });
+
+    it('pins the language of the quoted user request on a background-job resume, never the English of the resume itself', () => {
+        const entries = [{ id: 'bg-1', command: 'npm run build', outcome: 'exit 0', duration: '2 min', logTail: 'Build finished successfully' }];
+        const spanish = buildBackgroundJobResumePrompt(entries, { userRequest: 'cuando termine el build, ejecuta los tests y dime qué ha pasado' });
+        expect(appendAgentDefaultWorkflowToPrompt(spanish, 'claude-code', { userQuery: spanish }).split('\n\n---\n\n')[0])
+            .to.include('Respond ONLY in Spanish');
+        const unquoted = buildBackgroundJobResumePrompt(entries);
+        const instructions = appendAgentDefaultWorkflowToPrompt(unquoted, 'claude-code', { userQuery: unquoted }).split('\n\n---\n\n')[0];
+        expect(instructions).not.to.include('Respond ONLY in English');
+        expect(instructions).not.to.include('Respond ONLY in Spanish');
     });
 
     it('pins English for English requests and nothing for ambiguous ones', () => {

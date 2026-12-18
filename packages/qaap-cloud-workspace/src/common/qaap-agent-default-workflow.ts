@@ -12,6 +12,7 @@ import {
     buildAgentDirectExecutionPromptBlock,
     SUBAGENT_POLICY_MARKER,
 } from './qaap-agent-subagent-policy';
+import { backgroundJobResumeLanguageSource } from '@theia/qaap-shared-core/lib/common/qaap-agent-background-job';
 import { QAAP_AGENT_WATCH_PR_MARKER } from '@theia/qaap-shared-core/lib/common/qaap-pull-request-watch';
 import type { QaapAgentColdToolAccess } from './qaap-agent-tool-plan';
 
@@ -765,7 +766,8 @@ export function appendAgentDefaultWorkflowToPrompt(
     }
     // The instruction blocks above are English; without an explicit pin the model tends to drift
     // into a mix of languages when the request is Spanish.
-    const replyLanguage = detectAgentReplyLanguage(options.userQuery ?? prompt);
+    // A background-job resume is Qaap's English text: the language is the one of the user's request it quotes.
+    const replyLanguage = detectAgentReplyLanguage(backgroundJobResumeLanguageSource(options.userQuery ?? prompt));
     if (replyLanguage) {
         blocks.push(buildAgentReplyLanguagePromptLine(replyLanguage));
     }

@@ -5,6 +5,7 @@
 
 import { expect } from 'chai';
 import {
+    backgroundJobResumeLanguageSource,
     buildBackgroundJobResumePrompt,
     describeBackgroundJobOutcome,
     excerptBackgroundJobUserRequest,
@@ -26,6 +27,15 @@ const job = (id: string, state: QaapAgentBackgroundJob['state']): QaapAgentBackg
 });
 
 describe('qaap-agent-background-job', () => {
+    it('takes the language source of a resume prompt from the user request it quotes', () => {
+        const entries = [{ id: 'bg-1', command: 'make', outcome: 'exit 0', duration: '1 min', logTail: '' }];
+        expect(backgroundJobResumeLanguageSource(buildBackgroundJobResumePrompt(entries, { userRequest: 'lanza el build' })))
+            .to.equal('"lanza el build"');
+        expect(backgroundJobResumeLanguageSource(buildBackgroundJobResumePrompt(entries))).to.equal(undefined);
+        expect(backgroundJobResumeLanguageSource('arregla el login')).to.equal('arregla el login');
+        expect(backgroundJobResumeLanguageSource(undefined)).to.equal(undefined);
+    });
+
     it('summarizes only the running jobs, omitting the field when none run', () => {
         expect(summarizeRunningBackgroundJobs([job('bg-1', 'succeeded'), job('bg-2', 'running')])?.map(j => j.id)).to.deep.equal(['bg-2']);
         expect(summarizeRunningBackgroundJobs([job('bg-1', 'failed')])).to.equal(undefined);

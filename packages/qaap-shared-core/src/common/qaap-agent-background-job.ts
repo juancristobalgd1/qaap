@@ -211,10 +211,24 @@ export function buildBackgroundJobResumePrompt(
                 .map(job => `${job.id} (${job.command.replace(/\s+/g, ' ')})`).join(', ')}`]
             : []),
         ...(userRequest !== undefined
-            ? [`The user's request, in their own words (answer in this language): "${userRequest}"`]
+            ? [`${RESUME_USER_REQUEST_PREFIX}"${userRequest}"`]
             : []),
         `${closing} ${language}`,
     ].join('\n\n');
+}
+
+const RESUME_USER_REQUEST_PREFIX = 'The user\'s request, in their own words (answer in this language): ';
+
+/**
+ * The language source of a turn's text: for a background-job resume prompt (written by Qaap, in English) the user's
+ * request it quotes, or `undefined` when it quotes none; any other text as is. Used to pin the reply language.
+ */
+export function backgroundJobResumeLanguageSource(text: string | undefined): string | undefined {
+    if (!isBackgroundJobResumePrompt(text)) {
+        return text;
+    }
+    const line = text!.split('\n').find(entry => entry.startsWith(RESUME_USER_REQUEST_PREFIX));
+    return line ? line.slice(RESUME_USER_REQUEST_PREFIX.length) : undefined;
 }
 
 /** True when a user-role message is a background-job resume prompt rather than something the user wrote. */
