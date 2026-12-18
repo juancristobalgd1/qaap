@@ -4,8 +4,14 @@
 // *****************************************************************************
 
 import { nls } from '@theia/core/lib/common/nls';
-import type { QaapAgentApprovalRequestDTO, QaapAgentQuestionAnswerDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-approval-client';
+import {
+    cancelAgentSecret,
+    submitAgentSecret,
+    type QaapAgentApprovalRequestDTO,
+    type QaapAgentQuestionAnswerDTO,
+} from '@theia/qaap-shared-core/lib/common/qaap-agent-approval-client';
 import { buildTranscriptQuestionCard } from './qaap-transcript-question-card-ui';
+import { getTranscriptSecretCard, pruneTranscriptSecretCards } from './qaap-transcript-secret-card-ui';
 import {
     buildTranscriptApprovalCard,
     resolveTranscriptApprovalArguments,
@@ -81,8 +87,12 @@ export function mountTranscriptPendingApprovalBar(
         readonly onApproveConversation?: () => void;
         /** `question` cards: send the answers; resolves to an error to show, or undefined when accepted. */
         readonly onAnswer?: (answers: QaapAgentQuestionAnswerDTO[]) => Promise<string | undefined>;
+        /** `secret` cards: called once the backend accepted the values, or the request expired or was cancelled. */
+        readonly onSecretSettled?: () => void;
     },
 ): void {
+    // Keep the secret card element of a still-listed approval (typed values live in it); the rest is rebuilt below.
+    pruneTranscriptSecretCards(new Set(pending ? [pending.id] : []));
     clearTranscriptPendingApprovalBar(composerHost);
     if (!pending || !composerHost) {
         return;
@@ -95,9 +105,22 @@ export function mountTranscriptPendingApprovalBar(
     const host = document.createElement('div');
     host.className = TRANSCRIPT_PENDING_APPROVAL_HOST_CLASS;
     const onAnswer = handlers.onAnswer;
-    host.append(pending.kind === 'question' && pending.questions?.length && onAnswer
-        // A question is answered, never "allowed": Allow would run the tool with no answers.
-        ? buildTranscriptQuestionCard(pending.questions, { onSubmit: onAnswer, onDismiss: handlers.onReject })
-        : buildTranscriptPendingApprovalBar(pending, handlers));
+    if (pending.kind === 'secret') {
+        // Explicit branch: a secret is provided or cancelled, never allowed or rejected. No card, no bar.
+        const secretCard = getTranscriptSecretCard(pending, {
+            submit: values => submitAgentSecret(pending.id, values),
+            cancel: () => cancelAgentSecret(pending.id),
+            ...(handlers.onSecretSettled ? { onSettled: handlers.onSecretSettled } : {}),
+        });
+        if (!secretCard) {
+            return;
+        }
+        host.append(secretCard);
+    } else {
+        host.append(pending.kind === 'question' && pending.questions?.length && onAnswer
+            // A question is answered, never "allowed": Allow would run the tool with no answers.
+            ? buildTranscriptQuestionCard(pending.questions, { onSubmit: onAnswer, onDismiss: handlers.onReject })
+            : buildTranscriptPendingApprovalBar(pending, handlers));
+    }
     column.insertBefore(host, column.firstChild);
 }

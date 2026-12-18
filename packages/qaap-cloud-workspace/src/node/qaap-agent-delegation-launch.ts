@@ -78,6 +78,8 @@ export const QAAP_PREVIEW_CLI_FILE = 'qaaq-preview.mjs';
 export const QAAP_TERMINAL_CLI_FILE = 'qaaq-terminal.mjs';
 export const QAAP_GIT_CLI_FILE = 'qaaq-git.mjs';
 export const QAAP_BG_CLI_FILE = 'qaaq-bg.mjs';
+/** The `qaaq-secret` CLI (private secret requests: `qaaq-secret exec --stdin|--file|--env REF -- cmd`). */
+export const QAAP_SECRET_CLI_FILE = 'qaaq-secret.mjs';
 
 /** Claude Code's per-tool-call timeout for MCP tools, in ms; set so the longest wait plus slack fits. */
 export const QAAP_DELEGATION_MCP_TOOL_TIMEOUT_MS = (QAAP_AGENT_DELEGATION_WAIT_MAX_SEC + 60) * 1000;
@@ -171,6 +173,16 @@ export const QAAP_AGENT_TERMINAL_GUIDANCE = [
 ].join(' ');
 
 /**
+ * Model-facing guidance for the `secret` toolset (`request_secret`, private secret requests). Not user-facing, so not localized.
+ */
+export const QAAP_AGENT_SECRET_GUIDANCE = [
+    'Secrets: never ask the user to paste a token, password, PIN, sudo password or pairing code in the chat. Call request_secret',
+    '(one field per value, a clear reason). Use the returned one-use refs only through `qaaq-secret exec` (--stdin for sudo:',
+    '`qaaq-secret exec --stdin REF -- sudo -S -p "" <cmd>`; --file NAME=REF; --env NAME=REF last). Try `sudo -n` first.',
+    'Never print, echo, log or save a secret value.',
+].join(' ');
+
+/**
  * Model-facing guidance for the `automations` toolset (attended human chat turns only). Not user-facing, so not localized.
  */
 export const QAAP_AGENT_AUTOMATIONS_GUIDANCE = [
@@ -209,6 +221,7 @@ export function buildQaapAgentMcpGuidance(
         ...(toolsets.includes('office') && hot('office') ? [QAAP_AGENT_OFFICE_GUIDANCE] : []),
         ...(toolsets.includes('terminal') && hot('terminal') && plan?.promptTerminalBlock !== true ? [QAAP_AGENT_TERMINAL_GUIDANCE] : []),
         ...(toolsets.includes('automations') && hot('automations') ? [QAAP_AGENT_AUTOMATIONS_GUIDANCE] : []),
+        ...(toolsets.includes('secret') ? [QAAP_AGENT_SECRET_GUIDANCE] : []),
         ...(toolsets.includes('user') && userMcpGuidance ? [userMcpGuidance] : []),
     ].join('\n\n');
 }
@@ -234,6 +247,10 @@ export function resolveQaapGitCliPath(): string {
 
 export function resolveQaapBgCliPath(): string {
     return resolveQaapCloudWorkspaceResource(QAAP_BG_CLI_FILE);
+}
+
+export function resolveQaapSecretCliPath(): string {
+    return resolveQaapCloudWorkspaceResource(QAAP_SECRET_CLI_FILE);
 }
 
 /** Credentials for a turn using the `qaaq-git` sealed push/PR CLI. */
@@ -364,6 +381,86 @@ export function applyQaapBgCli(
         return { binDir: wrapper.dir, tokenFile };
     } catch (error) {
         console.warn(`[qaap-bg] could not stage qaaq-bg CLI; the turn runs without it (${(error as NodeJS.ErrnoException)?.code ?? 'error'})`);
+        return undefined;
+    }
+}
+
+/** Credentials for a turn using the `qaaq-secret` CLI. */
+export interface QaapSecretCliWiring {
+    readonly url: string;
+    readonly token: string;
+}
+
+/** What {@link applyQaapSecretCli} staged: the wrapper's dir, the token file and the 0700 dir for `--file` deliveries. */
+export interface QaapSecretCliStaged {
+    readonly binDir: string;
+    readonly tokenFile: string;
+    readonly fileDir: string;
+}
+
+/**
+ * Stages the `qaaq-secret` CLI executable, its 0600 per-task token file (`consume` scope only) and a private 0700
+ * directory for `--file` deliveries (on host or below a sandbox's `sharedRoot`, like `qaaq-bg`). Wires `PATH`,
+ * `QAAP_VAULT_URL`, `QAAP_VAULT_TOKEN_FILE` and `QAAP_VAULT_FILE_DIR` on `env`. Every directory created is tracked
+ * under `taskId` so `releaseQaapDelegationMcpConfigFile(taskId)` removes it when the task ends.
+ */
+export function applyQaapSecretCli(
+    env: NodeJS.ProcessEnv,
+    taskId: string,
+    wiring: QaapSecretCliWiring,
+    owner: AgentPromptOwner | undefined,
+    sandbox?: Pick<QaapTaskSandbox, 'name' | 'sharedRoot'>,
+): QaapSecretCliStaged | undefined {
+    try {
+        let baseDir: string | undefined;
+        let nodeBin = process.execPath;
+        let electronRunAsNode = typeof process.versions.electron === 'string';
+        let scriptPath = resolveQaapSecretCliPath();
+        if (sandbox) {
+            if (!sandbox.sharedRoot) {
+                throw new Error(`The task sandbox ${sandbox.name} shares no directory with the backend.`);
+            }
+            baseDir = ensureQaapDelegationSandboxBase(sandbox.sharedRoot, owner);
+            sweepSandboxBaseThrottled(baseDir, owner);
+            const staged = writeAgentPromptFile(fs.readFileSync(scriptPath, 'utf8'), owner, {
+                fileName: QAAP_SECRET_CLI_FILE, dirPrefix: `${QAAP_DELEGATION_CONFIG_DIR_PREFIX}secret-cli-`, baseDir,
+            });
+            rememberConfigDir(taskId, staged.dir);
+            scriptPath = staged.file;
+            nodeBin = QAAP_DELEGATION_SANDBOX_NODE;
+            electronRunAsNode = false;
+        }
+        const tokenFile = writeQaapDelegationTokenFile(taskId, wiring.token, owner, baseDir);
+        // The directory `qaaq-secret` creates its per-run `--file` dirs in: private to the agent identity, removed with the task.
+        const fileDir = writeAgentPromptFile('', owner, {
+            fileName: '.keep', dirPrefix: `${QAAP_DELEGATION_CONFIG_DIR_PREFIX}secret-files-`, mode: 0o600, ...(baseDir ? { baseDir } : {}),
+        });
+        rememberConfigDir(taskId, fileDir.dir);
+        const quotePosix = (value: string): string => `'${value.replace(/'/g, '\'\\\'\'')}'`;
+        const wrapperContent = process.platform === 'win32'
+            ? `@echo off\r\n${electronRunAsNode ? 'set ELECTRON_RUN_AS_NODE=1\r\n' : ''}"${nodeBin}" "${scriptPath}" %*\r\n`
+            : `#!/bin/sh\n${electronRunAsNode ? 'ELECTRON_RUN_AS_NODE=1 ' : ''}exec ${quotePosix(nodeBin)} ${quotePosix(scriptPath)} "$@"\n`;
+        const wrapperName = process.platform === 'win32' ? 'qaaq-secret.cmd' : 'qaaq-secret';
+        const wrapperMode = process.platform === 'win32' ? 0o600 : 0o700;
+        const wrapper = writeAgentPromptFile(wrapperContent, owner, {
+            fileName: wrapperName, dirPrefix: `${QAAP_DELEGATION_CONFIG_DIR_PREFIX}secret-bin-`, mode: wrapperMode, ...(baseDir ? { baseDir } : {}),
+        });
+        rememberConfigDir(taskId, wrapper.dir);
+        if (process.platform !== 'win32') {
+            try {
+                fs.chmodSync(wrapper.file, 0o700);
+            } catch {
+                // Already created 0o700 by the owner script when uid-dropped.
+            }
+        }
+        env.QAAP_VAULT_URL = wiring.url;
+        env.QAAP_VAULT_TOKEN_FILE = tokenFile;
+        env.QAAP_VAULT_FILE_DIR = fileDir.dir;
+        const pathSep = process.platform === 'win32' ? ';' : ':';
+        env.PATH = env.PATH ? `${wrapper.dir}${pathSep}${env.PATH}` : wrapper.dir;
+        return { binDir: wrapper.dir, tokenFile, fileDir: fileDir.dir };
+    } catch (error) {
+        console.warn(`[qaap-secret] could not stage qaaq-secret CLI; the turn runs without it (${(error as NodeJS.ErrnoException)?.code ?? 'error'})`);
         return undefined;
     }
 }

@@ -35,6 +35,7 @@ import {
     QAAP_AGENT_DELEGATION_GUIDANCE,
     QAAP_AGENT_OFFICE_GUIDANCE,
     QAAP_AGENT_PREVIEW_DIVE_GUIDANCE,
+    QAAP_AGENT_SECRET_GUIDANCE,
     QAAP_AGENT_TERMINAL_GUIDANCE,
     buildQaapDelegationMcpConfig,
 } from './qaap-agent-delegation-launch';
@@ -114,6 +115,11 @@ describe('on-demand agent tools', () => {
             expect(resolveQaapAgentHotToolsets(toolsets, { hot: ['preview'], access: 'catalog' })).to.deep.equal(['preview-dive']);
             expect(isQaapAgentToolCategoryHot(undefined, 'office')).to.equal(true);
         });
+
+        it('never puts the secret toolset behind the catalog, even when everything else is cold', () => {
+            expect(resolveQaapAgentHotToolsets(['terminal', 'secret'], { hot: [], access: 'catalog' })).to.deep.equal(['secret']);
+            expect(resolveQaapAgentHotToolsets(['secret'], { hot: [], access: 'catalog' })).to.equal(undefined);
+        });
     });
 
     describe('workflow blocks', () => {
@@ -180,6 +186,13 @@ describe('on-demand agent tools', () => {
             const plan: QaapAgentToolPlan = { hot: ['user', 'preview', 'terminal'], access: 'catalog', promptPreviewBlock: 'flow', promptTerminalBlock: true };
             const guidance = buildQaapAgentMcpGuidance([...toolsets, 'user'], 'USER GUIDANCE', undefined, plan);
             expect(guidance).to.equal('USER GUIDANCE');
+        });
+
+        it('adds the secret guidance only when the secret toolset is granted, and keeps it with a catalog plan', () => {
+            expect(buildQaapAgentMcpGuidance(['delegate'])).to.not.include(QAAP_AGENT_SECRET_GUIDANCE);
+            expect(buildQaapAgentMcpGuidance(['delegate', 'secret'])).to.include(QAAP_AGENT_SECRET_GUIDANCE);
+            const plan: QaapAgentToolPlan = { hot: [], access: 'catalog' };
+            expect(buildQaapAgentMcpGuidance(['terminal', 'secret'], undefined, undefined, plan)).to.equal(QAAP_AGENT_SECRET_GUIDANCE);
         });
 
         it('keeps a hot toolset\'s guidance when the prompt carries a different preview variant or none', () => {

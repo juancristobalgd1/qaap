@@ -36,10 +36,13 @@ const GIT_HISTORY_REWRITE_RE = /\bgit\s+(?:filter-branch|filter-repo)\b/;
  * though the OS uid boundary correctly prevents cross-tenant access. Qaap-managed processes are
  * stopped by their recorded pid/process-group through the preview/job APIs instead.
  */
-const GLOBAL_PROCESS_KILL_RE = /(?:^|&&|\|\||;|\|\s*|\(\s*|\b(?:sudo|nohup|exec|command|builtin)\s+)\s*(?:pkill|killall|kill)\b/i;
+const GLOBAL_PROCESS_KILL_RE = /(?:^|&&|\|\||;|\|\s*|\(\s*|\b(?:sudo|nohup|exec|command|builtin)\s+|\bqaaq-(?:secret\s+exec|bg\s+run)\b[^\n|&;]*?\s--\s+)\s*(?:pkill|killall|kill)\b/i;
 
-/** `rm` invocations (optionally via sudo/env prefixes) — inspected further for -rf + dangerous targets. */
-const RM_COMMAND_RE = /(?:^|&&|\|\||;|\|\s*|\(\s*|\b(?:sudo|nohup|exec)\s+)\s*rm\s+([^\n|&;]*)/gi;
+/**
+ * `rm` invocations (optionally via sudo/env prefixes, or behind the `qaaq-secret exec [options] --` and
+ * `qaaq-bg run [options] --` wrappers, which run their command as given) — inspected further for -rf + dangerous targets.
+ */
+const RM_COMMAND_RE = /(?:^|&&|\|\||;|\|\s*|\(\s*|\b(?:sudo|nohup|exec)\s+|\bqaaq-(?:secret\s+exec|bg\s+run)\b[^\n|&;]*?\s--\s+)\s*rm\s+([^\n|&;]*)/gi;
 
 /**
  * Nested shell payloads (`sh -c '…'`, `bash -lc "…"`) — the quoted command is re-scanned so the

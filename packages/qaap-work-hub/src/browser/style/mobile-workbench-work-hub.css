@@ -3017,6 +3017,152 @@ body.theia-mobile-mod-sessions-sidebar-open .theia-mobile-projects.theia-mod-hom
   color: var(--theia-errorForeground);
 }
 
+/* Agent secret card (request_secret): same frame as the approval card, one masked input per requested field. */
+.theia-mobile-agent-secret-card {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.theia-mobile-agent-secret-head {
+  align-items: center;
+}
+
+.theia-mobile-agent-secret-title {
+  overflow-wrap: anywhere;
+}
+
+.theia-mobile-agent-secret-reason {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.theia-mobile-agent-secret-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  margin: 10px 12px 0;
+}
+
+.theia-mobile-agent-secret-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.theia-mobile-agent-secret-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--theia-descriptionForeground);
+  overflow-wrap: anywhere;
+}
+
+.theia-mobile-agent-secret-input-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
+  width: 100%;
+}
+
+.theia-mobile-agent-secret-input {
+  flex: 1 1 auto;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--theia-panel-border, rgba(128, 128, 128, 0.28)) 80%, transparent);
+  border-radius: 8px;
+  background: var(--theia-input-background, transparent);
+  color: var(--theia-input-foreground, var(--theia-foreground));
+  /* 16px keeps iOS Safari from zooming the page when the field gets focus. */
+  font: inherit;
+  font-size: 16px;
+}
+
+.theia-mobile-agent-secret-input:focus-visible {
+  outline: 1px solid var(--theia-focusBorder);
+  outline-offset: 1px;
+}
+
+.theia-mobile-agent-secret-show,
+.theia-mobile-agent-secret-cancel,
+.theia-mobile-agent-secret-provide {
+  box-sizing: border-box;
+  min-height: 40px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.theia-mobile-agent-secret-show {
+  flex: none;
+  border: 1px solid color-mix(in srgb, var(--theia-panel-border, rgba(128, 128, 128, 0.28)) 80%, transparent);
+  background: transparent;
+  color: var(--theia-descriptionForeground);
+}
+
+.theia-mobile-agent-secret-show[aria-pressed='true'] {
+  color: var(--theia-foreground);
+}
+
+.theia-mobile-agent-secret-notice {
+  margin: 10px 12px 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--theia-descriptionForeground);
+  overflow-wrap: anywhere;
+}
+
+.theia-mobile-agent-secret-error {
+  margin: 8px 12px 0;
+  font-size: 12px;
+  color: var(--theia-errorForeground);
+  overflow-wrap: anywhere;
+}
+
+.theia-mobile-agent-secret-error[hidden] {
+  display: none;
+}
+
+.theia-mobile-agent-secret-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.theia-mobile-agent-secret-cancel {
+  border: 1px solid color-mix(in srgb, var(--theia-panel-border, rgba(128, 128, 128, 0.28)) 80%, transparent);
+  background: transparent;
+  color: var(--theia-foreground);
+}
+
+.theia-mobile-agent-secret-provide {
+  border: 1px solid transparent;
+  background: var(--q-accent, #E58E40);
+  color: var(--theia-editor-background, #fff);
+  font-weight: 600;
+}
+
+.theia-mobile-agent-secret-cancel:disabled,
+.theia-mobile-agent-secret-provide:disabled,
+.theia-mobile-agent-secret-show:disabled,
+.theia-mobile-agent-secret-input:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+@media (max-width: 430px) {
+  .theia-mobile-agent-secret-actions > button {
+    flex: 1 1 auto;
+  }
+}
+
 .theia-mobile-agent-question-card .theia-mobile-agent-approval-card-allow:disabled,
 .theia-mobile-agent-question-card button:disabled {
   opacity: 0.5;

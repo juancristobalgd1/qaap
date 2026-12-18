@@ -12,6 +12,7 @@ import {
     qaapAgentTerminalMcpOperation,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-terminal-protocol';
 import { isQaapUserMcpToolCall } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
+import { isQaapAgentSecretToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-secret-protocol';
 import { isQaapAgentMcpCatalogToolCall, resolveQaapAgentMcpDispatchedToolName } from '@theia/qaap-shared-core/lib/common/qaap-agent-mcp-catalog-protocol';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -363,6 +364,11 @@ export class QaapToolGateService {
         const terminalOp = qaapAgentTerminalMcpOperation(policyToolName, env.delegationServer);
         if (!forceAsk && !env.strictReadOnly && terminalOp !== undefined
             && (!env.readOnlyWorkspace || QAAP_AGENT_TERMINAL_READ_OPERATIONS.has(terminalOp))) {
+            return { kind: 'allow', source: 'policy', ...(updatedInput ? { updatedInput } : {}) };
+        }
+        // request_secret of the task's own server: it only shows the user the private secret card (that card is the
+        // decision). The endpoint refuses read-only turns and delegated children.
+        if (!forceAsk && isQaapAgentSecretToolCall(policyToolName, env.delegationServer)) {
             return { kind: 'allow', source: 'policy', ...(updatedInput ? { updatedInput } : {}) };
         }
         // Scheduled-task tools of the task's own server (only granted to attended writable human chat turns).

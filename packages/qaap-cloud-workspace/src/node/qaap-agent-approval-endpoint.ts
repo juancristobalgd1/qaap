@@ -4,15 +4,19 @@
 // *****************************************************************************
 
 import { inject, injectable } from '@theia/core/shared/inversify';
-import { Application, Request, Response, json } from '@theia/core/shared/express';
+import { Application, NextFunction, Request, Response, json } from '@theia/core/shared/express';
 import { BackendApplicationContribution } from '@theia/core/lib/node';
 import {
     QaapGithubAuthGuard,
     type QaapGithubAuthContext,
 } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
 import { QAAP_AGENT_APPROVAL_API_PATH } from '../common/qaap-agent-approval';
+import { QAAP_AGENT_SECRET_CANCEL_ROUTE, QAAP_AGENT_SECRET_SUBMIT_ROUTE, QAAP_SECRET_BODY_LIMIT } from '@theia/qaap-shared-core/lib/common/qaap-agent-secret-protocol';
 import { QaapAgentApprovalStore } from './qaap-agent-approval-store';
 import { QaapAsyncRoute } from '@theia/qaap-shared-core/lib/node/qaap-async-route';
+
+const SECRET_FAILED_MESSAGE = 'The secret request failed.';
+const SECRET_INVALID_MESSAGE = 'Invalid secret request.';
 
 /** HTTP surface for granular VPS agent tool / permission approvals. */
 @injectable()
@@ -26,6 +30,19 @@ export class QaapAgentApprovalEndpoint implements BackendApplicationContribution
 
     configure(app: Application): void {
         app.get(QAAP_AGENT_APPROVAL_API_PATH, QaapAsyncRoute.wrap('qaap-agent-approval', (req, res) => this.handleList(req, res)));
+        // The submitted values are never logged: a body the parser refuses is answered by the silent handler (Express'
+        // default one prints the error stack, which quotes the body), and the routes catch their own errors.
+        const refuseMalformed = (_error: unknown, _req: Request, res: Response, _next: NextFunction): void => this.refuseMalformed(res);
+        app.post(`${QAAP_AGENT_APPROVAL_API_PATH}/:id${QAAP_AGENT_SECRET_SUBMIT_ROUTE}`, json({ limit: QAAP_SECRET_BODY_LIMIT }),
+            (req: Request, res: Response) => {
+                this.handleSecretSubmit(req, res).catch(() => this.internalSecretFailure(res));
+            },
+            refuseMalformed);
+        app.post(`${QAAP_AGENT_APPROVAL_API_PATH}/:id${QAAP_AGENT_SECRET_CANCEL_ROUTE}`, json({ limit: QAAP_SECRET_BODY_LIMIT }),
+            (req: Request, res: Response) => {
+                this.handleSecretCancel(req, res).catch(() => this.internalSecretFailure(res));
+            },
+            refuseMalformed);
         app.post(`${QAAP_AGENT_APPROVAL_API_PATH}/:id/approve`, QaapAsyncRoute.wrap('qaap-agent-approval', (req, res) => this.handleApprove(req, res)));
         app.post(`${QAAP_AGENT_APPROVAL_API_PATH}/:id/approve-conversation`,
             QaapAsyncRoute.wrap('qaap-agent-approval', (req, res) => this.handleApproveConversation(req, res)));
@@ -33,6 +50,72 @@ export class QaapAgentApprovalEndpoint implements BackendApplicationContribution
         // Answers are short (labels plus at most a few thousand characters of free text).
         app.post(`${QAAP_AGENT_APPROVAL_API_PATH}/:id/answer`, json({ limit: '16kb' }),
             QaapAsyncRoute.wrap('qaap-agent-approval', (req, res) => this.handleAnswer(req, res)));
+    }
+
+    protected async handleSecretSubmit(req: Request, res: Response): Promise<void> {
+        res.setHeader('Cache-Control', 'no-store');
+        if (this.refuseCrossSite(req, res)) {
+            return;
+        }
+        const ctx = this.requireAuth(req, res);
+        if (!ctx) {
+            return;
+        }
+        try {
+            const result = await this.store.submitSecret(ctx, req.params.id, req.body);
+            res.status(result.ok ? 200 : result.expired ? 409 : 400).json(result);
+        } catch {
+            res.status(500).json({ ok: false, error: SECRET_FAILED_MESSAGE });
+        }
+    }
+
+    protected async handleSecretCancel(req: Request, res: Response): Promise<void> {
+        res.setHeader('Cache-Control', 'no-store');
+        if (this.refuseCrossSite(req, res)) {
+            return;
+        }
+        const ctx = this.requireAuth(req, res);
+        if (!ctx) {
+            return;
+        }
+        try {
+            const result = await this.store.cancelSecret(ctx, req.params.id);
+            res.status(result.ok ? 200 : result.expired ? 409 : 400).json(result);
+        } catch {
+            res.status(500).json({ ok: false, error: SECRET_FAILED_MESSAGE });
+        }
+    }
+
+    /**
+     * Same guard as the other cookie-authenticated mutations (qaap-agent-task-endpoint.ts): browsers always send
+     * Sec-Fetch-Site; a request without it must be JSON, which a cross-site form cannot send.
+     */
+    protected refuseCrossSite(req: Request, res: Response): boolean {
+        const fetchSite = req.headers['sec-fetch-site'];
+        if (fetchSite !== undefined && fetchSite !== 'same-origin' && fetchSite !== 'none') {
+            res.status(403).json({ ok: false, error: 'Cross-site request refused.' });
+            return true;
+        }
+        if (fetchSite === undefined && !/^application\/json\s*(?:;|$)/i.test(req.headers['content-type'] ?? '')) {
+            res.status(415).json({ ok: false, error: 'Send the request as application/json.' });
+            return true;
+        }
+        return false;
+    }
+
+    protected refuseMalformed(res: Response): void {
+        if (!res.headersSent) {
+            res.setHeader('Cache-Control', 'no-store');
+            res.status(400).json({ ok: false, error: SECRET_INVALID_MESSAGE });
+        }
+    }
+
+    /** A fixed answer only: the error itself may quote a request body, so it is neither logged nor sent. */
+    protected internalSecretFailure(res: Response): void {
+        if (!res.headersSent) {
+            res.setHeader('Cache-Control', 'no-store');
+            res.status(500).json({ ok: false, error: SECRET_FAILED_MESSAGE });
+        }
     }
 
     protected async handleAnswer(req: Request, res: Response): Promise<void> {

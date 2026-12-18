@@ -193,6 +193,8 @@ import { ProcessManager } from '@theia/process/lib/node';
 import { QaapTerminalOwnership, installQaapTerminalOwnership } from './qaap-terminal-ownership';
 import { QaapAgentTerminalService } from './qaap-agent-terminal-service';
 import { QaapAgentTerminalEndpoint } from './qaap-agent-terminal-endpoint';
+import { QaapAgentSecretService } from './qaap-agent-secret-service';
+import { QaapAgentSecretEndpoint } from './qaap-agent-secret-endpoint';
 import { QaapTerminalCwdGuard } from './qaap-terminal-cwd-guard';
 import { buildTerminalPromptEnv } from './qaap-terminal-prompt';
 import { QaapDockerControlPlaneContribution } from './qaap-docker-control-plane-contribution';
@@ -252,6 +254,10 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
     });
     bind(QaapAgentTerminalEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapAgentTerminalEndpoint);
+    // Private secret requests: in-memory only (see qaap-agent-secret-service.ts); the approval store reads it.
+    bind(QaapAgentSecretService).toSelf().inSingletonScope();
+    bind(QaapAgentSecretEndpoint).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapAgentSecretEndpoint);
     bind(QaapTerminalCwdGuard).toSelf().inSingletonScope();
     bind(QaapDockerControlPlaneContribution).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapDockerControlPlaneContribution);

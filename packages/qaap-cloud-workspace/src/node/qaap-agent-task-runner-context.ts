@@ -481,4 +481,9 @@ export interface QaapAgentTaskRunnerContext {
         env: NodeJS.ProcessEnv,
         task: Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'cwd' | 'agentId' | 'command' | 'readOnlyWorkspace'>,
     ): { readonly url: string; readonly token: string } | undefined;
+    /** Issues `qaaq-secret` CLI credentials (consume route only) for turns granted the `secret` toolset. */
+    applyAgentSecretCliEnv?(
+        env: NodeJS.ProcessEnv,
+        task: Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'cwd' | 'agentId' | 'command' | 'readOnlyWorkspace' | 'delegationRole' | 'startedByPerson'>,
+    ): { readonly url: string; readonly token: string } | undefined;
 }

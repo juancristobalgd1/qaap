@@ -18,6 +18,7 @@ import {
     type QaapAgentApprovalRequestDTO,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-approval-client';
 import {
+    conversationAwaitsSecretCard,
     findTranscriptToolApproval,
     isPendingTranscriptToolSegment,
     resolveTranscriptApprovalQueryCwd,
@@ -96,6 +97,37 @@ export function stopTranscriptApprovalRefreshExtracted(ctx: MobileProjectsTransc
         }
 }
 
+/**
+ * Whether the latest rendered document of each host's open transcript waits on an unfinished `request_secret` call.
+ * Set by {@link noteTranscriptSecretCardDocumentExtracted} from the documents the live render paths receive, because
+ * `transcriptLastConv` can lag behind them (summary deltas carry no segments).
+ */
+const secretCardAwaitedByHost = new WeakMap<object, boolean>();
+
+/** Longest gap between approval polls while a `request_secret` card may be waiting (the agent is blocked on it). */
+const SECRET_CARD_POLL_MAX_MS = 1500;
+
+/**
+ * Whether the open transcript polls its pending approvals: interactive-approval runs, and any run parked on a
+ * `request_secret` card (which autonomous / full-access runs show too).
+ */
+function transcriptNeedsApprovalPoll(ctx: MobileProjectsTranscriptLiveUiContext, conv: QaapAgentConversationDTO): boolean {
+    return conversationUsesInteractiveApprovals(conv) || conversationAwaitsSecretCard(conv) || secretCardAwaitedByHost.get(ctx.host) === true;
+}
+
+/**
+ * Records whether a freshly rendered document waits on a `request_secret` card. When it stops waiting (answered,
+ * cancelled, expired or the turn ended) the approval list is refreshed once so a stale card goes away.
+ */
+export function noteTranscriptSecretCardDocumentExtracted(ctx: MobileProjectsTranscriptLiveUiContext, document: QaapAgentConversationDTO): void {
+    const awaited = conversationAwaitsSecretCard(document);
+    const was = secretCardAwaitedByHost.get(ctx.host) === true;
+    secretCardAwaitedByHost.set(ctx.host, awaited);
+    if (was && !awaited) {
+        void ctx.refreshTranscriptApprovals();
+    }
+}
+
 /** Per-host poll backoff state. Keyed by the host so the poller keeps its state across re-arms. */
 const approvalPollStateByHost = new WeakMap<object, ApprovalPollState>();
 
@@ -110,11 +142,14 @@ export function scheduleTranscriptApprovalRefreshExtracted(ctx: MobileProjectsTr
             return;
         }
         if (!ctx.host.transcriptOpenSummaryId || !ctx.host.transcriptLastConv
-            || !conversationUsesInteractiveApprovals(ctx.host.transcriptLastConv)) {
+            || !transcriptNeedsApprovalPoll(ctx, ctx.host.transcriptLastConv)) {
             return;
         }
         const state = approvalPollStateByHost.get(ctx.host) ?? INITIAL_APPROVAL_POLL_STATE;
-        const delayMs = nextApprovalPollDelayMs(state, isTranscriptDocumentVisible());
+        const visible = isTranscriptDocumentVisible();
+        const backoffMs = nextApprovalPollDelayMs(state, visible);
+        // The agent is blocked until the user answers a secret card: keep the cadence short instead of backing off.
+        const delayMs = visible && secretCardAwaitedByHost.get(ctx.host) === true ? Math.min(backoffMs, SECRET_CARD_POLL_MAX_MS) : backoffMs;
         ctx.host.transcriptApprovalRefreshTimer = window.setTimeout(() => {
             ctx.host.transcriptApprovalRefreshTimer = undefined;
             void ctx.refreshTranscriptApprovals();
@@ -150,7 +185,7 @@ export async function refreshTranscriptApprovalsExtracted(ctx: MobileProjectsTra
             const hostState = approvalPollStateByHost.get(ctx.host) ?? INITIAL_APPROVAL_POLL_STATE;
             approvalPollStateByHost.set(ctx.host, recordApprovalPollOutcome(hostState, outcome));
             if (ctx.host.transcriptLastConv?.status === 'streaming'
-                && conversationUsesInteractiveApprovals(ctx.host.transcriptLastConv)) {
+                && transcriptNeedsApprovalPoll(ctx, ctx.host.transcriptLastConv)) {
                 ctx.scheduleTranscriptApprovalRefresh();
             }
         }
@@ -294,6 +329,7 @@ export function syncTranscriptPendingApprovalExtracted(ctx: MobileProjectsTransc
                 onApprove: () => submitDecision('approve'),
                 onApproveConversation: () => submitDecision('approve-conversation'),
                 onReject: () => submitDecision('reject'),
+                onSecretSettled: onSettled,
                 onAnswer: async answers => {
                     if (!pending) {
                         return undefined;

@@ -69,6 +69,7 @@ import { QAAP_AGENT_CLI_CONTAINER_ISOLATION_REFUSAL, type QaapAgentCliInstallTar
 import { QaapAgentHookService } from './qaap-agent-hook-service';
 import { QaapToolGateService } from './qaap-tool-gate-service';
 import { QaapToolGateTokenService } from './qaap-tool-gate-token-service';
+import { QaapAgentSecretService } from './qaap-agent-secret-service';
 import { QaapToolGateAskBroker } from './qaap-tool-gate-ask-broker';
 import { applyOpencodeGateEnv, opencodeGatePluginSeeded, usesOpencodeGatePlugin } from './qaap-tool-gate-opencode-adapter';
 import { resolveQaapRuntimeHarnessCapabilities } from './harness/acp/qaap-acp-bridge-launch';
@@ -2275,6 +2276,10 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
     @inject(QaapToolGateTokenService) @optional()
     public readonly toolGateTokens: QaapToolGateTokenService | undefined;
 
+    /** Private secret requests of a task; released with the task's gate token. Optional for bare test harnesses. */
+    @inject(QaapAgentSecretService) @optional()
+    public readonly secretService: QaapAgentSecretService | undefined;
+
     /** Pending gate asks, denied when their task ends; optional for bare test harnesses. */
     @inject(QaapToolGateAskBroker) @optional()
     public readonly toolGateAsks: QaapToolGateAskBroker | undefined;
@@ -2731,6 +2736,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         const wantsOffice = this.wantsAgentOfficeTools(task);
         const wantsTerminal = this.wantsAgentTerminalTools(task);
         const wantsAutomations = this.wantsAgentAutomationsTools(task);
+        const wantsSecret = this.wantsAgentSecretTools(task);
         const wantsUser = this.wantsUserMcpTools(task);
         const skip = (reason: string): undefined => {
             if (wantsUser) {
@@ -2749,6 +2755,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
             ...(wantsOffice ? ['office' as const] : []),
             ...(wantsTerminal ? ['terminal' as const] : []),
             ...(wantsAutomations ? ['automations' as const] : []),
+            ...(wantsSecret ? ['secret' as const] : []),
             ...(wantsUser ? ['user' as const] : []),
         ];
         if (toolsets.length === 0) {
@@ -2797,7 +2804,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         }
         // `toolsets` is omitted for a delegation-only turn so its shim config stays exactly as before (unless the catalog
         // needs it: an on-demand turn whose only toolset is cold).
-        const wiringToolsets = hotToolsets || toolsets.includes('preview') || toolsets.includes('preview-dive') || toolsets.includes('preview-server') || toolsets.includes('office') || toolsets.includes('terminal') || toolsets.includes('user') || toolsets.includes('automations') ? { toolsets } : {};
+        const wiringToolsets = hotToolsets || toolsets.includes('preview') || toolsets.includes('preview-dive') || toolsets.includes('preview-server') || toolsets.includes('office') || toolsets.includes('terminal') || toolsets.includes('user') || toolsets.includes('automations') || toolsets.includes('secret') ? { toolsets } : {};
         const userMcpGuidance = wantsUser ? this.userMcpAgent?.guidance(task.id) : undefined;
         const externalBrowserMcp = wantsPreview ? this.browserDrivers?.resolveExternalMcpServer(task.ownerLogin) : undefined;
         return {
@@ -3206,6 +3213,42 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
     }
 
     /**
+     * Whether this turn gets `request_secret` (toolset `secret`, token scope `secret`). Only an attended, writable parent
+     * turn of a person: never a delegated child, a read-only turn, or an unattended routine, PR autofix or issue trigger,
+     * where nobody could answer the card. Otherwise the same transport and sandbox rules as the terminal tools.
+     */
+    protected wantsAgentSecretTools(task: QaapAgentDelegationTaskFields): boolean {
+        if (task.delegationRole === 'child' || task.readOnlyWorkspace || task.startedByPerson !== true) {
+            return false;
+        }
+        return this.wantsAgentTerminalTools(task);
+    }
+
+    /**
+     * Issues the `qaaq-secret` CLI's credentials: a `secret-consume` token (only the consume route; `request_secret`
+     * itself uses the MCP `secret` scope). Only for turns granted the `secret` toolset.
+     * @internal Used by the extracted qaap-agent-task-runner-* modules.
+     */
+    applyAgentSecretCliEnv(
+        env: NodeJS.ProcessEnv,
+        task: Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'cwd' | 'agentId' | 'command' | 'readOnlyWorkspace' | 'delegationRole' | 'startedByPerson'>,
+    ): { readonly url: string; readonly token: string } | undefined {
+        if (!this.toolGateTokens || !this.wantsAgentSecretTools(task as QaapAgentDelegationTaskFields)) {
+            return undefined;
+        }
+        const origin = this.resolveAgentReachableOrigin(task.cwd);
+        if (!origin) {
+            return undefined;
+        }
+        const issued = this.toolGateTokens.issueAgentSecretConsume(task.id, task.ownerLogin, task.cwd);
+        if (!issued) {
+            return undefined;
+        }
+        addAgentReachableNoProxy(env, origin);
+        return { url: origin, token: issued.token };
+    }
+
+    /**
      * Whether this turn gets the scheduled-task tools (`qaaq_create_scheduled_task`, `qaaq_list_scheduled_tasks`):
      * ONLY attended, writable human chat turns (`startedByPerson === true`, never routines, PR autofix, external
      * GitHub issue triggers, delegated children, or read-only turns) on harnesses with an MCP transport.
@@ -3376,6 +3419,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         const task = finishTaskExtracted(this, id, state, exitCode);
         // The gate token dies with the task, and anything still waiting on a human is denied.
         this.toolGateTokens?.revoke(id);
+        this.secretService?.releaseTask(id);
         this.userMcpAgent?.release(id);
         releaseQaapDelegationMcpConfigFile(id);
         releaseQaapAgentPluginStages(id);

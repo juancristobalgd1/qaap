@@ -27,7 +27,7 @@ export interface WorkHubApprovalItem {
     readonly approvalId?: string;
     readonly summary?: string;
     readonly detail?: string;
-    /** The agent asked a question: only "Open" (answer it in the chat), no approve or YOLO actions. */
+    /** The agent asked a question or needs a secret: only "Open" (answer or provide it in the chat), no approve, reject or YOLO actions. */
     readonly question?: boolean;
 }
 

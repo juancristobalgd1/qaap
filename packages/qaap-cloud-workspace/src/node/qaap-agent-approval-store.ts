@@ -12,20 +12,30 @@ import {
     type QaapAgentApprovalActionResponse,
     type QaapAgentApprovalRequest,
     buildControlRequestApproval,
+    buildSecretRequestApproval,
     extractPendingPromptApproval,
     extractPendingToolApprovals,
 } from '../common/qaap-agent-approval';
+import { QAAP_SECRET_ERROR_MESSAGES } from '@theia/qaap-shared-core/lib/common/qaap-agent-secret-protocol';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { QaapAgentTaskRunner } from './qaap-agent-task-runner';
+import { QaapAgentSecretService } from './qaap-agent-secret-service';
 import { QaapToolGateAskBroker, type QaapToolGateAskAction } from './qaap-tool-gate-ask-broker';
 import type { QaapAgentQuestionAnswer } from '../common/qaap-agent-question';
 
 interface ParsedApprovalId {
     readonly conversationId: string;
-    readonly kind: 'tool' | 'prompt';
+    readonly kind: 'tool' | 'prompt' | 'secret';
     readonly taskId?: string;
     readonly toolUseId?: string;
+    /** `kind: 'secret'` only: the pending secret request's id. */
+    readonly secretId?: string;
 }
+
+/** The task and owner a secret card answer is checked against; a failure is the response to send back. */
+type SecretTarget =
+    | { readonly ok: true; readonly ownerLogin: string; readonly taskId: string; readonly secretId: string }
+    | { readonly ok: false; readonly response: QaapAgentApprovalActionResponse };
 
 /** Aggregates pending VPS permission prompts from conversations and task logs. */
 @injectable()
@@ -43,6 +53,10 @@ export class QaapAgentApprovalStore {
     /** Asks raised by harness adapters over the HTTP tool gate; they use the same cards as QAIQ. */
     @inject(QaapToolGateAskBroker) @optional()
     protected readonly gateAsks: QaapToolGateAskBroker | undefined;
+
+    /** Private secret requests (`request_secret`); their cards are listed and answered here. */
+    @inject(QaapAgentSecretService) @optional()
+    protected readonly secretService: QaapAgentSecretService | undefined;
 
     async list(ctx: QaapGithubAuthContext, cwd: string | undefined): Promise<QaapAgentApprovalRequest[]> {
         await this.conversationStore.whenReady();
@@ -67,6 +81,13 @@ export class QaapAgentApprovalStore {
                 const conv = this.conversationStore.get(summary.id);
                 if (!conv) {
                     continue;
+                }
+                // Secret cards carry metadata only; the values exist nowhere but in the secret service until submitted.
+                if (taskId && this.secretService) {
+                    for (const pending of this.secretService.listPending(taskId)) {
+                        const item = buildSecretRequestApproval(conv, taskId, pending);
+                        byId.set(item.id, item);
+                    }
                 }
                 // Only advertise approvals the running process can actually answer:
                 // QAIQ stdio tasks pause on explicit control requests; legacy stdin
@@ -126,10 +147,56 @@ export class QaapAgentApprovalStore {
         return this.respond(ctx, id, 'approve-conversation');
     }
 
+    /**
+     * Submit the user's values for a secret card. The values go straight to the secret service and are never returned,
+     * logged or listed. Same ownership rules as {@link respond}; the owner is the signed-in user.
+     */
+    async submitSecret(ctx: QaapGithubAuthContext, id: string, body: unknown): Promise<QaapAgentApprovalActionResponse> {
+        const target = this.resolveSecretTarget(ctx, id);
+        if (!target.ok) {
+            return target.response;
+        }
+        const result = this.secretService?.submit(target.ownerLogin, target.taskId, target.secretId, body);
+        if (!result || (!result.ok && result.code === 'expired')) {
+            return { ok: false, expired: true, error: QAAP_SECRET_ERROR_MESSAGES.expired };
+        }
+        return result.ok ? { ok: true } : { ok: false, error: QAAP_SECRET_ERROR_MESSAGES['invalid-request'] };
+    }
+
+    /** The user declined a secret card: the agent's request ends as cancelled. */
+    async cancelSecret(ctx: QaapGithubAuthContext, id: string): Promise<QaapAgentApprovalActionResponse> {
+        const target = this.resolveSecretTarget(ctx, id);
+        if (!target.ok) {
+            return target.response;
+        }
+        const cancelled = this.secretService?.cancel(target.ownerLogin, target.taskId, target.secretId) ?? false;
+        return cancelled ? { ok: true } : { ok: false, expired: true, error: QAAP_SECRET_ERROR_MESSAGES.expired };
+    }
+
+    protected resolveSecretTarget(ctx: QaapGithubAuthContext, id: string): SecretTarget {
+        const parsed = this.parseApprovalId(id);
+        if (!parsed || parsed.kind !== 'secret' || !parsed.secretId) {
+            return { ok: false, response: { ok: false, error: 'Invalid secret id.' } };
+        }
+        const conv = this.conversationStore.get(parsed.conversationId);
+        if (!conv || !this.auth.ownsWorkspacePath(ctx, conv.cwd)) {
+            return { ok: false, response: { ok: false, error: 'Conversation not found.' } };
+        }
+        const ownerLogin = this.auth.resolveUserLogin(ctx);
+        const taskId = this.conversationStore.getActiveTaskIdForConversation(parsed.conversationId);
+        if (!ownerLogin || !taskId) {
+            return { ok: false, response: { ok: false, expired: true, error: QAAP_SECRET_ERROR_MESSAGES.expired } };
+        }
+        return { ok: true, ownerLogin, taskId, secretId: parsed.secretId };
+    }
+
     protected async respond(ctx: QaapGithubAuthContext, id: string, action: QaapToolGateAskAction): Promise<QaapAgentApprovalActionResponse> {
         const parsed = this.parseApprovalId(id);
         if (!parsed) {
             return { ok: false, error: 'Invalid approval id.' };
+        }
+        if (parsed.kind === 'secret') {
+            return { ok: false, error: 'Use the secret card to answer.' };
         }
         const conv = this.conversationStore.get(parsed.conversationId);
         // Treat a conversation the caller does not own as absent so ownership is not
@@ -166,6 +233,9 @@ export class QaapAgentApprovalStore {
      */
     async answer(ctx: QaapGithubAuthContext, id: string, answers: readonly unknown[] | undefined): Promise<QaapAgentApprovalActionResponse> {
         const parsed = this.parseApprovalId(id);
+        if (parsed?.kind === 'secret') {
+            return { ok: false, error: 'Use the secret card to answer.' };
+        }
         if (!parsed || parsed.kind !== 'tool') {
             return { ok: false, error: 'Invalid question id.' };
         }
@@ -193,6 +263,10 @@ export class QaapAgentApprovalStore {
         const promptMatch = /^([^:]+):prompt:(.+)$/.exec(id);
         if (promptMatch) {
             return { conversationId: promptMatch[1], kind: 'prompt', taskId: promptMatch[2] };
+        }
+        const secretMatch = /^([^:]+):secret:([0-9a-f]{32})$/.exec(id);
+        if (secretMatch) {
+            return { conversationId: secretMatch[1], kind: 'secret', secretId: secretMatch[2] };
         }
         return undefined;
     }

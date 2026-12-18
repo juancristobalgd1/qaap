@@ -142,6 +142,29 @@ export const AUTOMATIONS_TOOLS = Object.freeze({
     'qaaq_create_scheduled_task': 'create',
     'qaaq_list_scheduled_tasks': 'list',
 });
+/** HTTP base path of the agent secret API (QAAP_AGENT_SECRET_API_PATH). Same token header as delegation. */
+export const SECRET_API_PATH = '/qaap/api/agent-secret';
+/** Route per secret operation the shim calls (QAAP_AGENT_SECRET_ROUTES; `consume` is the CLI's, not listed here). */
+export const SECRET_ROUTES = Object.freeze({
+    request: '/request',
+});
+/** MCP tool name → secret operation (QAAP_AGENT_SECRET_TOOL). */
+export const SECRET_TOOLS = Object.freeze({
+    'request_secret': 'request',
+});
+/** Longest a request_secret call may block on the user (QAAP_SECRET_MAX_TIMEOUT_SEC). */
+export const SECRET_MAX_TIMEOUT_SEC = 540;
+/** request_secret's default wait in seconds (QAAP_SECRET_DEFAULT_TIMEOUT_SEC). */
+const SECRET_DEFAULT_TIMEOUT_SEC = 300;
+
+/**
+ * How long the shim waits for a request_secret answer: the requested `timeoutSec` (default 300), at most
+ * SECRET_MAX_TIMEOUT_SEC. The HTTP timeout adds WAIT_HTTP_GRACE_MS on top of it.
+ */
+export function secretRequestWaitSec(args) {
+    const requested = typeof args?.timeoutSec === 'number' && Number.isFinite(args.timeoutSec) ? args.timeoutSec : SECRET_DEFAULT_TIMEOUT_SEC;
+    return Math.min(requested, SECRET_MAX_TIMEOUT_SEC);
+}
 /** HTTP base path of the user MCP tools API (QAAP_AGENT_USER_MCP_API_PATH). Same token header as delegation. */
 export const USER_MCP_API_PATH = '/qaap/api/agent-mcp/user';
 /** Route per user MCP operation (QAAP_AGENT_USER_MCP_ROUTES): `tools` is a GET, `call` a POST. */
@@ -367,6 +390,85 @@ const TOOL_DEFINITIONS = Object.freeze([
                 },
             },
             required: ['childId'],
+            additionalProperties: false,
+        },
+    },
+]);
+
+const SECRET_TOOL_DEFINITIONS = Object.freeze([
+    {
+        name: 'request_secret',
+        description: [
+            'Ask the user for a value only they have, such as a token, password, PIN, sudo password, pairing code or API key.',
+            'Use it whenever you need such a value, instead of asking for it in chat. The user gets a private card with one',
+            'masked input per field and answers it; this call blocks until they answer, cancel, or timeoutSec elapses.',
+            'It returns one-use refs (`qsr_...`), never the value. Use a ref only through `qaaq-secret exec` in your shell:',
+            '`--stdin REF` (preferred, for example sudo), `--file NAME=REF`, or `--env NAME=REF` as a last resort.',
+            'For sudo, try `sudo -n <cmd>` first and request the password only if it fails.',
+            'Never print, echo, log or save a secret value, and never put one on a command line.',
+            'If the user cancels or the request expires, do not retry repeatedly: tell the user what you need and stop.',
+        ].join(' '),
+        inputSchema: {
+            type: 'object',
+            properties: {
+                label: {
+                    type: 'string',
+                    minLength: 1,
+                    maxLength: 80,
+                    description: 'Short title of the card, for example "GitHub token" or "sudo password".',
+                },
+                reason: {
+                    type: 'string',
+                    minLength: 1,
+                    maxLength: 300,
+                    description: 'Why you need the value and what you will do with it. Shown to the user.',
+                },
+                placeholder: {
+                    type: 'string',
+                    maxLength: 80,
+                    description: 'Hint shown inside the input when the request has a single value.',
+                },
+                fields: {
+                    type: 'array',
+                    minItems: 1,
+                    maxItems: 8,
+                    description: 'One entry per value to collect. Omit it for a single value (the result then carries `secretRef`).',
+                    items: {
+                        type: 'object',
+                        properties: {
+                            name: {
+                                type: 'string',
+                                pattern: '^[a-z][a-z0-9_]{0,31}$',
+                                description: 'Unique key of the value in the result (`secretRefs.<name>`).',
+                            },
+                            label: {
+                                type: 'string',
+                                minLength: 1,
+                                maxLength: 80,
+                                description: 'Label of the input, for example "Password".',
+                            },
+                            placeholder: {
+                                type: 'string',
+                                maxLength: 80,
+                                description: 'Hint shown inside the input.',
+                            },
+                            secret: {
+                                type: 'boolean',
+                                description: 'false shows the value as plain text (for example an email). Default true: masked.',
+                            },
+                        },
+                        required: ['name', 'label'],
+                        additionalProperties: false,
+                    },
+                },
+                timeoutSec: {
+                    type: 'integer',
+                    minimum: 30,
+                    maximum: SECRET_MAX_TIMEOUT_SEC,
+                    description: `How long to wait for the user, in seconds. Default 300, at most ${SECRET_MAX_TIMEOUT_SEC}.`,
+                },
+            },
+            required: ['label', 'reason'],
             additionalProperties: false,
         },
     },
@@ -1104,7 +1206,8 @@ export function readToolsets(env) {
         || name === 'user'
         || name === 'automations'
         || name === 'terminal'
-        || name === 'office',
+        || name === 'office'
+        || name === 'secret',
     );
     return new Set(raw.trim() ? names : ['delegate']);
 }
@@ -1182,6 +1285,8 @@ export function createQaapDelegateServer(options = {}) {
         ...(isListed('automations') ? grantedDefs.automations : []),
         ...(isListed('terminal') ? grantedDefs.terminal : []),
         ...(isListed('office') ? grantedDefs.office : []),
+        // Never on demand: always listed in full when granted (see SECRET_TOOL_DEFINITIONS).
+        ...(toolsets.has('secret') ? SECRET_TOOL_DEFINITIONS : []),
         ...(coldToolsets.length > 0 ? catalogToolDefinitions(coldToolsets) : []),
     ];
     /** Granted tool definitions by name, for the dispatcher. */
@@ -1364,22 +1469,25 @@ export function createQaapDelegateServer(options = {}) {
         const isAutomations = toolsets.has('automations') && Object.hasOwn(AUTOMATIONS_TOOLS, name);
         const isTerminal = toolsets.has('terminal') && Object.hasOwn(TERMINAL_TOOLS, name);
         const isOffice = toolsets.has('office') && Object.hasOwn(OFFICE_TOOLS, name);
-        if (!isDelegation && !isPreview && !isAutomations && !isTerminal && !isOffice) {
+        const isSecret = toolsets.has('secret') && Object.hasOwn(SECRET_TOOLS, name);
+        if (!isDelegation && !isPreview && !isAutomations && !isTerminal && !isOffice && !isSecret) {
             return jsonRpcError(id, -32602, `Unknown tool: ${name}`);
         }
         const operation = isDelegation ? DELEGATION_TOOLS[name]
             : isPreview ? PREVIEW_TOOLS[name]
                 : isAutomations ? AUTOMATIONS_TOOLS[name]
                     : isOffice ? OFFICE_TOOLS[name]
-                        : TERMINAL_TOOLS[name];
+                        : isSecret ? SECRET_TOOLS[name]
+                            : TERMINAL_TOOLS[name];
         const config = readDelegationConfig(env);
         if (!config) {
             const what = isDelegation ? 'delegation'
                 : isPreview ? 'the preview tools'
                     : isAutomations ? 'the automations tools'
                         : isOffice ? 'the office tools'
-                            : 'the integrated terminal tools';
-            return toolError(`${name} is unavailable: ${what} ${isDelegation ? 'is' : 'are'} not configured for this session (${DELEGATION_URL_ENV} or ${DELEGATION_TOKEN_ENV} is missing or invalid).`);
+                            : isSecret ? 'the secret tools'
+                                : 'the integrated terminal tools';
+            return toolError(`${name} is unavailable: ${what} ${isDelegation || isSecret ? 'is' : 'are'} not configured for this session (${DELEGATION_URL_ENV} or ${DELEGATION_TOKEN_ENV} is missing or invalid).`);
         }
         const args = isPlainObject(params.arguments) ? params.arguments : {};
         const url = isDelegation
@@ -1390,7 +1498,9 @@ export function createQaapDelegateServer(options = {}) {
                     ? `${config.base}${AUTOMATIONS_API_PATH}${AUTOMATIONS_ROUTES[operation]}`
                     : isOffice
                         ? `${config.base}${OFFICE_API_PATH}${OFFICE_ROUTES[operation]}`
-                        : `${config.base}${TERMINAL_API_PATH}${TERMINAL_ROUTES[operation]}`;
+                        : isSecret
+                            ? `${config.base}${SECRET_API_PATH}${SECRET_ROUTES[operation]}`
+                            : `${config.base}${TERMINAL_API_PATH}${TERMINAL_ROUTES[operation]}`;
         const controller = new AbortController();
         const entry = { controller, clientCancelled: false };
         const key = requestKey(id);
@@ -1402,9 +1512,12 @@ export function createQaapDelegateServer(options = {}) {
                 : operation === 'status' ? PREVIEW_STATUS_MAX_SEC
                     // 30 steps × (10s auto-wait + 5s delay + 1s motion), plus 15s for mounting.
                     : operation === 'flow' ? 495 : 0;
-        const blocking = isWait || previewWaitSec > 0;
+        // request_secret blocks until the user answers: the backend's wait (timeoutSec, default 300, at most 540) plus slack.
+        const secretWaitSec = isSecret ? secretRequestWaitSec(args) : 0;
+        const blocking = isWait || previewWaitSec > 0 || secretWaitSec > 0;
         const timeoutMs = isWait ? (DELEGATION_WAIT_MAX_SEC * 1000) + WAIT_HTTP_GRACE_MS
-            : previewWaitSec > 0 ? (previewWaitSec * 1000) + WAIT_HTTP_GRACE_MS : OTHER_HTTP_TIMEOUT_MS;
+            : previewWaitSec > 0 ? (previewWaitSec * 1000) + WAIT_HTTP_GRACE_MS
+                : secretWaitSec > 0 ? (secretWaitSec * 1000) + WAIT_HTTP_GRACE_MS : OTHER_HTTP_TIMEOUT_MS;
         const timer = setTimeout(() => controller.abort(), timeoutMs);
         let heartbeat;
         const progressToken = params?._meta?.progressToken;
@@ -1415,7 +1528,13 @@ export function createQaapDelegateServer(options = {}) {
                 write({
                     jsonrpc: '2.0',
                     method: 'notifications/progress',
-                    params: { progressToken, progress, message: isWait ? 'waiting for delegated tasks' : 'waiting for the app to answer' },
+                    params: {
+                        progressToken,
+                        progress,
+                        message: isWait ? 'waiting for delegated tasks'
+                            : isSecret ? 'waiting for the user to enter the secret'
+                                : 'waiting for the app to answer',
+                    },
                 });
             }, heartbeatMs);
         }
