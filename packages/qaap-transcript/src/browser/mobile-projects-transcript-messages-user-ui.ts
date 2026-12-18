@@ -64,6 +64,11 @@ export class MobileProjectsTranscriptMessagesUserUi {
             wrap.classList.add('theia-mod-git-action-record');
             row.classList.add('theia-mod-git-action');
         }
+        // Several queued follow-ups sent as one turn: the bubble keeps them as separate blocks with a small gap
+        // (display only; the text the agent received is unchanged).
+        if ((msg.batchedFromMessageIds?.length ?? 0) > 1 || (msg.batchedFromClientMessageIds?.length ?? 0) > 1) {
+            row.classList.add('theia-mod-batched');
+        }
         if (imagePreviews.length) {
             wrap.append(this.createTranscriptUserImagePreviews(imagePreviews));
             void this.hydrateTranscriptUserImagePreviews(wrap, imagePreviews);

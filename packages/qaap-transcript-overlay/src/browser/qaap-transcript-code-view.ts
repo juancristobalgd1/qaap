@@ -137,7 +137,8 @@ export function resolveTranscriptCodeLanguage(
 }
 
 export function normalizeTranscriptCodeText(text: string, language: TranscriptCodeLanguage): string {
-    const clean = text.replace(/\r\n/g, '\n');
+    // A fence's closing newline is not a line of code: drop one so a one-line block shows only line "1".
+    const clean = text.replace(/\r\n/g, '\n').replace(/\n$/, '');
     if (language !== 'json') {
         return clean;
     }

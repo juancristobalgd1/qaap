@@ -119,6 +119,15 @@ describe('qaap-transcript-code-view', () => {
         expect(view.querySelector('.theia-mobile-agent-token.theia-mod-comment')?.textContent).to.equal('# greeting');
     });
 
+    it('does not render an extra numbered line for the newline that closes a fence', () => {
+        const oneLine = createTranscriptCodeView('const a = 1;\n', 'typescript');
+        const numbers = [...oneLine.querySelectorAll('.theia-mobile-agent-code-gutter')].map(gutter => gutter.textContent);
+        expect(numbers).to.deep.equal(['1']);
+
+        const twoLines = createTranscriptCodeView('const a = 1;\nconst b = 2;\n', 'typescript');
+        expect(twoLines.querySelectorAll('.theia-mobile-agent-code-line').length).to.equal(2);
+    });
+
     describe('patchTranscriptCodeView', () => {
 
         it('appends new lines without touching unchanged line nodes', () => {
