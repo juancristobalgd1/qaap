@@ -92,4 +92,18 @@ describe('qaap-transcript-streaming-activity provider retry and slow start', () 
     it('keeps the plain starting label when no slow-start or retry is reported', () => {
         expect(resolveTranscriptStreamingActivityFromSegments([]).title).to.equal('Starting the agent');
     });
+
+    it('says "Preparing the response" for text-only output with no tool run yet', () => {
+        expect(resolveTranscriptStreamingActivityFromSegments([{ type: 'text', content: 'Voy a' }]).title).to.equal('Preparing the response');
+    });
+
+    it('says "Working" once a finished tool is followed by more text, not "Preparing the response"', () => {
+        const view = resolveTranscriptStreamingActivityFromSegments([
+            { type: 'text', content: 'Checklist: inspección.' },
+            { type: 'tool', name: 'read_file', args: '{"path":"src/a.ts"}', finished: true, toolUseId: '1' },
+            { type: 'text', content: 'Crear src/math.js' },
+        ]);
+        expect(view.kind).to.equal('writing');
+        expect(view.title).to.equal('Working');
+    });
 });

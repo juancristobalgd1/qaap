@@ -7,6 +7,26 @@ import { expect } from 'chai';
 import { QaapCodexAgUiStreamEmitter } from './qaap-codex-ag-ui-stream';
 
 describe('QaapCodexAgUiStreamEmitter', () => {
+    it('separates two consecutive agent_message items with a paragraph break', () => {
+        const emitter = new QaapCodexAgUiStreamEmitter();
+        const events = emitter.push([
+            '{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"Validación pasada."}}',
+            '{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"Añadida la función sum."}}',
+        ].join('\n') + '\n');
+        const deltas = events.flatMap(event => event.type === 'TEXT_MESSAGE_CONTENT' ? [event.delta] : []);
+        expect(deltas).to.deep.equal(['Validación pasada.', '\n\nAñadida la función sum.']);
+    });
+
+    it('keeps streamed msg text chunks concatenated without separators', () => {
+        const emitter = new QaapCodexAgUiStreamEmitter();
+        const events = emitter.push([
+            '{"msg":{"type":"text","content":"Hola "}}',
+            '{"msg":{"type":"text","content":"mundo."}}',
+        ].join('\n') + '\n');
+        const deltas = events.flatMap(event => event.type === 'TEXT_MESSAGE_CONTENT' ? [event.delta] : []);
+        expect(deltas).to.deep.equal(['Hola ', 'mundo.']);
+    });
+
     it('maps agent_message and command_execution items to AG-UI events', () => {
         const emitter = new QaapCodexAgUiStreamEmitter();
         const events = emitter.push([

@@ -1158,8 +1158,9 @@ export class QaapDiffReviewWidget extends ReactWidget {
                     </span>
                 )}
                 {this.gitIdentity && !this.gitIdentity.configured && (
+                    // Plain muted note, not a pill: it states who authors the commit, it is not an action.
                     <span
-                        className='qaap-agent-changes-verify-status qaap-mod-info'
+                        className='qaap-agent-changes-meta-text'
                         title={nls.localize(
                             'qaap/mobileProjects/gitIdentityFallbackHint',
                             'No Git author is set for this repository, so Qaap commits as "Qaap <qaap@local>". '
