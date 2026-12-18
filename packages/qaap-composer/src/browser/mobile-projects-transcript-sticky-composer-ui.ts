@@ -16,9 +16,16 @@ import {
     type QaapMessageDeliveryMode,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { type ComposerGitActionDisplayMetadata } from '@theia/qaap-shared-core/lib/common/qaap-composer-git-action-display';
-import { type QaapAgentTaskAgentOption } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
+import {
+    type QaapAgentTaskAgentOption,
+    type QaapCreateAgentTaskQaiqModel,
+} from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
 import { getQaapDefaultAgentId } from '@theia/qaap-shared-core/lib/common/qaap-default-agent-id';
-import { mergePendingUserMessagesWithLocalQueue, resolveQueuedFollowUpBaseConversation } from '@theia/qaap-shared-core/lib/common/qaap-pending-user-messages-merge';
+import {
+    collectDeliveredUserMessageIds,
+    mergePendingUserMessagesWithLocalQueue,
+    resolveQueuedFollowUpBaseConversation,
+} from '@theia/qaap-shared-core/lib/common/qaap-pending-user-messages-merge';
 import type { MobileComposerAttachHandlers } from './qaap-mobile-composer-device-attach';
 import {
     extractConversationComposerPrefs,
@@ -305,6 +312,13 @@ export class MobileProjectsTranscriptStickyComposerUi {
             : undefined;
     }
 
+    /** Preserve the active conversation's model for this project when its New task action is used. */
+    public resolvePinnedAgentModelForProject(project: MobileProjectEntry): QaapCreateAgentTaskQaiqModel | undefined {
+        return this.host.transcriptComposerProject?.id === project.id
+            ? this.host.transcriptComposerAgentModel
+            : undefined;
+    }
+
     /** @internal Used by the extracted mobile-projects-transcript-sticky-composer-ui-* modules. */
     public isComposerBackgroundWorkAllowed(): boolean {
         return isComposerBackgroundWorkAllowedHelper();
@@ -504,7 +518,7 @@ export class MobileProjectsTranscriptStickyComposerUi {
     }
 
     /** @internal Used by the extracted mobile-projects-transcript-sticky-composer-ui-* modules. */
-    public buildGitActionMetadata(action: QaapGitCommitWorkflowAction, status: ComposerGitActionDisplayMetadata['status'], options: { readonly branch?: string; readonly stat?: { files: number; insertions: number; deletions: number }; } = {},): ComposerGitActionDisplayMetadata {
+    public buildGitActionMetadata(action: QaapGitCommitWorkflowAction, status: ComposerGitActionDisplayMetadata['status'], options: { readonly branch?: string; readonly stat?: { files: number; insertions: number; deletions: number }; readonly commitHash?: string; readonly commitMessage?: string; } = {},): ComposerGitActionDisplayMetadata {
         return buildGitActionMetadataExtracted(this, action, status, options);
     }
 
@@ -529,7 +543,7 @@ export class MobileProjectsTranscriptStickyComposerUi {
     }
 
     /** @internal Used by the extracted mobile-projects-transcript-sticky-composer-ui-* modules. */
-    public async recordComposerGitActionInTranscript(summary: QaapAgentConversationSummaryDTO, action: QaapGitCommitWorkflowAction, options: { readonly branch?: string; readonly stat?: { files: number; insertions: number; deletions: number }; readonly status: 'completed' | 'failed'; readonly replaceMessageId?: string; readonly baselineCommit?: string; },): Promise<void> {
+    public async recordComposerGitActionInTranscript(summary: QaapAgentConversationSummaryDTO, action: QaapGitCommitWorkflowAction, options: { readonly branch?: string; readonly stat?: { files: number; insertions: number; deletions: number }; readonly commitHash?: string; readonly commitMessage?: string; readonly status: 'completed' | 'failed'; readonly replaceMessageId?: string; readonly baselineCommit?: string; },): Promise<void> {
         return recordComposerGitActionInTranscriptExtracted(this, summary, action, options);
     }
 
@@ -577,14 +591,19 @@ export class MobileProjectsTranscriptStickyComposerUi {
         // No snapshot yet (the turn is still starting) must not hide a queued follow-up: paint it
         // over the summary so the user's message appears at once, as it does on the instant path.
         const base = resolveQueuedFollowUpBaseConversation(this.host.transcriptLastConv, summary);
+        // Retire any local follow-ups already delivered in `base.messages` (single or batched) so
+        // a mid-stream composer refresh never resurrects drained rows as "Queued / Send now".
+        const deliveredIds = collectDeliveredUserMessageIds(base.messages);
+        this.host.transcriptFollowUpQueue.pruneByIds(summary.id, deliveredIds);
         const pendingUserMessages = mergePendingUserMessagesWithLocalQueue(
             base.pendingUserMessages,
             this.host.transcriptFollowUpQueue.peek(summary.id),
+            base.messages,
         );
         const next = { ...base, pendingUserMessages };
         // Avoid a no-op full re-render when the merge did not change ids/content.
-        const prevKey = (base.pendingUserMessages ?? []).map(item => `${item.id}:${item.content}`).join('|');
-        const nextKey = pendingUserMessages.map(item => `${item.id}:${item.content}`).join('|');
+        const prevKey = (base.pendingUserMessages ?? []).map(item => `${item.id}:${item.clientMessageId ?? ''}:${item.content}`).join('|');
+        const nextKey = pendingUserMessages.map(item => `${item.id}:${item.clientMessageId ?? ''}:${item.content}`).join('|');
         if (prevKey === nextKey) {
             return;
         }

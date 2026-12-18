@@ -285,4 +285,13 @@ describe('paid model send confirmation', () => {
         // Confirmation is per project: another project is still asked.
         expect(hasConfirmedPaidSendForProject('/repo/other')).to.be.false;
     });
+
+    it('passes a paid model through across fresh tabs once confirmed in localStorage for this project', async () => {
+        expect(hasConfirmedPaidSendForProject(cwd)).to.be.false;
+        window.localStorage.setItem(`qaap.paidModelSendConfirmed.${hashString(cwd)}`, 'true');
+        expect(window.sessionStorage.getItem(`qaap.paidModelSendConfirmed.${hashString(cwd)}`)).to.be.null;
+        expect(hasConfirmedPaidSendForProject(cwd)).to.be.true;
+        expect(await confirmPaidModelSend(cwd, paidModel)).to.be.true;
+        expect(hasConfirmedPaidSendForProject('/repo/other')).to.be.false;
+    });
 });

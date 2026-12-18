@@ -16,6 +16,8 @@ export interface ComposerGitActionDisplayMetadata {
     readonly files?: number;
     readonly insertions?: number;
     readonly deletions?: number;
+    readonly commitHash?: string;
+    readonly commitMessage?: string;
 }
 
 export function createComposerGitActionDisplayMarker(metadata: ComposerGitActionDisplayMetadata): string {
@@ -54,6 +56,8 @@ export function parseComposerGitActionDisplayMarker(text: string): ComposerGitAc
             ...(typeof parsed.files === 'number' && parsed.files >= 0 ? { files: parsed.files } : {}),
             ...(typeof parsed.insertions === 'number' && parsed.insertions >= 0 ? { insertions: parsed.insertions } : {}),
             ...(typeof parsed.deletions === 'number' && parsed.deletions >= 0 ? { deletions: parsed.deletions } : {}),
+            ...(typeof parsed.commitHash === 'string' && parsed.commitHash.trim() ? { commitHash: parsed.commitHash.trim() } : {}),
+            ...(typeof parsed.commitMessage === 'string' && parsed.commitMessage.trim() ? { commitMessage: parsed.commitMessage.trim() } : {}),
         };
     } catch {
         return undefined;

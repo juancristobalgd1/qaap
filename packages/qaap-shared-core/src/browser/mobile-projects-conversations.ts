@@ -77,18 +77,21 @@ interface ConversationDeletedEvent {
     readonly conversationId: string;
     readonly cwd: string;
 }
-interface ConversationPendingQueuedEvent {
+export interface ConversationPendingQueuedEvent {
     readonly type: 'pending-queued';
     readonly conversationId: string;
     readonly cwd: string;
     readonly message: import('../common/qaap-agent-conversation-client').QaapPendingUserMessageDTO;
 }
-interface ConversationPendingDrainedEvent {
+export interface ConversationPendingDrainedEvent {
     readonly type: 'pending-drained';
     readonly conversationId: string;
     readonly cwd: string;
     readonly drainedCount: number;
+    readonly drainedMessageIds?: readonly string[];
+    readonly drainedClientMessageIds?: readonly string[];
 }
+export type ConversationPendingQueueEvent = ConversationPendingQueuedEvent | ConversationPendingDrainedEvent;
 /** Goal loop ("Until done") state change; the summary fields are patched from it. */
 export interface ConversationGoalLoopEvent {
     readonly type: 'goal_loop';

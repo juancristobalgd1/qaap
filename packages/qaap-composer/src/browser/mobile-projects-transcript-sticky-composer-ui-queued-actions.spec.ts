@@ -33,11 +33,13 @@ describe('mobile-projects-transcript-sticky-composer-ui queued transcript action
         ctx: MobileProjectsTranscriptStickyComposerUiContext;
         queue: TranscriptFollowUpQueue;
         cancelled: [string, string][];
+        dispatched: [string, QaapPendingUserMessageDTO, string][];
         counters: { syncs: number; refreshes: number; remounts: number };
         host: Record<string, unknown>;
     } {
         const queue = new TranscriptFollowUpQueue();
         const cancelled: [string, string][] = [];
+        const dispatched: [string, QaapPendingUserMessageDTO, string][] = [];
         const counters = { syncs: 0, refreshes: 0, remounts: 0 };
         const host: Record<string, unknown> = {
             transcriptFollowUpQueue: queue,
@@ -47,7 +49,9 @@ describe('mobile-projects-transcript-sticky-composer-ui queued transcript action
             transcriptComposerContext: [],
             transcriptMessagesUi: {
                 cancelQueuedMessage: async (conversationId: string, messageId: string) => { cancelled.push([conversationId, messageId]); },
-                dispatchQueuedMessage: async () => undefined,
+                dispatchQueuedMessage: async (conversationId: string, pending: QaapPendingUserMessageDTO, mode: string) => {
+                    dispatched.push([conversationId, pending, mode]);
+                },
             },
         };
         const ctx = {
@@ -56,7 +60,7 @@ describe('mobile-projects-transcript-sticky-composer-ui queued transcript action
             refreshComposerActivityStack: () => { counters.refreshes++; },
             remountTranscriptStickyComposer: () => { counters.remounts++; },
         } as unknown as MobileProjectsTranscriptStickyComposerUiContext;
-        return { ctx, queue, cancelled, counters, host };
+        return { ctx, queue, cancelled, dispatched, counters, host };
     }
 
     it('removes a local queued message from the queue and cancels its server copy', async () => {
@@ -90,6 +94,56 @@ describe('mobile-projects-transcript-sticky-composer-ui queued transcript action
         await timelineModule.handleTranscriptQueuedMessageActionExtracted(ctx, summary.id, pending, 'remove');
 
         expect(cancelled).to.deep.equal([[summary.id, 'srv-9']]);
+    });
+
+    it('falls back to pending.id when removing or editing a local entry whose serverPendingId is not hydrated yet', async () => {
+        const { ctx, queue, cancelled, host } = createCtx();
+        queue.enqueue(summary.id, { draft: 'remove me', clientMessageId: 'pending-user-rm', serverSynced: true });
+        queue.enqueue(summary.id, { draft: 'edit me', clientMessageId: 'pending-user-ed', serverSynced: true });
+
+        await timelineModule.handleTranscriptQueuedMessageActionExtracted(
+            ctx,
+            summary.id,
+            { id: 'srv-rm-1', content: 'remove me', clientMessageId: 'pending-user-rm', createdAt: 1 } as QaapPendingUserMessageDTO,
+            'remove',
+        );
+        await timelineModule.handleTranscriptQueuedMessageActionExtracted(
+            ctx,
+            summary.id,
+            { id: 'srv-ed-1', content: 'edit me', clientMessageId: 'pending-user-ed', createdAt: 2 } as QaapPendingUserMessageDTO,
+            'edit',
+        );
+
+        expect(cancelled).to.deep.equal([
+            [summary.id, 'srv-rm-1'],
+            [summary.id, 'srv-ed-1'],
+        ]);
+        expect(host.transcriptComposerDraft).to.equal('edit me');
+        expect(queue.peek(summary.id)).to.have.length(0);
+    });
+
+    it('forwards clientMessageId when Send now dispatches a queued entry', async () => {
+        const { ctx, queue, dispatched } = createCtx();
+        queue.enqueue(summary.id, {
+            draft: 'PAR-NOW-1',
+            clientMessageId: 'pending-user-par-1',
+            serverPendingId: 'srv-par-1',
+            serverSynced: true,
+        });
+        const pending = {
+            id: 'srv-par-1',
+            content: 'PAR-NOW-1',
+            clientMessageId: 'pending-user-par-1',
+            createdAt: 1,
+        } as QaapPendingUserMessageDTO;
+
+        await timelineModule.handleTranscriptQueuedMessageActionExtracted(ctx, summary.id, pending, 'send');
+
+        expect(dispatched).to.have.length(1);
+        expect(dispatched[0][0]).to.equal(summary.id);
+        expect(dispatched[0][1].id).to.equal('srv-par-1');
+        expect(dispatched[0][1].clientMessageId).to.equal('pending-user-par-1');
+        expect(dispatched[0][2]).to.equal('parallel');
     });
 
     it('no longer exports the composer queue tray', () => {

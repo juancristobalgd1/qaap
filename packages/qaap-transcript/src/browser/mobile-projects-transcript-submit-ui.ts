@@ -508,7 +508,7 @@ export class MobileProjectsTranscriptSubmitUi {
                     },
                 ];
                 const localQueue = this.host.transcriptFollowUpQueue?.peek(summary.id) ?? [];
-                const pendingUserMessages = mergePendingUserMessagesWithLocalQueue(withThisPending, localQueue);
+                const pendingUserMessages = mergePendingUserMessagesWithLocalQueue(withThisPending, localQueue, base.messages);
                 this.renderTranscriptSubmitMessages(activeChatHost, { ...base, pendingUserMessages }, summary);
             }
         }
@@ -558,7 +558,18 @@ export class MobileProjectsTranscriptSubmitUi {
             }
             const refreshedChatHost = this.host.resolveActiveTranscriptChatHost();
             if (refreshedChatHost) {
-                this.renderTranscriptSubmitMessages(refreshedChatHost, updated, summary);
+                const localQueue = queueDelivery ? (this.host.transcriptFollowUpQueue?.peek(summary.id) ?? []) : [];
+                const toRender = queueDelivery && localQueue.length > 0
+                    ? {
+                        ...updated,
+                        pendingUserMessages: mergePendingUserMessagesWithLocalQueue(
+                            updated.pendingUserMessages,
+                            localQueue,
+                            updated.messages,
+                        ),
+                    }
+                    : updated;
+                this.renderTranscriptSubmitMessages(refreshedChatHost, toRender, summary);
             }
             this.host.applyTaskStartedToProject(summary.cwd, content, summary.id);
             if (messageRequestsDevPreview(content)) {

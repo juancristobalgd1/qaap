@@ -273,11 +273,19 @@ export class MobileProjectsTranscriptComposerUi {
         if (!agentSupportsModelPicker(agentId)) {
             return undefined;
         }
-        const summaryId = this.host.transcriptComposerSummary?.id;
+        const summary = this.host.transcriptComposerSummary;
+        const summaryId = summary?.id;
         if (summaryId && this.host.transcriptComposerPrefsConvId === summaryId) {
             const fromMemory = this.host.transcriptComposerAgentModel;
             if (fromMemory?.modelId) {
                 return fromMemory;
+            }
+        }
+        if (summary && !isAgentsHubIdleConversationSummary(summary) && summary.source !== 'theia-chat') {
+            const summaryAgent = migrateLegacyBackendAgentId(summary.agentId) ?? summary.agentId;
+            const summaryModel = summary.agentModel ?? summary.qaiqModel;
+            if (summaryAgent?.toLowerCase() === agentId.toLowerCase() && summaryModel?.modelId) {
+                return summaryModel;
             }
         }
         return readStoredAgentModel(cwd, agentId);
@@ -286,6 +294,7 @@ export class MobileProjectsTranscriptComposerUi {
     async refreshTranscriptComposerAgents(project: MobileProjectEntry, options?: { readonly forceRefresh?: boolean; readonly refreshAgent?: string }): Promise<boolean> {
         this.host.activeTasks?.start();
         const cwd = this.resolveCatalogCwd(project);
+        const openConvIdAtStart = this.host.transcriptComposerSummary?.id;
         try {
             const snapshot = await this.host.loadBackendAgentSnapshot(options);
             let pickerAgents = this.host.stickyComposerAgentsUi.getComposerAgentPickerAgents(snapshot.agents);
@@ -311,28 +320,79 @@ export class MobileProjectsTranscriptComposerUi {
             this.host.transcriptComposerBackendAgents = pickerAgents;
             writeComposerAgentCatalogSession(pickerAgents);
             this.host.transcriptComposerQaiqModels = snapshot.qaiqModels;
+            // If the user switched to another conversation while the catalog was loading, never
+            // apply pre-switch agent/model defaults onto the new conversation.
+            const currentSummary = this.host.transcriptComposerSummary;
+            if (currentSummary?.id !== openConvIdAtStart) {
+                if (catalogChanged) {
+                    this.host.transcriptStickyComposerUi.remountTranscriptStickyComposer();
+                }
+                return true;
+            }
+            const isRealConversation = !!currentSummary
+                && !isAgentsHubIdleConversationSummary(currentSummary)
+                && currentSummary.source !== 'theia-chat';
+            const summaryAgentId = isRealConversation
+                ? (migrateLegacyBackendAgentId(currentSummary.agentId) ?? currentSummary.agentId)
+                : undefined;
+            const preferredCurrent = isRealConversation
+                ? (this.host.transcriptComposerPrefsConvId === currentSummary.id
+                    ? (this.host.transcriptComposerPinnedAgentId ?? summaryAgentId)
+                    : (summaryAgentId ?? this.host.transcriptComposerPinnedAgentId))
+                : (this.host.transcriptComposerPinnedAgentId ?? readStoredAgent(cwd));
             const resolved = this.host.stickyComposerAgentsUi.reconcileStickyComposerPinnedAgent(
-                this.host.transcriptComposerPinnedAgentId ?? readStoredAgent(cwd),
+                preferredCurrent,
                 pickerAgents,
                 snapshot.defaultAgent,
                 cwd,
                 { keepUnavailableCurrent: true },
             );
             const modelBefore = resolved ? this.resolveTranscriptComposerAgentModel(resolved, cwd) : undefined;
-            // An explicit pick of a listed-but-unavailable harness stays (Connect is offered); no other harness replaces it.
-            const selection = isListedUnavailableAgent(resolved, pickerAgents)
-                ? undefined
-                : await this.host.stickyComposerAgentsUi.ensureStickyComposerAgentSelection(
+            let selection: { readonly agentId: string; readonly model?: QaapCreateAgentTaskQaiqModel } | undefined;
+            if (isRealConversation) {
+                // On an existing conversation, keep its harness and model; never silently hand it
+                // off to another harness (e.g. OpenCode) while a model catalog warms or fails.
+                if (modelBefore?.modelId) {
+                    selection = resolved ? { agentId: resolved, model: modelBefore } : undefined;
+                } else if (resolved && !isListedUnavailableAgent(resolved, pickerAgents)) {
+                    const model = await this.host.stickyComposerAgentsUi.ensureStickyComposerAgentModel?.(
+                        resolved,
+                        cwd,
+                        resolved.toLowerCase() === 'qaiq' ? snapshot.qaiqModels : undefined,
+                    );
+                    selection = { agentId: resolved, ...(model ? { model } : {}) };
+                }
+            } else if (!isListedUnavailableAgent(resolved, pickerAgents)) {
+                // An explicit pick of a listed-but-unavailable harness stays (Connect is offered); no other harness replaces it.
+                selection = await this.host.stickyComposerAgentsUi.ensureStickyComposerAgentSelection(
                     resolved,
                     filteredAgents,
                     cwd,
                     snapshot.qaiqModels,
                 );
+            }
+            // Re-check after async model resolution: a conversation switch or explicit prefs
+            // hydration that completed while we awaited must not be clobbered by stale results.
+            if (this.host.transcriptComposerSummary?.id !== currentSummary?.id) {
+                if (catalogChanged) {
+                    this.host.transcriptStickyComposerUi.remountTranscriptStickyComposer();
+                }
+                return true;
+            }
+            if (isRealConversation
+                && this.host.transcriptComposerPrefsConvId === currentSummary.id
+                && this.host.transcriptComposerPinnedAgentId
+                && this.host.transcriptComposerPinnedAgentId !== (selection?.agentId ?? resolved)) {
+                if (catalogChanged) {
+                    this.host.transcriptStickyComposerUi.remountTranscriptStickyComposer();
+                }
+                return true;
+            }
             const effectiveResolved = selection?.agentId ?? resolved;
             const agentChanged = this.host.transcriptComposerPinnedAgentId !== effectiveResolved;
             const modelAfter = selection?.model
                 ?? (effectiveResolved ? this.resolveTranscriptComposerAgentModel(effectiveResolved, cwd) : undefined);
-            if (selection && selection.agentId !== resolved && cwd) {
+            if (!isRealConversation && selection && selection.agentId !== resolved && cwd) {
                 writeStoredAgent(cwd, selection.agentId);
             }
             if (agentChanged || catalogChanged || modelBefore?.modelId !== modelAfter?.modelId) {

@@ -1364,6 +1364,41 @@ describe('mobile-work-hub-sessions-sidebar', () => {
         popover.remove();
         sidebar.hide();
     });
+
+    it('does not persist desktopCollapsed on panel teardown or while in Desktop IDE mode', () => {
+        (global as { window?: Window }).window = {
+            ...(global as { window?: Window }).window,
+            location: { hash: '' } as Location,
+            matchMedia: () => ({ matches: true }) as unknown as MediaQueryList,
+            setTimeout: (callback: (...args: unknown[]) => void, delayMs?: number) =>
+                setTimeout(callback, delayMs ?? 0) as unknown as number,
+            clearTimeout: (id: number) => clearTimeout(id),
+        } as unknown as Window;
+        const sidebar = new MobileWorkHubSessionsSidebar({
+            renderSessionList: () => undefined,
+            onNewChat: () => undefined,
+            onClose: () => undefined,
+        });
+        document.body.append(sidebar.node);
+
+        sidebar.show();
+        sidebar.hide({ persistDesktopCollapse: false });
+        expect(storage.has('qaap.sessionsSidebar.desktopCollapsed')).to.equal(false);
+
+        sidebar.show();
+        document.body.classList.add('theia-mobile-mod-desktop-ide');
+        try {
+            sidebar.hide();
+            expect(storage.has('qaap.sessionsSidebar.desktopCollapsed')).to.equal(false);
+        } finally {
+            document.body.classList.remove('theia-mobile-mod-desktop-ide');
+        }
+
+        // An explicit collapse in Work Hub still persists.
+        sidebar.show();
+        sidebar.hide();
+        expect(storage.get('qaap.sessionsSidebar.desktopCollapsed')).to.equal('1');
+    });
 });
 
 /** Lets the chained promise callbacks of a click settle. */

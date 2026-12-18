@@ -175,6 +175,8 @@ export interface PostUserMessageInternalOptions {
      * for traceability.
      */
     readonly batchedFromMessageIds?: ReadonlyArray<string>;
+    /** Client correlation IDs of the pending messages batched into this single user message. */
+    readonly batchedFromClientMessageIds?: ReadonlyArray<string>;
     /** Set by the goal loop runner: the loop iteration this backend-generated turn is. */
     readonly goalLoopIteration?: number;
     /** Set by the pull request watch: this turn was woken by GitHub, not typed by the user. */

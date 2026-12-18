@@ -154,6 +154,16 @@ describe('preferQaapConversationSummary', () => {
 
         expect(result.status).to.equal('streaming');
     });
+
+    it('accepts a same-millisecond idle-to-streaming transition when a drained follow-up increases messageCount', () => {
+        const result = preferQaapConversationSummary(
+            summary({ status: 'idle', updatedAt: 42, messageCount: 4 }),
+            summary({ status: 'streaming', updatedAt: 42, messageCount: 5 }),
+        );
+
+        expect(result.status).to.equal('streaming');
+        expect(result.messageCount).to.equal(5);
+    });
 });
 
 describe('turn provenance in conversation summaries', () => {

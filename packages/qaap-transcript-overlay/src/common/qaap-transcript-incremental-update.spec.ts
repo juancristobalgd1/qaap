@@ -843,6 +843,59 @@ describe('qaap-transcript-incremental-update', () => {
             buildConversationTranscriptFingerprint(third),
         );
     });
+
+    it('treats pendingUserMessages changes during streaming as queue-only patches, never unchanged tail', () => {
+        const streamingTail = [
+            { id: 'u1', role: 'user' as const, content: 'sleep 20', createdAt: 1 },
+            {
+                id: 'a1',
+                role: 'agent' as const,
+                content: '',
+                createdAt: 2,
+                segments: [{ type: 'text' as const, content: 'Running...' }],
+            },
+        ];
+        const before = conv({ status: 'streaming', messages: streamingTail });
+        const withQueued = conv({
+            status: 'streaming',
+            messages: streamingTail,
+            pendingUserMessages: [{ id: 'p1', content: 'SUMA Z-37', createdAt: 3, clientMessageId: 'cm-1' }],
+        });
+        expect(isStreamingTranscriptTailUnchanged(before, withQueued)).to.equal(false);
+        expect(resolveStreamingTranscriptPatchDecision(before, withQueued)).to.deep.equal({ kind: 'queue-only' });
+        expect(buildConversationTranscriptFingerprint(before)).to.not.equal(
+            buildConversationTranscriptFingerprint(withQueued),
+        );
+    });
+
+    it('reacts when post-turn checkpoints with fileSummary arrive on a settled conversation', () => {
+        const settledMessages = [
+            { id: 'u1', role: 'user' as const, content: 'create wt-only.txt', createdAt: 1 },
+            { id: 'a1', role: 'agent' as const, content: 'WT-OK', createdAt: 2 },
+        ];
+        const fromSse = conv({ status: 'idle', messages: settledMessages });
+        const fromRefetch = conv({
+            status: 'idle',
+            messages: settledMessages,
+            checkpoints: [{
+                id: 'cp-1',
+                messageId: 'a1',
+                label: 'create wt-only.txt',
+                commit: 'deadbeef',
+                ref: 'refs/qaap/checkpoints/c1/a1',
+                capturedAt: 3,
+                added: 1,
+                removed: 0,
+                fileSummary: {
+                    total: 1,
+                    files: [{ path: 'wt-only.txt', status: 'A', added: 1, removed: 0 }],
+                },
+            }],
+        });
+        expect(buildConversationTranscriptFingerprint(fromSse)).to.not.equal(
+            buildConversationTranscriptFingerprint(fromRefetch),
+        );
+    });
 });
 
 describe('fingerprintTranscriptMessage closing reports', () => {

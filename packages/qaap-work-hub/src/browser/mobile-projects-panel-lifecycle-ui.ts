@@ -69,6 +69,7 @@ export interface MobileProjectsPanelLifecycleHost {
     inboxStreamDispose: Disposable;
     chatServiceDispose: Disposable;
     transcriptWorkspaceSurfaces: TranscriptWorkspaceSurfacesCache;
+    transcriptFollowUpQueue?: import('@theia/qaap-transcript-overlay/lib/common/qaap-transcript-follow-up-queue').TranscriptFollowUpQueue;
     onDocumentPointerDown: (ev: PointerEvent) => void;
     onAuthSessionChanged: () => void;
     onAccountClick: () => void;
@@ -158,7 +159,7 @@ export class MobileProjectsPanelLifecycleUi {
         this.disposeChatSessionModelListeners();
         this.host.transcriptSheetUi.closeTranscriptSheet();
         if (this.host.sessionsSidebar) {
-            this.host.sessionsSidebar.hide();
+            this.host.sessionsSidebar.hide({ persistDesktopCollapse: false });
             this.host.sessionsSidebar.node.remove();
             this.host.sessionsSidebar = undefined;
         }
@@ -421,8 +422,21 @@ export class MobileProjectsPanelLifecycleUi {
                     this.host.transcriptLiveUi.handleTranscriptTransportReconnected();
                 }),
                 this.host.conversations.onDidReceivePendingQueue(payload => {
+                    if (payload.type === 'pending-drained') {
+                        const drainedIds = new Set<string>([
+                            ...(payload.drainedMessageIds ?? []),
+                            ...(payload.drainedClientMessageIds ?? []),
+                        ]);
+                        if (drainedIds.size > 0) {
+                            this.host.transcriptFollowUpQueue?.pruneByIds(payload.conversationId, drainedIds);
+                        }
+                    }
                     if (this.host.transcriptOpenSummaryId === payload.conversationId) {
-                        this.host.transcriptLiveUi.ensureTranscriptConversationRefresh();
+                        if (typeof this.host.transcriptLiveUi.handleTranscriptPendingQueueEvent === 'function') {
+                            this.host.transcriptLiveUi.handleTranscriptPendingQueueEvent(payload);
+                        } else {
+                            this.host.transcriptLiveUi.ensureTranscriptConversationRefresh();
+                        }
                     }
                 }),
             );

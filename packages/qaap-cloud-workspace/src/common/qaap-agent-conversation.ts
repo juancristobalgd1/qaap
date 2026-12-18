@@ -228,6 +228,12 @@ export interface QaapAgentMessage {
      * preserves traceability.
      */
     readonly batchedFromMessageIds?: ReadonlyArray<string>;
+    /**
+     * Client-generated correlation IDs of the pending messages merged into this batched user turn.
+     * Lets both the backend idempotency guard and browser queue reconciliation retire every member
+     * of the batch, not only the first message's {@link clientMessageId}.
+     */
+    readonly batchedFromClientMessageIds?: ReadonlyArray<string>;
     /** Set on user messages posted by the goal loop: the 1-based loop iteration this turn is. */
     readonly goalLoopIteration?: number;
     /**
@@ -849,7 +855,14 @@ export type QaapAgentConversationEvent =
     }
     | { readonly type: 'deleted'; readonly conversationId: string; readonly cwd: string }
     | { readonly type: 'pending-queued'; readonly conversationId: string; readonly cwd: string; readonly message: QaapPendingUserMessage }
-    | { readonly type: 'pending-drained'; readonly conversationId: string; readonly cwd: string; readonly drainedCount: number }
+    | {
+        readonly type: 'pending-drained';
+        readonly conversationId: string;
+        readonly cwd: string;
+        readonly drainedCount: number;
+        readonly drainedMessageIds?: ReadonlyArray<string>;
+        readonly drainedClientMessageIds?: ReadonlyArray<string>;
+    }
     | { readonly type: 'goal_loop'; readonly conversationId: string; readonly cwd: string; readonly goalLoop?: QaapAgentGoalLoopState };
 
 /**

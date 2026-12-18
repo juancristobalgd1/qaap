@@ -4,7 +4,15 @@ import type { MobileProjectsTranscriptMessagesRenderUi } from './mobile-projects
 
 import { nls } from '@theia/core/lib/common/nls';
 import { createTranscriptUserPluginChips } from './qaap-transcript-plugin-chips';
-import type { QaapQueuedPendingUserMessage } from '@theia/qaap-shared-core/lib/common/qaap-pending-user-messages-merge';
+import {
+    collectDeliveredUserMessageIds,
+    isPendingUserMessageDelivered,
+    type QaapQueuedPendingUserMessage,
+} from '@theia/qaap-shared-core/lib/common/qaap-pending-user-messages-merge';
+import {
+    appendBeforeTranscriptLiveStatus,
+    TRANSCRIPT_LIVE_STATUS_CLASS,
+} from '../common/qaap-transcript-live-status';
 import { createMobileVisualRepairProposalElement } from './mobile-visual-repair-proposal';
 import { isVisualRepairInstructionMessage, resolveVisualRepairProposalMessage } from '../common/qaap-visual-repair-proposal';
 import { normalizeAgentMessageContentForDisplay, resolveTranscriptUserMessageView } from '@theia/qaap-shared-core/lib/common/qaap-agent-message-content';
@@ -478,24 +486,54 @@ function createTranscriptQueuedAction(options: {
     return button;
 }
 
+function resolveVisibleTranscriptQueuedMessages(conv: QaapAgentConversationDTO): QaapQueuedPendingUserMessage[] {
+    // A queued message that already shows as a real transcript message (single or batched,
+    // matched by id, clientMessageId, batchedFromMessageIds, or batchedFromClientMessageIds)
+    // is already dispatched: drop its dashed row in the same render that paints the real one.
+    const sentIds = collectDeliveredUserMessageIds(conv.messages);
+    return ((conv.pendingUserMessages ?? []) as readonly QaapQueuedPendingUserMessage[])
+        .filter(pending => !isPendingUserMessageDelivered(pending, sentIds));
+}
+
+function buildQueuedRowsDomKey(
+    pendingMessages: readonly QaapQueuedPendingUserMessage[],
+    paused: boolean | undefined,
+): string {
+    return `${paused ? '1' : '0'}|${pendingMessages.map(pending => [
+        pending.id,
+        pending.clientMessageId ?? '',
+        pending.content.length,
+        pending.content,
+        pending.pluginIds?.join(',') ?? '',
+        pending.attachments?.map(a => a.id).join(',') ?? '',
+        pending.optimisticImagePreviews?.length ?? 0,
+    ].join(':')).join('\u001f')}`;
+}
+
+function areQueuedRowsContiguousBeforeLiveStatus(
+    messageHost: HTMLElement,
+    rows: readonly HTMLElement[],
+): boolean {
+    if (rows.length === 0) {
+        return true;
+    }
+    const liveStatus = messageHost.querySelector<HTMLElement>(`:scope > .${TRANSCRIPT_LIVE_STATUS_CLASS}`);
+    let expected: Element | null = liveStatus ? liveStatus.previousElementSibling : messageHost.lastElementChild;
+    for (let index = rows.length - 1; index >= 0; index--) {
+        if (expected !== rows[index]) {
+            return false;
+        }
+        expected = expected.previousElementSibling;
+    }
+    return true;
+}
+
 /**
  * The queued rows of a conversation, one per pending message, in queue order. Shared by the
  * virtual footer and the plain render path so both paint the same rows.
  */
 export function createTranscriptQueuedMessageRowsExtracted(ctx: MobileProjectsTranscriptMessagesRenderUiContext, conv: QaapAgentConversationDTO): HTMLElement[] {
-    // A queued message that already shows as a real transcript message (matched by clientMessageId)
-    // is being dispatched: drop its dashed row in the same render that paints the real one.
-    const sentIds = new Set<string>();
-    for (const message of conv.messages ?? []) {
-        if (message.role === 'user') {
-            sentIds.add(message.id);
-            if (message.clientMessageId) {
-                sentIds.add(message.clientMessageId);
-            }
-        }
-    }
-    const pendingMessages = ((conv.pendingUserMessages ?? []) as readonly QaapQueuedPendingUserMessage[])
-        .filter(pending => !sentIds.has(pending.clientMessageId ?? pending.id) && !sentIds.has(pending.id));
+    const pendingMessages = resolveVisibleTranscriptQueuedMessages(conv);
     // Forget messages that left the queue, so a re-queued message animates in again.
     const currentIds = new Set(pendingMessages.map(pending => pending.id));
     for (const id of paintedQueuedMessageIds) {
@@ -504,6 +542,46 @@ export function createTranscriptQueuedMessageRowsExtracted(ctx: MobileProjectsTr
         }
     }
     return pendingMessages.map(pending => createTranscriptQueuedMessageRow(ctx, conv, pending));
+}
+
+/**
+ * Keep the non-virtualized transcript's queued message footer rows in sync with `conv`, always
+ * positioned right before the scroller-tail live-status row. No-ops when the rows and their tail
+ * position already match so streaming ticks do not thrash queued DOM nodes.
+ */
+export function syncTranscriptQueuedMessageRowsExtracted(
+    ctx: MobileProjectsTranscriptMessagesRenderUiContext,
+    messageHost: HTMLElement,
+    conv: QaapAgentConversationDTO,
+): void {
+    const pendingMessages = resolveVisibleTranscriptQueuedMessages(conv);
+    const existingRows = [...messageHost.querySelectorAll<HTMLElement>(':scope > .theia-mobile-agent-transcript-queued-message')];
+    if (pendingMessages.length === 0) {
+        for (const row of existingRows) {
+            row.remove();
+        }
+        delete messageHost.dataset.qaapQueuedRowsKey;
+        for (const id of paintedQueuedMessageIds) {
+            paintedQueuedMessageIds.delete(id);
+        }
+        return;
+    }
+    const nextKey = buildQueuedRowsDomKey(pendingMessages, conv.pendingUserMessagesPaused);
+    if (existingRows.length === pendingMessages.length && messageHost.dataset.qaapQueuedRowsKey === nextKey) {
+        if (!areQueuedRowsContiguousBeforeLiveStatus(messageHost, existingRows)) {
+            for (const row of existingRows) {
+                appendBeforeTranscriptLiveStatus(messageHost, row);
+            }
+        }
+        return;
+    }
+    for (const row of existingRows) {
+        row.remove();
+    }
+    for (const queuedRow of createTranscriptQueuedMessageRowsExtracted(ctx, conv)) {
+        appendBeforeTranscriptLiveStatus(messageHost, queuedRow);
+    }
+    messageHost.dataset.qaapQueuedRowsKey = nextKey;
 }
 export function createTranscriptContextCompactionRowExtracted(ctx: MobileProjectsTranscriptMessagesRenderUiContext, conv: QaapAgentConversationDTO): HTMLElement | undefined {
     const compaction = conv.contextCompaction;

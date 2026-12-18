@@ -15,6 +15,7 @@ import {
 
 import { isQaapAttachmentNotFoundError, qaapAttachmentNotFoundMessage } from '@theia/qaap-shared-core/lib/common/qaap-agent-attachment-errors';
 import { getQaapDefaultAgentId } from '@theia/qaap-shared-core/lib/common/qaap-default-agent-id';
+import { collectDeliveredUserMessageIds } from '@theia/qaap-shared-core/lib/common/qaap-pending-user-messages-merge';
 import { isTranscriptSummaryAgentWorking } from '@theia/qaap-shared-core/lib/common/qaap-transcript-turn-status';
 import {
     applyConversationComposerPrefs,
@@ -182,6 +183,13 @@ export async function mirrorFollowUpToServerQueueExtracted(
         // The server accepted the follow-up, so it is synced even when the matching pending row is not
         // visible locally yet; the row id is only attached when it is found.
         const conv = ctx.host.transcriptLastConv;
+        const deliveredIds = conv && conv.id === summary.id ? collectDeliveredUserMessageIds(conv.messages) : undefined;
+        if (deliveredIds && entry.clientMessageId && deliveredIds.has(entry.clientMessageId)) {
+            ctx.host.transcriptFollowUpQueue.pruneByIds(summary.id, deliveredIds);
+            ctx.syncTranscriptQueuedFollowUpBubbles?.(summary);
+            ctx.refreshComposerActivityStack();
+            return true;
+        }
         const pendingRows = conv && conv.id === summary.id ? [...(conv.pendingUserMessages ?? [])].reverse() : [];
         const pending = (entry.clientMessageId
             ? pendingRows.find(item => item.clientMessageId === entry.clientMessageId)
@@ -190,7 +198,10 @@ export async function mirrorFollowUpToServerQueueExtracted(
         const queue = ctx.host.transcriptFollowUpQueue.peek(summary.id);
         for (let index = queue.length - 1; index >= 0; index -= 1) {
             const current = queue[index];
-            if (current.draft === entry.draft && !current.serverSynced) {
+            const matchesEntry = entry.clientMessageId
+                ? current.clientMessageId === entry.clientMessageId
+                : current.draft === entry.draft;
+            if (matchesEntry && !current.serverSynced) {
                 ctx.host.transcriptFollowUpQueue.replaceAt(summary.id, index, {
                     ...current,
                     ...(pending ? { serverPendingId: pending.id } : {}),

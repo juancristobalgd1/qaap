@@ -2159,7 +2159,7 @@ button.theia-mobile-transcript-team-row:focus-visible {
 }
 
 .theia-mobile-transcript-terminal-host .terminal-container {
-  padding: 0;
+  padding: 4px 10px 8px 12px;
 }
 
 .theia-mobile-transcript-terminal-host .xterm {
@@ -4616,10 +4616,15 @@ body.qaap-theme-light .theia-mobile-agent-transcript-skill-pill {
   width: 100%;
   padding: 0;
   border-radius: var(--qaap-mobile-radius-card, 12px);
-  border: 1px solid color-mix(in srgb, #E8A87C 20%, transparent);
-  background: color-mix(in srgb, #5C2424 38%, #191212);
+  border: 1px solid color-mix(in srgb, var(--theia-foreground) 12%, transparent);
+  background: color-mix(in srgb, var(--theia-editor-background, #18181b) 88%, var(--theia-foreground) 6%);
   box-shadow: inset 0 1px 0 color-mix(in srgb, white 4%, transparent);
   overflow: hidden;
+}
+
+.theia-mobile-agent-transcript-git-action-card.theia-mod-failed {
+  border-color: color-mix(in srgb, #f87171 32%, transparent);
+  background: color-mix(in srgb, #5C2424 38%, #191212);
 }
 
 .theia-mobile-agent-transcript-git-action-stats {
@@ -4686,18 +4691,18 @@ body.qaap-theme-light .theia-mobile-agent-transcript-skill-pill {
   padding: 8px 14px;
   border-radius: 0;
   border: none;
-  background: color-mix(in srgb, #E8A87C 7%, transparent);
-  color: #E8A87C;
+  background: color-mix(in srgb, #22c55e 9%, transparent);
+  color: color-mix(in srgb, #4ade80 78%, var(--theia-foreground));
   font-size: 13px;
   font-weight: 600;
   line-height: 1.2;
   letter-spacing: -0.01em;
-  box-shadow: inset 0 1px 0 color-mix(in srgb, #E8A87C 10%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--theia-foreground) 8%, transparent);
 }
 
 .theia-mobile-agent-transcript-git-action-pill.theia-mod-failed {
-  color: color-mix(in srgb, #E8A87C 50%, #888888);
-  opacity: 0.65;
+  background: color-mix(in srgb, #ef4444 12%, transparent);
+  color: #fca5a5;
 }
 
 .theia-mobile-agent-transcript-git-action-pill.theia-mod-running .theia-mobile-agent-transcript-git-action-label {
@@ -4707,6 +4712,8 @@ body.qaap-theme-light .theia-mobile-agent-transcript-skill-pill {
 .theia-mobile-agent-transcript-git-action-pill.theia-mod-running {
   position: relative;
   overflow: hidden;
+  background: color-mix(in srgb, var(--theia-foreground) 5%, transparent);
+  color: var(--theia-foreground);
 }
 
 .theia-mobile-agent-transcript-git-action-pill.theia-mod-running::after {
@@ -4717,7 +4724,7 @@ body.qaap-theme-light .theia-mobile-agent-transcript-skill-pill {
   pointer-events: none;
   background: linear-gradient(90deg,
       transparent 0%,
-      color-mix(in srgb, #E8A87C 24%, transparent) 45%,
+      color-mix(in srgb, var(--theia-foreground) 14%, transparent) 45%,
       transparent 100%);
   transform: translateX(-120%);
   animation: qaap-transcript-git-action-shimmer 1.4s ease-in-out infinite;
@@ -4736,25 +4743,58 @@ body.qaap-theme-light .theia-mobile-agent-transcript-skill-pill {
 }
 
 .theia-mobile-agent-transcript-git-action-label {
-  flex: 1 1 auto;
-  min-width: 0;
+  flex: 0 0 auto;
   white-space: nowrap;
 }
 
+.theia-mobile-agent-transcript-git-action-hash {
+  flex: 0 0 auto;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--theia-foreground) 8%, transparent);
+  color: var(--theia-descriptionForeground);
+  font-family: var(--theia-code-font-family, monospace);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.theia-mobile-agent-transcript-git-action-message {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--theia-foreground);
+  font-size: 12.5px;
+  font-weight: 500;
+  opacity: 0.88;
+}
+
 body.qaap-theme-light .theia-mobile-agent-transcript-git-action-card {
-  border-color: color-mix(in srgb, #C9866B 30%, transparent);
-  background: color-mix(in srgb, #C9866B 14%, #f5ede8);
+  border-color: color-mix(in srgb, #18181b 12%, transparent);
+  background: #f5f6f4;
+}
+
+body.qaap-theme-light .theia-mobile-agent-transcript-git-action-card.theia-mod-failed {
+  border-color: color-mix(in srgb, #dc2626 28%, transparent);
+  background: #fef2f2;
 }
 
 body.qaap-theme-light .theia-mobile-agent-transcript-git-action-pill {
-  background: color-mix(in srgb, #C9866B 8%, transparent);
-  color: #7A3B24;
-  box-shadow: inset 0 1px 0 color-mix(in srgb, #C9866B 15%, transparent);
+  background: color-mix(in srgb, #16a34a 9%, transparent);
+  color: #166534;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #18181b 8%, transparent);
+}
+
+body.qaap-theme-light .theia-mobile-agent-transcript-git-action-pill.theia-mod-running {
+  background: color-mix(in srgb, #18181b 4%, transparent);
+  color: #27272a;
 }
 
 body.qaap-theme-light .theia-mobile-agent-transcript-git-action-pill.theia-mod-failed {
-  color: color-mix(in srgb, #7A3B24 50%, #999999);
-  opacity: 0.65;
+  background: color-mix(in srgb, #dc2626 10%, transparent);
+  color: #991b1b;
 }
 
 .theia-mobile-agent-transcript-user-attachment-body {
@@ -9513,6 +9553,55 @@ body.qaap-theme-light .theia-mobile-agent-activity-timeline.theia-mod-cursor-tra
 
 .theia-mobile-agent-token.theia-mod-plain {
   color: var(--theia-foreground);
+}
+
+/* Light theme syntax tokens: avoid Dark+ pale yellows/blues on light code & diff surfaces. */
+body.qaap-theme-light .theia-mobile-agent-token.theia-mod-key,
+body.qaap-theme-light .theia-mobile-agent-transcript-content .theia-mobile-agent-code-text .theia-mobile-agent-token.theia-mod-key,
+body.qaap-theme-light .theia-mobile-transcript-files-preview-body .theia-mobile-agent-code-text .theia-mobile-agent-token.theia-mod-key {
+  color: #0451a5;
+}
+
+body.qaap-theme-light .theia-mobile-agent-token.theia-mod-string,
+body.qaap-theme-light .theia-mobile-agent-transcript-content .theia-mobile-agent-code-text .theia-mobile-agent-token.theia-mod-string,
+body.qaap-theme-light .theia-mobile-transcript-files-preview-body .theia-mobile-agent-code-text .theia-mobile-agent-token.theia-mod-string {
+  color: #a31515;
+}
+
+body.qaap-theme-light .theia-mobile-agent-token.theia-mod-number,
+body.qaap-theme-light .theia-mobile-agent-transcript-content .theia-mobile-agent-code-text .theia-mobile-agent-token.theia-mod-number,
+body.qaap-theme-light .theia-mobile-transcript-files-preview-body .theia-mobile-agent-code-text .theia-mobile-agent-token.theia-mod-number {
+  color: #098658;
+}
+
+body.qaap-theme-light .theia-mobile-agent-token.theia-mod-keyword,
+body.qaap-theme-light .theia-mobile-agent-transcript-content .theia-mobile-agent-code-text .theia-mobile-agent-token.theia-mod-keyword,
+body.qaap-theme-light .theia-mobile-transcript-files-preview-body .theia-mobile-agent-code-text .theia-mobile-agent-token.theia-mod-keyword {
+  color: #0000ff;
+}
+
+body.qaap-theme-light .theia-mobile-agent-token.theia-mod-function,
+body.qaap-theme-light .theia-mobile-agent-transcript-content .theia-mobile-agent-code-text .theia-mobile-agent-token.theia-mod-function,
+body.qaap-theme-light .theia-mobile-transcript-files-preview-body .theia-mobile-agent-code-text .theia-mobile-agent-token.theia-mod-function {
+  color: #795e26;
+}
+
+body.qaap-theme-light .theia-mobile-agent-token.theia-mod-parameter,
+body.qaap-theme-light .theia-mobile-agent-transcript-content .theia-mobile-agent-code-text .theia-mobile-agent-token.theia-mod-parameter,
+body.qaap-theme-light .theia-mobile-transcript-files-preview-body .theia-mobile-agent-code-text .theia-mobile-agent-token.theia-mod-parameter {
+  color: #001080;
+}
+
+body.qaap-theme-light .theia-mobile-agent-token.theia-mod-comment,
+body.qaap-theme-light .theia-mobile-agent-transcript-content .theia-mobile-agent-code-text .theia-mobile-agent-token.theia-mod-comment,
+body.qaap-theme-light .theia-mobile-transcript-files-preview-body .theia-mobile-agent-code-text .theia-mobile-agent-token.theia-mod-comment {
+  color: #008000;
+}
+
+body.qaap-theme-light .theia-mobile-agent-token.theia-mod-path,
+body.qaap-theme-light .theia-mobile-agent-transcript-content .theia-mobile-agent-code-text .theia-mobile-agent-token.theia-mod-path,
+body.qaap-theme-light .theia-mobile-transcript-files-preview-body .theia-mobile-agent-code-text .theia-mobile-agent-token.theia-mod-path {
+  color: #005fb8;
 }
 
 /* Clamp long output (tool results, terminal output) to a few preview lines with expand/collapse. */

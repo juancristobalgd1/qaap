@@ -20,6 +20,11 @@ import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snac
 export interface MobileProjectsParallelUiDeps {
     getAgents(): QaapAgentTaskAgentOption[];
     onRunsChanged(): void;
+    /**
+     * The server deleted this worktree thread after a successful keep / merge / close: drop it from the
+     * local lists and close its open transcript, so nothing refetches it and reports "Conversation not found".
+     */
+    onWorktreeConversationClosed?(summary: QaapAgentConversationSummaryDTO): void;
     onOpenSessionsSidebar?(): void;
     buildVariantTaskRow(
         project: MobileProjectEntry,
@@ -199,7 +204,7 @@ export class MobileProjectsParallelUi {
             btn.type = 'button';
             btn.className = 'theia-mobile-parallel-action';
             btn.textContent = action.label;
-            btn.addEventListener('click', () => { void this.performParallelChoose(summary.id, action.id); });
+            btn.addEventListener('click', () => { void this.performParallelChoose(summary, action.id); });
             body.append(btn);
         }
         sheet.append(header, body);
@@ -208,17 +213,18 @@ export class MobileProjectsParallelUi {
         this.sheetRoot = root;
     }
 
-    protected async performParallelChoose(conversationId: string, action: QaapWorktreeApplyAction): Promise<void> {
+    protected async performParallelChoose(summary: QaapAgentConversationSummaryDTO, action: QaapWorktreeApplyAction): Promise<void> {
         if (this.busy) {
             return;
         }
         this.busy = true;
         try {
-            const result = await applyConversationWorktree(conversationId, action);
+            const result = await applyConversationWorktree(summary.id, action);
             if (!result.ok) {
                 MobileSnackbar.show(this.mergeRefusalMessage(result), { kind: 'warning', duration: result.reason ? 6000 : undefined });
                 return;
             }
+            this.deps.onWorktreeConversationClosed?.(summary);
             const msg = action === 'merge'
                 ? nls.localize('qaap/mobileProjects/parallelMerged', 'Merged {0}', result.branch ?? '')
                 : action === 'keep-branch'
@@ -272,6 +278,8 @@ export class MobileProjectsParallelUi {
                 const result = await applyConversationWorktree(summary.id, 'none');
                 if (!result.ok) {
                     errors.push(result.error ?? summary.title);
+                } else {
+                    this.deps.onWorktreeConversationClosed?.(summary);
                 }
             } catch (error) {
                 errors.push(error instanceof Error ? error.message : String(error));

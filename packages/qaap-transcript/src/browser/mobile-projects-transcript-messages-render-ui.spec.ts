@@ -1247,6 +1247,94 @@ describe('MobileProjectsTranscriptMessagesRenderUi', () => {
         expect(messageHost.querySelectorAll('.theia-mobile-agent-transcript-queued-message')).to.have.length(1);
     });
 
+    it('paints queued messages immediately during streaming, keeps them after new messages, and clears all batched rows on delivery', () => {
+        const { renderUi } = createRenderUi();
+        const chatHost = document.createElement('div');
+        chatHost.className = 'theia-mobile-agent-transcript-real-chat';
+        document.body.append(chatHost);
+
+        const baseStreaming: QaapAgentConversationDTO = {
+            id: 'conv-stream-queue',
+            cwd: '/workspace',
+            agentId: 'codex',
+            title: 'Streaming queue test',
+            status: 'streaming',
+            createdAt: 1,
+            updatedAt: 2,
+            messages: [
+                { id: 'u1', role: 'user', content: 'sleep 20', createdAt: 1 },
+                {
+                    id: 'a1',
+                    role: 'agent',
+                    content: '',
+                    createdAt: 2,
+                    segments: [{ type: 'text', content: 'Working...' }],
+                },
+            ],
+        };
+        renderUi.renderTranscriptMessages(chatHost, baseStreaming);
+        const messageHost = renderUi.resolveTranscriptMessageHost(chatHost);
+        expect(messageHost.querySelectorAll('.theia-mobile-agent-transcript-queued-message')).to.have.length(0);
+
+        // Enqueue 3 messages while the agent tail is unchanged — every one must paint immediately.
+        const q1 = { id: 'q1', content: 'SUMA Z-37', createdAt: 3, clientMessageId: 'cm-1' };
+        const q2 = { id: 'q2', content: 'SUMA A-08', createdAt: 4, clientMessageId: 'cm-2' };
+        const q3 = { id: 'q3', content: 'SUMA R-92', createdAt: 5, clientMessageId: 'cm-3' };
+        renderUi.renderTranscriptMessages(chatHost, { ...baseStreaming, pendingUserMessages: [q1] });
+        expect(messageHost.querySelectorAll('.theia-mobile-agent-transcript-queued-message')).to.have.length(1);
+
+        renderUi.renderTranscriptMessages(chatHost, { ...baseStreaming, pendingUserMessages: [q1, q2, q3] });
+        const queuedDuringStream = [...messageHost.querySelectorAll('.theia-mobile-agent-transcript-queued-message')];
+        expect(queuedDuringStream).to.have.length(3);
+        expect(queuedDuringStream.map(el => el.querySelector('.theia-mobile-agent-transcript-content')?.textContent))
+            .to.deep.equal(['SUMA Z-37', 'SUMA A-08', 'SUMA R-92']);
+
+        // Streaming agent chunk arrives: queued rows remain mounted at the tail after the agent row.
+        renderUi.renderTranscriptMessages(chatHost, {
+            ...baseStreaming,
+            messages: [
+                baseStreaming.messages[0],
+                {
+                    id: 'a1',
+                    role: 'agent',
+                    content: '',
+                    createdAt: 2,
+                    segments: [{ type: 'text', content: 'Working... still going' }],
+                },
+            ],
+            pendingUserMessages: [q1, q2, q3],
+        });
+        expect(messageHost.querySelectorAll('.theia-mobile-agent-transcript-queued-message')).to.have.length(3);
+
+        // Even if a batched user message lands while stale pendingUserMessages is still present,
+        // ALL 3 queued rows are dropped immediately and never left above the next agent reply.
+        renderUi.renderTranscriptMessages(chatHost, {
+            ...baseStreaming,
+            messages: [
+                ...baseStreaming.messages,
+                {
+                    id: 'u-batch',
+                    role: 'user',
+                    content: 'SUMA Z-37\n\n---\n\nSUMA A-08\n\n---\n\nSUMA R-92',
+                    createdAt: 6,
+                    clientMessageId: 'cm-1',
+                    batchedFromMessageIds: ['q1', 'q2', 'q3'],
+                    batchedFromClientMessageIds: ['cm-1', 'cm-2', 'cm-3'],
+                },
+                {
+                    id: 'a2',
+                    role: 'agent',
+                    content: '',
+                    createdAt: 7,
+                    segments: [{ type: 'text', content: 'Applying all three.' }],
+                },
+            ],
+            pendingUserMessages: [q1, q2, q3],
+        });
+        expect(messageHost.querySelectorAll('.theia-mobile-agent-transcript-queued-message')).to.have.length(0);
+        chatHost.remove();
+    });
+
     it('closes a settled text-only turn with its blocked report instead of a raw error line', () => {
         const { renderUi } = createRenderUi();
         const chatHost = document.createElement('div');
