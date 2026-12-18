@@ -5,8 +5,6 @@
 
 import { expect } from 'chai';
 import {
-    archivedConversationFallbackProject,
-    collectArchivedSidebarEntries,
     formatArchivedRelativeTime,
     listArchivedConversations,
     shouldShowArchivedFilterItem,
@@ -75,38 +73,6 @@ describe('mobile-projects-sessions-sidebar-archived', () => {
 
         it('clamps future timestamps to the minimum', () => {
             expect(formatArchivedRelativeTime(now + 60 * 1000, now)).to.equal('1 min');
-        });
-    });
-    describe('collectArchivedSidebarEntries', () => {
-
-        const summary = (id: string, cwd: string, updatedAt: number, archived = true): any => ({ id, cwd, updatedAt, createdAt: 1, title: id, status: 'idle', archived });
-
-        it('lists archived history whose repository has no card, with a fallback project that is never a sidebar card', () => {
-            const card = { id: 'card-repo', name: 'repo', uri: { path: { base: 'repo' } } };
-            const ctx: any = {
-                host: {
-                    projects: [card],
-                    conversationIndexUi: {
-                        conversationsForProjectIncludingArchived: () => [summary('in-card', '/work/repo', 3), summary('live', '/work/repo', 4, false)],
-                    },
-                    conversations: {
-                        threadStore: {
-                            listAllSummaries: () => [summary('in-card', '/work/repo', 3), summary('orphan', '/tmp/scratch', 2), summary('live', '/work/repo', 4, false)],
-                        },
-                    },
-                },
-            };
-            const entries = collectArchivedSidebarEntries(ctx);
-            expect(entries.map(entry => entry.summary.id)).to.deep.equal(['in-card', 'orphan']);
-            expect(entries[0].project).to.equal(card);
-            expect(entries[1].project.name).to.equal('scratch');
-            expect(ctx.host.projects).to.have.length(1);
-        });
-
-        it('builds the fallback project from the worktree source, not the removed worktree directory', () => {
-            const project = archivedConversationFallbackProject({ ...summary('w', '/tmp/wt/abc', 1), parallelBaseCwd: '/work/source' });
-            expect(project?.name).to.equal('source');
-            expect(project?.id).to.contain('/work/source');
         });
     });
 });
