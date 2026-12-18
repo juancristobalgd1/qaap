@@ -122,6 +122,16 @@ describe('syncTranscriptBackgroundJobsRow', () => {
         expect(stopButton(host, 'bg-3')?.hidden).to.equal(true);
     });
 
+    it('shows a job the backend restart lost as a muted "lost (Qaap restarted)" trace without a Stop button', () => {
+        host = createRealChatHost();
+        syncTranscriptBackgroundJobsRow(host, { id: 'c1', backgroundJobs: [{ ...job('bg-5', 'npm run deploy', 3, 'lost'), endedAt: NOW }] }, { now: () => NOW });
+        const line = host.querySelector<HTMLElement>('[data-job-id="bg-5"]');
+        expect(lines(host)).to.deep.equal(['Background job bg-5 lost (Qaap restarted) · npm run deploy']);
+        expect(line?.dataset.phase).to.equal('lost');
+        expect(line?.querySelector('.codicon-loading')).to.equal(null);
+        expect(stopButton(host, 'bg-5')?.hidden).to.equal(true);
+    });
+
     it('restores the job and reports the error when Stop fails', async () => {
         host = createRealChatHost();
         const errors: string[] = [];
@@ -263,6 +273,17 @@ describe('syncTranscriptBackgroundJobsRow', () => {
             expect(stops.map(stop => stop.hidden)).to.deep.equal([true, false]);
             expect(stops[0].getAttribute('aria-label')).to.equal('bg-3 · stopped');
             expect(pillLabel(composer)).to.equal('sleep 300 · 2 min');
+        });
+
+        it('does not count a lost job as running: the pill shows the running job, and a lone lost job reads lost', () => {
+            host = createRealChatHost();
+            composer = createComposer(true);
+            syncTranscriptBackgroundJobsRow(host, { id: 'c1', backgroundJobs: [job('bg-5', 'npm ci', 3, 'lost'), job('bg-6', 'npm test', 1)] }, { now: () => NOW, composerHost: composer });
+            expect(pillLabel(composer)).to.equal('npm test · 1 min');
+            const rows = Array.from(composer.querySelectorAll<HTMLElement>('.qaap-working-agents-popover-row'));
+            expect(rows.map(row => row.querySelector('.qaap-working-agents-popover-row-status')?.textContent)).to.deep.equal(['bg-5 · lost (Qaap restarted)', 'bg-6 · running']);
+            syncTranscriptBackgroundJobsRow(host, { id: 'c1', backgroundJobs: [{ ...job('bg-5', 'npm ci', 3, 'lost'), endedAt: NOW }] }, { now: () => NOW, composerHost: composer });
+            expect(pillLabel(composer)).to.equal('bg-5 · lost (Qaap restarted)');
         });
 
         it('creates a pills-only strip when there is no Changes row, and removes it with the last job', () => {

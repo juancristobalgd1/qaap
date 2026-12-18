@@ -142,7 +142,15 @@ export class QaapToolGateService {
     evaluateQaiqControlRequest(input: QaapQaiqToolGateInput): QaapQaiqToolGateOutcome {
         const { command, autoApprove, request, cwd } = input;
         const autoDecision = resolveQaiqControlRequestAutoDecision(command, autoApprove, request, input.options);
-        let action = autoDecision.action;
+        let action: QaapQaiqControlAutoAction = autoDecision.action;
+        // Claude's native background shell is refused before any other rule: it dies at turn end (see the guard below).
+        const nativeBackgroundDenial = this.findNativeBackgroundShellDenial(
+            mapQaapToolKind(request.toolName ?? '') === 'shell',
+            request.toolInput ?? {},
+        );
+        if (nativeBackgroundDenial) {
+            action = 'deny';
+        }
         const containmentDenial = action === 'deny' ? undefined : this.findQaiqContainmentDenial(input);
         if (containmentDenial) {
             // A shell command is queued for the user in request-approval runs; a write tool is always refused.
@@ -158,12 +166,13 @@ export class QaapToolGateService {
             destructiveDenial = findQaiqDestructiveCommandGuardDenial(request, cwd);
             denyMessage = devServerDenial
                 ?? destructiveDenial
+                ?? nativeBackgroundDenial
                 ?? containmentDenial?.reason
                 ?? (action === 'deny' && request.toolName
                     ? buildQaiqAutoDeniedToolMessage(request.toolName, request.toolInput)
                     : undefined);
         }
-        const keepsReason = !containmentDenial && autoDecision.reason !== undefined;
+        const keepsReason = !containmentDenial && !nativeBackgroundDenial && autoDecision.reason !== undefined;
         return {
             action,
             ...(keepsReason ? { reason: autoDecision.reason } : {}),
@@ -248,6 +257,10 @@ export class QaapToolGateService {
         // Steps 1-3 (read-only, destructive guard, dev-server guard) run in every mode, and again on any
         // input a hook rewrites, so a hook can never smuggle a guarded command past them.
         const denialFor = (toolInput: Record<string, unknown>): QaapToolGateDecision | undefined => {
+            const nativeBackground = this.findNativeBackgroundShellDenial(isShell, toolInput);
+            if (nativeBackground) {
+                return { kind: 'deny', source: 'policy', reason: nativeBackground };
+            }
             if (env.strictReadOnly && req.toolKind !== 'read' && !isShell) {
                 return {
                     kind: 'deny',
@@ -409,6 +422,21 @@ export class QaapToolGateService {
         };
     }
 
+    /**
+     * A shell call started with `run_in_background` (Claude's native Bash background mode) is refused in every mode:
+     * the process dies when the turn ends and Qaap cannot wake the agent when it finishes, so `qaaq-bg run` owns it
+     * instead. Only the shell tool's own input carries that key; other kinds and `false` or absent pass through.
+     * Qaap's `qaaq-bg` availability is not known to the gate (the turn's `bgCli` flag is not passed here), so the
+     * message is the same whether or not the CLI is on the turn.
+     */
+    protected findNativeBackgroundShellDenial(isShell: boolean, toolInput: Record<string, unknown>): string | undefined {
+        if (!isShell || toolInput.run_in_background !== true) {
+            return undefined;
+        }
+        return nls.localize('theia/qaap-cloud-workspace/toolGateNativeBackground',
+            'Background shells started with run_in_background are killed when your turn ends, and Qaap cannot wake you when they finish. Run the command with `qaaq-bg run -- <command>` instead, then end your turn: Qaap resumes you with its exit code and log tail.');
+    }
+
     /** Read-only per the classifier AND the git-config and path-containment checks, exactly like QAIQ. */
     protected isVerifiedReadOnlyShell(command: string | undefined, cwd: string, env: QaapToolGateEvaluationEnv): boolean {
         const verdict = QaapBashReadOnlyClassifier.classifyCommand(command, { cwd });
@@ -457,7 +485,8 @@ export class QaapToolGateService {
         request: QaapQaiqPendingControlRequest, cwd: string): boolean {
         return resolveQaiqControlRequestAutoAction(command ?? '', autoApprove, request) === 'deny'
             || !!findQaiqDevServerGuardDenial(request)
-            || !!findQaiqDestructiveCommandGuardDenial(request, cwd);
+            || !!findQaiqDestructiveCommandGuardDenial(request, cwd)
+            || !!this.findNativeBackgroundShellDenial(mapQaapToolKind(request.toolName ?? '') === 'shell', request.toolInput ?? {});
     }
 }
 

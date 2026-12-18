@@ -6,6 +6,7 @@
 import { expect } from 'chai';
 import {
     buildBackgroundJobResumePrompt,
+    describeBackgroundJobOutcome,
     hasActiveBackgroundJob,
     isBackgroundJobResumePrompt,
     parseBackgroundJobResumePrompt,
@@ -80,6 +81,30 @@ describe('qaap-agent-background-job', () => {
             { id: 'bg-2', outcome: 'exit 1', duration: '3 min', command: 'npm test', logTail: '' },
         ]);
         expect(parseBackgroundJobResumePrompt('hello')).to.equal(undefined);
+    });
+
+    it('names the jobs still running in the resume prompt, asks for the user\'s language, and still parses only the finished entries', () => {
+        const prompt = buildBackgroundJobResumePrompt([
+            { id: 'bg-1', command: 'npm  run  build', outcome: 'exit 0', duration: '2 min', logTail: 'built' },
+        ], { stillRunning: [{ id: 'bg-3', command: 'gh run watch 42  --exit-status' }, { id: 'bg-4', command: 'sleep 9' }] });
+        expect(prompt).to.contain('Still running in the background (you will be resumed again when they end): bg-3 (gh run watch 42 --exit-status), bg-4 (sleep 9)');
+        expect(prompt).to.contain('Qaap wrote this message, not the user: reply in the language of the user\'s own messages');
+        expect(prompt.indexOf('Still running')).to.be.lessThan(prompt.indexOf('Qaap wrote this message'));
+        expect(parseBackgroundJobResumePrompt(prompt)).to.deep.equal([
+            { id: 'bg-1', outcome: 'exit 0', duration: '2 min', command: 'npm run build', logTail: 'built' },
+        ]);
+        // Without running jobs the prompt is unchanged apart from the language line.
+        expect(buildBackgroundJobResumePrompt([{ id: 'bg-1', command: 'x', outcome: 'exit 0', duration: '1 min', logTail: '' }], { stillRunning: [] }))
+            .to.not.contain('Still running');
+    });
+
+    it('describes a job the backend restart lost, and shows lost jobs since the last user message as a trace', () => {
+        expect(describeBackgroundJobOutcome({ state: 'lost' }, 120)).to.equal('lost (the Qaap backend restarted; the process is gone)');
+        expect(describeBackgroundJobOutcome({ state: 'timed-out' }, 120)).to.equal('timed out (120 min limit)');
+        const lost = (id: string, endedAt: number): QaapAgentBackgroundJob => ({ ...job(id, 'lost'), endedAt });
+        expect(summarizeDisplayedBackgroundJobs([lost('bg-1', 5), lost('bg-2', 20)], 10)?.map(j => j.id)).to.deep.equal(['bg-2']);
+        expect(summarizeRunningBackgroundJobs([lost('bg-1', 5)])).to.equal(undefined);
+        expect(hasActiveBackgroundJob([lost('bg-1', 5)])).to.equal(false);
     });
 
     it('truncates long commands to one line', () => {

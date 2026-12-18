@@ -11,7 +11,6 @@ import type { BackendApplicationContribution } from '@theia/core/lib/node';
 import {
     buildBackgroundJobResumePrompt,
     describeBackgroundJobOutcome,
-    hasActiveBackgroundJob,
     isBackgroundJobActive,
     QAAP_AGENT_BG_RESUME_MARKER,
     truncateBackgroundJobCommand,
@@ -25,7 +24,7 @@ import {
     isQaapDependencyInstallCommand,
 } from '@theia/qaap-shared-core/lib/common/qaap-project-install-lock';
 import { autoContinueAllowedForInteraction } from '@theia/qaap-transcript/lib/common/qaap-agent-turn-completion';
-import type { QaapAgentConversation, QaapAgentConversationEvent } from '../common/qaap-agent-conversation';
+import type { QaapAgentConversation, QaapAgentConversationEvent, QaapAgentMessage } from '../common/qaap-agent-conversation';
 import {
     QAAP_AGENT_BG_DEFAULT_LOG_LINES,
     QAAP_AGENT_BG_KILL_GRACE_MS,
@@ -43,8 +42,13 @@ import { QaapTaskSandboxService, type QaapTaskSandbox } from './qaap-task-sandbo
 import { QaapTenantSpawnService } from './qaap-tenant-spawn-service';
 import { QaapProjectInstallLockReader } from './qaap-project-install-lock-reader';
 
-/** Background resumes Qaap posts per human-authored root turn. */
+/**
+ * Background resumes Qaap posts per human-authored root turn, at least this many: a root that started more jobs
+ * gets one resume per job, up to {@link QAAP_AGENT_BG_MAX_RESUMES_HARD_CAP}.
+ */
 export const QAAP_AGENT_BG_MAX_RESUMES_PER_ROOT = 3;
+/** Most background resumes one root turn ever gets, however many jobs it started. */
+export const QAAP_AGENT_BG_MAX_RESUMES_HARD_CAP = 10;
 /** First line of every resume prompt; also how resumes are counted (persisted, so restarts cannot reset it). */
 export { QAAP_AGENT_BG_RESUME_MARKER };
 /** Delay between the last job ending and the resume, so near-simultaneous job ends coalesce into one prompt. */
@@ -131,9 +135,13 @@ interface PendingResume {
  *   its own process group. It is therefore not in the agent's process group and survives the turn-end reap.
  * - Stop and timeout signal the job's whole group (`-pid`), relayed as the agent uid when the backend cannot.
  * - stdout+stderr go to a log the backend writes and caps; the agent can read it but not write or replace it.
- * - When the last running job of an idle, autonomous conversation ends, the agent is resumed once with the
- *   exit code and log tail (guarded by the loop budget and a per-root-turn cap).
- * - Jobs do not survive a backend restart: running jobs persisted on a conversation are marked `lost` at start.
+ * - Every job that ends (not stopped by a user or the agent) is marked `reportPending` on the persisted job. When
+ *   the conversation is idle, autonomous and has no active turn, the agent is resumed with the exit codes and log
+ *   tails of all pending jobs (guarded by the loop budget and a per-root-turn cap). Jobs still running are named
+ *   in the resume, so their own end resumes the agent again. A job that ends during a turn is reported when that
+ *   turn ends, unless the agent already looked at it (`qaaq-bg status` / `logs`, see {@link markObserved}).
+ * - Jobs do not survive a backend restart: running jobs persisted on a conversation are marked `lost` at start,
+ *   and every conversation with a pending report is resumed.
  * - Sandboxed tasks (`QAAP_TASK_SANDBOX`): the same spawn seam runs the job INSIDE the task's sandbox (as the
  *   sandbox user, cwd and toolchain as the agent saw them) through one attached exec per job: the local exec
  *   client exits with the job's real exit code, and a signal to it (or its death) ends the job's process group
@@ -163,8 +171,6 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
 
     /** Running jobs by `${conversationId}\0${jobId}`. */
     protected readonly live = new Map<string, LiveJob>();
-    /** Jobs that ended while their conversation was idle and the agent has not been told about yet. */
-    protected readonly unreported = new Map<string, string[]>();
     protected readonly pendingResumes = new Map<string, PendingResume>();
     protected started = false;
 
@@ -191,21 +197,40 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
         }
     }
 
-    /** Marks every job persisted as `running` as `lost`: this process did not start it, so its outcome is unknown. */
+    /**
+     * Marks every job persisted as active as `lost` (this process did not start it, so its outcome is unknown) and
+     * reports it, then resumes every conversation with a pending report (also those whose jobs ended before the
+     * restart and were never reported).
+     */
     markLostJobs(): void {
         if (this.started) {
             return;
         }
         this.started = true;
         const now = this.now();
-        for (const conv of [...this.store.conversations.values()]) {
-            if (!conv.backgroundJobs?.some(job => isBackgroundJobActive(job) && !this.live.has(this.key(conv.id, job.id)))) {
-                continue;
+        const ids = [...this.store.conversations.keys()];
+        for (const id of ids) {
+            const conv = this.store.get(id);
+            if (conv?.backgroundJobs?.some(job => isBackgroundJobActive(job) && !this.live.has(this.key(id, job.id)))) {
+                this.store.recordBackgroundJobs(id, jobs => jobs.map(job => isBackgroundJobActive(job) && !this.live.has(this.key(id, job.id))
+                    ? { ...job, state: 'lost' as const, endedAt: now, reportPending: true }
+                    : job));
             }
-            this.store.recordBackgroundJobs(conv.id, jobs => jobs.map(job => isBackgroundJobActive(job) && !this.live.has(this.key(conv.id, job.id))
-                ? { ...job, state: 'lost' as const, endedAt: now }
-                : job));
         }
+        for (const id of ids) {
+            const conv = this.store.get(id);
+            if (conv && this.hasReportPending(conv) && this.canResumeNow(conv)) {
+                this.scheduleResume(id);
+            }
+        }
+    }
+
+    /**
+     * Records that the agent saw these ended jobs (`qaaq-bg status` / `logs`), so the turn end does not report them
+     * again. Without `jobIds` every ended job is marked. Active jobs are never touched: their end is still pending.
+     */
+    markObserved(conversationId: string, jobIds?: readonly string[]): void {
+        this.clearReportPending(conversationId, jobIds);
     }
 
     /** Starts `command` as a background job of the caller's conversation. */
@@ -350,7 +375,7 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
      */
     protected onStopRequested(conversationId: string): void {
         this.cancelPendingResume(conversationId);
-        this.unreported.delete(conversationId);
+        this.clearReportPending(conversationId);
         for (const job of [...this.live.values()]) {
             if (job.conversationId === conversationId) {
                 this.requestStop(job, 'user');
@@ -358,15 +383,23 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
         }
     }
 
-    /** True while the job end of the conversation waits for its resume (the agent is about to be resumed). */
+    /**
+     * True while a job end of the conversation waits for its resume (the agent is about to be resumed): a resume is
+     * scheduled, or a reported end is still pending on an idle turn (a job that ended during the turn is reported at
+     * its end, possibly after a waiter read the update that ended the turn).
+     */
     hasPendingResume(conversationId: string): boolean {
-        return this.pendingResumes.has(conversationId);
+        if (this.pendingResumes.has(conversationId)) {
+            return true;
+        }
+        const conv = this.store.get(conversationId);
+        return !!conv && this.hasReportPending(conv) && this.canResumeNow(conv)
+            && !conv.archived && conv.delegation?.cancelRequested !== true;
     }
 
     protected onConversationEvent(event: QaapAgentConversationEvent): void {
         if (event.type === 'deleted') {
             this.cancelPendingResume(event.conversationId);
-            this.unreported.delete(event.conversationId);
             this.stopAll(event.conversationId);
             return;
         }
@@ -374,9 +407,50 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
         if ((event.type === 'message' && event.message.role === 'user') || event.type === 'pending-queued') {
             if (this.pendingResumes.has(event.conversationId)) {
                 this.cancelPendingResume(event.conversationId);
-                this.unreported.delete(event.conversationId);
+                this.clearReportPending(event.conversationId);
             }
+            return;
         }
+        // A turn ended (the conversation left `streaming`): report the jobs that ended during it and were not observed.
+        if (event.type === 'updated' && event.conversation.status !== 'streaming') {
+            this.resumeAtTurnEnd(event.conversation.id);
+        }
+    }
+
+    /** True when some persisted job of the conversation ended and the agent has not been told (or did not look). */
+    protected hasReportPending(conv: QaapAgentConversation): boolean {
+        return (conv.backgroundJobs ?? []).some(job => job.reportPending === true);
+    }
+
+    /** Whether a resume may be scheduled now: the turn is over and no task of the conversation is active. */
+    protected canResumeNow(conv: QaapAgentConversation): boolean {
+        return conv.status !== 'streaming' && this.store.getActiveTaskIdsForConversation(conv.id).length === 0;
+    }
+
+    /** At turn end: schedules the resume for pending reports, unless one is already waiting. */
+    protected resumeAtTurnEnd(conversationId: string): void {
+        if (this.pendingResumes.has(conversationId)) {
+            return;
+        }
+        const conv = this.store.get(conversationId);
+        if (conv && this.hasReportPending(conv) && this.canResumeNow(conv)) {
+            this.scheduleResume(conversationId);
+        }
+    }
+
+    /**
+     * Clears `reportPending` on the conversation's ended jobs (all of them without `jobIds`). Only ended jobs are
+     * touched; nothing is written when none would change.
+     */
+    protected clearReportPending(conversationId: string, jobIds?: readonly string[]): void {
+        const selected = (job: QaapAgentBackgroundJob): boolean => job.reportPending === true
+            && !isBackgroundJobActive(job)
+            && (jobIds === undefined || jobIds.includes(job.id));
+        const conv = this.store.get(conversationId);
+        if (!conv?.backgroundJobs?.some(selected)) {
+            return;
+        }
+        this.store.recordBackgroundJobs(conversationId, jobs => jobs.map(job => selected(job) ? { ...job, reportPending: false } : job));
     }
 
     protected terminate(job: LiveJob, reason: 'stopped' | 'timed-out'): void {
@@ -434,24 +508,28 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
         this.closeFd(job.logFd);
         job.logFd = undefined;
         const endedAt = this.now();
+        // A job the user or agent stopped needs no report; every other end is reported (see maybeResume).
+        const reportPending = state !== 'stopped';
         const before = this.store.get(job.conversationId);
-        // The bookkeeping comes before the record: recording the job fires an update that waiters re-read, and the
+        // The resume is scheduled before the record: recording the job fires an update that waiters re-read, and the
         // resume that is still to come must already be pending then, or the conversation would look finished meanwhile.
-        // A job that ended while the agent's turn ran was visible to the agent (`qaaq-bg status`); a job the
-        // user or agent stopped needs no report. Only jobs ending while the conversation waits are reported.
-        if (before && state !== 'stopped' && before.status !== 'streaming' && this.store.getActiveTaskIdsForConversation(job.conversationId).length === 0) {
-            this.unreported.set(job.conversationId, [...(this.unreported.get(job.conversationId) ?? []), job.id]);
-        }
-        const stillRunning = [...this.live.values()].some(entry => entry.conversationId === job.conversationId);
-        if (!stillRunning && (this.unreported.get(job.conversationId)?.length ?? 0) > 0) {
+        // Scheduled even while other jobs still run: each end reports itself, and the resume names those still running.
+        // A turn still in progress reports at its end instead (onConversationEvent).
+        if (reportPending && before && this.canResumeNow(before)) {
             this.scheduleResume(job.conversationId);
         }
         const conv = this.store.recordBackgroundJobs(job.conversationId, jobs => jobs.map(entry => entry.id === job.id
-            ? { ...entry, state, ...(exitCode !== undefined ? { exitCode } : {}), ...(job.stoppedBy ? { stoppedBy: job.stoppedBy } : {}), endedAt }
+            ? {
+                ...entry,
+                state,
+                ...(exitCode !== undefined ? { exitCode } : {}),
+                ...(job.stoppedBy ? { stoppedBy: job.stoppedBy } : {}),
+                endedAt,
+                ...(reportPending ? { reportPending: true } : {}),
+            }
             : entry));
         if (!conv) {
             this.cancelPendingResume(job.conversationId);
-            this.unreported.delete(job.conversationId);
         }
     }
 
@@ -482,60 +560,80 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
     }
 
     /**
-     * Posts one auto-continue turn reporting the finished jobs, when every guard holds. Whatever the outcome,
-     * the reported set is cleared: a job's end is reported at most once.
+     * Posts one auto-continue turn reporting every job with a pending report, when the guards allow it.
+     *
+     * - Transient guards (the turn is not idle, messages are queued, a task or goal loop is active) keep the
+     *   reports pending: the next turn end retries (onConversationEvent).
+     * - Terminal guards (archived, the user wrote since scheduling, mode without auto-continue, budget exhausted)
+     *   clear the reports without reporting them.
+     * - A posted resume clears the reports it carried. A failed post keeps them pending for the next turn end.
      */
     protected maybeResume(conversationId: string, expectedLastUserMessageId: string | undefined): boolean {
-        const jobIds = this.unreported.get(conversationId) ?? [];
-        this.unreported.delete(conversationId);
         const conv = this.store.get(conversationId);
-        // A delegated child its parent stopped is never resumed: its jobs were stopped and nobody waits for them.
-        if (!conv || jobIds.length === 0 || conv.archived || conv.delegation?.cancelRequested === true) {
+        if (!conv || !this.hasReportPending(conv)) {
             return false;
         }
+        const pendingJobs = (conv.backgroundJobs ?? []).filter(job => job.reportPending === true);
+        const pendingIds = pendingJobs.map(job => job.id);
         const lastUser = [...conv.messages].reverse().find(message => message.role === 'user');
-        // The user wrote since the job ended: their message is newer intent, the jobs stay visible.
-        if (lastUser?.id !== expectedLastUserMessageId || !lastUser) {
-            return false;
-        }
-        if (conv.status !== 'idle' || (conv.pendingUserMessages?.length ?? 0) > 0 || isGoalLoopActive(conv)) {
+        // Terminal: nothing to report to, the user wrote since the jobs were scheduled (their message is newer intent),
+        // or a delegated child its parent stopped (its jobs were stopped and nobody waits for them).
+        if (!lastUser || conv.archived || lastUser.id !== expectedLastUserMessageId || conv.delegation?.cancelRequested === true) {
+            this.clearReportPending(conversationId, pendingIds);
             return false;
         }
         if (!autoContinueAllowedForInteraction(conv)) {
+            this.clearReportPending(conversationId, pendingIds);
+            return false;
+        }
+        // Transient: the reports stay pending until the turn ends.
+        if (conv.status !== 'idle' || (conv.pendingUserMessages?.length ?? 0) > 0 || isGoalLoopActive(conv)) {
             return false;
         }
         if (this.store.getActiveTaskIdsForConversation(conversationId).length > 0) {
-            return false;
-        }
-        if (hasActiveBackgroundJob(conv.backgroundJobs)) {
             return false;
         }
         const root = this.store.resolveLoopBudgetKey(conv, lastUser.id);
         const resumesSoFar = conv.messages.filter(message => message.role === 'user'
             && message.autoContinueRootMessageId === root
             && message.content.startsWith(QAAP_AGENT_BG_RESUME_MARKER)).length;
-        if (resumesSoFar >= QAAP_AGENT_BG_MAX_RESUMES_PER_ROOT || !this.store.hasLoopSpawnBudget(root)) {
+        if (resumesSoFar >= this.resumeAllowance(conv, root, lastUser)) {
+            this.clearReportPending(conversationId, pendingIds);
             return false;
         }
-        const jobs = jobIds
-            .map(id => conv.backgroundJobs?.find(job => job.id === id))
-            .filter((job): job is QaapAgentBackgroundJob => !!job);
-        if (jobs.length === 0) {
+        if (!this.store.hasLoopSpawnBudget(root)) {
+            this.clearReportPending(conversationId, pendingIds);
             return false;
         }
         this.store.recordLoopSpawn(root);
         const turnAgentId = lastUser.turnAgentId ?? conv.agentId;
+        const stillRunning = (conv.backgroundJobs ?? []).filter(isBackgroundJobActive);
         try {
-            this.store.postAutoContinueMessage(conversationId, this.buildResumePrompt(jobs), conv, root, turnAgentId, lastUser.turnAgentModel);
-            return true;
+            this.store.postAutoContinueMessage(conversationId, this.buildResumePrompt(pendingJobs, stillRunning), conv, root, turnAgentId, lastUser.turnAgentModel);
         } catch (error) {
             console.warn(`[qaap-bg] could not resume conversation ${conversationId}:`, error);
             return false;
         }
+        this.clearReportPending(conversationId, pendingIds);
+        return true;
     }
 
-    /** The prompt that resumes the agent: per job its outcome, duration and the tail of its log (never its path). */
-    buildResumePrompt(jobs: readonly QaapAgentBackgroundJob[]): string {
+    /**
+     * Resumes one root turn may receive: one per job it started, never fewer than {@link QAAP_AGENT_BG_MAX_RESUMES_PER_ROOT}
+     * and never more than {@link QAAP_AGENT_BG_MAX_RESUMES_HARD_CAP}.
+     */
+    protected resumeAllowance(conv: QaapAgentConversation, root: string, lastUser: QaapAgentMessage): number {
+        const rootMessage = conv.messages.find(message => message.id === root);
+        const rootAt = rootMessage?.createdAt ?? lastUser.createdAt;
+        const jobsStarted = (conv.backgroundJobs ?? []).filter(job => job.startedAt >= rootAt).length;
+        return Math.min(QAAP_AGENT_BG_MAX_RESUMES_HARD_CAP, Math.max(QAAP_AGENT_BG_MAX_RESUMES_PER_ROOT, jobsStarted));
+    }
+
+    /**
+     * The prompt that resumes the agent: per reported job its outcome, duration and the tail of its log (never its
+     * path), and the jobs still running, so the agent knows more reports will follow.
+     */
+    buildResumePrompt(jobs: readonly QaapAgentBackgroundJob[], stillRunning: readonly QaapAgentBackgroundJob[] = []): string {
         const maxMinutes = Math.round(this.maxLifetimeMs() / 60_000);
         return buildBackgroundJobResumePrompt(jobs.map(job => {
             const minutes = Math.max(0, Math.round(((job.endedAt ?? this.now()) - job.startedAt) / 60_000));
@@ -546,7 +644,9 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
                 duration: minutes < 1 ? 'less than a minute' : `${minutes} min`,
                 logTail: this.resumeLogTail(job.logPath),
             };
-        }));
+        }), {
+            stillRunning: stillRunning.map(job => ({ id: job.id, command: job.command })),
+        });
     }
 
     protected resumeLogTail(logPath: string): string {

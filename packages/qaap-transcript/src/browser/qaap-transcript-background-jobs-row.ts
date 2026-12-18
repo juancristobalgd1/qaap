@@ -107,9 +107,12 @@ export function formatBackgroundJobElapsed(ms: number): string {
     return nls.localize('qaap/backgroundJobs/elapsedHours', '{0} h {1} min', String(Math.floor(minutes / 60)), String(minutes % 60).padStart(2, '0'));
 }
 
-/** Jobs the row shows: active ones and the stopped trace (the summary already limits traces to the current turn). */
+/** How one job line reads: running, being stopped, ended by a stop, or lost when the Qaap backend restarted. */
+type JobLinePhase = 'running' | 'stopping' | 'stopped' | 'lost';
+
+/** Jobs the row shows: active ones and the stopped or lost trace (the summary already limits traces to the current turn). */
 function displayedJobs(source: TranscriptBackgroundJobsSource | undefined): readonly QaapAgentBackgroundJob[] {
-    return (source?.backgroundJobs ?? []).filter(job => isBackgroundJobActive(job) || job.state === 'stopped');
+    return (source?.backgroundJobs ?? []).filter(job => isBackgroundJobActive(job) || job.state === 'stopped' || job.state === 'lost');
 }
 
 /**
@@ -359,14 +362,21 @@ function wireDismiss(row: HTMLElement, control: HTMLElement): () => void {
 /** `⟳ npm run compile · 12 min` for one job, `⟳ 2 background jobs · 12 min` for several (oldest elapsed). */
 function renderPill(pill: HTMLButtonElement, state: JobsRowState): void {
     const now = state.deps.now?.() ?? Date.now();
-    const active = state.jobs.filter(job => job.state !== 'stopped');
+    const active = state.jobs.filter(isBackgroundJobActive);
     const stopping = active.filter(job => job.state === 'stopping' || state.stopping.has(`${state.conversationId}:${job.id}`));
     let text: string;
     if (active.length === 0) {
-        const stopped = state.jobs[state.jobs.length - 1];
-        text = state.jobs.length === 1 && stopped
-            ? nls.localize('qaap/backgroundJobs/pillStopped', '{0} stopped', stopped.id)
-            : nls.localize('qaap/backgroundJobs/pillStoppedMany', '{0} background jobs stopped', String(state.jobs.length));
+        const ended = state.jobs[state.jobs.length - 1];
+        const anyLost = state.jobs.some(job => job.state === 'lost');
+        if (state.jobs.length === 1 && ended?.state === 'lost') {
+            text = nls.localize('qaap/backgroundJobs/pillLost', '{0} · lost (Qaap restarted)', ended.id);
+        } else if (state.jobs.length === 1 && ended) {
+            text = nls.localize('qaap/backgroundJobs/pillStopped', '{0} stopped', ended.id);
+        } else {
+            text = anyLost
+                ? nls.localize('qaap/backgroundJobs/pillEndedMany', '{0} background jobs ended', String(state.jobs.length))
+                : nls.localize('qaap/backgroundJobs/pillStoppedMany', '{0} background jobs stopped', String(state.jobs.length));
+        }
     } else if (stopping.length === active.length) {
         text = nls.localize('qaap/backgroundJobs/stopping', 'Stopping…');
     } else {
@@ -505,8 +515,8 @@ function renderJobs(row: HTMLElement, state: JobsRowState): void {
             line = popover ? createPopoverJobLine(doc, job.id) : createJobLine(doc, job.id);
             row.append(line);
         }
-        const phase = job.state === 'stopped'
-            ? 'stopped'
+        const phase: JobLinePhase = job.state === 'stopped' || job.state === 'lost'
+            ? job.state
             : job.state === 'stopping' || state.stopping.has(`${state.conversationId}:${job.id}`) ? 'stopping' : 'running';
         if (popover) {
             renderPopoverJobLine(line, job, phase, now);
@@ -519,11 +529,11 @@ function renderJobs(row: HTMLElement, state: JobsRowState): void {
     }
 }
 
-function renderJobLine(line: HTMLElement, job: QaapAgentBackgroundJob, phase: 'running' | 'stopping' | 'stopped', now: number): void {
+function renderJobLine(line: HTMLElement, job: QaapAgentBackgroundJob, phase: JobLinePhase, now: number): void {
     line.dataset.phase = phase;
-    line.classList.toggle(`${JOB_LINE_CLASS}-stopped`, phase === 'stopped');
+    line.classList.toggle(`${JOB_LINE_CLASS}-stopped`, phase === 'stopped' || phase === 'lost');
     const icon = line.querySelector<HTMLElement>(`.${JOB_LINE_CLASS}-icon`);
-    const iconClass = phase === 'stopped'
+    const iconClass = phase === 'stopped' || phase === 'lost'
         ? `codicon codicon-circle-slash ${JOB_LINE_CLASS}-icon`
         : `codicon codicon-loading codicon-modifier-spin ${JOB_LINE_CLASS}-icon`;
     if (icon && icon.className !== iconClass) {
@@ -532,16 +542,18 @@ function renderJobLine(line: HTMLElement, job: QaapAgentBackgroundJob, phase: 'r
     const label = line.querySelector<HTMLElement>(`.${JOB_LINE_CLASS}-label`);
     const text = phase === 'stopped'
         ? nls.localize('qaap/backgroundJobs/stoppedLabel', 'Background job {0} stopped · {1}', job.id, job.command)
-        : phase === 'stopping'
-            ? nls.localize('qaap/backgroundJobs/stoppingLabel', 'Stopping background job: {0}', job.command)
-            : nls.localize('qaap/backgroundJobs/runningLabel', 'Running in the background: {0} · {1}', job.command, formatBackgroundJobElapsed(now - job.startedAt));
+        : phase === 'lost'
+            ? nls.localize('qaap/backgroundJobs/lostLabel', 'Background job {0} lost (Qaap restarted) · {1}', job.id, job.command)
+            : phase === 'stopping'
+                ? nls.localize('qaap/backgroundJobs/stoppingLabel', 'Stopping background job: {0}', job.command)
+                : nls.localize('qaap/backgroundJobs/runningLabel', 'Running in the background: {0} · {1}', job.command, formatBackgroundJobElapsed(now - job.startedAt));
     if (label && label.textContent !== text) {
         label.textContent = text;
         label.title = job.command;
     }
     const button = line.querySelector<HTMLButtonElement>('.theia-mod-stop');
     if (button) {
-        button.hidden = phase === 'stopped';
+        button.hidden = phase === 'stopped' || phase === 'lost';
         button.disabled = phase !== 'running';
         const buttonText = phase === 'stopping' ? nls.localize('qaap/backgroundJobs/stopping', 'Stopping…') : nls.localizeByDefault('Stop');
         if (button.textContent !== buttonText) {
@@ -554,11 +566,12 @@ function renderJobLine(line: HTMLElement, job: QaapAgentBackgroundJob, phase: 'r
 }
 
 /** A job inside the composer panel, in the Working popover's row shape: icon · command / status · elapsed · ⏹. */
-function renderPopoverJobLine(line: HTMLElement, job: QaapAgentBackgroundJob, phase: 'running' | 'stopping' | 'stopped', now: number): void {
+function renderPopoverJobLine(line: HTMLElement, job: QaapAgentBackgroundJob, phase: JobLinePhase, now: number): void {
+    const ended = phase === 'stopped' || phase === 'lost';
     line.dataset.phase = phase;
-    line.dataset.workingState = phase === 'stopped' ? 'done' : 'working';
+    line.dataset.workingState = ended ? 'done' : 'working';
     const icon = line.querySelector<HTMLElement>(`.${JOB_LINE_CLASS}-icon`);
-    const iconClass = phase === 'stopped'
+    const iconClass = ended
         ? `codicon codicon-circle-slash ${JOB_LINE_CLASS}-icon qaap-working-agents-popover-row-icon`
         : `codicon codicon-loading codicon-modifier-spin ${JOB_LINE_CLASS}-icon qaap-working-agents-popover-row-icon`;
     if (icon && icon.className !== iconClass) {
@@ -572,28 +585,30 @@ function renderPopoverJobLine(line: HTMLElement, job: QaapAgentBackgroundJob, ph
     const status = line.querySelector<HTMLElement>('.qaap-working-agents-popover-row-status');
     const statusText = phase === 'stopped'
         ? nls.localize('qaap/backgroundJobs/rowStopped', '{0} · stopped', job.id)
-        : phase === 'stopping'
-            ? nls.localize('qaap/backgroundJobs/stopping', 'Stopping…')
-            : nls.localize('qaap/backgroundJobs/rowRunning', '{0} · running', job.id);
+        : phase === 'lost'
+            ? nls.localize('qaap/backgroundJobs/stateLost', '{0} · lost (Qaap restarted)', job.id)
+            : phase === 'stopping'
+                ? nls.localize('qaap/backgroundJobs/stopping', 'Stopping…')
+                : nls.localize('qaap/backgroundJobs/rowRunning', '{0} · running', job.id);
     if (status && status.textContent !== statusText) {
         status.textContent = statusText;
     }
-    status?.classList.toggle('theia-mod-shimmer', phase !== 'stopped');
+    status?.classList.toggle('theia-mod-shimmer', !ended);
     const elapsed = line.querySelector<HTMLElement>('.qaap-working-agents-popover-row-elapsed');
-    const elapsedText = phase === 'stopped' ? '' : formatBackgroundJobElapsed(now - job.startedAt);
+    const elapsedText = ended ? '' : formatBackgroundJobElapsed(now - job.startedAt);
     if (elapsed && elapsed.textContent !== elapsedText) {
         elapsed.textContent = elapsedText;
     }
     const button = line.querySelector<HTMLButtonElement>('.theia-mod-stop');
     if (button) {
-        button.hidden = phase === 'stopped';
+        button.hidden = ended;
         button.disabled = phase !== 'running';
         button.setAttribute('aria-busy', phase === 'stopping' ? 'true' : 'false');
         const aria = phase === 'running'
             ? nls.localize('qaap/backgroundJobs/stopAria', 'Stop background job {0}', job.id)
             : phase === 'stopping'
                 ? nls.localize('qaap/backgroundJobs/stopping', 'Stopping…')
-                : nls.localize('qaap/backgroundJobs/rowStopped', '{0} · stopped', job.id);
+                : statusText;
         button.setAttribute('aria-label', aria);
         button.title = aria;
     }

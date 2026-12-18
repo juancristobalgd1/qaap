@@ -338,10 +338,10 @@ export function buildAgentDefaultWorkflowPromptBlock(options: QaapAgentDefaultWo
 export function buildAgentBackgroundJobsPromptBlock(): string {
     return [
         BACKGROUND_JOBS_MARKER,
-        'For commands that may exceed your command timeout (dependency installs, builds, test suites), run them with `qaaq-bg run -- <command>` instead of `&`, `nohup` or `setsid`: processes you background yourself are killed when your turn ends.',
-        'End your turn right after `qaaq-bg run`: Qaap resumes you automatically with the exit code and log tail when the job finishes. Do not poll for it (no `sleep` loops, no `qaaq_task_wait`, which only covers delegated subagents) and do not estimate how long it will take. Read output with `qaaq-bg logs <id>`, never by file path.',
+        'For commands that may exceed your command timeout (installs, builds, test suites, CI runs, deploys), run them with `qaaq-bg run -- <command>`, never with `&`, `nohup`, `setsid` or your harness\'s background mode (e.g. Bash run_in_background): those die when your turn ends.',
+        'Each job wakes you with its exit code and log tail when it ends, even while other jobs still run. To wait for something external (a CI run, a deploy, a URL coming up), run one blocking watcher as a job, e.g. `qaaq-bg run -- gh run watch <run-id> --exit-status` or `qaaq-bg run -- sh -c \'until curl -fsS <url> >/dev/null; do sleep 30; done\'`, then end your turn. Do not poll (no `sleep` loops in your own turn, no `qaaq_task_wait`) and do not estimate durations. Read output with `qaaq-bg logs <id>`, never by file path.',
         'When resumed after a job, continue from its result without repeating your previous summary.',
-        'Never start a long-lived dev server with qaaq-bg; jobs are limited to 3 at a time and 60 minutes each.',
+        'Never start a long-lived dev server with qaaq-bg. Limits: 3 jobs at a time, 120 minutes each.',
     ].join('\n');
 }
 

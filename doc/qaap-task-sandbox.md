@@ -171,7 +171,7 @@ children are ordinary conversations with their own worktree and sandbox, and `ch
 through the normal spawn seam, so it runs in the task's sandbox as the sandbox user, at the task cwd, with the same
 toolchain and files the agent saw: one attached exec per job (`/bin/sh -c <command>`, detached on the backend so the
 turn-end reap of the agent's group never reaches it). The exec client exits with the job's real exit code, and a signal
-to it (stop, 60 min timeout), or its death, ends the job's process group inside the container (broker: the exec server
+to it (stop, 120 min timeout), or its death, ends the job's process group inside the container (broker: the exec server
 kills the remote tree; direct: the kill trap). The job registers a holder on the sandbox (`QaapTaskSandboxService.hold`,
 which never creates one), so the task's `release()` at `finishTask` leaves the sandbox running; the job releases it when
 it settles and the normal linger and end follow. A held sandbox stays a live entry, so a later turn of the worktree joins
