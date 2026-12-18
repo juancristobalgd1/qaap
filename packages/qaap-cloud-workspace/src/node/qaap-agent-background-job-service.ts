@@ -12,6 +12,7 @@ import {
     buildBackgroundJobResumePrompt,
     describeBackgroundJobOutcome,
     isBackgroundJobActive,
+    isBackgroundJobResumePrompt,
     QAAP_AGENT_BG_RESUME_MARKER,
     truncateBackgroundJobCommand,
     type QaapAgentBackgroundJob,
@@ -33,6 +34,10 @@ import {
     QAAP_AGENT_BG_MAX_LOG_LINES,
     QAAP_AGENT_BG_MAX_RUNNING_PER_BACKEND,
     QAAP_AGENT_BG_MAX_RUNNING_PER_CONVERSATION,
+    QAAP_AGENT_BG_MAX_WATCH_LIFETIME_MS,
+    QAAP_AGENT_BG_MAX_WATCHES_PER_BACKEND,
+    QAAP_AGENT_BG_MAX_WATCHES_PER_CONVERSATION,
+    type QaapAgentBgRunKind,
 } from '../common/qaap-agent-bg-protocol';
 import { isGoalLoopActive } from '../common/qaap-agent-goal-loop';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
@@ -105,6 +110,8 @@ export interface QaapAgentBackgroundJobSpawned {
 interface LiveJob {
     readonly conversationId: string;
     readonly id: string;
+    /** `watch` for a watcher; undefined for a normal job. */
+    readonly kind?: 'watch';
     readonly child: QaapAgentBackgroundJobChild;
     readonly identity?: AgentProcessIdentity;
     readonly logPath: string;
@@ -233,22 +240,19 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
         this.clearReportPending(conversationId, jobIds);
     }
 
-    /** Starts `command` as a background job of the caller's conversation. */
-    async start(caller: QaapAgentBackgroundJobCaller, command: string): Promise<QaapAgentBackgroundJob> {
+    /**
+     * Starts `command` as a background job of the caller's conversation, or as a watcher (`kind: 'watch'`). Watchers
+     * and jobs have their own caps (a watcher never takes a job slot and the other way round) and their own lifetime.
+     */
+    async start(caller: QaapAgentBackgroundJobCaller, command: string, kind?: QaapAgentBgRunKind): Promise<QaapAgentBackgroundJob> {
         const conv = this.store.get(caller.conversationId);
         if (!conv) {
             throw new QaapAgentBackgroundJobError(404, 'Conversation not found.');
         }
+        const watch = kind === 'watch';
         const sandbox = this.assertSpawnSupported(caller.cwd);
         const spawnCommand = this.guardDependencyInstall(command, caller.cwd);
-        const runningHere = [...this.live.values()].filter(entry => entry.conversationId === caller.conversationId).length;
-        if (runningHere >= QAAP_AGENT_BG_MAX_RUNNING_PER_CONVERSATION) {
-            throw new QaapAgentBackgroundJobError(429,
-                `This conversation already runs ${QAAP_AGENT_BG_MAX_RUNNING_PER_CONVERSATION} background jobs. Wait for one to finish or stop one (qaaq-bg stop <id>).`);
-        }
-        if (this.live.size >= QAAP_AGENT_BG_MAX_RUNNING_PER_BACKEND) {
-            throw new QaapAgentBackgroundJobError(429, 'Too many background jobs are running on this server. Try again when one finishes.');
-        }
+        this.assertWithinCaps(caller.conversationId, watch);
         const id = this.nextJobId(conv);
         const logDir = this.ensureLogDir(caller.conversationId, caller.cwd, sandbox);
         const logPath = path.join(logDir, `${id}.log`);
@@ -276,10 +280,12 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
             startedAt,
             state: 'running',
             logPath,
+            ...(watch ? { kind: 'watch' as const } : {}),
         };
         const job: LiveJob = {
             conversationId: caller.conversationId,
             id,
+            ...(watch ? { kind: 'watch' as const } : {}),
             child: spawned.child,
             ...(spawned.identity ? { identity: spawned.identity } : {}),
             logPath,
@@ -298,14 +304,36 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
             this.settle(job, 127, null);
         });
         spawned.child.once('exit', (code, signal) => this.settle(job, code, signal));
-        job.lifetimeTimer = this.schedule(() => this.terminate(job, 'timed-out'), this.maxLifetimeMs());
+        job.lifetimeTimer = this.schedule(() => this.terminate(job, 'timed-out'), this.lifetimeMsFor(job.kind));
         // A new job means the agent is working with jobs again: whatever was waiting to be reported joins this run.
         this.cancelPendingResume(caller.conversationId);
         this.store.recordBackgroundJobs(caller.conversationId, jobs => [...jobs, record]);
         return record;
     }
 
-    /** Running jobs on this backend, or only those of `ownerLogin`'s conversations (busy probe). */
+    /**
+     * Refuses a new job or watcher when its own cap is full: per conversation, then per backend. Jobs count toward the
+     * job caps only, watchers toward the watcher caps only.
+     */
+    protected assertWithinCaps(conversationId: string, watch: boolean): void {
+        const sameKind = (entry: LiveJob): boolean => (entry.kind === 'watch') === watch;
+        const runningHere = [...this.live.values()].filter(entry => entry.conversationId === conversationId && sameKind(entry)).length;
+        const perConversation = watch ? QAAP_AGENT_BG_MAX_WATCHES_PER_CONVERSATION : QAAP_AGENT_BG_MAX_RUNNING_PER_CONVERSATION;
+        if (runningHere >= perConversation) {
+            throw new QaapAgentBackgroundJobError(429, watch
+                ? `This conversation already runs ${perConversation} watchers. Wait for one to finish or stop one (qaaq-bg stop <id>).`
+                : `This conversation already runs ${perConversation} background jobs. Wait for one to finish or stop one (qaaq-bg stop <id>).`);
+        }
+        const onBackend = [...this.live.values()].filter(sameKind).length;
+        const perBackend = watch ? QAAP_AGENT_BG_MAX_WATCHES_PER_BACKEND : QAAP_AGENT_BG_MAX_RUNNING_PER_BACKEND;
+        if (onBackend >= perBackend) {
+            throw new QaapAgentBackgroundJobError(429, watch
+                ? 'Too many watchers are running on this server. Try again when one finishes.'
+                : 'Too many background jobs are running on this server. Try again when one finishes.');
+        }
+    }
+
+    /** Running jobs on this backend, or only those of `ownerLogin`'s conversations (busy probe). Watchers included. */
     runningJobCount(ownerLogin?: string): number {
         const owner = ownerLogin?.trim().toLowerCase();
         return [...this.live.values()].filter(job => !owner
@@ -459,7 +487,7 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
         }
         job.stopReason ??= reason;
         if (reason === 'timed-out') {
-            this.writeLog(job, `\n[qaaq-bg: timed out after ${Math.round(this.maxLifetimeMs() / 60_000)} min]\n`);
+            this.writeLog(job, `\n[qaaq-bg: timed out after ${Math.round(this.lifetimeMsFor(job.kind) / 60_000)} min]\n`);
         } else if (job.killTimer) {
             // A repeated stop must not push the SIGKILL deadline back.
             return;
@@ -608,8 +636,9 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
         this.store.recordLoopSpawn(root);
         const turnAgentId = lastUser.turnAgentId ?? conv.agentId;
         const stillRunning = (conv.backgroundJobs ?? []).filter(isBackgroundJobActive);
+        const userRequest = this.resumeUserRequest(conv, root);
         try {
-            this.store.postAutoContinueMessage(conversationId, this.buildResumePrompt(pendingJobs, stillRunning), conv, root, turnAgentId, lastUser.turnAgentModel);
+            this.store.postAutoContinueMessage(conversationId, this.buildResumePrompt(pendingJobs, stillRunning, userRequest), conv, root, turnAgentId, lastUser.turnAgentModel);
         } catch (error) {
             console.warn(`[qaap-bg] could not resume conversation ${conversationId}:`, error);
             return false;
@@ -631,22 +660,49 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
 
     /**
      * The prompt that resumes the agent: per reported job its outcome, duration and the tail of its log (never its
-     * path), and the jobs still running, so the agent knows more reports will follow.
+     * path), the jobs still running, so the agent knows more reports will follow, and the user's request of the root
+     * turn (quoted, so the agent answers in the user's language).
      */
-    buildResumePrompt(jobs: readonly QaapAgentBackgroundJob[], stillRunning: readonly QaapAgentBackgroundJob[] = []): string {
-        const maxMinutes = Math.round(this.maxLifetimeMs() / 60_000);
+    buildResumePrompt(
+        jobs: readonly QaapAgentBackgroundJob[],
+        stillRunning: readonly QaapAgentBackgroundJob[] = [],
+        userRequest?: string,
+    ): string {
         return buildBackgroundJobResumePrompt(jobs.map(job => {
             const minutes = Math.max(0, Math.round(((job.endedAt ?? this.now()) - job.startedAt) / 60_000));
             return {
                 id: job.id,
                 command: job.command,
-                outcome: describeBackgroundJobOutcome(job, maxMinutes),
+                outcome: describeBackgroundJobOutcome(job, Math.round(this.lifetimeMsFor(job.kind) / 60_000)),
                 duration: minutes < 1 ? 'less than a minute' : `${minutes} min`,
                 logTail: this.resumeLogTail(job.logPath),
+                ...(job.kind === 'watch' ? { kind: 'watch' as const } : {}),
             };
         }), {
             stillRunning: stillRunning.map(job => ({ id: job.id, command: job.command })),
+            ...(userRequest !== undefined ? { userRequest } : {}),
         });
+    }
+
+    /**
+     * The user's request that started the root turn, for the resume prompt. The root message comes from the loop budget
+     * key; when it is missing or is itself a resume prompt, the newest user message that is neither a resume nor an
+     * auto-continue is used. `undefined` when there is none.
+     */
+    protected resumeUserRequest(conv: QaapAgentConversation, root: string): string | undefined {
+        const isUserRequest = (message: QaapAgentMessage): boolean => message.role === 'user'
+            && !isBackgroundJobResumePrompt(message.content);
+        const rootMessage = conv.messages.find(message => message.id === root);
+        if (rootMessage && isUserRequest(rootMessage)) {
+            return rootMessage.content;
+        }
+        for (let index = conv.messages.length - 1; index >= 0; index--) {
+            const message = conv.messages[index];
+            if (isUserRequest(message) && message.autoContinueRootMessageId === undefined) {
+                return message.content;
+            }
+        }
+        return undefined;
     }
 
     protected resumeLogTail(logPath: string): string {
@@ -936,8 +992,9 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
         return `${conversationId}\0${jobId}`;
     }
 
-    protected maxLifetimeMs(): number {
-        return QAAP_AGENT_BG_MAX_LIFETIME_MS;
+    /** How long a job (or, with `watch`, a watcher) may run before it is terminated. */
+    protected lifetimeMsFor(kind: 'watch' | undefined): number {
+        return kind === 'watch' ? QAAP_AGENT_BG_MAX_WATCH_LIFETIME_MS : QAAP_AGENT_BG_MAX_LIFETIME_MS;
     }
 
     protected now(): number {

@@ -11,7 +11,7 @@ import * as path from 'path';
 import { Emitter } from '@theia/core/lib/common/event';
 import type { QaapAgentBackgroundJob } from '@theia/qaap-shared-core/lib/common/qaap-agent-background-job';
 import { toConversationSummary, type QaapAgentConversation, type QaapAgentConversationEvent, type QaapAgentMessage } from '../common/qaap-agent-conversation';
-import { QAAP_AGENT_BG_KILL_GRACE_MS, QAAP_AGENT_BG_MAX_LIFETIME_MS } from '../common/qaap-agent-bg-protocol';
+import { QAAP_AGENT_BG_KILL_GRACE_MS, QAAP_AGENT_BG_MAX_LIFETIME_MS, QAAP_AGENT_BG_MAX_WATCH_LIFETIME_MS } from '../common/qaap-agent-bg-protocol';
 import {
     QAAP_AGENT_BG_FORCE_SETTLE_MS,
     QAAP_AGENT_BG_MAX_RESUMES_HARD_CAP,
@@ -447,6 +447,112 @@ describe('QaapAgentBackgroundJobService', () => {
         }
         expect((error as { status?: number }).status).to.equal(429);
         expect(h.service.spawned).to.have.length(10);
+    });
+
+    it('caps watchers apart from jobs: 3 per conversation and 10 per backend, and neither kind counts toward the other', async () => {
+        const many = Array.from({ length: 5 }, (_, i) => conversation({ id: `conv-${i}` }));
+        const h = make(many);
+        const refusal = async (conversationId: string, command: string, kind?: 'watch'): Promise<{ status?: number; message?: string } | undefined> => {
+            try {
+                await h.service.start(caller(conversationId), command, kind);
+                return undefined;
+            } catch (error) {
+                return error as { status?: number; message?: string };
+            }
+        };
+        for (let i = 0; i < 3; i++) {
+            await h.service.start(caller('conv-0'), `gh run watch ${i}`, 'watch');
+        }
+        const fourthWatcher = await refusal('conv-0', 'gh run watch 9', 'watch');
+        expect(fourthWatcher?.status).to.equal(429);
+        expect(fourthWatcher?.message).to.contain('already runs 3 watchers');
+        // Watchers take no job slot: the conversation still starts its three jobs ...
+        for (let i = 0; i < 3; i++) {
+            await h.service.start(caller('conv-0'), `job ${i}`);
+        }
+        // ... and then refuses a fourth job with the job message.
+        const fourthJob = await refusal('conv-0', 'one job too many');
+        expect(fourthJob?.status).to.equal(429);
+        expect(fourthJob?.message).to.contain('already runs 3 background jobs');
+        // Ten watchers on the backend (3 + 3 + 3 + 1): the eleventh is refused, a job of another conversation still starts.
+        for (const id of ['conv-1', 'conv-2']) {
+            for (let i = 0; i < 3; i++) {
+                await h.service.start(caller(id), `gh run watch ${i}`, 'watch');
+            }
+        }
+        await h.service.start(caller('conv-3'), 'gh run watch tenth', 'watch');
+        const eleventhWatcher = await refusal('conv-4', 'gh run watch eleventh', 'watch');
+        expect(eleventhWatcher?.status).to.equal(429);
+        expect(eleventhWatcher?.message).to.contain('Too many watchers');
+        expect(await refusal('conv-4', 'npm ci')).to.equal(undefined);
+        // 6 (conv-0) + 6 (conv-1, conv-2) + 1 (conv-3) + 1 job (conv-4).
+        expect(h.service.spawned).to.have.length(14);
+    });
+
+    it('gives a watcher six hours where a job gets 120 minutes, logs the limit it hit and resumes the agent like a job', async () => {
+        const h = make();
+        await h.service.start(caller(), 'gh run watch 42 --exit-status', 'watch');
+        expect(h.service.list('conv-a')[0]).to.deep.include({ id: 'bg-1', kind: 'watch', state: 'running' });
+        h.service.advance(QAAP_AGENT_BG_MAX_LIFETIME_MS);
+        expect(h.service.signals).to.deep.equal([]);
+        h.service.advance(QAAP_AGENT_BG_MAX_WATCH_LIFETIME_MS - QAAP_AGENT_BG_MAX_LIFETIME_MS);
+        expect(h.service.signals).to.deep.equal([{ pid: 4000, signal: 'SIGTERM' }]);
+        h.service.children[0].exit(null, 'SIGTERM');
+        expect(h.service.list('conv-a')[0].state).to.equal('timed-out');
+        expect(h.service.readLog('conv-a', 'bg-1')).to.contain('timed out after 360 min');
+        h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
+        expect(h.posted).to.have.length(1);
+        expect(h.posted[0].content).to.contain('Job bg-1 · timed out (360 min limit) · after 360 min')
+            .and.contain('Command (watcher): gh run watch 42 --exit-status');
+    });
+
+    it('a watcher that ends resumes the agent like a job, naming it as a watcher', async () => {
+        const h = make();
+        await h.service.start(caller(), 'gh run watch 42 --exit-status', 'watch');
+        h.service.children[0].out('completed success\n');
+        h.service.advance(4 * 60_000);
+        h.service.children[0].exit(0);
+        expect(h.service.list('conv-a')[0]).to.deep.include({ id: 'bg-1', kind: 'watch', state: 'succeeded', exitCode: 0 });
+        h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
+        expect(h.posted).to.have.length(1);
+        expect(h.posted[0].content).to.contain('Job bg-1 · exit 0 · after 4 min')
+            .and.contain('Command (watcher): gh run watch 42 --exit-status')
+            .and.contain('completed success');
+    });
+
+    it('quotes the root user request in the resume prompt, so the agent answers in the user\'s language', async () => {
+        const request = 'Instala las dependencias y ejecuta las pruebas, "ya"';
+        const h = make([conversation({
+            messages: [
+                { id: 'u1', role: 'user', content: request, createdAt: 10, turnAgentId: 'claude' },
+                { id: 'a1', role: 'agent', content: 'Empiezo.', createdAt: 20 },
+            ],
+        })]);
+        await h.service.start(caller(), 'npm install');
+        h.service.children[0].exit(0);
+        h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
+        expect(h.posted).to.have.length(1);
+        expect(h.posted[0].content)
+            .to.contain('The user\'s request, in their own words (answer in this language): "Instala las dependencias y ejecuta las pruebas, \'ya\'"')
+            .and.contain('reply in the language of the user\'s request quoted above')
+            .and.not.contain('not in English unless');
+    });
+
+    it('takes the user request from the newest real user message when the root is missing or is a resume', () => {
+        const h = make();
+        const resumeUserRequest = (h.service as unknown as {
+            resumeUserRequest(conv: QaapAgentConversation, root: string): string | undefined;
+        }).resumeUserRequest.bind(h.service);
+        const conv = conversation({
+            messages: [
+                { id: 'u1', role: 'user', content: 'first request', createdAt: 10 },
+                { id: 'u2', role: 'user', content: `${QAAP_AGENT_BG_RESUME_MARKER}\n\nold resume`, createdAt: 20 },
+                { id: 'u3', role: 'user', content: 'auto continue', createdAt: 30, autoContinueRootMessageId: 'u1' },
+            ],
+        });
+        expect(resumeUserRequest(conv, 'u1')).to.equal('first request');
+        expect(resumeUserRequest(conv, 'missing')).to.equal('first request');
+        expect(resumeUserRequest(conversation({ messages: [] }), 'missing')).to.equal(undefined);
     });
 
     it('stop signals the whole group, escalates to SIGKILL after the grace, records stopped and does not resume', async () => {

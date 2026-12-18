@@ -81,12 +81,14 @@ describe('appendAgentDefaultWorkflowToPrompt', () => {
         expect(withBg).to.include('never with `&`, `nohup`, `setsid` or your harness\'s background mode');
         expect(withBg).to.include('run_in_background');
         expect(withBg).to.include('Each job wakes you with its exit code and log tail when it ends, even while other jobs still run.');
-        expect(withBg).to.include('run one blocking watcher as a job');
-        expect(withBg).to.include('`qaaq-bg run -- gh run watch <run-id> --exit-status`');
+        expect(withBg).to.include('To wait for something external (a CI run, a deploy, a URL coming up), run `qaaq-bg watch -- <blocking command>`');
+        expect(withBg).to.include('`qaaq-bg watch -- gh run watch <run-id> --exit-status`');
+        expect(withBg).to.include('`qaaq-bg watch -- sh -c \'until curl -fsS <url> >/dev/null; do sleep 30; done\'`');
+        expect(withBg).to.not.include('qaaq-bg run -- gh run watch');
         expect(withBg).to.include('then end your turn');
         expect(withBg).to.include('no `sleep` loops in your own turn, no `qaaq_task_wait`');
         expect(withBg).to.include('do not estimate durations');
-        expect(withBg).to.include('3 jobs at a time, 120 minutes each');
+        expect(withBg).to.include('3 jobs at a time, 120 minutes each; watchers do not use job slots (3 watchers at a time, 6 hours each)');
         expect(withBg).to.include('without repeating your previous summary');
         expect(appendAgentDefaultWorkflowToPrompt('Install deps and run the tests', 'claude')).to.not.include('[QAAP background jobs]');
     });

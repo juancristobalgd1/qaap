@@ -7,6 +7,7 @@ import { expect } from 'chai';
 import {
     buildBackgroundJobResumePrompt,
     describeBackgroundJobOutcome,
+    excerptBackgroundJobUserRequest,
     hasActiveBackgroundJob,
     isBackgroundJobResumePrompt,
     parseBackgroundJobResumePrompt,
@@ -96,6 +97,52 @@ describe('qaap-agent-background-job', () => {
         // Without running jobs the prompt is unchanged apart from the language line.
         expect(buildBackgroundJobResumePrompt([{ id: 'bg-1', command: 'x', outcome: 'exit 0', duration: '1 min', logTail: '' }], { stillRunning: [] }))
             .to.not.contain('Still running');
+    });
+
+    it('quotes the user request on its own line after the entries, in one line, and the parser ignores that line', () => {
+        const entries = [{ id: 'bg-1', command: 'npm ci', outcome: 'exit 0', duration: '2 min', logTail: 'added 3 packages' }];
+        const plain = buildBackgroundJobResumePrompt(entries);
+        const prompt = buildBackgroundJobResumePrompt(entries, { userRequest: 'Instala\nlas "dependencias"' });
+        expect(prompt).to.contain('The user\'s request, in their own words (answer in this language): "Instala las \'dependencias\'"');
+        expect(prompt).to.contain('Qaap wrote this message, not the user: reply in the language of the user\'s request quoted above.');
+        expect(prompt).not.to.contain('not in English unless');
+        // The request comes after the closing fence of the last log tail.
+        expect(prompt.indexOf('```', prompt.indexOf('added 3'))).to.be.lessThan(prompt.indexOf('The user\'s request'));
+        expect(parseBackgroundJobResumePrompt(prompt)).to.deep.equal(parseBackgroundJobResumePrompt(plain));
+        expect(parseBackgroundJobResumePrompt(prompt)).to.deep.equal([
+            { id: 'bg-1', outcome: 'exit 0', duration: '2 min', command: 'npm ci', logTail: 'added 3 packages' },
+        ]);
+    });
+
+    it('shortens the quoted user request to 160 characters with an ellipsis, drops quotes and sends nothing when blank', () => {
+        expect(excerptBackgroundJobUserRequest('a'.repeat(160))).to.equal('a'.repeat(160));
+        const cut = excerptBackgroundJobUserRequest('b'.repeat(161));
+        expect(cut).to.equal(`${'b'.repeat(159)}…`);
+        expect(cut).to.have.length(160);
+        expect(excerptBackgroundJobUserRequest('di "hola"')).to.equal('di \'hola\'');
+        expect(excerptBackgroundJobUserRequest('  \n  ')).to.equal(undefined);
+        expect(excerptBackgroundJobUserRequest(undefined)).to.equal(undefined);
+        // A blank request keeps the sentence about the language of the earlier messages.
+        const blank = buildBackgroundJobResumePrompt([{ id: 'bg-1', command: 'x', outcome: 'exit 0', duration: '1 min', logTail: '' }], { userRequest: ' \n ' });
+        expect(blank).not.to.contain('The user\'s request');
+        expect(blank).to.contain('not in English unless they wrote in English.');
+    });
+
+    it('marks a watcher with its (watcher) command line, and still parses prompts written before watchers existed', () => {
+        const prompt = buildBackgroundJobResumePrompt([
+            { id: 'bg-2', command: 'gh run watch 42 --exit-status', outcome: 'exit 0', duration: '5 min', logTail: 'completed success', kind: 'watch' },
+            { id: 'bg-3', command: 'npm test', outcome: 'exit 1', duration: '1 min', logTail: '' },
+        ]);
+        expect(prompt).to.contain('Command (watcher): gh run watch 42 --exit-status').and.contain('Command: npm test');
+        expect(parseBackgroundJobResumePrompt(prompt)).to.deep.equal([
+            { id: 'bg-2', outcome: 'exit 0', duration: '5 min', command: 'gh run watch 42 --exit-status', logTail: 'completed success', kind: 'watch' },
+            { id: 'bg-3', outcome: 'exit 1', duration: '1 min', command: 'npm test', logTail: '' },
+        ]);
+        const legacy = `${QAAP_AGENT_BG_RESUME_MARKER}\n\nJob bg-1 · exit 0 · after 1 min\nCommand: npm ci\n`
+            + 'Last lines of its log (full log: `qaaq-bg logs bg-1`):\n```\nok\n```\n\nCheck the result.';
+        expect(parseBackgroundJobResumePrompt(legacy)).to.deep.equal([
+            { id: 'bg-1', outcome: 'exit 0', duration: '1 min', command: 'npm ci', logTail: 'ok' },
+        ]);
     });
 
     it('describes a job the backend restart lost, and shows lost jobs since the last user message as a trace', () => {

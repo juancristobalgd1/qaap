@@ -70,7 +70,8 @@ export class QaapAgentBgEndpoint implements BackendApplicationContribution {
         if (!parsed.ok) {
             throw new QaapAgentBackgroundJobError(400, parsed.message);
         }
-        const job = await this.jobs.start(caller, parsed.value.command);
+        // `kind` is validated by parseQaapAgentBgRunRequest (400 for anything but 'job' | 'watch' | absent).
+        const job = await this.jobs.start(caller, parsed.value.command, parsed.value.kind);
         res.json({ ok: true, job: this.forAgent(job) });
     }
 

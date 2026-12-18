@@ -62,6 +62,14 @@ describe('syncTranscriptBackgroundJobsRow', () => {
     const lines = (root: HTMLElement): string[] => Array.from(root.querySelectorAll<HTMLElement>(`.${TRANSCRIPT_BG_JOBS_ROW_CLASS}-job-label`))
         .map(label => label.textContent ?? '');
 
+    it('labels a watcher "Watching · <command> · <elapsed>" in the job list, apart from a running job', () => {
+        host = createRealChatHost();
+        const now = (): number => NOW;
+        const watcher: QaapAgentBackgroundJob = { ...job('bg-2', 'gh run watch 42', 4), kind: 'watch' };
+        syncTranscriptBackgroundJobsRow(host, { id: 'c1', backgroundJobs: [job('bg-1', 'npm install', 3), watcher] }, { now });
+        expect(lines(host)).to.deep.equal(['Running in the background: npm install · 3 min', 'Watching · gh run watch 42 · 4 min']);
+    });
+
     it('mounts one line per running job with elapsed time, updates in place and hides when none run', () => {
         host = createRealChatHost();
         const now = (): number => NOW;
@@ -221,6 +229,14 @@ describe('syncTranscriptBackgroundJobsRow', () => {
             expect(pillOf(composer)?.getAttribute('aria-expanded')).to.equal('false');
             expect(control.classList.contains('theia-mod-expanded')).to.equal(false);
             expect(host.querySelector(`.${TRANSCRIPT_BG_JOBS_ROW_CLASS}`)).to.equal(null);
+        });
+
+        it('reads a lone watcher in the pill as "Watching · <command> · <elapsed>"', () => {
+            host = createRealChatHost();
+            composer = createComposer(true);
+            syncTranscriptBackgroundJobsRow(host, { id: 'c1', backgroundJobs: [{ ...job('bg-1', 'gh run watch 42', 4), kind: 'watch' }] },
+                { now: () => NOW, composerHost: composer });
+            expect(pillLabel(composer)).to.equal('Watching · gh run watch 42 · 4 min');
         });
 
         it('expands in place like the Working pill: header, one row per job with ⏹, minimize and outside tap collapse it', () => {

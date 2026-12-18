@@ -38,6 +38,11 @@ export interface QaapAgentBackgroundJob {
     readonly logPath: string;
     /** The job ended and the agent has not been told yet (cleared once a resume reports it or the agent looked at it). */
     readonly reportPending?: boolean;
+    /**
+     * `watch`: a watcher (`qaaq-bg watch`) that waits for an external event. It shares the job life cycle and resumes
+     * the agent like a job, but has its own caps and a longer lifetime. Absent for a normal job.
+     */
+    readonly kind?: 'watch';
 }
 
 /** True while the job's process may still run (`running` or `stopping`). */
@@ -124,10 +129,14 @@ export interface QaapAgentBackgroundJobResumeEntry {
     readonly duration: string;
     /** Last lines of the log ('' when none). */
     readonly logTail: string;
+    /** `watch` for a watcher (its command line reads `Command (watcher): ...`). Absent for a job. */
+    readonly kind?: 'watch';
 }
 
 const RESUME_JOB_LINE = /^Job (bg-\d+) · (.+) · after (.+)$/;
-const RESUME_COMMAND_LINE = /^Command: (.*)$/;
+const RESUME_COMMAND_LINE = /^Command( \(watcher\))?: (.*)$/;
+/** Longest user request quoted in a resume prompt, in characters (the excerpt ends with `…` when cut). */
+export const QAAP_AGENT_BG_RESUME_USER_REQUEST_MAX_CHARS = 160;
 
 /** Short outcome label of a finished job for the resume prompt. */
 export function describeBackgroundJobOutcome(job: Pick<QaapAgentBackgroundJob, 'state' | 'exitCode'>, maxLifetimeMinutes: number): string {
@@ -144,6 +153,27 @@ export function describeBackgroundJobOutcome(job: Pick<QaapAgentBackgroundJob, '
 export interface QaapAgentBackgroundJobResumePromptOptions {
     /** Jobs still running when the agent is resumed: named so the agent knows more reports will follow. */
     readonly stillRunning?: readonly { readonly id: string; readonly command: string }[];
+    /**
+     * The user's request that started the turn, in their own words. Quoted (one line, shortened) so the agent answers
+     * in the user's language; without it the prompt asks for the language of the user's earlier messages.
+     */
+    readonly userRequest?: string;
+}
+
+/**
+ * The user's request as the resume prompt quotes it: whitespace collapsed to one line, at most
+ * {@link QAAP_AGENT_BG_RESUME_USER_REQUEST_MAX_CHARS} characters (`…` when cut), double quotes replaced by single ones.
+ * `undefined` when nothing is left.
+ */
+export function excerptBackgroundJobUserRequest(userRequest: string | undefined): string | undefined {
+    const oneLine = (userRequest ?? '').replace(/\s+/g, ' ').trim();
+    if (!oneLine) {
+        return undefined;
+    }
+    const cut = oneLine.length > QAAP_AGENT_BG_RESUME_USER_REQUEST_MAX_CHARS
+        ? `${oneLine.slice(0, QAAP_AGENT_BG_RESUME_USER_REQUEST_MAX_CHARS - 1)}…`
+        : oneLine;
+    return cut.replace(/"/g, '\'');
 }
 
 /**
@@ -157,7 +187,7 @@ export function buildBackgroundJobResumePrompt(
 ): string {
     const sections = entries.map(entry => [
         `Job ${entry.id} · ${entry.outcome} · after ${entry.duration}`,
-        `Command: ${entry.command.replace(/\s+/g, ' ')}`,
+        `Command${entry.kind === 'watch' ? ' (watcher)' : ''}: ${entry.command.replace(/\s+/g, ' ')}`,
         `Last lines of its log (full log: \`qaaq-bg logs ${entry.id}\`):`,
         '```',
         // Never let log content close the fence early.
@@ -165,9 +195,14 @@ export function buildBackgroundJobResumePrompt(
         '```',
     ].join('\n'));
     const stillRunning = options?.stillRunning ?? [];
+    const userRequest = excerptBackgroundJobUserRequest(options?.userRequest);
     const closing = entries.length === 1
         ? 'Check the result and continue with your plan. Do not start it again unless it failed, and do not repeat your previous summary.'
         : 'Check the results and continue with your plan. Do not start them again unless they failed, and do not repeat your previous summary.';
+    const language = userRequest !== undefined
+        ? 'Qaap wrote this message, not the user: reply in the language of the user\'s request quoted above.'
+        : 'Qaap wrote this message, not the user: reply in the language of the user\'s own messages earlier in this '
+            + 'conversation, not in English unless they wrote in English.';
     return [
         QAAP_AGENT_BG_RESUME_MARKER,
         ...sections,
@@ -175,8 +210,10 @@ export function buildBackgroundJobResumePrompt(
             ? [`Still running in the background (you will be resumed again when they end): ${stillRunning
                 .map(job => `${job.id} (${job.command.replace(/\s+/g, ' ')})`).join(', ')}`]
             : []),
-        `${closing} Qaap wrote this message, not the user: reply in the language of the user's own messages earlier in this `
-        + 'conversation, not in English unless they wrote in English.',
+        ...(userRequest !== undefined
+            ? [`The user's request, in their own words (answer in this language): "${userRequest}"`]
+            : []),
+        `${closing} ${language}`,
     ].join('\n\n');
 }
 
@@ -207,12 +244,14 @@ export function parseBackgroundJobResumePrompt(content: string | undefined): rea
             tail.push(lines[cursor]);
         }
         const logTail = tail.join('\n');
+        const watcher = commandMatch?.[1] !== undefined;
         entries.push({
             id: head[1],
             outcome: head[2],
             duration: head[3],
-            command: commandMatch?.[1] ?? '',
+            command: commandMatch?.[2] ?? '',
             logTail: logTail === '(no output)' ? '' : logTail,
+            ...(watcher ? { kind: 'watch' as const } : {}),
         });
         index = cursor;
     }

@@ -382,9 +382,13 @@ function renderPill(pill: HTMLButtonElement, state: JobsRowState): void {
     } else {
         const oldest = Math.min(...active.map(job => job.startedAt));
         const elapsed = formatBackgroundJobElapsed(now - oldest);
-        text = active.length === 1
-            ? nls.localize('qaap/backgroundJobs/pillOne', '{0} · {1}', active[0].command, elapsed)
-            : nls.localize('qaap/backgroundJobs/pillMany', '{0} background jobs · {1}', String(active.length), elapsed);
+        if (active.length === 1 && active[0].kind === 'watch') {
+            text = nls.localize('qaap/backgroundJobs/watchingLabel', 'Watching · {0} · {1}', active[0].command, elapsed);
+        } else {
+            text = active.length === 1
+                ? nls.localize('qaap/backgroundJobs/pillOne', '{0} · {1}', active[0].command, elapsed)
+                : nls.localize('qaap/backgroundJobs/pillMany', '{0} background jobs · {1}', String(active.length), elapsed);
+        }
     }
     const label = pill.querySelector<HTMLElement>(`.${PILL_LABEL_CLASS}`);
     if (label && label.textContent !== text) {
@@ -546,7 +550,9 @@ function renderJobLine(line: HTMLElement, job: QaapAgentBackgroundJob, phase: Jo
             ? nls.localize('qaap/backgroundJobs/lostLabel', 'Background job {0} lost (Qaap restarted) · {1}', job.id, job.command)
             : phase === 'stopping'
                 ? nls.localize('qaap/backgroundJobs/stoppingLabel', 'Stopping background job: {0}', job.command)
-                : nls.localize('qaap/backgroundJobs/runningLabel', 'Running in the background: {0} · {1}', job.command, formatBackgroundJobElapsed(now - job.startedAt));
+                : job.kind === 'watch'
+                    ? nls.localize('qaap/backgroundJobs/watchingLabel', 'Watching · {0} · {1}', job.command, formatBackgroundJobElapsed(now - job.startedAt))
+                    : nls.localize('qaap/backgroundJobs/runningLabel', 'Running in the background: {0} · {1}', job.command, formatBackgroundJobElapsed(now - job.startedAt));
     if (label && label.textContent !== text) {
         label.textContent = text;
         label.title = job.command;
@@ -589,7 +595,9 @@ function renderPopoverJobLine(line: HTMLElement, job: QaapAgentBackgroundJob, ph
             ? nls.localize('qaap/backgroundJobs/stateLost', '{0} · lost (Qaap restarted)', job.id)
             : phase === 'stopping'
                 ? nls.localize('qaap/backgroundJobs/stopping', 'Stopping…')
-                : nls.localize('qaap/backgroundJobs/rowRunning', '{0} · running', job.id);
+                : job.kind === 'watch'
+                    ? nls.localize('qaap/backgroundJobs/rowWatching', '{0} · watching', job.id)
+                    : nls.localize('qaap/backgroundJobs/rowRunning', '{0} · running', job.id);
     if (status && status.textContent !== statusText) {
         status.textContent = statusText;
     }
