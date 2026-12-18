@@ -28,20 +28,24 @@ describe('QaapRemoteSshKeyService', () => {
     });
 
     it('draws again when ssh2 writes a key its own parser rejects (about 1 in 150), and never loops forever', () => {
+        // Keep the simulated retry count independent of ssh2 occasionally rejecting a real third draw.
+        const validPair = service.generate();
+        let attempts = 0;
         let failures = 2;
         const flaky = new (class extends QaapRemoteSshKeyService {
-            override read(privateKey: string): ReturnType<QaapRemoteSshKeyService['read']> {
-                if (failures-- > 0) {
+            override read(): ReturnType<QaapRemoteSshKeyService['read']> {
+                if (++attempts <= failures) {
                     throw new QaapRemoteSshKeyError('unparseable', 'The private key could not be read.');
                 }
-                return super.read(privateKey);
+                return validPair;
             }
         })();
-        expect(flaky.generate().type).to.equal('ssh-ed25519');
-        expect(failures).to.equal(-1);
-        failures = 1000;
+        expect(flaky.generate()).to.equal(validPair);
+        expect(attempts).to.equal(3);
+        attempts = 0;
+        failures = 8;
         expect(() => flaky.generate()).to.throw(QaapRemoteSshKeyError);
-        expect(1000 - failures).to.equal(8);
+        expect(attempts).to.equal(8);
         // A real run: a few hundred pairs, each of which reads back (before the retry about two of them did not).
         for (let index = 0; index < 400; index++) {
             expect(service.generate().publicKeyBase64).to.be.a('string');

@@ -239,6 +239,25 @@ describe('qaap-git-review-endpoint task baseline', function (): void {
         expect(git(['rev-parse', 'HEAD'])).to.equal(head);
     });
 
+    it('advances the baseline after a whole-tree retry so discard only undoes edits after that commit', async () => {
+        const baseCommit = await snapshotBaseline();
+        endpoint.repoRootForTest = repo;
+        const file = path.join(repo, 'README.md');
+        fs.writeFileSync(file, 'user edit before task\ntask edit\n');
+        const conflict = fakeRes();
+        await endpoint.commitForTest({ body: { action: 'commit', message: 'task', baseCommit } }, conflict);
+        expect(conflict.statusCode).to.equal(409);
+        const retry = fakeRes();
+        await endpoint.commitForTest({ body: { action: 'commit', message: 'all changes' } }, retry);
+        expect(retry.statusCode, JSON.stringify(retry.body)).to.equal(200);
+        const nextBase = (retry.body as { baseCommit: string }).baseCommit;
+        expect(nextBase).to.equal(git(['rev-parse', 'HEAD']));
+        fs.appendFileSync(file, 'later edit\n');
+        await endpoint.discardFileForTest(repo, 'README.md', nextBase);
+        expect(fs.readFileSync(file, 'utf8')).to.equal('user edit before task\ntask edit\n');
+        expect(git(['status', '--porcelain'])).to.equal('');
+    });
+
     it('a second commit of a file the task already committed succeeds with the baseline the first commit returned', async () => {
         const baseCommit = await snapshotBaseline();
         endpoint.repoRootForTest = repo;

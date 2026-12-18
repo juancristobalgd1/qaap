@@ -92,33 +92,39 @@ def negative_phase_accepts(result: dict, expected_build: str) -> bool:
 
 
 def run_phase_transition() -> dict:
-    Handler.response_mode = 'good'
-    Handler.build = GREEN
-    Handler.requests = 0
-    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
     with tempfile.TemporaryDirectory() as directory:
         phase_path = pathlib.Path(directory) / 'phase.json'
         phase_path.write_text(json.dumps({'phase': 'handoffs'}), encoding='utf-8')
+
+        class TransitionHandler(Handler):
+            requests = 0
+            response_mode = 'good'
+            delay = 0.0
+
+            def do_GET(self) -> None:
+                # The observer reads the phase before each sequential request. Publish the next
+                # phase *during* request two, before its green response can start request three.
+                self.build = GREEN if type(self).requests < 2 else BLUE
+                if type(self).requests == 1:
+                    temporary = phase_path.with_suffix('.tmp')
+                    temporary.write_text(json.dumps({'phase': 'return-to-blue'}), encoding='utf-8')
+                    temporary.replace(phase_path)
+                super().do_GET()
+
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), TransitionHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
         process = subprocess.Popen(
             ['python3', str(OBSERVER), '--url', f'http://127.0.0.1:{server.server_port}/ready',
              '--phase-file', str(phase_path), '--stop-after-phase', 'return-to-blue', '--interval-ms', '20'],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         )
         try:
-            deadline = time.monotonic() + 3
-            while Handler.requests < 2 and time.monotonic() < deadline:
-                time.sleep(0.01)
-            assert Handler.requests >= 2, 'observer did not make initial phase measurements'
-            Handler.build = BLUE
-            temporary = phase_path.with_suffix('.tmp')
-            temporary.write_text(json.dumps({'phase': 'return-to-blue'}), encoding='utf-8')
-            temporary.replace(phase_path)
             stdout, stderr = process.communicate(timeout=3)
             assert process.returncode == 0, f'observer exited {process.returncode}: {stderr}'
             assert not stderr, f'observer wrote diagnostics to stderr: {stderr}'
             result = json.loads(stdout)
+            assert result['phases']['handoffs']['samples'] == 2
             assert result['phases']['handoffs']['versions'] == [GREEN]
             returned = result['phases']['return-to-blue']
             assert returned['samples'] > 0 and returned['failures'] == 0

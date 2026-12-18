@@ -4720,6 +4720,7 @@ body.qaap-theme-light .theia-mobile-agent-transcript-skill-pill {
 }
 
 .theia-mobile-agent-transcript-git-action-pill {
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -4738,6 +4739,7 @@ body.qaap-theme-light .theia-mobile-agent-transcript-skill-pill {
 }
 
 .theia-mobile-agent-transcript-git-action-pill.theia-mod-failed {
+  flex-wrap: wrap;
   background: color-mix(in srgb, #ef4444 12%, transparent);
   color: #fca5a5;
 }
@@ -4782,6 +4784,20 @@ body.qaap-theme-light .theia-mobile-agent-transcript-skill-pill {
 .theia-mobile-agent-transcript-git-action-label {
   flex: 0 0 auto;
   white-space: nowrap;
+}
+
+/* Keep the failure reason readable after the snackbar goes away. */
+.theia-mobile-agent-transcript-git-action-error {
+  box-sizing: border-box;
+  min-width: 0;
+  flex: 1 0 100%;
+  padding-left: 24px;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+  color: var(--theia-descriptionForeground);
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .theia-mobile-agent-transcript-git-action-hash {

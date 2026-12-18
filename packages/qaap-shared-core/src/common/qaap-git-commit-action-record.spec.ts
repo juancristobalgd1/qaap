@@ -41,6 +41,16 @@ describe('git commit action record', () => {
             });
         });
 
+        it('keeps a bounded reason only on failed cards, even when reusing the same facts', () => {
+            const facts = { error: '  ' + 'x'.repeat(410) + '  ' };
+            const failed = buildGitCommitActionDisplayMetadata('commit-push', 'failed', facts);
+            expect(failed.error).to.equal('x'.repeat(400));
+            expect(buildGitCommitActionDisplayMetadata('commit-push', 'failed', { error: '  ' })).not.to.have.property('error');
+            for (const status of ['running', 'completed'] as const) {
+                expect(buildGitCommitActionDisplayMetadata('commit-push', status, facts)).not.to.have.property('error');
+            }
+        });
+
         it('omits the optional fields that are absent', () => {
             expect(buildGitCommitActionDisplayMetadata('commit', 'running')).to.deep.equal({
                 action: 'commit', label: 'Commit', status: 'running',

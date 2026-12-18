@@ -521,6 +521,9 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
             } else {
                 await this.git(root, ['add', '-A']);
                 await this.git(root, ['commit', '-m', message]);
+                // A confirmed whole-tree retry includes the pre-task edits too. Later review/discard must
+                // start at the actual commit, not the snapshot taken before the task.
+                nextBaseCommit = await this.readHeadCommit(root);
             }
             const stat = await this.readLastCommitStat(root);
             const commitHash = (await this.git(root, ['rev-parse', '--short', 'HEAD']).catch(() => '')).trim() || undefined;

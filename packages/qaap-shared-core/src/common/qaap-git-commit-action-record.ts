@@ -4,7 +4,7 @@
 // *****************************************************************************
 
 import { nls } from '@theia/core/lib/common/nls';
-import type { ComposerGitActionDisplayMetadata } from './qaap-composer-git-action-display';
+import { COMPOSER_GIT_ACTION_ERROR_MAX_CHARS, type ComposerGitActionDisplayMetadata } from './qaap-composer-git-action-display';
 import type { QaapGitCommitWorkflowAction } from './qaap-git-review';
 
 /** Pure: the user-facing label of a git commit workflow action (the Commit card's title). */
@@ -30,6 +30,7 @@ export interface QaapGitCommitActionFacts {
     readonly stat?: { readonly files: number; readonly insertions: number; readonly deletions: number };
     readonly commitHash?: string;
     readonly commitMessage?: string;
+    readonly error?: string;
 }
 
 /** Pure: the Commit card metadata for a git commit workflow action (composer and Review panel share it). */
@@ -45,6 +46,9 @@ export function buildGitCommitActionDisplayMetadata(
         ...(facts.branch ? { branch: facts.branch } : {}),
         ...(facts.commitHash ? { commitHash: facts.commitHash } : {}),
         ...(facts.commitMessage ? { commitMessage: facts.commitMessage } : {}),
+        ...(status === 'failed' && facts.error?.trim()
+            ? { error: facts.error.trim().slice(0, COMPOSER_GIT_ACTION_ERROR_MAX_CHARS) }
+            : {}),
         ...(facts.stat ? {
             files: facts.stat.files,
             insertions: facts.stat.insertions,

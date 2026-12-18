@@ -15,7 +15,7 @@ import {
     type QaapAgentConversationSummaryDTO,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { type ComposerGitActionDisplayMetadata } from '@theia/qaap-shared-core/lib/common/qaap-composer-git-action-display';
-import { buildGitCommitActionDisplayMetadata } from '@theia/qaap-shared-core/lib/common/qaap-git-commit-action-record';
+import { buildGitCommitActionDisplayMetadata, type QaapGitCommitActionFacts } from '@theia/qaap-shared-core/lib/common/qaap-git-commit-action-record';
 import { resolveThreadPreviewRoot } from '@theia/qaap-shared-core/lib/common/qaap-thread-preview-root';
 import { formatCommitFeedback } from '@theia/qaap-diff-review/lib/common/qaap-commit-feedback';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
@@ -545,14 +545,34 @@ export async function runComposerCommitActionExtracted(ctx: MobileProjectsTransc
         const pendingGitActionId = ctx.appendRunningGitActionToTranscript(summary, action);
         // Not the mount-time summary's baseline: an earlier commit of this task may have moved it forward.
         const taskBaseCommit = resolveComposerTaskBaseline(summary, ctx.host.transcriptLastConv);
-        const response = await fetch(`${QAAP_GIT_REVIEW_API_PATH}/commit-workflow`, {
+        const postCommitWorkflow = (baseCommit: string | undefined): Promise<Response> => fetch(`${QAAP_GIT_REVIEW_API_PATH}/commit-workflow`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             credentials: 'include',
             // The task baseline makes the server commit only the task's changes: pre-task dirt and what the
             // user already staged stay out. Without it the server commits the whole working tree.
-            body: JSON.stringify({ root: cwd, action, branchName, message, ...(taskBaseCommit ? { baseCommit: taskBaseCommit } : {}) }),
+            body: JSON.stringify({ root: cwd, action, branchName, message, ...(baseCommit ? { baseCommit } : {}) }),
         });
+        let response = await postCommitWorkflow(taskBaseCommit);
+        if (response.status === 409 && taskBaseCommit) {
+            // A file had uncommitted changes before the task and the task changed it too: a task-only commit cannot
+            // split it. Nothing was committed. Say why and offer to commit the whole working tree instead.
+            const conflict = await QaapUserFacingErrors.fromResponse(response, 'commit workflow conflict (409)');
+            const commitAll = await new ConfirmDialog({
+                title: nls.localize('qaap/mobileProjects/commitTaskConflictTitle', 'Commit all changes?'),
+                msg: nls.localize(
+                    'qaap/mobileProjects/commitTaskConflictMessage',
+                    '{0}\n\nCommit every change in the working tree instead, including the changes that were there before this task?',
+                    conflict.message,
+                ),
+                ok: nls.localize('qaap/mobileProjects/commitTaskConflictCommitAll', 'Commit all changes'),
+                cancel: nls.localize('qaap/mobileProjects/parallelCancel', 'Back'),
+            }).open();
+            if (!commitAll) {
+                throw conflict;
+            }
+            response = await postCommitWorkflow(undefined);
+        }
         if (!response.ok) {
             throw await QaapUserFacingErrors.fromResponse(response, `commit workflow failed (${response.status})`);
         }
@@ -620,17 +640,17 @@ export async function runComposerCommitActionExtracted(ctx: MobileProjectsTransc
             await pushAndCreateQaapPullRequest(cwd, summary.id);
         }
     } catch (error) {
-        ctx.markPendingGitActionFailed(summary, action);
+        const reason = error instanceof Error && error.message
+            ? error.message
+            : nls.localize('qaap/mobileProjects/stickyComposerCommitFailed', 'Commit failed');
+        ctx.markPendingGitActionFailed(summary, action, reason);
         void ctx.recordComposerGitActionInTranscript(summary, action, {
             status: 'failed',
+            error: reason,
             replaceMessageId: ctx.pendingGitActionMessageId,
         });
-        MobileSnackbar.show(
-            error instanceof Error && error.message
-                ? error.message
-                : nls.localize('qaap/mobileProjects/stickyComposerCommitFailed', 'Commit failed'),
-            { kind: 'warning', duration: 3200 },
-        );
+        // Long enough to read: the reason is also kept on the failed card in the transcript.
+        MobileSnackbar.show(reason, { kind: 'warning', duration: 8000 });
     } finally {
         ctx.pendingGitActionMessageId = undefined;
         ctx.composerCommitBusy = false;
@@ -640,11 +660,7 @@ export async function runComposerCommitActionExtracted(ctx: MobileProjectsTransc
 
 export function buildGitActionMetadataExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, action: QaapGitCommitWorkflowAction,
     status: ComposerGitActionDisplayMetadata['status'],
-    options: {
-        readonly branch?: string;
-        readonly stat?: { files: number; insertions: number; deletions: number };
-        readonly commitHash?: string;
-        readonly commitMessage?: string;
-    } = {},): ComposerGitActionDisplayMetadata {
+    options: QaapGitCommitActionFacts = {},
+): ComposerGitActionDisplayMetadata {
     return buildGitCommitActionDisplayMetadata(action, status, options);
 }

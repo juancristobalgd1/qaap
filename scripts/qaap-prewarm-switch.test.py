@@ -738,6 +738,14 @@ class HandoffHardeningTest(unittest.TestCase):
         result = subprocess.run(['node', '-e', code], capture_output=True, text=True, timeout=3)
         self.assertEqual(result.returncode, 1, result.stderr)
 
+    def assert_probe_armed(self, process):
+        import select
+        # Node may start cold on a shared runner. Match start_local_probe's 5 s startup cap
+        # without extending the script's 2 s watchdog or the deadline after sending a signal.
+        self.assertIsNotNone(process.stdout)
+        self.assertTrue(select.select([process.stdout], [], [], 5)[0], 'probe did not arm within 5 s')
+        self.assertEqual(process.stdout.readline(), 'QAAP_PROBE_ARMED\n')
+
     def test_armed_real_node_probe_makes_no_request_until_released(self):
         seen = []
         payload = json.dumps({'ok': True, 'state': 'serving', 'build': NEW}).encode()
@@ -754,10 +762,7 @@ class HandoffHardeningTest(unittest.TestCase):
         process = subprocess.Popen(['node', '-e', code], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, text=True, close_fds=True)
         self.addCleanup(switch_module.Docker.cancel_local_probe, process)
-        import select
-        self.assertIsNotNone(process.stdout)
-        self.assertTrue(select.select([process.stdout], [], [], 2)[0], 'probe did not arm')
-        self.assertEqual(process.stdout.readline(), 'QAAP_PROBE_ARMED\n')
+        self.assert_probe_armed(process)
         self.assertEqual(seen, [])
         stdout, stderr = process.communicate('go\n', timeout=4)
         process._qaap_reaped = True
@@ -781,9 +786,7 @@ class HandoffHardeningTest(unittest.TestCase):
                 process = subprocess.Popen(['node', '-e', code], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                            stderr=subprocess.PIPE, text=True, close_fds=True)
                 try:
-                    import select
-                    self.assertTrue(select.select([process.stdout], [], [], 2)[0], 'probe did not arm')
-                    self.assertEqual(process.stdout.readline(), 'QAAP_PROBE_ARMED\n')
+                    self.assert_probe_armed(process)
                     if signal is None:
                         process.stdin.close()
                         process.wait(timeout=2)
