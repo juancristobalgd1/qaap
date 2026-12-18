@@ -62,6 +62,11 @@ export interface QaapPullRequestAutofixState {
     readonly stopReason?: QaapPullRequestAutofixStopReason;
     /** Automatic attempts (CI) in a row; a stable green run, the user writing or Retry resets it. */
     readonly attempts: number;
+    /**
+     * Consecutive wakes made only of trusted review bot events; reset only by a person (review/comment from a person,
+     * a message sent by a person, Retry), never by green CI.
+     */
+    readonly botAttempts?: number;
     /** Every wake on this pull request since the loop was armed, CI or review (never reset by green runs). */
     readonly lifetimeAttempts: number;
     readonly maxAttempts: number;
@@ -185,7 +190,7 @@ export const QAAP_PR_AUTOFIX_LIFETIME_ATTEMPTS = 10;
 
 /** A fresh autofix loop. */
 export function createPullRequestAutofixState(maxAttempts: number = QAAP_PR_AUTOFIX_DEFAULT_MAX_ATTEMPTS): QaapPullRequestAutofixState {
-    return { state: 'active', attempts: 0, lifetimeAttempts: 0, maxAttempts: Math.max(1, Math.floor(maxAttempts)) };
+    return { state: 'active', attempts: 0, botAttempts: 0, lifetimeAttempts: 0, maxAttempts: Math.max(1, Math.floor(maxAttempts)) };
 }
 
 /** The GitHub page of a watched pull request. */

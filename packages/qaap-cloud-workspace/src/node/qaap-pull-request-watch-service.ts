@@ -497,6 +497,7 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
                 stopReason: undefined,
                 stoppedAt: undefined,
                 attempts: 0,
+                botAttempts: 0,
                 lifetimeAttempts: autofix.stopReason === 'lifetime-limit' ? 0 : autofix.lifetimeAttempts,
                 lastAttemptMessageId: undefined,
                 passedStreak: 0,
@@ -874,8 +875,14 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
         }
 
         const humanSince = Math.max(autofix.lastAttemptAt ?? 0, autofix.stoppedAt ?? 0, current.startedAt);
-        if (this.userWroteSince(conv, humanSince) && (autofix.attempts > 0 || this.isResumableStop(autofix))) {
-            autofix = this.resumeAutofix(autofix);
+        if (this.userWroteSince(conv, humanSince)) {
+            // A message sent by a person resets the bot budget too (a bot never does).
+            if (autofix.botAttempts) {
+                autofix = { ...autofix, botAttempts: 0 };
+            }
+            if (autofix.attempts > 0 || this.isResumableStop(autofix)) {
+                autofix = this.resumeAutofix(autofix);
+            }
         }
 
         let failedCheckNames: string[] = [];
@@ -995,24 +1002,32 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
             return keep([]);
         }
         if (people.length) {
-            // A person with write access asked for something: they are in the loop, so the automatic count starts over.
+            // A person with write access asked for something: they are in the loop, so the automatic count starts over,
+            // and so does the bot budget.
             if (this.isResumableStop(autofix) && people.some(event => !event.viaOwnerMention)) {
                 autofix = this.resumeAutofix(autofix);
             } else {
                 autofix = { ...autofix, attempts: 0 };
             }
+            autofix = { ...autofix, botAttempts: 0 };
         }
         if (ci && autofix.state !== 'active') {
             ci = undefined;
         }
         // Trusted bot reviews reach the agent only while the loop runs; they never reset or resume it.
         let deliveredHuman = autofix.state === 'active' ? human : people;
-        // A wake of bot reviews alone counts as an attempt (so a bot and agent loop stops at the cap) but not as a CI attempt.
-        const botOnlyWake = !ci && deliveredHuman.length > 0 && deliveredHuman.every(event => !!event.viaTrustedBot);
-        if ((ci || botOnlyWake) && autofix.attempts >= autofix.maxAttempts) {
+        // A wake of bot reviews alone spends the bot budget (so a bot and agent loop stops at the cap), not the CI count,
+        // and is not a CI attempt. Green CI never resets the bot budget.
+        const isBotOnly = (): boolean => !ci && deliveredHuman.length > 0 && deliveredHuman.every(event => !!event.viaTrustedBot);
+        if (ci && autofix.attempts >= autofix.maxAttempts) {
             autofix = this.stopAutofix(autofix, 'max-attempts', now);
             ci = undefined;
+            // A stopped loop takes no bot review either.
             deliveredHuman = deliveredHuman.filter(event => !event.viaTrustedBot);
+        }
+        if (isBotOnly() && (autofix.botAttempts ?? 0) >= autofix.maxAttempts) {
+            autofix = this.stopAutofix(autofix, 'max-attempts', now);
+            deliveredHuman = [];
         }
         if (ci && ci.kind === 'checks-failed') {
             failedCheckNames.splice(0, failedCheckNames.length, ...ci.checks.map(check => check.name));
@@ -1021,8 +1036,9 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
         if (delivered.length === 0) {
             return keep([]);
         }
-        const counted = !!ci || botOnlyWake;
-        const attempt = counted ? autofix.attempts + 1 : undefined;
+        const counted = !!ci;
+        const botCounted = isBotOnly();
+        const attempt = counted ? autofix.attempts + 1 : botCounted ? (autofix.botAttempts ?? 0) + 1 : undefined;
         // Hold a slot while the excerpts download: concurrent polls of the same owner (arm, Retry, the sweep) all
         // passed the limit check above, so each counts the others' reservations when it checks again below.
         this.autofixWakeReservations.add(conv.id);
@@ -1059,6 +1075,7 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
         autofix = {
             ...autofix,
             attempts: counted ? autofix.attempts + 1 : autofix.attempts,
+            ...(botCounted ? { botAttempts: (autofix.botAttempts ?? 0) + 1 } : {}),
             lifetimeAttempts: autofix.lifetimeAttempts + 1,
             lastAttemptAt: now,
             lastAttemptKind: ci ? 'ci' : 'review',

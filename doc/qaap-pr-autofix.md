@@ -75,8 +75,10 @@ de cualquiera sin citar:
   - solo cuentan sus **reviews y comentarios inline**. Sus comentarios en el hilo general son estado (Codex edita
     ahí su "Codex Review Summary: Running") y se descartan;
   - llegan al agente citados como datos no fiables, en el watch manual y en el autofix;
-  - en autofix, un despertar solo de bots **gasta intento** (el bucle bot↔agente se corta en el tope), pero no
-    reinicia el contador ni reanuda un bucle parado, y no aplica la regla "turno sin cambios" (el agente puede
+  - en autofix, un despertar solo de bots gasta su **propio presupuesto** (`botAttempts`, hasta `maxAttempts`), así
+    que el bucle bot↔agente se corta en el tope. Ese presupuesto se reinicia solo por una persona (un review o
+    comentario suyo, o un mensaje suyo) o con Retry, **nunca por CI verde**. Un despertar de bots no reinicia el
+    contador automático de CI, no reanuda un bucle parado y no aplica la regla "turno sin cambios" (el agente puede
     explicar por qué una sugerencia no procede).
 - **El `@qaap` del dueño:** el agente puede tener sus credenciales (el `gh` en escritorio, el MCP de GitHub en
   hosted) y escribir como él. Por eso:
