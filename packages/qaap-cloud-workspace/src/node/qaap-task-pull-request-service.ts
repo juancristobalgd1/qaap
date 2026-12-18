@@ -12,7 +12,7 @@ import type { BackendApplicationContribution } from '@theia/core/lib/node';
 import { nls } from '@theia/core/lib/common/nls';
 import { Emitter, Event } from '@theia/core/lib/common/event';
 import { isQaapHostedEnvironment } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
-import type { QaapTaskPullRequest, QaapTaskPullRequestDivergence } from '@theia/qaap-shared-core/lib/common/qaap-task-pull-request';
+import { isTaskPullRequestFinished, type QaapTaskPullRequest, type QaapTaskPullRequestDivergence } from '@theia/qaap-shared-core/lib/common/qaap-task-pull-request';
 import {
     addGithubIssueLabels,
     createGithubPullRequest,
@@ -53,6 +53,7 @@ import {
     type QaapTaskPullRequestScreenshot,
 } from '../common/qaap-task-pull-request-body';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
+import { isTaskPullRequestEnvEnabled } from './qaap-task-pull-request-flow';
 import { VISUAL_EVIDENCE_DIR } from './qaap-agent-conversation-store-constants';
 import { runGitAsync, type QaapGitRunResult } from './qaap-agent-conversation-store-git';
 import type { QaapTaskPullRequestRecordOptions } from './qaap-agent-conversation-store-task-pr';
@@ -65,6 +66,11 @@ export const QAAP_TASK_PR_DEFAULT_DEBOUNCE_MS = 10_000;
 /** Screenshots published per pull request (the newest ones). */
 const MAX_SCREENSHOTS = 6;
 const EVIDENCE_ID = /visual-verifications\/([a-f\d-]{36})(?!\.webm)/gi;
+/**
+ * How often a `needs-sign-in` task pull request is re-checked for a usable token. The GitHub session store has no
+ * change event, so this poll is what notices a sign-in; without a token it costs no GitHub call.
+ */
+export const QAAP_TASK_PR_SIGN_IN_RETRY_MS = 5 * 60_000;
 
 /** Where a task branch goes: a GitHub project (hosted push) or, in the local e2e mode only, a bare remote. */
 export interface QaapTaskPullRequestDestination {
@@ -189,15 +195,69 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
         this.store.onDidChange(event => this.onConversationEvent(event));
     }
 
+    protected signInRetryTimer: ReturnType<typeof setInterval> | undefined;
+
     /** Bound as a contribution only so it is instantiated (and subscribed) at startup. */
     initialize(): void {
         // The store subscription happens in init().
     }
 
+    /** Starts the periodic {@link retryNeedsSignIn} poll (unref'd: it never keeps the process alive). */
+    onStart(): void {
+        if (!this.isEnabled() || this.signInRetryTimer) {
+            return;
+        }
+        this.signInRetryTimer = setInterval(() => {
+            void this.retryNeedsSignIn().catch(error => console.warn('[qaap-task-pr] sign-in retry failed:', error));
+        }, QAAP_TASK_PR_SIGN_IN_RETRY_MS);
+        this.signInRetryTimer.unref?.();
+    }
+
+    onStop(): void {
+        if (this.signInRetryTimer) {
+            clearInterval(this.signInRetryTimer);
+            this.signInRetryTimer = undefined;
+        }
+    }
+
+    /**
+     * Re-syncs every `needs-sign-in` task pull request whose owner now has a usable token (a desktop credential or a
+     * sign-in). An owner without a token is left alone: no sync is scheduled and no GitHub request is made.
+     */
+    async retryNeedsSignIn(): Promise<void> {
+        const waiting = [...this.store.conversations.values()].filter(conv => !conv.archived
+            && conv.taskPullRequestEnabled !== false && conv.taskPullRequest?.state === 'needs-sign-in');
+        const preparedOwners = new Set<string>();
+        for (const conv of waiting) {
+            const owner = this.ownerLogin(conv).toLowerCase();
+            if (!preparedOwners.has(owner)) {
+                preparedOwners.add(owner);
+                await this.prepareOwnerToken(conv.ownerLogin);
+            }
+            if (this.resolveOwnerToken(conv.ownerLogin)) {
+                this.schedule(conv.id);
+            }
+        }
+    }
+
+    /**
+     * The pull request watch saw the task's own pull request merged or closed on GitHub: records that state once, so
+     * a later turn starts a new branch instead of pushing to it. Other pull requests are left alone.
+     */
+    recordFinishedPullRequest(
+        conversationId: string, pull: { readonly owner: string; readonly repo: string; readonly number: number }, outcome: 'merged' | 'closed',
+    ): void {
+        const current = this.store.get(conversationId)?.taskPullRequest;
+        if (!current || isTaskPullRequestFinished(current) || current.number !== pull.number
+            || current.owner.toLowerCase() !== pull.owner.toLowerCase() || current.repo.toLowerCase() !== pull.repo.toLowerCase()) {
+            return;
+        }
+        this.record(conversationId, { ...current, state: outcome, lastError: undefined, updatedAt: Date.now() }, {});
+    }
+
     /** `QAAP_TASK_PR` is on unless set to `0`, `off`, `false` or `no`. */
     isEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-        const value = env.QAAP_TASK_PR?.trim().toLowerCase();
-        return !value || !['0', 'off', 'false', 'no'].includes(value);
+        return isTaskPullRequestEnvEnabled(env);
     }
 
     /**
@@ -316,17 +376,46 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
         return !conv.taskPullRequest?.number && !!conv.linkedPullRequest?.number && conv.linkedPullRequest.state === 'open';
     }
 
+    /**
+     * GitHub's view of the conversation's open task pull request, read before anything is written to it. The PR watch
+     * sees a merge only on its own poll (autofix only, minutes apart), so the local state can still say "open".
+     * `unknown`: it cannot be read now (no token, a transient failure); `undefined`: there is no open task PR to read.
+     */
+    protected async observeTaskPullRequest(conv: QaapAgentConversation): Promise<'open' | 'merged' | 'closed' | 'unknown' | undefined> {
+        const pr = conv.taskPullRequest;
+        if (!pr?.number || isTaskPullRequestFinished(pr)) {
+            return undefined;
+        }
+        const pullNumber = pr.number;
+        await this.prepareOwnerToken(conv.ownerLogin);
+        const token = this.resolveToken(conv);
+        if (!token) {
+            return 'unknown';
+        }
+        try {
+            const pull = await this.withRetry(() => this.github.getPull(token, pr.owner, pr.repo, pullNumber));
+            return pull.merged ? 'merged' : pull.state === 'closed' ? 'closed' : 'open';
+        } catch {
+            return 'unknown';
+        }
+    }
+
     protected async syncNow(conversationId: string): Promise<void> {
         const conv = this.store.get(conversationId);
         if (!conv || conv.archived || conv.taskPullRequestEnabled === false || this.alreadyPublished(conv) || !this.isQuiescent(conv)) {
             return;
         }
         const state = conv.taskPullRequest;
+        // A merged or closed pull request is finished: its branch is never rebuilt or pushed to again (see below).
+        const finished = isTaskPullRequestFinished(state);
         const restoreAt = this.latestRestoreAt(conv);
         const userIds = new Set(conv.messages.filter(message => message.role === 'user').map(message => message.id));
-        const rebuild = !!state?.headSha && ((!!state.lastUserMessageId && !userIds.has(state.lastUserMessageId))
+        const rebuild = !finished && !!state?.headSha && ((!!state.lastUserMessageId && !userIds.has(state.lastUserMessageId))
             || restoreAt > (state.restoreSeenAt ?? 0));
         const turns = this.collectNewTurns(conv, rebuild ? undefined : state?.lastUserMessageId);
+        if (finished && turns.length === 0) {
+            return;
+        }
         const evidenceIds = this.collectEvidenceIds(conv);
         const bodyInputBase = this.bodyInput(conv, this.latestVerdict(conv));
         const wantsRed = isTaskPullRequestRed(bodyInputBase);
@@ -339,6 +428,15 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
         if (!rebuild && turns.length === 0 && (!state || (state.number && state.state !== 'awaiting-consent' && state.state !== 'needs-sign-in'
             && !state.lastError && wantsRed === isRed && !evidenceChanged))) {
             return;
+        }
+        // Before any write to the pull request: GitHub is the authority. A pull request it reports merged or closed is recorded
+        // as finished (no transcript note), and the sync starts again through the new-branch path. A pull request that cannot
+        // be read now is not labelled or given a draft state in this sync (see upsertPullRequest).
+        const observed = await this.observeTaskPullRequest(conv);
+        if (observed === 'merged' || observed === 'closed') {
+            const pr = conv.taskPullRequest!;
+            this.recordFinishedPullRequest(conversationId, { owner: pr.owner, repo: pr.repo, number: pr.number! }, observed);
+            return this.syncNow(conversationId);
         }
         const destination = await this.resolveDestination(conv);
         if (!destination) {
@@ -354,6 +452,28 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
             state: 'open',
             updatedAt: Date.now(),
         };
+        if (finished && state) {
+            // The finished pull request stays as it is. The task continues on the next free branch, cut from the base
+            // with only the turns after the ones it carried; the divergence record makes the body say it supersedes it.
+            current = {
+                owner: state.owner,
+                repo: state.repo,
+                branch: this.nextBranch(state.branch, freshBranch),
+                state: 'open',
+                lastUserMessageId: state.lastUserMessageId,
+                ...(state.baseBranch ? { baseBranch: state.baseBranch } : {}),
+                updatedAt: Date.now(),
+                ...(state.repoPrivate !== undefined ? { repoPrivate: state.repoPrivate } : {}),
+                divergence: {
+                    at: Date.now(),
+                    remoteSha: state.headSha ?? state.baseSha ?? '',
+                    resolution: 'new-branch',
+                    previousBranch: state.branch,
+                    ...(state.number ? { previousNumber: state.number } : {}),
+                    previousState: state.state === 'merged' ? 'merged' : 'closed',
+                },
+            };
+        }
         if (!current.headSha && !(await this.hasChange(conv.cwd, turns))) {
             this.fireOutcome(conv, 'no-changes');
             return;
@@ -383,6 +503,15 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
         let unpushedTurns = false;
         try {
             let startTip: string | undefined = rebuild ? current.baseSha : undefined;
+            // A branch opened after a merged or closed pull request is cut from the base's current remote head: the
+            // checkout's own origin ref can be behind what was merged since (the merged change is already in the base).
+            const freshBase = state && isTaskPullRequestFinished(state) && !!current.divergence?.previousState && !current.headSha
+                ? await this.currentBaseHead(conv, destination, token, state).catch(() => undefined)
+                : undefined;
+            if (freshBase) {
+                current = { ...current, baseBranch: freshBase.baseBranch, baseSha: freshBase.baseSha };
+                startTip = freshBase.baseSha;
+            }
             if (rebuild && !startTip) {
                 // No recorded base: start over from the remote default branch.
                 current = { ...current, headSha: undefined };
@@ -414,7 +543,17 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                 replay = turns;
                 current = { ...current, lastUserMessageId: undefined, rebuiltAt: Date.now() };
             }
-            const built = await this.buildBranchHead(conv, current, replay, startTip);
+            let built = await this.buildBranchHead(conv, current, replay, startTip);
+            let staleBaseNote: string | undefined;
+            if (built?.conflict && freshBase && state) {
+                // The turns do not apply cleanly to the fresh base: build them on the base the finished pull request was cut
+                // from (the behaviour before the fresh base), and say so on the transcript.
+                current = { ...current, baseBranch: state.baseBranch, baseSha: state.baseSha };
+                built = await this.buildBranchHead(conv, current, replay, state.baseSha);
+                staleBaseNote = nls.localize('qaap/taskPullRequest/staleBase',
+                    'The change does not apply cleanly to the current {0}, so this pull request is based on the previous base.',
+                    freshBase.baseBranch);
+            }
             const conflictReason = built?.conflict ? nls.localize('qaap/taskPullRequest/traceConflict',
                 'the latest turn conflicts with {0} ({1}) and was not pushed', current.branch, built.conflict) : undefined;
             if (conflictReason && state?.lastError === conflictReason) {
@@ -460,12 +599,15 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                 ...(screenshots.omittedReason ? { screenshotsOmittedReason: screenshots.omittedReason } : {}),
                 ...(current.rebuiltAt ? { rebuilt: true } : {}),
                 ...(supersedes ? { supersedes } : current.divergence?.resolution === 'new-branch' && current.divergence.previousNumber
-                    ? { supersedes: current.divergence.previousNumber } : {}),
+                    ? {
+                        supersedes: current.divergence.previousNumber,
+                        ...(current.divergence.previousState ? { supersededState: current.divergence.previousState } : {}),
+                    } : {}),
                 ...(builtOnForeignPush || current.divergence?.resolution === 'built-on-remote' ? { builtOnForeignPush: true } : {}),
                 ...(this.closesIssue(conv, destination) ? { closesIssue: this.closesIssue(conv, destination) } : {}),
             };
             const red = isTaskPullRequestRed(bodyInput);
-            current = await this.upsertPullRequest(conv, current, token, bodyInput, red);
+            current = await this.upsertPullRequest(conv, current, token, bodyInput, red, observed !== 'unknown');
             current = { ...current, state: red ? 'draft-needs-attention' : 'open', lastError: conflictReason, restoreSeenAt: restoreAt, updatedAt: Date.now() };
             this.record(conversationId, current, {
                 ...(current.number ? {
@@ -480,6 +622,7 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                     },
                 } : {}),
                 ...(conflictReason ? { traceNote: nls.localize('qaap/taskPullRequest/traceFailed', 'Task pull request was not updated: {0}', conflictReason) } : {}),
+                ...(staleBaseNote && !conflictReason ? { traceNote: staleBaseNote, traceNotice: true } : {}),
             });
         } catch (error) {
             if (unpushedTurns) {
@@ -497,8 +640,10 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                 return;
             }
             // A PR created in this run is already persisted (upsertPullRequest): keep its number when the failure came after it.
+            // Only a live PR stored for this very branch is adopted: a finished predecessor's number belongs to another branch.
             const created = this.store.get(conversationId)?.taskPullRequest;
-            const keepCreated = created?.number !== undefined && current.number === undefined
+            const createdHere = created?.number !== undefined && created.branch === current.branch && !isTaskPullRequestFinished(created);
+            const keepCreated = createdHere && current.number === undefined
                 ? {
                     number: created.number,
                     url: created.url,
@@ -762,6 +907,29 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
         });
     }
 
+    /**
+     * The current remote head of the base branch `previous` was cut from, fetched into the project's objects. A checkout's
+     * own `origin/<base>` is only as fresh as its last pull, so a branch cut from it can miss what was merged since.
+     * `undefined` when the remote cannot be read or fetched (the caller then keeps the checkout's base).
+     */
+    protected async currentBaseHead(
+        conv: QaapAgentConversation,
+        destination: QaapTaskPullRequestDestination,
+        token: string,
+        previous: QaapTaskPullRequest,
+    ): Promise<{ baseBranch: string; baseSha: string } | undefined> {
+        const baseBranch = previous.baseBranch;
+        if (!baseBranch) {
+            return undefined;
+        }
+        const ref = `refs/heads/${baseBranch}`;
+        const remoteSha = await this.withRetry(() => this.readRemoteHead(destination, token, ref, conv.cwd));
+        if (!remoteSha || !(await this.fetchRemoteHead(conv, destination, token, ref, remoteSha, previous).catch(() => false))) {
+            return undefined;
+        }
+        return { baseBranch, baseSha: remoteSha };
+    }
+
     /** `origin/HEAD` (else `origin/main`, `origin/master`) as `{ baseBranch, baseSha }`. */
     protected async resolveBaseBranch(cwd: string): Promise<{ baseBranch: string; baseSha: string }> {
         const symbolic = await this.git(cwd, ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD']);
@@ -950,6 +1118,8 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
         token: string,
         bodyInput: QaapTaskPullRequestBodyInput,
         red: boolean,
+        /** False when GitHub could not confirm the pull request is open: labels and draft state wait for the next sync. */
+        labelsAndDraftAllowed = true,
     ): Promise<QaapTaskPullRequest> {
         const section = buildTaskPullRequestEvidenceSection(bodyInput);
         const title = buildTaskPullRequestTitle(conv.title, red);
@@ -979,14 +1149,16 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
             record = await this.withRetry(() => this.github.updatePull(token, {
                 owner: state.owner, repo: state.repo, number: pullNumber, title, body: mergeTaskPullRequestBody(existing.body, section),
             }));
-            if (red) {
-                await this.withRetry(() => this.github.addLabel(token, state.owner, state.repo, pullNumber, QAAP_TASK_PR_ATTENTION_LABEL));
-            } else if (state.state === 'draft-needs-attention') {
-                await this.withRetry(() => this.github.removeLabel(token, state.owner, state.repo, pullNumber, QAAP_TASK_PR_ATTENTION_LABEL));
-            }
-            const nodeId = existing.nodeId ?? state.nodeId;
-            if (nodeId && existing.state === 'open' && existing.draft !== red) {
-                await this.withRetry(() => this.github.setDraft(token, nodeId, red));
+            if (labelsAndDraftAllowed) {
+                if (red) {
+                    await this.withRetry(() => this.github.addLabel(token, state.owner, state.repo, pullNumber, QAAP_TASK_PR_ATTENTION_LABEL));
+                } else if (state.state === 'draft-needs-attention') {
+                    await this.withRetry(() => this.github.removeLabel(token, state.owner, state.repo, pullNumber, QAAP_TASK_PR_ATTENTION_LABEL));
+                }
+                const nodeId = existing.nodeId ?? state.nodeId;
+                if (nodeId && existing.state === 'open' && existing.draft !== red) {
+                    await this.withRetry(() => this.github.setDraft(token, nodeId, red));
+                }
             }
         }
         return {

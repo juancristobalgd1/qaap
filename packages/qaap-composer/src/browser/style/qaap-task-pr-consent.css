@@ -88,6 +88,55 @@
     cursor: progress;
 }
 
+/* The changes-pill host is a row by default; with the card it stacks, so the card owns a full-width line above the
+   Changes / Run app row instead of squeezing it. */
+.theia-mobile-sticky-composer-changes-pill-host.theia-mod-task-pr-card {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+}
+
+/* Inline consent card above the Changes row: the same question and buttons, laid out in the composer. */
+.theia-mobile-sticky-composer-task-pr-card {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    box-sizing: border-box;
+    width: 100%;
+    margin-bottom: 6px;
+    padding: 8px 10px;
+    border: 1px solid var(--theia-widget-border, var(--theia-focusBorder));
+    border-radius: 8px;
+    background: var(--theia-editorWidget-background, var(--theia-editor-background));
+    color: var(--theia-foreground);
+    font-size: var(--theia-ui-font-size1);
+    line-height: 1.4;
+}
+
+.theia-mobile-sticky-composer-task-pr-card > .codicon {
+    color: var(--theia-textLink-foreground);
+    flex: 0 0 auto;
+}
+
+.theia-mobile-sticky-composer-task-pr-card-text {
+    flex: 1 1 200px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.theia-mobile-sticky-composer-task-pr-card-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-inline-start: auto;
+}
+
+.theia-mobile-sticky-composer-task-pr-card.theia-mod-busy .theia-mobile-sticky-composer-task-pr-consent-action {
+    opacity: 0.6;
+    cursor: progress;
+}
+
 @media (max-width: 767px) {
     .theia-mobile-sticky-composer-task-pr-consent-action {
         min-height: 44px;

@@ -1,5 +1,6 @@
 // Extracted from qaap-agent-conversation-store.ts
 import { assertQaapConversationWritableHere } from './qaap-handoff-conversation-guard';
+import { isTaskPullRequestFlowActive } from './qaap-task-pull-request-flow';
 import { neutralizeQaapAgentMentions } from '../common/qaap-agent-delegation-protocol';
 import type { QaapAgentEffortLevel } from '@theia/qaap-shared-core/lib/common/qaap-agent-effort';
 import { logTurnCreatedExtracted } from './qaap-agent-turn-create-log';
@@ -151,6 +152,11 @@ export function initExtracted(ctx: QaapAgentConversationStoreContext): void {
     ctx.taskRunner.onDidReceivePromptSuggestion?.(event => recordConversationPromptSuggestion(ctx, event));
     // Let completion pushes deep-link into the conversation session that spawned the task.
     ctx.taskRunner.conversationIdForTask = (taskId: string) => ctx.taskToConversation.get(taskId)?.conversationId;
+    // The agent prompt says whether Qaap commits this turn (task pull request flow) or the user does.
+    ctx.taskRunner.taskPullRequestFlowForTask = (taskId: string) => {
+        const conversationId = ctx.taskToConversation.get(taskId)?.conversationId;
+        return isTaskPullRequestFlowActive(conversationId ? ctx.conversations.get(conversationId) : undefined);
+    };
     // A goal loop sends one push when it ends; per-turn completion pushes stay quiet meanwhile.
     ctx.taskRunner.suppressCompletionPushForConversation = (conversationId: string) =>
         isGoalLoopActive(ctx.conversations.get(conversationId));

@@ -1665,8 +1665,8 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
     }
 
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
-    public buildAgentCommand(prompt: string, agentId: string | undefined, autoApprove: boolean, agentModel?: QaapCreateAgentTaskQaiqModel, cwd?: string, contextPreamble?: string, interactionModeId?: string, approvalPolicyId?: string, toolApprovalRules?: QaapCreateAgentTaskRequest['toolApprovalRules'], userQuery?: string, readOnlyWorkspace?: boolean, ownerLogin?: string, effort?: QaapAgentEffortLevel, interactiveQuestions?: boolean, precomputedGitStatus?: string, toolPlan?: QaapAgentToolPlan,): QaapAgentCommandBuildResult {
-        return buildAgentCommandExtracted(this, prompt, agentId, autoApprove, agentModel, cwd, contextPreamble, interactionModeId, approvalPolicyId, toolApprovalRules, userQuery, readOnlyWorkspace, ownerLogin, effort, interactiveQuestions, precomputedGitStatus, toolPlan);
+    public buildAgentCommand(prompt: string, agentId: string | undefined, autoApprove: boolean, agentModel?: QaapCreateAgentTaskQaiqModel, cwd?: string, contextPreamble?: string, interactionModeId?: string, approvalPolicyId?: string, toolApprovalRules?: QaapCreateAgentTaskRequest['toolApprovalRules'], userQuery?: string, readOnlyWorkspace?: boolean, ownerLogin?: string, effort?: QaapAgentEffortLevel, interactiveQuestions?: boolean, precomputedGitStatus?: string, toolPlan?: QaapAgentToolPlan, taskPullRequestFlow?: boolean,): QaapAgentCommandBuildResult {
+        return buildAgentCommandExtracted(this, prompt, agentId, autoApprove, agentModel, cwd, contextPreamble, interactionModeId, approvalPolicyId, toolApprovalRules, userQuery, readOnlyWorkspace, ownerLogin, effort, interactiveQuestions, precomputedGitStatus, toolPlan, taskPullRequestFlow);
     }
 
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
@@ -3455,6 +3455,8 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
      * conversation turn that spawned it, so completion pushes can deep-link into that session.
      */
     conversationIdForTask?: (taskId: string) => string | undefined;
+    /** Whether the task's conversation runs a task pull request flow (Qaap commits the turn): see `isTaskPullRequestFlowActive`. */
+    taskPullRequestFlowForTask?: (taskId: string) => boolean;
 
     /**
      * Optional predicate wired by the conversation store: `true` while a goal loop ("Until done")

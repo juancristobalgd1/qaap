@@ -437,6 +437,15 @@ export async function runAgentVerificationFixTurnExtracted(ctx: QaapAgentTaskRun
                 undefined,
                 undefined,
                 'full-access',
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                ctx.taskPullRequestFlowForTask?.(task.id),
             ));
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);

@@ -55,6 +55,8 @@ export interface QaapTaskPullRequestBodyInput {
     readonly rebuilt?: boolean;
     /** The task moved to a new branch because someone else pushed to the old one; that old PR. */
     readonly supersedes?: number;
+    /** With {@link supersedes}: the old PR was merged or closed (the task continues), not overwritten by a push. */
+    readonly supersededState?: 'merged' | 'closed';
     /** We built on a commit someone else pushed to the task branch. */
     readonly builtOnForeignPush?: boolean;
     /** The task came from this issue of the same repository (doc/qaap-external-task-inputs.md): `Closes #N`. */
@@ -176,7 +178,11 @@ function describeBranchNotes(input: QaapTaskPullRequestBodyInput): string | unde
         notes.push(`- ${nls.localize('qaap/taskPullRequest/rebuilt',
             'The branch was rebuilt from its base after a rewind or checkpoint restore in Qaap, and force-pushed.')}`);
     }
-    if (input.supersedes) {
+    if (input.supersedes && input.supersededState === 'merged') {
+        notes.push(`- ${nls.localize('qaap/taskPullRequest/followsMerged', 'Follows #{0}, which was merged.', String(input.supersedes))}`);
+    } else if (input.supersedes && input.supersededState === 'closed') {
+        notes.push(`- ${nls.localize('qaap/taskPullRequest/followsClosed', 'Follows #{0}, which was closed.', String(input.supersedes))}`);
+    } else if (input.supersedes) {
         notes.push(`- ${nls.localize('qaap/taskPullRequest/supersedes',
             'Supersedes #{0}: someone else pushed to that branch, so Qaap continued on a new one.', String(input.supersedes))}`);
     }

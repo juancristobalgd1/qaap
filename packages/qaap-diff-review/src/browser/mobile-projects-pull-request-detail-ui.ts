@@ -238,7 +238,9 @@ export class MobileProjectsPullRequestDetailUi {
         const parts: HTMLElement[] = [fileIcon];
         if (Number.isFinite(pullRequest.files)) {
             const files = document.createElement('span');
-            files.textContent = nls.localize('qaap/pullRequests/fileCount', '{0} files', String(pullRequest.files));
+            files.textContent = pullRequest.files === 1
+                ? nls.localize('qaap/pullRequests/fileCountOne', '1 file')
+                : nls.localize('qaap/pullRequests/fileCount', '{0} files', String(pullRequest.files));
             parts.push(files);
         }
         if (hasPullRequestDiffStat(pullRequest)) {
@@ -399,7 +401,9 @@ export class MobileProjectsPullRequestDetailUi {
             } else {
                 icon.className = 'codicon codicon-pass';
                 rollup.classList.add('theia-mod-passing');
-                label.textContent = nls.localize('qaap/pullRequests/checksPassed', 'All {0} checks passed', String(checks.length));
+                label.textContent = checks.length === 1
+                    ? nls.localize('qaap/pullRequests/checkPassedOne', 'Check passed')
+                    : nls.localize('qaap/pullRequests/checksPassed', 'All {0} checks passed', String(checks.length));
             }
         }
         rollup.append(icon, label);

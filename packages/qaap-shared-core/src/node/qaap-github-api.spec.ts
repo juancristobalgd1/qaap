@@ -16,6 +16,8 @@ import {
     parseGithubLastPage,
     fetchGithubIssueDetail,
     fetchGithubPullRequestChecks,
+    fetchGithubPullRequestDetail,
+    githubPullRequestTestsFromChecks,
     fetchGithubUser,
     fetchGithubPullRequestReviews,
     fetchGithubPullRequestTimeline,
@@ -571,6 +573,43 @@ describe('pull request detail extras (checks, reviews, timeline)', () => {
             { name: 'Lint', status: 'in_progress', conclusion: undefined, url: undefined },
             { name: 'deploy/preview', status: 'in_progress', conclusion: undefined, url: undefined },
         ]);
+    });
+
+    it('rolls GitHub Actions check runs up into the detail tests state, so a green job reads as passing', async () => {
+        globalThis.fetch = (async (input: RequestInfo | URL) => {
+            const url = String(input);
+            if (url.includes('/check-runs')) {
+                return json({ check_runs: [{ name: 'build', status: 'completed', conclusion: 'success', app: { slug: 'github-actions' } }] });
+            }
+            if (url.includes('/status?')) {
+                return json({ statuses: [] });
+            }
+            if (url.endsWith('/pulls/7')) {
+                return json({
+                    number: 7, title: 'Task', state: 'open', draft: false, body: null,
+                    head: { ref: 'task/7', sha: 'abc' }, base: { ref: 'main' }, user: { login: 'ana' },
+                    changed_files: 1, additions: 2, deletions: 0, updated_at: '2026-12-01T00:00:00Z', html_url: 'https://github.com/o/r/pull/7',
+                });
+            }
+            return json([]);
+        }) as typeof fetch;
+        const detail = await fetchGithubPullRequestDetail('token', 'o', 'r', 7);
+        expect(detail.checks).to.deep.equal([{ name: 'build', status: 'completed', conclusion: 'success', url: undefined, appSlug: 'github-actions' }]);
+        expect(detail.tests).to.equal('passing');
+    });
+
+    it('maps checks to the tests state: running beats failing, failing beats passing, none stays unknown', async () => {
+        globalThis.fetch = (async (input: RequestInfo | URL) => String(input).includes('/check-runs')
+            ? json({ check_runs: [{ name: 'Build', status: 'completed', conclusion: 'success' }] })
+            : json({ statuses: [] })) as typeof fetch;
+        const passing = await fetchGithubPullRequestChecks('token', 'o', 'r', 'abc');
+        expect(githubPullRequestTestsFromChecks(passing)).to.equal('passing');
+        expect(githubPullRequestTestsFromChecks([...passing, { name: 'Lint', status: 'completed', conclusion: 'failure' }])).to.equal('failing');
+        expect(githubPullRequestTestsFromChecks([{ name: 'Lint', status: 'completed', conclusion: 'failure' }, { name: 'Deploy', status: 'in_progress' }]))
+            .to.equal('pending');
+        expect(githubPullRequestTestsFromChecks([{ name: 'Lint', status: 'completed', conclusion: 'skipped' }])).to.equal('passing');
+        expect(githubPullRequestTestsFromChecks([])).to.equal('unknown');
+        expect(githubPullRequestTestsFromChecks(undefined)).to.equal('unknown');
     });
 
     it('keeps the latest meaningful review per reviewer', async () => {

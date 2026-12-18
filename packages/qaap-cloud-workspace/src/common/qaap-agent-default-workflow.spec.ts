@@ -86,6 +86,20 @@ describe('appendAgentDefaultWorkflowToPrompt', () => {
         expect(appendAgentDefaultWorkflowToPrompt('Install deps and run the tests', 'claude')).to.not.include('[QAAP background jobs]');
     });
 
+    it('tells the agent Qaap commits the turn in a task pull request flow, replacing the "leave uncommitted" sentence', () => {
+        const sentence = 'Qaap commits and pushes your changes to the task\'s pull request when your turn ends';
+        const leaveUncommitted = 'leave your changes uncommitted in the working tree';
+        const withFlow = appendAgentDefaultWorkflowToPrompt('Fix the bug', 'codex', { taskPullRequestFlow: true });
+        expect(withFlow).to.include(sentence);
+        expect(withFlow).to.include('if a commit fails because .git is read-only, that is expected.');
+        expect(withFlow).to.not.include(leaveUncommitted);
+        const withoutFlow = appendAgentDefaultWorkflowToPrompt('Fix the bug', 'codex');
+        expect(withoutFlow).to.include(leaveUncommitted);
+        expect(withoutFlow).to.not.include(sentence);
+        // Flag false is the same block as absent.
+        expect(appendAgentDefaultWorkflowToPrompt('Fix the bug', 'codex', { taskPullRequestFlow: false })).to.equal(withoutFlow);
+    });
+
     it('prepends the default workflow for agent prompts', () => {
         const result = appendAgentDefaultWorkflowToPrompt('Fix the bug', 'qaiq');
         expect(result).to.include('[QAAP default agent workflow]');

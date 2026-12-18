@@ -39,6 +39,11 @@ export interface TaskPullRequestConsentMenuAction {
     readonly key: string;
     /** Opens the confirmation next to `anchor` (the menu button that offered the action). */
     readonly onSelect: (anchor: HTMLElement) => void;
+    /**
+     * Answers the question from any surface (the composer card, the confirmation). Resolves once the answer is recorded
+     * and rejects when the request failed; the caller reports the error and keeps the question answerable.
+     */
+    readonly respond: (allow: boolean) => Promise<void>;
 }
 
 /** True while the task pull request is ready and only the owner's one-time consent is missing. */
@@ -68,7 +73,36 @@ export function resolveTaskPullRequestConsentAction(input: TaskPullRequestConsen
         repository,
         key,
         onSelect: anchor => openTaskPullRequestConsentPopover(anchor, input, repository, key),
+        respond: allowed => answerTaskPullRequestConsent(input, key, allowed),
     };
+}
+
+/** The question asked in the composer card and in the confirmation. */
+export function taskPullRequestConsentQuestion(repository: string): string {
+    return nls.localize('qaap/taskPullRequest/askTaskPr', 'Create a pull request for this task on {0}?', repository);
+}
+
+/** Records an answer: the question stops being offered once the request succeeded. Shared by every surface. */
+function answerTaskPullRequestConsent(input: TaskPullRequestConsentActionInput, key: string, allowed: boolean): Promise<void> {
+    return input.respond(allowed).then(() => {
+        answeredConsentKeys.add(key);
+    });
+}
+
+/** "Create PR & watch CI" (primary) or "Not now" button of the consent question. */
+export function createTaskPullRequestConsentButton(doc: Document, allowed: boolean, repository: string): HTMLButtonElement {
+    const button = doc.createElement('button');
+    button.type = 'button';
+    button.className = `${TASK_PR_CONSENT_BANNER_CLASS}-action${allowed ? ' theia-mod-primary' : ''}`;
+    if (allowed) {
+        button.textContent = nls.localize('qaap/mobileProjects/taskPrCreateWatch', 'Create PR & watch CI');
+        button.title = nls.localize('qaap/mobileProjects/taskPrCreateWatchTitle',
+            'Push this task’s changes to a separate branch on {0}, update its PR on later turns and follow checks.', repository);
+    } else {
+        button.textContent = nls.localize('qaap/mobileProjects/taskPrNotNow', 'Not now');
+        button.title = nls.localize('qaap/mobileProjects/taskPrNotNowTitle', 'Do not open a pull request for this task.');
+    }
+    return button;
 }
 
 /** Shows the confirmation in the top layer, above `anchor`; at most one is open. */
@@ -104,7 +138,7 @@ function openTaskPullRequestConsentPopover(anchor: HTMLElement, input: TaskPullR
     const text = doc.createElement('span');
     text.className = `${TASK_PR_CONSENT_BANNER_CLASS}-text`;
     text.id = `${TASK_PR_CONSENT_BANNER_CLASS}-${input.summary.id}`;
-    text.textContent = nls.localize('qaap/taskPullRequest/askTaskPr', 'Create a pull request for this task on {0}?', repository);
+    text.textContent = taskPullRequestConsentQuestion(repository);
     const detail = doc.createElement('span');
     detail.className = `${TASK_PR_CONSENT_BANNER_CLASS}-detail`;
     detail.textContent = nls.localize('qaap/taskPullRequest/taskScope', 'Later changes in this task will update the same PR.');
@@ -112,19 +146,8 @@ function openTaskPullRequestConsentPopover(anchor: HTMLElement, input: TaskPullR
     banner.setAttribute('aria-labelledby', text.id);
     const actions = doc.createElement('div');
     actions.className = `${TASK_PR_CONSENT_BANNER_CLASS}-actions`;
-    const allow = createButton(
-        doc,
-        nls.localize('qaap/mobileProjects/taskPrCreateWatch', 'Create PR & watch CI'),
-        nls.localize('qaap/mobileProjects/taskPrCreateWatchTitle',
-            'Push this task’s changes to a separate branch on {0}, update its PR on later turns and follow checks.', repository),
-        true,
-    );
-    const notNow = createButton(
-        doc,
-        nls.localize('qaap/mobileProjects/taskPrNotNow', 'Not now'),
-        nls.localize('qaap/mobileProjects/taskPrNotNowTitle', 'Do not open a pull request for this task.'),
-        false,
-    );
+    const allow = createTaskPullRequestConsentButton(doc, true, repository);
+    const notNow = createTaskPullRequestConsentButton(doc, false, repository);
     const answer = (allowed: boolean): void => {
         if (banner.classList.contains('theia-mod-busy')) {
             return;
@@ -132,9 +155,8 @@ function openTaskPullRequestConsentPopover(anchor: HTMLElement, input: TaskPullR
         banner.classList.add('theia-mod-busy');
         allow.disabled = true;
         notNow.disabled = true;
-        input.respond(allowed).then(
+        answerTaskPullRequestConsent(input, key, allowed).then(
             () => {
-                answeredConsentKeys.add(key);
                 close();
             },
             () => {
@@ -162,13 +184,4 @@ function openTaskPullRequestConsentPopover(anchor: HTMLElement, input: TaskPullR
         banner.classList.add('theia-mod-open');
     }
     allow.focus();
-}
-
-function createButton(doc: Document, label: string, title: string, primary: boolean): HTMLButtonElement {
-    const button = doc.createElement('button');
-    button.type = 'button';
-    button.className = `${TASK_PR_CONSENT_BANNER_CLASS}-action${primary ? ' theia-mod-primary' : ''}`;
-    button.textContent = label;
-    button.title = title;
-    return button;
 }

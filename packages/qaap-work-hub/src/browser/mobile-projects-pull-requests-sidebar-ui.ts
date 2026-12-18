@@ -439,9 +439,8 @@ export class MobileProjectsPullRequestsSidebarUi {
 
     protected openPullRequest(pullRequest: QaapGithubPullRequestSummary): void {
         this.host.openPullRequestDetail(pullRequest);
-        if (pullRequest.partial) {
-            void this.hydratePullRequest(pullRequest);
-        }
+        // Every summary (list or search) lacks the checks, reviews and timeline the detail shows: fetch them on open.
+        void this.hydratePullRequest(pullRequest);
     }
 
     /**
@@ -471,7 +470,7 @@ export class MobileProjectsPullRequestsSidebarUi {
         this.renderPullRequestResults();
     }
 
-    /** Search results lack branches, stats, mergeability and files; fetch them once the PR is opened. */
+    /** Summaries lack checks, reviews and the timeline (search results also branches, stats and files); fetch them once the PR is opened. */
     protected async hydratePullRequest(pullRequest: QaapGithubPullRequestSummary): Promise<void> {
         const fetchDetail = this.host.fetchPullRequestDetail?.bind(this.host) ?? fetchQaapGithubPullRequestDetail;
         const full = await fetchDetail(pullRequest.owner, pullRequest.repo, pullRequest.number).catch(() => undefined);

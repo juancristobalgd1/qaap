@@ -353,7 +353,7 @@ describe('qaap-sticky-composer-activity-stack', () => {
                 hasCommittableChanges: true,
                 onKeepAll: () => undefined,
                 onUndoAll: () => undefined,
-                taskPrConsent: { repository: 'acme/demo', key: 't1|acme/demo', onSelect: anchor => { anchors.push(anchor); } },
+                taskPrConsent: { repository: 'acme/demo', key: 't1|acme/demo', onSelect: anchor => { anchors.push(anchor); }, respond: async () => undefined },
             });
             document.body.append(host!);
             const menuBtn = host!.querySelector<HTMLButtonElement>('.theia-mobile-sticky-composer-commit-menu')!;
@@ -376,8 +376,8 @@ describe('qaap-sticky-composer-activity-stack', () => {
             expect(host!.querySelector('.theia-mod-task-pr')).to.equal(null);
         });
 
-        it('adds Create PR & watch CI to Commit options after review, and a row chip only without any menu', () => {
-            const consent = { repository: 'acme/demo', key: 't1|acme/demo', onSelect: () => undefined };
+        it('adds Create PR & watch CI to Commit options after review, and shows the inline card above the row', () => {
+            const consent = { repository: 'acme/demo', key: 't1|acme/demo', onSelect: () => undefined, respond: async () => undefined };
             const committed = renderStickyComposerChangesPill({
                 hasFileActivity: true,
                 onCommitAction: () => undefined,
@@ -392,12 +392,31 @@ describe('qaap-sticky-composer-activity-stack', () => {
 
             const clean = renderStickyComposerChangesPill({ taskPrConsent: consent });
             document.body.append(clean!);
-            expect(clean!.querySelector('.theia-mod-task-pr')?.textContent).to.contain('Create PR & watch CI');
+            const card = clean!.querySelector<HTMLElement>('.theia-mobile-sticky-composer-task-pr-card');
+            expect(card?.dataset.consentKey).to.equal('t1|acme/demo');
+            expect(Array.from(card!.querySelectorAll('button')).map(button => button.textContent))
+                .to.deep.equal(['Create PR & watch CI', 'Not now']);
+            expect(card!.querySelector('.theia-mod-primary')?.textContent).to.equal('Create PR & watch CI');
+            // The card sits above the row on its own line (the host stacks), and the row chip is gone.
+            expect(clean!.firstElementChild).to.equal(card);
+            expect(clean!.classList.contains('theia-mod-task-pr-card')).to.equal(true);
+            expect(clean!.querySelector('.theia-mod-task-pr')).to.equal(null);
+        });
+
+        it('answers the inline card through the consent path and leaves once recorded', async () => {
+            const answers: boolean[] = [];
+            const consent = { repository: 'acme/demo', key: 't1|acme/demo', onSelect: () => undefined, respond: async (allow: boolean) => { answers.push(allow); } };
+            const host = renderStickyComposerChangesPill({ taskPrConsent: consent })!;
+            document.body.append(host);
+            host.querySelector<HTMLButtonElement>('.theia-mobile-sticky-composer-task-pr-card button')!.click();
+            await new Promise(resolve => setTimeout(resolve, 0));
+            expect(answers).to.deep.equal([true]);
+            expect(host.querySelector('.theia-mobile-sticky-composer-task-pr-card')).to.equal(null);
         });
 
         it('re-renders when the PR question appears or is answered', () => {
             const base = { diffStats: { added: 1, removed: 0 }, onReview: () => undefined, onKeepAll: () => undefined };
-            const consent = { repository: 'acme/demo', key: 't1|acme/demo', onSelect: () => undefined };
+            const consent = { repository: 'acme/demo', key: 't1|acme/demo', onSelect: () => undefined, respond: async () => undefined };
             expect(buildStickyComposerChangesPillFingerprint(base))
                 .to.not.equal(buildStickyComposerChangesPillFingerprint({ ...base, taskPrConsent: consent }));
             const host = renderStickyComposerChangesPill(base)!;

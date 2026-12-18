@@ -172,6 +172,13 @@ function createHarness(initial: QaapAgentConversation = makeConversation()): Tes
             && conv.interactionModeId !== 'ask'
             && !activeTasks.has(conv.id),
         resolveRepository: async () => ({ owner: 'acme', repo: 'demo' }),
+        /** Mirrors QaapTaskPullRequestService.recordFinishedPullRequest on the fake conversation map. */
+        recordFinishedPullRequest: (conversationId: string, pull: { number: number }, outcome: 'merged' | 'closed'): void => {
+            const conv = conversations.get(conversationId);
+            if (conv?.taskPullRequest?.number === pull.number) {
+                conversations.set(conversationId, { ...conv, taskPullRequest: { ...conv.taskPullRequest, state: outcome } });
+            }
+        },
     };
 
     const fakeGithub: QaapPullRequestWatchGithub = {
@@ -324,6 +331,21 @@ describe('QaapPullRequestWatchService', () => {
         expect(h.posted[0].content).to.include('- Review by @bob (changes requested):');
         expect(h.posted[0].content).to.match(/```text\nAdd a test\n```/);
         expect(h.conversations.get('conv-1')?.pullRequestWatch?.pendingEvents).to.equal(undefined);
+    });
+
+    it('records the task pull request as merged (or closed) when its watch sees it finish', async () => {
+        const h = createHarness(makeConversation({
+            taskPullRequest: { owner: 'acme', repo: 'demo', number: 42, branch: 'qaap/task/conv-1', headSha: 'sha-1', baseSha: 'base-0', state: 'open', updatedAt: 1_000_000 },
+        }));
+        await h.service.startWatch('conv-1');
+        await h.service.sweep(h.clock);
+
+        h.clock += 60_000;
+        h.pull = { ...h.pull, state: 'closed', merged: true };
+        await h.service.sweep(h.clock);
+
+        expect(h.conversations.get('conv-1')!.taskPullRequest?.state).to.equal('merged');
+        expect(h.conversations.get('conv-1')!.pullRequestWatch?.stopReason).to.equal('merged');
     });
 
     it('stops watching with a neutral transcript notice and no wake when the PR is merged', async () => {

@@ -112,3 +112,18 @@ de intentos, detrás de `QAAP_PR_AUTOFIX`. Ver `doc/qaap-pr-autofix.md`.
   - opt-in: solo corre si existe el secret `QAAP_BENCHMARK_ANTHROPIC_API_KEY`;
   - sube los artefactos;
   - añade la tasa de éxito a `report.json` y al resumen del job.
+
+## PR fusionada o cerrada (diciembre de 2026)
+
+- El estado del PR de tarea pasa a `merged` o `closed` en cuanto el watch lo ve. Además, `syncNow` consulta el PR en
+  GitHub antes de cualquier escritura, así que no depende del watch (que solo existe con `QAAP_PR_AUTOFIX`).
+- Un PR fusionado o cerrado nunca se vuelve a tocar: ni push, ni etiqueta, ni draft, ni cuerpo, ni el comentario de
+  parada del autofix.
+- El siguiente cambio de la conversación abre una rama nueva (`qaap/task/<conv>-N`) **desde la cabeza remota actual
+  de la base**, con solo los turnos posteriores. El cuerpo dice "Follows #N, which was merged/closed.". Si los turnos
+  no aplican limpios sobre la base nueva, se usa la base del PR anterior y queda una nota en el transcript.
+- `needs-sign-in` se reintenta cada 5 min (`QAAP_TASK_PR_SIGN_IN_RETRY_MS`), sin llamar a GitHub mientras no haya
+  token.
+- La pregunta de consentimiento tiene una tarjeta con "Create PR & watch CI" / "Not now" encima del composer, que llega
+  en vivo (`taskPullRequest` es un campo de resumen que dispara el refresco).
+- Con el flujo de PR de tarea activo, el prompt del agente dice que Qaap hace el commit y el push al acabar el turno.

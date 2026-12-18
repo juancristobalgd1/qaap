@@ -33,6 +33,8 @@ export interface QaapTaskPullRequest {
      * - `awaiting-consent`: the work is ready but the owner has not yet allowed Qaap to open pull requests
      *   on this repository (one-time consent per user and repository); nothing was pushed.
      * - `needs-sign-in`: no usable GitHub token for the owner (sign in again); nothing was pushed.
+     * - `merged` / `closed`: the pull request was observed merged or closed on GitHub; it is finished. A later
+     *   change of the same task starts a new branch and pull request instead of touching this one.
      */
     readonly state: QaapTaskPullRequestState;
     /** Last user message whose turn is already part of {@link headSha}. */
@@ -54,7 +56,12 @@ export interface QaapTaskPullRequest {
     readonly updatedAt: number;
 }
 
-export type QaapTaskPullRequestState = 'open' | 'draft-needs-attention' | 'awaiting-consent' | 'needs-sign-in';
+export type QaapTaskPullRequestState = 'open' | 'draft-needs-attention' | 'awaiting-consent' | 'needs-sign-in' | 'merged' | 'closed';
+
+/** True when the pull request was merged or closed on GitHub: the task's branch is finished. */
+export function isTaskPullRequestFinished(pr: QaapTaskPullRequest | undefined): boolean {
+    return pr?.state === 'merged' || pr?.state === 'closed';
+}
 
 /** Someone else pushed to the task branch: either we built on their commit, or we moved to a new branch. */
 export interface QaapTaskPullRequestDivergence {
@@ -65,6 +72,11 @@ export interface QaapTaskPullRequestDivergence {
     /** For `new-branch`: the branch and PR we left behind. */
     readonly previousBranch?: string;
     readonly previousNumber?: number;
+    /**
+     * For `new-branch` after the previous pull request was finished rather than pushed over: whether it was merged or
+     * closed. Absent for a divergence (someone else pushed to the branch).
+     */
+    readonly previousState?: 'merged' | 'closed';
 }
 
 /** POST body of `/agent-conversations/:id/task-pull-request/consent`. */
@@ -73,9 +85,15 @@ export type QaapTaskPullRequestConsentRequest =
     // A separate field makes older servers reject task-only grants instead of allowing the entire repo.
     | { readonly allowTask: boolean; readonly taskRepository: string; readonly allow?: never };
 
-/** True when the task pull request needs the human: red, awaiting consent, sign-in, or a failed update. */
+/**
+ * True when the task pull request needs the human: red, awaiting consent, sign-in, or a failed update.
+ * A merged or closed pull request is finished, not something to act on.
+ */
 export function taskPullRequestNeedsAttention(pr: QaapTaskPullRequest | undefined): boolean {
-    return !!pr && (pr.state !== 'open' || !!pr.lastError);
+    if (!pr || isTaskPullRequestFinished(pr)) {
+        return false;
+    }
+    return pr.state !== 'open' || !!pr.lastError;
 }
 
 /** True when the work is ready and only the owner's one-time consent for the repository is missing. */

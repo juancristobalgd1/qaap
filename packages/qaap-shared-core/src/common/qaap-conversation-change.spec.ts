@@ -31,6 +31,15 @@ describe('qaap-conversation-change', () => {
         expect(isPreviewOnlySummaryChange(fields)).to.equal(false);
     });
 
+    it('reports a task pull request change after the turn settled, when the status did not change', () => {
+        const fields = computeSummaryChangedFields(
+            { ...base, status: 'idle' },
+            { ...base, status: 'idle', taskPullRequest: { owner: 'acme', repo: 'demo', branch: 'qaap/task/c1', state: 'awaiting-consent', updatedAt: 2 } },
+        );
+        expect(fields).to.deep.equal(['taskPullRequest']);
+        expect(isPreviewOnlySummaryChange(fields)).to.equal(false);
+    });
+
     it('isPreviewOnlyConversationChange detects preview-only message_delta events', () => {
         expect(isPreviewOnlyConversationChange({
             kind: 'message_delta',

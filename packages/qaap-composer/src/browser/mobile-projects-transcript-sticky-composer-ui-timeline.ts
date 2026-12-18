@@ -11,6 +11,7 @@ import {
     type QaapAgentMessageDTO,
     type QaapMessageDeliveryMode,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import type { MobileProjectsConversations } from '@theia/qaap-shared-core/lib/browser/mobile-projects-conversations';
 import { resolveTaskPullRequestConsentAction, type TaskPullRequestConsentMenuAction } from './qaap-task-pr-consent-banner';
 import { applyQaapCloudHandoffComposerReadOnly, syncQaapCloudHandoffBanner } from './qaap-cloud-handoff-banner';
 import { isAgentsHubIdleConversationSummary } from '@theia/qaap-shared-core/lib/common/qaap-agents-hub-landing';
@@ -257,6 +258,36 @@ export function resolveTranscriptTaskPrConsentExtracted(ctx: MobileProjectsTrans
  * Keeps "Create PR & watch CI" in the Changes menu in step with the task pull request: re-renders the activity
  * stack when the question appears, changes repository or is answered (here or from the task card menu).
  */
+/** Live `updated` subscription per composer, bound to the conversations service it listens to. */
+const taskPrConsentLiveSubscriptions = new WeakMap<object, { readonly conversations: MobileProjectsConversations; readonly dispose: () => void }>();
+
+/**
+ * Re-evaluates "Create PR & watch CI" when a live summary update changes the open conversation's task pull request.
+ * The task PR is recorded after the turn settled, so no streaming tick or message refreshes the composer for it: the
+ * summary's own `updated` event is the only signal. The summary passed on is the newest one, ahead of the transcript.
+ */
+export function bindTranscriptTaskPrConsentLiveExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext): void {
+    const conversations = ctx.host.conversations;
+    if (!conversations || taskPrConsentLiveSubscriptions.get(ctx)?.conversations === conversations) {
+        return;
+    }
+    taskPrConsentLiveSubscriptions.get(ctx)?.dispose();
+    const subscription = conversations.onDidChangeDetail(change => {
+        const conversationId = change.conversationId;
+        if (change.kind !== 'updated' || !conversationId || ctx.host.transcriptComposerSummary?.id !== conversationId) {
+            return;
+        }
+        if (!change.changedFields?.some(field => field === 'taskPullRequest' || field === 'taskPullRequestEnabled')) {
+            return;
+        }
+        const latest = conversations.findSummaryById(conversationId);
+        if (latest) {
+            syncTranscriptTaskPrConsentBannerExtracted(ctx, latest);
+        }
+    });
+    taskPrConsentLiveSubscriptions.set(ctx, { conversations, dispose: () => subscription.dispose() });
+}
+
 export function syncTranscriptTaskPrConsentBannerExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext,
     latest?: TranscriptTaskPrState,): void {
     const mounted = ctx.host.transcriptComposerSummary;

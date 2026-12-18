@@ -666,6 +666,8 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
                     pausedForToken: undefined,
                 };
                 this.store.recordPullRequestWatch(conversationId, stopped, { traceNote: notice, traceNotice: true });
+                // The task's own pull request is finished too: its state on the task must say so (a later turn starts a new one).
+                this.taskPullRequests?.recordFinishedPullRequest(conversationId, { owner: watch.owner, repo: watch.repo, number: watch.number }, prState);
                 if (watch.mode === 'notify') {
                     this.notifyOwner(conv, stopped, notice);
                 }
@@ -1148,6 +1150,12 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
         return { ...autofix, state: 'needs-you', stopReason, stoppedAt: now, lastAttemptMessageId: undefined };
     }
 
+    /** True when GitHub reports the pull request merged or closed. An unreadable pull request counts as open (the caller decides). */
+    protected async pullRequestFinished(token: string, watch: QaapPullRequestWatch): Promise<boolean> {
+        const pull = await this.github.getPull(token, watch.owner, watch.repo, watch.number);
+        return !!pull.merged || pull.state === 'closed';
+    }
+
     /**
      * Tells the owner once per stop: a transcript notice, a web push and one comment on the pull request
      * (Qaap's marker, no words from the agent). The "told" mark is written before anything is sent.
@@ -1174,6 +1182,10 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
             return;
         }
         this.notifyOwner(latest, watch, reason);
+        // Never comment on a pull request that was merged or closed meanwhile (this watch polls it only every few minutes).
+        if (await this.pullRequestFinished(token, watch).catch(() => false)) {
+            return;
+        }
         try {
             await this.github.createComment(token, watch.owner, watch.repo, watch.number, buildPullRequestAutofixStopComment({
                 reason: autofix.stopReason,

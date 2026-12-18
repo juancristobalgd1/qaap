@@ -419,6 +419,34 @@ describe('mobile-projects-pull-requests-sidebar-ui', () => {
         expect(container.querySelector('.theia-mobile-work-hub-pull-request-meta')?.textContent).to.contain('feature → main');
     });
 
+    it('hydrates a full list pull request too, so the detail gets its checks', async () => {
+        const { host } = createSearchHost(() => ({
+            pullRequests: [pullRequest({ number: 8, partial: undefined, adds: 1, dels: 0 })],
+            page: 1,
+            hasMore: false,
+            signedIn: true,
+        }));
+        const fetched: number[] = [];
+        const updated: QaapGithubPullRequestSummary[] = [];
+        host.updatePullRequestDetail = pr => updated.push(pr);
+        host.fetchPullRequestDetail = async (owner, repo, number) => {
+            fetched.push(number);
+            return pullRequest({ number, owner, repo, partial: undefined, adds: 1, dels: 0, tests: 'passing' });
+        };
+        const ui = new MobileProjectsPullRequestsSidebarUi(host);
+        const container = document.createElement('div');
+        document.body.append(container);
+        ui.render(container);
+        await flush();
+
+        (container.querySelector('.theia-mobile-work-hub-pull-request-item') as HTMLButtonElement).click();
+        await flush();
+
+        expect(fetched).to.deep.equal([8]);
+        expect(updated).to.have.length(1);
+        expect(updated[0].tests).to.equal('passing');
+    });
+
     it('shows the harness that made a task pull request in place of the author', async () => {
         const { host } = createSearchHost(() => ({
             pullRequests: [
