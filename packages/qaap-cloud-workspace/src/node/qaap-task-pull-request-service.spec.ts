@@ -93,7 +93,9 @@ class FakeGithub implements QaapTaskPullRequestGithub {
         return this.privateRepo;
     }
     protected record(): QaapGithubPullRequestRecord {
-        return { number: 7, url: 'https://github.com/acme/demo/pull/7', nodeId: 'PR_node', body: this.body, draft: this.draft, state: 'open', merged: false };
+        return {
+            number: 7, url: 'https://github.com/acme/demo/pull/7', nodeId: 'PR_node', authorLogin: 'octo-desk', body: this.body, draft: this.draft, state: 'open', merged: false,
+        };
     }
     methods(): string[] {
         return this.calls.map(call => call.method);
@@ -284,6 +286,16 @@ describe('QaapTaskPullRequestService', function (): void {
         await service.sync('c1');
         expect(github.methods()).to.deep.equal(['createPull']);
         expect(fake.records).to.have.length(writesAfterOpen);
+    });
+
+    it('records the GitHub login that opened the pull request on the task pull request', async () => {
+        turn('u1', 't1', () => fs.writeFileSync(path.join(repo, 'feature.ts'), 'export const x = 1;\n'));
+        fake.tasks = [task('t1')];
+
+        await service.sync('c1');
+
+        expect(github.methods()).to.deep.equal(['createPull']);
+        expect(fake.records.at(-1)!.pr.authorLogin).to.equal('octo-desk');
     });
 
     it('opens a red turn as a labelled draft with the attention prefix', async () => {
@@ -867,5 +879,63 @@ describe('QaapTaskPullRequestService', function (): void {
         await service.sync('c1');
         expect(branchFiles()).to.deep.equal(['README.md', 'a.ts']);
         expect(fake.records.at(-1)!.pr.restoreSeenAt).to.equal(undo.capturedAt);
+    });
+});
+
+/** A stand-in for the desktop `gh` / `GH_TOKEN` resolver: a fixed mode and token, counting invalidations. */
+class FakeDesktopCredentials {
+    invalidations = 0;
+    constructor(readonly currentMode: string, readonly token: string | undefined) { }
+    mode(): string {
+        return this.currentMode;
+    }
+    async resolve(): Promise<{ token: string; source: string } | undefined> {
+        return this.token ? { token: this.token, source: 'gh-cli' } : undefined;
+    }
+    invalidate(): void {
+        this.invalidations++;
+    }
+}
+
+describe('QaapTaskPullRequestService desktop owner token', function (): void {
+
+    function createService(credentials: FakeDesktopCredentials): QaapTaskPullRequestService {
+        const service = new QaapTaskPullRequestService();
+        Object.assign(service, { desktopCredentials: credentials, sessions: undefined, ownerTokens: new QaapGithubOwnerTokenCache() });
+        return service;
+    }
+
+    it('gives a skip-auth owner (no login or the local _dev user) the desktop credential once prepared', async () => {
+        for (const owner of [undefined, '_dev']) {
+            const service = createService(new FakeDesktopCredentials('desktop', 'gho_desktop'));
+            expect(service.resolveOwnerToken(owner)).to.equal(undefined);
+            await service.prepareOwnerToken(owner);
+            expect(service.resolveOwnerToken(owner)).to.equal('gho_desktop');
+        }
+    });
+
+    it('gives no desktop credential when the resolver is not in desktop mode', async () => {
+        const service = createService(new FakeDesktopCredentials('none', 'gho_desktop'));
+        await service.prepareOwnerToken(undefined);
+        expect(service.resolveOwnerToken(undefined)).to.equal(undefined);
+    });
+
+    it('never gives the desktop credential to a named login', async () => {
+        const service = createService(new FakeDesktopCredentials('desktop', 'gho_desktop'));
+        await service.prepareOwnerToken('alice');
+        expect(service.resolveOwnerToken('alice')).to.equal(undefined);
+        expect(service.resolveOwnerToken(undefined)).to.equal(undefined);
+    });
+
+    it('forgets the desktop credential and invalidates the resolver when GitHub rejects it', async () => {
+        const credentials = new FakeDesktopCredentials('desktop', 'gho_desktop');
+        const service = createService(credentials);
+        await service.prepareOwnerToken(undefined);
+        service.forgetOwnerToken(undefined, 'gho_other');
+        expect(service.resolveOwnerToken(undefined)).to.equal('gho_desktop');
+        expect(credentials.invalidations).to.equal(0);
+        service.forgetOwnerToken(undefined, 'gho_desktop');
+        expect(service.resolveOwnerToken(undefined)).to.equal(undefined);
+        expect(credentials.invalidations).to.equal(1);
     });
 });

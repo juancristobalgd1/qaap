@@ -28,6 +28,7 @@ import { QaapGithubSessionStore } from '@theia/qaap-shared-core/lib/node/qaap-gi
 import { QaapHostedGitPush } from '@theia/qaap-shared-core/lib/node/qaap-hosted-git-push';
 import { QaapHostedGitFetch } from '@theia/qaap-shared-core/lib/node/qaap-hosted-git-fetch';
 import { QaapGithubOwnerTokenCache } from '@theia/qaap-shared-core/lib/node/qaap-github-owner-token-cache';
+import { QaapGithubMcpCredentialResolver } from '@theia/qaap-shared-core/lib/node/qaap-github-mcp-credential-resolver';
 import { QAAP_TENANT_BACKEND_MODE_ENV } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
 import { QAAP_SKIP_AUTH_USER_LOGIN, resolveQaapReposRoot } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
 import { QaapHostedProjectResolver } from '@theia/qaap-shared-core/lib/node/qaap-hosted-project-resolver';
@@ -159,6 +160,13 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
 
     @inject(QaapTaskPullRequestConsentStore) @optional()
     protected readonly consents: QaapTaskPullRequestConsentStore | undefined;
+
+    /** The desktop `gh` / `GH_TOKEN` credential, used for skip-auth owners when no session token exists. */
+    @inject(QaapGithubMcpCredentialResolver) @optional()
+    protected readonly desktopCredentials: QaapGithubMcpCredentialResolver | undefined;
+
+    /** The desktop credential resolved by {@link prepareOwnerToken}; only ever returned for a skip-auth owner. */
+    protected desktopOwnerToken: string | undefined;
 
     protected github: QaapTaskPullRequestGithub = DEFAULT_GITHUB;
 
@@ -361,6 +369,7 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                 nls.localize('qaap/taskPullRequest/askTaskPr', 'Create a pull request for this task on {0}?', repository), true);
             return;
         }
+        await this.prepareOwnerToken(conv.ownerLogin);
         const token = this.resolveToken(conv);
         if (!token) {
             this.recordBlocked(conversationId, state, { ...current, state: 'needs-sign-in', lastError: this.signInMessage() },
@@ -390,7 +399,7 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                 } else if (divergence?.resolution === 'new-branch') {
                     supersedes = current.number;
                     current = {
-                        ...current, branch: this.nextBranch(current.branch, freshBranch), number: undefined, url: undefined, nodeId: undefined,
+                        ...current, branch: this.nextBranch(current.branch, freshBranch), number: undefined, url: undefined, nodeId: undefined, authorLogin: undefined,
                         headSha: undefined, lastUserMessageId: undefined,
                     };
                     replay = this.collectNewTurns(conv, undefined);
@@ -479,7 +488,7 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                 current = { ...current, lastUserMessageId: state?.lastUserMessageId };
             }
             if (error instanceof GithubApiError && error.status === 401) {
-                this.ownerTokens?.forget(this.ownerLogin(conv), token);
+                this.forgetOwnerToken(conv.ownerLogin, token);
                 this.recordBlocked(conversationId, state, { ...current, state: 'needs-sign-in', lastError: this.signInMessage() }, this.signInMessage());
                 return;
             }
@@ -490,7 +499,12 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
             // A PR created in this run is already persisted (upsertPullRequest): keep its number when the failure came after it.
             const created = this.store.get(conversationId)?.taskPullRequest;
             const keepCreated = created?.number !== undefined && current.number === undefined
-                ? { number: created.number, url: created.url, ...(created.nodeId ? { nodeId: created.nodeId } : {}) }
+                ? {
+                    number: created.number,
+                    url: created.url,
+                    ...(created.nodeId ? { nodeId: created.nodeId } : {}),
+                    ...(created.authorLogin ? { authorLogin: created.authorLogin } : {}),
+                }
                 : {};
             this.record(conversationId, { ...current, ...keepCreated, lastError: reason, updatedAt: Date.now() }, {
                 traceNote: nls.localize('qaap/taskPullRequest/traceFailed', 'Task pull request was not updated: {0}', reason),
@@ -900,6 +914,33 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
     /** Drops a token GitHub rejected (401), so the next authenticated request brings a fresh one. */
     forgetOwnerToken(ownerLogin: string | undefined, token: string): void {
         this.ownerTokens?.forget(ownerLogin?.trim() || QAAP_SKIP_AUTH_USER_LOGIN, token);
+        if (this.desktopOwnerToken !== undefined && token === this.desktopOwnerToken) {
+            this.desktopOwnerToken = undefined;
+            this.desktopCredentials?.invalidate();
+        }
+    }
+
+    /**
+     * Resolves the desktop credential (`gh auth token` / `GH_TOKEN`) for a skip-auth owner when no session token
+     * exists for that login, so {@link resolveOwnerToken} can answer synchronously. Does nothing elsewhere.
+     */
+    async prepareOwnerToken(ownerLogin: string | undefined): Promise<void> {
+        if (this.isTestMode() || this.isTenantBackendMode()) {
+            return;
+        }
+        if (!this.isDesktopSkipAuthOwner(ownerLogin) || this.desktopCredentials?.mode() !== 'desktop') {
+            return;
+        }
+        if (this.sessions?.findAccessTokenForLogin(ownerLogin) || (ownerLogin && this.ownerTokens?.get(ownerLogin))) {
+            return;
+        }
+        this.desktopOwnerToken = (await this.desktopCredentials.resolve().catch(() => undefined))?.token;
+    }
+
+    /** Whether `ownerLogin` names the local skip-auth user: blank, or {@link QAAP_SKIP_AUTH_USER_LOGIN} (any casing). */
+    protected isDesktopSkipAuthOwner(ownerLogin: string | undefined): boolean {
+        const login = ownerLogin?.trim().toLowerCase() ?? '';
+        return !login || login === QAAP_SKIP_AUTH_USER_LOGIN.toLowerCase();
     }
 
     /** Opens the conversation's PR or rewrites its evidence section; keeps draft state and label in step with `red`. */
@@ -922,7 +963,13 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                 owner: state.owner, repo: state.repo, title, head: state.branch, base: baseBranch, body: section, draft: red,
             }));
             // Persist the number before labelling: when the label fails, the retry must update this PR, not open another.
-            this.record(conv.id, { ...state, number: record.number, url: record.url, ...(record.nodeId ? { nodeId: record.nodeId } : {}) }, {});
+            this.record(conv.id, {
+                ...state,
+                number: record.number,
+                url: record.url,
+                ...(record.nodeId ? { nodeId: record.nodeId } : {}),
+                ...(record.authorLogin ? { authorLogin: record.authorLogin } : {}),
+            }, {});
             if (red) {
                 await this.withRetry(() => this.github.addLabel(token, state.owner, state.repo, record.number, QAAP_TASK_PR_ATTENTION_LABEL));
             }
@@ -942,7 +989,13 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                 await this.withRetry(() => this.github.setDraft(token, nodeId, red));
             }
         }
-        return { ...state, number: record.number, url: record.url, ...(record.nodeId ? { nodeId: record.nodeId } : {}) };
+        return {
+            ...state,
+            number: record.number,
+            url: record.url,
+            ...(record.nodeId ? { nodeId: record.nodeId } : {}),
+            ...(record.authorLogin ? { authorLogin: record.authorLogin } : {}),
+        };
     }
 
     /** Evidence ids (PNG screenshots) referenced by the conversation, oldest first, newest {@link MAX_SCREENSHOTS}. */
@@ -1093,7 +1146,14 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
             // owner's token per request (HMAC tenant assertion) and the auth guard keeps it in memory.
             return ownerLogin ? this.ownerTokens?.get(ownerLogin) : undefined;
         }
-        return this.sessions?.findAccessTokenForLogin(ownerLogin) ?? (ownerLogin ? this.ownerTokens?.get(ownerLogin) : undefined);
+        const stored = this.sessions?.findAccessTokenForLogin(ownerLogin) ?? (ownerLogin ? this.ownerTokens?.get(ownerLogin) : undefined);
+        if (stored) {
+            return stored;
+        }
+        if (this.isDesktopSkipAuthOwner(ownerLogin) && this.desktopCredentials?.mode() === 'desktop') {
+            return this.desktopOwnerToken;
+        }
+        return undefined;
     }
 
     protected isTenantBackendMode(env: NodeJS.ProcessEnv = process.env): boolean {

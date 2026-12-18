@@ -2,6 +2,7 @@ import type { MobilePullRequestPanelContext } from './mobile-pull-request-panel-
 // Extracted from mobile-pull-request-panel.ts
 
 import { nls } from '@theia/core/lib/common/nls';
+import { hasPullRequestDiffStat } from '@theia/qaap-shared-core/lib/common/qaap-pull-request-diff-stat';
 import { Disposable } from '@theia/core/lib/common/disposable';
 import {
     fetchQaapGithubPullRequests,
@@ -284,12 +285,17 @@ export function renderHeaderExtracted(ctx: MobilePullRequestPanelContext): void 
 
             const stats = document.createElement('div');
             stats.className = 'theia-mobile-pr-stats';
-            stats.append(
-                ctx.createStatChip('codicon-file', `${pullRequest.files} ${nls.localize('qaap/mobilePr/files', 'files')}`),
-                ctx.createClassedTextSpan('theia-mod-add', `+${pullRequest.adds}`),
-                ctx.createClassedTextSpan('theia-mod-del', `-${pullRequest.dels}`),
-                ctx.createTestsPill(pullRequest.tests)
-            );
+            const statNodes: HTMLElement[] = [];
+            if (Number.isFinite(pullRequest.files)) {
+                statNodes.push(ctx.createStatChip('codicon-file', `${pullRequest.files} ${nls.localize('qaap/mobilePr/files', 'files')}`));
+            }
+            if (hasPullRequestDiffStat(pullRequest)) {
+                statNodes.push(
+                    ctx.createClassedTextSpan('theia-mod-add', `+${pullRequest.adds}`),
+                    ctx.createClassedTextSpan('theia-mod-del', `-${pullRequest.dels}`),
+                );
+            }
+            stats.append(...statNodes, ctx.createTestsPill(pullRequest.tests));
 
             ctx.header.append(titleRow, branchRow, stats);
         }

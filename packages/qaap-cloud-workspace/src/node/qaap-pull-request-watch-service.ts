@@ -40,6 +40,7 @@ import {
     type QaapGithubJobLogTail,
     type QaapGithubPullRequestRecord,
 } from '@theia/qaap-shared-core/lib/node/qaap-github-api';
+import { QAAP_SKIP_AUTH_USER_LOGIN } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
 import { QaapBackgroundWorkGate } from '@theia/qaap-shared-core/lib/node/qaap-background-work-gate';
 import { QaapHostedProjectResolver } from '@theia/qaap-shared-core/lib/node/qaap-hosted-project-resolver';
 import type { QaapAgentConversation, QaapAgentConversationEvent, QaapAgentMessage } from '../common/qaap-agent-conversation';
@@ -496,6 +497,7 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
                 stopReason: undefined,
                 stoppedAt: undefined,
                 attempts: 0,
+                botAttempts: 0,
                 lifetimeAttempts: autofix.stopReason === 'lifetime-limit' ? 0 : autofix.lifetimeAttempts,
                 lastAttemptMessageId: undefined,
                 passedStreak: 0,
@@ -600,6 +602,7 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
         this.inFlight.add(conversationId);
         let token: string | undefined;
         try {
+            await this.taskPullRequests?.prepareOwnerToken(conv.ownerLogin);
             token = this.resolveToken(conv);
             if (!token) {
                 if (this.hasTokenBeenMissingPastGrace(conversationId, now)) {
@@ -872,8 +875,14 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
         }
 
         const humanSince = Math.max(autofix.lastAttemptAt ?? 0, autofix.stoppedAt ?? 0, current.startedAt);
-        if (this.userWroteSince(conv, humanSince) && (autofix.attempts > 0 || this.isResumableStop(autofix))) {
-            autofix = this.resumeAutofix(autofix);
+        if (this.userWroteSince(conv, humanSince)) {
+            // A message sent by a person resets the bot budget too (a bot never does).
+            if (autofix.botAttempts) {
+                autofix = { ...autofix, botAttempts: 0 };
+            }
+            if (autofix.attempts > 0 || this.isResumableStop(autofix)) {
+                autofix = this.resumeAutofix(autofix);
+            }
         }
 
         let failedCheckNames: string[] = [];
@@ -941,6 +950,8 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
         const pr = conv.taskPullRequest;
         const headSha = next.lastSeen.headSha;
         const human = queue.filter(event => event.kind === 'review' || event.kind === 'comment');
+        /** People with write access or the owner: the only ones who reset the count or resume a stopped loop. */
+        const people = human.filter(event => !event.viaTrustedBot);
         let ci = [...queue].reverse().find(event => event.kind === 'checks-failed');
         const settled = this.isSettled(conv);
         const keep = (events: readonly QaapPullRequestWatchEvent[], extra: Partial<QaapPullRequestWatch> = {}): QaapAutofixPollOutcome => ({
@@ -963,7 +974,7 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
         if (!ci && human.length === 0) {
             return keep(queue);
         }
-        if (autofix.state !== 'active' && (human.length === 0 || autofix.stopReason === 'lifetime-limit' || autofix.stopReason === 'approval-required')) {
+        if (autofix.state !== 'active' && (people.length === 0 || autofix.stopReason === 'lifetime-limit' || autofix.stopReason === 'approval-required')) {
             return keep([]);
         }
         if (!this.isQuiescent(conv) || !settled) {
@@ -990,30 +1001,44 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
             autofix = this.stopAutofix(autofix, 'lifetime-limit', now);
             return keep([]);
         }
-        if (human.length) {
-            // A person with write access asked for something: they are in the loop, so the automatic count starts over.
-            if (this.isResumableStop(autofix) && human.some(event => !event.viaOwnerMention)) {
+        if (people.length) {
+            // A person with write access asked for something: they are in the loop, so the automatic count starts over,
+            // and so does the bot budget.
+            if (this.isResumableStop(autofix) && people.some(event => !event.viaOwnerMention)) {
                 autofix = this.resumeAutofix(autofix);
             } else {
                 autofix = { ...autofix, attempts: 0 };
             }
+            autofix = { ...autofix, botAttempts: 0 };
         }
         if (ci && autofix.state !== 'active') {
             ci = undefined;
         }
+        // Trusted bot reviews reach the agent only while the loop runs; they never reset or resume it.
+        let deliveredHuman = autofix.state === 'active' ? human : people;
+        // A wake of bot reviews alone spends the bot budget (so a bot and agent loop stops at the cap), not the CI count,
+        // and is not a CI attempt. Green CI never resets the bot budget.
+        const isBotOnly = (): boolean => !ci && deliveredHuman.length > 0 && deliveredHuman.every(event => !!event.viaTrustedBot);
         if (ci && autofix.attempts >= autofix.maxAttempts) {
             autofix = this.stopAutofix(autofix, 'max-attempts', now);
             ci = undefined;
+            // A stopped loop takes no bot review either.
+            deliveredHuman = deliveredHuman.filter(event => !event.viaTrustedBot);
+        }
+        if (isBotOnly() && (autofix.botAttempts ?? 0) >= autofix.maxAttempts) {
+            autofix = this.stopAutofix(autofix, 'max-attempts', now);
+            deliveredHuman = [];
         }
         if (ci && ci.kind === 'checks-failed') {
             failedCheckNames.splice(0, failedCheckNames.length, ...ci.checks.map(check => check.name));
         }
-        const delivered: QaapPullRequestWatchEvent[] = [...(ci ? [ci] : []), ...human];
+        const delivered: QaapPullRequestWatchEvent[] = [...(ci ? [ci] : []), ...deliveredHuman];
         if (delivered.length === 0) {
             return keep([]);
         }
         const counted = !!ci;
-        const attempt = counted ? autofix.attempts + 1 : undefined;
+        const botCounted = isBotOnly();
+        const attempt = counted ? autofix.attempts + 1 : botCounted ? (autofix.botAttempts ?? 0) + 1 : undefined;
         // Hold a slot while the excerpts download: concurrent polls of the same owner (arm, Retry, the sweep) all
         // passed the limit check above, so each counts the others' reservations when it checks again below.
         this.autofixWakeReservations.add(conv.id);
@@ -1050,9 +1075,10 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
         autofix = {
             ...autofix,
             attempts: counted ? autofix.attempts + 1 : autofix.attempts,
+            ...(botCounted ? { botAttempts: (autofix.botAttempts ?? 0) + 1 } : {}),
             lifetimeAttempts: autofix.lifetimeAttempts + 1,
             lastAttemptAt: now,
-            lastAttemptKind: counted ? 'ci' : 'review',
+            lastAttemptKind: ci ? 'ci' : 'review',
             ...(headSha ? { lastAttemptHeadSha: headSha } : {}),
             lastAttemptMessageId: undefined,
             humanEventAt: undefined,
@@ -1078,7 +1104,12 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
         return undefined;
     }
 
-    /** The pull request is still the one Qaap opened for this task: same repository (never a fork), task branch, owner as author. */
+    /**
+     * The pull request is still the one Qaap opened for this task: same repository (never a fork), task branch, and
+     * the expected author. For a named owner the author is the owner. For a skip-auth owner (blank or
+     * `QAAP_SKIP_AUTH_USER_LOGIN`, the desktop app) the author is the GitHub login recorded on the task pull request
+     * when Qaap opened it; without that record a skip-auth owner fails closed, and a blank owner keeps the old rule.
+     */
     protected isAutofixEligible(conv: QaapAgentConversation, watch: QaapPullRequestWatch, pull: QaapGithubPullRequestRecord): boolean {
         const pr = conv.taskPullRequest;
         if (!pr?.number || pr.number !== watch.number || !sameRepository(pr, watch)) {
@@ -1091,7 +1122,12 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
         if (pull.headRef !== pr.branch) {
             return false;
         }
-        return !conv.ownerLogin || sameLogin(pull.authorLogin, conv.ownerLogin);
+        const owner = conv.ownerLogin?.trim() ?? '';
+        const skipAuthOwner = !owner || owner.toLowerCase() === QAAP_SKIP_AUTH_USER_LOGIN.toLowerCase();
+        if (skipAuthOwner) {
+            return pr.authorLogin ? sameLogin(pull.authorLogin, pr.authorLogin) : !owner;
+        }
+        return sameLogin(pull.authorLogin, conv.ownerLogin);
     }
 
     protected isResumableStop(autofix: QaapPullRequestAutofixState): boolean {
@@ -1222,8 +1258,24 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
     }
 
     /**
+     * The login whose text counts as the owner's (only with a leading `@qaap`). On a desktop skip-auth conversation
+     * the owner is `_dev`, but the real user's `gh` credential opened the task pull request: when the watch is on that
+     * pull request, its recorded author is the owner. Otherwise the conversation's own owner login.
+     */
+    protected effectiveOwnerLogin(conv: QaapAgentConversation, watch: QaapPullRequestWatch): string | undefined {
+        const owner = conv.ownerLogin?.trim() ?? '';
+        const pr = conv.taskPullRequest;
+        const skipAuthOwner = !owner || owner.toLowerCase() === QAAP_SKIP_AUTH_USER_LOGIN.toLowerCase();
+        if (skipAuthOwner && pr?.authorLogin && pr.number === watch.number && sameRepository(pr, watch)) {
+            return pr.authorLogin;
+        }
+        return conv.ownerLogin;
+    }
+
+    /**
      * Keeps checks, conflicts and the reviews and comments of people with write access (or the owner's own
-     * `@qaap …`). Everyone else is counted in `ignored`; Qaap's own text and bots are dropped silently.
+     * `@qaap …`). Trusted review bots (for example Codex review) are kept with `viaTrustedBot` in both modes.
+     * Everyone else is counted in `ignored`; Qaap's own text and other bots are dropped silently.
      */
     protected async filterTrustedEvents(
         conv: QaapAgentConversation,
@@ -1239,8 +1291,12 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
                 trusted.push(event);
                 continue;
             }
-            const verdict = classifyPullRequestWatchAuthor(event, conv.ownerLogin);
+            const verdict = classifyPullRequestWatchAuthor(event, this.effectiveOwnerLogin(conv, watch));
             if (verdict === 'drop') {
+                continue;
+            }
+            if (verdict === 'trusted-bot') {
+                trusted.push({ ...event, viaTrustedBot: true });
                 continue;
             }
             if (verdict === 'trusted') {

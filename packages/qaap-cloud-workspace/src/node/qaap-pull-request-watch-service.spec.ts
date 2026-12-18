@@ -163,6 +163,7 @@ function createHarness(initial: QaapAgentConversation = makeConversation()): Tes
         isEnabled: () => true,
         isSettled: () => state.settled,
         forgetOwnerToken: () => undefined,
+        prepareOwnerToken: async (): Promise<void> => undefined,
         resolveOwnerToken: () => state.token,
         isQuiescent: (conv: QaapAgentConversation) =>
             conv.status === 'idle'
@@ -1053,6 +1054,187 @@ describe('QaapPullRequestWatchService autofix', () => {
         await h.service.sweep(h.clock);
         expect(h.posted).to.have.length(0);
         expect(watchOf(h).autofix).to.include({ state: 'needs-you', stopReason: 'lifetime-limit' });
+    });
+
+    it('a trusted review bot wakes the agent and counts an attempt, but is not a CI attempt', async () => {
+        const h = await armed();
+        h.clock += 60_000;
+        h.reviews = [{ id: 1, author: 'chatgpt-codex-connector[bot]', authorType: 'Bot', state: 'COMMENTED', body: 'P1: rename the flag' }];
+        await h.service.sweep(h.clock);
+        expect(h.posted).to.have.length(1);
+        expect(h.posted[0].content).to.include('attempt 1/3');
+        expect(h.posted[0].content).to.include('P1: rename the flag');
+        expect(watchOf(h).autofix).to.include({ attempts: 0, botAttempts: 1, lifetimeAttempts: 1, lastAttemptKind: 'review' });
+        expect(h.posted[0].content).to.include('attempt 1/3');
+    });
+
+    it('a trusted review bot spends the bot budget, not the automatic CI count', async () => {
+        const h = await armed();
+        const watch = watchOf(h);
+        h.service['store'].recordPullRequestWatch('conv-1', { ...watch, autofix: { ...watch.autofix!, attempts: 2 } });
+        h.clock += 60_000;
+        h.reviews = [{ id: 1, author: 'chatgpt-codex-connector[bot]', authorType: 'Bot', state: 'COMMENTED', body: 'P2: handle null' }];
+        await h.service.sweep(h.clock);
+        expect(h.posted).to.have.length(1);
+        expect(watchOf(h).autofix).to.include({ attempts: 2, botAttempts: 1 });
+    });
+
+    it('a trusted review bot at its budget cap stops the loop instead of waking the agent', async () => {
+        const h = await armed();
+        const watch = watchOf(h);
+        h.service['store'].recordPullRequestWatch('conv-1', { ...watch, autofix: { ...watch.autofix!, botAttempts: 3 } });
+        h.clock += 60_000;
+        h.reviews = [{ id: 1, author: 'chatgpt-codex-connector[bot]', authorType: 'Bot', state: 'COMMENTED', body: 'P2: again' }];
+        await h.service.sweep(h.clock);
+        expect(h.posted).to.have.length(0);
+        expect(watchOf(h).autofix).to.include({ state: 'needs-you', stopReason: 'max-attempts' });
+    });
+
+    it('bot-only wakes with CI green throughout stop at maxAttempts: green polls never reset the bot budget', async () => {
+        const h = await armed();
+        const green = (): QaapPullRequestWatchCheck[] => [{ name: 'test', status: 'completed', conclusion: 'success' }];
+        h.checks = green();
+        const botReview = (id: number): QaapPullRequestWatchReview =>
+            ({ id, author: 'chatgpt-codex-connector[bot]', authorType: 'Bot', state: 'COMMENTED', body: `P2: finding ${id}` });
+        for (let id = 1; id <= 3; id++) {
+            h.clock += 60_000;
+            h.reviews = [...h.reviews, botReview(id)];
+            await h.service.sweep(h.clock);
+            finishTurn(h);
+            // Two green polls in a row: the CI streak that resets the automatic attempts.
+            h.clock += 60_000;
+            await h.service.sweep(h.clock);
+            h.clock += 60_000;
+            await h.service.sweep(h.clock);
+        }
+        expect(h.posted).to.have.length(3);
+        expect(watchOf(h).autofix).to.include({ state: 'active', botAttempts: 3 });
+
+        // An idle green pull request is polled at the idle interval (much longer than a minute).
+        h.clock += 15 * 60_000;
+        h.reviews = [...h.reviews, botReview(4)];
+        await h.service.sweep(h.clock);
+        expect(h.posted).to.have.length(3);
+        expect(watchOf(h).autofix).to.include({ state: 'needs-you', stopReason: 'max-attempts' });
+    });
+
+    it('a person\'s review resets the bot budget, so a later bot review wakes the agent again', async () => {
+        const h = await armed();
+        const green = (): QaapPullRequestWatchCheck[] => [{ name: 'test', status: 'completed', conclusion: 'success' }];
+        h.checks = green();
+        const botReview = (id: number): QaapPullRequestWatchReview =>
+            ({ id, author: 'chatgpt-codex-connector[bot]', authorType: 'Bot', state: 'COMMENTED', body: `P2: finding ${id}` });
+        for (let id = 1; id <= 3; id++) {
+            h.clock += 60_000;
+            h.reviews = [...h.reviews, botReview(id)];
+            await h.service.sweep(h.clock);
+            finishTurn(h);
+        }
+        expect(h.posted).to.have.length(3);
+        expect(watchOf(h).autofix).to.include({ botAttempts: 3 });
+
+        h.clock += 60_000;
+        h.reviews = [...h.reviews, { id: 10, author: 'carol', state: 'CHANGES_REQUESTED', body: 'Rename foo to bar' }];
+        await h.service.sweep(h.clock);
+        expect(h.posted).to.have.length(4);
+        expect(watchOf(h).autofix).to.include({ botAttempts: 0 });
+        finishTurn(h);
+
+        h.clock += 60_000;
+        h.reviews = [...h.reviews, botReview(11)];
+        await h.service.sweep(h.clock);
+        expect(h.posted).to.have.length(5);
+        expect(watchOf(h).autofix).to.include({ state: 'active', botAttempts: 1 });
+    });
+
+    it('a trusted review bot never resumes a stopped loop', async () => {
+        const h = await armed();
+        const watch = watchOf(h);
+        h.service['store'].recordPullRequestWatch('conv-1', {
+            ...watch, autofix: { ...watch.autofix!, state: 'needs-you', stopReason: 'max-attempts', stoppedAt: h.clock, notifiedStopAt: h.clock },
+        });
+        h.clock += 60_000;
+        h.reviews = [{ id: 1, author: 'chatgpt-codex-connector[bot]', authorType: 'Bot', state: 'COMMENTED', body: 'P1: more' }];
+        await h.service.sweep(h.clock);
+        expect(h.posted).to.have.length(0);
+        expect(watchOf(h).autofix?.state).to.equal('needs-you');
+    });
+
+    it('ignores a bot that is not trusted', async () => {
+        const h = await armed();
+        h.clock += 60_000;
+        h.reviews = [{ id: 1, author: 'helper[bot]', authorType: 'Bot', state: 'COMMENTED', body: 'please change things' }];
+        await h.service.sweep(h.clock);
+        expect(h.posted).to.have.length(0);
+        expect(watchOf(h).autofix).to.include({ attempts: 0, lifetimeAttempts: 0 });
+    });
+
+    /** A desktop skip-auth conversation: owner `_dev`, the task pull request opened by `prAuthor` (if given). */
+    const skipAuthOverrides = (prAuthor?: string): Partial<QaapAgentConversation> => ({
+        ownerLogin: '_dev',
+        linkedPullRequest: undefined,
+        taskPullRequest: {
+            owner: 'acme', repo: 'demo', number: 42, branch: 'qaap/task/conv-1', headSha: 'sha-1', baseSha: 'base-0', state: 'open', updatedAt: 1_000_000,
+            ...(prAuthor ? { authorLogin: prAuthor } : {}),
+        },
+    });
+
+    it('keeps autofix watching a skip-auth desktop owner whose task pull request was opened by the same login', async () => {
+        const h = await armed(skipAuthOverrides('alice'));
+        h.clock += 60_000;
+        h.checks = red();
+        await h.service.sweep(h.clock);
+        expect(h.posted).to.have.length(1);
+        expect(watchOf(h)).to.include({ state: 'watching' });
+    });
+
+    it('stops a skip-auth desktop owner when the pull request was opened by another login', async () => {
+        const h = await armed(skipAuthOverrides('alice'));
+        h.pull = { ...h.pull, authorLogin: 'mallory' };
+        h.clock += 60_000;
+        h.checks = red();
+        await h.service.sweep(h.clock);
+        expect(h.posted).to.have.length(0);
+        expect(watchOf(h)).to.include({ state: 'stopped', stopReason: 'error' });
+    });
+
+    it('stops a skip-auth desktop owner whose task pull request has no recorded author', async () => {
+        const h = await armed(skipAuthOverrides());
+        h.clock += 60_000;
+        h.checks = red();
+        await h.service.sweep(h.clock);
+        expect(h.posted).to.have.length(0);
+        expect(watchOf(h)).to.include({ state: 'stopped', stopReason: 'error' });
+    });
+
+    it('drops a trusted bot\'s issue comment (its status summary is edited in place), so it never wakes the agent', async () => {
+        const h = await armed();
+        h.clock += 60_000;
+        h.comments = [{
+            id: 3, kind: 'issue', author: 'chatgpt-codex-connector[bot]', authorType: 'Bot',
+            body: '<!-- codex-pull-request-review-summary -->\nReviewing your pull request', createdAt: h.clock - 1,
+        }];
+        await h.service.sweep(h.clock);
+        expect(h.posted).to.have.length(0);
+        expect(watchOf(h).autofix).to.include({ attempts: 0, lifetimeAttempts: 0 });
+    });
+
+    it('on a skip-auth desktop owner, the real user\'s own comment counts as the owner: only a leading @qaap wakes, and a plain one does not reset the count', async () => {
+        const h = await armed(skipAuthOverrides('alice'));
+        const watch = watchOf(h);
+        h.service['store'].recordPullRequestWatch('conv-1', { ...watch, autofix: { ...watch.autofix!, attempts: 2 } });
+        h.clock += 60_000;
+        h.comments = [{ id: 1, kind: 'issue', author: 'alice', body: 'please rename the flag', createdAt: h.clock - 1 }];
+        await h.service.sweep(h.clock);
+        expect(h.posted).to.have.length(0);
+        expect(watchOf(h).autofix).to.include({ attempts: 2 });
+
+        h.clock += 60_000;
+        h.comments = [...h.comments, { id: 2, kind: 'issue', author: 'alice', body: '@qaap please rename the flag', createdAt: h.clock - 1 }];
+        await h.service.sweep(h.clock);
+        expect(h.posted).to.have.length(1);
+        expect(h.posted[0].content).to.include('please rename the flag');
+        expect(h.posted[0].wake).to.deep.equal({ mode: 'autofix' });
     });
 
     it('a green PR stops writing on every poll once its streak is reached', async () => {

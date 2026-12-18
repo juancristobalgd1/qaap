@@ -24,6 +24,7 @@ import { nls } from '@theia/core/lib/common/nls';
 import { Disposable, DisposableCollection } from '@theia/core/lib/common/disposable';
 import { QuickInputButtonLocation, type QuickInputButton, type QuickPick, type QuickPickItem } from '@theia/core/lib/common/quick-pick-service';
 import { createAgentBrandIcon, resolveAgentBrand } from '@theia/qaap-shared-core/lib/common/qaap-agent-branding';
+import { formatPullRequestDiffStat, hasPullRequestDiffStat } from '@theia/qaap-shared-core/lib/common/qaap-pull-request-diff-stat';
 import { HubEmptyStateDom } from './mobile-projects-hub-empty-state-dom';
 import {
     indexMobileProjectsPullRequestHarnesses,
@@ -576,7 +577,7 @@ export class MobileProjectsPullRequestsSidebarUi {
                 this.stateLabel(pullRequest),
                 pullRequest.branch ? `${pullRequest.branch} → ${pullRequest.base}` : undefined,
                 this.authorOrHarnessLabel(pullRequest),
-                pullRequest.partial ? undefined : `+${pullRequest.adds} -${pullRequest.dels}`,
+                formatPullRequestDiffStat(pullRequest),
             ].filter(Boolean).join(' · '),
             iconClasses: ['codicon', this.statusIconClass(pullRequest)],
             pullRequest,
@@ -865,22 +866,22 @@ export class MobileProjectsPullRequestsSidebarUi {
                 document.createTextNode(`${nls.localize('qaap/pullRequests/statsNumber', '#{0}', String(pullRequest.number))} · `),
                 this.createHarnessAttribution(harness),
             );
-            if (!pullRequest.partial) {
+            if (hasPullRequestDiffStat(pullRequest)) {
                 stats.append(document.createTextNode(
                     ` · ${nls.localize('qaap/pullRequests/statsDiff', '+{0} -{1}', String(pullRequest.adds), String(pullRequest.dels))}`,
                 ));
             }
         } else {
-            stats.textContent = pullRequest.partial
-                ? nls.localize('qaap/pullRequests/statsShort', '#{0} · @{1}', String(pullRequest.number), pullRequest.author)
-                : nls.localize(
+            stats.textContent = hasPullRequestDiffStat(pullRequest)
+                ? nls.localize(
                     'qaap/pullRequests/stats',
                     '#{0} · @{1} · +{2} -{3}',
                     String(pullRequest.number),
                     pullRequest.author,
                     String(pullRequest.adds),
                     String(pullRequest.dels),
-                );
+                )
+                : nls.localize('qaap/pullRequests/statsShort', '#{0} · @{1}', String(pullRequest.number), pullRequest.author);
         }
         statsRow.append(badge, stats);
         content.append(titleRow, meta, statsRow);
