@@ -159,6 +159,17 @@
   overflow-wrap: anywhere;
 }
 
+/* Each line of a fenced block is a <code> outside any <pre>: it must not get the inline-code chip
+ * (border, radius, tint), which drew an editor-like "current line" box on every line. */
+.theia-mobile-agent-transcript-content.theia-mod-markdown code.theia-mobile-agent-code-text {
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+  font-size: 12px;
+  overflow-wrap: normal;
+}
+
 .theia-mobile-agent-transcript-content.theia-mod-markdown pre {
   box-sizing: border-box;
   width: 100%;
