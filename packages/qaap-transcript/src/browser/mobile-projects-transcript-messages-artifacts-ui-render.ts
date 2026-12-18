@@ -53,6 +53,7 @@ import { createMobileTurnClosingReportElement, parseMobileTurnClosingReport } fr
 import { MOBILE_TURN_RESULT_CLASS } from './mobile-turn-result-footer';
 import { createMobilePreviewToolCardElement, findLatestPreviewToolResultInSegments } from './mobile-preview-tool-card';
 import { findQaapClosingReport } from '@theia/qaap-shared-core/lib/common/qaap-transcript-trace-model';
+import { syncTranscriptDelegationTurnCardForSegments } from './qaap-transcript-delegation-ui';
 
 export function removeTranscriptLiveStatusWithOrbExtracted(ctx: MobileProjectsTranscriptMessagesArtifactsUiContext, root: ParentNode): void {
         removeTranscriptLiveStatusElement(root, {
@@ -285,6 +286,8 @@ export function renderMobileExecutionEventTimelineExtracted(ctx: MobileProjectsT
         });
         ctx.bindMobileExecutionEventTimelineFileOpen(accordion);
         body.append(accordion);
+        // Helpers card of this turn, directly after the accordion (idempotent; see qaap-transcript-delegation-ui.ts).
+        syncTranscriptDelegationTurnCardForSegments(body, segments, conv, ctx.host);
         ensureSlowTurnHint(accordion, {
             isWorking,
             turnStartMs,
