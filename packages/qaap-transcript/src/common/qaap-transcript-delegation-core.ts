@@ -12,7 +12,7 @@
  * Tool names are mirrored here on purpose (qaap-transcript does not depend on qaap-cloud-workspace).
  */
 
-export type TranscriptDelegationToolKind = 'delegate' | 'wait' | 'status' | 'cancel' | 'childApply';
+export type TranscriptDelegationToolKind = 'delegate' | 'send' | 'wait' | 'status' | 'cancel' | 'childApply';
 
 /**
  * Server prefixes a harness puts in front of a delegation tool: `mcp__qaaq_<nonce>__` (Claude Code, Codex),
@@ -23,6 +23,7 @@ const DELEGATION_MCP_PREFIX = /^(?:mcp__qaaq(?:_[0-9a-f]{16})?__|qaaq_[0-9a-f]{1
 
 const DELEGATION_TOOL_KINDS: Readonly<Record<string, TranscriptDelegationToolKind>> = {
     qaaq_delegate: 'delegate',
+    qaaq_task_send: 'send',
     qaaq_task_wait: 'wait',
     qaaq_task_status: 'status',
     qaaq_task_cancel: 'cancel',
@@ -62,6 +63,14 @@ export function resolveTranscriptDelegationToolKind(toolName: string | undefined
     return Object.prototype.hasOwnProperty.call(DELEGATION_TOOL_KINDS, bare) ? DELEGATION_TOOL_KINDS[bare] : undefined;
 }
 
+/**
+ * True for a tool whose result is one child (`{ child }`) and that gets a helper chip: `qaaq_delegate` starts a
+ * child, `qaaq_task_send` continues a finished one.
+ */
+export function isTranscriptDelegationChildChipKind(kind: TranscriptDelegationToolKind | undefined): boolean {
+    return kind === 'delegate' || kind === 'send';
+}
+
 /** True for a terminal child state (no further change). */
 export function isTranscriptDelegationTerminalState(state: TranscriptDelegationChildState): boolean {
     return TERMINAL_CHILD_STATES.has(state);
@@ -96,7 +105,7 @@ function parseChild(value: unknown): TranscriptDelegationChild | undefined {
 }
 
 /**
- * Children named by one delegation tool result. `qaaq_delegate` and `qaaq_task_cancel` return `child`,
+ * Children named by one delegation tool result. `qaaq_delegate`, `qaaq_task_send` and `qaaq_task_cancel` return `child`,
  * `qaaq_task_status` returns `children`, `qaaq_task_wait` returns `finished` + `pending`. Apply returns none.
  * Malformed JSON yields no children (never throws).
  */
@@ -116,6 +125,7 @@ export function parseTranscriptDelegationChildren(kind: TranscriptDelegationTool
     let candidates: unknown[];
     switch (kind) {
         case 'delegate':
+        case 'send':
         case 'cancel':
             candidates = [root.child];
             break;
@@ -243,6 +253,8 @@ export function resolveTranscriptDelegationToolLabel(kind: TranscriptDelegationT
     switch (kind) {
         case 'delegate':
             return { key: 'theia/qaap/delegation/toolDelegate', defaultText: 'Started a helper', args: [] };
+        case 'send':
+            return { key: 'theia/qaap/delegation/toolSend', defaultText: 'Continued a helper', args: [] };
         case 'wait':
             if (waitCount === 1) {
                 return { key: 'theia/qaap/delegation/toolWaitOne', defaultText: 'Waiting for 1 helper', args: [] };

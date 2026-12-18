@@ -564,7 +564,7 @@ export function refusePermissionLocally(mode, kind, input) {
 
 /** The delegation server's tools (`qaap-delegate-mcp.mjs`): a closed list, never a pattern. */
 const QAAP_DELEGATION_TOOL_NAMES = [
-    'qaaq_delegate', 'qaaq_task_wait', 'qaaq_list_agents', 'qaaq_task_status', 'qaaq_task_cancel', 'qaaq_child_apply',
+    'qaaq_delegate', 'qaaq_task_send', 'qaaq_task_wait', 'qaaq_list_agents', 'qaaq_task_status', 'qaaq_task_cancel', 'qaaq_child_apply',
     'qaaq_create_scheduled_task', 'qaaq_list_scheduled_tasks',
     'preview_start', 'preview_status', 'preview_logs', 'preview_stop', 'preview_restart', 'preview_snapshot',
     'preview_navigate', 'preview_interact', 'preview_flow', 'preview_evaluate', 'preview_console',

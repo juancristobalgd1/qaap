@@ -127,6 +127,85 @@ describe('QaapCodexStreamAccumulator', () => {
     });
 });
 
+describe('QaapCodexStreamAccumulator MCP tool calls', () => {
+    const started = '{"type":"item.started","item":{"id":"item_3","type":"mcp_tool_call","server":"echo","tool":"echo_it","arguments":{"text":"hola"},"result":null,"error":null,"status":"in_progress"}}';
+    const completed = '{"type":"item.completed","item":{"id":"item_3","type":"mcp_tool_call","server":"echo","tool":"echo_it","arguments":{"text":"hola"},"result":{"content":[{"type":"text","text":"{\\"echoed\\":\\"hola\\"}"}],"structured_content":null},"error":null,"status":"completed"}}';
+
+    it('names a started MCP call mcp__<server>__<tool> with its JSON arguments', () => {
+        const acc = new QaapCodexStreamAccumulator();
+        acc.push(started + '\n');
+        expect(acc.getSegments()).to.deep.equal([
+            {
+                type: 'tool',
+                toolUseId: 'item_3',
+                name: 'mcp__echo__echo_it',
+                args: '{"text":"hola"}',
+                finished: false,
+            },
+        ]);
+    });
+
+    it('keeps the text of a completed MCP call result on the same segment', () => {
+        const acc = new QaapCodexStreamAccumulator();
+        acc.push([started, completed].join('\n') + '\n');
+        expect(acc.getSegments()).to.deep.equal([
+            {
+                type: 'tool',
+                toolUseId: 'item_3',
+                name: 'mcp__echo__echo_it',
+                args: '{"text":"hola"}',
+                finished: true,
+                result: '{"echoed":"hola"}',
+            },
+        ]);
+    });
+
+    it('marks a failed MCP call as an error and carries its message', () => {
+        const acc = new QaapCodexStreamAccumulator();
+        acc.push('{"type":"item.completed","item":{"id":"item_4","type":"mcp_tool_call","server":"echo","tool":"echo_it","arguments":{"text":"hola"},"result":null,"error":{"message":"tool failed"},"status":"failed"}}\n');
+        expect(acc.getSegments()).to.deep.equal([
+            {
+                type: 'tool',
+                toolUseId: 'item_4',
+                name: 'mcp__echo__echo_it',
+                args: '{"text":"hola"}',
+                finished: true,
+                result: 'tool failed',
+                error: true,
+            },
+        ]);
+    });
+
+    it('falls back to structured content when the MCP result has no text', () => {
+        const acc = new QaapCodexStreamAccumulator();
+        acc.push('{"type":"item.completed","item":{"id":"item_5","type":"mcp_tool_call","server":"echo","tool":"echo_it","arguments":{},"result":{"content":[],"structured_content":{"ok":true}},"error":null,"status":"completed"}}\n');
+        expect(acc.getSegments()).to.deep.equal([
+            {
+                type: 'tool',
+                toolUseId: 'item_5',
+                name: 'mcp__echo__echo_it',
+                args: '{}',
+                finished: true,
+                result: '{"ok":true}',
+            },
+        ]);
+    });
+
+    it('keeps the generic name when the server or tool is missing', () => {
+        const acc = new QaapCodexStreamAccumulator();
+        acc.push('{"type":"item.started","item":{"id":"item_6","type":"mcp_tool_call","arguments":"not-an-object","status":"in_progress"}}\n');
+        expect(acc.getSegments()).to.deep.equal([
+            {
+                type: 'tool',
+                toolUseId: 'item_6',
+                name: 'mcp_tool_call',
+                args: '{"type":"mcp_tool_call"}',
+                finished: false,
+            },
+        ]);
+    });
+});
+
 describe('QaapCodexStreamAccumulator top-level failures', () => {
     it('shows a top-level error event as an error in the chat', () => {
         const acc = new QaapCodexStreamAccumulator();

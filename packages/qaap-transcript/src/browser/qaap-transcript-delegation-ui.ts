@@ -18,6 +18,7 @@ import {
     parseTranscriptDelegationChildren,
     resolveTranscriptDelegationChipState,
     resolveTranscriptDelegationTotals,
+    isTranscriptDelegationChildChipKind,
     resolveTranscriptDelegationToolKind,
     type TranscriptDelegationChild,
     type TranscriptDelegationChildState,
@@ -165,10 +166,11 @@ export function createTranscriptDelegationToolCard(
     call: TranscriptDelegationToolCall,
     options: TranscriptDelegationCardOptions,
 ): HTMLElement | undefined {
-    if (resolveTranscriptDelegationToolKind(call.name) !== 'delegate') {
+    const kind = resolveTranscriptDelegationToolKind(call.name);
+    if (kind === undefined || !isTranscriptDelegationChildChipKind(kind)) {
         return undefined;
     }
-    const own = parseTranscriptDelegationChildren('delegate', call.result);
+    const own = parseTranscriptDelegationChildren(kind, call.result);
     if (own.length === 0) {
         return undefined;
     }
@@ -177,7 +179,7 @@ export function createTranscriptDelegationToolCard(
     card.className = TRANSCRIPT_DELEGATION_CARD_CLASS;
     card.setAttribute('aria-label', nls.localize('theia/qaap/delegation/cardLabel', 'Helpers'));
 
-    const firstDelegation = options.calls.find(candidate => resolveTranscriptDelegationToolKind(candidate.name) === 'delegate');
+    const firstDelegation = options.calls.find(candidate => isTranscriptDelegationChildChipKind(resolveTranscriptDelegationToolKind(candidate.name)));
     const showSummary = options.showSummary ?? firstDelegation?.toolUseId === call.toolUseId;
     if (showSummary) {
         const summary = createTranscriptDelegationSummary(doc, latest.values());

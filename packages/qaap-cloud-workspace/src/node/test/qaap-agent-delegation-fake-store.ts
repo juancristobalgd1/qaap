@@ -91,7 +91,8 @@ export class FakeStore {
             ...(request.agentModel ? { agentModel: request.agentModel } : {}),
             title: request.title ?? '',
             status: 'idle',
-            createdAt: 0,
+            // Like the real store: a child made now belongs to this process (see the restart dedupe in the service).
+            createdAt: Date.now(),
             updatedAt: 0,
             messages: [],
             ...(ownerLogin ? { ownerLogin } : {}),

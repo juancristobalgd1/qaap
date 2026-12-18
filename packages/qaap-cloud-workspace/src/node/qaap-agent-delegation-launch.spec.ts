@@ -305,7 +305,7 @@ describe('agent delegation launch', () => {
             expect(resolveQaiqControlRequestAutoDecision(approveForMe, false, apply, options).action).to.equal('queue');
             expect(resolveQaiqControlRequestAutoDecision(approveForMe, true, apply, options).action).to.equal('allow');
             expect(resolveQaiqControlRequestAutoDecision(approveForMe, undefined, apply, options).action).to.equal('allow');
-            for (const tool of ['qaaq_delegate', 'qaaq_task_wait', 'qaaq_task_status', 'qaaq_task_cancel', 'qaaq_list_agents']) {
+            for (const tool of ['qaaq_delegate', 'qaaq_task_send', 'qaaq_task_wait', 'qaaq_task_status', 'qaaq_task_cancel', 'qaaq_list_agents']) {
                 expect(resolveQaiqControlRequestAutoDecision(approveForMe, false, request(`mcp__${server}__${tool}`), options).action, tool).to.equal('allow');
             }
         });

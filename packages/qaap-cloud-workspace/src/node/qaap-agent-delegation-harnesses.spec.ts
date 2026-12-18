@@ -397,7 +397,7 @@ describe('agent delegation on Codex and OpenCode', () => {
             ({ agentId: 'codex', toolKind: 'mcp', rawToolName, input: { prompt: 'x' }, cwd: '/w' }) as Parameters<QaapToolGateService['evaluate']>[0];
 
         it('allows the delegation tools of exactly the task\'s server without a card, and only those', async () => {
-            for (const name of [`mcp__${SERVER}__qaaq_delegate`, `${SERVER}_qaaq_task_wait`, `mcp__${SERVER}__qaaq_list_agents`]) {
+            for (const name of [`mcp__${SERVER}__qaaq_delegate`, `mcp__${SERVER}__qaaq_task_send`, `${SERVER}_qaaq_task_wait`, `mcp__${SERVER}__qaaq_list_agents`]) {
                 expect((await gate.evaluate(call(name), env(SERVER))).kind, name).to.equal('allow');
                 expect((await gate.evaluate(call(name), env(undefined))).kind, name).to.equal('deny');
             }

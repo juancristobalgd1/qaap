@@ -49,6 +49,9 @@ describe('isTranscriptMcpTool', () => {
     it('detects MCP tool names', () => {
         expect(isTranscriptMcpTool('mcp_tool_call')).to.equal(true);
         expect(isTranscriptMcpTool('CallMcpTool')).to.equal(true);
+        // Codex MCP calls are named mcp__<server>__<tool> (see qaap-codex-stream).
+        expect(isTranscriptMcpTool('mcp__echo__echo_it')).to.equal(true);
+        expect(isTranscriptMcpTool('mcp__qaaq_0123456789abcdef__qaaq_delegate')).to.equal(true);
         expect(isTranscriptMcpTool('Read')).to.equal(false);
     });
 });

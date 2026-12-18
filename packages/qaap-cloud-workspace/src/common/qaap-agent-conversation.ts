@@ -355,6 +355,12 @@ export interface QaapConversationDelegation {
     readonly applyConflictAt?: number;
     /** When the child's worktree was cleaned up (removed, or committed to its branch and removed). */
     readonly worktreeCollectedAt?: number;
+    /** The child commit that `qaaq_child_apply` applied or merged into the parent (pinned so git keeps it after the branch is gone). */
+    readonly appliedHeadSha?: string;
+    /** When `qaaq_child_apply` (mode `discard`) removed this child's worktree and branch: it can no longer be applied or continued. */
+    readonly discardedAt?: number;
+    /** SHA-256 hex of the original `request.prompt` the parent sent; identifies a re-sent task after a backend restart. */
+    readonly promptDigest?: string;
 }
 
 /**

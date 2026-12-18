@@ -55,6 +55,20 @@ describe('QaapCodexAgUiStreamEmitter', () => {
         expect(events.some(event => event.type === 'TOOL_CALL_END' && event.toolCallId === 'item_34')).to.equal(true);
     });
 
+    it('names an MCP call mcp__<server>__<tool> and passes its result and error to TOOL_CALL events', () => {
+        const emitter = new QaapCodexAgUiStreamEmitter();
+        const events = emitter.push([
+            '{"type":"item.started","item":{"id":"item_3","type":"mcp_tool_call","server":"echo","tool":"echo_it","arguments":{"text":"hola"},"result":null,"error":null,"status":"in_progress"}}',
+            '{"type":"item.completed","item":{"id":"item_3","type":"mcp_tool_call","server":"echo","tool":"echo_it","arguments":{"text":"hola"},"result":{"content":[{"type":"text","text":"{\\"echoed\\":\\"hola\\"}"}],"structured_content":null},"error":null,"status":"completed"}}',
+            '{"type":"item.completed","item":{"id":"item_4","type":"mcp_tool_call","server":"echo","tool":"echo_it","arguments":{"text":"hola"},"result":null,"error":{"message":"tool failed"},"status":"failed"}}',
+        ].join('\n') + '\n');
+        expect(events.some(event => event.type === 'TOOL_CALL_START' && event.toolCallId === 'item_3' && event.toolCallName === 'mcp__echo__echo_it')).to.equal(true);
+        expect(events.some(event => event.type === 'TOOL_CALL_ARGS' && event.toolCallId === 'item_3' && event.delta === '{"text":"hola"}')).to.equal(true);
+        expect(events.some(event => event.type === 'TOOL_CALL_RESULT' && event.toolCallId === 'item_3' && event.result === '{"echoed":"hola"}')).to.equal(true);
+        expect(events.some(event => event.type === 'TOOL_CALL_START' && event.toolCallId === 'item_4' && event.toolCallName === 'mcp__echo__echo_it')).to.equal(true);
+        expect(events.some(event => event.type === 'TOOL_CALL_RESULT' && event.toolCallId === 'item_4' && event.result === 'tool failed')).to.equal(true);
+    });
+
     it('maps codex msg.text stream chunks to TEXT_MESSAGE events', () => {
         const emitter = new QaapCodexAgUiStreamEmitter();
         const events = emitter.push('{"type":"message","msg":{"type":"text","content":"Hi"}}\n');

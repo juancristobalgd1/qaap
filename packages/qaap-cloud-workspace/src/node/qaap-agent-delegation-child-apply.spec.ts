@@ -154,6 +154,19 @@ describe('QaapAgentDelegationService.childApply (real git)', function (): void {
         expect(store.conversations.get(childId)!.delegation?.appliedAt).to.be.a('number');
     });
 
+    it('records the landed commit as appliedHeadSha and pins it under refs/qaap/delegation so git keeps it', async () => {
+        finishChild(() => {
+            write(path.join(childDir, 'new.txt'), 'pinned\n');
+        });
+
+        const response = await service.childApply(CTX, { childId });
+
+        expect(response.ok).to.equal(true);
+        const childHead = git(childDir, ['rev-parse', 'HEAD']);
+        expect(store.conversations.get(childId)!.delegation?.appliedHeadSha).to.equal(childHead);
+        expect(git(parentDir, ['rev-parse', '--verify', `refs/qaap/delegation/${childId}`])).to.equal(childHead);
+    });
+
     it('leaves conflict markers in the file and reports the conflicted paths when the parent has the same lines staged', async () => {
         finishChild(() => write(path.join(childDir, 'a.txt'), 'one\nTWO-child\nthree\n'));
         write(path.join(parentDir, 'a.txt'), 'one\nTWO-parent\nthree\n');

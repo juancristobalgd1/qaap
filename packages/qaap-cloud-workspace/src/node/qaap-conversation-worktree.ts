@@ -614,6 +614,11 @@ export class QaapConversationWorktreeService {
         readonly branch: string;
         readonly baseCwd: string;
         readonly ownerLogin?: string;
+        /**
+         * Commit the branch is cut from when neither the local branch nor `origin/<branch>` exists any more (for example a
+         * worktree whose branch was deleted after its change was applied). Must be a full or abbreviated-to-40+ commit id.
+         */
+        readonly startPoint?: string;
     }): Promise<'exists' | 'restored' | 'unavailable'> {
         const key = path.resolve(input.worktreePath ?? '');
         const existing = this.pendingRestores.get(key);
@@ -634,6 +639,7 @@ export class QaapConversationWorktreeService {
         readonly branch: string;
         readonly baseCwd: string;
         readonly ownerLogin?: string;
+        readonly startPoint?: string;
     }): Promise<'exists' | 'restored' | 'unavailable'> {
         try {
             const worktreePath = path.resolve(input.worktreePath ?? '');
@@ -666,14 +672,19 @@ export class QaapConversationWorktreeService {
                 ? ''
                 : (await this.git(baseCwd, ['rev-parse', '--verify', '--quiet', '--end-of-options', `refs/remotes/origin/${branch}^{commit}`])
                     .catch(() => '')).trim();
-            if (!localHead && !remoteHead) {
+            // Without the branch anywhere, the caller's start point (a commit it pinned) recreates it; a start point that is
+            // not a commit of this repository, or none at all, leaves nothing to restore from.
+            const startPoint = !localHead && !remoteHead ? await this.verifiedStartPoint(baseCwd, input.startPoint) : undefined;
+            if (!localHead && !remoteHead && !startPoint) {
                 return 'unavailable';
             }
             this.tenantSpawn.provisionTenantDir(baseCwd, path.dirname(worktreePath));
             if (localHead) {
                 await this.mutatingGit(baseCwd, ['worktree', 'add', '--', worktreePath, branch]);
-            } else {
+            } else if (remoteHead) {
                 await this.mutatingGit(baseCwd, ['worktree', 'add', '-b', branch, '--', worktreePath, `refs/remotes/origin/${branch}`]);
+            } else {
+                await this.mutatingGit(baseCwd, ['worktree', 'add', '-b', branch, '--', worktreePath, startPoint!]);
             }
             if (input.ownerLogin?.trim()) {
                 this.worktreeRegistry?.register(input.ownerLogin.trim(), baseCwd, worktreePath);
@@ -683,6 +694,19 @@ export class QaapConversationWorktreeService {
             console.warn(`[qaap-worktree] restore failed for ${input.worktreePath} (${input.branch}): ${this.errorMessage(error)}`);
             return 'unavailable';
         }
+    }
+
+    /**
+     * The `startPoint` of a restore when it is a commit id of `baseCwd`'s repository, else undefined. The shape is checked
+     * before git sees it, and `--end-of-options` keeps a value that starts with `-` out of option parsing.
+     */
+    protected async verifiedStartPoint(baseCwd: string, startPoint: string | undefined): Promise<string | undefined> {
+        if (!startPoint || !/^[0-9a-f]{40}([0-9a-f]{24})?$/i.test(startPoint)) {
+            return undefined;
+        }
+        const sha = (await this.git(baseCwd, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${startPoint}^{commit}`])
+            .catch(() => '')).trim();
+        return sha ? startPoint : undefined;
     }
 
     /**

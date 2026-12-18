@@ -6,7 +6,7 @@
 import { inject, injectable, optional, postConstruct } from '@theia/core/shared/inversify';
 import type { QaapAgentAttachmentRef } from '@theia/qaap-shared-core/lib/common/qaap-agent-attachment-contract';
 import { QaapBackgroundWorkGate } from '@theia/qaap-shared-core/lib/node/qaap-background-work-gate';
-import { randomBytes } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import type {
@@ -48,6 +48,8 @@ import {
     type QaapDelegationTotals,
     type QaapTaskCancelRequest,
     type QaapTaskCancelResponse,
+    type QaapTaskSendRequest,
+    type QaapTaskSendResponse,
     type QaapTaskStatusRequest,
     type QaapTaskStatusResponse,
     type QaapTaskWaitRequest,
@@ -57,6 +59,7 @@ import {
 import { sumQaapTurnUsage, type QaapTurnUsage } from '../common/qaap-turn-usage';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import type { QaapGoalLoopTurnOutcome, QaapGoalLoopTurnSettlement } from './qaap-agent-conversation-store-constants';
+import { QaapAgentTerminalService } from './qaap-agent-terminal-service';
 import { QaapConversationWorktreeService } from './qaap-conversation-worktree';
 import { QaapNeutralGit } from './qaap-neutral-git';
 import { resolveQaapRuntimeHarnessCapabilities } from './harness/acp/qaap-acp-bridge-launch';
@@ -64,6 +67,13 @@ import { sweepStaleQaapDelegationMcpConfigs } from './qaap-agent-delegation-laun
 
 /** Runs the message as a raw shell command with no model and no tool gate: never a delegation target. */
 const SHELL_AGENT_ID = 'shell';
+
+/** Read-only reminder for a readonly child; the first turn and a follow-up both carry it. */
+const READONLY_CHILD_REMINDER = 'You may read the workspace but must not change it.';
+
+/** Note returned when a re-sent delegation is answered with the child the previous process made. */
+const RESTART_DEDUPE_NOTE = 'This task was already delegated before the server restarted; this is the same child (it keeps running). '
+    + 'Wait for it with qaaq_task_wait instead of delegating again.';
 
 /** Coarse re-check of a blocked wait, on top of the store events it reacts to. */
 const WAIT_SAFETY_RECHECK_MS = 5_000;
@@ -151,6 +161,15 @@ export class QaapAgentDelegationService {
 
     @inject(QaapConversationWorktreeService) @optional()
     protected readonly worktrees: QaapConversationWorktreeService | undefined;
+
+    /** Terminals a child's agent opened are closed with the child (stop, discard, retire). */
+    @inject(QaapAgentTerminalService) @optional()
+    protected readonly agentTerminals: QaapAgentTerminalService | undefined;
+
+    /** When this process started. A child created before it was made by a previous process (see {@link findChildFromBeforeRestart}). */
+    protected readonly bootAt = Date.now();
+    /** Children already handed back to a re-sent delegation after a restart: each is returned at most once. */
+    protected readonly reusedAfterRestart = new Set<string>();
 
     /** Children being created, per parent; they hold a concurrency slot while the worktree is made. */
     protected readonly inFlight = new Map<string, number>();
@@ -263,6 +282,13 @@ export class QaapAgentDelegationService {
         }
         if (isolation === 'worktree' && !this.worktrees) {
             throw new QaapAgentDelegationError('internal', 'Git worktrees are not available on this server, so a "worktree" child cannot start.');
+        }
+        // A backend restart resumes the parent turn, and the resumed agent may send the same tasks again: hand back the
+        // child the previous process already made instead of a duplicate.
+        const beforeRestart = this.findChildFromBeforeRestart(ctx, parent, agentId, isolation, request.prompt);
+        if (beforeRestart) {
+            this.reusedAfterRestart.add(beforeRestart.id);
+            return { child: this.statusOf(beforeRestart), note: RESTART_DEDUPE_NOTE };
         }
         if (this.turnChildrenOf(ctx, parent).length + this.inFlightCount(parent.id) >= QAAP_AGENT_DELEGATION_MAX_CHILDREN_PER_TURN) {
             throw new QaapAgentDelegationError('limit-reached', `This turn already created ${QAAP_AGENT_DELEGATION_MAX_CHILDREN_PER_TURN} children.`);
@@ -440,6 +466,89 @@ export class QaapAgentDelegationService {
     }
 
     /**
+     * `qaaq_task_send`: continues a finished child with a new instruction. The child keeps its conversation (and, for a
+     * `worktree` child, its worktree: restored at the same path and branch when it was collected). The follow-up waits in
+     * the queue like a first message does, so the concurrency cap holds.
+     */
+    async send(ctx: QaapDelegationCallerContext, request: QaapTaskSendRequest): Promise<QaapTaskSendResponse> {
+        const parent = this.requireParent(ctx);
+        const child = this.requireChild(ctx, parent.id, request.childId);
+        const delegation = child.delegation;
+        if (ctx.readOnlyTurn && delegation?.isolation === 'worktree') {
+            throw new QaapAgentDelegationError('forbidden', 'This turn is read-only (plan mode): it may only continue "readonly" children.');
+        }
+        if (!this.isTerminal(child)) {
+            throw new QaapAgentDelegationError('invalid-request', 'The child is still running. Wait for it, or cancel it first, then send it a follow-up.');
+        }
+        if (delegation?.discardedAt !== undefined) {
+            throw new QaapAgentDelegationError('invalid-request', 'The child was discarded and cannot be continued: delegate a new one.');
+        }
+        // Counted like a delegation, unless the child already belongs to this turn.
+        const turnChildren = this.turnChildrenOf(ctx, parent);
+        if (!turnChildren.some(candidate => candidate.id === child.id)
+            && turnChildren.length + this.inFlightCount(parent.id) >= QAAP_AGENT_DELEGATION_MAX_CHILDREN_PER_TURN) {
+            throw new QaapAgentDelegationError('limit-reached', `This turn already created ${QAAP_AGENT_DELEGATION_MAX_CHILDREN_PER_TURN} children.`);
+        }
+        if (delegation?.isolation === 'worktree') {
+            await this.restoreChildWorktree(parent, child);
+        }
+        const armed = delegation?.appliedAt !== undefined || delegation?.applyConflictAt !== undefined;
+        const rootTurnId = this.rootTurnOf(parent, ctx.parentTurnId);
+        // After an apply, the next apply must only bring what the child did since: its base is the head that was applied.
+        const baseSha = armed ? delegation?.appliedHeadSha ?? delegation?.baseSha : delegation?.baseSha;
+        this.patchChild(child.id, {
+            ...(ctx.parentTurnId ? { parentTurnId: ctx.parentTurnId } : {}),
+            ...(rootTurnId ? { rootTurnId } : {}),
+            ...(baseSha ? { baseSha } : {}),
+            appliedAt: undefined,
+            applyConflictAt: undefined,
+            appliedHeadSha: undefined,
+            worktreeCollectedAt: undefined,
+            deliveredAt: undefined,
+            cancelRequested: undefined,
+            startFailure: undefined,
+            pendingPrompt: this.followUpPrompt(request.prompt, delegation?.isolation ?? 'worktree'),
+        });
+        this.drain(parent.id);
+        this.notifyWaiters();
+        return { child: this.statusOf(this.requireConversation(child.id)) };
+    }
+
+    /**
+     * Brings a `worktree` child's worktree back at its path and branch when it was collected or its directory is gone.
+     * The branch is recreated from the commit that was applied when neither the branch nor its remote copy exists.
+     */
+    protected async restoreChildWorktree(parent: QaapAgentConversation, child: QaapAgentConversation): Promise<void> {
+        const branch = child.worktreeBranch;
+        if (!this.worktrees || !branch) {
+            throw new QaapAgentDelegationError('internal', 'The child\'s worktree is not available on this server, so the child cannot be continued.');
+        }
+        if (child.delegation?.worktreeCollectedAt === undefined && fs.existsSync(child.cwd)) {
+            return;
+        }
+        const state = await this.worktrees.restoreWorktree({
+            worktreePath: child.cwd,
+            branch,
+            baseCwd: child.parallelBaseCwd ?? parent.cwd,
+            ownerLogin: parent.ownerLogin,
+            ...(child.delegation?.appliedHeadSha ? { startPoint: child.delegation.appliedHeadSha } : {}),
+        });
+        if (state === 'unavailable') {
+            throw new QaapAgentDelegationError('internal', 'The child\'s worktree could not be restored, so the child cannot be continued.');
+        }
+    }
+
+    /** The first message of a continued child: a header that says it keeps its context, then the parent's instruction. */
+    protected followUpPrompt(prompt: string, isolation: QaapDelegationIsolation): string {
+        return [
+            '[qaaq] Follow-up from the parent agent. You keep your previous work and context in this workspace.',
+            '',
+            prompt,
+            ...(isolation === 'readonly' ? ['', READONLY_CHILD_REMINDER] : []),
+        ].join('\n');
+    }
+
+    /**
      * `qaaq_child_apply`: brings a finished `worktree` child's change into the parent's workspace.
      * - `apply` commits the child's work on its own branch, then 3-way applies its diff onto the parent's
      *   tree without committing in the parent. Git stages what it applies; a conflict leaves markers.
@@ -451,6 +560,9 @@ export class QaapAgentDelegationService {
         const child = this.requireChild(ctx, parent.id, request.childId);
         if (ctx.readOnlyTurn) {
             return applyRefusal('read-only-parent', 'This turn is read-only (plan mode): it cannot bring changes into the workspace.');
+        }
+        if (request.mode === 'discard') {
+            return this.discardChild(parent, child);
         }
         const baseSha = child.delegation?.baseSha;
         if (child.delegation?.isolation !== 'worktree' || !child.worktreeBranch || !baseSha) {
@@ -482,13 +594,16 @@ export class QaapAgentDelegationService {
                 if (current) {
                     return current;
                 }
+                const landed: QaapChildHeadRecord = {};
                 const result = mode === 'merge'
-                    ? await this.mergeChild(parent, child, { branch, baseSha })
-                    : await this.applyChild(parent, child, { branch, baseSha });
+                    ? await this.mergeChild(parent, child, { branch, baseSha }, landed)
+                    : await this.applyChild(parent, child, { branch, baseSha }, landed);
                 if (result.ok) {
-                    this.patchChild(child.id, { appliedAt: Date.now() });
+                    await this.pinAppliedHead(parent, child.id, landed.headSha);
+                    this.patchChild(child.id, { appliedAt: Date.now(), ...(landed.headSha ? { appliedHeadSha: landed.headSha } : {}) });
                 } else if (result.reason === 'conflict' && mode === 'apply') {
-                    this.patchChild(child.id, { applyConflictAt: Date.now() });
+                    await this.pinAppliedHead(parent, child.id, landed.headSha);
+                    this.patchChild(child.id, { applyConflictAt: Date.now(), ...(landed.headSha ? { appliedHeadSha: landed.headSha } : {}) });
                 }
                 return result;
             });
@@ -498,8 +613,52 @@ export class QaapAgentDelegationService {
         return response;
     }
 
+    /**
+     * `discard`: removes a `worktree` child's worktree and branch, and its pinned head, without bringing anything in. Allowed
+     * for any finished child, applied or not; the child can no longer be continued. Its terminals are closed first.
+     */
+    protected async discardChild(parent: QaapAgentConversation, child: QaapAgentConversation): Promise<QaapChildApplyResponse> {
+        const delegation = child.delegation;
+        const branch = child.worktreeBranch;
+        if (delegation?.isolation !== 'worktree' || !branch) {
+            return applyRefusal('readonly-child', 'This child works read-only, so it has no worktree to discard.');
+        }
+        if (delegation.discardedAt !== undefined) {
+            return applyRefusal('discarded', 'This child was already discarded.');
+        }
+        if (!isQaapDelegatedChildTerminal(this.viewOf(child).state)) {
+            return applyRefusal('not-terminal', 'The child has not finished yet. Cancel it or wait for it, then discard it.');
+        }
+        const worktrees = this.worktrees;
+        if (!worktrees) {
+            return applyRefusal('failed', 'Git worktrees are not available on this server, so the worktree cannot be discarded.');
+        }
+        try {
+            return await this.store.runSerializedGit(parent.cwd, async (): Promise<QaapChildApplyResponse> => {
+                if (this.requireConversation(child.id).delegation?.discardedAt !== undefined) {
+                    return applyRefusal('discarded', 'This child was already discarded.');
+                }
+                await this.closeChildTerminals(child.id);
+                const removed = await worktrees.removeForDeletedConversation({
+                    worktreePath: child.cwd, branch, baseCwd: child.parallelBaseCwd ?? parent.cwd,
+                });
+                if (!removed) {
+                    return applyRefusal('failed', 'The child\'s worktree could not be removed, so nothing was discarded.');
+                }
+                await this.unpinAppliedHead(parent.cwd, child.id);
+                this.patchChild(child.id, { discardedAt: Date.now(), worktreeCollectedAt: Date.now() });
+                return { ok: true, mode: 'discard', files: [], conflicts: [] };
+            });
+        } catch (error) {
+            return applyRefusal('failed', `Could not discard the child: ${this.describe(error)}`);
+        }
+    }
+
     /** The `already-applied` refusal when the child's change was applied (or applied with conflicts), else undefined. */
     protected alreadyAppliedRefusal(child: QaapAgentConversation): QaapChildApplyResponse | undefined {
+        if (child.delegation?.discardedAt !== undefined) {
+            return applyRefusal('discarded', 'This child was discarded: its worktree and branch were removed.');
+        }
         if (child.delegation?.appliedAt === undefined && child.delegation?.applyConflictAt === undefined) {
             return undefined;
         }
@@ -519,8 +678,9 @@ export class QaapAgentDelegationService {
      * kept either way. The throwaway index is removed afterwards. The patch travels as the exact bytes
      * `git diff --binary` wrote, never decoded, so text in a non-UTF-8 encoding reaches the parent byte for byte.
      */
-    protected async applyChild(parent: QaapAgentConversation, child: QaapAgentConversation, change: QaapChildChange): Promise<QaapChildApplyResponse> {
+    protected async applyChild(parent: QaapAgentConversation, child: QaapAgentConversation, change: QaapChildChange, landed: QaapChildHeadRecord): Promise<QaapChildApplyResponse> {
         const { headSha, files } = await this.commitChildChange(parent, child, change);
+        landed.headSha = headSha;
         if (!files.length) {
             return applyRefusal('no-changes', 'The child changed no files, so there is nothing to apply.');
         }
@@ -691,7 +851,7 @@ export class QaapAgentDelegationService {
     }
 
     /** `merge`: a `--no-ff` merge of the child's branch, refused unless the parent's tree is clean. */
-    protected async mergeChild(parent: QaapAgentConversation, child: QaapAgentConversation, change: QaapChildChange): Promise<QaapChildApplyResponse> {
+    protected async mergeChild(parent: QaapAgentConversation, child: QaapAgentConversation, change: QaapChildChange, landed: QaapChildHeadRecord): Promise<QaapChildApplyResponse> {
         if (!this.worktrees) {
             return applyRefusal('failed', 'Git worktrees are not available on this server, so a merge cannot run.');
         }
@@ -700,7 +860,8 @@ export class QaapAgentDelegationService {
         if ((await this.gitOrThrow(parent.cwd, ['status', '--porcelain', '--ignore-submodules=all'])).trim()) {
             return applyRefusal('dirty-parent', 'The parent has uncommitted changes. Commit or stash them, then merge the child.');
         }
-        const { files } = await this.commitChildChange(parent, child, change);
+        const { headSha, files } = await this.commitChildChange(parent, child, change);
+        landed.headSha = headSha;
         if (!files.length) {
             return applyRefusal('no-changes', 'The child changed no files, so there is nothing to merge.');
         }
@@ -849,6 +1010,7 @@ export class QaapAgentDelegationService {
             isolation,
             depth: 1,
             ...(baseSha ? { baseSha } : {}),
+            promptDigest: sha256Hex(request.prompt),
         };
         const common: QaapCreateAgentConversationRequest = {
             cwd,
@@ -985,6 +1147,41 @@ export class QaapAgentDelegationService {
         this.patchChild(child.id, { pendingPrompt: undefined, pendingAttachments: undefined, cancelRequested: true, deliveredAt: child.delegation?.deliveredAt ?? Date.now() });
         if (!wasQueued && this.lastUserMessageId(child)) {
             this.store.cancel(child.id);
+        }
+        // A process the child's agent started in a terminal must not outlive the child.
+        void this.closeChildTerminals(child.id);
+    }
+
+    /**
+     * Closes the live terminals the child's agent opened. Best effort: a failure is logged, never thrown, so the
+     * stop, discard or retirement that asked for it goes on.
+     */
+    protected async closeChildTerminals(childId: string): Promise<void> {
+        try {
+            await this.agentTerminals?.closeConversationTerminals(childId);
+        } catch (error) {
+            console.warn(`[qaap-agent-delegation] could not close the terminals of ${childId}:`, this.describe(error));
+        }
+    }
+
+    /** Pins a landed child commit in the parent's repository, so git keeps it after the child's branch is deleted. Best effort. */
+    protected async pinAppliedHead(parent: QaapAgentConversation, childId: string, headSha: string | undefined): Promise<void> {
+        if (!headSha) {
+            return;
+        }
+        try {
+            await this.gitOrThrow(parent.cwd, ['update-ref', delegationRef(childId), headSha]);
+        } catch (error) {
+            console.warn(`[qaap-agent-delegation] could not pin the applied commit of ${childId}:`, this.describe(error));
+        }
+    }
+
+    /** Drops the pin of a child's landed commit. Best effort: a missing ref is fine. */
+    protected async unpinAppliedHead(repoCwd: string, childId: string): Promise<void> {
+        try {
+            await this.gitOrThrow(repoCwd, ['update-ref', '-d', delegationRef(childId)]);
+        } catch {
+            // Nothing pinned, or the repository is gone: nothing to drop.
         }
     }
 
@@ -1144,6 +1341,7 @@ export class QaapAgentDelegationService {
             if (delegation?.appliedAt === undefined || delegation.worktreeCollectedAt !== undefined || !child.worktreeBranch || !this.isTerminal(child)) {
                 continue;
             }
+            await this.closeChildTerminals(child.id);
             const removed = await this.worktrees.removeForDeletedConversation({
                 worktreePath: child.cwd, branch: child.worktreeBranch, baseCwd: child.parallelBaseCwd ?? parent.cwd,
             });
@@ -1171,6 +1369,11 @@ export class QaapAgentDelegationService {
 
     protected async collectRetiredChild(child: QaapAgentConversation): Promise<void> {
         const delegation = child.delegation;
+        await this.closeChildTerminals(child.id);
+        // A retired parent cannot send to its children any more, so the pin of the landed commit is no longer needed.
+        if (child.parallelBaseCwd) {
+            await this.unpinAppliedHead(child.parallelBaseCwd, child.id);
+        }
         if (!this.worktrees || !delegation || delegation.worktreeCollectedAt !== undefined || !child.worktreeBranch || !child.parallelBaseCwd) {
             return;
         }
@@ -1318,6 +1521,10 @@ export class QaapAgentDelegationService {
         const userMessageId = this.lastUserMessageId(conv);
         if (delegation?.cancelRequested) {
             return { state: 'cancelled' };
+        }
+        // A continued child (qaaq_task_send) has messages of its earlier turns, yet its follow-up may still wait for a slot.
+        if (delegation?.pendingPrompt !== undefined) {
+            return { state: 'queued' };
         }
         if (!userMessageId) {
             if (delegation?.startFailure) {
@@ -1722,10 +1929,38 @@ export class QaapAgentDelegationService {
             '---',
             'You are a delegated agent working on one subtask for another agent, which will read your final message.',
             isolation === 'readonly'
-                ? 'You may read the workspace but must not change it.'
+                ? READONLY_CHILD_REMINDER
                 : 'You work in your own git worktree. Do only this subtask; leave your changes uncommitted.',
             'End with a concise summary: what you did, the files you changed, and anything left open.',
         ].join('\n');
+    }
+
+    /**
+     * The child this same parent turn delegated before the server restarted, when the resumed agent sends the same task
+     * again: same root turn, harness, isolation and prompt (by digest, or by the first message for children made before
+     * digests were recorded), created by an earlier process (`createdAt` before {@link bootAt}), not discarded and not
+     * handed back already. An identical second delegate within one process life is a new child, so this returns undefined.
+     */
+    protected findChildFromBeforeRestart(ctx: QaapDelegationCallerContext, parent: QaapAgentConversation, agentId: string,
+        isolation: QaapDelegationIsolation, prompt: string): QaapAgentConversation | undefined {
+        const root = this.rootTurnOf(parent, ctx.parentTurnId);
+        if (!root) {
+            return undefined;
+        }
+        const digest = sha256Hex(prompt);
+        const firstMessage = this.childPrompt(prompt, isolation);
+        return this.childrenOf(parent.id).find(child => {
+            const delegation = child.delegation;
+            if (!delegation || this.reusedAfterRestart.has(child.id) || delegation.discardedAt !== undefined
+                || (delegation.rootTurnId ?? delegation.parentTurnId) !== root || child.agentId !== agentId
+                || delegation.isolation !== isolation || child.createdAt >= this.bootAt) {
+                return false;
+            }
+            if (delegation.promptDigest !== undefined) {
+                return delegation.promptDigest === digest;
+            }
+            return (child.messages.find(message => message.role === 'user')?.content ?? delegation.pendingPrompt) === firstMessage;
+        });
     }
 
     protected titleFromPrompt(prompt: string): string {
@@ -1741,6 +1976,20 @@ export class QaapAgentDelegationService {
 
 function isConversation(conv: QaapAgentConversation | undefined): conv is QaapAgentConversation {
     return conv !== undefined;
+}
+
+/** What a landed apply/merge recorded: the child commit it brought in (the head the child's branch ended on). */
+interface QaapChildHeadRecord {
+    headSha?: string;
+}
+
+/** Ref that pins a child's landed commit in the parent's repository. */
+function delegationRef(childId: string): string {
+    return `refs/qaap/delegation/${childId}`;
+}
+
+function sha256Hex(text: string): string {
+    return createHash('sha256').update(text).digest('hex');
 }
 
 /** The child's branch and the commit its worktree was cut from; the only git inputs `childApply` takes from the child. */

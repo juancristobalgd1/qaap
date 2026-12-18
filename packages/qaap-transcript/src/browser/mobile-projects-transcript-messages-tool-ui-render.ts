@@ -39,7 +39,7 @@ import {
     listTranscriptDelegationCalls,
     openTranscriptDelegationChild,
 } from './qaap-transcript-delegation-ui';
-import { resolveTranscriptDelegationToolKind } from '../common/qaap-transcript-delegation-core';
+import { isTranscriptDelegationChildChipKind, resolveTranscriptDelegationToolKind } from '../common/qaap-transcript-delegation-core';
 
 export function renderTranscriptRichContentExtracted(ctx: MobileProjectsTranscriptMessagesToolUiContext, host: HTMLElement,
         content: string,
@@ -689,7 +689,7 @@ export function createTranscriptSegmentDetailsExtracted(ctx: MobileProjectsTrans
                     open: !segment.finished || payload.sites.length > 0,
                 });
             }
-            if (resolveTranscriptDelegationToolKind(segment.name) === 'delegate') {
+            if (isTranscriptDelegationChildChipKind(resolveTranscriptDelegationToolKind(segment.name))) {
                 const conversation = ctx.host.transcriptLastConv;
                 const threadStore = ctx.host.conversations?.threadStore;
                 const delegationCard = createTranscriptDelegationToolCard(document, segment, {

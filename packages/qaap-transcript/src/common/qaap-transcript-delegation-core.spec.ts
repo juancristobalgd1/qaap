@@ -9,6 +9,7 @@ import {
     countTranscriptDelegationWaitChildIds,
     formatTranscriptDelegationCost,
     formatTranscriptDelegationTokens,
+    isTranscriptDelegationChildChipKind,
     parseTranscriptDelegationChildren,
     resolveTranscriptDelegationChipState,
     resolveTranscriptDelegationTotals,
@@ -36,6 +37,8 @@ describe('qaap-transcript-delegation-core', () => {
             expect(resolveTranscriptDelegationToolKind('qaaq_task_status')).to.equal('status');
             expect(resolveTranscriptDelegationToolKind('mcp__qaaq__qaaq_task_cancel')).to.equal('cancel');
             expect(resolveTranscriptDelegationToolKind('mcp__qaaq__qaaq_child_apply')).to.equal('childApply');
+            expect(resolveTranscriptDelegationToolKind('mcp__qaaq__qaaq_task_send')).to.equal('send');
+            expect(resolveTranscriptDelegationToolKind('qaaq_0123456789abcdef_qaaq_task_send')).to.equal('send');
             // Per-task server names (every task gets its own nonce), as Claude/Codex and OpenCode spell them.
             expect(resolveTranscriptDelegationToolKind('mcp__qaaq_0123456789abcdef__qaaq_delegate')).to.equal('delegate');
             expect(resolveTranscriptDelegationToolKind('qaaq_0123456789abcdef_qaaq_task_wait')).to.equal('wait');
@@ -46,6 +49,23 @@ describe('qaap-transcript-delegation-core', () => {
             expect(resolveTranscriptDelegationToolKind('mcp__other__qaaq_delegate')).to.equal(undefined);
             expect(resolveTranscriptDelegationToolKind('mcp__qaaq__qaaq_unknown')).to.equal(undefined);
             expect(resolveTranscriptDelegationToolKind(undefined)).to.equal(undefined);
+        });
+    });
+
+    describe('Codex delegation calls', () => {
+        it('turns a Codex mcp__qaaq_<nonce>__qaaq_delegate segment with its result into a child chip', () => {
+            const calls = [{
+                toolUseId: 'item_3',
+                name: 'mcp__qaaq_0123456789abcdef__qaaq_delegate',
+                args: '{"title":"Task c1"}',
+                result: delegateResult('c1', 'running'),
+            }];
+            const kind = resolveTranscriptDelegationToolKind(calls[0].name);
+            expect(kind).to.equal('delegate');
+            expect(isTranscriptDelegationChildChipKind(kind)).to.equal(true);
+            expect(collectTranscriptDelegationChildren(calls).get('c1')).to.deep.include({
+                childId: 'c1', title: 'Task c1', state: 'running', agent: 'claude', model: 'sonnet',
+            });
         });
     });
 
@@ -66,6 +86,14 @@ describe('qaap-transcript-delegation-core', () => {
             }));
             expect(parsed.costUsd).to.equal(undefined);
             expect(parsed.inputTokens).to.equal(500);
+        });
+
+        it('reads the child of a send result, which has the same shape as a delegate result', () => {
+            const [parsed] = parseTranscriptDelegationChildren('send', delegateResult('c1', 'running', {
+                inputTokens: 40, outputTokens: 10, costUsd: 0.02, source: 'reported',
+            }));
+            expect(parsed).to.deep.include({ childId: 'c1', state: 'running', costUsd: 0.02, inputTokens: 40, outputTokens: 10 });
+            expect(parseTranscriptDelegationChildren('send', '{not json')).to.deep.equal([]);
         });
 
         it('reads status children and both finished and pending of a wait', () => {
@@ -96,6 +124,14 @@ describe('qaap-transcript-delegation-core', () => {
                 { toolUseId: 't3', name: 'mcp__qaaq__qaaq_task_status', result: JSON.stringify({ children: [{ childId: 'c1', state: 'completed' }] }) },
             ]);
             expect(byId.get('c1')).to.deep.include({ state: 'completed', costUsd: 0.3, inputTokens: 10, outputTokens: 5 });
+        });
+
+        it('lets a continued child (qaaq_task_send) update the chip state of its delegate', () => {
+            const byId = collectTranscriptDelegationChildren([
+                { toolUseId: 't1', name: 'mcp__qaaq__qaaq_delegate', result: delegateResult('c1', 'completed') },
+                { toolUseId: 't2', name: 'mcp__qaaq__qaaq_task_send', result: delegateResult('c1', 'running') },
+            ]);
+            expect(byId.get('c1')).to.deep.include({ state: 'running' });
         });
 
         it('ignores calls that are not delegation', () => {
@@ -162,6 +198,7 @@ describe('qaap-transcript-delegation-core', () => {
         });
 
         it('labels apply and the other delegation tools, and nothing else', () => {
+            expect(resolveTranscriptDelegationToolLabel('send')).to.deep.include({ defaultText: 'Continued a helper' });
             expect(resolveTranscriptDelegationToolLabel('childApply')).to.deep.include({ defaultText: 'Applied helper changes' });
             expect(resolveTranscriptDelegationToolLabel('cancel')).to.deep.include({ defaultText: 'Cancelled a helper' });
             expect(resolveTranscriptDelegationToolLabel('status')).to.deep.include({ defaultText: 'Checking helpers' });

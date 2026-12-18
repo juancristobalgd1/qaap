@@ -17,6 +17,7 @@ import {
 
 const DELEGATE = 'mcp__qaaq__qaaq_delegate';
 const STATUS = 'mcp__qaaq__qaaq_task_status';
+const SEND = 'mcp__qaaq__qaaq_task_send';
 
 function delegateCall(toolUseId: string, childId: string, state = 'running', usage?: Record<string, unknown>): TranscriptDelegationToolCall {
     return {
@@ -83,6 +84,19 @@ describe('qaap-transcript-delegation-ui', () => {
             const card = createTranscriptDelegationToolCard(document, delegated, { calls: [delegated, later] })!;
             expect(chips(card)[0].textContent).to.contain('Needs input');
             expect(chips(card)[0].textContent).to.contain('$0.50');
+        });
+
+        it('renders a chip for a continued child under qaaq_task_send, like qaaq_delegate', () => {
+            const sent: TranscriptDelegationToolCall = {
+                toolUseId: 't3',
+                name: SEND,
+                args: '{"childId":"c1","prompt":"fix it"}',
+                result: JSON.stringify({ child: { childId: 'c1', title: 'Helper c1', state: 'running', isolation: 'worktree' } }),
+            };
+            const card = createTranscriptDelegationToolCard(document, sent, { calls: [sent] })!;
+            expect(chips(card)).to.have.length(1);
+            expect(chips(card)[0].dataset.childId).to.equal('c1');
+            expect(chips(card)[0].textContent).to.contain('Running');
         });
 
         it('returns nothing while the call has no result, or for a non-delegation tool', () => {
