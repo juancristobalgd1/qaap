@@ -1407,7 +1407,11 @@ export class QaapDiffReviewWidget extends ReactWidget {
         if (this.runningBulkAction || !this.bulkActionsEnabled || this.files.length === 0 || !this.rootFsPath) {
             return;
         }
-        // Captured now: the view may be re-pointed at another conversation while the commit runs.
+        // One snapshot for the whole workflow: the shared view may be re-pointed at another conversation (another
+        // repository and baseline) while the message is generated or a dialog is open, and the commit, its baseline
+        // and the Commit card must all stay with the conversation the user started from.
+        const root = this.rootFsPath;
+        const baseCommit = this.activeBaseCommit();
         const conversationId = this.repositoryContext?.conversationId;
         const readiness = this.readCommitReadiness();
         if (readiness) {
@@ -1426,7 +1430,7 @@ export class QaapDiffReviewWidget extends ReactWidget {
         this.update();
         try {
             // The AI writes the commit message automatically from the diff (Cursor-agents style).
-            const generated = await this.commitMessageAi?.generate(this.rootFsPath);
+            const generated = await this.commitMessageAi?.generate(root);
             let message = generated?.message;
             // A plain commit without a message opens the git extension's own input, when it runs on this page.
             if (!message && (action !== 'commit' || !this.commandRegistry.getCommand(GIT_COMMIT))) {
@@ -1454,12 +1458,15 @@ export class QaapDiffReviewWidget extends ReactWidget {
                     return;
                 }
             }
-            const baseCommit = this.activeBaseCommit();
             if (action === 'commit' && !message && baseCommit) {
                 // Theia's stage-all would stage the uncommitted changes that were there before the task.
                 throw new Error(nls.localize('qaap/diff/commitNeedsMessage', 'Write a commit message to commit only this task\'s changes.'));
             }
             if (action === 'commit' && !message) {
+                if (this.rootFsPath !== root) {
+                    // The git extension commits the workspace repository: never stage another one than the one reviewed.
+                    return;
+                }
                 await this.commands.executeCommand(GIT_STAGE_ALL);
                 await this.commands.executeCommand(GIT_COMMIT);
             } else {
@@ -1468,7 +1475,7 @@ export class QaapDiffReviewWidget extends ReactWidget {
                     headers: { 'Content-Type': 'application/json' },
                     credentials: 'include',
                     body: JSON.stringify({
-                        root: this.rootFsPath,
+                        root,
                         action,
                         branchName,
                         message,
