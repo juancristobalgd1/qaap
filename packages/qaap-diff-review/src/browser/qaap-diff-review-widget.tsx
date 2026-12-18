@@ -159,6 +159,12 @@ export class QaapDiffReviewWidget extends ReactWidget {
     protected rootUri: string | undefined;
     protected rootFsPath: string | undefined;
     protected bulkActionsEnabled = true;
+    /**
+     * Files of the task diff that still have uncommitted changes; undefined while unknown (never blocks a commit).
+     * The task scope lists everything the task changed since its baseline, committed or not, so it alone cannot
+     * tell that there is nothing left to commit.
+     */
+    protected uncommittedTaskFileCount: number | undefined;
 
     protected files: QaapGitChangedFile[] = [];
     /** A file asked for (e.g. from the chat's changes card) before the list loaded; focused once it lands. */
@@ -461,6 +467,28 @@ export class QaapDiffReviewWidget extends ReactWidget {
         this.node.focus({ preventScroll: true });
     }
 
+    /** How many of the task's files still differ from HEAD (what a commit would take); undefined when unknown. */
+    protected async readUncommittedTaskFileCount(
+        root: string,
+        taskFiles: readonly QaapGitChangedFile[],
+        signal: AbortSignal,
+    ): Promise<number | undefined> {
+        if (taskFiles.length === 0) {
+            return 0;
+        }
+        try {
+            const response = await fetch(QaapDiffReviewScope.changesUrl(root, undefined), { credentials: 'include', signal });
+            if (!response.ok) {
+                return undefined;
+            }
+            const body = await response.json() as { files?: QaapGitChangedFile[] };
+            const uncommitted = new Set((body.files ?? []).flatMap(file => file.oldPath ? [file.path, file.oldPath] : [file.path]));
+            return taskFiles.filter(file => uncommitted.has(file.path) || (!!file.oldPath && uncommitted.has(file.oldPath))).length;
+        } catch {
+            return undefined;
+        }
+    }
+
     protected async refresh(): Promise<void> {
         const requestSerial = ++this.refreshRequestSerial;
         if (!this.repositoryContext) {
@@ -514,6 +542,12 @@ export class QaapDiffReviewWidget extends ReactWidget {
                 return;
             }
             this.files = body.files ?? [];
+            this.uncommittedTaskFileCount = baseCommit && !this.baselineFallback
+                ? await this.readUncommittedTaskFileCount(requestRoot, this.files, abort.signal)
+                : this.files.length;
+            if (requestSerial !== this.refreshRequestSerial || requestRoot !== this.rootFsPath) {
+                return;
+            }
             // A live task-scope read is the task's current total: the chat and Work Hub show this number too.
             const taskBaseCommit = QaapDiffReviewScope.baseCommit(this.activeScope(), this.repositoryContext?.baselineCommit, this.baselineFallback);
             if (taskBaseCommit) {
@@ -780,7 +814,7 @@ export class QaapDiffReviewWidget extends ReactWidget {
                     <div className='qaap-diff-review-note qaap-diff-review-readonly-hint'>
                         {nls.localize(
                             'qaap/diff/openProjectToApply',
-                            'Open this project in the workspace to accept or discard changes.',
+                            'Open this project in the workspace to discard or stage changes. You can commit them from here.',
                         )}
                     </div>
                 )}
@@ -1130,6 +1164,10 @@ export class QaapDiffReviewWidget extends ReactWidget {
         const readiness = this.readCommitReadiness();
         const checksBlockCommit = readiness?.blocksCommit === true;
         const bulkDisabled = !this.bulkActionsEnabled || this.runningBulkAction || count === 0 || checksBlockCommit;
+        // Committing goes through the backend with the reviewed repository's own path, so it does not need that
+        // repository to be the open workspace (the composer commits the same way). Discard and stage still do.
+        const commitDisabled = !this.rootFsPath || this.runningBulkAction || count === 0 || checksBlockCommit
+            || this.uncommittedTaskFileCount === 0;
         const staged = this.files.filter(file => file.staged).length;
         const filesLabel = count === 1
             ? nls.localize('qaap/diff/oneFile', '1 file')
@@ -1173,9 +1211,33 @@ export class QaapDiffReviewWidget extends ReactWidget {
                 )}
                 <span className='qaap-agent-changes-toolbar-spacer' />
                 {this.renderAgentBulkActions(bulkDisabled)}
-                {this.bulkActionsEnabled && this.renderAgentCommitControls(bulkDisabled)}
+                {this.renderAgentCommitControls(commitDisabled)}
             </div>
         );
+    }
+
+    /** Name of the reviewed repository folder, shown when it is not the open workspace. */
+    protected reviewedRepositoryName(): string | undefined {
+        return this.rootFsPath?.split(/[\\/]/).filter(Boolean).pop();
+    }
+
+    protected commitButtonLabel(): string {
+        if (this.uncommittedTaskFileCount === 0 && this.files.length > 0) {
+            return nls.localize('qaap/diff/allCommitted', 'All committed');
+        }
+        const repository = this.reviewedRepositoryName();
+        return !this.bulkActionsEnabled && repository
+            ? nls.localize('qaap/diff/commitToRepository', 'Commit to {0}', repository)
+            : nls.localize('qaap/mobileProjects/approveAndCommit', 'Approve & Commit');
+    }
+
+    protected commitButtonTitle(): string | undefined {
+        if (this.uncommittedTaskFileCount === 0 && this.files.length > 0) {
+            return nls.localize('qaap/diff/allCommittedHint', 'Every change of this task is already committed.');
+        }
+        return !this.bulkActionsEnabled && this.rootFsPath
+            ? nls.localize('qaap/diff/commitToRepositoryHint', 'Commits this task\'s changes in {0}, which is not the open workspace.', this.rootFsPath)
+            : undefined;
     }
 
     protected renderAgentCommitControls(disabled: boolean): React.ReactNode {
@@ -1186,9 +1248,10 @@ export class QaapDiffReviewWidget extends ReactWidget {
                     type='button'
                     className='qaap-agent-changes-commit-btn'
                     disabled={disabled}
+                    title={this.commitButtonTitle()}
                     onClick={() => { void this.runCommitAction('commit'); }}
                 >
-                    {nls.localize('qaap/mobileProjects/approveAndCommit', 'Approve & Commit')}
+                    {this.commitButtonLabel()}
                 </button>
                 <div className='qaap-agent-changes-menu-wrap qaap-agent-changes-commit-menu-wrap'>
                     <button
@@ -1405,7 +1468,7 @@ export class QaapDiffReviewWidget extends ReactWidget {
 
     protected async runCommitAction(action: QaapGitCommitWorkflowAction): Promise<void> {
         this.closeMenu();
-        if (this.runningBulkAction || !this.bulkActionsEnabled || this.files.length === 0 || !this.rootFsPath) {
+        if (this.runningBulkAction || this.files.length === 0 || !this.rootFsPath) {
             return;
         }
         // One snapshot for the whole workflow: the shared view may be re-pointed at another conversation (another
@@ -1434,7 +1497,8 @@ export class QaapDiffReviewWidget extends ReactWidget {
             const generated = await this.commitMessageAi?.generate(root);
             let message = generated?.message;
             // A plain commit without a message opens the git extension's own input, when it runs on this page.
-            if (!message && (action !== 'commit' || !this.commandRegistry.getCommand(GIT_COMMIT))) {
+            // Only the open workspace's repository can use the git extension; another one always commits through the backend.
+            if (!message && (action !== 'commit' || !this.bulkActionsEnabled || !this.commandRegistry.getCommand(GIT_COMMIT))) {
                 message = (await showWorkHubInputDialog({
                     title: nls.localize('qaap/mobileProjects/commitMessageTitle', 'Commit message'),
                     placeholder: nls.localize('qaap/mobileProjects/commitMessagePlaceholder', 'Describe your changes'),
@@ -1464,7 +1528,7 @@ export class QaapDiffReviewWidget extends ReactWidget {
                 throw new Error(nls.localize('qaap/diff/commitNeedsMessage', 'Write a commit message to commit only this task\'s changes.'));
             }
             if (action === 'commit' && !message) {
-                if (this.rootFsPath !== root) {
+                if (this.rootFsPath !== root || !this.bulkActionsEnabled) {
                     // The git extension commits the workspace repository: never stage another one than the one reviewed.
                     return;
                 }

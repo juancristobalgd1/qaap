@@ -302,6 +302,14 @@ body.qaap-theme-dark {
   --theia-statusBar-border: var(--qaap-line) !important;
 }
 
+/* Dark primary buttons: the shared mapping paints dark ink (#0E0D0B) on the graphite accent (#494949), about
+   2.6:1, so an enabled primary button (Update, OK, Next) read as disabled. In dark the primary button uses the light
+   graphite it already used on hover (#DADADA, about 13:1 with the dark ink) and dims slightly on hover. */
+body.qaap-theme-dark {
+  --theia-button-background: var(--qaap-accent-ink) !important;
+  --theia-button-hoverBackground: color-mix(in srgb, var(--qaap-accent-ink) 82%, var(--qaap-bg)) !important;
+}
+
 /*-----------------------------------------------------------------------------
 || High Contrast (Qaap) = `hc-theia` (black canvas) and High Contrast Light
 || (Qaap) = `hc-theia-light` (white canvas). They keep the VS Code HC canvas,
