@@ -5,7 +5,7 @@
 
 import type { QaapLinkedPullRequest } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import { pullRequestWatchUrl, type QaapPullRequestWatch } from '@theia/qaap-shared-core/lib/common/qaap-pull-request-watch';
-import type { QaapTaskPullRequest } from '@theia/qaap-shared-core/lib/common/qaap-task-pull-request';
+import { isTaskPullRequestFinished, type QaapTaskPullRequest } from '@theia/qaap-shared-core/lib/common/qaap-task-pull-request';
 import { QAAP_NOTICE_TRACE_ID_PREFIX } from '@theia/qaap-shared-core/lib/common/qaap-transcript-trace-model';
 import { type QaapAgentConversation, toConversationSummary } from '../common/qaap-agent-conversation';
 import type { QaapAgentConversationStoreContext } from './qaap-agent-conversation-store-context';
@@ -37,6 +37,15 @@ export function newPublicationWatch(conv: QaapAgentConversation, link: QaapLinke
     };
 }
 
+/** Same pull request (repository compared case-insensitively, number required). */
+function samePullRequest(
+    a: { readonly owner: string; readonly repo: string; readonly number?: number } | undefined,
+    b: { readonly owner: string; readonly repo: string; readonly number?: number } | undefined,
+): boolean {
+    return !!a && !!b && a.number !== undefined && a.number === b.number
+        && a.owner.toLowerCase() === b.owner.toLowerCase() && a.repo.toLowerCase() === b.repo.toLowerCase();
+}
+
 /** Stores the conversation's task pull request state, announces it and persists it. */
 export function recordTaskPullRequestExtracted(
     ctx: QaapAgentConversationStoreContext,
@@ -51,9 +60,26 @@ export function recordTaskPullRequestExtracted(
     let next: QaapAgentConversation = { ...conv, taskPullRequest, updatedAt: Date.now() };
     const link = options.linkedPullRequest;
     const existing = conv.linkedPullRequest;
-    if (link && (!existing?.number || (existing.owner === link.owner && existing.repo === link.repo && existing.number === link.number))) {
-        const watch = newPublicationWatch(conv, link);
-        next = { ...next, linkedPullRequest: { ...existing, ...link }, ...(watch ? { pullRequestWatch: watch } : {}) };
+    // The task's finished pull request (merged or closed) hands its link over to the task's next PR. The link of any other
+    // publication is never overwritten: it stays, and the new PR gets no watch from here.
+    // The finished predecessor is the stored record, or, once an intermediate record of the new branch replaced it, the PR the
+    // new record says it follows (`divergence.previousNumber` with a `previousState`).
+    const stored = conv.taskPullRequest;
+    const follows = taskPullRequest.divergence?.previousState && taskPullRequest.divergence.previousNumber !== undefined
+        ? { owner: taskPullRequest.owner, repo: taskPullRequest.repo, number: taskPullRequest.divergence.previousNumber }
+        : undefined;
+    const predecessor = stored && isTaskPullRequestFinished(stored) ? stored : follows;
+    const handsOver = !!link && !!predecessor && samePullRequest(existing, predecessor);
+    if (link && (!existing?.number || handsOver || samePullRequest(existing, link))) {
+        // The finished PR's watch is not this publication's: it is replaced (one watch slot per conversation). A watch on
+        // the new PR already armed (autofix) still wins, see newPublicationWatch.
+        const staleWatch = handsOver && samePullRequest(conv.pullRequestWatch, predecessor) ? { ...conv, pullRequestWatch: undefined } : conv;
+        const watch = newPublicationWatch(staleWatch, link);
+        next = {
+            ...next,
+            linkedPullRequest: handsOver ? { ...link } : { ...existing, ...link },
+            ...(watch ? { pullRequestWatch: watch } : {}),
+        };
     }
     let tracedMessageId: string | undefined;
     const traceNote = options.traceNote;

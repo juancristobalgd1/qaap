@@ -640,8 +640,10 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                 return;
             }
             // A PR created in this run is already persisted (upsertPullRequest): keep its number when the failure came after it.
+            // Only a live PR stored for this very branch is adopted: a finished predecessor's number belongs to another branch.
             const created = this.store.get(conversationId)?.taskPullRequest;
-            const keepCreated = created?.number !== undefined && current.number === undefined
+            const createdHere = created?.number !== undefined && created.branch === current.branch && !isTaskPullRequestFinished(created);
+            const keepCreated = createdHere && current.number === undefined
                 ? {
                     number: created.number,
                     url: created.url,

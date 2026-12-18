@@ -67,9 +67,16 @@ class FakeGithub implements QaapTaskPullRequestGithub {
     observed: { state: 'open' | 'closed'; merged: boolean } = { state: 'open', merged: false };
     /** When set, reading the pull request fails with it (a transient GitHub failure). */
     getPullError: Error | undefined;
+    /** When set, the next pull request creation fails with it (once). */
+    createPullFailure: Error | undefined;
 
     async createPull(token: string, input: Parameters<QaapTaskPullRequestGithub['createPull']>[1]): Promise<QaapGithubPullRequestRecord> {
         this.calls.push({ method: 'createPull', args: [token, input] });
+        if (this.createPullFailure) {
+            const failure = this.createPullFailure;
+            this.createPullFailure = undefined;
+            throw failure;
+        }
         this.body = input.body;
         this.draft = input.draft;
         return this.record();
@@ -518,6 +525,34 @@ describe('QaapTaskPullRequestService', function (): void {
         expect(fake.records.some(record => record.pr.branch === 'qaap/task/c1' && record.pr.state === 'merged')).to.equal(true);
         expect(fake.records.at(-1)!.pr).to.include({ branch: 'qaap/task/c1-2', state: 'open' });
         expect(github.body).to.include('Follows #7, which was merged.');
+    });
+
+    it('a successor PR that fails to open is not the finished predecessor: the next sync opens it with the pushed turns', async () => {
+        turn('u1', 't1', () => fs.writeFileSync(path.join(repo, 'feature.ts'), 'export const x = 1;\n'));
+        fake.tasks = [task('t1')];
+        await service.sync('c1');
+
+        github.observed = { state: 'closed', merged: true };
+        turn('u2', 't2', () => fs.writeFileSync(path.join(repo, 'feature2.ts'), 'export const y = 2;\n'));
+        fake.tasks = [task('t1'), task('t2')];
+        github.createPullFailure = new GithubApiError('Validation Failed', 422);
+        await service.sync('c1');
+
+        // The successor's push went through, its PR did not: the record must not adopt the predecessor's number.
+        const failed = fake.records.at(-1)!.pr;
+        expect(failed).to.include({ branch: 'qaap/task/c1-2' });
+        expect(failed.number).to.equal(undefined);
+        expect(failed.lastError).to.be.a('string');
+
+        // The next sync opens the successor with the turn that was pushed.
+        github.observed = { state: 'open', merged: false };
+        await service.sync('c1');
+        const head = headCommit('refs/heads/qaap/task/c1-2');
+        expect(git(remote, ['show', `${head}:feature2.ts`])).to.equal('export const y = 2;\n');
+        const created = github.calls.filter(call => call.method === 'createPull').at(-1)!.args[1] as { head: string };
+        expect(created.head).to.equal('qaap/task/c1-2');
+        expect(fake.records.at(-1)!.pr).to.include({ branch: 'qaap/task/c1-2', state: 'open' });
+        expect(fake.records.at(-1)!.pr.lastError).to.equal(undefined);
     });
 
     it('falls back to the previous base, with a transcript note, when the turns do not apply cleanly to the current base', async () => {
