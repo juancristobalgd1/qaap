@@ -60,7 +60,6 @@ import { type StickyComposerActivityStackOptions } from './qaap-sticky-composer-
 import { syncTranscriptQueuedBubbles } from '@theia/qaap-transcript-overlay/lib/browser/qaap-transcript-queued-bubbles';
 import {
     mapGitChangedFileToComposerView as mapGitChangedFileToComposerViewHelper,
-    resolveGitCommitWorkflowLabel as resolveGitCommitWorkflowLabelHelper,
     isComposerBackgroundWorkAllowed as isComposerBackgroundWorkAllowedHelper,
 } from './mobile-projects-transcript-sticky-composer-helpers';
 // Re-export public API functions from the helpers module.
@@ -535,11 +534,6 @@ export class MobileProjectsTranscriptStickyComposerUi {
     /** @internal Used by the extracted mobile-projects-transcript-sticky-composer-ui-* modules. */
     public applyGitActionTranscriptConversation(summary: QaapAgentConversationSummaryDTO, conv: QaapAgentConversationDTO,): void {
         applyGitActionTranscriptConversationExtracted(this, summary, conv);
-    }
-
-    /** @internal Used by the extracted mobile-projects-transcript-sticky-composer-ui-* modules. */
-    public resolveGitCommitWorkflowLabel(action: QaapGitCommitWorkflowAction): string {
-        return resolveGitCommitWorkflowLabelHelper(action);
     }
 
     /** @internal Used by the extracted mobile-projects-transcript-sticky-composer-ui-* modules. */

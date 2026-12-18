@@ -21,8 +21,8 @@ export interface MobileProjectsParallelUiDeps {
     getAgents(): QaapAgentTaskAgentOption[];
     onRunsChanged(): void;
     /**
-     * The server deleted this worktree thread after a successful keep / merge / close: drop it from the
-     * local lists and close its open transcript, so nothing refetches it and reports "Conversation not found".
+     * The server archived this worktree thread (history kept under the source repository) after a successful
+     * keep / merge / close: mark it archived in the local lists and close its open transcript.
      */
     onWorktreeConversationClosed?(summary: QaapAgentConversationSummaryDTO): void;
     onOpenSessionsSidebar?(): void;

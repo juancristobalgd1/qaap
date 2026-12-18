@@ -81,7 +81,6 @@ export type MobileProjectsTranscriptStickyComposerUiContextMember =
     | 'resolveComposerTranscriptChatHost'
     | 'resolveComposerUploadTargetDir'
     | 'resolveComposerWorkspaceRoot'
-    | 'resolveGitCommitWorkflowLabel'
     | 'resolveTranscriptContextUsageTarget'
     | 'resolveTranscriptTheiaChatModel'
     | 'resumeComposerPreviewProbeWhenVisible'

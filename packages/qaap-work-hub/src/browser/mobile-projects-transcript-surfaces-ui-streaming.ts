@@ -75,6 +75,7 @@ export async function mountTranscriptReviewWidgetExtracted(ctx: MobileProjectsTr
             rootUri,
             rootFsPath: cwd,
             isActiveWorkspace: project.isCurrent,
+            conversationId: summary.id,
         });
         ctx.host.diffReviewWidget.setCommitReadinessProvider(
             () => ({
