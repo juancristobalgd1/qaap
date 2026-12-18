@@ -1,5 +1,11 @@
 # Handoff
 
+## 2026-12-18 — Prueba de sustitución nº 2: sub-agentes (rama `fix/delegation-continue-restart-dedupe`)
+
+- E2E local aislado (HOME falso, :39660) con padres Codex y Claude y ayudantes Claude/OpenCode/Codex: delegar en paralelo, worktrees, `qaaq_task_wait` y `child_apply` ya funcionaban. Informe: `~/Documents/Qaap-pruebas-48fc3d8dc-Qrog30/sustitucion-2/informe.md`.
+- Arreglado: `qaaq_task_send` (continuar un ayudante terminado con su contexto; worktree restaurado desde el commit aplicado fijado en `refs/qaap/delegation/<id>`; el siguiente apply es incremental), `child_apply` modo `discard`, sin ayudantes duplicados cuando el padre se reanuda tras reiniciar el backend (digest del prompt + hora de arranque), parar un ayudante cierra los terminales que abrió, y las llamadas MCP de Codex conservan `mcp__<server>__<tool>` con argumentos y resultado (antes un padre Codex no mostraba tarjetas de ayudante).
+- Pendiente: (baja) un ayudante Claude parado en cascada mientras esperaba un trabajo en segundo plano queda como «failed: The agent stopped unexpectedly» en la conversación (el estado de delegación sí dice cancelled); los harness tienden a mandar comandos largos a segundo plano y cerrar el turno, así que el padre recibe «completed» sin el resultado. Margen del presupuesto de schemas de delegación: 104 caracteres.
+
 ## 2026-12-09 — QA ronda 4 de Dot: el tenant se quedaba sin PIDs (rama `fix/qa-r4-pids-worktrees`)
 
 - Causa de Review a 364 s, `setpriv EAGAIN` y recargas lentas: `PidsLimit` 256 (Docker cuenta hilos) y cada recarga dejaba vivo 10 min (`frontendConnectionTimeout`) un plugin host con jedi/eslint/json (~35–50 hilos). `pids.events max` llegó a 489. Mitigado en vivo el 9 dic con `docker update --pids-limit 1024` en el backend del usuario (se pierde si el contenedor se recrea antes de desplegar este PR).
