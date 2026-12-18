@@ -1,5 +1,6 @@
 {
   "claude|request-approval|rw": {
+    "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
     "CODEX_API_KEY": "<secret>",
     "HOME": "/home/golden",
@@ -9,6 +10,7 @@
     "PWD": "/w"
   },
   "claude|request-approval|ro": {
+    "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
     "CODEX_API_KEY": "<secret>",
     "HOME": "/home/golden",
@@ -18,6 +20,7 @@
     "PWD": "/w"
   },
   "claude|approve-for-me|rw": {
+    "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
     "CODEX_API_KEY": "<secret>",
     "HOME": "/home/golden",
@@ -27,6 +30,7 @@
     "PWD": "/w"
   },
   "claude|approve-for-me|ro": {
+    "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
     "CODEX_API_KEY": "<secret>",
     "HOME": "/home/golden",
@@ -36,6 +40,7 @@
     "PWD": "/w"
   },
   "claude|full-access|rw": {
+    "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
     "CODEX_API_KEY": "<secret>",
     "HOME": "/home/golden",
@@ -45,6 +50,7 @@
     "PWD": "/w"
   },
   "claude|full-access|ro": {
+    "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1",
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
     "CODEX_API_KEY": "<secret>",
     "HOME": "/home/golden",

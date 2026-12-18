@@ -20,4 +20,14 @@ export class QaapClaudeHarnessAdapter extends QaapClaudeFamilyHarnessAdapter {
     constructor() {
         super('claude');
     }
+
+    override applyChildEnv(env: NodeJS.ProcessEnv, task: Parameters<QaapClaudeFamilyHarnessAdapter['applyChildEnv']>[1]): void {
+        super.applyChildEnv(env, task);
+        if (task.agentId?.trim().toLowerCase() === this.agentId && env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS === undefined) {
+            // Qaap ends the CLI after its final result, so a Bash `run_in_background` task cannot outlive the turn: it
+            // is killed, and the agent's "I'll be re-invoked when it finishes" never happens. Background work goes
+            // through Qaap's own `qaaq-bg` jobs instead. An operator override wins.
+            env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS = '1';
+        }
+    }
 }

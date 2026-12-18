@@ -10330,8 +10330,10 @@ body.theia-mobile-mod-workhub-no-bottom-chrome .theia-mobile-projects.theia-mod-
 .theia-mobile-projects.theia-mod-sticky-composer .theia-mobile-agent-transcript,
 .theia-mobile-agent-transcript-root .theia-mobile-agent-log-sheet.theia-mod-transcript>.theia-mobile-agent-transcript-real-chat>.theia-mobile-agent-transcript {
   box-sizing: border-box;
-  padding-bottom: max(0px, calc(-1 * var(--theia-mobile-transcript-composer-scroll-gap, -28px)));
-  scroll-padding-bottom: max(0px, calc(-1 * var(--theia-mobile-transcript-composer-scroll-gap, -28px)));
+  /* Reserve the whole composer (pill rows + input), not just the overlap: a taller composer
+     (Changes / Run app row) otherwise covers the last lines of the reply. */
+  padding-bottom: max(0px, calc(-1 * var(--theia-mobile-transcript-composer-scroll-gap, -28px)), calc(var(--theia-mobile-projects-fab-lift, 0px) + 16px));
+  scroll-padding-bottom: max(0px, calc(-1 * var(--theia-mobile-transcript-composer-scroll-gap, -28px)), calc(var(--theia-mobile-projects-fab-lift, 0px) + 16px));
 }
 
 .theia-mobile-agent-transcript-chat-input {

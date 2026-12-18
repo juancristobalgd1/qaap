@@ -5,6 +5,7 @@
 
 import { inject, injectable, optional, postConstruct } from '@theia/core/shared/inversify';
 import type { QaapAgentAttachmentRef } from '@theia/qaap-shared-core/lib/common/qaap-agent-attachment-contract';
+import { hasActiveBackgroundJob } from '@theia/qaap-shared-core/lib/common/qaap-agent-background-job';
 import { QaapBackgroundWorkGate } from '@theia/qaap-shared-core/lib/node/qaap-background-work-gate';
 import { createHash, randomBytes } from 'crypto';
 import * as fs from 'fs';
@@ -59,6 +60,7 @@ import {
 import { sumQaapTurnUsage, type QaapTurnUsage } from '../common/qaap-turn-usage';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import type { QaapGoalLoopTurnOutcome, QaapGoalLoopTurnSettlement } from './qaap-agent-conversation-store-constants';
+import { QaapAgentBackgroundJobService } from './qaap-agent-background-job-service';
 import { QaapAgentTerminalService } from './qaap-agent-terminal-service';
 import { QaapConversationWorktreeService } from './qaap-conversation-worktree';
 import { QaapNeutralGit } from './qaap-neutral-git';
@@ -158,6 +160,10 @@ export class QaapAgentDelegationService {
 
     @inject(QaapAgentConversationStore)
     protected readonly store: QaapAgentConversationStore;
+
+    /** A child whose background job still runs (or whose resume for an ended job is pending) is not finished. */
+    @inject(QaapAgentBackgroundJobService) @optional()
+    protected readonly backgroundJobs: QaapAgentBackgroundJobService | undefined;
 
     @inject(QaapConversationWorktreeService) @optional()
     protected readonly worktrees: QaapConversationWorktreeService | undefined;
@@ -1550,6 +1556,10 @@ export class QaapAgentDelegationService {
                 : { state: 'failed', detail: 'The queued child was lost when the server restarted.' };
         }
         if (!this.isQuiescent(conv)) {
+            return { state: 'running' };
+        }
+        // The agent ended its turn to wait for a `qaaq-bg` job: its end resumes it with the result, which is the outcome.
+        if (hasActiveBackgroundJob(conv.backgroundJobs) || this.backgroundJobs?.hasPendingResume(conv.id)) {
             return { state: 'running' };
         }
         const outcome = this.turnOutcome(conv, userMessageId);
