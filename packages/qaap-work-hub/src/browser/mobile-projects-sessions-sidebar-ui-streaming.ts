@@ -23,6 +23,11 @@ import {
     resolveActiveQaapControlTowerBucket,
 } from '../common/qaap-work-hub-control-tower';
 import {
+    collectArchivedSidebarEntries,
+    openArchivedConversationsQuickPick,
+    shouldShowArchivedFilterItem,
+} from './mobile-projects-sessions-sidebar-archived';
+import {
     collectWorkHubControlTowerModel,
     controlTowerBucketLabel,
     createControlTowerBucketIcon,
@@ -955,6 +960,30 @@ export function toggleSessionsSidebarProjectSortPopoverExtracted(ctx: MobileProj
                     count,
                     createControlTowerBucketIcon(bucket),
                 );
+            }
+            // Archived is a view, not a bucket: no check mark and it never touches controlTowerSelectedBucket.
+            const archivedCount = collectArchivedSidebarEntries(ctx).length;
+            if (shouldShowArchivedFilterItem(archivedCount)) {
+                const archivedItem = document.createElement('button');
+                archivedItem.type = 'button';
+                archivedItem.className = 'theia-mobile-work-hub-sessions-sidebar-head-popover-item';
+                archivedItem.dataset.qaapSidebarStatusFilter = 'archived';
+                archivedItem.setAttribute('role', 'menuitem');
+                const archivedIcon = document.createElement('span');
+                archivedIcon.className = 'codicon codicon-archive';
+                archivedIcon.setAttribute('aria-hidden', 'true');
+                const archivedLabel = document.createElement('span');
+                archivedLabel.className = 'theia-mobile-work-hub-sessions-sidebar-head-popover-item-label';
+                archivedLabel.textContent = nls.localizeByDefault('Archived');
+                const archivedBadge = document.createElement('span');
+                archivedBadge.className = 'theia-mobile-work-hub-sessions-sidebar-head-popover-count';
+                archivedBadge.textContent = String(archivedCount);
+                archivedItem.append(archivedIcon, archivedLabel, archivedBadge);
+                archivedItem.addEventListener('click', () => {
+                    ctx.closeSessionsSidebarHeadPopovers();
+                    openArchivedConversationsQuickPick(ctx);
+                });
+                popover.append(archivedItem);
             }
 
             const divider = document.createElement('div');

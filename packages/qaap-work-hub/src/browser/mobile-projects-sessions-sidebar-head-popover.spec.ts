@@ -141,6 +141,10 @@ describe('sessions sidebar head popovers', () => {
                         { id: 'c-fail', title: 'Broken build', cwd: '/repo', status: 'failed', updatedAt: 2000, createdAt: 1000, messageCount: 2, lastMessageRole: 'agent' },
                         { id: 'c-run', title: 'Running task', cwd: '/repo', status: 'streaming', updatedAt: 3000, createdAt: 1000, messageCount: 2, lastMessageRole: 'agent' },
                     ],
+                    conversationsForProjectIncludingArchived: () => [
+                        { id: 'c-fail', title: 'Broken build', cwd: '/repo', status: 'failed', updatedAt: 2000, createdAt: 1000, messageCount: 2, lastMessageRole: 'agent' },
+                        { id: 'c-old', title: 'Merged worktree task', cwd: '/repo', status: 'idle', updatedAt: 1500, createdAt: 1000, messageCount: 4, lastMessageRole: 'agent', archived: true },
+                    ],
                     compareConversationOrder: (a: any, b: any) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0),
                     summaryToTaskView: (s: any) => ({ id: s.id, title: s.title, state: s.status === 'streaming' ? 'running' : s.status }),
                     isConversationUnread: () => false,
@@ -150,7 +154,10 @@ describe('sessions sidebar head popovers', () => {
 
         toggleSessionsSidebarProjectSortPopoverExtracted(ctx, anchor);
         const filterItems = [...document.querySelectorAll<HTMLButtonElement>('[data-qaap-sidebar-status-filter]')];
-        expect(filterItems.map(el => el.dataset.qaapSidebarStatusFilter)).to.deep.equal(['all', 'needs-you', 'working', 'ready']);
+        expect(filterItems.map(el => el.dataset.qaapSidebarStatusFilter)).to.deep.equal(['all', 'needs-you', 'working', 'ready', 'archived']);
+        // Archived is a picker entry, not a bucket: it shows the archived count and has no check state.
+        expect(filterItems[4].textContent).to.contain('1');
+        expect(filterItems[4].hasAttribute('aria-checked')).to.equal(false);
         expect(filterItems[0].getAttribute('aria-checked')).to.equal('true');
         expect(filterItems[1].disabled).to.equal(false);
         expect(filterItems[2].disabled).to.equal(false);
