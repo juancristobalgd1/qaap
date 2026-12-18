@@ -37,7 +37,12 @@ import {
     timelineTerminalOpenStateKey,
     recordTimelineDetailsOpenState,
 } from './mobile-execution-timeline-state';
-import { formatMobileEventSummary, mobileToolGroupStateIconClass, resolveMobileToolGroupState } from './mobile-execution-event-fingerprint';
+import {
+    describeMobileToolGroupMeta,
+    describeMobileToolGroupVerb,
+    mobileToolGroupStateIconClass,
+    resolveMobileToolGroupState,
+} from './mobile-execution-event-fingerprint';
 
 export function renderMobileTerminalOutput(content: HTMLElement, result: string): void {
     const clean = stripAnsiEscapes(result);
@@ -245,11 +250,15 @@ export function createMobileToolGroupElement(
 
     const verb = document.createElement('span');
     verb.className = `theia-mobile-tool-group-verb ${event.hasPending ? 'theia-mod-shimmer' : ''}`;
-    verb.textContent = event.verb;
+    verb.textContent = describeMobileToolGroupVerb(event);
 
     const meta = document.createElement('span');
-    meta.className = `theia-mobile-tool-group-meta ${event.hasPending ? 'theia-mod-shimmer' : ''}`;
-    meta.textContent = formatMobileEventSummary(event);
+    const metaDescription = describeMobileToolGroupMeta(event);
+    meta.className = `theia-mobile-tool-group-meta ${event.hasPending ? 'theia-mod-shimmer' : ''}${metaDescription.command ? ' theia-mod-command' : ''}`;
+    meta.textContent = metaDescription.text;
+    if (metaDescription.title !== undefined) {
+        meta.title = metaDescription.title;
+    }
 
     const groupState = resolveMobileToolGroupState(event);
     if (groupState === 'denied') {

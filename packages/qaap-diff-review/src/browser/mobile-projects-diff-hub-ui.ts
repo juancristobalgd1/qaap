@@ -178,7 +178,7 @@ export class MobileProjectsDiffHubUi {
                 label: project.name,
                 rootUri,
                 rootFsPath: cwd,
-                isActiveWorkspace: project.isCurrent,
+                isActiveWorkspace: this.host.projectsService.projectMatchesCurrentWorkspace(project),
                 fileCount: files.length,
             };
         } catch {
@@ -213,7 +213,7 @@ export class MobileProjectsDiffHubUi {
                     label: project.name,
                     rootUri,
                     rootFsPath: cwd,
-                    isActiveWorkspace: project.isCurrent,
+                    isActiveWorkspace: this.host.projectsService.projectMatchesCurrentWorkspace(project),
                     fileCount: files.length,
                 });
             } catch {

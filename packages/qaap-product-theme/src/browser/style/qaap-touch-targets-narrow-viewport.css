@@ -115,7 +115,7 @@
     body .theia-mobile-transcript-tab-icon-select::after {
         content: '';
         position: absolute;
-        inset: -4px 0;
+        inset: -4px -2px;
     }
 
     /* Changes pill and Approve & Commit share the composer's changes row: they keep the row's visual
@@ -131,6 +131,82 @@
     body .theia-mobile-sticky-composer-commit-btn::after {
         content: '';
         position: absolute;
-        inset: -7px 0;
+        inset: -8px 0;
+    }
+}
+
+/* Second pass for the remaining listed controls (Work Hub header and empty state, composer,
+   transcript summaries, sessions sidebar, review panel). Rules are body-scoped so they beat the
+   component rules that set a smaller min-height / min-width / width / max-width. Controls that
+   are small inline boxes extend their hit area through ::after and keep their visual size. */
+@media (max-width: 767px), (pointer: coarse) {
+    body .qaap-work-hub-conversation-tab,
+    body .qaap-empty-welcome-project,
+    body .theia-mobile-agent-transcript-empty-action,
+    body .theia-mobile-sticky-composer-step-pill,
+    body .theia-mobile-process-accordion-header,
+    body .theia-mobile-terminal-output-summary,
+    body .theia-mobile-work-hub-sessions-sidebar-nav-item,
+    body .theia-mobile-work-hub-sessions-sidebar-project-row,
+    body .qaap-agent-changes-scope-btn,
+    body .qaap-agent-changes-filehdr-toggle {
+        min-height: 44px;
+    }
+
+    /* Diff file rows: the .theia-mod-files variant sets min-height 28px at specificity (0,3,0). */
+    body .theia-mobile-diff-summary-file,
+    body .theia-mobile-diff-summary.theia-mod-files .theia-mobile-diff-summary-file {
+        min-height: 44px;
+    }
+
+    /* Icon buttons keep their glyph size and grow their box. */
+    body .theia-mobile-work-hub-sessions-sidebar-search,
+    body .theia-mobile-work-hub-sessions-sidebar-close,
+    body .theia-mobile-work-hub-sessions-sidebar-project-chevron-btn,
+    body .theia-mobile-work-hub-sessions-sidebar-issues-button,
+    body .theia-mobile-work-hub-sessions-sidebar-pull-requests-button,
+    body .theia-mobile-work-hub-sessions-sidebar-usage-button,
+    body .theia-mobile-work-hub-sessions-sidebar-settings-button,
+    body .theia-mobile-execution-surface-sidebar-close,
+    body .qaap-diff-review-icon-btn,
+    body .qaap-agent-changes .qaap-diff-review-icon-btn,
+    body .qaap-agent-changes .qaap-agent-changes-filehdr-actions .qaap-diff-review-icon-btn {
+        min-width: 44px;
+        min-height: 44px;
+    }
+
+    /* Small controls whose ::after hit area a clipping ancestor or a neighbour swallows (measured with
+       elementFromPoint at 390x844): they get a real 44px box instead, glyph centred, same look. */
+    body .theia-mobile-transcript-tab-icon-select,
+    body .theia-mobile-projects-sticky-composer-attach,
+    body .theia-mobile-sticky-composer-commit-menu,
+    body .theia-mobile-diff-summary-hunk-toggle,
+    body .qaap-agent-changes-commit-menu {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex: 0 0 44px !important;
+        width: 44px !important;
+        min-width: 44px !important;
+        max-width: 44px !important;
+        min-height: 44px !important;
+    }
+
+    body .qaap-agent-changes-commit-btn,
+    body .theia-mobile-sticky-composer-changes-pill,
+    body .theia-mobile-sticky-composer-next-action {
+        min-height: 44px !important;
+    }
+
+    /* Mic keeps its 32px circle (the footer pins it) with a 44px-wide hit area on its free sides. */
+    body .qaap-chat-mic-btn-sticky {
+        position: relative;
+        overflow: visible;
+    }
+
+    body .qaap-chat-mic-btn-sticky::after {
+        content: '';
+        position: absolute;
+        inset: 0 -6px;
     }
 }

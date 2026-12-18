@@ -7,6 +7,10 @@
  * T3-inspired floating toast for agent CLI updates: provider logo + download badge,
  * title/subtitle, Later (dismiss for this version) and Update (install), and an X dismiss control.
  * Only one toast is mounted at a time; `pendingCount` groups the other outdated CLIs into the title.
+ *
+ * When nobody interacts with it for a while the card folds into a compact chip in the same corner.
+ * Folding is passive: it never calls `onDismiss` or `onCancel`, so the update stays available.
+ * Clicking the chip re-expands the card; only the explicit X (on the card or the chip) dismisses.
  */
 
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
@@ -14,9 +18,14 @@ import { nls } from '@theia/core/lib/common/nls';
 import { appendAgentBrandIcon } from '@theia/qaap-shared-core/lib/common/qaap-agent-branding';
 import type { QaapAgentCliUpdateInfo } from '../common/qaap-agent-cli-update';
 
+/** Idle time (no hover, no focus) before the full card folds into the chip. */
+const COLLAPSE_DELAY_MS = 8000;
+
 export interface QaapAgentCliUpdateToastHandlers {
+    /** "Later": dismiss for this version and snooze. */
     readonly onCancel: () => void;
     readonly onUpdate: () => void;
+    /** Explicit X (card or chip): dismiss and snooze. Never called by the passive timeout. */
     readonly onDismiss: () => void;
 }
 
@@ -38,6 +47,7 @@ export function showAgentCliUpdateToast(
     options: QaapAgentCliUpdateToastOptions = {},
 ): QaapAgentCliUpdateToastController {
     document.querySelectorAll('.qaap-agent-cli-update-toast').forEach(node => node.remove());
+    const pendingCount = options.pendingCount ?? 1;
 
     const root = document.createElement('div');
     root.className = 'qaap-agent-cli-update-toast';
@@ -82,7 +92,6 @@ export function showAgentCliUpdateToast(
     text.className = 'qaap-agent-cli-update-toast-text';
     const title = document.createElement('div');
     title.className = 'qaap-agent-cli-update-toast-title';
-    const pendingCount = options.pendingCount ?? 1;
     title.textContent = pendingCount > 1
         ? nls.localize('qaap/agentCliUpdate/titleMany', '{0} CLI updates available', pendingCount)
         : nls.localize(
@@ -128,27 +137,101 @@ export function showAgentCliUpdateToast(
     actions.append(updateBtn);
     root.append(actions);
 
+    // Collapsed state: a chip in the same root. Hidden with CSS while the full card is shown.
+    const chipWrap = document.createElement('div');
+    chipWrap.className = 'qaap-agent-cli-update-toast-chip-wrap';
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'qaap-agent-cli-update-toast-chip';
+    chip.setAttribute('aria-label', nls.localize('qaap/agentCliUpdate/chipShow', 'CLI updates available — show'));
+    chip.setAttribute('aria-expanded', 'false');
+    const chipLogo = document.createElement('span');
+    chipLogo.className = 'qaap-agent-cli-update-toast-chip-logo';
+    if (!appendAgentBrandIcon(chipLogo, info.id, 'sm')) {
+        chipLogo.classList.add('qaap-mod-fallback');
+        chipLogo.textContent = info.label.slice(0, 1).toUpperCase();
+    }
+    chip.append(chipLogo);
+    const chipLabel = document.createElement('span');
+    chipLabel.className = 'qaap-agent-cli-update-toast-chip-label';
+    chipLabel.textContent = pendingCount > 1
+        ? nls.localize('qaap/agentCliUpdate/chipMany', '{0} updates', pendingCount)
+        : nls.localize('qaap/agentCliUpdate/chipOne', 'Update {0}', info.label);
+    chip.append(chipLabel);
+    chip.addEventListener('click', () => expand());
+    chipWrap.append(chip);
+
+    const chipClose = document.createElement('button');
+    chipClose.type = 'button';
+    chipClose.className = 'qaap-agent-cli-update-toast-chip-close';
+    chipClose.title = nls.localize('qaap/agentCliUpdate/dismiss', 'Dismiss');
+    chipClose.setAttribute('aria-label', chipClose.title);
+    const chipCloseIcon = document.createElement('span');
+    chipCloseIcon.className = 'codicon codicon-close';
+    chipCloseIcon.setAttribute('aria-hidden', 'true');
+    chipClose.append(chipCloseIcon);
+    chipClose.addEventListener('click', () => handlers.onDismiss());
+    chipWrap.append(chipClose);
+    root.append(chipWrap);
+
     document.body.append(root);
-    // Updates remain available in settings; a passive boot notice must not cover
-    // the conversation indefinitely. Keep it while the user is interacting.
-    let dismissTimer: number | undefined;
-    const clearDismiss = (): void => {
-        if (dismissTimer !== undefined) {
-            window.clearTimeout(dismissTimer);
-            dismissTimer = undefined;
+
+    // Timers run on the toast's own document window (jsdom-safe, see jsdom timer-leak notes).
+    const view = root.ownerDocument.defaultView ?? window;
+    let collapseTimer: number | undefined;
+    let collapsed = false;
+    let pointerInside = false;
+
+    const clearCollapse = (): void => {
+        if (collapseTimer !== undefined) {
+            view.clearTimeout(collapseTimer);
+            collapseTimer = undefined;
         }
     };
-    const scheduleDismiss = (): void => {
-        clearDismiss();
-        if (!root.classList.contains('qaap-mod-updating') && !root.contains(document.activeElement)) {
-            dismissTimer = window.setTimeout(() => handlers.onDismiss(), 8000);
+    const scheduleCollapse = (): void => {
+        clearCollapse();
+        if (
+            !collapsed
+            && !pointerInside
+            && !root.classList.contains('qaap-mod-updating')
+            && !root.contains(root.ownerDocument.activeElement)
+        ) {
+            collapseTimer = view.setTimeout(() => collapse(), COLLAPSE_DELAY_MS);
         }
     };
-    root.addEventListener('pointerenter', clearDismiss);
-    root.addEventListener('pointerleave', scheduleDismiss);
-    root.addEventListener('focusin', clearDismiss);
-    root.addEventListener('focusout', scheduleDismiss);
-    scheduleDismiss();
+    /** Passive fold into the chip: no dismissal, no snooze. */
+    const collapse = (): void => {
+        collapseTimer = undefined;
+        collapsed = true;
+        root.classList.add('qaap-mod-collapsed');
+        chip.setAttribute('aria-expanded', 'false');
+    };
+    /** Re-expand the card and restart the idle timer. Keyboard users keep their place on Update. */
+    const expand = (): void => {
+        if (!collapsed) {
+            return;
+        }
+        const hadChipFocus = root.ownerDocument.activeElement === chip;
+        collapsed = false;
+        root.classList.remove('qaap-mod-collapsed');
+        chip.setAttribute('aria-expanded', 'true');
+        if (hadChipFocus && !updateBtn.disabled) {
+            updateBtn.focus();
+        }
+        scheduleCollapse();
+    };
+
+    root.addEventListener('pointerenter', () => {
+        pointerInside = true;
+        clearCollapse();
+    });
+    root.addEventListener('pointerleave', () => {
+        pointerInside = false;
+        scheduleCollapse();
+    });
+    root.addEventListener('focusin', clearCollapse);
+    root.addEventListener('focusout', scheduleCollapse);
+    scheduleCollapse();
 
     // The toast is mounted at body level, while the composer is a separate
     // fixed layer. Track the composer's top edge so the notification never
@@ -173,7 +256,7 @@ export function showAgentCliUpdateToast(
     return {
         root,
         setUpdating(updating: boolean): void {
-            clearDismiss();
+            clearCollapse();
             root.classList.toggle('qaap-mod-updating', updating);
             updateBtn.disabled = updating;
             // Later stays enabled so the user can dismiss even while an update is in flight.
@@ -182,7 +265,7 @@ export function showAgentCliUpdateToast(
                 : nls.localize('qaap/agentCliUpdate/update', 'Update');
         },
         dispose(): void {
-            clearDismiss();
+            clearCollapse();
             resizeObserver?.disconnect();
             window.removeEventListener('resize', updatePosition);
             root.remove();

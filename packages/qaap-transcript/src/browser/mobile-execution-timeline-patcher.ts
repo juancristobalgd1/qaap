@@ -39,7 +39,8 @@ import {
 import {
     fingerprintMobileExecutionEvent,
     fingerprintMobileExecutionEvents,
-    formatMobileEventSummary,
+    describeMobileToolGroupMeta,
+    describeMobileToolGroupVerb,
     mobileToolGroupStateIconClass,
     resolveMobileToolGroupState,
 } from './mobile-execution-event-fingerprint';
@@ -198,16 +199,23 @@ function patchMobileExecutionEventSection(
     const meta = group.querySelector<HTMLElement>('.theia-mobile-tool-group-meta');
     if (meta) {
         meta.classList.toggle('theia-mod-shimmer', next.hasPending);
-        const summaryText = formatMobileEventSummary(next);
-        if (meta.textContent !== summaryText) {
-            meta.textContent = summaryText;
+        const metaDescription = describeMobileToolGroupMeta(next);
+        meta.classList.toggle('theia-mod-command', metaDescription.command);
+        if (meta.textContent !== metaDescription.text) {
+            meta.textContent = metaDescription.text;
+        }
+        if (metaDescription.title !== undefined) {
+            meta.title = metaDescription.title;
+        } else {
+            meta.removeAttribute('title');
         }
     }
     const verb = group.querySelector<HTMLElement>('.theia-mobile-tool-group-verb');
     if (verb) {
         verb.classList.toggle('theia-mod-shimmer', next.hasPending);
-        if (prev.verb !== next.verb) {
-            verb.textContent = next.verb;
+        const verbText = describeMobileToolGroupVerb(next);
+        if (verb.textContent !== verbText) {
+            verb.textContent = verbText;
         }
     }
 

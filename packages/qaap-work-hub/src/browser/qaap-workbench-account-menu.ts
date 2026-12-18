@@ -46,16 +46,20 @@ export function createQaapViewModeSwitch(
             {
                 id: 'editor',
                 label: nls.localize('qaap/mobileBottomBar/ide', 'IDE'),
+                title: nls.localize('qaap/workbench/viewModeIdeTooltip', 'Open the IDE (editor, terminal, files)'),
                 iconClass: 'codicon-code',
             },
             {
                 id: 'agent',
                 label: nls.localize('qaap/mobileBottomBar/agents', 'Agents'),
+                title: nls.localize('qaap/workbench/viewModeAgentsTooltip', 'Back to Work Hub — your agents and tasks'),
                 iconClass: QAAP_MESSAGE_CIRCLE_ICON_CLASS,
             },
         ],
         value: options.activeId,
         iconOnly: true,
+        // Desktop shows the labels; mobile and narrow containers hide them via CSS.
+        showLabels: true,
         onChange: options.onSelect,
         onReselect: options.onReselect,
     });

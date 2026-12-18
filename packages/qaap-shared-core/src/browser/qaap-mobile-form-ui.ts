@@ -13,6 +13,8 @@ export interface QaapSegmentedOption<T extends string = string> {
      * `qaap-icon-message-circle`.
      */
     readonly iconClass?: string;
+    /** Hover tooltip. Defaults to `label`; the accessible name always stays `label`. */
+    readonly title?: string;
 }
 
 export interface QaapSegmentedFieldController<T extends string = string> {
@@ -32,9 +34,17 @@ export function createSegmentedField<T extends string>(options: {
     readonly onReselect?: (value: T) => void;
     /** Render segment labels as icons only (labels become `title` / `aria-label`). */
     readonly iconOnly?: boolean;
+    /**
+     * With `iconOnly`, still render each segment's text label next to its icon. Styling decides
+     * when it is visible (desktop CSS); the label is hidden from mobile and narrow containers.
+     */
+    readonly showLabels?: boolean;
 }): QaapSegmentedFieldController<T> {
     const root = document.createElement('div');
     root.className = 'theia-qaap-segmented-field';
+    if (options.showLabels) {
+        root.classList.add('theia-mod-with-labels');
+    }
 
     if (options.label) {
         const labelEl = document.createElement('div');
@@ -71,12 +81,12 @@ export function createSegmentedField<T extends string>(options: {
         btn.type = 'button';
         btn.className = 'theia-qaap-segmented-option';
         btn.dataset.segmentId = segment.id;
-        btn.title = segment.label;
+        btn.title = segment.title ?? segment.label;
         btn.setAttribute('aria-label', segment.label);
         btn.setAttribute('role', 'tab');
         if (segment.iconClass) {
             btn.append(createExecutionSurfaceIconElement(segment.iconClass, ''));
-            if (!options.iconOnly) {
+            if (!options.iconOnly || options.showLabels) {
                 const text = document.createElement('span');
                 text.className = 'theia-qaap-segmented-option-label';
                 text.textContent = segment.label;

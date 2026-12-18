@@ -759,7 +759,7 @@ export function ensureTranscriptFilesTabExtracted(
                 ctx.host.diffReviewWidget.setRepositoryContext({
                     rootUri,
                     rootFsPath: cwd,
-                    isActiveWorkspace: project.isCurrent,
+                    isActiveWorkspace: ctx.host.projectsService.projectMatchesCurrentWorkspace(project),
                     // This Changes tab belongs to one conversation: measure it against that task's baseline.
                     baselineCommit: summary.baselineCommit,
                     conversationId: summary.id,

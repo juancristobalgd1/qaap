@@ -1,5 +1,11 @@
 # Handoff
 
+## 2026-12-18 — Sustitución 8: pulido de la auditoría de fricciones (rama `t3/qaap-substitution-8-audit-polish`)
+
+- Arreglado: objetivos táctiles de 44 px en móvil (Work Hub, transcript, composer, barra lateral, Review), toast de CLI que se pliega en chip sin posponer 7 días, grupos de herramientas que muestran el comando o archivo («Run ls -la», «Update plan»), conmutador «IDE | Agents» con texto en escritorio, Review sin «Approve & Commit» aunque el repo era el workspace (usaba `project.isCurrent` crudo; ahora `projectMatchesCurrentWorkspace`), y archivados huérfanos (proyecto quitado o sin tarjeta) en el picker: abrirlos restaura el proyecto por la fusión canónica, sin tarjetas duplicadas.
+- Decisión pendiente (producto): commit de Review cuando el repo no es el workspace activo. Opciones A/B/C en `~/Documents/Qaap-pruebas-48fc3d8dc-Qrog30/sustitucion-8/informe.md`; recomendada A (hacer commit en el cwd de la tarea, como ya hace el composer).
+- Pendiente: Review sigue ofreciendo «Approve & Commit» tras commitear todo; pasada con Codex (sin cuota hasta el 23 dic) y con Claude Code (no usable en instancia aislada: Qaap quita `ANTHROPIC_AUTH_TOKEN` y el HOME falso no tiene login).
+
 ## 2026-12-18 — Prueba de sustitución nº 3: trabajo largo en segundo plano (rama `fix/background-jobs-wake-per-job`)
 
 - E2E local aislado (HOME falso, :39662) con Claude Code; Codex sin cuota hasta el 23 dic (no probado). Informe: `~/Documents/Qaap-pruebas-48fc3d8dc-Qrog30/sustitucion-3/informe.md`.

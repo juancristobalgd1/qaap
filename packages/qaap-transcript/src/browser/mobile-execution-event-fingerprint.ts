@@ -16,11 +16,70 @@ import type {
     MobileToolGroupState,
 } from './mobile-execution-event-types';
 
+/** Longest single-line detail (command, file, query) shown in a tool group's meta before it is cut. */
+const MOBILE_TOOL_GROUP_DETAIL_MAX_LENGTH = 80;
+/** Longest first command shown when a run group has several commands ("npm test +2 more"). */
+const MOBILE_TOOL_GROUP_FIRST_COMMAND_MAX_LENGTH = 60;
+
+/** What a tool group's meta line shows: the visible text, the full hover title and whether it is a shell command. */
+export interface MobileToolGroupMeta {
+    readonly text: string;
+    /** Full, untruncated details one per line; undefined when the text is a plain count. */
+    readonly title?: string;
+    /** The text is a shell command and renders in monospace. */
+    readonly command: boolean;
+}
+
 /**
  * "3 files", leaving out the calls that were refused and never ran: "1 file, 1 denied", or just "denied" when every
  * call of the group was refused.
  */
 export function formatMobileEventSummary(event: MobileExecutionEvent): string {
+    return describeMobileToolGroupMeta(event).text;
+}
+
+/**
+ * The meta line of a tool group. Without refused calls a single tool shows its own detail ("ls -la", "math.js") and a
+ * run group with several commands shows the first one plus "+N more"; anything else keeps the plain count. Groups with
+ * refused calls always keep the count text.
+ */
+export function describeMobileToolGroupMeta(event: MobileExecutionEvent): MobileToolGroupMeta {
+    const denied = event.deniedCount ?? 0;
+    if (denied > 0) {
+        return { text: formatMobileCountSummary(event), command: false };
+    }
+    if (isMobileTodoPlanGroup(event)) {
+        return { text: nls.localize('qaap/mobileProjects/toolGroupUpdatePlan', 'plan'), command: false };
+    }
+    const isCommand = isMobileCommandGroup(event);
+    if (event.tools.length === 1) {
+        const detail = event.tools[0].detail.trim();
+        if (detail) {
+            return { text: truncateMobileText(collapseMobileWhitespace(detail), MOBILE_TOOL_GROUP_DETAIL_MAX_LENGTH), title: detail, command: isCommand };
+        }
+    }
+    if (isCommand && event.tools.length > 1) {
+        const first = event.tools[0].detail.trim();
+        if (first) {
+            const title = event.tools.map(tool => tool.detail.trim()).filter(detail => detail.length > 0).join('\n');
+            const text = nls.localize(
+                'qaap/mobileProjects/toolGroupMoreCommands',
+                '{0} +{1} more',
+                truncateMobileText(collapseMobileWhitespace(first), MOBILE_TOOL_GROUP_FIRST_COMMAND_MAX_LENGTH),
+                event.tools.length - 1,
+            );
+            return { text, title, command: true };
+        }
+    }
+    return { text: formatMobileCountSummary(event), command: false };
+}
+
+/** The verb of a tool group. A single todo/plan tool reads "Update" (the plan), not "Use". */
+export function describeMobileToolGroupVerb(event: MobileExecutionEvent): string {
+    return isMobileTodoPlanGroup(event) ? 'Update' : event.verb;
+}
+
+function formatMobileCountSummary(event: MobileExecutionEvent): string {
     const denied = event.deniedCount ?? 0;
     const count = event.tools.length - denied;
     if (denied > 0 && count <= 0) {
@@ -30,6 +89,26 @@ export function formatMobileEventSummary(event: MobileExecutionEvent): string {
     return denied > 0
         ? nls.localize('qaap/mobileProjects/toolGroupSomeDenied', '{0} {1}, {2} denied', count, noun, denied)
         : `${count} ${noun}`;
+}
+
+function isMobileCommandGroup(event: MobileExecutionEvent): boolean {
+    return event.kind === 'run' || event.kind === 'verification';
+}
+
+function isMobileTodoPlanGroup(event: MobileExecutionEvent): boolean {
+    if (event.tools.length !== 1) {
+        return false;
+    }
+    const name = event.tools[0].segment.name.trim().toLowerCase();
+    return name === 'todowrite' || name === 'update_plan';
+}
+
+function collapseMobileWhitespace(value: string): string {
+    return value.replace(/\s+/g, ' ').trim();
+}
+
+function truncateMobileText(value: string, maxLength: number): string {
+    return value.length <= maxLength ? value : `${value.slice(0, maxLength - 1).trimEnd()}…`;
 }
 
 /** Failed wins, then running; a settled group whose calls were all refused is denied, otherwise complete. */

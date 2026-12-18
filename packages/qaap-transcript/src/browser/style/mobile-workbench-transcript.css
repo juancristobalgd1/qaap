@@ -2959,6 +2959,18 @@ body.qaap-theme-light .theia-mobile-agent-transcript-empty-action.theia-mod-prev
   opacity: 0.72;
 }
 
+/* A single command or file name in the group summary: one line, ellipsis, monospace for commands. */
+.theia-mobile-tool-group-meta {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.theia-mobile-tool-group-meta.theia-mod-command {
+  font-family: var(--theia-code-font-family);
+}
+
 .theia-mobile-tool-group.running .theia-mobile-tool-group-verb.theia-mod-shimmer,
 .theia-mobile-tool-group.running .theia-mobile-tool-group-meta.theia-mod-shimmer {
   background: linear-gradient(100deg,
