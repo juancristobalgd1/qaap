@@ -113,8 +113,15 @@ export class MobileProjectsConversationIndexUi {
         return (summary.lastAgentActivityAt ?? summary.updatedAt) > lastSeen;
     }
 
-    /** All persistent agent conversations the panel knows about for this project. */
+    /** All persistent agent conversations the panel knows about for this project (archived ones hidden). */
     conversationsForProject(project: MobileProjectEntry): QaapAgentConversationSummaryDTO[] {
+        // Hide archived conversations from the main list. They remain in the thread store and are listed
+        // by the sidebar's Archived picker, where they can be opened or restored with "Unarchive".
+        return this.conversationsForProjectIncludingArchived(project).filter(summary => !summary.archived);
+    }
+
+    /** Same card matching as `conversationsForProject` (canonical clone identity, worktrees), archived included. */
+    conversationsForProjectIncludingArchived(project: MobileProjectEntry): QaapAgentConversationSummaryDTO[] {
         const directChatSessions = this.host.chatServiceSessionSummariesByProjectId.get(project.id) ?? [];
         if (!this.host.conversations) {
             return directChatSessions;
@@ -129,10 +136,7 @@ export class MobileProjectsConversationIndexUi {
         // Parallel-run variants live in a tmpdir worktree but belong to this repo (parallelBaseCwd).
         const variants = cwd ? threadStore.getVariantsForBaseCwd(cwd) : [];
         const sameClone = this.conversationsInSameClone(project, cwd);
-        const merged = this.mergeConversationSummaries(directChatSessions, [...list, ...sameClone, ...variants]);
-        // Hide archived conversations from the main list. They remain in the thread store
-        // and can be restored via the kebab menu's "Unarchive" action.
-        return merged.filter(summary => !summary.archived);
+        return this.mergeConversationSummaries(directChatSessions, [...list, ...sameClone, ...variants]);
     }
 
     /**

@@ -122,6 +122,8 @@ export interface MobileProjectsSessionsSidebarHost {
     stickyComposerRenderUi: import('@theia/qaap-composer/lib/browser/mobile-projects-sticky-composer-render-ui').MobileProjectsStickyComposerRenderUi;
     closeCurrentWorkspace(): Promise<void>;
     openConversationSummary(project: MobileProjectEntry, summary: import('@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client').QaapAgentConversationSummaryDTO): Promise<void>;
+    /** Kebab "Unarchive task" action (the panel implements it); used by the archived picker. */
+    onArchiveConversation?(project: MobileProjectEntry, summary: import('@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client').QaapAgentConversationSummaryDTO): Promise<void>;
     runCatalogAction(action: import('@theia/qaap-shared-core/lib/common/mobile-work-hub-catalog').WorkHubCatalogAction): Promise<void>;
     onNewClick(): Promise<void>;
     onStartNewProject(): Promise<void>;
