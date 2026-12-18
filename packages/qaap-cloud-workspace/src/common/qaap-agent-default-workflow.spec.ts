@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import { buildBackgroundJobResumePrompt } from '@theia/qaap-shared-core/lib/common/qaap-agent-background-job';
 import { parseQaapPreviewLaunchConfigJson } from '@theia/qaap-shared-core/lib/common/qaap-preview-launch-plan';
 import {
     appendAgentDefaultWorkflowToPrompt,
@@ -78,10 +79,17 @@ describe('appendAgentDefaultWorkflowToPrompt', () => {
         const withBg = appendAgentDefaultWorkflowToPrompt('Install deps and run the tests', 'claude', { bgCli: true });
         expect(withBg).to.include('[QAAP background jobs]');
         expect(withBg).to.include('qaaq-bg run -- <command>');
-        expect(withBg).to.include('instead of `&`, `nohup` or `setsid`');
-        expect(withBg).to.include('End your turn right after `qaaq-bg run`');
-        expect(withBg).to.include('no `sleep` loops, no `qaaq_task_wait`');
-        expect(withBg).to.include('do not estimate how long it will take');
+        expect(withBg).to.include('never with `&`, `nohup`, `setsid` or your harness\'s background mode');
+        expect(withBg).to.include('run_in_background');
+        expect(withBg).to.include('Each job wakes you with its exit code and log tail when it ends, even while other jobs still run.');
+        expect(withBg).to.include('To wait for something external (a CI run, a deploy, a URL coming up), run `qaaq-bg watch -- <blocking command>`');
+        expect(withBg).to.include('`qaaq-bg watch -- gh run watch <run-id> --exit-status`');
+        expect(withBg).to.include('`qaaq-bg watch -- sh -c \'until curl -fsS <url> >/dev/null; do sleep 30; done\'`');
+        expect(withBg).to.not.include('qaaq-bg run -- gh run watch');
+        expect(withBg).to.include('then end your turn');
+        expect(withBg).to.include('no `sleep` loops in your own turn, no `qaaq_task_wait`');
+        expect(withBg).to.include('do not estimate durations');
+        expect(withBg).to.include('3 jobs at a time, 120 minutes each; watchers do not use job slots (3 watchers at a time, 6 hours each)');
         expect(withBg).to.include('without repeating your previous summary');
         expect(appendAgentDefaultWorkflowToPrompt('Install deps and run the tests', 'claude')).to.not.include('[QAAP background jobs]');
     });
@@ -397,6 +405,17 @@ describe('reply language pin', () => {
         expect(instructions.trimEnd().endsWith(buildAgentReplyLanguagePromptLine('es'))).to.equal(true);
         expect(instructions).to.include('Respond ONLY in Spanish; do not mix languages');
         expect(request).to.equal('arregla el bug de la pantalla de login');
+    });
+
+    it('pins the language of the quoted user request on a background-job resume, never the English of the resume itself', () => {
+        const entries = [{ id: 'bg-1', command: 'npm run build', outcome: 'exit 0', duration: '2 min', logTail: 'Build finished successfully' }];
+        const spanish = buildBackgroundJobResumePrompt(entries, { userRequest: 'cuando termine el build, ejecuta los tests y dime qué ha pasado' });
+        expect(appendAgentDefaultWorkflowToPrompt(spanish, 'claude-code', { userQuery: spanish }).split('\n\n---\n\n')[0])
+            .to.include('Respond ONLY in Spanish');
+        const unquoted = buildBackgroundJobResumePrompt(entries);
+        const instructions = appendAgentDefaultWorkflowToPrompt(unquoted, 'claude-code', { userQuery: unquoted }).split('\n\n---\n\n')[0];
+        expect(instructions).not.to.include('Respond ONLY in English');
+        expect(instructions).not.to.include('Respond ONLY in Spanish');
     });
 
     it('pins English for English requests and nothing for ambiguous ones', () => {

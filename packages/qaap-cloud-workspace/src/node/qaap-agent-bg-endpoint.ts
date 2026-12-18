@@ -70,7 +70,8 @@ export class QaapAgentBgEndpoint implements BackendApplicationContribution {
         if (!parsed.ok) {
             throw new QaapAgentBackgroundJobError(400, parsed.message);
         }
-        const job = await this.jobs.start(caller, parsed.value.command);
+        // `kind` is validated by parseQaapAgentBgRunRequest (400 for anything but 'job' | 'watch' | absent).
+        const job = await this.jobs.start(caller, parsed.value.command, parsed.value.kind);
         res.json({ ok: true, job: this.forAgent(job) });
     }
 
@@ -82,9 +83,11 @@ export class QaapAgentBgEndpoint implements BackendApplicationContribution {
             if (!job) {
                 throw new QaapAgentBackgroundJobError(404, `No background job ${String(id)} in this conversation.`);
             }
+            this.jobs.markObserved(caller.conversationId, [job.id]);
             res.json({ job: this.forAgent(job) });
             return;
         }
+        this.jobs.markObserved(caller.conversationId);
         res.json({ jobs: this.jobs.list(caller.conversationId).map(job => this.forAgent(job)) });
     }
 
@@ -94,6 +97,7 @@ export class QaapAgentBgEndpoint implements BackendApplicationContribution {
         const id = this.requireJobId(body.id);
         const tail = typeof body.tail === 'number' && Number.isInteger(body.tail) && body.tail > 0 ? body.tail : QAAP_AGENT_BG_DEFAULT_LOG_LINES;
         const log = this.jobs.readLog(caller.conversationId, id, tail);
+        this.jobs.markObserved(caller.conversationId, [id]);
         const job = this.jobs.find(caller.conversationId, id);
         res.json({ id, state: job?.state, log });
     }
@@ -106,11 +110,11 @@ export class QaapAgentBgEndpoint implements BackendApplicationContribution {
     }
 
     /**
-     * The job as the agent sees it: without its log path. The log lives outside the task worktree, where the
-     * worktree guard (rightly) refuses reads; the agent reads it with `qaaq-bg logs <id>` instead.
+     * The job as the agent sees it: without its log path and report flag. The log lives outside the task worktree,
+     * where the worktree guard (rightly) refuses reads; the agent reads it with `qaaq-bg logs <id>` instead.
      */
-    protected forAgent(job: QaapAgentBackgroundJob): Omit<QaapAgentBackgroundJob, 'logPath'> {
-        const { logPath: _logPath, ...rest } = job;
+    protected forAgent(job: QaapAgentBackgroundJob): Omit<QaapAgentBackgroundJob, 'logPath' | 'reportPending'> {
+        const { logPath: _logPath, reportPending: _reportPending, ...rest } = job;
         return rest;
     }
 

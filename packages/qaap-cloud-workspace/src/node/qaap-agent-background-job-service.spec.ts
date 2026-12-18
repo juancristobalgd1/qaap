@@ -11,9 +11,10 @@ import * as path from 'path';
 import { Emitter } from '@theia/core/lib/common/event';
 import type { QaapAgentBackgroundJob } from '@theia/qaap-shared-core/lib/common/qaap-agent-background-job';
 import { toConversationSummary, type QaapAgentConversation, type QaapAgentConversationEvent, type QaapAgentMessage } from '../common/qaap-agent-conversation';
-import { QAAP_AGENT_BG_KILL_GRACE_MS, QAAP_AGENT_BG_MAX_LIFETIME_MS } from '../common/qaap-agent-bg-protocol';
+import { QAAP_AGENT_BG_KILL_GRACE_MS, QAAP_AGENT_BG_MAX_LIFETIME_MS, QAAP_AGENT_BG_MAX_WATCH_LIFETIME_MS } from '../common/qaap-agent-bg-protocol';
 import {
     QAAP_AGENT_BG_FORCE_SETTLE_MS,
+    QAAP_AGENT_BG_MAX_RESUMES_HARD_CAP,
     QAAP_AGENT_BG_RESUME_DELAY_MS,
     QAAP_AGENT_BG_RESUME_MARKER,
     QaapAgentBackgroundJobService,
@@ -120,8 +121,17 @@ interface Harness {
     readonly cancelRequests: Emitter<string>;
     activeTasks: Set<string>;
     spawnBudget: Map<string, number>;
+    /** Loop spawns one root may take (the store's `hasLoopSpawnBudget`). */
+    spawnLimit: number;
     sandboxed: boolean;
     sandbox: Partial<QaapTaskSandbox> | undefined;
+}
+
+/** Ends the agent's turn the way the store does: the conversation leaves `streaming` and the update is announced. */
+function endTurn(h: Harness, conversationId = 'conv-a'): void {
+    const next: QaapAgentConversation = { ...h.conversations.get(conversationId)!, status: 'idle' };
+    h.conversations.set(conversationId, next);
+    h.events.fire({ type: 'updated', conversation: toConversationSummary(next) });
 }
 
 function conversation(overrides: Partial<QaapAgentConversation> = {}): QaapAgentConversation {
@@ -149,7 +159,7 @@ function createHarness(initial: QaapAgentConversation[] = [conversation()]): Har
     const cancelRequests = new Emitter<string>();
     const posted: Harness['posted'] = [];
     const state = {
-        activeTasks: new Set<string>(), spawnBudget: new Map<string, number>(), sandboxed: false,
+        activeTasks: new Set<string>(), spawnBudget: new Map<string, number>(), spawnLimit: 4, sandboxed: false,
         sandbox: undefined as Partial<QaapTaskSandbox> | undefined,
     };
     const ctx = {
@@ -167,7 +177,7 @@ function createHarness(initial: QaapAgentConversation[] = [conversation()]): Har
             recordBackgroundJobsExtracted(ctx, id, mutate),
         getActiveTaskIdsForConversation: (id: string) => state.activeTasks.has(id) ? ['task-1'] : [],
         resolveLoopBudgetKey: (conv: QaapAgentConversation, userMessageId: string) => resolveLoopBudgetKey(conv, userMessageId),
-        hasLoopSpawnBudget: (root: string) => (state.spawnBudget.get(root) ?? 0) < 4,
+        hasLoopSpawnBudget: (root: string) => (state.spawnBudget.get(root) ?? 0) < state.spawnLimit,
         recordLoopSpawn: (root: string) => state.spawnBudget.set(root, (state.spawnBudget.get(root) ?? 0) + 1),
         postAutoContinueMessage: (conversationId: string, content: string, conv: QaapAgentConversation, root: string, agentId: string) => {
             posted.push({ conversationId, content, root, agentId });
@@ -198,6 +208,8 @@ function createHarness(initial: QaapAgentConversation[] = [conversation()]): Har
         set activeTasks(value: Set<string>) { state.activeTasks = value; },
         get spawnBudget(): Map<string, number> { return state.spawnBudget; },
         set spawnBudget(value: Map<string, number>) { state.spawnBudget = value; },
+        get spawnLimit(): number { return state.spawnLimit; },
+        set spawnLimit(value: number) { state.spawnLimit = value; },
         get sandboxed(): boolean { return state.sandboxed; },
         set sandboxed(value: boolean) { state.sandboxed = value; },
         get sandbox(): Partial<QaapTaskSandbox> | undefined { return state.sandbox; },
@@ -255,27 +267,66 @@ describe('QaapAgentBackgroundJobService', () => {
         expect(h.posted).to.have.length(1);
     });
 
-    it('resumes only after the LAST running job of the conversation ends, reporting every job that ended meanwhile', async () => {
+    it('resumes as each job ends, naming the jobs still running, and again when the last one ends', async () => {
         const h = make();
         await h.service.start(caller(), 'npm install');
         await h.service.start(caller(), 'npm run build');
         h.service.children[0].exit(1);
         h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
-        expect(h.posted).to.have.length(0);
+        expect(h.posted).to.have.length(1);
+        // chai keeps `not` for the rest of the chain: the negated check goes last.
+        expect(h.posted[0].content).to.contain('Job bg-1 · exit 1')
+            .and.contain('Still running in the background (you will be resumed again when they end): bg-2 (npm run build)')
+            .and.not.contain('Job bg-2 · exit');
+        endTurn(h);
         h.service.children[1].exit(0);
         h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
-        expect(h.posted).to.have.length(1);
-        expect(h.posted[0].content).to.contain('Job bg-1 · exit 1').and.contain('Job bg-2 · exit 0');
+        expect(h.posted).to.have.length(2);
+        expect(h.posted[1].content).to.contain('Job bg-2 · exit 0')
+            .and.not.contain('Job bg-1 · exit 1')
+            .and.not.contain('Still running');
     });
 
-    it('does not resume when the job ended during a streaming turn, for pending messages, non-autonomous modes or an exhausted budget', async () => {
-        const streaming = make([conversation({ status: 'streaming' })]);
-        await streaming.service.start(caller(), 'npm ci');
-        streaming.service.children[0].exit(0);
-        streaming.conversations.set('conv-a', { ...streaming.conversations.get('conv-a')!, status: 'idle' });
-        streaming.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
-        expect(streaming.posted).to.have.length(0);
+    it('reports a job that ends during a streaming turn when the turn ends, not before', async () => {
+        const h = make([conversation({ status: 'streaming' })]);
+        await h.service.start(caller(), 'npm ci');
+        h.service.children[0].exit(0);
+        h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
+        expect(h.posted).to.have.length(0);
+        expect(h.service.list('conv-a')[0].reportPending).to.equal(true);
+        endTurn(h);
+        h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
+        expect(h.posted).to.have.length(1);
+        expect(h.posted[0].content).to.contain('Job bg-1 · exit 0');
+        expect(h.service.list('conv-a')[0].reportPending).to.equal(false);
+    });
 
+    it('does not report a streaming-turn job the agent already looked at, and reports only the unobserved one', async () => {
+        const h = make([conversation({ status: 'streaming' })]);
+        await h.service.start(caller(), 'npm ci');
+        await h.service.start(caller(), 'npm test');
+        h.service.children[0].exit(0);
+        h.service.children[1].exit(0);
+        // `qaaq-bg status bg-1` / `qaaq-bg logs bg-1` during the turn.
+        h.service.markObserved('conv-a', ['bg-1']);
+        expect(h.service.list('conv-a').map(job => job.reportPending)).to.deep.equal([false, true]);
+        endTurn(h);
+        h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
+        expect(h.posted).to.have.length(1);
+        expect(h.posted[0].content).to.contain('Job bg-2 · exit 0').and.not.contain('Job bg-1');
+    });
+
+    it('does not report anything when the agent saw every ended job (`qaaq-bg status` without an id) before the turn ended', async () => {
+        const h = make([conversation({ status: 'streaming' })]);
+        await h.service.start(caller(), 'npm ci');
+        h.service.children[0].exit(0);
+        h.service.markObserved('conv-a');
+        endTurn(h);
+        h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
+        expect(h.posted).to.have.length(0);
+    });
+
+    it('does not resume for pending messages, non-autonomous modes, an exhausted budget or an active task (and keeps the report pending)', async () => {
         const pending = make([conversation({ pendingUserMessages: [{ id: 'p1', content: 'also lint', createdAt: 30 }] as QaapAgentConversation['pendingUserMessages'] })]);
         await pending.service.start(caller(), 'npm ci');
         pending.service.children[0].exit(0);
@@ -314,16 +365,59 @@ describe('QaapAgentBackgroundJobService', () => {
         expect(active.posted).to.have.length(0);
     });
 
-    it('cancels a pending resume when the user sends a message, and keeps the job visible', async () => {
+    it('cancels a pending resume when the user sends a message, clears the report and keeps the job visible', async () => {
         const h = make();
         await h.service.start(caller(), 'npm ci');
         h.service.children[0].exit(0);
+        expect(h.service.list('conv-a')[0].reportPending).to.equal(true);
         const message: QaapAgentMessage = { id: 'u2', role: 'user', content: 'actually, stop', createdAt: 50 };
         h.conversations.set('conv-a', { ...h.conversations.get('conv-a')!, messages: [...h.conversations.get('conv-a')!.messages, message] });
         h.events.fire({ type: 'message', conversationId: 'conv-a', cwd: '/repo', message });
         h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
         expect(h.posted).to.have.length(0);
-        expect(h.service.list('conv-a')[0].state).to.equal('succeeded');
+        expect(h.service.list('conv-a')[0]).to.deep.include({ state: 'succeeded', reportPending: false });
+        expect(toConversationSummary(h.conversations.get('conv-a')!).backgroundJobs?.map(j => j.id)).to.equal(undefined);
+    });
+
+    it('drops the pending reports when the user presses Stop, stops the jobs still running and posts nothing', async () => {
+        const h = make();
+        await h.service.start(caller(), 'npm run build');
+        await h.service.start(caller(), 'gh run watch 1 --exit-status');
+        h.service.children[0].exit(0);
+        h.cancelRequests.fire('conv-a');
+        h.service.children[1].exit(null, 'SIGTERM');
+        h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
+        expect(h.posted).to.have.length(0);
+        expect(h.service.list('conv-a').map(job => ({ id: job.id, state: job.state, reportPending: job.reportPending }))).to.deep.equal([
+            { id: 'bg-1', state: 'succeeded', reportPending: false },
+            { id: 'bg-2', state: 'stopped', reportPending: undefined },
+        ]);
+    });
+
+    it('gives a root turn one resume per job it started (at least three), as long as the loop budget allows', async () => {
+        const h = make();
+        for (let i = 0; i < 4; i++) {
+            await h.service.start(caller(), `step ${i}`);
+            h.service.children[i].exit(0);
+            h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
+            endTurn(h);
+        }
+        expect(h.posted).to.have.length(4);
+        expect(h.posted.map(post => post.root)).to.deep.equal(['u1', 'u1', 'u1', 'u1']);
+    });
+
+    it('caps the resumes of one root turn at the hard cap, however many jobs it started', async () => {
+        expect(QAAP_AGENT_BG_MAX_RESUMES_HARD_CAP).to.equal(10);
+        const h = make();
+        h.spawnLimit = 50;
+        for (let i = 0; i < 12; i++) {
+            await h.service.start(caller(), `step ${i}`);
+            h.service.children[i].exit(0);
+            h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
+            endTurn(h);
+        }
+        expect(h.posted).to.have.length(QAAP_AGENT_BG_MAX_RESUMES_HARD_CAP);
+        expect(h.service.list('conv-a').some(job => job.reportPending)).to.equal(false);
     });
 
     it('enforces the per-conversation and per-backend caps', async () => {
@@ -353,6 +447,112 @@ describe('QaapAgentBackgroundJobService', () => {
         }
         expect((error as { status?: number }).status).to.equal(429);
         expect(h.service.spawned).to.have.length(10);
+    });
+
+    it('caps watchers apart from jobs: 3 per conversation and 10 per backend, and neither kind counts toward the other', async () => {
+        const many = Array.from({ length: 5 }, (_, i) => conversation({ id: `conv-${i}` }));
+        const h = make(many);
+        const refusal = async (conversationId: string, command: string, kind?: 'watch'): Promise<{ status?: number; message?: string } | undefined> => {
+            try {
+                await h.service.start(caller(conversationId), command, kind);
+                return undefined;
+            } catch (error) {
+                return error as { status?: number; message?: string };
+            }
+        };
+        for (let i = 0; i < 3; i++) {
+            await h.service.start(caller('conv-0'), `gh run watch ${i}`, 'watch');
+        }
+        const fourthWatcher = await refusal('conv-0', 'gh run watch 9', 'watch');
+        expect(fourthWatcher?.status).to.equal(429);
+        expect(fourthWatcher?.message).to.contain('already runs 3 watchers');
+        // Watchers take no job slot: the conversation still starts its three jobs ...
+        for (let i = 0; i < 3; i++) {
+            await h.service.start(caller('conv-0'), `job ${i}`);
+        }
+        // ... and then refuses a fourth job with the job message.
+        const fourthJob = await refusal('conv-0', 'one job too many');
+        expect(fourthJob?.status).to.equal(429);
+        expect(fourthJob?.message).to.contain('already runs 3 background jobs');
+        // Ten watchers on the backend (3 + 3 + 3 + 1): the eleventh is refused, a job of another conversation still starts.
+        for (const id of ['conv-1', 'conv-2']) {
+            for (let i = 0; i < 3; i++) {
+                await h.service.start(caller(id), `gh run watch ${i}`, 'watch');
+            }
+        }
+        await h.service.start(caller('conv-3'), 'gh run watch tenth', 'watch');
+        const eleventhWatcher = await refusal('conv-4', 'gh run watch eleventh', 'watch');
+        expect(eleventhWatcher?.status).to.equal(429);
+        expect(eleventhWatcher?.message).to.contain('Too many watchers');
+        expect(await refusal('conv-4', 'npm ci')).to.equal(undefined);
+        // 6 (conv-0) + 6 (conv-1, conv-2) + 1 (conv-3) + 1 job (conv-4).
+        expect(h.service.spawned).to.have.length(14);
+    });
+
+    it('gives a watcher six hours where a job gets 120 minutes, logs the limit it hit and resumes the agent like a job', async () => {
+        const h = make();
+        await h.service.start(caller(), 'gh run watch 42 --exit-status', 'watch');
+        expect(h.service.list('conv-a')[0]).to.deep.include({ id: 'bg-1', kind: 'watch', state: 'running' });
+        h.service.advance(QAAP_AGENT_BG_MAX_LIFETIME_MS);
+        expect(h.service.signals).to.deep.equal([]);
+        h.service.advance(QAAP_AGENT_BG_MAX_WATCH_LIFETIME_MS - QAAP_AGENT_BG_MAX_LIFETIME_MS);
+        expect(h.service.signals).to.deep.equal([{ pid: 4000, signal: 'SIGTERM' }]);
+        h.service.children[0].exit(null, 'SIGTERM');
+        expect(h.service.list('conv-a')[0].state).to.equal('timed-out');
+        expect(h.service.readLog('conv-a', 'bg-1')).to.contain('timed out after 360 min');
+        h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
+        expect(h.posted).to.have.length(1);
+        expect(h.posted[0].content).to.contain('Job bg-1 · timed out (360 min limit) · after 360 min')
+            .and.contain('Command (watcher): gh run watch 42 --exit-status');
+    });
+
+    it('a watcher that ends resumes the agent like a job, naming it as a watcher', async () => {
+        const h = make();
+        await h.service.start(caller(), 'gh run watch 42 --exit-status', 'watch');
+        h.service.children[0].out('completed success\n');
+        h.service.advance(4 * 60_000);
+        h.service.children[0].exit(0);
+        expect(h.service.list('conv-a')[0]).to.deep.include({ id: 'bg-1', kind: 'watch', state: 'succeeded', exitCode: 0 });
+        h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
+        expect(h.posted).to.have.length(1);
+        expect(h.posted[0].content).to.contain('Job bg-1 · exit 0 · after 4 min')
+            .and.contain('Command (watcher): gh run watch 42 --exit-status')
+            .and.contain('completed success');
+    });
+
+    it('quotes the root user request in the resume prompt, so the agent answers in the user\'s language', async () => {
+        const request = 'Instala las dependencias y ejecuta las pruebas, "ya"';
+        const h = make([conversation({
+            messages: [
+                { id: 'u1', role: 'user', content: request, createdAt: 10, turnAgentId: 'claude' },
+                { id: 'a1', role: 'agent', content: 'Empiezo.', createdAt: 20 },
+            ],
+        })]);
+        await h.service.start(caller(), 'npm install');
+        h.service.children[0].exit(0);
+        h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
+        expect(h.posted).to.have.length(1);
+        expect(h.posted[0].content)
+            .to.contain('The user\'s request, in their own words (answer in this language): "Instala las dependencias y ejecuta las pruebas, \'ya\'"')
+            .and.contain('reply in the language of the user\'s request quoted above')
+            .and.not.contain('not in English unless');
+    });
+
+    it('takes the user request from the newest real user message when the root is missing or is a resume', () => {
+        const h = make();
+        const resumeUserRequest = (h.service as unknown as {
+            resumeUserRequest(conv: QaapAgentConversation, root: string): string | undefined;
+        }).resumeUserRequest.bind(h.service);
+        const conv = conversation({
+            messages: [
+                { id: 'u1', role: 'user', content: 'first request', createdAt: 10 },
+                { id: 'u2', role: 'user', content: `${QAAP_AGENT_BG_RESUME_MARKER}\n\nold resume`, createdAt: 20 },
+                { id: 'u3', role: 'user', content: 'auto continue', createdAt: 30, autoContinueRootMessageId: 'u1' },
+            ],
+        });
+        expect(resumeUserRequest(conv, 'u1')).to.equal('first request');
+        expect(resumeUserRequest(conv, 'missing')).to.equal('first request');
+        expect(resumeUserRequest(conversation({ messages: [] }), 'missing')).to.equal(undefined);
     });
 
     it('stop signals the whole group, escalates to SIGKILL after the grace, records stopped and does not resume', async () => {
@@ -452,7 +652,7 @@ describe('QaapAgentBackgroundJobService', () => {
         expect(h.service.list('conv-a')[0].state).to.equal('timed-out');
         h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
         expect(h.posted).to.have.length(1);
-        expect(h.posted[0].content).to.contain('timed out (60 min limit)');
+        expect(h.posted[0].content).to.contain('timed out (120 min limit)');
     });
 
     it('marks jobs persisted as running as lost on startup', async () => {
@@ -465,9 +665,42 @@ describe('QaapAgentBackgroundJobService', () => {
         h.service.onStart();
         await new Promise(resolve => setTimeout(resolve, 0));
         expect(h.service.list('conv-a').map(job => job.state)).to.deep.equal(['lost', 'succeeded']);
+        expect(h.service.list('conv-a').map(job => job.reportPending)).to.deep.equal([true, undefined]);
         // Ids continue after the persisted ones.
         const next = await h.service.start(caller(), 'npm ci');
         expect(next.id).to.equal('bg-3');
+    });
+
+    it('reports the job a restart lost and the jobs that ended before it unreported, in one resume', async () => {
+        const h = make([conversation({
+            backgroundJobs: [
+                { id: 'bg-1', command: 'npm run deploy', startedAt: 1, state: 'running', logPath: '/tmp/x.log' },
+                { id: 'bg-2', command: 'npm run build', startedAt: 2, state: 'succeeded', exitCode: 0, endedAt: 3, logPath: '/tmp/y.log', reportPending: true },
+            ],
+        })]);
+        h.service.onStart();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
+        expect(h.posted).to.have.length(1);
+        expect(h.posted[0].content).to.contain('Job bg-1 · lost (the Qaap backend restarted; the process is gone)')
+            .and.contain('Job bg-2 · exit 0')
+            .and.not.contain('Still running');
+        expect(h.service.list('conv-a').map(job => job.reportPending)).to.deep.equal([false, false]);
+    });
+
+    it('does not resume after a restart while the conversation still streams; the turn end reports it', async () => {
+        const h = make([conversation({
+            status: 'streaming',
+            backgroundJobs: [{ id: 'bg-1', command: 'npm ci', startedAt: 1, state: 'succeeded', exitCode: 0, endedAt: 2, logPath: '/tmp/y.log', reportPending: true }],
+        })]);
+        h.service.onStart();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
+        expect(h.posted).to.have.length(0);
+        endTurn(h);
+        h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
+        expect(h.posted).to.have.length(1);
+        expect(h.posted[0].content).to.contain('Job bg-1 · exit 0');
     });
 
     it('refuses a sandbox that shares no directory with the backend, and caps the log file', async () => {

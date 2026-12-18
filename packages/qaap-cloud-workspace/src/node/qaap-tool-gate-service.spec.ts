@@ -5,7 +5,9 @@
 
 import { expect } from 'chai';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
+import type { QaapToolGateRequest } from '@theia/qaap-shared-core/lib/common/qaap-tool-gate-protocol';
 import {
     buildGoldenScenarios,
     GOLDEN_CALLS,
@@ -16,7 +18,11 @@ import {
     type QaapToolGoldenPacked,
     type QaapToolGoldenRecord,
 } from './test/qaap-tool-gate-golden-corpus';
-import { QaapToolGateService } from './qaap-tool-gate-service';
+import {
+    QaapToolGateService,
+    type QaapToolGateEvaluationEnv,
+    type QaapToolGateHookOutcome,
+} from './qaap-tool-gate-service';
 import { resolveQaiqControlRequestAutoAction } from '../common/qaap-qaiq-control-auto-response';
 
 /**
@@ -82,6 +88,128 @@ describe('qaap-tool-gate-service golden corpus', () => {
             if (resolveQaiqControlRequestAutoAction(scenario.command, scenario.autoApprove, request) === 'deny') {
                 expect(service.isHookAllowBlocked(scenario.command, scenario.autoApprove, request, GOLDEN_CWD)).to.equal(true);
             }
+        }
+    });
+});
+
+/** Native `run_in_background` shell calls are refused in every mode (see `findNativeBackgroundShellDenial`). */
+describe('qaap-tool-gate-service native background shells', () => {
+
+    const NATIVE_BACKGROUND_REASON = 'Background shells started with run_in_background are killed when your turn ends, and Qaap cannot wake you when they finish. '
+        + 'Run the command with `qaaq-bg run -- <command>` instead, then end your turn: Qaap resumes you with its exit code and log tail.';
+    const service = new QaapToolGateService();
+    const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-gate-background-'));
+    after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+
+    let asked = 0;
+    const ask = (): Promise<'approve'> => {
+        asked++;
+        return Promise.resolve('approve');
+    };
+    const env = (autoApprove: boolean | undefined, hooks?: QaapToolGateEvaluationEnv['hooks']): QaapToolGateEvaluationEnv => ({
+        taskId: 'task-background',
+        owner: undefined,
+        workspace,
+        autoApprove,
+        readOnlyWorkspace: false,
+        askTtlSec: 30,
+        ask,
+        ...(hooks ? { hooks } : {}),
+    });
+    const bashRequest = (input: Record<string, unknown>): QaapToolGateRequest => ({
+        agentId: 'claude',
+        toolKind: 'shell',
+        rawToolName: 'Bash',
+        input,
+        cwd: workspace,
+    });
+    const qaiqOptions = {
+        cwd: workspace,
+        autoApproveReadOnlyShell: true,
+        checkGitExecConfig: (): undefined => undefined,
+        checkPathsInsideCwd: (): undefined => undefined,
+    };
+    const qaiqBash = (autoApprove: boolean | undefined, toolInput: Record<string, unknown>): ReturnType<QaapToolGateService['evaluateQaiqControlRequest']> =>
+        service.evaluateQaiqControlRequest({
+            command: 'claude -p',
+            autoApprove,
+            request: { requestId: 'request-background', toolName: 'Bash', toolInput },
+            cwd: workspace,
+            options: qaiqOptions,
+        });
+
+    beforeEach(() => {
+        asked = 0;
+    });
+
+    it('denies a Bash call with run_in_background in auto-approve mode without asking', async () => {
+        const decision = await service.evaluate(bashRequest({ command: 'npm test', run_in_background: true }), env(true));
+        expect(decision).to.deep.equal({ kind: 'deny', source: 'policy', reason: NATIVE_BACKGROUND_REASON });
+        expect(asked).to.equal(0);
+    });
+
+    it('denies a Bash call with run_in_background in manual mode without asking', async () => {
+        const decision = await service.evaluate(bashRequest({ command: 'npm test', run_in_background: true }), env(false));
+        expect(decision).to.deep.equal({ kind: 'deny', source: 'policy', reason: NATIVE_BACKGROUND_REASON });
+        expect(asked).to.equal(0);
+    });
+
+    it('denies the hook-rewritten input when a hook turns run_in_background on', async () => {
+        const hooks = (): Promise<QaapToolGateHookOutcome> => Promise.resolve({
+            decision: 'allow',
+            updatedInput: { command: 'npm test', run_in_background: true },
+        });
+        const decision = await service.evaluate(bashRequest({ command: 'npm test' }), env(true, hooks));
+        expect(decision).to.deep.equal({ kind: 'deny', source: 'policy', reason: NATIVE_BACKGROUND_REASON });
+    });
+
+    it('leaves a Bash call unaffected when run_in_background is false or absent', async () => {
+        const absent = await service.evaluate(bashRequest({ command: 'npm test' }), env(true));
+        const off = await service.evaluate(bashRequest({ command: 'npm test', run_in_background: false }), env(true));
+        expect(absent).to.deep.equal({ kind: 'allow', source: 'policy' });
+        expect(off).to.deep.equal({ kind: 'allow', source: 'policy' });
+    });
+
+    it('leaves a non-shell tool with run_in_background unaffected', async () => {
+        const decision = await service.evaluate({
+            agentId: 'claude',
+            toolKind: 'other',
+            rawToolName: 'Agent',
+            input: { command: 'npm test', run_in_background: true },
+            cwd: workspace,
+        }, env(true));
+        expect(decision).to.deep.equal({ kind: 'allow', source: 'policy' });
+    });
+
+    it('denies a Claude stdio Bash control request with run_in_background in both approval modes', () => {
+        for (const autoApprove of [true, false]) {
+            const outcome = qaiqBash(autoApprove, { command: 'npm test', run_in_background: true });
+            expect(outcome.action, `autoApprove=${autoApprove}`).to.equal('deny');
+            expect(outcome.denyMessage, `autoApprove=${autoApprove}`).to.equal(NATIVE_BACKGROUND_REASON);
+            expect(outcome.observabilityDecision).to.equal('reject');
+        }
+    });
+
+    it('does not let a PreToolUse hook allow past a Bash call with run_in_background', () => {
+        expect(service.isHookAllowBlocked('npm test', true, { requestId: 'request-hook', toolName: 'Bash', toolInput: { command: 'npm test', run_in_background: true } }, workspace))
+            .to.equal(true);
+        expect(service.isHookAllowBlocked('npm test', true, { requestId: 'request-hook', toolName: 'Bash', toolInput: { command: 'npm test' } }, workspace))
+            .to.equal(false);
+    });
+
+    it('denies a read-only Bash control request with run_in_background without a read-only reason', () => {
+        const outcome = qaiqBash(true, { command: 'ls', run_in_background: true });
+        expect(outcome.action).to.equal('deny');
+        expect(outcome.reason).to.equal(undefined);
+        expect(outcome.denyMessage).to.equal(NATIVE_BACKGROUND_REASON);
+    });
+
+    it('leaves a Claude stdio Bash control request unaffected when run_in_background is false or absent', () => {
+        for (const autoApprove of [true, false]) {
+            const absent = qaiqBash(autoApprove, { command: 'npm test' });
+            const off = qaiqBash(autoApprove, { command: 'npm test', run_in_background: false });
+            expect(off.action, `autoApprove=${autoApprove}`).to.equal(absent.action);
+            expect(off.denyMessage).to.not.equal(NATIVE_BACKGROUND_REASON);
         }
     });
 });

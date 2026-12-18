@@ -57,17 +57,24 @@ function makeRes(): { readonly statusCode: number; readonly body: unknown; res: 
 }
 
 describe('QaapAgentBgEndpoint', () => {
-    function createHarness(options: { readonly readOnly?: boolean; readonly conversationId?: string } = {}): {
+    function createHarness(options: {
+        readonly readOnly?: boolean;
+        readonly conversationId?: string;
+        /** Extra jobs of conversation `conv-a`, after its running `bg-1`. */
+        readonly extraJobs?: readonly QaapAgentBackgroundJob[];
+    } = {}): {
         endpoint: TestableBgEndpoint;
         tokens: QaapToolGateTokenService;
         bgToken: string;
-        started: Array<{ caller: QaapAgentBackgroundJobCaller; command: string }>;
+        started: Array<{ caller: QaapAgentBackgroundJobCaller; command: string; kind?: 'watch' }>;
+        observed: Array<{ conversationId: string; ids: readonly string[] | undefined }>;
     } {
         const tokens = new QaapToolGateTokenService();
         const bgToken = tokens.issueAgentBg('t1', 'alice', '/repo');
-        const started: Array<{ caller: QaapAgentBackgroundJobCaller; command: string }> = [];
+        const started: Array<{ caller: QaapAgentBackgroundJobCaller; command: string; kind?: 'watch' }> = [];
+        const observed: Array<{ conversationId: string; ids: readonly string[] | undefined }> = [];
         const jobsByConversation = new Map<string, QaapAgentBackgroundJob[]>([
-            ['conv-a', [{ id: 'bg-1', command: 'npm ci', startedAt: 1, state: 'running', logPath: '/tmp/a/bg-1.log' }]],
+            ['conv-a', [{ id: 'bg-1', command: 'npm ci', startedAt: 1, state: 'running', logPath: '/tmp/a/bg-1.log' }, ...(options.extraJobs ?? [])]],
             ['conv-b', [{ id: 'bg-1', command: 'secret', startedAt: 1, state: 'running', logPath: '/tmp/b/bg-1.log' }]],
         ]);
         const endpoint = new TestableBgEndpoint();
@@ -78,17 +85,20 @@ describe('QaapAgentBgEndpoint', () => {
                 taskToConversation: new Map([['t1', { conversationId: options.conversationId ?? 'conv-a' }]]),
             },
             jobs: {
-                start: async (callerArg: QaapAgentBackgroundJobCaller, command: string) => {
-                    started.push({ caller: callerArg, command });
+                start: async (callerArg: QaapAgentBackgroundJobCaller, command: string, kind?: 'watch') => {
+                    started.push({ caller: callerArg, command, ...(kind ? { kind } : {}) });
                     return { id: 'bg-2', command, startedAt: 2, state: 'running', logPath: '/tmp/a/bg-2.log' };
                 },
                 list: (conversationId: string) => jobsByConversation.get(conversationId) ?? [],
                 find: (conversationId: string, id: string) => jobsByConversation.get(conversationId)?.find(job => job.id === id),
                 readLog: () => 'tail',
                 stop: (conversationId: string, id: string) => jobsByConversation.get(conversationId)?.find(job => job.id === id),
+                markObserved: (conversationId: string, ids?: readonly string[]) => {
+                    observed.push({ conversationId, ids });
+                },
             },
         });
-        return { endpoint, tokens, bgToken, started };
+        return { endpoint, tokens, bgToken, started, observed };
     }
 
     it('starts a job for the token\'s own task and conversation, ignoring any body-supplied identity', async () => {
@@ -100,6 +110,26 @@ describe('QaapAgentBgEndpoint', () => {
         expect(JSON.stringify(out.body)).not.to.contain('logPath');
     });
 
+    it('passes a watch kind to the service, sends no kind for a job, and refuses any other kind with 400', async () => {
+        const h = createHarness();
+        const watch = makeRes();
+        await h.endpoint.call('run', makeReq(h.bgToken, { command: 'gh run watch 1', kind: 'watch' }), watch.res);
+        expect(watch.statusCode).to.equal(200);
+        const job = makeRes();
+        await h.endpoint.call('run', makeReq(h.bgToken, { command: 'npm ci', kind: 'job' }), job.res);
+        expect(job.statusCode).to.equal(200);
+        const bogus = makeRes();
+        await h.endpoint.call('run', makeReq(h.bgToken, { command: 'npm ci', kind: 'daemon' }), bogus.res);
+        expect(bogus.statusCode).to.equal(400);
+        const notString = makeRes();
+        await h.endpoint.call('run', makeReq(h.bgToken, { command: 'npm ci', kind: 1 }), notString.res);
+        expect(notString.statusCode).to.equal(400);
+        expect(h.started).to.deep.equal([
+            { caller: { conversationId: 'conv-a', taskId: 't1', cwd: '/repo' }, command: 'gh run watch 1', kind: 'watch' },
+            { caller: { conversationId: 'conv-a', taskId: 't1', cwd: '/repo' }, command: 'npm ci' },
+        ]);
+    });
+
     it('never hands the agent a log path (status, logs and stop read through the CLI instead)', async () => {
         const h = createHarness();
         for (const [route, body] of [['status', {}], ['status', { id: 'bg-1' }], ['logs', { id: 'bg-1' }], ['stop', { id: 'bg-1' }]] as const) {
@@ -108,6 +138,22 @@ describe('QaapAgentBgEndpoint', () => {
             expect(out.statusCode, route).to.equal(200);
             expect(JSON.stringify(out.body), route).not.to.contain('/tmp/a/bg-1.log');
         }
+    });
+
+    it('marks the ended jobs the agent looks at as observed (status by id or for all, logs by id) and never shows the report flag', async () => {
+        const ended: QaapAgentBackgroundJob = { id: 'bg-2', command: 'npm test', startedAt: 1, state: 'succeeded', exitCode: 0, endedAt: 2, logPath: '/tmp/a/bg-2.log', reportPending: true };
+        const h = createHarness({ extraJobs: [ended] });
+        for (const [route, body] of [['status', { id: 'bg-2' }], ['status', {}], ['logs', { id: 'bg-2' }]] as const) {
+            const out = makeRes();
+            await h.endpoint.call(route, makeReq(h.bgToken, body), out.res);
+            expect(out.statusCode, route).to.equal(200);
+            expect(JSON.stringify(out.body), route).not.to.contain('reportPending');
+        }
+        expect(h.observed).to.deep.equal([
+            { conversationId: 'conv-a', ids: ['bg-2'] },
+            { conversationId: 'conv-a', ids: undefined },
+            { conversationId: 'conv-a', ids: ['bg-2'] },
+        ]);
     });
 
     it('lists only the caller conversation\'s jobs', async () => {

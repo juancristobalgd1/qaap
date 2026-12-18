@@ -84,9 +84,25 @@ describe('qaaq-bg agent background-job CLI', () => {
         expect(mod.parseBgCliArgs(['run', '--help'])).to.deep.equal({ help: true });
     });
 
+    it('parses watch like run, sending kind watch in the run request body (a plain run sends no kind)', () => {
+        expect(mod.parseBgCliArgs(['watch', '--', 'gh', 'run', 'watch', '42', '--exit-status'])).to.deep.equal({
+            operation: 'run', body: { command: 'gh run watch 42 --exit-status', kind: 'watch' },
+        });
+        expect(mod.parseBgCliArgs(['watch', 'curl -fsS http://x && echo up'])).to.deep.equal({
+            operation: 'run', body: { command: 'curl -fsS http://x && echo up', kind: 'watch' },
+        });
+        expect(mod.parseBgCliArgs(['watch', '--', 'sh', '-c', 'until curl -fsS u; do sleep 30; done'])).to.deep.equal({
+            operation: 'run', body: { command: 'sh -c \'until curl -fsS u; do sleep 30; done\'', kind: 'watch' },
+        });
+        expect(mod.parseBgCliArgs(['watch', '--help'])).to.deep.equal({ help: true });
+        expect(mod.parseBgCliArgs(['run', 'npm test'])).to.deep.equal({ operation: 'run', body: { command: 'npm test' } });
+    });
+
     it('rejects bad arguments', () => {
         expect(() => mod.parseBgCliArgs(['run'])).to.throw('requires a command');
         expect(() => mod.parseBgCliArgs(['run', '--'])).to.throw('requires a command');
+        expect(() => mod.parseBgCliArgs(['watch'])).to.throw('qaaq-bg watch requires a command');
+        expect(() => mod.parseBgCliArgs(['watch', '--'])).to.throw('qaaq-bg watch requires a command');
         expect(() => mod.parseBgCliArgs(['logs'])).to.throw('requires a job id');
         expect(() => mod.parseBgCliArgs(['logs', 'bg-1', '--tail', 'x'])).to.throw('positive integer');
         expect(() => mod.parseBgCliArgs(['stop', '../etc'])).to.throw('Invalid job id');
@@ -110,6 +126,20 @@ describe('qaaq-bg agent background-job CLI', () => {
         });
     });
 
+    it('posts a watch with kind watch and says it started a watcher, not a job', async () => {
+        const seen: Array<{ url: string; header?: string; body?: string }> = [];
+        const env = { [QAAP_AGENT_BG_URL_ENV]: 'http://127.0.0.1:4873/', [QAAP_AGENT_BG_TOKEN_FILE_ENV]: tokenFile };
+        const watcher = { id: 'bg-2', command: 'gh run watch 42', startedAt: 1, state: 'running', logPath: '/tmp/qaap-agent-bg/c/bg-2.log', kind: 'watch' };
+        const res = await mod.runBgCli(['watch', '--', 'gh', 'run', 'watch', '42'], { env, fetch: stubFetch(200, { ok: true, job: watcher }, seen) });
+        expect(res.exitCode).to.equal(0);
+        expect(res.stdout).to.contain('Started watcher bg-2: gh run watch 42').and.not.contain('Started background job');
+        expect(seen[0]).to.deep.equal({
+            url: 'http://127.0.0.1:4873/qaap/api/agent-bg/run',
+            header: 'task-bg-secret',
+            body: '{"command":"gh run watch 42","kind":"watch"}',
+        });
+    });
+
     it('prints logs raw, status as JSON, and backend errors on stderr with exit 2', async () => {
         const env = { [QAAP_AGENT_BG_URL_ENV]: 'http://h', [QAAP_AGENT_BG_TOKEN_FILE_ENV]: tokenFile };
         const logs = await mod.runBgCli(['logs', 'bg-1'], { env, fetch: stubFetch(200, { id: 'bg-1', log: 'a\nb' }, []) });
@@ -121,6 +151,17 @@ describe('qaaq-bg agent background-job CLI', () => {
         const noEnv = await mod.runBgCli(['status'], { env: {}, fetch: stubFetch(200, {}, []) });
         expect(noEnv.exitCode).to.equal(2);
         expect(noEnv.stderr).to.contain('QAAP_BG_URL');
+    });
+
+    it('accepts the kind job or watch on run requests and refuses any other value', () => {
+        expect(parseQaapAgentBgRunRequest({ command: 'gh run watch 1', kind: 'watch' })).to.deep.equal({
+            ok: true, value: { command: 'gh run watch 1', kind: 'watch' },
+        });
+        expect(parseQaapAgentBgRunRequest({ command: 'npm ci', kind: 'job' })).to.deep.equal({ ok: true, value: { command: 'npm ci' } });
+        expect(parseQaapAgentBgRunRequest({ command: 'npm ci' })).to.deep.equal({ ok: true, value: { command: 'npm ci' } });
+        for (const kind of ['daemon', '', 'WATCH', 1, null]) {
+            expect(parseQaapAgentBgRunRequest({ command: 'npm ci', kind }).ok, String(kind)).to.equal(false);
+        }
     });
 
     it('validates run requests and the opt-out flag on the backend side', () => {

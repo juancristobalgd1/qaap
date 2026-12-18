@@ -32,7 +32,13 @@ export const QAAP_AGENT_BG_MAX_RUNNING_PER_CONVERSATION = 3;
 /** Running jobs one backend may have at once. */
 export const QAAP_AGENT_BG_MAX_RUNNING_PER_BACKEND = 10;
 /** A job is terminated after this long. */
-export const QAAP_AGENT_BG_MAX_LIFETIME_MS = 60 * 60 * 1000;
+export const QAAP_AGENT_BG_MAX_LIFETIME_MS = 120 * 60 * 1000;
+/** Watchers (`qaaq-bg watch`) running at once in one conversation. They do not count toward the job caps. */
+export const QAAP_AGENT_BG_MAX_WATCHES_PER_CONVERSATION = 3;
+/** Watchers running at once in one backend. They do not count toward the job caps. */
+export const QAAP_AGENT_BG_MAX_WATCHES_PER_BACKEND = 10;
+/** A watcher is terminated after this long (waiting on a CI run, a deploy or a URL). */
+export const QAAP_AGENT_BG_MAX_WATCH_LIFETIME_MS = 6 * 60 * 60 * 1000;
 /** Grace between SIGTERM and SIGKILL when a job is stopped or times out. */
 export const QAAP_AGENT_BG_KILL_GRACE_MS = 3000;
 /** Bytes written to a job's log before further output is discarded. */
@@ -50,12 +56,22 @@ export type QaapAgentBgParseResult<T> =
     | { readonly ok: true; readonly value: T }
     | { readonly ok: false; readonly message: string };
 
-/** Validates the body of `POST /run`: `{ command: string }`. */
-export function parseQaapAgentBgRunRequest(raw: unknown): QaapAgentBgParseResult<{ readonly command: string }> {
+/** What `POST /run` starts: a background job (default) or a watcher that waits for an external event. */
+export type QaapAgentBgRunKind = 'job' | 'watch';
+
+/** The body of `POST /run`: the command and, optionally, its kind (absent means a job). */
+export interface QaapAgentBgRunRequest {
+    readonly command: string;
+    readonly kind?: QaapAgentBgRunKind;
+}
+
+/** Validates the body of `POST /run`: `{ command: string, kind?: 'job' | 'watch' }`. */
+export function parseQaapAgentBgRunRequest(raw: unknown): QaapAgentBgParseResult<QaapAgentBgRunRequest> {
     if (!raw || typeof raw !== 'object') {
         return { ok: false, message: 'Request body must be a JSON object.' };
     }
-    const command = (raw as Record<string, unknown>).command;
+    const body = raw as Record<string, unknown>;
+    const command = body.command;
     if (typeof command !== 'string' || !command.trim()) {
         return { ok: false, message: 'A command is required: qaaq-bg run -- <command>.' };
     }
@@ -65,7 +81,16 @@ export function parseQaapAgentBgRunRequest(raw: unknown): QaapAgentBgParseResult
     if (command.includes('\0')) {
         return { ok: false, message: 'The command must not contain NUL characters.' };
     }
-    return { ok: true, value: { command: command.trim() } };
+    if (body.kind !== undefined && body.kind !== 'job' && body.kind !== 'watch') {
+        return { ok: false, message: 'The kind must be "job" or "watch".' };
+    }
+    return {
+        ok: true,
+        value: {
+            command: command.trim(),
+            ...(body.kind === 'watch' ? { kind: 'watch' as const } : {}),
+        },
+    };
 }
 
 /** Validates a job id (`bg-<n>`). */

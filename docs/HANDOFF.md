@@ -1,5 +1,13 @@
 # Handoff
 
+## 2026-12-18 — Prueba de sustitución nº 3: trabajo largo en segundo plano (rama `fix/background-jobs-wake-per-job`)
+
+- E2E local aislado (HOME falso, :39662) con Claude Code; Codex sin cuota hasta el 23 dic (no probado). Informe: `~/Documents/Qaap-pruebas-48fc3d8dc-Qrog30/sustitucion-3/informe.md`.
+- Ya funcionaba: `qaaq-bg run` lo usa el agente por su cuenta, el turno termina con el trabajo vivo, Qaap le reanuda con exit code + cola del log, píldora en la UI con Stop por trabajo, F5/pestaña nueva conservan el estado, reiniciar no deja huérfanos.
+- Arreglado: cada trabajo despierta al agente aunque otros sigan vivos (antes solo al terminar el último); un trabajo que termina durante el turno se reporta al terminar el turno salvo que el agente lo consultara (`status`/`logs`); el «pendiente de reportar» se persiste (`reportPending`) y tras reiniciar el backend los `lost` y los no reportados reanudan al agente; los `lost` se ven en la píldora; Stop del usuario descarta los reportes pendientes (no reinicia al agente); el tool gate rechaza `run_in_background` nativo de Claude (moría al acabar el turno) y remite a `qaaq-bg`; tope por trabajo 60→120 min; el prompt explica cómo esperar CI/deploy con un observador bloqueante (`gh run watch --exit-status`); presupuesto de reanudaciones = una por trabajo (mín. 3, máx. 10) por turno raíz.
+- Combinado con #796 (hilo 2): Stop para los trabajos y descarta los reportes pendientes; `hasPendingResume` también cuenta los reportes persistidos, para que un ayudante cuyo trabajo terminó durante su turno no se lea como terminado; Claude además lleva `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` (la guarda del gate queda como defensa en profundidad).
+- Pendiente: E2E con padre Codex cuando haya cuota. La línea de idioma de la reanudación (respuestas en inglés) se reforzó tras el E2E y no se re-verificó en vivo.
+
 ## 2026-12-18 — Prueba de sustitución nº 2: sub-agentes (rama `fix/delegation-continue-restart-dedupe`)
 
 - E2E local aislado (HOME falso, :39660) con padres Codex y Claude y ayudantes Claude/OpenCode/Codex: delegar en paralelo, worktrees, `qaaq_task_wait` y `child_apply` ya funcionaban. Informe: `~/Documents/Qaap-pruebas-48fc3d8dc-Qrog30/sustitucion-2/informe.md`.
