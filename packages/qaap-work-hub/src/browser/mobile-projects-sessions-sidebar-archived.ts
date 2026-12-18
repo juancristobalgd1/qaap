@@ -4,10 +4,12 @@
 // *****************************************************************************
 
 import { nls } from '@theia/core/lib/common/nls';
+import { FileUri } from '@theia/core/lib/common/file-uri';
 import type { QuickInputButton, QuickPickItem } from '@theia/core/lib/common/quick-pick-service';
 import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import type { MobileProjectsSessionsSidebarUiContext } from './mobile-projects-sessions-sidebar-ui-context';
+import { conversationCwdProjectId } from './mobile-projects-sessions-sidebar-conversation-projects';
 
 /** An archived conversation together with the project card it belongs to. */
 export interface SessionsSidebarArchivedEntry {
@@ -49,8 +51,27 @@ export function formatArchivedRelativeTime(updatedAt: number, now: number): stri
 }
 
 /**
+ * Project context for an archived conversation whose repository has no sidebar card (e.g. a local workspace whose
+ * only conversations are archived: the sidebar never synthesizes a card for archived history). Built like the
+ * sidebar's conversation-cwd cards, but used only to open or restore the conversation, never added to the list.
+ */
+export function archivedConversationFallbackProject(summary: QaapAgentConversationSummaryDTO): MobileProjectEntry | undefined {
+    const cwd = summary.parallelBaseCwd ?? summary.linkedWorktreeSourceCwd ?? summary.cwd;
+    if (!cwd) {
+        return undefined;
+    }
+    const uri = FileUri.create(cwd);
+    return {
+        id: conversationCwdProjectId(cwd), name: uri.path.base, uri,
+        color: 'var(--theia-descriptionForeground)', branch: '', status: 'idle',
+        task: '', progress: 0, agents: [], lastActive: '', tokens: '—', cost: '—', pinned: false, isCurrent: false,
+    };
+}
+
+/**
  * Archived conversations with the project card they belong to, matched exactly like the sidebar and the
- * unified search match live ones (canonical clone identity, task worktrees). One entry per conversation.
+ * unified search match live ones (canonical clone identity, task worktrees). Archived history whose repository
+ * has no card is still listed, with a fallback project context. One entry per conversation.
  */
 export function collectArchivedSidebarEntries(ctx: MobileProjectsSessionsSidebarUiContext): SessionsSidebarArchivedEntry[] {
     const projectById = new Map<string, MobileProjectEntry>();
@@ -61,6 +82,16 @@ export function collectArchivedSidebarEntries(ctx: MobileProjectsSessionsSidebar
                 projectById.set(summary.id, project);
                 summaries.push(summary);
             }
+        }
+    }
+    for (const summary of ctx.host.conversations?.threadStore.listAllSummaries() ?? []) {
+        if (!summary.archived || projectById.has(summary.id)) {
+            continue;
+        }
+        const fallback = archivedConversationFallbackProject(summary);
+        if (fallback) {
+            projectById.set(summary.id, fallback);
+            summaries.push(summary);
         }
     }
     return listArchivedConversations(summaries).map(summary => ({ project: projectById.get(summary.id)!, summary }));
@@ -93,7 +124,7 @@ export function openArchivedConversationsQuickPick(ctx: MobileProjectsSessionsSi
     quickPick.ignoreFocusOut = true;
     quickPick.items = collectArchivedSidebarEntries(ctx).map(entry => ({
         label: entry.summary.title || nls.localize('qaap/controlTower/untitledTask', 'Untitled task'),
-        description: ctx.host.projectsService.getProjectCwd(entry.project)?.split('/').filter(Boolean).pop(),
+        description: ctx.host.projectsService.getProjectCwd(entry.project)?.split('/').filter(Boolean).pop() ?? entry.project.name,
         detail: formatArchivedRelativeTime(entry.summary.updatedAt, now),
         buttons: [unarchiveButton],
         entry,
