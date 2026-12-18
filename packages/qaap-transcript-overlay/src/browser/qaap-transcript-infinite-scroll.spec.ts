@@ -337,22 +337,28 @@ describe('qaap-transcript-infinite-scroll', () => {
                 triggerTopPx: 300,
                 failureBackoffMs: 40,
             });
-            scrollTo(100);
-            await wait(5);
-            expect(requests).to.equal(1);
-            scrollTo(900);
-            scrollTo(50);
-            expect(requests, 'inside the first 40 ms backoff').to.equal(1);
-            await wait(50);
-            scrollTo(900);
-            scrollTo(40);
-            await wait(5);
-            expect(requests, 'a real upward scroll after the backoff tries again').to.equal(2);
-            scrollTo(900);
-            await wait(50);
-            scrollTo(30);
-            expect(requests, 'the second backoff is 80 ms').to.equal(2);
-            disposable.dispose();
+            // Only the cooldown reads Date.now(). Let each rejection settle before advancing it.
+            const realDateNow = Date.now;
+            let now = realDateNow();
+            try {
+                Date.now = () => now;
+                scrollTo(100);
+                expect(requests).to.equal(1);
+                for (const [index, delay] of [40, 80].entries()) {
+                    await wait(0);
+                    now += delay - 1;
+                    scrollTo(900);
+                    scrollTo(50);
+                    expect(requests, `still blocked after ${delay - 1} ms`).to.equal(index + 1);
+                    now++;
+                    scrollTo(900);
+                    scrollTo(50);
+                    expect(requests, `can retry at ${delay} ms`).to.equal(index + 2);
+                }
+            } finally {
+                Date.now = realDateNow;
+                disposable.dispose();
+            }
         });
     });
 });
