@@ -15,6 +15,8 @@ const CTX: QaapDelegationCallerContext = { parentConversationId: 'parent', owner
 const LANDED_SHA = 'abcdef0123456789abcdef0123456789abcdef01';
 const FOLLOW_UP_HEADER = '[qaaq] Follow-up from the parent agent. You keep your previous work and context in this workspace.';
 
+const settleTicks = (ms = 20): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+
 function delegateRequest(prompt = 'do a part', extra: Partial<QaapDelegateRequest> = {}): QaapDelegateRequest {
     return { prompt, isolation: 'worktree', ...extra };
 }
@@ -174,5 +176,61 @@ describe('QaapAgentDelegationService.send (qaaq_task_send)', function (): void {
         store.settle(inTurn[0]);
         const again = await service.send(laterTurn, { childId: inTurn[0], prompt: 'follow up' });
         expect(again.child.childId).to.equal(inTurn[0]);
+    });
+
+    it('posts the follow-up with the parent\'s current approval policy, not the one the child was created under', async () => {
+        store.conversations.set('parent', { ...store.conversations.get('parent')!, autoApprove: true });
+        const childId = await startChild();
+        store.settle(childId);
+        store.conversations.set('parent', {
+            ...store.conversations.get('parent')!,
+            autoApprove: false,
+            approvalPolicyId: 'request-approval',
+            toolApprovalRules: { shell: true, network: false },
+        });
+
+        await service.send(CTX, { childId, prompt: 'now check the lexer' });
+
+        const followUp = store.posted.filter(post => post.id === childId).at(-1)!;
+        expect(followUp.content).to.equal(`${FOLLOW_UP_HEADER}\n\nnow check the lexer`);
+        expect(followUp.autoApprove).to.equal(false);
+        expect(followUp.approvalPolicyId).to.equal('request-approval');
+        expect(followUp.toolApprovalRules).to.deep.equal({ shell: true, network: false });
+    });
+
+    it('refuses a follow-up to a child whose agent cannot ask when the parent now requires approval, and queues nothing', async () => {
+        store.conversations.set('parent', { ...store.conversations.get('parent')!, autoApprove: true });
+        // `qwen` is the agent the harness specs report as `cannot-ask`.
+        const childId = await startChild(CTX, delegateRequest('look around', { agent: 'qwen' }));
+        store.settle(childId);
+        store.conversations.set('parent', { ...store.conversations.get('parent')!, autoApprove: false });
+        const postsBefore = store.posted.filter(post => post.id === childId).length;
+
+        expect(await errorCode(service.send(CTX, { childId, prompt: 'more' }))).to.equal('unsupported-agent');
+        expect(store.conversations.get(childId)!.delegation?.pendingPrompt).to.equal(undefined);
+        expect(store.posted.filter(post => post.id === childId)).to.have.length(postsBefore);
+    });
+
+    it('refuses a follow-up when the parent is stopped while the child worktree is being restored, and queues nothing', async () => {
+        const childId = await startChild();
+        store.settle(childId);
+        patchDelegation(childId, { worktreeCollectedAt: 4 });
+        let release: () => void = () => undefined;
+        const gate = new Promise<void>(resolve => { release = resolve; });
+        Object.assign((service as unknown as { worktrees: object }).worktrees, {
+            restoreWorktree: async () => {
+                await gate;
+                return 'restored';
+            },
+        });
+
+        const pending = service.send(CTX, { childId, prompt: 'more' });
+        await settleTicks();
+        store.userStop('parent');
+        release();
+
+        expect(await errorCode(pending)).to.equal('invalid-request');
+        expect(store.conversations.get(childId)!.delegation?.pendingPrompt).to.equal(undefined);
+        expect(store.posted.filter(post => post.id === childId)).to.have.length(1);
     });
 });

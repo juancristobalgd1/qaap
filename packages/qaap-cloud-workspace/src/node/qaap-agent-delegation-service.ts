@@ -483,14 +483,25 @@ export class QaapAgentDelegationService {
         if (delegation?.discardedAt !== undefined) {
             throw new QaapAgentDelegationError('invalid-request', 'The child was discarded and cannot be continued: delegate a new one.');
         }
+        // The parent's policy may have been tightened since the child was made: a harness that cannot ask is refused,
+        // as a new delegation would be (agentOptions marks it `cannot-ask`).
+        if (this.requiresApproval(parent) && !resolveQaapRuntimeHarnessCapabilities(child.agentId).canAsk) {
+            throw new QaapAgentDelegationError('unsupported-agent',
+                `Agent "${child.agentId}" cannot ask for approval, which this conversation now requires, so the child cannot be continued.`);
+        }
         // Counted like a delegation, unless the child already belongs to this turn.
         const turnChildren = this.turnChildrenOf(ctx, parent);
         if (!turnChildren.some(candidate => candidate.id === child.id)
             && turnChildren.length + this.inFlightCount(parent.id) >= QAAP_AGENT_DELEGATION_MAX_CHILDREN_PER_TURN) {
             throw new QaapAgentDelegationError('limit-reached', `This turn already created ${QAAP_AGENT_DELEGATION_MAX_CHILDREN_PER_TURN} children.`);
         }
+        // Stop sweeps skip a terminal child, so a Stop during the restore below would miss this one: recheck after it.
+        const stopEpoch = this.stopEpochOf(parent.id);
         if (delegation?.isolation === 'worktree') {
             await this.restoreChildWorktree(parent, child);
+        }
+        if (this.stopEpochOf(parent.id) !== stopEpoch) {
+            throw new QaapAgentDelegationError('invalid-request', 'The parent was stopped while the child was being prepared, so the follow-up was not sent.');
         }
         const armed = delegation?.appliedAt !== undefined || delegation?.applyConflictAt !== undefined;
         const rootTurnId = this.rootTurnOf(parent, ctx.parentTurnId);
@@ -1104,10 +1115,14 @@ export class QaapAgentDelegationService {
             // Dequeue durably first: a crash between the two steps loses the start (reconcile marks it failed)
             // rather than starting the same child twice.
             this.patchChild(child.id, { pendingPrompt: undefined, pendingAttachments: undefined });
+            // The parent's approval policy as it is NOW: a child continued with qaaq_task_send after the user tightened
+            // the parent must not keep the looser policy it was created with.
+            const parent = this.store.get(parentId);
             try {
                 // Pinned to the child's harness: the prompt is model-written, its `@mentions` never route the turn.
-                this.store.postUserMessage(child.id, prompt, child.agentId, undefined, undefined, child.interactionModeId ?? 'agent',
-                    undefined, undefined, undefined, { noMentionRouting: true, ...(snapshot.length ? { attachments: snapshot } : {}) });
+                this.store.postUserMessage(child.id, prompt, child.agentId, undefined, parent?.autoApprove === false ? false : undefined,
+                    child.interactionModeId ?? 'agent', parent?.approvalPolicyId, parent?.toolApprovalRules, undefined,
+                    { noMentionRouting: true, ...(snapshot.length ? { attachments: snapshot } : {}) });
             } catch (error) {
                 this.patchChild(child.id, { startFailure: this.describe(error) });
             }
