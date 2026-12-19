@@ -165,7 +165,7 @@ export class QaapWorkHubComposerPromptService {
         }
         const agentModel = modelResolution.model;
         // A paid model asks once per project per browser session before the first prompt is sent.
-        if (!await confirmPaidModelSend(cwd, agentModel)) {
+        if (!await confirmPaidModelSend(cwd, agentModel, agent)) {
             return;
         }
         const retry = this.pendingSubmit?.prompt === prompt && this.pendingSubmit.cwd === cwd ? this.pendingSubmit : undefined;

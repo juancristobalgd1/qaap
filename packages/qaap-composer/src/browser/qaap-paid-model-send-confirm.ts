@@ -12,6 +12,7 @@ import {
     ensureStoredAgentModel,
     isFreeAgentModel,
     isStoredAgentModelUsable,
+    isSubscriptionDefaultAgent,
     pickDefaultAgentModel,
     readStoredAgentModelSelection,
     seedStoredAgentModelDefault,
@@ -26,6 +27,7 @@ import {
     type QaapCreateAgentTaskQaiqModel,
     type QaapQaiqModelOption,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
+import { readComposerAgentCatalogSession } from './composer-agent-catalog-session-cache';
 
 const PAID_SEND_CONFIRMED_STORAGE_PREFIX = 'qaap.paidModelSendConfirmed';
 
@@ -344,15 +346,29 @@ export function warnChooseSendModel(agentLabel: string, openModelPicker?: () => 
 }
 
 /**
+ * Whether `agentId` is a subscription CLI (Codex, Claude Code) the last agent catalog reported as signed in.
+ * Its models run on the user's own ChatGPT / Claude plan, not on provider credits.
+ */
+export function isConnectedSubscriptionAgent(agentId: string | undefined): boolean {
+    if (!agentId || !isSubscriptionDefaultAgent(agentId)) {
+        return false;
+    }
+    const key = (migrateLegacyBackendAgentId(agentId.trim()) ?? agentId.trim()).toLowerCase();
+    return readComposerAgentCatalogSession().some(agent => agent.id.toLowerCase() === key && agent.connectionState === 'connected');
+}
+
+/**
  * Before the first send to a paid model in a project during this browser session, asks the user to
- * confirm (paid sends spend provider credits). Free models and already-confirmed projects pass through.
+ * confirm (paid sends spend provider credits). Free models, already-confirmed projects and a signed-in
+ * subscription CLI (`agentId` Codex or Claude Code, which runs on the user's plan) pass through.
  * Resolves true when the send may proceed.
  */
 export async function confirmPaidModelSend(
     cwd: string | undefined,
     model: QaapCreateAgentTaskQaiqModel | undefined,
+    agentId?: string,
 ): Promise<boolean> {
-    if (!model || isFreeAgentModel(model) || hasConfirmedPaidSendForProject(cwd)) {
+    if (!model || isFreeAgentModel(model) || hasConfirmedPaidSendForProject(cwd) || isConnectedSubscriptionAgent(agentId)) {
         return true;
     }
     const accepted = await new ConfirmDialog({
