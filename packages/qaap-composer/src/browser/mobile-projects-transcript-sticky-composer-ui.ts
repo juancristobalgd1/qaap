@@ -122,6 +122,7 @@ export interface MobileProjectsTranscriptStickyComposerHost {
     transcriptOpenSummary: QaapAgentConversationSummaryDTO | undefined;
     transcriptChatHost: HTMLElement | undefined;
     transcriptComposerBackendAgents: QaapAgentTaskAgentOption[];
+    readonly stickyComposerBackendAgents?: QaapAgentTaskAgentOption[];
     agentsHubShellActive: boolean;
     transcriptFollowUpFlushInFlight: boolean;
     transcriptFollowUpQueue: TranscriptFollowUpQueue;

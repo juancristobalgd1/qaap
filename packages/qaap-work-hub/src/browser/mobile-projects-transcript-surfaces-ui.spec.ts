@@ -31,6 +31,7 @@ import {
     fallBackFromSupersededTranscriptPreviewExtracted,
     handleUnavailableTranscriptPreviewExtracted,
     retireSupersededConversationPortHint,
+    scheduleRestoredPreviewClaimPollExtracted,
     transcriptPreviewTabProbeModeExtracted,
 } from './mobile-projects-transcript-surfaces-ui-timeline';
 import {
@@ -1316,5 +1317,80 @@ describe('MobileProjectsTranscriptSurfacesUi — browser input persistence acros
         expect(ui.isTranscriptPreviewFrameActive()).to.equal(true);
         expect(resetTranscriptPreviewToEmptyExtracted(ui, previewHost, host.projects[0], sampleSummary())).to.equal(false);
         expect(previewHost.contains(frame)).to.equal(true);
+    });
+});
+
+describe('scheduleRestoredPreviewClaimPollExtracted (desktop restart preview auto-mount)', () => {
+
+    useSuiteJSDOM();
+
+    afterEach(() => {
+        sinon.restore();
+        document.body.replaceChildren();
+    });
+
+    it('polls /api/current while a restored preview is booting on idle desktop startup and mounts once ready', async () => {
+        const host = buildIdlePreviewHost();
+        const ui = new MobileProjectsTranscriptSurfacesUi(host, historyUiStub);
+        const project = host.projects[0];
+        const summary = sampleSummary();
+        ui.transcriptPreviewProjectId = project.id;
+        host.executionSurfaceTabsUi = { activeExecutionTab: () => 'preview' } as unknown as MobileProjectsTranscriptSurfacesHost['executionSurfaceTabsUi'];
+        const mounted: string[] = [];
+        sinon.stub(ui, 'adoptReconciledProjectPreviewUrl').callsFake((p, url) => ({ ...p, previewUrl: url }));
+        sinon.stub(ui, 'tryMountProjectScopedPreview').callsFake(async (_h, _p, _s, _lp, url) => {
+            mounted.push(url);
+        });
+
+        const answers = [
+            {},
+            { bootingUrl: 'http://aaaa.localhost:53784/' },
+            { url: 'http://aaaa.localhost:53784/' },
+        ];
+        let calls = 0;
+        scheduleRestoredPreviewClaimPollExtracted(ui, project, summary, {
+            fetchClaimState: async () => answers[Math.min(calls++, answers.length - 1)],
+            intervalMs: 10,
+            deadlineMs: Date.now() + 2000,
+            forceDesktopWindow: true,
+        });
+
+        const waitUntil = async (done: () => boolean): Promise<void> => {
+            const end = Date.now() + 1000;
+            while (!done() && Date.now() < end) {
+                await new Promise(resolve => setTimeout(resolve, 10));
+            }
+        };
+        await waitUntil(() => mounted.length > 0);
+        ui.stopTranscriptPreviewTabProbe();
+
+        expect(calls).to.equal(3);
+        expect(mounted).to.deep.equal(['http://aaaa.localhost:53784/']);
+    });
+
+    it('stops polling immediately when the user switches away from Browser', async () => {
+        const host = buildIdlePreviewHost();
+        const ui = new MobileProjectsTranscriptSurfacesUi(host, historyUiStub);
+        const project = host.projects[0];
+        const summary = sampleSummary();
+        ui.transcriptPreviewProjectId = project.id;
+        let activeTab: 'preview' | 'messages' = 'preview';
+        host.executionSurfaceTabsUi = { activeExecutionTab: () => activeTab } as unknown as MobileProjectsTranscriptSurfacesHost['executionSurfaceTabsUi'];
+
+        let calls = 0;
+        scheduleRestoredPreviewClaimPollExtracted(ui, project, summary, {
+            fetchClaimState: async () => {
+                calls++;
+                activeTab = 'messages';
+                return { bootingUrl: 'http://aaaa.localhost:53784/' };
+            },
+            intervalMs: 10,
+            deadlineMs: Date.now() + 2000,
+            forceDesktopWindow: true,
+        });
+
+        await new Promise(resolve => setTimeout(resolve, 50));
+        ui.stopTranscriptPreviewTabProbe();
+        expect(calls).to.equal(1);
     });
 });

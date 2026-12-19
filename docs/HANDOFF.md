@@ -1,6 +1,16 @@
 # Handoff
 
-## 2026-12-19 — Sustitución 4: dispositivos iOS/Android (rama `t3/qaap-substitution-4-devices`)
+## 2026-12-19 — Sustitución 7c: pulido restante de escritorio frente a T3 Code (PR #804, rama `t3/qaap-substitution-7c-desktop-gaps`)
+
+- Informe: `~/Documents/Qaap-pruebas-48fc3d8dc-Qrog30/sustitucion-7c/informe.md`.
+- Arreglado:
+  - Selector de modelos: los harnesses **no instalados** (p. ej. OpenCode sin CLI) se marcan en la barra con icono de instalación y aviso en `title`/`aria-description` (manteniendo el nombre accesible exacto para Playwright) y sus filas (incluidas las Free) llevan el aviso «Install»; `isAgentDisconnected`/`isAgentNotInstalled` detectan el catálogo respondido aunque todos los harnesses instalados estén desconectados.
+  - Cancelar «Connect <harness>» y Send desactivado: enviar con un harness no instalado retiene el envío antes de borrar el borrador o crear tarea, devuelve el texto al textarea sin robar foco al diálogo abierto, y si el diálogo instaló la CLI antes de cancelar refresca el catálogo; Send desactivado explica el motivo en tooltip/`aria-description` y una línea bajo el compositor ofrece «Install <harness>» / «Sign in» y «Choose another model».
+  - Reapertura del panel Browser tras reiniciar escritorio: en Electron local (`window.electronTheiaCore` sin ventana SSH remota), el backend cambia de puerto efímero en cada arranque (`127.0.0.1:<puerto>`), por lo que ni `sessionStorage` ni `localStorage` sobreviven al reinicio; `QaapWorkHubAuxPanel` hidrata y persiste `desktopAuxPanel` en `user-preferences.sqlite` vía `/qaap/api/user-preferences/composer` (PUT inmediato con `keepalive: true`, manteniendo web y ventanas SSH estrictamente en `sessionStorage` sin tocar la regla de superficie Work Hub/IDE); al reabrirse vacío en el arranque, sondea de forma acotada `/qaap-dev/api/current` aunque no haya conversación abierta (`transcriptLastConv === undefined`) y monta automáticamente la preview restaurada en cuanto responde `ready: true`.
+  - Barra de URL sin puertos obsoletos: `qaap-preview-display-port-registry.ts` expone `forget*`; `probeQaapIdentityPreview` (`gone`/403) y `probeQaapDevPreviewPort` (sin claim) borran la entrada caducada, y al teclear `localhost:<puerto>` `resolveTranscriptTypedPreviewUrlExtracted` verifica si el origen recordado sigue vivo antes de reescribir (si está `gone`, lo olvida y reclama el puerto para el nuevo servidor).
+- Pendiente: turno en vivo con agente (Codex sin cuota hasta el 23 dic; Claude/OpenCode requieren login); el aviso «2 CLI updates available» en el primer relanzamiento de perfil limpio sigue pendiente.
+
+## 2026-12-19 — Sustitución 4: dispositivos iOS/Android (PR #803, `11c48bdca`)
 
 - Nuevo `@theia/qaap-devices`. Contiene el servicio de dispositivos (`simctl`, `adb`/`emulator` y `agent-device@0.22.0` empaquetado), el endpoint del panel (solo mismo origen, stream MJPEG por sondeo, ~2 fps en iOS) y el widget Device.
 - Herramientas MCP del agente: `device_list`, `device_open`, `device_run`, `device_screenshot` y `device_close`.
@@ -27,6 +37,19 @@
   - Dispositivos físicos.
   - E2E con Codex (sin cuota hasta el 23 dic) y con Claude Code (no usable en instancia aislada).
   - Ver `doc/qaap-devices-plan.md` y `~/Documents/Qaap-pruebas-48fc3d8dc-Qrog30/sustitucion-4/informe.md`.
+
+## 2026-12-19 — Sustitución 7b: huecos de escritorio frente a T3 Code (PR #801, `ab34edd52`, `desktop-v0.1.75`)
+
+- Informe: `~/Documents/Qaap-pruebas-48fc3d8dc-Qrog30/sustitucion-7b/informe.md`.
+- Arreglado y desplegado en prod/staging (`ab34edd52f8b`) y escritorio (`desktop-v0.1.75`, 5 instaladores; arm64 compilado en local):
+  - Restauración de previews tras reiniciar (`~/.qaap/preview-restore.json` + `QaapPreviewRestoreService`, ventana de 24 h desde `savedAt` original, máximo 4, veto explícito en tenants/hosted, sin `env` de agente ni `visual-*`, parada a los 90 s si no escucha).
+  - Tarjeta de preview del transcript verifica el claim real (`/qaap-dev/api/current`, caché compartida de 2 s por conversación) en vez de confiar en el resultado guardado.
+  - `preview_start` con `script`/`argv` sin `port` prefiere el puerto del proyecto (`--port`/`-p`, `vite.config.*` `server.port`).
+  - Barra de URL muestra `http://localhost:<puerto>/` para orígenes aislados `*.localhost` (y mapea direcciones tecleadas); las previews alojadas conservan su URL real.
+  - Primer arranque: usuario sin login nombrado por la cuenta del sistema (`login: dev`), y estado vacío «Start with a project» con «Open local folder…» y «Clone repository…».
+  - Selector de modelos marca harnesses desconectados (enchufe en barra y «Sign in» en filas bloqueadas por sesión, manteniendo el nombre accesible).
+  - Arranque de entorno de Vite solo inyectado en páginas con `<script type="module">` (elimina el error falso de MIME en sitios estáticos).
+- Pendientes que pasaron a 7c: harness no instalado sin marca en selector, borrador perdido al cancelar Connect, panel Browser no se reabría solo tras reiniciar, mapa puerto→origen obsoleto en la barra de URL.
 
 ## 2026-12-18 — Sustitución 8: pulido de la auditoría de fricciones (rama `t3/qaap-substitution-8-audit-polish`)
 

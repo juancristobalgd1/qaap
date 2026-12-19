@@ -54,6 +54,8 @@ export interface MobileProjectsStickyComposerAgentsHost {
     stickyComposerPinnedAgentId: string | undefined;
     stickyComposerAgentModel?: QaapCreateAgentTaskQaiqModel;
     stickyComposerBackendAgents: QaapAgentTaskAgentOption[];
+    /** Transcript / Agents Hub shell composer catalog (populated when the home sticky composer is inactive). */
+    transcriptComposerBackendAgents?: QaapAgentTaskAgentOption[];
     stickyComposerQaiqModels: QaapQaiqModelOption[];
     preparedCwdByProjectId: Map<string, string>;
     projectsService: MobileProjectsService;
@@ -483,6 +485,29 @@ export class MobileProjectsStickyComposerAgentsUi {
     }
 
     /**
+     * Catalog that holds the backend's latest agent report. The home sticky composer writes to
+     * `stickyComposerBackendAgents`, whereas the Agents Hub / transcript composer writes to
+     * `transcriptComposerBackendAgents`. Checking both keeps readiness checks accurate on every surface.
+     */
+    protected resolveAgentStatusCatalog(): readonly QaapAgentTaskAgentOption[] {
+        const hasBackendAnswer = (list: readonly QaapAgentTaskAgentOption[] | undefined): boolean =>
+            !!list?.some(candidate =>
+                candidate.available !== false
+                || candidate.connectionState !== undefined
+                || candidate.session !== undefined
+            );
+        if (hasBackendAnswer(this.host.stickyComposerBackendAgents)) {
+            return this.host.stickyComposerBackendAgents;
+        }
+        if (hasBackendAnswer(this.host.transcriptComposerBackendAgents)) {
+            return this.host.transcriptComposerBackendAgents!;
+        }
+        return this.host.stickyComposerBackendAgents.length > 0
+            ? this.host.stickyComposerBackendAgents
+            : (this.host.transcriptComposerBackendAgents ?? []);
+    }
+
+    /**
      * Returns whether the backend catalog confirmed one harness as signed in. The login dialog
      * polls this to finish, so only an affirmative auth probe counts: `unknown` (probe still
      * running or timed out) once closed the dialog and killed the CLI before the user could
@@ -493,10 +518,18 @@ export class MobileProjectsStickyComposerAgentsUi {
         if (!normalizedAgentId) {
             return false;
         }
-        const agent = this.host.stickyComposerBackendAgents.find(
+        const agent = this.resolveAgentStatusCatalog().find(
             candidate => candidate.id.trim().toLowerCase() === normalizedAgentId,
         );
         return agent?.available === true && agent.connectionState === 'connected';
+    }
+
+    /**
+     * True when the catalog proves the backend answered and `agentId` is only a listed placeholder
+     * (CLI not installed on this backend: `available: false`, no `session` and no `connectionState`).
+     */
+    isAgentNotInstalled(agentId: string | undefined): boolean {
+        return isQaapAgentNotInstalledInCatalog(agentId, this.resolveAgentStatusCatalog());
     }
 
     /**
@@ -508,17 +541,15 @@ export class MobileProjectsStickyComposerAgentsUi {
         if (!normalizedAgentId) {
             return false;
         }
-        const agent = this.host.stickyComposerBackendAgents.find(
+        const catalog = this.resolveAgentStatusCatalog();
+        const agent = catalog.find(
             candidate => candidate.id.trim().toLowerCase() === normalizedAgentId,
         );
         // `available: true` while signed out means the plan runs it hosted (Codex on Pro/Team): no cue.
         if (!agent) {
             return false;
         }
-        // A listed placeholder (CLI not installed on this backend) is not connected either, once the catalog proves the
-        // backend answered (some other harness is available).
-        const undetected = agent.available === false && agent.session === undefined
-            && this.host.stickyComposerBackendAgents.some(candidate => candidate.available !== false);
+        const undetected = isQaapAgentNotInstalledInCatalog(agentId, catalog);
         return undetected || (agent.session === 'signed-out' && agent.available !== true);
     }
 
@@ -630,6 +661,30 @@ export class MobileProjectsStickyComposerAgentsUi {
             });
         });
     }
+}
+
+/**
+ * True when `agents` contains at least one backend-reported harness (so the catalog has answered, not
+ * just client placeholders) and `agentId` is a listed placeholder whose CLI was not detected
+ * (`available: false`, `session: undefined`, `connectionState: undefined`).
+ */
+export function isQaapAgentNotInstalledInCatalog(
+    agentId: string | undefined,
+    agents: readonly QaapAgentTaskAgentOption[] | undefined,
+): boolean {
+    const normalizedAgentId = agentId?.trim().toLowerCase();
+    if (!normalizedAgentId || !agents?.length) {
+        return false;
+    }
+    const agent = agents.find(candidate => candidate.id.trim().toLowerCase() === normalizedAgentId);
+    if (!agent || agent.available !== false || agent.session !== undefined || agent.connectionState !== undefined) {
+        return false;
+    }
+    return agents.some(candidate =>
+        candidate.available !== false
+        || candidate.connectionState !== undefined
+        || candidate.session !== undefined
+    );
 }
 
 /** Stable identity of what an agent picker row shows, used to skip no-op background repaints. */

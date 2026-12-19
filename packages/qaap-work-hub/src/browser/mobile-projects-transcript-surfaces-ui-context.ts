@@ -129,6 +129,8 @@ export type MobileProjectsTranscriptSurfacesUiContextMember =
     | 'transcriptPreviewProbeIdleTicks'
     | 'transcriptPreviewProbeScopeKey'
     | 'transcriptPreviewProbeTimer'
+    | 'transcriptPreviewRestoreClaimTimer'
+    | 'transcriptPreviewRestoreClaimGeneration'
     | 'transcriptPreviewProjectId'
     | 'transcriptPreviewRetryScan'
     | 'tryMountProjectScopedPreview'

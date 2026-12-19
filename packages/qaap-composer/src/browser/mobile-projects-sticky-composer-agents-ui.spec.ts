@@ -236,6 +236,38 @@ describe('MobileProjectsStickyComposerAgentsUi', () => {
         expect(ui.isAgentDisconnected('missing')).to.equal(false);
     });
 
+    it('detects an uninstalled harness even when every installed harness is signed out', () => {
+        const host = createHost();
+        host.stickyComposerBackendAgents = [
+            { id: 'claude', label: 'Claude Code', available: false, connectionState: 'disconnected', session: 'signed-out' },
+            { id: 'codex', label: 'Codex', available: false, connectionState: 'disconnected', session: 'signed-out' },
+            { id: 'opencode', label: 'OpenCode', available: false },
+        ];
+        const ui = new MobileProjectsStickyComposerAgentsUi(host);
+
+        expect(ui.isAgentNotInstalled('opencode')).to.equal(true);
+        expect(ui.isAgentDisconnected('opencode')).to.equal(true);
+        expect(ui.isAgentNotInstalled('claude')).to.equal(false);
+        expect(ui.isAgentNotInstalled('codex')).to.equal(false);
+
+        // Before the backend answers (only placeholders with no session or connectionState), nothing is flagged.
+        host.stickyComposerBackendAgents = [
+            { id: 'claude', label: 'Claude Code', available: false },
+            { id: 'opencode', label: 'OpenCode', available: false },
+        ];
+        expect(ui.isAgentNotInstalled('opencode')).to.equal(false);
+
+        // On the Agents Hub shell, the backend catalog lives in transcriptComposerBackendAgents while sticky is empty.
+        host.stickyComposerBackendAgents = [];
+        host.transcriptComposerBackendAgents = [
+            { id: 'claude', label: 'Claude Code', available: false, connectionState: 'disconnected', session: 'signed-out' },
+            { id: 'opencode', label: 'OpenCode', available: false },
+        ];
+        expect(ui.isAgentNotInstalled('opencode')).to.equal(true);
+        expect(ui.isAgentDisconnected('opencode')).to.equal(true);
+        expect(ui.isAgentDisconnected('claude')).to.equal(true);
+    });
+
     it('resolves chip labels from catalogs seen by the picker or the QAIQ workspace list', () => {
         const host = createHost();
         host.stickyComposerQaiqModels = [{ provider: 'openai', vendor: 'openai', modelId: 'gpt-byok', label: 'GPT BYOK' }];

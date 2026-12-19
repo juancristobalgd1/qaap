@@ -144,6 +144,47 @@ describe('sticky composer: dirty-workspace dialog after send', () => {
         expect(document.activeElement).to.equal(input);
     });
 
+    it('preserves the draft and opens Connect when sending with an uninstalled harness (e.g. OpenCode + Big Pickle)', async () => {
+        const { host: composerHost, input } = mountEmptiedComposer();
+        const openedSignIn: string[] = [];
+        let created = 0;
+        const host = {
+            ...baseHost(composerHost),
+            transcriptComposerBackendAgents: [
+                { id: 'claude', label: 'Claude Code', available: false, connectionState: 'disconnected', session: 'signed-out' },
+                { id: 'opencode', label: 'OpenCode', available: false },
+            ],
+            openAgentSignInTerminal: (agentId?: string) => {
+                if (agentId) {
+                    openedSignIn.push(agentId);
+                }
+                // Simulate the Connect dialog opening in the DOM (must not drop the draft).
+                const dialog = document.createElement('div');
+                dialog.className = 'theia-mobile-agent-login-dialog';
+                document.body.append(dialog);
+            },
+            submitBackgroundAgentTask: async () => {
+                created++;
+                return undefined;
+            },
+        };
+        await liveStatusModule.submitTranscriptComposerDraftExtracted(
+            createSeam(host) as unknown as MobileProjectsTranscriptStickyComposerUiContext,
+            'check the homepage',
+            project,
+            { ...summary, id: QAAP_AGENTS_HUB_IDLE_CONVERSATION_ID },
+            document.createElement('div'),
+            { resolvedPinnedId: 'opencode', showApprovalPolicy: false, isLegacyTheiaChat: false },
+        );
+        await flushTimers();
+
+        expect(created, 'never creates a task for an uninstalled harness').to.equal(0);
+        expect(openedSignIn).to.deep.equal(['opencode']);
+        expect(input.value).to.equal('check the homepage');
+        expect(host.transcriptComposerDraft).to.equal('check the homepage');
+        expect(host.transcriptComposerContext).to.deep.equal([attachment]);
+    });
+
     it('Continue here sends exactly once and leaves the composer empty', async () => {
         const { host: composerHost, input } = mountEmptiedComposer();
         const sent: string[] = [];

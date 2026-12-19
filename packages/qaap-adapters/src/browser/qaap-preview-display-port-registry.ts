@@ -88,3 +88,60 @@ export function lookupQaapPreviewOriginForPort(port: number): string | undefined
     }
     return undefined;
 }
+
+/**
+ * Forgets the remembered port mapping for `previewUrlOrOrigin` (called when a preview claim is
+ * released or probes as `gone`). Returns true when an entry was removed.
+ */
+export function forgetQaapPreviewDisplayPort(previewUrlOrOrigin: string | undefined): boolean {
+    const origin = previewOriginOf(previewUrlOrOrigin);
+    return origin !== undefined && remembered.delete(origin);
+}
+
+/**
+ * Forgets every remembered isolated origin mapped to `port` (called when a port probe answers
+ * with no active claim). Returns true when at least one entry was removed.
+ */
+export function forgetQaapPreviewDisplayPortByPort(port: number): boolean {
+    if (!Number.isInteger(port)) {
+        return false;
+    }
+    let removed = false;
+    for (const [origin, mappedPort] of [...remembered.entries()]) {
+        if (mappedPort === port) {
+            remembered.delete(origin);
+            removed = true;
+        }
+    }
+    return removed;
+}
+
+/**
+ * Forgets any remembered loopback identity origin whose host label matches `hostLabel`
+ * (`http://<hostLabel>.localhost:<port>`). Used when an identity probe only has the host label
+ * (or canonical alias) and receives `403`/`gone` without a `previewUrl` in the response.
+ */
+export function forgetQaapPreviewDisplayPortByHostLabel(hostLabel: string | undefined): boolean {
+    const normalized = hostLabel?.trim().toLowerCase();
+    if (!normalized) {
+        return false;
+    }
+    const prefix = `${normalized}.localhost`;
+    let removed = false;
+    for (const origin of [...remembered.keys()]) {
+        try {
+            if (new URL(origin).hostname.toLowerCase() === prefix) {
+                remembered.delete(origin);
+                removed = true;
+            }
+        } catch {
+            /* ignore malformed origin */
+        }
+    }
+    return removed;
+}
+
+/** Drops every remembered preview display-port mapping (intended for tests). */
+export function clearQaapPreviewDisplayPortRegistry(): void {
+    remembered.clear();
+}

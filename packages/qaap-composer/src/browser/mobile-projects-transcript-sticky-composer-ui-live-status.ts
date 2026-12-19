@@ -47,6 +47,7 @@ import {
 } from '@theia/qaap-shared-core/lib/common/qaap-composer-context-entry';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import type { QaapTranscriptUserImagePreview } from '@theia/qaap-shared-core/lib/common/qaap-transcript-user-image-preview';
+import { isQaapAgentNotInstalledInCatalog } from './mobile-projects-sticky-composer-agents-ui';
 import {
     mergeFailedComposerDraft,
     showRestoredComposerDraft,
@@ -110,12 +111,15 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
         } else {
             writeConversationComposerDraft(summary.id, ctx.host.transcriptComposerDraft);
         }
-        // After the caller's remount/render (same task): make sure the text is back in the box the user typed in.
+        // Put the draft back immediately when the textarea is still live, and again after any
+        // remount/render on the next tick so a modal opening right after never leaves the box empty.
         const restoredDraft = ctx.host.transcriptComposerDraft;
-        window.setTimeout(() => {
+        const restoreVisibleInput = (): void => {
             const host = ctx.host.transcriptComposerHost;
             showRestoredComposerDraft(host?.isConnected ? host : MobileSnackbar.findVisibleStickyComposer(), restoredDraft);
-        }, 0);
+        };
+        restoreVisibleInput();
+        window.setTimeout(restoreVisibleInput, 0);
     };
     const clearComposerDraft = (): void => {
         clearComposerDraftRestored(restoredDraftKey);
@@ -149,6 +153,29 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
         : selectedAgentId === options.resolvedPinnedId
             ? ctx.host.transcriptComposerAgentModel
             : readStoredAgentModel(sendCwd, selectedAgentId);
+    // A harness whose CLI is not installed on this workspace cannot run even a Free model:
+    // hold the send, keep the draft in the composer, and open Connect (Install) right away.
+    const openSignIn = selectedAgentId ? () => { void ctx.host.openAgentSignInTerminal?.(selectedAgentId); } : undefined;
+    const statusCatalog = ctx.host.transcriptComposerBackendAgents?.length
+        ? ctx.host.transcriptComposerBackendAgents
+        : ctx.host.stickyComposerBackendAgents;
+    if (selectedAgentId && isQaapAgentNotInstalledInCatalog(selectedAgentId, statusCatalog)) {
+        restoreComposerSubmission();
+        ctx.remountTranscriptStickyComposer();
+        if (ctx.host.openAgentSignInTerminal) {
+            void ctx.host.openAgentSignInTerminal(selectedAgentId);
+        } else {
+            MobileSnackbar.show(
+                nls.localize(
+                    'qaap/composer/installToUseHarness',
+                    'Install {0} or choose another model to send.',
+                    resolveAgentDisplayLabel(selectedAgentId),
+                ),
+                { kind: 'warning' },
+            );
+        }
+        return;
+    }
     const modelResolution = await resolveSendAgentModel(
         selectedAgentId,
         sendCwd,
@@ -159,7 +186,7 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
         restoreComposerSubmission();
         ctx.remountTranscriptStickyComposer();
         warnBlockedSend(modelResolution, selectedAgentId ? resolveAgentDisplayLabel(selectedAgentId) : '', {
-            openSignIn: selectedAgentId ? () => { void ctx.host.openAgentSignInTerminal?.(selectedAgentId); } : undefined,
+            openSignIn,
             openModelPicker,
         });
         return;
@@ -288,6 +315,7 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
                 agentModel: newTaskAgentModel,
                 agentModelAgentId: selectedAgentId,
                 openModelPicker,
+                openSignIn,
                 imagePreviews,
                 effort: resolveComposerEffortLevel(chipCwd ?? summary.cwd, selectedAgentId, newTaskAgentModel?.modelId),
                 // "Run in → Cloud" (desktop + QAAP_CLOUD_HANDOFF): create here, then move with the first message.
