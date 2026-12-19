@@ -364,6 +364,19 @@ describe('qaap transcript agent secret card framing', () => {
         expect(title!.compareDocumentPosition(frame!) & Node.DOCUMENT_POSITION_PRECEDING).to.not.equal(0);
     });
 
+    it('frames a helper card whose title sanitized to nothing, without naming it', () => {
+        const card = buildTranscriptSecretCard({ ...SECRET, fromHelper: true } as FramedSecret, handlers);
+        const frame = card.querySelector<HTMLElement>(`.${TRANSCRIPT_SECRET_HELPER_FRAME_CLASS}`);
+        expect(frame).to.not.equal(null);
+        expect(frame!.textContent).to.equal('A helper agent is asking. Qaaq never asks for your Qaaq or GitHub login.');
+        expect(card.firstElementChild).to.equal(frame);
+    });
+
+    it('shows no helper frame for a card that neither names a helper nor says it came from one', () => {
+        const card = buildTranscriptSecretCard({ ...SECRET } as FramedSecret, handlers);
+        expect(card.querySelector(`.${TRANSCRIPT_SECRET_HELPER_FRAME_CLASS}`)).to.equal(null);
+    });
+
     it('leaves out the missing agent or worktree instead of printing a blank', () => {
         const onlyAgent = buildTranscriptSecretCard({ ...SECRET, requesterTitle: 'Deploy', requesterAgent: 'codex' } as FramedSecret, handlers);
         expect(onlyAgent.querySelector(`.${TRANSCRIPT_SECRET_HELPER_FRAME_CLASS}`)!.textContent)

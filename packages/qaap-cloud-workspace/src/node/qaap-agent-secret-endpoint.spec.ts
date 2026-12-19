@@ -87,9 +87,9 @@ describe('QaapAgentSecretEndpoint', () => {
         conversations.set('c2', { id: 'c2', parentConversationId: 'c1', title: 'Helper  title', agentId: 'claude', worktreeBranch: 'qaap/helper' });
     }
 
-    /** The task that attends a helper: started by a person, in the given state. */
-    function attachParent(taskId: string, startedByPerson: boolean | undefined, state = 'running'): void {
-        tasks.set(taskId, { id: taskId, cwd: '/repo', startedByPerson, state });
+    /** The task that attends a helper: started by a person (owned by `alice` unless `ownerLogin` says otherwise), in the given state. */
+    function attachParent(taskId: string, startedByPerson: boolean | undefined, state = 'running', ownerLogin = 'alice'): void {
+        tasks.set(taskId, { id: taskId, cwd: '/repo', ownerLogin, startedByPerson, state });
     }
 
     before(async () => {
@@ -227,6 +227,31 @@ describe('QaapAgentSecretEndpoint', () => {
             attachHelper('t1', 'p-missing');
             expect((await post(START, { label: 'Sudo', reason: 'install' }, mcp.token)).status).to.equal(403);
             expect(secrets.listPending('t1')).to.have.length(0);
+        });
+
+        it('refuses a helper whose attended parent belongs to another login', async () => {
+            const mcp = tokens.issueAgentMcp('t1', 'alice', '/repo', ['secret'])!;
+            attachParent('p1', true, 'running', 'bob');
+            attachHelper('t1', 'p1');
+            expect((await post(START, { label: 'Sudo', reason: 'install' }, mcp.token)).status).to.equal(403);
+            expect(secrets.listPending('t1')).to.have.length(0);
+        });
+
+        it('a person typed into a helper\'s conversation after its parent ended is a top-level turn: no parent check, no helper framing', async () => {
+            // The helper's conversation (c2, parent c1) with a turn a person started; its parent task p1 has ended.
+            conversations.set('c2', { id: 'c2', parentConversationId: 'c1', title: 'Helper title', agentId: 'claude', worktreeBranch: 'qaap/helper' });
+            attachParent('p1', true, 'completed');
+            attachTask('t1', { startedByPerson: true });
+            taskToConversation.set('t1', { conversationId: 'c2' });
+            const mcp = tokens.issueAgentMcp('t1', 'alice', '/repo', ['secret'])!;
+            const started = await post(START, { label: 'Sudo', reason: 'install' }, mcp.token);
+            expect(started.status).to.equal(200);
+            expect(started.body.status).to.equal('pending');
+            const [card] = secrets.listPending('t1');
+            expect(card.requester).to.equal(undefined);
+            expect(card.fromHelper).to.equal(undefined);
+            expect(secrets.hasPendingForConversation('c1')).to.equal(false);
+            secrets.releaseTask('t1');
         });
     });
 

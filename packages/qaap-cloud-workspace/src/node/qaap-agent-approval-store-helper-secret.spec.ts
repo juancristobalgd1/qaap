@@ -13,9 +13,11 @@ describe('approval listing of a helper\'s secret card', () => {
     const parent = { id: 'c1', cwd: '/repo', agentId: 'claude', title: 'Parent' };
     const pending = { id: '0123456789abcdef0123456789abcdef', label: 'Sudo', reason: 'install', fields: [{ name: 'value', label: 'Sudo', secret: true }], createdAt: 1, expiresAt: 2, origin: 'mcp' as const, requester: { title: 'Helper title', agent: 'claude', branch: 'qaap/helper' } };
 
-    function storeWith(owned: readonly string[], cwdOf: Record<string, unknown>): QaapAgentApprovalStore {
+    function storeWith(owned: readonly string[], cwdOf: Record<string, unknown>, helperEntries: readonly unknown[] = [{
+        taskId: 'task-helper', conversationId: 'c2', parentConversationId: 'c1', summary: pending,
+    }]): QaapAgentApprovalStore {
         const store = Object.create(QaapAgentApprovalStore.prototype) as Record<string, unknown>;
-        store.secretService = { listPending: (taskId: string) => (taskId === 'task-helper' ? [pending] : []) };
+        store.secretService = { listPendingHelperEntries: () => helperEntries };
         store.conversationStore = {
             listAllGroupedByCwd: () => [{ cwd: '/helper-wt', conversations: [{ id: 'c2', cwd: '/helper-wt', parentConversationId: 'c1' }] }],
             get: (id: string) => cwdOf[id],
@@ -46,6 +48,33 @@ describe('approval listing of a helper\'s secret card', () => {
         expect(list(storeWith(['/repo', '/helper-wt'], { c1: parent, c2: helper }), '/helper-wt').size).to.equal(0);
         expect(list(storeWith(['/repo', '/helper-wt'], { c1: parent, c2: helper }), '/repo').size).to.equal(1);
         expect(list(storeWith(['/helper-wt'], { c1: parent, c2: helper }), undefined).size).to.equal(0);
+    });
+
+    it('reads no conversation at all when no helper has a pending request', () => {
+        const store = storeWith(['/repo', '/helper-wt'], { c1: parent, c2: helper }, []);
+        (store as unknown as { conversationStore: { listAllGroupedByCwd: () => never } }).conversationStore.listAllGroupedByCwd = (): never => {
+            throw new Error('listAllGroupedByCwd must not be called again');
+        };
+        expect(list(store, undefined).size).to.equal(0);
+    });
+
+    it('drops a helper entry whose conversation is no longer the one with that task', () => {
+        const store = storeWith(['/repo', '/helper-wt'], { c1: parent, c2: helper }, [{
+            taskId: 'task-stale', conversationId: 'c2', parentConversationId: 'c1', summary: pending,
+        }]);
+        expect(list(store, undefined).size).to.equal(0);
+    });
+
+    it('frames a helper card without a title when the helper only sanitized to nothing', () => {
+        const card = buildSecretRequestApproval(
+            { id: 'c2', cwd: '/helper-wt', agentId: 'claude', title: '' } as never,
+            'task-helper',
+            { ...pending, requester: undefined, fromHelper: true },
+            'c1'
+        );
+        expect(card.parentConversationId).to.equal('c1');
+        expect(card.secret).to.deep.include({ fromHelper: true });
+        expect(card.secret).to.not.have.property('requesterTitle');
     });
 
     it('carries no requester labels and no parent link for a card built without them', () => {

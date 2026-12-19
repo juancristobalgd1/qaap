@@ -452,6 +452,7 @@ export function openSseStreamExtracted(ctx: MobileProjectsConversationsContext):
             source.addEventListener('pending-queued', ev => ctx.dispatchSseEvent(ev as MessageEvent));
             source.addEventListener('pending-drained', ev => ctx.dispatchSseEvent(ev as MessageEvent));
             source.addEventListener('goal_loop', ev => ctx.dispatchSseEvent(ev as MessageEvent));
+            source.addEventListener('secret_pending', ev => ctx.dispatchSseEvent(ev as MessageEvent));
             source.addEventListener('resync', ev => ctx.dispatchSseEvent(ev as MessageEvent));
             // The reconnect backoff resets only once the stream proves healthy (a heartbeat or a
             // delivered event), not on `open`: a proxy/backend that accepts and then drops the

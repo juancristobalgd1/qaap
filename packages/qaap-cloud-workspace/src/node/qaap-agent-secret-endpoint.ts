@@ -21,6 +21,7 @@ import {
     parseQaapSecretRequest,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-secret-protocol';
 import { QAAP_AGENT_DELEGATION_TOKEN_HEADER } from '../common/qaap-agent-delegation-protocol';
+import { isQaapSecretPersonTurn, qaapSecretAttendedParentTaskId } from '../common/qaap-agent-secret-attendance';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { QaapAgentSecretService, type QaapSecretRequestCaller } from './qaap-agent-secret-service';
 import { QaapToolGateTokenService, type QaapToolGateTokenScope } from './qaap-tool-gate-token-service';
@@ -275,10 +276,12 @@ export class QaapAgentSecretEndpoint implements BackendApplicationContribution {
         if (!turn || !task) {
             return { ok: false, code: 'forbidden' };
         }
-        // A helper (any of its turns) needs an attended, live parent. A top-level turn is gated where its token is issued.
-        const attendedViaTaskId = task.secretAttendedViaParentTaskId;
-        if (attendedViaTaskId !== undefined || task.delegationRole === 'child') {
-            if (attendedViaTaskId === undefined || !this.isAttendedParentLive(attendedViaTaskId)) {
+        // A helper (any of its turns) needs an attended, live parent of the same owner. A top-level turn (a person's turn,
+        // also one typed into a helper's conversation) is attended by the person and needs no parent: it is gated where
+        // its token is issued.
+        const attendedViaTaskId = qaapSecretAttendedParentTaskId(task);
+        if (!isQaapSecretPersonTurn(task) && (attendedViaTaskId !== undefined || task.delegationRole === 'child')) {
+            if (attendedViaTaskId === undefined || !this.isAttendedParentLive(attendedViaTaskId, owner)) {
                 return { ok: false, code: 'forbidden' };
             }
         }
@@ -305,10 +308,13 @@ export class QaapAgentSecretEndpoint implements BackendApplicationContribution {
         };
     }
 
-    /** The attended parent of a helper: still queued or running, and started by a person. */
-    protected isAttendedParentLive(parentTaskId: string): boolean {
+    /** The attended parent of a helper: still queued or running, started by a person, and owned by the same login as the helper. */
+    protected isAttendedParentLive(parentTaskId: string, owner: string): boolean {
         const parent = this.store.findTaskById(parentTaskId);
-        return parent !== undefined && parent.startedByPerson === true && (parent.state === 'running' || parent.state === 'queued');
+        return parent !== undefined
+            && parent.startedByPerson === true
+            && (parent.state === 'running' || parent.state === 'queued')
+            && canonicalQaapTenantLogin(parent.ownerLogin ?? '') === canonicalQaapTenantLogin(owner);
     }
 
     protected fail(res: Response, code: QaapSecretErrorCode): void {

@@ -60,6 +60,59 @@ describe('QaapAgentConversationEndpoint pagination, ETag, and read-only getExtra
         expect(schedulePersistCalls).to.equal(0);
     });
 
+    it('marks the full document with secretRequestPending while a secret request waits, and its ETag changes with the flag', () => {
+        const conv = makeConversation(3);
+        const map = new QaapTrackedConversationMap();
+        map.load(conv.id, conv, 'h1');
+        const ctxStub = { conversations: map, schedulePersist: () => undefined } as unknown as QaapAgentConversationStoreContext;
+        const routes = new Map<string, RouteHandler>();
+        const appStub = {
+            use: () => appStub,
+            get: (routePath: string, handler: RouteHandler) => { routes.set(`GET ${routePath}`, handler); return appStub; },
+            post: () => appStub,
+            patch: () => appStub,
+            delete: () => appStub,
+        } as unknown as Application;
+        let waiting = false;
+        const endpoint = Object.create(QaapAgentConversationEndpoint.prototype) as QaapAgentConversationEndpoint;
+        Object.assign(endpoint, {
+            store: {
+                storageHealth: () => ({ failure: undefined }),
+                sseBatcher: { flush: () => undefined },
+                eventLog: { epoch: 'ep-1', seq: 7 },
+                get: (id: string, opts?: { readonly compact?: boolean }) => getExtracted(ctxStub, id, opts),
+                conversations: map,
+                hasSecretRequestPending: (): boolean => waiting,
+            },
+            auth: {
+                authenticate: () => ({ kind: 'authenticated', userLogin: 'alice' }),
+                ownsWorkspacePath: () => true,
+                denyForbidden: () => false,
+            },
+        });
+        endpoint.configure(appStub);
+        const getDetail = routes.get('GET /qaap/api/agent-conversations/:id')!;
+        const reply = (): { status: number; body: Record<string, unknown>; etag: string | undefined } => {
+            const headers = new Map<string, string>();
+            const res = {
+                statusCode: 200,
+                body: undefined as unknown,
+                setHeader(k: string, v: string) { headers.set(k.toLowerCase(), v); },
+                status(code: number) { this.statusCode = code; return this; },
+                sendStatus(code: number) { this.statusCode = code; return this; },
+                json(payload: unknown) { this.body = payload; return this; },
+            };
+            getDetail({ params: { id: conv.id }, query: {}, headers: {} }, res);
+            return { status: res.statusCode, body: res.body as Record<string, unknown>, etag: headers.get('etag') };
+        };
+        const idle = reply();
+        expect(idle.body.secretRequestPending).to.equal(undefined);
+        waiting = true;
+        const parked = reply();
+        expect(parked.body.secretRequestPending).to.equal(true);
+        expect(parked.etag).to.not.equal(idle.etag);
+    });
+
     it('serves paginated tail on GET /:id?limit=N, answers 304 on matching ETag, and paginates older chunks via GET /:id/messages', () => {
         const conv = makeConversation(50);
         const map = new QaapTrackedConversationMap();
@@ -86,6 +139,7 @@ describe('QaapAgentConversationEndpoint pagination, ETag, and read-only getExtra
                 eventLog: { epoch: 'ep-1', seq: 7 },
                 get: (id: string, opts?: { readonly compact?: boolean }) => getExtracted(ctxStub, id, opts),
                 conversations: map,
+                hasSecretRequestPending: (): boolean => false,
             },
             auth: {
                 authenticate: () => ({ kind: 'authenticated', userLogin: 'alice' }),

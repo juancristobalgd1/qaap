@@ -166,6 +166,25 @@ export function scheduleTranscriptApprovalRefreshExtracted(ctx: MobileProjectsTr
         }, delayMs);
 }
 
+/**
+ * The summary's `secretRequestPending` flag keeps the approval poll fast. After a poll, a flag with no live secret card
+ * behind it (no `kind: 'secret'` card of the open conversation, its own or a helper's whose parent it is, that has not
+ * expired) is stale: clear it on a copy of the open conversation so the fast poll stops. Nothing is sent to the server.
+ */
+export function clearStaleSecretPendingFlag(ctx: Pick<MobileProjectsTranscriptLiveUiContext, 'host'>, approvals: readonly QaapAgentApprovalRequestDTO[]): void {
+        const conv = ctx.host.transcriptLastConv;
+        if (!conv || conv.secretRequestPending !== true) {
+            return;
+        }
+        const now = Date.now();
+        const awaited = approvals.some(item => item.kind === 'secret'
+            && (item.conversationId === conv.id || item.parentConversationId === conv.id)
+            && (item.secret?.expiresAt ?? Number.POSITIVE_INFINITY) > now);
+        if (!awaited) {
+            ctx.host.transcriptLastConv = { ...conv, secretRequestPending: undefined };
+        }
+}
+
 export async function refreshTranscriptApprovalsExtracted(ctx: MobileProjectsTranscriptLiveUiContext): Promise<void> {
         if (!ctx.host.transcriptOpenSummaryId) {
             return;
@@ -185,6 +204,7 @@ export async function refreshTranscriptApprovalsExtracted(ctx: MobileProjectsTra
                 ctx.host.transcriptOpenProject ? ctx.host.projectsService.getProjectCwd(ctx.host.transcriptOpenProject) : undefined,
             ));
             ctx.host.cachedAgentApprovals = approvals;
+            clearStaleSecretPendingFlag(ctx, approvals);
             outcome = approvalListKey(approvals) === previousKey ? 'unchanged' : 'changed';
             if (ctx.host.transcriptLastConv) {
                 ctx.syncTranscriptPendingApproval(ctx.host.transcriptLastConv);

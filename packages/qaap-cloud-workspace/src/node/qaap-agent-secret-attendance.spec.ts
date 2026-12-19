@@ -4,6 +4,10 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import type { QaapAgentConversation } from '../common/qaap-agent-conversation';
+import { isQaapSecretPersonTurn, qaapSecretAttendedParentTaskId } from '../common/qaap-agent-secret-attendance';
+import { qaapSecretAttendanceFor } from './qaap-agent-conversation-store-helpers2';
+import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { QaapAgentTaskRunner } from './qaap-agent-task-runner';
 import { QaapAgentDelegationService } from './qaap-agent-delegation-service';
 import { QaapAgentSecretEndpoint } from './qaap-agent-secret-endpoint';
@@ -30,10 +34,99 @@ describe('request_secret attendance of delegated helpers', () => {
 
         it('never gives it to an unattended helper, to an unattended routine, or to a read-only turn', () => {
             expect(gate({ delegationRole: 'child' })).to.equal(false);
-            expect(gate({ delegationRole: 'child', startedByPerson: true })).to.equal(true);
+            // A helper is a helper even when a person flag sits on it: only its parent attends it, never the flag alone.
+            expect(gate({ delegationRole: 'child', startedByPerson: true })).to.equal(false);
             expect(gate({})).to.equal(false);
             expect(gate({ startedByPerson: true, readOnlyWorkspace: true })).to.equal(false);
             expect(gate({ delegationRole: 'child', secretAttendedViaParentTaskId: 'p1', readOnlyWorkspace: true })).to.equal(false);
+        });
+    });
+
+    describe('attendance a turn carries (qaapSecretAttendanceFor)', () => {
+        const delegationEnv = 'QAAP_AGENT_DELEGATION';
+        let previous: string | undefined;
+        before(() => {
+            previous = process.env[delegationEnv];
+            process.env[delegationEnv] = '1';
+        });
+        after(() => {
+            if (previous === undefined) {
+                delete process.env[delegationEnv];
+            } else {
+                process.env[delegationEnv] = previous;
+            }
+        });
+
+        /** A helper conversation whose delegation record was set while parent task `p1` was attended; first message `u1`. */
+        const helper = {
+            id: 'c2',
+            parentConversationId: 'c1',
+            delegation: { secretAttendedViaParentTaskId: 'p1' },
+            messages: [{ id: 'u1', role: 'user' }],
+        } as unknown as QaapAgentConversation;
+
+        it('carries the parent attendance into the delegated child turn only', () => {
+            expect(qaapSecretAttendanceFor(helper, 'u1')).to.deep.equal({ secretAttendedViaParentTaskId: 'p1' });
+        });
+
+        it('never carries it into a person\'s turn in the helper conversation', () => {
+            expect(qaapSecretAttendanceFor(helper, 'u2')).to.deep.equal({});
+            expect(qaapSecretAttendanceFor(helper, undefined)).to.deep.equal({});
+        });
+
+        it('carries nothing while the delegation feature is off', () => {
+            delete process.env[delegationEnv];
+            try {
+                expect(qaapSecretAttendanceFor(helper, 'u1')).to.deep.equal({});
+            } finally {
+                process.env[delegationEnv] = '1';
+            }
+        });
+    });
+
+    describe('top-level person turns (qaap-agent-secret-attendance)', () => {
+        it('a person\'s turn is top-level unless it is a delegation child', () => {
+            expect(isQaapSecretPersonTurn({ startedByPerson: true })).to.equal(true);
+            expect(isQaapSecretPersonTurn({ startedByPerson: true, delegationRole: 'parent' })).to.equal(true);
+            expect(isQaapSecretPersonTurn({ startedByPerson: true, delegationRole: 'child' })).to.equal(false);
+            expect(isQaapSecretPersonTurn({ delegationRole: 'child' })).to.equal(false);
+        });
+
+        it('a top-level person turn never reads a parent attendance', () => {
+            expect(qaapSecretAttendedParentTaskId({ startedByPerson: true, secretAttendedViaParentTaskId: 'p1' })).to.equal(undefined);
+            expect(qaapSecretAttendedParentTaskId({ delegationRole: 'child', secretAttendedViaParentTaskId: 'p1' })).to.equal('p1');
+        });
+
+        it('a person turn in a helper conversation gets the request tools without any parent', () => {
+            const runner = Object.create(QaapAgentTaskRunner.prototype) as { wantsAgentTerminalTools: () => boolean; wantsAgentSecretTools: (task: unknown) => boolean };
+            runner.wantsAgentTerminalTools = (): boolean => true;
+            expect(runner.wantsAgentSecretTools({ id: 't', ownerLogin: 'alice', cwd: '/repo', startedByPerson: true, delegationRole: undefined })).to.equal(true);
+        });
+    });
+
+    describe('flag-only secret_pending event (noteSecretRequestPending)', () => {
+        function storeWith(events: unknown[], pendingIds: readonly string[]): QaapAgentConversationStore {
+            const store = Object.create(QaapAgentConversationStore.prototype) as Record<string, unknown>;
+            Object.assign(store, {
+                conversations: new Map([['c1', { id: 'c1', cwd: '/repo' }]]),
+                secretRequestPendingProvider: (id: string) => pendingIds.includes(id),
+                fire: (event: unknown) => events.push(event),
+            });
+            return store as unknown as QaapAgentConversationStore;
+        }
+
+        it('fires secret_pending with the live flag, and never an updated event', () => {
+            const events: unknown[] = [];
+            storeWith(events, ['c1']).noteSecretRequestPending('c1');
+            expect(events).to.deep.equal([{ type: 'secret_pending', conversationId: 'c1', cwd: '/repo', secretRequestPending: true }]);
+        });
+
+        it('reports the flag cleared once nothing waits, and fires nothing for an unknown conversation', () => {
+            const events: unknown[] = [];
+            const store = storeWith(events, []);
+            store.noteSecretRequestPending('c1');
+            store.noteSecretRequestPending('c-unknown');
+            expect(events).to.deep.equal([{ type: 'secret_pending', conversationId: 'c1', cwd: '/repo', secretRequestPending: false }]);
         });
     });
 

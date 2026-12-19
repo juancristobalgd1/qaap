@@ -152,7 +152,7 @@ export function buildTaskCreateRequest(
             : {}),
         ...(requestConv.contextPreamble ? { contextPreamble: requestConv.contextPreamble } : {}),
         ...qaapDelegationRoleFor(requestConv, lastUser?.id),
-        ...qaapSecretAttendanceFor(requestConv),
+        ...qaapSecretAttendanceFor(requestConv, lastUser?.id),
         ...(requestConv.interactionModeId ? { interactionModeId: requestConv.interactionModeId } : {}),
         ...(requestConv.effort ? { effort: requestConv.effort } : {}),
         ...(requestConv.approvalPolicyId ? { approvalPolicyId: requestConv.approvalPolicyId } : {}),
@@ -275,11 +275,12 @@ export function qaapDelegationRoleFor(conv: QaapAgentConversation, turnUserMessa
 }
 
 /**
- * The parent task a delegated helper's turns are attended through (`request_secret` for a helper). Only while the
- * delegation feature is on, and only for a conversation whose delegation record was set while its parent was attended.
+ * The parent task a delegated helper's turn is attended through (`request_secret` for a helper). Only while the
+ * delegation feature is on, and only for the turn the delegation service started (`delegationRole: 'child'`). A person
+ * typing into the helper's conversation later gets no attendance here: that turn is a top-level attended turn of its own.
  */
-export function qaapSecretAttendanceFor(conv: QaapAgentConversation): { secretAttendedViaParentTaskId?: string } {
-    if (!isQaapAgentDelegationEnabled(process.env)) {
+export function qaapSecretAttendanceFor(conv: QaapAgentConversation, turnUserMessageId: string | undefined): { secretAttendedViaParentTaskId?: string } {
+    if (!isQaapAgentDelegationEnabled(process.env) || qaapDelegationRoleFor(conv, turnUserMessageId).delegationRole !== 'child') {
         return {};
     }
     const viaTaskId = conv.delegation?.secretAttendedViaParentTaskId;

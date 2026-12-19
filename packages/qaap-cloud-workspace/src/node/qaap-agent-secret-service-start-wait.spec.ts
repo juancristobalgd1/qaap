@@ -147,6 +147,39 @@ describe('QaapAgentSecretService start and wait', () => {
         expect(service.listPending('t1')).to.have.length(1);
     });
 
+    it('a repeated start is a retry only for the same CLI request: other fields or a MCP-parked card stack their own card', async () => {
+        const first = startOne(service, CALLER, 'Sudo');
+        const otherFields = service.start(CALLER, { ...spec('Sudo'), fields: [{ name: 'token', label: 'Sudo', secret: true }] });
+        expect(requireStarted(otherFields).requestId).to.not.equal(first);
+        expect(service.listPending('t1')).to.have.length(2);
+
+        const controller = new AbortController();
+        const parked = service.request(CALLER, spec('Sudo'), controller.signal);
+        expect(service.listPending('t1')).to.have.length(3);
+        controller.abort();
+        expect(await parked).to.deep.equal({ ok: false, code: 'aborted' });
+        // The same CLI request again (same label and fields) is still answered with the first request's id.
+        expect(startOne(service, CALLER, 'Sudo')).to.equal(first);
+    });
+
+    it('lists the pending requests of helpers, with their parent conversation, and marks their cards as helpers', () => {
+        startOne(service, CALLER, 'top');
+        startOne(service, HELPER, 'helper secret');
+        const entries = service.listPendingHelperEntries();
+        expect(entries).to.have.length(1);
+        expect(entries[0]).to.deep.include({ taskId: 't2', conversationId: 'c2', parentConversationId: 'c1' });
+        expect(entries[0].summary.label).to.equal('helper secret');
+        expect(entries[0].summary.fromHelper).to.equal(true);
+        expect(service.listPending('t1')[0].fromHelper).to.equal(undefined);
+    });
+
+    it('marks a helper\'s card as a helper\'s even when it carries no requester label', () => {
+        startOne(service, HELPER, 'untitled');
+        const [card] = service.listPending('t2');
+        expect(card.requester).to.equal(undefined);
+        expect(card.fromHelper).to.equal(true);
+    });
+
     it('ends a helper\'s pending requests with its attending parent task, and forgets their outcomes', async () => {
         const id = startOne(service, HELPER, 'helper secret');
         service.releaseTask('t1');

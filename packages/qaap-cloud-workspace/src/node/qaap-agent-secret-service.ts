@@ -72,10 +72,28 @@ export interface QaapSecretPendingSummary {
     readonly expiresAt: number;
     readonly origin: QaapSecretRequestOrigin;
     readonly requester?: QaapSecretRequester;
+    /** True when a delegated helper asked (its card is framed as a helper's), even when its title is empty. */
+    readonly fromHelper?: boolean;
+}
+
+/** A pending helper request (its parent conversation is known), for listing its card in the parent's transcript. */
+export interface QaapSecretPendingHelperEntry {
+    readonly taskId: string;
+    readonly conversationId: string;
+    readonly parentConversationId: string;
+    readonly summary: QaapSecretPendingSummary;
 }
 
 /** Caps a helper's label (its conversation title) to one short line of text: no control characters, collapsed spaces. */
 export const QAAP_SECRET_REQUESTER_LABEL_MAX = 60;
+
+/** Whether two normalized field lists ask for the same things, in the same order (names, labels, masking, placeholders). */
+function sameSecretFields(left: readonly QaapSecretNormalizedField[], right: readonly QaapSecretNormalizedField[]): boolean {
+    return left.length === right.length && left.every((field, index) => {
+        const other = right[index];
+        return field.name === other.name && field.label === other.label && field.secret === other.secret && field.placeholder === other.placeholder;
+    });
+}
 
 interface PendingRequest extends QaapSecretPendingSummary {
     readonly taskId: string;
@@ -153,7 +171,11 @@ export class QaapAgentSecretService {
      */
     start(caller: QaapSecretRequestCaller, spec: QaapSecretRequestSpec): QaapSecretStartResult {
         this.sweep();
-        const existing = [...this.pending.values()].find(entry => entry.taskId === caller.taskId && entry.label === spec.label);
+        // Only a CLI-origin request with the same label AND the same fields is a retry; anything else stacks its own card.
+        const existing = [...this.pending.values()].find(entry => entry.taskId === caller.taskId
+            && entry.origin === 'cli'
+            && entry.label === spec.label
+            && sameSecretFields(entry.fields, spec.fields));
         if (existing) {
             return { ok: true, requestId: existing.id, expiresAt: existing.expiresAt };
         }
@@ -200,16 +222,42 @@ export class QaapAgentSecretService {
         this.sweep();
         return [...this.pending.values()]
             .filter(entry => entry.taskId === taskId)
-            .map(entry => ({
-                id: entry.id,
-                label: entry.label,
-                reason: entry.reason,
-                fields: [...entry.fields],
-                createdAt: entry.createdAt,
-                expiresAt: entry.expiresAt,
-                origin: entry.origin,
-                ...(entry.requester ? { requester: entry.requester } : {}),
-            }));
+            .map(entry => this.summaryOf(entry));
+    }
+
+    /**
+     * The pending requests of delegated helpers (those with a known parent conversation), metadata only. Lets the approval
+     * listing find the helper cards without walking every conversation.
+     */
+    listPendingHelperEntries(): QaapSecretPendingHelperEntry[] {
+        this.sweep();
+        const entries: QaapSecretPendingHelperEntry[] = [];
+        for (const entry of this.pending.values()) {
+            if (entry.parentConversationId !== undefined) {
+                entries.push({
+                    taskId: entry.taskId,
+                    conversationId: entry.conversationId,
+                    parentConversationId: entry.parentConversationId,
+                    summary: this.summaryOf(entry),
+                });
+            }
+        }
+        return entries;
+    }
+
+    /** The card metadata of a pending request: never a value. */
+    protected summaryOf(entry: PendingRequest): QaapSecretPendingSummary {
+        return {
+            id: entry.id,
+            label: entry.label,
+            reason: entry.reason,
+            fields: [...entry.fields],
+            createdAt: entry.createdAt,
+            expiresAt: entry.expiresAt,
+            origin: entry.origin,
+            ...(entry.requester ? { requester: entry.requester } : {}),
+            ...(entry.fromHelper ? { fromHelper: true } : {}),
+        };
     }
 
     /**
@@ -374,6 +422,7 @@ export class QaapAgentSecretService {
             single: spec.single,
             origin,
             ...(requester ? { requester } : {}),
+            ...(caller.attendedViaTaskId !== undefined || caller.parentConversationId !== undefined ? { fromHelper: true } : {}),
             createdAt,
             expiresAt,
             signal,

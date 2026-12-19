@@ -198,6 +198,11 @@ export interface QaapSecretCardDTO {
     readonly requesterAgent?: string;
     /** Set with `requesterTitle`: the helper's worktree branch, when known (for framing only). */
     readonly requesterBranch?: string;
+    /**
+     * True when a delegated helper asked, even when its title sanitized to nothing (so there is no `requesterTitle`): the
+     * card is then framed as a helper's without naming it.
+     */
+    readonly fromHelper?: boolean;
     /** True when the request came from the `qaaq-secret` CLI rather than the MCP tool (shown as a command badge). */
     readonly viaCommand?: true;
 }

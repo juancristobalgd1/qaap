@@ -95,10 +95,13 @@ export function buildSecretRequestApproval(
         readonly expiresAt: number;
         readonly origin?: 'mcp' | 'cli';
         readonly requester?: { readonly title?: string; readonly agent?: string; readonly branch?: string };
+        readonly fromHelper?: boolean;
     },
     parentConversationId?: string,
 ): QaapAgentApprovalRequest {
     const requester = pending.requester;
+    // A helper's card is framed as one whenever it comes from a helper, even when its title sanitizes to nothing.
+    const fromHelper = pending.fromHelper === true || parentConversationId !== undefined;
     return {
         id: buildSecretApprovalId(conv.id, pending.id),
         conversationId: conv.id,
@@ -119,6 +122,7 @@ export function buildSecretRequestApproval(
             ...(requester?.title ? { requesterTitle: requester.title } : {}),
             ...(requester?.title && requester.agent ? { requesterAgent: requester.agent } : {}),
             ...(requester?.title && requester.branch ? { requesterBranch: requester.branch } : {}),
+            ...(fromHelper ? { fromHelper: true as const } : {}),
             ...(pending.origin === 'cli' ? { viaCommand: true as const } : {}),
         },
         createdAt: pending.createdAt,

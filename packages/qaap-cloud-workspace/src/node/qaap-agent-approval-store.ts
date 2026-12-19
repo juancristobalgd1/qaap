@@ -141,28 +141,24 @@ export class QaapAgentApprovalStore {
         if (!this.secretService) {
             return;
         }
-        for (const group of this.conversationStore.listAllGroupedByCwd()) {
-            for (const summary of group.conversations) {
-                if (!summary.parentConversationId) {
-                    continue;
-                }
-                const parent = this.conversationStore.get(summary.parentConversationId);
-                if (!parent || (resolvedCwd && parent.cwd !== resolvedCwd)) {
-                    continue;
-                }
-                if (!this.auth.ownsWorkspacePath(ctx, parent.cwd) || !this.auth.ownsWorkspacePath(ctx, summary.cwd)) {
-                    continue;
-                }
-                const taskId = this.conversationStore.getActiveTaskIdForConversation(summary.id);
-                const helper = taskId ? this.conversationStore.get(summary.id) : undefined;
-                if (!taskId || !helper) {
-                    continue;
-                }
-                for (const pending of this.secretService.listPending(taskId)) {
-                    const item = buildSecretRequestApproval(helper, taskId, pending, parent.id);
-                    byId.set(item.id, item);
-                }
+        const entries = this.secretService.listPendingHelperEntries();
+        if (entries.length === 0) {
+            return;
+        }
+        for (const entry of entries) {
+            const parent = this.conversationStore.get(entry.parentConversationId);
+            if (!parent || (resolvedCwd && parent.cwd !== resolvedCwd)) {
+                continue;
             }
+            const helper = this.conversationStore.get(entry.conversationId);
+            if (!helper || this.conversationStore.getActiveTaskIdForConversation(helper.id) !== entry.taskId) {
+                continue;
+            }
+            if (!this.auth.ownsWorkspacePath(ctx, parent.cwd) || !this.auth.ownsWorkspacePath(ctx, helper.cwd)) {
+                continue;
+            }
+            const item = buildSecretRequestApproval(helper, entry.taskId, entry.summary, parent.id);
+            byId.set(item.id, item);
         }
     }
 

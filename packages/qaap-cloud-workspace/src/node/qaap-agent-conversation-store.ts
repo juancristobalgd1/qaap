@@ -1054,14 +1054,25 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
     }
 
     /**
-     * Re-announces a conversation's summary after its live secret-request state changed (a request was parked or ended),
-     * so the flag reaches the clients at once. Transient: the flag is never persisted, and a restart leaves none pending.
+     * Tells the clients that a conversation's live secret-request flag changed (a request was parked or ended). A flag-only
+     * `secret_pending` event, not an `updated`: nothing about the conversation itself changed, so no listener that reacts
+     * to conversation changes should run. Transient: the flag is never persisted, and a restart leaves none pending.
      */
     noteSecretRequestPending(conversationId: string): void {
         const conv = this.conversations.get(conversationId);
         if (conv) {
-            this.fire({ type: 'updated', conversation: toConversationSummary(conv) });
+            this.fire({
+                type: 'secret_pending',
+                conversationId,
+                cwd: conv.cwd,
+                secretRequestPending: this.secretRequestPendingProvider?.(conversationId) === true,
+            });
         }
+    }
+
+    /** Whether a private secret request waits for the conversation, its own or a delegated helper's. Transient, from memory. */
+    hasSecretRequestPending(conversationId: string): boolean {
+        return this.secretRequestPendingProvider?.(conversationId) === true;
     }
 
     /**

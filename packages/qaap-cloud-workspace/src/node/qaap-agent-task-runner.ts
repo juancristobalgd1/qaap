@@ -110,6 +110,7 @@ import {
 } from './qaap-agent-native-models';
 import { fireStopAgentHook } from './qaap-agent-task-runner-hooks';
 import { type QaapAgentReadOnlyEnforcement, } from '../common/qaap-agent-readonly-workspace';
+import { isQaapSecretPersonTurn, qaapSecretAttendedParentTaskId } from '../common/qaap-agent-secret-attendance';
 import { type QaapQaiqPendingControlRequest } from '../common/qaap-qaiq-stdio-approvals';
 import { type QaapEmptyAgentTurnResult } from '../common/qaap-agent-empty-turn';
 import { type QaapQaiqModelBinding } from '../common/qaap-qaiq-model-binding';
@@ -3220,7 +3221,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
      * the terminal tools.
      */
     protected wantsAgentSecretTools(task: QaapAgentDelegationTaskFields): boolean {
-        const attended = task.startedByPerson === true || task.secretAttendedViaParentTaskId !== undefined;
+        const attended = isQaapSecretPersonTurn(task) || qaapSecretAttendedParentTaskId(task) !== undefined;
         if (task.readOnlyWorkspace || !attended) {
             return false;
         }
@@ -3246,7 +3247,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
      * writable turn that a person is waiting on, directly or through an attended parent), without its transport check.
      */
     private isAgentSecretAttended(task: QaapAgentDelegationTaskFields): boolean {
-        const attended = task.startedByPerson === true || task.secretAttendedViaParentTaskId !== undefined;
+        const attended = isQaapSecretPersonTurn(task) || qaapSecretAttendedParentTaskId(task) !== undefined;
         return !task.readOnlyWorkspace && attended;
     }
 

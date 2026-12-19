@@ -129,7 +129,7 @@ export function buildTranscriptSecretCard(secret: QaapSecretCardDTO, handlers: T
     // Plain text only (textContent); the helper's title and worktree are agent-written.
     const requester: SecretCardRequesterFields = secret as QaapSecretCardDTO & SecretCardRequesterFields;
     const framing: HTMLElement[] = [];
-    if (secret.requesterTitle) {
+    if (secret.requesterTitle || secret.fromHelper === true) {
         framing.push(element('p', TRANSCRIPT_SECRET_HELPER_FRAME_CLASS, helperFrameText(requester, secret.requesterTitle)));
     }
     if (requester.viaCommand === true) {
@@ -307,7 +307,11 @@ export function buildTranscriptSecretCard(secret: QaapSecretCardDTO, handlers: T
  * The fixed helper frame. Missing parts are left out of the sentence: a helper without a worktree or agent name still
  * reads as a helper, never as a blank value.
  */
-function helperFrameText(requester: SecretCardRequesterFields, title: string): string {
+function helperFrameText(requester: SecretCardRequesterFields, title: string | undefined): string {
+    if (!title) {
+        // The title sanitized to nothing: still a helper's card, framed without naming it.
+        return nls.localize('theia/qaap/agentSecretHelperFrameNoTitle', 'A helper agent is asking. Qaaq never asks for your Qaaq or GitHub login.');
+    }
     const agent = requester.requesterAgent?.trim();
     const branch = requester.requesterBranch?.trim();
     let who: string;

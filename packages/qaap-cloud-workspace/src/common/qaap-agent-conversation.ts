@@ -880,7 +880,12 @@ export type QaapAgentConversationEvent =
         readonly drainedMessageIds?: ReadonlyArray<string>;
         readonly drainedClientMessageIds?: ReadonlyArray<string>;
     }
-    | { readonly type: 'goal_loop'; readonly conversationId: string; readonly cwd: string; readonly goalLoop?: QaapAgentGoalLoopState };
+    | { readonly type: 'goal_loop'; readonly conversationId: string; readonly cwd: string; readonly goalLoop?: QaapAgentGoalLoopState }
+    /**
+     * The live secret-request flag of a conversation changed (a request was parked or ended). Carries no summary: it is
+     * not a conversation change, so listeners that switch on `updated` never see it.
+     */
+    | { readonly type: 'secret_pending'; readonly conversationId: string; readonly cwd: string; readonly secretRequestPending: boolean };
 
 /**
  * True when the latest turn (the last user message and everything after it) carries an error.
