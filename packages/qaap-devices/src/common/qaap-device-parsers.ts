@@ -25,7 +25,9 @@ import {
     QAAP_AGENT_DEVICE_FORBIDDEN_FLAGS,
     QAAP_DEVICE_LOCAL_HOST_ID,
     QAAP_OWNED_DEVICE_NAME_PREFIX,
-    QaapDevice
+    QaapDevice,
+    QaapDeviceAppInfo,
+    QaapDevicePlatform
 } from './qaap-device-protocol';
 
 /** Largest number of arguments `device_run` accepts. */
@@ -258,6 +260,320 @@ export function isSafeDeviceId(id: unknown): id is string {
         && id.length <= QAAP_DEVICE_ID_MAX_LENGTH
         && !id.startsWith('-')
         && /^[A-Za-z0-9._:-]+$/.test(id);
+}
+
+/** Longest URL accepted for `openUrl` actions and flow steps. */
+export const QAAP_DEVICE_URL_MAX_LENGTH = 2048;
+
+/** Safe web URL or custom deep link (`scheme://...`, no whitespace or control characters). */
+export function isSafeDeviceUrl(value: unknown): value is string {
+    return typeof value === 'string'
+        && value.length > 0
+        && value.length <= QAAP_DEVICE_URL_MAX_LENGTH
+        && !/[\s\x00-\x1f\x7f]/.test(value)
+        && /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(value);
+}
+
+/** Bundle id (iOS) or package name (Android): plain identifier characters, no leading dash. */
+export function isSafeAppId(id: unknown): id is string {
+    return typeof id === 'string'
+        && id.length > 0
+        && id.length <= 200
+        && /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(id);
+}
+
+export type QaapInstallPackagePathResult =
+    | { readonly ok: true; readonly path: string }
+    | { readonly ok: false; readonly message: string };
+
+/**
+ * Lexical safety check for a local `.app` (iOS) or `.apk` (Android) installation path: absolute POSIX path,
+ * no NUL/control characters, no `..` traversal segments, and the expected extension for the platform.
+ */
+export function validateInstallPackagePath(filePath: unknown, platform: QaapDevicePlatform): QaapInstallPackagePathResult {
+    if (typeof filePath !== 'string' || filePath.length === 0 || filePath.length > 4096) {
+        return { ok: false, message: 'Package path must be a non-empty string.' };
+    }
+    if (/[\x00-\x1f\x7f]/.test(filePath)) {
+        return { ok: false, message: 'Package path contains invalid control characters.' };
+    }
+    const trimmed = filePath.endsWith('/') && filePath.length > 1 ? filePath.replace(/\/+$/, '') : filePath;
+    if (!trimmed.startsWith('/')) {
+        return { ok: false, message: 'Package path must be an absolute path.' };
+    }
+    if (trimmed.split('/').includes('..')) {
+        return { ok: false, message: 'Package path must not contain ".." segments.' };
+    }
+    const expectedExt = platform === 'ios' ? '.app' : '.apk';
+    if (!trimmed.toLowerCase().endsWith(expectedExt)) {
+        return {
+            ok: false,
+            message: platform === 'ios'
+                ? 'iOS Simulator installation requires a .app bundle.'
+                : 'Android Emulator installation requires an .apk file.'
+        };
+    }
+    return { ok: true, path: trimmed };
+}
+
+/**
+ * Parses `xcrun simctl listapps <udid>` output (OpenStep ASCII plist or JSON) and returns only user-installed
+ * apps (`ApplicationType = User`), sorted alphabetically by display name.
+ */
+export function parseSimctlListAppsOutput(text: string): QaapDeviceAppInfo[] {
+    const trimmed = text.trim();
+    if (!trimmed) {
+        return [];
+    }
+    const jsonApps = parseSimctlAppsJson(trimmed);
+    if (jsonApps !== undefined) {
+        return sortApps(jsonApps);
+    }
+    const apps: QaapDeviceAppInfo[] = [];
+    const rootStart = trimmed.indexOf('{');
+    const rootEnd = trimmed.lastIndexOf('}');
+    if (rootStart < 0 || rootEnd <= rootStart) {
+        return [];
+    }
+    const body = trimmed.slice(rootStart + 1, rootEnd);
+    let cursor = 0;
+    while (cursor < body.length) {
+        cursor = skipPlistWhitespace(body, cursor);
+        if (cursor >= body.length) {
+            break;
+        }
+        const keyToken = readPlistScalar(body, cursor);
+        if (!keyToken) {
+            break;
+        }
+        cursor = skipPlistWhitespace(body, keyToken.next);
+        if (body[cursor] !== '=') {
+            cursor = skipToSemicolon(body, cursor);
+            continue;
+        }
+        cursor = skipPlistWhitespace(body, cursor + 1);
+        if (body[cursor] !== '{') {
+            cursor = skipToSemicolon(body, cursor);
+            continue;
+        }
+        const block = readBalancedBraces(body, cursor);
+        if (!block) {
+            break;
+        }
+        cursor = block.next;
+        if (body[skipPlistWhitespace(body, cursor)] === ';') {
+            cursor = skipPlistWhitespace(body, cursor) + 1;
+        }
+        const fields = parseTopLevelPlistFields(block.inner);
+        if (fields.get('ApplicationType') !== 'User') {
+            continue;
+        }
+        const id = fields.get('CFBundleIdentifier') ?? keyToken.value;
+        if (!isSafeAppId(id)) {
+            continue;
+        }
+        const name = fields.get('CFBundleDisplayName') || fields.get('CFBundleName') || id;
+        const version = fields.get('CFBundleShortVersionString') || fields.get('CFBundleVersion');
+        apps.push({ id, name, ...(version ? { version } : {}) });
+    }
+    return sortApps(apps);
+}
+
+function parseSimctlAppsJson(trimmed: string): QaapDeviceAppInfo[] | undefined {
+    const parsed = parseJson<Record<string, unknown>>(trimmed);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return undefined;
+    }
+    const apps: QaapDeviceAppInfo[] = [];
+    for (const [key, raw] of Object.entries(parsed)) {
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+            continue;
+        }
+        const entry = raw as Record<string, unknown>;
+        if (entry.ApplicationType !== 'User') {
+            continue;
+        }
+        const id = typeof entry.CFBundleIdentifier === 'string' && entry.CFBundleIdentifier ? entry.CFBundleIdentifier : key;
+        if (!isSafeAppId(id)) {
+            continue;
+        }
+        const displayName = typeof entry.CFBundleDisplayName === 'string' && entry.CFBundleDisplayName ? entry.CFBundleDisplayName : undefined;
+        const bundleName = typeof entry.CFBundleName === 'string' && entry.CFBundleName ? entry.CFBundleName : undefined;
+        const version = (typeof entry.CFBundleShortVersionString === 'string' && entry.CFBundleShortVersionString)
+            || (typeof entry.CFBundleVersion === 'string' && entry.CFBundleVersion)
+            || undefined;
+        apps.push({ id, name: displayName ?? bundleName ?? id, ...(version ? { version } : {}) });
+    }
+    return apps;
+}
+
+function parseTopLevelPlistFields(inner: string): Map<string, string> {
+    const fields = new Map<string, string>();
+    let cursor = 0;
+    while (cursor < inner.length) {
+        cursor = skipPlistWhitespace(inner, cursor);
+        if (cursor >= inner.length) {
+            break;
+        }
+        const keyToken = readPlistScalar(inner, cursor);
+        if (!keyToken) {
+            break;
+        }
+        cursor = skipPlistWhitespace(inner, keyToken.next);
+        if (inner[cursor] !== '=') {
+            cursor = skipToSemicolon(inner, cursor);
+            continue;
+        }
+        cursor = skipPlistWhitespace(inner, cursor + 1);
+        if (inner[cursor] === '{') {
+            const nested = readBalancedBraces(inner, cursor);
+            if (!nested) {
+                break;
+            }
+            cursor = skipToSemicolon(inner, nested.next);
+            continue;
+        }
+        if (inner[cursor] === '(') {
+            const nested = readBalancedParens(inner, cursor);
+            if (!nested) {
+                break;
+            }
+            cursor = skipToSemicolon(inner, nested.next);
+            continue;
+        }
+        const valueToken = readPlistScalar(inner, cursor);
+        if (valueToken) {
+            fields.set(keyToken.value, valueToken.value);
+            cursor = skipToSemicolon(inner, valueToken.next);
+        } else {
+            cursor = skipToSemicolon(inner, cursor);
+        }
+    }
+    return fields;
+}
+
+function skipPlistWhitespace(text: string, index: number): number {
+    let cursor = index;
+    while (cursor < text.length && /\s/.test(text[cursor])) {
+        cursor++;
+    }
+    return cursor;
+}
+
+function readPlistScalar(text: string, index: number): { value: string; next: number } | undefined {
+    if (index >= text.length) {
+        return undefined;
+    }
+    if (text[index] === '"') {
+        let value = '';
+        let pos = index + 1;
+        while (pos < text.length) {
+            const ch = text[pos];
+            if (ch === '\\' && pos + 1 < text.length) {
+                value += text[pos + 1];
+                pos += 2;
+                continue;
+            }
+            if (ch === '"') {
+                return { value, next: pos + 1 };
+            }
+            value += ch;
+            pos++;
+        }
+        return undefined;
+    }
+    let cursor = index;
+    while (cursor < text.length && !/[\s=;,{}()]/.test(text[cursor])) {
+        cursor++;
+    }
+    if (cursor === index) {
+        return undefined;
+    }
+    return { value: text.slice(index, cursor), next: cursor };
+}
+
+function readBalancedBraces(text: string, start: number): { inner: string; next: number } | undefined {
+    return readBalancedDelimiters(text, start, '{', '}');
+}
+
+function readBalancedParens(text: string, start: number): { inner: string; next: number } | undefined {
+    return readBalancedDelimiters(text, start, '(', ')');
+}
+
+function readBalancedDelimiters(text: string, start: number, open: string, close: string): { inner: string; next: number } | undefined {
+    if (text[start] !== open) {
+        return undefined;
+    }
+    let depth = 0;
+    let inString = false;
+    for (let cursor = start; cursor < text.length; cursor++) {
+        const ch = text[cursor];
+        if (inString) {
+            if (ch === '\\') {
+                cursor++;
+            } else if (ch === '"') {
+                inString = false;
+            }
+            continue;
+        }
+        if (ch === '"') {
+            inString = true;
+            continue;
+        }
+        if (ch === open) {
+            depth++;
+        } else if (ch === close) {
+            depth--;
+            if (depth === 0) {
+                return { inner: text.slice(start + 1, cursor), next: cursor + 1 };
+            }
+        }
+    }
+    return undefined;
+}
+
+function skipToSemicolon(text: string, index: number): number {
+    let inString = false;
+    for (let cursor = index; cursor < text.length; cursor++) {
+        const ch = text[cursor];
+        if (inString) {
+            if (ch === '\\') {
+                cursor++;
+            } else if (ch === '"') {
+                inString = false;
+            }
+            continue;
+        }
+        if (ch === '"') {
+            inString = true;
+        } else if (ch === ';') {
+            return cursor + 1;
+        }
+    }
+    return text.length;
+}
+
+/** Parses `adb -s <serial> shell pm list packages -3` output (`package:com.example.app` lines). */
+export function parseAdbPmPackagesOutput(text: string): QaapDeviceAppInfo[] {
+    const seen = new Set<string>();
+    const apps: QaapDeviceAppInfo[] = [];
+    for (const rawLine of text.split(/\r?\n/)) {
+        const line = rawLine.trim();
+        if (!line.startsWith('package:')) {
+            continue;
+        }
+        const id = line.slice('package:'.length).trim();
+        if (!isSafeAppId(id) || seen.has(id)) {
+            continue;
+        }
+        seen.add(id);
+        apps.push({ id, name: id });
+    }
+    return sortApps(apps);
+}
+
+function sortApps(apps: QaapDeviceAppInfo[]): QaapDeviceAppInfo[] {
+    return [...apps].sort((left, right) => left.name.localeCompare(right.name, undefined, { sensitivity: 'base' }) || left.id.localeCompare(right.id));
 }
 
 export interface QaapImageSize {

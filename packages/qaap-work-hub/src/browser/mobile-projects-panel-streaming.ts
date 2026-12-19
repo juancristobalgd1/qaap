@@ -355,6 +355,30 @@ export function attachExternalComposerContextExtracted(ctx: MobileProjectsPanelC
     return true;
 }
 
+export async function attachExternalComposerImagesExtracted(
+    ctx: MobileProjectsPanelContext,
+    images: readonly QaapAttachComposerImageAttachment[],
+): Promise<boolean> {
+    const attachImages = normalizeAttachComposerImages(images);
+    if (!attachImages.length || !ctx.uploadComposerFeedbackImages) {
+        return false;
+    }
+    const project = ctx.resolveExternalComposerProject();
+    const uploadDir = project ? ctx.resolveExternalComposerUploadDir(project) : undefined;
+    try {
+        const requests = await ctx.uploadComposerFeedbackImages(attachImages, uploadDir);
+        if (!requests.length) {
+            return false;
+        }
+        ctx.attachExternalFeedbackImageEntries(requests);
+        const input = ctx.root.querySelector<HTMLTextAreaElement>('.theia-mobile-projects-sticky-composer-input-editor');
+        input?.focus();
+        return true;
+    } catch {
+        return false;
+    }
+}
+
 export async function sendExternalComposerContextExtracted(ctx: MobileProjectsPanelContext, args: {
     readonly chipTitle: string;
     readonly contextBody: string;

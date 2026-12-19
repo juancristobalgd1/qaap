@@ -24,7 +24,7 @@
  * escape the session pinned by Qaaq.
  */
 
-import { QAAP_DEVICE_ID_MAX_LENGTH } from './qaap-device-parsers';
+import { QAAP_DEVICE_ID_MAX_LENGTH, QAAP_DEVICE_URL_MAX_LENGTH, isSafeDeviceUrl } from './qaap-device-parsers';
 import {
     QAAP_DEVICE_FLOW_OPS,
     QaapDeviceError,
@@ -73,12 +73,13 @@ const SCROLL_INDICATOR_VALUE = /^\d{1,3}[\s\u00a0\u202f]?%$/;
 const DEFAULT_FIND_LIMIT = 40;
 
 const STEP_FIELDS: readonly string[] = Object.freeze([
-    'op', 'target', 'selector', 'app', 'text', 'key', 'x', 'y', 'x2', 'y2', 'direction', 'until', 'absent', 'state', 'waitMs', 'timeoutMs', 'relaunch'
+    'op', 'target', 'selector', 'app', 'url', 'text', 'key', 'x', 'y', 'x2', 'y2', 'direction', 'until', 'absent', 'state', 'waitMs', 'timeoutMs', 'relaunch'
 ]);
 
 /** The fields each op may carry. Any other field set on a step is refused. */
 const OP_FIELDS: Readonly<Record<QaapDeviceFlowOp, readonly string[]>> = Object.freeze({
     open: ['app', 'relaunch'],
+    openUrl: ['url'],
     tap: ['target', 'selector', 'x', 'y'],
     fill: ['target', 'selector', 'text'],
     type: ['text'],
@@ -99,6 +100,7 @@ export interface QaapDeviceBatchStep {
 }
 
 export type QaapDeviceNativeInput =
+    | { readonly op: 'openUrl'; readonly url: string }
     | { readonly op: 'tap'; readonly x: number; readonly y: number }
     | { readonly op: 'swipe'; readonly x1: number; readonly y1: number; readonly x2: number; readonly y2: number; readonly durationMs: number }
     | { readonly op: 'home' }
@@ -251,6 +253,12 @@ function translateStep(
                 throw invalid('app must be letters, digits, spaces, "." "_" or "-" (no paths, URLs, ":" or "/").');
             }
             return { command: 'open', input: { app: step.app, snapshot: false, ...(step.relaunch === true ? { relaunch: true } : {}) } };
+        }
+        case 'openUrl': {
+            if (step.url === undefined || !isSafeDeviceUrl(step.url)) {
+                throw invalid('openUrl needs a valid url starting with scheme:// (no spaces or control characters).');
+            }
+            return { native: { op: 'openUrl', url: step.url } };
         }
         case 'tap': {
             const selector = selectorOf(step);
@@ -475,6 +483,10 @@ function parseStep(value: unknown, index: number): QaapDeviceFlowStep {
     if (app !== undefined && !APP_PATTERN.test(app)) {
         throw invalid('app must be letters, digits, spaces, "." "_" or "-" (no paths, URLs, ":" or "/").');
     }
+    const url = optionalString(object, 'url', QAAP_DEVICE_URL_MAX_LENGTH);
+    if (url !== undefined && !isSafeDeviceUrl(url)) {
+        throw invalid('url must start with scheme:// and contain no whitespace or control characters.');
+    }
     const absent = optionalBoolean(object, 'absent');
     const state = optionalEnum<'checked' | 'selected' | 'editable' | 'focused'>(object, 'state', STATE_VALUES);
     const text = optionalString(object, 'text', MAX_TEXT_LENGTH);
@@ -487,6 +499,7 @@ function parseStep(value: unknown, index: number): QaapDeviceFlowStep {
         ...copyDefined('target', optionalString(object, 'target', MAX_TEXT_LENGTH)),
         ...copyDefined('selector', optionalString(object, 'selector', MAX_TEXT_LENGTH)),
         ...copyDefined('app', app),
+        ...copyDefined('url', url),
         ...copyDefined('text', text),
         ...copyDefined('key', optionalEnum<'enter' | 'return' | 'dismiss'>(object, 'key', KEY_VALUES)),
         ...copyDefined('x', optionalNumber(object, 'x', 0, 1, false)),

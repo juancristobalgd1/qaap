@@ -6,7 +6,9 @@
 import type { QaapCreateAgentTaskQaiqModel } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
 export {
     QAAP_WORK_HUB_ATTACH_COMPOSER_CONTEXT_COMMAND,
+    QAAP_WORK_HUB_ATTACH_COMPOSER_IMAGES_COMMAND,
     type QaapAttachComposerContextArgs,
+    type QaapAttachComposerImageAttachment,
 } from '@theia/qaap-shared-core/lib/common/qaap-preview-feedback-context';
 
 /** Submit a prompt to the sticky-composer / Work Hub agent (not Theia Chat @coder). */

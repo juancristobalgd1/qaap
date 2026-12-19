@@ -237,4 +237,37 @@ describe('QaapAndroidEmulatorBackend', () => {
             backend.closeAllInputSessionsSync();
         }
     });
+
+    it('lists user packages, launches, force-stops and installs APKs through adb', async () => {
+        const sdk = makeSdk(root, []);
+        const commands: string[] = [];
+        const runner = {
+            run: async (_command: string, args: string[]) => {
+                commands.push(args.join(' '));
+                if (args.includes('pm')) {
+                    return { exitCode: 0, stdout: 'package:com.example.shop\n', stderr: '' };
+                }
+                return { exitCode: 0, stdout: 'Success\n', stderr: '' };
+            },
+            spawnDetached: async () => 1
+        };
+        const backend = new QaapAndroidEmulatorBackend();
+        Object.assign(backend, {
+            runner: runner as unknown as QaapDeviceCommandRunner,
+            env: () => ({ ANDROID_HOME: sdk }),
+            homeDirectory: () => root,
+            platform: () => 'darwin'
+        });
+
+        expect(await backend.listApps('emulator-5554')).to.deep.equal([{ id: 'com.example.shop', name: 'com.example.shop' }]);
+        await backend.launchApp('emulator-5554', 'com.example.shop');
+        await backend.terminateApp('emulator-5554', 'com.example.shop');
+        await backend.installApp('emulator-5554', '/tmp/shop.apk');
+        expect(commands).to.deep.equal([
+            '-s emulator-5554 shell pm list packages -3',
+            '-s emulator-5554 shell monkey -p com.example.shop -c android.intent.category.LAUNCHER 1',
+            '-s emulator-5554 shell am force-stop com.example.shop',
+            '-s emulator-5554 install -r /tmp/shop.apk'
+        ]);
+    });
 });

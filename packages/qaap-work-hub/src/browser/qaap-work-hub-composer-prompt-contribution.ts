@@ -7,13 +7,15 @@ import { inject, injectable } from '@theia/core/shared/inversify';
 import { CommandContribution, CommandRegistry, nls } from '@theia/core';
 import {
     QAAP_WORK_HUB_ATTACH_COMPOSER_CONTEXT_COMMAND,
+    QAAP_WORK_HUB_ATTACH_COMPOSER_IMAGES_COMMAND,
     QAAP_WORK_HUB_PICK_AGENT_AND_SUBMIT_PROMPT_COMMAND,
     QAAP_WORK_HUB_SUBMIT_COMPOSER_PROMPT_COMMAND,
     type QaapAttachComposerContextArgs,
+    type QaapAttachComposerImageAttachment,
     type QaapWorkHubPickAgentAndSubmitPromptOptions,
     type QaapWorkHubSubmitComposerPromptOptions,
 } from '@theia/qaap-composer/lib/common/qaap-work-hub-composer-prompt';
-import { isQaapAttachComposerContextArgs } from '@theia/qaap-shared-core/lib/common/qaap-preview-feedback-context';
+import { isQaapAttachComposerContextArgs, normalizeAttachComposerImages } from '@theia/qaap-shared-core/lib/common/qaap-preview-feedback-context';
 import { QaapWorkHubComposerPromptService } from './qaap-work-hub-composer-prompt-service';
 
 @injectable()
@@ -52,6 +54,19 @@ export class QaapWorkHubComposerPromptContribution implements CommandContributio
                     return false;
                 }
                 return this.composerPrompts.attachComposerContext(args);
+            },
+        });
+        registry.registerCommand({
+            id: QAAP_WORK_HUB_ATTACH_COMPOSER_IMAGES_COMMAND,
+            label: nls.localize('qaap/workHub/attachComposerImages', 'Attach images to Work Hub composer'),
+            category: 'Qaap',
+        }, {
+            execute: (images: readonly QaapAttachComposerImageAttachment[]) => {
+                const normalized = Array.isArray(images) ? normalizeAttachComposerImages(images) : [];
+                if (!normalized.length) {
+                    return false;
+                }
+                return this.composerPrompts.attachComposerImages(normalized);
             },
         });
     }

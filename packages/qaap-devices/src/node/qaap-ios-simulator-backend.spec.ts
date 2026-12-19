@@ -152,4 +152,25 @@ describe('QaapIosSimulatorBackend', () => {
         const verbs = runner.calls.map(call => call.args[1]);
         expect(verbs).to.deep.equal(['shutdown']);
     });
+
+    it('lists user apps, launches, terminates and installs .app bundles through simctl', async () => {
+        const plist = '{ "com.example.app" = { ApplicationType = User; CFBundleDisplayName = "Demo"; CFBundleIdentifier = "com.example.app"; }; }';
+        const runner = new FakeRunner({
+            'simctl listapps U1': { stdout: plist },
+            'simctl launch U1 com.example.app': {},
+            'simctl terminate U1 com.example.app': {},
+            'simctl install U1 /tmp/Demo.app': {}
+        });
+        const backend = backendWith(runner);
+        expect(await backend.listApps('U1')).to.deep.equal([{ id: 'com.example.app', name: 'Demo' }]);
+        await backend.launchApp('U1', 'com.example.app');
+        await backend.terminateApp('U1', 'com.example.app');
+        await backend.installApp('U1', '/tmp/Demo.app');
+        expect(runner.calls.map(call => call.args.join(' '))).to.deep.equal([
+            'simctl listapps U1',
+            'simctl launch U1 com.example.app',
+            'simctl terminate U1 com.example.app',
+            'simctl install U1 /tmp/Demo.app'
+        ]);
+    });
 });

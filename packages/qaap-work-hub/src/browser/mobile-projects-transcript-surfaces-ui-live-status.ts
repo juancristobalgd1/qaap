@@ -268,6 +268,49 @@ export async function launchAgentTuiInTranscriptTerminalExtracted(ctx: MobilePro
     }
 }
 
+export async function launchCommandInTranscriptTerminalExtracted(
+    ctx: MobileProjectsTranscriptSurfacesUiContext,
+    project: MobileProjectEntry,
+    summary: QaapAgentConversationSummaryDTO,
+    title: string,
+    command: string,
+): Promise<boolean> {
+    const trimmed = command.trim();
+    if (!trimmed) {
+        return false;
+    }
+    ctx.host.executionSurfaceTabsUi.selectTranscriptTab('terminal', project, summary);
+    await ctx.ensureTranscriptTerminalTab(project, summary);
+    const workspaceKey = ctx.resolveTranscriptWorkspaceKey(project, summary);
+    const cwd = ctx.resolveTranscriptProjectCwd(project, summary);
+    const services = ctx.host.createTranscriptTerminalViewServices?.();
+    if (!workspaceKey || !cwd || !services) {
+        return false;
+    }
+    await ctx.createTranscriptTerminalSlide(workspaceKey, cwd, services, project, summary, true);
+    const state = ctx.host.transcriptTerminalSlidesByWorkspace.get(workspaceKey);
+    const surface = state?.surfaces[state.activeIndex];
+    if (!surface || surface.terminal.isDisposed) {
+        return false;
+    }
+    if (title.trim()) {
+        try {
+            surface.terminal.title.label = title.trim();
+        } catch {
+            /* title is best-effort */
+        }
+    }
+    ctx.renderTranscriptTerminalSlides(workspaceKey);
+    await new Promise<void>(resolve => {
+        window.setTimeout(resolve, 120);
+    });
+    if (surface.terminal.isDisposed) {
+        return false;
+    }
+    surface.terminal.sendText(`${trimmed}\n`);
+    return true;
+}
+
 const inFlightTerminalAttaches = new WeakMap<object, Map<string, Promise<void>>>();
 
 /**

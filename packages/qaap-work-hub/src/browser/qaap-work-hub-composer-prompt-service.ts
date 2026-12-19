@@ -20,6 +20,7 @@ import { resolveAgentDisplayLabel } from '@theia/qaap-agents-ui/lib/browser/qaap
 import { confirmPaidModelSend, resolveSendAgentModel, warnBlockedSend } from '@theia/qaap-composer/lib/browser/qaap-paid-model-send-confirm';
 import type {
     QaapAttachComposerContextArgs,
+    QaapAttachComposerImageAttachment,
     QaapWorkHubPickAgentAndSubmitPromptOptions,
     QaapWorkHubSubmitComposerPromptOptions,
 } from '@theia/qaap-composer/lib/common/qaap-work-hub-composer-prompt';
@@ -132,6 +133,21 @@ export class QaapWorkHubComposerPromptService {
         this.messages.warn(nls.localize(
             'qaap/workHub/attachComposerUnavailable',
             'Open Work Hub before attaching preview feedback to the composer.',
+        ));
+        return false;
+    }
+
+    /** Attach one or more inline images (e.g. a Device panel screenshot) to the active Work Hub composer. */
+    async attachComposerImages(images: readonly QaapAttachComposerImageAttachment[]): Promise<boolean> {
+        const ordered = this.panelsByDisplayPriority();
+        for (const panel of ordered) {
+            if (await panel.attachExternalComposerImages(images)) {
+                return true;
+            }
+        }
+        this.messages.warn(nls.localize(
+            'qaap/workHub/attachComposerImagesUnavailable',
+            'Open Work Hub before attaching images to the composer.',
         ));
         return false;
     }

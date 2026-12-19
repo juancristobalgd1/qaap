@@ -36,6 +36,8 @@ export const QAAP_DEVICES_TOGGLE_COMMAND: Command = Command.toLocalizedCommand({
  */
 export interface QaapDevicePanelHost {
     reveal(): boolean;
+    /** Opens a Terminal tab and runs `command` (e.g. `adb -s <serial> logcat` or `xcrun simctl spawn … log stream`). */
+    openTerminalCommand?(title: string, command: string): Promise<boolean>;
 }
 
 /**
@@ -152,6 +154,7 @@ export class QaapDevicesFrontendContribution implements CommandContribution, Fro
             return;
         }
         this.widget = await this.widgetManager.getOrCreateWidget<QaapDevicePanelWidget>(QaapDevicePanelWidget.ID);
+        this.widget.setTerminalRunner((title, command) => this.openTerminalCommand(title, command));
         // The first poll only records what is already open, so a restart does not pop the panel open.
         await this.pollSessions();
         this.pollTimer = window.setInterval(() => {
@@ -173,6 +176,14 @@ export class QaapDevicesFrontendContribution implements CommandContribution, Fro
     /** The Work Hub registers where it shows the panel on desktop. */
     setPanelHost(host: QaapDevicePanelHost | undefined): void {
         this.panelHost = host;
+    }
+
+    /** Opens a Terminal tab running `command` via the registered host (Work Hub Terminal or IDE terminal). */
+    async openTerminalCommand(title: string, command: string): Promise<boolean> {
+        if (!this.panelHost?.openTerminalCommand) {
+            return false;
+        }
+        return this.panelHost.openTerminalCommand(title, command);
     }
 
     /** `true` once the backend said device support runs here (desktop with Xcode or the Android SDK). */

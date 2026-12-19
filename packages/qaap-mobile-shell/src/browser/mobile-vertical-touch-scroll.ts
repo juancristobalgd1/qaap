@@ -275,6 +275,9 @@ export const MOBILE_VERTICAL_SCROLL_SELECTORS = [
     '.qaap-agent-hooks-review-list',
     // Work Hub header tab menu (right click / long press): capped to the viewport, scrolls on short screens.
     '.qaap-work-hub-conversation-tab-menu',
+    // Device panel inventory and installed apps dropdown list.
+    '.qaap-device-inventory',
+    '.qaap-device-apps-list',
     '.gs-container',
     '.monaco-editor .overflow-guard',
 ] as const;

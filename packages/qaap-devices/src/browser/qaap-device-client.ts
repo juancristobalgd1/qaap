@@ -19,6 +19,8 @@ import { nls } from '@theia/core/lib/common/nls';
 import {
     QAAP_USER_DEVICE_API_PATH,
     QAAP_USER_DEVICE_ROUTES,
+    QaapDeviceAppActionRequest,
+    QaapDeviceAppsResponse,
     QaapDeviceCloseRequest,
     QaapDeviceCloseResponse,
     QaapDeviceConfigResponse,
@@ -26,6 +28,8 @@ import {
     QaapDeviceErrorBody,
     QaapDeviceErrorCode,
     QaapDeviceInputRequest,
+    QaapDeviceInstallRequest,
+    QaapDeviceInstallResponse,
     QaapDeviceListRequest,
     QaapDeviceListResponse,
     QaapDeviceOpenRequest,
@@ -71,6 +75,18 @@ export class QaapDeviceClient {
 
     screenshot(request: QaapDeviceScreenshotRequest): Promise<QaapDeviceScreenshotResponse> {
         return this.send<QaapDeviceScreenshotResponse>('POST', QAAP_USER_DEVICE_ROUTES.screenshot, request);
+    }
+
+    listApps(deviceId: string): Promise<QaapDeviceAppsResponse> {
+        return this.send<QaapDeviceAppsResponse>('GET', `${QAAP_USER_DEVICE_ROUTES.apps}?deviceId=${encodeURIComponent(deviceId)}`);
+    }
+
+    async appAction(request: QaapDeviceAppActionRequest): Promise<void> {
+        await this.send<unknown>('POST', QAAP_USER_DEVICE_ROUTES.appAction, request);
+    }
+
+    installApp(request: QaapDeviceInstallRequest): Promise<QaapDeviceInstallResponse> {
+        return this.send<QaapDeviceInstallResponse>('POST', QAAP_USER_DEVICE_ROUTES.install, request);
     }
 
     /** URL of the live `multipart/x-mixed-replace` frame stream; usable directly as an `<img src>`. */

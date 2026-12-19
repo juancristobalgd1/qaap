@@ -455,4 +455,26 @@ describe('flow batch budget and empty text', () => {
         const plan = buildQaapDeviceFlowPlan(flow([...parsed.steps], { includeTree: false }));
         expect(allBatchSteps(plan)[0].input.text).to.equal('');
     });
+
+    it('parses and plans openUrl as a native flow step and rejects unsafe URLs', () => {
+        const parsed = parseQaapDeviceFlowRequest({
+            steps: [
+                { op: 'openUrl', url: 'myapp://checkout/42?tab=pay' },
+                { op: 'wait', target: 'Pay now' }
+            ]
+        });
+        expect(parsed.steps[0]).to.deep.equal({ op: 'openUrl', url: 'myapp://checkout/42?tab=pay' });
+        const segments = buildQaapDeviceFlowPlan(parsed);
+        expect(segments[0]).to.deep.equal({
+            kind: 'native',
+            stepIndex: 0,
+            input: { op: 'openUrl', url: 'myapp://checkout/42?tab=pay' }
+        });
+        expect(segments[1].kind).to.equal('batch');
+
+        expect(() => parseQaapDeviceFlowRequest({ steps: [{ op: 'openUrl', url: 'not-a-url' }] })).to.throw(QaapDeviceError, 'url');
+        expect(() => parseQaapDeviceFlowRequest({ steps: [{ op: 'openUrl', url: 'https://example.com/a b' }] })).to.throw(QaapDeviceError, 'url');
+        expect(() => parseQaapDeviceFlowRequest({ steps: [{ op: 'openUrl', url: 'https://example.com/\n' }] })).to.throw(QaapDeviceError, 'url');
+        expect(() => buildQaapDeviceFlowPlan(flow([{ op: 'openUrl' }]))).to.throw(QaapDeviceError, 'openUrl');
+    });
 });

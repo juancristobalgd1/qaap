@@ -15,15 +15,23 @@
 // *****************************************************************************
 
 import * as React from '@theia/core/shared/react';
-import { inject, injectable, postConstruct } from '@theia/core/shared/inversify';
+import { inject, injectable, optional, postConstruct } from '@theia/core/shared/inversify';
 import { codicon, Message, ReactWidget } from '@theia/core/lib/browser';
+import { CommandService } from '@theia/core/lib/common/command';
 import { nls } from '@theia/core/lib/common/nls';
+import {
+    QAAP_WORK_HUB_ATTACH_COMPOSER_IMAGES_COMMAND,
+    type QaapAttachComposerImageAttachment,
+} from '@theia/qaap-shared-core/lib/common/qaap-preview-feedback-context';
 import { QaapDeviceClient } from './qaap-device-client';
 import { QaapDeviceFrameGeometry } from '../common/qaap-device-frame-geometry';
 import { QaapDeviceFrameStartWatch } from '../common/qaap-device-frame-start-watch';
+import { isSafeDeviceId } from '../common/qaap-device-parsers';
 import {
     QAAP_DEVICE_PANEL_CONVERSATION_ID,
     QaapDevice,
+    QaapDeviceAppAction,
+    QaapDeviceAppInfo,
     QaapDeviceConfigResponse,
     QaapDeviceError,
     QaapDeviceInputRequest,
@@ -45,6 +53,12 @@ const SWIPE_THRESHOLD_PX = 8;
 const TOUCH_MOVE_INTERVAL_MS = 16;
 /** Coalescing window for wheel-to-swipe gestures. */
 const WHEEL_FLUSH_MS = 80;
+/** Short coalescing window for direct keyboard typing so rapid keystrokes batch into one device input call. */
+export const QAAP_DEVICE_DIRECT_TYPE_DEBOUNCE_MS = 85;
+/** Flush a direct-typing burst once this many characters accumulate. */
+const DIRECT_TYPE_FLUSH_CHARS = 64;
+/** Maximum characters per `kind: 'text'` request (matches backend validation). */
+const DIRECT_TEXT_MAX_CHUNK = 1000;
 
 const PLATFORMS: readonly QaapDevicePlatform[] = ['ios', 'android'];
 
@@ -81,6 +95,10 @@ export class QaapDevicePanelWidget extends ReactWidget {
     @inject(QaapDeviceClient)
     protected readonly client: QaapDeviceClient;
 
+    @inject(CommandService) @optional()
+    protected readonly commands?: CommandService;
+
+    protected terminalRunner: ((title: string, command: string) => Promise<boolean>) | undefined;
     protected config: QaapDeviceConfigResponse | undefined;
     protected inventory: QaapDeviceListResponse | undefined;
     protected openSessions: readonly QaapDeviceSessionInfo[] = [];
@@ -89,12 +107,25 @@ export class QaapDevicePanelWidget extends ReactWidget {
     protected closingDeviceName: string | undefined;
     protected stoppingDeviceId: string | undefined;
     protected stoppingDeviceName: string | undefined;
+    protected installingAppName: string | undefined;
     protected refreshing = false;
     protected activeQuickBar: 'text' | 'url' | undefined;
-    protected activeMenu: 'controls' | 'more' | undefined;
+    protected activeMenu: 'controls' | 'more' | 'apps' | undefined;
     protected quickBarValue = '';
+    protected installedApps: readonly QaapDeviceAppInfo[] = [];
+    protected installedAppsDeviceId: string | undefined;
+    protected appsLoading = false;
+    protected appsFilter = '';
+    protected dragOverFrame = false;
+    protected dragDepth = 0;
     protected screenshotSaved = false;
     protected screenshotFeedbackTimer: number | undefined;
+    protected screenshotAttached = false;
+    protected attachFeedbackTimer: number | undefined;
+    protected directTextBuffer = '';
+    protected directTextDeviceId: string | undefined;
+    protected directTextTimer: number | undefined;
+    protected directInputQueue: Promise<void> = Promise.resolve();
     protected selectedDeviceId: string | undefined;
     protected errorMessage: string | undefined;
     protected busy = false;
@@ -130,13 +161,24 @@ export class QaapDevicePanelWidget extends ReactWidget {
         this.update();
     }
 
+    /** Registered by the frontend contribution so "View logs in Terminal" opens a Terminal tab without a DI cycle. */
+    setTerminalRunner(runner: ((title: string, command: string) => Promise<boolean>) | undefined): void {
+        this.terminalRunner = runner;
+    }
+
     protected override onAfterAttach(msg: Message): void {
         super.onAfterAttach(msg);
+        this.node.addEventListener('keydown', this.onNodeKeyDown);
+        this.node.addEventListener('paste', this.onNodePaste);
+        document.addEventListener('pointerdown', this.onDocumentPointerDown, true);
         this.startPolling();
         void this.runAction(() => this.loadConfigAndInventory());
     }
 
     protected override onBeforeDetach(msg: Message): void {
+        this.node.removeEventListener('keydown', this.onNodeKeyDown);
+        this.node.removeEventListener('paste', this.onNodePaste);
+        document.removeEventListener('pointerdown', this.onDocumentPointerDown, true);
         this.stopPolling();
         this.clearFrameSource();
         this.clearTransientTimers();
@@ -178,7 +220,7 @@ export class QaapDevicePanelWidget extends ReactWidget {
             );
         }
         return (
-            <div className='qaap-device-panel-root' onKeyDown={this.onPanelKeyDown}>
+            <div className='qaap-device-panel-root'>
                 {this.renderTopLoader()}
                 {this.renderToolbar()}
                 {this.renderQuickBar()}
@@ -193,6 +235,9 @@ export class QaapDevicePanelWidget extends ReactWidget {
         const opening = this.activeOpeningDevice();
         if (opening) {
             return nls.localize('theia/qaap-devices/openingDevice', 'Opening {0}…', opening.name);
+        }
+        if (this.installingAppName) {
+            return nls.localize('theia/qaap-devices/installingApp', 'Installing {0}…', this.installingAppName);
         }
         if (this.stoppingDeviceName) {
             return nls.localize('theia/qaap-devices/stoppingDevice', 'Stopping {0}…', this.stoppingDeviceName);
@@ -309,7 +354,7 @@ export class QaapDevicePanelWidget extends ReactWidget {
                 >
                     <span className='qaap-device-button-glyph' aria-hidden='true'>T</span>
                 </button>
-                <div className='qaap-device-menu-anchor'>
+                <div className='qaap-device-menu-anchor' data-menu-open={this.activeMenu === 'controls' ? 'true' : undefined}>
                     <button
                         type='button'
                         className={`qaap-device-button${this.activeMenu === 'controls' ? ' qaap-device-button-active' : ''}`}
@@ -376,7 +421,32 @@ export class QaapDevicePanelWidget extends ReactWidget {
                 >
                     <i className={codicon(this.screenshotSaved ? 'check' : 'device-camera')} aria-hidden='true' />
                 </button>
-                <div className='qaap-device-menu-anchor'>
+                <button
+                    type='button'
+                    className='qaap-device-button'
+                    disabled={this.busy}
+                    title={nls.localize('theia/qaap-devices/attachToChat', 'Attach screenshot to chat')}
+                    aria-label={nls.localize('theia/qaap-devices/attachToChat', 'Attach screenshot to chat')}
+                    onClick={this.onAttachScreenshotToChat}
+                >
+                    <i className={codicon(this.screenshotAttached ? 'check' : 'comment')} aria-hidden='true' />
+                </button>
+                <div className='qaap-device-menu-anchor' data-menu-open={this.activeMenu === 'apps' ? 'true' : undefined}>
+                    <button
+                        type='button'
+                        className={`qaap-device-button${this.activeMenu === 'apps' ? ' qaap-device-button-active' : ''}`}
+                        disabled={this.busy}
+                        aria-expanded={this.activeMenu === 'apps'}
+                        aria-haspopup='menu'
+                        title={nls.localize('theia/qaap-devices/appsMenu', 'Installed apps & logs')}
+                        aria-label={nls.localize('theia/qaap-devices/appsMenu', 'Installed apps & logs')}
+                        onClick={this.onToggleAppsMenu}
+                    >
+                        <i className={codicon('package')} aria-hidden='true' />
+                    </button>
+                    {this.activeMenu === 'apps' ? this.renderAppsMenu() : undefined}
+                </div>
+                <div className='qaap-device-menu-anchor' data-menu-open={this.activeMenu === 'more' ? 'true' : undefined}>
                     <button
                         type='button'
                         className={`qaap-device-button${this.activeMenu === 'more' ? ' qaap-device-button-active' : ''}`}
@@ -413,6 +483,99 @@ export class QaapDevicePanelWidget extends ReactWidget {
                     <i className={codicon('close')} aria-hidden='true' />
                 </button>
             </>
+        );
+    }
+
+    protected renderAppsMenu(): React.ReactNode {
+        const query = this.appsFilter.trim().toLowerCase();
+        const filtered = query.length === 0
+            ? this.installedApps
+            : this.installedApps.filter(app =>
+                app.name.toLowerCase().includes(query) || app.id.toLowerCase().includes(query)
+            );
+        return (
+            <div className='qaap-device-menu qaap-device-apps-menu' role='menu'>
+                <div className='qaap-device-apps-header'>
+                    <input
+                        type='search'
+                        className='qaap-device-apps-search'
+                        autoFocus
+                        value={this.appsFilter}
+                        placeholder={nls.localize('theia/qaap-devices/filterAppsPlaceholder', 'Filter apps…')}
+                        aria-label={nls.localize('theia/qaap-devices/filterAppsPlaceholder', 'Filter apps…')}
+                        onChange={this.onAppsFilterChange}
+                    />
+                    <button
+                        type='button'
+                        className='qaap-device-button'
+                        disabled={this.appsLoading}
+                        title={nls.localize('theia/qaap-devices/refreshApps', 'Refresh installed apps')}
+                        aria-label={nls.localize('theia/qaap-devices/refreshApps', 'Refresh installed apps')}
+                        onClick={this.onRefreshApps}
+                    >
+                        <i className={`${codicon('refresh')}${this.appsLoading ? ' codicon-modifier-spin' : ''}`} aria-hidden='true' />
+                    </button>
+                </div>
+                <div className='qaap-device-apps-list'>
+                    {this.appsLoading && this.installedApps.length === 0 ? (
+                        <div className='qaap-device-apps-empty'>
+                            {nls.localize('theia/qaap-devices/loadingApps', 'Loading installed apps…')}
+                        </div>
+                    ) : filtered.length === 0 ? (
+                        <div className='qaap-device-apps-empty'>
+                            {this.installedApps.length === 0
+                                ? nls.localize('theia/qaap-devices/noInstalledApps', 'No user apps installed.')
+                                : nls.localize('theia/qaap-devices/noMatchingApps', 'No matching apps.')}
+                        </div>
+                    ) : (
+                        filtered.map(app => (
+                            <div key={app.id} className='qaap-device-app-row'>
+                                <button
+                                    type='button'
+                                    role='menuitem'
+                                    className='qaap-device-app-launch'
+                                    data-app-id={app.id}
+                                    data-app-action='launch'
+                                    title={app.id}
+                                    onClick={this.onAppAction}
+                                >
+                                    <span className='qaap-device-app-name'>{app.name}</span>
+                                    {app.name !== app.id ? <span className='qaap-device-app-id'>{app.id}</span> : undefined}
+                                </button>
+                                <div className='qaap-device-app-actions'>
+                                    <button
+                                        type='button'
+                                        className='qaap-device-button qaap-device-app-icon-btn'
+                                        data-app-id={app.id}
+                                        data-app-action='relaunch'
+                                        title={nls.localize('theia/qaap-devices/relaunchApp', 'Relaunch app')}
+                                        aria-label={nls.localize('theia/qaap-devices/relaunchApp', 'Relaunch app')}
+                                        onClick={this.onAppAction}
+                                    >
+                                        <i className={codicon('debug-restart')} aria-hidden='true' />
+                                    </button>
+                                    <button
+                                        type='button'
+                                        className='qaap-device-button qaap-device-app-icon-btn qaap-device-button-danger'
+                                        data-app-id={app.id}
+                                        data-app-action='terminate'
+                                        title={nls.localize('theia/qaap-devices/terminateApp', 'Stop app')}
+                                        aria-label={nls.localize('theia/qaap-devices/terminateApp', 'Stop app')}
+                                        onClick={this.onAppAction}
+                                    >
+                                        <i className={codicon('debug-stop')} aria-hidden='true' />
+                                    </button>
+                                </div>
+                            </div>
+                        ))
+                    )}
+                </div>
+                <div className='qaap-device-menu-sep' role='separator' />
+                <button type='button' role='menuitem' className='qaap-device-menu-item' onClick={this.onViewLogsInTerminal}>
+                    <i className={codicon('terminal')} aria-hidden='true' />
+                    <span>{nls.localize('theia/qaap-devices/viewLogsInTerminal', 'View logs in Terminal')}</span>
+                </button>
+            </div>
         );
     }
 
@@ -492,7 +655,13 @@ export class QaapDevicePanelWidget extends ReactWidget {
         return (
             <>
                 {this.deviceSessions.length > 1 ? this.renderSessionTabs(session) : undefined}
-                <div className='qaap-device-frame'>
+                <div
+                    className={`qaap-device-frame${this.dragOverFrame ? ' qaap-device-frame-drag-over' : ''}`}
+                    onDragEnter={this.onFrameDragEnter}
+                    onDragOver={this.onFrameDragOver}
+                    onDragLeave={this.onFrameDragLeave}
+                    onDrop={this.onFrameDrop}
+                >
                     <img
                         ref={this.setFrameElement}
                         className={`qaap-device-frame-image${this.frameLoaded ? '' : ' qaap-device-frame-image-loading'}`}
@@ -505,6 +674,16 @@ export class QaapDevicePanelWidget extends ReactWidget {
                         onPointerCancel={this.onFramePointerCancel}
                         onWheel={this.onFrameWheel}
                     />
+                    {this.dragOverFrame ? (
+                        <div className='qaap-device-drop-overlay' aria-hidden='true'>
+                            <i className={codicon('package')} />
+                            <span>
+                                {session.platform === 'ios'
+                                    ? nls.localize('theia/qaap-devices/dropAppIos', 'Drop .app to install')
+                                    : nls.localize('theia/qaap-devices/dropApkAndroid', 'Drop .apk to install')}
+                            </span>
+                        </div>
+                    ) : undefined}
                     {this.frameTimedOut ? (
                         <div className='qaap-device-frame-timeout' role='alert'>
                             <span>{nls.localize('theia/qaap-devices/frameTimeout', 'The screen did not start. The device may still be booting.')}</span>
@@ -737,6 +916,8 @@ export class QaapDevicePanelWidget extends ReactWidget {
         if (!deviceId || deviceId === this.selectedDeviceId) {
             return;
         }
+        this.clearDirectTextState();
+        this.activeMenu = undefined;
         this.selectedDeviceId = deviceId;
         this.frameLoaded = false;
         this.syncFrameSource();
@@ -903,6 +1084,96 @@ export class QaapDevicePanelWidget extends ReactWidget {
         }
     };
 
+    protected readonly onToggleAppsMenu = (): void => {
+        const next = this.activeMenu === 'apps' ? undefined : 'apps';
+        this.activeMenu = next;
+        this.appsFilter = '';
+        this.update();
+        if (next === 'apps') {
+            const session = this.selectedSession();
+            if (session) {
+                void this.loadInstalledApps(session.deviceId);
+            }
+        }
+    };
+
+    protected readonly onAppsFilterChange = (event: React.ChangeEvent<HTMLInputElement>): void => {
+        this.appsFilter = event.currentTarget.value;
+        this.update();
+    };
+
+    protected readonly onRefreshApps = (): void => {
+        const session = this.selectedSession();
+        if (session) {
+            void this.loadInstalledApps(session.deviceId);
+        }
+    };
+
+    protected async loadInstalledApps(deviceId: string): Promise<void> {
+        if (this.installedAppsDeviceId !== deviceId) {
+            this.installedApps = [];
+            this.installedAppsDeviceId = deviceId;
+        }
+        this.appsLoading = true;
+        this.errorMessage = undefined;
+        this.update();
+        try {
+            const response = await this.client.listApps(deviceId);
+            if (this.selectedDeviceId === deviceId) {
+                this.installedApps = response.apps;
+                this.installedAppsDeviceId = deviceId;
+            }
+        } catch (error) {
+            this.errorMessage = this.describeError(error);
+        } finally {
+            this.appsLoading = false;
+            this.update();
+        }
+    }
+
+    protected readonly onAppAction = (event: React.MouseEvent<HTMLButtonElement>): void => {
+        const session = this.selectedSession();
+        const appId = event.currentTarget.dataset.appId;
+        const action = event.currentTarget.dataset.appAction as QaapDeviceAppAction | undefined;
+        if (!session || !appId || (action !== 'launch' && action !== 'relaunch' && action !== 'terminate')) {
+            return;
+        }
+        this.activeMenu = undefined;
+        this.update();
+        void this.runAction(async () => {
+            await this.client.appAction({ deviceId: session.deviceId, appId, action });
+        });
+    };
+
+    protected readonly onViewLogsInTerminal = (): void => {
+        const session = this.selectedSession();
+        if (!session) {
+            return;
+        }
+        this.activeMenu = undefined;
+        this.update();
+        const fallbackSerial = this.inventory?.devices.find(device => device.id === session.deviceId && device.platform === session.platform)?.serial;
+        const command = buildDeviceLogsCommand(session, fallbackSerial);
+        if (!command) {
+            this.errorMessage = nls.localize('theia/qaap-devices/logsUnavailable', 'Could not determine the device identifier to stream logs.');
+            this.update();
+            return;
+        }
+        const title = nls.localize('theia/qaap-devices/logsTabTitle', 'Logs · {0}', session.name);
+        if (!this.terminalRunner) {
+            this.errorMessage = nls.localize('theia/qaap-devices/terminalUnavailable', 'Terminal is not available in this window.');
+            this.update();
+            return;
+        }
+        const runner = this.terminalRunner;
+        void this.runAction(async () => {
+            const opened = await runner(title, command);
+            if (!opened) {
+                this.errorMessage = nls.localize('theia/qaap-devices/terminalOpenFailed', 'Could not open a Terminal tab for device logs.');
+            }
+        });
+    };
+
     protected readonly onToggleControlsMenu = (): void => {
         this.activeMenu = this.activeMenu === 'controls' ? undefined : 'controls';
         this.update();
@@ -989,12 +1260,232 @@ export class QaapDevicePanelWidget extends ReactWidget {
         });
     };
 
-    protected readonly onPanelKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
+    protected readonly onAttachScreenshotToChat = (): void => {
+        const session = this.selectedSession();
+        if (!session) {
+            return;
+        }
+        this.activeMenu = undefined;
+        void this.runAction(async () => {
+            const response = await this.client.screenshot({ hostId: session.hostId, deviceId: session.deviceId });
+            const ext = response.image.mimeType === 'image/jpeg' ? 'jpg' : 'png';
+            const slug = session.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'device';
+            const attachment: QaapAttachComposerImageAttachment = {
+                name: `${slug}-${Date.now()}.${ext}`,
+                mimeType: response.image.mimeType,
+                data: response.image.data
+            };
+            const attached = await this.commands?.executeCommand<boolean>(QAAP_WORK_HUB_ATTACH_COMPOSER_IMAGES_COMMAND, [attachment]);
+            if (!attached) {
+                this.errorMessage = nls.localize('theia/qaap-devices/attachToChatUnavailable', 'Open a Work Hub chat to attach a screenshot.');
+                return;
+            }
+            this.screenshotAttached = true;
+            if (this.attachFeedbackTimer !== undefined) {
+                window.clearTimeout(this.attachFeedbackTimer);
+            }
+            this.attachFeedbackTimer = window.setTimeout(() => {
+                this.attachFeedbackTimer = undefined;
+                this.screenshotAttached = false;
+                this.update();
+            }, 1500);
+        });
+    };
+
+    protected readonly onDocumentPointerDown = (event: PointerEvent): void => {
+        if (this.activeMenu === undefined) {
+            return;
+        }
+        const target = event.target;
+        if (target instanceof Element && target.closest('.qaap-device-menu-anchor[data-menu-open="true"]')) {
+            return;
+        }
+        this.activeMenu = undefined;
+        this.update();
+    };
+
+    protected readonly onNodeKeyDown = (event: KeyboardEvent): void => {
         if (event.key === 'Escape' && (this.activeMenu !== undefined || this.activeQuickBar !== undefined)) {
             this.activeMenu = undefined;
             this.activeQuickBar = undefined;
             this.update();
+            return;
         }
+        const session = this.selectedSession();
+        if (!session || this.activeMenu !== undefined || this.activeQuickBar !== undefined) {
+            return;
+        }
+        if (isEditableKeyboardTarget(event.target) || event.isComposing) {
+            return;
+        }
+        if (event.metaKey || event.ctrlKey || event.altKey) {
+            return;
+        }
+        if (event.key === 'Enter') {
+            event.preventDefault();
+            this.flushDirectText(session.deviceId, true);
+            return;
+        }
+        if (event.key === 'Backspace') {
+            event.preventDefault();
+            if (this.directTextDeviceId === session.deviceId && this.directTextBuffer.length > 0) {
+                this.directTextBuffer = this.directTextBuffer.slice(0, -1);
+                if (this.directTextBuffer.length === 0) {
+                    this.cancelDirectTextTimer();
+                }
+                return;
+            }
+            this.enqueueDirectInput({ deviceId: session.deviceId, kind: 'key', key: 'backspace' });
+            return;
+        }
+        if (event.key.length === 1) {
+            event.preventDefault();
+            this.queueDirectCharacter(session.deviceId, event.key);
+        }
+    };
+
+    protected readonly onNodePaste = (event: ClipboardEvent): void => {
+        const session = this.selectedSession();
+        if (!session || this.activeMenu !== undefined || this.activeQuickBar !== undefined) {
+            return;
+        }
+        if (isEditableKeyboardTarget(event.target)) {
+            return;
+        }
+        const text = event.clipboardData?.getData('text/plain');
+        if (!text) {
+            return;
+        }
+        event.preventDefault();
+        this.flushDirectText(session.deviceId, false);
+        for (let offset = 0; offset < text.length; offset += DIRECT_TEXT_MAX_CHUNK) {
+            const chunk = text.slice(offset, offset + DIRECT_TEXT_MAX_CHUNK);
+            if (chunk.length > 0) {
+                this.enqueueDirectInput({ deviceId: session.deviceId, kind: 'text', text: chunk });
+            }
+        }
+    };
+
+    protected queueDirectCharacter(deviceId: string, char: string): void {
+        if (this.directTextDeviceId !== undefined && this.directTextDeviceId !== deviceId) {
+            this.flushDirectText(this.directTextDeviceId, false);
+        }
+        this.directTextDeviceId = deviceId;
+        this.directTextBuffer += char;
+        if (this.directTextBuffer.length >= DIRECT_TYPE_FLUSH_CHARS) {
+            this.flushDirectText(deviceId, false);
+            return;
+        }
+        this.cancelDirectTextTimer();
+        this.directTextTimer = window.setTimeout(() => {
+            this.directTextTimer = undefined;
+            this.flushDirectText(deviceId, false);
+        }, QAAP_DEVICE_DIRECT_TYPE_DEBOUNCE_MS);
+    }
+
+    protected flushDirectText(deviceId: string, submit: boolean): void {
+        this.cancelDirectTextTimer();
+        const text = this.directTextDeviceId === deviceId ? this.directTextBuffer : '';
+        this.directTextBuffer = '';
+        this.directTextDeviceId = undefined;
+        if (text.length > 0) {
+            this.enqueueDirectInput({ deviceId, kind: 'text', text, ...(submit ? { submit: true } : {}) });
+        } else if (submit) {
+            this.enqueueDirectInput({ deviceId, kind: 'key', key: 'enter' });
+        }
+    }
+
+    protected enqueueDirectInput(request: QaapDeviceInputRequest): void {
+        this.directInputQueue = this.directInputQueue.then(
+            () => this.sendInput(request),
+            () => this.sendInput(request)
+        );
+    }
+
+    protected cancelDirectTextTimer(): void {
+        if (this.directTextTimer !== undefined) {
+            window.clearTimeout(this.directTextTimer);
+            this.directTextTimer = undefined;
+        }
+    }
+
+    protected clearDirectTextState(): void {
+        this.cancelDirectTextTimer();
+        this.directTextBuffer = '';
+        this.directTextDeviceId = undefined;
+    }
+
+    protected readonly onFrameDragEnter = (event: React.DragEvent<HTMLDivElement>): void => {
+        if (!this.selectedSession()) {
+            return;
+        }
+        event.preventDefault();
+        this.dragDepth++;
+        if (!this.dragOverFrame) {
+            this.dragOverFrame = true;
+            this.update();
+        }
+    };
+
+    protected readonly onFrameDragOver = (event: React.DragEvent<HTMLDivElement>): void => {
+        if (!this.selectedSession()) {
+            return;
+        }
+        event.preventDefault();
+        if (event.dataTransfer) {
+            event.dataTransfer.dropEffect = 'copy';
+        }
+    };
+
+    protected readonly onFrameDragLeave = (): void => {
+        this.dragDepth = Math.max(0, this.dragDepth - 1);
+        if (this.dragDepth === 0 && this.dragOverFrame) {
+            this.dragOverFrame = false;
+            this.update();
+        }
+    };
+
+    protected readonly onFrameDrop = (event: React.DragEvent<HTMLDivElement>): void => {
+        event.preventDefault();
+        this.dragDepth = 0;
+        if (this.dragOverFrame) {
+            this.dragOverFrame = false;
+            this.update();
+        }
+        const session = this.selectedSession();
+        if (!session) {
+            return;
+        }
+        const electron = (window as unknown as { electronTheiaCore?: { getPathForFile(file: File): string } }).electronTheiaCore;
+        const droppedPath = extractDroppedPackagePath(event.dataTransfer, electron ? file => electron.getPathForFile(file) : undefined);
+        if (!droppedPath) {
+            this.errorMessage = session.platform === 'ios'
+                ? nls.localize('theia/qaap-devices/dropNeedAppIos', 'Drop a local .app bundle to install on iOS Simulator.')
+                : nls.localize('theia/qaap-devices/dropNeedApkAndroid', 'Drop a local .apk file to install on Android Emulator.');
+            this.update();
+            return;
+        }
+        const expectedExt = session.platform === 'ios' ? '.app' : '.apk';
+        const normalized = droppedPath.replace(/\/+$/, '');
+        if (!normalized.toLowerCase().endsWith(expectedExt)) {
+            this.errorMessage = session.platform === 'ios'
+                ? nls.localize('theia/qaap-devices/dropNeedAppIos', 'Drop a local .app bundle to install on iOS Simulator.')
+                : nls.localize('theia/qaap-devices/dropNeedApkAndroid', 'Drop a local .apk file to install on Android Emulator.');
+            this.update();
+            return;
+        }
+        const appName = normalized.split('/').pop() || normalized;
+        this.installingAppName = appName;
+        void this.runAction(async () => {
+            try {
+                await this.client.installApp({ deviceId: session.deviceId, path: normalized });
+                if (this.installedAppsDeviceId === session.deviceId) {
+                    void this.loadInstalledApps(session.deviceId);
+                }
+            } finally {
+                this.installingAppName = undefined;
+            }
+        });
     };
 
     protected readonly onFramePointerDown = (event: React.PointerEvent<HTMLImageElement>): void => {
@@ -1011,6 +1502,11 @@ export class QaapDevicePanelWidget extends ReactWidget {
             return;
         }
         event.preventDefault();
+        try {
+            this.node.focus({ preventScroll: true });
+        } catch {
+            this.node.focus();
+        }
         try {
             image.setPointerCapture(event.pointerId);
         } catch {
@@ -1291,6 +1787,7 @@ export class QaapDevicePanelWidget extends ReactWidget {
     }
 
     protected clearTransientTimers(): void {
+        this.clearDirectTextState();
         if (this.rippleTimer !== undefined) {
             window.clearTimeout(this.rippleTimer);
             this.rippleTimer = undefined;
@@ -1302,6 +1799,10 @@ export class QaapDevicePanelWidget extends ReactWidget {
         if (this.screenshotFeedbackTimer !== undefined) {
             window.clearTimeout(this.screenshotFeedbackTimer);
             this.screenshotFeedbackTimer = undefined;
+        }
+        if (this.attachFeedbackTimer !== undefined) {
+            window.clearTimeout(this.attachFeedbackTimer);
+            this.attachFeedbackTimer = undefined;
         }
     }
 
@@ -1349,4 +1850,78 @@ export class QaapDevicePanelWidget extends ReactWidget {
         }
         return nls.localize('theia/qaap-devices/unknownError', 'The device service failed. Try again.');
     }
+}
+
+/** True when `target` is a text editor or interactive control (button/tab/link/menu item) where direct device typing must not hijack keys. */
+export function isEditableKeyboardTarget(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) {
+        return false;
+    }
+    const tag = target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON' || tag === 'A') {
+        return true;
+    }
+    if (target.isContentEditable || Boolean(target.closest('[contenteditable="true"]'))) {
+        return true;
+    }
+    return Boolean(target.closest('button, a[href], [role="button"], [role="tab"], [role="menuitem"]'));
+}
+
+/** Builds the shell command to stream live logs for the selected device in a Terminal tab. */
+export function buildDeviceLogsCommand(
+    session: Pick<QaapDeviceSessionInfo, 'platform' | 'deviceId' | 'serial'>,
+    fallbackSerial?: string
+): string | undefined {
+    if (session.platform === 'ios') {
+        if (!isSafeDeviceId(session.deviceId)) {
+            return undefined;
+        }
+        return `xcrun simctl spawn ${session.deviceId} log stream --level=info`;
+    }
+    const serial = session.serial ?? fallbackSerial;
+    if (!serial || !isSafeDeviceId(serial)) {
+        return undefined;
+    }
+    return `adb -s ${serial} logcat`;
+}
+
+/** Resolves the local filesystem path of a dropped `.apk` or `.app` from a drag-and-drop DataTransfer. */
+export function extractDroppedPackagePath(
+    transfer: Pick<DataTransfer, 'files' | 'getData'> | null | undefined,
+    getPathForFile?: (file: File) => string
+): string | undefined {
+    if (!transfer) {
+        return undefined;
+    }
+    const file = transfer.files?.[0];
+    if (file) {
+        try {
+            const resolved = getPathForFile?.(file);
+            if (resolved) {
+                return resolved;
+            }
+        } catch {
+            // Fall through to legacy Electron file.path / text URI fallbacks.
+        }
+        const legacyPath = (file as File & { path?: unknown }).path;
+        if (typeof legacyPath === 'string' && legacyPath.length > 0) {
+            return legacyPath;
+        }
+    }
+    const raw = (transfer.getData?.('text/uri-list') || transfer.getData?.('text/plain') || '').trim();
+    if (!raw) {
+        return undefined;
+    }
+    const firstLine = raw.split(/\r?\n/).find(line => line.trim().length > 0 && !line.trim().startsWith('#'))?.trim();
+    if (!firstLine) {
+        return undefined;
+    }
+    if (firstLine.startsWith('file://')) {
+        try {
+            return decodeURIComponent(new URL(firstLine).pathname);
+        } catch {
+            return undefined;
+        }
+    }
+    return firstLine.startsWith('/') ? firstLine : undefined;
 }

@@ -137,20 +137,60 @@
         inset: -4px -2px;
     }
 
-    /* Changes pill and Approve & Commit share the composer's changes row: they keep the row's visual
-       height (a 44px min-height made Approve & Commit taller than its neighbours) and get the 44px
-       touch area from an invisible ::after extension instead. */
-    body .theia-mobile-sticky-composer-changes-pill,
+    /* Approve & Commit shares the composer's changes row: keep its visual height compact and
+       extend the 44px touch area through ::after. */
     body .theia-mobile-sticky-composer-commit-btn {
         position: relative;
-        min-height: 0;
+        min-height: 32px;
     }
 
-    body .theia-mobile-sticky-composer-changes-pill::after,
     body .theia-mobile-sticky-composer-commit-btn::after {
         content: '';
         position: absolute;
-        inset: -8px 0;
+        inset: -6px 0;
+    }
+
+    /* Header conversation tabs, empty-welcome project selector, and composer changes / next-action
+       pills stay visually sleek (~32px tall instead of boxy 44px pills) while expanding their
+       vertical touch hit area to 44px via ::after (keeping scroll-row padding/margin compensated
+       so overflow-y: hidden does not clip ::after, and leaving .theia-mod-preview-starting::after
+       untouched for the Run app border-beam animation). */
+    body .qaap-work-hub-conversation-tabs-list,
+    body .theia-mobile-sticky-composer-changes-pill-row {
+        padding-block: 6px;
+        margin-block: -6px;
+    }
+
+    body .qaap-work-hub-conversation-tab,
+    body .qaap-empty-welcome-project {
+        position: relative;
+        height: 32px;
+        min-height: 32px;
+    }
+
+    body .qaap-work-hub-conversation-tab::after,
+    body .qaap-empty-welcome-project::after {
+        content: '';
+        position: absolute;
+        inset: -6px 0;
+    }
+
+    body .qaap-work-hub-conversation-tab-close {
+        position: relative;
+        z-index: 1;
+    }
+
+    body .theia-mobile-sticky-composer-changes-pill,
+    body .theia-mobile-sticky-composer-next-action {
+        position: relative;
+        min-height: 32px;
+    }
+
+    body .theia-mobile-sticky-composer-changes-pill::after,
+    body .theia-mobile-sticky-composer-next-action:not(.theia-mod-preview-starting)::after {
+        content: '';
+        position: absolute;
+        inset: -6px 0;
     }
 }
 
@@ -159,8 +199,6 @@
    component rules that set a smaller min-height / min-width / width / max-width. Controls that
    are small inline boxes extend their hit area through ::after and keep their visual size. */
 @media (max-width: 767px), (pointer: coarse) {
-    body .qaap-work-hub-conversation-tab,
-    body .qaap-empty-welcome-project,
     body .theia-mobile-sticky-composer-step-pill,
     body .theia-mobile-process-accordion-header,
     body .theia-mobile-terminal-output-summary,
@@ -210,9 +248,18 @@
         min-height: 44px !important;
     }
 
-    body .qaap-agent-changes-commit-btn,
-    body .theia-mobile-sticky-composer-changes-pill,
-    body .theia-mobile-sticky-composer-next-action {
+    body .theia-mobile-sticky-composer-changes-group .theia-mobile-sticky-composer-commit-menu {
+        position: relative;
+        min-height: 32px !important;
+    }
+
+    body .theia-mobile-sticky-composer-changes-group .theia-mobile-sticky-composer-commit-menu::after {
+        content: '';
+        position: absolute;
+        inset: -6px 0;
+    }
+
+    body .qaap-agent-changes-commit-btn {
         min-height: 44px !important;
     }
 

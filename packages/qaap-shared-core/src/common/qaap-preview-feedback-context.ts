@@ -11,6 +11,9 @@ export const QAAP_PREVIEW_FEEDBACK_VARIABLE_NAME = 'previewFeedback';
 /** Attach preview feedback to the Work Hub composer; optional {@link QaapAttachComposerContextArgs.submit} also sends. */
 export const QAAP_WORK_HUB_ATTACH_COMPOSER_CONTEXT_COMMAND = 'qaap.workHub.attachComposerContext';
 
+/** Attach one or more inline images (e.g. a Device panel screenshot) directly to the active Work Hub composer. */
+export const QAAP_WORK_HUB_ATTACH_COMPOSER_IMAGES_COMMAND = 'qaap.workHub.attachComposerImages';
+
 const MAX_BODY_LENGTH = 24_000;
 
 /** Inline PNG/JPEG (etc.) from annotate-toolbar screenshot; base64 payload for imageContext. */

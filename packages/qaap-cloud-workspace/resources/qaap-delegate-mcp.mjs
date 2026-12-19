@@ -509,10 +509,11 @@ const SECRET_TOOL_DEFINITIONS = Object.freeze([
 const DEVICE_FLOW_STEP_SCHEMA = Object.freeze({
     type: 'object',
     properties: {
-        op: { type: 'string', enum: ['open', 'tap', 'fill', 'type', 'key', 'swipe', 'scroll', 'back', 'home', 'wait', 'assert'], description: 'What to do. open launches an app; tap/fill target an element; wait/assert poll for it.' },
+        op: { type: 'string', enum: ['open', 'openUrl', 'tap', 'fill', 'type', 'key', 'swipe', 'scroll', 'back', 'home', 'wait', 'assert'], description: 'What to do. open launches an app; openUrl opens a web URL or custom deep link; tap/fill target an element; wait/assert poll for it.' },
         target: { type: 'string', minLength: 1, maxLength: 2000, description: 'Visible text, label, value or id of the element (tap, fill, wait, assert, scroll until).' },
         selector: { type: 'string', minLength: 1, maxLength: 2000, description: 'Raw agent-device selector (label="X" role=button, id="..", a || b) or a snapshot ref such as @e7. Use it when target is ambiguous.' },
         app: { type: 'string', minLength: 1, maxLength: 200, pattern: '^[A-Za-z0-9][A-Za-z0-9 ._-]{0,199}$', description: 'open: bundle id, package or app display name. No paths, URLs or colons.' },
+        url: { type: 'string', minLength: 1, maxLength: 2048, pattern: '^[a-zA-Z][a-zA-Z0-9+.-]*://[^\\s\\x00-\\x1f\\x7f]+$', description: 'openUrl: web URL or custom app deep link (scheme://..., no spaces or control characters).' },
         text: { type: 'string', maxLength: 2000, description: 'fill: the text (empty clears the field). type: the text. wait and assert: the non-empty text to look for.' },
         key: { type: 'string', enum: ['enter', 'return', 'dismiss'], description: 'key: the keyboard key to press.' },
         x: { type: 'number', minimum: 0, maximum: 1, description: 'tap or swipe start, normalized 0..1 across the screen width.' },
@@ -538,7 +539,7 @@ const DEVICE_TOOL_DEFINITIONS = Object.freeze([
         description: [
             'Instant, single-turn simulator/emulator driver (DeviceDive — like QaaqDive preview_flow): call this IMMEDIATELY as your FIRST tool call with all steps chained in one array.',
             'Auto-attaches to the simulator/emulator open in the Device panel (or auto-opens one) — do NOT call device_list, device_open, device_find or device_screenshot first.',
-            'Runs 1..30 steps in order (open, tap, fill, type, key, swipe, scroll, back, home, wait, assert) and returns a compact step log plus the interactive screen tree (@ref [kind] "label") as text with ZERO screenshots.',
+            'Runs 1..30 steps in order (open, openUrl, tap, fill, type, key, swipe, scroll, back, home, wait, assert) and returns a compact step log plus the interactive screen tree (@ref [kind] "label") as text with ZERO screenshots.',
             'Even on a step failure it returns the full screen tree as text so you can self-correct without screenshots. Only pass screenshot=true if the user explicitly asks for a visual/layout check.',
         ].join(' '),
         inputSchema: {

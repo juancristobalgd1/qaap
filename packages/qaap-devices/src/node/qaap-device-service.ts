@@ -28,8 +28,10 @@ import { isQaapPublicMultiTenantRuntime } from '@theia/qaap-adapters/lib/common/
 import { isQaapTenantBackendMode } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
 import {
     QAAP_AGENT_DEVICE_MAX_ARGS,
+    isSafeAppId,
     isSafeDeviceId,
-    readImageSize
+    readImageSize,
+    validateInstallPackagePath
 } from '../common/qaap-device-parsers';
 import {
     QaapDeviceFlowSegment,
@@ -47,6 +49,8 @@ import {
     QAAP_DEVICE_PANEL_CONVERSATION_ID,
     QAAP_DEVICE_SCREENSHOT_ID_PATTERN,
     QaapDevice,
+    QaapDeviceAppActionRequest,
+    QaapDeviceAppsResponse,
     QaapDeviceCaller,
     QaapDeviceCloseRequest,
     QaapDeviceCloseResponse,
@@ -59,6 +63,8 @@ import {
     QaapDeviceFlowStepOutcome,
     QaapDeviceImage,
     QaapDeviceInputRequest,
+    QaapDeviceInstallRequest,
+    QaapDeviceInstallResponse,
     QaapDeviceListRequest,
     QaapDeviceListResponse,
     QaapDeviceOpenRequest,
@@ -460,7 +466,8 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
             failed = true;
             outcomes.push({ index, op: steps[index].op, ok: false, ms: Date.now() - segmentStarted, error });
         };
-        if (!this.agentSessionOpen.has(key) && steps[0].op !== 'open') {
+        const needsAgentSession = segments.some(segment => segment.kind === 'batch');
+        if (needsAgentSession && !this.agentSessionOpen.has(key) && steps[0].op !== 'open') {
             if (!(await this.ensureAgentSession(device, budgetLeft()))) {
                 throw new QaapDeviceError('failed', 'The agent-device session for this device could not be opened.');
             }
@@ -563,6 +570,9 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
         input: QaapDeviceNativeInput
     ): Promise<string | undefined> {
         switch (input.op) {
+            case 'openUrl':
+                await this.performInput(device, { deviceId: device.id, kind: 'openUrl', url: input.url });
+                return input.url;
             case 'tap':
                 await this.performInput(device, { deviceId: device.id, kind: 'tap', x: input.x, y: input.y });
                 return undefined;
@@ -816,6 +826,87 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
         this.checkDeviceId(request.deviceId);
         const device = this.findSession(this.panelCaller(), request.deviceId).device;
         await this.performInput(device, request);
+    }
+
+    /** Lists user-installed apps on an open device (user panel only). */
+    async listApps(deviceId: string): Promise<QaapDeviceAppsResponse> {
+        this.requireEnabled();
+        this.checkDeviceId(deviceId);
+        const device = this.findSession(this.panelCaller(), deviceId).device;
+        const apps = device.platform === 'ios'
+            ? await this.ios.listApps(device.id)
+            : await this.android.listApps(this.requireSerial(device));
+        return { deviceId: device.id, apps };
+    }
+
+    /** Launches, relaunches or terminates an installed app on an open device (user panel only). */
+    async appAction(request: QaapDeviceAppActionRequest): Promise<void> {
+        this.requireEnabled();
+        this.checkDeviceId(request.deviceId);
+        if (!isSafeAppId(request.appId)) {
+            throw new QaapDeviceError('invalid', 'appId is not a valid bundle identifier or package name.');
+        }
+        if (request.action !== 'launch' && request.action !== 'relaunch' && request.action !== 'terminate') {
+            throw new QaapDeviceError('invalid', 'action must be "launch", "relaunch" or "terminate".');
+        }
+        const device = this.findSession(this.panelCaller(), request.deviceId).device;
+        if (device.platform === 'ios') {
+            if (request.action === 'terminate') {
+                await this.ios.terminateApp(device.id, request.appId);
+            } else {
+                if (request.action === 'relaunch') {
+                    await this.ios.terminateApp(device.id, request.appId, { ignoreNotRunning: true });
+                }
+                await this.ios.launchApp(device.id, request.appId);
+            }
+        } else {
+            const serial = this.requireSerial(device);
+            if (request.action === 'terminate') {
+                await this.android.terminateApp(serial, request.appId);
+            } else {
+                if (request.action === 'relaunch') {
+                    await this.android.terminateApp(serial, request.appId);
+                }
+                await this.android.launchApp(serial, request.appId);
+            }
+        }
+        this.wakeFrameLoop(deviceKey(device));
+    }
+
+    /** Installs a local `.app` (iOS) or `.apk` (Android) onto an open device (user panel only). */
+    async installApp(request: QaapDeviceInstallRequest): Promise<QaapDeviceInstallResponse> {
+        this.requireEnabled();
+        this.checkDeviceId(request.deviceId);
+        const device = this.findSession(this.panelCaller(), request.deviceId).device;
+        const checked = validateInstallPackagePath(request.path, device.platform);
+        if (!checked.ok) {
+            throw new QaapDeviceError('invalid', checked.message);
+        }
+        const verifiedPath = this.verifyInstallPackagePathOnDisk(checked.path, device.platform);
+        if (device.platform === 'ios') {
+            await this.ios.installApp(device.id, verifiedPath);
+        } else {
+            await this.android.installApp(this.requireSerial(device), verifiedPath);
+        }
+        this.wakeFrameLoop(deviceKey(device));
+        return { deviceId: device.id, installed: true, appName: path.basename(verifiedPath) };
+    }
+
+    /** Overridable in tests. Verifies the target exists on disk and matches `.app` dir / `.apk` file. */
+    protected verifyInstallPackagePathOnDisk(targetPath: string, platform: QaapDevicePlatform): string {
+        let stat: fs.Stats;
+        try {
+            stat = fs.statSync(targetPath);
+        } catch {
+            throw new QaapDeviceError('invalid', 'The dropped package path does not exist on this computer.');
+        }
+        if (platform === 'ios' && !stat.isDirectory()) {
+            throw new QaapDeviceError('invalid', 'iOS Simulator installation requires a .app bundle directory.');
+        }
+        if (platform === 'android' && !stat.isFile()) {
+            throw new QaapDeviceError('invalid', 'Android Emulator installation requires an .apk file.');
+        }
+        return targetPath;
     }
 
     /** One panel input on a device. device_flow's native steps use the same path. */
@@ -1769,25 +1860,25 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
         }
         const devices = new Set(candidates.map(session => deviceKey(session.device)));
         if (devices.size > 1) {
-            throw new QaapDeviceError('invalid', 'Several devices are open: pass deviceId.');
+            throw new QaapDeviceError('invalid', 'Several devices are open: pass deviceId or platform.');
         }
         return candidates[0];
     }
 
     protected findPanelDevice(deviceId: string | undefined, platform: QaapDevicePlatform | undefined): QaapDevice | undefined {
-        const candidates = [...this.sessions.values()].filter(session =>
+        const panelCandidates = [...this.sessions.values()].filter(session =>
             session.conversationId === QAAP_DEVICE_PANEL_CONVERSATION_ID
             && (deviceId === undefined || session.device.id === deviceId)
             && (platform === undefined || session.device.platform === platform)
         );
-        if (candidates.length === 0) {
+        if (panelCandidates.length === 0) {
             return undefined;
         }
-        const devices = new Set(candidates.map(session => deviceKey(session.device)));
+        const devices = new Set(panelCandidates.map(session => deviceKey(session.device)));
         if (devices.size > 1) {
             throw new QaapDeviceError('invalid', 'Several devices are open in the Device panel: pass deviceId or platform.');
         }
-        return candidates[0].device;
+        return panelCandidates[0].device;
     }
 
     protected sessionInfos(caller: QaapDeviceCaller): QaapDeviceSessionInfo[] {
@@ -1804,6 +1895,7 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
             deviceId: device.id,
             platform: device.platform,
             name: device.name,
+            ...(device.serial ? { serial: device.serial } : {}),
             bootedByQaaq: this.bootedByQaaq.has(deviceKey(device)),
             openedAt: session.openedAt
         };
