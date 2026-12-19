@@ -153,4 +153,88 @@ describe('QaapAndroidEmulatorBackend', () => {
         expect(renderAvdConfig(image!)).to.contain('image.sysdir.1=system-images/android-36.1/google_apis_playstore/arm64-v8a/');
         fs.rmSync(sdk, { recursive: true, force: true });
     });
+
+    it('wakes the display and keeps it on after booting an emulator', async () => {
+        const sdk = makeSdk(root, []);
+        const shellCalls: string[][] = [];
+        let bootedOnce = false;
+        const runner = {
+            run: async (_command: string, args: string[]) => {
+                if (args[0] === 'devices') {
+                    return { exitCode: 0, stdout: bootedOnce ? 'List of devices attached\nemulator-5554\tdevice\n' : 'List of devices attached\n', stderr: '' };
+                }
+                if (args[2] === 'emu' && args[3] === 'avd') {
+                    return { exitCode: 0, stdout: 'Medium_Phone_API_36.1\nOK\n', stderr: '' };
+                }
+                if (args[2] === 'shell' && args[3] === 'getprop') {
+                    return { exitCode: 0, stdout: '1\n', stderr: '' };
+                }
+                if (args[2] === 'shell') {
+                    shellCalls.push(args);
+                    return { exitCode: 0, stdout: '', stderr: '' };
+                }
+                return { exitCode: 0, stdout: '', stderr: '' };
+            },
+            spawnDetached: async () => {
+                bootedOnce = true;
+                return 4242;
+            }
+        };
+        const backend = new QaapAndroidEmulatorBackend();
+        Object.assign(backend, {
+            runner: runner as unknown as QaapDeviceCommandRunner,
+            env: () => ({ ANDROID_HOME: sdk }),
+            homeDirectory: () => root,
+            platform: () => 'darwin'
+        });
+
+        const booted = await backend.boot('Medium_Phone_API_36.1', 'tok-1');
+        expect(booted.serial).to.equal('emulator-5554');
+        expect(booted.alreadyRunning).to.equal(false);
+        expect(shellCalls.some(args => args.includes('svc power stayon true; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard'))).to.equal(true);
+    });
+
+    it('prefers host emulator screenshot (FLAG_SECURE safe) and falls back to exec-out screencap -p', async () => {
+        const sdk = makeSdk(root, []);
+        const validPng = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('host-png')]);
+        const fallbackPng = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('guest-png')]);
+        let allowHostShot = true;
+        let lastTempPath: string | undefined;
+        const runner = {
+            run: async (_command: string, args: string[]) => {
+                if (args[2] === 'emu' && args[3] === 'screenrecord' && args[4] === 'screenshot') {
+                    lastTempPath = args[5];
+                    if (allowHostShot) {
+                        fs.writeFileSync(args[5], validPng);
+                        return { exitCode: 0, stdout: 'OK\n', stderr: '' };
+                    }
+                    return { exitCode: 1, stdout: '', stderr: 'KO' };
+                }
+                if (args[2] === 'exec-out' && args[3] === 'screencap') {
+                    return { exitCode: 0, stdout: fallbackPng, stderr: '' };
+                }
+                return { exitCode: 0, stdout: '', stderr: '' };
+            },
+            spawnDetached: async () => 1
+        };
+        const backend = new QaapAndroidEmulatorBackend();
+        Object.assign(backend, {
+            runner: runner as unknown as QaapDeviceCommandRunner,
+            env: () => ({ ANDROID_HOME: sdk }),
+            homeDirectory: () => root,
+            platform: () => 'darwin'
+        });
+
+        try {
+            const hostResult = await backend.screenshot('emulator-5554');
+            expect(hostResult.equals(validPng)).to.equal(true);
+            expect(lastTempPath && fs.existsSync(lastTempPath)).to.equal(false);
+
+            allowHostShot = false;
+            const fallbackResult = await backend.screenshot('emulator-5554');
+            expect(fallbackResult.equals(fallbackPng)).to.equal(true);
+        } finally {
+            backend.closeAllInputSessionsSync();
+        }
+    });
 });

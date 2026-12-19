@@ -297,6 +297,8 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
                 let device = await this.currentDeviceOnPlatform(requested!);
                 if (!device.booted) {
                     device = await this.bootDevice(device);
+                } else if (device.platform === 'android' && device.serial) {
+                    await this.android.ensureAwake?.(device.serial);
                 }
                 this.knownDevices.set(key, device);
                 const warnings: string[] = [];
@@ -1454,12 +1456,22 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
         });
     }
 
-    /** Fast live capture: raw screencap + native AppleJPEG on macOS Android (~15 FPS), fallback to JPEG/PNG. */
+    /** Fast live capture: host emulator framebuffer on Android (~15 FPS, shows FLAG_SECURE/lockscreen), fallback to raw+JPEG or PNG. */
     protected async captureLiveFrame(
         key: string,
         device: QaapDevice,
         previousHash: number | undefined
     ): Promise<{ frame?: QaapDeviceFrame; rawHash?: number; unchanged: boolean; fastAndroid: boolean }> {
+        if (device.platform === 'android' && typeof this.android.screenshotHost === 'function') {
+            const hostImage = await this.android.screenshotHost(this.requireSerial(device));
+            if (hostImage) {
+                return {
+                    frame: { data: hostImage, mimeType: 'image/png' },
+                    unchanged: false,
+                    fastAndroid: true
+                };
+            }
+        }
         if (device.platform === 'android' && this.nativeBridge?.isSupported() && typeof this.android.screenshotRaw === 'function') {
             const transcoder = await this.ensureAndroidTranscoder(key);
             if (transcoder?.isAlive()) {
