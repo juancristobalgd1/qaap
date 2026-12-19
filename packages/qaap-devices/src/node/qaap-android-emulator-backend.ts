@@ -15,6 +15,7 @@
 // *****************************************************************************
 
 import { inject, injectable } from '@theia/core/shared/inversify';
+import { ChildProcess, spawn } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -38,7 +39,9 @@ const ADB_TIMEOUT_MS = 20_000;
 export const QAAP_ANDROID_BOOT_BUDGET_MS = 300_000;
 /** How long a new emulator may stay `unauthorized` in adb before the boot fails with an explanation. */
 const UNAUTHORIZED_GRACE_MS = 45_000;
-const POLL_MS = 1_000;
+const SERIAL_POLL_MS = 250;
+const BOOT_POLL_MS = 400;
+const STOP_POLL_MS = 500;
 const SCREENCAP_TIMEOUT_MS = 30_000;
 const STOP_WAIT_MS = 10_000;
 
@@ -62,6 +65,9 @@ export class QaapAndroidEmulatorBackend {
 
     @inject(QaapDeviceCommandRunner)
     protected readonly runner: QaapDeviceCommandRunner;
+
+    /** Persistent `adb -s <serial> shell` pipes for sub-30ms tap/swipe/home without spawning per event. */
+    protected readonly inputShells = new Map<string, ChildProcess>();
 
     /** Overridable in tests. */
     protected platform(): NodeJS.Platform {
@@ -155,7 +161,8 @@ export class QaapAndroidEmulatorBackend {
         const pid = await this.runner.spawnDetached(this.emulatorPath(sdk), [
             // -skip-adb-auth: a headless emulator Qaaq boots has no screen to accept the adb key, and the machine's
             // running adb server may hold other keys (another HOME or SDK). adb only listens on localhost.
-            '-avd', avd, '-no-window', '-no-audio', '-no-boot-anim', '-no-snapshot-save', '-skip-adb-auth',
+            '-avd', avd, '-no-window', '-no-audio', '-no-boot-anim', '-no-metrics', '-no-snapshot-save',
+            '-gpu', 'host', '-skip-adb-auth',
             '-prop', `qaap.owner=${token}`
         ], { env: { ANDROID_HOME: sdk, ANDROID_SDK_ROOT: sdk } });
         try {
@@ -183,17 +190,64 @@ export class QaapAndroidEmulatorBackend {
         return image;
     }
 
+    /** Raw uncompressed framebuffer (`screencap` without `-p`): skips slow PNG compression on the emulator CPU. */
+    async screenshotRaw(serial: string): Promise<Buffer> {
+        const sdk = this.requireSdk();
+        const result = await this.runner.run(this.adbPath(sdk), ['-s', serial, 'exec-out', 'screencap'], {
+            binary: true,
+            timeoutMs: SCREENCAP_TIMEOUT_MS,
+            maxBuffer: 64 * 1024 * 1024
+        });
+        const raw = result.stdout as Buffer;
+        if (result.exitCode !== 0 || raw.length < 16) {
+            throw new QaapDeviceError('failed', `The raw screenshot failed: ${firstLine(result.stderr) || `exit ${result.exitCode}`}`);
+        }
+        return raw;
+    }
+
     /** Shrinks a PNG for an agent. Uses sips on macOS; elsewhere the original PNG is returned. */
     async resize(image: Buffer, maxEdge: number): Promise<{ data: Buffer; mimeType: 'image/png' | 'image/jpeg' }> {
         return resizeWithSips(this.runner, this.platform(), image, 'image/png', maxEdge);
     }
 
     async tap(serial: string, x: number, y: number): Promise<void> {
+        const line = `input tap ${Math.round(x)} ${Math.round(y)}`;
+        if (this.writePersistentInput(serial, line)) {
+            return;
+        }
         await this.shell(serial, ['input', 'tap', String(Math.round(x)), String(Math.round(y))]);
     }
 
+    async swipe(serial: string, x1: number, y1: number, x2: number, y2: number, durationMs: number = 180): Promise<void> {
+        const ms = Math.max(40, Math.min(2000, Math.round(durationMs)));
+        const args = [String(Math.round(x1)), String(Math.round(y1)), String(Math.round(x2)), String(Math.round(y2)), String(ms)];
+        if (this.writePersistentInput(serial, `input swipe ${args.join(' ')}`)) {
+            return;
+        }
+        await this.shell(serial, ['input', 'swipe', ...args]);
+    }
+
     async home(serial: string): Promise<void> {
+        if (this.writePersistentInput(serial, 'input keyevent KEYCODE_HOME')) {
+            return;
+        }
         await this.shell(serial, ['input', 'keyevent', 'KEYCODE_HOME']);
+    }
+
+    closeInputSession(serial: string): void {
+        const child = this.inputShells.get(serial);
+        if (!child) {
+            return;
+        }
+        this.inputShells.delete(serial);
+        this.terminateInputShell(child);
+    }
+
+    closeAllInputSessionsSync(): void {
+        for (const child of this.inputShells.values()) {
+            this.terminateInputShell(child);
+        }
+        this.inputShells.clear();
     }
 
     /**
@@ -214,13 +268,14 @@ export class QaapAndroidEmulatorBackend {
         if (!options.ledgerBooted && owner !== options.token) {
             return false;
         }
+        this.closeInputSession(serial);
         await this.runner.run(this.adbPath(sdk), ['-s', serial, 'emu', 'kill'], { timeoutMs: ADB_TIMEOUT_MS });
         const deadline = Date.now() + STOP_WAIT_MS;
         while (Date.now() < deadline) {
             if (!(await this.serials(sdk)).includes(serial)) {
                 break;
             }
-            await delay(POLL_MS);
+            await delay(STOP_POLL_MS);
         }
         if (options.pid !== undefined && this.isProcessAlive(options.pid)) {
             this.terminateProcess(options.pid);
@@ -326,14 +381,16 @@ export class QaapAndroidEmulatorBackend {
     protected async waitForNewSerial(sdk: string, avd: string, before: ReadonlySet<string>, deadline: number): Promise<string> {
         let unauthorizedSince: number | undefined;
         while (Date.now() < deadline) {
-            for (const serial of await this.serials(sdk)) {
-                if (!before.has(serial) && await this.avdName(sdk, serial) === avd) {
-                    return serial;
+            const result = await this.runner.run(this.adbPath(sdk), ['devices'], { timeoutMs: ADB_TIMEOUT_MS });
+            const parsed = result.exitCode === 0 ? parseAdbDevices(String(result.stdout)) : [];
+            for (const entry of parsed) {
+                if (entry.state === 'device' && !before.has(entry.serial) && await this.avdName(sdk, entry.serial) === avd) {
+                    return entry.serial;
                 }
             }
             // A new emulator stuck in `unauthorized`: the running adb server holds other keys than the ones the
             // emulator trusts (~/.android/adbkey of another user or HOME). Waiting longer never fixes that.
-            if (await this.hasNewUnauthorizedEmulator(sdk, before)) {
+            if (parsed.some(entry => entry.state === 'unauthorized' && !before.has(entry.serial))) {
                 unauthorizedSince ??= Date.now();
                 if (Date.now() - unauthorizedSince > UNAUTHORIZED_GRACE_MS) {
                     throw new QaapDeviceError('failed', `The emulator ${avd} started but adb reports it as unauthorized: the adb server `
@@ -342,7 +399,7 @@ export class QaapAndroidEmulatorBackend {
             } else {
                 unauthorizedSince = undefined;
             }
-            await delay(POLL_MS);
+            await delay(SERIAL_POLL_MS);
         }
         throw new QaapDeviceError('failed', `The emulator ${avd} did not appear in adb devices in time.`);
     }
@@ -350,12 +407,6 @@ export class QaapAndroidEmulatorBackend {
     protected async allEmulatorSerials(sdk: string): Promise<string[]> {
         const result = await this.runner.run(this.adbPath(sdk), ['devices'], { timeoutMs: ADB_TIMEOUT_MS });
         return result.exitCode === 0 ? parseAdbDevices(String(result.stdout)).map(device => device.serial) : [];
-    }
-
-    protected async hasNewUnauthorizedEmulator(sdk: string, before: ReadonlySet<string>): Promise<boolean> {
-        const result = await this.runner.run(this.adbPath(sdk), ['devices'], { timeoutMs: ADB_TIMEOUT_MS });
-        return result.exitCode === 0 && parseAdbDevices(String(result.stdout))
-            .some(device => device.state === 'unauthorized' && !before.has(device.serial));
     }
 
     protected async waitForBootCompleted(sdk: string, serial: string, deadline: number): Promise<void> {
@@ -366,9 +417,67 @@ export class QaapAndroidEmulatorBackend {
             if (result.exitCode === 0 && firstLine(String(result.stdout)) === '1') {
                 return;
             }
-            await delay(POLL_MS * 2);
+            await delay(BOOT_POLL_MS);
         }
         throw new QaapDeviceError('failed', `The emulator ${serial} did not finish booting in time.`);
+    }
+
+    /** Writes one `input ...` command to a persistent `adb shell` pipe; returns false to fall back to one-shot `shell()`. */
+    protected writePersistentInput(serial: string, command: string): boolean {
+        const sdk = this.sdkRoot();
+        if (!sdk) {
+            return false;
+        }
+        const adb = this.adbPath(sdk);
+        try {
+            if (fs.statSync(adb).size === 0) {
+                return false;
+            }
+        } catch {
+            return false;
+        }
+        let child = this.inputShells.get(serial);
+        if (!child || child.killed || child.exitCode !== null || !child.stdin || child.stdin.destroyed || !child.stdin.writable) {
+            try {
+                child = spawn(adb, ['-s', serial, 'shell'], {
+                    stdio: ['pipe', 'ignore', 'ignore'],
+                    windowsHide: true
+                });
+                const spawned = child;
+                this.inputShells.set(serial, spawned);
+                const cleanup = (): void => {
+                    if (this.inputShells.get(serial) === spawned) {
+                        this.inputShells.delete(serial);
+                    }
+                };
+                spawned.once('exit', cleanup);
+                spawned.once('error', cleanup);
+            } catch {
+                return false;
+            }
+        }
+        try {
+            child.stdin!.write(`${command}\n`);
+            return true;
+        } catch {
+            this.closeInputSession(serial);
+            return false;
+        }
+    }
+
+    protected terminateInputShell(child: ChildProcess): void {
+        try {
+            child.stdin?.end();
+        } catch {
+            // Ignore closed stdin.
+        }
+        try {
+            if (!child.killed && child.exitCode === null) {
+                child.kill('SIGTERM');
+            }
+        } catch {
+            // Ignore exited child.
+        }
     }
 
     protected isProcessAlive(pid: number): boolean {

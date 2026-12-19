@@ -68,6 +68,8 @@ export class QaapDevicesFrontendContribution implements CommandContribution, Fro
     protected enabled = false;
     /** Session ids seen on the last poll. A session id absent here is "new" and reveals the panel. */
     protected knownSessionIds = new Set<string>();
+    /** Device ids currently opening that already revealed the panel. */
+    protected knownOpeningIds = new Set<string>();
     protected seeded = false;
     protected pollTimer: number | undefined;
 
@@ -190,19 +192,23 @@ export class QaapDevicesFrontendContribution implements CommandContribution, Fro
 
     protected async pollSessions(): Promise<void> {
         let ids: string[];
+        let openingIds: string[];
         try {
             const response = await this.client.list({ sessionsOnly: true });
             ids = response.open.map(session => session.sessionId);
+            openingIds = (response.opening ?? []).map(entry => entry.deviceId);
         } catch {
             return;
         }
         const fresh = ids.filter(id => !this.knownSessionIds.has(id));
+        const freshOpening = openingIds.filter(id => !this.knownOpeningIds.has(id));
         this.knownSessionIds = new Set(ids);
+        this.knownOpeningIds = new Set(openingIds);
         if (!this.seeded) {
             this.seeded = true;
             return;
         }
-        if (fresh.length > 0) {
+        if (fresh.length > 0 || freshOpening.length > 0) {
             await this.reveal();
         }
     }

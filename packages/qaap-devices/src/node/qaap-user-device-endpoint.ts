@@ -259,7 +259,21 @@ export class QaapUserDeviceEndpoint implements BackendApplicationContribution {
         if (body.kind === 'tap' && typeof body.x === 'number' && typeof body.y === 'number') {
             return { deviceId, kind: 'tap', x: body.x, y: body.y };
         }
-        throw new QaapDeviceError('invalid', 'Input must be a tap {x,y} or home.');
+        if (body.kind === 'touch'
+            && (body.phase === 'down' || body.phase === 'move' || body.phase === 'up')
+            && typeof body.x === 'number'
+            && typeof body.y === 'number') {
+            return { deviceId, kind: 'touch', phase: body.phase, x: body.x, y: body.y };
+        }
+        if (body.kind === 'swipe'
+            && typeof body.x1 === 'number'
+            && typeof body.y1 === 'number'
+            && typeof body.x2 === 'number'
+            && typeof body.y2 === 'number') {
+            const durationMs = typeof body.durationMs === 'number' ? body.durationMs : undefined;
+            return { deviceId, kind: 'swipe', x1: body.x1, y1: body.y1, x2: body.x2, y2: body.y2, ...(durationMs !== undefined ? { durationMs } : {}) };
+        }
+        throw new QaapDeviceError('invalid', 'Input must be a tap {x,y}, touch {phase,x,y}, swipe {x1,y1,x2,y2} or home.');
     }
 }
 

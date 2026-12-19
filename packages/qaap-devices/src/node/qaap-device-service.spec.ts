@@ -306,4 +306,75 @@ describe('QaapDeviceService', () => {
         });
         expect(ended).to.equal(true);
     });
+
+    it('reports opening devices while boot is in progress and clears them when open resolves', async () => {
+        const state = { devices: [SHUTDOWN_USER] };
+        const { service, calls } = serviceWith({ enabled: true, ios: state });
+        let finishBoot!: () => void;
+        let bootStarted!: () => void;
+        const bootStartedPromise = new Promise<void>(resolve => { bootStarted = resolve; });
+        Object.assign(service, {
+            ios: {
+                ...fakeIos(state, calls),
+                boot: async (id: string): Promise<{ alreadyRunning: boolean }> => {
+                    bootStarted();
+                    await new Promise<void>(resolve => { finishBoot = resolve; });
+                    state.devices[0] = { ...state.devices[0], booted: true };
+                    calls.push(`ios.boot ${id}`);
+                    return { alreadyRunning: false };
+                }
+            }
+        });
+        await service.list(CONVERSATION_A, {});
+        const openingPromise = service.open(CONVERSATION_A, { deviceId: 'USER-UDID' });
+        await bootStartedPromise;
+        const midList = await service.list({ kind: 'user', conversationId: 'qaaq-device-panel' }, { sessionsOnly: true });
+        expect(midList.opening?.map(entry => entry.deviceId)).to.deep.equal(['USER-UDID']);
+        finishBoot();
+        await openingPromise;
+        const afterList = await service.list({ kind: 'user', conversationId: 'qaaq-device-panel' }, { sessionsOnly: true });
+        expect(afterList.opening).to.deep.equal([]);
+    });
+
+    it('routes iOS tap, touch, swipe and home through the native bridge without invoking agent-device', async () => {
+        const state = { devices: [USER_BOOTED] };
+        const { service, calls } = serviceWith({ enabled: true, ios: state });
+        const nativeCalls: string[] = [];
+        Object.assign(service, {
+            nativeBridge: {
+                isSupported: () => true,
+                warmUp: () => undefined,
+                disposeAllSync: () => undefined,
+                openIosSession: async () => ({
+                    onFrame: () => undefined,
+                    onExit: () => undefined,
+                    sendTap: (x: number, y: number) => { nativeCalls.push(`tap:${x},${y}`); return true; },
+                    sendTouch: (phase: string, x: number, y: number) => { nativeCalls.push(`touch:${phase}:${x},${y}`); return true; },
+                    sendSwipe: (x1: number, y1: number, x2: number, y2: number, ms?: number) => { nativeCalls.push(`swipe:${x1},${y1},${x2},${y2},${ms}`); return true; },
+                    sendHome: () => { nativeCalls.push('home'); return true; },
+                    requestFrame: () => true,
+                    setPaused: () => true,
+                    isAlive: () => true,
+                    close: () => { nativeCalls.push('close'); }
+                })
+            }
+        });
+        await service.open(CONVERSATION_A, { deviceId: 'USER-UDID' });
+        await service.input({ deviceId: 'USER-UDID', kind: 'tap', x: 0.5, y: 0.25 });
+        await service.input({ deviceId: 'USER-UDID', kind: 'touch', phase: 'down', x: 0.2, y: 0.3 });
+        await service.input({ deviceId: 'USER-UDID', kind: 'touch', phase: 'move', x: 0.4, y: 0.5 });
+        await service.input({ deviceId: 'USER-UDID', kind: 'touch', phase: 'up', x: 0.4, y: 0.5 });
+        await service.input({ deviceId: 'USER-UDID', kind: 'swipe', x1: 0.5, y1: 0.8, x2: 0.5, y2: 0.2, durationMs: 150 });
+        await service.input({ deviceId: 'USER-UDID', kind: 'home' });
+
+        expect(nativeCalls).to.deep.equal([
+            'tap:0.5,0.25',
+            'touch:down:0.2,0.3',
+            'touch:move:0.4,0.5',
+            'touch:up:0.4,0.5',
+            'swipe:0.5,0.8,0.5,0.2,150',
+            'home'
+        ]);
+        expect(calls.filter(call => call.startsWith('cli.run'))).to.deep.equal([]);
+    });
 });

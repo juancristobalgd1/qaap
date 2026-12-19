@@ -130,4 +130,29 @@ describe('QaapUserDeviceEndpoint', () => {
         const response = await request('POST', '/open', { 'content-type': 'application/json', 'sec-fetch-site': 'cross-site' }, '{}');
         expect(response.status).to.equal(403);
     });
+
+    it('accepts touch and swipe inputs and rejects invalid touch phases', async () => {
+        await startWith(true);
+        const touchOk = await request(
+            'POST',
+            '/input',
+            { 'content-type': 'application/json' },
+            JSON.stringify({ deviceId: 'U1', kind: 'touch', phase: 'down', x: 0.5, y: 0.5 })
+        );
+        expect(touchOk.status).to.equal(200);
+        const swipeOk = await request(
+            'POST',
+            '/input',
+            { 'content-type': 'application/json' },
+            JSON.stringify({ deviceId: 'U1', kind: 'swipe', x1: 0.5, y1: 0.8, x2: 0.5, y2: 0.2, durationMs: 160 })
+        );
+        expect(swipeOk.status).to.equal(200);
+        const badPhase = await request(
+            'POST',
+            '/input',
+            { 'content-type': 'application/json' },
+            JSON.stringify({ deviceId: 'U1', kind: 'touch', phase: 'bogus', x: 0.5, y: 0.5 })
+        );
+        expect(badPhase.status).to.equal(400);
+    });
 });
