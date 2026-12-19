@@ -347,10 +347,11 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             // Snapshot cut: flush first so `{epoch, seq}` covers every event reflected in the document.
             const cursor = this.snapshotCursor();
             const compact = firstString(req.query.compact) === '1';
-            const conv = this.getConversationIfOwned(req, res, req.params.id, { compact });
-            if (!conv) {
+            const owned = this.getConversationIfOwned(req, res, req.params.id, { compact });
+            if (!owned) {
                 return;
             }
+            const conv = this.withSecretRequestPending(owned);
             // If an active conversation's ephemeral worktree vanished (e.g. after a container
             // redeploy), warm-restore it in the background from its branch so diffs, files, and
             // follow-up turns work seamlessly without re-creating already-merged worktrees.
@@ -2064,6 +2065,14 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
         return value === 'keep-branch' || value === 'merge' || value === 'none';
     }
 
+    /**
+     * The conversation document with its transient `secretRequestPending` flag, from the same store provider the summaries
+     * use (its own request, or a delegated helper's). Absent when nothing waits; never persisted.
+     */
+    protected withSecretRequestPending(conv: QaapAgentConversation): QaapAgentConversation & { readonly secretRequestPending?: true } {
+        return this.store.hasSecretRequestPending(conv.id) ? { ...conv, secretRequestPending: true } : conv;
+    }
+
     protected getConversationIfOwned(
         req: Request,
         res: Response,
@@ -2216,7 +2225,7 @@ function parsePositivePageLimit(raw: unknown, fallback: number, max: number): nu
 }
 
 function buildConversationEtag(
-    conv: QaapAgentConversation,
+    conv: QaapAgentConversation & { readonly secretRequestPending?: boolean },
     limit: number | undefined,
     compact: boolean,
 ): string {
@@ -2237,6 +2246,8 @@ function buildConversationEtag(
         conv.discardCheckpointId ?? '',
         // Arrives after the turn settled with nothing else changing: without it a 304 keeps the document without it.
         conv.promptSuggestion?.taskId ?? '',
+        // Transient (memory only, never in updatedAt): a parked secret request must not come back as a 304 without its flag.
+        conv.secretRequestPending === true ? 'secret-pending' : '',
         conv.turnPhase?.status ?? '',
         conv.turnPhase?.attempt ?? '',
         conv.contextCompaction?.status ?? '',

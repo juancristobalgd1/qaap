@@ -62,6 +62,8 @@ export function applyConversationSummaryDelta(
         ...(summary.contextUsage ? { contextUsage: summary.contextUsage } : {}),
         ...(summary.contextWindowSize ? { contextWindowSize: summary.contextWindowSize } : {}),
         ...(summary.contextUsageEstimated ? { contextUsageEstimated: true } : {}),
+        // Transient: a newer summary without the flag clears it, so the poll stops once the card is gone.
+        secretRequestPending: summary.secretRequestPending === true ? true : undefined,
     };
 }
 

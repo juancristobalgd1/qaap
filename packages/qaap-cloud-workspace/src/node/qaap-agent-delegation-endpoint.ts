@@ -156,6 +156,7 @@ export class QaapAgentDelegationEndpoint implements BackendApplicationContributi
         const readOnlyTurn = this.store.findTaskById(result.grant.taskId)?.readOnlyWorkspace === true;
         return {
             parentConversationId: turn.conversationId, ownerLogin: result.grant.owner, parentTurnId: turn.userMessageId,
+            parentTaskId: result.grant.taskId,
             ...(readOnlyTurn ? { readOnlyTurn: true } : {}),
         };
     }

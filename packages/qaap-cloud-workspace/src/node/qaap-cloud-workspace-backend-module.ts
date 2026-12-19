@@ -136,6 +136,8 @@ import { QaapTenantRuntimeStartupContribution } from './qaap-tenant-runtime-star
 import { QaapHeadlessVisualCaptureService } from './qaap-headless-visual-capture';
 import { QaapPreviewShareStore } from './qaap-preview-share-store';
 import { QaapPreviewSupervisor } from './qaap-preview-supervisor';
+import { QaapPreviewRestoreStore } from './qaap-preview-restore-store';
+import { QaapPreviewRestoreService } from './qaap-preview-restore-service';
 import { QaapPushSubscriptionStore } from './qaap-push-subscription-store';
 import { QaapResearchEndpoint } from './qaap-research-endpoint';
 import { QaapResearchRunner } from './qaap-research-runner';
@@ -457,6 +459,9 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
     bind(BackendApplicationContribution).toService(QaapWorkflowEndpoint);
     bind(QaapPreviewSupervisor).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapPreviewSupervisor);
+    bind(QaapPreviewRestoreStore).toSelf().inSingletonScope();
+    bind(QaapPreviewRestoreService).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapPreviewRestoreService);
     bind(QaapTerminalSessionStore).toSelf().inSingletonScope();
     bind(QaapPreviewShareProxyContribution).toSelf().inSingletonScope();
     bind(QaapCloudWorkspaceEndpoint).toSelf().inSingletonScope();

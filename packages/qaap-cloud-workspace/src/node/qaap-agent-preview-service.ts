@@ -50,6 +50,7 @@ import { QaapDevPreviewPortRegistry, type QaapDevPreviewRecord } from '@theia/qa
 import { normalizeQaapPublicUrl } from '@theia/qaap-shared-core/lib/node/qaap-github-oauth-config';
 import type { QaapPreviewLogRing } from '../common/qaap-preview-supervisor-types';
 import { resolveHeadlessCaptureAppTarget } from './qaap-headless-visual-capture';
+import { resolveQaapArgvConfiguredPort, resolveQaapProjectConfiguredPort } from './qaap-project-configured-port';
 import {
     QaapBrowserDriver,
     QaapBrowserDriverRegistry,
@@ -702,6 +703,9 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
         let preferredPort = request.port ?? DEFAULT_PREFERRED_PORT;
         if (request.argv) {
             launch = { command: request.argv[0], args: request.argv.slice(1) };
+            if (request.port === undefined) {
+                preferredPort = resolveQaapArgvConfiguredPort(runDir, request.argv) ?? DEFAULT_PREFERRED_PORT;
+            }
         } else if (request.script) {
             const scripts = this.readScripts(runDir);
             if (!scripts) {
@@ -712,6 +716,9 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
                 throw new QaapAgentPreviewError('invalid-request', `package.json has no "${request.script}" script (scripts: ${names}).`);
             }
             launch = buildQaapPreviewScriptCommand(detectQaapPreviewPackageManager(runDir), request.script);
+            if (request.port === undefined) {
+                preferredPort = resolveQaapProjectConfiguredPort(runDir, request.script) ?? DEFAULT_PREFERRED_PORT;
+            }
         } else {
             const target = resolveHeadlessCaptureAppTarget(runDir);
             if (!target) {

@@ -120,6 +120,7 @@ import { QaapAsyncRoute } from './qaap-async-route';
 import { QaapGithubDeviceFlowError, QaapGithubDeviceFlows } from './qaap-github-device-flow';
 import { readQaapGithubDeviceFlowConfig } from './qaap-github-oauth-config';
 import { isQaapDesktopRuntime } from '@theia/qaap-adapters/lib/common/qaap-desktop-runtime';
+import { readQaapSkipAuthOsUsername, resolveQaapSkipAuthDisplayName } from './qaap-skip-auth-display-name';
 import { sanitizeQaapOAuthReturnTo } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
 import { QaapOAuthStateBinding } from './qaap-oauth-state-binding';
 
@@ -177,15 +178,21 @@ interface QaapWorkspacePrepareOptions {
 }
 const GIT_MAX_OUTPUT = 16 * 1024 * 1024;
 
-/** Placeholder user returned by `/auth/session` when `QAAP_SKIP_AUTH` is enabled. */
 /** Session id of a context built from the desktop credential; never stored, never sent to the client. */
 const QAAP_DESKTOP_CREDENTIAL_SESSION_ID = 'desktop-credential';
 
-const SKIP_AUTH_DEV_USER = {
-    provider: 'gitlab' as const,
-    login: 'dev',
-    name: 'Dev User',
-};
+/**
+ * Placeholder user returned by `/auth/session` when `QAAP_SKIP_AUTH` is enabled. The login stays `dev`;
+ * only the display name follows the OS account on the desktop app (see `resolveQaapSkipAuthDisplayName`).
+ * @returns a fresh skip-auth user object for the current runtime
+ */
+function buildSkipAuthDevUser(): { provider: 'gitlab'; login: string; name: string } {
+    return {
+        provider: 'gitlab' as const,
+        login: 'dev',
+        name: resolveQaapSkipAuthDisplayName(isQaapDesktopRuntime(), readQaapSkipAuthOsUsername()),
+    };
+}
 
 /** How long a consumed OAuth state still answers a duplicate callback with the same sign-in. */
 const QAAP_OAUTH_DUPLICATE_CALLBACK_WINDOW_MS = 60_000;
@@ -992,13 +999,13 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
                     .catch(() => undefined)
                     .then(githubCredential => res.json({
                         signedIn: true,
-                        user: SKIP_AUTH_DEV_USER,
+                        user: buildSkipAuthDevUser(),
                         ...(githubCredential ? { githubCredential } : {}),
                         ...qaapMobileEntryProbeFields(),
                     }));
                 return;
             }
-            res.json({ signedIn: true, user: SKIP_AUTH_DEV_USER, ...qaapMobileEntryProbeFields() });
+            res.json({ signedIn: true, user: buildSkipAuthDevUser(), ...qaapMobileEntryProbeFields() });
             return;
         }
         res.json({ signedIn: false });

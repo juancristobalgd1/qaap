@@ -29,7 +29,7 @@ import { adoptPendingComposerEffort, resolveComposerEffortLevel, writeComposerEf
 import { detachSheetListEdgeFades } from './mobile-projects-sticky-composer-sheet-edge-fades';
 import type { MobileProjectsStickyComposerSheetsUiContext } from './mobile-projects-sticky-composer-sheets-ui-context';
 import type { ComposerAgentPickerChrome } from './mobile-projects-sticky-composer-sheets-ui';
-import { disposeQaapComposerModelPicker, renderQaapComposerModelPicker } from './qaap-composer-model-picker';
+import { disposeQaapComposerModelPicker, renderQaapComposerModelPicker, type QaapComposerHarnessConnection } from './qaap-composer-model-picker';
 import { placePickerAbove } from './qaap-composer-picker-placement';
 
 /** How long a model picked before its harness sign-in waits for that sign-in to be confirmed. */
@@ -178,6 +178,13 @@ export async function renderStickyComposerModelPicker(
 
     const agents = listQaapComposerPickerAgents(options.agents, options.disabledHarnessIds ?? []);
     const harnesses = agents.map(agent => ({ id: agent.id, label: agent.label }));
+    // Only a confirmed sign-in or sign-out is shown; a probe still pending (`unknown`, `not-required`) adds nothing.
+    const harnessConnection: Record<string, QaapComposerHarnessConnection> = {};
+    for (const agent of agents) {
+        harnessConnection[agent.id] = agent.connectionState === 'connected' || agent.connectionState === 'disconnected'
+            ? agent.connectionState
+            : 'unknown';
+    }
     /** A session answer means the backend detected the harness (installed, maybe signed out): its models gate themselves. */
     const isSessionKnown = (agentId: string): boolean => agents.some(
         agent => agent.id.toLowerCase() === agentId.toLowerCase() && agent.session !== undefined,
@@ -284,6 +291,7 @@ export async function renderStickyComposerModelPicker(
             : readStoredAgentModel(options.cwd, effortAgentId)?.modelId;
         renderQaapComposerModelPicker(host, {
             state,
+            harnessConnection,
             effort: {
                 support: QaapAgentEffort.support(effortAgentId, effortModelId),
                 current: resolveComposerEffortLevel(options.cwd, effortAgentId, effortModelId),

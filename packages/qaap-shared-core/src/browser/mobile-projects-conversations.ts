@@ -99,6 +99,13 @@ export interface ConversationGoalLoopEvent {
     readonly cwd: string;
     readonly goalLoop?: import('../common/qaap-agent-conversation-client').QaapAgentGoalLoopStateDTO;
 }
+/** A private secret request was parked or ended for the conversation (or its helper): only the live flag changes. */
+export interface ConversationSecretPendingEvent {
+    readonly type: 'secret_pending';
+    readonly conversationId: string;
+    readonly cwd: string;
+    readonly secretRequestPending: boolean;
+}
 interface ConversationSnapshotEvent {
     readonly type: 'snapshot';
     readonly groups: ReadonlyArray<{
@@ -130,6 +137,7 @@ export type ConversationServerEvent =
     | ConversationPendingQueuedEvent
     | ConversationPendingDrainedEvent
     | ConversationGoalLoopEvent
+    | ConversationSecretPendingEvent
     | { readonly type: 'pong' }
     | { readonly type: 'heartbeat' };
 

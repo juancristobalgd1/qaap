@@ -1173,6 +1173,8 @@ export class QaapAgentTaskEndpoint implements BackendApplicationContribution {
                 // Server-only: decided from the conversation (buildTaskCreateRequest). A client claiming `parent`
                 // would ask for the delegation tools; one claiming `child` would skip the shared-tree queue.
                 delegationRole: undefined,
+                // Server-only: from the helper's conversation (qaapSecretAttendanceFor). A client claiming it would get request_secret.
+                secretAttendedViaParentTaskId: undefined,
                 // Server-only: resolved from stored, owner-checked attachments (buildTaskCreateRequest). A client path
                 // here would hand the agent (and Codex `--image`) any file the backend can name.
                 attachmentPromptLines: undefined,

@@ -112,7 +112,15 @@ const SECRET_CARD_POLL_MAX_MS = 1500;
  * `request_secret` card (which autonomous / full-access runs show too).
  */
 function transcriptNeedsApprovalPoll(ctx: MobileProjectsTranscriptLiveUiContext, conv: QaapAgentConversationDTO): boolean {
-    return conversationUsesInteractiveApprovals(conv) || conversationAwaitsSecretCard(conv) || secretCardAwaitedByHost.get(ctx.host) === true;
+    return conversationUsesInteractiveApprovals(conv) || conversationAwaitsSecretCard(conv) || transcriptSecretCardWaiting(ctx, conv);
+}
+
+/**
+ * Whether a `request_secret` card may be waiting for the user in this transcript: the rendered document waits on one, or
+ * the summary says so (a helper of this conversation asked; the parent may be idle while the helper runs).
+ */
+function transcriptSecretCardWaiting(ctx: MobileProjectsTranscriptLiveUiContext, conv?: QaapAgentConversationDTO): boolean {
+    return secretCardAwaitedByHost.get(ctx.host) === true || conv?.secretRequestPending === true;
 }
 
 /**
@@ -150,12 +158,31 @@ export function scheduleTranscriptApprovalRefreshExtracted(ctx: MobileProjectsTr
         const backoffMs = nextApprovalPollDelayMs(state, visible);
         // The agent is blocked until the user answers a secret card: keep the cadence short instead of backing off.
         // Not while polls fail: a backend that is down gets the normal backoff, not a request every 1.5 s.
-        const capSecretPoll = visible && secretCardAwaitedByHost.get(ctx.host) === true && state.failures === 0;
+        const capSecretPoll = visible && transcriptSecretCardWaiting(ctx, ctx.host.transcriptLastConv) && state.failures === 0;
         const delayMs = capSecretPoll ? Math.min(backoffMs, SECRET_CARD_POLL_MAX_MS) : backoffMs;
         ctx.host.transcriptApprovalRefreshTimer = window.setTimeout(() => {
             ctx.host.transcriptApprovalRefreshTimer = undefined;
             void ctx.refreshTranscriptApprovals();
         }, delayMs);
+}
+
+/**
+ * The summary's `secretRequestPending` flag keeps the approval poll fast. After a poll, a flag with no live secret card
+ * behind it (no `kind: 'secret'` card of the open conversation, its own or a helper's whose parent it is, that has not
+ * expired) is stale: clear it on a copy of the open conversation so the fast poll stops. Nothing is sent to the server.
+ */
+export function clearStaleSecretPendingFlag(ctx: Pick<MobileProjectsTranscriptLiveUiContext, 'host'>, approvals: readonly QaapAgentApprovalRequestDTO[]): void {
+        const conv = ctx.host.transcriptLastConv;
+        if (!conv || conv.secretRequestPending !== true) {
+            return;
+        }
+        const now = Date.now();
+        const awaited = approvals.some(item => item.kind === 'secret'
+            && (item.conversationId === conv.id || item.parentConversationId === conv.id)
+            && (item.secret?.expiresAt ?? Number.POSITIVE_INFINITY) > now);
+        if (!awaited) {
+            ctx.host.transcriptLastConv = { ...conv, secretRequestPending: undefined };
+        }
 }
 
 export async function refreshTranscriptApprovalsExtracted(ctx: MobileProjectsTranscriptLiveUiContext): Promise<void> {
@@ -177,6 +204,7 @@ export async function refreshTranscriptApprovalsExtracted(ctx: MobileProjectsTra
                 ctx.host.transcriptOpenProject ? ctx.host.projectsService.getProjectCwd(ctx.host.transcriptOpenProject) : undefined,
             ));
             ctx.host.cachedAgentApprovals = approvals;
+            clearStaleSecretPendingFlag(ctx, approvals);
             outcome = approvalListKey(approvals) === previousKey ? 'unchanged' : 'changed';
             if (ctx.host.transcriptLastConv) {
                 ctx.syncTranscriptPendingApproval(ctx.host.transcriptLastConv);
@@ -186,7 +214,9 @@ export async function refreshTranscriptApprovalsExtracted(ctx: MobileProjectsTra
         } finally {
             const hostState = approvalPollStateByHost.get(ctx.host) ?? INITIAL_APPROVAL_POLL_STATE;
             approvalPollStateByHost.set(ctx.host, recordApprovalPollOutcome(hostState, outcome));
-            if (ctx.host.transcriptLastConv?.status === 'streaming'
+            // A parked helper keeps the poll going even when this (parent) conversation is idle.
+            if (ctx.host.transcriptLastConv
+                && (ctx.host.transcriptLastConv.status === 'streaming' || ctx.host.transcriptLastConv.secretRequestPending === true)
                 && transcriptNeedsApprovalPoll(ctx, ctx.host.transcriptLastConv)) {
                 ctx.scheduleTranscriptApprovalRefresh();
             }

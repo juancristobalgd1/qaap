@@ -190,6 +190,10 @@ export class QaapTranscriptLiveController implements Disposable {
         const next = applyConversationSummaryDelta(last, summary);
         this.deps.setLastConv(next);
         this.deps.setOpenSummary(summary);
+        // A helper's secret request parked or finished: the approval poll must start (or stop) now, not on the next tick.
+        if ((last.secretRequestPending === true) !== (next.secretRequestPending === true)) {
+            this.deps.onApprovalRefresh();
+        }
         if (next.status === 'streaming') {
             this.armActivePoll();
         }

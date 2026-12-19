@@ -42,13 +42,34 @@ interface SecretCliModule {
     readonly SECRET_TOKEN_FILE_ENV: string;
     readonly SECRET_FILE_DIR_ENV: string;
     readonly SECRET_REF_PATTERN: RegExp;
+    readonly SECRET_REQUEST_START_ROUTE: string;
+    readonly SECRET_REQUEST_WAIT_ROUTE: string;
+    readonly SECRET_WAIT_MAX_SEC: number;
+    readonly SECRET_CLI_DEFAULT_MAX_WAIT_SEC: number;
+    readonly SECRET_EXIT_PENDING: number;
+    readonly SECRET_REQUEST_ID_PATTERN: RegExp;
+    readonly SECRET_FIELD_NAME_PATTERN: RegExp;
+    readonly SECRET_MAX_FIELDS: number;
     parseSecretCliArgs(argv: string[]): Record<string, unknown>;
     createSecretRedactor(values: string[]): { push(chunk: Buffer): Buffer; end(): Buffer };
 }
 
 interface CliRun { readonly code: number | null; readonly stdout: string; readonly stderr: string }
 
-interface Received { readonly url?: string; readonly header?: string; readonly body: { refs?: string[] } }
+interface Received {
+    readonly url?: string;
+    readonly header?: string;
+    readonly body: {
+        refs?: string[];
+        requestId?: string;
+        waitSec?: number;
+        label?: string;
+        reason?: string;
+        placeholder?: string;
+        fields?: { name: string; label: string; secret: boolean }[];
+        timeoutSec?: number;
+    };
+}
 
 type Handler = (req: http.IncomingMessage, res: http.ServerResponse) => void;
 
@@ -148,6 +169,17 @@ describe('qaaq-secret CLI', () => {
             expect(mod.SECRET_REF_PATTERN.source).to.equal(secretProtocol.QAAP_SECRET_REF_PATTERN.source);
         });
 
+        it('keeps the request-flow constants aligned with the secret protocol', () => {
+            expect(mod.SECRET_REQUEST_START_ROUTE).to.equal(secretProtocol.QAAP_AGENT_SECRET_ROUTES.start);
+            expect(mod.SECRET_REQUEST_WAIT_ROUTE).to.equal(secretProtocol.QAAP_AGENT_SECRET_ROUTES.wait);
+            expect(mod.SECRET_WAIT_MAX_SEC).to.equal(secretProtocol.QAAP_SECRET_WAIT_MAX_SEC);
+            expect(mod.SECRET_CLI_DEFAULT_MAX_WAIT_SEC).to.equal(secretProtocol.QAAP_SECRET_CLI_DEFAULT_MAX_WAIT_SEC);
+            expect(mod.SECRET_EXIT_PENDING).to.equal(secretProtocol.QAAP_SECRET_CLI_EXIT_PENDING);
+            expect(mod.SECRET_REQUEST_ID_PATTERN.source).to.equal(secretProtocol.QAAP_SECRET_REQUEST_ID_PATTERN.source);
+            expect(mod.SECRET_FIELD_NAME_PATTERN.source).to.equal(secretProtocol.QAAP_SECRET_FIELD_NAME_PATTERN.source);
+            expect(mod.SECRET_MAX_FIELDS).to.equal(secretProtocol.QAAP_SECRET_MAX_FIELDS);
+        });
+
         it('uses env names that survive the backend-only env strip of agent processes', () => {
             for (const name of [mod.SECRET_URL_ENV, mod.SECRET_TOKEN_FILE_ENV, mod.SECRET_FILE_DIR_ENV]) {
                 expect(isQaapBackendOnlyEnvKey(name), name).to.equal(false);
@@ -209,7 +241,7 @@ describe('qaaq-secret CLI', () => {
 
         it('does not echo an unknown command or option, which may be a value pasted by mistake', () => {
             const pasted = 'pasted-value-XYZ';
-            expect(() => mod.parseSecretCliArgs([pasted, '--stdin', REF_A, '--', 'true'])).to.throw('Unknown command. Expected exec.');
+            expect(() => mod.parseSecretCliArgs([pasted, '--stdin', REF_A, '--', 'true'])).to.throw('Unknown command. Expected exec, request or wait.');
             expect(() => mod.parseSecretCliArgs(['exec', pasted, '--', 'true'])).to.throw('Unknown option for qaaq-secret exec.');
             for (const argv of [[pasted], ['exec', pasted, '--', 'true']]) {
                 try {
@@ -366,6 +398,152 @@ describe('qaaq-secret CLI', () => {
             const result = await runCli(['exec', '--stdin', REF_A, '--', path.join(tmpDir, 'no-such-command')]);
             expect(result.code).to.equal(127);
             expect(result.stderr).to.include('could not start');
+        });
+    });
+
+    describe('request and wait (end to end)', function (this: Mocha.Suite) {
+        // `request` waits up to --max-wait (default 40 s); the tests use 1 s and the backend answers at once.
+        this.timeout(15_000);
+        const REQUEST_ID = '0123456789abcdef0123456789abcdef';
+        const START = `${secretProtocol.QAAP_AGENT_SECRET_API_PATH}${secretProtocol.QAAP_AGENT_SECRET_ROUTES.start}`;
+        const WAIT = `${secretProtocol.QAAP_AGENT_SECRET_API_PATH}${secretProtocol.QAAP_AGENT_SECRET_ROUTES.wait}`;
+        const pendingAnswer = respondJson(200, { status: 'pending' });
+
+        /** Parks requests: `request-start` answers a pending id; each `request-wait` takes the next answer (pending when none is left). */
+        const parkedBackend = (waits: Handler[]): Handler => (req, res) => {
+            if (received[received.length - 1].url === START) {
+                respondJson(200, { status: 'pending', requestId: REQUEST_ID, expiresAt: Date.now() + 300_000 })(req, res);
+                return;
+            }
+            (waits.shift() ?? pendingAnswer)(req, res);
+        };
+        const lastBody = (url: string): Received['body'] => [...received].reverse().find(entry => entry.url === url)!.body;
+
+        beforeEach(() => {
+            received = [];
+        });
+
+        it('prints the provided ref after a pending wait, and exits 0', async () => {
+            handler = parkedBackend([pendingAnswer, respondJson(200, { status: 'provided', secretRef: REF_A, usage: 'USE IT' })]);
+            const result = await runCli(['request', '--label', 'Sudo password', '--reason', 'Install the package']);
+            expect(result.code).to.equal(0);
+            expect(result.stderr).to.equal('');
+            expect(JSON.parse(result.stdout)).to.deep.equal({ status: 'provided', secretRef: REF_A, usage: 'USE IT' });
+            expect(lastBody(START)).to.deep.equal({ label: 'Sudo password', reason: 'Install the package' });
+            const waits = received.filter(entry => entry.url === WAIT);
+            expect(waits.map(entry => entry.body.requestId)).to.deep.equal([REQUEST_ID, REQUEST_ID]);
+            expect(waits.every(entry => entry.header === TOKEN), 'the CLI token only').to.equal(true);
+            expect(waits[0].body.waitSec).to.equal(mod.SECRET_WAIT_MAX_SEC);
+        });
+
+        it('lists one field per --field (a :plain field is not secret) and prints one ref per field', async () => {
+            handler = parkedBackend([respondJson(200, { status: 'provided', secretRefs: { token: REF_A, email: REF_B }, usage: 'USE IT' })]);
+            const result = await runCli([
+                'request', '--label', 'Service login', '--reason', 'Sign in to the registry', '--placeholder', 'paste here',
+                '--field', 'token:API token', '--field', 'email:Login email:plain', '--timeout', '120',
+            ]);
+            expect(result.code).to.equal(0);
+            expect(JSON.parse(result.stdout)).to.deep.equal({ status: 'provided', secretRefs: { token: REF_A, email: REF_B }, usage: 'USE IT' });
+            expect(lastBody(START)).to.deep.equal({
+                label: 'Service login',
+                reason: 'Sign in to the registry',
+                placeholder: 'paste here',
+                timeoutSec: 120,
+                fields: [{ name: 'token', label: 'API token', secret: true }, { name: 'email', label: 'Login email', secret: false }],
+            });
+        });
+
+        it('prints the pending answer with the next command and exits 3 when the user has not answered in time', async () => {
+            handler = parkedBackend([]);
+            const result = await runCli(['request', '--label', 'PIN', '--reason', 'Unlock the key', '--max-wait', '1']);
+            expect(result.code).to.equal(mod.SECRET_EXIT_PENDING);
+            expect(result.code).to.equal(3);
+            expect(result.stderr).to.equal('');
+            expect(JSON.parse(result.stdout)).to.deep.equal({ status: 'pending', requestId: REQUEST_ID, next: `qaaq-secret wait ${REQUEST_ID}` });
+        });
+
+        it('wait resumes a parked request: pending again within its max-wait, then the refs', async () => {
+            handler = parkedBackend([pendingAnswer, respondJson(200, { status: 'provided', secretRef: REF_A, usage: 'USE IT' })]);
+            const pending = await runCli(['wait', REQUEST_ID, '--max-wait', '1']);
+            expect(pending.code).to.equal(3);
+            expect(JSON.parse(pending.stdout)).to.deep.equal({ status: 'pending', requestId: REQUEST_ID, next: `qaaq-secret wait ${REQUEST_ID}` });
+            const result = await runCli(['wait', REQUEST_ID]);
+            expect(result.code).to.equal(0);
+            expect(JSON.parse(result.stdout)).to.deep.equal({ status: 'provided', secretRef: REF_A, usage: 'USE IT' });
+            const waits = received.filter(entry => entry.url === WAIT);
+            expect(waits.length).to.equal(2);
+            expect(waits[0].body.waitSec, 'the first block is cut to the remaining max-wait').to.equal(1);
+        });
+
+        it('exits 2 with the fixed message when the user cancelled, and prints no answer', async () => {
+            handler = parkedBackend([respondJson(409, { error: 'The user cancelled the secret request.', code: 'cancelled' })]);
+            const result = await runCli(['wait', REQUEST_ID]);
+            expect(result.code).to.equal(2);
+            expect(result.stderr).to.equal('qaaq-secret: The user cancelled the secret request.\n');
+            expect(result.stdout).to.equal('');
+        });
+
+        it('tells the agent to request again, and does not retry, when the wait id is unknown or already delivered', async () => {
+            handler = parkedBackend([respondJson(410, { error: 'used', code: 'used-or-expired' })]);
+            const result = await runCli(['wait', REQUEST_ID]);
+            expect(result.code).to.equal(2);
+            expect(result.stderr).to.equal('qaaq-secret: The secret request is unknown, was already delivered, or expired. Run qaaq-secret request again.\n');
+            expect(received.filter(entry => entry.url === WAIT)).to.have.length(1);
+        });
+
+        it('exits 2 with the backend message when the task already has too many requests waiting', async () => {
+            handler = respondJson(429, { error: 'Too many secret requests are already waiting for the user.', code: 'too-many' });
+            const result = await runCli(['request', '--label', 'L', '--reason', 'R']);
+            expect(result.code).to.equal(2);
+            expect(result.stderr).to.equal('qaaq-secret: Too many secret requests are already waiting for the user.\n');
+        });
+
+        it('exits 2 when the backend answer carries no valid ref', async () => {
+            handler = parkedBackend([respondJson(200, { status: 'provided', secretRef: 'not-a-ref', usage: 'USE IT' })]);
+            const result = await runCli(['wait', REQUEST_ID]);
+            expect(result.code).to.equal(2);
+            expect(result.stderr).to.include('unexpected answer from the Qaap backend');
+        });
+
+        it('exits 2 for bad request and wait arguments without calling the backend', async () => {
+            const before = received.length;
+            const rejected: string[][] = [
+                ['request', '--reason', 'R'],                                                    // no label
+                ['request', '--label', 'L'],                                                     // no reason
+                ['request', '--label', 'L', '--reason', 'R', '--field', 'Bad-Name:Label'],       // bad name
+                ['request', '--label', 'L', '--reason', 'R', '--field', 'token'],                // no label part
+                ['request', '--label', 'L', '--reason', 'R', '--field', 'a:X', '--field', 'a:Y'], // duplicate name
+                ['request', '--label', 'L', '--reason', 'R', '--max-wait', '0'],
+                ['request', '--label', 'L', '--reason', 'R', '--timeout', '1.5'],
+                ['request', '--label', 'L', '--reason', 'R', '--label', 'M'],                    // given twice
+                ['request', '--label', 'L', '--reason', 'R', '--bogus'],
+                ['request', '--label', 'L', '--reason', 'R', '--max-wait'],                      // no value
+                ['wait', 'not-an-id'],
+                ['wait'],
+                ['wait', REQUEST_ID, '--bogus'],
+            ];
+            for (const argv of rejected) {
+                const result = await runCli(argv);
+                expect(result.code, JSON.stringify(argv)).to.equal(2);
+                expect(result.stdout, JSON.stringify(argv)).to.equal('');
+            }
+            expect(received.length).to.equal(before);
+        });
+
+        it('never echoes an argument in an error', async () => {
+            const pasted = 'PASTED-VALUE-XYZ';
+            const rejected: string[][] = [
+                ['request', '--label', 'L', '--reason', 'R', '--field', pasted],
+                ['request', '--label', 'L', '--reason', 'R', '--bogus', pasted],
+                ['request', '--label', 'L', '--reason', 'R', '--max-wait', pasted],
+                ['wait', pasted],
+                ['wait', REQUEST_ID, pasted],
+            ];
+            for (const argv of rejected) {
+                const result = await runCli(argv);
+                expect(result.code, JSON.stringify(argv)).to.equal(2);
+                expect(result.stderr).to.not.include(pasted);
+            }
         });
     });
 

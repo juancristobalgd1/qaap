@@ -113,6 +113,27 @@ export function dispatchServerPayloadExtracted(ctx: MobileProjectsConversationsC
                 });
                 return;
             }
+            case 'secret_pending': {
+                // Only the live flag moved: patch it onto the stored summary, and tell the open transcript about that
+                // change alone (its approval poll starts or stops on it).
+                const current = ctx.threadStore.getSummary(payload.conversationId);
+                if (!current || ctx.deletedConversationIds.has(payload.conversationId)) {
+                    return;
+                }
+                const pending = payload.secretRequestPending === true;
+                if ((current.secretRequestPending === true) === pending) {
+                    return;
+                }
+                const result = ctx.upsert({ ...current, secretRequestPending: pending ? true : undefined });
+                ctx.emitConversationChange({
+                    kind: 'updated',
+                    conversationId: payload.conversationId,
+                    cwd: payload.cwd,
+                    changedFields: result.changedFields,
+                    listOrderChanged: result.listOrderChanged,
+                });
+                return;
+            }
             case 'pong':
             case 'heartbeat':
                 // Transport-liveness frames carry no conversation payload — they only prove the

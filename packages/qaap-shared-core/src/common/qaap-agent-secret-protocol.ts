@@ -35,7 +35,40 @@ export const QAAP_AGENT_SECRET_ROUTES = {
     request: '/request',
     /** CLI token, scope `secret-consume`. Body {@link QaapSecretConsumeInput}. Answers {@link QaapSecretConsumeResult}. */
     consume: '/consume',
+    /**
+     * CLI request for harnesses without the `qaaq` MCP transport (token scope `secret` on the CLI token). Body
+     * {@link QaapSecretRequestInput}. Parks the request WITHOUT holding the HTTP call and answers at once with
+     * {@link QaapSecretRequestStartResult}; the CLI then polls {@link QAAP_AGENT_SECRET_ROUTES.wait}.
+     */
+    start: '/request-start',
+    /**
+     * Body {@link QaapSecretRequestWaitInput}. Blocks up to `waitSec` (≤ {@link QAAP_SECRET_WAIT_MAX_SEC}) and answers
+     * `{ status: 'pending' }`, a {@link QaapSecretRequestResult} (once: a delivered outcome is forgotten), or an error
+     * with the usual codes (`cancelled`, `expired`, `aborted`; `used-or-expired` for an unknown or already
+     * delivered request id). Same token scope as `start`.
+     */
+    wait: '/request-wait',
 } as const;
+
+/** Longest single `/request-wait` block: short, so a harness shell-tool timeout (often 60 s) never kills the CLI. */
+export const QAAP_SECRET_WAIT_MAX_SEC = 25;
+/** How long the CLI's `request` keeps waiting before it prints `pending` with the next command (exit 3). */
+export const QAAP_SECRET_CLI_DEFAULT_MAX_WAIT_SEC = 40;
+/** Exit code of `qaaq-secret request|wait` while the user has not answered yet (run `qaaq-secret wait ID`). */
+export const QAAP_SECRET_CLI_EXIT_PENDING = 3;
+/** A `request-start` id: 32 lowercase hex chars. */
+export const QAAP_SECRET_REQUEST_ID_PATTERN = /^[0-9a-f]{32}$/;
+
+export interface QaapSecretRequestStartResult {
+    readonly status: 'pending';
+    readonly requestId: string;
+    readonly expiresAt: number;
+}
+
+export interface QaapSecretRequestWaitInput {
+    readonly requestId: string;
+    readonly waitSec?: number;
+}
 
 /** User-side routes, relative to `/qaap/api/agent-approvals/:id`. Session auth + same-origin guard. */
 export const QAAP_AGENT_SECRET_SUBMIT_ROUTE = '/secret';
@@ -156,6 +189,22 @@ export interface QaapSecretCardDTO {
     readonly reason: string;
     readonly fields: readonly QaapSecretFieldSpec[];
     readonly expiresAt: number;
+    /**
+     * Set when a delegated helper (child agent) asks: the title of its conversation. The card is then listed with the
+     * child's conversation id AND `parentConversationId` on the approval, so it shows in the parent's transcript.
+     */
+    readonly requesterTitle?: string;
+    /** Set with `requesterTitle`: the helper's agent id, when known (for framing only). */
+    readonly requesterAgent?: string;
+    /** Set with `requesterTitle`: the helper's worktree branch, when known (for framing only). */
+    readonly requesterBranch?: string;
+    /**
+     * True when a delegated helper asked, even when its title sanitized to nothing (so there is no `requesterTitle`): the
+     * card is then framed as a helper's without naming it.
+     */
+    readonly fromHelper?: boolean;
+    /** True when the request came from the `qaaq-secret` CLI rather than the MCP tool (shown as a command badge). */
+    readonly viaCommand?: true;
 }
 
 /** Body of the user submit: one value per field name. */

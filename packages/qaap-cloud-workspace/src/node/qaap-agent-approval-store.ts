@@ -127,7 +127,39 @@ export class QaapAgentApprovalStore {
                 }
             }
         }
+        this.listHelperSecretCards(ctx, resolvedCwd, byId);
         return [...byId.values()].sort((a, b) => b.createdAt - a.createdAt);
+    }
+
+    /**
+     * Adds the secret cards of delegated helpers to their parent's listing, even when the helper's own worktree is another
+     * cwd. Listed under the helper's conversation id, so submit and cancel still resolve there; `parentConversationId`
+     * lets the parent's transcript show it. Needs the caller to own the helper's and the parent's workspace, and, with a
+     * cwd filter, the parent to be in that cwd.
+     */
+    protected listHelperSecretCards(ctx: QaapGithubAuthContext, resolvedCwd: string | undefined, byId: Map<string, QaapAgentApprovalRequest>): void {
+        if (!this.secretService) {
+            return;
+        }
+        const entries = this.secretService.listPendingHelperEntries();
+        if (entries.length === 0) {
+            return;
+        }
+        for (const entry of entries) {
+            const parent = this.conversationStore.get(entry.parentConversationId);
+            if (!parent || (resolvedCwd && parent.cwd !== resolvedCwd)) {
+                continue;
+            }
+            const helper = this.conversationStore.get(entry.conversationId);
+            if (!helper || this.conversationStore.getActiveTaskIdForConversation(helper.id) !== entry.taskId) {
+                continue;
+            }
+            if (!this.auth.ownsWorkspacePath(ctx, parent.cwd) || !this.auth.ownsWorkspacePath(ctx, helper.cwd)) {
+                continue;
+            }
+            const item = buildSecretRequestApproval(helper, entry.taskId, entry.summary, parent.id);
+            byId.set(item.id, item);
+        }
     }
 
     async approve(ctx: QaapGithubAuthContext, id: string): Promise<QaapAgentApprovalActionResponse> {

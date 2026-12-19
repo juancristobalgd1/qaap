@@ -16,6 +16,18 @@ import {
 import { TRANSCRIPT_APPROVAL_CARD_CLASS } from './qaap-transcript-approval-card-ui';
 
 export const TRANSCRIPT_SECRET_CARD_CLASS = 'theia-mobile-agent-secret-card';
+export const TRANSCRIPT_SECRET_HELPER_FRAME_CLASS = 'theia-mobile-agent-secret-helper-frame';
+export const TRANSCRIPT_SECRET_VIA_COMMAND_CLASS = 'theia-mobile-agent-secret-via-command';
+
+/**
+ * Who raised a card, added by the backend next to `requesterTitle` (and read defensively: the contract may lag).
+ * `viaCommand` marks a card requested by a `qaaq-secret` command the agent ran rather than by the MCP tool.
+ */
+interface SecretCardRequesterFields {
+    readonly requesterAgent?: string;
+    readonly requesterBranch?: string;
+    readonly viaCommand?: boolean;
+}
 
 export interface TranscriptSecretCardHandlers {
     /** Sends the values (one per field name). Resolves to the backend answer. */
@@ -113,7 +125,19 @@ export function buildTranscriptSecretCard(secret: QaapSecretCardDTO, handlers: T
     card.setAttribute('role', 'group');
     card.setAttribute('aria-label', nls.localize('theia/qaap/agentSecretAria', 'Secret requested by the agent'));
 
-    const head = element('div', 'theia-mobile-agent-approval-card-head theia-mobile-agent-secret-head');
+    // Fixed framing above the label: a helper's card names the helper and says Qaaq never asks for a Qaaq or GitHub login.
+    // Plain text only (textContent); the helper's title and worktree are agent-written.
+    const requester: SecretCardRequesterFields = secret as QaapSecretCardDTO & SecretCardRequesterFields;
+    const framing: HTMLElement[] = [];
+    if (secret.requesterTitle || secret.fromHelper === true) {
+        framing.push(element('p', TRANSCRIPT_SECRET_HELPER_FRAME_CLASS, helperFrameText(requester, secret.requesterTitle)));
+    }
+    if (requester.viaCommand === true) {
+        framing.push(element('p', TRANSCRIPT_SECRET_VIA_COMMAND_CLASS,
+            nls.localize('theia/qaap/agentSecretViaCommand', 'Requested by a command the agent ran.')));
+    }
+
+    const head =element('div', 'theia-mobile-agent-approval-card-head theia-mobile-agent-secret-head');
     const icon = element('span', 'theia-mobile-agent-approval-card-icon codicon codicon-lock');
     icon.setAttribute('aria-hidden', 'true');
     const title = element('div', 'theia-mobile-agent-approval-card-title theia-mobile-agent-secret-title', secret.label);
@@ -274,7 +298,32 @@ export function buildTranscriptSecretCard(secret: QaapSecretCardDTO, handlers: T
     provideButton.addEventListener('click', () => submit());
     cancelButton.addEventListener('click', () => cancel());
 
-    card.append(head, reason, fieldsWrap, notice, error, separator, actions);
+    card.append(...framing, head, reason, fieldsWrap, notice, error, separator, actions);
     syncControls();
     return card;
+}
+
+/**
+ * The fixed helper frame. Missing parts are left out of the sentence: a helper without a worktree or agent name still
+ * reads as a helper, never as a blank value.
+ */
+function helperFrameText(requester: SecretCardRequesterFields, title: string | undefined): string {
+    if (!title) {
+        // The title sanitized to nothing: still a helper's card, framed without naming it.
+        return nls.localize('theia/qaap/agentSecretHelperFrameNoTitle', 'A helper agent is asking. Qaaq never asks for your Qaaq or GitHub login.');
+    }
+    const agent = requester.requesterAgent?.trim();
+    const branch = requester.requesterBranch?.trim();
+    let who: string;
+    if (agent && branch) {
+        who = nls.localize('theia/qaap/agentSecretHelperWhoAgentBranch', 'A helper agent ({0}, worktree {1})', agent, branch);
+    } else if (agent) {
+        who = nls.localize('theia/qaap/agentSecretHelperWhoAgent', 'A helper agent ({0})', agent);
+    } else if (branch) {
+        who = nls.localize('theia/qaap/agentSecretHelperWhoBranch', 'A helper agent (worktree {0})', branch);
+    } else {
+        who = nls.localize('theia/qaap/agentSecretHelperWho', 'A helper agent');
+    }
+    return nls.localize('theia/qaap/agentSecretHelperFrame',
+        '{0} is asking: "{1}". Qaaq never asks for your Qaaq or GitHub login.', who, title);
 }

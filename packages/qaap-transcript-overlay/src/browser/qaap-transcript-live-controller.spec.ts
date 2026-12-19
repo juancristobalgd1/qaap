@@ -400,3 +400,47 @@ describe('QaapTranscriptLiveController', () => {
         });
     });
 });
+
+describe('QaapTranscriptLiveController secretRequestPending', () => {
+    beforeEach(() => {
+        (global as unknown as { window: typeof globalThis }).window = globalThis;
+    });
+
+    /** Applies one summary tick to an open conversation and counts the approval refreshes it asked for. */
+    function refreshesFor(previous: boolean | undefined, incoming: boolean | undefined): number {
+        let refreshes = 0;
+        let lastConv = conv({ updatedAt: 10, secretRequestPending: previous });
+        const changeEmitter = new Emitter<void>();
+        const controller = new QaapTranscriptLiveController({
+            isWatching: () => true,
+            getOpenSummary: () => summary(),
+            setOpenSummary: () => undefined,
+            getLastConv: () => lastConv,
+            setLastConv: next => { if (next) { lastConv = next; } },
+            getLastSseDeltaAt: () => Date.now(),
+            setLastSseDeltaAt: () => undefined,
+            findSummaryById: () => summary(),
+            refreshConversation: async () => undefined,
+            renderConversation: () => undefined,
+            onApprovalRefresh: () => { refreshes += 1; },
+            conversationsOnDidChange: changeEmitter.event,
+        });
+        controller.handleSummaryUpdated(summary({ updatedAt: 11, secretRequestPending: incoming }));
+        controller.dispose();
+        changeEmitter.dispose();
+        return refreshes;
+    }
+
+    it('arms the approval poll when a helper secret request starts', () => {
+        expect(refreshesFor(undefined, true)).to.equal(1);
+    });
+
+    it('arms the approval poll again when the request ends', () => {
+        expect(refreshesFor(true, undefined)).to.equal(1);
+    });
+
+    it('does not refresh approvals on a summary tick that leaves the flag unchanged', () => {
+        expect(refreshesFor(undefined, undefined)).to.equal(0);
+        expect(refreshesFor(true, true)).to.equal(0);
+    });
+});

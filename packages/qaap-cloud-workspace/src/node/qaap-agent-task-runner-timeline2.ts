@@ -34,7 +34,7 @@ import { QaapQaiqProviderKeyMissingError } from './qaap-qaiq-provider-preflight'
 import { QaapAgentSignInRequiredError } from './qaap-agent-sign-in-preflight';
 import type { QaapAgentTaskRunnerContext } from './qaap-agent-task-runner-context';
 import { awaitQaapAgentTaskSpawnGate } from './qaap-agent-task-spawn-gate';
-import { replaceAgentTerminalToolsPromptBlockWithCli } from '../common/qaap-agent-default-workflow';
+import { replaceAgentTerminalToolsPromptBlockWithCli, withAgentSecretCliPromptBlock } from '../common/qaap-agent-default-workflow';
 import {
     appendQaapDelegationLaunchArgs,
     applyQaapAgyPreviewMcp,
@@ -984,6 +984,8 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
         let delegation: QaapDelegationWiring | undefined;
         let previewCliStaged = false;
         let terminalCliStaged = false;
+        // The `qaaq-secret` CLI staged as the fallback for a turn without the MCP `secret` toolset (its prompt gets the CLI guidance).
+        let secretCliFallbackStaged = false;
         // ACP delegation (`acp-stdio`): the 0600 file the bridge reads its session/new MCP servers from.
         let acpMcpServersFile: string | undefined;
         // ACP mode of this harness (per-harness flag): the turn runs through the ACP bridge, which prints Claude stream-json.
@@ -1229,13 +1231,18 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                 const owner = typeof identity?.uid === 'number' ? { uid: identity.uid, ...(identity.gid !== undefined ? { gid: identity.gid } : {}) } : undefined;
                 applyQaapBgCli(childEnv, task.id, bgCli, owner, ctx.agentSandboxFor?.(task.cwd));
             }
-            // Stage the `qaaq-secret` CLI only for turns granted `request_secret` (its refs are consumed through it).
-            if (delegation?.toolsets?.includes('secret')) {
-                const secretCli = ctx.applyAgentSecretCliEnv?.(childEnv, task);
+            // Stage the `qaaq-secret` CLI for turns granted `request_secret` over MCP (its refs are consumed through it).
+            // Turns whose MCP transport did not carry `secret` (non-MCP harnesses, dropped MCP config) get it as the
+            // request fallback instead: only then its token may park requests, and the prompt says how to use it.
+            const secretMcpGranted = delegation?.toolsets?.includes('secret') === true;
+            const secretCliFallbackWanted = !secretMcpGranted && ctx.wantsAgentSecretCli?.(task) === true;
+            if (secretMcpGranted || secretCliFallbackWanted) {
+                const secretCli = ctx.applyAgentSecretCliEnv?.(childEnv, task, { canRequest: secretCliFallbackWanted });
                 if (secretCli) {
                     const identity = ctx.resolveAgentSpawnIdentity(task.cwd);
                     const owner = typeof identity?.uid === 'number' ? { uid: identity.uid, ...(identity.gid !== undefined ? { gid: identity.gid } : {}) } : undefined;
-                    applyQaapSecretCli(childEnv, task.id, secretCli, owner, ctx.agentSandboxFor?.(task.cwd));
+                    const staged = applyQaapSecretCli(childEnv, task.id, secretCli, owner, ctx.agentSandboxFor?.(task.cwd)) !== undefined;
+                    secretCliFallbackStaged = staged && secretCliFallbackWanted;
                 }
             }
             // Fails closed before any Codex process: no token while the gate is wired means no gate for its tool calls.
@@ -1377,7 +1384,8 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
         }
         if (stdinPrompt !== undefined) {
             ctx.stdinPrompts.delete(task.id);
-            const promptText = terminalCliStaged ? replaceAgentTerminalToolsPromptBlockWithCli(stdinPrompt.text) : stdinPrompt.text;
+            const terminalPromptText = terminalCliStaged ? replaceAgentTerminalToolsPromptBlockWithCli(stdinPrompt.text) : stdinPrompt.text;
+            const promptText = withAgentSecretCliPromptBlock(terminalPromptText, secretCliFallbackStaged);
             try {
                 if (stdinPrompt.mode === 'plain') {
                     // Codex reads the complete instruction from stdin when its prompt argument is `-`.

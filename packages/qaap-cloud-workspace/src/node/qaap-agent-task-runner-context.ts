@@ -481,9 +481,20 @@ export interface QaapAgentTaskRunnerContext {
         env: NodeJS.ProcessEnv,
         task: Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'cwd' | 'agentId' | 'command' | 'readOnlyWorkspace'>,
     ): { readonly url: string; readonly token: string } | undefined;
-    /** Issues `qaaq-secret` CLI credentials (consume route only) for turns granted the `secret` toolset. */
+    /**
+     * Whether a turn whose MCP transport did not carry `secret` gets the `qaaq-secret` CLI as its `request_secret`
+     * fallback (adds the CLI guidance to the prompt).
+     */
+    wantsAgentSecretCli?(
+        task: Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'cwd' | 'agentId' | 'command' | 'readOnlyWorkspace' | 'delegationRole' | 'startedByPerson' | 'secretAttendedViaParentTaskId'>,
+    ): boolean;
+    /**
+     * Issues `qaaq-secret` CLI credentials for turns granted the `secret` toolset (consume route only), or with
+     * `canRequest` for the CLI fallback, whose token may also park requests.
+     */
     applyAgentSecretCliEnv?(
         env: NodeJS.ProcessEnv,
-        task: Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'cwd' | 'agentId' | 'command' | 'readOnlyWorkspace' | 'delegationRole' | 'startedByPerson'>,
+        task: Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'cwd' | 'agentId' | 'command' | 'readOnlyWorkspace' | 'delegationRole' | 'startedByPerson' | 'secretAttendedViaParentTaskId'>,
+        options?: { readonly canRequest?: boolean },
     ): { readonly url: string; readonly token: string } | undefined;
 }

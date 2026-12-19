@@ -524,6 +524,8 @@ export async function handleIdentityProbeExtracted(ctx: QaapDevPreviewEndpointCo
             previewUrl,
             previewId,
             projectId: record.projectId,
+            // Additive: lets the URL bar show `localhost:<port>` for the isolated identity origin.
+            port: record.port,
             ...(record.conversationId ? { conversationId: record.conversationId } : {}),
             ...(isQaapProcessPreviewIdentity(record) ? {
                 workspaceId: record.workspaceId,

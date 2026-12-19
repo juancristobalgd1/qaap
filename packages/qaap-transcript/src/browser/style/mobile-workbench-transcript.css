@@ -4866,7 +4866,12 @@ details.theia-mobile-turn-result-verdict[open] .theia-mobile-turn-result-verdict
   overflow-wrap: anywhere;
 }
 
-.theia-mobile-preview-tool-card-open {
+.theia-mobile-preview-tool-card.theia-mod-stopped .theia-mobile-preview-tool-card-icon {
+  color: var(--theia-descriptionForeground);
+}
+
+.theia-mobile-preview-tool-card-open,
+.theia-mobile-preview-tool-card-run {
   flex-shrink: 0;
   padding: 4px 10px;
   border-radius: 999px;

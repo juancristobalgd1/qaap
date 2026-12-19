@@ -114,6 +114,12 @@ export interface QaapAgentTask {
      * Servers of the user's MCP gateway marked "always available" are exposed only to such turns.
      */
     readonly startedByPerson?: boolean;
+    /**
+     * A delegated helper's turn that a person's turn attended: the id of the parent task (started by a person) the
+     * helper was delegated from. Set only server-side, from the helper's conversation. It alone lets a helper have
+     * `request_secret`; a helper never gets `startedByPerson`.
+     */
+    readonly secretAttendedViaParentTaskId?: string;
     /** Model the user picked in the mobile agent sheet (provider + vendor + modelId). */
     readonly agentModel?: QaapCreateAgentTaskQaiqModel;
     /** Reasoning effort the task was created with; retries and resumes reuse it. */
@@ -331,6 +337,11 @@ export interface QaapCreateAgentTaskRequest {
      * delegation tools. `child`: a turn of a delegated child, which never does. Absent: neither.
      */
     readonly delegationRole?: QaapAgentTaskDelegationRole;
+    /**
+     * Server-only (the HTTP endpoint drops it): the parent task a delegated helper's turn is attended through, from the
+     * helper's conversation (`secretAttendedViaParentTaskId` on the task). See {@link QaapAgentTask.secretAttendedViaParentTaskId}.
+     */
+    readonly secretAttendedViaParentTaskId?: string;
     /** Internal durable marker used to make Continue idempotent across backend restarts. */
     readonly resumedFromTaskId?: string;
     /**

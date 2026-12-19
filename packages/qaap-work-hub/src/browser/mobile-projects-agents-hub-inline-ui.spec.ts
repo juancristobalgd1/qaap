@@ -133,6 +133,7 @@ describe('mobile-projects-agents-hub-inline-ui', () => {
                 conversationsForProject: () => [],
             } as unknown as MobileProjectsAgentsHubInlineHost['conversationIndexUi'],
             onNewClick: async () => undefined,
+            onOpenLocalProject: async () => undefined,
             onStartNewProject: async () => undefined,
             onOpenLocalWorkspaceFolder: async () => undefined,
         };
@@ -142,6 +143,7 @@ describe('mobile-projects-agents-hub-inline-ui', () => {
             projectsService: {
                 resolveCurrentWorkspaceProject: () => undefined,
                 getProjectCwd: () => undefined,
+                isDesktop: () => false,
                 ...(projectsServiceOverride as object | undefined),
             } as unknown as MobileProjectsAgentsHubInlineHost['projectsService'],
         };
@@ -158,16 +160,39 @@ describe('mobile-projects-agents-hub-inline-ui', () => {
         expect(host.scroll.querySelector('.theia-mobile-agents-hub-signin-btn')).to.equal(null);
     });
 
-    it('mirrors the sidebar "No projects yet" empty state so a first visit is not blank', async () => {
+    it('shows a centred "Start with a project" state on the web so a first visit is not blank', () => {
         let added = 0;
         const host = createHost({ readQaapSignedIn: () => true, onNewClick: async () => { added++; } });
         const ui = new MobileProjectsAgentsHubInlineUi(host);
         ui.renderAgentsHubExecutionShell();
-        const empty = host.scroll.querySelector('.theia-mod-no-project .q-empty.theia-mobile-agents-hub-no-project-empty');
-        expect(empty?.querySelector('.q-empty-title')?.textContent).to.equal('No projects yet');
-        const action = empty?.querySelector<HTMLButtonElement>('.q-empty-action');
-        expect(action?.textContent).to.equal('Add repository');
-        action?.click();
+        const empty = host.scroll.querySelector('.theia-mod-no-project .theia-mobile-start-project-empty');
+        expect(empty?.querySelector('.q-empty-title')?.textContent).to.equal('Start with a project');
+        const buttons = empty?.querySelectorAll('button') ?? [];
+        expect(buttons.length).to.equal(1);
+        expect(buttons[0].textContent).to.equal('Add repository');
+        buttons[0].click();
+        expect(added).to.equal(1);
+    });
+
+    it('offers "Open local folder…" and "Clone repository…" on the desktop app', () => {
+        let opened = 0;
+        let added = 0;
+        const host = createHost({
+            readQaapSignedIn: () => true,
+            onNewClick: async () => { added++; },
+            onOpenLocalProject: async () => { opened++; },
+            projectsService: { isDesktop: () => true } as unknown as MobileProjectsAgentsHubInlineHost['projectsService'],
+        });
+        const ui = new MobileProjectsAgentsHubInlineUi(host);
+        ui.renderAgentsHubExecutionShell();
+        const empty = host.scroll.querySelector('.theia-mod-no-project .theia-mobile-start-project-empty');
+        const primary = empty?.querySelector<HTMLButtonElement>('.theia-mobile-start-project-primary');
+        const secondary = empty?.querySelector<HTMLButtonElement>('.theia-mobile-start-project-secondary');
+        expect(primary?.textContent).to.equal('Open local folder…');
+        expect(secondary?.textContent).to.equal('Clone repository…');
+        primary?.click();
+        secondary?.click();
+        expect(opened).to.equal(1);
         expect(added).to.equal(1);
     });
 
