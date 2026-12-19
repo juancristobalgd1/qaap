@@ -190,12 +190,13 @@ test.describe('@qaap-mobile harness availability in the agent picker', () => {
                 await expect(free).toBeEnabled();
                 await expect(free).toContainText('Free');
 
-                // Looks like any other row (no Sign in text or button); picking it opens the harness sign-in dialog.
+                await expect(free).not.toContainText(/sign in/i);
+                // Says "Sign in" up front (no separate button); picking it opens the harness sign-in dialog.
                 const pro = modelRow(page, PRO_LABEL);
                 await expect(pro).toBeVisible();
                 await expect(pro).toBeEnabled();
                 await expect(pro).toContainText('Pro');
-                await expect(pro).not.toContainText(/sign in/i);
+                await expect(pro).toContainText('Sign in');
                 await capture(testInfo, page, viewport.name, 'signed-out-models');
                 await pro.click();
                 await expect(loginDialog(page)).toBeVisible({ timeout: 30_000 });
@@ -346,7 +347,7 @@ test.describe('@qaap-mobile signed-out Pro harnesses in the agent picker', () =>
                         await expect(row).toBeVisible({ timeout: 30_000 });
                         await expect(row).toBeEnabled();
                         await expect(row).toContainText('Pro');
-                        await expect(row).not.toContainText(/sign in/i);
+                        await expect(row).toContainText('Sign in');
                     }
                     // No separate Sign in button: picking a model is the way in.
                     await expect(modelPicker(page).locator('.qaap-model-picker-connect-action')).toHaveCount(0);

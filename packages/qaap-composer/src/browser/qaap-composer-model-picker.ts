@@ -200,9 +200,7 @@ function renderRail(props: QaapComposerModelPickerProps): { frame: HTMLElement; 
     for (const harness of props.state.harnesses) {
         const disconnected = isHarnessDisconnected(props, harness.id);
         const button = railButton({
-            title: disconnected
-                ? nls.localize('qaap/composer/picker/harnessNotConnected', '{0} is not connected — sign in to use it', harness.label)
-                : harness.label,
+            title: harness.label,
             selected: props.state.railSelection === harness.id,
             onClick: () => props.onRail(harness.id),
         });
@@ -211,6 +209,10 @@ function renderRail(props: QaapComposerModelPickerProps): { frame: HTMLElement; 
             button.textContent = harness.label.slice(0, 1);
         }
         if (disconnected) {
+            // The accessible name stays the harness label; the state goes in the tooltip and the description.
+            const notConnected = nls.localize('qaap/composer/picker/harnessNotConnected', '{0} is not connected — sign in to use it', harness.label);
+            button.title = notConnected;
+            button.setAttribute('aria-description', notConnected);
             button.classList.add('is-disconnected');
             const marker = document.createElement('span');
             marker.className = 'codicon codicon-plug qaap-model-picker-rail-disconnected';
@@ -449,8 +451,8 @@ function renderList(host: HTMLElement, props: QaapComposerModelPickerProps): HTM
             provider.textContent = model.providerLabel;
             row.append(provider);
         }
-        // The harness is signed out: the row keeps its click (it opens the sign-in) and says so up front.
-        if (isHarnessDisconnected(props, model.agentId)) {
+        // A row that opens the sign-in says so up front (a Free model of a signed-out harness still runs: no hint).
+        if (signInLocked) {
             const signIn = document.createElement('span');
             signIn.className = 'qaap-model-picker-row-signin';
             signIn.textContent = nls.localize('qaap/composer/picker/rowSignIn', 'Sign in');

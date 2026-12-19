@@ -110,7 +110,8 @@ describe('qaap-composer-model-picker', () => {
         const [free, pro] = rows(host);
         expect(free.querySelector('.qaap-model-picker-row-paid')?.textContent).to.equal('Free');
         expect(pro.querySelector('.qaap-model-picker-row-paid')?.textContent).to.equal('Pro');
-        expect(pro.textContent, 'no Sign in label on the row').to.not.contain('Sign in');
+        expect(free.querySelector('.qaap-model-picker-row-signin'), 'a runnable row has no Sign in hint').to.equal(null);
+        expect(pro.querySelector('.qaap-model-picker-row-signin')?.textContent, 'the row that opens the sign-in says so').to.equal('Sign in');
         expect(pro.disabled).to.equal(false);
         pro.click();
         expect(signedIn).to.deep.equal(['claude:opus-pro']);
@@ -438,7 +439,8 @@ describe('qaap-composer-model-picker', () => {
             renderQaapComposerModelPicker(host, props({ harnessConnection: { claude: 'disconnected', codex: 'connected' } }));
             const claude = host.querySelector<HTMLButtonElement>('.qaap-model-picker-rail-item.is-disconnected');
             expect(claude?.title).to.equal('Claude is not connected — sign in to use it');
-            expect(claude?.getAttribute('aria-label')).to.equal('Claude is not connected — sign in to use it');
+            expect(claude?.getAttribute('aria-label'), 'the accessible name stays the harness label').to.equal('Claude');
+            expect(claude?.getAttribute('aria-description')).to.equal('Claude is not connected — sign in to use it');
             expect(claude?.querySelector('.codicon-plug')).to.not.equal(null);
             // The connected harness keeps its plain label and no marker.
             const codex = Array.from(host.querySelectorAll<HTMLButtonElement>('.qaap-model-picker-rail-item'))
@@ -448,34 +450,27 @@ describe('qaap-composer-model-picker', () => {
             expect(codex?.querySelector('.codicon-plug')).to.equal(null);
         });
 
-        it('adds a "Sign in" hint to the rows of a disconnected harness only, and keeps their click', () => {
+        it('adds a "Sign in" hint only to rows that open the sign-in, never to runnable ones', () => {
             const selected: string[] = [];
             const signedIn: string[] = [];
             const models = [
-                { agentId: 'claude', modelId: 'opus-4-6', label: 'Opus 4.6', available: true },
-                { agentId: 'codex', modelId: 'gpt-5', label: 'GPT-5', available: true },
+                { agentId: 'claude', modelId: 'opus-4-6', label: 'Opus 4.6', available: false, unavailableReason: 'not-connected', signInRequired: true },
+                { agentId: 'claude', modelId: 'free-one', label: 'Free One', available: true, tier: 'free' as const },
             ];
-            const harnessConnection = { claude: 'disconnected', codex: 'connected' } as const;
             renderQaapComposerModelPicker(host, props({
                 state: state({ railSelection: 'claude', models, currentAgentId: 'codex', currentModelId: 'gpt-5' }),
-                harnessConnection,
+                harnessConnection: { claude: 'disconnected' },
                 onSelectModel: (_agent, model) => selected.push(model),
                 onSignIn: (agentId, modelId) => signedIn.push(`${agentId}:${modelId}`),
             }));
-            const claudeRow = rows(host).find(row => row.dataset.agentId === 'claude');
-            expect(claudeRow?.querySelector('.qaap-model-picker-row-signin')?.textContent).to.equal('Sign in');
-            // Click behaviour is unchanged: a plain available row still selects.
-            claudeRow?.click();
-            expect(selected).to.deep.equal(['opus-4-6']);
-            expect(signedIn).to.deep.equal([]);
-
-            renderQaapComposerModelPicker(host, props({
-                state: state({ railSelection: 'codex', models, currentAgentId: 'codex', currentModelId: 'gpt-5' }),
-                harnessConnection,
-            }));
-            const codexRow = rows(host).find(row => row.dataset.agentId === 'codex');
-            expect(codexRow).to.not.equal(undefined);
-            expect(codexRow?.querySelector('.qaap-model-picker-row-signin')).to.equal(null);
+            const locked = rows(host).find(row => row.dataset.modelId === 'opus-4-6');
+            const free = rows(host).find(row => row.dataset.modelId === 'free-one');
+            expect(locked?.querySelector('.qaap-model-picker-row-signin')?.textContent).to.equal('Sign in');
+            expect(free?.querySelector('.qaap-model-picker-row-signin')).to.equal(null);
+            locked?.click();
+            free?.click();
+            expect(signedIn).to.deep.equal(['claude:opus-4-6']);
+            expect(selected).to.deep.equal(['free-one']);
         });
 
         it('shows nothing new for an unknown or absent connection state', () => {
