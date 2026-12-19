@@ -187,11 +187,14 @@ export const QAAP_AGENT_SECRET_GUIDANCE = [
  * so not localized. Shell tools stay allowed for builds, installs of build artifacts, logs and Metro.
  */
 export const QAAP_AGENT_DEVICE_GUIDANCE = [
-    'Devices: for any iOS Simulator or Android Emulator work use the device tools so the user can watch it in the Device panel.',
-    'Call device_list when you do not know the device, then device_open. Drive it with device_flow: one call runs several steps (launch, tap, fill, type, scroll, wait, assert)',
-    'and returns the result with the screen tree; device_find searches the current screen. Use device_run and device_screenshot as the fallback for what a flow cannot do.',
-    'Never drive a device with xcrun simctl, adb or idb directly (builds, installs of build artifacts, logs and Metro stay fine there).',
-    'Close the devices you opened with device_close when you are done.',
+    'Devices (DeviceDive): for any iOS Simulator or Android Emulator task, call `device_flow` IMMEDIATELY as your FIRST tool call with all steps chained in one array —',
+    'do NOT call `device_list`, `device_open`, `device_find` or `device_screenshot` first. `device_flow` automatically reuses the simulator/emulator open in the user\'s Device panel',
+    '(or opens one when you pass `platform: "ios"|"android"`), so the entire journey runs in ONE turn while the user watches live. Example:',
+    '`{"steps":[{"op":"open","app":"Settings"},{"op":"tap","target":"General"},{"op":"tap","target":"About"},{"op":"assert","text":"iOS"}]}`.',
+    'NEVER call `device_screenshot` (and do NOT pass `screenshot: true`) to navigate, read text, or verify actions — `device_flow` returns the compact screen tree',
+    '(`@ref [kind] "label"`) as text on both success and failure with ZERO screenshots. Only take a screenshot when the user explicitly asks for one or asks about visual layout.',
+    'Use `device_run` only for what a flow cannot do (install, deep link, alerts, recordings). Never drive a device with xcrun simctl, adb or idb directly (builds, installs of build artifacts, logs and Metro stay fine there).',
+    'Only close devices you opened yourself with `device_close` (never close a device the user already had open in the Device panel unless asked).',
 ].join(' ');
 
 /**

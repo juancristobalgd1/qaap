@@ -504,6 +504,7 @@ describe('qaap-delegate-mcp over stdio', function (): void {
                 const steps = flow.inputSchema.properties.steps;
                 expect(flow.inputSchema.additionalProperties).to.equal(false);
                 expect(flow.inputSchema.required).to.deep.equal(['steps']);
+                expect(Object.keys(flow.inputSchema.properties)).to.include.members(['hostId', 'deviceId', 'platform', 'steps', 'includeTree', 'screenshot']);
                 expect(steps.minItems).to.equal(1);
                 expect(steps.maxItems).to.equal(30);
                 expect(steps.items.additionalProperties).to.equal(false);

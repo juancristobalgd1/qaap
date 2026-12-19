@@ -60,17 +60,17 @@ describe('bundled Qaaq Devices plugin', () => {
         }
     });
 
-    it('is installed, bundled and enabled by default, with an SVG icon', async () => {
+    it('is installed, bundled and enabled by default, with a PNG icon', async () => {
         const devices = catalog.listInstalled('alice').find(plugin => plugin.id === QAAP_BUILTIN_DEVICES_PLUGIN_ID);
         expect(devices).to.not.equal(undefined);
         expect(devices?.bundled).to.equal(true);
         expect(devices?.enabled).to.equal(true);
         expect(devices?.marketplace).to.equal(QAAP_BUILTIN_MARKETPLACE);
-        expect(devices?.iconUrl).to.match(new RegExp(`^${QAAP_PLUGINS_API_PATH}/icons/${QAAP_BUILTIN_MARKETPLACE}/qaaq-devices\\.svg\\?v=[0-9a-f]{10}$`));
+        expect(devices?.iconUrl).to.match(new RegExp(`^${QAAP_PLUGINS_API_PATH}/icons/${QAAP_BUILTIN_MARKETPLACE}/qaaq-devices\\.png\\?v=[0-9a-f]{10}$`));
 
         const iconFile = findQaapPluginIcon('qaaq-devices', QAAP_BUILTIN_MARKETPLACE);
         expect(iconFile).to.be.a('string');
-        expect(path.extname(iconFile!)).to.equal('.svg');
+        expect(path.extname(iconFile!)).to.equal('.png');
         expect(fs.existsSync(iconFile!)).to.equal(true);
 
         const entries = await catalog.getCatalog('alice', { tab: 'public', q: 'simulator' });

@@ -76,9 +76,9 @@ describe('buildQaapDeviceFlowPlan', () => {
         expect(() => buildQaapDeviceFlowPlan(flow([{ op: 'tap', target: 'General', relaunch: true }]))).to.throw();
     });
 
-    it('maps tap by target to press with settle and the 4 s settle deadline', () => {
+    it('maps tap by target to press with settle and the 2 s settle deadline', () => {
         const plan = buildQaapDeviceFlowPlan(flow([{ op: 'tap', target: 'General' }], { includeTree: false }));
-        expect(allBatchSteps(plan)[0].input).to.deep.equal({ selector: 'text="General"', settle: true, timeoutMs: 4000 });
+        expect(allBatchSteps(plan)[0].input).to.deep.equal({ selector: 'text="General"', settle: true, timeoutMs: 2000 });
         expect(allBatchSteps(plan)[0].command).to.equal('press');
     });
 
@@ -97,7 +97,7 @@ describe('buildQaapDeviceFlowPlan', () => {
         expect(allBatchSteps(plan)[0]).to.deep.equal({
             stepIndex: 0,
             command: 'fill',
-            input: { selector: 'text="Search"', text: '', settle: true, timeoutMs: 4000 }
+            input: { selector: 'text="Search"', text: '', settle: true, timeoutMs: 2000 }
         });
     });
 
@@ -110,7 +110,7 @@ describe('buildQaapDeviceFlowPlan', () => {
         expect(allBatchSteps(plan).map(step => [step.command, step.input])).to.deep.equal([
             ['type', { text: 'qa@example.com' }],
             ['keyboard', { action: 'dismiss' }],
-            ['back', { settle: true, timeoutMs: 4000 }]
+            ['back', { settle: true, timeoutMs: 2000 }]
         ]);
     });
 
@@ -409,8 +409,8 @@ describe('snapshot tree', () => {
 
 describe('flow batch budget and empty text', () => {
 
-    it('estimates a settling press at 5 s, a wait at its timeout, an open at 15 s and everything else at 1 s', () => {
-        expect(qaapDeviceBatchStepCostMs('press', { settle: true, timeoutMs: 4000 })).to.equal(5000);
+    it('estimates a settling press at 3 s, a wait at its timeout, an open at 15 s and everything else at 1 s', () => {
+        expect(qaapDeviceBatchStepCostMs('press', { settle: true, timeoutMs: 2000 })).to.equal(3000);
         expect(qaapDeviceBatchStepCostMs('press', {})).to.equal(1000);
         expect(qaapDeviceBatchStepCostMs('wait', { text: 'x', timeoutMs: 4000 })).to.equal(4000);
         expect(qaapDeviceBatchStepCostMs('open', { app: 'Settings' })).to.equal(15000);
@@ -418,10 +418,23 @@ describe('flow batch budget and empty text', () => {
         expect(QAAP_DEVICE_FLOW_BATCH_BUDGET_MS).to.equal(45000);
     });
 
-    it('closes a batch of settling taps at 9 steps (9 x 5 s = 45 s), not at 12', () => {
-        const steps: QaapDeviceFlowStep[] = Array.from({ length: 10 }, () => ({ op: 'tap', target: 'A' }));
+    it('fits up to 12 settling taps (12 x 3 s = 36 s <= 45 s) in a single batch', () => {
+        const steps: QaapDeviceFlowStep[] = Array.from({ length: 13 }, () => ({ op: 'tap', target: 'A' }));
         const batches = batchOf(buildQaapDeviceFlowPlan(flow(steps, { includeTree: false })));
-        expect(batches.map(batch => batch.length)).to.deep.equal([9, 1]);
+        expect(batches.map(batch => batch.length)).to.deep.equal([12, 1]);
+    });
+
+    it('accepts optional platform on flow and find requests', () => {
+        expect(parseQaapDeviceFlowRequest({ platform: 'ios', steps: [{ op: 'home' }] })).to.deep.equal({
+            platform: 'ios',
+            steps: [{ op: 'home' }]
+        });
+        expect(parseQaapDeviceFindRequest({ platform: 'android', query: 'Save' })).to.deep.equal({
+            platform: 'android',
+            query: 'Save',
+            limit: 40
+        });
+        expect(() => parseQaapDeviceFlowRequest({ platform: 'web', steps: [{ op: 'home' }] })).to.throw(QaapDeviceError, 'platform');
     });
 
     it('closes a batch of 15 s waits at 3 steps (3 x 15 s = 45 s)', () => {

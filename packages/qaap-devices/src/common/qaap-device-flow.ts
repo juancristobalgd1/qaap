@@ -31,7 +31,8 @@ import {
     QaapDeviceFlowOp,
     QaapDeviceFlowRequest,
     QaapDeviceFlowStep,
-    QaapDeviceFindRequest
+    QaapDeviceFindRequest,
+    QaapDevicePlatform
 } from './qaap-device-protocol';
 
 /** Largest number of agent steps accepted in one flow. */
@@ -49,7 +50,8 @@ export const QAAP_DEVICE_FLOW_BATCH_COMMANDS: readonly string[] = Object.freeze(
     'open', 'press', 'fill', 'type', 'keyboard', 'scroll', 'back', 'wait', 'is', 'snapshot', 'home'
 ]);
 
-const SETTLE_TIMEOUT_MS = 4000;
+const SETTLE_TIMEOUT_MS = 2000;
+const PLATFORM_VALUES: readonly QaapDevicePlatform[] = Object.freeze(['ios', 'android']);
 const DEFAULT_WAIT_TIMEOUT_MS = 4000;
 const DEFAULT_ASSERT_TIMEOUT_MS = 2500;
 const MIN_TIMEOUT_MS = 100;
@@ -450,12 +452,14 @@ function optionalEnum<T extends string>(object: Record<string, unknown>, field: 
     return value as T;
 }
 
-function targetFieldsOf(object: Record<string, unknown>): { hostId?: string; deviceId?: string } {
+function targetFieldsOf(object: Record<string, unknown>): { hostId?: string; deviceId?: string; platform?: QaapDevicePlatform } {
     const hostId = optionalString(object, 'hostId', QAAP_DEVICE_ID_MAX_LENGTH);
     const deviceId = optionalString(object, 'deviceId', QAAP_DEVICE_ID_MAX_LENGTH);
+    const platform = optionalEnum<QaapDevicePlatform>(object, 'platform', PLATFORM_VALUES);
     return {
         ...(hostId !== undefined ? { hostId } : {}),
-        ...(deviceId !== undefined ? { deviceId } : {})
+        ...(deviceId !== undefined ? { deviceId } : {}),
+        ...(platform !== undefined ? { platform } : {})
     };
 }
 
@@ -510,7 +514,7 @@ function copyDefined<K extends string, V>(key: K, value: V | undefined): Partial
  */
 export function parseQaapDeviceFlowRequest(body: unknown): QaapDeviceFlowRequest {
     const object = plainObject(body, 'flow request');
-    refuseUnknownKeys(object, ['hostId', 'deviceId', 'steps', 'settle', 'includeTree', 'screenshot'], 'flow request');
+    refuseUnknownKeys(object, ['hostId', 'deviceId', 'platform', 'steps', 'settle', 'includeTree', 'screenshot'], 'flow request');
     const steps = object.steps;
     if (!Array.isArray(steps) || steps.length < 1 || steps.length > QAAP_DEVICE_FLOW_MAX_STEPS) {
         throw invalid(`steps must have 1 to ${QAAP_DEVICE_FLOW_MAX_STEPS} items.`);
@@ -530,7 +534,7 @@ export function parseQaapDeviceFlowRequest(body: unknown): QaapDeviceFlowRequest
 /** Validates a `device_find` body. Unknown keys and out-of-range values are refused. */
 export function parseQaapDeviceFindRequest(body: unknown): QaapDeviceFindRequest {
     const object = plainObject(body, 'find request');
-    refuseUnknownKeys(object, ['hostId', 'deviceId', 'query', 'role', 'limit'], 'find request');
+    refuseUnknownKeys(object, ['hostId', 'deviceId', 'platform', 'query', 'role', 'limit'], 'find request');
     const role = optionalString(object, 'role', 64);
     if (role !== undefined && !ROLE_PATTERN.test(role)) {
         throw invalid('role must be one snapshot kind, such as "button" or "cell".');

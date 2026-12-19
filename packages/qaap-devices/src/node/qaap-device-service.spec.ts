@@ -15,7 +15,13 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import { QaapDevice, QaapDeviceCaller, QaapDeviceError, QaapDevicePlatformStatus } from '../common/qaap-device-protocol';
+import {
+    QAAP_DEVICE_PANEL_CONVERSATION_ID,
+    QaapDevice,
+    QaapDeviceCaller,
+    QaapDeviceError,
+    QaapDevicePlatformStatus
+} from '../common/qaap-device-protocol';
 import { QaapAgentDeviceCli } from './qaap-agent-device-cli';
 import { QaapAndroidEmulatorBackend } from './qaap-android-emulator-backend';
 import { QaapDeviceLedger, QaapDeviceLedgerEntry } from './qaap-device-ledger';
@@ -575,7 +581,7 @@ describe('QaapDeviceService device_flow and device_find', () => {
         expect(result.image).to.equal(undefined);
     });
 
-    it('stops at a failing step 2: ok false, a capture, and the tree from a fresh snapshot', async () => {
+    it('stops at a failing step 2: ok false, no screenshot by default, and the tree from a fresh snapshot', async () => {
         const { service, calls } = await openedService();
         Object.assign(service['cli'], {
             runBatchInternal: async () => ({
@@ -600,12 +606,98 @@ describe('QaapDeviceService device_flow and device_find', () => {
             steps: [{ op: 'tap', target: 'General' }, { op: 'assert', text: 'Gone' }, { op: 'type', text: 'x' }]
         });
         expect(result.ok).to.equal(false);
+        expect(result.deviceId).to.equal('USER-UDID');
         expect(result.completedSteps).to.equal(1);
         expect(result.steps.map(step => [step.index, step.ok])).to.deep.equal([[0, true], [1, false]]);
         expect(result.steps[1].error).to.equal('Timed out waiting for text="Gone".');
-        expect(result.image).to.deep.equal({ data: Buffer.from('image').toString('base64'), mimeType: 'image/png' });
+        expect(result.image).to.equal(undefined);
         expect(result.tree).to.have.length(2);
+        expect(calls).to.not.include('ios.screenshot USER-UDID png');
+
+        const withShot = await service.flow(CONVERSATION_A, {
+            deviceId: 'USER-UDID',
+            steps: [{ op: 'tap', target: 'General' }, { op: 'assert', text: 'Gone' }],
+            screenshot: true
+        });
+        expect(withShot.image).to.deep.equal({ data: Buffer.from('image').toString('base64'), mimeType: 'image/png' });
         expect(calls).to.include('ios.screenshot USER-UDID png');
+    });
+
+    it('auto-attaches device_flow to the open Device panel simulator in a single turn without rebooting', async () => {
+        const { service, calls } = serviceWith({ enabled: true, ios: { devices: [USER_BOOTED] } });
+        const panelCaller: QaapDeviceCaller = { kind: 'user', conversationId: QAAP_DEVICE_PANEL_CONVERSATION_ID };
+        expect(service.hasOpenSessions()).to.equal(false);
+        await service.open(panelCaller, { deviceId: 'USER-UDID' });
+        expect(service.hasOpenSessions()).to.equal(true);
+        calls.length = 0;
+
+        Object.assign(service['cli'], {
+            runBatchInternal: async () => ({
+                exitCode: 0,
+                stderr: '',
+                stdout: '',
+                json: {
+                    success: true,
+                    data: {
+                        results: [
+                            { step: 1, command: 'press', ok: true, data: { message: 'Tapped General' }, durationMs: 80 },
+                            { step: 2, command: 'snapshot', ok: true, data: { nodes: SNAPSHOT_NODES }, durationMs: 40 }
+                        ]
+                    }
+                }
+            })
+        });
+
+        const result = await service.flow(CONVERSATION_A, {
+            steps: [{ op: 'tap', target: 'General' }]
+        });
+        expect(result.ok).to.equal(true);
+        expect(result.deviceId).to.equal('USER-UDID');
+        expect(result.tree).to.have.length(2);
+        expect(result.image).to.equal(undefined);
+        expect(calls.some(call => call.startsWith('ios.boot'))).to.equal(false);
+    });
+
+    it('auto-opens a device when device_flow runs without an open session', async () => {
+        const { service } = serviceWith({ enabled: true, ios: { devices: [USER_BOOTED] } });
+        expect(service.hasOpenSessions()).to.equal(false);
+        Object.assign(service['cli'], {
+            runBatchInternal: async () => ({
+                exitCode: 0,
+                stderr: '',
+                stdout: '',
+                json: {
+                    success: true,
+                    data: {
+                        results: [
+                            { step: 1, command: 'open', ok: true, data: {}, durationMs: 500 },
+                            { step: 2, command: 'snapshot', ok: true, data: { nodes: SNAPSHOT_NODES }, durationMs: 40 }
+                        ]
+                    }
+                }
+            })
+        });
+
+        const result = await service.flow(CONVERSATION_A, {
+            platform: 'ios',
+            steps: [{ op: 'open', app: 'Settings' }]
+        });
+        expect(result.ok).to.equal(true);
+        expect(result.deviceId).to.equal('OWNED-UDID');
+        expect(service.hasOpenSessions()).to.equal(true);
+    });
+
+    it('lets device_find inspect the open Device panel simulator without calling device_open first', async () => {
+        const { service } = serviceWith({ enabled: true, ios: { devices: [USER_BOOTED] } });
+        const panelCaller: QaapDeviceCaller = { kind: 'user', conversationId: QAAP_DEVICE_PANEL_CONVERSATION_ID };
+        await service.open(panelCaller, { deviceId: 'USER-UDID' });
+        Object.assign(service['cli'], {
+            snapshotInternal: async () => ({ exitCode: 0, stderr: '', stdout: '', json: { success: true, data: { nodes: SNAPSHOT_NODES } } })
+        });
+
+        const result = await service.find(CONVERSATION_A, { query: 'General' });
+        expect(result.total).to.equal(1);
+        expect(result.lines).to.deep.equal(['@e9 [button] "General"']);
     });
 
     it('runs native steps through the panel input path and never calls agent-device for them', async () => {
@@ -766,13 +858,13 @@ describe('QaapDeviceService flow deadline, queue and warm-up', () => {
         expect(result.note).to.equal('screen tree unavailable');
     });
 
-    it('waits about 300 ms after a native tap when settle is on', async () => {
+    it('waits about 180 ms after a native tap when settle is on', async () => {
         const { service } = await openedService();
         Object.assign(service, { performInput: async () => undefined });
         const started = Date.now();
         const result = await service.flow(CONVERSATION_A, { deviceId: 'USER-UDID', steps: [{ op: 'tap', x: 0.5, y: 0.5 }], includeTree: false });
         expect(result.ok).to.equal(true);
-        expect(Date.now() - started).to.be.at.least(290);
+        expect(Date.now() - started).to.be.at.least(170);
     });
 
     it('opens the agent-device session inside the queue slot when find runs without one', async () => {
