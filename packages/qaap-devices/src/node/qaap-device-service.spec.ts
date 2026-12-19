@@ -975,4 +975,40 @@ describe('QaapDeviceService flow deadline, queue and warm-up', () => {
         expect(captured.frame?.mimeType).to.equal('image/png');
         expect(captured.frame?.data.equals(hostPng)).to.equal(true);
     });
+
+    it('lets the user stop a running device directly from the Device list even without an open session', async () => {
+        const state = { devices: [{ ...USER_BOOTED }] };
+        const { service, calls } = serviceWith({ enabled: true, ios: state });
+        const userCaller: QaapDeviceCaller = { kind: 'user', conversationId: QAAP_DEVICE_PANEL_CONVERSATION_ID };
+        await service.list(userCaller, {});
+
+        const stopped = await service.close(userCaller, { deviceId: 'USER-UDID', shutdown: true });
+        expect(stopped.shutDown).to.deep.equal(['USER-UDID']);
+        expect(calls).to.include('ios.shutdown USER-UDID');
+        expect(state.devices[0].booted).to.equal(false);
+    });
+
+    it('routes panel quick actions (appearance, textSize, openUrl, openSettings, back) to the device backend', async () => {
+        const { service } = serviceWith({ enabled: true, ios: { devices: [USER_BOOTED] } });
+        const userCaller: QaapDeviceCaller = { kind: 'user', conversationId: QAAP_DEVICE_PANEL_CONVERSATION_ID };
+        const actions: string[] = [];
+        Object.assign(service['ios'], {
+            setAppearance: async (_id: string, mode: string) => { actions.push(`appearance:${mode}`); },
+            stepTextSize: async (_id: string, dir: string) => { actions.push(`textSize:${dir}`); },
+            openUrl: async (_id: string, url: string) => { actions.push(`openUrl:${url}`); },
+            openSettings: async () => { actions.push('openSettings'); }
+        });
+
+        await service.open(userCaller, { deviceId: 'USER-UDID' });
+        await service.input({ deviceId: 'USER-UDID', kind: 'appearance', mode: 'toggle' });
+        await service.input({ deviceId: 'USER-UDID', kind: 'textSize', direction: 'increment' });
+        await service.input({ deviceId: 'USER-UDID', kind: 'openUrl', url: 'https://qaaq.dev' });
+        await service.input({ deviceId: 'USER-UDID', kind: 'openSettings' });
+        expect(actions).to.deep.equal([
+            'appearance:toggle',
+            'textSize:increment',
+            'openUrl:https://qaaq.dev',
+            'openSettings'
+        ]);
+    });
 });

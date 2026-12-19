@@ -296,6 +296,74 @@ export class QaapAndroidEmulatorBackend {
         await this.shell(serial, ['input keyevent KEYCODE_WAKEUP && input keyevent KEYCODE_HOME']);
     }
 
+    async back(serial: string): Promise<void> {
+        if (this.writePersistentInput(serial, 'input keyevent KEYCODE_BACK')) {
+            return;
+        }
+        await this.shell(serial, ['input', 'keyevent', 'KEYCODE_BACK']);
+    }
+
+    async pressKey(serial: string, key: 'enter' | 'backspace' | 'wake' | 'lock'): Promise<void> {
+        const keycode = key === 'enter'
+            ? 'KEYCODE_ENTER'
+            : key === 'backspace'
+                ? 'KEYCODE_DEL'
+                : key === 'wake'
+                    ? 'KEYCODE_WAKEUP'
+                    : 'KEYCODE_SLEEP';
+        if (this.writePersistentInput(serial, `input keyevent ${keycode}`)) {
+            return;
+        }
+        await this.shell(serial, ['input', 'keyevent', keycode]);
+    }
+
+    async typeText(serial: string, text: string, submit?: boolean): Promise<void> {
+        const encoded = encodeAndroidInputText(text);
+        if (encoded.length > 0) {
+            await this.shell(serial, ['input', 'text', encoded]);
+        }
+        if (submit) {
+            await this.pressKey(serial, 'enter');
+        }
+    }
+
+    async setAppearance(serial: string, mode: 'toggle' | 'light' | 'dark'): Promise<void> {
+        const sdk = this.requireSdk();
+        let next: 'yes' | 'no';
+        if (mode === 'toggle') {
+            const current = await this.runner.run(this.adbPath(sdk), ['-s', serial, 'shell', 'cmd', 'uimode', 'night'], { timeoutMs: ADB_TIMEOUT_MS });
+            next = /:\s*yes\b/i.test(String(current.stdout)) ? 'no' : 'yes';
+        } else {
+            next = mode === 'dark' ? 'yes' : 'no';
+        }
+        await this.shell(serial, ['cmd', 'uimode', 'night', next]);
+    }
+
+    async stepTextSize(serial: string, direction: 'increment' | 'decrement'): Promise<void> {
+        const sdk = this.requireSdk();
+        const current = await this.runner.run(this.adbPath(sdk), ['-s', serial, 'shell', 'settings', 'get', 'system', 'font_scale'], { timeoutMs: ADB_TIMEOUT_MS });
+        const parsed = Number.parseFloat(String(current.stdout).trim());
+        const base = Number.isFinite(parsed) && parsed > 0 ? parsed : 1.0;
+        const delta = direction === 'increment' ? 0.15 : -0.15;
+        const next = Math.max(0.85, Math.min(1.45, Math.round((base + delta) * 100) / 100));
+        await this.shell(serial, ['settings', 'put', 'system', 'font_scale', next.toFixed(2)]);
+    }
+
+    async rotate(serial: string): Promise<void> {
+        const sdk = this.requireSdk();
+        const current = await this.runner.run(this.adbPath(sdk), ['-s', serial, 'shell', 'settings', 'get', 'system', 'user_rotation'], { timeoutMs: ADB_TIMEOUT_MS });
+        const next = String(current.stdout).trim() === '1' ? '0' : '1';
+        await this.shell(serial, [`settings put system accelerometer_rotation 0 && settings put system user_rotation ${next}`]);
+    }
+
+    async openUrl(serial: string, url: string): Promise<void> {
+        await this.shell(serial, [`am start -a android.intent.action.VIEW -d ${shellSingleQuote(url)}`]);
+    }
+
+    async openSettings(serial: string): Promise<void> {
+        await this.shell(serial, ['am', 'start', '-a', 'android.settings.SETTINGS']);
+    }
+
     closeInputSession(serial: string): void {
         const child = this.inputShells.get(serial);
         if (!child) {
@@ -654,4 +722,14 @@ function firstLine(text: string): string {
 
 function delay(ms: number): Promise<void> {
     return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+/** Escapes text for `adb shell input text` (spaces become `%s`, shell metacharacters single-quoted). */
+function encodeAndroidInputText(text: string): string {
+    const cleaned = text.replace(/[\r\n\t]+/g, ' ').replace(/ /g, '%s');
+    return shellSingleQuote(cleaned);
+}
+
+function shellSingleQuote(value: string): string {
+    return `'${value.replace(/'/g, '\'\\\'\'')}'`;
 }

@@ -142,6 +142,45 @@ export class QaapIosSimulatorBackend {
         return image;
     }
 
+    /** Sets or toggles Light/Dark appearance on the simulator (`xcrun simctl ui <udid> appearance`). */
+    async setAppearance(udid: string, mode: 'toggle' | 'light' | 'dark'): Promise<void> {
+        let next: 'light' | 'dark';
+        if (mode === 'toggle') {
+            const current = await this.runner.run('xcrun', ['simctl', 'ui', udid, 'appearance'], { timeoutMs: SIMCTL_TIMEOUT_MS });
+            next = String(current.stdout).trim().toLowerCase() === 'dark' ? 'light' : 'dark';
+        } else {
+            next = mode;
+        }
+        const result = await this.runner.run('xcrun', ['simctl', 'ui', udid, 'appearance', next], { timeoutMs: SIMCTL_TIMEOUT_MS });
+        if (result.exitCode !== 0) {
+            throw new QaapDeviceError('failed', `Could not switch appearance: ${firstLine(result.stderr) || `exit ${result.exitCode}`}`);
+        }
+    }
+
+    /** Increments or decrements Dynamic Type size (`xcrun simctl ui <udid> content_size`). */
+    async stepTextSize(udid: string, direction: 'increment' | 'decrement'): Promise<void> {
+        const result = await this.runner.run('xcrun', ['simctl', 'ui', udid, 'content_size', direction], { timeoutMs: SIMCTL_TIMEOUT_MS });
+        if (result.exitCode !== 0) {
+            throw new QaapDeviceError('failed', `Could not adjust text size: ${firstLine(result.stderr) || `exit ${result.exitCode}`}`);
+        }
+    }
+
+    /** Opens a web URL or custom app deep link on the simulator (`xcrun simctl openurl`). */
+    async openUrl(udid: string, url: string): Promise<void> {
+        const result = await this.runner.run('xcrun', ['simctl', 'openurl', udid, url], { timeoutMs: SIMCTL_TIMEOUT_MS });
+        if (result.exitCode !== 0) {
+            throw new QaapDeviceError('failed', `Could not open URL: ${firstLine(result.stderr) || `exit ${result.exitCode}`}`);
+        }
+    }
+
+    /** Opens the iOS Settings app (`com.apple.Preferences`). */
+    async openSettings(udid: string): Promise<void> {
+        const result = await this.runner.run('xcrun', ['simctl', 'launch', udid, 'com.apple.Preferences'], { timeoutMs: SIMCTL_TIMEOUT_MS });
+        if (result.exitCode !== 0) {
+            throw new QaapDeviceError('failed', `Could not open Settings: ${firstLine(result.stderr) || `exit ${result.exitCode}`}`);
+        }
+    }
+
     /**
      * Shrinks an image so its longest edge is `maxEdge` px, as JPEG, with `sips` (macOS only). Without sips the
      * original image is returned unchanged.

@@ -338,8 +338,23 @@ export class QaapUserDeviceEndpoint implements BackendApplicationContribution {
         if (deviceId === undefined || !isSafeDeviceId(deviceId)) {
             throw new QaapDeviceError('invalid', 'deviceId is not a valid device id.');
         }
-        if (body.kind === 'home') {
-            return { deviceId, kind: 'home' };
+        if (body.kind === 'home' || body.kind === 'back' || body.kind === 'rotate' || body.kind === 'openSettings') {
+            return { deviceId, kind: body.kind };
+        }
+        if (body.kind === 'text' && typeof body.text === 'string' && body.text.length > 0 && body.text.length <= 1000) {
+            return { deviceId, kind: 'text', text: body.text, ...(body.submit === true ? { submit: true } : {}) };
+        }
+        if (body.kind === 'key' && (body.key === 'enter' || body.key === 'backspace' || body.key === 'wake' || body.key === 'lock')) {
+            return { deviceId, kind: 'key', key: body.key };
+        }
+        if (body.kind === 'appearance' && (body.mode === 'toggle' || body.mode === 'light' || body.mode === 'dark')) {
+            return { deviceId, kind: 'appearance', mode: body.mode };
+        }
+        if (body.kind === 'textSize' && (body.direction === 'increment' || body.direction === 'decrement')) {
+            return { deviceId, kind: 'textSize', direction: body.direction };
+        }
+        if (body.kind === 'openUrl' && typeof body.url === 'string' && isSafeDeviceUrl(body.url)) {
+            return { deviceId, kind: 'openUrl', url: body.url };
         }
         if (body.kind === 'tap' && typeof body.x === 'number' && typeof body.y === 'number') {
             return { deviceId, kind: 'tap', x: body.x, y: body.y };
@@ -358,8 +373,15 @@ export class QaapUserDeviceEndpoint implements BackendApplicationContribution {
             const durationMs = typeof body.durationMs === 'number' ? body.durationMs : undefined;
             return { deviceId, kind: 'swipe', x1: body.x1, y1: body.y1, x2: body.x2, y2: body.y2, ...(durationMs !== undefined ? { durationMs } : {}) };
         }
-        throw new QaapDeviceError('invalid', 'Input must be a tap {x,y}, touch {phase,x,y}, swipe {x1,y1,x2,y2} or home.');
+        throw new QaapDeviceError('invalid', 'Unsupported device input payload.');
     }
+}
+
+function isSafeDeviceUrl(value: string): boolean {
+    if (value.length === 0 || value.length > 2048 || /[\s\x00-\x1f\x7f]/.test(value)) {
+        return false;
+    }
+    return /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(value);
 }
 
 function headerValue(req: Request, name: string): string | undefined {
