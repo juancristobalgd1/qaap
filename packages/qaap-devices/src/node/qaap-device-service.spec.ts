@@ -26,7 +26,7 @@ import { QaapAgentDeviceCli } from './qaap-agent-device-cli';
 import { QaapAndroidEmulatorBackend } from './qaap-android-emulator-backend';
 import { QaapDeviceLedger, QaapDeviceLedgerEntry } from './qaap-device-ledger';
 import { QaapIosNativeSession } from './qaap-device-native-bridge';
-import { QaapDeviceService } from './qaap-device-service';
+import { QaapDeviceService, humanizeAgentDeviceError } from './qaap-device-service';
 import { QaapIosSimulatorBackend } from './qaap-ios-simulator-backend';
 
 /** Records every call made to a fake backend, so tests can assert what was (not) spawned. */
@@ -1139,5 +1139,13 @@ describe('QaapDeviceService flow deadline, queue and warm-up', () => {
         const wrongExt = await service.installApp({ deviceId: 'USER-UDID', path: '/tmp/app.apk' }).catch(e => e);
         expect(wrongExt).to.be.instanceOf(QaapDeviceError);
         expect((wrongExt as QaapDeviceError).code).to.equal('invalid');
+    });
+
+    it('humanizes raw agent-device CLI errors and strips internal log paths for the panel toast', () => {
+        const raw = 'Error (TEXT_INPUT_NOT_FOCUSED): No focused text input was available for typing. Next: Run snapshot to check the screen. Log: /Users/jc/.qaap/devices/runner.log';
+        expect(humanizeAgentDeviceError('type', raw)).to.equal('Tap a text field on the device before typing.');
+        const generic = 'Error (TIMEOUT): Something went wrong. Next: retry later. Log: /Users/jc/.qaap/log.txt';
+        expect(humanizeAgentDeviceError('tap', generic)).to.equal('Something went wrong.');
+        expect(humanizeAgentDeviceError('tap', generic)).to.not.include('/Users/');
     });
 });

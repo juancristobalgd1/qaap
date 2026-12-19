@@ -28,6 +28,7 @@ import {
     buildQaapDeviceFlowPlan,
     filterSnapshotNodes,
     listedSnapshotNodes,
+    normalizeSelectorTerms,
     parseQaapDeviceFindRequest,
     parseQaapDeviceFlowRequest,
     qaapDeviceBatchStepCostMs,
@@ -261,6 +262,29 @@ describe('buildQaapDeviceFlowPlan', () => {
     it('refuses a selector or target that spans lines', () => {
         expect(invalidMessage(() => buildQaapDeviceFlowPlan(flow([{ op: 'tap', selector: 'label="a"\nb' }])))).to.contain('one');
         expect(invalidMessage(() => buildQaapDeviceFlowPlan(flow([{ op: 'tap', target: 'a\rb' }])))).to.contain('one');
+    });
+
+    it('auto-quotes unquoted multi-word values in key=value selectors and filters noisy layout chrome from snapshots', () => {
+        expect(normalizeSelectorTerms('role=cell text=Añadir a pantalla de inicio')).to.equal('role=cell text="Añadir a pantalla de inicio"');
+        expect(normalizeSelectorTerms('text=Añadir a pantalla de inicio')).to.equal('text="Añadir a pantalla de inicio"');
+        expect(normalizeSelectorTerms('role=button text="Already quoted"')).to.equal('role=button text="Already quoted"');
+        expect(normalizeSelectorTerms('@e53')).to.equal('@e53');
+
+        const plan = buildQaapDeviceFlowPlan(flow([{ op: 'tap', selector: 'role=cell text=Añadir a pantalla de inicio' }], { includeTree: false }));
+        expect(plan[0].kind).to.equal('batch');
+        if (plan[0].kind === 'batch') {
+            expect(plan[0].steps[0].input.selector).to.equal('role=cell text="Añadir a pantalla de inicio"');
+        }
+
+        const listed = listedSnapshotNodes({
+            nodes: [
+                { ref: 'e1', kind: 'other', label: 'Padding-Left', hittable: true },
+                { ref: 'e2', kind: 'other', label: 'Barra de desplazamiento vertical, 1 página', hittable: true },
+                { ref: 'e3', kind: 'image', label: 'AdditionalDimmingOverlay', hittable: true },
+                { ref: 'e4', kind: 'cell', label: 'Añadir a pantalla de inicio', hittable: true }
+            ]
+        });
+        expect(listed.map(node => node.ref)).to.deep.equal(['e4']);
     });
 });
 

@@ -1425,7 +1425,7 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
             return this.cli.run(device, args, undefined);
         });
         if (result.exitCode !== 0) {
-            throw new QaapDeviceError('failed', `agent-device ${args[0]} failed: ${result.stderr || result.stdout}`.trim());
+            throw new QaapDeviceError('failed', humanizeAgentDeviceError(args[0] ?? 'action', result.stderr || result.stdout));
         }
     }
 
@@ -1980,6 +1980,33 @@ function deviceKey(device: Pick<QaapDevice, 'platform' | 'id'>): string {
 
 function sessionKey(conversationId: string, key: string): string {
     return `${conversationId}\u0000${key}`;
+}
+
+/** Turns raw `agent-device` CLI failures into a short, human-readable message with no internal log paths. */
+export function humanizeAgentDeviceError(command: string, raw: string): string {
+    const text = raw.trim();
+    if (/TEXT_INPUT_NOT_FOCUSED|No focused text input/i.test(text)) {
+        return 'Tap a text field on the device before typing.';
+    }
+    if (/SESSION_NOT_FOUND|NO_SESSION/i.test(text)) {
+        return 'The device session expired. Reopen the device and try again.';
+    }
+    if (/DEVICE_OFFLINE|NOT_BOOTED/i.test(text)) {
+        return 'The device is not responding. Try reopening it.';
+    }
+    if (/cannot dismiss this keyboard|UNSUPPORTED/i.test(text)) {
+        return 'This action is not supported on the current screen.';
+    }
+    const cleaned = text
+        .replace(/\s*Log:\s*\S+/gi, '')
+        .replace(/\s*Next:\s*[\s\S]*$/i, '')
+        .replace(/^Error\s*\([^)]+\):\s*/i, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+    if (!cleaned) {
+        return `Could not run ${command} on the device.`;
+    }
+    return cleaned.length > 160 ? `${cleaned.slice(0, 157)}…` : cleaned;
 }
 
 /** Fast sampled FNV-1a hash (~0.05 ms on a 10 MB framebuffer) to skip encoding idle Android frames. */
