@@ -15,11 +15,13 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import { ChildProcess } from 'child_process';
+import { EventEmitter } from 'events';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { QaapDeviceCommandRunner } from './qaap-device-command-runner';
-import { QaapDeviceNativeBridge, QaapNativeFrame, QaapNativeFrameDecoder } from './qaap-device-native-bridge';
+import { QaapDeviceNativeBridge, QaapIosNativeSession, QaapNativeFrame, QaapNativeFrameDecoder } from './qaap-device-native-bridge';
 
 function encodePacket(payload: Buffer, width: number, height: number): Buffer {
     const header = Buffer.alloc(16);
@@ -81,6 +83,25 @@ describe('QaapDeviceNativeBridge', () => {
         const linuxBridge = new QaapDeviceNativeBridge();
         Object.assign(linuxBridge, { platform: () => 'linux' });
         expect(linuxBridge.isSupported()).to.equal(false);
+    });
+
+    it('keeps the tail of the iOS helper stderr for diagnostics', () => {
+        const bridge = new QaapDeviceNativeBridge();
+        const child = Object.assign(new EventEmitter(), {
+            stdin: undefined,
+            stdout: new EventEmitter(),
+            stderr: new EventEmitter(),
+            killed: false,
+            exitCode: null,
+            kill: (): boolean => true
+        });
+        const session = (bridge as unknown as { wrapIosChild(c: ChildProcess): QaapIosNativeSession })
+            .wrapIosChild(child as unknown as ChildProcess);
+        child.stderr.emit('data', Buffer.from('Main display descriptor not found\n'));
+        expect(session.stderrTail()).to.equal('Main display descriptor not found');
+        child.stderr.emit('data', Buffer.alloc(5000, 'x'));
+        expect(session.stderrTail().length).to.be.at.most(2000);
+        expect(session.isAlive()).to.equal(true);
     });
 
     it('compiles cleanly on macOS and transcodes raw RGBA Android screencap frames to JPEG', async function (): Promise<void> {

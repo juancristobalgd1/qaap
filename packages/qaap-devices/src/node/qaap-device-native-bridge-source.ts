@@ -172,6 +172,12 @@ static id findDevice(NSString *devDir, NSString *udidStr) {
     return uuid ? devices[uuid] : nil;
 }
 
+/*
+ * A device can expose several SimScreen descriptors that answer framebufferSurface. Only some of them have a
+ * surface at any moment (the first one is nil on iOS 26), so a descriptor is accepted only when its surface is
+ * non-nil right now. Among those, the main display class (displayClass == 0, when the selector exists) wins;
+ * otherwise the largest surface wins. Returns nil while no descriptor has a surface, so callers keep polling.
+ */
 static id findDisplayDescriptor(id device) {
     id io = ((id (*)(id, SEL))objc_msgSend)(device, NSSelectorFromString(@"io"));
     if (!io) return nil;
@@ -179,15 +185,30 @@ static id findDisplayDescriptor(id device) {
     SEL descSel = NSSelectorFromString(@"descriptor");
     SEL fbSel = NSSelectorFromString(@"framebufferSurface");
     SEL dcSel = NSSelectorFromString(@"displayClass");
+    id bestMain = nil;
+    unsigned long long bestMainArea = 0;
+    id bestAny = nil;
+    unsigned long long bestAnyArea = 0;
     for (id port in ports) {
         id desc = ((id (*)(id, SEL))objc_msgSend)(port, descSel);
         if (!desc || ![desc respondsToSelector:fbSel]) continue;
-        unsigned short dc = [desc respondsToSelector:dcSel]
-            ? ((unsigned short (*)(id, SEL))objc_msgSend)(desc, dcSel)
-            : 0;
-        if (dc == 0) return desc;
+        id surface = ((id (*)(id, SEL))objc_msgSend)(desc, fbSel);
+        if (!surface) continue;
+        IOSurfaceRef ref = (__bridge IOSurfaceRef)surface;
+        unsigned long long area = (unsigned long long)IOSurfaceGetWidth(ref) * (unsigned long long)IOSurfaceGetHeight(ref);
+        if (area == 0) continue;
+        if (!bestAny || area > bestAnyArea) {
+            bestAny = desc;
+            bestAnyArea = area;
+        }
+        BOOL isMainClass = [desc respondsToSelector:dcSel]
+            && ((unsigned short (*)(id, SEL))objc_msgSend)(desc, dcSel) == 0;
+        if (isMainClass && (!bestMain || area > bestMainArea)) {
+            bestMain = desc;
+            bestMainArea = area;
+        }
     }
-    return nil;
+    return bestMain ?: bestAny;
 }
 
 static void sendHidMessage(id hid, dispatch_queue_t q, void *msg) {
@@ -218,13 +239,14 @@ static int runIosMode(NSString *udid, int fps, double maxEdge, double quality) {
         return 1;
     }
 
+    // A freshly booted device can take several seconds before its display has a surface: poll for ~5 s.
     id desc = nil;
-    for (int i = 0; i < 40 && !desc; i++) {
+    for (int i = 0; i < 125 && !desc; i++) {
         desc = findDisplayDescriptor(device);
-        if (!desc) usleep(50000);
+        if (!desc) usleep(40000);
     }
     if (!desc) {
-        fprintf(stderr, "Main display descriptor not found for %s\n", udid.UTF8String);
+        fprintf(stderr, "Main display descriptor with a framebuffer surface not found for %s after 5 s\n", udid.UTF8String);
         return 1;
     }
 
@@ -250,22 +272,38 @@ static int runIosMode(NSString *udid, int fps, double maxEdge, double quality) {
     // and wakes our encoder immediately on every dirty frame.
     NSUUID *surfaceCbId = [NSUUID UUID];
     NSUUID *damageCbId = [NSUUID UUID];
-    SEL regSurfSel = NSSelectorFromString(@"registerCallbackWithUUID:ioSurfacesChangeCallback:");
-    if ([desc respondsToSelector:regSurfSel]) {
-        void (^surfCb)(NSDictionary *) = ^(NSDictionary *surfaces) {
-            (void)surfaces;
-            atomic_store(&forceFrame, 1);
-        };
-        ((void (*)(id, SEL, id, id))objc_msgSend)(desc, regSurfSel, surfaceCbId, surfCb);
-    }
-    SEL regDmgSel = NSSelectorFromString(@"registerCallbackWithUUID:damageRectanglesCallback:");
-    if ([desc respondsToSelector:regDmgSel]) {
-        void (^dmgCb)(NSArray *) = ^(NSArray *rects) {
-            (void)rects;
-            atomic_store(&forceFrame, 1);
-        };
-        ((void (*)(id, SEL, id, id))objc_msgSend)(desc, regDmgSel, damageCbId, dmgCb);
-    }
+    __block id activeDesc = desc;
+    // Attach and detach are blocks so the main loop can move the callbacks to a new descriptor if the first one goes nil.
+    void (^attachDisplay)(id) = ^(id target) {
+        SEL regSurfSel = NSSelectorFromString(@"registerCallbackWithUUID:ioSurfacesChangeCallback:");
+        if ([target respondsToSelector:regSurfSel]) {
+            void (^surfCb)(NSDictionary *) = ^(NSDictionary *surfaces) {
+                (void)surfaces;
+                atomic_store(&forceFrame, 1);
+            };
+            ((void (*)(id, SEL, id, id))objc_msgSend)(target, regSurfSel, surfaceCbId, surfCb);
+        }
+        SEL regDmgSel = NSSelectorFromString(@"registerCallbackWithUUID:damageRectanglesCallback:");
+        if ([target respondsToSelector:regDmgSel]) {
+            void (^dmgCb)(NSArray *) = ^(NSArray *rects) {
+                (void)rects;
+                atomic_store(&forceFrame, 1);
+            };
+            ((void (*)(id, SEL, id, id))objc_msgSend)(target, regDmgSel, damageCbId, dmgCb);
+        }
+    };
+    void (^detachDisplay)(id) = ^(id target) {
+        if (!target) return;
+        SEL unregSurfSel = NSSelectorFromString(@"unregisterIOSurfacesChangeCallbackWithUUID:");
+        if ([target respondsToSelector:unregSurfSel]) {
+            ((void (*)(id, SEL, id))objc_msgSend)(target, unregSurfSel, surfaceCbId);
+        }
+        SEL unregDmgSel = NSSelectorFromString(@"unregisterDamageRectanglesCallbackWithUUID:");
+        if ([target respondsToSelector:unregDmgSel]) {
+            ((void (*)(id, SEL, id))objc_msgSend)(target, unregDmgSel, damageCbId);
+        }
+    };
+    attachDisplay(desc);
 
     // Stdin JSON command reader on background queue. Exiting cleanly on EOF guarantees zero orphans.
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
@@ -346,6 +384,9 @@ static int runIosMode(NSString *udid, int fps, double maxEdge, double quality) {
     BOOL haveSentAny = NO;
     useconds_t frameIntervalUs = (useconds_t)(1000000 / (fps > 0 ? fps : 30));
     int tickCount = 0;
+    BOOL noSurfaceExit = NO;
+    CFAbsoluteTime noSurfaceSince = 0;
+    CFAbsoluteTime lastRescan = 0;
 
     while (!atomic_load(&shouldExit)) {
         CFAbsoluteTime tickStart = CFAbsoluteTimeGetCurrent();
@@ -357,11 +398,37 @@ static int runIosMode(NSString *udid, int fps, double maxEdge, double quality) {
                 }
             }
             if (atomic_load(&paused)) {
+                noSurfaceSince = 0;
                 usleep(50000);
                 continue;
             }
-            id surfObj = ((id (*)(id, SEL))objc_msgSend)(desc, fbSel);
-            if (surfObj) {
+            id surfObj = ((id (*)(id, SEL))objc_msgSend)(activeDesc, fbSel);
+            if (!surfObj) {
+                // The descriptor went nil (seen on iOS 26 when the first SimScreen is a placeholder). After 1 s, look
+                // for a descriptor that has a surface now and move the callbacks to it. Give up after 10 s.
+                if (noSurfaceSince == 0) noSurfaceSince = tickStart;
+                double nilFor = tickStart - noSurfaceSince;
+                if (nilFor > 1.0 && tickStart - lastRescan >= 0.5) {
+                    lastRescan = tickStart;
+                    id fresh = findDisplayDescriptor(device);
+                    if (fresh && fresh != activeDesc) {
+                        fprintf(stderr, "Display descriptor changed for %s, re-registering callbacks\n", udid.UTF8String);
+                        detachDisplay(activeDesc);
+                        activeDesc = fresh;
+                        attachDisplay(activeDesc);
+                        lastSid = 0;
+                        lastSeed = 0;
+                        noSurfaceSince = 0;
+                        atomic_store(&forceFrame, 1);
+                    }
+                }
+                if (nilFor > 10.0) {
+                    fprintf(stderr, "No framebuffer surface for %s after 10 s, giving up\n", udid.UTF8String);
+                    noSurfaceExit = YES;
+                    break;
+                }
+            } else {
+                noSurfaceSince = 0;
                 IOSurfaceRef surface = (__bridge IOSurfaceRef)surfObj;
                 IOSurfaceID sid = IOSurfaceGetID(surface);
                 uint32_t seed = IOSurfaceGetSeed(surface);
@@ -394,16 +461,9 @@ static int runIosMode(NSString *udid, int fps, double maxEdge, double quality) {
         }
     }
 
-    SEL unregSurfSel = NSSelectorFromString(@"unregisterIOSurfacesChangeCallbackWithUUID:");
-    if ([desc respondsToSelector:unregSurfSel]) {
-        ((void (*)(id, SEL, id))objc_msgSend)(desc, unregSurfSel, surfaceCbId);
-    }
-    SEL unregDmgSel = NSSelectorFromString(@"unregisterDamageRectanglesCallbackWithUUID:");
-    if ([desc respondsToSelector:unregDmgSel]) {
-        ((void (*)(id, SEL, id))objc_msgSend)(desc, unregDmgSel, damageCbId);
-    }
+    detachDisplay(activeDesc);
     CGColorSpaceRelease(cs);
-    return 0;
+    return noSurfaceExit ? 1 : 0;
 }
 
 static int runAndroidJpegMode(double maxEdge, double quality) {

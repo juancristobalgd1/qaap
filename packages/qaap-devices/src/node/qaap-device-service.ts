@@ -64,6 +64,11 @@ import { terminateOwnedEmulatorsSync, terminateVerifiedEmulatorSync, withTimeout
 
 /** Longest edge an agent gets by default (tokens); the panel always gets full size. */
 export const QAAP_AGENT_SCREENSHOT_MAX_EDGE = 1000;
+/** A native iOS session that gives no frame within this time is killed; the simctl screenshot path takes over. */
+const NATIVE_FIRST_FRAME_TIMEOUT_MS = 4_000;
+/** After such a failure, the native bridge is not tried again for this device for a while. */
+const NATIVE_FAILURE_COOLDOWN_MS = 60_000;
+
 /** Fallback pause between iOS frames when the native IOSurface bridge is unavailable. */
 const IOS_FRAME_INTERVAL_MS = 120;
 /** Target interval between Android frames when raw screencap + native JPEG transcoding is active (~15 FPS). */
@@ -161,6 +166,12 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
     /** Persistent native macOS IOSurface + IndigoHID sessions per iOS device key. */
     protected readonly iosNativeSessions = new Map<string, QaapIosNativeSession>();
     protected readonly iosNativeStarting = new Map<string, Promise<QaapIosNativeSession | undefined>>();
+    /** Native sessions that have delivered at least one frame. */
+    protected readonly iosNativeFramed = new WeakSet<QaapIosNativeSession>();
+    /** Per device: no native bridge until this time, after a helper that gave no frame (the simctl path is used meanwhile). */
+    protected readonly iosNativeCooldownUntil = new Map<string, number>();
+    /** How long a started native session may stay silent before it is killed and the simctl path takes over. */
+    protected nativeFirstFrameTimeoutMs = NATIVE_FIRST_FRAME_TIMEOUT_MS;
     /** Persistent native macOS raw-RGBA->JPEG transcoders per Android device key. */
     protected readonly androidTranscoders = new Map<string, QaapAndroidNativeTranscoder>();
 
@@ -915,6 +926,9 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
         if (existing?.isAlive()) {
             return existing;
         }
+        if ((this.iosNativeCooldownUntil.get(key) ?? 0) > Date.now()) {
+            return undefined;
+        }
         const inFlight = this.iosNativeStarting.get(key);
         if (inFlight) {
             return inFlight;
@@ -926,6 +940,7 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
                 }
                 this.iosNativeSessions.set(key, session);
                 session.onFrame(nativeFrame => {
+                    this.iosNativeFramed.add(session);
                     const frame: QaapDeviceFrame = {
                         data: nativeFrame.data,
                         mimeType: 'image/jpeg',
@@ -945,8 +960,12 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
                     }
                 });
                 session.onExit(() => {
+                    // Still registered here means the helper died on its own (not closed by Qaaq).
                     if (this.iosNativeSessions.get(key) === session) {
                         this.iosNativeSessions.delete(key);
+                        if (!this.iosNativeFramed.has(session)) {
+                            this.failIosNativeSession(key, session, 'exited before it produced a frame');
+                        }
                     }
                     this.frameLoops.get(key)?.stopNativeWait?.();
                 });
@@ -964,6 +983,29 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
             });
         this.iosNativeStarting.set(key, promise);
         return promise;
+    }
+
+    /**
+     * Gives up on a native iOS session that did not deliver a frame: logs why (with the helper's stderr), starts the
+     * cooldown and kills it. The caller's frame loop then continues on the simctl screenshot path.
+     */
+    protected failIosNativeSession(key: string, session: QaapIosNativeSession, reason: string): void {
+        console.warn(`[qaap] Native iOS bridge ${reason}; using simctl screenshots for ${key}. Helper stderr: ${session.stderrTail() || '(empty)'}`);
+        this.iosNativeCooldownUntil.set(key, Date.now() + NATIVE_FAILURE_COOLDOWN_MS);
+        if (this.iosNativeSessions.get(key) === session) {
+            this.iosNativeSessions.delete(key);
+        }
+        session.close();
+    }
+
+    /** Kills a native session that has not produced a frame within the first-frame timeout after it was resumed. */
+    protected armIosFirstFrameWatchdog(key: string, session: QaapIosNativeSession): void {
+        const timer = setTimeout(() => {
+            if (!this.iosNativeFramed.has(session) && session.isAlive()) {
+                this.failIosNativeSession(key, session, `gave no frame within ${this.nativeFirstFrameTimeoutMs} ms`);
+            }
+        }, this.nativeFirstFrameTimeoutMs);
+        session.onExit(() => clearTimeout(timer));
     }
 
     protected async ensureAndroidTranscoder(key: string): Promise<QaapAndroidNativeTranscoder | undefined> {
@@ -994,6 +1036,7 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
                     const native = await this.ensureIosNativeSession(key, device);
                     if (native?.isAlive() && loop.listeners.size > 0) {
                         native.setPaused(false);
+                        this.armIosFirstFrameWatchdog(key, native);
                         await new Promise<void>(resolve => {
                             let done = false;
                             const finish = (): void => {
