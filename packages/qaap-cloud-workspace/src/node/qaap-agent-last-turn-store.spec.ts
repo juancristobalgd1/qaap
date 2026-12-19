@@ -53,6 +53,26 @@ describe('classifyAgentLastTurn', () => {
             .to.deep.equal({ outcome: 'failed', kind: 'auth', at: 1000, taskId: 't1' });
     });
 
+    it('a Codex usage limit reported as a bare JSON error event on exit 0 is a failed quota turn', () => {
+        const log = [
+            '{"type":"thread.started","thread_id":"t1"}',
+            '{"type":"turn.started"}',
+            '{"type":"error","message":"You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro) or try again at Dec 23rd, 2026 12:24 AM."}',
+        ].join('\n');
+        expect(classifyAgentLastTurn(task('completed', 0), log, 'codex'))
+            .to.deep.equal({ outcome: 'failed', kind: 'quota', at: 1000, taskId: 't1' });
+    });
+
+    it('a transient Codex JSON error event (reconnect) does not fail a clean turn', () => {
+        const log = [
+            '{"type":"turn.started"}',
+            '{"type":"error","message":"Reconnecting... 1/5 (stream disconnected before completion)"}',
+            '{"type":"item.completed","item":{"type":"agent_message","text":"Done: edited src/a.ts"}}',
+            '{"type":"turn.completed"}',
+        ].join('\n');
+        expect(classifyAgentLastTurn(task('completed', 0), log, 'codex')?.outcome).to.equal('ok');
+    });
+
     it('a stream-json is_error envelope on exit 0 is classified by its message', () => {
         const log = '{"type":"result","subtype":"error","is_error":true,"result":"HTTP 429: rate_limit_exceeded"}';
         expect(classifyAgentLastTurn(task('completed', 0), log, 'claude')?.kind).to.equal('rate_limit');

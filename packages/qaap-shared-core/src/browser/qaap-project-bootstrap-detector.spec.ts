@@ -283,6 +283,34 @@ describe('QaapProjectBootstrapDetector scaffold subfolders', () => {
         expect(descriptor?.expectedPort).to.equal(5173);
     });
 
+    it('takes the Vite config server.port over the framework default when the dev script pins no port', async () => {
+        const mock = new MockFileService();
+        mock.addDir('/ws');
+        mock.addFile('/ws/package.json', JSON.stringify({ name: 'vite-app', scripts: { dev: 'vite' }, devDependencies: { vite: '^6.0.0' } }));
+        mock.addFile('/ws/vite.config.js', 'export default { server: { port: 5199 } };');
+
+        const detector = new QaapProjectBootstrapDetector();
+        bindMockFileService(detector, mock);
+
+        const descriptor = await detector.detect(URI.fromFilePath('/ws'));
+        expect(descriptor?.kind).to.equal('node-vite');
+        expect(descriptor?.expectedPort).to.equal(5199);
+    });
+
+    it('keeps the port pinned by the dev script over a Vite config server.port', async () => {
+        const mock = new MockFileService();
+        mock.addDir('/ws');
+        mock.addFile('/ws/package.json', JSON.stringify({ name: 'vite-app', scripts: { dev: 'vite --port 6000' }, devDependencies: { vite: '^6.0.0' } }));
+        mock.addFile('/ws/vite.config.js', 'export default { server: { port: 5199 } };');
+
+        const detector = new QaapProjectBootstrapDetector();
+        bindMockFileService(detector, mock);
+
+        const descriptor = await detector.detect(URI.fromFilePath('/ws'));
+        expect(descriptor?.kind).to.equal('node-vite');
+        expect(descriptor?.expectedPort).to.equal(6000);
+    });
+
     it('still serves a child folder with index.html and no dev script as a static site', async () => {
         const mock = new MockFileService();
         mock.addDir('/ws');

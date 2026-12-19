@@ -8,6 +8,7 @@ import { expect } from 'chai';
 import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 import { createTranscriptLiveStatusElement, ensureTranscriptLiveStatusAtScrollerTail, formatTranscriptLiveStatusMeta, removeNestedTranscriptLiveStatusCopies, resolveTranscriptLiveStatusTokenCount, syncTranscriptLiveStatusElement, TRANSCRIPT_LIVE_STATUS_CLASS, TRANSCRIPT_LIVE_STATUS_LOGO_CLASS } from './qaap-transcript-live-status';
 import { QAAP_BRAND_LOGO_INDICATOR_CLASS } from '@theia/qaap-agents-ui/lib/common/qaap-agent-setup-phrases';
+import { beginTurnUserDecisionWait, resetTurnUserDecisionWait } from '@theia/qaap-shared-core/lib/common/qaap-turn-user-decision-wait';
 
 describe('qaap-transcript-live-status', () => {
     let disableJSDOM: (() => void) | undefined;
@@ -19,6 +20,25 @@ describe('qaap-transcript-live-status', () => {
     after(() => {
         disableJSDOM?.();
         disableJSDOM = undefined;
+    });
+
+    it('says the turn waits for the user, not the model, while a decision card is open', () => {
+        resetTurnUserDecisionWait();
+        const endWait = beginTurnUserDecisionWait();
+        try {
+            expect(formatTranscriptLiveStatusMeta({
+                elapsedMs: 181_000,
+                streamChars: 0,
+                activityTitle: 'Starting the agent',
+            })).to.equal('3m 1s · waiting for your choice');
+        } finally {
+            endWait();
+        }
+        expect(formatTranscriptLiveStatusMeta({
+            elapsedMs: 181_000,
+            streamChars: 0,
+            activityTitle: 'Starting the agent',
+        })).to.equal('3m 1s · no reply from the model yet');
     });
 
     it('puts token count beside elapsed time, preferring provider usage', () => {
