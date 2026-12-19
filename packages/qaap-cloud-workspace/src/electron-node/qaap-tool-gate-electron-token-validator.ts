@@ -10,6 +10,7 @@ import { QAAP_TOOL_GATE_API_PATH } from '@theia/qaap-shared-core/lib/common/qaap
 import { QAAP_AGENT_DELEGATION_API_PATH, QAAP_AGENT_DELEGATION_ROUTES } from '../common/qaap-agent-delegation-protocol';
 import { QAAP_AGENT_PREVIEW_API_PATH, QAAP_AGENT_PREVIEW_ROUTES } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
 import { QAAP_AGENT_USER_MCP_API_PATH, QAAP_AGENT_USER_MCP_ROUTES } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
+import { QAAP_AGENT_DEVICE_API_PATH, QAAP_AGENT_DEVICE_ROUTES } from '@theia/qaap-devices/lib/common/qaap-device-protocol';
 
 /**
  * The tool-gate routes, matched on the raw path (no normalization, so `..` or encoded segments never
@@ -26,6 +27,8 @@ const QAAP_TOOL_GATE_ELECTRON_ROUTES: ReadonlySet<string> = new Set([
     ...Object.values(QAAP_AGENT_PREVIEW_ROUTES).map(route => `${QAAP_AGENT_PREVIEW_API_PATH}${route}`),
     // The user's MCP tools (toolset `user`): same shim, authenticated by the task's `mcp`-scoped token.
     ...Object.values(QAAP_AGENT_USER_MCP_ROUTES).map(route => `${QAAP_AGENT_USER_MCP_API_PATH}${route}`),
+    // Agent device tools (toolset `device`): same shim, authenticated by the task's `device`-scoped token (404 while devices are off).
+    ...Object.values(QAAP_AGENT_DEVICE_ROUTES).map(route => `${QAAP_AGENT_DEVICE_API_PATH}${route}`),
 ]);
 
 /**

@@ -23,7 +23,7 @@ export function isQaapAgentToolsOnDemandEnabled(env: NodeJS.ProcessEnv | Record<
 }
 
 /** A group of MCP toolsets that is hot or cold together (`preview`, `preview-dive` and `preview-server` are `preview`). */
-export type QaapAgentToolCategory = 'preview' | 'office' | 'terminal' | 'automations' | 'delegate' | 'user' | 'secret';
+export type QaapAgentToolCategory = 'preview' | 'office' | 'terminal' | 'automations' | 'delegate' | 'user' | 'secret' | 'device';
 
 /** The category of a granted toolset. */
 export function qaapAgentToolCategoryOf(toolset: QaapAgentMcpToolset): QaapAgentToolCategory {
@@ -83,6 +83,9 @@ const OFFICE_INTENT = new RegExp([
     '\\b(?:documento|hoja\\s+de\\s+c[áa]lculo|presentaci[óo]n|diapositivas?)\\b',
 ].join('|'), 'i');
 
+/** Simulator / emulator wording: the device tools are hot (listed in full) on those turns; otherwise one catalog call away. */
+const DEVICE_INTENT = /\b(?:simulator|simulators|simulador(?:es)?|emulator|emulators|emulador(?:es)?|ios|iphone|ipad|android|xcode|avd|apk|ipa|deep\s*links?|device\s+panel)\b/i;
+
 const TERMINAL_INTENT = /\b(?:terminals?|terminales|repl|tmux|consola|integrated\s+terminal|ctrl\+c|stuck\s+process)\b/i;
 
 const PREVIEW_INTENT = new RegExp([
@@ -118,6 +121,9 @@ export class QaapAgentToolPlanner {
         if (this.wantsDelegate(signals)) {
             hot.push('delegate');
         }
+        if (this.wantsDevice(signals)) {
+            hot.push('device');
+        }
         return { hot, access: signals.nativeToolSearch ? 'tool-search' : 'catalog' };
     }
 
@@ -140,6 +146,10 @@ export class QaapAgentToolPlanner {
 
     protected wantsDelegate(signals: QaapAgentToolSignals): boolean {
         return signals.delegatedBefore === true || DELEGATE_INTENT.test(signals.userQuery ?? '');
+    }
+
+    protected wantsDevice(signals: QaapAgentToolSignals): boolean {
+        return DEVICE_INTENT.test(signals.userQuery ?? '');
     }
 }
 

@@ -1,0 +1,332 @@
+// *****************************************************************************
+// Copyright (C) 2026 Qaap and others.
+//
+// This program and the accompanying materials are made available under the
+// terms of the Eclipse Public License v. 2.0 which is available at
+// http://www.eclipse.org/legal/epl-2.0.
+//
+// This Source Code may also be made available under the following Secondary
+// Licenses when the conditions for such availability set forth in the Eclipse
+// Public License v. 2.0 are satisfied: GNU General Public License, version 2
+// with the GNU Classpath Exception which is available at
+// https://www.gnu.org/software/classpath/license.html.
+//
+// SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+// *****************************************************************************
+
+/**
+ * Contract shared by the Qaaq device service (node), the agent device tools (qaap-cloud-workspace endpoint + MCP
+ * shim) and the Work Hub Device panel (browser). Pure: no Node or DOM imports.
+ *
+ * Model: a device host (phase 1: only `local`, this machine) runs iOS Simulators (macOS + Xcode) and Android
+ * Emulators (Android SDK). A *session* binds one device to one conversation. Agents drive the device through
+ * `device_run` (agent-device run by the backend, pinned to the session's device) or, on harnesses without a
+ * sandbox, through the returned `command`. The user watches it live in the Device panel.
+ */
+
+export type QaapDevicePlatform = 'ios' | 'android';
+
+export const QAAP_DEVICE_LOCAL_HOST_ID = 'local';
+
+/** Longest `device_run` timeout, in ms. Larger requests are refused (never clamped); the MCP shim and the endpoint agree. */
+export const QAAP_DEVICE_RUN_MAX_TIMEOUT_MS = 300_000;
+/** Longest `device_open` wait the MCP shim gives: the worst-case boot (iOS 240 s, Android 300 s) plus a margin. */
+export const QAAP_DEVICE_OPEN_HTTP_TIMEOUT_MS = 330_000;
+
+/** Name prefix of the simulators / AVDs Qaaq creates and owns. Only these are ever reaped at startup. */
+export const QAAP_OWNED_DEVICE_NAME_PREFIX = 'Qaaq ';
+/** AVD names cannot contain spaces: owned AVDs use this prefix instead. */
+export const QAAP_OWNED_AVD_NAME_PREFIX = 'Qaaq_';
+
+export interface QaapDevice {
+    readonly hostId: string;
+    /** iOS: simulator UDID. Android: AVD name (stable across boots; the running serial is in `serial`). */
+    readonly id: string;
+    readonly platform: QaapDevicePlatform;
+    readonly name: string;
+    /** e.g. `iOS 26.2`, `Android 16 (API 36)`. */
+    readonly version?: string;
+    readonly booted: boolean;
+    /** Android only: `emulator-5554` when running. */
+    readonly serial?: string;
+    /** Created by Qaaq (name prefix): safe to shut down / reap. */
+    readonly ownedByQaaq: boolean;
+}
+
+export interface QaapDevicePlatformStatus {
+    readonly platform: QaapDevicePlatform;
+    readonly available: boolean;
+    /** Why it is unavailable (no Xcode, no Android SDK, not macOS…). */
+    readonly detail?: string;
+}
+
+export interface QaapDeviceHost {
+    readonly id: string;
+    readonly label: string;
+    readonly platforms: readonly QaapDevicePlatformStatus[];
+}
+
+export interface QaapDeviceSessionInfo {
+    readonly sessionId: string;
+    readonly conversationId: string;
+    readonly hostId: string;
+    readonly deviceId: string;
+    readonly platform: QaapDevicePlatform;
+    readonly name: string;
+    /** Qaaq booted it for this session: it is shut down when the last session on it closes. */
+    readonly bootedByQaaq: boolean;
+    readonly openedAt: number;
+}
+
+export interface QaapDeviceListRequest {
+    readonly hostId?: string;
+    /** Only `open` (no simctl/adb inventory): cheap enough for the panel to poll. `devices`/`hosts` come back empty. */
+    readonly sessionsOnly?: boolean;
+}
+
+export interface QaapDeviceListResponse {
+    readonly enabled: boolean;
+    readonly hosts: readonly QaapDeviceHost[];
+    readonly devices: readonly QaapDevice[];
+    /** Sessions of the calling conversation (agent) or of every conversation (user panel). */
+    readonly open: readonly QaapDeviceSessionInfo[];
+}
+
+export interface QaapDeviceOpenRequest {
+    readonly hostId?: string;
+    /** From `device_list`. Absent: reuse or create a Qaaq-owned device of `platform`. */
+    readonly deviceId?: string;
+    /** Needed without `deviceId` when both platforms are available. */
+    readonly platform?: QaapDevicePlatform;
+}
+
+export interface QaapDeviceOpenResponse {
+    readonly session: QaapDeviceSessionInfo;
+    readonly device: QaapDevice;
+    /**
+     * Full shell command (absolute, quoted) running agent-device pinned to this device and session, for harnesses
+     * whose shell can reach it. Absent when agent-device is unavailable. `device_run` is always the safe path.
+     */
+    readonly command?: string;
+    readonly warning?: string;
+}
+
+export interface QaapDeviceRunRequest {
+    readonly hostId?: string;
+    readonly deviceId?: string;
+    /** agent-device arguments WITHOUT the binary and WITHOUT device/session selectors, e.g. `['press', '@e3', '--settle']`. */
+    readonly args: readonly string[];
+    readonly timeoutMs?: number;
+}
+
+export interface QaapDeviceRunResponse {
+    readonly exitCode: number;
+    readonly stdout: string;
+    readonly stderr: string;
+    readonly truncated: boolean;
+}
+
+export interface QaapDeviceScreenshotRequest {
+    readonly hostId?: string;
+    readonly deviceId?: string;
+    /** Longest edge in px (agent default 1000; the panel asks for full size). */
+    readonly maxEdge?: number;
+}
+
+export interface QaapDeviceImage {
+    /** base64 */
+    readonly data: string;
+    readonly mimeType: 'image/png' | 'image/jpeg';
+}
+
+export interface QaapDeviceScreenshotResponse {
+    readonly deviceId: string;
+    readonly image: QaapDeviceImage;
+    /**
+     * Agent screenshots are kept (newest 200) so the transcript can show them for every harness: the id travels in
+     * the tool's text result, and the panel endpoint serves the image at {@link qaapDeviceScreenshotUrl}.
+     */
+    readonly screenshotId?: string;
+}
+
+/** Shape of a kept screenshot id (a UUID). */
+export const QAAP_DEVICE_SCREENSHOT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** Same-origin URL of a kept agent screenshot (served by the user device endpoint). */
+export function qaapDeviceScreenshotUrl(screenshotId: string): string {
+    return `${QAAP_USER_DEVICE_API_PATH}${QAAP_USER_DEVICE_ROUTES.screenshotFile}?id=${encodeURIComponent(screenshotId)}`;
+}
+
+export interface QaapDeviceCloseRequest {
+    readonly hostId?: string;
+    readonly deviceId?: string;
+    /** Also turn it off, even if Qaaq did not boot it (never for a device another conversation still uses). */
+    readonly shutdown?: boolean;
+}
+
+export interface QaapDeviceCloseResponse {
+    readonly closed: readonly string[];
+    readonly shutDown: readonly string[];
+}
+
+/** Panel input. Coordinates are normalized to the frame (0..1, origin top-left). */
+export type QaapDeviceInputRequest =
+    | { readonly deviceId: string; readonly kind: 'tap'; readonly x: number; readonly y: number }
+    | { readonly deviceId: string; readonly kind: 'home' };
+
+export type QaapDeviceErrorCode = 'disabled' | 'invalid' | 'not-found' | 'unavailable' | 'busy' | 'forbidden' | 'failed' | 'unauthorized';
+
+export interface QaapDeviceErrorBody {
+    readonly error: { readonly code: QaapDeviceErrorCode; readonly message: string };
+}
+
+export class QaapDeviceError extends Error {
+    constructor(readonly code: QaapDeviceErrorCode, message: string) {
+        super(message);
+        this.name = 'QaapDeviceError';
+    }
+}
+
+/** HTTP status for each error code. */
+export const QAAP_DEVICE_ERROR_STATUS: Readonly<Record<QaapDeviceErrorCode, number>> = Object.freeze({
+    disabled: 404,
+    invalid: 400,
+    'not-found': 404,
+    unavailable: 503,
+    busy: 409,
+    forbidden: 403,
+    failed: 500,
+    unauthorized: 401,
+});
+
+/** Agent side: called by the per-task MCP shim with the delegation token (scope `device`). */
+export const QAAP_AGENT_DEVICE_API_PATH = '/qaap/api/agent-device';
+/** User side: called by the Device panel (signed-in user, same-origin only). */
+export const QAAP_USER_DEVICE_API_PATH = '/qaap/api/user-device';
+
+export type QaapAgentDeviceOperation = 'list' | 'open' | 'run' | 'screenshot' | 'close';
+
+export const QAAP_AGENT_DEVICE_ROUTES: Readonly<Record<QaapAgentDeviceOperation, string>> = Object.freeze({
+    list: '/list',
+    open: '/open',
+    run: '/run',
+    screenshot: '/screenshot',
+    close: '/close',
+});
+
+/** MCP tool name per operation (toolset `device`). */
+export const QAAP_DEVICE_TOOL_NAMES: Readonly<Record<QaapAgentDeviceOperation, string>> = Object.freeze({
+    list: 'device_list',
+    open: 'device_open',
+    run: 'device_run',
+    screenshot: 'device_screenshot',
+    close: 'device_close',
+});
+
+/** User routes: GET config, GET list, GET stream?deviceId= (multipart/x-mixed-replace), POST open/close/input/screenshot. */
+export const QAAP_USER_DEVICE_ROUTES = Object.freeze({
+    config: '/config',
+    list: '/list',
+    open: '/open',
+    close: '/close',
+    input: '/input',
+    screenshot: '/screenshot',
+    stream: '/stream',
+    screenshotFile: '/screenshots',
+});
+
+export interface QaapDeviceConfigResponse {
+    readonly enabled: boolean;
+    readonly platforms: readonly QaapDevicePlatformStatus[];
+}
+
+/**
+ * DOM event (on `window`) that asks the Device panel to open: the transcript's device rows fire it, so a lower layer
+ * can open the panel without a DI dependency. Desktop Work Hub: right panel; narrow viewport: full screen.
+ */
+export const QAAP_DEVICE_OPEN_PANEL_EVENT = 'qaap-devices:open-panel';
+
+/** Conversation id used by the panel when the user opens a device by hand. */
+export const QAAP_DEVICE_PANEL_CONVERSATION_ID = 'qaaq-device-panel';
+
+/**
+ * Whether device support may run in this process. Desktop only, never on a hosted / tenant / public multi-tenant
+ * backend, never on Windows in phase 1. `QAAP_DEVICES=0` turns it off; nothing turns it on outside these rules.
+ * Callers pass the results of the qaap-adapters runtime probes so this stays a pure function.
+ */
+export function isQaapDevicesEnabled(input: {
+    readonly env: Readonly<Record<string, string | undefined>>;
+    readonly platform: string;
+    readonly desktopRuntime: boolean;
+    readonly hostedEnvironment: boolean;
+    readonly tenantBackend: boolean;
+    readonly publicMultiTenant: boolean;
+}): boolean {
+    const flag = input.env.QAAP_DEVICES?.trim().toLowerCase();
+    if (flag === '0' || flag === 'false' || flag === 'off') {
+        return false;
+    }
+    if (input.hostedEnvironment || input.tenantBackend || input.publicMultiTenant) {
+        return false;
+    }
+    if (input.platform === 'win32') {
+        return false;
+    }
+    return input.desktopRuntime;
+}
+
+/**
+ * agent-device flags an agent may not pass to `device_run`: they would escape the session's pinned device,
+ * session, state or daemon. Matched as `--flag` or `--flag=value`.
+ *
+ * Courtesy barrier only: the agent also receives the pinned command and has a shell, so this list is not a
+ * security boundary. The real boundary is the device service (ownership, pinned device, Qaaq-managed lifecycle).
+ */
+export const QAAP_AGENT_DEVICE_FORBIDDEN_FLAGS: readonly string[] = Object.freeze([
+    '--udid', '--serial', '--device', '--session', '--platform', '--config', '--state-dir',
+    '--daemon-base-url', '--daemon-auth-token', '--remote', '--remote-config', '--target', '--physical', '--os',
+    '--image-tag', '--device-mode', '--device-baseline', '--launch-console', '--save-script',
+    '--ios-simulator-device-set', '--session-lock',
+]);
+
+/** Flag name prefixes refused in `device_run` (any flag starting with one of them, e.g. `--provider-url`). */
+export const QAAP_AGENT_DEVICE_FORBIDDEN_FLAG_PREFIXES: readonly string[] = Object.freeze([
+    '--provider', '--lease',
+]);
+
+/**
+ * agent-device subcommands `device_run` refuses (lifecycle/connection is Qaaq's job). Courtesy barrier only, see
+ * `QAAP_AGENT_DEVICE_FORBIDDEN_FLAGS`.
+ */
+export const QAAP_AGENT_DEVICE_FORBIDDEN_COMMANDS: readonly string[] = Object.freeze([
+    'boot', 'connect', 'disconnect', 'auth', 'device', 'session', 'install-source', 'install-from-source',
+    'shutdown', 'daemon', 'plugins', 'batch', 'replay', 'test',
+]);
+
+/**
+ * Who is calling the device service. Agent calls come from the MCP token's task (never from the request body);
+ * user calls come from the signed-in Device panel.
+ */
+export interface QaapDeviceCaller {
+    readonly kind: 'agent' | 'user';
+    readonly conversationId: string;
+    /** Agent: the task's working directory. Relative path arguments of `device_run` resolve here and must stay inside it. */
+    readonly cwd?: string;
+    /** Agent: read-only turn (plan mode, delegated child): only list + screenshot are allowed. */
+    readonly readOnly?: boolean;
+}
+
+/** DI identifier of the node device service; bound by the qaap-devices backend module to `QaapDeviceService`. */
+export const QaapDeviceServiceApi = Symbol('QaapDeviceServiceApi');
+/** What qaap-cloud-workspace and the user endpoint need from the node device service (`QaapDeviceService`). */
+export interface QaapDeviceServiceApi {
+    isEnabled(): boolean;
+    config(): Promise<QaapDeviceConfigResponse>;
+    list(caller: QaapDeviceCaller, request: QaapDeviceListRequest): Promise<QaapDeviceListResponse>;
+    open(caller: QaapDeviceCaller, request: QaapDeviceOpenRequest): Promise<QaapDeviceOpenResponse>;
+    run(caller: QaapDeviceCaller, request: QaapDeviceRunRequest): Promise<QaapDeviceRunResponse>;
+    screenshot(caller: QaapDeviceCaller, request: QaapDeviceScreenshotRequest): Promise<QaapDeviceScreenshotResponse>;
+    close(caller: QaapDeviceCaller, request: QaapDeviceCloseRequest): Promise<QaapDeviceCloseResponse>;
+    /** Conversation archived/deleted: close all its sessions (shutting down what Qaaq booted). */
+    closeConversation(conversationId: string): Promise<void>;
+}

@@ -20,6 +20,7 @@ import * as automationsProtocol from '@theia/qaap-shared-core/lib/common/qaap-ag
 import * as previewProtocol from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
 import * as officeProtocol from '@theia/qaap-shared-core/lib/common/qaap-agent-office-protocol';
 import * as secretProtocol from '@theia/qaap-shared-core/lib/common/qaap-agent-secret-protocol';
+import * as deviceProtocol from '@theia/qaap-devices/lib/common/qaap-device-protocol';
 import * as terminalProtocol from '@theia/qaap-shared-core/lib/common/qaap-agent-terminal-protocol';
 import * as userProtocol from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
 import { importQaapDelegateShim, startQaapDelegateShim, type QaapShimMessage } from './test/qaap-delegate-mcp-client';
@@ -101,6 +102,20 @@ describe('qaap-delegate-mcp user MCP drift guard', () => {
         expect((shim.USER_MCP_NAME_PATTERN as RegExp).source).to.equal(userProtocol.QAAP_USER_MCP_EXPOSED_NAME_PATTERN.source);
         expect(shim.USER_MCP_NAME_MAX).to.equal(userProtocol.QAAP_USER_MCP_EXPOSED_NAME_MAX);
         expect(shim.USER_MCP_CALL_MAX_SEC).to.equal(userProtocol.QAAP_USER_MCP_ASK_TTL_SEC + userProtocol.QAAP_USER_MCP_CALL_TIMEOUT_MS / 1000);
+    });
+});
+
+describe('qaap-delegate-mcp device drift guard', () => {
+
+    it('duplicated device constants equal the device protocol', async () => {
+        const shim = await importQaapDelegateShim();
+        expect(shim.DEVICE_API_PATH).to.equal(deviceProtocol.QAAP_AGENT_DEVICE_API_PATH);
+        expect({ ...(shim.DEVICE_ROUTES as object) }).to.deep.equal({ ...deviceProtocol.QAAP_AGENT_DEVICE_ROUTES });
+        expect({ ...(shim.DEVICE_TOOLS as object) }).to.deep.equal(Object.fromEntries(
+            Object.entries(deviceProtocol.QAAP_DEVICE_TOOL_NAMES).map(([operation, tool]) => [tool, operation])
+        ));
+        expect(shim.DEVICE_OPEN_HTTP_TIMEOUT_MS).to.equal(deviceProtocol.QAAP_DEVICE_OPEN_HTTP_TIMEOUT_MS);
+        expect(shim.DEVICE_RUN_MAX_TIMEOUT_MS).to.equal(deviceProtocol.QAAP_DEVICE_RUN_MAX_TIMEOUT_MS);
     });
 });
 
@@ -398,8 +413,103 @@ describe('qaap-delegate-mcp over stdio', function (): void {
         }
     });
 
+    describe('device toolset', () => {
+        const DEVICE_TOOL_NAMES = ['device_list', 'device_open', 'device_run', 'device_screenshot', 'device_close'];
+
+        it('lists the five device tools only when the device toolset is granted', async () => {
+            const names = async (env: Record<string, string>): Promise<string[]> => {
+                const shim = startQaapDelegateShim(env);
+                try {
+                    return ((await shim.request('tools/list')).result.tools as QaapShimMessage[]).map(tool => tool.name);
+                } finally {
+                    await shim.close();
+                }
+            };
+            expect(await names({ QAAP_AGENT_MCP_TOOLSETS: 'terminal' })).to.not.include('device_run');
+            const listed = await names({ QAAP_AGENT_MCP_TOOLSETS: 'device' });
+            expect(listed).to.deep.equal(DEVICE_TOOL_NAMES);
+        });
+
+        it('forwards device_run to the run route with the token header, and answers its output as text', async () => {
+            handler = respondJson(200, { exitCode: 0, stdout: 'Launched com.example.app', stderr: '', truncated: false });
+            const shim = startQaapDelegateShim(configuredEnv({ QAAP_AGENT_MCP_TOOLSETS: 'device' }));
+            try {
+                const count = received.length;
+                const args = ['open', 'com.example.app', '--foreground'];
+                const reply = await shim.request('tools/call', { name: 'device_run', arguments: { args, timeoutMs: 5000 } });
+                expect(reply.result.isError).to.equal(undefined);
+                expect(reply.result.content[0].text).to.equal('exit code: 0\nLaunched com.example.app');
+                expect(received.length).to.equal(count + 1);
+                const request = received[received.length - 1];
+                expect(request.method).to.equal('POST');
+                expect(request.url).to.equal(`${deviceProtocol.QAAP_AGENT_DEVICE_API_PATH}${deviceProtocol.QAAP_AGENT_DEVICE_ROUTES.run}`);
+                expect(request.headers[protocol.QAAP_AGENT_DELEGATION_TOKEN_HEADER]).to.equal(TOKEN);
+                expect(request.body).to.deep.equal({ args, timeoutMs: 5000 });
+            } finally {
+                await shim.close();
+            }
+        });
+
+        it('answers a non-zero exit as a tool error with its stderr', async () => {
+            handler = respondJson(200, { exitCode: 1, stdout: '', stderr: 'no such element', truncated: false });
+            const shim = startQaapDelegateShim(configuredEnv({ QAAP_AGENT_MCP_TOOLSETS: 'device' }));
+            try {
+                const reply = await shim.request('tools/call', { name: 'device_run', arguments: { args: ['press', '@e9'] } });
+                expect(reply.result.isError).to.equal(true);
+                expect(reply.result.content[0].text).to.equal('exit code: 1\nstderr:\nno such element');
+            } finally {
+                await shim.close();
+            }
+        });
+
+        it('refuses a device_run timeout above 300 s without calling the device service', async () => {
+            handler = respondJson(200, { exitCode: 0, stdout: '', stderr: '', truncated: false });
+            const shim = startQaapDelegateShim(configuredEnv({ QAAP_AGENT_MCP_TOOLSETS: 'device' }));
+            try {
+                const count = received.length;
+                const reply = await shim.request('tools/call', { name: 'device_run', arguments: { args: ['snapshot'], timeoutMs: 300_001 } });
+                expect(reply.result.isError).to.equal(true);
+                expect(reply.result.content[0].text).to.contain('300000');
+                expect(received.length).to.equal(count);
+            } finally {
+                await shim.close();
+            }
+        });
+
+        it('answers device_screenshot as the device id text plus the image as MCP image content', async () => {
+            handler = respondJson(200, { deviceId: 'UDID-1', image: { data: 'iVBORw0KGgo=', mimeType: 'image/png' } });
+            const shim = startQaapDelegateShim(configuredEnv({ QAAP_AGENT_MCP_TOOLSETS: 'device' }));
+            try {
+                const reply = await shim.request('tools/call', { name: 'device_screenshot', arguments: {} });
+                expect(JSON.parse(reply.result.content[0].text)).to.deep.equal({ deviceId: 'UDID-1' });
+                expect(reply.result.content[1]).to.deep.equal({ type: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' });
+            } finally {
+                await shim.close();
+            }
+        });
+
+        it('refuses device tools without the device toolset, and shows a backend error code and message', async () => {
+            const refusing = startQaapDelegateShim(configuredEnv({ QAAP_AGENT_MCP_TOOLSETS: 'terminal' }));
+            try {
+                expect((await refusing.request('tools/call', { name: 'device_list', arguments: {} })).error.code).to.equal(-32602);
+            } finally {
+                await refusing.close();
+            }
+            handler = respondJson(409, { error: { code: 'busy', message: 'The device is busy.' } });
+            const shim = startQaapDelegateShim(configuredEnv({ QAAP_AGENT_MCP_TOOLSETS: 'device' }));
+            try {
+                const reply = await shim.request('tools/call', { name: 'device_open', arguments: {} });
+                expect(reply.result.isError).to.equal(true);
+                expect(reply.result.content[0].text).to.include('The device is busy.');
+                expect(reply.result.content[0].text).to.include('busy');
+            } finally {
+                await shim.close();
+            }
+        });
+    });
+
     describe('secret toolset', () => {
-        const REF = 'qsr_0123456789abcdef0123456789abcdef';
+const REF = 'qsr_0123456789abcdef0123456789abcdef';
 
         it('lists request_secret only when the secret toolset is granted, with a strict schema', async () => {
             const names = async (env: Record<string, string>): Promise<string[]> => {

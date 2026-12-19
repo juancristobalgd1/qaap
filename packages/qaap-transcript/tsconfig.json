@@ -46,6 +46,9 @@
       "path": "../qaap-agents-ui"
     },
     {
+      "path": "../qaap-devices"
+    },
+    {
       "path": "../qaap-diff-review"
     },
     {

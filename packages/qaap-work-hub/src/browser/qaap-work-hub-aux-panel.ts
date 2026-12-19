@@ -29,6 +29,7 @@ import {
 } from './qaap-work-hub-aux-pull-request-model';
 import { QaapWorkHubAuxPullRequestView, type QaapWorkHubAuxPullRequestWatchAction } from './qaap-work-hub-aux-pull-request-view';
 import type { QaapGithubPullRequestSummary } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
+import { getQaapWorkHubDeviceViewHost } from './qaap-work-hub-device-bridge';
 import { QAAP_WORK_HUB_NO_SIDE_CHAT_HOST, QaapWorkHubAuxSideChatView, type QaapWorkHubAuxSideChatHost } from './qaap-work-hub-aux-side-chat-view';
 import { createQaapWorkHubRightPanelGlyph } from './qaap-work-hub-right-panel-glyph';
 import type { QaapOfficeContextRequest } from '@theia/qaap-plugins/lib/common/qaap-office-apps';
@@ -129,6 +130,12 @@ function viewSpec(kind: QaapWorkHubAuxPanelViewKind): ViewSpec {
                 description: nls.localize('qaap/workHubAuxPanel/pullRequestDescription', 'Review the pull request for this branch.'),
                 icon: 'codicon-git-pull-request',
             };
+        case 'device':
+            return {
+                label: nls.localize('qaap/workHubAuxPanel/device', 'Device'),
+                description: nls.localize('qaap/workHubAuxPanel/deviceDescription', 'Watch and control an iOS Simulator or Android Emulator.'),
+                icon: 'codicon-device-mobile',
+            };
         case 'side-chat':
             return {
                 label: nls.localize('qaap/workHubAuxPanel/sideChat', 'Side chat'),
@@ -214,6 +221,8 @@ export class QaapWorkHubAuxPanel {
     protected readonly sideChatView: QaapWorkHubAuxSideChatView;
     /** The mounted applications of the open plugin tabs. */
     protected readonly pluginView: QaapWorkHubAuxPluginView;
+    /** The panel's own "Device" view: hosts the `@theia/qaap-devices` panel (see `qaap-work-hub-device-bridge.ts`). */
+    protected readonly deviceView: HTMLElement;
     protected readonly pluginsHost: QaapWorkHubAuxPluginsHost;
     protected readonly pluginApps = new Map<string, QaapWorkHubPluginApp>();
     /** The pane the launcher shows; the last one chosen in this session (Views by default). */
@@ -324,7 +333,10 @@ export class QaapWorkHubAuxPanel {
         this.surfaceSlot.className = 'qaap-work-hub-aux-panel-surface';
         this.emptyState = document.createElement('div');
         this.emptyState.className = 'qaap-work-hub-aux-panel-empty';
-        body.append(this.launcher, this.surfaceSlot, this.emptyState, this.pullRequestView.element, this.sideChatView.element, this.pluginView.element);
+        this.deviceView = document.createElement('div');
+        this.deviceView.className = 'qaap-work-hub-aux-device-view';
+        this.deviceView.hidden = true;
+        body.append(this.launcher, this.surfaceSlot, this.emptyState, this.pullRequestView.element, this.sideChatView.element, this.pluginView.element, this.deviceView);
         this.toDispose.push(this.pluginsHost.onDidChangeInstalled(() => { void this.refreshPlugins(); }));
         void this.refreshPlugins();
         this.toDispose.push(this.pullRequestView);
@@ -441,6 +453,30 @@ export class QaapWorkHubAuxPanel {
         this.restoredTabId = undefined;
         this.activateTab(this.model.openView('pull-request'));
         return true;
+    }
+
+    /** Opens (or focuses) the "Device" tab, e.g. when an agent opens a simulator. `false` outside this layout or when devices are off. */
+    openDevice(): boolean {
+        if (!isQaapWorkHubAuxPanelLayout() || !getQaapWorkHubDeviceViewHost()?.isEnabled()) {
+            return false;
+        }
+        this.reveal();
+        this.restoredTabId = undefined;
+        this.activateTab(this.model.openView('device'));
+        return true;
+    }
+
+    /** Mounts the device widget while the "Device" tab is shown in an open panel, unmounts it otherwise (both idempotent). */
+    protected syncDeviceView(show: boolean): void {
+        const host = getQaapWorkHubDeviceViewHost();
+        if (!host) {
+            return;
+        }
+        if (show) {
+            host.attach(this.deviceView);
+        } else {
+            host.detach(this.deviceView);
+        }
     }
 
     /** Leaves the specific pull request for the branch's one. */
@@ -586,6 +622,7 @@ export class QaapWorkHubAuxPanel {
     protected collapse(): void {
         this.pullRequestView.stop();
         this.sideChatView.hide();
+        this.syncDeviceView(false);
         this.element.hidden = true;
         document.body.classList.remove('qaap-mod-work-hub-aux-panel-open', 'qaap-mod-work-hub-aux-panel-maximized');
         this.syncToggleButtons();
@@ -700,12 +737,15 @@ export class QaapWorkHubAuxPanel {
         const showPullRequest = active?.kind === 'pull-request';
         const showSideChat = active?.kind === 'side-chat';
         const showPlugin = active?.kind === 'plugin';
+        const showDevice = active?.kind === 'device';
         this.launcher.hidden = !showLauncher;
+        this.deviceView.hidden = !showDevice;
         this.pullRequestView.element.hidden = !showPullRequest;
         this.sideChatView.element.hidden = !showSideChat;
         this.pluginView.element.hidden = !showPlugin;
-        this.surfaceSlot.hidden = showLauncher || showPullRequest || showSideChat || showPlugin || !this.dockedElement;
-        this.emptyState.hidden = showLauncher || showPullRequest || showSideChat || showPlugin || !!this.dockedElement;
+        this.surfaceSlot.hidden = showLauncher || showPullRequest || showSideChat || showPlugin || showDevice || !this.dockedElement;
+        this.emptyState.hidden = showLauncher || showPullRequest || showSideChat || showPlugin || showDevice || !!this.dockedElement;
+        this.syncDeviceView(showDevice && this.isOpen);
         if (showSideChat && this.isOpen) {
             this.sideChatView.show();
         } else {
@@ -894,10 +934,15 @@ export class QaapWorkHubAuxPanel {
         const surfacesEnabled = this.host.canShowSurfaces();
         const projectOpen = this.host.resolvePullRequestTarget() !== undefined;
         const sideChatOpen = this.host.sideChat?.resolveParent() !== undefined;
+        const devicesEnabled = getQaapWorkHubDeviceViewHost()?.isEnabled() === true;
         for (const kind of QAAP_WORK_HUB_AUX_PANEL_TAB_KINDS) {
+            if (kind === 'device' && !devicesEnabled) {
+                // Device support is desktop-only (Xcode / Android SDK): no tile at all elsewhere.
+                continue;
+            }
             const spec = viewSpec(kind);
             // Surfaces need an open task; the panel's own views need only a project, and a side chat a conversation.
-            const enabled = kind === 'pull-request' ? projectOpen : kind === 'side-chat' ? sideChatOpen : surfacesEnabled;
+            const enabled = kind === 'pull-request' ? projectOpen : kind === 'side-chat' ? sideChatOpen : kind === 'device' ? true : surfacesEnabled;
             // The whole row is the button: no separate "Open" pill.
             const row = document.createElement('button');
             row.type = 'button';

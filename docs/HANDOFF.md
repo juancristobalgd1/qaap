@@ -1,5 +1,33 @@
 # Handoff
 
+## 2026-12-19 — Sustitución 4: dispositivos iOS/Android (rama `t3/qaap-substitution-4-devices`)
+
+- Nuevo `@theia/qaap-devices`. Contiene el servicio de dispositivos (`simctl`, `adb`/`emulator` y `agent-device@0.22.0` empaquetado), el endpoint del panel (solo mismo origen, stream MJPEG por sondeo, ~2 fps en iOS) y el widget Device.
+- Herramientas MCP del agente: `device_list`, `device_open`, `device_run`, `device_screenshot` y `device_close`.
+  - `device_run` lanza agent-device desde el backend con el dispositivo fijado y valida los flags y las rutas, que deben quedar dentro del cwd.
+  - Siempre se ejecuta desde `~/.qaap/devices/workspace`, porque agent-device asigna los dispositivos por directorio de trabajo.
+  - Al arrancar se retira un `daemon.json` cuyo pid ya no vive.
+- Panel Device:
+  - Escritorio: vista «Device» en el panel derecho del Work Hub.
+  - IDE: área derecha de Theia.
+  - Móvil: capa a pantalla completa, con «Watch live» desde las capturas del transcript.
+- Seguridad y propiedad:
+  - Solo se activa en escritorio. Queda apagado si es hosted, tenant, multi-tenant público o win32; `QAAP_DEVICES=0` lo apaga y ninguna variable lo enciende.
+  - Nunca apaga un dispositivo que ya estaba encendido.
+  - Qaaq crea sus propios dispositivos («Qaaq iPhone», `Qaaq_Phone`).
+  - Al arrancar, el ledger (con `ownerPid` + hora de inicio) limpia solo los dispositivos de Qaaq cuyo dueño murió.
+- Verificado en vivo (instancia aislada en :39666, con OpenCode Big Pickle):
+  - iOS: instalar, abrir, tocar, capturar en el transcript y tocar desde el panel, a 1280x800 y a 390x844.
+  - Android: abrir Ajustes y capturar.
+  - Limpieza: archivar la conversación apaga el dispositivo; SIGTERM al backend apaga y mata el daemon y los emuladores; al reiniciar se limpian los huérfanos.
+- Pendiente:
+  - Hosts SSH.
+  - Stream más fluido (H.264/WebRTC).
+  - Swipe y texto desde el panel.
+  - Dispositivos físicos.
+  - E2E con Codex (sin cuota hasta el 23 dic) y con Claude Code (no usable en instancia aislada).
+  - Ver `doc/qaap-devices-plan.md` y `~/Documents/Qaap-pruebas-48fc3d8dc-Qrog30/sustitucion-4/informe.md`.
+
 ## 2026-12-18 — Sustitución 8: pulido de la auditoría de fricciones (rama `t3/qaap-substitution-8-audit-polish`)
 
 - Arreglado: objetivos táctiles de 44 px en móvil (Work Hub, transcript, composer, barra lateral, Review), toast de CLI que se pliega en chip sin posponer 7 días, grupos de herramientas que muestran el comando o archivo («Run ls -la», «Update plan»), conmutador «IDE | Agents» con texto en escritorio, Review sin «Approve & Commit» aunque el repo era el workspace (usaba `project.isCurrent` crudo; ahora `projectMatchesCurrentWorkspace`), y archivados huérfanos (proyecto quitado o sin tarjeta) en el picker: abrirlos restaura el proyecto por la fusión canónica, sin tarjetas duplicadas.

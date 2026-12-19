@@ -40,8 +40,18 @@ describe('QaapToolGateElectronTokenValidator', () => {
         expect(validator.allowRequest(request('POST', '/qaap/api/agent-preview/start/../../agent-tasks'))).to.equal(false);
     });
 
-    it('lets the user MCP shim reach its token-authenticated routes, not the user-session MCP API', () => {
+    it('lets the device shim reach its token-authenticated routes, not other paths under it', () => {
         const validator = new TestValidator();
+        expect(validator.allowRequest(request('POST', '/qaap/api/agent-device/list'))).to.equal(true);
+        expect(validator.allowRequest(request('POST', '/qaap/api/agent-device/run'))).to.equal(true);
+        expect(validator.allowRequest(request('POST', '/qaap/api/agent-device/screenshot'))).to.equal(true);
+        expect(validator.allowRequest(request('POST', '/qaap/api/agent-device/run/../../agent-tasks'))).to.equal(false);
+        expect(validator.allowRequest(request('POST', '/qaap/api/agent-device/other'))).to.equal(false);
+        expect(validator.allowRequest(request('POST', '/qaap/api/user-device/open'))).to.equal(false);
+    });
+
+    it('lets the user MCP shim reach its token-authenticated routes, not the user-session MCP API', () => {
+const validator = new TestValidator();
         expect(validator.allowRequest(request('GET', '/qaap/api/agent-mcp/user/tools'))).to.equal(true);
         expect(validator.allowRequest(request('POST', '/qaap/api/agent-mcp/user/call'))).to.equal(true);
         expect(validator.allowRequest(request('POST', '/qaap/api/agent-mcp/user/call/../../agent-tasks'))).to.equal(false);

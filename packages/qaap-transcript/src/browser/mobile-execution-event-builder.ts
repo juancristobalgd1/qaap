@@ -9,6 +9,7 @@
 // into the event-based timeline tree: narrative events with grouped tool
 // children. Extracted from qaap-execution-event-timeline.ts.
 
+import { formatQaapTranscriptDeviceToolDetail, parseQaapTranscriptDeviceToolOperation } from '../common/qaap-transcript-device-tool';
 import { nls } from '@theia/core/lib/common/nls';
 import type { QaapAgentMessageSegmentDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { extractToolArgFilePath, formatReadToolDetailFromArgs } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-list-metrics';
@@ -164,6 +165,16 @@ function describeMobileTool(segment: Extract<QaapAgentMessageSegmentDTO, { type:
     const name = segment.name.toLowerCase();
     const activityKind = classifyTranscriptToolActivityKind(segment.name);
 
+    const deviceOp = parseQaapTranscriptDeviceToolOperation(segment.name);
+    if (deviceOp) {
+        return {
+            // device_run prints agent-device's output: the terminal card shows it; the rest are plain rows.
+            kind: deviceOp === 'run' ? 'run' : 'other',
+            icon: 'codicon-device-mobile',
+            verb: nls.localize('qaap/transcript/deviceToolVerb', 'Device'),
+            narrative: nls.localize('qaap/transcript/deviceToolNarrative', "I'm using a simulator or emulator."),
+        };
+    }
     const previewOp = parseQaapTranscriptPreviewToolOperation(segment.name);
     if (previewOp) {
         return {
@@ -225,6 +236,10 @@ function matchesName(name: string, tokens: string[]): boolean {
 }
 
 function extractToolDetail(segment: Extract<QaapAgentMessageSegmentDTO, { type: 'tool' }>, kind: MobileEventKind): string {
+    const deviceOp = parseQaapTranscriptDeviceToolOperation(segment.name);
+    if (deviceOp) {
+        return formatQaapTranscriptDeviceToolDetail(deviceOp, segment.args);
+    }
     const previewOp = parseQaapTranscriptPreviewToolOperation(segment.name);
     if (previewOp) {
         return `preview_${previewOp}`;

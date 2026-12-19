@@ -18,7 +18,7 @@ export type QaapWorkHubAuxPanelSurfaceKind = 'preview' | 'changes' | 'files' | '
  * Views the panel renders itself, without an execution surface. Add a new one here, then give it a
  * label, icon and body in `qaap-work-hub-aux-panel.ts` and an entry in {@link QAAP_WORK_HUB_AUX_PANEL_TAB_KINDS}.
  */
-export type QaapWorkHubAuxPanelOwnViewKind = 'pull-request' | 'side-chat';
+export type QaapWorkHubAuxPanelOwnViewKind = 'pull-request' | 'side-chat' | 'device';
 
 /**
  * Views that can be open once per key: one tab for each plugin (the key is the plugin id, `name@marketplace`). They
@@ -46,6 +46,7 @@ export const QAAP_WORK_HUB_AUX_PANEL_TAB_KINDS: readonly (QaapWorkHubAuxPanelSur
     ...QAAP_WORK_HUB_AUX_PANEL_SURFACE_KINDS,
     'pull-request',
     'side-chat',
+    'device',
 ];
 
 /** `true` for the views that dock an execution surface (as opposed to the launcher and the panel's own views). */

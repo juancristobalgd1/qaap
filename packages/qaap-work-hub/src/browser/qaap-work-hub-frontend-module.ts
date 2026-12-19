@@ -12,6 +12,7 @@
 // Surface-only sheets are `?qaap-lazy` (own asset, attached when the surface first opens):
 // transcript timeline / conversation / transcript / markdown (ensureTranscriptSurfaceCss),
 // pull requests (ensurePullRequestsSurfaceCss) and diff review (QaapWidgetStylesheetContribution).
+import { QaapWorkHubDeviceContribution } from './qaap-work-hub-device-contribution';
 import '../../src/browser/style/mobile-workbench-base.css';
 import '../../src/browser/style/mobile-workbench-projects.css';
 import '../../src/browser/style/qaap-usage-dialog.css';
@@ -287,6 +288,8 @@ export default new ContainerModule((bind, _unbind, isBound, rebind, _unbindAsync
     bind(FrontendApplicationContribution).toService(MobileProjectsReadmeContribution);
     bind(MobileOneColumnShellContribution).toSelf().inSingletonScope();
     bind(FrontendApplicationContribution).toService(MobileOneColumnShellContribution);
+    bind(QaapWorkHubDeviceContribution).toSelf().inSingletonScope();
+    bind(FrontendApplicationContribution).toService(QaapWorkHubDeviceContribution);
     bind(QaapBuildFreshnessContribution).toSelf().inSingletonScope();
     bind(FrontendApplicationContribution).toService(QaapBuildFreshnessContribution);
     bind(QaapWindowTitleProjectContribution).toSelf().inSingletonScope();
