@@ -19,6 +19,7 @@ import { QaapDevice, QaapDeviceCaller, QaapDeviceError, QaapDevicePlatformStatus
 import { QaapAgentDeviceCli } from './qaap-agent-device-cli';
 import { QaapAndroidEmulatorBackend } from './qaap-android-emulator-backend';
 import { QaapDeviceLedger, QaapDeviceLedgerEntry } from './qaap-device-ledger';
+import { QaapIosNativeSession } from './qaap-device-native-bridge';
 import { QaapDeviceService } from './qaap-device-service';
 import { QaapIosSimulatorBackend } from './qaap-ios-simulator-backend';
 
@@ -376,5 +377,146 @@ describe('QaapDeviceService', () => {
             'home'
         ]);
         expect(calls.filter(call => call.startsWith('cli.run'))).to.deep.equal([]);
+    });
+
+    describe('native iOS bridge fallback', () => {
+
+        /** A native session that never emits frames; `exitAfterResumeMs` makes the helper die once the viewer attaches. */
+        function silentNativeSession(options: { exitAfterResumeMs?: number; stderr?: string; onClose?: () => void }): QaapIosNativeSession {
+            let alive = true;
+            const exitListeners: (() => void)[] = [];
+            const exit = (): void => {
+                if (!alive) {
+                    return;
+                }
+                alive = false;
+                for (const listener of exitListeners.splice(0)) {
+                    listener();
+                }
+            };
+            return {
+                onFrame: () => undefined,
+                onExit: listener => {
+                    if (alive) {
+                        exitListeners.push(listener);
+                    } else {
+                        listener();
+                    }
+                },
+                sendTap: () => true,
+                sendTouch: () => true,
+                sendSwipe: () => true,
+                sendHome: () => true,
+                requestFrame: () => true,
+                setPaused: (paused: boolean) => {
+                    if (!paused && options.exitAfterResumeMs !== undefined) {
+                        setTimeout(exit, options.exitAfterResumeMs);
+                    }
+                    return true;
+                },
+                isAlive: () => alive,
+                stderrTail: () => options.stderr ?? '',
+                close: () => {
+                    options.onClose?.();
+                    exit();
+                }
+            };
+        }
+
+        /** Captures console warnings for the duration of `run`. */
+        async function captureWarnings(run: () => Promise<void>): Promise<string[]> {
+            const warnings: string[] = [];
+            const originalWarn = console.warn;
+            console.warn = (...args: unknown[]): void => { warnings.push(args.map(String).join(' ')); };
+            try {
+                await run();
+            } finally {
+                console.warn = originalWarn;
+            }
+            return warnings;
+        }
+
+        /** Subscribes and resolves with the first frame delivered to the listener (a cached frame arrives synchronously). */
+        function firstFrame(service: QaapDeviceService, deviceId: string): Promise<unknown> {
+            return new Promise(resolve => {
+                const state: { finished: boolean; subscription?: { dispose(): void } } = { finished: false };
+                const finish = (frame: unknown): void => {
+                    if (state.finished) {
+                        return;
+                    }
+                    state.finished = true;
+                    resolve(frame);
+                    state.subscription?.dispose();
+                };
+                state.subscription = service.subscribeFrames(deviceId, finish);
+                if (state.finished) {
+                    state.subscription.dispose();
+                }
+            });
+        }
+
+        it('kills a native session that gives no frame in time and falls back to simctl screenshots', async function (): Promise<void> {
+            this.timeout(5_000);
+            const state = { devices: [USER_BOOTED] };
+            const { service, calls } = serviceWith({ enabled: true, ios: state });
+            let closed = false;
+            let opened = 0;
+            Object.assign(service, {
+                nativeFirstFrameTimeoutMs: 50,
+                nativeBridge: {
+                    isSupported: () => true,
+                    disposeAllSync: () => undefined,
+                    openIosSession: async () => {
+                        opened++;
+                        return silentNativeSession({ stderr: 'Main display descriptor not found', onClose: () => { closed = true; } });
+                    }
+                }
+            });
+            await service.list(CONVERSATION_A, {});
+            let frame: unknown;
+            const warnings = await captureWarnings(async () => {
+                frame = await firstFrame(service, 'USER-UDID');
+            });
+            expect(frame).to.not.equal(undefined);
+            expect(closed).to.equal(true);
+            expect(calls).to.include('ios.screenshot USER-UDID jpeg');
+            expect(warnings.join('\n')).to.contain('gave no frame within 50 ms');
+            expect(warnings.join('\n')).to.contain('Main display descriptor not found');
+            expect(opened).to.equal(1);
+        });
+
+        it('falls back without waiting for the timeout when the helper exits early, then skips the native bridge for a while', async function (): Promise<void> {
+            this.timeout(5_000);
+            const state = { devices: [USER_BOOTED] };
+            const { service, calls } = serviceWith({ enabled: true, ios: state });
+            let opened = 0;
+            Object.assign(service, {
+                nativeFirstFrameTimeoutMs: 60_000,
+                nativeBridge: {
+                    isSupported: () => true,
+                    disposeAllSync: () => undefined,
+                    openIosSession: async () => {
+                        opened++;
+                        return silentNativeSession({ exitAfterResumeMs: 10, stderr: 'SimulatorKit load failed' });
+                    }
+                }
+            });
+            await service.list(CONVERSATION_A, {});
+            const started = Date.now();
+            let warnings = await captureWarnings(async () => {
+                await firstFrame(service, 'USER-UDID');
+            });
+            expect(Date.now() - started).to.be.lessThan(3_000);
+            expect(calls).to.include('ios.screenshot USER-UDID jpeg');
+            expect(warnings.join('\n')).to.contain('exited before it produced a frame');
+            expect(warnings.join('\n')).to.contain('SimulatorKit load failed');
+
+            // Within the cooldown a second viewer goes straight to simctl without opening another helper.
+            warnings = await captureWarnings(async () => {
+                await firstFrame(service, 'USER-UDID');
+            });
+            expect(opened).to.equal(1);
+            expect(warnings).to.deep.equal([]);
+        });
     });
 });

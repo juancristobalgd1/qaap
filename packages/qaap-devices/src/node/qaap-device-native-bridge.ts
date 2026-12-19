@@ -28,6 +28,8 @@ const QAFR_HEADER_BYTES = 16;
 const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 const COMPILE_TIMEOUT_MS = 30_000;
 const TRANSCODE_TIMEOUT_MS = 5_000;
+/** How much of the iOS helper's stderr is kept for diagnostics when it fails to produce frames. */
+const STDERR_TAIL_CHARS = 2_000;
 
 export interface QaapNativeFrame {
     readonly data: Buffer;
@@ -45,6 +47,8 @@ export interface QaapIosNativeSession {
     requestFrame(): boolean;
     setPaused(paused: boolean): boolean;
     isAlive(): boolean;
+    /** Last stderr text of the helper process (bounded), for diagnostics when it gives no frames. */
+    stderrTail(): string;
     close(): void;
 }
 
@@ -296,7 +300,10 @@ export class QaapDeviceNativeBridge {
                 }
             });
         });
-        child.stderr?.on('data', () => undefined);
+        let stderrTail = '';
+        child.stderr?.on('data', (chunk: Buffer) => {
+            stderrTail = (stderrTail + chunk.toString('utf8')).slice(-STDERR_TAIL_CHARS);
+        });
         child.once('exit', notifyExit);
         child.once('error', notifyExit);
 
@@ -328,6 +335,7 @@ export class QaapDeviceNativeBridge {
             requestFrame: () => sendCommand({ op: 'frame' }),
             setPaused: paused => sendCommand({ op: paused ? 'pause' : 'resume' }),
             isAlive: () => alive,
+            stderrTail: () => stderrTail.trim(),
             close: () => {
                 notifyExit();
                 this.terminateChild(child);

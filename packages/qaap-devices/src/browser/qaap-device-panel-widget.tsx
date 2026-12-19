@@ -20,6 +20,7 @@ import { codicon, Message, ReactWidget } from '@theia/core/lib/browser';
 import { nls } from '@theia/core/lib/common/nls';
 import { QaapDeviceClient } from './qaap-device-client';
 import { QaapDeviceFrameGeometry } from '../common/qaap-device-frame-geometry';
+import { QaapDeviceFrameStartWatch } from '../common/qaap-device-frame-start-watch';
 import {
     QAAP_DEVICE_PANEL_CONVERSATION_ID,
     QaapDevice,
@@ -36,6 +37,8 @@ import {
 export const QAAP_DEVICE_SESSION_POLL_MS = 2000;
 /** While visible, a frame stream that failed or ended is opened again after this delay. */
 export const QAAP_DEVICE_FRAME_RETRY_MS = 1000;
+/** A live view that has no first frame this long after it was bound shows an error with a Retry action. */
+export const QAAP_DEVICE_FRAME_START_TIMEOUT_MS = 15_000;
 /** Pointer movement below this distance (px) counts as a tap on Android; above it sends a swipe. */
 const SWIPE_THRESHOLD_PX = 8;
 /** Minimum interval between live iOS touch-move messages (~60 Hz). */
@@ -90,6 +93,12 @@ export class QaapDevicePanelWidget extends ReactWidget {
     protected busy = false;
     protected frameElement: HTMLImageElement | undefined;
     protected frameLoaded = false;
+    /** True when the bound stream produced no first frame within `QAAP_DEVICE_FRAME_START_TIMEOUT_MS`. */
+    protected frameTimedOut = false;
+    protected readonly frameStartWatch = new QaapDeviceFrameStartWatch({
+        setTimeout: (callback, ms) => window.setTimeout(callback, ms),
+        clearTimeout: handle => window.clearTimeout(handle as number)
+    });
     protected activeStreamDeviceId: string | undefined;
     protected pollTimer: number | undefined;
     protected frameRetryTimer: number | undefined;
@@ -181,7 +190,7 @@ export class QaapDevicePanelWidget extends ReactWidget {
             return nls.localize('theia/qaap-devices/closingDevice', 'Closing {0}…', this.closingDeviceName);
         }
         const session = this.selectedSession();
-        if (session && !this.frameLoaded) {
+        if (session && !this.frameLoaded && !this.frameTimedOut) {
             return nls.localize('theia/qaap-devices/connectingDevice', 'Connecting to {0}…', session.name);
         }
         if (this.refreshing) {
@@ -299,7 +308,14 @@ export class QaapDevicePanelWidget extends ReactWidget {
                         onPointerCancel={this.onFramePointerCancel}
                         onWheel={this.onFrameWheel}
                     />
-                    {!this.frameLoaded ? (
+                    {this.frameTimedOut ? (
+                        <div className='qaap-device-frame-timeout' role='alert'>
+                            <span>{nls.localize('theia/qaap-devices/frameTimeout', 'The screen did not start. The device may still be booting.')}</span>
+                            <button type='button' className='qaap-device-button qaap-device-button-text' onClick={this.onRetryFrame}>
+                                {nls.localize('theia/qaap-devices/retry', 'Retry')}
+                            </button>
+                        </div>
+                    ) : !this.frameLoaded ? (
                         <div className='qaap-device-frame-loading' aria-hidden='true'>
                             <i className={`${codicon('loading')} codicon-modifier-spin`} />
                             <span>{nls.localize('theia/qaap-devices/startingScreen', 'Starting screen…')}</span>
@@ -440,10 +456,41 @@ export class QaapDevicePanelWidget extends ReactWidget {
     };
 
     protected readonly onFrameLoad = (): void => {
-        if (!this.frameLoaded) {
+        this.frameStartWatch.cancel();
+        if (!this.frameLoaded || this.frameTimedOut) {
             this.frameLoaded = true;
+            this.frameTimedOut = false;
             this.update();
         }
+    };
+
+    /** The first frame did not arrive in time: show the error state with a Retry action. */
+    protected readonly onFrameStartTimeout = (): void => {
+        if (this.frameLoaded) {
+            return;
+        }
+        this.frameTimedOut = true;
+        this.update();
+    };
+
+    /** Re-opens the selected device and binds its stream again. */
+    protected readonly onRetryFrame = (): void => {
+        const session = this.selectedSession();
+        if (!session) {
+            return;
+        }
+        this.frameTimedOut = false;
+        this.frameLoaded = false;
+        this.update();
+        void this.runAction(async () => {
+            try {
+                await this.client.open({ hostId: session.hostId, deviceId: session.deviceId });
+            } finally {
+                // Bind the stream again even when the open failed: the timer then reports the state again.
+                this.activeStreamDeviceId = undefined;
+                this.syncFrameSource();
+            }
+        });
     };
 
     /** The stream failed or the server ended it: open it again later, while the panel is visible. */
@@ -803,15 +850,19 @@ export class QaapDevicePanelWidget extends ReactWidget {
         if (this.activeStreamDeviceId !== session.deviceId || image.getAttribute('src') !== url) {
             this.activeStreamDeviceId = session.deviceId;
             this.frameLoaded = false;
+            this.frameTimedOut = false;
             image.setAttribute('src', url);
+            this.frameStartWatch.start(QAAP_DEVICE_FRAME_START_TIMEOUT_MS, this.onFrameStartTimeout);
             this.update();
         }
     }
 
     protected clearFrameSource(): void {
         this.cancelFrameRetry();
+        this.frameStartWatch.cancel();
         this.activeStreamDeviceId = undefined;
         this.frameLoaded = false;
+        this.frameTimedOut = false;
         this.frameElement?.removeAttribute('src');
     }
 
