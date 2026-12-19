@@ -224,7 +224,10 @@ describe('QaapAgentDeviceCli batch and snapshot', () => {
         const at = call.args.indexOf('batch');
         expect(call.args.slice(at, at + 6)).to.deep.equal(['batch', '--steps-file', call.args[at + 2], '--on-error', 'stop', '--json']);
         expect(call.maxBuffer).to.equal(8 * 1024 * 1024);
-        expect(call.stepsFile?.mode).to.equal(0o600);
+        if (process.platform !== 'win32') {
+            // POSIX permission bits only; Windows reports 0666 whatever was asked (devices are off there anyway).
+            expect(call.stepsFile?.mode).to.equal(0o600);
+        }
         expect(JSON.parse(call.stepsFile?.content ?? 'null')).to.deep.equal([{ command: 'wait', input: { text: 'Hi' } }]);
         const file = call.args[call.args.indexOf('--steps-file') + 1];
         expect(fs.existsSync(file)).to.equal(false);
