@@ -1,5 +1,14 @@
 # Handoff
 
+## 2026-12-19 — Dispositivos Dive: device_flow/device_find + plugin integrado «Qaaq Devices» (rama `t3/qaap-devices-plugin-dive`)
+
+- Informe: `~/Documents/Qaap-pruebas-48fc3d8dc-Qrog30/dispositivos-dive/informe.md` (diseño, medidas antes/después, E2E, revisión).
+- `device_flow`: varios pasos semánticos (open/tap/fill/type/key/swipe/scroll/back/home/wait/assert por etiqueta o texto) en una llamada; el servicio los traduce a `agent-device batch` (allowlist cerrada, `input` campo a campo, pasos en fichero 0600) y manda los pasos por coordenadas por el puente nativo (IndigoHID / adb persistente). Devuelve texto compacto + árbol AX; captura solo si falla o se pide. `device_find` filtra el árbol (~200 ms).
+- Medida (Ajustes → General → Información): 8 llamadas y 3 capturas → 1 llamada y 0 capturas; E2E con OpenCode: 23 s, `device_open` + un `device_flow`.
+- Plugin integrado `qaaq-devices@qaaq-builtin`, activado por defecto, desactivable en Plugins; `QaapDevicesEnablement` (qaap-devices) reenlazado en qaap-cloud-workspace a `isPluginEnabled`; corta endpoint del agente, panel y concesión del toolset `device` (`close` siempre permitido). Con `QAAP_PLUGINS` apagado: activo.
+- Arreglado de paso (#805): el stream MJPEG del panel escribía el frame en caché antes de las cabeceras multipart (panel atascado en «Starting screen…» al reconectar) y Chrome no pintaba el último frame de una pantalla quieta (se reenvía tras 120 ms).
+- Pendiente: probar Android en emulador real; fase 2 (toque semántico por IndigoHID, cliente SDK del daemon sin spawn, AX directo iOS); E2E con Claude Code / Codex (login / cuota hasta el 23 dic).
+
 ## 2026-12-19 — Sustitución 7c: pulido restante de escritorio frente a T3 Code (PR #804, rama `t3/qaap-substitution-7c-desktop-gaps`)
 
 - Informe: `~/Documents/Qaap-pruebas-48fc3d8dc-Qrog30/sustitucion-7c/informe.md`.

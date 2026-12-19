@@ -21,6 +21,8 @@ import * as express from '@theia/core/shared/express';
 import type { Application, Request, Response } from '@theia/core/shared/express';
 import { QaapGithubAuthGuard } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
 import {
+    QaapDeviceConfigResponse,
+    QaapDevicesEnablement,
     QAAP_DEVICE_ERROR_STATUS,
     QAAP_DEVICE_PANEL_CONVERSATION_ID,
     QAAP_USER_DEVICE_API_PATH,
@@ -37,8 +39,17 @@ import { QaapDeviceFrame, QaapDeviceService } from './qaap-device-service';
 const BODY_LIMIT = '64kb';
 const json = express.json;
 const FRAME_BOUNDARY = 'qaaqframe';
+/**
+ * Browsers paint a `multipart/x-mixed-replace` part only once the next part starts. The native iOS stream sends a frame
+ * only when the screen changes, so a still screen (or the last frame of an animation) would never be painted: the panel
+ * stayed on "Starting screen…". After this quiet time the last frame is written once more so it shows.
+ */
+export const QAAP_DEVICE_FRAME_REPEAT_MS = 120;
 const CONVERSATION_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
 const LOOPBACK_HOST_PATTERN = /^(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$/i;
+
+/** What the panel shows when the device plugin is off for the account. */
+const DISABLED_DETAIL = 'The Qaaq Devices plugin is turned off for this account.';
 
 /**
  * Routes the Device panel calls (signed-in user). Every route is same-origin only: a cross-site `Sec-Fetch-Site`, a
@@ -53,10 +64,14 @@ export class QaapUserDeviceEndpoint implements BackendApplicationContribution {
     @inject(QaapGithubAuthGuard)
     protected readonly auth: QaapGithubAuthGuard;
 
+    @inject(QaapDevicesEnablement)
+    protected readonly enablement: QaapDevicesEnablement;
+
     configure(app: Application): void {
         const base = QAAP_USER_DEVICE_API_PATH;
         app.get(`${base}${QAAP_USER_DEVICE_ROUTES.config}`, (req, res) => {
-            this.respond(req, res, () => this.devices.config());
+            // Not gated: the panel learns from `enabled:false` that the plugin is off for this account.
+            this.respond(req, res, () => this.configFor(req), false);
         });
         app.get(`${base}${QAAP_USER_DEVICE_ROUTES.list}`, (req, res) => {
             this.respond(req, res, () => this.devices.list(this.panelCaller(), {
@@ -81,6 +96,7 @@ export class QaapUserDeviceEndpoint implements BackendApplicationContribution {
             });
         });
         app.post(`${base}${QAAP_USER_DEVICE_ROUTES.close}`, json({ limit: BODY_LIMIT }), (req, res) => {
+            // Not gated on the plugin switch: a device left open must still be closed after the plugin is turned off.
             this.respond(req, res, () => {
                 const body = this.body(req);
                 return this.devices.close(this.callerFor(body), {
@@ -88,7 +104,7 @@ export class QaapUserDeviceEndpoint implements BackendApplicationContribution {
                     deviceId: optionalString(body, 'deviceId'),
                     shutdown: body.shutdown === true
                 });
-            });
+            }, false);
         });
         app.post(`${base}${QAAP_USER_DEVICE_ROUTES.screenshot}`, json({ limit: BODY_LIMIT }), (req, res) => {
             this.respond(req, res, () => {
@@ -108,8 +124,30 @@ export class QaapUserDeviceEndpoint implements BackendApplicationContribution {
         });
     }
 
-    /** Authentication and same-origin checks, then the operation. Errors become `{error:{code,message}}`. */
-    protected respond(req: Request, res: Response, operation: () => unknown | Promise<unknown>): void {
+    /** The panel config, with `enabled:false` (and no platform available) when the plugin is off for this account. */
+    protected async configFor(req: Request): Promise<QaapDeviceConfigResponse> {
+        const config = await this.devices.config();
+        if (await this.enabledFor(req)) {
+            return config;
+        }
+        return {
+            enabled: false,
+            platforms: config.platforms.map(platform => ({ ...platform, available: false, detail: DISABLED_DETAIL }))
+        };
+    }
+
+    /** Whether the device plugin is on for the signed-in account of this request. */
+    protected async enabledFor(req: Request): Promise<boolean> {
+        const context = this.auth.authenticate(req);
+        const owner = context.kind === 'unauthorized' ? undefined : context.userLogin;
+        return this.enablement.isEnabledFor(owner);
+    }
+
+    /**
+     * Authentication and same-origin checks, then the operation. Gated operations first check that the plugin is
+     * on for the account. Errors become `{error:{code,message}}`.
+     */
+    protected respond(req: Request, res: Response, operation: () => unknown | Promise<unknown>, gated = true): void {
         if (!this.allow(req, res)) {
             return;
         }
@@ -118,7 +156,12 @@ export class QaapUserDeviceEndpoint implements BackendApplicationContribution {
             return;
         }
         Promise.resolve()
-            .then(operation)
+            .then(async () => {
+                if (gated && !(await this.enabledFor(req))) {
+                    throw new QaapDeviceError('disabled', DISABLED_DETAIL);
+                }
+                return operation();
+            })
             .then(result => {
                 res.json(result);
             })
@@ -144,24 +187,66 @@ export class QaapUserDeviceEndpoint implements BackendApplicationContribution {
         if (!this.allow(req, res)) {
             return;
         }
+        this.enabledFor(req)
+            .then(enabled => {
+                if (enabled) {
+                    this.startStream(req, res);
+                } else {
+                    this.fail(res, new QaapDeviceError('disabled', DISABLED_DETAIL));
+                }
+            })
+            .catch(error => this.fail(res, error));
+    }
+
+    protected startStream(req: Request, res: Response): void {
         let subscription: Disposable;
+        let repeatTimer: ReturnType<typeof setTimeout> | undefined;
+        const clearRepeat = (): void => {
+            if (repeatTimer !== undefined) {
+                clearTimeout(repeatTimer);
+                repeatTimer = undefined;
+            }
+        };
+        const deviceId = queryString(req, 'deviceId') ?? '';
+        // Fail before any byte is sent (unknown device, plugin off), so the error keeps its JSON status.
         try {
-            const deviceId = queryString(req, 'deviceId') ?? '';
+            this.devices.checkStreamable(deviceId);
+        } catch (error) {
+            this.fail(res, error);
+            return;
+        }
+        // Headers first: subscribeFrames hands the cached frame to the listener synchronously, and a write before
+        // writeHead sent implicit headers without the multipart type, so the browser never showed a frame.
+        res.writeHead(200, {
+            'Content-Type': `multipart/x-mixed-replace; boundary=${FRAME_BOUNDARY}`,
+            'Cache-Control': 'no-store',
+            Connection: 'keep-alive'
+        });
+        try {
             // When the frame loop gives up (the device stopped answering) the stream ends, and the panel re-subscribes.
-            subscription = this.devices.subscribeFrames(deviceId, frame => this.writeFrame(res, frame), () => {
+            subscription = this.devices.subscribeFrames(deviceId, frame => {
+                clearRepeat();
+                const written = this.writeFrame(res, frame);
+                repeatTimer = setTimeout(() => {
+                    repeatTimer = undefined;
+                    void this.writeFrame(res, frame);
+                }, QAAP_DEVICE_FRAME_REPEAT_MS);
+                return written;
+            }, () => {
+                clearRepeat();
                 if (!res.writableEnded) {
                     res.end();
                 }
             });
         } catch (error) {
-            this.fail(res, error);
+            clearRepeat();
+            res.end();
+            console.warn('[qaap] Could not start the device frame stream:', error);
             return;
         }
-        res.on('close', () => subscription.dispose());
-        res.writeHead(200, {
-            'Content-Type': `multipart/x-mixed-replace; boundary=${FRAME_BOUNDARY}`,
-            'Cache-Control': 'no-store',
-            Connection: 'keep-alive'
+        res.on('close', () => {
+            clearRepeat();
+            subscription.dispose();
         });
     }
 

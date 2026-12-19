@@ -16,7 +16,7 @@
 
 import { BackendApplicationContribution } from '@theia/core/lib/node';
 import { ContainerModule } from '@theia/core/shared/inversify';
-import { QaapDeviceServiceApi } from '../common/qaap-device-protocol';
+import { QaapDevicesEnablement, QaapDeviceServiceApi } from '../common/qaap-device-protocol';
 import { QaapAgentDeviceCli } from './qaap-agent-device-cli';
 import { QaapAndroidEmulatorBackend } from './qaap-android-emulator-backend';
 import { QaapDeviceCommandRunner } from './qaap-device-command-runner';
@@ -26,7 +26,7 @@ import { QaapDeviceService } from './qaap-device-service';
 import { QaapIosSimulatorBackend } from './qaap-ios-simulator-backend';
 import { QaapUserDeviceEndpoint } from './qaap-user-device-endpoint';
 
-export default new ContainerModule(bind => {
+export default new ContainerModule((bind, _unbind, isBound) => {
     bind(QaapDeviceCommandRunner).toSelf().inSingletonScope();
     bind(QaapDeviceNativeBridge).toSelf().inSingletonScope();
     bind(QaapIosSimulatorBackend).toSelf().inSingletonScope();
@@ -37,6 +37,12 @@ export default new ContainerModule(bind => {
     bind(QaapDeviceService).toSelf().inSingletonScope();
     bind(QaapDeviceServiceApi).toService(QaapDeviceService);
     bind(BackendApplicationContribution).toService(QaapDeviceService);
+
+    // The default: on for everyone. The cloud workspace rebinds it to the per-account plugin state. Bound only when
+    // nothing else has bound it yet: the cloud workspace module may load first, and then it binds the override itself.
+    if (!isBound(QaapDevicesEnablement)) {
+        bind(QaapDevicesEnablement).toConstantValue({ isEnabledFor: async (): Promise<boolean> => true });
+    }
 
     bind(QaapUserDeviceEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapUserDeviceEndpoint);

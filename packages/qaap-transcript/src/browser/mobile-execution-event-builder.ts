@@ -168,8 +168,8 @@ function describeMobileTool(segment: Extract<QaapAgentMessageSegmentDTO, { type:
     const deviceOp = parseQaapTranscriptDeviceToolOperation(segment.name);
     if (deviceOp) {
         return {
-            // device_run prints agent-device's output: the terminal card shows it; the rest are plain rows.
-            kind: deviceOp === 'run' ? 'run' : 'other',
+            // device_run, device_flow and device_find print agent-device's output: the terminal card shows it; the rest are plain rows.
+            kind: deviceOp === 'run' || deviceOp === 'flow' || deviceOp === 'find' ? 'run' : 'other',
             icon: 'codicon-device-mobile',
             verb: nls.localize('qaap/transcript/deviceToolVerb', 'Device'),
             narrative: nls.localize('qaap/transcript/deviceToolNarrative', "I'm using a simulator or emulator."),

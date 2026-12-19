@@ -19,13 +19,10 @@ import {
     QaapPluginSource,
 } from '../common/qaap-plugin-manifest';
 import { QaapPluginComponentDetails, QaapPluginDetailsDTO, QaapPluginError, QAAP_PLUGIN_ID_SEPARATOR } from '../common/qaap-plugin-types';
-import {
-    isQaapBuiltinBrowserDriverPluginId,
-    QAAP_BUILTIN_BROWSER_DRIVER_PLUGIN_IDS,
-    QAAP_BUILTIN_MARKETPLACE,
-} from '../common/qaap-browser-plugin';
+import { QAAP_BUILTIN_MARKETPLACE } from '../common/qaap-browser-plugin';
+import { isQaapBuiltinPluginId, qaapBuiltinExclusiveSiblingIds } from '../common/qaap-builtin-plugins';
 import { isQaapOfficeAppName, QAAP_OFFICE_MARKETPLACE, QAAP_OFFICE_VIEWER_ID } from '../common/qaap-office-apps';
-import { browserPluginInstalledRecord } from './qaap-browser-plugin';
+import { builtinPluginInstalledRecord } from './qaap-builtin-plugins';
 import { officeAppInstalledRecord, renderOfficeApp } from './qaap-office-apps';
 import { QaapPluginCatalogService } from './qaap-plugin-catalog-service';
 import { QaapPluginComponents } from './qaap-plugin-components';
@@ -239,13 +236,10 @@ export class QaapPluginInstaller {
             const current = this.requireInstalled(owner, id);
             const updated: QaapInstalledPluginRecord = { ...current, enabled };
             this.store.putInstalled(updated);
-            if (enabled && isQaapBuiltinBrowserDriverPluginId(id)) {
-                // Only one built-in browser driver is active at a time so enabling one cleanly
-                // switches off sibling drivers (both can still be disabled individually).
-                for (const siblingId of QAAP_BUILTIN_BROWSER_DRIVER_PLUGIN_IDS) {
-                    if (siblingId === id) {
-                        continue;
-                    }
+            if (enabled) {
+                // Built-ins of one exclusive group (the browser drivers) switch each other off, so only one driver is
+                // active at a time; each can still be disabled individually. Independent built-ins are never touched.
+                for (const siblingId of qaapBuiltinExclusiveSiblingIds(id)) {
                     const sibling = this.getInstalled(owner, siblingId);
                     if (sibling && sibling.enabled) {
                         this.store.putInstalled({ ...sibling, enabled: false });
@@ -278,8 +272,8 @@ export class QaapPluginInstaller {
 
     protected getInstalled(owner: string, id: string): QaapInstalledPluginRecord | undefined {
         const record = this.store.getInstalled(owner, id);
-        if (isQaapBuiltinBrowserDriverPluginId(id)) {
-            return browserPluginInstalledRecord(owner, id, record);
+        if (isQaapBuiltinPluginId(id)) {
+            return builtinPluginInstalledRecord(owner, id, record);
         }
         return id.endsWith(`@${QAAP_OFFICE_MARKETPLACE}`) ? officeAppInstalledRecord(owner, id, record) : record;
     }

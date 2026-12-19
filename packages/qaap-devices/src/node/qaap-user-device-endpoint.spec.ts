@@ -19,7 +19,7 @@ import * as express from '@theia/core/shared/express';
 import * as http from 'http';
 import { AddressInfo } from 'net';
 import { QAAP_USER_DEVICE_API_PATH } from '../common/qaap-device-protocol';
-import { QaapUserDeviceEndpoint } from './qaap-user-device-endpoint';
+import { QaapUserDeviceEndpoint, QAAP_DEVICE_FRAME_REPEAT_MS } from './qaap-user-device-endpoint';
 import type { QaapGithubAuthGuard } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
 import type { QaapDeviceService } from './qaap-device-service';
 
@@ -33,16 +33,21 @@ describe('QaapUserDeviceEndpoint', () => {
     let server: http.Server;
     let port: number;
 
-    async function startWith(signedIn: boolean): Promise<void> {
+    async function startWith(signedIn: boolean, pluginOn = true): Promise<void> {
         const endpoint = new QaapUserDeviceEndpoint();
         const auth = { authenticate: () => (signedIn ? { kind: 'user' } : { kind: 'unauthorized' }) };
         const devices = {
             config: async () => ({ enabled: false, platforms: [] }),
             list: async () => ({ enabled: true, hosts: [], devices: [], open: [] }),
             open: async () => ({ session: {}, device: {} }),
+            close: async () => ({ closed: [] }),
             input: async () => undefined
         };
-        Object.assign(endpoint, { auth: auth as unknown as QaapGithubAuthGuard, devices: devices as unknown as QaapDeviceService });
+        Object.assign(endpoint, {
+            auth: auth as unknown as QaapGithubAuthGuard,
+            devices: devices as unknown as QaapDeviceService,
+            enablement: { isEnabledFor: async (): Promise<boolean> => pluginOn }
+        });
         const app = express();
         endpoint.configure(app);
         server = http.createServer(app);
@@ -78,6 +83,22 @@ describe('QaapUserDeviceEndpoint', () => {
         if (server) {
             await new Promise<void>(resolve => server.close(() => resolve()));
         }
+    });
+
+    it('reports enabled:false in config, and refuses list with "disabled", when the plugin is off for the account', async () => {
+        await startWith(true, false);
+        const config = await request('GET', '/config');
+        expect(config.status).to.equal(200);
+        expect((config.body as { enabled: boolean }).enabled).to.equal(false);
+        const list = await request('GET', '/list');
+        expect(list.status).to.equal(404);
+        expect((list.body as { error: { code: string } }).error.code).to.equal('disabled');
+    });
+
+    it('lets close through when the plugin is off for the account, so a device left open can be closed', async () => {
+        await startWith(true, false);
+        const response = await request('POST', '/close', { 'content-type': 'application/json' }, '{}');
+        expect(response.status).to.equal(200);
     });
 
     it('serves config to a same-origin signed-in request', async () => {
@@ -154,5 +175,54 @@ describe('QaapUserDeviceEndpoint', () => {
             JSON.stringify({ deviceId: 'U1', kind: 'touch', phase: 'bogus', x: 0.5, y: 0.5 })
         );
         expect(badPhase.status).to.equal(400);
+    });
+});
+
+describe('QaapUserDeviceEndpoint frame stream', () => {
+
+    it('writes the last frame once more after a quiet time, so the browser paints a still screen', async () => {
+        const endpoint = new QaapUserDeviceEndpoint();
+        let emit: ((frame: { data: Buffer; mimeType: string }) => unknown) | undefined;
+        let disposed = false;
+        Object.assign(endpoint, {
+            devices: {
+                checkStreamable: () => undefined,
+                subscribeFrames: (_id: string, listener: (frame: { data: Buffer; mimeType: string }) => unknown) => {
+                    emit = listener;
+                    return { dispose: () => { disposed = true; } };
+                }
+            } as unknown as QaapDeviceService
+        });
+        const writes: string[] = [];
+        let headersAt = -1;
+        let onClose: (() => void) | undefined;
+        const res = {
+            writableEnded: false,
+            destroyed: false,
+            writeHead: () => { headersAt = writes.length; return res; },
+            write: (chunk: Buffer) => { writes.push(chunk.toString('latin1')); return true; },
+            end: () => undefined,
+            on: (event: string, handler: () => void) => { if (event === 'close') { onClose = handler; } return res; },
+            once: () => res
+        };
+        const req = { query: { deviceId: 'device-1' } };
+        (endpoint as unknown as { startStream(req: unknown, res: unknown): void }).startStream(req, res);
+        // The multipart headers go out before any frame (the service can hand the cached frame over synchronously).
+        expect(headersAt).to.equal(0);
+        emit!({ data: Buffer.from('A'), mimeType: 'image/jpeg' });
+        expect(writes).to.have.length(1);
+        emit!({ data: Buffer.from('B'), mimeType: 'image/jpeg' });
+        expect(writes).to.have.length(2);
+        await new Promise(resolve => setTimeout(resolve, QAAP_DEVICE_FRAME_REPEAT_MS + 60));
+        // Only the latest frame is repeated, and only once.
+        expect(writes).to.have.length(3);
+        expect(writes[2]).to.equal(writes[1]);
+        await new Promise(resolve => setTimeout(resolve, QAAP_DEVICE_FRAME_REPEAT_MS + 60));
+        expect(writes).to.have.length(3);
+        emit!({ data: Buffer.from('C'), mimeType: 'image/jpeg' });
+        onClose!();
+        await new Promise(resolve => setTimeout(resolve, QAAP_DEVICE_FRAME_REPEAT_MS + 60));
+        expect(writes).to.have.length(4);
+        expect(disposed).to.equal(true);
     });
 });

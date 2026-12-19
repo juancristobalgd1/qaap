@@ -183,3 +183,89 @@ describe('QaapAgentDeviceCli', () => {
         fs.rmSync(state, { recursive: true, force: true });
     });
 });
+
+describe('QaapAgentDeviceCli batch and snapshot', () => {
+
+    interface Recorded {
+        readonly args: readonly string[];
+        readonly maxBuffer?: number;
+        readonly stepsFile?: { content: string; mode: number };
+    }
+
+    function cliReturning(stdout: string, recorded: Recorded[]): QaapAgentDeviceCli {
+        const runner = {
+            run: async (_command: string, args: readonly string[], options?: { maxBuffer?: number }): Promise<QaapDeviceCommandResult> => {
+                const index = args.indexOf('--steps-file');
+                const stepsFile = index >= 0 ? {
+                    content: fs.readFileSync(args[index + 1], 'utf8'),
+                    mode: fs.statSync(args[index + 1]).mode & 0o777
+                } : undefined;
+                recorded.push({ args, maxBuffer: options?.maxBuffer, stepsFile });
+                return { exitCode: 0, stdout, stderr: '' };
+            }
+        };
+        const cli = new QaapAgentDeviceCli();
+        Object.assign(cli, {
+            runner: runner as unknown as QaapDeviceCommandRunner,
+            stateDirectory: () => path.join(os.tmpdir(), 'qaap-cli-batch-spec', 'agent-device')
+        });
+        return cli;
+    }
+
+    it('runs the steps from a private 0600 file, deletes it, and sends an 8 MB buffer', async () => {
+        const recorded: Recorded[] = [];
+        const cli = cliReturning(JSON.stringify({ success: true, data: { results: [] } }), recorded);
+        const output = await cli.runBatchInternal(IOS_DEVICE, [{ stepIndex: 0, command: 'wait', input: { text: 'Hi' } }], 90_000);
+        const call = recorded[0];
+        expect(call.args).to.include('batch');
+        expect(call.args).to.include('--on-error');
+        expect(call.args).to.include('--json');
+        // Qaaq's own arguments reach the CLI as they are: a bare word such as "stop" is never made absolute.
+        const at = call.args.indexOf('batch');
+        expect(call.args.slice(at, at + 6)).to.deep.equal(['batch', '--steps-file', call.args[at + 2], '--on-error', 'stop', '--json']);
+        expect(call.maxBuffer).to.equal(8 * 1024 * 1024);
+        if (process.platform !== 'win32') {
+            // POSIX permission bits only; Windows reports 0666 whatever was asked (devices are off there anyway).
+            expect(call.stepsFile?.mode).to.equal(0o600);
+        }
+        expect(JSON.parse(call.stepsFile?.content ?? 'null')).to.deep.equal([{ command: 'wait', input: { text: 'Hi' } }]);
+        const file = call.args[call.args.indexOf('--steps-file') + 1];
+        expect(fs.existsSync(file)).to.equal(false);
+        expect(output.json).to.deep.equal({ success: true, data: { results: [] } });
+    });
+
+    it('refuses a command outside the flow allowlist before running anything', async () => {
+        const recorded: Recorded[] = [];
+        const cli = cliReturning('{}', recorded);
+        const error = await cli.runBatchInternal(IOS_DEVICE, [{ stepIndex: 0, command: 'close', input: { shutdown: true } }], 1000)
+            .catch(reason => reason);
+        expect(error).to.be.instanceOf(QaapDeviceError);
+        expect(error.code).to.equal('invalid');
+        expect(recorded).to.deep.equal([]);
+    });
+
+    it('reads the JSON from the last line that starts with "{" when stdout has text before it', async () => {
+        const recorded: Recorded[] = [];
+        const cli = cliReturning('Preparing runner...\n{"success":true,"data":{"nodes":[]}}\n', recorded);
+        const output = await cli.snapshotInternal(IOS_DEVICE);
+        expect(output.json).to.deep.equal({ success: true, data: { nodes: [] } });
+    });
+
+    it('leaves the JSON undefined when no line of stdout is JSON', async () => {
+        const recorded: Recorded[] = [];
+        const cli = cliReturning('plain text\n{not json\n', recorded);
+        const output = await cli.snapshotInternal(IOS_DEVICE);
+        expect(output.json).to.equal(undefined);
+    });
+
+    it('parses a batch JSON larger than the display limit in full', async () => {
+        const nodes = Array.from({ length: 2000 }, (_, index) => ({ ref: `e${index}`, kind: 'cell', label: `Row ${index} `.repeat(4), hittable: true }));
+        const recorded: Recorded[] = [];
+        const cli = cliReturning(JSON.stringify({ success: true, data: { nodes } }), recorded);
+        const output = await cli.snapshotInternal(IOS_DEVICE);
+        expect(output.stdout.length).to.be.lessThan(JSON.stringify({ nodes }).length);
+        expect(((output.json as { data: { nodes: unknown[] } }).data.nodes)).to.have.length(2000);
+        expect(recorded[0].args).to.include('snapshot');
+        expect(recorded[0].args).to.include('-i');
+    });
+});

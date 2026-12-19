@@ -16,7 +16,7 @@
 
 import { inject, injectable } from '@theia/core/shared/inversify';
 import { execFileSync } from 'child_process';
-import { createHash } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -25,6 +25,7 @@ import {
     QaapDevice,
     QaapDeviceError
 } from '../common/qaap-device-protocol';
+import { QAAP_DEVICE_FLOW_BATCH_COMMANDS, QaapDeviceBatchStep } from '../common/qaap-device-flow';
 import { shellQuote, validateAgentDeviceArgs } from '../common/qaap-device-parsers';
 import { QaapDeviceCommandRunner } from './qaap-device-command-runner';
 
@@ -34,10 +35,22 @@ const DEFAULT_RUN_TIMEOUT_MS = 240_000;
 const MIN_RUN_TIMEOUT_MS = 1_000;
 const CLOSE_TIMEOUT_MS = 30_000;
 const DAEMON_IDLE_MS = '600000';
+/** Room for a whole batch or snapshot JSON. The JSON is parsed before the text is truncated for display. */
+const JSON_MAX_BUFFER_BYTES = 8 * 1024 * 1024;
+const SNAPSHOT_TIMEOUT_MS = 60_000;
 /** The only host environment variables agent-device receives (see `minimalEnvironment`). */
 const FORWARDED_ENVIRONMENT_NAMES: readonly string[] = Object.freeze([
     'PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'USER', 'DEVELOPER_DIR', 'ANDROID_HOME', 'ANDROID_SDK_ROOT', 'ANDROID_AVD_HOME'
 ]);
+
+/** One agent-device call run with `--json`. `json` is undefined when stdout is not JSON (a crash, a timeout). */
+export interface QaapAgentDeviceJsonOutput {
+    readonly exitCode: number;
+    readonly json?: unknown;
+    /** Truncated like {@link QaapAgentDeviceRunOutput.stdout}; use `json` for the full result. */
+    readonly stdout: string;
+    readonly stderr: string;
+}
 
 export interface QaapAgentDeviceRunOutput {
     readonly exitCode: number;
@@ -172,6 +185,39 @@ export class QaapAgentDeviceCli {
         };
     }
 
+    /**
+     * One `batch` request for a device: the steps go to a private 0600 file in Qaaq's own temp directory, deleted
+     * afterwards. `device_run` keeps refusing `batch`; only this path runs it. The steps are whatever the flow
+     * translator built, so no agent field reaches agent-device.
+     */
+    async runBatchInternal(
+        device: QaapDevice,
+        steps: readonly QaapDeviceBatchStep[],
+        timeoutMs: number
+    ): Promise<QaapAgentDeviceJsonOutput> {
+        const refused = steps.find(step => !QAAP_DEVICE_FLOW_BATCH_COMMANDS.includes(step.command));
+        if (refused) {
+            throw new QaapDeviceError('invalid', `"${refused.command}" is not a flow batch command.`);
+        }
+        const directory = this.temporaryDirectory();
+        const file = path.join(directory, `batch-${randomUUID()}.json`);
+        fs.writeFileSync(file, JSON.stringify(steps.map(step => ({ command: step.command, input: step.input }))), { mode: 0o600, flag: 'wx' });
+        try {
+            const args = ['batch', '--steps-file', file, '--on-error', 'stop', '--json'];
+            return await this.executeJson(device, args, timeoutMs);
+        } finally {
+            fs.rmSync(file, { force: true });
+        }
+    }
+
+    /**
+     * `snapshot -i --json` for a device: the interactive tree, parsed. `timeoutMs` is capped by the caller's budget
+     * (a failed flow's snapshot counts inside the flow deadline).
+     */
+    async snapshotInternal(device: QaapDevice, timeoutMs: number = SNAPSHOT_TIMEOUT_MS): Promise<QaapAgentDeviceJsonOutput> {
+        return this.executeJson(device, ['snapshot', '-i', '--json'], timeoutMs);
+    }
+
     /** Best-effort `close --session` for the device's session. Failures are ignored. */
     async closeSession(device: QaapDevice): Promise<void> {
         if (!this.isAvailable()) {
@@ -267,10 +313,36 @@ export class QaapAgentDeviceCli {
         }
     }
 
-    protected async execute(
+    /** Private directory for the batch step files: inside Qaaq's own state, never the agent's workspace. */
+    protected temporaryDirectory(): string {
+        const directory = path.join(path.dirname(this.stateDirectory()), 'tmp');
+        fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+        return directory;
+    }
+
+    /**
+     * Runs with `--json` semantics: the output is parsed in full before the display truncation. The args are Qaaq's
+     * own (never the agent's paths), so they are not made absolute.
+     */
+    protected async executeJson(
         device: QaapDevice,
         args: readonly string[],
         timeoutMs: number
+    ): Promise<QaapAgentDeviceJsonOutput> {
+        const result = await this.execute(device, args, Math.max(MIN_RUN_TIMEOUT_MS, timeoutMs), JSON_MAX_BUFFER_BYTES);
+        return {
+            exitCode: result.exitCode,
+            json: parseJsonOutput(result.stdout),
+            stdout: result.stdout.slice(0, QAAP_AGENT_DEVICE_OUTPUT_LIMIT),
+            stderr: result.stderr.slice(0, QAAP_AGENT_DEVICE_OUTPUT_LIMIT)
+        };
+    }
+
+    protected async execute(
+        device: QaapDevice,
+        args: readonly string[],
+        timeoutMs: number,
+        maxBuffer?: number
     ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
         const bin = this.requireBin();
         const node = this.nodeCommand();
@@ -281,6 +353,7 @@ export class QaapAgentDeviceCli {
         const call = async (): Promise<{ exitCode: number; stdout: string; stderr: string }> => {
             const result = await this.runner.run(node.command, [bin, ...args, ...this.selectors(device)], {
                 timeoutMs,
+                ...(maxBuffer !== undefined ? { maxBuffer } : {}),
                 cwd: this.workspaceDirectory(),
                 env: this.minimalEnvironment(node.electron),
                 replaceEnv: true
@@ -346,6 +419,32 @@ export class QaapAgentDeviceCli {
         }
         return ['--platform', 'android', '--serial', device.serial, '--session', this.sessionName(device.id)];
     }
+}
+
+/**
+ * The JSON of a `--json` call. The whole stdout is tried first; when it is not JSON (agent-device may print a
+ * progress line before the result), the last line that starts with `{` is tried.
+ */
+function parseJsonOutput(text: string): unknown {
+    const trimmed = text.trim();
+    try {
+        return JSON.parse(trimmed) as unknown;
+    } catch {
+        // Fall through to the last JSON-looking line.
+    }
+    const lines = trimmed.split(/\r?\n/);
+    for (let index = lines.length - 1; index >= 0; index--) {
+        const line = lines[index].trim();
+        if (!line.startsWith('{')) {
+            continue;
+        }
+        try {
+            return JSON.parse(line) as unknown;
+        } catch {
+            // Not this line; try the one above.
+        }
+    }
+    return undefined;
 }
 
 function isProcessAlive(pid: number): boolean {

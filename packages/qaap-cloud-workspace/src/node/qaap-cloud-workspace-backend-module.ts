@@ -198,6 +198,8 @@ import { QaapAgentTerminalEndpoint } from './qaap-agent-terminal-endpoint';
 import { QaapAgentSecretService } from './qaap-agent-secret-service';
 import { QaapAgentSecretEndpoint } from './qaap-agent-secret-endpoint';
 import { QaapAgentDeviceEndpoint } from './qaap-agent-device-endpoint';
+import { QaapDevicesEnablement } from '@theia/qaap-devices/lib/common/qaap-device-protocol';
+import { QaapDevicesPluginEnablement } from './qaap-devices-plugin-enablement';
 import { QaapTerminalCwdGuard } from './qaap-terminal-cwd-guard';
 import { buildTerminalPromptEnv } from './qaap-terminal-prompt';
 import { QaapDockerControlPlaneContribution } from './qaap-docker-control-plane-contribution';
@@ -236,7 +238,7 @@ import {
 import { filterQaapFrontendEnvironment, isQaapSensitiveEnvKey } from './qaap-env-variables';
 import { hangUpAgentTerminal } from './qaap-agent-process-signal';
 
-export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsync, onActivation) => {
+export default new ContainerModule((bind, _unbind, isBound, rebind, _unbindAsync, onActivation) => {
     // Placeholder resolution for the OpenAI-compatible manager (see qaap-openai-manager-binding.ts).
     bindQaapSecretPlaceholderResolver(bind);
     bind(ConnectionContainerModule).toConstantValue(qaapOpenAiConnectionModule);
@@ -263,6 +265,13 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
     bind(BackendApplicationContribution).toService(QaapAgentSecretEndpoint);
     bind(QaapAgentDeviceEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapAgentDeviceEndpoint);
+    // The per-account device plugin switch overrides the qaap-devices default (always on), whichever module loaded first.
+    bind(QaapDevicesPluginEnablement).toSelf().inSingletonScope();
+    if (isBound(QaapDevicesEnablement)) {
+        rebind(QaapDevicesEnablement).toService(QaapDevicesPluginEnablement);
+    } else {
+        bind(QaapDevicesEnablement).toService(QaapDevicesPluginEnablement);
+    }
     bind(QaapTerminalCwdGuard).toSelf().inSingletonScope();
     bind(QaapDockerControlPlaneContribution).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapDockerControlPlaneContribution);

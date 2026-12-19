@@ -217,7 +217,7 @@ export const QAAP_AGENT_DEVICE_API_PATH = '/qaap/api/agent-device';
 /** User side: called by the Device panel (signed-in user, same-origin only). */
 export const QAAP_USER_DEVICE_API_PATH = '/qaap/api/user-device';
 
-export type QaapAgentDeviceOperation = 'list' | 'open' | 'run' | 'screenshot' | 'close';
+export type QaapAgentDeviceOperation = 'list' | 'open' | 'run' | 'screenshot' | 'close' | 'flow' | 'find';
 
 export const QAAP_AGENT_DEVICE_ROUTES: Readonly<Record<QaapAgentDeviceOperation, string>> = Object.freeze({
     list: '/list',
@@ -225,6 +225,8 @@ export const QAAP_AGENT_DEVICE_ROUTES: Readonly<Record<QaapAgentDeviceOperation,
     run: '/run',
     screenshot: '/screenshot',
     close: '/close',
+    flow: '/flow',
+    find: '/find',
 });
 
 /** MCP tool name per operation (toolset `device`). */
@@ -234,7 +236,12 @@ export const QAAP_DEVICE_TOOL_NAMES: Readonly<Record<QaapAgentDeviceOperation, s
     run: 'device_run',
     screenshot: 'device_screenshot',
     close: 'device_close',
+    flow: 'device_flow',
+    find: 'device_find',
 });
+
+/** The shim waits this long for a device_flow answer: the backend's 150 s flow deadline (queue wait included) plus a 90 s margin. */
+export const QAAP_DEVICE_FLOW_HTTP_TIMEOUT_MS = 240_000;
 
 /** User routes: GET config, GET list, GET stream?deviceId= (multipart/x-mixed-replace), POST open/close/input/screenshot. */
 export const QAAP_USER_DEVICE_ROUTES = Object.freeze({
@@ -340,6 +347,113 @@ export interface QaapDeviceServiceApi {
     run(caller: QaapDeviceCaller, request: QaapDeviceRunRequest): Promise<QaapDeviceRunResponse>;
     screenshot(caller: QaapDeviceCaller, request: QaapDeviceScreenshotRequest): Promise<QaapDeviceScreenshotResponse>;
     close(caller: QaapDeviceCaller, request: QaapDeviceCloseRequest): Promise<QaapDeviceCloseResponse>;
+    flow(caller: QaapDeviceCaller, request: QaapDeviceFlowRequest): Promise<QaapDeviceFlowResult>;
+    find(caller: QaapDeviceCaller, request: QaapDeviceFindRequest): Promise<QaapDeviceFindResult>;
     /** Conversation archived/deleted: close all its sessions (shutting down what Qaaq booted). */
     closeConversation(conversationId: string): Promise<void>;
+}
+
+/** Hosts and devices addressed by a flow or find request (same meaning as in `device_run`). */
+export interface QaapDeviceTargetRequest {
+    readonly hostId?: string;
+    readonly deviceId?: string;
+}
+
+export type QaapDeviceFlowOp = 'open' | 'tap' | 'fill' | 'type' | 'key' | 'swipe' | 'scroll' | 'back' | 'home' | 'wait' | 'assert';
+
+export const QAAP_DEVICE_FLOW_OPS: readonly QaapDeviceFlowOp[] = Object.freeze(
+    ['open', 'tap', 'fill', 'type', 'key', 'swipe', 'scroll', 'back', 'home', 'wait', 'assert']
+);
+
+export interface QaapDeviceFlowStep {
+    readonly op: QaapDeviceFlowOp;
+    /** Visible text/label/value/id, matched as `text="<escaped>"`. */
+    readonly target?: string;
+    /** Raw agent-device selector (`label="X" role=button`, `id=".."`, `a || b`) or a snapshot ref `@eN`. */
+    readonly selector?: string;
+    /** open: bundle id / package / app display name. */
+    readonly app?: string;
+    /** fill/type text; wait/assert text. */
+    readonly text?: string;
+    /** key op: sent as keyboard action. */
+    readonly key?: 'enter' | 'return' | 'dismiss';
+    /** 0..1 normalized, sent to the native bridge (tap / swipe). */
+    readonly x?: number;
+    readonly y?: number;
+    readonly x2?: number;
+    readonly y2?: number;
+    readonly direction?: 'up' | 'down' | 'left' | 'right';
+    /** scroll until this visible text is on screen. */
+    readonly until?: string;
+    /** wait/assert for absence. */
+    /** open: terminate the app first so the flow starts from its launch screen. */
+    readonly relaunch?: boolean;
+    readonly absent?: boolean;
+    /** assert a state through `is`. */
+    readonly state?: 'checked' | 'selected' | 'editable' | 'focused';
+    /** wait with no target: plain sleep, 0..5000. */
+    readonly waitMs?: number;
+    /** wait/assert: 100..15000 (default wait 4000, assert 2500). */
+    readonly timeoutMs?: number;
+}
+
+export interface QaapDeviceFlowRequest extends QaapDeviceTargetRequest {
+    /** 1..30 steps. */
+    readonly steps: readonly QaapDeviceFlowStep[];
+    /** Default true. */
+    readonly settle?: boolean;
+    /** Default true: final compact interactive tree. */
+    readonly includeTree?: boolean;
+    /** Default false: attach a screenshot even when the flow succeeds. */
+    readonly screenshot?: boolean;
+}
+
+export interface QaapDeviceFlowStepOutcome {
+    readonly index: number;
+    readonly op: QaapDeviceFlowOp;
+    readonly ok: boolean;
+    readonly ms: number;
+    readonly detail?: string;
+    readonly error?: string;
+}
+
+export interface QaapDeviceFlowResult {
+    readonly ok: boolean;
+    readonly completedSteps: number;
+    readonly totalSteps: number;
+    readonly durationMs: number;
+    readonly app?: string;
+    /** Executed steps only. */
+    readonly steps: readonly QaapDeviceFlowStepOutcome[];
+    /** Compact lines such as `@e7 [cell] "Versión de iOS, 26.2"`, at most 60. */
+    readonly tree?: readonly string[];
+    readonly treeTruncated?: boolean;
+    /** Only when the flow failed or `screenshot` was requested. */
+    readonly image?: QaapDeviceImage;
+    readonly note?: string;
+}
+
+export interface QaapDeviceFindRequest extends QaapDeviceTargetRequest {
+    /** Case-insensitive substring over label, value and identifier. */
+    readonly query?: string;
+    /** Exact snapshot kind, e.g. `button` or `cell`. */
+    readonly role?: string;
+    /** 1..100, default 40. */
+    readonly limit?: number;
+}
+
+export interface QaapDeviceFindResult {
+    readonly app?: string;
+    /** Number of matching nodes before `limit`. */
+    readonly total: number;
+    readonly lines: readonly string[];
+}
+
+/**
+ * Lets the operator (or a plan) turn the device plugin off for one user. Checked for the authenticated owner on the
+ * user endpoint and on agent calls; the default binding is always enabled.
+ */
+export const QaapDevicesEnablement = Symbol('QaapDevicesEnablement');
+export interface QaapDevicesEnablement {
+    isEnabledFor(owner: string | undefined): Promise<boolean>;
 }

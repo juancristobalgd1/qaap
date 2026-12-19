@@ -25,7 +25,9 @@ import {
     type QaapDeviceScreenshotRequest,
     QaapDeviceError,
     QaapDeviceServiceApi,
+    QaapDevicesEnablement,
 } from '@theia/qaap-devices/lib/common/qaap-device-protocol';
+import { parseQaapDeviceFindRequest, parseQaapDeviceFlowRequest } from '@theia/qaap-devices/lib/common/qaap-device-flow';
 import { QAAP_AGENT_DELEGATION_TOKEN_HEADER } from '../common/qaap-agent-delegation-protocol';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { QaapToolGateTokenService } from './qaap-tool-gate-token-service';
@@ -37,10 +39,10 @@ const MAX_HOST_ID_LENGTH = 64;
 const MAX_ARGS = 64;
 const MAX_ARG_LENGTH = 1024;
 const RUN_TIMEOUT_MIN_MS = 1000;
-const READ_ONLY_MESSAGE = 'This turn may only list devices and take screenshots.';
 
-/** The operations a read-only turn (plan mode, delegated child) may call. */
-const READ_ONLY_OPERATIONS: ReadonlySet<QaapAgentDeviceOperation> = new Set<QaapAgentDeviceOperation>(['list', 'screenshot']);
+/** The operations a read-only turn (plan mode, delegated child) may call: reads only, never input. */
+const READ_ONLY_OPERATIONS: ReadonlySet<QaapAgentDeviceOperation> = new Set<QaapAgentDeviceOperation>(['list', 'screenshot', 'find']);
+const READ_ONLY_MESSAGE = 'This turn may only list devices, take screenshots and find elements.';
 
 function invalid(message: string): QaapDeviceError {
     return new QaapDeviceError('invalid', message);
@@ -137,6 +139,10 @@ export class QaapAgentDeviceEndpoint implements BackendApplicationContribution {
     @inject(QaapDeviceServiceApi) @optional()
     protected readonly devices: QaapDeviceServiceApi | undefined;
 
+    /** Per-owner plugin state; absent only in test containers, where device support alone decides. */
+    @inject(QaapDevicesEnablement) @optional()
+    protected readonly enablement: QaapDevicesEnablement | undefined;
+
     configure(app: Application): void {
         // A body the parser refuses (malformed or too large) is answered in the same shape, without the body.
         const refuseMalformed = (_error: unknown, _req: Request, res: Response, _next: NextFunction): void => {
@@ -154,10 +160,16 @@ export class QaapAgentDeviceEndpoint implements BackendApplicationContribution {
     protected async handle(req: Request, res: Response, operation: QaapAgentDeviceOperation): Promise<void> {
         res.setHeader('Cache-Control', 'no-store');
         try {
-            if (!this.devices?.isEnabled()) {
+            // `close` is let through while the plugin is off: a device left open must still be closed and shut down.
+            const closing = operation === 'close';
+            if (!closing && !this.devices?.isEnabled()) {
                 throw new QaapDeviceError('disabled', 'Device support is off on this server.');
             }
-            const caller = this.requireAuthorizedCaller(req);
+            const { caller, owner } = this.requireAuthorizedCaller(req);
+            // The owner's plugin switch covers every operation, the read-only ones included, except close.
+            if (!closing && this.enablement && !(await this.enablement.isEnabledFor(owner))) {
+                throw new QaapDeviceError('disabled', 'The Qaaq Devices plugin is turned off for this account.');
+            }
             if (caller.readOnly && !READ_ONLY_OPERATIONS.has(operation)) {
                 throw new QaapDeviceError('forbidden', READ_ONLY_MESSAGE);
             }
@@ -207,6 +219,12 @@ export class QaapAgentDeviceEndpoint implements BackendApplicationContribution {
             };
             return service.screenshot(caller, request);
         }
+        if (operation === 'flow') {
+            return service.flow(caller, parseQaapDeviceFlowRequest(objectBody(rawBody)));
+        }
+        if (operation === 'find') {
+            return service.find(caller, parseQaapDeviceFindRequest(objectBody(rawBody)));
+        }
         const closeBody = objectBody(rawBody);
         const closeRequest: QaapDeviceCloseRequest = {
             hostId: optionalText(closeBody, 'hostId', MAX_HOST_ID_LENGTH),
@@ -220,7 +238,7 @@ export class QaapAgentDeviceEndpoint implements BackendApplicationContribution {
      * The caller of a shim request, from its token's task. Throws {@link QaapDeviceError} when refused. Read-only is
      * the task's: a plan-mode turn or a delegated child.
      */
-    protected requireAuthorizedCaller(req: Request): QaapDeviceCaller {
+    protected requireAuthorizedCaller(req: Request): { readonly caller: QaapDeviceCaller; readonly owner: string } {
         const env = this.env();
         let ownerCheck: { readonly expectedOwner: string | undefined } | undefined;
         if (isQaapTenantBackendMode(env)) {
@@ -251,10 +269,13 @@ export class QaapAgentDeviceEndpoint implements BackendApplicationContribution {
         const parentId = turn ? this.store.get(turn.conversationId)?.parentConversationId : undefined;
         const child = task.delegationRole === 'child' || !!parentId;
         return {
-            kind: 'agent',
-            conversationId: child && parentId ? parentId : (turn?.conversationId ?? result.grant.taskId),
-            cwd: result.grant.workspace,
-            readOnly: task.readOnlyWorkspace === true || child,
+            caller: {
+                kind: 'agent',
+                conversationId: child && parentId ? parentId : (turn?.conversationId ?? result.grant.taskId),
+                cwd: result.grant.workspace,
+                readOnly: task.readOnlyWorkspace === true || child,
+            },
+            owner,
         };
     }
 
