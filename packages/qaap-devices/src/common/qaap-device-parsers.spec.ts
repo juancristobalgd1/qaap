@@ -16,13 +16,18 @@
 
 import { expect } from 'chai';
 import {
+    isSafeAppId,
     isSafeDeviceId,
+    isSafeDeviceUrl,
     parseAdbDevices,
+    parseAdbPmPackagesOutput,
     parseSimctlDevicesJson,
+    parseSimctlListAppsOutput,
     quoteForAdbShell,
     readImageSize,
     shellQuote,
     validateAgentDeviceArgs,
+    validateInstallPackagePath,
     versionFromRuntimeIdentifier
 } from './qaap-device-parsers';
 
@@ -219,6 +224,67 @@ describe('qaap-device-parsers', () => {
 
         it('returns undefined for other data', () => {
             expect(readImageSize(Buffer.from('hello world, not an image at all'))).to.equal(undefined);
+        });
+    });
+
+    describe('apps & install parsers', () => {
+        it('validates safe URLs and app ids', () => {
+            expect(isSafeDeviceUrl('https://qaaq.dev/path?a=1')).to.equal(true);
+            expect(isSafeDeviceUrl('myapp+dev://open/home')).to.equal(true);
+            expect(isSafeDeviceUrl('no-scheme')).to.equal(false);
+            expect(isSafeDeviceUrl('https://bad url')).to.equal(false);
+            expect(isSafeDeviceUrl('https://bad\u0007url')).to.equal(false);
+
+            expect(isSafeAppId('com.example.my-app_1')).to.equal(true);
+            expect(isSafeAppId('-bad')).to.equal(false);
+            expect(isSafeAppId('com.example; rm -rf /')).to.equal(false);
+        });
+
+        it('validates install package paths per platform', () => {
+            expect(validateInstallPackagePath('/tmp/Build/MyApp.app', 'ios')).to.deep.equal({ ok: true, path: '/tmp/Build/MyApp.app' });
+            expect(validateInstallPackagePath('/tmp/Build/MyApp.app/', 'ios')).to.deep.equal({ ok: true, path: '/tmp/Build/MyApp.app' });
+            expect(validateInstallPackagePath('/tmp/Build/app-debug.apk', 'android')).to.deep.equal({ ok: true, path: '/tmp/Build/app-debug.apk' });
+            expect(validateInstallPackagePath('/tmp/Build/app-debug.apk', 'ios').ok).to.equal(false);
+            expect(validateInstallPackagePath('/tmp/Build/MyApp.app', 'android').ok).to.equal(false);
+            expect(validateInstallPackagePath('relative/MyApp.app', 'ios').ok).to.equal(false);
+            expect(validateInstallPackagePath('/tmp/../etc/MyApp.app', 'ios').ok).to.equal(false);
+        });
+
+        it('parses simctl listapps OpenStep plist and keeps only ApplicationType = User', () => {
+            const plist = `{
+                "com.apple.mobilesafari" = {
+                    ApplicationType = System;
+                    CFBundleDisplayName = Safari;
+                    CFBundleIdentifier = "com.apple.mobilesafari";
+                };
+                "com.example.beta" = {
+                    ApplicationType = User;
+                    CFBundleDisplayName = "Beta App";
+                    CFBundleIdentifier = "com.example.beta";
+                    CFBundleShortVersionString = "2.1.0";
+                    GroupContainers = {
+                        "group.com.example" = "file:///tmp/group";
+                    };
+                    SBAppTags = ( "tag1" );
+                };
+                "com.example.alpha" = {
+                    ApplicationType = User;
+                    CFBundleName = Alpha;
+                    CFBundleIdentifier = "com.example.alpha";
+                };
+            }`;
+            expect(parseSimctlListAppsOutput(plist)).to.deep.equal([
+                { id: 'com.example.alpha', name: 'Alpha' },
+                { id: 'com.example.beta', name: 'Beta App', version: '2.1.0' }
+            ]);
+        });
+
+        it('parses adb pm list packages -3 output', () => {
+            const output = 'package:com.zeta.app\r\npackage:com.alpha.demo\npackage:com.zeta.app\nnoise line\n';
+            expect(parseAdbPmPackagesOutput(output)).to.deep.equal([
+                { id: 'com.alpha.demo', name: 'com.alpha.demo' },
+                { id: 'com.zeta.app', name: 'com.zeta.app' }
+            ]);
         });
     });
 });

@@ -41,7 +41,10 @@ describe('QaapUserDeviceEndpoint', () => {
             list: async () => ({ enabled: true, hosts: [], devices: [], open: [] }),
             open: async () => ({ session: {}, device: {} }),
             close: async () => ({ closed: [] }),
-            input: async () => undefined
+            input: async () => undefined,
+            listApps: async (deviceId: string) => ({ deviceId, apps: [{ id: 'com.example.app', name: 'Example' }] }),
+            appAction: async () => undefined,
+            installApp: async (req: { deviceId: string; path: string }) => ({ deviceId: req.deviceId, installed: true, appName: 'App.app' })
         };
         Object.assign(endpoint, {
             auth: auth as unknown as QaapGithubAuthGuard,
@@ -207,6 +210,48 @@ describe('QaapUserDeviceEndpoint', () => {
             JSON.stringify({ deviceId: 'U1', kind: 'text', text: '' })
         );
         expect(emptyText.status).to.equal(400);
+    });
+
+    it('exposes authenticated same-origin /apps, /app-action and /install routes with input validation', async () => {
+        await startWith(true);
+        const appsOk = await request('GET', '/apps?deviceId=U1');
+        expect(appsOk.status).to.equal(200);
+        expect((appsOk.body as { apps: unknown[] }).apps).to.have.length(1);
+
+        const appsBad = await request('GET', '/apps?deviceId=-bad');
+        expect(appsBad.status).to.equal(400);
+
+        const actionOk = await request(
+            'POST',
+            '/app-action',
+            { 'content-type': 'application/json' },
+            JSON.stringify({ deviceId: 'U1', appId: 'com.example.app', action: 'relaunch' })
+        );
+        expect(actionOk.status).to.equal(200);
+
+        const actionBad = await request(
+            'POST',
+            '/app-action',
+            { 'content-type': 'application/json' },
+            JSON.stringify({ deviceId: 'U1', appId: 'bad;id', action: 'launch' })
+        );
+        expect(actionBad.status).to.equal(400);
+
+        const installOk = await request(
+            'POST',
+            '/install',
+            { 'content-type': 'application/json' },
+            JSON.stringify({ deviceId: 'U1', path: '/tmp/App.app' })
+        );
+        expect(installOk.status).to.equal(200);
+
+        const installCrossSite = await request(
+            'POST',
+            '/install',
+            { 'content-type': 'application/json', 'sec-fetch-site': 'cross-site' },
+            JSON.stringify({ deviceId: 'U1', path: '/tmp/App.app' })
+        );
+        expect(installCrossSite.status).to.equal(403);
     });
 });
 

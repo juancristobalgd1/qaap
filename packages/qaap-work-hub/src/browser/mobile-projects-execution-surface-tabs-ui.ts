@@ -109,6 +109,22 @@ export function resolveWorkHubAuxPanelForSettingsToggle(): QaapWorkHubAuxPanel |
     return owner?.claimWorkHubAuxPanel();
 }
 
+/**
+ * Opens the Work Hub Terminal tab and runs `command` (for example device log streaming) inside the active
+ * conversation's right panel. Returns `false` when no Work Hub target is on screen.
+ */
+export async function launchWorkHubAuxTerminalCommand(title: string, command: string): Promise<boolean> {
+    const owner = resolveWorkHubAuxPanelOwner();
+    if (!owner) {
+        return false;
+    }
+    const target = owner.resolveWorkHubAuxPanelTarget();
+    if (!target) {
+        return false;
+    }
+    return owner.launchTerminalCommand(target.project, target.summary, title, command);
+}
+
 /** Panel surface for execution-surface tab strips, overflow menu, and tab navigation. */
 export interface MobileProjectsExecutionSurfaceTabsHost {
     readonly executionSurfaceTabByProjectId: Map<string, TranscriptTab>;
@@ -519,6 +535,16 @@ export class MobileProjectsExecutionSurfaceTabsUi {
     isRenderedOnScreen(): boolean {
         const root = this.host.root;
         return root.isConnected && root.getClientRects().length > 0;
+    }
+
+    /** @internal Opens the Work Hub Terminal tab and runs a shell command (e.g. device logcat/log stream). */
+    launchTerminalCommand(
+        project: MobileProjectEntry,
+        summary: QaapAgentConversationSummaryDTO,
+        title: string,
+        command: string,
+    ): Promise<boolean> {
+        return this.host.transcriptSurfacesUi.launchCommandInTranscriptTerminal(project, summary, title, command);
     }
 
     /** @internal The task the shared right panel mounts views for. */

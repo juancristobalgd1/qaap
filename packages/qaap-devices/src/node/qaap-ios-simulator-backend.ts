@@ -22,10 +22,11 @@ import {
     QAAP_DEVICE_LOCAL_HOST_ID,
     QAAP_OWNED_DEVICE_NAME_PREFIX,
     QaapDevice,
+    QaapDeviceAppInfo,
     QaapDeviceError,
     QaapDevicePlatformStatus
 } from '../common/qaap-device-protocol';
-import { parseSimctlDevicesJson } from '../common/qaap-device-parsers';
+import { parseSimctlDevicesJson, parseSimctlListAppsOutput } from '../common/qaap-device-parsers';
 import { QaapDeviceCommandRunner } from './qaap-device-command-runner';
 
 /** Name given to simulators Qaaq creates. Only names with the Qaaq prefix are ever shut down or reaped. */
@@ -37,6 +38,7 @@ const BOOT_TOTAL_BUDGET_MS = QAAP_IOS_BOOT_BUDGET_MS;
 /** Kept out of the boot budget for the shutdown Qaaq runs when a boot it started never became ready. */
 const BOOT_CLEANUP_RESERVE_MS = 10_000;
 const SIMCTL_TIMEOUT_MS = 60_000;
+const SIMCTL_INSTALL_TIMEOUT_MS = 120_000;
 const SCREENSHOT_TIMEOUT_MS = 30_000;
 const SIPS_TIMEOUT_MS = 30_000;
 const STATUS_CACHE_TTL_MS = 60_000;
@@ -178,6 +180,42 @@ export class QaapIosSimulatorBackend {
         const result = await this.runner.run('xcrun', ['simctl', 'launch', udid, 'com.apple.Preferences'], { timeoutMs: SIMCTL_TIMEOUT_MS });
         if (result.exitCode !== 0) {
             throw new QaapDeviceError('failed', `Could not open Settings: ${firstLine(result.stderr) || `exit ${result.exitCode}`}`);
+        }
+    }
+
+    /** Lists user-installed apps on a booted simulator (`xcrun simctl listapps <udid>`). */
+    async listApps(udid: string): Promise<QaapDeviceAppInfo[]> {
+        const result = await this.runner.run('xcrun', ['simctl', 'listapps', udid], {
+            timeoutMs: SIMCTL_TIMEOUT_MS,
+            maxBuffer: 16 * 1024 * 1024
+        });
+        if (result.exitCode !== 0) {
+            throw new QaapDeviceError('failed', `Could not list installed apps: ${firstLine(result.stderr) || `exit ${result.exitCode}`}`);
+        }
+        return parseSimctlListAppsOutput(String(result.stdout));
+    }
+
+    /** Launches an installed app by bundle id (`xcrun simctl launch`). */
+    async launchApp(udid: string, bundleId: string): Promise<void> {
+        const result = await this.runner.run('xcrun', ['simctl', 'launch', udid, bundleId], { timeoutMs: SIMCTL_TIMEOUT_MS });
+        if (result.exitCode !== 0) {
+            throw new QaapDeviceError('failed', `Could not launch ${bundleId}: ${firstLine(result.stderr) || `exit ${result.exitCode}`}`);
+        }
+    }
+
+    /** Terminates a running app by bundle id (`xcrun simctl terminate`). */
+    async terminateApp(udid: string, bundleId: string, options?: { readonly ignoreNotRunning?: boolean }): Promise<void> {
+        const result = await this.runner.run('xcrun', ['simctl', 'terminate', udid, bundleId], { timeoutMs: SIMCTL_TIMEOUT_MS });
+        if (result.exitCode !== 0 && !options?.ignoreNotRunning) {
+            throw new QaapDeviceError('failed', `Could not stop ${bundleId}: ${firstLine(result.stderr) || `exit ${result.exitCode}`}`);
+        }
+    }
+
+    /** Installs a local `.app` bundle on the simulator (`xcrun simctl install`). */
+    async installApp(udid: string, appPath: string): Promise<void> {
+        const result = await this.runner.run('xcrun', ['simctl', 'install', udid, appPath], { timeoutMs: SIMCTL_INSTALL_TIMEOUT_MS });
+        if (result.exitCode !== 0) {
+            throw new QaapDeviceError('failed', `Could not install app: ${firstLine(result.stderr) || `exit ${result.exitCode}`}`);
         }
     }
 

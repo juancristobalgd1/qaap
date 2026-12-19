@@ -509,7 +509,10 @@ describe('qaap-delegate-mcp over stdio', function (): void {
                 expect(steps.maxItems).to.equal(30);
                 expect(steps.items.additionalProperties).to.equal(false);
                 expect(steps.items.required).to.deep.equal(['op']);
-                expect(Object.keys(steps.items.properties)).to.include.members(['op', 'target', 'selector', 'app', 'x', 'waitMs', 'timeoutMs']);
+                expect(Object.keys(steps.items.properties)).to.include.members(['op', 'target', 'selector', 'app', 'url', 'x', 'waitMs', 'timeoutMs']);
+                const shimModule = await importQaapDelegateShim() as unknown as { findSchemaProblem: (schema: unknown, value: unknown) => string | undefined };
+                expect(shimModule.findSchemaProblem(steps.items, { op: 'openUrl', url: 'myapp://checkout?id=1' })).to.equal(undefined);
+                expect(shimModule.findSchemaProblem(steps.items, { op: 'openUrl', url: 'bad url' })).to.contain('does not match');
             } finally {
                 await shim.close();
             }

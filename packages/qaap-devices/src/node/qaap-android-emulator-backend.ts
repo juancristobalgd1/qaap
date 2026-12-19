@@ -24,10 +24,11 @@ import {
     QAAP_DEVICE_LOCAL_HOST_ID,
     QAAP_OWNED_AVD_NAME_PREFIX,
     QaapDevice,
+    QaapDeviceAppInfo,
     QaapDeviceError,
     QaapDevicePlatformStatus
 } from '../common/qaap-device-protocol';
-import { parseAdbDevices } from '../common/qaap-device-parsers';
+import { parseAdbDevices, parseAdbPmPackagesOutput } from '../common/qaap-device-parsers';
 import { QaapDeviceCommandRunner } from './qaap-device-command-runner';
 import { terminateOwnedEmulatorsSync, terminateVerifiedEmulatorSync } from './qaap-device-process';
 import { remainingMs, resizeWithSips } from './qaap-ios-simulator-backend';
@@ -36,6 +37,7 @@ import { remainingMs, resizeWithSips } from './qaap-ios-simulator-backend';
 export const QAAQ_OWNED_AVD_NAME = `${QAAP_OWNED_AVD_NAME_PREFIX}Phone`;
 
 const ADB_TIMEOUT_MS = 20_000;
+const ADB_INSTALL_TIMEOUT_MS = 120_000;
 /** Worst case of one Android boot, from the emulator start to `sys.boot_completed` (the device_open HTTP wait is longer). */
 export const QAAP_ANDROID_BOOT_BUDGET_MS = 300_000;
 /** How long a new emulator may stay `unauthorized` in adb before the boot fails with an explanation. */
@@ -362,6 +364,39 @@ export class QaapAndroidEmulatorBackend {
 
     async openSettings(serial: string): Promise<void> {
         await this.shell(serial, ['am', 'start', '-a', 'android.settings.SETTINGS']);
+    }
+
+    /** Lists third-party (user-installed) packages (`adb -s <serial> shell pm list packages -3`). */
+    async listApps(serial: string): Promise<QaapDeviceAppInfo[]> {
+        const sdk = this.requireSdk();
+        const result = await this.runner.run(this.adbPath(sdk), ['-s', serial, 'shell', 'pm', 'list', 'packages', '-3'], {
+            timeoutMs: ADB_TIMEOUT_MS
+        });
+        if (result.exitCode !== 0) {
+            throw new QaapDeviceError('failed', `Could not list installed apps: ${firstLine(result.stderr) || `exit ${result.exitCode}`}`);
+        }
+        return parseAdbPmPackagesOutput(String(result.stdout));
+    }
+
+    /** Launches an installed package's launcher activity (`adb -s <serial> shell monkey`). */
+    async launchApp(serial: string, packageName: string): Promise<void> {
+        await this.shell(serial, ['monkey', '-p', packageName, '-c', 'android.intent.category.LAUNCHER', '1']);
+    }
+
+    /** Force-stops an installed package (`adb -s <serial> shell am force-stop`). */
+    async terminateApp(serial: string, packageName: string): Promise<void> {
+        await this.shell(serial, ['am', 'force-stop', packageName]);
+    }
+
+    /** Installs or updates a local `.apk` file (`adb -s <serial> install -r`). */
+    async installApp(serial: string, apkPath: string): Promise<void> {
+        const sdk = this.requireSdk();
+        const result = await this.runner.run(this.adbPath(sdk), ['-s', serial, 'install', '-r', apkPath], {
+            timeoutMs: ADB_INSTALL_TIMEOUT_MS
+        });
+        if (result.exitCode !== 0) {
+            throw new QaapDeviceError('failed', `Could not install APK: ${firstLine(result.stderr || String(result.stdout)) || `exit ${result.exitCode}`}`);
+        }
     }
 
     closeInputSession(serial: string): void {

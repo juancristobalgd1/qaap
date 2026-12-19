@@ -1011,4 +1011,133 @@ describe('QaapDeviceService flow deadline, queue and warm-up', () => {
             'openSettings'
         ]);
     });
+
+    it('runs openUrl natively inside device_flow and disambiguates by platform when iOS and Android are both open in the panel', async () => {
+        const androidDevice: QaapDevice = {
+            hostId: 'local',
+            id: 'Pixel_API_36',
+            platform: 'android',
+            name: 'Pixel API 36',
+            booted: true,
+            serial: 'emulator-5554',
+            ownedByQaaq: false
+        };
+        const { service } = serviceWith({ enabled: true, ios: { devices: [USER_BOOTED] } });
+        const openedUrls: string[] = [];
+        Object.assign(service['ios'], {
+            openUrl: async (id: string, url: string) => { openedUrls.push(`ios:${id}:${url}`); }
+        });
+        Object.assign(service['android'], {
+            status: async () => ({ platform: 'android', available: true }),
+            list: async () => [{ ...androidDevice }],
+            ensureAwake: async () => undefined,
+            openUrl: async (serial: string, url: string) => { openedUrls.push(`android:${serial}:${url}`); }
+        });
+        Object.assign(service['cli'], {
+            runBatchInternal: async (_device: QaapDevice, steps: { command: string }[]) => ({
+                exitCode: 0,
+                stdout: '',
+                stderr: '',
+                json: {
+                    success: true,
+                    data: {
+                        results: steps.map(step => ({
+                            ok: true,
+                            durationMs: 20,
+                            data: step.command === 'snapshot' ? { nodes: [{ ref: '@e1', kind: 'button', label: 'Continue', hittable: true }] } : {}
+                        }))
+                    }
+                }
+            }),
+            snapshotInternal: async (device: QaapDevice) => ({
+                exitCode: 0,
+                stdout: '',
+                stderr: '',
+                json: {
+                    success: true,
+                    data: {
+                        nodes: [{ ref: '@e1', kind: 'button', label: device.platform === 'ios' ? 'iOS Button' : 'Android Button', hittable: true }]
+                    }
+                }
+            })
+        });
+
+        const panelCaller: QaapDeviceCaller = { kind: 'user', conversationId: QAAP_DEVICE_PANEL_CONVERSATION_ID };
+        await service.open(panelCaller, { deviceId: 'USER-UDID' });
+        await service.open(panelCaller, { deviceId: 'Pixel_API_36' });
+
+        // Without platform or deviceId, having both open in the panel is rejected as ambiguous.
+        const ambiguousFlow = await service.flow(CONVERSATION_A, { steps: [{ op: 'openUrl', url: 'myapp://home' }], includeTree: false }).catch(e => e);
+        expect(ambiguousFlow).to.be.instanceOf(QaapDeviceError);
+        expect((ambiguousFlow as QaapDeviceError).code).to.equal('invalid');
+
+        // With platform: 'ios', device_flow attaches cleanly to the iOS simulator and runs openUrl natively.
+        const iosFlow = await service.flow(CONVERSATION_A, {
+            platform: 'ios',
+            steps: [{ op: 'openUrl', url: 'myapp://ios-link' }],
+            includeTree: false
+        });
+        expect(iosFlow.ok).to.equal(true);
+        expect(iosFlow.deviceId).to.equal('USER-UDID');
+        expect(iosFlow.steps[0].detail).to.equal('myapp://ios-link');
+
+        // With platform: 'android', device_flow attaches cleanly to the Android emulator and runs openUrl natively.
+        const androidFlow = await service.flow(CONVERSATION_A, {
+            platform: 'android',
+            steps: [{ op: 'openUrl', url: 'myapp://android-link' }],
+            includeTree: false
+        });
+        expect(androidFlow.ok).to.equal(true);
+        expect(androidFlow.deviceId).to.equal('Pixel_API_36');
+
+        expect(openedUrls).to.deep.equal([
+            'ios:USER-UDID:myapp://ios-link',
+            'android:emulator-5554:myapp://android-link'
+        ]);
+
+        // device_find also disambiguates cleanly by platform across both open devices.
+        const iosFind = await service.find(CONVERSATION_A, { platform: 'ios', query: 'iOS' });
+        expect(iosFind.lines[0]).to.contain('iOS Button');
+        const androidFind = await service.find(CONVERSATION_A, { platform: 'android', query: 'Android' });
+        expect(androidFind.lines[0]).to.contain('Android Button');
+    });
+
+    it('lists apps, runs app actions (launch/relaunch/terminate), and installs validated packages', async () => {
+        const { service } = serviceWith({ enabled: true, ios: { devices: [USER_BOOTED] } });
+        const ops: string[] = [];
+        Object.assign(service['ios'], {
+            listApps: async () => [{ id: 'com.example.demo', name: 'Demo' }],
+            launchApp: async (_id: string, appId: string) => { ops.push(`launch:${appId}`); },
+            terminateApp: async (_id: string, appId: string) => { ops.push(`terminate:${appId}`); },
+            installApp: async (_id: string, appPath: string) => { ops.push(`install:${appPath}`); }
+        });
+        Object.assign(service, {
+            verifyInstallPackagePathOnDisk: (p: string) => p
+        });
+
+        const panelCaller: QaapDeviceCaller = { kind: 'user', conversationId: QAAP_DEVICE_PANEL_CONVERSATION_ID };
+        await service.open(panelCaller, { deviceId: 'USER-UDID' });
+
+        const listed = await service.listApps('USER-UDID');
+        expect(listed.apps).to.deep.equal([{ id: 'com.example.demo', name: 'Demo' }]);
+
+        await service.appAction({ deviceId: 'USER-UDID', appId: 'com.example.demo', action: 'launch' });
+        await service.appAction({ deviceId: 'USER-UDID', appId: 'com.example.demo', action: 'relaunch' });
+        await service.appAction({ deviceId: 'USER-UDID', appId: 'com.example.demo', action: 'terminate' });
+        const installed = await service.installApp({ deviceId: 'USER-UDID', path: '/tmp/Demo.app' });
+        expect(installed).to.deep.equal({ deviceId: 'USER-UDID', installed: true, appName: 'Demo.app' });
+
+        expect(ops).to.deep.equal([
+            'launch:com.example.demo',
+            'terminate:com.example.demo',
+            'launch:com.example.demo',
+            'terminate:com.example.demo',
+            'install:/tmp/Demo.app'
+        ]);
+
+        // Rejects wrong extension (.apk on iOS).
+        const wrongExt = await service.installApp({ deviceId: 'USER-UDID', path: '/tmp/app.apk' }).catch(e => e);
+        expect(wrongExt).to.be.instanceOf(QaapDeviceError);
+        expect((wrongExt as QaapDeviceError).code).to.equal('invalid');
+    });
 });

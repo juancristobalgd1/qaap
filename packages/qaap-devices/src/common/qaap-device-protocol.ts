@@ -73,6 +73,8 @@ export interface QaapDeviceSessionInfo {
     readonly deviceId: string;
     readonly platform: QaapDevicePlatform;
     readonly name: string;
+    /** Android only: `emulator-5554` when running. */
+    readonly serial?: string;
     /** Qaaq booted it for this session: it is shut down when the last session on it closes. */
     readonly bootedByQaaq: boolean;
     readonly openedAt: number;
@@ -195,6 +197,40 @@ export type QaapDeviceInputRequest =
     | { readonly deviceId: string; readonly kind: 'openUrl'; readonly url: string }
     | { readonly deviceId: string; readonly kind: 'openSettings' };
 
+/** One user-installed app on an open simulator/emulator. */
+export interface QaapDeviceAppInfo {
+    /** iOS bundle identifier or Android package name. */
+    readonly id: string;
+    /** Display name when available, otherwise {@link id}. */
+    readonly name: string;
+    readonly version?: string;
+}
+
+export interface QaapDeviceAppsResponse {
+    readonly deviceId: string;
+    readonly apps: readonly QaapDeviceAppInfo[];
+}
+
+export type QaapDeviceAppAction = 'launch' | 'relaunch' | 'terminate';
+
+export interface QaapDeviceAppActionRequest {
+    readonly deviceId: string;
+    readonly appId: string;
+    readonly action: QaapDeviceAppAction;
+}
+
+export interface QaapDeviceInstallRequest {
+    readonly deviceId: string;
+    /** Local absolute path to `.app` (iOS) or `.apk` (Android). */
+    readonly path: string;
+}
+
+export interface QaapDeviceInstallResponse {
+    readonly deviceId: string;
+    readonly installed: boolean;
+    readonly appName: string;
+}
+
 export type QaapDeviceErrorCode = 'disabled' | 'invalid' | 'not-found' | 'unavailable' | 'busy' | 'forbidden' | 'failed' | 'unauthorized';
 
 export interface QaapDeviceErrorBody {
@@ -251,7 +287,7 @@ export const QAAP_DEVICE_TOOL_NAMES: Readonly<Record<QaapAgentDeviceOperation, s
 /** The shim waits this long for a device_flow answer: the backend's 150 s flow deadline (queue wait included) plus a 90 s margin. */
 export const QAAP_DEVICE_FLOW_HTTP_TIMEOUT_MS = 240_000;
 
-/** User routes: GET config, GET list, GET stream?deviceId= (multipart/x-mixed-replace), POST open/close/input/screenshot. */
+/** User routes: GET config, GET list, GET apps, GET stream?deviceId= (multipart/x-mixed-replace), POST open/close/input/screenshot/app-action/install. */
 export const QAAP_USER_DEVICE_ROUTES = Object.freeze({
     config: '/config',
     list: '/list',
@@ -261,6 +297,9 @@ export const QAAP_USER_DEVICE_ROUTES = Object.freeze({
     screenshot: '/screenshot',
     stream: '/stream',
     screenshotFile: '/screenshots',
+    apps: '/apps',
+    appAction: '/app-action',
+    install: '/install',
 });
 
 export interface QaapDeviceConfigResponse {
@@ -371,10 +410,10 @@ export interface QaapDeviceTargetRequest {
     readonly platform?: QaapDevicePlatform;
 }
 
-export type QaapDeviceFlowOp = 'open' | 'tap' | 'fill' | 'type' | 'key' | 'swipe' | 'scroll' | 'back' | 'home' | 'wait' | 'assert';
+export type QaapDeviceFlowOp = 'open' | 'openUrl' | 'tap' | 'fill' | 'type' | 'key' | 'swipe' | 'scroll' | 'back' | 'home' | 'wait' | 'assert';
 
 export const QAAP_DEVICE_FLOW_OPS: readonly QaapDeviceFlowOp[] = Object.freeze(
-    ['open', 'tap', 'fill', 'type', 'key', 'swipe', 'scroll', 'back', 'home', 'wait', 'assert']
+    ['open', 'openUrl', 'tap', 'fill', 'type', 'key', 'swipe', 'scroll', 'back', 'home', 'wait', 'assert']
 );
 
 export interface QaapDeviceFlowStep {
@@ -385,6 +424,8 @@ export interface QaapDeviceFlowStep {
     readonly selector?: string;
     /** open: bundle id / package / app display name. */
     readonly app?: string;
+    /** openUrl: web URL or custom app deep link (`scheme://...`, no spaces or control characters). */
+    readonly url?: string;
     /** fill/type text; wait/assert text. */
     readonly text?: string;
     /** key op: sent as keyboard action. */

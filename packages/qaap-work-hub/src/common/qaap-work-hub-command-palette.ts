@@ -49,6 +49,7 @@ export const WORK_HUB_COMMAND_PALETTE_EXCLUDED_QAAP_IDS: ReadonlySet<string> = n
     'qaap.workHub.submitComposerPrompt',
     'qaap.workHub.pickAgentAndSubmitComposerPrompt',
     'qaap.workHub.attachComposerContext',
+    'qaap.workHub.attachComposerImages',
     'qaap.mobile.openAgentOnTask',
     'qaap.mobile.ideHeaderView.options',
     'qaap.mobile.ideHeaderView.active',

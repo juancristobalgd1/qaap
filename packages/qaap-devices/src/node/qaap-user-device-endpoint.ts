@@ -21,6 +21,7 @@ import * as express from '@theia/core/shared/express';
 import type { Application, Request, Response } from '@theia/core/shared/express';
 import { QaapGithubAuthGuard } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
 import {
+    QaapDeviceAppActionRequest,
     QaapDeviceConfigResponse,
     QaapDevicesEnablement,
     QAAP_DEVICE_ERROR_STATUS,
@@ -31,9 +32,10 @@ import {
     QaapDeviceError,
     QaapDeviceErrorBody,
     QaapDeviceInputRequest,
+    QaapDeviceInstallRequest,
     QaapDevicePlatform
 } from '../common/qaap-device-protocol';
-import { isSafeDeviceId } from '../common/qaap-device-parsers';
+import { isSafeAppId, isSafeDeviceId, isSafeDeviceUrl } from '../common/qaap-device-parsers';
 import { QaapDeviceFrame, QaapDeviceService } from './qaap-device-service';
 
 const BODY_LIMIT = '64kb';
@@ -121,6 +123,24 @@ export class QaapUserDeviceEndpoint implements BackendApplicationContribution {
                 await this.devices.input(this.inputFrom(this.body(req)));
                 return { ok: true };
             });
+        });
+        app.get(`${base}${QAAP_USER_DEVICE_ROUTES.apps}`, (req, res) => {
+            this.respond(req, res, () => {
+                const deviceId = queryString(req, 'deviceId');
+                if (deviceId === undefined || !isSafeDeviceId(deviceId)) {
+                    throw new QaapDeviceError('invalid', 'deviceId is not a valid device id.');
+                }
+                return this.devices.listApps(deviceId);
+            });
+        });
+        app.post(`${base}${QAAP_USER_DEVICE_ROUTES.appAction}`, json({ limit: BODY_LIMIT }), (req, res) => {
+            this.respond(req, res, async () => {
+                await this.devices.appAction(this.appActionFrom(this.body(req)));
+                return { ok: true };
+            });
+        });
+        app.post(`${base}${QAAP_USER_DEVICE_ROUTES.install}`, json({ limit: BODY_LIMIT }), (req, res) => {
+            this.respond(req, res, () => this.devices.installApp(this.installFrom(this.body(req))));
         });
     }
 
@@ -375,13 +395,33 @@ export class QaapUserDeviceEndpoint implements BackendApplicationContribution {
         }
         throw new QaapDeviceError('invalid', 'Unsupported device input payload.');
     }
-}
 
-function isSafeDeviceUrl(value: string): boolean {
-    if (value.length === 0 || value.length > 2048 || /[\s\x00-\x1f\x7f]/.test(value)) {
-        return false;
+    protected appActionFrom(body: Record<string, unknown>): QaapDeviceAppActionRequest {
+        const deviceId = optionalString(body, 'deviceId');
+        if (deviceId === undefined || !isSafeDeviceId(deviceId)) {
+            throw new QaapDeviceError('invalid', 'deviceId is not a valid device id.');
+        }
+        const appId = optionalString(body, 'appId');
+        if (appId === undefined || !isSafeAppId(appId)) {
+            throw new QaapDeviceError('invalid', 'appId is not a valid app identifier.');
+        }
+        if (body.action !== 'launch' && body.action !== 'relaunch' && body.action !== 'terminate') {
+            throw new QaapDeviceError('invalid', 'action must be "launch", "relaunch" or "terminate".');
+        }
+        return { deviceId, appId, action: body.action };
     }
-    return /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(value);
+
+    protected installFrom(body: Record<string, unknown>): QaapDeviceInstallRequest {
+        const deviceId = optionalString(body, 'deviceId');
+        if (deviceId === undefined || !isSafeDeviceId(deviceId)) {
+            throw new QaapDeviceError('invalid', 'deviceId is not a valid device id.');
+        }
+        const targetPath = optionalString(body, 'path');
+        if (targetPath === undefined || targetPath.length === 0 || targetPath.length > 4096) {
+            throw new QaapDeviceError('invalid', 'path must be a non-empty local package path.');
+        }
+        return { deviceId, path: targetPath };
+    }
 }
 
 function headerValue(req: Request, name: string): string | undefined {
