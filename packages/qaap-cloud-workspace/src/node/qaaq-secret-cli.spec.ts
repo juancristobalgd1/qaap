@@ -314,8 +314,11 @@ describe('qaaq-secret CLI', () => {
             const result = await runCli(['exec', '--file', `KEY=${REF_A}`, ...node(script)], { EXPECTED: VALUE_A });
             expect(result.code).to.equal(0);
             const seen = JSON.parse(result.stdout) as { mode: number; dirMode: number; same: boolean; path: string };
-            expect(seen.mode).to.equal(0o400);
-            expect(seen.dirMode).to.equal(0o700);
+            if (process.platform !== 'win32') {
+                // Windows has no POSIX modes: a read-only file reports 0o444 and directories 0o666/0o777.
+                expect(seen.mode).to.equal(0o400);
+                expect(seen.dirMode).to.equal(0o700);
+            }
             expect(seen.same).to.equal(true);
             expect(seen.path.startsWith(fileDir)).to.equal(true);
             expect(fs.existsSync(seen.path), 'the file is gone').to.equal(false);
