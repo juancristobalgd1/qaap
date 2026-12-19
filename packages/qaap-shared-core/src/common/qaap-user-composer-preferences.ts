@@ -18,16 +18,49 @@ export interface QaapComposerModelPreference {
     readonly modelId: string;
 }
 
+export type QaapDesktopAuxPanelTabKind =
+    | 'launcher'
+    | 'preview'
+    | 'changes'
+    | 'files'
+    | 'terminal'
+    | 'pull-request'
+    | 'side-chat'
+    | 'device';
+
+export interface QaapDesktopAuxPanelPreference {
+    readonly open: boolean;
+    readonly width?: number;
+    readonly maximized?: boolean;
+    readonly tabs?: readonly QaapDesktopAuxPanelTabKind[];
+    readonly activeIndex?: number;
+}
+
 export interface QaapUserComposerPreferences {
     /** Harness id of the last pick (`codex`, `opencode`, …). */
     readonly agentId?: string;
     /** Harness id → the model last picked for it. */
     readonly models?: Readonly<Record<string, QaapComposerModelPreference>>;
+    /** Desktop Electron Work Hub right-panel snapshot across ephemeral backend port restarts. */
+    readonly desktopAuxPanel?: QaapDesktopAuxPanelPreference;
 }
 
 const ID_PATTERN = /^[a-z0-9][a-z0-9._@/-]{0,63}$/i;
 const MAX_FIELD_LENGTH = 200;
 const MAX_MODELS = 40;
+const MAX_DESKTOP_AUX_PANEL_TABS = 16;
+const DESKTOP_AUX_PANEL_MIN_WIDTH = 200;
+const DESKTOP_AUX_PANEL_MAX_WIDTH = 4000;
+const DESKTOP_AUX_PANEL_TAB_KINDS = new Set<string>([
+    'launcher',
+    'preview',
+    'changes',
+    'files',
+    'terminal',
+    'pull-request',
+    'side-chat',
+    'device',
+]);
 
 function cleanField(value: unknown): string | undefined {
     if (typeof value !== 'string') {
@@ -37,15 +70,68 @@ function cleanField(value: unknown): string | undefined {
     return trimmed && trimmed.length <= MAX_FIELD_LENGTH ? trimmed : undefined;
 }
 
+function sanitizeDesktopAuxPanel(value: unknown): QaapDesktopAuxPanelPreference | undefined {
+    if (!value || typeof value !== 'object') {
+        return undefined;
+    }
+    const raw = value as {
+        open?: unknown;
+        width?: unknown;
+        maximized?: unknown;
+        tabs?: unknown;
+        activeIndex?: unknown;
+    };
+    if (typeof raw.open !== 'boolean') {
+        return undefined;
+    }
+    const width = typeof raw.width === 'number' && Number.isFinite(raw.width)
+        ? Math.round(Math.min(DESKTOP_AUX_PANEL_MAX_WIDTH, Math.max(DESKTOP_AUX_PANEL_MIN_WIDTH, raw.width)))
+        : undefined;
+    const maximized = typeof raw.maximized === 'boolean' ? raw.maximized : undefined;
+    let tabs: QaapDesktopAuxPanelTabKind[] | undefined;
+    if (Array.isArray(raw.tabs)) {
+        const seen = new Set<QaapDesktopAuxPanelTabKind>();
+        const cleaned: QaapDesktopAuxPanelTabKind[] = [];
+        for (const item of raw.tabs) {
+            if (typeof item === 'string' && DESKTOP_AUX_PANEL_TAB_KINDS.has(item)) {
+                const kind = item as QaapDesktopAuxPanelTabKind;
+                if (!seen.has(kind)) {
+                    seen.add(kind);
+                    cleaned.push(kind);
+                    if (cleaned.length >= MAX_DESKTOP_AUX_PANEL_TABS) {
+                        break;
+                    }
+                }
+            }
+        }
+        tabs = cleaned;
+    }
+    const maxIndex = tabs ? tabs.length - 1 : MAX_DESKTOP_AUX_PANEL_TABS - 1;
+    const activeIndex = typeof raw.activeIndex === 'number'
+        && Number.isInteger(raw.activeIndex)
+        && raw.activeIndex >= -1
+        && raw.activeIndex <= maxIndex
+        ? raw.activeIndex
+        : undefined;
+    return {
+        open: raw.open,
+        ...(width !== undefined ? { width } : {}),
+        ...(maximized !== undefined ? { maximized } : {}),
+        ...(tabs !== undefined ? { tabs } : {}),
+        ...(activeIndex !== undefined ? { activeIndex } : {}),
+    };
+}
+
 /**
- * Keeps only well-formed fields: a harness id, and per harness a model with provider, vendor and id. Anything
- * else is dropped, so the server never stores (and a browser never hydrates) arbitrary data.
+ * Keeps only well-formed fields: a harness id, per harness a model with provider, vendor and id,
+ * and the optional desktop right-panel snapshot. Anything else is dropped, so the server never
+ * stores (and a browser never hydrates) arbitrary data.
  */
 export function sanitizeQaapUserComposerPreferences(value: unknown): QaapUserComposerPreferences {
     if (!value || typeof value !== 'object') {
         return {};
     }
-    const input = value as { agentId?: unknown; models?: unknown };
+    const input = value as { agentId?: unknown; models?: unknown; desktopAuxPanel?: unknown };
     const agentId = cleanField(input.agentId);
     const models: Record<string, QaapComposerModelPreference> = {};
     if (input.models && typeof input.models === 'object') {
@@ -62,22 +148,26 @@ export function sanitizeQaapUserComposerPreferences(value: unknown): QaapUserCom
             }
         }
     }
+    const desktopAuxPanel = sanitizeDesktopAuxPanel(input.desktopAuxPanel);
     return {
         ...(agentId && ID_PATTERN.test(agentId) ? { agentId } : {}),
         ...(Object.keys(models).length > 0 ? { models } : {}),
+        ...(desktopAuxPanel ? { desktopAuxPanel } : {}),
     };
 }
 
-/** `next` over `current`: a new harness replaces the old one, models merge per harness. */
+/** `next` over `current`: a new harness replaces the old one, models merge per harness, desktop panel replaces cleanly. */
 export function mergeQaapUserComposerPreferences(
     current: QaapUserComposerPreferences,
     next: QaapUserComposerPreferences,
 ): QaapUserComposerPreferences {
     const models = { ...(current.models ?? {}), ...(next.models ?? {}) };
     const agentId = next.agentId ?? current.agentId;
+    const desktopAuxPanel = next.desktopAuxPanel ?? current.desktopAuxPanel;
     return {
         ...(agentId ? { agentId } : {}),
         ...(Object.keys(models).length > 0 ? { models } : {}),
+        ...(desktopAuxPanel ? { desktopAuxPanel } : {}),
     };
 }
 
@@ -105,7 +195,7 @@ export function queueQaapUserComposerPreferences(patch: QaapUserComposerPreferen
         pendingTimer = undefined;
         const body = pendingPatch;
         pendingPatch = undefined;
-        if (!body || (!body.agentId && !body.models)) {
+        if (!body || (!body.agentId && !body.models && !body.desktopAuxPanel)) {
             return;
         }
         void window.fetch(QAAP_USER_COMPOSER_PREFERENCES_API_PATH, {
@@ -115,6 +205,27 @@ export function queueQaapUserComposerPreferences(patch: QaapUserComposerPreferen
             body: JSON.stringify(body),
         }).catch(() => undefined);
     }, SYNC_DELAY_MS);
+}
+
+/**
+ * Immediately saves the desktop Electron Work Hub right-panel snapshot with `keepalive: true` so
+ * quitting right after opening or closing the Browser panel never drops the write.
+ */
+export function saveQaapDesktopAuxPanelPreference(panel: QaapDesktopAuxPanelPreference): Promise<void> {
+    if (!canSync()) {
+        return Promise.resolve();
+    }
+    const body = sanitizeQaapUserComposerPreferences({ desktopAuxPanel: panel });
+    if (!body.desktopAuxPanel) {
+        return Promise.resolve();
+    }
+    return window.fetch(QAAP_USER_COMPOSER_PREFERENCES_API_PATH, {
+        method: 'PUT',
+        credentials: 'same-origin',
+        keepalive: true,
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+    }).then(() => undefined, () => undefined);
 }
 
 /** The account copy, or `undefined` when signed out, offline or on a backend without the route. */

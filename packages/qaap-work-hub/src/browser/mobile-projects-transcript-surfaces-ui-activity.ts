@@ -25,6 +25,11 @@ export function stopTranscriptPreviewTabProbeExtracted(ctx: MobileProjectsTransc
         window.clearTimeout(ctx.transcriptPreviewProbeTimer);
         ctx.transcriptPreviewProbeTimer = undefined;
     }
+    ctx.transcriptPreviewRestoreClaimGeneration = (ctx.transcriptPreviewRestoreClaimGeneration ?? 0) + 1;
+    if (ctx.transcriptPreviewRestoreClaimTimer !== undefined) {
+        window.clearTimeout(ctx.transcriptPreviewRestoreClaimTimer);
+        ctx.transcriptPreviewRestoreClaimTimer = undefined;
+    }
 }
 
 /** Probe cadence while a turn / preview request is actively bringing the dev server up. */

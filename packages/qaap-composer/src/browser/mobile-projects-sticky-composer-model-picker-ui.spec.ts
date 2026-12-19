@@ -255,17 +255,21 @@ describe('mobile-projects-sticky-composer-model-picker-ui', () => {
                 onRefresh: () => undefined,
             });
             Array.from(chrome.list.querySelectorAll<HTMLButtonElement>('.qaap-model-picker-rail-item'))
-                .find(button => button.title === 'OpenCode')?.click();
+                .find(button => button.getAttribute('aria-label') === 'OpenCode')?.click();
             await new Promise(resolve => setTimeout(resolve, 0));
             chrome.list.querySelector<HTMLButtonElement>('.qaap-model-picker-row')?.click();
             return { picked, logins };
         };
 
-        it('keeps the pick and starts the Connect flow for a free model of an undetected harness', async () => {
+        it('keeps the pick and starts the Connect flow for a free model of an undetected harness, marking it not installed', async () => {
             const { picked, logins } = await pickFirstOpenCodeModel([
                 { id: 'claude', label: 'Claude Code', available: true },
                 { id: 'opencode', label: 'OpenCode', available: false },
             ]);
+            const rail = chrome.list.querySelector<HTMLButtonElement>('.qaap-model-picker-rail-item[aria-label="OpenCode"]');
+            expect(rail?.classList.contains('is-not-installed')).to.equal(true);
+            expect(rail?.title).to.equal('OpenCode is not installed — install it to use it');
+            expect(chrome.list.querySelector('.qaap-model-picker-row-install')?.textContent).to.equal('Install');
             expect(picked).to.deep.equal([{ agentId: 'opencode', modelId: 'deepseek-v4.1-flash-free' }]);
             expect(logins).to.deep.equal(['opencode']);
         });

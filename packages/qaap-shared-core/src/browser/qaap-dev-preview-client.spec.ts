@@ -4,6 +4,12 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import {
+    clearQaapPreviewDisplayPortRegistry,
+    lookupQaapPreviewDisplayPort,
+    lookupQaapPreviewOriginForPort,
+    rememberQaapPreviewDisplayPort,
+} from '@theia/qaap-adapters/lib/browser/qaap-preview-display-port-registry';
 import { devPreviewProbeBackoffDelays, probeQaapDevPreviewPort, probeQaapIdentityPreview, resolveQaapIdentityProbeState, waitForQaapDevPreviewPort } from './qaap-dev-preview-client';
 import type { QaapDevPreviewProbeResponse } from '../common/qaap-dev-preview';
 
@@ -214,5 +220,54 @@ describe('qaap-dev-preview-client listening grace', () => {
         expect(result).to.equal(undefined);
         expect(script.calls()).to.be.greaterThan(1);
         expect(Date.now() - startedAt).to.be.lessThan(1000);
+    });
+});
+
+describe('qaap-dev-preview-client stale display-port eviction', () => {
+    const globals = globalThis as unknown as { window?: unknown; fetch: typeof fetch };
+    const originalWindow = globals.window;
+    const originalFetch = globals.fetch;
+    const isolated = 'http://deadbeef111122223333444455556666.localhost:53784';
+
+    beforeEach(() => {
+        clearQaapPreviewDisplayPortRegistry();
+        globals.window = { location: { origin: 'http://127.0.0.1:53784' } };
+    });
+
+    afterEach(() => {
+        clearQaapPreviewDisplayPortRegistry();
+        globals.window = originalWindow;
+        globals.fetch = originalFetch;
+    });
+
+    it('forgets a remembered origin when probeQaapIdentityPreview answers 403 or gone', async () => {
+        rememberQaapPreviewDisplayPort(`${isolated}/`, 5199);
+        expect(lookupQaapPreviewOriginForPort(5199)).to.equal(isolated);
+
+        globals.fetch = (() => Promise.resolve(new Response('', { status: 403 }))) as typeof fetch;
+        const result = await probeQaapIdentityPreview('deadbeef111122223333444455556666');
+        expect(result.state).to.equal('gone');
+        expect(lookupQaapPreviewDisplayPort(`${isolated}/`)).to.equal(undefined);
+        expect(lookupQaapPreviewOriginForPort(5199)).to.equal(undefined);
+
+        rememberQaapPreviewDisplayPort(`${isolated}/`, 5199);
+        globals.fetch = (() => Promise.resolve(new Response(JSON.stringify({ ready: false, state: 'gone', previewUrl: `${isolated}/`, port: 5199 }), { status: 200 }))) as typeof fetch;
+        const bodyGone = await probeQaapIdentityPreview('p-canonical', undefined, `${isolated}/`);
+        expect(bodyGone.state).to.equal('gone');
+        expect(lookupQaapPreviewOriginForPort(5199)).to.equal(undefined);
+    });
+
+    it('keeps a remembered origin on transient 503/network errors', async () => {
+        rememberQaapPreviewDisplayPort(`${isolated}/`, 5199);
+        globals.fetch = (() => Promise.resolve(new Response('', { status: 503 }))) as typeof fetch;
+        expect((await probeQaapIdentityPreview('deadbeef111122223333444455556666')).state).to.equal('unknown');
+        expect(lookupQaapPreviewOriginForPort(5199)).to.equal(isolated);
+    });
+
+    it('forgets a remembered port when probeQaapDevPreviewPort answers with no active claim', async () => {
+        rememberQaapPreviewDisplayPort(`${isolated}/`, 5199);
+        globals.fetch = (() => Promise.resolve(new Response(JSON.stringify({ ready: false, previewUrl: 'http://127.0.0.1:53784/qaap-dev/5199/' }), { status: 200 }))) as typeof fetch;
+        await probeQaapDevPreviewPort(5199);
+        expect(lookupQaapPreviewOriginForPort(5199)).to.equal(undefined);
     });
 });

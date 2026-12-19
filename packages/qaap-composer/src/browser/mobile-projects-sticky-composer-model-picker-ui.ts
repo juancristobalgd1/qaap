@@ -26,6 +26,7 @@ import {
 } from '@theia/qaap-shared-core/lib/common/qaap-sticky-composer-approval-policy';
 import { QaapComposerModelPickerModel, type QaapPickerModel, type QaapPickerState } from '../common/qaap-composer-model-picker-model';
 import { adoptPendingComposerEffort, resolveComposerEffortLevel, writeComposerEffortLevel } from '../common/qaap-composer-effort';
+import { isQaapAgentNotInstalledInCatalog } from './mobile-projects-sticky-composer-agents-ui';
 import { detachSheetListEdgeFades } from './mobile-projects-sticky-composer-sheet-edge-fades';
 import type { MobileProjectsStickyComposerSheetsUiContext } from './mobile-projects-sticky-composer-sheets-ui-context';
 import type { ComposerAgentPickerChrome } from './mobile-projects-sticky-composer-sheets-ui';
@@ -178,12 +179,16 @@ export async function renderStickyComposerModelPicker(
 
     const agents = listQaapComposerPickerAgents(options.agents, options.disabledHarnessIds ?? []);
     const harnesses = agents.map(agent => ({ id: agent.id, label: agent.label }));
-    // Only a confirmed sign-in or sign-out is shown; a probe still pending (`unknown`, `not-required`) adds nothing.
+    // Only a confirmed sign-in, sign-out or missing CLI is shown; a probe still pending (`unknown`, `not-required`) adds nothing.
     const harnessConnection: Record<string, QaapComposerHarnessConnection> = {};
     for (const agent of agents) {
-        harnessConnection[agent.id] = agent.connectionState === 'connected' || agent.connectionState === 'disconnected'
-            ? agent.connectionState
-            : 'unknown';
+        if (agent.connectionState === 'connected' || agent.connectionState === 'disconnected') {
+            harnessConnection[agent.id] = agent.connectionState;
+        } else if (isQaapAgentNotInstalledInCatalog(agent.id, agents)) {
+            harnessConnection[agent.id] = 'not-installed';
+        } else {
+            harnessConnection[agent.id] = 'unknown';
+        }
     }
     /** A session answer means the backend detected the harness (installed, maybe signed out): its models gate themselves. */
     const isSessionKnown = (agentId: string): boolean => agents.some(

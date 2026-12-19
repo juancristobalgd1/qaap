@@ -13,10 +13,16 @@ import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mob
 import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import type { MobileProjectsTranscriptSurfacesUiContext } from './mobile-projects-transcript-surfaces-ui-context';
 import {
+    clearQaapPreviewDisplayPortRegistry,
+    lookupQaapPreviewOriginForPort,
+    rememberQaapPreviewDisplayPort,
+} from '@theia/qaap-adapters/lib/browser/qaap-preview-display-port-registry';
+import {
     formatPreviewLaunchFailureDetail,
     refreshPreviewForBootstrapChangeExtracted,
     renderEmptyPreviewRunHintExtracted,
     resolveEmptyPreviewRunAppName,
+    resolveTranscriptTypedPreviewUrlExtracted,
 } from './mobile-projects-transcript-surfaces-ui-tool-pills';
 
 disableImportJSDOM();
@@ -216,5 +222,62 @@ describe('Browser view follows the active project after a bootstrap change', () 
         refreshPreviewForBootstrapChangeExtracted(ctx, { phase: 'starting' });
         refreshPreviewForBootstrapChangeExtracted(ctx, RUNNING);
         expect(renderPreviewTab.calledOnce).to.equal(true);
+    });
+});
+
+describe('resolveTranscriptTypedPreviewUrlExtracted stale remembered identity', () => {
+    let disableDOM: () => void;
+
+    beforeEach(() => {
+        disableDOM = enableJSDOM();
+        clearQaapPreviewDisplayPortRegistry();
+    });
+
+    afterEach(() => {
+        clearQaapPreviewDisplayPortRegistry();
+        disableDOM();
+    });
+
+    it('forgets a gone remembered origin and claims the typed localhost port for the new server', async () => {
+        const deadOrigin = 'http://deadbeef000011112222333344445555.localhost:53784';
+        const freshOrigin = 'http://feedface999988887777666655554444.localhost:53784/';
+        rememberQaapPreviewDisplayPort(`${deadOrigin}/`, 5199);
+
+        const claimPreviewExecution = sinon.stub().resolves({ kind: 'claimed', previewUrl: freshOrigin });
+        const ctx = {
+            host: { projectBootstrap: { claimPreviewExecution } },
+        } as unknown as MobileProjectsTranscriptSurfacesUiContext;
+        const summary = { id: 'conv-1' } as unknown as QaapAgentConversationSummaryDTO;
+
+        const resolved = await resolveTranscriptTypedPreviewUrlExtracted(
+            ctx,
+            summary,
+            `${deadOrigin}/app?tab=2`,
+            async () => ({ state: 'gone' }),
+        );
+        expect(resolved).to.equal('http://feedface999988887777666655554444.localhost:53784/app?tab=2');
+        expect(claimPreviewExecution.calledOnceWith(5199, 'conv-1')).to.equal(true);
+        expect(lookupQaapPreviewOriginForPort(5199)).to.equal('http://feedface999988887777666655554444.localhost:53784');
+    });
+
+    it('keeps a live remembered identity origin without re-claiming', async () => {
+        const liveOrigin = 'http://11112222333344445555666677778888.localhost:53784';
+        rememberQaapPreviewDisplayPort(`${liveOrigin}/`, 5199);
+
+        const claimPreviewExecution = sinon.stub();
+        const ctx = {
+            host: { projectBootstrap: { claimPreviewExecution } },
+        } as unknown as MobileProjectsTranscriptSurfacesUiContext;
+        const summary = { id: 'conv-1' } as unknown as QaapAgentConversationSummaryDTO;
+
+        const resolved = await resolveTranscriptTypedPreviewUrlExtracted(
+            ctx,
+            summary,
+            `${liveOrigin}/app`,
+            async () => ({ state: 'ready' }),
+        );
+        expect(resolved).to.equal(`${liveOrigin}/app`);
+        expect(claimPreviewExecution.called).to.equal(false);
+        expect(lookupQaapPreviewOriginForPort(5199)).to.equal(liveOrigin);
     });
 });

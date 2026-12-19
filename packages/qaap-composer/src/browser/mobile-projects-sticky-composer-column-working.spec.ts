@@ -140,4 +140,91 @@ describe('sticky composer working effect', () => {
         refreshSend?.();
         expect(steerBtn.hidden).to.equal(true);
     });
+
+    it('explains disabled Send and offers Install / Choose another model when the selected harness is not installed', () => {
+        const connected: string[] = [];
+        let openedPicker = 0;
+        const host = {
+            stickyComposerAgentsUi: {
+                isAgentNotInstalled: () => true,
+                isAgentDisconnected: () => true,
+                resolveModelLabel: () => 'Big Pickle',
+                resolveStickyComposerAgentModel: () => undefined,
+                warmModelLabels: () => undefined,
+            },
+        } as unknown as MobileProjectsStickyComposerColumnHost;
+        const column = new MobileProjectsStickyComposerColumnUi(host).buildStickyComposerColumn({
+            project: { id: 'p', uri: 'file:///p', name: 'demo' },
+            getContext: () => [],
+            clearContext: () => undefined,
+            removeContextItem: () => undefined,
+            formatContextChip: () => ({ label: '', title: '' }),
+            getDraft: () => '',
+            setDraft: () => undefined,
+            onAttach: () => undefined,
+            onOpenAgentSheet: () => { openedPicker++; },
+            onConnectAgent: (agentId: string) => { connected.push(agentId); },
+            resolveAgentLabel: () => 'OpenCode',
+            resolveAgentId: () => 'opencode',
+            canSubmit: true,
+            sendLabel: 'Send',
+            onSubmit: () => undefined,
+        } as unknown as ColumnOptions);
+
+        const sendBtn = column.querySelector<HTMLButtonElement>('.theia-mobile-projects-sticky-composer-send')!;
+        expect(sendBtn.disabled).to.equal(true);
+        expect(sendBtn.title).to.equal('Install OpenCode or choose another model to send');
+        expect(sendBtn.getAttribute('aria-label')).to.equal('Send');
+        expect(sendBtn.getAttribute('aria-description')).to.equal('Install OpenCode or choose another model to send');
+
+        const hint = column.querySelector<HTMLElement>('.qaap-composer-harness-hint')!;
+        expect(hint.textContent).to.include('OpenCode is not installed.');
+        const buttons = Array.from(hint.querySelectorAll<HTMLButtonElement>('.qaap-composer-harness-hint-action'));
+        expect(buttons.map(button => button.textContent)).to.deep.equal(['Install OpenCode', 'Choose another model']);
+        buttons[0].click();
+        buttons[1].click();
+        expect(connected).to.deep.equal(['opencode']);
+        expect(openedPicker).to.equal(1);
+    });
+
+    it('offers Sign in and Choose another model when the selected harness is disconnected', () => {
+        const connected: string[] = [];
+        const host = {
+            stickyComposerAgentsUi: {
+                isAgentNotInstalled: () => false,
+                isAgentDisconnected: () => true,
+                resolveModelLabel: () => 'Opus',
+                resolveStickyComposerAgentModel: () => undefined,
+                warmModelLabels: () => undefined,
+            },
+        } as unknown as MobileProjectsStickyComposerColumnHost;
+        const column = new MobileProjectsStickyComposerColumnUi(host).buildStickyComposerColumn({
+            project: { id: 'p', uri: 'file:///p', name: 'demo' },
+            getContext: () => [],
+            clearContext: () => undefined,
+            removeContextItem: () => undefined,
+            formatContextChip: () => ({ label: '', title: '' }),
+            getDraft: () => '',
+            setDraft: () => undefined,
+            onAttach: () => undefined,
+            onOpenAgentSheet: () => undefined,
+            onConnectAgent: (agentId: string) => { connected.push(agentId); },
+            resolveAgentLabel: () => 'Claude Code',
+            resolveAgentId: () => 'claude',
+            canSubmit: true,
+            sendLabel: 'Send',
+            onSubmit: () => undefined,
+        } as unknown as ColumnOptions);
+
+        const sendBtn = column.querySelector<HTMLButtonElement>('.theia-mobile-projects-sticky-composer-send')!;
+        expect(sendBtn.disabled).to.equal(true);
+        expect(sendBtn.title).to.equal('Sign in to Claude Code or choose another model to send');
+
+        const hint = column.querySelector<HTMLElement>('.qaap-composer-harness-hint')!;
+        expect(hint.textContent).to.include('Claude Code is not connected.');
+        const buttons = Array.from(hint.querySelectorAll<HTMLButtonElement>('.qaap-composer-harness-hint-action'));
+        expect(buttons.map(button => button.textContent)).to.deep.equal(['Sign in', 'Choose another model']);
+        buttons[0].click();
+        expect(connected).to.deep.equal(['claude']);
+    });
 });

@@ -9,12 +9,19 @@ import { nls } from '@theia/core/lib/common/nls';
 import { matchesMobileOneColumnLayout } from '@theia/core/lib/browser/shell/mobile-layout-state';
 import { peekPreferDesktopIde } from '@theia/qaap-shared-core/lib/browser/mobile-projects-open';
 import { isQaapSshRemoteWindow } from '@theia/qaap-shared-core/lib/browser/qaap-ssh-remote-window';
+import {
+    fetchQaapUserComposerPreferences,
+    saveQaapDesktopAuxPanelPreference,
+    type QaapDesktopAuxPanelPreference,
+    type QaapDesktopAuxPanelTabKind,
+} from '@theia/qaap-shared-core/lib/common/qaap-user-composer-preferences';
 import { installMobilePanelResizeDrag } from '@theia/qaap-mobile-shell/lib/browser/mobile-panel-resize-drag';
 import { isDesktopSessionsSidebarLayout, QAAP_DESKTOP_SESSIONS_SIDEBAR_MEDIA_QUERY } from './mobile-work-hub-sessions-sidebar';
 import {
     clampQaapWorkHubAuxPanelWidth,
     isQaapWorkHubAuxPanelSurfaceKind,
     QAAP_WORK_HUB_AUX_PANEL_SSH_FIRST_VIEWS,
+    QAAP_WORK_HUB_AUX_PANEL_STORAGE_KEY,
     QAAP_WORK_HUB_AUX_PANEL_TAB_KINDS,
     QaapWorkHubAuxPanelModel,
     type QaapWorkHubAuxPanelStorage,
@@ -81,6 +88,18 @@ const SCROLL_EDGE_EPSILON = 1;
 /** Changes and Files are two views over the same files surface. */
 function isFilesSurfaceView(kind: QaapWorkHubAuxPanelSurfaceKind): boolean {
     return kind === 'changes' || kind === 'files';
+}
+
+/**
+ * Local desktop Electron assigns a new ephemeral `http://127.0.0.1:<port>` origin on every launch,
+ * so neither `sessionStorage` nor `localStorage` survives a quit/relaunch. Persist the right-panel
+ * snapshot in the local backend's user-preferences SQLite store exclusively on local desktop
+ * Electron (never on web or remote SSH windows).
+ */
+function isDesktopElectronAuxPanelPersistenceEnabled(): boolean {
+    return typeof window !== 'undefined'
+        && typeof (window as { electronTheiaCore?: unknown }).electronTheiaCore !== 'undefined'
+        && !isQaapSshRemoteWindow();
 }
 
 /** `true` where the chevron opens the docked right panel instead of the views menu. */
@@ -251,6 +270,9 @@ export class QaapWorkHubAuxPanel {
     protected releasing = false;
     /** The specific pull request the "Pull request" view shows instead of the branch's, until Back. */
     protected pinnedPullRequest: QaapWorkHubPullRequestRef | undefined;
+    protected disposed = false;
+    protected userMutatedState = false;
+    protected applyingHydratedDesktopPref = false;
 
     constructor(
         protected readonly host: QaapWorkHubAuxPanelHost,
@@ -267,6 +289,13 @@ export class QaapWorkHubAuxPanel {
             onTitle: title => this.setSideChatTitle(title),
             onClose: () => this.closeSideChatTab(),
         });
+        const hasSessionSnapshot = (() => {
+            try {
+                return Boolean(storage?.getItem(QAAP_WORK_HUB_AUX_PANEL_STORAGE_KEY));
+            } catch {
+                return false;
+            }
+        })();
         this.model = new QaapWorkHubAuxPanelModel();
         // The window of an SSH server opens with its Files and its Terminal (the server's, on the Terminal) beside the chat;
         // everywhere else the panel starts closed.
@@ -376,6 +405,9 @@ export class QaapWorkHubAuxPanel {
         this.installResize();
         this.installLayoutListener();
         this.installTabsScrollEdges();
+        if (!hasSessionSnapshot && isDesktopElectronAuxPanelPersistenceEnabled()) {
+            void this.hydrateDesktopPreference();
+        }
     }
 
     static defaultStorage(): QaapWorkHubAuxPanelStorage | undefined {
@@ -585,6 +617,7 @@ export class QaapWorkHubAuxPanel {
     }
 
     dispose(): void {
+        this.disposed = true;
         this.closeMenu();
         this.toDispose.dispose();
         this.openStateEmitter.dispose();
@@ -1060,7 +1093,7 @@ export class QaapWorkHubAuxPanel {
             }
         }
         this.model.prune((_kind, key) => this.pluginApps.has(key));
-        this.persist();
+        this.persist(false);
         this.render();
     }
 
@@ -1229,11 +1262,11 @@ export class QaapWorkHubAuxPanel {
         this.resizeHandle.setAttribute('aria-valuenow', String(clamped));
     }
 
-    protected setWidth(width: number): void {
+    protected setWidth(width: number, syncDesktop = true): void {
         const clamped = clampQaapWorkHubAuxPanelWidth(width, this.availableWidth());
         this.model.width = clamped;
         this.applyWidth(clamped);
-        this.persist();
+        this.persist(syncDesktop);
         this.notifyLayout();
     }
 
@@ -1244,9 +1277,13 @@ export class QaapWorkHubAuxPanel {
             onStart: () => document.body.classList.add('qaap-mod-work-hub-aux-panel-resizing'),
             onMove: ({ clientX }) => {
                 const view = this.element.ownerDocument.defaultView;
-                this.setWidth((view?.innerWidth ?? 0) - clientX);
+                // Avoid flooding keepalive PUTs on every pointermove frame; flush once on drag end.
+                this.setWidth((view?.innerWidth ?? 0) - clientX, false);
             },
-            onEnd: () => document.body.classList.remove('qaap-mod-work-hub-aux-panel-resizing'),
+            onEnd: () => {
+                document.body.classList.remove('qaap-mod-work-hub-aux-panel-resizing');
+                this.persist(true);
+            },
         }));
         const onKeyDown = (event: KeyboardEvent): void => {
             if (!this.isOpen || this.model.maximized) {
@@ -1290,15 +1327,65 @@ export class QaapWorkHubAuxPanel {
                 this.collapse();
                 // Keep the remembered state: back on desktop, the panel reopens.
                 this.model.open = open;
-                this.persist();
+                this.persist(false);
             }
         };
         query.addEventListener('change', onChange);
         this.toDispose.push(Disposable.create(() => query.removeEventListener('change', onChange)));
     }
 
-    protected persist(): void {
+    protected async hydrateDesktopPreference(): Promise<void> {
+        const preferences = await fetchQaapUserComposerPreferences();
+        const saved = preferences?.desktopAuxPanel;
+        if (this.disposed || this.userMutatedState || !saved) {
+            return;
+        }
+        this.model.restore({
+            open: saved.open,
+            ...(saved.width !== undefined ? { width: saved.width } : {}),
+            ...(saved.maximized !== undefined ? { maximized: saved.maximized } : {}),
+            ...(saved.tabs !== undefined ? { tabs: [...saved.tabs] } : {}),
+            ...(saved.activeIndex !== undefined ? { activeIndex: saved.activeIndex } : {}),
+        });
         this.model.save(this.storage);
+        if (this.model.open) {
+            this.applyingHydratedDesktopPref = true;
+            try {
+                this.syncWithOpenTask();
+            } finally {
+                this.applyingHydratedDesktopPref = false;
+            }
+        }
+    }
+
+    protected persist(syncDesktop = true): void {
+        this.model.save(this.storage);
+        if (!syncDesktop || this.applyingHydratedDesktopPref) {
+            return;
+        }
+        this.userMutatedState = true;
+        if (!isDesktopElectronAuxPanelPersistenceEnabled()) {
+            return;
+        }
+        const snapshot = this.model.snapshot();
+        const tabs: QaapDesktopAuxPanelTabKind[] = [];
+        for (const item of snapshot.tabs) {
+            if (typeof item === 'string' && item !== 'plugin') {
+                tabs.push(item);
+            }
+        }
+        const activeTab = this.model.activeTab;
+        const activeIndex = activeTab && activeTab.key === undefined && activeTab.kind !== 'plugin'
+            ? tabs.indexOf(activeTab.kind)
+            : -1;
+        const preference: QaapDesktopAuxPanelPreference = {
+            open: snapshot.open,
+            width: snapshot.width,
+            maximized: snapshot.maximized,
+            tabs,
+            activeIndex,
+        };
+        void saveQaapDesktopAuxPanelPreference(preference);
     }
 
     /** Theia split panels size themselves from window `resize`; the grid column just changed. */

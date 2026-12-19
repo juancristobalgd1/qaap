@@ -42,13 +42,16 @@ export function showRestoredComposerDraft(host: ParentNode | undefined, draft: s
         input.value = draft;
         input.dispatchEvent(new (input.ownerDocument.defaultView ?? window).Event('input', { bubbles: true }));
     }
-    if (input.ownerDocument.activeElement !== input) {
+    const modalOpen = !!input.ownerDocument.querySelector('.theia-mobile-agent-login-dialog');
+    if (!modalOpen && input.ownerDocument.activeElement !== input) {
         input.focus({ preventScroll: true });
     }
-    try {
-        input.setSelectionRange(input.value.length, input.value.length);
-    } catch {
-        /* selection unsupported on this element */
+    if (!modalOpen) {
+        try {
+            input.setSelectionRange(input.value.length, input.value.length);
+        } catch {
+            /* selection unsupported on this element */
+        }
     }
     return input.value.trim() === draft.trim();
 }

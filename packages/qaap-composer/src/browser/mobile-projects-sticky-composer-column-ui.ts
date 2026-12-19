@@ -127,6 +127,8 @@ export class MobileProjectsStickyComposerColumnUi {
         /** Drag-and-drop files onto the composer — attaches them with optimistic chips. */
         onDropFiles?: (files: File[], uploadTargetDir?: import('@theia/core').URI) => void;
         onOpenAgentSheet: (anchor: HTMLButtonElement) => void;
+        /** Opens the harness install / sign-in dialog from the composer's inline status hint. */
+        onConnectAgent?: (agentId: string) => void;
         onSubmit: (draft: string) => void;
         /** Alt+Enter submit — bypasses the queue and dispatches as a parallel run. */
         onSubmitParallel?: (draft: string) => void;
@@ -362,6 +364,8 @@ export class MobileProjectsStickyComposerColumnUi {
         steerText.textContent = nls.localize('qaap/mobileProjects/steerNowLabel', 'Steer');
         steerBtn.append(steerIcon, steerText);
 
+        const agentNotInstalled = !options.agentLocked && this.host.stickyComposerAgentsUi.isAgentNotInstalled?.(agentId) === true;
+        const agentDisconnected = !options.agentLocked && !agentNotInstalled && this.host.stickyComposerAgentsUi.isAgentDisconnected?.(agentId) === true;
         let lastSendIcon: 'send' | 'stop' | undefined;
         let promptSuggestion: QaapComposerPromptSuggestionController | undefined;
         const stopClickGuard = new QaapComposerStopClickGuard();
@@ -401,12 +405,30 @@ export class MobileProjectsStickyComposerColumnUi {
             } else {
                 const stoppingLabel = nls.localize('qaap/mobileProjects/stopAckPending', 'Stopping…');
                 const queueLabel = nls.localize('qaap/mobileProjects/queueFollowUp', 'Queue follow-up (Enter)');
-                const idleLabel = submitBlocked && !stopRetryable
+                const disabled = !has || !options.canSubmit || submitBlocked;
+                const accessibleLabel = submitBlocked && !stopRetryable
                     ? stoppingLabel
                     : (working && has ? queueLabel : sendLabel);
-                sendBtn.disabled = !has || !options.canSubmit || submitBlocked;
-                sendBtn.title = idleLabel;
-                sendBtn.setAttribute('aria-label', idleLabel);
+                let tooltipLabel = accessibleLabel;
+                if (submitBlocked && !stopRetryable) {
+                    tooltipLabel = stoppingLabel;
+                } else if (!options.canSubmit) {
+                    tooltipLabel = nls.localize('qaap/composer/sendDisabledNoProject', 'Open or clone a project to send');
+                } else if (!has && agentNotInstalled) {
+                    tooltipLabel = nls.localize('qaap/composer/sendDisabledNotInstalled', 'Install {0} or choose another model to send', agentLabel);
+                } else if (!has && agentDisconnected) {
+                    tooltipLabel = nls.localize('qaap/composer/sendDisabledNotConnected', 'Sign in to {0} or choose another model to send', agentLabel);
+                } else if (!has) {
+                    tooltipLabel = nls.localize('qaap/composer/sendDisabledEmpty', 'Type a message to send');
+                }
+                sendBtn.disabled = disabled;
+                sendBtn.title = tooltipLabel;
+                sendBtn.setAttribute('aria-label', accessibleLabel);
+                if (disabled && tooltipLabel !== accessibleLabel) {
+                    sendBtn.setAttribute('aria-description', tooltipLabel);
+                } else {
+                    sendBtn.removeAttribute('aria-description');
+                }
                 if (lastSendIcon !== nextIcon) {
                     sendBtn.replaceChildren(createStickyComposerSendIcon());
                     lastSendIcon = nextIcon;
@@ -677,6 +699,43 @@ export class MobileProjectsStickyComposerColumnUi {
             this.installComposerPasteHandler(inputPanel, input, options.onDropFiles);
         }
         wrap.append(card);
+        if (agentNotInstalled || agentDisconnected) {
+            const hint = document.createElement('div');
+            hint.className = 'qaap-composer-harness-hint';
+            hint.setAttribute('role', 'status');
+            const text = document.createElement('span');
+            text.className = 'qaap-composer-harness-hint-text';
+            text.textContent = agentNotInstalled
+                ? nls.localize('qaap/composer/harnessHintNotInstalled', '{0} is not installed.', agentLabel)
+                : nls.localize('qaap/composer/harnessHintNotConnected', '{0} is not connected.', agentLabel);
+            hint.append(text);
+            const actions = document.createElement('span');
+            actions.className = 'qaap-composer-harness-hint-actions';
+            if (options.onConnectAgent) {
+                const connectBtn = document.createElement('button');
+                connectBtn.type = 'button';
+                connectBtn.className = 'qaap-composer-harness-hint-action';
+                connectBtn.textContent = agentNotInstalled
+                    ? nls.localizeByDefault('Install {0}', agentLabel)
+                    : nls.localizeByDefault('Sign in');
+                bindStickyComposerControlClick(connectBtn, ev => {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    options.onConnectAgent?.(agentId);
+                });
+                actions.append(connectBtn);
+            }
+            const chooseBtn = document.createElement('button');
+            chooseBtn.type = 'button';
+            chooseBtn.className = 'qaap-composer-harness-hint-action';
+            chooseBtn.textContent = nls.localize('qaap/composer/harnessHintChooseModel', 'Choose another model');
+            bindStickyComposerControlClick(chooseBtn, ev => {
+                this.openComposerControlSheet(ev, input, () => options.onOpenAgentSheet(agentBtn));
+            });
+            actions.append(chooseBtn);
+            hint.append(actions);
+            wrap.append(hint);
+        }
         column.append(wrap);
         return column;
     }

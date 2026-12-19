@@ -827,4 +827,73 @@ describe('qaap-work-hub-aux-panel', () => {
         expect(sideChatItem.title).to.equal('Requires an active task conversation.');
         expect(sideChatItem.getAttribute('aria-description')).to.equal('Requires an active task conversation.');
     });
+
+    it('reopens the Browser panel across a desktop Electron restart (new ephemeral port), while keeping web tabs sessionStorage-only', async () => {
+        const win = window as unknown as { electronTheiaCore?: unknown; fetch?: typeof window.fetch };
+        const originalElectron = win.electronTheiaCore;
+        const originalFetch = win.fetch;
+        let storedServerPrefs: Record<string, unknown> = {};
+        const fetchCalls: Array<{ method: string; url: string }> = [];
+        win.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+            const url = typeof input === 'string' ? input : input.toString();
+            const method = init?.method ?? 'GET';
+            fetchCalls.push({ method, url });
+            if (method === 'PUT' && typeof init?.body === 'string') {
+                storedServerPrefs = { ...storedServerPrefs, ...JSON.parse(init.body) };
+            }
+            return {
+                ok: true,
+                status: 200,
+                json: async () => storedServerPrefs,
+            } as unknown as Response;
+        }) as typeof window.fetch;
+        window.sessionStorage.removeItem(QAAP_WORK_HUB_AUX_PANEL_STORAGE_KEY);
+        try {
+            // Desktop Electron launch #1: open Browser and verify immediate backend PUT.
+            win.electronTheiaCore = {};
+            const first = createHarness({ storage: QaapWorkHubAuxPanel.defaultStorage() });
+            await settle();
+            first.panel.show();
+            launcherOpen(first.panel, 'preview').click();
+            expect(first.panel.isOpen).to.equal(true);
+            expect(tabKinds(first.panel)).to.deep.equal(['preview']);
+            expect(storedServerPrefs.desktopAuxPanel).to.deep.include({ open: true, tabs: ['preview'], activeIndex: 0 });
+
+            // Desktop Electron launch #2 on a new ephemeral port (fresh sessionStorage): hydrates and reopens Browser.
+            window.sessionStorage.removeItem(QAAP_WORK_HUB_AUX_PANEL_STORAGE_KEY);
+            const restarted = createHarness({ storage: QaapWorkHubAuxPanel.defaultStorage() });
+            await settle();
+            expect(restarted.panel.isOpen).to.equal(true);
+            expect(tabKinds(restarted.panel)).to.deep.equal(['preview']);
+            expect(restarted.shown).to.deep.equal(['preview']);
+
+            // Closing the panel on desktop persists open: false so launch #3 stays closed.
+            restarted.panel.hide();
+            expect(storedServerPrefs.desktopAuxPanel).to.deep.include({ open: false });
+            window.sessionStorage.removeItem(QAAP_WORK_HUB_AUX_PANEL_STORAGE_KEY);
+            const restartedClosed = createHarness({ storage: QaapWorkHubAuxPanel.defaultStorage() });
+            await settle();
+            restartedClosed.panel.syncWithOpenTask();
+            expect(restartedClosed.panel.isOpen).to.equal(false);
+
+            // Web browser (no electronTheiaCore): never fetches or writes desktopAuxPanel on a fresh tab.
+            storedServerPrefs = { desktopAuxPanel: { open: true, tabs: ['preview'], activeIndex: 0 } };
+            delete win.electronTheiaCore;
+            fetchCalls.length = 0;
+            window.sessionStorage.removeItem(QAAP_WORK_HUB_AUX_PANEL_STORAGE_KEY);
+            const webFreshTab = createHarness({ storage: QaapWorkHubAuxPanel.defaultStorage() });
+            await settle();
+            webFreshTab.panel.syncWithOpenTask();
+            expect(webFreshTab.panel.isOpen).to.equal(false);
+            expect(fetchCalls).to.deep.equal([]);
+        } finally {
+            if (originalElectron === undefined) {
+                delete win.electronTheiaCore;
+            } else {
+                win.electronTheiaCore = originalElectron;
+            }
+            win.fetch = originalFetch;
+            window.sessionStorage.removeItem(QAAP_WORK_HUB_AUX_PANEL_STORAGE_KEY);
+        }
+    });
 });

@@ -15,12 +15,22 @@ import { isAgentsHubIdleConversationSummary } from '@theia/qaap-shared-core/lib/
 import { resolveThreadPreviewRoot } from '@theia/qaap-shared-core/lib/common/qaap-thread-preview-root';
 import { resolveTranscriptWorkspaceCwd, isTranscriptWorkspaceFilesystemPath } from '@theia/qaap-transcript/lib/common/qaap-transcript-workspace-cwd';
 import { isQaapWorkspaceContainerPath } from '@theia/qaap-adapters/lib/common/qaap-workspace-container-path';
-import { probeQaapDevPreviewPort, waitForQaapDevPreviewPort } from '@theia/qaap-shared-core/lib/browser/qaap-dev-preview-client';
+import { probeQaapDevPreviewPort, probeQaapIdentityPreview, waitForQaapDevPreviewPort } from '@theia/qaap-shared-core/lib/browser/qaap-dev-preview-client';
 import { ensureTranscriptDevPreview, extractDevPreviewPortFromUrl } from '@theia/qaap-shared-core/lib/browser/qaap-transcript-preview-bootstrap';
 import { ensureTranscriptSurfaceCss } from './ensure-transcript-surface-css';
 import { attachTranscriptBrowserTabsExtracted, transcriptBrowserTabForOpenUrlExtracted } from './mobile-projects-transcript-surfaces-ui-browser-tabs';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
-import { getSameOriginPreviewProxyPort } from '@theia/qaap-adapters/lib/browser/qaap-preview-url-utils';
+import {
+    getSameOriginPreviewProxyPort,
+    normalizePreviewUrlForSameOrigin,
+    parsePreviewIdentityUrl,
+    rebasePreviewUrlToIdentityClaim,
+} from '@theia/qaap-adapters/lib/browser/qaap-preview-url-utils';
+import {
+    forgetQaapPreviewDisplayPortByPort,
+    lookupQaapPreviewDisplayPort,
+    rememberQaapPreviewDisplayPort,
+} from '@theia/qaap-adapters/lib/browser/qaap-preview-display-port-registry';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import {
     mountTranscriptFilesView,
@@ -194,14 +204,37 @@ export function resetTranscriptPreviewToEmptyExtracted(ctx: MobileProjectsTransc
     return true;
 }
 
-/** Claims a typed same-origin `/qaap-dev/:port` URL for this conversation so the proxy lets it through. */
+/**
+ * Claims a typed same-origin `/qaap-dev/:port` URL for this conversation so the proxy lets it through.
+ * When a typed `localhost:<port>` was mapped onto a remembered isolated identity origin, verifies that
+ * claim is still alive first; if it is `gone`, forgets the stale mapping and falls back to claiming
+ * `localhost:<port>` for whatever server listens there now.
+ */
 export async function resolveTranscriptTypedPreviewUrlExtracted(ctx: MobileProjectsTranscriptSurfacesUiContext,
     summary: QaapAgentConversationSummaryDTO,
-    url: string): Promise<string | undefined> {
-    const port = getSameOriginPreviewProxyPort(url);
+    url: string,
+    probeIdentity: (previewId: string, knownUrl?: string) => Promise<{ readonly state?: string }> = (id, known) => probeQaapIdentityPreview(id, undefined, known),
+): Promise<string | undefined> {
+    let candidate = url;
+    const rememberedPort = lookupQaapPreviewDisplayPort(candidate);
+    const identity = rememberedPort !== undefined ? parsePreviewIdentityUrl(candidate) : undefined;
+    if (rememberedPort !== undefined && identity?.isolatedOrigin) {
+        const probe = await probeIdentity(identity.previewId, candidate).catch(() => undefined);
+        if (probe?.state === 'gone') {
+            forgetQaapPreviewDisplayPortByPort(rememberedPort);
+            try {
+                const parsed = new URL(candidate);
+                const suffix = `${parsed.pathname}${parsed.search}${parsed.hash}` || '/';
+                candidate = normalizePreviewUrlForSameOrigin(`http://localhost:${rememberedPort}${suffix}`);
+            } catch {
+                candidate = normalizePreviewUrlForSameOrigin(`http://localhost:${rememberedPort}/`);
+            }
+        }
+    }
+    const port = getSameOriginPreviewProxyPort(candidate);
     const bootstrap = ctx.host.projectBootstrap;
     if (port === undefined || !bootstrap) {
-        return url;
+        return candidate;
     }
     const claim = await bootstrap.claimPreviewExecution(port, summary.id);
     if (claim.kind === 'conflict') {
@@ -211,7 +244,11 @@ export async function resolveTranscriptTypedPreviewUrlExtracted(ctx: MobileProje
             String(port),
         ), { kind: 'warning' });
     }
-    return claim.kind === 'claimed' ? claim.previewUrl ?? url : url;
+    if (claim.kind === 'claimed' && claim.previewUrl) {
+        rememberQaapPreviewDisplayPort(claim.previewUrl, port);
+        return rebasePreviewUrlToIdentityClaim(candidate, claim.previewUrl);
+    }
+    return candidate;
 }
 
 /** Marks an empty-state preview chrome the user pointed at a URL themselves. */

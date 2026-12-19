@@ -368,16 +368,18 @@
     white-space: nowrap;
 }
 
-/* Harness signed out: a small plug on its rail button and a muted "Sign in" hint on its rows. */
+/* Harness signed out or not installed: a small marker on its rail button and a muted hint on its rows. */
 .qaap-model-picker-rail-item {
     position: relative;
 }
 
-.qaap-model-picker-rail-item.is-disconnected {
+.qaap-model-picker-rail-item.is-disconnected,
+.qaap-model-picker-rail-item.is-not-installed {
     opacity: 0.7;
 }
 
-.qaap-model-picker-rail-disconnected {
+.qaap-model-picker-rail-disconnected,
+.qaap-model-picker-rail-not-installed {
     position: absolute;
     right: 3px;
     bottom: 3px;
@@ -643,4 +645,39 @@
 .theia-mobile-projects-sticky-composer-agent .theia-mobile-projects-sticky-composer-agent-effort,
 .theia-mobile-projects-sticky-composer-agent .codicon-chevron-down {
     flex: 0 0 auto;
+}
+
+/* Inline explanation + actions below the composer when the selected harness needs Install or Sign in. */
+.qaap-composer-harness-hint {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 10px;
+    padding: 6px 10px;
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--theia-descriptionForeground);
+}
+
+.qaap-composer-harness-hint-actions {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+}
+
+.qaap-composer-harness-hint-action {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--theia-textLink-foreground);
+    font: inherit;
+    cursor: pointer;
+}
+
+.qaap-composer-harness-hint-action:hover,
+.qaap-composer-harness-hint-action:focus-visible {
+    color: var(--theia-textLink-activeForeground);
+    text-decoration: underline;
+    outline: none;
 }

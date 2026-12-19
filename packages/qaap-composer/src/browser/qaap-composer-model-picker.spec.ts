@@ -473,10 +473,43 @@ describe('qaap-composer-model-picker', () => {
             expect(selected).to.deep.equal(['free-one']);
         });
 
+        it('marks an uninstalled harness on the rail with an install marker and adds "Install" to every row including Free', () => {
+            const models = [
+                { agentId: 'opencode', modelId: 'opencode/big-pickle', label: 'Big Pickle', available: true, tier: 'free' as const },
+                { agentId: 'opencode', modelId: 'opencode/pro-1', label: 'Pro One', available: false, unavailableReason: 'not-connected', signInRequired: true, tier: 'pro' as const },
+            ];
+            renderQaapComposerModelPicker(host, props({
+                state: state({
+                    harnesses: [{ id: 'claude', label: 'Claude' }, { id: 'opencode', label: 'OpenCode' }],
+                    railSelection: 'opencode',
+                    models,
+                    currentAgentId: 'claude',
+                    currentModelId: 'opus-4-6',
+                }),
+                harnessConnection: { claude: 'connected', opencode: 'not-installed' },
+                onSignIn: () => undefined,
+            }));
+            const opencode = host.querySelector<HTMLButtonElement>('.qaap-model-picker-rail-item.is-not-installed');
+            expect(opencode?.title).to.equal('OpenCode is not installed — install it to use it');
+            expect(opencode?.getAttribute('aria-label'), 'the accessible name stays the harness label').to.equal('OpenCode');
+            expect(opencode?.getAttribute('aria-description')).to.equal('OpenCode is not installed — install it to use it');
+            expect(opencode?.querySelector('.codicon-cloud-download')).to.not.equal(null);
+            expect(opencode?.classList.contains('is-disconnected')).to.equal(false);
+
+            const free = rows(host).find(row => row.dataset.modelId === 'opencode/big-pickle');
+            const pro = rows(host).find(row => row.dataset.modelId === 'opencode/pro-1');
+            expect(free?.querySelector('.qaap-model-picker-row-install')?.textContent).to.equal('Install');
+            expect(pro?.querySelector('.qaap-model-picker-row-install')?.textContent).to.equal('Install');
+            // Only one hint per row (Install, not Install + Sign in).
+            expect(pro?.querySelectorAll('.qaap-model-picker-row-signin')).to.have.length(1);
+        });
+
         it('shows nothing new for an unknown or absent connection state', () => {
             renderQaapComposerModelPicker(host, props({ harnessConnection: { claude: 'unknown' } }));
             expect(host.querySelector('.is-disconnected')).to.equal(null);
+            expect(host.querySelector('.is-not-installed')).to.equal(null);
             expect(host.querySelector('.codicon-plug')).to.equal(null);
+            expect(host.querySelector('.codicon-cloud-download')).to.equal(null);
             expect(host.querySelector('.qaap-model-picker-row-signin')).to.equal(null);
             renderQaapComposerModelPicker(host, props());
             expect(host.querySelector('.qaap-model-picker-row-signin')).to.equal(null);

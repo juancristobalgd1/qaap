@@ -341,6 +341,9 @@ export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobilePro
         onOpenAgentSheet: isLegacyTheiaChat
             ? () => { /* Legacy Theia chat is not agent-switchable */ }
             : anchor => { ctx.host.transcriptComposerUi.openTranscriptComposerAgentSheet(project, summary, anchor); },
+        onConnectAgent: !isLegacyTheiaChat && ctx.host.openAgentSignInTerminal
+            ? agentId => { void ctx.host.openAgentSignInTerminal?.(agentId); }
+            : undefined,
         sendLabel: nls.localize('qaap/mobileProjects/transcriptSend', 'Send'),
         onSubmit: draft => {
             submitComposerFollowUp(draft);

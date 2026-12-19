@@ -829,6 +829,87 @@ export async function tryMountProjectScopedPreviewExtracted(ctx: MobileProjectsT
         void ctx.tryMountVerifiedTranscriptPreview(host, project, summary, latestProject, candidateUrl);
 }
 
+/** Poll cadence while waiting for a desktop-restored preview claim to become ready after app restart. */
+export const RESTORED_PREVIEW_CLAIM_POLL_INTERVAL_MS = 1_000;
+/** Upper bound on waiting for a backend-restored preview claim on startup when nothing has mounted yet. */
+export const RESTORED_PREVIEW_CLAIM_POLL_WINDOW_MS = 15_000;
+const FRONTEND_BOOT_STARTED_AT = Date.now();
+
+function isDesktopElectronPreviewApp(): boolean {
+        return typeof window !== 'undefined'
+            && typeof (window as { electronTheiaCore?: unknown }).electronTheiaCore !== 'undefined';
+}
+
+/**
+ * Watches `/qaap-dev/api/current` briefly while an empty Browser panel is open (for example right
+ * after a desktop app restart while `QaapPreviewRestoreService` is still booting the dev server).
+ * Mounts the preview automatically as soon as the claim becomes ready — even when no conversation
+ * is open yet (`transcriptLastConv === undefined`). Stops once mounted, closed, navigated manually,
+ * or once the bounded startup window expires without a booting claim.
+ */
+export function scheduleRestoredPreviewClaimPollExtracted(
+        ctx: MobileProjectsTranscriptSurfacesUiContext,
+        project: MobileProjectEntry,
+        summary: QaapAgentConversationSummaryDTO,
+        options: {
+            readonly fetchClaimState?: (project: MobileProjectEntry) => Promise<TranscriptCurrentProjectClaimState>;
+            readonly intervalMs?: number;
+            readonly deadlineMs?: number;
+            readonly forceDesktopWindow?: boolean;
+        } = {},
+): void {
+        const generation = (ctx.transcriptPreviewRestoreClaimGeneration ?? 0) + 1;
+        ctx.transcriptPreviewRestoreClaimGeneration = generation;
+        if (ctx.transcriptPreviewRestoreClaimTimer !== undefined) {
+            window.clearTimeout(ctx.transcriptPreviewRestoreClaimTimer);
+            ctx.transcriptPreviewRestoreClaimTimer = undefined;
+        }
+        const fetchClaimState = options.fetchClaimState ?? (target => fetchCurrentProjectClaimStateExtracted(ctx, target));
+        const intervalMs = options.intervalMs ?? RESTORED_PREVIEW_CLAIM_POLL_INTERVAL_MS;
+        const desktopStartupWindow = options.forceDesktopWindow === true
+            || (isDesktopElectronPreviewApp() && Date.now() - FRONTEND_BOOT_STARTED_AT < RESTORED_PREVIEW_CLAIM_POLL_WINDOW_MS);
+        const deadline = options.deadlineMs ?? (Date.now() + RESTORED_PREVIEW_CLAIM_POLL_WINDOW_MS);
+
+        const poll = async (): Promise<void> => {
+            ctx.transcriptPreviewRestoreClaimTimer = undefined;
+            if (ctx.transcriptPreviewRestoreClaimGeneration !== generation
+                || ctx.host.transcriptPreviewSuppressedByUser
+                || ctx.transcriptPreviewProjectId !== project.id
+                || ctx.host.executionSurfaceTabsUi.activeExecutionTab(project) !== 'preview') {
+                return;
+            }
+            const host = ctx.executionPreviewHost();
+            if (!host?.isConnected || !transcriptPreviewShowsEmptyChrome(ctx)) {
+                return;
+            }
+            const latestProject = ctx.host.projects.find(candidate => candidate.id === project.id) ?? project;
+            const claim = await fetchClaimState(latestProject).catch((): TranscriptCurrentProjectClaimState => ({}));
+            if (ctx.transcriptPreviewRestoreClaimGeneration !== generation
+                || ctx.host.transcriptPreviewSuppressedByUser
+                || ctx.transcriptPreviewProjectId !== project.id
+                || ctx.host.executionSurfaceTabsUi.activeExecutionTab(project) !== 'preview'
+                || !host.isConnected
+                || !transcriptPreviewShowsEmptyChrome(ctx)) {
+                return;
+            }
+            if (claim.url) {
+                const adopted = ctx.adoptReconciledProjectPreviewUrl(latestProject, claim.url);
+                void ctx.tryMountProjectScopedPreview(host, project, summary, adopted, claim.url);
+                return;
+            }
+            if (claim.bootingUrl) {
+                showTranscriptPreviewStatusOverlay(ctx, latestProject, summary, 'starting');
+            }
+            if ((claim.bootingUrl || desktopStartupWindow) && Date.now() < deadline) {
+                ctx.transcriptPreviewRestoreClaimTimer = window.setTimeout(() => {
+                    void poll();
+                }, intervalMs);
+            }
+        };
+
+        void poll();
+}
+
 export function renderPreviewTabExtracted(ctx: MobileProjectsTranscriptSurfacesUiContext, project: MobileProjectEntry, summary: QaapAgentConversationSummaryDTO): void {
         const host = ctx.executionPreviewHost();
         if (!host) {
@@ -885,6 +966,7 @@ export function renderPreviewTabExtracted(ctx: MobileProjectsTranscriptSurfacesU
             }
             const hydratedUrl = ctx.resolveTranscriptPreviewUrl(refreshed, ctx.host.transcriptLastConv);
             if (!hydratedUrl) {
+                scheduleRestoredPreviewClaimPollExtracted(ctx, refreshed, summary);
                 return;
             }
             ctx.host.projects = ctx.host.projects.map(candidate => candidate.id === refreshed.id

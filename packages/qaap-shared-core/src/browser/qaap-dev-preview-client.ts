@@ -3,7 +3,12 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { rememberQaapPreviewDisplayPort } from '@theia/qaap-adapters/lib/browser/qaap-preview-display-port-registry';
+import {
+    forgetQaapPreviewDisplayPort,
+    forgetQaapPreviewDisplayPortByHostLabel,
+    forgetQaapPreviewDisplayPortByPort,
+    rememberQaapPreviewDisplayPort,
+} from '@theia/qaap-adapters/lib/browser/qaap-preview-display-port-registry';
 import {
     QAAP_DEV_PREVIEW_CURRENT_PATH,
     QAAP_DEV_PREVIEW_MEMORY_PATH,
@@ -190,13 +195,21 @@ export async function probeQaapDevPreviewPort(port: number, signal?: AbortSignal
             return fallback;
         }
         const body = await response.json() as QaapDevPreviewProbeResponse;
+        const previewUrl = body.previewUrl || fallback.previewUrl;
+        const previewId = typeof body.previewId === 'string' ? body.previewId : undefined;
+        if (body.ready && previewUrl) {
+            rememberQaapPreviewDisplayPort(previewUrl, port);
+        } else if (!body.ready && !body.listening && previewId === undefined) {
+            // Definitive "no active claim on this port": drop any stale port→origin mapping.
+            forgetQaapPreviewDisplayPortByPort(port);
+        }
         return {
             ready: !!body.ready,
             readiness: body.ready ? 'transport_ready' : body.readiness === 'failed' ? 'failed' : undefined,
             ...(!body.ready && body.listening === true ? { listening: true } : {}),
             ...(typeof body.listenerInRoot === 'boolean' ? { listenerInRoot: body.listenerInRoot } : {}),
-            previewUrl: body.previewUrl || fallback.previewUrl,
-            previewId: typeof body.previewId === 'string' ? body.previewId : undefined,
+            previewUrl,
+            previewId,
             workspaceId: typeof body.workspaceId === 'string' ? body.workspaceId : undefined,
             projectId: typeof body.projectId === 'string' ? body.projectId : undefined,
             processId: typeof body.processId === 'string' ? body.processId : undefined,
@@ -358,12 +371,26 @@ export async function probeQaapIdentityPreview(
         // A host label only addresses an isolated origin, which the frontend cannot rebuild.
         return origin && !isQaapIsolatedPreviewHostLabel(previewId) ? buildQaapIdentityPreviewUrl(origin, previewId) : '';
     };
-    const fallback = (state: QaapDevPreviewClaimState): QaapDevPreviewProbeResponse => ({
-        ready: false,
-        previewUrl: fallbackPreviewUrl(),
-        previewId,
-        state,
-    });
+    const forgetGone = (responsePreviewUrl?: string): void => {
+        if (knownPreviewUrl) {
+            forgetQaapPreviewDisplayPort(knownPreviewUrl);
+        }
+        if (responsePreviewUrl) {
+            forgetQaapPreviewDisplayPort(responsePreviewUrl);
+        }
+        forgetQaapPreviewDisplayPortByHostLabel(previewId);
+    };
+    const fallback = (state: QaapDevPreviewClaimState): QaapDevPreviewProbeResponse => {
+        if (state === 'gone') {
+            forgetGone();
+        }
+        return {
+            ready: false,
+            previewUrl: fallbackPreviewUrl(),
+            previewId,
+            state,
+        };
+    };
     if (!origin) {
         return fallback('unknown');
     }
@@ -391,7 +418,9 @@ export async function probeQaapIdentityPreview(
     const state = resolveQaapIdentityProbeState({ status: response.status, body });
     const previewUrl = body.previewUrl || fallbackPreviewUrl();
     const port = typeof body.port === 'number' ? body.port : undefined;
-    if (port !== undefined) {
+    if (state === 'gone') {
+        forgetGone(body.previewUrl);
+    } else if (port !== undefined) {
         rememberQaapPreviewDisplayPort(previewUrl, port);
     }
     return {

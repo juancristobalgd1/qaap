@@ -60,6 +60,40 @@ describe('QaapUserComposerPreferencesStore', () => {
         const reopened = new TestPreferencesStore(path.join(dir, 'qaap.sqlite'));
         expect(reopened.get('alice')).to.deep.equal({ agentId: 'codex', models: { codex: luna } });
     });
+
+    it('sanitizes and persists desktopAuxPanel orthogonally to composer model choices', () => {
+        store.update('alice', { agentId: 'codex', models: { codex: luna } });
+        store.update('alice', {
+            desktopAuxPanel: {
+                open: true,
+                width: 512.4,
+                maximized: false,
+                tabs: ['preview', 'preview', 'terminal', 'bogus', { kind: 'plugin', key: 'x' }],
+                activeIndex: 0,
+            },
+        });
+
+        const reopened = new TestPreferencesStore(path.join(dir, 'qaap.sqlite'));
+        expect(reopened.get('alice')).to.deep.equal({
+            agentId: 'codex',
+            models: { codex: luna },
+            desktopAuxPanel: {
+                open: true,
+                width: 512,
+                maximized: false,
+                tabs: ['preview', 'terminal'],
+                activeIndex: 0,
+            },
+        });
+
+        // Closing the panel updates desktopAuxPanel without touching agentId/models.
+        reopened.update('alice', { desktopAuxPanel: { open: false, tabs: ['preview'], activeIndex: 0 } });
+        expect(reopened.get('alice')).to.deep.equal({
+            agentId: 'codex',
+            models: { codex: luna },
+            desktopAuxPanel: { open: false, tabs: ['preview'], activeIndex: 0 },
+        });
+    });
 });
 
 describe('QaapUserComposerPreferencesEndpoint', () => {

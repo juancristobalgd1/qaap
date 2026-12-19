@@ -93,6 +93,7 @@ export interface MobileProjectsStickyComposerRenderHost extends ComposerSheetSlo
     transcriptComposerDraft: string;
     openAiConfigurationSheet?: (tabId?: string) => Promise<void>;
     openPreferencesSheet?: (query?: string) => Promise<void>;
+    openAgentSignInTerminal?(agentId?: string, project?: MobileProjectEntry): void | Promise<void>;
     closeAgentsHubSession(): void;
     onForkConversation(project: MobileProjectEntry, summary: QaapAgentConversationSummaryDTO): Promise<void>;
     transcriptComposerMountKey: string | undefined;
@@ -395,7 +396,7 @@ export class MobileProjectsStickyComposerRenderUi {
                 selectionEnd: activeComposerTextarea.selectionEnd,
             }
             : undefined;
-        if (preservedTypingState && project) {
+        if (preservedTypingState && project && (preservedTypingState.value.length > 0 || !this.readStickyComposerDraft(project).trim())) {
             this.writeStickyComposerDraft(project, preservedTypingState.value);
         }
         const focusEligibleBeforeMount = !activeElementBeforeRender
@@ -485,6 +486,9 @@ export class MobileProjectsStickyComposerRenderUi {
             onOpenAgentSheet: isChatSurface
                 ? () => { /* Chat is Coder-only */ }
                 : anchor => { this.host.stickyComposerSheetsUi.openStickyComposerAgentSheet(project, anchor); },
+            onConnectAgent: !isChatSurface && this.host.openAgentSignInTerminal
+                ? agentId => { void this.host.openAgentSignInTerminal?.(agentId, project); }
+                : undefined,
             onSubmit: draft => {
                 if (this.host.stickyComposerContextUi.hasPendingComposerAttachments()) {
                     this.host.stickyComposerContextUi.notifyPendingComposerAttachments();
@@ -499,6 +503,18 @@ export class MobileProjectsStickyComposerRenderUi {
                     : resolveExplicitAgentForSubmit(draft, {
                         pinnedChatAgentId: resolvedPinnedId,
                     }) ?? resolvedPinnedId;
+                if (!isChatSurface && this.host.stickyComposerAgentsUi.isAgentNotInstalled(selectedAgentId)) {
+                    if (!this.readStickyComposerDraft(project).trim()) {
+                        this.writeStickyComposerDraft(project, draft);
+                    }
+                    this.renderStickyComposer();
+                    if (this.host.openAgentSignInTerminal) {
+                        void this.host.openAgentSignInTerminal(selectedAgentId, project);
+                    } else {
+                        this.host.stickyComposerSheetsUi.openStickyComposerAgentSheet(project);
+                    }
+                    return;
+                }
                 const context = this.host.stickyComposerContext;
                 const variables = composerContextRequests(context);
                 const pluginIds = composerPluginIds(context);
@@ -537,6 +553,9 @@ export class MobileProjectsStickyComposerRenderUi {
                         : readStoredAgentModel(cwd, selectedAgentId),
                     agentModelAgentId: selectedAgentId,
                     openModelPicker: () => { this.host.stickyComposerSheetsUi.openStickyComposerAgentSheet(project); },
+                    openSignIn: this.host.openAgentSignInTerminal
+                        ? () => { void this.host.openAgentSignInTerminal?.(selectedAgentId, project); }
+                        : undefined,
                     effort: resolveComposerEffortLevel(cwd, selectedAgentId, readStoredAgentModel(cwd, selectedAgentId)?.modelId),
                 });
                 const restoreDraft = (): void => {
@@ -598,13 +617,23 @@ export class MobileProjectsStickyComposerRenderUi {
         if (preservedTypingState && showComposer) {
             const nextTextarea = column.querySelector<HTMLTextAreaElement>('.theia-mobile-projects-sticky-composer-input');
             if (nextTextarea && !nextTextarea.disabled) {
-                if (nextTextarea.value !== preservedTypingState.value) {
+                // Never clobber a freshly restored draft (e.g. held Enter-key submit for an uninstalled harness) with an empty captured textarea.
+                if (preservedTypingState.value.length > 0 && nextTextarea.value !== preservedTypingState.value) {
                     nextTextarea.value = preservedTypingState.value;
                 }
-                nextTextarea.focus();
-                try {
-                    nextTextarea.setSelectionRange(preservedTypingState.selectionStart, preservedTypingState.selectionEnd);
-                } catch { /* ignore unsupported selection */ }
+                if (!document.querySelector('.theia-mobile-agent-login-dialog')) {
+                    nextTextarea.focus();
+                    try {
+                        const length = nextTextarea.value.length;
+                        const start = preservedTypingState.value === nextTextarea.value
+                            ? Math.min(preservedTypingState.selectionStart, length)
+                            : length;
+                        const end = preservedTypingState.value === nextTextarea.value
+                            ? Math.min(preservedTypingState.selectionEnd, length)
+                            : length;
+                        nextTextarea.setSelectionRange(start, end);
+                    } catch { /* ignore unsupported selection */ }
+                }
             }
         }
         this.host.updateWorkingPillChrome();

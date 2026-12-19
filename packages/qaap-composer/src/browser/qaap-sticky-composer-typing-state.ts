@@ -86,6 +86,10 @@ export function restoreStickyComposerTypingState(host: HTMLElement | undefined):
         return false;
     }
     stashedTypingStateByHost.delete(host);
+    // Never steal focus back from an open Connect / sign-in modal while an async composer remount finishes.
+    if (host.ownerDocument.querySelector('.theia-mobile-agent-login-dialog')) {
+        return false;
+    }
     if (host.ownerDocument.activeElement !== input) {
         input.focus({ preventScroll: true });
     }

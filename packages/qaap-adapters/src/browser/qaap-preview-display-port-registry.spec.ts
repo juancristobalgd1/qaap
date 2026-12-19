@@ -5,12 +5,20 @@
 
 import { expect } from 'chai';
 import {
+    clearQaapPreviewDisplayPortRegistry,
+    forgetQaapPreviewDisplayPort,
+    forgetQaapPreviewDisplayPortByHostLabel,
+    forgetQaapPreviewDisplayPortByPort,
     lookupQaapPreviewDisplayPort,
     lookupQaapPreviewOriginForPort,
     rememberQaapPreviewDisplayPort,
 } from './qaap-preview-display-port-registry';
 
 describe('qaap-preview-display-port-registry', () => {
+
+    beforeEach(() => {
+        clearQaapPreviewDisplayPortRegistry();
+    });
 
     it('remembers the dev-server port per isolated origin and looks it up by any URL on that origin', () => {
         rememberQaapPreviewDisplayPort('http://aaaa1111bbbb2222cccc3333dddd4444.localhost:53784/app/?qaap_preview_token=x', 5199);
@@ -56,5 +64,27 @@ describe('qaap-preview-display-port-registry', () => {
         }
         expect(lookupQaapPreviewDisplayPort('http://ffff0000.localhost:53784/')).to.equal(undefined);
         expect(lookupQaapPreviewDisplayPort('http://ffff0064.localhost:53784/')).to.equal(5364);
+    });
+
+    it('forgets a released preview by origin, host label or port', () => {
+        const originA = 'http://aaaa1111.localhost:53784';
+        const originB = 'http://bbbb2222.localhost:53784';
+        const originC = 'http://cccc3333.localhost:53784';
+        rememberQaapPreviewDisplayPort(`${originA}/`, 5199);
+        rememberQaapPreviewDisplayPort(`${originB}/`, 5200);
+        rememberQaapPreviewDisplayPort(`${originC}/`, 5200);
+
+        expect(forgetQaapPreviewDisplayPort(`${originA}/dashboard`)).to.equal(true);
+        expect(lookupQaapPreviewDisplayPort(`${originA}/`)).to.equal(undefined);
+        expect(lookupQaapPreviewOriginForPort(5199)).to.equal(undefined);
+        expect(forgetQaapPreviewDisplayPort(`${originA}/`)).to.equal(false);
+
+        expect(forgetQaapPreviewDisplayPortByHostLabel('cccc3333')).to.equal(true);
+        expect(lookupQaapPreviewDisplayPort(`${originC}/`)).to.equal(undefined);
+        expect(lookupQaapPreviewOriginForPort(5200)).to.equal(originB);
+
+        expect(forgetQaapPreviewDisplayPortByPort(5200)).to.equal(true);
+        expect(lookupQaapPreviewOriginForPort(5200)).to.equal(undefined);
+        expect(forgetQaapPreviewDisplayPortByPort(5200)).to.equal(false);
     });
 });

@@ -332,6 +332,8 @@ export async function openAgentLoginDialogInBackground(
     let connectionPollInFlight = false;
     let closed = false;
     let attempt = 0;
+    /** True once an in-dialog CLI install succeeded, so cancelling the login step still refreshes the catalog. */
+    let installedInSession = false;
     /** Automatic retries left for a sign-in that lost a race for the CLI's own SQLite database (see `onDidChange`). */
     let lockedDatabaseRetries = 1;
     /** The resolved CLI is `agy`: its Google OAuth picker is driven and its failures get their own copy. */
@@ -412,6 +414,12 @@ export async function openAgentLoginDialogInBackground(
         }
         disposeTerminal();
         dialog.dispose();
+        if (installedInSession && flow.state.phase !== 'connected') {
+            // The CLI is now installed even though sign-in was cancelled: invalidate cached models
+            // and refresh the catalog so the composer drops its "Install" state without losing the draft.
+            invalidateAgentModelsCache(agentId);
+            void Promise.resolve(onConnected?.()).catch(() => undefined);
+        }
     };
 
     // Registered before any sign-in terminal exists, so it runs ahead of the surface's own
@@ -818,6 +826,7 @@ export async function openAgentLoginDialogInBackground(
                 flow.installFailed(result.message?.trim() || undefined);
                 return;
             }
+            installedInSession = true;
         } catch (error) {
             if (!closed && flow.state.phase === 'installing') {
                 flow.installFailed(error instanceof Error ? error.message : undefined);
