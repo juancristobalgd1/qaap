@@ -6,9 +6,10 @@
 // The device tools of Qaaq's own MCP server (`@theia/qaap-devices`) reach the transcript under each harness's
 // naming: `qaaq_<hex>_device_run` (OpenCode/Codex), `mcp__qaaq-<id>__device_run` (Claude Code), or bare.
 
-export type QaapTranscriptDeviceToolOperation = 'list' | 'open' | 'run' | 'screenshot' | 'close';
+export type QaapTranscriptDeviceToolOperation = 'list' | 'open' | 'run' | 'screenshot' | 'close' | 'flow' | 'find';
 
-const DEVICE_TOOL_PATTERN = /(?:^|[_.-])device_(list|open|run|screenshot|close)$/i;
+const DEVICE_TOOL_PATTERN = /(?:^|[_.-])device_(list|open|run|screenshot|close|flow|find)$/i;
+const FLOW_DETAIL_MAX_LENGTH = 160;
 const SCREENSHOT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** The device operation of a tool name, or `undefined` for any other tool. */
@@ -44,7 +45,28 @@ export function formatQaapTranscriptDeviceToolDetail(operation: QaapTranscriptDe
             return typeof input.platform === 'string' ? `open ${input.platform}` : 'open';
         case 'list':
             return 'list devices';
+        case 'flow': {
+            const steps = Array.isArray(input.steps) ? input.steps : [];
+            const parts = steps.map(step => flowStepSummary(step)).filter(part => part.length > 0);
+            const summary = parts.length > 0 ? parts.join(' → ') : 'flow';
+            return summary.length > FLOW_DETAIL_MAX_LENGTH ? `${summary.slice(0, FLOW_DETAIL_MAX_LENGTH - 1)}…` : summary;
+        }
+        case 'find':
+            return typeof input.query === 'string' && input.query ? `find ${input.query}` : 'find';
         default:
             return operation;
     }
+}
+
+/** One device_flow step as `op target-or-app-or-text`, for the row detail. Unknown shapes give the op alone. */
+function flowStepSummary(step: unknown): string {
+    if (!step || typeof step !== 'object') {
+        return '';
+    }
+    const fields = step as Record<string, unknown>;
+    const op = typeof fields.op === 'string' ? fields.op : '';
+    const subject = ['app', 'target', 'selector', 'text', 'until', 'key', 'direction']
+        .map(key => fields[key])
+        .find((value): value is string => typeof value === 'string' && value.length > 0);
+    return [op, subject].filter(Boolean).join(' ');
 }

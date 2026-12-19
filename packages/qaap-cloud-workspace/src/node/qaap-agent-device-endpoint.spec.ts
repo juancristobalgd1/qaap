@@ -10,6 +10,7 @@ import type { AddressInfo } from 'net';
 import {
     QAAP_AGENT_DEVICE_API_PATH,
     QAAP_AGENT_DEVICE_ROUTES,
+    QAAP_DEVICE_ERROR_STATUS,
     QaapDeviceError,
     type QaapDeviceCaller,
     type QaapDeviceServiceApi,
@@ -56,7 +57,19 @@ describe('QaapAgentDeviceEndpoint', () => {
         run: async (caller: QaapDeviceCaller, request: Record<string, unknown>): Promise<unknown> => record('run', caller, request),
         screenshot: async (caller: QaapDeviceCaller, request: Record<string, unknown>): Promise<unknown> => record('screenshot', caller, request),
         close: async (caller: QaapDeviceCaller, request: Record<string, unknown>): Promise<unknown> => record('close', caller, request),
+        flow: async (caller: QaapDeviceCaller, request: Record<string, unknown>): Promise<unknown> => record('flow', caller, request),
+        find: async (caller: QaapDeviceCaller, request: Record<string, unknown>): Promise<unknown> => record('find', caller, request),
     } as unknown as QaapDeviceServiceApi;
+
+    /** The owners the enablement was asked about, and whether the plugin is on for them. */
+    let enablementAsked: (string | undefined)[];
+    let pluginOn: boolean;
+    const enablement = {
+        isEnabledFor: async (owner: string | undefined): Promise<boolean> => {
+            enablementAsked.push(owner);
+            return pluginOn;
+        },
+    };
 
     async function send(path: string, payload: string, token?: string): Promise<Reply> {
         const res = await fetch(`${baseUrl}${path}`, {
@@ -95,6 +108,7 @@ describe('QaapAgentDeviceEndpoint', () => {
         Object.assign(endpoint, {
             tokens,
             devices: service,
+            enablement,
             store: {
                 taskToConversation,
                 findTaskById: (id: string) => tasks.get(id),
@@ -115,6 +129,8 @@ describe('QaapAgentDeviceEndpoint', () => {
         conversations.clear();
         calls = [];
         enabled = true;
+        enablementAsked = [];
+        pluginOn = true;
         failWith = undefined;
         attachTask();
     });
@@ -288,6 +304,87 @@ describe('QaapAgentDeviceEndpoint', () => {
             const reply = await post('run', { args: ['install', './App.app'] }, token);
             expect(reply.status).to.equal(500);
             expect(reply.body).to.deep.equal({ error: { code: 'failed', message: 'The device request failed.' } });
+        });
+    });
+
+    describe('flow and find', () => {
+        it('parses flow and find bodies and forwards them with the caller of the token', async () => {
+            const { token } = tokens.issueAgentMcp('t1', 'alice', '/repo', ['device'])!;
+            const flow = await post('flow', { steps: [{ op: 'tap', target: 'General' }], includeTree: false }, token);
+            expect(flow.status).to.equal(200);
+            const find = await post('find', { query: 'Wi-Fi', limit: 5 }, token);
+            expect(find.status).to.equal(200);
+            expect(calls.map(call => call.operation)).to.deep.equal(['flow', 'find']);
+            expect(calls[0].caller).to.deep.equal({ kind: 'agent', conversationId: 'c1', cwd: '/repo', readOnly: false });
+            expect(calls[0].request.steps).to.deep.equal([{ op: 'tap', target: 'General' }]);
+            expect(calls[0].request.includeTree).to.equal(false);
+            expect(calls[1].request.query).to.equal('Wi-Fi');
+            expect(calls[1].request.limit).to.equal(5);
+        });
+
+        it('answers 400 invalid for a flow that breaks the schema, without reaching the service', async () => {
+            const { token } = tokens.issueAgentMcp('t1', 'alice', '/repo', ['device'])!;
+            const bodies: unknown[] = [
+                {},
+                { steps: [] },
+                { steps: Array.from({ length: 31 }, () => ({ op: 'home' })) },
+                { steps: [{ op: 'tap', target: 'A' }], udid: 'other' },
+                { steps: [{ op: 'eval', target: 'A' }] },
+            ];
+            for (const body of bodies) {
+                const reply = await post('flow', body, token);
+                expect(reply.status, JSON.stringify(body).slice(0, 60)).to.equal(400);
+                expect(reply.body.error).to.have.property('code', 'invalid');
+            }
+            expect((await post('find', { limit: 0 }, token)).status).to.equal(400);
+            expect(calls).to.deep.equal([]);
+        });
+
+        it('lets a read-only turn find, and refuses flow before the service', async () => {
+            attachTask('t1', { readOnlyWorkspace: true });
+            const { token } = tokens.issueAgentMcp('t1', 'alice', '/repo', ['device'])!;
+            expect((await post('find', { query: 'Save' }, token)).status).to.equal(200);
+            const refused = await post('flow', { steps: [{ op: 'tap', target: 'Save' }] }, token);
+            expect(refused.status).to.equal(403);
+            expect(refused.body.error).to.have.property('code', 'forbidden');
+            expect(calls.map(call => call.operation)).to.deep.equal(['find']);
+        });
+
+        it('checks the owner plugin switch on every operation, with the token owner', async () => {
+            const { token } = tokens.issueAgentMcp('t1', 'alice', '/repo', ['device'])!;
+            pluginOn = false;
+            const ops = [
+                ['list', {}],
+                ['open', {}],
+                ['run', { args: ['snapshot'] }],
+                ['screenshot', {}],
+                ['flow', { steps: [{ op: 'home' }] }],
+                ['find', {}],
+            ] as const;
+            for (const [operation, body] of ops) {
+                const reply = await post(operation, body, token);
+                expect(reply.status, operation).to.equal(QAAP_DEVICE_ERROR_STATUS.disabled);
+                expect(reply.body).to.deep.equal({ error: { code: 'disabled', message: 'The Qaaq Devices plugin is turned off for this account.' } });
+            }
+            expect(calls).to.deep.equal([]);
+            expect(enablementAsked).to.deep.equal(ops.map(() => 'alice'));
+        });
+
+        it('lets close through while the plugin is off, so a device left open can still be closed', async () => {
+            const { token } = tokens.issueAgentMcp('t1', 'alice', '/repo', ['device'])!;
+            pluginOn = false;
+            const reply = await post('close', {}, token);
+            expect(reply.status).to.equal(200);
+            expect(calls.map(call => call.operation)).to.deep.equal(['close']);
+        });
+
+        it('serves the operations again once the owner turns the plugin back on', async () => {
+            const { token } = tokens.issueAgentMcp('t1', 'alice', '/repo', ['device'])!;
+            pluginOn = false;
+            expect((await post('find', {}, token)).status).to.equal(QAAP_DEVICE_ERROR_STATUS.disabled);
+            pluginOn = true;
+            expect((await post('find', {}, token)).status).to.equal(200);
+            expect(calls.map(call => call.operation)).to.deep.equal(['find']);
         });
     });
 });

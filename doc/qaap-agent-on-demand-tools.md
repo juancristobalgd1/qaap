@@ -29,7 +29,16 @@ runner knows at that moment; `QaapAgentToolPlanner` (common, overridable) turns 
 | `terminal` | the owner has a live integrated terminal in the workspace, or the request mentions a terminal / REPL |
 | `automations` | the request is a scheduling request (schedule, cron, every day, daily, programa, cada lunes, tarea programada, …) |
 | `delegate` | the conversation already has a delegated child, or the request asks for subagents / parallel agents / delegation |
+| `device` | the request names a simulator, emulator, iOS / Android, deep link or the device panel (`DEVICE_INTENT`); otherwise cold, one `qaaq_tools describe device` call away |
 | `user` | always (the user attached those servers explicitly) |
+
+The `device` toolset (`qaaq-devices@qaaq-builtin`, on by default; the owner can turn it off in the marketplace, and then
+the device endpoint, the task runner and the MCP shim all leave it out) has seven tools. **`device_flow`** runs several
+steps in one call (open, tap, fill, type, key, swipe, scroll, back, home, wait, assert) and answers with a compact text:
+a header, one line per step, the screen tree; a failed flow is a tool error with a screenshot. **`device_find`** searches
+the current screen and is read-only, so plan-mode turns and delegated children may use it. `device_list`, `device_open`,
+`device_run`, `device_screenshot` and `device_close` remain as the fallback for what a flow cannot do. The flow's HTTP
+wait is 180 s (the backend's flow deadline is 150 s).
 
 The plan is stored on the task (`QaapAgentTask.agentToolPlan`) and read again by `applyAgentDelegationEnv`, so the
 prompt and the listed tools always agree. Delegated children are never planned (their toolsets are already narrow).

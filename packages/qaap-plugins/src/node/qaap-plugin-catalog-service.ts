@@ -10,8 +10,9 @@ import { inject, injectable, named } from '@theia/core/shared/inversify';
 import { isQaapHostedEnvironment } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
 import { isQaapTenantBackendMode } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
 import { QAAP_BUILTIN_MARKETPLACE } from '../common/qaap-browser-plugin';
+import { findQaapBuiltinPlugin } from '../common/qaap-builtin-plugins';
 import { QAAP_OFFICE_FORMATS, QAAP_OFFICE_MARKETPLACE } from '../common/qaap-office-apps';
-import { listBuiltinBrowserPlugins } from './qaap-browser-plugin';
+import { listBuiltinPlugins } from './qaap-builtin-plugins';
 import {
     parseQaapMarketplace,
     QAAP_MARKETPLACE_MANIFEST_PATH,
@@ -246,19 +247,23 @@ export class QaapPluginCatalogService {
     }
 
     protected builtinPlugins(owner: string): QaapInstalledPluginRecord[] {
-        return listBuiltinBrowserPlugins(owner, id => this.store.getInstalled(owner, id));
+        return listBuiltinPlugins(owner, id => this.store.getInstalled(owner, id));
     }
 
     protected toBuiltinEntryDto(plugin: QaapInstalledPluginRecord): QaapPluginCatalogEntryDTO {
         const { id, name, marketplace, version, sha, enabled, installedAt } = plugin;
         const manifestAuthor = plugin.manifest.details?.manifest?.author;
         const author = typeof manifestAuthor === 'string' && manifestAuthor.trim() ? manifestAuthor : 'Qaaq';
+        const descriptor = findQaapBuiltinPlugin(id);
+        const category = descriptor?.exclusiveGroup
+            ? nls.localize('qaap/plugins/builtInDriversCategory', 'Built-in drivers')
+            : nls.localize('qaap/plugins/builtInToolsCategory', 'Built-in tools');
         return {
             id, name, marketplace, version,
             description: plugin.manifest.description ?? '',
             author,
-            category: nls.localize('qaap/plugins/builtInDriversCategory', 'Built-in drivers'),
-            keywords: ['browser', 'preview', 'playwright', 'automation', 'skydive', 'qaaqdive', 'flow'],
+            category,
+            keywords: [...(descriptor?.keywords ?? [])],
             iconUrl: qaapPluginIconUrl(name, marketplace, undefined),
             installable: false,
             bundled: true,

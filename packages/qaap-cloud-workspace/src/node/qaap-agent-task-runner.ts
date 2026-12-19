@@ -71,6 +71,8 @@ import { QaapToolGateService } from './qaap-tool-gate-service';
 import { QaapToolGateTokenService } from './qaap-tool-gate-token-service';
 import { QaapAgentSecretService } from './qaap-agent-secret-service';
 import { QaapDeviceServiceApi } from '@theia/qaap-devices/lib/common/qaap-device-protocol';
+import { QAAP_BUILTIN_DEVICES_PLUGIN_ID } from '@theia/qaap-plugins/lib/common/qaap-builtin-plugins';
+import { QaapInstalledPluginsReader } from '@theia/qaap-plugins/lib/node/qaap-installed-plugins-reader';
 import { QaapToolGateAskBroker } from './qaap-tool-gate-ask-broker';
 import { applyOpencodeGateEnv, opencodeGatePluginSeeded, usesOpencodeGatePlugin } from './qaap-tool-gate-opencode-adapter';
 import { resolveQaapRuntimeHarnessCapabilities } from './harness/acp/qaap-acp-bridge-launch';
@@ -2286,6 +2288,10 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
     @inject(QaapDeviceServiceApi) @optional()
     public readonly devices: QaapDeviceServiceApi | undefined;
 
+    /** The owner's plugin records: the device tools need the built-in devices plugin on for the task's owner. */
+    @inject(QaapInstalledPluginsReader) @optional()
+    public readonly plugins: QaapInstalledPluginsReader | undefined;
+
     /** Pending gate asks, denied when their task ends; optional for bare test harnesses. */
     @inject(QaapToolGateAskBroker) @optional()
     public readonly toolGateAsks: QaapToolGateAskBroker | undefined;
@@ -3237,11 +3243,16 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
 
     /**
      * Whether this turn gets the device tools (toolset `device`, token scope `device`): the simulator / emulator service is
-     * present and enabled on this host. Read-only turns and delegated children get them too: the device endpoint refuses
-     * every operation but list and screenshot for those (`readOnly`).
+     * present and enabled on this host, and the built-in devices plugin is on for the task's owner (the same switch the
+     * device endpoint checks). Read-only turns and delegated children get them too: the device endpoint refuses
+     * every operation but list, find and screenshot for those (`readOnly`).
      */
     protected wantsAgentDeviceTools(task: QaapAgentDelegationTaskFields): boolean {
-        return this.devices?.isEnabled() === true;
+        if (this.devices?.isEnabled() !== true) {
+            return false;
+        }
+        const owner = resolveQaapUserMcpAgentOwner(task.ownerLogin);
+        return this.plugins ? this.plugins.isPluginEnabled(owner, QAAP_BUILTIN_DEVICES_PLUGIN_ID, true) : true;
     }
 
     /**

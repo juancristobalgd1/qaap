@@ -116,6 +116,7 @@ describe('qaap-delegate-mcp device drift guard', () => {
         ));
         expect(shim.DEVICE_OPEN_HTTP_TIMEOUT_MS).to.equal(deviceProtocol.QAAP_DEVICE_OPEN_HTTP_TIMEOUT_MS);
         expect(shim.DEVICE_RUN_MAX_TIMEOUT_MS).to.equal(deviceProtocol.QAAP_DEVICE_RUN_MAX_TIMEOUT_MS);
+        expect(shim.DEVICE_FLOW_HTTP_TIMEOUT_MS).to.equal(deviceProtocol.QAAP_DEVICE_FLOW_HTTP_TIMEOUT_MS);
     });
 });
 
@@ -414,9 +415,9 @@ describe('qaap-delegate-mcp over stdio', function (): void {
     });
 
     describe('device toolset', () => {
-        const DEVICE_TOOL_NAMES = ['device_list', 'device_open', 'device_run', 'device_screenshot', 'device_close'];
+        const DEVICE_TOOL_NAMES = ['device_flow', 'device_find', 'device_list', 'device_open', 'device_run', 'device_screenshot', 'device_close'];
 
-        it('lists the five device tools only when the device toolset is granted', async () => {
+        it('lists the seven device tools, flow and find first, only when the device toolset is granted', async () => {
             const names = async (env: Record<string, string>): Promise<string[]> => {
                 const shim = startQaapDelegateShim(env);
                 try {
@@ -483,6 +484,130 @@ describe('qaap-delegate-mcp over stdio', function (): void {
                 const reply = await shim.request('tools/call', { name: 'device_screenshot', arguments: {} });
                 expect(JSON.parse(reply.result.content[0].text)).to.deep.equal({ deviceId: 'UDID-1' });
                 expect(reply.result.content[1]).to.deep.equal({ type: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' });
+            } finally {
+                await shim.close();
+            }
+        });
+
+        it('publishes device_flow with a strict step schema of 1 to 30 steps', async () => {
+            const shim = startQaapDelegateShim(configuredEnv({ QAAP_AGENT_MCP_TOOLSETS: 'device' }));
+            try {
+                interface FlowSchema {
+                    additionalProperties: boolean;
+                    required: string[];
+                    properties: {
+                        steps: { minItems: number; maxItems: number; items: { additionalProperties: boolean; required: string[]; properties: Record<string, unknown> } };
+                    };
+                }
+                const tools = (await shim.request('tools/list')).result.tools as { name: string; inputSchema: FlowSchema }[];
+                const flow = tools.find(tool => tool.name === 'device_flow')!;
+                const steps = flow.inputSchema.properties.steps;
+                expect(flow.inputSchema.additionalProperties).to.equal(false);
+                expect(flow.inputSchema.required).to.deep.equal(['steps']);
+                expect(steps.minItems).to.equal(1);
+                expect(steps.maxItems).to.equal(30);
+                expect(steps.items.additionalProperties).to.equal(false);
+                expect(steps.items.required).to.deep.equal(['op']);
+                expect(Object.keys(steps.items.properties)).to.include.members(['op', 'target', 'selector', 'app', 'x', 'waitMs', 'timeoutMs']);
+            } finally {
+                await shim.close();
+            }
+        });
+
+        it('lets device_flow fill take an empty text, which clears the field', async () => {
+            const shim = startQaapDelegateShim(configuredEnv({ QAAP_AGENT_MCP_TOOLSETS: 'device' }));
+            try {
+                const tools = (await shim.request('tools/list')).result.tools as { name: string; inputSchema: { properties: { steps: { items: { properties: Record<string, { minLength?: number }> } } } } }[];
+                const stepSchema = tools.find(tool => tool.name === 'device_flow')!.inputSchema.properties.steps.items;
+                expect(stepSchema.properties.text.minLength).to.equal(undefined);
+                const shimModule = await importQaapDelegateShim() as unknown as { findSchemaProblem: (schema: unknown, value: unknown) => string | undefined };
+                expect(shimModule.findSchemaProblem(stepSchema, { op: 'fill', target: 'Name', text: '' })).to.equal(undefined);
+                expect(shimModule.findSchemaProblem(stepSchema, { op: 'type', text: 'x'.repeat(2001) })).to.contain('longer than');
+            } finally {
+                await shim.close();
+            }
+        });
+
+        it('forwards device_flow to the flow route and answers the result as compact text', async () => {
+            handler = respondJson(200, {
+                ok: true,
+                completedSteps: 2,
+                totalSteps: 2,
+                durationMs: 3700,
+                app: 'Settings',
+                steps: [
+                    { index: 0, op: 'open', ok: true, ms: 1200, detail: 'Opened Settings' },
+                    { index: 1, op: 'tap', ok: true, ms: 1700, detail: 'Tapped label=General (201, 424)' },
+                ],
+                tree: ['@e7 [cell] "Versión de iOS, 26.2"'],
+                treeTruncated: false,
+                note: 'runner warm-up',
+            });
+            const shim = startQaapDelegateShim(configuredEnv({ QAAP_AGENT_MCP_TOOLSETS: 'device' }));
+            try {
+                const count = received.length;
+                const steps = [{ op: 'open', app: 'Settings' }, { op: 'tap', target: 'General' }];
+                const reply = await shim.request('tools/call', { name: 'device_flow', arguments: { steps, includeTree: true } });
+                expect(reply.result.isError).to.equal(undefined);
+                expect(reply.result.content).to.have.length(1);
+                expect(reply.result.content[0].text).to.equal([
+                    'device_flow ok 2/2 in 3.7s — Settings',
+                    '1 open ✓ 1.2s Opened Settings',
+                    '2 tap ✓ 1.7s Tapped label=General (201, 424)',
+                    'Screen:',
+                    '  @e7 [cell] "Versión de iOS, 26.2"',
+                    'note: runner warm-up',
+                ].join('\n'));
+                expect(received.length).to.equal(count + 1);
+                const request = received[received.length - 1];
+                expect(request.url).to.equal(`${deviceProtocol.QAAP_AGENT_DEVICE_API_PATH}${deviceProtocol.QAAP_AGENT_DEVICE_ROUTES.flow}`);
+                expect(request.headers[protocol.QAAP_AGENT_DELEGATION_TOKEN_HEADER]).to.equal(TOKEN);
+                expect(request.body).to.deep.equal({ steps, includeTree: true });
+            } finally {
+                await shim.close();
+            }
+        });
+
+        it('answers a failed device_flow as a normal result (like preview_flow) with the failing step and its screenshot', async () => {
+            handler = respondJson(200, {
+                ok: false,
+                completedSteps: 1,
+                totalSteps: 2,
+                durationMs: 4100,
+                steps: [
+                    { index: 0, op: 'open', ok: true, ms: 900, detail: 'Opened Settings' },
+                    { index: 1, op: 'wait', ok: false, ms: 4000, error: 'Timed out waiting for "Save"' },
+                ],
+                tree: [],
+                image: { data: 'iVBORw0KGgo=', mimeType: 'image/jpeg' },
+            });
+            const shim = startQaapDelegateShim(configuredEnv({ QAAP_AGENT_MCP_TOOLSETS: 'device' }));
+            try {
+                const reply = await shim.request('tools/call', { name: 'device_flow', arguments: { steps: [{ op: 'open', app: 'Settings' }, { op: 'wait', target: 'Save' }] } });
+                expect(reply.result.isError).to.equal(undefined);
+                expect(reply.result.content[0].text).to.equal([
+                    'device_flow failed 1/2 in 4.1s',
+                    '1 open ✓ 0.9s Opened Settings',
+                    '2 wait ✗ 4.0s Timed out waiting for "Save"',
+                ].join('\n'));
+                expect(reply.result.content[1]).to.deep.equal({ type: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/jpeg' });
+            } finally {
+                await shim.close();
+            }
+        });
+
+        it('forwards device_find to the find route and answers one line per match', async () => {
+            handler = respondJson(200, { app: 'Settings', total: 3, lines: ['@e4 [button] "Wi-Fi"', '@e5 [button] "Wi-Fi calling"'] });
+            const shim = startQaapDelegateShim(configuredEnv({ QAAP_AGENT_MCP_TOOLSETS: 'device' }));
+            try {
+                const count = received.length;
+                const reply = await shim.request('tools/call', { name: 'device_find', arguments: { query: 'Wi-Fi', limit: 2 } });
+                expect(reply.result.isError).to.equal(undefined);
+                expect(reply.result.content[0].text).to.equal('device_find 3 matches in Settings, showing 2\n@e4 [button] "Wi-Fi"\n@e5 [button] "Wi-Fi calling"');
+                expect(received.length).to.equal(count + 1);
+                const request = received[received.length - 1];
+                expect(request.url).to.equal(`${deviceProtocol.QAAP_AGENT_DEVICE_API_PATH}${deviceProtocol.QAAP_AGENT_DEVICE_ROUTES.find}`);
+                expect(request.body).to.deep.equal({ query: 'Wi-Fi', limit: 2 });
             } finally {
                 await shim.close();
             }

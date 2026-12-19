@@ -18,6 +18,7 @@ import { BackendApplicationContribution } from '@theia/core/lib/node';
 import { Disposable } from '@theia/core/lib/common/disposable';
 import { inject, injectable, optional } from '@theia/core/shared/inversify';
 import { randomUUID } from 'crypto';
+import { AsyncLocalStorage } from 'async_hooks';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -31,6 +32,17 @@ import {
     readImageSize
 } from '../common/qaap-device-parsers';
 import {
+    QaapDeviceFlowSegment,
+    QaapDeviceNativeInput,
+    buildQaapDeviceFlowPlan,
+    filterSnapshotNodes,
+    listedSnapshotNodes,
+    qaapDeviceFlowStepDetail,
+    qaapDeviceSnapshotLine,
+    qaapDeviceTree,
+    readQaapBatchOutput
+} from '../common/qaap-device-flow';
+import {
     QAAP_DEVICE_LOCAL_HOST_ID,
     QAAP_DEVICE_SCREENSHOT_ID_PATTERN,
     QaapDevice,
@@ -39,6 +51,12 @@ import {
     QaapDeviceCloseResponse,
     QaapDeviceConfigResponse,
     QaapDeviceError,
+    QaapDeviceFindRequest,
+    QaapDeviceFindResult,
+    QaapDeviceFlowRequest,
+    QaapDeviceFlowResult,
+    QaapDeviceFlowStepOutcome,
+    QaapDeviceImage,
     QaapDeviceInputRequest,
     QaapDeviceListRequest,
     QaapDeviceListResponse,
@@ -68,6 +86,22 @@ export const QAAP_AGENT_SCREENSHOT_MAX_EDGE = 1000;
 const NATIVE_FIRST_FRAME_TIMEOUT_MS = 4_000;
 /** After such a failure, the native bridge is not tried again for this device for a while. */
 const NATIVE_FAILURE_COOLDOWN_MS = 60_000;
+/**
+ * A whole device_flow must finish within this, counted from the moment the request arrives (queue wait included).
+ * A flow batch gets at most {@link FLOW_BATCH_TIMEOUT_MS}, and a failure capture or snapshot the time left.
+ */
+const FLOW_DEADLINE_MS = 150_000;
+const FLOW_BATCH_TIMEOUT_MS = 90_000;
+/** A flow that reaches its queue slot this late (ms since it arrived) answers `busy` without running anything. */
+const FLOW_QUEUE_BUSY_MS = 60_000;
+/** The least time a failure capture or snapshot gets, even after the deadline has passed. */
+const FLOW_MIN_TAIL_MS = 5_000;
+/** Pause after a native step (tap, swipe, home) when settle is on, before the next step. */
+const NATIVE_SETTLE_MS = 300;
+/** First-use build of the iOS runner can take minutes. It runs once per device, outside the device queue. */
+const IOS_RUNNER_PREPARE_TIMEOUT_MS = 300_000;
+/** A flow, find or run that arrives while the iOS runner is still preparing waits at most this long, then goes on. */
+const IOS_RUNNER_WAIT_MS = 90_000;
 
 /** Fallback pause between iOS frames when the native IOSurface bridge is unavailable. */
 const IOS_FRAME_INTERVAL_MS = 120;
@@ -156,6 +190,8 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
     /** Devices whose agent-device session is open. */
     protected readonly agentDeviceQueues = new Map<string, Promise<void>>();
     protected readonly agentSessionOpen = new Set<string>();
+    /** The iOS runner warm-up per device key, started once (it never rejects; see {@link warmIosRunner}). */
+    protected readonly iosRunnerWarmups = new Map<string, Promise<void>>();
     /** Latest known device per device key (from inventory and sessions). */
     protected readonly knownDevices = new Map<string, QaapDevice>();
     protected readonly locks = new Map<string, Promise<unknown>>();
@@ -271,7 +307,10 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
                 }
                 // Pre-warm the native iOS bridge right away so the first frame + HID touch arrive in milliseconds.
                 if (device.platform === 'ios' && this.nativeBridge?.isSupported()) {
-                    void this.ensureIosNativeSession(key, device).catch(() => undefined);
+                    void this.heldAgentDeviceKeys.exit(() => this.ensureIosNativeSession(key, device)).catch(() => undefined);
+                }
+                if (device.platform === 'ios' && this.cli.isAvailable()) {
+                    this.warmIosRunner(key, device);
                 }
                 // No agent-device call here: the agent's first `device_run ["open", "<app>"]` creates the session (the first
                 // one on a fresh install also builds agent-device's iOS runner, which takes minutes).
@@ -303,6 +342,7 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
             throw new QaapDeviceError('unavailable', 'agent-device is not available in this build.');
         }
         const key = deviceKey(device);
+        await this.waitForIosRunnerWarmup(key);
         const output = await this.serializeAgentDevice(key, () => this.cli.run(device, request.args, caller.cwd, request.timeoutMs));
         if (output.exitCode === 0) {
             if (request.args[0] === 'close') {
@@ -312,6 +352,56 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
             }
         }
         return output;
+    }
+
+    /**
+     * Runs a whole multi-step flow on one device in one queue slot. Batchable steps go to agent-device as batches
+     * (one request per up to 12 steps); tap by coordinates, swipe, home and plain sleeps run natively. Stops at the
+     * first failed step, then returns the failure with a capture and the tree.
+     */
+    async flow(caller: QaapDeviceCaller, request: QaapDeviceFlowRequest): Promise<QaapDeviceFlowResult> {
+        // The deadline starts here: the queue wait and any capture count inside the same FLOW_DEADLINE_MS.
+        const received = Date.now();
+        this.requireEnabled();
+        this.requireNotReadOnly(caller, 'device_flow');
+        this.checkHost(request.hostId);
+        this.checkDeviceId(request.deviceId);
+        const segments = buildQaapDeviceFlowPlan(request);
+        const device = this.findSession(caller, request.deviceId).device;
+        if (!this.cli.isAvailable()) {
+            throw new QaapDeviceError('unavailable', 'agent-device is not available in this build.');
+        }
+        const key = deviceKey(device);
+        await this.waitForIosRunnerWarmup(key);
+        return this.serializeAgentDevice(key, () => this.runFlow(caller, device, key, request, segments, received));
+    }
+
+    /** Lists the interactive elements of the current screen (`snapshot -i`), filtered by text and kind. */
+    async find(caller: QaapDeviceCaller, request: QaapDeviceFindRequest): Promise<QaapDeviceFindResult> {
+        this.requireEnabled();
+        this.checkHost(request.hostId);
+        this.checkDeviceId(request.deviceId);
+        if (!this.cli.isAvailable()) {
+            throw new QaapDeviceError('unavailable', 'agent-device is not available in this build.');
+        }
+        const device = this.findSession(caller, request.deviceId).device;
+        const key = deviceKey(device);
+        await this.waitForIosRunnerWarmup(key);
+        const output = await this.serializeAgentDevice(key, async () => {
+            if (!this.agentSessionOpen.has(key) && !(await this.ensureAgentSession(device))) {
+                throw new QaapDeviceError('failed', 'The agent-device session for this device could not be opened.');
+            }
+            return this.cli.snapshotInternal(device);
+        });
+        if (output.exitCode !== 0 || !isRecordLike(output.json)) {
+            throw new QaapDeviceError('failed', `agent-device snapshot failed: ${output.stderr || output.stdout}`.trim());
+        }
+        const matches = filterSnapshotNodes(listedSnapshotNodes(output.json.data), request);
+        const limit = request.limit ?? 40;
+        return {
+            total: matches.length,
+            lines: matches.slice(0, limit).map(qaapDeviceSnapshotLine)
+        };
     }
 
     async screenshot(caller: QaapDeviceCaller, request: QaapDeviceScreenshotRequest): Promise<QaapDeviceScreenshotResponse> {
@@ -330,6 +420,201 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
             image: { data: image.data.toString('base64'), mimeType: image.mimeType },
             ...(screenshotId ? { screenshotId } : {})
         };
+    }
+
+    /**
+     * The body of {@link flow}, run inside the device's queue slot. `received` is when the request arrived: the
+     * deadline counts from there, so a flow that waited too long in the queue answers `busy` without running.
+     */
+    protected async runFlow(
+        caller: QaapDeviceCaller,
+        device: QaapDevice,
+        key: string,
+        request: QaapDeviceFlowRequest,
+        segments: readonly QaapDeviceFlowSegment[],
+        received: number
+    ): Promise<QaapDeviceFlowResult> {
+        if (Date.now() - received >= FLOW_QUEUE_BUSY_MS) {
+            throw new QaapDeviceError('busy', 'device busy, retry later');
+        }
+        const started = Date.now();
+        const settle = request.settle !== false;
+        /** The time left of the flow's deadline, never less than {@link FLOW_MIN_TAIL_MS} (for a failure capture). */
+        const budgetLeft = (): number => Math.max(FLOW_MIN_TAIL_MS, FLOW_DEADLINE_MS - (Date.now() - received));
+        const steps = request.steps;
+        const outcomes: QaapDeviceFlowStepOutcome[] = [];
+        let failed = false;
+        let tree: { lines: string[]; truncated: boolean } | undefined;
+        let segmentStarted = Date.now();
+        const fail = (index: number, error: string): void => {
+            failed = true;
+            outcomes.push({ index, op: steps[index].op, ok: false, ms: Date.now() - segmentStarted, error });
+        };
+        if (!this.agentSessionOpen.has(key) && steps[0].op !== 'open') {
+            if (!(await this.ensureAgentSession(device, budgetLeft()))) {
+                throw new QaapDeviceError('failed', 'The agent-device session for this device could not be opened.');
+            }
+        }
+        for (const segment of segments) {
+            if (failed) {
+                break;
+            }
+            const remaining = FLOW_DEADLINE_MS - (Date.now() - received);
+            const stepIndex = segment.kind === 'batch' ? segment.steps[0].stepIndex : segment.stepIndex;
+            if (remaining <= 0) {
+                fail(Math.min(stepIndex, steps.length - 1), `The flow passed its ${FLOW_DEADLINE_MS / 1000} s limit.`);
+                break;
+            }
+            segmentStarted = Date.now();
+            if (segment.kind === 'native') {
+                try {
+                    const detail = await this.runNativeFlowStep(device, segment.input);
+                    outcomes.push({ index: segment.stepIndex, op: steps[segment.stepIndex].op, ok: true, ms: Date.now() - segmentStarted, ...(detail ? { detail } : {}) });
+                    if (settle && segment.input.op !== 'sleep') {
+                        // Let the screen settle after a tap, swipe or home before the next step reads it.
+                        await new Promise<void>(resolve => setTimeout(resolve, NATIVE_SETTLE_MS));
+                    }
+                } catch (error) {
+                    fail(segment.stepIndex, error instanceof Error ? error.message : String(error));
+                }
+                this.wakeFrameLoop(key);
+                continue;
+            }
+            const output = await this.cli.runBatchInternal(device, segment.steps, Math.min(FLOW_BATCH_TIMEOUT_MS, remaining));
+            this.wakeFrameLoop(key);
+            const realSteps = segment.steps.filter(batchStep => batchStep.stepIndex < steps.length);
+            if (output.json === undefined && realSteps.length > 0) {
+                // No JSON back: the CLI timed out or died. Which step it was on is unknown, so the message names the range.
+                const first = realSteps[0].stepIndex;
+                const last = realSteps[realSteps.length - 1].stepIndex;
+                fail(first, `timed out; the device may still be running steps from ${first}..${last}`);
+                continue;
+            }
+            const readout = readQaapBatchOutput(output.json, (output.stderr || output.stdout).trim() || 'agent-device batch failed.');
+            for (let position = 0; position < segment.steps.length; position++) {
+                const batchStep = segment.steps[position];
+                const result = readout.results[position];
+                if (batchStep.stepIndex >= steps.length) {
+                    // The final screen tree: when it fails the flow still succeeds, the tree is just left out.
+                    if (result?.ok === true) {
+                        tree = qaapDeviceTree(listedSnapshotNodes(result.data));
+                    }
+                    continue;
+                }
+                if (result === undefined) {
+                    fail(batchStep.stepIndex, readout.failure ?? 'The step did not run.');
+                    break;
+                }
+                if (!result.ok) {
+                    fail(batchStep.stepIndex, result.error ?? readout.failure ?? 'The step failed.');
+                    break;
+                }
+                const detail = qaapDeviceFlowStepDetail(batchStep.command, result.data);
+                outcomes.push({
+                    index: batchStep.stepIndex,
+                    op: steps[batchStep.stepIndex].op,
+                    ok: true,
+                    ms: result.durationMs,
+                    ...(detail ? { detail } : {})
+                });
+                if (batchStep.command === 'open') {
+                    this.agentSessionOpen.add(key);
+                }
+            }
+        }
+        if (failed && tree === undefined) {
+            const snapshot = await this.cli.snapshotInternal(device, budgetLeft());
+            if (snapshot.exitCode === 0 && isRecordLike(snapshot.json)) {
+                tree = qaapDeviceTree(listedSnapshotNodes(snapshot.json.data));
+            }
+        }
+        const image = failed || request.screenshot === true ? await this.flowImage(device, budgetLeft()) : undefined;
+        const app = steps.find(step => step.op === 'open')?.app;
+        const treeWanted = request.includeTree !== false;
+        return {
+            ok: !failed,
+            completedSteps: outcomes.filter(outcome => outcome.ok).length,
+            totalSteps: steps.length,
+            durationMs: Date.now() - started,
+            ...(app !== undefined ? { app } : {}),
+            steps: outcomes,
+            ...(tree !== undefined ? { tree: tree.lines, ...(tree.truncated ? { treeTruncated: true } : {}) } : {}),
+            ...(treeWanted && tree === undefined ? { note: 'screen tree unavailable' } : {}),
+            ...(image !== undefined ? { image } : {})
+        };
+    }
+
+    /** One native flow step, through the same path the panel input uses. Returns a short detail. */
+    protected async runNativeFlowStep(
+        device: QaapDevice,
+        input: QaapDeviceNativeInput
+    ): Promise<string | undefined> {
+        switch (input.op) {
+            case 'tap':
+                await this.performInput(device, { deviceId: device.id, kind: 'tap', x: input.x, y: input.y });
+                return undefined;
+            case 'swipe':
+                await this.performInput(device, {
+                    deviceId: device.id, kind: 'swipe', x1: input.x1, y1: input.y1, x2: input.x2, y2: input.y2, durationMs: input.durationMs
+                });
+                return undefined;
+            case 'home':
+                await this.performInput(device, { deviceId: device.id, kind: 'home' });
+                return undefined;
+            case 'sleep':
+                await new Promise<void>(resolve => setTimeout(resolve, input.ms));
+                return `slept ${input.ms}ms`;
+        }
+    }
+
+    /**
+     * A jpeg-sized capture of the device for a failed flow or a requested screenshot. Never fails the flow; the capture
+     * gets at most `budgetMs` (the time left of the flow's deadline).
+     */
+    protected async flowImage(device: QaapDevice, budgetMs: number): Promise<QaapDeviceImage | undefined> {
+        try {
+            const image = await withTimeout((async () => {
+                const raw = await this.captureStill(device);
+                return this.resizeStill(device, raw, QAAP_AGENT_SCREENSHOT_MAX_EDGE);
+            })(), budgetMs, 'The device capture timed out.');
+            return { data: image.data.toString('base64'), mimeType: image.mimeType };
+        } catch (error) {
+            console.warn(`[qaap] flow capture failed for ${device.id}:`, error);
+            return undefined;
+        }
+    }
+
+    /**
+     * Prepares the iOS XCTest runner in the background so the first flow does not pay the build. Once per device: the
+     * warm-up runs outside the device queue (it is not an agent-device call a flow waits behind), and a flow, find or
+     * run that arrives meanwhile waits for it through {@link waitForIosRunnerWarmup}. Never blocks open.
+     */
+    protected warmIosRunner(key: string, device: QaapDevice): void {
+        if (this.iosRunnerWarmups.has(key)) {
+            return;
+        }
+        // Detached from any queue slot this call happens to run in: the warm-up must not borrow that slot's key.
+        const warming = this.heldAgentDeviceKeys.exit(() => this.cli.run(device, ['prepare', 'ios-runner'], undefined, IOS_RUNNER_PREPARE_TIMEOUT_MS))
+            .then(result => {
+                if (result.exitCode !== 0) {
+                    console.warn(`[qaap] agent-device prepare ios-runner failed for ${device.id}: ${result.stderr || result.stdout}`);
+                }
+            })
+            .catch(error => console.warn(`[qaap] agent-device prepare ios-runner failed for ${device.id}:`, error));
+        this.iosRunnerWarmups.set(key, warming);
+    }
+
+    /** Waits for a device's iOS runner warm-up, at most {@link IOS_RUNNER_WAIT_MS}, then goes on either way. */
+    protected async waitForIosRunnerWarmup(key: string): Promise<void> {
+        const warming = this.iosRunnerWarmups.get(key);
+        if (warming === undefined) {
+            return;
+        }
+        try {
+            await withTimeout(warming, IOS_RUNNER_WAIT_MS, 'The iOS runner is still being prepared.');
+        } catch {
+            // Still preparing: the call goes on and agent-device waits for the runner itself.
+        }
     }
 
     /** Directory of the kept agent screenshots. Overridable in tests. */
@@ -372,8 +657,11 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
         throw new QaapDeviceError('not-found', 'This screenshot is no longer kept.');
     }
 
+    /**
+     * Closes the caller's sessions. Not gated on the plugin being on: a device left open must still be closed (and
+     * shut down) after the plugin is turned off.
+     */
     async close(caller: QaapDeviceCaller, request: QaapDeviceCloseRequest): Promise<QaapDeviceCloseResponse> {
-        this.requireEnabled();
         this.requireNotReadOnly(caller, 'device_close');
         this.checkHost(request.hostId);
         this.checkDeviceId(request.deviceId);
@@ -479,6 +767,11 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
         this.requireEnabled();
         this.checkDeviceId(request.deviceId);
         const device = this.findSession(this.panelCaller(), request.deviceId).device;
+        await this.performInput(device, request);
+    }
+
+    /** One panel input on a device. device_flow's native steps use the same path. */
+    protected async performInput(device: QaapDevice, request: QaapDeviceInputRequest): Promise<void> {
         const key = deviceKey(device);
         if (request.kind === 'home') {
             if (device.platform === 'ios') {
@@ -575,13 +868,19 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
      * subscribed. On macOS iOS uses the persistent CoreSimulator IOSurface stream (~30 FPS, ~3 ms encode); Android
      * uses raw screencap + native JPEG transcoding (~15 FPS). Both fall back transparently to simctl/screencap PNG.
      */
-    subscribeFrames(deviceId: string, listener: QaapDeviceFrameListener, onEnd?: () => void): Disposable {
+    /** Throws what {@link subscribeFrames} would throw for this device, without subscribing (a stream checks before its headers). */
+    checkStreamable(deviceId: string): QaapDevice {
         this.requireEnabled();
         this.checkDeviceId(deviceId);
         const device = this.knownDeviceById(deviceId);
         if (!device) {
             throw new QaapDeviceError('not-found', 'No device with that id on this computer.');
         }
+        return device;
+    }
+
+    subscribeFrames(deviceId: string, listener: QaapDeviceFrameListener, onEnd?: () => void): Disposable {
+        const device = this.checkStreamable(deviceId);
         const key = deviceKey(device);
         let loop = this.frameLoops.get(key);
         if (!loop) {
@@ -601,7 +900,8 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
         }
         if (!current.running) {
             current.running = true;
-            this.runFrameLoop(key, current).catch(error => console.warn('[qaap] Frame loop stopped:', error));
+            // Background work: it must not inherit a device queue slot the subscriber might be holding.
+            this.heldAgentDeviceKeys.exit(() => this.runFrameLoop(key, current)).catch(error => console.warn('[qaap] Frame loop stopped:', error));
         }
         return Disposable.create(() => {
             current.listeners.delete(listener);
@@ -836,9 +1136,17 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
      * agent-device calls for one device run one at a time: concurrent CLI calls race the daemon's registration
      * ("Daemon registration busy") and agent-device runs mutations serially anyway.
      */
+    /** Device keys whose queue slot the current async call already holds (a flow runs its native steps inside it). */
+    protected readonly heldAgentDeviceKeys = new AsyncLocalStorage<ReadonlySet<string>>();
+
     protected serializeAgentDevice<T>(key: string, task: () => Promise<T>): Promise<T> {
+        const held = this.heldAgentDeviceKeys.getStore();
+        if (held?.has(key)) {
+            return task();
+        }
+        const holding = (): Promise<T> => this.heldAgentDeviceKeys.run(new Set([...(held ?? []), key]), task);
         const previous = this.agentDeviceQueues.get(key) ?? Promise.resolve();
-        const next = previous.then(task, task);
+        const next = previous.then(holding, holding);
         const settled = next.then(() => undefined, () => undefined);
         this.agentDeviceQueues.set(key, settled);
         void settled.then(() => {
@@ -850,13 +1158,13 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
     }
 
     /** Opens the agent-device session of a device with no app (`open --no-snapshot`), for panel input. False on failure. */
-    protected async ensureAgentSession(device: QaapDevice): Promise<boolean> {
+    protected async ensureAgentSession(device: QaapDevice, timeoutMs: number = AGENT_OPEN_TIMEOUT_MS): Promise<boolean> {
         const key = deviceKey(device);
         if (this.agentSessionOpen.has(key)) {
             return true;
         }
         try {
-            const result = await this.cli.run(device, ['open', '--no-snapshot'], undefined, AGENT_OPEN_TIMEOUT_MS);
+            const result = await this.cli.run(device, ['open', '--no-snapshot'], undefined, timeoutMs);
             if (result.exitCode !== 0) {
                 console.warn(`[qaap] agent-device open failed for ${device.id}: ${result.stderr || result.stdout}`);
                 return false;
@@ -1338,6 +1646,10 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
             }
         }
     }
+}
+
+function isRecordLike(value: unknown): value is { data?: unknown } & Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function deviceKey(device: Pick<QaapDevice, 'platform' | 'id'>): string {

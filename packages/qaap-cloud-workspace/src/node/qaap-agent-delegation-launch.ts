@@ -188,9 +188,10 @@ export const QAAP_AGENT_SECRET_GUIDANCE = [
  */
 export const QAAP_AGENT_DEVICE_GUIDANCE = [
     'Devices: for any iOS Simulator or Android Emulator work use the device tools so the user can watch it in the Device panel.',
-    'Call device_list when you do not know the device, then device_open, then device_run for every launch, relaunch, tap, text entry, deep link and alert,',
-    'and device_screenshot to look at the screen. Never drive a device with xcrun simctl, adb or idb directly (builds, installs of build artifacts,',
-    'logs and Metro stay fine there). Close the devices you opened with device_close when you are done.',
+    'Call device_list when you do not know the device, then device_open. Drive it with device_flow: one call runs several steps (launch, tap, fill, type, scroll, wait, assert)',
+    'and returns the result with the screen tree; device_find searches the current screen. Use device_run and device_screenshot as the fallback for what a flow cannot do.',
+    'Never drive a device with xcrun simctl, adb or idb directly (builds, installs of build artifacts, logs and Metro stay fine there).',
+    'Close the devices you opened with device_close when you are done.',
 ].join(' ');
 
 /**

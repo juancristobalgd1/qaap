@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import * as path from 'path';
 import { inject, injectable } from '@theia/core/shared/inversify';
 import type { BackendApplicationContribution } from '@theia/core/lib/node';
 import type { Application, NextFunction, Request, Response } from '@theia/core/shared/express';
@@ -77,18 +78,25 @@ export class QaapPluginEndpoint implements BackendApplicationContribution {
         app.put(`${base}/marketplaces/:name`, QaapAsyncRoute.wrap('qaap-plugins-marketplace-enable', (req, res) => this.handleSetMarketplaceEnabled(req, res)));
         app.get(`${base}/catalog`, QaapAsyncRoute.wrap('qaap-plugins-catalog', (req, res) => this.handleCatalog(req, res)));
         app.get(`${base}/catalog/:id/details`, QaapAsyncRoute.wrap('qaap-plugins-details', (req, res) => this.handleDetails(req, res)));
-        app.get(`${base}/icons/:marketplace/:name.png`, (req, res) => {
+        const sendIcon = (extension: '.png' | '.svg') => (req: Request, res: Response): void => {
             // Session-gated like the other routes; `private` keeps shared caches from holding a signed-in user's icon.
             if (this.requireOwner(req, res, false) === undefined) {
                 return;
             }
             const file = findQaapPluginIcon(String(req.params.name), String(req.params.marketplace));
-            if (file) {
-                res.set({ 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, max-age=86400' }).sendFile(file, { maxAge: '1d' });
+            if (file && path.extname(file) === extension) {
+                const headers: Record<string, string> = { 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, max-age=86400' };
+                if (extension === '.svg') {
+                    // An icon is only ever shown as an image: no scripts, no external loads if the file is opened directly.
+                    headers['Content-Security-Policy'] = 'default-src \'none\'; style-src \'unsafe-inline\'';
+                }
+                res.set(headers).sendFile(file, { maxAge: '1d' });
             } else {
                 this.sendError(res, 'not-found');
             }
-        });
+        };
+        app.get(`${base}/icons/:marketplace/:name.png`, sendIcon('.png'));
+        app.get(`${base}/icons/:marketplace/:name.svg`, sendIcon('.svg'));
         app.get(`${base}/installed`, QaapAsyncRoute.wrap('qaap-plugins-installed', (req, res) => this.handleListInstalled(req, res)));
         app.get(`${base}/installed/:id/apps/:surfaceId`, QaapAsyncRoute.wrap('qaap-plugins-app', (req, res) => this.handleReadApp(req, res)));
         app.post(`${base}/install`, QaapAsyncRoute.wrap('qaap-plugins-install', (req, res) => this.handleInstall(req, res)));

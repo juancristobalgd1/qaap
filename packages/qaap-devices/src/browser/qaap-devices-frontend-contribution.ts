@@ -86,6 +86,9 @@ export class QaapDevicesFrontendContribution implements CommandContribution, Fro
 
     /** Opens the panel for the user: overlay on a narrow viewport, the Work Hub right panel, else Theia's right area. */
     protected async show(): Promise<void> {
+        if (!(await this.refreshEnabled())) {
+            return;
+        }
         const widget = this.widget;
         if (!widget) {
             return;
@@ -101,6 +104,42 @@ export class QaapDevicesFrontendContribution implements CommandContribution, Fro
         }
         await this.attachToShell(widget);
         await this.shell.activateWidget(QaapDevicePanelWidget.ID);
+    }
+
+    /**
+     * Re-reads whether the plugin is on for this account: it can be turned off or on after startup. Turning it off
+     * stops the panel and its polling; turning it on starts them. Returns whether the panel may be shown now.
+     */
+    protected async refreshEnabled(): Promise<boolean> {
+        let on: boolean;
+        try {
+            on = (await this.client.config()).enabled;
+        } catch {
+            on = false;
+        }
+        if (on === this.enabled) {
+            return on;
+        }
+        if (!on) {
+            this.enabled = false;
+            this.stopWatching();
+            return false;
+        }
+        await this.startWatching();
+        return this.enabled;
+    }
+
+    /** Stops polling, removes the visibility listener and unmounts the panel. */
+    protected stopWatching(): void {
+        if (this.pollTimer !== undefined) {
+            window.clearInterval(this.pollTimer);
+            this.pollTimer = undefined;
+        }
+        document.removeEventListener('visibilitychange', this.onVisibilityChange);
+        this.closeOverlay();
+        if (this.widget?.isAttached) {
+            this.release(this.widget);
+        }
     }
 
     protected async startWatching(): Promise<void> {
@@ -167,6 +206,9 @@ export class QaapDevicesFrontendContribution implements CommandContribution, Fro
     };
 
     protected async toggle(): Promise<void> {
+        if (!(await this.refreshEnabled())) {
+            return;
+        }
         const widget = this.widget;
         if (!widget) {
             return;

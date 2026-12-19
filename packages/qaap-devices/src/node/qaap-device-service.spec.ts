@@ -376,7 +376,8 @@ describe('QaapDeviceService', () => {
             'swipe:0.5,0.8,0.5,0.2,150',
             'home'
         ]);
-        expect(calls.filter(call => call.startsWith('cli.run'))).to.deep.equal([]);
+        // The iOS runner warm-up (`prepare ios-runner`, started by open) is the only agent-device call allowed here.
+        expect(calls.filter(call => call.startsWith('cli.run') && !call.includes('prepare ios-runner'))).to.deep.equal([]);
     });
 
     describe('native iOS bridge fallback', () => {
@@ -518,5 +519,338 @@ describe('QaapDeviceService', () => {
             expect(opened).to.equal(1);
             expect(warnings).to.deep.equal([]);
         });
+    });
+});
+
+describe('QaapDeviceService device_flow and device_find', () => {
+
+    const SNAPSHOT_NODES = [
+        { ref: 'e7', kind: 'cell', label: 'Versión de iOS, 26.2', hittable: true },
+        { ref: 'e9', kind: 'button', label: 'General', hittable: true }
+    ];
+
+    async function openedService(): Promise<{ service: QaapDeviceService; calls: Calls }> {
+        const { service, calls } = serviceWith({ enabled: true, ios: { devices: [USER_BOOTED] } });
+        await service.open(CONVERSATION_A, { deviceId: 'USER-UDID' });
+        return { service, calls };
+    }
+
+    it('runs a flow in one batch with the snapshot, and reports the outcomes and the tree', async () => {
+        const { service } = await openedService();
+        const batches: number[] = [];
+        Object.assign(service['cli'], {
+            runBatchInternal: async (_device: QaapDevice, steps: { command: string }[]) => {
+                batches.push(steps.length);
+                return {
+                    exitCode: 0,
+                    stderr: '',
+                    stdout: '',
+                    json: {
+                        success: true,
+                        data: {
+                            results: [
+                                { step: 1, command: 'open', ok: true, data: {}, durationMs: 900 },
+                                { step: 2, command: 'press', ok: true, data: { message: 'Tapped label=General (201, 424)' }, durationMs: 120 },
+                                { step: 3, command: 'snapshot', ok: true, data: { nodes: SNAPSHOT_NODES }, durationMs: 80 }
+                            ]
+                        }
+                    }
+                };
+            }
+        });
+        const result = await service.flow(CONVERSATION_A, {
+            deviceId: 'USER-UDID',
+            steps: [{ op: 'open', app: 'Settings' }, { op: 'tap', target: 'General' }]
+        });
+        expect(batches).to.deep.equal([3]);
+        expect(result.ok).to.equal(true);
+        expect(result.completedSteps).to.equal(2);
+        expect(result.totalSteps).to.equal(2);
+        expect(result.app).to.equal('Settings');
+        expect(result.steps.map(step => [step.op, step.ok, step.detail])).to.deep.equal([
+            ['open', true, undefined],
+            ['tap', true, 'Tapped label=General (201, 424)']
+        ]);
+        expect(result.tree).to.deep.equal(['@e7 [cell] "Versión de iOS, 26.2"', '@e9 [button] "General"']);
+        expect(result.image).to.equal(undefined);
+    });
+
+    it('stops at a failing step 2: ok false, a capture, and the tree from a fresh snapshot', async () => {
+        const { service, calls } = await openedService();
+        Object.assign(service['cli'], {
+            runBatchInternal: async () => ({
+                exitCode: 1,
+                stderr: '',
+                stdout: '',
+                json: {
+                    success: false,
+                    error: {
+                        code: 'WAIT_TIMEOUT',
+                        message: 'Timed out waiting for text="Gone".',
+                        details: {
+                            results: [{ step: 1, command: 'press', ok: true, data: { message: 'Tapped' }, durationMs: 50 }]
+                        }
+                    }
+                }
+            }),
+            snapshotInternal: async () => ({ exitCode: 0, stderr: '', stdout: '', json: { success: true, data: { nodes: SNAPSHOT_NODES } } })
+        });
+        const result = await service.flow(CONVERSATION_A, {
+            deviceId: 'USER-UDID',
+            steps: [{ op: 'tap', target: 'General' }, { op: 'assert', text: 'Gone' }, { op: 'type', text: 'x' }]
+        });
+        expect(result.ok).to.equal(false);
+        expect(result.completedSteps).to.equal(1);
+        expect(result.steps.map(step => [step.index, step.ok])).to.deep.equal([[0, true], [1, false]]);
+        expect(result.steps[1].error).to.equal('Timed out waiting for text="Gone".');
+        expect(result.image).to.deep.equal({ data: Buffer.from('image').toString('base64'), mimeType: 'image/png' });
+        expect(result.tree).to.have.length(2);
+        expect(calls).to.include('ios.screenshot USER-UDID png');
+    });
+
+    it('runs native steps through the panel input path and never calls agent-device for them', async () => {
+        const { service } = await openedService();
+        const inputs: string[] = [];
+        Object.assign(service, {
+            performInput: async (_device: QaapDevice, request: { kind: string }) => { inputs.push(request.kind); }
+        });
+        const batchCalls: number[] = [];
+        Object.assign(service['cli'], {
+            runBatchInternal: async () => { batchCalls.push(1); return { exitCode: 0, stderr: '', stdout: '', json: { success: true, data: { results: [] } } }; }
+        });
+        const result = await service.flow(CONVERSATION_A, {
+            deviceId: 'USER-UDID',
+            steps: [{ op: 'tap', x: 0.5, y: 0.5 }, { op: 'swipe', x: 0.5, y: 0.8, x2: 0.5, y2: 0.2 }, { op: 'home' }, { op: 'wait', waitMs: 1 }],
+            includeTree: false
+        });
+        expect(inputs).to.deep.equal(['tap', 'swipe', 'home']);
+        expect(batchCalls).to.deep.equal([]);
+        expect(result.ok).to.equal(true);
+        expect(result.completedSteps).to.equal(4);
+    });
+
+    it('refuses device_flow in a read-only turn and refuses an invalid plan before running anything', async () => {
+        const { service, calls } = await openedService();
+        const readOnly: QaapDeviceCaller = { kind: 'agent', conversationId: 'conv-a', cwd: '/work', readOnly: true };
+        expect((await service.flow(readOnly, { deviceId: 'USER-UDID', steps: [{ op: 'back' }] }).catch(reason => reason)).code).to.equal('forbidden');
+        const invalid = await service.flow(CONVERSATION_A, { deviceId: 'USER-UDID', steps: [{ op: 'tap' }] }).catch(reason => reason);
+        expect(invalid.code).to.equal('invalid');
+        // The iOS runner warm-up (`prepare ios-runner`, started by open) is the only agent-device call allowed here.
+        expect(calls.filter(call => call.startsWith('cli.run') && !call.includes('prepare ios-runner'))).to.deep.equal([]);
+    });
+
+    it('find lists the matching elements of the snapshot, with the total before the limit', async () => {
+        const { service } = await openedService();
+        Object.assign(service['cli'], {
+            snapshotInternal: async () => ({ exitCode: 0, stderr: '', stdout: '', json: { success: true, data: { nodes: SNAPSHOT_NODES } } })
+        });
+        const result = await service.find(CONVERSATION_A, { deviceId: 'USER-UDID', query: 'e', limit: 1 });
+        expect(result.total).to.equal(2);
+        expect(result.lines).to.deep.equal(['@e7 [cell] "Versión de iOS, 26.2"']);
+        const byRole = await service.find(CONVERSATION_A, { deviceId: 'USER-UDID', role: 'button' });
+        expect(byRole.lines).to.deep.equal(['@e9 [button] "General"']);
+    });
+});
+
+describe('QaapDeviceService flow deadline, queue and warm-up', () => {
+
+    const SNAPSHOT_NODES = [{ ref: 'e9', kind: 'button', label: 'General', hittable: true }];
+    const OK_BATCH = { exitCode: 0, stderr: '', stdout: '', json: { success: true, data: { results: [{ ok: true, data: {}, durationMs: 1 }] } } };
+    const flush = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
+
+    async function openedService(): Promise<{ service: QaapDeviceService; calls: Calls }> {
+        const { service, calls } = serviceWith({ enabled: true, ios: { devices: [USER_BOOTED] } });
+        await service.open(CONVERSATION_A, { deviceId: 'USER-UDID' });
+        return { service, calls };
+    }
+
+    /** Date.now under the test's control; `restore` puts the real clock back. */
+    function fakeClock(start: number): { advance: (ms: number) => void; restore: () => void } {
+        const realNow = Date.now;
+        let now = start;
+        Date.now = (): number => now;
+        return { advance: ms => { now += ms; }, restore: () => { Date.now = realNow; } };
+    }
+
+    it('answers busy, without running anything, when the flow gets its queue slot more than 60 s after it arrived', async () => {
+        const { service } = await openedService();
+        const clock = fakeClock(1_000_000);
+        let release: () => void = () => undefined;
+        const gate = new Promise<void>(resolve => { release = resolve; });
+        const batches: number[] = [];
+        Object.assign(service['cli'], {
+            runBatchInternal: async (_device: QaapDevice, steps: { command: string }[]) => {
+                batches.push(steps.length);
+                await gate;
+                return OK_BATCH;
+            }
+        });
+        try {
+            const first = service.flow(CONVERSATION_A, { deviceId: 'USER-UDID', steps: [{ op: 'type', text: 'a' }], includeTree: false });
+            const second = service.flow(CONVERSATION_A, { deviceId: 'USER-UDID', steps: [{ op: 'type', text: 'b' }], includeTree: false });
+            await flush();
+            clock.advance(61_000);
+            release();
+            await first;
+            const error = await second.catch(reason => reason);
+            expect(error).to.be.instanceOf(QaapDeviceError);
+            expect(error.code).to.equal('busy');
+            expect(error.message).to.equal('device busy, retry later');
+            expect(batches).to.deep.equal([1]);
+        } finally {
+            release();
+            clock.restore();
+        }
+    });
+
+    it('gives a failure snapshot only the time left of the deadline, never less than 5 s', async () => {
+        const { service } = await openedService();
+        const clock = fakeClock(2_000_000);
+        const snapshotTimeouts: number[] = [];
+        try {
+            Object.assign(service['cli'], {
+                runBatchInternal: async () => {
+                    clock.advance(149_000);
+                    return { exitCode: 1, stderr: '', stdout: '', json: { success: false, error: { message: 'boom' } } };
+                },
+                snapshotInternal: async (_device: QaapDevice, timeoutMs: number) => {
+                    snapshotTimeouts.push(timeoutMs);
+                    return { exitCode: 0, stderr: '', stdout: '', json: { success: true, data: { nodes: SNAPSHOT_NODES } } };
+                }
+            });
+            const result = await service.flow(CONVERSATION_A, { deviceId: 'USER-UDID', steps: [{ op: 'tap', target: 'General' }] });
+            expect(result.ok).to.equal(false);
+            expect(snapshotTimeouts).to.deep.equal([5000]);
+        } finally {
+            clock.restore();
+        }
+    });
+
+    it('marks the first real step of a batch that died without JSON, naming the range it may still be running', async () => {
+        const { service } = await openedService();
+        Object.assign(service['cli'], {
+            runBatchInternal: async () => ({ exitCode: 1, stderr: 'killed', stdout: '', json: undefined }),
+            snapshotInternal: async () => ({ exitCode: 1, stderr: '', stdout: '', json: undefined })
+        });
+        const result = await service.flow(CONVERSATION_A, {
+            deviceId: 'USER-UDID',
+            steps: [{ op: 'tap', target: 'General' }, { op: 'fill', target: 'Name', text: 'x' }]
+        });
+        expect(result.ok).to.equal(false);
+        expect(result.completedSteps).to.equal(0);
+        expect(result.steps).to.have.length(1);
+        expect(result.steps[0].ok).to.equal(false);
+        expect(result.steps[0].error).to.equal('timed out; the device may still be running steps from 0..1');
+    });
+
+    it('still succeeds when the final screen tree fails: the tree is left out and the note says so', async () => {
+        const { service } = await openedService();
+        Object.assign(service['cli'], {
+            runBatchInternal: async () => ({
+                exitCode: 1,
+                stderr: '',
+                stdout: '',
+                json: {
+                    success: false,
+                    error: {
+                        message: 'snapshot failed',
+                        details: { results: [{ step: 1, command: 'press', ok: true, data: { message: 'Tapped' }, durationMs: 50 }] }
+                    }
+                }
+            })
+        });
+        const result = await service.flow(CONVERSATION_A, { deviceId: 'USER-UDID', steps: [{ op: 'tap', target: 'General' }] });
+        expect(result.ok).to.equal(true);
+        expect(result.completedSteps).to.equal(1);
+        expect(result.tree).to.equal(undefined);
+        expect(result.note).to.equal('screen tree unavailable');
+    });
+
+    it('waits about 300 ms after a native tap when settle is on', async () => {
+        const { service } = await openedService();
+        Object.assign(service, { performInput: async () => undefined });
+        const started = Date.now();
+        const result = await service.flow(CONVERSATION_A, { deviceId: 'USER-UDID', steps: [{ op: 'tap', x: 0.5, y: 0.5 }], includeTree: false });
+        expect(result.ok).to.equal(true);
+        expect(Date.now() - started).to.be.at.least(290);
+    });
+
+    it('opens the agent-device session inside the queue slot when find runs without one', async () => {
+        const { service } = await openedService();
+        const order: string[] = [];
+        Object.assign(service['cli'], {
+            run: async (_device: QaapDevice, args: readonly string[]) => {
+                order.push(`run ${args.join(' ')}`);
+                return { exitCode: 0, stdout: '', stderr: '', truncated: false };
+            },
+            snapshotInternal: async () => {
+                order.push('snapshot');
+                return { exitCode: 0, stderr: '', stdout: '', json: { success: true, data: { nodes: SNAPSHOT_NODES } } };
+            }
+        });
+        const result = await service.find(CONVERSATION_A, { deviceId: 'USER-UDID', limit: 5 });
+        expect(order).to.deep.equal(['run open --no-snapshot', 'snapshot']);
+        expect(result.total).to.equal(1);
+    });
+
+    it('starts the iOS runner warm-up once per device', async () => {
+        const { service } = serviceWith({ enabled: true, ios: { devices: [USER_BOOTED] } });
+        const prepares: string[] = [];
+        Object.assign(service['cli'], {
+            run: async (_device: QaapDevice, args: readonly string[]) => {
+                prepares.push(args.join(' '));
+                return { exitCode: 0, stdout: '', stderr: '', truncated: false };
+            }
+        });
+        service['warmIosRunner']('ios-key', USER_BOOTED);
+        service['warmIosRunner']('ios-key', USER_BOOTED);
+        await flush();
+        expect(prepares).to.deep.equal(['prepare ios-runner']);
+    });
+
+    it('runs the iOS runner warm-up while a queue slot is held, instead of waiting behind it', async () => {
+        const { service } = serviceWith({ enabled: true, ios: { devices: [USER_BOOTED] } });
+        let release: () => void = () => undefined;
+        const gate = new Promise<void>(resolve => { release = resolve; });
+        const prepares: string[] = [];
+        Object.assign(service['cli'], {
+            run: async (_device: QaapDevice, args: readonly string[]) => {
+                prepares.push(args.join(' '));
+                return { exitCode: 0, stdout: '', stderr: '', truncated: false };
+            }
+        });
+        try {
+            const holder = service['serializeAgentDevice']('ios-key', () => gate);
+            service['warmIosRunner']('ios-key', USER_BOOTED);
+            await flush();
+            expect(prepares).to.deep.equal(['prepare ios-runner']);
+            release();
+            await holder;
+        } finally {
+            release();
+        }
+    });
+
+    it('does not let background work launched from a queue slot inherit that slot', async () => {
+        const { service } = serviceWith({ enabled: true, ios: { devices: [USER_BOOTED] } });
+        const order: string[] = [];
+        let background: Promise<void> | undefined;
+        await service['serializeAgentDevice']('ios-key', async () => {
+            background = service['heldAgentDeviceKeys'].exit(() => service['serializeAgentDevice']('ios-key', async () => {
+                order.push('background');
+            }));
+            await new Promise(resolve => setTimeout(resolve, 20));
+            order.push('holder-end');
+        });
+        await background;
+        expect(order).to.deep.equal(['holder-end', 'background']);
+    });
+
+    it('lets close through while the plugin is off, and keeps the other device calls refused', async () => {
+        const { service } = serviceWith({ enabled: false, ios: { devices: [USER_BOOTED] } });
+        const closed = await service.close(CONVERSATION_A, {});
+        expect(closed).to.be.an('object');
+        const refused = await service.run(CONVERSATION_A, { deviceId: 'USER-UDID', args: ['snapshot'] }).catch(reason => reason);
+        expect(refused.code).to.equal('disabled');
     });
 });
