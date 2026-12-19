@@ -682,7 +682,42 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
             (caller.kind === 'user' || session.conversationId === caller.conversationId)
             && (request.deviceId === undefined || session.device.id === request.deviceId)
         );
-        return this.closeSessions(targets, { shutdown: request.shutdown === true, agent: caller.kind === 'agent' });
+        const result = await this.closeSessions(targets, { shutdown: request.shutdown === true, agent: caller.kind === 'agent' });
+        // User explicitly asked to stop a running device from the Device list that has no open Qaaq session.
+        if (caller.kind === 'user' && request.shutdown === true && request.deviceId !== undefined && !result.shutDown.includes(request.deviceId)) {
+            const candidate = this.knownDeviceById(request.deviceId)
+                ?? (await this.inventory()).devices.find(device => device.id === request.deviceId);
+            if (candidate) {
+                const key = deviceKey(candidate);
+                const shutDown = [...result.shutDown];
+                await this.withDeviceLock(key, async () => {
+                    if (this.hasSessionsOnDevice(key)) {
+                        return;
+                    }
+                    const fresh = await this.currentDeviceOnPlatform(candidate);
+                    if (!fresh.booted) {
+                        return;
+                    }
+                    this.closeNativeResources(key, fresh);
+                    const booted = this.bootedByQaaq.get(key);
+                    this.agentSessionOpen.delete(key);
+                    if (this.cli.isAvailable()) {
+                        await this.serializeAgentDevice(key, () => this.cli.closeSession(fresh));
+                    }
+                    try {
+                        if (await this.stopDevice(fresh, { ...booted, ledgerBooted: true })) {
+                            shutDown.push(fresh.id);
+                            this.knownDevices.set(key, { ...fresh, booted: false, serial: undefined });
+                        }
+                    } finally {
+                        this.bootedByQaaq.delete(key);
+                        this.alreadyRunning.delete(key);
+                    }
+                });
+                return { closed: result.closed, shutDown };
+            }
+        }
+        return result;
     }
 
     async closeConversation(conversationId: string): Promise<void> {
@@ -797,6 +832,94 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
                 await this.android.home(this.requireSerial(device));
                 this.wakeFrameLoop(key);
             }
+            return;
+        }
+        if (request.kind === 'back') {
+            if (device.platform === 'ios') {
+                const native = await this.ensureIosNativeSession(key, device);
+                if (native?.sendSwipe(0.02, 0.5, 0.65, 0.5, 220)) {
+                    return;
+                }
+                await this.runAgentDevice(device, ['back']);
+            } else {
+                await this.android.back(this.requireSerial(device));
+                this.wakeFrameLoop(key);
+            }
+            return;
+        }
+        if (request.kind === 'text') {
+            if (device.platform === 'ios') {
+                await this.runAgentDevice(device, ['type', request.text]);
+                if (request.submit) {
+                    await this.runAgentDevice(device, ['keyboard', 'enter']);
+                }
+            } else {
+                await this.android.typeText(this.requireSerial(device), request.text, request.submit);
+                this.wakeFrameLoop(key);
+            }
+            return;
+        }
+        if (request.kind === 'key') {
+            if (device.platform === 'ios') {
+                if (request.key === 'enter') {
+                    await this.runAgentDevice(device, ['keyboard', 'enter']);
+                } else if (request.key === 'backspace') {
+                    await this.runAgentDevice(device, ['keyboard', 'backspace']);
+                } else if (request.key === 'wake') {
+                    const native = await this.ensureIosNativeSession(key, device);
+                    native?.requestFrame();
+                } else {
+                    await this.runAgentDevice(device, ['lock']);
+                }
+            } else {
+                await this.android.pressKey(this.requireSerial(device), request.key);
+                this.wakeFrameLoop(key);
+            }
+            return;
+        }
+        if (request.kind === 'appearance') {
+            if (device.platform === 'ios') {
+                await this.ios.setAppearance(device.id, request.mode);
+            } else {
+                await this.android.setAppearance(this.requireSerial(device), request.mode);
+            }
+            this.wakeFrameLoop(key);
+            return;
+        }
+        if (request.kind === 'textSize') {
+            if (device.platform === 'ios') {
+                await this.ios.stepTextSize(device.id, request.direction);
+            } else {
+                await this.android.stepTextSize(this.requireSerial(device), request.direction);
+            }
+            this.wakeFrameLoop(key);
+            return;
+        }
+        if (request.kind === 'rotate') {
+            if (device.platform === 'android') {
+                await this.android.rotate(this.requireSerial(device));
+                this.wakeFrameLoop(key);
+            } else {
+                throw new QaapDeviceError('unavailable', 'Headless rotation is currently supported on Android emulators.');
+            }
+            return;
+        }
+        if (request.kind === 'openUrl') {
+            if (device.platform === 'ios') {
+                await this.ios.openUrl(device.id, request.url);
+            } else {
+                await this.android.openUrl(this.requireSerial(device), request.url);
+            }
+            this.wakeFrameLoop(key);
+            return;
+        }
+        if (request.kind === 'openSettings') {
+            if (device.platform === 'ios') {
+                await this.ios.openSettings(device.id);
+            } else {
+                await this.android.openSettings(this.requireSerial(device));
+            }
+            this.wakeFrameLoop(key);
             return;
         }
         if (request.kind === 'touch') {
@@ -1081,18 +1204,21 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
                     await this.serializeAgentDevice(key, () => this.cli.closeSession(device));
                 }
                 // An agent may shut a device down only when Qaaq booted it or created it. Never one that was already running.
+                const explicitUserShutdown = options.shutdown && options.agent !== true;
                 const shutdownAllowed = options.shutdown
                     && (options.agent !== true || booted !== undefined || device.ownedByQaaq);
-                if (this.alreadyRunning.has(key)) {
+                if (this.alreadyRunning.has(key) && !explicitUserShutdown) {
                     return;
                 }
                 if (booted !== undefined || shutdownAllowed) {
                     try {
                         if (await this.stopDevice(device, { ...booted, ledgerBooted: booted !== undefined || shutdownAllowed })) {
                             shutDown.push(device.id);
+                            this.knownDevices.set(key, { ...device, booted: false, serial: undefined });
                         }
                     } finally {
                         this.bootedByQaaq.delete(key);
+                        this.alreadyRunning.delete(key);
                     }
                 }
             });

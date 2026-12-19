@@ -180,12 +180,20 @@ export interface QaapDeviceCloseResponse {
     readonly shutDown: readonly string[];
 }
 
-/** Panel input. Coordinates are normalized to the frame (0..1, origin top-left). */
+/** Panel input & quick device actions. Coordinates are normalized to the frame (0..1, origin top-left). */
 export type QaapDeviceInputRequest =
     | { readonly deviceId: string; readonly kind: 'tap'; readonly x: number; readonly y: number }
     | { readonly deviceId: string; readonly kind: 'touch'; readonly phase: 'down' | 'move' | 'up'; readonly x: number; readonly y: number }
     | { readonly deviceId: string; readonly kind: 'swipe'; readonly x1: number; readonly y1: number; readonly x2: number; readonly y2: number; readonly durationMs?: number }
-    | { readonly deviceId: string; readonly kind: 'home' };
+    | { readonly deviceId: string; readonly kind: 'home' }
+    | { readonly deviceId: string; readonly kind: 'back' }
+    | { readonly deviceId: string; readonly kind: 'text'; readonly text: string; readonly submit?: boolean }
+    | { readonly deviceId: string; readonly kind: 'key'; readonly key: 'enter' | 'backspace' | 'wake' | 'lock' }
+    | { readonly deviceId: string; readonly kind: 'appearance'; readonly mode: 'toggle' | 'light' | 'dark' }
+    | { readonly deviceId: string; readonly kind: 'textSize'; readonly direction: 'increment' | 'decrement' }
+    | { readonly deviceId: string; readonly kind: 'rotate' }
+    | { readonly deviceId: string; readonly kind: 'openUrl'; readonly url: string }
+    | { readonly deviceId: string; readonly kind: 'openSettings' };
 
 export type QaapDeviceErrorCode = 'disabled' | 'invalid' | 'not-found' | 'unavailable' | 'busy' | 'forbidden' | 'failed' | 'unauthorized';
 

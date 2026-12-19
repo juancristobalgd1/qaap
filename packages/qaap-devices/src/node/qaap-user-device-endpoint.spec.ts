@@ -176,6 +176,38 @@ describe('QaapUserDeviceEndpoint', () => {
         );
         expect(badPhase.status).to.equal(400);
     });
+
+    it('accepts panel quick actions (back, appearance, text, key, textSize, rotate, openUrl, openSettings) and rejects unsafe URLs', async () => {
+        await startWith(true);
+        const validPayloads = [
+            { deviceId: 'U1', kind: 'back' },
+            { deviceId: 'U1', kind: 'appearance', mode: 'toggle' },
+            { deviceId: 'U1', kind: 'text', text: 'hello', submit: true },
+            { deviceId: 'U1', kind: 'key', key: 'enter' },
+            { deviceId: 'U1', kind: 'textSize', direction: 'increment' },
+            { deviceId: 'U1', kind: 'rotate' },
+            { deviceId: 'U1', kind: 'openUrl', url: 'myapp://checkout?id=1' },
+            { deviceId: 'U1', kind: 'openSettings' }
+        ];
+        for (const payload of validPayloads) {
+            const res = await request('POST', '/input', { 'content-type': 'application/json' }, JSON.stringify(payload));
+            expect(res.status, JSON.stringify(payload)).to.equal(200);
+        }
+        const badUrl = await request(
+            'POST',
+            '/input',
+            { 'content-type': 'application/json' },
+            JSON.stringify({ deviceId: 'U1', kind: 'openUrl', url: 'not a url' })
+        );
+        expect(badUrl.status).to.equal(400);
+        const emptyText = await request(
+            'POST',
+            '/input',
+            { 'content-type': 'application/json' },
+            JSON.stringify({ deviceId: 'U1', kind: 'text', text: '' })
+        );
+        expect(emptyText.status).to.equal(400);
+    });
 });
 
 describe('QaapUserDeviceEndpoint frame stream', () => {

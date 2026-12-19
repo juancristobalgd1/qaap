@@ -87,7 +87,14 @@ export class QaapDevicePanelWidget extends ReactWidget {
     protected backendOpening: readonly QaapDeviceOpeningInfo[] = [];
     protected openingLocal: QaapDeviceOpeningInfo | undefined;
     protected closingDeviceName: string | undefined;
+    protected stoppingDeviceId: string | undefined;
+    protected stoppingDeviceName: string | undefined;
     protected refreshing = false;
+    protected activeQuickBar: 'text' | 'url' | undefined;
+    protected activeMenu: 'controls' | 'more' | undefined;
+    protected quickBarValue = '';
+    protected screenshotSaved = false;
+    protected screenshotFeedbackTimer: number | undefined;
     protected selectedDeviceId: string | undefined;
     protected errorMessage: string | undefined;
     protected busy = false;
@@ -171,9 +178,10 @@ export class QaapDevicePanelWidget extends ReactWidget {
             );
         }
         return (
-            <div className='qaap-device-panel-root'>
+            <div className='qaap-device-panel-root' onKeyDown={this.onPanelKeyDown}>
                 {this.renderTopLoader()}
                 {this.renderToolbar()}
+                {this.renderQuickBar()}
                 {this.renderError()}
                 {this.openSessions.length > 0 ? this.renderOpenDevices() : this.renderInventory()}
             </div>
@@ -185,6 +193,9 @@ export class QaapDevicePanelWidget extends ReactWidget {
         const opening = this.activeOpeningDevice();
         if (opening) {
             return nls.localize('theia/qaap-devices/openingDevice', 'Opening {0}…', opening.name);
+        }
+        if (this.stoppingDeviceName) {
+            return nls.localize('theia/qaap-devices/stoppingDevice', 'Stopping {0}…', this.stoppingDeviceName);
         }
         if (this.closingDeviceName) {
             return nls.localize('theia/qaap-devices/closingDevice', 'Closing {0}…', this.closingDeviceName);
@@ -253,6 +264,7 @@ export class QaapDevicePanelWidget extends ReactWidget {
         if (!session) {
             return undefined;
         }
+        const isAndroid = session.platform === 'android';
         return (
             <>
                 <button
@@ -269,6 +281,131 @@ export class QaapDevicePanelWidget extends ReactWidget {
                     type='button'
                     className='qaap-device-button'
                     disabled={this.busy}
+                    title={nls.localize('theia/qaap-devices/back', 'Back')}
+                    aria-label={nls.localize('theia/qaap-devices/back', 'Back')}
+                    onClick={this.onBack}
+                >
+                    <i className={codicon('arrow-left')} aria-hidden='true' />
+                </button>
+                <span className='qaap-device-toolbar-sep' aria-hidden='true' />
+                <button
+                    type='button'
+                    className='qaap-device-button'
+                    disabled={this.busy}
+                    title={nls.localize('theia/qaap-devices/toggleAppearance', 'Toggle light / dark appearance')}
+                    aria-label={nls.localize('theia/qaap-devices/toggleAppearance', 'Toggle light / dark appearance')}
+                    onClick={this.onToggleAppearance}
+                >
+                    <i className={codicon('color-mode')} aria-hidden='true' />
+                </button>
+                <button
+                    type='button'
+                    className={`qaap-device-button${this.activeQuickBar === 'text' ? ' qaap-device-button-active' : ''}`}
+                    disabled={this.busy}
+                    aria-pressed={this.activeQuickBar === 'text'}
+                    title={nls.localize('theia/qaap-devices/typeText', 'Type text on device')}
+                    aria-label={nls.localize('theia/qaap-devices/typeText', 'Type text on device')}
+                    onClick={this.onToggleTextBar}
+                >
+                    <span className='qaap-device-button-glyph' aria-hidden='true'>T</span>
+                </button>
+                <div className='qaap-device-menu-anchor'>
+                    <button
+                        type='button'
+                        className={`qaap-device-button${this.activeMenu === 'controls' ? ' qaap-device-button-active' : ''}`}
+                        disabled={this.busy}
+                        aria-expanded={this.activeMenu === 'controls'}
+                        aria-haspopup='menu'
+                        title={nls.localize('theia/qaap-devices/deviceControls', 'Display & device controls')}
+                        aria-label={nls.localize('theia/qaap-devices/deviceControls', 'Display & device controls')}
+                        onClick={this.onToggleControlsMenu}
+                    >
+                        <i className={codicon('settings')} aria-hidden='true' />
+                    </button>
+                    {this.activeMenu === 'controls' ? (
+                        <div className='qaap-device-menu' role='menu'>
+                            <div className='qaap-device-menu-row'>
+                                <span className='qaap-device-menu-label'>{nls.localize('theia/qaap-devices/textSize', 'Text size')}</span>
+                                <div className='qaap-device-menu-stepper'>
+                                    <button
+                                        type='button'
+                                        className='qaap-device-button'
+                                        title={nls.localize('theia/qaap-devices/decreaseTextSize', 'Decrease text size')}
+                                        aria-label={nls.localize('theia/qaap-devices/decreaseTextSize', 'Decrease text size')}
+                                        onClick={this.onDecrementTextSize}
+                                    >
+                                        A−
+                                    </button>
+                                    <button
+                                        type='button'
+                                        className='qaap-device-button'
+                                        title={nls.localize('theia/qaap-devices/increaseTextSize', 'Increase text size')}
+                                        aria-label={nls.localize('theia/qaap-devices/increaseTextSize', 'Increase text size')}
+                                        onClick={this.onIncrementTextSize}
+                                    >
+                                        A+
+                                    </button>
+                                </div>
+                            </div>
+                            {isAndroid ? (
+                                <button type='button' role='menuitem' className='qaap-device-menu-item' onClick={this.onRotate}>
+                                    <i className={codicon('sync')} aria-hidden='true' />
+                                    <span>{nls.localize('theia/qaap-devices/rotateDevice', 'Rotate portrait / landscape')}</span>
+                                </button>
+                            ) : undefined}
+                            {isAndroid ? (
+                                <button type='button' role='menuitem' className='qaap-device-menu-item' onClick={this.onWake}>
+                                    <i className={codicon('lightbulb')} aria-hidden='true' />
+                                    <span>{nls.localize('theia/qaap-devices/wakeScreen', 'Wake screen')}</span>
+                                </button>
+                            ) : undefined}
+                            <button type='button' role='menuitem' className='qaap-device-menu-item' onClick={this.onOpenSettings}>
+                                <i className={codicon('settings-gear')} aria-hidden='true' />
+                                <span>{nls.localize('theia/qaap-devices/openSettings', 'Open Settings app')}</span>
+                            </button>
+                        </div>
+                    ) : undefined}
+                </div>
+                <button
+                    type='button'
+                    className='qaap-device-button'
+                    disabled={this.busy}
+                    title={nls.localize('theia/qaap-devices/takeScreenshot', 'Save screenshot')}
+                    aria-label={nls.localize('theia/qaap-devices/takeScreenshot', 'Save screenshot')}
+                    onClick={this.onScreenshot}
+                >
+                    <i className={codicon(this.screenshotSaved ? 'check' : 'device-camera')} aria-hidden='true' />
+                </button>
+                <div className='qaap-device-menu-anchor'>
+                    <button
+                        type='button'
+                        className={`qaap-device-button${this.activeMenu === 'more' ? ' qaap-device-button-active' : ''}`}
+                        disabled={this.busy}
+                        aria-expanded={this.activeMenu === 'more'}
+                        aria-haspopup='menu'
+                        title={nls.localize('theia/qaap-devices/moreActions', 'More device actions')}
+                        aria-label={nls.localize('theia/qaap-devices/moreActions', 'More device actions')}
+                        onClick={this.onToggleMoreMenu}
+                    >
+                        <i className={codicon('ellipsis')} aria-hidden='true' />
+                    </button>
+                    {this.activeMenu === 'more' ? (
+                        <div className='qaap-device-menu' role='menu'>
+                            <button type='button' role='menuitem' className='qaap-device-menu-item' onClick={this.onOpenUrlBar}>
+                                <i className={codicon('link-external')} aria-hidden='true' />
+                                <span>{nls.localize('theia/qaap-devices/openUrl', 'Open URL / Deep link…')}</span>
+                            </button>
+                            <button type='button' role='menuitem' className='qaap-device-menu-item qaap-device-menu-item-danger' onClick={this.onStopCurrentDevice}>
+                                <i className={codicon('debug-stop')} aria-hidden='true' />
+                                <span>{nls.localize('theia/qaap-devices/stopDevice', 'Stop device')}</span>
+                            </button>
+                        </div>
+                    ) : undefined}
+                </div>
+                <button
+                    type='button'
+                    className='qaap-device-button qaap-device-toolbar-close'
+                    disabled={this.busy}
                     title={nls.localize('theia/qaap-devices/closeDevice', 'Close device')}
                     aria-label={nls.localize('theia/qaap-devices/closeDevice', 'Close device')}
                     onClick={this.onClose}
@@ -276,6 +413,66 @@ export class QaapDevicePanelWidget extends ReactWidget {
                     <i className={codicon('close')} aria-hidden='true' />
                 </button>
             </>
+        );
+    }
+
+    protected renderQuickBar(): React.ReactNode {
+        const session = this.selectedSession();
+        if (!session || !this.activeQuickBar) {
+            return undefined;
+        }
+        const isUrl = this.activeQuickBar === 'url';
+        return (
+            <form className='qaap-device-quick-bar' onSubmit={this.onSubmitQuickBar}>
+                <input
+                    type={isUrl ? 'url' : 'text'}
+                    className='qaap-device-quick-input'
+                    autoFocus
+                    value={this.quickBarValue}
+                    placeholder={isUrl
+                        ? nls.localize('theia/qaap-devices/openUrlPlaceholder', 'https://… or myapp://…')
+                        : nls.localize('theia/qaap-devices/typeTextPlaceholder', 'Type text to send to device…')}
+                    onChange={this.onQuickBarChange}
+                />
+                <button type='submit' className='qaap-device-button qaap-device-button-text' disabled={this.busy || this.quickBarValue.trim().length === 0}>
+                    {isUrl
+                        ? nls.localize('theia/qaap-devices/open', 'Open')
+                        : nls.localize('theia/qaap-devices/send', 'Send')}
+                </button>
+                {!isUrl ? (
+                    <>
+                        <button
+                            type='button'
+                            className='qaap-device-button'
+                            disabled={this.busy}
+                            title={nls.localize('theia/qaap-devices/keyEnter', 'Press Enter')}
+                            aria-label={nls.localize('theia/qaap-devices/keyEnter', 'Press Enter')}
+                            onClick={this.onKeyEnter}
+                        >
+                            ↵
+                        </button>
+                        <button
+                            type='button'
+                            className='qaap-device-button'
+                            disabled={this.busy}
+                            title={nls.localize('theia/qaap-devices/keyBackspace', 'Press Backspace')}
+                            aria-label={nls.localize('theia/qaap-devices/keyBackspace', 'Press Backspace')}
+                            onClick={this.onKeyBackspace}
+                        >
+                            ⌫
+                        </button>
+                    </>
+                ) : undefined}
+                <button
+                    type='button'
+                    className='qaap-device-button'
+                    title={nls.localize('theia/qaap-devices/dismiss', 'Dismiss')}
+                    aria-label={nls.localize('theia/qaap-devices/dismiss', 'Dismiss')}
+                    onClick={this.onDismissQuickBar}
+                >
+                    <i className={codicon('close')} aria-hidden='true' />
+                </button>
+            </form>
         );
     }
 
@@ -422,27 +619,53 @@ export class QaapDevicePanelWidget extends ReactWidget {
             .filter((part): part is string => part !== undefined)
             .join(' · ');
         const isOpeningThis = this.activeOpeningDevice()?.deviceId === device.id;
+        const isStoppingThis = this.stoppingDeviceId === device.id;
         return (
             <li key={`${device.hostId}-${device.id}`} className='qaap-device-row'>
                 <div className='qaap-device-row-text'>
                     <span className='qaap-device-row-name'>{device.name}</span>
                     {detail ? <span className='qaap-device-row-detail'>{detail}</span> : undefined}
                 </div>
-                <button
-                    type='button'
-                    className='qaap-device-button qaap-device-button-text'
-                    disabled={this.busy || isOpeningThis}
-                    data-host-id={device.hostId}
-                    data-device-id={device.id}
-                    onClick={this.onOpenDevice}
-                >
-                    {isOpeningThis ? (
-                        <>
-                            <i className={`${codicon('loading')} codicon-modifier-spin qaap-device-button-spinner`} aria-hidden='true' />
-                            <span>{nls.localize('theia/qaap-devices/opening', 'Opening…')}</span>
-                        </>
-                    ) : nls.localize('theia/qaap-devices/open', 'Open')}
-                </button>
+                <div className='qaap-device-row-actions'>
+                    {device.booted ? (
+                        <button
+                            type='button'
+                            className='qaap-device-button qaap-device-button-text qaap-device-button-danger'
+                            disabled={this.busy || isOpeningThis || isStoppingThis}
+                            data-host-id={device.hostId}
+                            data-device-id={device.id}
+                            title={nls.localize('theia/qaap-devices/stopDevice', 'Stop device')}
+                            onClick={this.onStopDevice}
+                        >
+                            {isStoppingThis ? (
+                                <>
+                                    <i className={`${codicon('loading')} codicon-modifier-spin qaap-device-button-spinner`} aria-hidden='true' />
+                                    <span>{nls.localize('theia/qaap-devices/stopping', 'Stopping…')}</span>
+                                </>
+                            ) : (
+                                <>
+                                    <i className={codicon('debug-stop')} aria-hidden='true' />
+                                    <span>{nls.localize('theia/qaap-devices/stop', 'Stop')}</span>
+                                </>
+                            )}
+                        </button>
+                    ) : undefined}
+                    <button
+                        type='button'
+                        className='qaap-device-button qaap-device-button-text'
+                        disabled={this.busy || isOpeningThis || isStoppingThis}
+                        data-host-id={device.hostId}
+                        data-device-id={device.id}
+                        onClick={this.onOpenDevice}
+                    >
+                        {isOpeningThis ? (
+                            <>
+                                <i className={`${codicon('loading')} codicon-modifier-spin qaap-device-button-spinner`} aria-hidden='true' />
+                                <span>{nls.localize('theia/qaap-devices/opening', 'Opening…')}</span>
+                            </>
+                        ) : nls.localize('theia/qaap-devices/open', 'Open')}
+                    </button>
+                </div>
             </li>
         );
     }
@@ -555,6 +778,8 @@ export class QaapDevicePanelWidget extends ReactWidget {
         if (!session) {
             return;
         }
+        this.activeMenu = undefined;
+        this.activeQuickBar = undefined;
         this.closingDeviceName = session.name;
         void this.runAction(async () => {
             try {
@@ -566,10 +791,209 @@ export class QaapDevicePanelWidget extends ReactWidget {
         });
     };
 
+    protected readonly onStopDevice = (event: React.MouseEvent<HTMLButtonElement>): void => {
+        const { hostId, deviceId } = event.currentTarget.dataset;
+        if (!hostId || !deviceId) {
+            return;
+        }
+        const candidate = this.inventory?.devices.find(device => device.id === deviceId && device.hostId === hostId);
+        this.stopDeviceById(hostId, deviceId, candidate?.name ?? deviceId);
+    };
+
+    protected readonly onStopCurrentDevice = (): void => {
+        const session = this.selectedSession();
+        if (!session) {
+            return;
+        }
+        this.activeMenu = undefined;
+        this.activeQuickBar = undefined;
+        this.stopDeviceById(session.hostId, session.deviceId, session.name);
+    };
+
+    protected stopDeviceById(hostId: string, deviceId: string, name: string): void {
+        this.stoppingDeviceId = deviceId;
+        this.stoppingDeviceName = name;
+        void this.runAction(async () => {
+            try {
+                await this.client.close({ hostId, deviceId, shutdown: true });
+                await this.refreshInventory();
+            } finally {
+                this.stoppingDeviceId = undefined;
+                this.stoppingDeviceName = undefined;
+            }
+        });
+    }
+
     protected readonly onHome = (): void => {
         const deviceId = this.selectedDeviceId;
         if (deviceId) {
+            this.activeMenu = undefined;
             void this.sendInput({ deviceId, kind: 'home' });
+        }
+    };
+
+    protected readonly onBack = (): void => {
+        const deviceId = this.selectedDeviceId;
+        if (deviceId) {
+            this.activeMenu = undefined;
+            void this.sendInput({ deviceId, kind: 'back' });
+        }
+    };
+
+    protected readonly onToggleAppearance = (): void => {
+        const deviceId = this.selectedDeviceId;
+        if (deviceId) {
+            this.activeMenu = undefined;
+            void this.sendInput({ deviceId, kind: 'appearance', mode: 'toggle' });
+        }
+    };
+
+    protected readonly onToggleTextBar = (): void => {
+        this.activeMenu = undefined;
+        this.activeQuickBar = this.activeQuickBar === 'text' ? undefined : 'text';
+        this.quickBarValue = '';
+        this.update();
+    };
+
+    protected readonly onOpenUrlBar = (): void => {
+        this.activeMenu = undefined;
+        this.activeQuickBar = 'url';
+        this.quickBarValue = '';
+        this.update();
+    };
+
+    protected readonly onDismissQuickBar = (): void => {
+        this.activeQuickBar = undefined;
+        this.quickBarValue = '';
+        this.update();
+    };
+
+    protected readonly onQuickBarChange = (event: React.ChangeEvent<HTMLInputElement>): void => {
+        this.quickBarValue = event.currentTarget.value;
+        this.update();
+    };
+
+    protected readonly onSubmitQuickBar = (event: React.FormEvent<HTMLFormElement>): void => {
+        event.preventDefault();
+        const deviceId = this.selectedDeviceId;
+        const value = this.quickBarValue.trim();
+        if (!deviceId || !value || !this.activeQuickBar) {
+            return;
+        }
+        const kind = this.activeQuickBar;
+        this.quickBarValue = '';
+        this.update();
+        if (kind === 'url') {
+            this.activeQuickBar = undefined;
+            void this.sendInput({ deviceId, kind: 'openUrl', url: value });
+        } else {
+            void this.sendInput({ deviceId, kind: 'text', text: value });
+        }
+    };
+
+    protected readonly onKeyEnter = (): void => {
+        if (this.selectedDeviceId) {
+            void this.sendInput({ deviceId: this.selectedDeviceId, kind: 'key', key: 'enter' });
+        }
+    };
+
+    protected readonly onKeyBackspace = (): void => {
+        if (this.selectedDeviceId) {
+            void this.sendInput({ deviceId: this.selectedDeviceId, kind: 'key', key: 'backspace' });
+        }
+    };
+
+    protected readonly onToggleControlsMenu = (): void => {
+        this.activeMenu = this.activeMenu === 'controls' ? undefined : 'controls';
+        this.update();
+    };
+
+    protected readonly onToggleMoreMenu = (): void => {
+        this.activeMenu = this.activeMenu === 'more' ? undefined : 'more';
+        this.update();
+    };
+
+    protected readonly onIncrementTextSize = (): void => {
+        if (this.selectedDeviceId) {
+            void this.sendInput({ deviceId: this.selectedDeviceId, kind: 'textSize', direction: 'increment' });
+        }
+    };
+
+    protected readonly onDecrementTextSize = (): void => {
+        if (this.selectedDeviceId) {
+            void this.sendInput({ deviceId: this.selectedDeviceId, kind: 'textSize', direction: 'decrement' });
+        }
+    };
+
+    protected readonly onRotate = (): void => {
+        if (this.selectedDeviceId) {
+            this.activeMenu = undefined;
+            this.update();
+            void this.sendInput({ deviceId: this.selectedDeviceId, kind: 'rotate' });
+        }
+    };
+
+    protected readonly onWake = (): void => {
+        if (this.selectedDeviceId) {
+            this.activeMenu = undefined;
+            this.update();
+            void this.sendInput({ deviceId: this.selectedDeviceId, kind: 'key', key: 'wake' });
+        }
+    };
+
+    protected readonly onOpenSettings = (): void => {
+        if (this.selectedDeviceId) {
+            this.activeMenu = undefined;
+            this.update();
+            void this.sendInput({ deviceId: this.selectedDeviceId, kind: 'openSettings' });
+        }
+    };
+
+    protected readonly onScreenshot = (): void => {
+        const session = this.selectedSession();
+        if (!session) {
+            return;
+        }
+        this.activeMenu = undefined;
+        void this.runAction(async () => {
+            const response = await this.client.screenshot({ hostId: session.hostId, deviceId: session.deviceId });
+            const binary = window.atob(response.image.data);
+            const bytes = new Uint8Array(binary.length);
+            for (let i = 0; i < binary.length; i++) {
+                bytes[i] = binary.charCodeAt(i);
+            }
+            const blob = new Blob([bytes], { type: response.image.mimeType });
+            const ext = response.image.mimeType === 'image/jpeg' ? 'jpg' : 'png';
+            const slug = session.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'device';
+            const url = URL.createObjectURL(blob);
+            try {
+                const anchor = document.createElement('a');
+                anchor.href = url;
+                anchor.download = `${slug}-${Date.now()}.${ext}`;
+                anchor.click();
+            } finally {
+                window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+            }
+            if (typeof navigator !== 'undefined' && navigator.clipboard?.write && typeof ClipboardItem !== 'undefined' && response.image.mimeType === 'image/png') {
+                void navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]).catch(() => undefined);
+            }
+            this.screenshotSaved = true;
+            if (this.screenshotFeedbackTimer !== undefined) {
+                window.clearTimeout(this.screenshotFeedbackTimer);
+            }
+            this.screenshotFeedbackTimer = window.setTimeout(() => {
+                this.screenshotFeedbackTimer = undefined;
+                this.screenshotSaved = false;
+                this.update();
+            }, 1500);
+        });
+    };
+
+    protected readonly onPanelKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
+        if (event.key === 'Escape' && (this.activeMenu !== undefined || this.activeQuickBar !== undefined)) {
+            this.activeMenu = undefined;
+            this.activeQuickBar = undefined;
+            this.update();
         }
     };
 
@@ -874,6 +1298,10 @@ export class QaapDevicePanelWidget extends ReactWidget {
         if (this.wheelTimer !== undefined) {
             window.clearTimeout(this.wheelTimer);
             this.wheelTimer = undefined;
+        }
+        if (this.screenshotFeedbackTimer !== undefined) {
+            window.clearTimeout(this.screenshotFeedbackTimer);
+            this.screenshotFeedbackTimer = undefined;
         }
     }
 

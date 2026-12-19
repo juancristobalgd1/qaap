@@ -30,6 +30,8 @@ import {
     QaapDeviceListResponse,
     QaapDeviceOpenRequest,
     QaapDeviceOpenResponse,
+    QaapDeviceScreenshotRequest,
+    QaapDeviceScreenshotResponse,
 } from '../common/qaap-device-protocol';
 
 /**
@@ -65,6 +67,10 @@ export class QaapDeviceClient {
 
     async input(request: QaapDeviceInputRequest): Promise<void> {
         await this.send<unknown>('POST', QAAP_USER_DEVICE_ROUTES.input, request);
+    }
+
+    screenshot(request: QaapDeviceScreenshotRequest): Promise<QaapDeviceScreenshotResponse> {
+        return this.send<QaapDeviceScreenshotResponse>('POST', QAAP_USER_DEVICE_ROUTES.screenshot, request);
     }
 
     /** URL of the live `multipart/x-mixed-replace` frame stream; usable directly as an `<img src>`. */
