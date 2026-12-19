@@ -468,3 +468,44 @@ export function ensureStoredAgentModel(
         modelId: picked.modelId,
     };
 }
+
+/** Harnesses whose models run on the user's own CLI subscription (ChatGPT / Claude plan), not on provider credits. */
+const SUBSCRIPTION_DEFAULT_AGENT_IDS: ReadonlySet<string> = new Set(['codex', 'claude']);
+
+/** Whether `agentId` is a subscription CLI that may default to its own (non-free) model once it is signed in. */
+export function isSubscriptionDefaultAgent(agentId: string | undefined): boolean {
+    const trimmed = agentId?.trim();
+    const normalized = (trimmed ? migrateLegacyBackendAgentId(trimmed) ?? trimmed : undefined)?.toLowerCase();
+    return !!normalized && SUBSCRIPTION_DEFAULT_AGENT_IDS.has(normalized);
+}
+
+/**
+ * Default model of a **signed-in** subscription CLI (Codex, Claude Code) whose catalog has no free model.
+ * {@link pickDefaultAgentModel} never picks a paid model, which made a fresh desktop profile with Codex
+ * connected open on another harness (OpenCode). A signed-in subscription runs on the user's own plan, so its
+ * catalog default (the first model the account can run) is the right default, as in T3 Code. A model already
+ * stored for the project is kept while the catalog lists it. Callers use this only for a connected harness.
+ */
+export function ensureConnectedSubscriptionAgentModel(
+    cwd: string | undefined,
+    agentId: string | undefined,
+    models: readonly QaapQaiqModelOption[],
+): QaapAgentModelSelection | undefined {
+    if (!agentId || !isSubscriptionDefaultAgent(agentId) || !agentSupportsModelPicker(agentId)) {
+        return undefined;
+    }
+    const existing = cwd ? readStoredAgentModelRecord(cwd, agentId) : undefined;
+    if (existing && models.some(model => isSameAgentModel(existing.model, model))) {
+        return existing.model;
+    }
+    const picked = models.find(model => model.available !== false && isStoredAgentModelUsable({
+        provider: model.provider,
+        vendor: model.vendor,
+        modelId: model.modelId,
+    }));
+    if (!picked) {
+        return undefined;
+    }
+    persistStoredAgentModel(cwd, agentId, picked, false);
+    return { provider: picked.provider, vendor: picked.vendor, modelId: picked.modelId };
+}

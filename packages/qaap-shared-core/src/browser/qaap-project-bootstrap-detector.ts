@@ -11,6 +11,11 @@ import type { FileStat } from '@theia/filesystem/lib/common/files';
 import { WorkspaceService } from '@theia/workspace/lib/browser/workspace-service';
 import { buildBootstrapInstallCommand } from './qaap-project-bootstrap-install';
 import {
+    QAAP_VITE_CONFIG_FILE_NAMES,
+    parseQaapViteConfigServerPort,
+    qaapKindReadsViteConfigPort,
+} from './qaap-project-bootstrap-config-port';
+import {
     parseDeclaredPackageManager,
     parseNpmrcPackageManager,
     parsePnpmWorkspaceYaml,
@@ -193,7 +198,8 @@ export class QaapProjectBootstrapDetector {
 
         const scripts = pkg.scripts && typeof pkg.scripts === 'object' ? pkg.scripts : {};
         const devScriptKey = this.pickRootDevScript(scripts);
-        const { kind, expectedPort } = this.guessFramework(pkg);
+        const { kind, expectedPort: frameworkPort } = this.guessFramework(pkg);
+        const expectedPort = await this.resolveConfiguredDevPort(rootUri, pkg, kind, frameworkPort);
         let isTheiaApp = this.isTheiaPackage(pkg);
 
         let devCommand: string | undefined;
@@ -1216,7 +1222,8 @@ export class QaapProjectBootstrapDetector {
         if (this.isElectronAppPackage(pkg, String(scripts[devScriptKey]))) {
             return undefined;
         }
-        const { kind, expectedPort } = this.guessFramework(pkg);
+        const { kind, expectedPort: frameworkPort } = this.guessFramework(pkg);
+        const expectedPort = await this.resolveConfiguredDevPort(appUri, pkg, kind, frameworkPort);
         const isTheiaApp = this.isTheiaPackage(pkg);
         const pkgName = typeof pkg.name === 'string' && pkg.name.trim().length > 0
             ? pkg.name.trim()
@@ -1573,6 +1580,31 @@ export class QaapProjectBootstrapDetector {
             return { kind: 'node-generic', expectedPort: QAAP_THEIA_DEV_PORT };
         }
         return { kind: 'node-generic' };
+    }
+
+    /**
+     * A Vite project's `server.port` in its config wins over the framework default, unless the dev
+     * scripts already pin a port (`--port`, `PORT=`, `-p`), which `guessFramework` has honoured.
+     */
+    protected async resolveConfiguredDevPort(
+        rootUri: URI,
+        pkg: PackageJsonShape,
+        kind: QaapProjectKind,
+        expectedPort: number | undefined,
+    ): Promise<number | undefined> {
+        if (!qaapKindReadsViteConfigPort(kind)) {
+            return expectedPort;
+        }
+        const scripts = pkg.scripts && typeof pkg.scripts === 'object' ? pkg.scripts : {};
+        const scriptText = DEV_SCRIPT_PRIORITY
+            .map(name => scripts[name])
+            .filter((value): value is string => typeof value === 'string')
+            .join('\n');
+        if (EXPLICIT_SCRIPT_PORT_REGEX.test(scriptText)) {
+            return expectedPort;
+        }
+        const configText = await this.readFirstText(rootUri, QAAP_VITE_CONFIG_FILE_NAMES);
+        return (configText === undefined ? undefined : parseQaapViteConfigServerPort(configText)) ?? expectedPort;
     }
 
     protected isJsonServerPackage(

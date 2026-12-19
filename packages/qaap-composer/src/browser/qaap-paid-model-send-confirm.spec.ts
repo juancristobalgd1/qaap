@@ -10,12 +10,15 @@ import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 const disableImportJSDOM = enableJSDOM();
 
 import { expect } from 'chai';
+import { clearQaapAuthSession, writeQaapAuthSession } from '@theia/qaap-adapters/lib/browser/qaap-auth-session';
+import { writeComposerAgentCatalogSession } from './composer-agent-catalog-session-cache';
 import { hashString } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
 import { writeStoredAgentModel } from '@theia/qaap-shared-core/lib/common/qaap-agent-model-selection';
 import { readStoredAgentModelSelection } from '@theia/qaap-shared-core/lib/common/qaap-agent-model-selection';
 import {
     confirmPaidModelSend,
     hasConfirmedPaidSendForProject,
+    isConnectedSubscriptionAgent,
     prewarmSendCatalog,
     resolveSendAgentModel,
     sendModelBelongsToAgent,
@@ -275,6 +278,50 @@ describe('paid model send confirmation', () => {
         let opened = 0;
         warnChooseSendModel('OpenCode', () => { opened++; });
         expect(opened).to.equal(1);
+    });
+
+    describe('a signed-in subscription CLI (Codex, Claude Code) is never asked', () => {
+        const codexModel = { provider: 'openai' as const, vendor: 'codex', modelId: 'gpt-6-luna' };
+
+        // The auth session helpers dispatch through the global CustomEvent, which must come from the suite's jsdom window.
+        const globalScope = globalThis as unknown as { CustomEvent?: unknown };
+        let importedCustomEvent: unknown;
+
+        beforeEach(() => {
+            importedCustomEvent = globalScope.CustomEvent;
+            globalScope.CustomEvent = window.CustomEvent;
+            writeQaapAuthSession('github', { provider: 'github', login: 'dev', name: 'dev' });
+        });
+
+        afterEach(() => {
+            clearQaapAuthSession();
+            globalScope.CustomEvent = importedCustomEvent;
+        });
+
+        it('sends a Codex model without the paid confirmation while Codex is connected', async () => {
+            writeComposerAgentCatalogSession([{ id: 'codex', label: 'Codex', available: true, connectionState: 'connected' }]);
+            expect(isConnectedSubscriptionAgent('codex')).to.be.true;
+            expect(await confirmPaidModelSend(cwd, codexModel, 'codex')).to.be.true;
+            // Nothing is remembered: the pass-through comes from the live connection, not a confirmation.
+            expect(hasConfirmedPaidSendForProject(cwd)).to.be.false;
+        });
+
+        it('still asks for a signed-out or unprobed subscription CLI and for every other harness', () => {
+            writeComposerAgentCatalogSession([
+                { id: 'codex', label: 'Codex', available: true, connectionState: 'disconnected' },
+                { id: 'claude', label: 'Claude Code', available: true, connectionState: 'unknown' },
+                { id: 'opencode', label: 'OpenCode', available: true, connectionState: 'connected' },
+            ]);
+            expect(isConnectedSubscriptionAgent('codex')).to.be.false;
+            expect(isConnectedSubscriptionAgent('claude')).to.be.false;
+            expect(isConnectedSubscriptionAgent('opencode')).to.be.false;
+            expect(isConnectedSubscriptionAgent(undefined)).to.be.false;
+        });
+
+        it('recognizes a connected Claude Code', () => {
+            writeComposerAgentCatalogSession([{ id: 'claude', label: 'Claude Code', available: true, connectionState: 'connected' }]);
+            expect(isConnectedSubscriptionAgent('claude')).to.be.true;
+        });
     });
 
     it('passes a paid model through once this project was confirmed in this session', async () => {

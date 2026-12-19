@@ -239,8 +239,8 @@ export class MobileProjectsBackgroundTaskUi {
         return cwd;
     }
     /** Overridable seam over the paid-send confirmation (see qaap-paid-model-send-confirm.ts). */
-    protected confirmPaidSend(cwd: string, model: QaapCreateAgentTaskQaiqModel | undefined): Promise<boolean> {
-        return confirmPaidModelSend(cwd, model);
+    protected confirmPaidSend(cwd: string, model: QaapCreateAgentTaskQaiqModel | undefined, agentId?: string): Promise<boolean> {
+        return confirmPaidModelSend(cwd, model, agentId);
     }
 
     async submitBackgroundAgentTask(
@@ -335,7 +335,7 @@ export class MobileProjectsBackgroundTaskUi {
                 });
                 return undefined;
             }
-            if (!await this.confirmPaidSend(cwd, modelResolution.model)) {
+            if (!await this.confirmPaidSend(cwd, modelResolution.model, resolvedAgentId)) {
                 this.host.rollbackTranscriptOptimisticSubmit?.();
                 return undefined;
             }

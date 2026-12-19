@@ -9,8 +9,10 @@ import {
     agentSupportsModelPicker,
     agentUsesNativeModelCatalog,
     agentUsesSettingsModelCatalog,
+    ensureConnectedSubscriptionAgentModel,
     ensureStoredAgentModel,
     isFreeAgentModel,
+    isSubscriptionDefaultAgent,
     isStoredAgentModelUsable,
     pickDefaultAgentModel,
     readStoredAgentModel,
@@ -164,6 +166,44 @@ describe('qaap-agent-model-selection', () => {
         expect(readStoredAgentModel(cwd, 'opencode')).to.equal(undefined);
         expect(seedDisplayedAgentModel(cwd, 'opencode', paidCatalog)).to.equal(undefined);
         expect(readStoredAgentModel(cwd, 'opencode')).to.equal(undefined);
+    });
+
+    describe('signed-in subscription CLI default (Codex, Claude Code)', () => {
+        const codexCatalog = [
+            { provider: 'openai' as const, vendor: 'codex', modelId: 'gpt-6.1-terra', label: 'GPT-6.1 Terra', available: false, unavailableReason: 'plan' as const },
+            { provider: 'openai' as const, vendor: 'codex', modelId: 'gpt-6-luna', label: 'GPT-6-Luna', tier: 'pro' as const },
+            { provider: 'openai' as const, vendor: 'codex', modelId: 'gpt-5.6-luna', label: 'GPT-5.6-Luna', tier: 'pro' as const },
+        ];
+
+        it('only Codex and Claude Code are subscription defaults', () => {
+            expect(isSubscriptionDefaultAgent('codex')).to.equal(true);
+            expect(isSubscriptionDefaultAgent(' Claude ')).to.equal(true);
+            expect(isSubscriptionDefaultAgent('opencode')).to.equal(false);
+            expect(isSubscriptionDefaultAgent(QAIQ_AGENT_ID)).to.equal(false);
+            expect(isSubscriptionDefaultAgent(undefined)).to.equal(false);
+        });
+
+        it('seeds the first model the account can run, as a non-user choice, while the free-only default stays empty', () => {
+            const cwd = '/repo-codex';
+            expect(ensureStoredAgentModel(cwd, 'codex', codexCatalog)).to.equal(undefined);
+            expect(ensureConnectedSubscriptionAgentModel(cwd, 'codex', codexCatalog)?.modelId).to.equal('gpt-6-luna');
+            expect(readStoredAgentModel(cwd, 'codex')?.modelId).to.equal('gpt-6-luna');
+            // The seeded paid default is kept on later refreshes (no free model to yield to).
+            expect(ensureStoredAgentModel(cwd, 'codex', codexCatalog)?.modelId).to.equal('gpt-6-luna');
+        });
+
+        it('keeps a stored model the catalog still lists', () => {
+            const cwd = '/repo-codex-stored';
+            writeStoredAgentModel(cwd, 'codex', codexCatalog[2]);
+            expect(ensureConnectedSubscriptionAgentModel(cwd, 'codex', codexCatalog)?.modelId).to.equal('gpt-5.6-luna');
+        });
+
+        it('never applies to other harnesses or to a catalog the account cannot run', () => {
+            const paidOpenCode = [{ provider: 'openai' as const, vendor: 'opencode', modelId: 'opencode/gpt-5', label: 'GPT-5' }];
+            expect(ensureConnectedSubscriptionAgentModel('/repo-oc-paid', 'opencode', paidOpenCode)).to.equal(undefined);
+            expect(ensureConnectedSubscriptionAgentModel('/repo-codex-locked', 'codex', [codexCatalog[0]])).to.equal(undefined);
+            expect(readStoredAgentModel('/repo-codex-locked', 'codex')).to.equal(undefined);
+        });
     });
 
     it('seedDisplayedAgentModel never replaces a stored selection while the picker is navigated', () => {

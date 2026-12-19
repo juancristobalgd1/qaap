@@ -10,10 +10,12 @@ import { ChatAgent } from '@theia/ai-chat';
 import { ChatAgentService } from '@theia/ai-chat/lib/common/chat-agent-service';
 import {
     agentSupportsModelPicker,
+    ensureConnectedSubscriptionAgentModel,
     ensureStoredAgentModel,
     fetchAgentModelsForAgent,
     filterQaapComposerAgents,
     isSameAgentModel,
+    isSubscriptionDefaultAgent,
     isTheiaCoderAgent,
     pickDefaultAgentModel,
     readStoredAgent,
@@ -258,6 +260,7 @@ export class MobileProjectsStickyComposerAgentsUi {
         agentId: string,
         cwd: string | undefined,
         preferredModels?: readonly QaapQaiqModelOption[],
+        options?: { readonly connectedSubscription?: boolean },
     ): Promise<QaapCreateAgentTaskQaiqModel | undefined> {
         if (!agentSupportsModelPicker(agentId)) {
             return undefined;
@@ -282,12 +285,14 @@ export class MobileProjectsStickyComposerAgentsUi {
         if (catalog.length > 0) {
             this.rememberModelLabels(catalog);
         }
-        if (cwd) {
-            return ensureStoredAgentModel(cwd, agentId, catalog);
+        const picked = cwd ? ensureStoredAgentModel(cwd, agentId, catalog) : pickDefaultAgentModel(catalog);
+        if (picked) {
+            return { provider: picked.provider, vendor: picked.vendor, modelId: picked.modelId };
         }
-        const picked = pickDefaultAgentModel(catalog);
-        return picked
-            ? { provider: picked.provider, vendor: picked.vendor, modelId: picked.modelId }
+        // No free model: a signed-in subscription CLI (Codex, Claude Code) still defaults to its own model
+        // instead of handing the composer to another harness.
+        return options?.connectedSubscription
+            ? ensureConnectedSubscriptionAgentModel(cwd, agentId, catalog)
             : undefined;
     }
 
@@ -325,12 +330,19 @@ export class MobileProjectsStickyComposerAgentsUi {
         // Candidates are asked one at a time, in picker order: the current harness first, and the next one only when
         // the one before has no usable model. Prefetching every catalog at once made each open fire one fetch per
         // harness, several of them slow on a cold tenant.
+        const resolvedKey = currentAgentId?.trim().toLowerCase();
         for (const agentId of candidates) {
             const key = agentId.toLowerCase();
+            // Only the resolved (current/default) harness may default to a subscription model; a fallback
+            // candidate never pulls the composer onto another paid harness.
+            const connectedSubscription = key === resolvedKey
+                && isSubscriptionDefaultAgent(agentId)
+                && agents.some(agent => agent.id.toLowerCase() === key && agent.connectionState === 'connected');
             const model = await this.ensureStickyComposerAgentModel(
                 agentId,
                 cwd,
                 key === 'qaiq' ? qaiqModels : undefined,
+                connectedSubscription ? { connectedSubscription } : undefined,
             );
             if (model) {
                 return { agentId, model };

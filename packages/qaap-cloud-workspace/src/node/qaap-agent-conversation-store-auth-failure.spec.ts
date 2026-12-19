@@ -112,6 +112,18 @@ describe('QaapAgentConversationStore completed-turn auth failure', () => {
         expect(reason).to.not.match(/401|sk-proj|API key/i);
     });
 
+    it('fails a Codex turn whose only output is a usage-limit JSON error event (exit 0, no turn.failed)', () => {
+        const store = new TestConversationStore();
+        const log = [
+            '{"type":"thread.started","thread_id":"t1"}',
+            '{"type":"turn.started"}',
+            '{"type":"error","message":"You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro) or try again at Dec 23rd, 2026 12:24 AM."}',
+            '',
+            '[qaap] The agent reported: You’ve hit your usage limit.',
+        ].join('\n');
+        expect(store.exposeResolveCompletedTurnAuthFailureReason(log, 'codex')).to.be.a('string');
+    });
+
     it('resolveCompletedTurnAuthFailureReason ignores ordinary successful logs', () => {
         const store = new TestConversationStore();
         expect(store.exposeResolveCompletedTurnAuthFailureReason('Edited src/app.ts and ran tests.')).to.equal(undefined);

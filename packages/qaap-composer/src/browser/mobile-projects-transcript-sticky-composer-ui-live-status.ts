@@ -175,7 +175,7 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
     }
     const projectCwd = ctx.host.projectsService?.getProjectCwd(project) ?? summary.cwd;
     const paidGateCwd = projectCwd || sendCwd;
-    if (!await confirmPaidModelSend(paidGateCwd, sendModel)) {
+    if (!await confirmPaidModelSend(paidGateCwd, sendModel, selectedAgentId)) {
         restoreComposerSubmission();
         ctx.remountTranscriptStickyComposer();
         return;

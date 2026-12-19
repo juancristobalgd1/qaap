@@ -14,6 +14,7 @@ import {
     totalTokensFromContextUsage,
     type QaapAgentContextUsage,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-context-usage';
+import { isTurnUserDecisionPending } from '@theia/qaap-shared-core/lib/common/qaap-turn-user-decision-wait';
 import { QAAP_BRAND_LOGO_INDICATOR_CLASS, syncShimmerTextElement } from '@theia/qaap-agents-ui/lib/common/qaap-agent-setup-phrases';
 
 /** Live turn row: always the last child of the transcript scroller while the turn is in flight. */
@@ -200,7 +201,12 @@ export function formatTranscriptLiveStatusMeta(snapshot: TranscriptLiveStatusSna
     const estimated = snapshot.tokenCountEstimated ?? snapshot.tokenCount === undefined;
     if (rawTokens === 0) {
         // "~0 output tokens" for minutes reads as a hang. Say what is going on instead: the model has
-        // not sent anything yet, and after a minute, that this is taking long.
+        // not sent anything yet, and after a minute, that this is taking long. While a card such as
+        // "This workspace has uncommitted changes" waits for the user, the agent has not started at all.
+        if (isTurnUserDecisionPending()) {
+            parts.push(nls.localize('qaap/transcript/liveStatusWaitingForYou', 'waiting for your choice'));
+            return parts.join(' · ');
+        }
         parts.push(snapshot.elapsedMs >= TRANSCRIPT_LIVE_STATUS_SLOW_FIRST_REPLY_MS
             ? nls.localize('qaap/transcript/liveStatusNoReplyYet', 'no reply from the model yet')
             : nls.localize('qaap/transcript/liveStatusWaitingForModel', 'waiting for the model'));

@@ -357,8 +357,11 @@ export function resolveCompletedTurnAuthFailureReason(log: string | undefined, a
     // reached…"). Only lines the CLI printed as errors may declare it: a successful reply that
     // mentions a quota, or a side request's stderr line (OpenCode's `small=true` session-title call,
     // which fails on the free tier while the turn itself succeeds), is not the turn's outcome.
+    // Codex `exec --json` reports a usage limit as a bare `{"type":"error","message":…}` event and
+    // still exits 0 without a `turn.failed` envelope; its message counts as a printed error line.
     const providerErrorText = trimmed
         .split('\n')
+        .map(line => codexErrorEventMessage(line) ?? line)
         .filter(line => isCleanExitProviderErrorLine(line))
         .join('\n');
     const kind = providerErrorText ? detectAgentFailureKind(providerErrorText) : undefined;
@@ -366,6 +369,22 @@ export function resolveCompletedTurnAuthFailureReason(log: string | undefined, a
         return resolveAgentTurnFailureMessage(providerErrorText, { state: 'failed', agentId });
     }
     return undefined;
+}
+
+/** `error: <message>` for a Codex JSON `{"type":"error","message":…}` event line, otherwise `undefined`. */
+function codexErrorEventMessage(line: string): string | undefined {
+    const trimmedLine = line.trim();
+    if (!trimmedLine.startsWith('{') || !trimmedLine.includes('"error"')) {
+        return undefined;
+    }
+    try {
+        const parsed = JSON.parse(trimmedLine) as { readonly type?: unknown; readonly message?: unknown };
+        return parsed && parsed.type === 'error' && typeof parsed.message === 'string' && parsed.message.trim()
+            ? `error: ${parsed.message.trim()}`
+            : undefined;
+    } catch {
+        return undefined;
+    }
 }
 
 function isCleanExitProviderErrorLine(line: string): boolean {

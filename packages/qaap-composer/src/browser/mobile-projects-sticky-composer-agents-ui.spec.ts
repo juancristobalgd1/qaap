@@ -65,6 +65,56 @@ describe('MobileProjectsStickyComposerAgentsUi', () => {
         window.sessionStorage.clear();
     });
 
+    describe('default selection with a signed-in subscription CLI', () => {
+        const codexModel = { provider: 'openai' as const, vendor: 'codex', modelId: 'gpt-6-luna' };
+        const bigPickle = { provider: 'openai' as const, vendor: 'opencode', modelId: 'opencode/big-pickle' };
+
+        /** Codex has no free model: it only yields one when the composer allows a subscription default. */
+        class CatalogStubUi extends MobileProjectsStickyComposerAgentsUi {
+            readonly asked: string[] = [];
+            override async ensureStickyComposerAgentModel(
+                agentId: string,
+                _cwd: string | undefined,
+                _preferred?: readonly unknown[],
+                options?: { readonly connectedSubscription?: boolean },
+            ): Promise<typeof codexModel | undefined> {
+                this.asked.push(`${agentId}:${options?.connectedSubscription ? 'subscription' : 'free-only'}`);
+                if (agentId === 'codex') {
+                    return options?.connectedSubscription ? codexModel : undefined;
+                }
+                return agentId === 'opencode' ? bigPickle : undefined;
+            }
+        }
+
+        const agents = (codexState: 'connected' | 'disconnected' | 'unknown'): { id: string; label: string; available: boolean; connectionState: typeof codexState }[] => [
+            { id: 'codex', label: 'Codex', available: true, connectionState: codexState },
+            { id: 'opencode', label: 'OpenCode', available: true, connectionState: 'disconnected' },
+        ];
+
+        it('keeps a connected Codex with its own model instead of handing the composer to OpenCode', async () => {
+            const ui = new CatalogStubUi(createHost());
+            const selection = await ui.ensureStickyComposerAgentSelection('codex', agents('connected'), '/workspace/project');
+            expect(selection).to.deep.equal({ agentId: 'codex', model: codexModel });
+            expect(ui.asked).to.deep.equal(['codex:subscription']);
+        });
+
+        it('still falls back to a free harness when Codex is not signed in', async () => {
+            for (const state of ['disconnected', 'unknown'] as const) {
+                const ui = new CatalogStubUi(createHost());
+                const selection = await ui.ensureStickyComposerAgentSelection('codex', agents(state), '/workspace/project');
+                expect(selection, state).to.deep.equal({ agentId: 'opencode', model: bigPickle });
+                expect(ui.asked, state).to.deep.equal(['codex:free-only', 'opencode:free-only']);
+            }
+        });
+
+        it('never pulls a fallback candidate onto a paid subscription model', async () => {
+            const ui = new CatalogStubUi(createHost());
+            const selection = await ui.ensureStickyComposerAgentSelection('opencode', agents('connected'), '/workspace/project');
+            expect(selection).to.deep.equal({ agentId: 'opencode', model: bigPickle });
+            expect(ui.asked).to.deep.equal(['opencode:free-only']);
+        });
+    });
+
     it('keeps an explicit shell selection when the VPS catalog contains coding agents', () => {
         const ui = new MobileProjectsStickyComposerAgentsUi(createHost('shell'));
 
