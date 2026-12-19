@@ -28,6 +28,7 @@ import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snac
 import { qaapStopAck } from '@theia/qaap-shared-core/lib/browser/qaap-stop-ack';
 import { overlayPendingStopOnConversation } from '../common/qaap-transcript-stop-overlay';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
+import { noteTranscriptSecretCardDocumentExtracted } from './mobile-projects-transcript-live-ui-timeline';
 
 export function scheduleTranscriptConversationRefreshExtracted(ctx: MobileProjectsTranscriptLiveUiContext, project: MobileProjectEntry,
         summary: QaapAgentConversationSummaryDTO,
@@ -305,6 +306,7 @@ export async function doRefreshOpenTranscriptConversationExtracted(ctx: MobilePr
                     ctx.host.transcriptHeaderUi.refreshTranscriptExecutionChrome();
                 }
             }
+            noteTranscriptSecretCardDocumentExtracted(ctx, full);
             if (full.status === 'streaming') {
                 ctx.scheduleTranscriptApprovalRefresh();
                 ctx.maybeActivateTranscriptDevPreview(full);

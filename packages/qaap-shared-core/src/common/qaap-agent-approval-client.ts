@@ -5,11 +5,20 @@
 
 import { fetchQaapGetWithTransientRetry } from '@theia/qaap-adapters/lib/common/qaap-transient-get';
 import { dedupeInFlight } from './qaap-in-flight-dedupe';
+import {
+    QAAP_AGENT_SECRET_CANCEL_ROUTE,
+    QAAP_AGENT_SECRET_SUBMIT_ROUTE,
+    type QaapSecretCardDTO,
+} from './qaap-agent-secret-protocol';
 
 export const QAAP_AGENT_APPROVAL_API_PATH = '/qaap/api/agent-approvals';
 
-/** `question`: the agent asked multiple-choice questions; answered with {@link answerAgentQuestion}, never approved. */
-export type QaapAgentApprovalKind = 'tool' | 'prompt' | 'question';
+/**
+ * `question`: the agent asked multiple-choice questions; answered with {@link answerAgentQuestion}, never approved.
+ * `secret`: the agent asked for private values; submitted with {@link submitAgentSecret} or {@link cancelAgentSecret},
+ * never approved or rejected.
+ */
+export type QaapAgentApprovalKind = 'tool' | 'prompt' | 'question' | 'secret';
 
 export interface QaapAgentQuestionOptionDTO {
     readonly label: string;
@@ -44,6 +53,8 @@ export interface QaapAgentApprovalRequestDTO {
     readonly detail?: string;
     /** `kind: 'question'` only. */
     readonly questions?: readonly QaapAgentQuestionDTO[];
+    /** `kind: 'secret'` only: card metadata (label, reason, fields); never values. */
+    readonly secret?: QaapSecretCardDTO;
     /** The backend can remember an approval of this card for the rest of the conversation ("Allow for this conversation"). */
     readonly allowConversation?: boolean;
     readonly createdAt: number;
@@ -148,6 +159,41 @@ export async function answerAgentQuestion(id: string, answers: readonly QaapAgen
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ answers }),
+    });
+    const body = await response.json() as QaapAgentApprovalActionResponseDTO;
+    if (!response.ok && !body.error) {
+        throw new Error(response.statusText);
+    }
+    return body;
+}
+
+/**
+ * Submit the values of a `secret` card: one value per field name. The values are sent once and never logged,
+ * stored or echoed by this client; the backend keeps them in memory only.
+ */
+export async function submitAgentSecret(id: string, values: Readonly<Record<string, string>>): Promise<QaapAgentApprovalActionResponseDTO> {
+    const response = await fetch(`${QAAP_AGENT_APPROVAL_API_PATH}/${encodeURIComponent(id)}${QAAP_AGENT_SECRET_SUBMIT_ROUTE}`, {
+        method: 'POST',
+        credentials: 'include',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ values }),
+    });
+    const body = await response.json() as QaapAgentApprovalActionResponseDTO;
+    if (!response.ok && !body.error) {
+        throw new Error(response.statusText);
+    }
+    return body;
+}
+
+/** Cancel a `secret` card. `expired` means the turn already moved on. */
+export async function cancelAgentSecret(id: string): Promise<QaapAgentApprovalActionResponseDTO> {
+    const response = await fetch(`${QAAP_AGENT_APPROVAL_API_PATH}/${encodeURIComponent(id)}${QAAP_AGENT_SECRET_CANCEL_ROUTE}`, {
+        method: 'POST',
+        credentials: 'include',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
     });
     const body = await response.json() as QaapAgentApprovalActionResponseDTO;
     if (!response.ok && !body.error) {

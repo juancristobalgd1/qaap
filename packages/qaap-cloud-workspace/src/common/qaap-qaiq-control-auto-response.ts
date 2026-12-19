@@ -14,6 +14,7 @@ import { isQaapAgentAutomationsToolCall } from '@theia/qaap-shared-core/lib/comm
 import { isQaapAgentPreviewToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
 import { isQaapAgentOfficeToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-office-protocol';
 import { isQaapAgentTerminalToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-terminal-protocol';
+import { isQaapAgentSecretToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-secret-protocol';
 import { isQaapUserMcpToolCall } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
 import { isQaapAgentMcpCatalogToolCall, resolveQaapAgentMcpDispatchedToolName } from '@theia/qaap-shared-core/lib/common/qaap-agent-mcp-catalog-protocol';
 
@@ -139,6 +140,8 @@ export function resolveQaiqControlRequestAutoDecision(
         || isQaapAgentPreviewToolCall(policyToolName, options.delegationServer)
         || isQaapAgentOfficeToolCall(policyToolName, options.delegationServer)
         || isQaapAgentTerminalToolCall(policyToolName, options.delegationServer)
+        // request_secret only shows the user its private card, which is the user's own decision.
+        || isQaapAgentSecretToolCall(policyToolName, options.delegationServer)
         || isQaapAgentAutomationsToolCall(policyToolName, options.delegationServer)
         // The user's MCP tools: the gateway endpoint that runs the call asks the user itself (one decision, no second card).
         || (options.userMcpTools === true && isQaapUserMcpToolCall(policyToolName, options.delegationServer))) {

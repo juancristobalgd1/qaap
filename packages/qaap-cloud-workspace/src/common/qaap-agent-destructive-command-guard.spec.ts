@@ -77,6 +77,35 @@ describe('qaap-agent-destructive-command-guard', () => {
         }
     });
 
+    it('sees through the qaaq-secret exec and qaaq-bg run wrappers (options, then --)', () => {
+        const ref = 'qsr_0123456789abcdef0123456789abcdef';
+        const blocked = [
+            `qaaq-secret exec --stdin ${ref} -- rm -rf ~`,
+            `qaaq-secret exec --env TOKEN=${ref} -- rm -rf /etc`,
+            `qaaq-secret exec --file KEY=${ref} --stdin ${ref} -- rm -rf ../sibling`,
+            'qaaq-bg run -- rm -rf ~/Documents',
+            `qaaq-secret exec --stdin ${ref} -- pkill -f vite`,
+            'qaaq-bg run -- kill 4242',
+            `cd /tmp && qaaq-secret exec --stdin ${ref} -- rm -rf /var/tmp/x`,
+        ];
+        for (const command of blocked) {
+            expect(isDestructiveShellCommand(command), command).to.equal(true);
+        }
+    });
+
+    it('allows wrapped commands that are not destructive, and workspace-scoped rm behind a wrapper', () => {
+        const ref = 'qsr_0123456789abcdef0123456789abcdef';
+        const allowed = [
+            `qaaq-secret exec --stdin ${ref} -- sudo -S -p "" apt-get install -y jq`,
+            'qaaq-bg run -- npm install',
+            'qaaq-bg run -- rm -rf dist',
+            `qaaq-secret exec --stdin ${ref} -- rm -rf /workspace/repo/dist`,
+        ];
+        for (const command of allowed) {
+            expect(isDestructiveShellCommand(command, '/workspace/repo'), command).to.equal(false);
+        }
+    });
+
     it('allows normal git usage and workspace-scoped rm', () => {
         const allowed = [
             'git push',

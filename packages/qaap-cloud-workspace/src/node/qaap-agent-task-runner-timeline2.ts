@@ -44,6 +44,7 @@ import {
     applyQaapGeminiPreviewMcp,
     applyQaapGrokPreviewMcp,
     applyQaapBgCli,
+    applyQaapSecretCli,
     applyQaapGitCli,
     applyQaapOpencodeDelegation,
     applyQaapPiDelegation,
@@ -1227,6 +1228,15 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                 const identity = ctx.resolveAgentSpawnIdentity(task.cwd);
                 const owner = typeof identity?.uid === 'number' ? { uid: identity.uid, ...(identity.gid !== undefined ? { gid: identity.gid } : {}) } : undefined;
                 applyQaapBgCli(childEnv, task.id, bgCli, owner, ctx.agentSandboxFor?.(task.cwd));
+            }
+            // Stage the `qaaq-secret` CLI only for turns granted `request_secret` (its refs are consumed through it).
+            if (delegation?.toolsets?.includes('secret')) {
+                const secretCli = ctx.applyAgentSecretCliEnv?.(childEnv, task);
+                if (secretCli) {
+                    const identity = ctx.resolveAgentSpawnIdentity(task.cwd);
+                    const owner = typeof identity?.uid === 'number' ? { uid: identity.uid, ...(identity.gid !== undefined ? { gid: identity.gid } : {}) } : undefined;
+                    applyQaapSecretCli(childEnv, task.id, secretCli, owner, ctx.agentSandboxFor?.(task.cwd));
+                }
             }
             // Fails closed before any Codex process: no token while the gate is wired means no gate for its tool calls.
             assertCodexGateTokenIssued({

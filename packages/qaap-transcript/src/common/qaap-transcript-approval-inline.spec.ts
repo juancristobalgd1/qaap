@@ -4,7 +4,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import { resolveTranscriptApprovalQueryCwd, resolveTranscriptInlineApproval } from './qaap-transcript-approval-inline';
+import { conversationAwaitsSecretCard, resolveTranscriptApprovalQueryCwd, resolveTranscriptInlineApproval } from './qaap-transcript-approval-inline';
 
 describe('resolveTranscriptInlineApproval', () => {
     it('returns the newest pending approval for the open conversation', () => {
@@ -48,5 +48,25 @@ describe('resolveTranscriptApprovalQueryCwd', () => {
         expect(resolveTranscriptApprovalQueryCwd(undefined, worktree, projectRoot)).to.equal(worktree);
         expect(resolveTranscriptApprovalQueryCwd('  ', undefined, projectRoot)).to.equal(projectRoot);
         expect(resolveTranscriptApprovalQueryCwd(undefined, undefined, undefined)).to.equal(undefined);
+    });
+});
+
+describe('conversationAwaitsSecretCard', () => {
+    const tool = (name: string, finished: boolean) => ({ type: 'tool' as const, toolUseId: 't1', name, args: '{}', finished });
+
+    it('is true while the latest agent message has an unfinished request_secret call of any harness prefix', () => {
+        for (const name of ['mcp__qaaq_0123456789abcdef__request_secret', 'qaaq_0123456789abcdef.request_secret', 'request_secret']) {
+            expect(conversationAwaitsSecretCard({
+                status: 'streaming',
+                messages: [{ role: 'user' }, { role: 'agent', segments: [tool('Bash', true), tool(name, false)] }],
+            }), name).to.equal(true);
+        }
+    });
+
+    it('is false once the call finished, when the turn is not streaming, or for other tools', () => {
+        expect(conversationAwaitsSecretCard({ status: 'streaming', messages: [{ role: 'agent', segments: [tool('mcp__qaaq_0123456789abcdef__request_secret', true)] }] })).to.equal(false);
+        expect(conversationAwaitsSecretCard({ status: 'idle', messages: [{ role: 'agent', segments: [tool('mcp__qaaq_0123456789abcdef__request_secret', false)] }] })).to.equal(false);
+        expect(conversationAwaitsSecretCard({ status: 'streaming', messages: [{ role: 'agent', segments: [tool('Bash', false), tool('not_request_secrets', false)] }] })).to.equal(false);
+        expect(conversationAwaitsSecretCard(undefined)).to.equal(false);
     });
 });

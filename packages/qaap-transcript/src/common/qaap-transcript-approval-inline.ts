@@ -48,3 +48,29 @@ export function resolveTranscriptApprovalQueryCwd(
 ): string | undefined {
     return [conversationCwd, summaryCwd, projectCwd].find(cwd => !!cwd?.trim());
 }
+
+/** `request_secret` of a Qaaq MCP server, whatever prefix the harness gives it (`mcp__qaaq_…__`, `qaaq_….`, …). */
+const SECRET_REQUEST_TOOL_NAME = /(?:^|[^A-Za-z0-9])request_secret$/;
+
+/**
+ * Whether the conversation's latest agent message is waiting on an unfinished `request_secret` call. Such a call parks
+ * until the user answers its private card, so the approval poll must run even in autonomous / full-access mode, where
+ * it otherwise stays off (that mode has no tool approvals to show).
+ */
+export function conversationAwaitsSecretCard(
+    conv: { readonly status?: string; readonly messages?: readonly { readonly role: string; readonly segments?: readonly QaapAgentMessageSegmentDTO[] }[] } | undefined,
+): boolean {
+    if (!conv || conv.status !== 'streaming' || !conv.messages?.length) {
+        return false;
+    }
+    for (let index = conv.messages.length - 1; index >= 0; index--) {
+        const message = conv.messages[index];
+        if (message.role !== 'agent') {
+            return false;
+        }
+        if (message.segments?.some(segment => isPendingTranscriptToolSegment(segment) && SECRET_REQUEST_TOOL_NAME.test(segment.name))) {
+            return true;
+        }
+    }
+    return false;
+}

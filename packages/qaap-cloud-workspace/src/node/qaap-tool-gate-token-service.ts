@@ -16,10 +16,10 @@ import { QAAP_AGENT_DELEGATION_MAX_DEPTH } from '../common/qaap-agent-delegation
  * Qaap MCP server's token (agent delegation, agent preview tools, the user's own MCP servers, scheduled tasks,
  * integrated terminals); one MCP token carries whichever of these the turn gets, never `gate`.
  */
-export type QaapToolGateTokenScope = 'gate' | 'delegate' | 'preview' | 'office' | 'mcp' | 'automations' | 'terminal' | 'git' | 'bg';
+export type QaapToolGateTokenScope = 'gate' | 'delegate' | 'preview' | 'office' | 'mcp' | 'automations' | 'terminal' | 'git' | 'bg' | 'secret' | 'secret-consume';
 
 /** The scopes the per-task Qaap MCP token can carry. */
-export type QaapAgentMcpTokenScope = 'delegate' | 'preview' | 'office' | 'mcp' | 'automations' | 'terminal';
+export type QaapAgentMcpTokenScope = 'delegate' | 'preview' | 'office' | 'mcp' | 'automations' | 'terminal' | 'secret';
 
 /** What a gate token stands for. The server reads it from here, never from a request body. */
 export interface QaapToolGateTokenGrant {
@@ -92,6 +92,8 @@ export class QaapToolGateTokenService {
     protected readonly bgHashByTask = new Map<string, string>();
     /** Separate integrated-terminal CLI fallback token of a task (scope `terminal` only), by task id. */
     protected readonly terminalHashByTask = new Map<string, string>();
+    /** Separate secret-consume CLI token of a task (`qaaq-secret`, scope `secret-consume` only), by task id. */
+    protected readonly secretConsumeHashByTask = new Map<string, string>();
     /** Tasks whose harness plugin reported in (`/arm`): the gate is really in the loop for them. */
     protected readonly armedTasks = new Set<string>();
     /** SHA-256 of the one-time nonce `/arm` requires, per task. Removed when used or when the task is revoked. */
@@ -107,11 +109,16 @@ export class QaapToolGateTokenService {
         const gitHash = this.gitHashByTask.get(taskId);
         const bgHash = this.bgHashByTask.get(taskId);
         const terminalHash = this.terminalHashByTask.get(taskId);
+        const secretConsumeHash = this.secretConsumeHashByTask.get(taskId);
         this.delegationHashByTask.delete(taskId);
         this.gitHashByTask.delete(taskId);
         this.bgHashByTask.delete(taskId);
         this.terminalHashByTask.delete(taskId);
+        this.secretConsumeHashByTask.delete(taskId);
         this.revoke(taskId);
+        if (secretConsumeHash && this.grants.has(secretConsumeHash)) {
+            this.secretConsumeHashByTask.set(taskId, secretConsumeHash);
+        }
         if (delegationHash && this.grants.has(delegationHash)) {
             this.delegationHashByTask.set(taskId, delegationHash);
         }
@@ -159,6 +166,20 @@ export class QaapToolGateTokenService {
     }
 
     /**
+     * Issues (or replaces) the task's secret-consume CLI token (`qaaq-secret`) holding only the `secret-consume`
+     * scope. It cannot authenticate the tool gate, delegation, preview, git, bg or terminal endpoints, and is revoked
+     * when the task ends.
+     */
+    issueAgentSecretConsume(taskId: string, owner: string | undefined, workspace: string): { token: string } | undefined {
+        this.revokeSecretConsume(taskId);
+        const token = randomBytes(32).toString('hex');
+        const hash = this.hash(token);
+        this.grants.set(hash, { taskId, owner, workspace, scopes: ['secret-consume'], expiresAt: this.now() + QAAP_TOOL_GATE_TOKEN_MAX_AGE_MS });
+        this.secretConsumeHashByTask.set(taskId, hash);
+        return { token };
+    }
+
+    /**
      * Issues (or replaces) the task's integrated-terminal CLI fallback token (`qaaq-terminal`) holding only
      * the `terminal` scope. Coexists with `qaaq-preview`, `qaaq-git`, `qaaq-bg` and MCP delegation tokens,
      * and is revoked when the task ends.
@@ -201,7 +222,7 @@ export class QaapToolGateTokenService {
     ): QaapDelegationGrantIssued | undefined {
         const depthOk = Number.isInteger(delegationDepth) && delegationDepth >= 0 && delegationDepth < QAAP_AGENT_DELEGATION_MAX_DEPTH;
         const granted = [...new Set(scopes)].filter(scope => scope === 'preview' || scope === 'office' || scope === 'mcp'
-            || scope === 'automations' || scope === 'terminal' || (scope === 'delegate' && depthOk));
+            || scope === 'automations' || scope === 'terminal' || scope === 'secret' || (scope === 'delegate' && depthOk));
         if (granted.length === 0) {
             return undefined;
         }
@@ -300,10 +321,21 @@ export class QaapToolGateTokenService {
             this.gitHashByTask.get(taskId),
             this.bgHashByTask.get(taskId),
             this.terminalHashByTask.get(taskId),
+            this.secretConsumeHashByTask.get(taskId),
         ].some(hash => {
             const grant = hash ? this.grants.get(hash) : undefined;
             return !!grant && grant.expiresAt > this.now() && grant.scopes.includes(scope);
         });
+    }
+
+    /**
+     * Whether the task holds a live secret-consume token (issued when `qaaq-secret` was staged for it). Without one, a
+     * `request_secret` would park a card whose refs nothing can use.
+     */
+    hasAgentSecretConsume(taskId: string): boolean {
+        const hash = this.secretConsumeHashByTask.get(taskId);
+        const grant = hash ? this.grants.get(hash) : undefined;
+        return !!grant && grant.expiresAt > this.now() && grant.scopes.includes('secret-consume');
     }
 
     /** The stored grant behind `token` if it is live; drops it when expired. */
@@ -330,6 +362,9 @@ export class QaapToolGateTokenService {
             }
             if (this.bgHashByTask.get(grant.taskId) === hash) {
                 this.bgHashByTask.delete(grant.taskId);
+            }
+            if (this.secretConsumeHashByTask.get(grant.taskId) === hash) {
+                this.secretConsumeHashByTask.delete(grant.taskId);
             }
             return undefined;
         }
@@ -378,6 +413,7 @@ export class QaapToolGateTokenService {
         this.revokeGit(taskId);
         this.revokeBg(taskId);
         this.revokeTerminal(taskId);
+        this.revokeSecretConsume(taskId);
     }
 
     protected revokeDelegation(taskId: string): void {
@@ -411,6 +447,14 @@ export class QaapToolGateTokenService {
         if (hash) {
             this.grants.delete(hash);
             this.terminalHashByTask.delete(taskId);
+        }
+    }
+
+    protected revokeSecretConsume(taskId: string): void {
+        const hash = this.secretConsumeHashByTask.get(taskId);
+        if (hash) {
+            this.grants.delete(hash);
+            this.secretConsumeHashByTask.delete(taskId);
         }
     }
 

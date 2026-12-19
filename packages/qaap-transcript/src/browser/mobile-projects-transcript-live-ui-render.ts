@@ -42,6 +42,7 @@ import { markTranscriptConversationRetryOptimistic } from '../common/qaap-transc
 import { syncOpenTranscriptTaskPlanCard } from './qaap-transcript-task-plan-card';
 import { syncOpenTranscriptPullRequestWatchRow } from './qaap-transcript-pull-request-watch-row';
 import { syncOpenTranscriptBackgroundJobsRow } from './qaap-transcript-background-jobs-row';
+import { noteTranscriptSecretCardDocumentExtracted } from './mobile-projects-transcript-live-ui-timeline';
 
 export function touchTranscriptSemanticProgressFromConversationExtracted(ctx: MobileProjectsTranscriptLiveUiContext, conv: QaapAgentConversationDTO): void {
         const segments = resolveTranscriptStreamingAgentSegments(conv);
@@ -579,6 +580,7 @@ export function bindOpenTranscriptThreadStoreExtracted(ctx: MobileProjectsTransc
                 }
                 ctx.host.transcriptLastFingerprint = fingerprint;
                 ctx.host.transcriptMessagesUi.renderTranscriptMessages(chatHost, document);
+                noteTranscriptSecretCardDocumentExtracted(ctx, document);
                 if (document.status === 'streaming') {
                     if (ctx.host.transcriptLastStatus !== 'streaming') {
                         ctx.host.transcriptLastStatus = 'streaming';

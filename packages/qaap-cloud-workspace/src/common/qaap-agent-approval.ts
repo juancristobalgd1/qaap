@@ -8,12 +8,16 @@ import { QAAP_USER_MCP_APPROVAL_PREFIX, formatQaapUserMcpApprovalDetail } from '
 import type { QaapAgentConversation, QaapAgentMessageSegment } from './qaap-agent-conversation';
 import type { QaapQaiqPendingControlRequest } from './qaap-qaiq-stdio-approvals';
 import { QAAP_AGENT_QUESTION_TOOL_NAME, parseAgentQuestionInput, type QaapAgentQuestion, type QaapAgentQuestionAnswer } from './qaap-agent-question';
+import { QAAP_AGENT_SECRET_TOOL, type QaapSecretCardDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-secret-protocol';
 
 /** HTTP base path for pending VPS tool / permission approvals. */
 export const QAAP_AGENT_APPROVAL_API_PATH = '/qaap/api/agent-approvals';
 
-/** `question`: the agent asked the user multiple-choice questions (answered, never approved). */
-export type QaapAgentApprovalKind = 'tool' | 'prompt' | 'question';
+/**
+ * `question`: the agent asked the user multiple-choice questions (answered, never approved). `secret`: the agent asked for
+ * a private value (answered with the masked secret card, never approved; its card carries metadata only).
+ */
+export type QaapAgentApprovalKind = 'tool' | 'prompt' | 'question' | 'secret';
 
 export interface QaapAgentApprovalRequest {
     readonly id: string;
@@ -31,6 +35,8 @@ export interface QaapAgentApprovalRequest {
     readonly detail?: string;
     /** `kind: 'question'` only: what the agent asks, display-sanitized; render as plain text. */
     readonly questions?: readonly QaapAgentQuestion[];
+    /** `kind: 'secret'` only: the masked-input card (metadata; the values are never listed). */
+    readonly secret?: QaapSecretCardDTO;
     /**
      * The card may also be answered "Allow for this conversation" (`POST …/:id/approve-conversation`): the backend
      * remembers the approval for the tool's server in this conversation. Set only for asks that can be remembered.
@@ -61,6 +67,33 @@ export function buildToolApprovalId(conversationId: string, toolUseId: string): 
 
 export function buildPromptApprovalId(conversationId: string, taskId: string): string {
     return `${conversationId}:prompt:${taskId}`;
+}
+
+/** The id of a secret card: the conversation plus the pending request's id (32 hex). */
+export function buildSecretApprovalId(conversationId: string, pendingId: string): string {
+    return `${conversationId}:secret:${pendingId}`;
+}
+
+/** The secret card of a pending `request_secret` call. Only metadata: no value is ever part of it. */
+export function buildSecretRequestApproval(
+    conv: QaapAgentConversation,
+    taskId: string,
+    pending: { readonly id: string; readonly label: string; readonly reason: string; readonly fields: QaapSecretCardDTO['fields']; readonly createdAt: number; readonly expiresAt: number },
+): QaapAgentApprovalRequest {
+    return {
+        id: buildSecretApprovalId(conv.id, pending.id),
+        conversationId: conv.id,
+        taskId,
+        cwd: conv.cwd,
+        agentId: conv.agentId,
+        conversationTitle: conv.title,
+        kind: 'secret',
+        toolName: QAAP_AGENT_SECRET_TOOL,
+        summary: pending.label,
+        detail: pending.reason,
+        secret: { label: pending.label, reason: pending.reason, fields: pending.fields, expiresAt: pending.expiresAt },
+        createdAt: pending.createdAt,
+    };
 }
 
 export function summarizeToolApproval(toolName: string, args: string): { summary: string; detail?: string } {

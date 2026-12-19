@@ -107,13 +107,16 @@ export class MobileProjectsHubTeamDataUi {
                 continue;
             }
             seenConversationIds.add(approval.conversationId);
-            if (approval.kind === 'question') {
-                // A question is answered in its conversation (the card above the composer), never approved from here.
+            if (approval.kind === 'question' || approval.kind === 'secret') {
+                // A question is answered, and a secret is provided, in its conversation (the card above the composer),
+                // never approved or rejected from here.
                 items.push({
                     member,
                     question: true,
                     summary: approval.summary,
-                    hint: nls.localize('qaap/mobileProjects/teamAgentQuestionHint', 'The agent asked you a question. Open the chat to answer it.'),
+                    hint: approval.kind === 'secret'
+                        ? nls.localize('qaap/mobileProjects/teamAgentSecretHint', 'The agent needs a secret from you. Open the chat to provide it.')
+                        : nls.localize('qaap/mobileProjects/teamAgentQuestionHint', 'The agent asked you a question. Open the chat to answer it.'),
                 });
                 continue;
             }

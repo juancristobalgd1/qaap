@@ -19,6 +19,7 @@ import * as protocol from '../common/qaap-agent-delegation-protocol';
 import * as automationsProtocol from '@theia/qaap-shared-core/lib/common/qaap-agent-automations-protocol';
 import * as previewProtocol from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
 import * as officeProtocol from '@theia/qaap-shared-core/lib/common/qaap-agent-office-protocol';
+import * as secretProtocol from '@theia/qaap-shared-core/lib/common/qaap-agent-secret-protocol';
 import * as terminalProtocol from '@theia/qaap-shared-core/lib/common/qaap-agent-terminal-protocol';
 import * as userProtocol from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
 import { importQaapDelegateShim, startQaapDelegateShim, type QaapShimMessage } from './test/qaap-delegate-mcp-client';
@@ -100,6 +101,18 @@ describe('qaap-delegate-mcp user MCP drift guard', () => {
         expect((shim.USER_MCP_NAME_PATTERN as RegExp).source).to.equal(userProtocol.QAAP_USER_MCP_EXPOSED_NAME_PATTERN.source);
         expect(shim.USER_MCP_NAME_MAX).to.equal(userProtocol.QAAP_USER_MCP_EXPOSED_NAME_MAX);
         expect(shim.USER_MCP_CALL_MAX_SEC).to.equal(userProtocol.QAAP_USER_MCP_ASK_TTL_SEC + userProtocol.QAAP_USER_MCP_CALL_TIMEOUT_MS / 1000);
+    });
+});
+
+describe('qaap-delegate-mcp secret drift guard', () => {
+
+    it('duplicated secret constants equal the secret protocol', async () => {
+        const shim = await importQaapDelegateShim();
+        expect(shim.SECRET_API_PATH).to.equal(secretProtocol.QAAP_AGENT_SECRET_API_PATH);
+        // The shim calls only `request`; `consume` belongs to the CLI.
+        expect({ ...(shim.SECRET_ROUTES as object) }).to.deep.equal({ request: secretProtocol.QAAP_AGENT_SECRET_ROUTES.request });
+        expect({ ...(shim.SECRET_TOOLS as object) }).to.deep.equal({ [secretProtocol.QAAP_AGENT_SECRET_TOOL]: 'request' });
+        expect(shim.SECRET_MAX_TIMEOUT_SEC).to.equal(secretProtocol.QAAP_SECRET_MAX_TIMEOUT_SEC);
     });
 });
 
@@ -383,6 +396,115 @@ describe('qaap-delegate-mcp over stdio', function (): void {
         } finally {
             await shim.close();
         }
+    });
+
+    describe('secret toolset', () => {
+        const REF = 'qsr_0123456789abcdef0123456789abcdef';
+
+        it('lists request_secret only when the secret toolset is granted, with a strict schema', async () => {
+            const names = async (env: Record<string, string>): Promise<string[]> => {
+                const shim = startQaapDelegateShim(env);
+                try {
+                    return ((await shim.request('tools/list')).result.tools as QaapShimMessage[]).map(tool => tool.name);
+                } finally {
+                    await shim.close();
+                }
+            };
+            expect(await names({})).to.not.include(secretProtocol.QAAP_AGENT_SECRET_TOOL);
+            expect(await names({ QAAP_AGENT_MCP_TOOLSETS: 'terminal' })).to.not.include(secretProtocol.QAAP_AGENT_SECRET_TOOL);
+            const shim = startQaapDelegateShim({ QAAP_AGENT_MCP_TOOLSETS: 'secret' });
+            try {
+                const tools = (await shim.request('tools/list')).result.tools as QaapShimMessage[];
+                expect(tools.map(tool => tool.name)).to.deep.equal([secretProtocol.QAAP_AGENT_SECRET_TOOL]);
+                const [tool] = tools;
+                expect(tool.description.length).to.be.greaterThan(200);
+                expect(tool.inputSchema.required).to.deep.equal(['label', 'reason']);
+                expect(tool.inputSchema.additionalProperties).to.equal(false);
+                expect(tool.inputSchema.properties.fields.maxItems).to.equal(secretProtocol.QAAP_SECRET_MAX_FIELDS);
+                expect(tool.inputSchema.properties.fields.items.additionalProperties).to.equal(false);
+                expect(tool.inputSchema.properties.fields.items.required).to.deep.equal(['name', 'label']);
+                expect(tool.inputSchema.properties.timeoutSec.minimum).to.equal(secretProtocol.QAAP_SECRET_MIN_TIMEOUT_SEC);
+                expect(tool.inputSchema.properties.timeoutSec.maximum).to.equal(secretProtocol.QAAP_SECRET_MAX_TIMEOUT_SEC);
+            } finally {
+                await shim.close();
+            }
+        });
+
+        it('lists request_secret in full next to the on-demand catalog, never behind it', async () => {
+            const shim = startQaapDelegateShim({ QAAP_AGENT_MCP_TOOLSETS: 'delegate,secret', QAAP_AGENT_MCP_HOT_TOOLSETS: '' });
+            try {
+                const names = ((await shim.request('tools/list')).result.tools as QaapShimMessage[]).map(tool => tool.name);
+                expect(names).to.include(secretProtocol.QAAP_AGENT_SECRET_TOOL);
+                expect(names).to.include('qaaq_tools');
+                expect(names).to.not.include('qaaq_task_wait');
+            } finally {
+                await shim.close();
+            }
+        });
+
+        it('forwards request_secret to the secret request route with the token header and the arguments', async () => {
+            const body = { label: 'sudo password', reason: 'Install the package', fields: [{ name: 'password', label: 'Password' }], timeoutSec: 120 };
+            handler = respondJson(200, { status: 'provided', secretRefs: { password: REF }, usage: 'use qaaq-secret exec' });
+            const shim = startQaapDelegateShim(configuredEnv({ QAAP_AGENT_MCP_TOOLSETS: 'secret' }));
+            try {
+                const count = received.length;
+                const reply = await shim.request('tools/call', { name: 'request_secret', arguments: body });
+                expect(reply.result.isError).to.equal(undefined);
+                expect(JSON.parse(reply.result.content[0].text)).to.deep.equal({ status: 'provided', secretRefs: { password: REF }, usage: 'use qaaq-secret exec' });
+                expect(received.length).to.equal(count + 1);
+                const request = received[received.length - 1];
+                expect(request.method).to.equal('POST');
+                expect(request.url).to.equal(`${secretProtocol.QAAP_AGENT_SECRET_API_PATH}${secretProtocol.QAAP_AGENT_SECRET_ROUTES.request}`);
+                expect(request.headers[protocol.QAAP_AGENT_DELEGATION_TOKEN_HEADER]).to.equal(TOKEN);
+                expect(request.body).to.deep.equal(body);
+            } finally {
+                await shim.close();
+            }
+        });
+
+        it('refuses request_secret without the secret toolset, and answers a backend refusal as a tool error', async () => {
+            const refusing = startQaapDelegateShim(configuredEnv({ QAAP_AGENT_MCP_TOOLSETS: 'terminal' }));
+            try {
+                expect((await refusing.request('tools/call', { name: 'request_secret', arguments: { label: 'x', reason: 'y' } })).error.code).to.equal(-32602);
+            } finally {
+                await refusing.close();
+            }
+            handler = respondJson(409, { error: 'The user cancelled the secret request.', code: 'cancelled' });
+            const shim = startQaapDelegateShim(configuredEnv({ QAAP_AGENT_MCP_TOOLSETS: 'secret' }));
+            try {
+                const reply = await shim.request('tools/call', { name: 'request_secret', arguments: { label: 'x', reason: 'y' } });
+                expect(reply.result.isError).to.equal(true);
+                expect(reply.result.content[0].text).to.include('The user cancelled the secret request.');
+                expect(reply.result.content[0].text).to.not.include(REF);
+            } finally {
+                await shim.close();
+            }
+        });
+
+        it('waits for the user with a heartbeat that says so, and stops heartbeating when the answer arrives', async () => {
+            handler = (req, res) => setTimeout(() => respondJson(200, { status: 'provided', secretRef: REF, usage: 'u' })(req, res), 400);
+            const shim = startQaapDelegateShim(configuredEnv({ QAAP_AGENT_MCP_TOOLSETS: 'secret', QAAP_DELEGATION_HEARTBEAT_MS: '50' }));
+            try {
+                const reply = await shim.request('tools/call', { name: 'request_secret', arguments: { label: 'x', reason: 'y' }, _meta: { progressToken: 's-1' } });
+                expect(reply.result.isError).to.equal(undefined);
+                const progress = progressOf(shim.messages);
+                expect(progress.length, `expected several heartbeats, got ${progress.length}`).to.be.at.least(2);
+                expect(progress[0].params).to.deep.equal({ progressToken: 's-1', progress: 1, message: 'waiting for the user to enter the secret' });
+                const countAtReply = progress.length;
+                await sleep(150);
+                expect(progressOf(shim.messages).length).to.equal(countAtReply);
+            } finally {
+                await shim.close();
+            }
+        });
+
+        it('computes the wait from timeoutSec: 300 s by default, capped at 540 s (the HTTP timeout adds 30 s)', async () => {
+            const shim = await importQaapDelegateShim() as unknown as { secretRequestWaitSec(args: unknown): number };
+            expect(shim.secretRequestWaitSec({})).to.equal(300);
+            expect(shim.secretRequestWaitSec({ timeoutSec: 45 })).to.equal(45);
+            expect(shim.secretRequestWaitSec({ timeoutSec: 9999 })).to.equal(secretProtocol.QAAP_SECRET_MAX_TIMEOUT_SEC);
+            expect(shim.secretRequestWaitSec({ timeoutSec: 'soon' })).to.equal(300);
+        });
     });
 
     describe('user MCP toolset', () => {
