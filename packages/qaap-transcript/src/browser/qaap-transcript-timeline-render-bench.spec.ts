@@ -346,7 +346,7 @@ describe('qaap-transcript-timeline-render-bench', () => {
         expect(toolGroup?.open).to.equal(false);
         // The verb and meta are present
         expect(toolGroup?.querySelector('.theia-mobile-tool-group-verb')?.textContent).to.equal('Read');
-        expect(toolGroup?.querySelector('.theia-mobile-tool-group-meta')?.textContent).to.equal('1 file');
+        expect(toolGroup?.querySelector('.theia-mobile-tool-group-meta')?.textContent).to.equal('page.tsx');
     });
 
     it('rebuilds the execution event timeline across streaming patches preserving open state', () => {
@@ -871,7 +871,7 @@ describe('qaap-transcript-timeline-render-bench', () => {
 
         const bashGroup = toolGroups.find(el => el.querySelector('.theia-mobile-tool-group-verb')?.textContent === 'Run');
         expect(bashGroup?.querySelector('.theia-mobile-tool-group-verb')?.textContent).to.equal('Run');
-        expect(bashGroup?.querySelector('.theia-mobile-tool-group-meta')?.textContent).to.equal('1 command');
+        expect(bashGroup?.querySelector('.theia-mobile-tool-group-meta')?.textContent).to.equal('ls -la /workspace/repos/demo');
 
         const readGroup = toolGroups.find(el => el.querySelector('.theia-mobile-tool-group-verb')?.textContent === 'Read');
         expect(readGroup?.querySelector('.theia-mobile-tool-group-verb')?.textContent).to.equal('Read');
@@ -879,7 +879,7 @@ describe('qaap-transcript-timeline-render-bench', () => {
 
         const useGroup = toolGroups.find(el => el.querySelector('.theia-mobile-tool-group-verb')?.textContent === 'Use');
         expect(useGroup?.querySelector('.theia-mobile-tool-group-verb')?.textContent).to.equal('Use');
-        expect(useGroup?.querySelector('.theia-mobile-tool-group-meta')?.textContent).to.equal('1 step');
+        expect(useGroup?.querySelector('.theia-mobile-tool-group-meta')?.textContent).to.equal('AskUserQuestion');
 
         // All tool groups are collapsed by default
         toolGroups.forEach(group => expect(group.open).to.equal(false));
@@ -953,7 +953,7 @@ describe('qaap-transcript-timeline-render-bench', () => {
         // The Read tool group has the correct verb and meta
         const readGroup = Array.from(row.querySelectorAll<HTMLDetailsElement>('.theia-mobile-tool-group'))
             .find(el => el.querySelector('.theia-mobile-tool-group-verb')?.textContent === 'Read');
-        expect(readGroup?.querySelector('.theia-mobile-tool-group-meta')?.textContent).to.equal('1 file');
+        expect(readGroup?.querySelector('.theia-mobile-tool-group-meta')?.textContent).to.equal('page.tsx');
 
         // Finalize a streaming row — the timeline should be rebuilt, not replaced with old DOM
         const streamingRow = createStreamingRow(artifactsUi, segments);

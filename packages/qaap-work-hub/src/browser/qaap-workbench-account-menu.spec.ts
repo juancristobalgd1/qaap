@@ -261,7 +261,7 @@ describe('account menu controls', () => {
         expect(configuration?.querySelector('.theia-qaap-account-menu-catalog-card-subtitle')).to.equal(null);
     });
 
-    it('renders the shared IDE/Agents switch with icons while preserving accessible labels and selection', () => {
+    it('renders the shared IDE/Agents switch with icons and text labels while preserving accessible names, tooltips and selection', () => {
         let selected: string | undefined;
         const field = createQaapViewModeSwitch({
             activeId: 'editor',
@@ -272,10 +272,16 @@ describe('account menu controls', () => {
         const bar = field.root.querySelector('.theia-qaap-segmented-bar');
         const buttons = [...field.root.querySelectorAll<HTMLButtonElement>('.theia-qaap-segmented-option')];
         expect(bar?.classList.contains('theia-mod-icon-only')).to.equal(true);
+        expect(field.root.classList.contains('theia-mod-with-labels')).to.equal(true);
         expect(buttons).to.have.length(2);
-        expect(buttons[0].querySelector('.theia-qaap-segmented-option-label')).to.equal(null);
+        // Visible text labels (shown on desktop by CSS, hidden on mobile and narrow hosts).
+        expect(buttons[0].querySelector('.theia-qaap-segmented-option-label')?.textContent).to.equal('IDE');
+        expect(buttons[1].querySelector('.theia-qaap-segmented-option-label')?.textContent).to.equal('Agents');
+        // Accessible names stay short; tooltips are the longer descriptions.
         expect(buttons[0].getAttribute('aria-label')).to.equal('IDE');
         expect(buttons[1].getAttribute('aria-label')).to.equal('Agents');
+        expect(buttons[0].title).to.equal('Open the IDE (editor, terminal, files)');
+        expect(buttons[1].title).to.equal('Back to Work Hub — your agents and tasks');
 
         buttons[1].click();
         expect(field.getValue()).to.equal('agent');

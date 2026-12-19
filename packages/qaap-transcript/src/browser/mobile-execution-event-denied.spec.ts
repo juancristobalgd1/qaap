@@ -76,7 +76,7 @@ describe('mobile execution trace: refused tool calls', () => {
         expect(resolveMobileToolGroupState(failed)).to.equal('failed');
         const [ok] = buildMobileExecutionEvents([edit('t1', 'a.ts', 'The file /repo/a.ts has been updated.')]).events;
         expect(resolveMobileToolGroupState(ok)).to.equal('complete');
-        expect(formatMobileEventSummary(ok)).to.equal('1 file');
+        expect(formatMobileEventSummary(ok)).to.equal('a.ts');
     });
 
     it('patches a streaming write that is then denied from Running to Denied in place', () => {

@@ -404,8 +404,17 @@ export async function loadProjectsExtracted(ctx: MobileProjectsServiceContext): 
             }
         }
 
+        // `recent:` id of the folder the backend was started on, kept by the final eligibility filter (see below).
+        let skippedDefaultId: string | undefined;
         try {
-            const recent = await ctx.workspaceService.recentWorkspaces();
+            const recent = [...await ctx.workspaceService.recentWorkspaces()];
+            // A desktop hub at `/` does not open the backend's default workspace; still list it, so a backend started
+            // on a folder never shows "No projects yet" in a new tab.
+            const skippedDefault = await (ctx.workspaceService as { skippedDefaultWorkspace?(): Promise<string | undefined> })
+                .skippedDefaultWorkspace?.().catch(() => undefined);
+            if (skippedDefault && !recent.includes(skippedDefault)) {
+                recent.push(skippedDefault);
+            }
             for (const path of recent) {
                 const uri = new URI(path);
                 const key = uri.toString();
@@ -438,8 +447,17 @@ export async function loadProjectsExtracted(ctx: MobileProjectsServiceContext): 
                     uri,
                     isCurrent: false,
                 };
-                if (!ctx.isBrowsableHubProject(candidate)) {
+                // The folder the backend was started on is an explicit choice, like an open workspace: listed even
+                // outside the user repositories root, as long as it still exists.
+                const isSkippedDefault = path === skippedDefault;
+                if (isSkippedDefault && ctx.fileService && !(await ctx.fileService.exists(uri))) {
                     continue;
+                }
+                if (!isSkippedDefault && !ctx.isBrowsableHubProject(candidate)) {
+                    continue;
+                }
+                if (isSkippedDefault) {
+                    skippedDefaultId = id;
                 }
                 seen.add(key);
                 entries.push(ctx.applySessionToEntry(candidate, sessionMap.get(`ws:${key}`)));
@@ -512,7 +530,7 @@ export async function loadProjectsExtracted(ctx: MobileProjectsServiceContext): 
 
         return ctx.overlayActiveTasks(ctx.sortProjectsByRecent(
             ctx.collapseCurrentWorkspaceDuplicates(
-                withoutRemovedHubProjects(ctx, entries.filter(project => ctx.isBrowsableHubProject(project))),
+                withoutRemovedHubProjects(ctx, entries.filter(project => ctx.isBrowsableHubProject(project) || project.id === skippedDefaultId)),
             ).filter(p => !hiddenIds.has(p.id)),
         ));
 }

@@ -4,11 +4,16 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import {
     formatArchivedRelativeTime,
+    isRestorableOrphanSummary,
     listArchivedConversations,
+    releaseRemovedProjectMarks,
     shouldShowArchivedFilterItem,
 } from './mobile-projects-sessions-sidebar-archived';
+import { mergeConversationCwdProjects } from './mobile-projects-sessions-sidebar-conversation-projects';
 
 interface TestSummary {
     readonly id: string;
@@ -73,6 +78,50 @@ describe('mobile-projects-sessions-sidebar-archived', () => {
 
         it('clamps future timestamps to the minimum', () => {
             expect(formatArchivedRelativeTime(now + 60 * 1000, now)).to.equal('1 min');
+        });
+    });
+
+    describe('orphan archived conversations (project removed or no card)', () => {
+
+        const CLONE = '/workspace/repos/users/dev/acme/app';
+        const WORKTREE = '/tmp/qaap-worktrees/dev/1a2b3c4d';
+        const conversation = (id: string, cwd: string, extra: Partial<QaapAgentConversationSummaryDTO> = {}): QaapAgentConversationSummaryDTO => ({
+            id, cwd, agentId: 'codex', title: id, status: 'idle', createdAt: 1, updatedAt: 1, messageCount: 1, ...extra,
+        } as QaapAgentConversationSummaryDTO);
+
+        it('only archived agent conversations with a folder can be restored', () => {
+            expect(isRestorableOrphanSummary(conversation('a', CLONE, { archived: true }))).to.equal(true);
+            expect(isRestorableOrphanSummary(conversation('b', CLONE))).to.equal(false);
+            expect(isRestorableOrphanSummary(conversation('c', '', { archived: true }))).to.equal(false);
+            expect(isRestorableOrphanSummary(conversation('d', CLONE, { archived: true, source: 'theia-chat' }))).to.equal(false);
+        });
+
+        it('forgets the removal mark of the clone and of a task worktree source', () => {
+            const removed = new Set(['github:acme/app', 'github:other/repo']);
+            expect(releaseRemovedProjectMarks({ cwd: WORKTREE, parallelBaseCwd: CLONE }, removed)).to.equal(true);
+            expect([...removed]).to.deep.equal(['github:other/repo']);
+            expect(releaseRemovedProjectMarks({ cwd: '/tmp/scratch/notes' }, removed)).to.equal(false);
+        });
+
+        it('a restored conversation brings back exactly one card for its repository', () => {
+            const archived = conversation('old', CLONE, { archived: true });
+            const removed = new Set(['github:acme/app']);
+            // Archived and removed: no card (the orphan the picker lists).
+            expect(mergeConversationCwdProjects([], [archived], () => false, removed)).to.deep.equal([]);
+            releaseRemovedProjectMarks(archived, removed);
+            const restored = { ...archived, archived: false };
+            const merged = mergeConversationCwdProjects([], [restored, conversation('new', `${CLONE}/`)], () => false, removed);
+            expect(merged).to.have.length(1);
+            // Merging again (every sidebar refresh does) never adds a second card.
+            expect(mergeConversationCwdProjects(merged, [restored], () => false, removed)).to.have.length(1);
+        });
+
+        it('a restored conversation lands under an existing catalog card instead of a new one', () => {
+            const catalog = {
+                id: 'github:acme/app', name: 'app', github: { owner: 'acme', name: 'app' }, isCurrent: false,
+            } as unknown as MobileProjectEntry;
+            const merged = mergeConversationCwdProjects([catalog], [conversation('old', CLONE)], () => false, new Set());
+            expect(merged.map(project => project.id)).to.deep.equal(['github:acme/app']);
         });
     });
 });

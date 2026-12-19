@@ -313,12 +313,139 @@
     }
 }
 
+/* Collapsed state: the same root folds into a compact pill in the same corner (anchoring rules above still apply).
+   Only the chip is shown; the card, its actions and its X are hidden until the chip is clicked. */
+.qaap-agent-cli-update-toast.qaap-mod-collapsed {
+    width: auto;
+    max-width: min(200px, calc(100vw - 24px));
+    height: 36px;
+    padding: 2px;
+    flex-direction: row;
+    align-items: center;
+    gap: 0;
+    border-radius: 999px;
+}
+
+.qaap-agent-cli-update-toast.qaap-mod-collapsed > .qaap-agent-cli-update-toast-close,
+.qaap-agent-cli-update-toast.qaap-mod-collapsed > .qaap-agent-cli-update-toast-body,
+.qaap-agent-cli-update-toast.qaap-mod-collapsed > .qaap-agent-cli-update-toast-actions {
+    display: none;
+}
+
+.qaap-agent-cli-update-toast-chip-wrap {
+    display: none;
+    align-items: center;
+    gap: var(--q-space-2, 4px);
+    min-width: 0;
+}
+
+.qaap-agent-cli-update-toast.qaap-mod-collapsed > .qaap-agent-cli-update-toast-chip-wrap {
+    display: inline-flex;
+}
+
+.qaap-agent-cli-update-toast-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--q-space-4, 8px);
+    min-width: 0;
+    height: 32px;
+    padding: 0 var(--q-space-5, 10px) 0 var(--q-space-3, 6px);
+    border: none;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--theia-foreground);
+    font-family: inherit;
+    font-size: var(--theia-ui-font-size0, 12px);
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.15s ease;
+}
+
+.qaap-agent-cli-update-toast-chip:hover {
+    background: var(--theia-list-hoverBackground);
+}
+
+.qaap-agent-cli-update-toast-chip:focus-visible,
+.qaap-agent-cli-update-toast-chip-close:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: 2px;
+}
+
+.qaap-agent-cli-update-toast-chip-logo {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 20px;
+    height: 20px;
+    border-radius: 6px;
+    overflow: hidden;
+}
+
+.qaap-agent-cli-update-toast-chip-logo .theia-qaap-agent-brand-icon,
+.qaap-agent-cli-update-toast-chip-logo .theia-qaap-agent-brand-icon svg {
+    width: 16px;
+    height: 16px;
+}
+
+.qaap-agent-cli-update-toast-chip-logo.qaap-mod-fallback {
+    font-weight: 700;
+    font-size: 11px;
+    color: var(--theia-foreground);
+}
+
+.qaap-agent-cli-update-toast-chip-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.qaap-agent-cli-update-toast-chip-close {
+    flex: 0 0 auto;
+    width: 24px;
+    height: 24px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--theia-descriptionForeground);
+    cursor: pointer;
+    padding: 0;
+}
+
+.qaap-agent-cli-update-toast-chip-close:hover {
+    background: var(--theia-list-hoverBackground);
+    color: var(--theia-foreground);
+}
+
+/* Touch and narrow viewports: the chip and its X meet the 44px touch target. */
+@media (max-width: 767px), (pointer: coarse) {
+    .qaap-agent-cli-update-toast.qaap-mod-collapsed {
+        height: 44px;
+        padding: 0;
+    }
+
+    .qaap-agent-cli-update-toast-chip {
+        height: 44px;
+        padding: 0 var(--q-space-4, 8px) 0 var(--q-space-4, 8px);
+    }
+
+    .qaap-agent-cli-update-toast-chip-close {
+        width: 36px;
+        height: 36px;
+    }
+}
+
 @media (prefers-reduced-motion: reduce) {
     .qaap-agent-cli-update-toast {
         animation: none;
     }
 
-    .qaap-agent-cli-update-toast-action {
+    .qaap-agent-cli-update-toast-action,
+    .qaap-agent-cli-update-toast-chip {
         transition: none;
     }
 }

@@ -2445,8 +2445,9 @@ button.theia-mod-sessions-sidebar-accordion .theia-mobile-projects-conversation-
     isolation: isolate;
   }
 
+  /* Room for the kebab (44px) plus the full relative time ("59 min", about 40px), which never truncates. */
   .theia-mobile-work-hub-sessions-sidebar-list .theia-mobile-projects-task-row .theia-mobile-projects-task-body {
-    padding-right: 56px;
+    padding-right: 88px;
   }
 
   .theia-mobile-work-hub-sessions-sidebar-list .theia-mobile-projects-task-row:has(.theia-mobile-projects-conversation-retry-btn) .theia-mobile-projects-task-body {
@@ -2460,9 +2461,11 @@ button.theia-mod-sessions-sidebar-accordion .theia-mobile-projects-conversation-
     transform: translateY(-50%);
     z-index: 3;
     display: block;
-    max-width: 42px;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    /* The time never truncates ("12 min", not "12 m…"): the row title gives way instead. */
+    flex: 0 0 auto;
+    min-width: max-content;
+    overflow: visible;
+    text-overflow: clip;
     white-space: nowrap;
     opacity: 0.62;
     font-size: 10px;
@@ -2965,7 +2968,7 @@ body.theia-mobile-mod-sessions-sidebar-open .lm-Widget.dialogOverlay {
   }
 
   .theia-mobile-work-hub-sessions-sidebar-list .theia-mobile-projects-task-row:has(.theia-mobile-projects-conversation-archive-btn):not(:has(.theia-mobile-projects-conversation-retry-btn)) .theia-mobile-projects-task-body {
-    padding-right: 56px;
+    padding-right: 88px;
   }
 
   .theia-mobile-work-hub-sessions-sidebar-list .theia-mobile-projects-task-row:has(.theia-mobile-projects-conversation-archive-btn):not(:has(.theia-mobile-projects-conversation-retry-btn)) .theia-mobile-projects-task-since {

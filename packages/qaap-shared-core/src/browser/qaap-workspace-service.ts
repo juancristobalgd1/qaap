@@ -78,9 +78,22 @@ export class QaapWorkspaceService extends CollaborationWorkspaceService {
     protected override async getDefaultWorkspaceUri(): Promise<string | undefined> {
         if (this.startsHubWithoutWorkspace()) {
             this.skippedMostRecentWorkspace = true;
+            // Not opened, but still a project the hub can list: a backend started on a folder must not greet a new
+            // tab with "No projects yet" (see {@link skippedDefaultWorkspace}). A plain lookup, nothing is opened.
+            this.skippedDefaultWorkspaceUri = Promise.resolve(this.server.getMostRecentlyUsedWorkspace()).catch(() => undefined);
             return undefined;
         }
         return super.getDefaultWorkspaceUri();
+    }
+
+    protected skippedDefaultWorkspaceUri: Promise<string | undefined> | undefined;
+
+    /**
+     * The backend's most recently used workspace (the folder it was started on, for a fresh backend) when this page
+     * started the hub without opening it; undefined otherwise. The hub lists it as a recent project.
+     */
+    async skippedDefaultWorkspace(): Promise<string | undefined> {
+        return this.skippedDefaultWorkspaceUri ? this.skippedDefaultWorkspaceUri : undefined;
     }
 
     /**

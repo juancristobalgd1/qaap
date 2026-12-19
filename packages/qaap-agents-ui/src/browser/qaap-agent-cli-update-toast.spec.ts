@@ -14,7 +14,7 @@ describe('CLI update notice dismissal', () => {
     after(() => { disableJSDOM?.(); });
     afterEach(() => sinon.restore());
 
-    it('schedules dismissal and pauses it while the user interacts or an update runs', () => {
+    it('schedules a passive collapse and pauses it while the user interacts or an update runs', () => {
         const schedule = sinon.stub(window, 'setTimeout').returns(1 as unknown as ReturnType<typeof window.setTimeout>);
         const clear = sinon.stub(window, 'clearTimeout');
         const dismissed = sinon.spy();
@@ -30,6 +30,66 @@ describe('CLI update notice dismissal', () => {
             toast.root.dispatchEvent(new window.Event('pointerleave'));
             expect(schedule.callCount).to.equal(count);
             expect(dismissed.called).to.equal(false);
+        } finally {
+            toast.dispose();
+        }
+    });
+
+    it('folds into a chip on the idle timeout without calling dismiss or Later', () => {
+        const schedule = sinon.stub(window, 'setTimeout').returns(1 as unknown as ReturnType<typeof window.setTimeout>);
+        const dismissed = sinon.spy();
+        const later = sinon.spy();
+        const toast = showAgentCliUpdateToast({ id: 'codex', label: 'Codex', bin: 'codex', latestVersion: '1.0.0', updateAvailable: true, updateSupported: true }, {
+            onCancel: later, onUpdate: () => undefined, onDismiss: dismissed,
+        });
+        try {
+            expect(toast.root.classList.contains('qaap-mod-collapsed')).to.equal(false);
+            // Fire the idle timer that the toast scheduled.
+            const idleCallback = schedule.firstCall.args[0] as () => void;
+            idleCallback();
+            expect(toast.root.classList.contains('qaap-mod-collapsed')).to.equal(true);
+            expect(dismissed.called).to.equal(false);
+            expect(later.called).to.equal(false);
+            expect(toast.root.querySelector('.qaap-agent-cli-update-toast-chip')?.getAttribute('aria-expanded')).to.equal('false');
+        } finally {
+            toast.dispose();
+        }
+    });
+
+    it('expands the collapsed chip on click and restarts the idle timer', () => {
+        const schedule = sinon.stub(window, 'setTimeout').returns(1 as unknown as ReturnType<typeof window.setTimeout>);
+        const dismissed = sinon.spy();
+        const toast = showAgentCliUpdateToast({ id: 'codex', label: 'Codex', bin: 'codex', latestVersion: '1.0.0', updateAvailable: true, updateSupported: true }, {
+            onCancel: () => undefined, onUpdate: () => undefined, onDismiss: dismissed,
+        });
+        try {
+            (schedule.firstCall.args[0] as () => void)();
+            const chip = toast.root.querySelector<HTMLButtonElement>('.qaap-agent-cli-update-toast-chip');
+            expect(chip).to.not.equal(null);
+            const countBefore = schedule.callCount;
+            chip!.click();
+            expect(toast.root.classList.contains('qaap-mod-collapsed')).to.equal(false);
+            expect(chip!.getAttribute('aria-expanded')).to.equal('true');
+            expect(schedule.callCount).to.be.greaterThan(countBefore);
+            expect(schedule.lastCall.args[1]).to.equal(8000);
+            expect(dismissed.called).to.equal(false);
+        } finally {
+            toast.dispose();
+        }
+    });
+
+    it('dismisses explicitly from the chip X (the only snoozing path in the chip)', () => {
+        const schedule = sinon.stub(window, 'setTimeout').returns(1 as unknown as ReturnType<typeof window.setTimeout>);
+        const dismissed = sinon.spy();
+        const later = sinon.spy();
+        const toast = showAgentCliUpdateToast({ id: 'codex', label: 'Codex', bin: 'codex', latestVersion: '1.0.0', updateAvailable: true, updateSupported: true }, {
+            onCancel: later, onUpdate: () => undefined, onDismiss: dismissed,
+        });
+        try {
+            (schedule.firstCall.args[0] as () => void)();
+            toast.root.querySelector<HTMLButtonElement>('.qaap-agent-cli-update-toast-chip-close')?.click();
+            expect(dismissed.calledOnce).to.equal(true);
+            expect(later.called).to.equal(false);
         } finally {
             toast.dispose();
         }

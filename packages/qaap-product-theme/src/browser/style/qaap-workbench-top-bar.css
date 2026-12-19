@@ -418,3 +418,43 @@ body.theia-mobile-mod-desktop-ide #theia-top-panel>[id='theia:menubar'] {
     min-height: 32px;
   }
 }
+
+/* Desktop IDE | Agents switch with visible text labels ("IDE" / "Agents") next to the icons, so the way back
+ * from the IDE to the Work Hub is discoverable. Only for a fine pointer at desktop widths: mobile never offers the
+ * IDE and keeps the icon-only control. The switch sizes itself from its labels (no inline-size containment), and the
+ * rules beat the fixed 24px / 28px icon-only segment sizes of the sessions sidebar head and the IDE top bar. */
+@media (min-width: 768px) and (pointer: fine) {
+  .theia-workbench-view-mode-switch:has(.theia-mod-with-labels),
+  .theia-mobile-work-hub-sessions-sidebar-view-mode .theia-workbench-view-mode-switch:has(.theia-mod-with-labels) {
+    flex: 0 0 auto !important;
+    width: auto !important;
+    max-width: none !important;
+    container-type: normal;
+  }
+
+  .theia-mobile-projects-header-ide-agents-switch:has(.theia-mod-with-labels),
+  .theia-mobile-work-hub-sessions-sidebar-view-mode:has(.theia-mod-with-labels) {
+    width: auto;
+    max-width: none;
+  }
+
+  .theia-workbench-view-mode-switch .theia-mod-with-labels .theia-qaap-segmented-bar > .theia-qaap-segmented-option {
+    flex: 0 0 auto !important;
+    width: auto !important;
+    gap: 4px;
+    padding: 0 8px 0 6px !important;
+  }
+
+  .theia-workbench-view-mode-switch .theia-mod-with-labels .theia-qaap-segmented-option-label {
+    display: inline;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  /* Inactive segment: clear hover and focus feedback now that it carries a label. */
+  .theia-workbench-view-mode-switch .theia-mod-with-labels .theia-qaap-segmented-option:hover,
+  .theia-workbench-view-mode-switch .theia-mod-with-labels .theia-qaap-segmented-option:focus-visible {
+    color: var(--theia-foreground);
+  }
+}

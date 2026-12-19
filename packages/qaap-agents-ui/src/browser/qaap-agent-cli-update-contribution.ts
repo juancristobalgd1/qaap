@@ -129,6 +129,8 @@ export class QaapAgentCliUpdateContribution implements FrontendApplicationContri
     protected present(info: QaapAgentCliUpdateInfo, pendingCount: number): void {
         this.toast?.dispose();
         this.shownAgentId = info.id;
+        // The idle timeout folds the toast into a chip inside the toast module and never calls these
+        // handlers. Only the explicit X (card or chip) reaches onDismiss, so an idle timeout cannot snooze updates.
         this.toast = showAgentCliUpdateToast(info, {
             onDismiss: () => this.dismiss(info),
             onCancel: () => this.dismiss(info),
