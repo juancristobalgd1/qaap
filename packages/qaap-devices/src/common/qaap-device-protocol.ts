@@ -78,6 +78,15 @@ export interface QaapDeviceSessionInfo {
     readonly openedAt: number;
 }
 
+/** A device currently being booted/opened by the user panel or an agent. */
+export interface QaapDeviceOpeningInfo {
+    readonly hostId: string;
+    readonly deviceId: string;
+    readonly platform: QaapDevicePlatform;
+    readonly name: string;
+    readonly startedAt: number;
+}
+
 export interface QaapDeviceListRequest {
     readonly hostId?: string;
     /** Only `open` (no simctl/adb inventory): cheap enough for the panel to poll. `devices`/`hosts` come back empty. */
@@ -90,6 +99,8 @@ export interface QaapDeviceListResponse {
     readonly devices: readonly QaapDevice[];
     /** Sessions of the calling conversation (agent) or of every conversation (user panel). */
     readonly open: readonly QaapDeviceSessionInfo[];
+    /** Devices currently booting/opening so the panel can display a top loader immediately. */
+    readonly opening?: readonly QaapDeviceOpeningInfo[];
 }
 
 export interface QaapDeviceOpenRequest {
@@ -172,6 +183,8 @@ export interface QaapDeviceCloseResponse {
 /** Panel input. Coordinates are normalized to the frame (0..1, origin top-left). */
 export type QaapDeviceInputRequest =
     | { readonly deviceId: string; readonly kind: 'tap'; readonly x: number; readonly y: number }
+    | { readonly deviceId: string; readonly kind: 'touch'; readonly phase: 'down' | 'move' | 'up'; readonly x: number; readonly y: number }
+    | { readonly deviceId: string; readonly kind: 'swipe'; readonly x1: number; readonly y1: number; readonly x2: number; readonly y2: number; readonly durationMs?: number }
     | { readonly deviceId: string; readonly kind: 'home' };
 
 export type QaapDeviceErrorCode = 'disabled' | 'invalid' | 'not-found' | 'unavailable' | 'busy' | 'forbidden' | 'failed' | 'unauthorized';

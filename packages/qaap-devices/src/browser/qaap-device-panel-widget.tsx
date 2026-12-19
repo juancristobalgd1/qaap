@@ -22,26 +22,53 @@ import { QaapDeviceClient } from './qaap-device-client';
 import { QaapDeviceFrameGeometry } from '../common/qaap-device-frame-geometry';
 import {
     QAAP_DEVICE_PANEL_CONVERSATION_ID,
+    QaapDevice,
     QaapDeviceConfigResponse,
     QaapDeviceError,
     QaapDeviceInputRequest,
     QaapDeviceListResponse,
-    QaapDevice,
+    QaapDeviceOpeningInfo,
     QaapDevicePlatform,
     QaapDeviceSessionInfo,
 } from '../common/qaap-device-protocol';
 
-/** Interval of the session poll that picks up devices opened by agents. */
-export const QAAP_DEVICE_SESSION_POLL_MS = 4000;
+/** Interval of the session poll that picks up devices opened or booting from agents (pure in-memory endpoint). */
+export const QAAP_DEVICE_SESSION_POLL_MS = 2000;
 /** While visible, a frame stream that failed or ended is opened again after this delay. */
-export const QAAP_DEVICE_FRAME_RETRY_MS = 2000;
+export const QAAP_DEVICE_FRAME_RETRY_MS = 1000;
+/** Pointer movement below this distance (px) counts as a tap on Android; above it sends a swipe. */
+const SWIPE_THRESHOLD_PX = 8;
+/** Minimum interval between live iOS touch-move messages (~60 Hz). */
+const TOUCH_MOVE_INTERVAL_MS = 16;
+/** Coalescing window for wheel-to-swipe gestures. */
+const WHEEL_FLUSH_MS = 80;
 
 const PLATFORMS: readonly QaapDevicePlatform[] = ['ios', 'android'];
 
+interface ActivePointerGesture {
+    readonly pointerId: number;
+    readonly deviceId: string;
+    readonly platform: QaapDevicePlatform;
+    readonly startClientX: number;
+    readonly startClientY: number;
+    readonly startX: number;
+    readonly startY: number;
+    readonly startedAt: number;
+    lastX: number;
+    lastY: number;
+    lastMoveSentAt: number;
+}
+
+interface TouchRipple {
+    readonly id: number;
+    readonly xPercent: number;
+    readonly yPercent: number;
+}
+
 /**
- * Work Hub Device panel: live view of the devices Qaaq drives (iOS Simulator / Android Emulator), with tap, Home,
- * Close and an inventory of devices that can be opened by hand. The frame is an MJPEG-style stream bound to the
- * `<img>` only while the widget is visible, so a hidden panel costs no bandwidth.
+ * Work Hub Device panel: live 30 FPS view of the devices Qaaq drives (iOS Simulator / Android Emulator),
+ * with low-latency tap/drag/swipe/scroll, Home, Close, a top loading bar whenever a device is opening or
+ * connecting, and compact outline buttons. The frame stream binds only while visible.
  */
 @injectable()
 export class QaapDevicePanelWidget extends ReactWidget {
@@ -54,12 +81,26 @@ export class QaapDevicePanelWidget extends ReactWidget {
     protected config: QaapDeviceConfigResponse | undefined;
     protected inventory: QaapDeviceListResponse | undefined;
     protected openSessions: readonly QaapDeviceSessionInfo[] = [];
+    protected backendOpening: readonly QaapDeviceOpeningInfo[] = [];
+    protected openingLocal: QaapDeviceOpeningInfo | undefined;
+    protected closingDeviceName: string | undefined;
+    protected refreshing = false;
     protected selectedDeviceId: string | undefined;
     protected errorMessage: string | undefined;
     protected busy = false;
     protected frameElement: HTMLImageElement | undefined;
+    protected frameLoaded = false;
+    protected activeStreamDeviceId: string | undefined;
     protected pollTimer: number | undefined;
     protected frameRetryTimer: number | undefined;
+    protected activeGesture: ActivePointerGesture | undefined;
+    protected touchRipple: TouchRipple | undefined;
+    protected rippleSeq = 0;
+    protected rippleTimer: number | undefined;
+    protected wheelTimer: number | undefined;
+    protected wheelDeltaX = 0;
+    protected wheelDeltaY = 0;
+    protected wheelOrigin: { deviceId: string; x: number; y: number } | undefined;
 
     @postConstruct()
     protected init(): void {
@@ -82,6 +123,7 @@ export class QaapDevicePanelWidget extends ReactWidget {
     protected override onBeforeDetach(msg: Message): void {
         this.stopPolling();
         this.clearFrameSource();
+        this.clearTransientTimers();
         super.onBeforeDetach(msg);
     }
 
@@ -103,7 +145,12 @@ export class QaapDevicePanelWidget extends ReactWidget {
 
     protected override render(): React.ReactNode {
         if (this.config === undefined) {
-            return <div className='qaap-device-panel-root'>{this.renderErrorOrLoading()}</div>;
+            return (
+                <div className='qaap-device-panel-root'>
+                    {this.renderTopLoader()}
+                    {this.renderErrorOrLoading()}
+                </div>
+            );
         }
         if (!this.config.enabled) {
             return (
@@ -116,9 +163,53 @@ export class QaapDevicePanelWidget extends ReactWidget {
         }
         return (
             <div className='qaap-device-panel-root'>
+                {this.renderTopLoader()}
                 {this.renderToolbar()}
                 {this.renderError()}
                 {this.openSessions.length > 0 ? this.renderOpenDevices() : this.renderInventory()}
+            </div>
+        );
+    }
+
+    /** Status message for the top loader bar, or `undefined` when idle and streaming. */
+    protected activeLoadingMessage(): string | undefined {
+        const opening = this.activeOpeningDevice();
+        if (opening) {
+            return nls.localize('theia/qaap-devices/openingDevice', 'Opening {0}…', opening.name);
+        }
+        if (this.closingDeviceName) {
+            return nls.localize('theia/qaap-devices/closingDevice', 'Closing {0}…', this.closingDeviceName);
+        }
+        const session = this.selectedSession();
+        if (session && !this.frameLoaded) {
+            return nls.localize('theia/qaap-devices/connectingDevice', 'Connecting to {0}…', session.name);
+        }
+        if (this.refreshing) {
+            return nls.localize('theia/qaap-devices/refreshingDevices', 'Refreshing devices…');
+        }
+        if (this.config === undefined && !this.errorMessage) {
+            return nls.localize('theia/qaap-devices/loading', 'Loading devices…');
+        }
+        return undefined;
+    }
+
+    protected activeOpeningDevice(): QaapDeviceOpeningInfo | undefined {
+        return this.openingLocal ?? this.backendOpening[0];
+    }
+
+    /** Prominent top loader bar with indeterminate progress strip and spinner while a device is booting/connecting. */
+    protected renderTopLoader(): React.ReactNode {
+        const message = this.activeLoadingMessage();
+        if (!message) {
+            return undefined;
+        }
+        return (
+            <div className='qaap-device-loader' role='status' aria-live='polite'>
+                <div className='qaap-device-loader-bar' aria-hidden='true' />
+                <div className='qaap-device-loader-content'>
+                    <i className={`${codicon('loading')} codicon-modifier-spin qaap-device-loader-spinner`} aria-hidden='true' />
+                    <span className='qaap-device-loader-label'>{message}</span>
+                </div>
             </div>
         );
     }
@@ -191,17 +282,37 @@ export class QaapDevicePanelWidget extends ReactWidget {
         if (!session) {
             return undefined;
         }
+        const ripple = this.touchRipple;
         return (
             <>
                 {this.deviceSessions.length > 1 ? this.renderSessionTabs(session) : undefined}
                 <div className='qaap-device-frame'>
                     <img
                         ref={this.setFrameElement}
-                        className='qaap-device-frame-image'
+                        className={`qaap-device-frame-image${this.frameLoaded ? '' : ' qaap-device-frame-image-loading'}`}
                         alt={nls.localize('theia/qaap-devices/frameAlt', 'Live view of {0}', session.name)}
                         draggable={false}
-                        onClick={this.onFrameClick}
+                        onLoad={this.onFrameLoad}
+                        onPointerDown={this.onFramePointerDown}
+                        onPointerMove={this.onFramePointerMove}
+                        onPointerUp={this.onFramePointerUp}
+                        onPointerCancel={this.onFramePointerCancel}
+                        onWheel={this.onFrameWheel}
                     />
+                    {!this.frameLoaded ? (
+                        <div className='qaap-device-frame-loading' aria-hidden='true'>
+                            <i className={`${codicon('loading')} codicon-modifier-spin`} />
+                            <span>{nls.localize('theia/qaap-devices/startingScreen', 'Starting screen…')}</span>
+                        </div>
+                    ) : undefined}
+                    {ripple ? (
+                        <span
+                            key={ripple.id}
+                            className='qaap-device-touch-ripple'
+                            style={{ left: `${ripple.xPercent}%`, top: `${ripple.yPercent}%` }}
+                            aria-hidden='true'
+                        />
+                    ) : undefined}
                 </div>
                 <div className='qaap-device-meta'>
                     <span className='qaap-device-meta-name'>{session.name}</span>
@@ -294,6 +405,7 @@ export class QaapDevicePanelWidget extends ReactWidget {
         const detail = [device.version, device.booted ? nls.localize('theia/qaap-devices/booted', 'Running') : undefined]
             .filter((part): part is string => part !== undefined)
             .join(' · ');
+        const isOpeningThis = this.activeOpeningDevice()?.deviceId === device.id;
         return (
             <li key={`${device.hostId}-${device.id}`} className='qaap-device-row'>
                 <div className='qaap-device-row-text'>
@@ -303,12 +415,17 @@ export class QaapDevicePanelWidget extends ReactWidget {
                 <button
                     type='button'
                     className='qaap-device-button qaap-device-button-text'
-                    disabled={this.busy}
+                    disabled={this.busy || isOpeningThis}
                     data-host-id={device.hostId}
                     data-device-id={device.id}
                     onClick={this.onOpenDevice}
                 >
-                    {nls.localize('theia/qaap-devices/open', 'Open')}
+                    {isOpeningThis ? (
+                        <>
+                            <i className={`${codicon('loading')} codicon-modifier-spin qaap-device-button-spinner`} aria-hidden='true' />
+                            <span>{nls.localize('theia/qaap-devices/opening', 'Opening…')}</span>
+                        </>
+                    ) : nls.localize('theia/qaap-devices/open', 'Open')}
                 </button>
             </li>
         );
@@ -322,13 +439,27 @@ export class QaapDevicePanelWidget extends ReactWidget {
         this.syncFrameSource();
     };
 
+    protected readonly onFrameLoad = (): void => {
+        if (!this.frameLoaded) {
+            this.frameLoaded = true;
+            this.update();
+        }
+    };
+
     /** The stream failed or the server ended it: open it again later, while the panel is visible. */
     protected readonly onFrameError = (): void => {
         this.scheduleFrameRetry();
     };
 
     protected readonly onRefresh = (): void => {
-        void this.runAction(() => this.refreshInventory());
+        this.refreshing = true;
+        void this.runAction(async () => {
+            try {
+                await this.refreshInventory();
+            } finally {
+                this.refreshing = false;
+            }
+        });
     };
 
     protected readonly onSelectSession = (event: React.MouseEvent<HTMLButtonElement>): void => {
@@ -337,6 +468,7 @@ export class QaapDevicePanelWidget extends ReactWidget {
             return;
         }
         this.selectedDeviceId = deviceId;
+        this.frameLoaded = false;
         this.syncFrameSource();
         this.update();
     };
@@ -346,10 +478,28 @@ export class QaapDevicePanelWidget extends ReactWidget {
         if (!hostId || !deviceId) {
             return;
         }
+        const candidate = this.inventory?.devices.find(device => device.id === deviceId && device.hostId === hostId);
+        this.openingLocal = {
+            hostId,
+            deviceId,
+            platform: candidate?.platform ?? 'ios',
+            name: candidate?.name ?? deviceId,
+            startedAt: Date.now()
+        };
         void this.runAction(async () => {
-            const response = await this.client.open({ hostId, deviceId });
-            this.selectedDeviceId = response.session.deviceId;
-            await this.refreshInventory();
+            try {
+                const response = await this.client.open({ hostId, deviceId });
+                // Switch immediately to the live stream using the returned session without stalling on a full inventory re-scan.
+                this.openSessions = [
+                    ...this.openSessions.filter(session => session.sessionId !== response.session.sessionId),
+                    response.session
+                ];
+                this.selectedDeviceId = response.session.deviceId;
+                this.frameLoaded = false;
+                this.reconcileSelection();
+            } finally {
+                this.openingLocal = undefined;
+            }
         });
     };
 
@@ -358,9 +508,14 @@ export class QaapDevicePanelWidget extends ReactWidget {
         if (!session) {
             return;
         }
+        this.closingDeviceName = session.name;
         void this.runAction(async () => {
-            await this.client.close({ hostId: session.hostId, deviceId: session.deviceId });
-            await this.refreshInventory();
+            try {
+                await this.client.close({ hostId: session.hostId, deviceId: session.deviceId });
+                await this.refreshInventory();
+            } finally {
+                this.closingDeviceName = undefined;
+            }
         });
     };
 
@@ -371,21 +526,182 @@ export class QaapDevicePanelWidget extends ReactWidget {
         }
     };
 
-    protected readonly onFrameClick = (event: React.MouseEvent<HTMLImageElement>): void => {
-        const deviceId = this.selectedDeviceId;
-        if (!deviceId) {
+    protected readonly onFramePointerDown = (event: React.PointerEvent<HTMLImageElement>): void => {
+        if (event.button !== 0) {
+            return;
+        }
+        const session = this.selectedSession();
+        if (!session) {
             return;
         }
         const image = event.currentTarget;
+        const point = this.normalizePointer(event.clientX, event.clientY, image);
+        if (!point) {
+            return;
+        }
+        event.preventDefault();
+        try {
+            image.setPointerCapture(event.pointerId);
+        } catch {
+            // Pointer capture may fail in synthetic test environments.
+        }
+        this.showTouchRipple(event.clientX, event.clientY, image);
+        const now = Date.now();
+        this.activeGesture = {
+            pointerId: event.pointerId,
+            deviceId: session.deviceId,
+            platform: session.platform,
+            startClientX: event.clientX,
+            startClientY: event.clientY,
+            startX: point.x,
+            startY: point.y,
+            startedAt: now,
+            lastX: point.x,
+            lastY: point.y,
+            lastMoveSentAt: now
+        };
+        if (session.platform === 'ios') {
+            void this.sendInput({ deviceId: session.deviceId, kind: 'touch', phase: 'down', x: point.x, y: point.y });
+        }
+    };
+
+    protected readonly onFramePointerMove = (event: React.PointerEvent<HTMLImageElement>): void => {
+        const gesture = this.activeGesture;
+        if (!gesture || gesture.pointerId !== event.pointerId) {
+            return;
+        }
+        const point = this.normalizePointer(event.clientX, event.clientY, event.currentTarget);
+        if (!point) {
+            return;
+        }
+        gesture.lastX = point.x;
+        gesture.lastY = point.y;
+        if (gesture.platform === 'ios') {
+            const now = Date.now();
+            if (now - gesture.lastMoveSentAt >= TOUCH_MOVE_INTERVAL_MS) {
+                gesture.lastMoveSentAt = now;
+                void this.sendInput({ deviceId: gesture.deviceId, kind: 'touch', phase: 'move', x: point.x, y: point.y });
+            }
+        }
+    };
+
+    protected readonly onFramePointerUp = (event: React.PointerEvent<HTMLImageElement>): void => {
+        const gesture = this.activeGesture;
+        if (!gesture || gesture.pointerId !== event.pointerId) {
+            return;
+        }
+        this.activeGesture = undefined;
+        try {
+            event.currentTarget.releasePointerCapture(event.pointerId);
+        } catch {
+            // Ignore when capture was not held.
+        }
+        const point = this.normalizePointer(event.clientX, event.clientY, event.currentTarget)
+            ?? { x: gesture.lastX, y: gesture.lastY };
+        if (gesture.platform === 'ios') {
+            void this.sendInput({ deviceId: gesture.deviceId, kind: 'touch', phase: 'up', x: point.x, y: point.y });
+            return;
+        }
+        const distance = Math.hypot(event.clientX - gesture.startClientX, event.clientY - gesture.startClientY);
+        if (distance < SWIPE_THRESHOLD_PX) {
+            void this.sendInput({ deviceId: gesture.deviceId, kind: 'tap', x: point.x, y: point.y });
+        } else {
+            const durationMs = Math.max(60, Math.min(1200, Date.now() - gesture.startedAt));
+            void this.sendInput({
+                deviceId: gesture.deviceId,
+                kind: 'swipe',
+                x1: gesture.startX,
+                y1: gesture.startY,
+                x2: point.x,
+                y2: point.y,
+                durationMs
+            });
+        }
+    };
+
+    protected readonly onFramePointerCancel = (event: React.PointerEvent<HTMLImageElement>): void => {
+        const gesture = this.activeGesture;
+        if (!gesture || gesture.pointerId !== event.pointerId) {
+            return;
+        }
+        this.activeGesture = undefined;
+        if (gesture.platform === 'ios') {
+            void this.sendInput({ deviceId: gesture.deviceId, kind: 'touch', phase: 'up', x: gesture.lastX, y: gesture.lastY });
+        }
+    };
+
+    protected readonly onFrameWheel = (event: React.WheelEvent<HTMLImageElement>): void => {
+        const session = this.selectedSession();
+        if (!session) {
+            return;
+        }
+        const point = this.normalizePointer(event.clientX, event.clientY, event.currentTarget);
+        if (!point) {
+            return;
+        }
+        event.preventDefault();
+        this.wheelOrigin = { deviceId: session.deviceId, x: point.x, y: point.y };
+        this.wheelDeltaX += event.deltaX;
+        this.wheelDeltaY += event.deltaY;
+        if (this.wheelTimer === undefined) {
+            this.wheelTimer = window.setTimeout(() => {
+                this.wheelTimer = undefined;
+                const origin = this.wheelOrigin;
+                const dx = this.wheelDeltaX;
+                const dy = this.wheelDeltaY;
+                this.wheelDeltaX = 0;
+                this.wheelDeltaY = 0;
+                this.wheelOrigin = undefined;
+                if (!origin || (Math.abs(dx) < 2 && Math.abs(dy) < 2)) {
+                    return;
+                }
+                // Wheel down (positive deltaY) scrolls content down => finger swipes up (negative y delta).
+                const clamp = (value: number): number => Math.max(0.05, Math.min(0.95, value));
+                const shiftX = Math.max(-0.35, Math.min(0.35, -dx / 600));
+                const shiftY = Math.max(-0.45, Math.min(0.45, -dy / 600));
+                void this.sendInput({
+                    deviceId: origin.deviceId,
+                    kind: 'swipe',
+                    x1: clamp(origin.x),
+                    y1: clamp(origin.y),
+                    x2: clamp(origin.x + shiftX),
+                    y2: clamp(origin.y + shiftY),
+                    durationMs: 140
+                });
+            }, WHEEL_FLUSH_MS);
+        }
+    };
+
+    protected normalizePointer(clientX: number, clientY: number, image: HTMLImageElement): { x: number; y: number } | undefined {
         const box = image.getBoundingClientRect();
         const natural = image.naturalWidth > 0 && image.naturalHeight > 0
             ? { width: image.naturalWidth, height: image.naturalHeight }
             : undefined;
-        const point = QaapDeviceFrameGeometry.normalizeTap(event.clientX, event.clientY, box, natural);
-        if (point) {
-            void this.sendInput({ deviceId, kind: 'tap', x: point.x, y: point.y });
+        return QaapDeviceFrameGeometry.normalizeTap(clientX, clientY, box, natural);
+    }
+
+    protected showTouchRipple(clientX: number, clientY: number, image: HTMLImageElement): void {
+        const container = image.parentElement;
+        if (!container) {
+            return;
         }
-    };
+        const rect = container.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) {
+            return;
+        }
+        const xPercent = Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100));
+        const yPercent = Math.max(0, Math.min(100, ((clientY - rect.top) / rect.height) * 100));
+        this.touchRipple = { id: ++this.rippleSeq, xPercent, yPercent };
+        if (this.rippleTimer !== undefined) {
+            window.clearTimeout(this.rippleTimer);
+        }
+        this.rippleTimer = window.setTimeout(() => {
+            this.rippleTimer = undefined;
+            this.touchRipple = undefined;
+            this.update();
+        }, 280);
+        this.update();
+    }
 
     protected async loadConfigAndInventory(): Promise<void> {
         this.config = await this.client.config();
@@ -399,10 +715,11 @@ export class QaapDevicePanelWidget extends ReactWidget {
         const inventory = await this.client.list();
         this.inventory = inventory;
         this.openSessions = inventory.open;
+        this.backendOpening = inventory.opening ?? [];
         this.reconcileSelection();
     }
 
-    /** Cheap poll of the open sessions only (agents may open devices at any time). */
+    /** Cheap poll of the open sessions and currently booting devices (agents may open devices at any time). */
     protected async pollSessions(): Promise<void> {
         if (!this.config?.enabled) {
             return;
@@ -410,6 +727,7 @@ export class QaapDevicePanelWidget extends ReactWidget {
         try {
             const response = await this.client.list({ sessionsOnly: true });
             this.openSessions = response.open;
+            this.backendOpening = response.opening ?? [];
             this.reconcileSelection();
             this.update();
         } catch (error) {
@@ -462,6 +780,9 @@ export class QaapDevicePanelWidget extends ReactWidget {
 
     protected reconcileSelection(): void {
         const selected = this.selectedSession();
+        if (selected?.deviceId !== this.selectedDeviceId) {
+            this.frameLoaded = false;
+        }
         this.selectedDeviceId = selected?.deviceId;
         this.syncFrameSource();
     }
@@ -479,14 +800,30 @@ export class QaapDevicePanelWidget extends ReactWidget {
         }
         this.cancelFrameRetry();
         const url = this.client.streamUrl(session.deviceId);
-        if (image.getAttribute('src') !== url) {
+        if (this.activeStreamDeviceId !== session.deviceId || image.getAttribute('src') !== url) {
+            this.activeStreamDeviceId = session.deviceId;
+            this.frameLoaded = false;
             image.setAttribute('src', url);
+            this.update();
         }
     }
 
     protected clearFrameSource(): void {
         this.cancelFrameRetry();
+        this.activeStreamDeviceId = undefined;
+        this.frameLoaded = false;
         this.frameElement?.removeAttribute('src');
+    }
+
+    protected clearTransientTimers(): void {
+        if (this.rippleTimer !== undefined) {
+            window.clearTimeout(this.rippleTimer);
+            this.rippleTimer = undefined;
+        }
+        if (this.wheelTimer !== undefined) {
+            window.clearTimeout(this.wheelTimer);
+            this.wheelTimer = undefined;
+        }
     }
 
     /**

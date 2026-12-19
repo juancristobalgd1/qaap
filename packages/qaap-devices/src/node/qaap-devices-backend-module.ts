@@ -21,12 +21,14 @@ import { QaapAgentDeviceCli } from './qaap-agent-device-cli';
 import { QaapAndroidEmulatorBackend } from './qaap-android-emulator-backend';
 import { QaapDeviceCommandRunner } from './qaap-device-command-runner';
 import { QaapDeviceLedger } from './qaap-device-ledger';
+import { QaapDeviceNativeBridge } from './qaap-device-native-bridge';
 import { QaapDeviceService } from './qaap-device-service';
 import { QaapIosSimulatorBackend } from './qaap-ios-simulator-backend';
 import { QaapUserDeviceEndpoint } from './qaap-user-device-endpoint';
 
 export default new ContainerModule(bind => {
     bind(QaapDeviceCommandRunner).toSelf().inSingletonScope();
+    bind(QaapDeviceNativeBridge).toSelf().inSingletonScope();
     bind(QaapIosSimulatorBackend).toSelf().inSingletonScope();
     bind(QaapAndroidEmulatorBackend).toSelf().inSingletonScope();
     bind(QaapAgentDeviceCli).toSelf().inSingletonScope();

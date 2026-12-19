@@ -39,6 +39,7 @@ const BOOT_CLEANUP_RESERVE_MS = 10_000;
 const SIMCTL_TIMEOUT_MS = 60_000;
 const SCREENSHOT_TIMEOUT_MS = 30_000;
 const SIPS_TIMEOUT_MS = 30_000;
+const STATUS_CACHE_TTL_MS = 60_000;
 
 interface SimctlRuntimeListing {
     readonly runtimes?: readonly {
@@ -60,6 +61,8 @@ export class QaapIosSimulatorBackend {
     @inject(QaapDeviceCommandRunner)
     protected readonly runner: QaapDeviceCommandRunner;
 
+    protected cachedAvailableUntil = 0;
+
     /** Overridable in tests. */
     protected platform(): NodeJS.Platform {
         return process.platform;
@@ -69,10 +72,14 @@ export class QaapIosSimulatorBackend {
         if (this.platform() !== 'darwin') {
             return { platform: 'ios', available: false, detail: 'The iOS Simulator needs macOS with Xcode.' };
         }
+        if (Date.now() < this.cachedAvailableUntil) {
+            return { platform: 'ios', available: true };
+        }
         const probe = await this.runner.run('xcrun', ['simctl', 'help'], { timeoutMs: SIMCTL_TIMEOUT_MS });
         if (probe.exitCode !== 0) {
             return { platform: 'ios', available: false, detail: firstLine(probe.stderr) || 'Xcode command line tools are not available (xcrun simctl failed).' };
         }
+        this.cachedAvailableUntil = Date.now() + STATUS_CACHE_TTL_MS;
         return { platform: 'ios', available: true };
     }
 
@@ -80,11 +87,13 @@ export class QaapIosSimulatorBackend {
         if (!(await this.status()).available) {
             return [];
         }
-        const devices = await this.runner.run('xcrun', ['simctl', 'list', 'devices', 'available', '-j'], { timeoutMs: SIMCTL_TIMEOUT_MS });
+        const [devices, runtimes] = await Promise.all([
+            this.runner.run('xcrun', ['simctl', 'list', 'devices', 'available', '-j'], { timeoutMs: SIMCTL_TIMEOUT_MS }),
+            this.runner.run('xcrun', ['simctl', 'list', 'runtimes', '-j'], { timeoutMs: SIMCTL_TIMEOUT_MS })
+        ]);
         if (devices.exitCode !== 0) {
             return [];
         }
-        const runtimes = await this.runner.run('xcrun', ['simctl', 'list', 'runtimes', '-j'], { timeoutMs: SIMCTL_TIMEOUT_MS });
         return parseSimctlDevicesJson(String(devices.stdout), runtimes.exitCode === 0 ? String(runtimes.stdout) : undefined);
     }
 
