@@ -945,4 +945,34 @@ describe('QaapDeviceService flow deadline, queue and warm-up', () => {
         const refused = await service.run(CONVERSATION_A, { deviceId: 'USER-UDID', args: ['snapshot'] }).catch(reason => reason);
         expect(refused.code).to.equal('disabled');
     });
+
+    it('wakes an already-booted Android emulator on open and captures live frames from the host framebuffer', async () => {
+        const androidDevice: QaapDevice = {
+            hostId: 'local',
+            id: 'Medium_Phone_API_36.1',
+            platform: 'android',
+            name: 'Medium Phone API 36.1',
+            booted: true,
+            serial: 'emulator-5554',
+            ownedByQaaq: false
+        };
+        const { service } = serviceWith({ enabled: true, ios: { devices: [] } });
+        const woken: string[] = [];
+        const hostPng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
+        Object.assign(service['android'], {
+            status: async () => ({ platform: 'android', available: true }),
+            list: async () => [{ ...androidDevice }],
+            ensureAwake: async (serial: string) => { woken.push(serial); },
+            screenshotHost: async () => hostPng
+        });
+
+        await service.open(CONVERSATION_A, { deviceId: 'Medium_Phone_API_36.1' });
+        expect(woken).to.deep.equal(['emulator-5554']);
+
+        const captured = await service['captureLiveFrame']('android:Medium_Phone_API_36.1', androidDevice, undefined);
+        expect(captured.fastAndroid).to.equal(true);
+        expect(captured.unchanged).to.equal(false);
+        expect(captured.frame?.mimeType).to.equal('image/png');
+        expect(captured.frame?.data.equals(hostPng)).to.equal(true);
+    });
 });

@@ -16,6 +16,7 @@
 
 import { inject, injectable } from '@theia/core/shared/inversify';
 import { ChildProcess, spawn } from 'child_process';
+import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -43,7 +44,9 @@ const SERIAL_POLL_MS = 250;
 const BOOT_POLL_MS = 400;
 const STOP_POLL_MS = 500;
 const SCREENCAP_TIMEOUT_MS = 30_000;
+const WAKE_TIMEOUT_MS = 5_000;
 const STOP_WAIT_MS = 10_000;
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
 
 /** Choice of system image for an owned AVD. */
 export interface QaapAndroidSystemImage {
@@ -68,6 +71,8 @@ export class QaapAndroidEmulatorBackend {
 
     /** Persistent `adb -s <serial> shell` pipes for sub-30ms tap/swipe/home without spawning per event. */
     protected readonly inputShells = new Map<string, ChildProcess>();
+    /** Private 0700 temp directory reused for `adb emu screenrecord screenshot` host captures. */
+    protected screenshotTempDir: string | undefined;
 
     /** Overridable in tests. */
     protected platform(): NodeJS.Platform {
@@ -154,6 +159,7 @@ export class QaapAndroidEmulatorBackend {
         const deadline = Date.now() + QAAP_ANDROID_BOOT_BUDGET_MS;
         const running = (await this.runningAvds(sdk)).get(avd);
         if (running) {
+            await this.ensureAwake(running);
             return { serial: running, alreadyRunning: true };
         }
         // Every emulator serial already listed, whatever its state (an `unauthorized` one is not "new").
@@ -168,6 +174,7 @@ export class QaapAndroidEmulatorBackend {
         try {
             const serial = await this.waitForNewSerial(sdk, avd, before, deadline);
             await this.waitForBootCompleted(sdk, serial, deadline);
+            await this.ensureAwake(serial);
             return { serial, pid, alreadyRunning: false };
         } catch (error) {
             this.terminateProcess(pid);
@@ -176,7 +183,62 @@ export class QaapAndroidEmulatorBackend {
         }
     }
 
+    /**
+     * Wakes a headless emulator whose display booted asleep (common with Quick Boot snapshots), keeps the display
+     * awake while plugged in, and dismisses a non-secure keyguard. Best-effort: never fails open/boot.
+     */
+    async ensureAwake(serial: string): Promise<void> {
+        const sdk = this.sdkRoot();
+        if (!sdk) {
+            return;
+        }
+        try {
+            await this.runner.run(
+                this.adbPath(sdk),
+                ['-s', serial, 'shell', 'svc power stayon true; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard'],
+                { timeoutMs: WAKE_TIMEOUT_MS }
+            );
+        } catch {
+            // Best-effort wake; do not fail device open if one shell command is unsupported.
+        }
+    }
+
+    /**
+     * Captures directly from the emulator's host framebuffer (`adb emu screenrecord screenshot`).
+     * Faster than `adb exec-out screencap` (~60 ms vs ~140 ms) and renders `FLAG_SECURE` windows (lockscreen PIN pad,
+     * password dialogs, auth screens) that Android SurfaceFlinger blanks to black in guest `screencap`.
+     * Returns `undefined` if unsupported or if the file was not written, so callers fall back to `screencap`.
+     */
+    async screenshotHost(serial: string): Promise<Buffer | undefined> {
+        const sdk = this.requireSdk();
+        const dir = this.ensureScreenshotTempDir();
+        const filePath = path.join(dir, `frame-${randomUUID()}.png`);
+        try {
+            const result = await this.runner.run(
+                this.adbPath(sdk),
+                ['-s', serial, 'emu', 'screenrecord', 'screenshot', filePath],
+                { timeoutMs: SCREENCAP_TIMEOUT_MS }
+            );
+            if (result.exitCode !== 0 || !fs.existsSync(filePath)) {
+                return undefined;
+            }
+            const image = await fs.promises.readFile(filePath);
+            if (image.length < PNG_MAGIC.length || !image.subarray(0, PNG_MAGIC.length).equals(PNG_MAGIC)) {
+                return undefined;
+            }
+            return image;
+        } catch {
+            return undefined;
+        } finally {
+            await fs.promises.rm(filePath, { force: true }).catch(() => undefined);
+        }
+    }
+
     async screenshot(serial: string): Promise<Buffer> {
+        const hostImage = await this.screenshotHost(serial);
+        if (hostImage) {
+            return hostImage;
+        }
         const sdk = this.requireSdk();
         const result = await this.runner.run(this.adbPath(sdk), ['-s', serial, 'exec-out', 'screencap', '-p'], {
             binary: true,
@@ -228,10 +290,10 @@ export class QaapAndroidEmulatorBackend {
     }
 
     async home(serial: string): Promise<void> {
-        if (this.writePersistentInput(serial, 'input keyevent KEYCODE_HOME')) {
+        if (this.writePersistentInput(serial, 'input keyevent KEYCODE_WAKEUP && input keyevent KEYCODE_HOME')) {
             return;
         }
-        await this.shell(serial, ['input', 'keyevent', 'KEYCODE_HOME']);
+        await this.shell(serial, ['input keyevent KEYCODE_WAKEUP && input keyevent KEYCODE_HOME']);
     }
 
     closeInputSession(serial: string): void {
@@ -248,6 +310,22 @@ export class QaapAndroidEmulatorBackend {
             this.terminateInputShell(child);
         }
         this.inputShells.clear();
+        if (this.screenshotTempDir) {
+            try {
+                fs.rmSync(this.screenshotTempDir, { recursive: true, force: true });
+            } catch {
+                // Ignore temp cleanup errors on shutdown.
+            }
+            this.screenshotTempDir = undefined;
+        }
+    }
+
+    protected ensureScreenshotTempDir(): string {
+        if (this.screenshotTempDir && fs.existsSync(this.screenshotTempDir)) {
+            return this.screenshotTempDir;
+        }
+        this.screenshotTempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-android-shot-'));
+        return this.screenshotTempDir;
     }
 
     /**
