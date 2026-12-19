@@ -21,8 +21,16 @@ import {
     type QaapPickerState,
 } from '../common/qaap-composer-model-picker-model';
 
+/** Connection state of a harness as the picker shows it; `unknown` (probe pending) shows nothing new. */
+export type QaapComposerHarnessConnection = 'connected' | 'disconnected' | 'unknown';
+
 export interface QaapComposerModelPickerProps {
     readonly state: QaapPickerState;
+    /**
+     * Connection state per harness id. A `disconnected` harness is marked on the rail and its rows get a
+     * trailing "Sign in" hint, so the user sees it is not usable before picking it. Other states look as before.
+     */
+    readonly harnessConnection?: Readonly<Record<string, QaapComposerHarnessConnection | undefined>>;
     readonly effort: { readonly support?: QaapAgentEffortSupport; readonly current?: QaapAgentEffortLevel };
     /** Access block of the footer. Omitted where no approval policy applies (a side chat): no access menu is drawn. */
     readonly approval?: {
@@ -190,6 +198,7 @@ function renderRail(props: QaapComposerModelPickerProps): { frame: HTMLElement; 
         icon: 'codicon-star-full',
     }));
     for (const harness of props.state.harnesses) {
+        const disconnected = isHarnessDisconnected(props, harness.id);
         const button = railButton({
             title: harness.label,
             selected: props.state.railSelection === harness.id,
@@ -198,6 +207,17 @@ function renderRail(props: QaapComposerModelPickerProps): { frame: HTMLElement; 
         const brand = appendAgentBrandIcon(button, harness.id, 'sm');
         if (!brand) {
             button.textContent = harness.label.slice(0, 1);
+        }
+        if (disconnected) {
+            // The accessible name stays the harness label; the state goes in the tooltip and the description.
+            const notConnected = nls.localize('qaap/composer/picker/harnessNotConnected', '{0} is not connected — sign in to use it', harness.label);
+            button.title = notConnected;
+            button.setAttribute('aria-description', notConnected);
+            button.classList.add('is-disconnected');
+            const marker = document.createElement('span');
+            marker.className = 'codicon codicon-plug qaap-model-picker-rail-disconnected';
+            marker.setAttribute('aria-hidden', 'true');
+            button.append(marker);
         }
         nav.append(button);
     }
@@ -298,6 +318,11 @@ function attachRailScroll(frame: HTMLElement, nav: HTMLElement): () => void {
     });
     update();
     return () => disposables.forEach(dispose => dispose());
+}
+
+/** True when the props say the harness is signed out; `connected` and `unknown` never count. */
+function isHarnessDisconnected(props: QaapComposerModelPickerProps, agentId: string): boolean {
+    return props.harnessConnection?.[agentId] === 'disconnected';
 }
 
 function railButton(options: { title: string; selected: boolean; onClick: () => void; icon?: string }): HTMLButtonElement {
@@ -425,6 +450,13 @@ function renderList(host: HTMLElement, props: QaapComposerModelPickerProps): HTM
             provider.className = 'qaap-model-picker-row-provider';
             provider.textContent = model.providerLabel;
             row.append(provider);
+        }
+        // A row that opens the sign-in says so up front (a Free model of a signed-out harness still runs: no hint).
+        if (signInLocked) {
+            const signIn = document.createElement('span');
+            signIn.className = 'qaap-model-picker-row-signin';
+            signIn.textContent = nls.localize('qaap/composer/picker/rowSignIn', 'Sign in');
+            row.append(signIn);
         }
         if (model.tier) {
             const tier = document.createElement('span');

@@ -5,6 +5,7 @@
 
 import { isAllowedDevPreviewPort, QAAP_DEV_PREVIEW_MAX_PORT, QAAP_DEV_PREVIEW_MIN_PORT } from '../common/qaap-dev-preview-ports';
 import { parseQaapIsolatedPreviewUrl } from '../common/qaap-isolated-preview-url';
+import { lookupQaapPreviewDisplayPort, lookupQaapPreviewOriginForPort } from './qaap-preview-display-port-registry';
 
 /** Same prefix as {@link QAAP_DEV_PREVIEW_PREFIX} in qaap-shared-core (keep in sync). */
 export const QAAP_DEV_PREVIEW_PATH_PREFIX = '/qaap-dev';
@@ -375,6 +376,7 @@ export function applyNestedPathToPreviewUrl(previewUrl: string, nestedPath: stri
  */
 function stripPreviewHistoryCacheBust(url: URL): void {
     url.searchParams.delete('_qaap_cache_bust');
+    url.searchParams.delete('qaap_preview_token');
     if (!url.searchParams.toString()) {
         url.search = '';
     }
@@ -395,6 +397,14 @@ export function toPreviewHistoryDisplayUrl(url: string, publicOrigin?: string): 
             const path = suffix.startsWith('/') ? suffix : `/${suffix}`;
             return `http://localhost:${proxy.port}${path}`;
         }
+        // An isolated identity origin hides its port in the host label; show the dev-server port instead.
+        // The registry never stores the IDE origin, so this cannot touch same-origin identity URLs.
+        const rememberedPort = lookupQaapPreviewDisplayPort(parsed.origin);
+        if (rememberedPort !== undefined) {
+            const suffix = `${parsed.pathname}${parsed.search}${parsed.hash}` || '/';
+            const path = suffix.startsWith('/') ? suffix : `/${suffix}`;
+            return `http://localhost:${rememberedPort}${path}`;
+        }
         if (origin) {
             const ide = new URL(origin);
             if (parsed.origin !== ide.origin) {
@@ -410,6 +420,43 @@ export function toPreviewHistoryDisplayUrl(url: string, publicOrigin?: string): 
         return parsed.toString();
     } catch {
         return trimmed;
+    }
+}
+
+/**
+ * Text for the URL bar: an isolated identity URL whose dev-server port is known is shown as
+ * `http://localhost:<port>/…` (the form the user recognises). Any other URL is returned unchanged.
+ */
+export function toPreviewUrlBarDisplayUrl(url: string, publicOrigin?: string): string {
+    if (lookupQaapPreviewDisplayPort(url) === undefined) {
+        return url;
+    }
+    return toPreviewHistoryDisplayUrl(url, publicOrigin);
+}
+
+/**
+ * Inverse of {@link toPreviewHistoryDisplayUrl} for typed addresses: `localhost:<port>/path` (or
+ * `http://localhost:<port>/path`) maps to the isolated identity origin remembered for that port, so
+ * the preview loads the live identity rather than a bare port. Any other URL, and a port with no
+ * remembered origin, is returned unchanged.
+ */
+export function resolveRememberedPreviewIdentityUrl(url: string): string {
+    const trimmed = normalizeBareLocalDevUrl(url.trim());
+    try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+            return url;
+        }
+        if (!LOCAL_DEV_HOSTS.has(parsed.hostname) || !parsed.port) {
+            return url;
+        }
+        const origin = lookupQaapPreviewOriginForPort(Number(parsed.port));
+        if (!origin) {
+            return url;
+        }
+        return `${origin}${parsed.pathname}${parsed.search}${parsed.hash}`;
+    } catch {
+        return url;
     }
 }
 

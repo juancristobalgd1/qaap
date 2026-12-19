@@ -10,7 +10,9 @@ import {
     type QaapAgentPreviewOperation,
     type QaapAgentPreviewState,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
+import { rememberQaapPreviewDisplayPort } from '@theia/qaap-adapters/lib/browser/qaap-preview-display-port-registry';
 import { resolveAgentMessageSegments } from '@theia/qaap-shared-core/lib/common/qaap-transcript-trace-model';
+import type { MobilePreviewLiveState } from './mobile-preview-tool-card-live';
 
 export const MOBILE_PREVIEW_TOOL_CARD_CLASS = 'theia-mobile-preview-tool-card';
 
@@ -128,13 +130,29 @@ export function findLatestReadyPreviewToolUrl(
     return undefined;
 }
 
+/** Actions and the live-state resolver of a preview tool card. */
+export interface MobilePreviewToolCardCallbacks {
+    readonly onOpenPreview?: (url: string) => void;
+    /**
+     * Asks the IDE backend whether the conversation's preview is really running. Only consulted when the
+     * stored status is `ready`; see `syncMobilePreviewToolCardLiveState`.
+     */
+    readonly resolveLiveState?: () => Promise<MobilePreviewLiveState>;
+    /** Runs the app again (the composer's "Run app" for this conversation); offered when the preview is stopped. */
+    readonly onRunApp?: () => void;
+}
+
 /** Compact transcript card summarizing an agent preview tool result (status, Open preview, Show logs). */
 export function createMobilePreviewToolCardElement(
     state: QaapAgentPreviewState,
-    callbacks: { readonly onOpenPreview?: (url: string) => void } = {},
+    callbacks: MobilePreviewToolCardCallbacks = {},
 ): HTMLElement {
     const card = document.createElement('div');
     card.className = `${MOBILE_PREVIEW_TOOL_CARD_CLASS} theia-mod-${state.status}`;
+    if (state.url && typeof state.port === 'number') {
+        // The URL bar shows the readable `localhost:<port>` form of this preview; remember the pairing.
+        rememberQaapPreviewDisplayPort(state.url, state.port);
+    }
 
     const header = document.createElement('div');
     header.className = `${MOBILE_PREVIEW_TOOL_CARD_CLASS}-header`;

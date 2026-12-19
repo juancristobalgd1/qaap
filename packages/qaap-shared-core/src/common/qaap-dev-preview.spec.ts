@@ -134,17 +134,38 @@ describe('qaap-dev-preview', () => {
     });
 
     it('injectQaapPreviewViteEnvBootstrap is idempotent and skips pages that already load @vite/client', () => {
-        const once = injectQaapPreviewViteEnvBootstrap('<html><head></head></html>', '/qaap-dev/5173');
+        const once = injectQaapPreviewViteEnvBootstrap('<html><head><script type="module" src="/src/main.tsx"></script></head></html>', '/qaap-dev/5173');
         expect(injectQaapPreviewViteEnvBootstrap(once, '/qaap-dev/5173')).to.equal(once);
         const healthy = '<html><head><script type="module" src="/qaap-dev/5173/@vite/client"></script></head></html>';
         expect(injectQaapPreviewViteEnvBootstrap(healthy, '/qaap-dev/5173')).to.equal(healthy);
     });
 
     it('injectQaapPreviewViteEnvBootstrap handles isolated-host mode (empty prefix) and headless HTML', () => {
-        expect(injectQaapPreviewViteEnvBootstrap('<html><body>x</body></html>', ''))
+        expect(injectQaapPreviewViteEnvBootstrap('<html><body><script type="module" src="/src/main.ts"></script></body></html>', ''))
             .to.contain('await import("/@vite/env")');
-        expect(injectQaapPreviewViteEnvBootstrap('<div>fragment</div>', ''))
+        expect(injectQaapPreviewViteEnvBootstrap('<div>fragment</div><script type="module" src="/src/main.ts"></script>', ''))
             .to.match(/^<script type="module" data-qaap-preview-vite-env>/);
+    });
+
+    it('injectQaapPreviewViteEnvBootstrap injects nothing into a plain static page without module scripts', () => {
+        const staticPage = '<!doctype html><html><head><title>site</title><script src="/app.js"></script></head><body>hi</body></html>';
+        expect(injectQaapPreviewViteEnvBootstrap(staticPage, '/qaap-preview/abc')).to.equal(staticPage);
+        expect(injectQaapPreviewViteEnvBootstrap('<html><body>x</body></html>', '')).to.equal('<html><body>x</body></html>');
+        expect(injectQaapPreviewViteEnvBootstrap('<div>fragment</div>', '')).to.equal('<div>fragment</div>');
+        expect(injectQaapPreviewViteEnvBootstrap('<html><body>x</body></html>', '/qaap-preview/abc'))
+            .to.not.contain('data-qaap-preview-vite-env');
+    });
+
+    it('injectQaapPreviewViteEnvBootstrap recognises module scripts case-insensitively and with unquoted type', () => {
+        expect(injectQaapPreviewViteEnvBootstrap('<html><head><SCRIPT TYPE=module src="/src/main.ts"></SCRIPT></head></html>', ''))
+            .to.contain('data-qaap-preview-vite-env');
+        expect(injectQaapPreviewViteEnvBootstrap('<html><head><script type=\'module\' src="/src/main.ts"></script></head></html>', ''))
+            .to.contain('data-qaap-preview-vite-env');
+    });
+
+    it('injectQaapPreviewViteEnvBootstrap ignores a classic script whose type is not module', () => {
+        const classic = '<html><head><script type="text/javascript">var moduleish = "type=module";</script></head></html>';
+        expect(injectQaapPreviewViteEnvBootstrap(classic, '/qaap-preview/abc')).to.equal(classic);
     });
 
     it('injectQaapPreviewHistoryBase strips the proxy prefix from location.pathname', () => {
@@ -180,14 +201,14 @@ describe('qaap-dev-preview', () => {
     });
 
     it('injectQaapPreviewViteEnvBootstrap rebases TSS_ROUTER_BASEPATH onto the proxy prefix', () => {
-        const injected = injectQaapPreviewViteEnvBootstrap('<html><head></head></html>', '/qaap-preview/abc/');
+        const injected = injectQaapPreviewViteEnvBootstrap('<html><head><script type="module" src="/src/main.tsx"></script></head></html>', '/qaap-preview/abc/');
         expect(injected).to.contain('var x="/qaap-preview/abc"');
         expect(injected).to.contain('Object.defineProperty(e,"TSS_ROUTER_BASEPATH"');
         // The pin is a classic script so it executes during parsing, before any (async) module.
         expect(injected.indexOf('Object.defineProperty(e,"TSS_ROUTER_BASEPATH"'))
             .to.be.lessThan(injected.indexOf('data-qaap-preview-vite-env'));
         // Isolated-host mode keeps the app at the origin root — no rebase script at all.
-        expect(injectQaapPreviewViteEnvBootstrap('<html><head></head></html>', ''))
+        expect(injectQaapPreviewViteEnvBootstrap('<html><head><script type="module" src="/src/main.tsx"></script></head></html>', ''))
             .to.not.contain('TSS_ROUTER_BASEPATH');
     });
 
@@ -262,7 +283,8 @@ describe('qaap-dev-preview', () => {
 
     it('injectQaapPreviewDocumentScripts places the bridge loader in the same single insertion', () => {
         const bridge = '<script data-qaap-preview-bridge-loader></script>';
-        const head = injectQaapPreviewDocumentScripts('<html><head><title>t</title></head><body></body></html>', '/qaap-preview/abc', 'head', true, bridge);
+        const headHtml = '<html><head><title>t</title><script type="module" src="/src/main.tsx"></script></head><body></body></html>';
+        const head = injectQaapPreviewDocumentScripts(headHtml, '/qaap-preview/abc', 'head', true, bridge);
         const order = ['data-qaap-preview-diagnostics', 'data-qaap-preview-history-base', 'data-qaap-preview-vite-env', 'data-qaap-preview-bridge-loader', '<title>']
             .map(marker => head.indexOf(marker));
         expect(order).to.deep.equal([...order].sort((a, b) => a - b));

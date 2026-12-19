@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { rememberQaapPreviewDisplayPort } from '@theia/qaap-adapters/lib/browser/qaap-preview-display-port-registry';
 import {
     QAAP_DEV_PREVIEW_CURRENT_PATH,
     QAAP_DEV_PREVIEW_MEMORY_PATH,
@@ -218,10 +219,31 @@ export async function fetchQaapCurrentDevPreview(
     conversationId?: string,
     signal?: AbortSignal,
 ): Promise<QaapDevPreviewProbeResponse | undefined> {
+    return (await fetchQaapCurrentDevPreviewOutcome(projectCandidates, conversationId, signal)).claim;
+}
+
+/** Outcome of a current-claim lookup: the claim (if any), and whether the IDE backend could not answer at all. */
+export interface QaapCurrentDevPreviewOutcome {
+    /** The newest live claim; `undefined` when there is none or the lookup failed. */
+    readonly claim?: QaapDevPreviewProbeResponse;
+    /** True when the request threw, timed out, or the backend answered with a non-404 error (no verdict). */
+    readonly unreachable: boolean;
+}
+
+/**
+ * Like {@link fetchQaapCurrentDevPreview}, but tells "no claim" (`unreachable: false`, no `claim`)
+ * apart from "could not ask" (`unreachable: true`), so a caller can avoid reporting a dead preview
+ * when the backend merely failed to answer.
+ */
+export async function fetchQaapCurrentDevPreviewOutcome(
+    projectCandidates: Array<string | undefined>,
+    conversationId?: string,
+    signal?: AbortSignal,
+): Promise<QaapCurrentDevPreviewOutcome> {
     const origin = getQaapPublicOrigin();
     const candidates = projectCandidates.filter((value): value is string => !!value?.trim());
     if (!origin || candidates.length === 0) {
-        return undefined;
+        return { unreachable: !origin };
     }
     try {
         const projectQuery = candidates.map(value => `projectId=${encodeURIComponent(value)}`).join('&');
@@ -237,15 +259,19 @@ export async function fetchQaapCurrentDevPreview(
             signal: probeSignal(signal),
         });
         // "No claim" is a normal result: current backends answer 200 without `previewId`,
-        // older ones 404. Both resolve to `undefined` silently.
+        // older ones 404. Both are a definitive "no claim". Other errors (5xx while a tenant
+        // backend cold-starts, 403) say nothing about the preview.
+        if (response.status === 404) {
+            return { unreachable: false };
+        }
         if (!response.ok) {
-            return undefined;
+            return { unreachable: true };
         }
         const body = await response.json() as QaapDevPreviewProbeResponse;
         if (typeof body.previewId !== 'string' || typeof body.previewUrl !== 'string' || !body.previewUrl) {
-            return undefined;
+            return { unreachable: false };
         }
-        return {
+        const claim: QaapDevPreviewProbeResponse = {
             ready: !!body.ready,
             readiness: body.ready ? 'transport_ready' : body.readiness === 'failed' ? 'failed' : undefined,
             ...(!body.ready && body.listening === true ? { listening: true } : {}),
@@ -257,8 +283,12 @@ export async function fetchQaapCurrentDevPreview(
             port: typeof body.port === 'number' ? body.port : undefined,
             conversationId: typeof body.conversationId === 'string' ? body.conversationId : undefined,
         };
+        if (claim.port !== undefined) {
+            rememberQaapPreviewDisplayPort(claim.previewUrl, claim.port);
+        }
+        return { claim, unreachable: false };
     } catch {
-        return undefined;
+        return { unreachable: true };
     }
 }
 
@@ -359,15 +389,21 @@ export async function probeQaapIdentityPreview(
         return fallback('unknown');
     }
     const state = resolveQaapIdentityProbeState({ status: response.status, body });
+    const previewUrl = body.previewUrl || fallbackPreviewUrl();
+    const port = typeof body.port === 'number' ? body.port : undefined;
+    if (port !== undefined) {
+        rememberQaapPreviewDisplayPort(previewUrl, port);
+    }
     return {
         ready: state === 'ready',
         readiness: state === 'ready' ? 'transport_ready' : body.readiness === 'failed' ? 'failed' : undefined,
-        previewUrl: body.previewUrl || fallbackPreviewUrl(),
+        previewUrl,
         previewId: typeof body.previewId === 'string' ? body.previewId : previewId,
         workspaceId: typeof body.workspaceId === 'string' ? body.workspaceId : undefined,
         projectId: typeof body.projectId === 'string' ? body.projectId : undefined,
         conversationId: typeof body.conversationId === 'string' ? body.conversationId : undefined,
         processId: typeof body.processId === 'string' ? body.processId : undefined,
+        ...(port !== undefined ? { port } : {}),
         state,
     };
 }

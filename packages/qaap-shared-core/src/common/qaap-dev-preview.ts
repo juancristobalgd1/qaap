@@ -372,8 +372,16 @@ export function injectQaapPreviewViteEnvBootstrap(html: string, publicPrefix: st
     return insertPreviewScript(html, buildViteEnvBootstrapScript(html, publicPrefix), 'head');
 }
 
+/** A `<script type="module">` tag (case-insensitive, quotes optional): only such a page can be a Vite SSR document. */
+const MODULE_SCRIPT_TAG_REGEX = /<script\b[^>]*\btype\s*=\s*["']?module\b/i;
+
 function buildViteEnvBootstrapScript(html: string, publicPrefix: string): string {
     if (!html || html.includes(QAAP_PREVIEW_VITE_ENV_BOOTSTRAP_MARKER) || html.includes('/@vite/client')) {
+        return '';
+    }
+    // A plain static page (classic scripts or none) is not a Vite document: its `/@vite/env` import
+    // would 404 as text/html and Chrome would log a module MIME error for a site that has no bug.
+    if (!MODULE_SCRIPT_TAG_REGEX.test(html)) {
         return '';
     }
     // The rebase must be a CLASSIC inline script: it executes during parsing, before ANY module —

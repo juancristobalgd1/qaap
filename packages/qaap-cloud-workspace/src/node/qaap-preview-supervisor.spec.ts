@@ -448,3 +448,72 @@ describe('QaapPreviewSupervisor start options (agent previews)', () => {
             'GET /?token=<redacted>&x=1 Authorization: <redacted> password=<redacted>');
     });
 });
+
+describe('QaapPreviewSupervisor restore plan (rememberLaunch)', () => {
+    afterEach(() => {
+        sinon.restore();
+    });
+
+    class RememberSupervisor extends QaapPreviewSupervisor {
+        restoreEnabled = true;
+        protected override isRestoreEnabled(): boolean {
+            return this.restoreEnabled;
+        }
+        remember(options: Parameters<QaapPreviewSupervisor['start']>[4]): void {
+            this.rememberLaunch('key', { previewId: 'p1', projectId: 'proj', ownerLogin: 'alice' } as never, '/work/app', 4100,
+                { command: 'npm', args: ['run', 'dev', '--port', '{{PORT}}'] }, options ?? {});
+        }
+    }
+
+    function fakeStore(): { save: sinon.SinonSpy; remove: sinon.SinonSpy } {
+        return { save: sinon.spy(), remove: sinon.spy() };
+    }
+
+    function supervisorWith(store: ReturnType<typeof fakeStore>, enabled: boolean): RememberSupervisor {
+        const supervisor = new RememberSupervisor();
+        supervisor.restoreEnabled = enabled;
+        Object.assign(supervisor, { restoreStore: store });
+        return supervisor;
+    }
+
+    it('writes nothing when restore is off', () => {
+        const store = fakeStore();
+        supervisorWith(store, false).remember({});
+
+        expect(store.save.called).to.equal(false);
+        expect(store.remove.called).to.equal(false);
+    });
+
+    it('saves the launch plan with the original save time when the restore service restarts a child', () => {
+        const store = fakeStore();
+        supervisorWith(store, true).remember({ restoredSavedAt: 5_000 });
+
+        expect(store.save.calledOnce).to.equal(true);
+        expect(store.save.firstCall.args[0]).to.deep.include({
+            previewId: 'p1',
+            ownerLogin: 'alice',
+            cwd: '/work/app',
+            port: 4100,
+            command: 'npm',
+            args: ['run', 'dev', '--port', '4100'],
+            savedAt: 5_000,
+        });
+        expect(store.save.firstCall.args[0]).to.not.have.property('extraEnv');
+    });
+
+    it('stamps a fresh launch with the current time when no save time is given', () => {
+        const store = fakeStore();
+        const before = Date.now();
+        supervisorWith(store, true).remember({});
+
+        expect(store.save.firstCall.args[0].savedAt).to.be.within(before, Date.now());
+    });
+
+    it('never stores a child started with extra env, and drops an older entry for its preview', () => {
+        const store = fakeStore();
+        supervisorWith(store, true).remember({ extraEnv: { API_TOKEN: 'secret' } });
+
+        expect(store.save.called).to.equal(false);
+        expect(store.remove.calledOnceWith('p1')).to.equal(true);
+    });
+});
