@@ -81,12 +81,20 @@ describe('QaapDevicePanelWidget helpers & interactions', () => {
         )).to.equal('/Users/dev/My App.apk');
     });
 
-    it('detects editable keyboard targets so direct typing never hijacks inputs', () => {
+    it('detects editable and interactive keyboard targets so direct typing never hijacks inputs or buttons', () => {
         const input = document.createElement('input');
         const textarea = document.createElement('textarea');
+        const button = document.createElement('button');
+        const iconInsideButton = document.createElement('i');
+        button.appendChild(iconInsideButton);
+        const tab = document.createElement('div');
+        tab.setAttribute('role', 'tab');
         const div = document.createElement('div');
         expect(mod.isEditableKeyboardTarget(input)).to.equal(true);
         expect(mod.isEditableKeyboardTarget(textarea)).to.equal(true);
+        expect(mod.isEditableKeyboardTarget(button)).to.equal(true);
+        expect(mod.isEditableKeyboardTarget(iconInsideButton)).to.equal(true);
+        expect(mod.isEditableKeyboardTarget(tab)).to.equal(true);
         expect(mod.isEditableKeyboardTarget(div)).to.equal(false);
     });
 

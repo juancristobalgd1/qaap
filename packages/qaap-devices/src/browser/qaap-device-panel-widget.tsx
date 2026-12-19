@@ -1852,16 +1852,19 @@ export class QaapDevicePanelWidget extends ReactWidget {
     }
 }
 
-/** True when `target` is an input/textarea/select/contentEditable where direct device typing must not hijack keys. */
+/** True when `target` is a text editor or interactive control (button/tab/link/menu item) where direct device typing must not hijack keys. */
 export function isEditableKeyboardTarget(target: EventTarget | null): boolean {
     if (!(target instanceof HTMLElement)) {
         return false;
     }
     const tag = target.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON' || tag === 'A') {
         return true;
     }
-    return target.isContentEditable || Boolean(target.closest('[contenteditable="true"]'));
+    if (target.isContentEditable || Boolean(target.closest('[contenteditable="true"]'))) {
+        return true;
+    }
+    return Boolean(target.closest('button, a[href], [role="button"], [role="tab"], [role="menuitem"]'));
 }
 
 /** Builds the shell command to stream live logs for the selected device in a Terminal tab. */
