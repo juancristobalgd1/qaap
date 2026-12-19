@@ -1,0 +1,438 @@
+// *****************************************************************************
+// Copyright (C) 2026 Qaap and others.
+//
+// This program and the accompanying materials are made available under the
+// terms of the Eclipse Public License v. 2.0 which is available at
+// http://www.eclipse.org/legal/epl-2.0.
+//
+// This Source Code may also be made available under the following Secondary
+// Licenses when the conditions for such availability set forth in the Eclipse
+// Public License v. 2.0 are satisfied: GNU General Public License, version 2
+// with the GNU Classpath Exception which is available at
+// https://www.gnu.org/software/classpath/license.html.
+//
+// SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+// *****************************************************************************
+
+import { inject, injectable } from '@theia/core/shared/inversify';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import {
+    QAAP_DEVICE_LOCAL_HOST_ID,
+    QAAP_OWNED_AVD_NAME_PREFIX,
+    QaapDevice,
+    QaapDeviceError,
+    QaapDevicePlatformStatus
+} from '../common/qaap-device-protocol';
+import { parseAdbDevices } from '../common/qaap-device-parsers';
+import { QaapDeviceCommandRunner } from './qaap-device-command-runner';
+import { terminateVerifiedEmulatorSync } from './qaap-device-process';
+import { remainingMs, resizeWithSips } from './qaap-ios-simulator-backend';
+
+/** AVD name Qaaq creates. Owned AVDs always start with QAAP_OWNED_AVD_NAME_PREFIX. */
+export const QAAQ_OWNED_AVD_NAME = `${QAAP_OWNED_AVD_NAME_PREFIX}Phone`;
+
+const ADB_TIMEOUT_MS = 20_000;
+/** Worst case of one Android boot, from the emulator start to `sys.boot_completed` (the device_open HTTP wait is longer). */
+export const QAAP_ANDROID_BOOT_BUDGET_MS = 300_000;
+const POLL_MS = 1_000;
+const SCREENCAP_TIMEOUT_MS = 30_000;
+const STOP_WAIT_MS = 10_000;
+
+/** Choice of system image for an owned AVD. */
+export interface QaapAndroidSystemImage {
+    readonly api: number;
+    readonly tag: string;
+    readonly abi: string;
+}
+
+/**
+ * Android Emulator through the SDK's `adb` and `emulator`. Owned AVDs are written as plain files (no avdmanager on
+ * the machines Qaaq runs on). Only the emulators Qaaq booted, or that carry its `qaap.owner` property, are shut
+ * down. `adb kill-server` is never used: it would stop other tools' adb sessions too.
+ */
+@injectable()
+export class QaapAndroidEmulatorBackend {
+
+    @inject(QaapDeviceCommandRunner)
+    protected readonly runner: QaapDeviceCommandRunner;
+
+    /** Overridable in tests. */
+    protected platform(): NodeJS.Platform {
+        return process.platform;
+    }
+
+    protected env(): NodeJS.ProcessEnv {
+        return process.env;
+    }
+
+    protected homeDirectory(): string {
+        return os.homedir();
+    }
+
+    /** `~/.android/avd`, unless a test points it elsewhere. */
+    protected avdHome(): string {
+        return path.join(this.homeDirectory(), '.android', 'avd');
+    }
+
+    /** First existing SDK among ANDROID_HOME, ANDROID_SDK_ROOT and the platform default. */
+    sdkRoot(): string | undefined {
+        const env = this.env();
+        const home = this.homeDirectory();
+        const defaults = this.platform() === 'darwin'
+            ? [path.join(home, 'Library', 'Android', 'sdk')]
+            : this.platform() === 'linux' ? [path.join(home, 'Android', 'Sdk')] : [];
+        const candidates = [env.ANDROID_HOME, env.ANDROID_SDK_ROOT, ...defaults].filter((value): value is string => Boolean(value));
+        return candidates.find(candidate => isDirectory(candidate));
+    }
+
+    protected adbPath(sdk: string): string {
+        return path.join(sdk, 'platform-tools', 'adb');
+    }
+
+    protected emulatorPath(sdk: string): string {
+        return path.join(sdk, 'emulator', 'emulator');
+    }
+
+    async status(): Promise<QaapDevicePlatformStatus> {
+        const sdk = this.sdkRoot();
+        if (!sdk) {
+            return {
+                platform: 'android',
+                available: false,
+                detail: 'The Android SDK was not found. Set ANDROID_HOME or install it at ~/Library/Android/sdk (macOS) or ~/Android/Sdk (Linux).'
+            };
+        }
+        if (!fs.existsSync(this.adbPath(sdk)) || !fs.existsSync(this.emulatorPath(sdk))) {
+            return { platform: 'android', available: false, detail: 'The Android SDK is missing platform-tools/adb or emulator/emulator.' };
+        }
+        return { platform: 'android', available: true };
+    }
+
+    /** AVDs (from `emulator -list-avds`), with the serial of each running one mapped by its AVD name. */
+    async list(): Promise<QaapDevice[]> {
+        const sdk = this.sdkRoot();
+        if (!sdk || !(await this.status()).available) {
+            return [];
+        }
+        const avds = await this.listAvdNames(sdk);
+        const runningByAvd = await this.runningAvds(sdk);
+        return avds.map(avd => {
+            const serial = runningByAvd.get(avd);
+            return {
+                hostId: QAAP_DEVICE_LOCAL_HOST_ID,
+                id: avd,
+                platform: 'android',
+                name: avd.replace(/_/g, ' '),
+                booted: serial !== undefined,
+                serial,
+                ownedByQaaq: avd.startsWith(QAAP_OWNED_AVD_NAME_PREFIX)
+            };
+        });
+    }
+
+    /**
+     * Starts the AVD detached (no window, no audio, no snapshot saved), tagged with `qaap.owner=<token>`, and waits
+     * for its serial and `sys.boot_completed`, within `QAAP_ANDROID_BOOT_BUDGET_MS` in total. `alreadyRunning` is true
+     * when the AVD already had a running serial: Qaaq did not start it and must never shut it down. On failure the
+     * emulator process Qaaq started is terminated.
+     */
+    async boot(avd: string, token: string): Promise<{ serial: string; pid?: number; alreadyRunning: boolean }> {
+        const sdk = this.requireSdk();
+        const deadline = Date.now() + QAAP_ANDROID_BOOT_BUDGET_MS;
+        const running = (await this.runningAvds(sdk)).get(avd);
+        if (running) {
+            return { serial: running, alreadyRunning: true };
+        }
+        const before = new Set((await this.serials(sdk)));
+        const pid = await this.runner.spawnDetached(this.emulatorPath(sdk), [
+            '-avd', avd, '-no-window', '-no-audio', '-no-boot-anim', '-no-snapshot-save',
+            '-prop', `qaap.owner=${token}`
+        ], { env: { ANDROID_HOME: sdk, ANDROID_SDK_ROOT: sdk } });
+        try {
+            const serial = await this.waitForNewSerial(sdk, avd, before, deadline);
+            await this.waitForBootCompleted(sdk, serial, deadline);
+            return { serial, pid, alreadyRunning: false };
+        } catch (error) {
+            this.terminateProcess(pid);
+            throw error;
+        }
+    }
+
+    async screenshot(serial: string): Promise<Buffer> {
+        const sdk = this.requireSdk();
+        const result = await this.runner.run(this.adbPath(sdk), ['-s', serial, 'exec-out', 'screencap', '-p'], {
+            binary: true,
+            timeoutMs: SCREENCAP_TIMEOUT_MS,
+            maxBuffer: 64 * 1024 * 1024
+        });
+        const image = result.stdout as Buffer;
+        if (result.exitCode !== 0 || image.length === 0) {
+            throw new QaapDeviceError('failed', `The screenshot failed: ${firstLine(result.stderr) || `exit ${result.exitCode}`}`);
+        }
+        return image;
+    }
+
+    /** Shrinks a PNG for an agent. Uses sips on macOS; elsewhere the original PNG is returned. */
+    async resize(image: Buffer, maxEdge: number): Promise<{ data: Buffer; mimeType: 'image/png' | 'image/jpeg' }> {
+        return resizeWithSips(this.runner, this.platform(), image, 'image/png', maxEdge);
+    }
+
+    async tap(serial: string, x: number, y: number): Promise<void> {
+        await this.shell(serial, ['input', 'tap', String(Math.round(x)), String(Math.round(y))]);
+    }
+
+    async home(serial: string): Promise<void> {
+        await this.shell(serial, ['input', 'keyevent', 'KEYCODE_HOME']);
+    }
+
+    /**
+     * Shuts the emulator down through the emulator console (`adb emu kill`), then terminates its process if it
+     * is still alive after 10 s. Only for emulators Qaaq booted (`ledgerBooted`) or whose `qaap.owner` property
+     * matches `token`. Returns false (and touches nothing) for any other emulator.
+     */
+    async shutdown(serial: string, options: { readonly token: string; readonly ledgerBooted: boolean; readonly pid?: number }): Promise<boolean> {
+        const sdk = this.requireSdk();
+        const running = (await this.serials(sdk)).includes(serial);
+        if (!running) {
+            if (options.pid !== undefined) {
+                this.terminateProcess(options.pid);
+            }
+            return true;
+        }
+        const owner = await this.getProperty(sdk, serial, 'qaap.owner');
+        if (!options.ledgerBooted && owner !== options.token) {
+            return false;
+        }
+        await this.runner.run(this.adbPath(sdk), ['-s', serial, 'emu', 'kill'], { timeoutMs: ADB_TIMEOUT_MS });
+        const deadline = Date.now() + STOP_WAIT_MS;
+        while (Date.now() < deadline) {
+            if (!(await this.serials(sdk)).includes(serial)) {
+                break;
+            }
+            await delay(POLL_MS);
+        }
+        if (options.pid !== undefined && this.isProcessAlive(options.pid)) {
+            this.terminateProcess(options.pid);
+        }
+        return true;
+    }
+
+    /** Creates (or reuses) the Qaaq AVD from the newest installed system image. */
+    async createOwned(): Promise<QaapDevice> {
+        const sdk = this.requireSdk();
+        const name = this.writeOwnedAvd(sdk, this.avdHome());
+        return {
+            hostId: QAAP_DEVICE_LOCAL_HOST_ID,
+            id: name,
+            platform: 'android',
+            name: name.replace(/_/g, ' '),
+            booted: false,
+            ownedByQaaq: true
+        };
+    }
+
+    /**
+     * Writes `Qaaq_Phone.ini` and `Qaaq_Phone.avd/config.ini` under `avdHome`. An existing AVD of that name is kept
+     * as it is. Returns the AVD name.
+     */
+    writeOwnedAvd(sdk: string, avdHome: string, hostArch: string = process.arch): string {
+        const iniPath = path.join(avdHome, `${QAAQ_OWNED_AVD_NAME}.ini`);
+        if (fs.existsSync(iniPath)) {
+            return QAAQ_OWNED_AVD_NAME;
+        }
+        const image = chooseSystemImage(sdk, hostArch);
+        if (!image) {
+            throw new QaapDeviceError('unavailable', 'No Android system image is installed. Install one with the Android SDK Manager (for example a Google Play arm64 image).');
+        }
+        const avdDirectory = path.join(avdHome, `${QAAQ_OWNED_AVD_NAME}.avd`);
+        fs.mkdirSync(avdDirectory, { recursive: true });
+        fs.writeFileSync(iniPath, renderAvdIni(avdHome, image), 'utf8');
+        fs.writeFileSync(path.join(avdDirectory, 'config.ini'), renderAvdConfig(image), 'utf8');
+        return QAAQ_OWNED_AVD_NAME;
+    }
+
+    protected requireSdk(): string {
+        const sdk = this.sdkRoot();
+        if (!sdk) {
+            throw new QaapDeviceError('unavailable', 'The Android SDK was not found.');
+        }
+        return sdk;
+    }
+
+    protected async listAvdNames(sdk: string): Promise<string[]> {
+        const result = await this.runner.run(this.emulatorPath(sdk), ['-list-avds'], { timeoutMs: ADB_TIMEOUT_MS });
+        if (result.exitCode !== 0) {
+            return [];
+        }
+        return String(result.stdout).split(/\r?\n/)
+            .map(line => line.trim())
+            .filter(line => /^[A-Za-z0-9._-]+$/.test(line));
+    }
+
+    protected async serials(sdk: string): Promise<string[]> {
+        const result = await this.runner.run(this.adbPath(sdk), ['devices'], { timeoutMs: ADB_TIMEOUT_MS });
+        if (result.exitCode !== 0) {
+            return [];
+        }
+        return parseAdbDevices(String(result.stdout))
+            .filter(device => device.state === 'device')
+            .map(device => device.serial);
+    }
+
+    /** Maps AVD name to serial for running emulators (`adb -s <serial> emu avd name`, first line). */
+    protected async runningAvds(sdk: string): Promise<Map<string, string>> {
+        const map = new Map<string, string>();
+        for (const serial of await this.serials(sdk)) {
+            const name = await this.avdName(sdk, serial);
+            if (name) {
+                map.set(name, serial);
+            }
+        }
+        return map;
+    }
+
+    protected async avdName(sdk: string, serial: string): Promise<string | undefined> {
+        const result = await this.runner.run(this.adbPath(sdk), ['-s', serial, 'emu', 'avd', 'name'], { timeoutMs: ADB_TIMEOUT_MS });
+        if (result.exitCode !== 0) {
+            return undefined;
+        }
+        return firstLine(String(result.stdout)) || undefined;
+    }
+
+    protected async getProperty(sdk: string, serial: string, property: string): Promise<string | undefined> {
+        const result = await this.runner.run(this.adbPath(sdk), ['-s', serial, 'shell', 'getprop', property], { timeoutMs: ADB_TIMEOUT_MS });
+        return result.exitCode === 0 ? firstLine(String(result.stdout)) : undefined;
+    }
+
+    protected async shell(serial: string, args: string[]): Promise<void> {
+        const sdk = this.requireSdk();
+        const result = await this.runner.run(this.adbPath(sdk), ['-s', serial, 'shell', ...args], { timeoutMs: ADB_TIMEOUT_MS });
+        if (result.exitCode !== 0) {
+            throw new QaapDeviceError('failed', `adb shell failed: ${firstLine(result.stderr) || `exit ${result.exitCode}`}`);
+        }
+    }
+
+    protected async waitForNewSerial(sdk: string, avd: string, before: ReadonlySet<string>, deadline: number): Promise<string> {
+        while (Date.now() < deadline) {
+            for (const serial of await this.serials(sdk)) {
+                if (!before.has(serial) && await this.avdName(sdk, serial) === avd) {
+                    return serial;
+                }
+            }
+            await delay(POLL_MS);
+        }
+        throw new QaapDeviceError('failed', `The emulator ${avd} did not appear in adb devices in time.`);
+    }
+
+    protected async waitForBootCompleted(sdk: string, serial: string, deadline: number): Promise<void> {
+        while (Date.now() < deadline) {
+            const result = await this.runner.run(this.adbPath(sdk), ['-s', serial, 'shell', 'getprop', 'sys.boot_completed'], {
+                timeoutMs: Math.min(ADB_TIMEOUT_MS, remainingMs(deadline))
+            });
+            if (result.exitCode === 0 && firstLine(String(result.stdout)) === '1') {
+                return;
+            }
+            await delay(POLL_MS * 2);
+        }
+        throw new QaapDeviceError('failed', `The emulator ${serial} did not finish booting in time.`);
+    }
+
+    protected isProcessAlive(pid: number): boolean {
+        try {
+            process.kill(pid, 0);
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
+    /** SIGTERM for a process Qaaq started, after checking that the pid still runs an emulator (see `commandLineOfPid`). */
+    protected terminateProcess(pid: number | undefined): void {
+        if (pid === undefined) {
+            return;
+        }
+        terminateVerifiedEmulatorSync(pid);
+    }
+
+}
+
+/** Newest API level installed; google_apis_playstore preferred, then google_apis, then any other tag. */
+export function chooseSystemImage(sdk: string, hostArch: string): QaapAndroidSystemImage | undefined {
+    const imagesRoot = path.join(sdk, 'system-images');
+    if (!isDirectory(imagesRoot)) {
+        return undefined;
+    }
+    const abi = hostArch === 'arm64' ? 'arm64-v8a' : 'x86_64';
+    const candidates: QaapAndroidSystemImage[] = [];
+    for (const platformDir of fs.readdirSync(imagesRoot)) {
+        const match = /^android-(\d+)$/.exec(platformDir);
+        if (!match) {
+            continue;
+        }
+        const platformPath = path.join(imagesRoot, platformDir);
+        for (const tag of fs.readdirSync(platformPath)) {
+            if (isDirectory(path.join(platformPath, tag, abi))) {
+                candidates.push({ api: Number(match[1]), tag, abi });
+            }
+        }
+    }
+    const tagRank = (tag: string): number => tag === 'google_apis_playstore' ? 0 : tag === 'google_apis' ? 1 : 2;
+    candidates.sort((left, right) => right.api - left.api || tagRank(left.tag) - tagRank(right.tag));
+    return candidates[0];
+}
+
+/** Contents of `Qaaq_Phone.ini`. */
+export function renderAvdIni(avdHome: string, image: QaapAndroidSystemImage): string {
+    return [
+        'avd.ini.encoding=UTF-8',
+        `path=${path.join(avdHome, `${QAAQ_OWNED_AVD_NAME}.avd`)}`,
+        `path.rel=avd/${QAAQ_OWNED_AVD_NAME}.avd`,
+        `target=android-${image.api}`,
+        ''
+    ].join('\n');
+}
+
+/** Contents of `Qaaq_Phone.avd/config.ini`: a 1080x2400 phone with Google APIs, GPU auto, 6 GB data partition. */
+export function renderAvdConfig(image: QaapAndroidSystemImage): string {
+    const arch = image.abi === 'arm64-v8a' ? 'arm64' : 'x86_64';
+    const playStore = image.tag === 'google_apis_playstore';
+    const tagDisplay = playStore ? 'Google Play' : image.tag === 'google_apis' ? 'Google APIs' : image.tag;
+    const sysdir = `system-images/android-${image.api}/${image.tag}/${image.abi}/`;
+    const lines: [string, string][] = [
+        ['AvdId', QAAQ_OWNED_AVD_NAME],
+        ['avd.ini.displayname', 'Qaaq Phone'],
+        ['abi.type', image.abi],
+        ['hw.cpu.arch', arch],
+        ['image.sysdir.1', sysdir],
+        ['tag.id', image.tag],
+        ['tag.display', tagDisplay],
+        ['hw.lcd.width', '1080'],
+        ['hw.lcd.height', '2400'],
+        ['hw.lcd.density', '420'],
+        ['hw.keyboard', 'yes'],
+        ['hw.gpu.enabled', 'yes'],
+        ['hw.gpu.mode', 'auto'],
+        ['disk.dataPartition.size', '6G'],
+        ['hw.ramSize', '2048'],
+        ['PlayStore.enabled', playStore ? 'true' : 'false']
+    ];
+    return lines.map(([key, value]) => `${key}=${value}`).join('\n') + '\n';
+}
+
+function isDirectory(candidate: string): boolean {
+    try {
+        return fs.statSync(candidate).isDirectory();
+    } catch {
+        return false;
+    }
+}
+
+function firstLine(text: string): string {
+    return text.split(/\r?\n/).find(line => line.trim().length > 0)?.trim() ?? '';
+}
+
+function delay(ms: number): Promise<void> {
+    return new Promise(resolve => setTimeout(resolve, ms));
+}

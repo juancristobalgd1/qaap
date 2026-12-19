@@ -195,6 +195,7 @@ import { QaapAgentTerminalService } from './qaap-agent-terminal-service';
 import { QaapAgentTerminalEndpoint } from './qaap-agent-terminal-endpoint';
 import { QaapAgentSecretService } from './qaap-agent-secret-service';
 import { QaapAgentSecretEndpoint } from './qaap-agent-secret-endpoint';
+import { QaapAgentDeviceEndpoint } from './qaap-agent-device-endpoint';
 import { QaapTerminalCwdGuard } from './qaap-terminal-cwd-guard';
 import { buildTerminalPromptEnv } from './qaap-terminal-prompt';
 import { QaapDockerControlPlaneContribution } from './qaap-docker-control-plane-contribution';
@@ -258,6 +259,8 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind, _unbindAsyn
     bind(QaapAgentSecretService).toSelf().inSingletonScope();
     bind(QaapAgentSecretEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapAgentSecretEndpoint);
+    bind(QaapAgentDeviceEndpoint).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapAgentDeviceEndpoint);
     bind(QaapTerminalCwdGuard).toSelf().inSingletonScope();
     bind(QaapDockerControlPlaneContribution).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapDockerControlPlaneContribution);

@@ -40,6 +40,9 @@
       "path": "../qaap-cloud-workspace"
     },
     {
+      "path": "../qaap-devices"
+    },
+    {
       "path": "../qaap-element-inspector"
     },
     {

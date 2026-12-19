@@ -1,0 +1,285 @@
+/*
+ * Device panel (Work Hub). Colors come only from VS Code / Theia theme variables.
+ * Touch targets are at least 44px (.cursor/rules/mobile-touch-accessibility.mdc).
+ */
+
+.qaap-device-panel .qaap-device-panel-root {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    padding: 8px;
+    color: var(--theia-foreground);
+    background: var(--theia-editor-background);
+    font-size: var(--theia-ui-font-size1, 13px);
+}
+
+.qaap-device-panel-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+}
+
+.qaap-device-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 10px;
+    border: 1px solid var(--theia-button-border, transparent);
+    border-radius: 4px;
+    color: var(--theia-foreground);
+    background: var(--theia-toolbar-hoverBackground, transparent);
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.qaap-device-button:hover:not(:disabled),
+.qaap-device-button:focus-visible {
+    background: var(--theia-toolbar-hoverBackground);
+    outline: 1px solid var(--theia-focusBorder);
+    outline-offset: -1px;
+}
+
+.qaap-device-button:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.qaap-device-button-text {
+    padding: 0 16px;
+    color: var(--theia-button-foreground);
+    background: var(--theia-button-background);
+}
+
+.qaap-device-button-text:hover:not(:disabled) {
+    background: var(--theia-button-hoverBackground);
+}
+
+.qaap-device-panel-error {
+    flex: 0 0 auto;
+    padding: 8px 10px;
+    border-left: 3px solid var(--theia-errorForeground);
+    color: var(--theia-errorForeground);
+    background: var(--theia-inputValidation-errorBackground, transparent);
+    overflow-wrap: anywhere;
+}
+
+.qaap-device-panel-state {
+    padding: 12px 4px;
+    color: var(--theia-descriptionForeground);
+    overflow-wrap: anywhere;
+}
+
+.qaap-device-tabs {
+    display: flex;
+    gap: 4px;
+    flex: 0 0 auto;
+    overflow-x: auto;
+}
+
+.qaap-device-tab {
+    flex: 0 0 auto;
+    min-height: 44px;
+    padding: 0 12px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 4px;
+    color: var(--theia-tab-inactiveForeground);
+    background: transparent;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.qaap-device-tab[aria-selected='true'] {
+    color: var(--theia-tab-activeForeground);
+    background: var(--theia-tab-activeBackground);
+    border-color: var(--theia-focusBorder);
+}
+
+/* Fills the remaining height; the image is letterboxed inside it so tap mapping matches the drawn frame. */
+.qaap-device-frame {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    justify-content: center;
+    min-height: 0;
+    min-width: 0;
+    overflow: hidden;
+    border-radius: 6px;
+    background: var(--theia-editorWidget-background, var(--theia-editor-background));
+}
+
+.qaap-device-frame-image {
+    display: block;
+    width: 100%;
+    height: 100%;
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+    cursor: crosshair;
+    user-select: none;
+    -webkit-user-drag: none;
+    touch-action: manipulation;
+}
+
+.qaap-device-meta {
+    display: flex;
+    flex-direction: column;
+    flex: 0 0 auto;
+    gap: 2px;
+    min-width: 0;
+}
+
+.qaap-device-meta-name {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.qaap-device-meta-detail {
+    color: var(--theia-descriptionForeground);
+    overflow-wrap: anywhere;
+}
+
+/* Inventory (no device open): this is the scroll container on the narrow layout. */
+.qaap-device-inventory {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y;
+    overscroll-behavior-y: contain;
+}
+
+.qaap-device-platforms {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.qaap-device-platform-status {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 6px 4px;
+    border-bottom: 1px solid var(--theia-panel-border);
+}
+
+.qaap-device-platform-ok {
+    color: var(--theia-terminal-ansiGreen, var(--theia-descriptionForeground));
+}
+
+.qaap-device-platform-missing {
+    color: var(--theia-descriptionForeground);
+    text-align: right;
+    overflow-wrap: anywhere;
+}
+
+.qaap-device-group-title {
+    margin: 8px 0 4px;
+    font-size: var(--theia-ui-font-size1, 13px);
+    font-weight: 600;
+    color: var(--theia-descriptionForeground);
+}
+
+.qaap-device-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.qaap-device-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 44px;
+    padding: 4px 0;
+    border-bottom: 1px solid var(--theia-panel-border);
+}
+
+.qaap-device-row-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.qaap-device-row-name {
+    overflow-wrap: anywhere;
+}
+
+.qaap-device-row-detail {
+    color: var(--theia-descriptionForeground);
+    overflow-wrap: anywhere;
+}
+
+/* Narrow viewport (<= 767px): the panel fills the main area. */
+@media (max-width: 767px) {
+    .qaap-device-panel .qaap-device-panel-root {
+        padding: 12px 16px;
+    }
+
+    .qaap-device-frame {
+        border-radius: 0;
+    }
+}
+
+/* Narrow viewport: the Device panel full screen above the Work Hub, with a Back button. */
+.qaap-device-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 2000;
+    display: flex;
+    flex-direction: column;
+    background: var(--theia-editor-background);
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+}
+
+.qaap-device-overlay-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 0 8px;
+    border-bottom: 1px solid var(--theia-panel-border);
+}
+
+.qaap-device-overlay-back {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+    border: none;
+    background: transparent;
+    color: var(--theia-foreground);
+    cursor: pointer;
+}
+
+.qaap-device-overlay-title {
+    font-weight: 600;
+    color: var(--theia-foreground);
+}
+
+.qaap-device-overlay-body {
+    position: relative;
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.qaap-device-overlay-body > .qaap-device-panel {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+}

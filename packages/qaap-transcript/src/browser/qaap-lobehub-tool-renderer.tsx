@@ -113,7 +113,7 @@ export class QaapLobehubToolRenderer implements ChatResponsePartRenderer<ToolCal
                     switch (content.type) {
                         case 'image': {
                             return <div key={`content-${idx}-${content.type}`} className='theia-toolCall-image-result'>
-                                <img src={`data:${content.mimeType};base64,${content.base64data}`} />
+                                <img src={imageDataUrl(content)} />
                             </div>;
                         }
                         case 'text': {
@@ -200,6 +200,17 @@ interface LobehubToolCallContentProps {
     contextMenuRenderer: ContextMenuRenderer;
     openerService: OpenerService;
 }
+
+/**
+ * `data:` URL of an image tool result. The Theia chat model shapes an image as `{ base64data, mimeType }`; MCP tools
+ * (the Qaap shims, OpenCode, Codex) send `{ data, mimeType }`; Claude Code passes Anthropic's `{ source: { data, media_type } }`.
+ */
+const imageDataUrl = (content: { readonly base64data?: unknown; readonly data?: unknown; readonly mimeType?: unknown; readonly source?: unknown }): string => {
+    const source = (content.source && typeof content.source === 'object' ? content.source : {}) as { readonly data?: unknown; readonly media_type?: unknown };
+    const data = [content.base64data, content.data, source.data].find((value): value is string => typeof value === 'string') ?? '';
+    const mimeType = [content.mimeType, source.media_type].find((value): value is string => typeof value === 'string') ?? 'image/png';
+    return `data:${mimeType};base64,${data}`;
+};
 
 /** Tool title params — LobeHub ToolTitle shows up to 1 param, truncated. */
 const MAX_PARAMS = 1;

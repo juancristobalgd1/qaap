@@ -174,7 +174,7 @@ export const QAAP_AGENT_PREVIEW_READ_OPERATIONS: ReadonlySet<QaapAgentPreviewOpe
  * `preview` exposes both dev-server lifecycle and browser-driver tools; `preview-server` exposes dev-server lifecycle
  * only when the user disabled the built-in browser driver plugin (leaving browser control free for another plugin).
  */
-export type QaapAgentMcpToolset = 'delegate' | 'preview' | 'preview-dive' | 'preview-server' | 'terminal' | 'user' | 'automations' | 'office' | 'secret';
+export type QaapAgentMcpToolset = 'delegate' | 'preview' | 'preview-dive' | 'preview-server' | 'terminal' | 'user' | 'automations' | 'office' | 'secret' | 'device';
 /** Shim env: comma-separated toolsets it lists. Absent means `delegate` only (the shim's original contract). */
 export const QAAP_AGENT_MCP_TOOLSETS_ENV = 'QAAP_AGENT_MCP_TOOLSETS';
 

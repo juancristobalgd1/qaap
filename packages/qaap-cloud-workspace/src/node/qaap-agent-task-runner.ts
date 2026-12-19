@@ -70,6 +70,7 @@ import { QaapAgentHookService } from './qaap-agent-hook-service';
 import { QaapToolGateService } from './qaap-tool-gate-service';
 import { QaapToolGateTokenService } from './qaap-tool-gate-token-service';
 import { QaapAgentSecretService } from './qaap-agent-secret-service';
+import { QaapDeviceServiceApi } from '@theia/qaap-devices/lib/common/qaap-device-protocol';
 import { QaapToolGateAskBroker } from './qaap-tool-gate-ask-broker';
 import { applyOpencodeGateEnv, opencodeGatePluginSeeded, usesOpencodeGatePlugin } from './qaap-tool-gate-opencode-adapter';
 import { resolveQaapRuntimeHarnessCapabilities } from './harness/acp/qaap-acp-bridge-launch';
@@ -2280,6 +2281,10 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
     @inject(QaapAgentSecretService) @optional()
     public readonly secretService: QaapAgentSecretService | undefined;
 
+    /** Simulator / emulator sessions (toolset `device`); optional: absent on hosts without device support. */
+    @inject(QaapDeviceServiceApi) @optional()
+    public readonly devices: QaapDeviceServiceApi | undefined;
+
     /** Pending gate asks, denied when their task ends; optional for bare test harnesses. */
     @inject(QaapToolGateAskBroker) @optional()
     public readonly toolGateAsks: QaapToolGateAskBroker | undefined;
@@ -2737,6 +2742,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         const wantsTerminal = this.wantsAgentTerminalTools(task);
         const wantsAutomations = this.wantsAgentAutomationsTools(task);
         const wantsSecret = this.wantsAgentSecretTools(task);
+        const wantsDevice = this.wantsAgentDeviceTools(task);
         const wantsUser = this.wantsUserMcpTools(task);
         const skip = (reason: string): undefined => {
             if (wantsUser) {
@@ -2756,6 +2762,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
             ...(wantsTerminal ? ['terminal' as const] : []),
             ...(wantsAutomations ? ['automations' as const] : []),
             ...(wantsSecret ? ['secret' as const] : []),
+            ...(wantsDevice ? ['device' as const] : []),
             ...(wantsUser ? ['user' as const] : []),
         ];
         if (toolsets.length === 0) {
@@ -2804,7 +2811,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         }
         // `toolsets` is omitted for a delegation-only turn so its shim config stays exactly as before (unless the catalog
         // needs it: an on-demand turn whose only toolset is cold).
-        const wiringToolsets = hotToolsets || toolsets.includes('preview') || toolsets.includes('preview-dive') || toolsets.includes('preview-server') || toolsets.includes('office') || toolsets.includes('terminal') || toolsets.includes('user') || toolsets.includes('automations') || toolsets.includes('secret') ? { toolsets } : {};
+        const wiringToolsets = hotToolsets || toolsets.includes('preview') || toolsets.includes('preview-dive') || toolsets.includes('preview-server') || toolsets.includes('office') || toolsets.includes('terminal') || toolsets.includes('user') || toolsets.includes('automations') || toolsets.includes('secret') || toolsets.includes('device') ? { toolsets } : {};
         const userMcpGuidance = wantsUser ? this.userMcpAgent?.guidance(task.id) : undefined;
         const externalBrowserMcp = wantsPreview ? this.browserDrivers?.resolveExternalMcpServer(task.ownerLogin) : undefined;
         return {
@@ -3222,6 +3229,15 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
             return false;
         }
         return this.wantsAgentTerminalTools(task);
+    }
+
+    /**
+     * Whether this turn gets the device tools (toolset `device`, token scope `device`): the simulator / emulator service is
+     * present and enabled on this host. Read-only turns and delegated children get them too: the device endpoint refuses
+     * every operation but list and screenshot for those (`readOnly`).
+     */
+    protected wantsAgentDeviceTools(task: QaapAgentDelegationTaskFields): boolean {
+        return this.devices?.isEnabled() === true;
     }
 
     /**

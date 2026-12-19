@@ -183,6 +183,17 @@ export const QAAP_AGENT_SECRET_GUIDANCE = [
 ].join(' ');
 
 /**
+ * Model-facing guidance for the `device` toolset (iOS Simulator / Android Emulator through the Device panel). Not user-facing,
+ * so not localized. Shell tools stay allowed for builds, installs of build artifacts, logs and Metro.
+ */
+export const QAAP_AGENT_DEVICE_GUIDANCE = [
+    'Devices: for any iOS Simulator or Android Emulator work use the device tools so the user can watch it in the Device panel.',
+    'Call device_list when you do not know the device, then device_open, then device_run for every launch, relaunch, tap, text entry, deep link and alert,',
+    'and device_screenshot to look at the screen. Never drive a device with xcrun simctl, adb or idb directly (builds, installs of build artifacts,',
+    'logs and Metro stay fine there). Close the devices you opened with device_close when you are done.',
+].join(' ');
+
+/**
  * Model-facing guidance for the `automations` toolset (attended human chat turns only). Not user-facing, so not localized.
  */
 export const QAAP_AGENT_AUTOMATIONS_GUIDANCE = [
@@ -222,6 +233,7 @@ export function buildQaapAgentMcpGuidance(
         ...(toolsets.includes('terminal') && hot('terminal') && plan?.promptTerminalBlock !== true ? [QAAP_AGENT_TERMINAL_GUIDANCE] : []),
         ...(toolsets.includes('automations') && hot('automations') ? [QAAP_AGENT_AUTOMATIONS_GUIDANCE] : []),
         ...(toolsets.includes('secret') ? [QAAP_AGENT_SECRET_GUIDANCE] : []),
+        ...(toolsets.includes('device') && hot('device') ? [QAAP_AGENT_DEVICE_GUIDANCE] : []),
         ...(toolsets.includes('user') && userMcpGuidance ? [userMcpGuidance] : []),
     ].join('\n\n');
 }

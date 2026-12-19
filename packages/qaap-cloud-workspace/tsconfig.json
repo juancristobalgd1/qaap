@@ -67,6 +67,9 @@
       "path": "../qaap-composer"
     },
     {
+      "path": "../qaap-devices"
+    },
+    {
       "path": "../qaap-persistence"
     },
     {

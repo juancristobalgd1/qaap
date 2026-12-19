@@ -16,10 +16,10 @@ import { QAAP_AGENT_DELEGATION_MAX_DEPTH } from '../common/qaap-agent-delegation
  * Qaap MCP server's token (agent delegation, agent preview tools, the user's own MCP servers, scheduled tasks,
  * integrated terminals); one MCP token carries whichever of these the turn gets, never `gate`.
  */
-export type QaapToolGateTokenScope = 'gate' | 'delegate' | 'preview' | 'office' | 'mcp' | 'automations' | 'terminal' | 'git' | 'bg' | 'secret' | 'secret-consume';
+export type QaapToolGateTokenScope = 'gate' | 'delegate' | 'preview' | 'office' | 'mcp' | 'automations' | 'terminal' | 'git' | 'bg' | 'secret' | 'secret-consume' | 'device';
 
 /** The scopes the per-task Qaap MCP token can carry. */
-export type QaapAgentMcpTokenScope = 'delegate' | 'preview' | 'office' | 'mcp' | 'automations' | 'terminal' | 'secret';
+export type QaapAgentMcpTokenScope = 'delegate' | 'preview' | 'office' | 'mcp' | 'automations' | 'terminal' | 'secret' | 'device';
 
 /** What a gate token stands for. The server reads it from here, never from a request body. */
 export interface QaapToolGateTokenGrant {
@@ -222,7 +222,7 @@ export class QaapToolGateTokenService {
     ): QaapDelegationGrantIssued | undefined {
         const depthOk = Number.isInteger(delegationDepth) && delegationDepth >= 0 && delegationDepth < QAAP_AGENT_DELEGATION_MAX_DEPTH;
         const granted = [...new Set(scopes)].filter(scope => scope === 'preview' || scope === 'office' || scope === 'mcp'
-            || scope === 'automations' || scope === 'terminal' || scope === 'secret' || (scope === 'delegate' && depthOk));
+            || scope === 'automations' || scope === 'terminal' || scope === 'secret' || scope === 'device' || (scope === 'delegate' && depthOk));
         if (granted.length === 0) {
             return undefined;
         }
