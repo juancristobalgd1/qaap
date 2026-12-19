@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { inject, injectable } from '@theia/core/shared/inversify';
+import { inject, injectable, optional } from '@theia/core/shared/inversify';
 import { FrontendApplicationContribution } from '@theia/core/lib/browser';
 import { QaapDevicesFrontendContribution, type QaapDevicePanelHost } from '@theia/qaap-devices/lib/browser/qaap-devices-frontend-contribution';
 import { setQaapWorkHubDeviceViewHost } from './qaap-work-hub-device-bridge';
@@ -16,15 +16,20 @@ import { resolveWorkHubAuxPanelForSettingsToggle } from './mobile-projects-execu
 @injectable()
 export class QaapWorkHubDeviceContribution implements FrontendApplicationContribution, QaapDevicePanelHost {
 
-    @inject(QaapDevicesFrontendContribution)
-    protected readonly devices: QaapDevicesFrontendContribution;
+    /** Optional: an app (or entry, e.g. the mobile bundle) without `@theia/qaap-devices` simply has no Device view. */
+    @inject(QaapDevicesFrontendContribution) @optional()
+    protected readonly devices?: QaapDevicesFrontendContribution;
 
     onStart(): void {
-        this.devices.setPanelHost(this);
+        const devices = this.devices;
+        if (!devices) {
+            return;
+        }
+        devices.setPanelHost(this);
         setQaapWorkHubDeviceViewHost({
-            isEnabled: () => this.devices.isEnabled(),
-            attach: container => this.devices.attachTo(container),
-            detach: container => this.devices.detachFrom(container),
+            isEnabled: () => devices.isEnabled(),
+            attach: container => devices.attachTo(container),
+            detach: container => devices.detachFrom(container),
         });
     }
 

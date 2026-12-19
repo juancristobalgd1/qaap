@@ -314,6 +314,14 @@ function patchMobileToolDetail(
         return;
     }
 
+    // device_screenshot: the image appears once the result carries its screenshot id.
+    if (el.classList.contains('theia-mod-device-screenshot')) {
+        if (prevTool.segment.result !== nextTool.segment.result || prevTool.isError !== nextTool.isError || prevTool.detail !== nextTool.detail) {
+            el.replaceWith(createMobileToolDetailElement(event, nextTool, index));
+        }
+        return;
+    }
+
     if (el.classList.contains(TRANSCRIPT_WEB_SEARCH_CARD_CLASS)
         || isTranscriptWebSearchTool(nextTool.segment.name)) {
         const payload = resolveTranscriptWebSearchPayload(nextTool.segment);

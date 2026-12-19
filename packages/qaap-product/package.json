@@ -97,6 +97,7 @@
       "@theia/qaap-archive",
       "@theia/qaap-cloud-workspace",
       "@theia/qaap-composer",
+      "@theia/qaap-devices",
       "@theia/qaap-diff-review",
       "@theia/qaap-element-inspector",
       "@theia/qaap-mobile-shell",

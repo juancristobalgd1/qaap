@@ -10,6 +10,8 @@
 // the terminal output rendering helpers shared with the timeline patcher.
 // Extracted from qaap-execution-event-timeline.ts.
 
+import { QAAP_DEVICE_OPEN_PANEL_EVENT, qaapDeviceScreenshotUrl } from '@theia/qaap-devices/lib/common/qaap-device-protocol';
+import { parseQaapTranscriptDeviceScreenshotId, parseQaapTranscriptDeviceToolOperation } from '../common/qaap-transcript-device-tool';
 import { nls } from '@theia/core/lib/common/nls';
 import { stripAnsiEscapes } from '@theia/qaap-shared-core/lib/common/qaap-transcript-content-display';
 import { resolveQaapFileIconClasses } from '@theia/qaap-shared-core/lib/browser/qaap-file-theme-icon';
@@ -326,6 +328,42 @@ export function mobileToolStateIconClass(tool: Pick<MobileExecutionTool, 'isErro
     return mobileToolGroupStateIconClass(tool.isError ? 'failed' : tool.isRejected ? 'denied' : tool.isFinished ? 'complete' : 'running');
 }
 
+/** Asks the Device panel (`@theia/qaap-devices`) to open; it listens on `window`. */
+function openDevicePanel(event: Event): void {
+    event.preventDefault();
+    event.stopPropagation();
+    window.dispatchEvent(new CustomEvent(QAAP_DEVICE_OPEN_PANEL_EVENT));
+}
+
+/** `device_screenshot`: the detail line, then the screenshot the agent took (kept by the Qaaq backend). */
+function createMobileDeviceScreenshotElement(event: MobileExecutionEvent, tool: MobileExecutionTool): HTMLElement {
+    const doc = document;
+    const row = doc.createElement('div');
+    row.className = `theia-mobile-tool-detail theia-mod-device-screenshot theia-mod-${event.kind}${tool.isError ? ' theia-mod-error' : ''}`;
+    row.setAttribute(TRANSCRIPT_TOOL_USE_ID_ATTR, tool.segment.toolUseId);
+    row.append(createMobileToolFileDetailSpan(tool, false));
+    const screenshotId = parseQaapTranscriptDeviceScreenshotId(tool.segment.result);
+    if (screenshotId) {
+        const image = doc.createElement('img');
+        image.className = 'theia-mobile-tool-device-screenshot';
+        image.src = qaapDeviceScreenshotUrl(screenshotId);
+        image.alt = nls.localize('qaap/transcript/deviceScreenshotAlt', 'Device screenshot');
+        image.loading = 'lazy';
+        image.dataset.screenshotId = screenshotId;
+        image.addEventListener('click', openDevicePanel);
+        const watch = doc.createElement('button');
+        watch.type = 'button';
+        watch.className = 'theia-mobile-tool-device-watch';
+        const icon = doc.createElement('span');
+        icon.className = 'codicon codicon-device-mobile';
+        icon.setAttribute('aria-hidden', 'true');
+        watch.append(icon, doc.createTextNode(nls.localize('qaap/transcript/deviceWatchLive', 'Watch live')));
+        watch.addEventListener('click', openDevicePanel);
+        row.append(image, watch);
+    }
+    return row;
+}
+
 export function createMobileToolDetailElement(
     event: MobileExecutionEvent,
     tool: MobileExecutionTool,
@@ -334,6 +372,10 @@ export function createMobileToolDetailElement(
     // Terminal tools get a collapsible output card
     if (tool.isTerminal) {
         return createMobileTerminalOutputElement(event, tool, index);
+    }
+
+    if (parseQaapTranscriptDeviceToolOperation(tool.segment.name) === 'screenshot') {
+        return createMobileDeviceScreenshotElement(event, tool);
     }
 
     if (isTranscriptWebSearchTool(tool.segment.name)) {

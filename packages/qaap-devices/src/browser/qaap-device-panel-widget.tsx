@@ -193,7 +193,7 @@ export class QaapDevicePanelWidget extends ReactWidget {
         }
         return (
             <>
-                {this.openSessions.length > 1 ? this.renderSessionTabs(session) : undefined}
+                {this.deviceSessions.length > 1 ? this.renderSessionTabs(session) : undefined}
                 <div className='qaap-device-frame'>
                     <img
                         ref={this.setFrameElement}
@@ -213,12 +213,27 @@ export class QaapDevicePanelWidget extends ReactWidget {
         );
     }
 
+    /**
+     * One entry per open device: the panel and agents can hold sessions on the same device. An agent's session wins,
+     * so the caption says "Opened by agent".
+     */
+    protected get deviceSessions(): QaapDeviceSessionInfo[] {
+        const byDevice = new Map<string, QaapDeviceSessionInfo>();
+        for (const session of this.openSessions) {
+            const current = byDevice.get(session.deviceId);
+            if (!current || (current.conversationId === QAAP_DEVICE_PANEL_CONVERSATION_ID && session.conversationId !== QAAP_DEVICE_PANEL_CONVERSATION_ID)) {
+                byDevice.set(session.deviceId, session);
+            }
+        }
+        return [...byDevice.values()];
+    }
+
     protected renderSessionTabs(selected: QaapDeviceSessionInfo): React.ReactNode {
         return (
             <div className='qaap-device-tabs' role='tablist'>
-                {this.openSessions.map(session => (
+                {this.deviceSessions.map(session => (
                     <button
-                        key={session.sessionId}
+                        key={session.deviceId}
                         type='button'
                         role='tab'
                         className='qaap-device-tab'
@@ -441,7 +456,8 @@ export class QaapDevicePanelWidget extends ReactWidget {
     }
 
     protected selectedSession(): QaapDeviceSessionInfo | undefined {
-        return this.openSessions.find(session => session.deviceId === this.selectedDeviceId) ?? this.openSessions[0];
+        const sessions = this.deviceSessions;
+        return sessions.find(session => session.deviceId === this.selectedDeviceId) ?? sessions[0];
     }
 
     protected reconcileSelection(): void {

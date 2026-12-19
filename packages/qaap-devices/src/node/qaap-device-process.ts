@@ -50,10 +50,56 @@ export function processStartedAt(pid: number): number | undefined {
  * SIGTERMs `pid` only when it is alive and its command line contains `emulator`, so a recycled pid is never signalled.
  * Returns true when a signal was sent.
  */
+/**
+ * SIGTERMs every emulator process started for `avd` with this Qaaq instance's `qaap.owner=<token>` property. The
+ * launcher runs qemu in its own session (`setsid`), so signalling the launcher's pid or group can miss it; matching
+ * the command line on both the AVD and the owner token cannot hit another user's or another app's emulator.
+ * Returns the pids signalled.
+ */
+export function terminateOwnedEmulatorsSync(avd: string, token: string, listing?: string): number[] {
+    let table = listing;
+    if (table === undefined) {
+        try {
+            table = execFileSync('ps', ['-axo', 'pid=,command='], { encoding: 'utf8', timeout: 3_000 });
+        } catch {
+            return [];
+        }
+    }
+    const signalled: number[] = [];
+    for (const line of table.split('\n')) {
+        const match = /^\s*(\d+)\s+(.*)$/.exec(line);
+        if (!match) {
+            continue;
+        }
+        const command = match[2];
+        const argv = command.split(/\s+/);
+        const avdIndex = argv.indexOf('-avd');
+        if (avdIndex < 0 || argv[avdIndex + 1] !== avd || !argv.includes(`qaap.owner=${token}`) || !/emulator|qemu-system/.test(argv[0] ?? '')) {
+            continue;
+        }
+        const pid = Number(match[1]);
+        try {
+            process.kill(pid, 'SIGTERM');
+            signalled.push(pid);
+        } catch {
+            // Exited meanwhile.
+        }
+    }
+    return signalled;
+}
+
 export function terminateVerifiedEmulatorSync(pid: number): boolean {
     const commandLine = commandLineOfPid(pid);
     if (commandLine === undefined || !commandLine.includes('emulator')) {
         return false;
+    }
+    // Qaaq spawns the `emulator` launcher detached (a process-group leader); it runs qemu as a child, which a signal
+    // to the launcher alone leaves running. Signal the whole group first, then the pid itself.
+    try {
+        process.kill(-pid, 'SIGTERM');
+        return true;
+    } catch {
+        // Not a group leader (e.g. a pid recorded by an older build): signal the process alone.
     }
     try {
         process.kill(pid, 'SIGTERM');

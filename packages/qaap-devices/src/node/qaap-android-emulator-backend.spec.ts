@@ -57,8 +57,8 @@ describe('QaapAndroidEmulatorBackend', () => {
             'android-35/google_apis_playstore/arm64-v8a',
             'android-36/google_apis_playstore/x86_64'
         ]);
-        expect(chooseSystemImage(sdk, 'arm64')).to.deep.equal({ api: 36, tag: 'google_apis_playstore', abi: 'arm64-v8a' });
-        expect(chooseSystemImage(sdk, 'x64')).to.deep.equal({ api: 36, tag: 'google_apis_playstore', abi: 'x86_64' });
+        expect(chooseSystemImage(sdk, 'arm64')).to.deep.equal({ api: 36, platform: 'android-36', tag: 'google_apis_playstore', abi: 'arm64-v8a' });
+        expect(chooseSystemImage(sdk, 'x64')).to.deep.equal({ api: 36, platform: 'android-36', tag: 'google_apis_playstore', abi: 'x86_64' });
     });
 
     it('returns undefined when no system image exists', () => {
@@ -143,5 +143,14 @@ describe('QaapAndroidEmulatorBackend', () => {
         });
         expect(await backend.list()).to.deep.equal([]);
         expect(calls).to.deep.equal([]);
+    });
+    it('finds minor-version platforms such as android-36.1 (what current SDK Managers install)', () => {
+        const sdk = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-sdk-minor-'));
+        fs.mkdirSync(path.join(sdk, 'system-images', 'android-36.1', 'google_apis_playstore', 'arm64-v8a'), { recursive: true });
+        fs.mkdirSync(path.join(sdk, 'system-images', 'android-36', 'google_apis', 'arm64-v8a'), { recursive: true });
+        const image = chooseSystemImage(sdk, 'arm64');
+        expect(image).to.deep.equal({ api: 36.1, platform: 'android-36.1', tag: 'google_apis_playstore', abi: 'arm64-v8a' });
+        expect(renderAvdConfig(image!)).to.contain('image.sysdir.1=system-images/android-36.1/google_apis_playstore/arm64-v8a/');
+        fs.rmSync(sdk, { recursive: true, force: true });
     });
 });

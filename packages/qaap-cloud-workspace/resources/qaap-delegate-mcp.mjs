@@ -1712,7 +1712,9 @@ export function createQaapDelegateServer(options = {}) {
             }
             if (isDevice && operation === 'screenshot' && isPlainObject(payload) && isPlainObject(payload.image) && typeof payload.image.data === 'string') {
                 // device_screenshot: the PNG/JPEG travels as MCP image content, the device id as JSON text.
-                return { content: [{ type: 'text', text: JSON.stringify({ deviceId: payload.deviceId }, null, 2) }, { type: 'image', data: payload.image.data, mimeType: payload.image.mimeType || 'image/png' }] };
+                // screenshotId lets the Qaaq transcript show the image for every harness (some drop MCP image content).
+                const meta = typeof payload.screenshotId === 'string' ? { deviceId: payload.deviceId, screenshotId: payload.screenshotId } : { deviceId: payload.deviceId };
+                return { content: [{ type: 'text', text: JSON.stringify(meta, null, 2) }, { type: 'image', data: payload.image.data, mimeType: payload.image.mimeType || 'image/png' }] };
             }
             return toolResult(payload !== undefined ? JSON.stringify(payload, null, 2) : text);
         } catch (error) {

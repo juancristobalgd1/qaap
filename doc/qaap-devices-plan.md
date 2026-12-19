@@ -17,6 +17,20 @@ Reference only: T3 Code's `device_list` / `device_open` / `device_screenshot` / 
   and emulator not on PATH; `agent-device` not on PATH (T3 keeps its own copies in `~/.t3/tools`).
 - `simctl io <udid> screenshot --type=jpeg` ≈ 0.5 s warm → ~2 fps polling is the realistic live stream.
 
+## Status (19 Dec 2026)
+
+Phase 1 shipped in one PR with these changes from the review: `device_run` (agent-device run by the backend, pinned
+device, validated args/paths) next to the returned command; agent-device bundled as a dependency (no runtime npm);
+gating also off on tenant/public multi-tenant backends; owned devices ("Qaaq iPhone", `Qaaq_Phone`); ledger with
+owner pid + start time; same-origin guards; panel input = tap + Home (swipe/text later); Work Hub right-panel
+"Device" view, IDE right area, mobile full-screen overlay; agent screenshots kept (newest 200) and shown in the
+transcript for every harness via `screenshotId`. Live-verified on iOS and Android (see the HANDOFF entry).
+
+Lessons that shaped the code: agent-device scopes device claims to the caller's cwd (always run it from one Qaaq
+workspace dir); a SIGTERMed daemon leaves `daemon.json` that blocks later starts (retire it when its pid is dead);
+the emulator launcher runs qemu in its own session (kill by AVD + `qaap.owner` token); Play Store images need the
+adb key the running adb server holds (fail fast with an explanation on `unauthorized`).
+
 ## Phase 1 (this PR): local host, iOS + Android, panel, MCP tools
 
 ### Package `@theia/qaap-devices` (new, depends on `@theia/core` + `@theia/qaap-adapters` only)

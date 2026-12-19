@@ -5089,3 +5089,37 @@ details.theia-mobile-turn-result-verdict[open] .theia-mobile-turn-result-verdict
   background: var(--theia-activityBarBadge-background);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--theia-activityBarBadge-background) 22%, transparent);
 }
+
+/* device_screenshot rows: the screenshot the agent took, under the detail line. */
+.theia-mobile-tool-detail.theia-mod-device-screenshot {
+  flex-wrap: wrap;
+}
+
+.theia-mobile-tool-device-screenshot {
+  display: block;
+  flex-basis: 100%;
+  max-width: min(260px, 100%);
+  max-height: 420px;
+  margin-top: 6px;
+  border: 1px solid var(--theia-panel-border);
+  border-radius: 10px;
+  object-fit: contain;
+}
+
+.theia-mobile-tool-device-screenshot {
+  cursor: zoom-in;
+}
+
+.theia-mobile-tool-device-watch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  margin-top: 6px;
+  padding: 0 12px;
+  border: 1px solid var(--theia-panel-border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--theia-foreground);
+  cursor: pointer;
+}

@@ -20,6 +20,7 @@ import { MessageService } from '@theia/core/lib/common/message-service';
 import { matchesMobileNarrowViewport } from '@theia/core/lib/browser/shell/mobile-layout-state';
 import { Command, CommandContribution, CommandRegistry } from '@theia/core/lib/common/command';
 import { nls } from '@theia/core/lib/common/nls';
+import { QAAP_DEVICE_OPEN_PANEL_EVENT } from '../common/qaap-device-protocol';
 import { QaapDeviceClient } from './qaap-device-client';
 import { QaapDevicePanelWidget, QAAP_DEVICE_SESSION_POLL_MS } from './qaap-device-panel-widget';
 
@@ -73,6 +74,31 @@ export class QaapDevicesFrontendContribution implements CommandContribution, Fro
     onStart(): void {
         // Never block the frontend start on the backend round-trip.
         void this.startWatching();
+        window.addEventListener(QAAP_DEVICE_OPEN_PANEL_EVENT, this.onOpenPanelRequest);
+    }
+
+    /** The transcript's "Watch live" (or a click on a device screenshot) asks for the panel. */
+    protected readonly onOpenPanelRequest = (): void => {
+        void this.show();
+    };
+
+    /** Opens the panel for the user: overlay on a narrow viewport, the Work Hub right panel, else Theia's right area. */
+    protected async show(): Promise<void> {
+        const widget = this.widget;
+        if (!widget) {
+            return;
+        }
+        if (matchesMobileNarrowViewport()) {
+            if (!this.overlay) {
+                this.openOverlay(widget);
+            }
+            return;
+        }
+        if (this.panelHost?.reveal()) {
+            return;
+        }
+        await this.attachToShell(widget);
+        await this.shell.activateWidget(QaapDevicePanelWidget.ID);
     }
 
     protected async startWatching(): Promise<void> {

@@ -27,7 +27,7 @@ import {
 } from '../common/qaap-device-protocol';
 import { parseAdbDevices } from '../common/qaap-device-parsers';
 import { QaapDeviceCommandRunner } from './qaap-device-command-runner';
-import { terminateVerifiedEmulatorSync } from './qaap-device-process';
+import { terminateOwnedEmulatorsSync, terminateVerifiedEmulatorSync } from './qaap-device-process';
 import { remainingMs, resizeWithSips } from './qaap-ios-simulator-backend';
 
 /** AVD name Qaaq creates. Owned AVDs always start with QAAP_OWNED_AVD_NAME_PREFIX. */
@@ -36,13 +36,18 @@ export const QAAQ_OWNED_AVD_NAME = `${QAAP_OWNED_AVD_NAME_PREFIX}Phone`;
 const ADB_TIMEOUT_MS = 20_000;
 /** Worst case of one Android boot, from the emulator start to `sys.boot_completed` (the device_open HTTP wait is longer). */
 export const QAAP_ANDROID_BOOT_BUDGET_MS = 300_000;
+/** How long a new emulator may stay `unauthorized` in adb before the boot fails with an explanation. */
+const UNAUTHORIZED_GRACE_MS = 45_000;
 const POLL_MS = 1_000;
 const SCREENCAP_TIMEOUT_MS = 30_000;
 const STOP_WAIT_MS = 10_000;
 
 /** Choice of system image for an owned AVD. */
 export interface QaapAndroidSystemImage {
+    /** API level for ordering, minor version included (`android-36.1` → 36.1). */
     readonly api: number;
+    /** The `system-images` platform directory as installed (`android-36`, `android-36.1`). Defaults to `android-<api>`. */
+    readonly platform?: string;
     readonly tag: string;
     readonly abi: string;
 }
@@ -145,9 +150,12 @@ export class QaapAndroidEmulatorBackend {
         if (running) {
             return { serial: running, alreadyRunning: true };
         }
-        const before = new Set((await this.serials(sdk)));
+        // Every emulator serial already listed, whatever its state (an `unauthorized` one is not "new").
+        const before = new Set([...(await this.serials(sdk)), ...(await this.allEmulatorSerials(sdk))]);
         const pid = await this.runner.spawnDetached(this.emulatorPath(sdk), [
-            '-avd', avd, '-no-window', '-no-audio', '-no-boot-anim', '-no-snapshot-save',
+            // -skip-adb-auth: a headless emulator Qaaq boots has no screen to accept the adb key, and the machine's
+            // running adb server may hold other keys (another HOME or SDK). adb only listens on localhost.
+            '-avd', avd, '-no-window', '-no-audio', '-no-boot-anim', '-no-snapshot-save', '-skip-adb-auth',
             '-prop', `qaap.owner=${token}`
         ], { env: { ANDROID_HOME: sdk, ANDROID_SDK_ROOT: sdk } });
         try {
@@ -156,6 +164,7 @@ export class QaapAndroidEmulatorBackend {
             return { serial, pid, alreadyRunning: false };
         } catch (error) {
             this.terminateProcess(pid);
+            terminateOwnedEmulatorsSync(avd, token);
             throw error;
         }
     }
@@ -315,15 +324,38 @@ export class QaapAndroidEmulatorBackend {
     }
 
     protected async waitForNewSerial(sdk: string, avd: string, before: ReadonlySet<string>, deadline: number): Promise<string> {
+        let unauthorizedSince: number | undefined;
         while (Date.now() < deadline) {
             for (const serial of await this.serials(sdk)) {
                 if (!before.has(serial) && await this.avdName(sdk, serial) === avd) {
                     return serial;
                 }
             }
+            // A new emulator stuck in `unauthorized`: the running adb server holds other keys than the ones the
+            // emulator trusts (~/.android/adbkey of another user or HOME). Waiting longer never fixes that.
+            if (await this.hasNewUnauthorizedEmulator(sdk, before)) {
+                unauthorizedSince ??= Date.now();
+                if (Date.now() - unauthorizedSince > UNAUTHORIZED_GRACE_MS) {
+                    throw new QaapDeviceError('failed', `The emulator ${avd} started but adb reports it as unauthorized: the adb server `
+                        + 'running on this machine uses other keys than ~/.android/adbkey. Restart it with `adb kill-server` and open the device again.');
+                }
+            } else {
+                unauthorizedSince = undefined;
+            }
             await delay(POLL_MS);
         }
         throw new QaapDeviceError('failed', `The emulator ${avd} did not appear in adb devices in time.`);
+    }
+
+    protected async allEmulatorSerials(sdk: string): Promise<string[]> {
+        const result = await this.runner.run(this.adbPath(sdk), ['devices'], { timeoutMs: ADB_TIMEOUT_MS });
+        return result.exitCode === 0 ? parseAdbDevices(String(result.stdout)).map(device => device.serial) : [];
+    }
+
+    protected async hasNewUnauthorizedEmulator(sdk: string, before: ReadonlySet<string>): Promise<boolean> {
+        const result = await this.runner.run(this.adbPath(sdk), ['devices'], { timeoutMs: ADB_TIMEOUT_MS });
+        return result.exitCode === 0 && parseAdbDevices(String(result.stdout))
+            .some(device => device.state === 'unauthorized' && !before.has(device.serial));
     }
 
     protected async waitForBootCompleted(sdk: string, serial: string, deadline: number): Promise<void> {
@@ -367,14 +399,14 @@ export function chooseSystemImage(sdk: string, hostArch: string): QaapAndroidSys
     const abi = hostArch === 'arm64' ? 'arm64-v8a' : 'x86_64';
     const candidates: QaapAndroidSystemImage[] = [];
     for (const platformDir of fs.readdirSync(imagesRoot)) {
-        const match = /^android-(\d+)$/.exec(platformDir);
+        const match = /^android-(\d+(?:\.\d+)?)$/.exec(platformDir);
         if (!match) {
             continue;
         }
         const platformPath = path.join(imagesRoot, platformDir);
         for (const tag of fs.readdirSync(platformPath)) {
             if (isDirectory(path.join(platformPath, tag, abi))) {
-                candidates.push({ api: Number(match[1]), tag, abi });
+                candidates.push({ api: Number(match[1]), platform: platformDir, tag, abi });
             }
         }
     }
@@ -389,7 +421,7 @@ export function renderAvdIni(avdHome: string, image: QaapAndroidSystemImage): st
         'avd.ini.encoding=UTF-8',
         `path=${path.join(avdHome, `${QAAQ_OWNED_AVD_NAME}.avd`)}`,
         `path.rel=avd/${QAAQ_OWNED_AVD_NAME}.avd`,
-        `target=android-${image.api}`,
+        `target=${image.platform ?? `android-${image.api}`}`,
         ''
     ].join('\n');
 }
@@ -399,7 +431,7 @@ export function renderAvdConfig(image: QaapAndroidSystemImage): string {
     const arch = image.abi === 'arm64-v8a' ? 'arm64' : 'x86_64';
     const playStore = image.tag === 'google_apis_playstore';
     const tagDisplay = playStore ? 'Google Play' : image.tag === 'google_apis' ? 'Google APIs' : image.tag;
-    const sysdir = `system-images/android-${image.api}/${image.tag}/${image.abi}/`;
+    const sysdir = `system-images/${image.platform ?? `android-${image.api}`}/${image.tag}/${image.abi}/`;
     const lines: [string, string][] = [
         ['AvdId', QAAQ_OWNED_AVD_NAME],
         ['avd.ini.displayname', 'Qaaq Phone'],

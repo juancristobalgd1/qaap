@@ -67,6 +67,9 @@ export class QaapUserDeviceEndpoint implements BackendApplicationContribution {
         app.get(`${base}${QAAP_USER_DEVICE_ROUTES.stream}`, (req, res) => {
             this.stream(req, res);
         });
+        app.get(`${base}${QAAP_USER_DEVICE_ROUTES.screenshotFile}`, (req, res) => {
+            void this.serveScreenshot(req, res);
+        });
         app.post(`${base}${QAAP_USER_DEVICE_ROUTES.open}`, json({ limit: BODY_LIMIT }), (req, res) => {
             this.respond(req, res, () => {
                 const body = this.body(req);
@@ -120,6 +123,20 @@ export class QaapUserDeviceEndpoint implements BackendApplicationContribution {
                 res.json(result);
             })
             .catch(error => this.fail(res, error));
+    }
+
+    /** A kept agent screenshot (the transcript's `device_screenshot` rows show it). */
+    protected async serveScreenshot(req: Request, res: Response): Promise<void> {
+        if (!this.allow(req, res)) {
+            return;
+        }
+        try {
+            const image = await this.devices.readScreenshot(queryString(req, 'id') ?? '');
+            res.writeHead(200, { 'Content-Type': image.mimeType, 'Cache-Control': 'private, max-age=86400', 'Content-Length': image.data.length });
+            res.end(image.data);
+        } catch (error) {
+            this.fail(res, error);
+        }
     }
 
     /** Multipart MJPEG-style stream of one device's frames until the client disconnects. */

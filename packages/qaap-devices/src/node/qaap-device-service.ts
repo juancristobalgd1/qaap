@@ -18,6 +18,9 @@ import { BackendApplicationContribution } from '@theia/core/lib/node';
 import { Disposable } from '@theia/core/lib/common/disposable';
 import { inject, injectable } from '@theia/core/shared/inversify';
 import { randomUUID } from 'crypto';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import { isQaapDesktopRuntime } from '@theia/qaap-adapters/lib/common/qaap-desktop-runtime';
 import { isQaapHostedEnvironment } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
 import { isQaapPublicMultiTenantRuntime } from '@theia/qaap-adapters/lib/common/qaap-backend-isolation';
@@ -29,6 +32,7 @@ import {
 } from '../common/qaap-device-parsers';
 import {
     QAAP_DEVICE_LOCAL_HOST_ID,
+    QAAP_DEVICE_SCREENSHOT_ID_PATTERN,
     QaapDevice,
     QaapDeviceCaller,
     QaapDeviceCloseRequest,
@@ -54,7 +58,7 @@ import { QaapAndroidEmulatorBackend } from './qaap-android-emulator-backend';
 import { QaapAgentDeviceCli } from './qaap-agent-device-cli';
 import { QaapDeviceLedger } from './qaap-device-ledger';
 import { QaapIosSimulatorBackend } from './qaap-ios-simulator-backend';
-import { terminateVerifiedEmulatorSync, withTimeout } from './qaap-device-process';
+import { terminateOwnedEmulatorsSync, terminateVerifiedEmulatorSync, withTimeout } from './qaap-device-process';
 
 /** Longest edge an agent gets by default (tokens); the panel always gets full size. */
 export const QAAP_AGENT_SCREENSHOT_MAX_EDGE = 1000;
@@ -65,6 +69,8 @@ const ANDROID_FRAME_INTERVAL_MS = 800;
 /** A live stream stops after this many capture failures in a row. */
 const MAX_FRAME_FAILURES = 5;
 /** The agent-device session opened after a boot. Kept small so that boot (<= 300 s) + this fits the 330 s HTTP wait. */
+/** Agent screenshots kept for the transcript. */
+const KEPT_SCREENSHOTS = 200;
 const AGENT_OPEN_TIMEOUT_MS = 280_000;
 /** Each iOS shutdown at Theia's stop, and the whole agent-device release, get this long (Theia allows about 5 s). */
 const STOP_STEP_TIMEOUT_MS = 2_000;
@@ -260,10 +266,52 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
         const image = maxEdge === undefined
             ? raw
             : await this.resizeStill(device, raw, maxEdge);
+        const screenshotId = caller.kind === 'agent' ? await this.keepScreenshot(image) : undefined;
         return {
             deviceId: device.id,
-            image: { data: image.data.toString('base64'), mimeType: image.mimeType }
+            image: { data: image.data.toString('base64'), mimeType: image.mimeType },
+            ...(screenshotId ? { screenshotId } : {})
         };
+    }
+
+    /** Directory of the kept agent screenshots. Overridable in tests. */
+    protected screenshotDirectory(): string {
+        return path.join(os.homedir(), '.qaap', 'devices', 'screenshots');
+    }
+
+    /** Keeps an agent screenshot for the transcript (newest {@link KEPT_SCREENSHOTS} only). Never fails the tool call. */
+    protected async keepScreenshot(image: { data: Buffer; mimeType: 'image/png' | 'image/jpeg' }): Promise<string | undefined> {
+        try {
+            const directory = this.screenshotDirectory();
+            await fs.promises.mkdir(directory, { recursive: true });
+            const id = randomUUID();
+            await fs.promises.writeFile(path.join(directory, `${id}${image.mimeType === 'image/png' ? '.png' : '.jpg'}`), image.data);
+            const entries = await Promise.all((await fs.promises.readdir(directory)).map(async name => ({
+                name, mtime: (await fs.promises.stat(path.join(directory, name))).mtimeMs
+            })));
+            entries.sort((a, b) => b.mtime - a.mtime);
+            await Promise.all(entries.slice(KEPT_SCREENSHOTS).map(entry => fs.promises.rm(path.join(directory, entry.name), { force: true })));
+            return id;
+        } catch (error) {
+            console.warn('[qaap] could not keep a device screenshot:', error);
+            return undefined;
+        }
+    }
+
+    /** A kept agent screenshot, for the transcript. */
+    async readScreenshot(id: string): Promise<{ data: Buffer; mimeType: 'image/png' | 'image/jpeg' }> {
+        this.requireEnabled();
+        if (!QAAP_DEVICE_SCREENSHOT_ID_PATTERN.test(id)) {
+            throw new QaapDeviceError('invalid', 'Unknown screenshot id.');
+        }
+        for (const [extension, mimeType] of [['.jpg', 'image/jpeg'], ['.png', 'image/png']] as const) {
+            try {
+                return { data: await fs.promises.readFile(path.join(this.screenshotDirectory(), `${id}${extension}`)), mimeType };
+            } catch {
+                // Try the other extension.
+            }
+        }
+        throw new QaapDeviceError('not-found', 'This screenshot is no longer kept.');
     }
 
     async close(caller: QaapDeviceCaller, request: QaapDeviceCloseRequest): Promise<QaapDeviceCloseResponse> {
@@ -336,8 +384,12 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
         // 1. Synchronous signals first, nothing awaited before them (the process may exit at the first await):
         //    emulators Qaaq started, and the agent-device daemon (which also ends its sessions and iOS runner).
         for (const [key, info] of booted) {
-            if (key.startsWith('android:') && info.pid !== undefined) {
-                terminateVerifiedEmulatorSync(info.pid);
+            if (key.startsWith('android:')) {
+                if (info.pid !== undefined) {
+                    terminateVerifiedEmulatorSync(info.pid);
+                }
+                // qemu runs in its own session: also match it by AVD and this instance's owner token.
+                terminateOwnedEmulatorsSync(key.slice('android:'.length), this.instanceToken);
             }
         }
         this.cli.shutdownDaemonSync();

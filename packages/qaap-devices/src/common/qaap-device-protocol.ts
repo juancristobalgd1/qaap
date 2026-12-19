@@ -142,6 +142,19 @@ export interface QaapDeviceImage {
 export interface QaapDeviceScreenshotResponse {
     readonly deviceId: string;
     readonly image: QaapDeviceImage;
+    /**
+     * Agent screenshots are kept (newest 200) so the transcript can show them for every harness: the id travels in
+     * the tool's text result, and the panel endpoint serves the image at {@link qaapDeviceScreenshotUrl}.
+     */
+    readonly screenshotId?: string;
+}
+
+/** Shape of a kept screenshot id (a UUID). */
+export const QAAP_DEVICE_SCREENSHOT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** Same-origin URL of a kept agent screenshot (served by the user device endpoint). */
+export function qaapDeviceScreenshotUrl(screenshotId: string): string {
+    return `${QAAP_USER_DEVICE_API_PATH}${QAAP_USER_DEVICE_ROUTES.screenshotFile}?id=${encodeURIComponent(screenshotId)}`;
 }
 
 export interface QaapDeviceCloseRequest {
@@ -219,12 +232,19 @@ export const QAAP_USER_DEVICE_ROUTES = Object.freeze({
     input: '/input',
     screenshot: '/screenshot',
     stream: '/stream',
+    screenshotFile: '/screenshots',
 });
 
 export interface QaapDeviceConfigResponse {
     readonly enabled: boolean;
     readonly platforms: readonly QaapDevicePlatformStatus[];
 }
+
+/**
+ * DOM event (on `window`) that asks the Device panel to open: the transcript's device rows fire it, so a lower layer
+ * can open the panel without a DI dependency. Desktop Work Hub: right panel; narrow viewport: full screen.
+ */
+export const QAAP_DEVICE_OPEN_PANEL_EVENT = 'qaap-devices:open-panel';
 
 /** Conversation id used by the panel when the user opens a device by hand. */
 export const QAAP_DEVICE_PANEL_CONVERSATION_ID = 'qaaq-device-panel';

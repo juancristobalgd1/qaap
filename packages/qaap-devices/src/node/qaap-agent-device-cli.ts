@@ -136,7 +136,9 @@ export class QaapAgentDeviceCli {
     buildCommand(device: QaapDevice): string {
         const bin = this.requireBin();
         const node = this.nodeCommand();
-        const assignments = Object.entries(this.minimalEnvironment(node.electron)).map(([key, value]) => `${key}=${shellQuote(value)}`);
+        // Only what the agent's own shell lacks: the AGENT_DEVICE_* state (and ELECTRON_RUN_AS_NODE). Its PATH/HOME stay its own.
+        const variables = { ...(node.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}), ...this.environment() };
+        const assignments = Object.entries(variables).map(([key, value]) => `${key}=${shellQuote(value)}`);
         return [
             'cd',
             shellQuote(this.workspaceDirectory()),
