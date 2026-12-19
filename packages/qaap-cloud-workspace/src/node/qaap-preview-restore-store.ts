@@ -7,6 +7,7 @@ import { injectable } from '@theia/core/shared/inversify';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { isQaapDesktopRuntime } from '@theia/qaap-adapters/lib/common/qaap-desktop-runtime';
 
 /** File name of the restore store; it sits next to the preview registry file. */
 export const QAAP_PREVIEW_RESTORE_FILE_NAME = 'preview-restore.json';
@@ -14,8 +15,36 @@ const STORE_FILE_MODE = 0o600;
 const STORE_DIR_MODE = 0o700;
 
 /**
+ * Restore is on for the desktop app (the backend runs inside Electron) and off on hosted servers. `QAAP_PREVIEW_RESTORE=1`
+ * forces it on, `QAAP_PREVIEW_RESTORE=0` forces it off. A tenant backend or a hosted cloud server is always off: the
+ * veto wins over both the flag and the desktop runtime.
+ */
+export function resolveQaapPreviewRestoreEnabled(
+    env: NodeJS.ProcessEnv = process.env,
+    electron: boolean = isElectronBackend(),
+): boolean {
+    if (env.QAAP_TENANT_BACKEND_MODE?.trim() === '1' || env.QAAP_CLOUD_MODE?.trim().toLowerCase() === 'hosted') {
+        return false;
+    }
+    const flag = env.QAAP_PREVIEW_RESTORE?.trim();
+    if (flag === '0') {
+        return false;
+    }
+    if (flag === '1') {
+        return true;
+    }
+    return electron;
+}
+
+/** True when this backend is the desktop app's: `QAAP_DESKTOP` (set by the packaged app) or Electron running it. */
+export function isElectronBackend(): boolean {
+    return isQaapDesktopRuntime() || 'electron' in process.versions || process.env.ELECTRON_RUN_AS_NODE === '1';
+}
+
+/**
  * The exact launch a supervised dev server was started with, so the desktop app can start it again
- * after a restart on the same port and under the same preview identity.
+ * after a restart on the same port and under the same preview identity. Deliberately holds no environment:
+ * app env may carry secrets, so a child started with extra env is never stored.
  */
 export interface QaapPreviewRestoreEntry {
     readonly previewId: string;
@@ -28,7 +57,6 @@ export interface QaapPreviewRestoreEntry {
     /** argv as spawned, with `{{PORT}}` already replaced by the port. */
     readonly command: string;
     readonly args: readonly string[];
-    readonly extraEnv?: Readonly<Record<string, string>>;
     readonly savedAt: number;
 }
 
@@ -147,13 +175,7 @@ function isQaapPreviewRestoreEntry(value: unknown): value is QaapPreviewRestoreE
         || typeof candidate.savedAt !== 'number' || !Number.isFinite(candidate.savedAt)) {
         return false;
     }
-    if (candidate.extraEnv !== undefined) {
-        const env = candidate.extraEnv as unknown;
-        if (!env || typeof env !== 'object' || Array.isArray(env)
-            || !Object.values(env as Record<string, unknown>).every(item => typeof item === 'string')) {
-            return false;
-        }
-    }
+    // An `extraEnv` written by an older build is ignored: it is never restored.
     return true;
 }
 
@@ -166,7 +188,6 @@ function copyEntry(entry: QaapPreviewRestoreEntry): QaapPreviewRestoreEntry {
         cwd: entry.cwd,
         command: entry.command,
         args: [...entry.args],
-        ...(entry.extraEnv ? { extraEnv: { ...entry.extraEnv } } : {}),
         savedAt: entry.savedAt,
     };
 }

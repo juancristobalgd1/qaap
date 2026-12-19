@@ -8,7 +8,7 @@ import { FileUri } from '@theia/core/lib/common/file-uri';
 import type { QaapAgentPreviewState } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
 import type { QaapDevPreviewProbeResponse } from '@theia/qaap-shared-core/lib/common/qaap-dev-preview';
 import type { QaapAgentConversationDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
-import { fetchQaapCurrentDevPreviewOutcome } from '@theia/qaap-shared-core/lib/browser/qaap-dev-preview-client';
+import { fetchQaapCurrentDevPreviewOutcome, type QaapCurrentDevPreviewOutcome } from '@theia/qaap-shared-core/lib/browser/qaap-dev-preview-client';
 import type { MobilePreviewToolCardCallbacks } from './mobile-preview-tool-card';
 
 /** Class of the preview tool card root; kept literal so this module never imports the card module at runtime. */
@@ -59,7 +59,7 @@ export async function syncMobilePreviewToolCardLiveState(
         if (live === 'unknown') {
             return;
         }
-        applyMobilePreviewLiveState(card, state, callbacks, live);
+        applyMobilePreviewToolCardLiveState(card, state, live, callbacks);
         if (live !== 'starting' || !poll || polls >= MOBILE_PREVIEW_LIVE_MAX_POLLS) {
             return;
         }
@@ -89,26 +89,103 @@ export function mapQaapCurrentDevPreviewToLiveState(
     return outcome.claim.ready ? 'live' : 'starting';
 }
 
+/** How long a resolved conversation preview state is reused before the backend is asked again. */
+export const QAAP_CONVERSATION_PREVIEW_LIVE_TTL_MS = 2000;
+/** Most conversations whose preview state is remembered; the oldest entry is dropped first. */
+export const QAAP_CONVERSATION_PREVIEW_LIVE_CACHE_MAX = 50;
+
+/** Seams of {@link createQaapConversationPreviewLiveResolver}. The defaults read the wall clock and ask the IDE backend. */
+export interface QaapConversationPreviewLiveOptions {
+    readonly now?: () => number;
+    readonly fetchOutcome?: (projectCandidates: Array<string | undefined>, conversationId: string) => Promise<QaapCurrentDevPreviewOutcome>;
+}
+
+interface QaapConversationPreviewLiveEntry {
+    /** The last answer that was not `unknown`, at any age. Read by {@link peekQaapConversationPreviewLiveState}. */
+    lastKnown?: MobilePreviewLiveState;
+    /** The last resolved answer (any state) and when it resolved, for the TTL. */
+    resolved?: { readonly state: MobilePreviewLiveState; readonly at: number };
+    /** The check in progress, shared by every card of the conversation that asks while it runs. */
+    inFlight?: Promise<MobilePreviewLiveState>;
+}
+
+/** Module-level cache keyed by conversation id, bounded by {@link QAAP_CONVERSATION_PREVIEW_LIVE_CACHE_MAX}. */
+const conversationPreviewLiveEntries = new Map<string, QaapConversationPreviewLiveEntry>();
+
+function conversationPreviewLiveEntry(conversationId: string): QaapConversationPreviewLiveEntry {
+    let entry = conversationPreviewLiveEntries.get(conversationId);
+    if (!entry) {
+        if (conversationPreviewLiveEntries.size >= QAAP_CONVERSATION_PREVIEW_LIVE_CACHE_MAX) {
+            const oldest = conversationPreviewLiveEntries.keys().next();
+            if (!oldest.done) {
+                conversationPreviewLiveEntries.delete(oldest.value);
+            }
+        }
+        entry = {};
+        conversationPreviewLiveEntries.set(conversationId, entry);
+    }
+    return entry;
+}
+
 /**
  * Builds the live-state resolver of one conversation: its claim is looked up under the conversation's
  * working directory (as a file URI, the form the backend canonicalises). A conversation without a
  * working directory cannot be checked, so it resolves to `unknown`.
+ *
+ * Every card of a conversation shares one check: a call while a check runs gets the same promise, and a
+ * resolved state is reused for {@link QAAP_CONVERSATION_PREVIEW_LIVE_TTL_MS}, so a re-rendered transcript
+ * does not ask the backend again for each card.
  */
 export function createQaapConversationPreviewLiveResolver(
     conv: Pick<QaapAgentConversationDTO, 'id' | 'cwd'>,
+    options: QaapConversationPreviewLiveOptions = {},
 ): () => Promise<MobilePreviewLiveState> {
-    return async () => {
+    const now = options.now ?? (() => Date.now());
+    const fetchOutcome = options.fetchOutcome ?? fetchQaapCurrentDevPreviewOutcome;
+    return () => {
         const cwd = conv.cwd?.trim();
         if (!cwd) {
-            return 'unknown';
+            return Promise.resolve('unknown');
         }
-        try {
-            const outcome = await fetchQaapCurrentDevPreviewOutcome([FileUri.create(cwd).toString()], conv.id);
-            return mapQaapCurrentDevPreviewToLiveState(outcome);
-        } catch {
-            return 'unknown';
+        const entry = conversationPreviewLiveEntry(conv.id);
+        if (entry.inFlight) {
+            return entry.inFlight;
         }
+        if (entry.resolved && now() - entry.resolved.at < QAAP_CONVERSATION_PREVIEW_LIVE_TTL_MS) {
+            return Promise.resolve(entry.resolved.state);
+        }
+        const check = checkQaapConversationPreviewLive(cwd, conv.id, fetchOutcome).then(state => {
+            entry.resolved = { state, at: now() };
+            if (state !== 'unknown') {
+                entry.lastKnown = state;
+            }
+            return state;
+        }).finally(() => {
+            entry.inFlight = undefined;
+        });
+        entry.inFlight = check;
+        return check;
     };
+}
+
+/**
+ * The last known live state of a conversation's preview (any age), or undefined when none was ever resolved
+ * (or the cache has dropped the conversation). Lets a recreated card show the state it had without a flicker.
+ */
+export function peekQaapConversationPreviewLiveState(conversationId: string): MobilePreviewLiveState | undefined {
+    return conversationPreviewLiveEntries.get(conversationId)?.lastKnown;
+}
+
+async function checkQaapConversationPreviewLive(
+    cwd: string,
+    conversationId: string,
+    fetchOutcome: NonNullable<QaapConversationPreviewLiveOptions['fetchOutcome']>,
+): Promise<MobilePreviewLiveState> {
+    try {
+        return mapQaapCurrentDevPreviewToLiveState(await fetchOutcome([FileUri.create(cwd).toString()], conversationId));
+    } catch {
+        return 'unknown';
+    }
 }
 
 async function readLiveState(resolve: () => Promise<MobilePreviewLiveState>): Promise<MobilePreviewLiveState> {
@@ -138,12 +215,19 @@ function waitFor(scheduler: MobilePreviewToolCardScheduler, ms: number): Promise
     });
 }
 
-function applyMobilePreviewLiveState(
+/**
+ * Renders a card for a known live state, synchronously: no check, no polling. Used at creation to show the last
+ * known state of a conversation's preview before the first check lands. `unknown` is a no-op.
+ */
+export function applyMobilePreviewToolCardLiveState(
     card: HTMLElement,
     state: QaapAgentPreviewState,
+    live: MobilePreviewLiveState,
     callbacks: MobilePreviewToolCardCallbacks,
-    live: Exclude<MobilePreviewLiveState, 'unknown'>,
 ): void {
+    if (live === 'unknown') {
+        return;
+    }
     const header = card.querySelector<HTMLElement>(`.${CARD_CLASS}-header`);
     const icon = card.querySelector<HTMLElement>(`.${CARD_CLASS}-icon`);
     const title = card.querySelector<HTMLElement>(`.${CARD_CLASS}-title`);

@@ -52,7 +52,12 @@ import { createMobileStoppedTurnLineElement } from './mobile-stopped-turn-line';
 import { createMobileTurnClosingReportElement, parseMobileTurnClosingReport } from './mobile-turn-closing-report';
 import { MOBILE_TURN_RESULT_CLASS } from './mobile-turn-result-footer';
 import { createMobilePreviewToolCardElement, findLatestPreviewToolResultInSegments, type MobilePreviewToolCardCallbacks } from './mobile-preview-tool-card';
-import { createQaapConversationPreviewLiveResolver, syncMobilePreviewToolCardLiveState } from './mobile-preview-tool-card-live';
+import {
+    applyMobilePreviewToolCardLiveState,
+    createQaapConversationPreviewLiveResolver,
+    peekQaapConversationPreviewLiveState,
+    syncMobilePreviewToolCardLiveState,
+} from './mobile-preview-tool-card-live';
 import { findQaapClosingReport } from '@theia/qaap-shared-core/lib/common/qaap-transcript-trace-model';
 import { syncTranscriptDelegationTurnCardForSegments } from './qaap-transcript-delegation-ui';
 
@@ -222,6 +227,11 @@ export function createTranscriptAgentSegmentsRowExtracted(ctx: MobileProjectsTra
             };
             const previewCard = createMobilePreviewToolCardElement(previewToolResult.state, previewCallbacks);
             body.append(previewCard);
+            // A recreated row shows the conversation's last known stopped/starting state at once, not "Preview live" for a moment.
+            const lastKnownLive = conv ? peekQaapConversationPreviewLiveState(conv.id) : undefined;
+            if (previewToolResult.state.status === 'ready' && (lastKnownLive === 'stopped' || lastKnownLive === 'starting')) {
+                applyMobilePreviewToolCardLiveState(previewCard, previewToolResult.state, lastKnownLive, previewCallbacks);
+            }
             // Only the conversation's newest agent message polls; older cards get one check.
             const isLatestTurn = !conv || !options?.message || options.message.id === ctx.resolveLastAgentMessage(conv)?.id;
             void syncMobilePreviewToolCardLiveState(previewCard, previewToolResult.state, previewCallbacks, { poll: isLatestTurn });

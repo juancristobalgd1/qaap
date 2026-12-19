@@ -61,14 +61,23 @@ describe('QaapPreviewRestoreStore', () => {
 
     it('round-trips entries, creating the directory, and replaces by previewId', () => {
         store.save(entry('p1', 4100));
-        store.save({ ...entry('p2', 4200), extraEnv: { FOO: 'bar' } });
+        store.save(entry('p2', 4200));
         store.save(entry('p1', 4300));
 
         const loaded = store.load();
         expect(loaded.map(candidate => candidate.previewId).sort()).to.deep.equal(['p1', 'p2']);
         expect(store.get('p1')?.port).to.equal(4300);
-        expect(store.get('p2')?.extraEnv).to.deep.equal({ FOO: 'bar' });
         expect(store.get('p2')?.args).to.deep.equal(['run', 'dev']);
+    });
+
+    it('ignores an extraEnv written by an older build: it is never read back', () => {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, JSON.stringify({ version: 1, entries: [{ ...entry('legacy'), extraEnv: { TOKEN: 'secret' } }] }));
+
+        const loaded = store.load();
+
+        expect(loaded.map(candidate => candidate.previewId)).to.deep.equal(['legacy']);
+        expect(loaded[0]).to.not.have.property('extraEnv');
     });
 
     it('writes the file owner-only', function (): void {
@@ -99,7 +108,6 @@ describe('QaapPreviewRestoreStore', () => {
                 entry('good'),
                 { ...entry('bad-port'), port: 0 },
                 { ...entry('bad-args'), args: ['ok', 3] },
-                { ...entry('bad-env'), extraEnv: { FOO: 1 } },
                 'not-an-entry',
             ],
         }));

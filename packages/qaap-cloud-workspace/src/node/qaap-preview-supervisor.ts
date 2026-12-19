@@ -20,7 +20,7 @@ import {
     type QaapPreviewProcessStatus,
 } from '../common/qaap-preview-supervisor-types';
 import { QaapTenantSpawnService } from './qaap-tenant-spawn-service';
-import { QaapPreviewRestoreStore } from './qaap-preview-restore-store';
+import { QaapPreviewRestoreStore, resolveQaapPreviewRestoreEnabled } from './qaap-preview-restore-store';
 import { childProcessEnv } from './qaap-child-process-env';
 import { QaapDesktopTaskSandbox } from './qaap-desktop-task-sandbox';
 import { stripAnsiEscapes } from '@theia/qaap-shared-core/lib/common/qaap-transcript-content-display';
@@ -102,6 +102,11 @@ export interface QaapPreviewSupervisorStartOptions {
     readonly detached?: boolean;
     /** Extra app environment (already validated: no `QAAP_*`, no reserved or secret-looking names). */
     readonly extraEnv?: Readonly<Record<string, string>>;
+    /**
+     * Set by the restore service when it starts a stored preview again: the restore entry keeps this original save
+     * time instead of the restart's, so a restore never renews the 24 h restore window. Defaults to now.
+     */
+    readonly restoredSavedAt?: number;
 }
 
 /**
@@ -600,8 +605,18 @@ export class QaapPreviewSupervisor implements BackendApplicationContribution {
     }
 
     /**
+     * Whether launch plans are persisted for a restart (see {@link resolveQaapPreviewRestoreEnabled}). Protected so
+     * tests can decide it without the process environment.
+     */
+    protected isRestoreEnabled(): boolean {
+        return resolveQaapPreviewRestoreEnabled();
+    }
+
+    /**
      * Writes the restore entry for a child that just spawned under a preview identity. Only the plan that the
      * supervisor was asked to run is stored (not the desktop-sandbox wrapper), so a restore re-applies the wrapper.
+     * Nothing is written when restore is off. A child started with extra env is never stored (the env may carry
+     * secrets), and any older entry for its preview is dropped.
      */
     protected rememberLaunch(
         key: string,
@@ -611,10 +626,14 @@ export class QaapPreviewSupervisor implements BackendApplicationContribution {
         plan: QaapPreviewSupervisorLaunch | undefined,
         options: QaapPreviewSupervisorStartOptions,
     ): void {
-        if (!this.restoreStore || !identity?.previewId || !identity.ownerLogin || !plan) {
+        if (!this.restoreStore || !identity?.previewId || !identity.ownerLogin || !plan || !this.isRestoreEnabled()) {
             return;
         }
         try {
+            if (options.extraEnv && Object.keys(options.extraEnv).length > 0) {
+                this.restoreStore.remove(identity.previewId);
+                return;
+            }
             this.restoreStore.save({
                 previewId: identity.previewId,
                 ownerLogin: identity.ownerLogin,
@@ -623,8 +642,7 @@ export class QaapPreviewSupervisor implements BackendApplicationContribution {
                 cwd,
                 command: plan.command,
                 args: plan.args.map(arg => arg.replaceAll('{{PORT}}', String(port))),
-                ...(options.extraEnv ? { extraEnv: { ...options.extraEnv } } : {}),
-                savedAt: Date.now(),
+                savedAt: options.restoredSavedAt ?? Date.now(),
             });
         } catch (error) {
             console.warn(`[qaap-preview] could not record the restore plan for ${key}:`, error);

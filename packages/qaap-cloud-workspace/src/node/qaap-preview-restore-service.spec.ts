@@ -12,6 +12,7 @@ import type { QaapDevPreviewRecord } from '@theia/qaap-shared-core/lib/node/qaap
 import {
     QAAP_PREVIEW_RESTORE_MAX_PREVIEWS,
     QAAP_PREVIEW_RESTORE_WINDOW_MS,
+    QaapPreviewRestoreService,
     resolveQaapPreviewRestoreEnabled,
     resolveQaapPreviewRestoreLaunch,
     selectQaapPreviewRestoreCandidates,
@@ -52,6 +53,17 @@ describe('resolveQaapPreviewRestoreEnabled', () => {
         expect(resolveQaapPreviewRestoreEnabled({ QAAP_PREVIEW_RESTORE: '1' } as NodeJS.ProcessEnv, false)).to.equal(true);
         expect(resolveQaapPreviewRestoreEnabled({ QAAP_PREVIEW_RESTORE: '0' } as NodeJS.ProcessEnv, true)).to.equal(false);
     });
+
+    it('vetoes restore for a tenant backend and for hosted cloud mode, whatever the flag or desktop runtime says', () => {
+        expect(resolveQaapPreviewRestoreEnabled({ QAAP_TENANT_BACKEND_MODE: '1', QAAP_PREVIEW_RESTORE: '1' } as NodeJS.ProcessEnv, true)).to.equal(false);
+        expect(resolveQaapPreviewRestoreEnabled({ QAAP_TENANT_BACKEND_MODE: '1' } as NodeJS.ProcessEnv, true)).to.equal(false);
+        expect(resolveQaapPreviewRestoreEnabled({ QAAP_CLOUD_MODE: 'hosted', QAAP_PREVIEW_RESTORE: '1' } as NodeJS.ProcessEnv, false)).to.equal(false);
+        expect(resolveQaapPreviewRestoreEnabled({ QAAP_CLOUD_MODE: 'Hosted' } as NodeJS.ProcessEnv, true)).to.equal(false);
+    });
+
+    it('keeps the veto narrow: other tenant or cloud values do not disable restore', () => {
+        expect(resolveQaapPreviewRestoreEnabled({ QAAP_TENANT_BACKEND_MODE: '0', QAAP_CLOUD_MODE: 'docker' } as NodeJS.ProcessEnv, true)).to.equal(true);
+    });
 });
 
 describe('selectQaapPreviewRestoreCandidates', () => {
@@ -84,6 +96,15 @@ describe('selectQaapPreviewRestoreCandidates', () => {
         });
 
         expect(selected.map(record => record.previewId)).to.deep.equal(['kept']);
+    });
+
+    it('excludes headless visual captures (visual-<conversation>) and keeps other processes', () => {
+        const capture = processRecord('capture', { processId: 'visual-conv-1' });
+        const visualizer = processRecord('visualizer', { processId: 'visualizer-1' });
+
+        const selected = selectQaapPreviewRestoreCandidates([capture, visualizer], options);
+
+        expect(selected.map(record => record.previewId)).to.deep.equal(['visualizer']);
     });
 
     it('caps the selection at the maximum, keeping the newest', () => {
@@ -119,7 +140,6 @@ describe('resolveQaapPreviewRestoreLaunch', () => {
             cwd: dir,
             command: 'python3',
             args: ['-m', 'http.server', '{{PORT}}'],
-            extraEnv: { MODE: 'dev' },
             savedAt: NOW,
             ...overrides,
         };
@@ -133,7 +153,6 @@ describe('resolveQaapPreviewRestoreLaunch', () => {
             cwd: dir,
             command: 'python3',
             args: ['-m', 'http.server', '4123'],
-            extraEnv: { MODE: 'dev' },
         });
     });
 
@@ -206,5 +225,171 @@ describe('QaapPreviewSupervisor restore store hooks', () => {
         supervisor.onStop();
 
         expect(removed).to.deep.equal(['p1']);
+    });
+});
+
+describe('QaapPreviewRestoreService.restoreAll', () => {
+    const STORED_SAVED_AT = NOW - 2 * 60 * 60_000;
+    let dir: string;
+
+    beforeEach(() => {
+        dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-restore-service-'));
+    });
+
+    afterEach(() => {
+        sinon.restore();
+        fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    /** Restore service with the socket and liveness seams replaced; the scheduled port checks are collected, not run. */
+    class TestRestoreService extends QaapPreviewRestoreService {
+        readonly timers: Array<() => void> = [];
+        acceptsPort = false;
+        protected override livenessOf(): 'dead' {
+            return 'dead';
+        }
+        protected override isPortFree(): Promise<boolean> {
+            return Promise.resolve(true);
+        }
+        protected override probeAccepts(): Promise<boolean> {
+            return Promise.resolve(this.acceptsPort);
+        }
+        protected override scheduleTimer(callback: () => void): void {
+            this.timers.push(callback);
+        }
+    }
+
+    function storedEntry(overrides: Partial<QaapPreviewRestoreEntry> = {}): QaapPreviewRestoreEntry {
+        return {
+            previewId: 'p1',
+            ownerLogin: 'alice',
+            root: dir,
+            port: 4100,
+            cwd: dir,
+            command: 'npm',
+            args: ['run', 'dev'],
+            savedAt: STORED_SAVED_AT,
+            ...overrides,
+        };
+    }
+
+    function harness(options: { stored?: QaapPreviewRestoreEntry; attach?: boolean; noPid?: boolean; record?: Partial<QaapDevPreviewRecord> } = {}): {
+        service: TestRestoreService;
+        start: sinon.SinonStub;
+        stop: sinon.SinonStub;
+        describe: sinon.SinonStub;
+        attachProcess: sinon.SinonStub;
+        touchPreview: sinon.SinonSpy;
+    } {
+        const record = processRecord('p1', { root: dir, port: 4100, touchedAt: NOW - 60_000, ...options.record });
+        const attachProcess = sinon.stub().returns(options.attach ?? true);
+        const touchPreview = sinon.spy();
+        const start = sinon.stub().resolves('starting');
+        const describeStub = sinon.stub();
+        describeStub.onFirstCall().returns({ processId: options.noPid ? undefined : 4242, status: 'starting' });
+        describeStub.returns({ processId: options.noPid ? undefined : 4242, status: 'running' });
+        const stop = sinon.stub().returns(true);
+        const store = { load: () => (options.stored ? [options.stored] : []), prune: () => 0 };
+        const service = new TestRestoreService();
+        Object.assign(service, {
+            registry: { records: () => [record], attachProcess, touchPreview },
+            supervisor: { start, describe: describeStub, stop },
+            store,
+        });
+        return { service, start, stop, describe: describeStub, attachProcess, touchPreview };
+    }
+
+    const flush = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
+
+    it('restarts with the stored save time, never renews the record, and checks the port later', async () => {
+        const { service, start, touchPreview, attachProcess } = harness({ stored: storedEntry() });
+
+        await service.restoreAll(NOW);
+
+        expect(start.calledOnce).to.equal(true);
+        expect(start.firstCall.args[4]).to.deep.include({ autoRestart: 'never', detached: true, restoredSavedAt: STORED_SAVED_AT });
+        expect(start.firstCall.args[4]).to.not.have.property('extraEnv');
+        expect(attachProcess.calledWith('p1', 'alice', 4242)).to.equal(true);
+        expect(touchPreview.called).to.equal(false);
+        expect(service.timers.length).to.equal(1);
+    });
+
+    it('measures the window from the stored save time, not the renewed record touch: an expired plan is not restored', async () => {
+        // The record was renewed a minute ago by the previous restore's attach, but its plan was saved 25 h ago.
+        const { service, start } = harness({ stored: storedEntry({ savedAt: NOW - 25 * 60 * 60_000 }) });
+
+        await service.restoreAll(NOW);
+
+        expect(start.called).to.equal(false);
+    });
+
+    it('stops a restored child that never listens on its port when the check runs', async () => {
+        const { service, stop } = harness({ stored: storedEntry() });
+        await service.restoreAll(NOW);
+
+        service.timers[0]();
+        await flush();
+
+        expect(stop.calledOnceWith('p1')).to.equal(true);
+    });
+
+    it('keeps a restored child that listens on its port', async () => {
+        const { service, stop } = harness({ stored: storedEntry() });
+        service.acceptsPort = true;
+        await service.restoreAll(NOW);
+
+        service.timers[0]();
+        await flush();
+
+        expect(stop.called).to.equal(false);
+    });
+
+    it('leaves alone a child that exited before the port check', async () => {
+        const { service, stop, describe } = harness({ stored: storedEntry() });
+        await service.restoreAll(NOW);
+        describe.returns({ processId: 4242, status: 'exited' });
+
+        service.timers[0]();
+        await flush();
+
+        expect(stop.called).to.equal(false);
+    });
+
+    it('stops the child and skips the record when the registry no longer holds it', async () => {
+        const { service, stop, attachProcess } = harness({ stored: storedEntry(), attach: false });
+
+        await service.restoreAll(NOW);
+
+        expect(attachProcess.calledOnce).to.equal(true);
+        expect(stop.calledOnceWith('p1')).to.equal(true);
+        expect(service.timers.length).to.equal(0);
+    });
+
+    it('stops the child when the supervisor reports no process id', async () => {
+        const { service, stop, attachProcess } = harness({ stored: storedEntry(), noPid: true });
+
+        await service.restoreAll(NOW);
+
+        expect(stop.calledOnceWith('p1')).to.equal(true);
+        expect(attachProcess.called).to.equal(false);
+        expect(service.timers.length).to.equal(0);
+    });
+
+    it('falls back to the record touch time for the save time when there is no stored entry', async () => {
+        fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ scripts: { dev: 'vite' } }));
+        const touchedAt = NOW - 60_000;
+        const { service, start } = harness({ record: { touchedAt } });
+
+        await service.restoreAll(NOW);
+
+        expect(start.firstCall.args[4]).to.deep.include({ restoredSavedAt: touchedAt });
+    });
+
+    it('never restores a headless visual capture', async () => {
+        const { service, start } = harness({ stored: storedEntry(), record: { processId: 'visual-conv-1' } });
+
+        await service.restoreAll(NOW);
+
+        expect(start.called).to.equal(false);
     });
 });

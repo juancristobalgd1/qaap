@@ -6,45 +6,27 @@
 import { inject, injectable } from '@theia/core/shared/inversify';
 import { BackendApplicationContribution } from '@theia/core/lib/node';
 import * as fs from 'fs';
-import { isQaapDesktopRuntime } from '@theia/qaap-adapters/lib/common/qaap-desktop-runtime';
 import * as net from 'net';
 import { isQaapProcessPreviewIdentity } from '@theia/qaap-shared-core/lib/common/qaap-preview-identity';
 import { materializeQaapPreviewLaunchPlan, QAAP_PREVIEW_PORT_PLACEHOLDER } from '@theia/qaap-shared-core/lib/common/qaap-preview-launch-plan';
 import { QaapDevPreviewPortRegistry, type QaapDevPreviewRecord } from '@theia/qaap-shared-core/lib/node/qaap-dev-preview-port-registry';
 import { probeQaapPreviewPidLiveness, type QaapPreviewPidLiveness } from '@theia/qaap-shared-core/lib/node/qaap-dev-preview-process-liveness';
 import { resolveHeadlessCaptureAppTarget, type QaapHeadlessCaptureAppTarget } from './qaap-headless-visual-capture';
-import { QaapPreviewRestoreStore, type QaapPreviewRestoreEntry } from './qaap-preview-restore-store';
+import { QaapPreviewRestoreStore, resolveQaapPreviewRestoreEnabled, type QaapPreviewRestoreEntry } from './qaap-preview-restore-store';
 import { QaapPreviewSupervisor, resolveQaapPreviewDevScriptCommand } from './qaap-preview-supervisor';
+
+export { isElectronBackend, resolveQaapPreviewRestoreEnabled } from './qaap-preview-restore-store';
 
 const LOG_PREFIX = '[qaap-preview-restore]';
 /** Only previews touched this recently are brought back. */
 export const QAAP_PREVIEW_RESTORE_WINDOW_MS = 24 * 60 * 60_000;
 /** Most previews restored at one start. */
 export const QAAP_PREVIEW_RESTORE_MAX_PREVIEWS = 4;
+/** A restored dev server that has not answered on its port by then is stopped: its guessed command bound elsewhere. */
+export const QAAP_PREVIEW_RESTORE_PORT_CHECK_MS = 90_000;
 const PORT_PROBE_TIMEOUT_MS = 500;
-
-/**
- * Restore is on for the desktop app (the backend runs inside Electron) and off on hosted servers. `QAAP_PREVIEW_RESTORE=1`
- * forces it on, `QAAP_PREVIEW_RESTORE=0` forces it off.
- */
-export function resolveQaapPreviewRestoreEnabled(
-    env: NodeJS.ProcessEnv = process.env,
-    electron: boolean = isElectronBackend(),
-): boolean {
-    const flag = env.QAAP_PREVIEW_RESTORE?.trim();
-    if (flag === '0') {
-        return false;
-    }
-    if (flag === '1') {
-        return true;
-    }
-    return electron;
-}
-
-/** True when this backend is the desktop app's: `QAAP_DESKTOP` (set by the packaged app) or Electron running it. */
-export function isElectronBackend(): boolean {
-    return isQaapDesktopRuntime() || 'electron' in process.versions || process.env.ELECTRON_RUN_AS_NODE === '1';
-}
+/** Record process-id prefix of headless visual captures (`visual-<conversationId>`): never restored. */
+const VISUAL_CAPTURE_PROCESS_PREFIX = 'visual-';
 
 /**
  * The port of the IDE listener. Mirrors `getQaapBackendListenPort` in `qaap-dev-preview-endpoint.ts` (not exported there):
@@ -79,6 +61,7 @@ export function selectQaapPreviewRestoreCandidates(
     return records
         .filter(record => isQaapProcessPreviewIdentity(record)
             && !record.adopted
+            && !record.processId.startsWith(VISUAL_CAPTURE_PROCESS_PREFIX)
             && record.port !== options.idePort
             && options.now - record.touchedAt <= windowMs
             && options.livenessOf(record) !== 'alive')
@@ -90,7 +73,7 @@ export function selectQaapPreviewRestoreCandidates(
 export type QaapPreviewRestoreDetector = (root: string) => QaapHeadlessCaptureAppTarget | undefined;
 
 export type QaapPreviewRestoreLaunch =
-    | { readonly ok: true; readonly cwd: string; readonly command: string; readonly args: readonly string[]; readonly extraEnv?: Readonly<Record<string, string>> }
+    | { readonly ok: true; readonly cwd: string; readonly command: string; readonly args: readonly string[] }
     | { readonly ok: false; readonly reason: string };
 
 /**
@@ -115,7 +98,7 @@ export function resolveQaapPreviewRestoreLaunch(
             return { ok: false, reason: 'the stored working directory no longer exists' };
         }
         const argv = materializeArgv({ command: stored.command, args: [...stored.args] }, record.port);
-        return { ok: true, cwd: stored.cwd, command: argv.command, args: [...argv.args], ...(stored.extraEnv ? { extraEnv: stored.extraEnv } : {}) };
+        return { ok: true, cwd: stored.cwd, command: argv.command, args: [...argv.args] };
     }
     const target = detect(record.root);
     if (!target || target.kind === 'static') {
@@ -182,9 +165,18 @@ export class QaapPreviewRestoreService implements BackendApplicationContribution
         const records = this.registry.records();
         const live = new Set(records.map(record => record.previewId));
         const cutoff = now - QAAP_PREVIEW_RESTORE_WINDOW_MS;
+        // Entries of expired or released previews go; the window is measured from the stored `savedAt`
+        // (kept across restores), not from the registry's `touchedAt`, which every attach renews.
+        const expired = new Set(this.store.load().filter(entry => entry.savedAt < cutoff).map(entry => entry.previewId));
         this.store.prune(entry => live.has(entry.previewId) && entry.savedAt >= cutoff);
         const stored = new Map(this.store.load().map(entry => [entry.previewId, entry] as const));
-        const candidates = selectQaapPreviewRestoreCandidates(records, {
+        const windowed = records
+            .filter(record => !expired.has(record.previewId))
+            .map(record => {
+                const entry = stored.get(record.previewId);
+                return entry ? { ...record, touchedAt: entry.savedAt } : record;
+            });
+        const candidates = selectQaapPreviewRestoreCandidates(windowed, {
             idePort: resolveQaapPreviewRestoreIdePort(),
             now,
             livenessOf: record => this.livenessOf(record),
@@ -227,23 +219,65 @@ export class QaapPreviewRestoreService implements BackendApplicationContribution
             processId: record.processId,
             ownerLogin: record.ownerLogin,
         };
+        // The original save time is kept: a restart must not renew the 24 h restore window.
         const status = await this.supervisor.start(
             launch.cwd,
             record.port,
             identity,
             { command: launch.command, args: [...launch.args] },
-            { autoRestart: 'never', detached: true, ...(launch.extraEnv ? { extraEnv: launch.extraEnv } : {}) },
+            { autoRestart: 'never', detached: true, restoredSavedAt: stored?.savedAt ?? record.touchedAt },
         );
         if (status === 'exited') {
             console.warn(`${LOG_PREFIX} preview ${record.previewId} did not start`);
             return;
         }
         const pid = this.supervisor.describe(record.previewId)?.processId;
-        if (pid !== undefined) {
-            this.registry.attachProcess(record.previewId, record.ownerLogin, pid);
+        if (pid === undefined) {
+            this.supervisor.stop(record.previewId);
+            console.info(`${LOG_PREFIX} skipped preview ${record.previewId}: the restarted dev server has no process id`);
+            return;
         }
-        this.registry.touchPreview(record.previewId, record.ownerLogin);
+        if (!this.registry.attachProcess(record.previewId, record.ownerLogin, pid)) {
+            // The record was released while the child was spawning: nothing may keep running for it.
+            this.supervisor.stop(record.previewId);
+            console.info(`${LOG_PREFIX} skipped preview ${record.previewId}: its registry record was released during the restart`);
+            return;
+        }
         console.info(`${LOG_PREFIX} restored preview`, { previewId: record.previewId, root: record.root, port: record.port });
+        this.scheduleTimer(() => {
+            this.checkRestoredListening(record.previewId, record.port).catch(error => console.warn(`${LOG_PREFIX} port check failed:`, error));
+        }, this.portCheckDelayMs);
+    }
+
+    /** Delay before a restored preview must answer on its port. Overridable for tests. */
+    protected readonly portCheckDelayMs: number = QAAP_PREVIEW_RESTORE_PORT_CHECK_MS;
+
+    /** Timer seam: the port check is scheduled through it so tests can run it without waiting. */
+    protected scheduleTimer(callback: () => void, ms: number): void {
+        setTimeout(callback, ms).unref?.();
+    }
+
+    /**
+     * Stops a restored child that still never listened on its port. A guessed command may bind another port and
+     * would otherwise stay orphaned. A child that exited, or was replaced, in the meantime is left alone.
+     */
+    protected async checkRestoredListening(previewId: string, port: number): Promise<void> {
+        if (!this.isSupervisedAndRunning(previewId)) {
+            return;
+        }
+        if (await this.probeAccepts(port)) {
+            return;
+        }
+        if (!this.isSupervisedAndRunning(previewId)) {
+            return;
+        }
+        this.supervisor.stop(previewId);
+        console.warn(`${LOG_PREFIX} stopped preview ${previewId} : it never listened on port ${port}`);
+    }
+
+    protected isSupervisedAndRunning(previewId: string): boolean {
+        const snapshot = this.supervisor.describe(previewId);
+        return snapshot !== undefined && snapshot.status !== 'exited';
     }
 
     /** True when nothing answers on the port and it can be bound on loopback. */
