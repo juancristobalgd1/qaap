@@ -157,7 +157,7 @@ export class QaapAgentDeviceEndpoint implements BackendApplicationContribution {
             if (!this.devices?.isEnabled()) {
                 throw new QaapDeviceError('disabled', 'Device support is off on this server.');
             }
-            const caller = this.caller(req);
+            const caller = this.requireAuthorizedCaller(req);
             if (caller.readOnly && !READ_ONLY_OPERATIONS.has(operation)) {
                 throw new QaapDeviceError('forbidden', READ_ONLY_MESSAGE);
             }
@@ -220,7 +220,7 @@ export class QaapAgentDeviceEndpoint implements BackendApplicationContribution {
      * The caller of a shim request, from its token's task. Throws {@link QaapDeviceError} when refused. Read-only is
      * the task's: a plan-mode turn or a delegated child.
      */
-    protected caller(req: Request): QaapDeviceCaller {
+    protected requireAuthorizedCaller(req: Request): QaapDeviceCaller {
         const env = this.env();
         let ownerCheck: { readonly expectedOwner: string | undefined } | undefined;
         if (isQaapTenantBackendMode(env)) {
