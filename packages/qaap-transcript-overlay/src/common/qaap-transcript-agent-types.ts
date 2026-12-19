@@ -107,6 +107,8 @@ export interface QaapAgentConversationSummaryDTO {
      * Cleared once evidence is attached to the agent message.
      */
     readonly visualVerificationPending?: boolean;
+    /** Transient, computed in memory: a request_secret card of this conversation or one of its helpers is waiting for the user. */
+    readonly secretRequestPending?: boolean;
 }
 
 export type QaapAgentMessageSegmentDTO =
@@ -230,6 +232,8 @@ export interface QaapAgentConversationDTO {
     readonly contextUsageEstimated?: boolean;
     readonly pendingUserMessages?: QaapPendingUserMessageDTO[];
     readonly pendingUserMessagesPaused?: boolean;
+    /** Transient, merged from the summary (see QaapAgentConversationSummaryDTO.secretRequestPending). */
+    readonly secretRequestPending?: boolean;
 }
 
 export interface QaapGitHistoryCommit {

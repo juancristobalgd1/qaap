@@ -157,6 +157,11 @@ export interface QaapAgentConversationSummaryDTO {
     readonly taskPullRequestAutofix?: boolean;
     /** Active or recently stopped pull request watch on this conversation. */
     readonly pullRequestWatch?: QaapPullRequestWatchSummary;
+    /**
+     * Transient, computed in memory: a `request_secret` card of this conversation or of one of its helpers is waiting
+     * for the user. Never persisted, so it is absent after a backend restart and in every summary without one.
+     */
+    readonly secretRequestPending?: boolean;
     /** Background jobs (`qaaq-bg`) still running for this conversation; omitted when none. */
     readonly backgroundJobs?: readonly QaapAgentBackgroundJob[];
     /** Editable plan and its fan-out to subtasks (`doc/qaap-task-plan-fanout.md`). */
@@ -406,6 +411,8 @@ export interface QaapAgentConversationDTO {
     readonly handoff?: QaapConversationHandoffState;
     /** As received from the harness (see `QaapAgentConversation.promptSuggestion`); summaries filter it. */
     readonly promptSuggestion?: QaapPromptSuggestion;
+    /** Transient, merged from the summary (see {@link QaapAgentConversationSummaryDTO.secretRequestPending}). */
+    readonly secretRequestPending?: boolean;
 }
 
 // ─── Goal loop ("Until done") ────────────────────────────────────────────────

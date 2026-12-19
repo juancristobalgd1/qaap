@@ -166,15 +166,22 @@ export class QaapToolGateTokenService {
     }
 
     /**
-     * Issues (or replaces) the task's secret-consume CLI token (`qaaq-secret`) holding only the `secret-consume`
-     * scope. It cannot authenticate the tool gate, delegation, preview, git, bg or terminal endpoints, and is revoked
-     * when the task ends.
+     * Issues (or replaces) the task's secret-consume CLI token (`qaaq-secret`) holding the `secret-consume` scope. It
+     * cannot authenticate the tool gate, delegation, preview, git, bg or terminal endpoints, and is revoked when the task
+     * ends. With `canRequest` the same token also holds `secret`, so a harness without the MCP transport can park
+     * requests through the CLI (`/request-start`, `/request-wait`). Only the caller decides that; it is never a default.
      */
-    issueAgentSecretConsume(taskId: string, owner: string | undefined, workspace: string): { token: string } | undefined {
+    issueAgentSecretConsume(
+        taskId: string,
+        owner: string | undefined,
+        workspace: string,
+        options: { readonly canRequest?: boolean } = {}
+    ): { token: string } | undefined {
         this.revokeSecretConsume(taskId);
         const token = randomBytes(32).toString('hex');
         const hash = this.hash(token);
-        this.grants.set(hash, { taskId, owner, workspace, scopes: ['secret-consume'], expiresAt: this.now() + QAAP_TOOL_GATE_TOKEN_MAX_AGE_MS });
+        const scopes: QaapToolGateTokenScope[] = options.canRequest ? ['secret-consume', 'secret'] : ['secret-consume'];
+        this.grants.set(hash, { taskId, owner, workspace, scopes, expiresAt: this.now() + QAAP_TOOL_GATE_TOKEN_MAX_AGE_MS });
         this.secretConsumeHashByTask.set(taskId, hash);
         return { token };
     }

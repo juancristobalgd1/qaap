@@ -348,13 +348,13 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
     }
 
     list(cwd: string | undefined): QaapAgentConversationSummary[] {
-        return listExtracted(this, cwd).map(summary => this.withLinkedWorktreeSource(summary));
+        return listExtracted(this, cwd).map(summary => this.withSecretRequestPending(this.withLinkedWorktreeSource(summary)));
     }
 
     listAllGroupedByCwd(): QaapAgentConversationCwdGroup[] {
         return listAllGroupedByCwdHelper(this.conversations).map(group => ({
             ...group,
-            conversations: group.conversations.map(summary => this.withLinkedWorktreeSource(summary)),
+            conversations: group.conversations.map(summary => this.withSecretRequestPending(this.withLinkedWorktreeSource(summary))),
         }));
     }
 
@@ -1040,9 +1040,39 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
     /** @internal Used by the extracted qaap-agent-conversation-store-* modules. */
     public fire(event: QaapAgentConversationEvent): void {
         if (event.type === 'created' || event.type === 'updated') {
-            event = { ...event, conversation: this.withLinkedWorktreeSource(event.conversation) };
+            event = { ...event, conversation: this.withSecretRequestPending(this.withLinkedWorktreeSource(event.conversation)) };
         }
         this.sseBatcher.enqueue(event);
+    }
+
+    /** Asks whether a conversation has a private secret request waiting (its own, or a helper's). Set by the secret endpoint. */
+    protected secretRequestPendingProvider: ((conversationId: string) => boolean) | undefined;
+
+    /** Registers the live secret-request check used for {@link QaapAgentConversationSummary.secretRequestPending}. */
+    setSecretRequestPendingProvider(provider: ((conversationId: string) => boolean) | undefined): void {
+        this.secretRequestPendingProvider = provider;
+    }
+
+    /**
+     * Re-announces a conversation's summary after its live secret-request state changed (a request was parked or ended),
+     * so the flag reaches the clients at once. Transient: the flag is never persisted, and a restart leaves none pending.
+     */
+    noteSecretRequestPending(conversationId: string): void {
+        const conv = this.conversations.get(conversationId);
+        if (conv) {
+            this.fire({ type: 'updated', conversation: toConversationSummary(conv) });
+        }
+    }
+
+    /**
+     * Sets `secretRequestPending` on a summary while a request is waiting for its conversation. Works on a copy: the
+     * summary cache is shared, so it is never mutated.
+     */
+    protected withSecretRequestPending(summary: QaapAgentConversationSummary): QaapAgentConversationSummary {
+        if (!this.secretRequestPendingProvider?.(summary.id)) {
+            return summary;
+        }
+        return { ...summary, secretRequestPending: true };
     }
 
     /** @internal Used by the extracted qaap-agent-conversation-store-* modules. */

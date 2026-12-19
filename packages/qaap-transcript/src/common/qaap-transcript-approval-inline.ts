@@ -6,13 +6,16 @@
 import type { QaapAgentApprovalRequestDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-approval-client';
 import type { QaapAgentMessageSegmentDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 
-/** Pending approval for the open QAIQ transcript (newest first). */
+/**
+ * Pending approval for the open QAIQ transcript (newest first). A delegated helper's `request_secret` card carries the
+ * helper's `conversationId` and the parent's `parentConversationId`, so the parent's transcript shows it too.
+ */
 export function resolveTranscriptInlineApproval(
     approvals: readonly QaapAgentApprovalRequestDTO[],
     conversationId: string,
 ): QaapAgentApprovalRequestDTO | undefined {
     return approvals
-        .filter(approval => approval.conversationId === conversationId)
+        .filter(approval => approval.conversationId === conversationId || approval.parentConversationId === conversationId)
         .sort((a, b) => b.createdAt - a.createdAt)[0];
 }
 

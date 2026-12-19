@@ -95,6 +95,8 @@ export interface QaapDelegationCallerContext {
     readonly ownerLogin: string | undefined;
     /** User message id of the parent turn that holds the grant, when known. Scopes the per-turn cap. */
     readonly parentTurnId?: string;
+    /** The parent task that holds the grant (the caller's task). Read to decide whether a helper is attended. */
+    readonly parentTaskId?: string;
     /**
      * The grant's task is read-only (plan mode / read-only workspace). A second barrier behind the runner (which
      * never wires delegation into such a turn): it may start only `readonly` children and never apply a change.
@@ -517,6 +519,8 @@ export class QaapAgentDelegationService {
             ...(ctx.parentTurnId ? { parentTurnId: ctx.parentTurnId } : {}),
             ...(rootTurnId ? { rootTurnId } : {}),
             ...(baseSha ? { baseSha } : {}),
+            // Re-decided on every follow-up: a parent that is no longer attended stops attending the helper.
+            secretAttendedViaParentTaskId: this.secretAttendedParentOf(ctx),
             appliedAt: undefined,
             applyConflictAt: undefined,
             appliedHeadSha: undefined,
@@ -1008,6 +1012,7 @@ export class QaapAgentDelegationService {
         queued: boolean,
     ): Promise<string> {
         const baseSha = this.store.captureGitSha(parent.cwd);
+        const attendedViaTaskId = this.secretAttendedParentOf(ctx);
         let cwd = parent.cwd;
         let worktreeBranch: string | undefined;
         if (isolation === 'worktree') {
@@ -1027,6 +1032,7 @@ export class QaapAgentDelegationService {
             isolation,
             depth: 1,
             ...(baseSha ? { baseSha } : {}),
+            ...(attendedViaTaskId ? { secretAttendedViaParentTaskId: attendedViaTaskId } : {}),
             promptDigest: sha256Hex(request.prompt),
         };
         const common: QaapCreateAgentConversationRequest = {
@@ -1710,6 +1716,15 @@ export class QaapAgentDelegationService {
     }
 
     /** Usage of the parent's current human turn (its root and the follow-ups charged to it), once settled. */
+    /**
+     * The parent task a helper is attended through: the grant's task, but only when a person started that task. A
+     * helper of an unattended parent (a routine, an automation) is never attended, so it never gets `request_secret`.
+     */
+    protected secretAttendedParentOf(ctx: QaapDelegationCallerContext): string | undefined {
+        const parentTaskId = ctx.parentTaskId;
+        return parentTaskId && this.store.findTaskById(parentTaskId)?.startedByPerson === true ? parentTaskId : undefined;
+    }
+
     protected parentUsageOf(ctx: QaapDelegationCallerContext, parent: QaapAgentConversation): QaapTurnUsage | undefined {
         const root = this.rootTurnOf(parent, ctx.parentTurnId);
         if (!root) {

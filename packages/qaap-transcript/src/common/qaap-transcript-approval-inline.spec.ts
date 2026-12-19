@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import type { QaapAgentApprovalRequestDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-approval-client';
 import { conversationAwaitsSecretCard, resolveTranscriptApprovalQueryCwd, resolveTranscriptInlineApproval } from './qaap-transcript-approval-inline';
 
 describe('resolveTranscriptInlineApproval', () => {
@@ -68,5 +69,42 @@ describe('conversationAwaitsSecretCard', () => {
         expect(conversationAwaitsSecretCard({ status: 'idle', messages: [{ role: 'agent', segments: [tool('mcp__qaaq_0123456789abcdef__request_secret', false)] }] })).to.equal(false);
         expect(conversationAwaitsSecretCard({ status: 'streaming', messages: [{ role: 'agent', segments: [tool('Bash', false), tool('not_request_secrets', false)] }] })).to.equal(false);
         expect(conversationAwaitsSecretCard(undefined)).to.equal(false);
+    });
+});
+
+describe('resolveTranscriptInlineApproval for a helper secret card', () => {
+    const secretOf = (id: string, conversationId: string, parentConversationId: string | undefined, createdAt: number): QaapAgentApprovalRequestDTO => ({
+        id,
+        conversationId,
+        ...(parentConversationId ? { parentConversationId } : {}),
+        cwd: '/repo',
+        agentId: 'claude',
+        conversationTitle: 'Helper',
+        kind: 'secret',
+        summary: 'Token',
+        createdAt,
+    });
+
+    it('shows a helper card on its parent conversation', () => {
+        const pending = resolveTranscriptInlineApproval([secretOf('s1', 'child-1', 'parent-1', 10)], 'parent-1');
+        expect(pending?.id).to.equal('s1');
+    });
+
+    it('still shows the card on the helper conversation itself', () => {
+        const pending = resolveTranscriptInlineApproval([secretOf('s1', 'child-1', 'parent-1', 10)], 'child-1');
+        expect(pending?.id).to.equal('s1');
+    });
+
+    it('keeps newest first across own and helper cards', () => {
+        const pending = resolveTranscriptInlineApproval([
+            secretOf('old', 'parent-1', undefined, 5),
+            secretOf('helper', 'child-1', 'parent-1', 30),
+            secretOf('other', 'other-1', 'other-parent', 40),
+        ], 'parent-1');
+        expect(pending?.id).to.equal('helper');
+    });
+
+    it('does not show a card of an unrelated conversation', () => {
+        expect(resolveTranscriptInlineApproval([secretOf('s1', 'child-1', 'parent-1', 10)], 'unrelated')).to.equal(undefined);
     });
 });

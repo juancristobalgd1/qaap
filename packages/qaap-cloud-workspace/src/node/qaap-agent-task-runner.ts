@@ -89,7 +89,7 @@ import { QaapWorkHubRoutineStore } from './qaap-work-hub-routine-store';
 import { QaapAgentTerminalService } from './qaap-agent-terminal-service';
 
 /** Task fields the delegation wiring reads. */
-type QaapAgentDelegationTaskFields = Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'cwd' | 'agentId' | 'command' | 'delegationRole' | 'readOnlyWorkspace' | 'startedByPerson' | 'agentToolPlan'>;
+type QaapAgentDelegationTaskFields = Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'cwd' | 'agentId' | 'command' | 'delegationRole' | 'readOnlyWorkspace' | 'startedByPerson' | 'agentToolPlan' | 'secretAttendedViaParentTaskId'>;
 import { resolveQaapHarnessCapabilities } from '@theia/qaap-shared-core/lib/common/qaap-harness-capabilities';
 import {
     hasCustomAnthropicBaseUrl,
@@ -3213,34 +3213,66 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
     }
 
     /**
-     * Whether this turn gets `request_secret` (toolset `secret`, token scope `secret`). Only an attended, writable parent
-     * turn of a person: never a delegated child, a read-only turn, or an unattended routine, PR autofix or issue trigger,
-     * where nobody could answer the card. Otherwise the same transport and sandbox rules as the terminal tools.
+     * Whether this turn gets `request_secret` (toolset `secret`, token scope `secret`). Only a writable turn that a person
+     * is waiting on: an attended parent turn (`startedByPerson`), or a delegated helper whose parent was attended
+     * (`secretAttendedViaParentTaskId`, never `startedByPerson` itself). Never a read-only turn, or an unattended routine,
+     * PR autofix or issue trigger, where nobody could answer the card. Otherwise the same transport and sandbox rules as
+     * the terminal tools.
      */
     protected wantsAgentSecretTools(task: QaapAgentDelegationTaskFields): boolean {
-        if (task.delegationRole === 'child' || task.readOnlyWorkspace || task.startedByPerson !== true) {
+        const attended = task.startedByPerson === true || task.secretAttendedViaParentTaskId !== undefined;
+        if (task.readOnlyWorkspace || !attended) {
             return false;
         }
         return this.wantsAgentTerminalTools(task);
     }
 
     /**
-     * Issues the `qaaq-secret` CLI's credentials: a `secret-consume` token (only the consume route; `request_secret`
-     * itself uses the MCP `secret` scope). Only for turns granted the `secret` toolset.
+     * Whether a turn whose MCP transport did not carry `secret` gets the `qaaq-secret` CLI as its `request_secret`
+     * fallback (harnesses without an MCP transport, or MCP config dropped). The attendance rules of
+     * {@link wantsAgentSecretTools} without its MCP transport requirement; a sandbox must share a directory.
+     * @internal Used by the extracted qaap-agent-task-runner-* modules.
+     */
+    wantsAgentSecretCli(task: QaapAgentDelegationTaskFields): boolean {
+        if (!this.toolGateTokens || !this.isAgentSecretAttended(task)) {
+            return false;
+        }
+        const sandbox = this.agentSandboxFor(task.cwd);
+        return !sandbox || !!sandbox.sharedRoot;
+    }
+
+    /**
+     * The attendance rules of `request_secret` for the CLI transport: the same as {@link wantsAgentSecretTools} (a
+     * writable turn that a person is waiting on, directly or through an attended parent), without its transport check.
+     */
+    private isAgentSecretAttended(task: QaapAgentDelegationTaskFields): boolean {
+        const attended = task.startedByPerson === true || task.secretAttendedViaParentTaskId !== undefined;
+        return !task.readOnlyWorkspace && attended;
+    }
+
+    /**
+     * Issues the `qaaq-secret` CLI's credentials: a `secret-consume` token (only the consume route). With `canRequest`
+     * (the CLI fallback of a turn whose MCP transport did not carry `secret`) the token also gets scope `secret`, so
+     * `qaaq-secret request` can park a request. Without it, only for turns granted the `secret` toolset.
      * @internal Used by the extracted qaap-agent-task-runner-* modules.
      */
     applyAgentSecretCliEnv(
         env: NodeJS.ProcessEnv,
-        task: Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'cwd' | 'agentId' | 'command' | 'readOnlyWorkspace' | 'delegationRole' | 'startedByPerson'>,
+        task: Pick<QaapAgentTask, 'id' | 'ownerLogin' | 'cwd' | 'agentId' | 'command' | 'readOnlyWorkspace' | 'delegationRole' | 'startedByPerson' | 'secretAttendedViaParentTaskId'>,
+        options?: { readonly canRequest?: boolean },
     ): { readonly url: string; readonly token: string } | undefined {
-        if (!this.toolGateTokens || !this.wantsAgentSecretTools(task as QaapAgentDelegationTaskFields)) {
+        const canRequest = options?.canRequest === true;
+        const allowed = canRequest
+            ? this.wantsAgentSecretCli(task as QaapAgentDelegationTaskFields)
+            : this.wantsAgentSecretTools(task as QaapAgentDelegationTaskFields);
+        if (!this.toolGateTokens || !allowed) {
             return undefined;
         }
         const origin = this.resolveAgentReachableOrigin(task.cwd);
         if (!origin) {
             return undefined;
         }
-        const issued = this.toolGateTokens.issueAgentSecretConsume(task.id, task.ownerLogin, task.cwd);
+        const issued = this.toolGateTokens.issueAgentSecretConsume(task.id, task.ownerLogin, task.cwd, { canRequest });
         if (!issued) {
             return undefined;
         }

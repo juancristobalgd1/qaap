@@ -3037,6 +3037,25 @@ body.theia-mobile-mod-sessions-sidebar-open .theia-mobile-projects.theia-mod-hom
   white-space: pre-wrap;
 }
 
+/* A helper's card (or one a command raised): a fixed warning frame above the label, so it cannot pass as the user's own ask. */
+.theia-mobile-agent-secret-helper-frame,
+.theia-mobile-agent-secret-via-command {
+  box-sizing: border-box;
+  margin: 10px 12px 0;
+  padding: 6px 10px;
+  border: 1px solid var(--theia-inputValidation-warningBorder);
+  border-radius: 4px;
+  background: var(--theia-inputValidation-warningBackground);
+  color: var(--theia-inputValidation-warningForeground, var(--theia-foreground));
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.theia-mobile-agent-secret-via-command {
+  font-weight: 600;
+}
+
 .theia-mobile-agent-secret-fields {
   display: flex;
   flex-direction: column;

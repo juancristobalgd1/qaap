@@ -5,8 +5,10 @@
 
 import { expect } from 'chai';
 import type { QaapAgentConversationDTO } from './qaap-transcript-agent-types';
+import type { QaapAgentConversationSummaryDTO } from './qaap-transcript-agent-types';
 import {
     applyConversationMessageDelta,
+    applyConversationSummaryDelta,
     appendOptimisticPendingUserMessage,
     agentMessageDeltaChanged,
     canApplySseMessageDelta,
@@ -362,5 +364,38 @@ describe('drained queue batch SSE delta on idle conversation', () => {
         expect(next.status).to.equal('streaming');
         expect(next.pendingUserMessages).to.equal(undefined);
         expect(next.messages.at(-1)?.id).to.equal('user-batch');
+    });
+});
+
+describe('applyConversationSummaryDelta secretRequestPending', () => {
+    const summaryOf = (partial: Partial<QaapAgentConversationSummaryDTO> = {}): QaapAgentConversationSummaryDTO => ({
+        id: 'conv-1',
+        cwd: '/repo',
+        agentId: 'qaiq',
+        title: 'Test',
+        status: 'idle',
+        createdAt: 1,
+        updatedAt: 20,
+        messageCount: 1,
+        ...partial,
+    });
+
+    it('copies secretRequestPending from the summary onto the open conversation', () => {
+        const next = applyConversationSummaryDelta(baseConv(), summaryOf({ secretRequestPending: true }));
+        expect(next.secretRequestPending).to.equal(true);
+    });
+
+    it('clears secretRequestPending when a newer summary no longer carries it', () => {
+        const parked = applyConversationSummaryDelta(baseConv(), summaryOf({ secretRequestPending: true }));
+        const cleared = applyConversationSummaryDelta(parked, summaryOf({ updatedAt: 21 }));
+        expect(cleared.secretRequestPending).to.equal(undefined);
+        expect(cleared.updatedAt).to.equal(21);
+    });
+
+    it('keeps the other summary fields it always applied', () => {
+        const next = applyConversationSummaryDelta(baseConv(), summaryOf({ title: 'Renamed', secretRequestPending: true }));
+        expect(next.title).to.equal('Renamed');
+        expect(next.status).to.equal('idle');
+        expect(next.messages).to.have.length(1);
     });
 });

@@ -21,10 +21,12 @@ import {
     buildAgentPlanningPromptBlock,
     buildAgentReplyLanguagePromptLine,
     buildAgentRepoMemoryPromptBlock,
+    buildAgentSecretCliPromptBlock,
     buildAgentSecretsPromptBlock,
     detectAgentReplyLanguage,
     isBoundedEvidenceAuditRequest,
     parseAgentBlockedSignal,
+    withAgentSecretCliPromptBlock,
 } from './qaap-agent-default-workflow';
 
 describe('buildAgentDefaultWorkflowPromptBlock', () => {
@@ -292,6 +294,39 @@ describe('buildAgentEndOfTurnPromptBlock', () => {
         expect(block).to.include('[QAAP end of turn]');
         expect(block).to.include('do that work now');
         expect(block).to.include('blocked on input only the user can provide');
+    });
+});
+
+describe('buildAgentSecretCliPromptBlock and withAgentSecretCliPromptBlock', () => {
+    it('tells the agent to request through qaaq-secret, wait on exit 3, use refs only through exec and never ask in chat', () => {
+        const block = buildAgentSecretCliPromptBlock();
+        expect(block).to.include('never ask the user to paste a token, password, PIN or sudo password in the chat');
+        expect(block).to.include('qaaq-secret request --label');
+        expect(block).to.include('--field name:Label');
+        expect(block).to.include(':plain');
+        expect(block).to.include('If it exits 3 the user has not answered yet: run the printed `qaaq-secret wait <id>`.');
+        expect(block).to.include('qaaq-secret exec --stdin REF');
+        expect(block).to.include('Try `sudo -n` first.');
+        expect(block).to.include('Never print or save a secret value.');
+    });
+
+    it('appends the block only when the secret CLI was staged as the fallback', () => {
+        const prompt = 'Do the task.';
+        expect(withAgentSecretCliPromptBlock(prompt, false)).to.equal(prompt);
+        const staged = withAgentSecretCliPromptBlock(prompt, true);
+        expect(staged.startsWith(`${prompt}\n\n`)).to.equal(true);
+        expect(staged).to.include(buildAgentSecretCliPromptBlock());
+    });
+
+    it('adds the block once, even when the prompt is rebuilt', () => {
+        const once = withAgentSecretCliPromptBlock('Do the task.', true);
+        expect(withAgentSecretCliPromptBlock(once, true)).to.equal(once);
+    });
+
+    it('names no MCP tool and does not repeat the generic secrets block', () => {
+        const block = buildAgentSecretCliPromptBlock();
+        expect(block).to.not.include('request_secret');
+        expect(block).to.not.include('[QAAP secrets]');
     });
 });
 

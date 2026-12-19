@@ -42,6 +42,11 @@ export interface QaapAgentQuestionAnswerDTO {
 export interface QaapAgentApprovalRequestDTO {
     readonly id: string;
     readonly conversationId: string;
+    /**
+     * Set on a `kind: 'secret'` card a delegated helper asked for: the conversation of the parent that owns the helper.
+     * `conversationId` stays the helper's (submit and cancel resolve against its task); the parent shows the card too.
+     */
+    readonly parentConversationId?: string;
     readonly taskId?: string;
     readonly cwd: string;
     readonly agentId: string;

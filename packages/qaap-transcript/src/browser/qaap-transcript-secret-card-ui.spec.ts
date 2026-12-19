@@ -9,7 +9,12 @@ import type { QaapAgentApprovalActionResponseDTO, QaapAgentApprovalRequestDTO } 
 import type { QaapSecretCardDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-secret-protocol';
 import { TRANSCRIPT_APPROVAL_CARD_ALLOW_CLASS, TRANSCRIPT_APPROVAL_CARD_DENY_CLASS } from './qaap-transcript-approval-card-ui';
 import { mountTranscriptPendingApprovalBar } from './qaap-transcript-inline-approval-ui';
-import { buildTranscriptSecretCard, TRANSCRIPT_SECRET_CARD_CLASS } from './qaap-transcript-secret-card-ui';
+import {
+    buildTranscriptSecretCard,
+    TRANSCRIPT_SECRET_CARD_CLASS,
+    TRANSCRIPT_SECRET_HELPER_FRAME_CLASS,
+    TRANSCRIPT_SECRET_VIA_COMMAND_CLASS,
+} from './qaap-transcript-secret-card-ui';
 
 const SECRET: QaapSecretCardDTO = {
     label: 'Deploy token',
@@ -313,5 +318,78 @@ describe('qaap transcript agent secret card', () => {
         await new Promise(resolve => setTimeout(resolve, 0));
         expect((card.querySelector('.theia-mobile-agent-secret-error') as HTMLElement).hidden).to.equal(false);
         expect(submitted).to.deep.equal([]);
+    });
+});
+
+type FramedSecret = QaapSecretCardDTO & {
+    readonly requesterAgent?: string;
+    readonly requesterBranch?: string;
+    readonly viaCommand?: boolean;
+};
+
+describe('qaap transcript agent secret card framing', () => {
+    const handlers = { submit: async () => OK, cancel: async () => OK };
+    let disableJSDOM: () => void;
+
+    before(() => {
+        disableJSDOM = enableJSDOM();
+    });
+
+    after(() => {
+        disableJSDOM();
+    });
+
+    it('shows no helper frame and no command line for the agent\'s own card', () => {
+        const card = buildTranscriptSecretCard(SECRET, handlers);
+        expect(card.querySelector(`.${TRANSCRIPT_SECRET_HELPER_FRAME_CLASS}`)).to.equal(null);
+        expect(card.querySelector(`.${TRANSCRIPT_SECRET_VIA_COMMAND_CLASS}`)).to.equal(null);
+    });
+
+    it('frames a helper card above the label with the helper, its worktree and its title, as plain text', () => {
+        const secret: FramedSecret = {
+            ...SECRET,
+            requesterTitle: 'Fix <img src=x> auth',
+            requesterAgent: 'claude',
+            requesterBranch: 't3/fix-auth',
+        };
+        const card = buildTranscriptSecretCard(secret, handlers);
+        const frame = card.querySelector<HTMLElement>(`.${TRANSCRIPT_SECRET_HELPER_FRAME_CLASS}`);
+        expect(frame).to.not.equal(null);
+        expect(frame!.textContent).to.equal(
+            'A helper agent (claude, worktree t3/fix-auth) is asking: "Fix <img src=x> auth". Qaaq never asks for your Qaaq or GitHub login.'
+        );
+        expect(frame!.querySelector('img')).to.equal(null);
+        expect(card.firstElementChild).to.equal(frame);
+        const title = card.querySelector('.theia-mobile-agent-secret-title');
+        expect(title!.compareDocumentPosition(frame!) & Node.DOCUMENT_POSITION_PRECEDING).to.not.equal(0);
+    });
+
+    it('leaves out the missing agent or worktree instead of printing a blank', () => {
+        const onlyAgent = buildTranscriptSecretCard({ ...SECRET, requesterTitle: 'Deploy', requesterAgent: 'codex' } as FramedSecret, handlers);
+        expect(onlyAgent.querySelector(`.${TRANSCRIPT_SECRET_HELPER_FRAME_CLASS}`)!.textContent)
+            .to.equal('A helper agent (codex) is asking: "Deploy". Qaaq never asks for your Qaaq or GitHub login.');
+        const onlyBranch = buildTranscriptSecretCard({ ...SECRET, requesterTitle: 'Deploy', requesterBranch: 'feat' } as FramedSecret, handlers);
+        expect(onlyBranch.querySelector(`.${TRANSCRIPT_SECRET_HELPER_FRAME_CLASS}`)!.textContent)
+            .to.equal('A helper agent (worktree feat) is asking: "Deploy". Qaaq never asks for your Qaaq or GitHub login.');
+        const bare = buildTranscriptSecretCard({ ...SECRET, requesterTitle: 'Deploy' }, handlers);
+        expect(bare.querySelector(`.${TRANSCRIPT_SECRET_HELPER_FRAME_CLASS}`)!.textContent)
+            .to.equal('A helper agent is asking: "Deploy". Qaaq never asks for your Qaaq or GitHub login.');
+    });
+
+    it('adds the command line when the card was raised by a command the agent ran', () => {
+        const card = buildTranscriptSecretCard({ ...SECRET, viaCommand: true } as FramedSecret, handlers);
+        const line = card.querySelector<HTMLElement>(`.${TRANSCRIPT_SECRET_VIA_COMMAND_CLASS}`);
+        expect(line!.textContent).to.equal('Requested by a command the agent ran.');
+        expect(card.firstElementChild).to.equal(line);
+        expect(card.querySelector(`.${TRANSCRIPT_SECRET_HELPER_FRAME_CLASS}`)).to.equal(null);
+    });
+
+    it('stacks the helper frame above the command line, and keeps the Provide and Cancel controls', () => {
+        const card = buildTranscriptSecretCard({ ...SECRET, requesterTitle: 'Deploy', viaCommand: true } as FramedSecret, handlers);
+        const children = Array.from(card.children).map(child => child.className);
+        expect(children[0]).to.contain(TRANSCRIPT_SECRET_HELPER_FRAME_CLASS);
+        expect(children[1]).to.contain(TRANSCRIPT_SECRET_VIA_COMMAND_CLASS);
+        expect(card.querySelector('.theia-mobile-agent-secret-provide')).to.not.equal(null);
+        expect(card.querySelector('.theia-mobile-agent-secret-cancel')).to.not.equal(null);
     });
 });

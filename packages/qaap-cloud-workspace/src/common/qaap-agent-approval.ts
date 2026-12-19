@@ -22,6 +22,11 @@ export type QaapAgentApprovalKind = 'tool' | 'prompt' | 'question' | 'secret';
 export interface QaapAgentApprovalRequest {
     readonly id: string;
     readonly conversationId: string;
+    /**
+     * `kind: 'secret'` of a delegated helper only: the parent conversation whose transcript shows the card. The card is
+     * still answered by {@link conversationId} (the helper's). Set only when the caller owns both workspaces.
+     */
+    readonly parentConversationId?: string;
     readonly taskId?: string;
     readonly cwd: string;
     readonly agentId: string;
@@ -74,15 +79,30 @@ export function buildSecretApprovalId(conversationId: string, pendingId: string)
     return `${conversationId}:secret:${pendingId}`;
 }
 
-/** The secret card of a pending `request_secret` call. Only metadata: no value is ever part of it. */
+/**
+ * The secret card of a pending `request_secret` call. Only metadata: no value is ever part of it. `parentConversationId`
+ * is passed for a delegated helper's card that its parent conversation should show.
+ */
 export function buildSecretRequestApproval(
     conv: QaapAgentConversation,
     taskId: string,
-    pending: { readonly id: string; readonly label: string; readonly reason: string; readonly fields: QaapSecretCardDTO['fields']; readonly createdAt: number; readonly expiresAt: number },
+    pending: {
+        readonly id: string;
+        readonly label: string;
+        readonly reason: string;
+        readonly fields: QaapSecretCardDTO['fields'];
+        readonly createdAt: number;
+        readonly expiresAt: number;
+        readonly origin?: 'mcp' | 'cli';
+        readonly requester?: { readonly title?: string; readonly agent?: string; readonly branch?: string };
+    },
+    parentConversationId?: string,
 ): QaapAgentApprovalRequest {
+    const requester = pending.requester;
     return {
         id: buildSecretApprovalId(conv.id, pending.id),
         conversationId: conv.id,
+        ...(parentConversationId ? { parentConversationId } : {}),
         taskId,
         cwd: conv.cwd,
         agentId: conv.agentId,
@@ -91,7 +111,16 @@ export function buildSecretRequestApproval(
         toolName: QAAP_AGENT_SECRET_TOOL,
         summary: pending.label,
         detail: pending.reason,
-        secret: { label: pending.label, reason: pending.reason, fields: pending.fields, expiresAt: pending.expiresAt },
+        secret: {
+            label: pending.label,
+            reason: pending.reason,
+            fields: pending.fields,
+            expiresAt: pending.expiresAt,
+            ...(requester?.title ? { requesterTitle: requester.title } : {}),
+            ...(requester?.title && requester.agent ? { requesterAgent: requester.agent } : {}),
+            ...(requester?.title && requester.branch ? { requesterBranch: requester.branch } : {}),
+            ...(pending.origin === 'cli' ? { viaCommand: true as const } : {}),
+        },
         createdAt: pending.createdAt,
     };
 }
