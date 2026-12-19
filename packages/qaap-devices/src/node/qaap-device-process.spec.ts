@@ -18,8 +18,11 @@ import { expect } from 'chai';
 import { ChildProcess, spawn } from 'child_process';
 import { terminateOwnedEmulatorsSync } from './qaap-device-process';
 
-function exited(child: ChildProcess): Promise<NodeJS.Signals | null> {
-    return new Promise(resolve => child.once('exit', (_code, signal) => resolve(signal)));
+function exited(child: ChildProcess): Promise<{ code: number | null; signal: NodeJS.Signals | null }> {
+    if (child.exitCode !== null || child.signalCode !== null) {
+        return Promise.resolve({ code: child.exitCode, signal: child.signalCode });
+    }
+    return new Promise(resolve => child.once('exit', (code, signal) => resolve({ code, signal })));
 }
 
 describe('terminateOwnedEmulatorsSync', () => {
@@ -40,12 +43,19 @@ describe('terminateOwnedEmulatorsSync', () => {
             ].join('\n');
             const ownedExit = exited(owned);
             expect(terminateOwnedEmulatorsSync('Qaaq_Phone', 'token-a', listing)).to.deep.equal([owned.pid]);
-            expect(await ownedExit).to.equal('SIGTERM');
+            const result = await ownedExit;
+            if (process.platform === 'win32') {
+                // Windows terminates via TerminateProcess, so Node reports a non-null exit code and signal null.
+                expect(result.code !== null || result.signal !== null).to.equal(true);
+            } else {
+                expect(result.signal).to.equal('SIGTERM');
+            }
             expect(foreign.exitCode).to.equal(null);
             expect(foreign.signalCode).to.equal(null);
         } finally {
             owned.kill();
             foreign.kill();
+            await Promise.all([exited(owned), exited(foreign)]);
         }
     });
 });
