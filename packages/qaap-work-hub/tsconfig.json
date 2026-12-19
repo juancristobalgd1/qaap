@@ -79,6 +79,9 @@
       "path": "../qaap-composer"
     },
     {
+      "path": "../qaap-devices"
+    },
+    {
       "path": "../qaap-diff-review"
     },
     {

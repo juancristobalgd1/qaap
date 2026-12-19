@@ -1,0 +1,51 @@
+{
+  "name": "@theia/qaap-devices",
+  "version": "1.73.0",
+  "description": "Qaaq iOS Simulator / Android Emulator support: device service, agent tools backend and the Work Hub Device panel",
+  "dependencies": {
+    "@theia/core": "1.73.0",
+    "@theia/qaap-adapters": "1.73.0",
+    "@theia/qaap-shared-core": "1.73.0",
+    "agent-device": "0.22.0",
+    "tslib": "^2.8.1"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "keywords": [
+    "theia",
+    "qaap",
+    "devices",
+    "ios",
+    "android"
+  ],
+  "license": "EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/juancristobalgd1/qaap.git"
+  },
+  "files": [
+    "lib",
+    "src"
+  ],
+  "scripts": {
+    "build": "theiaext build",
+    "clean": "theiaext clean",
+    "compile": "theiaext compile",
+    "lint": "theiaext lint",
+    "test": "theiaext test",
+    "watch": "theiaext watch"
+  },
+  "devDependencies": {
+    "@theia/ext-scripts": "1.73.0"
+  },
+  "nyc": {
+    "extends": "../../configs/nyc.json"
+  },
+  "theiaExtensions": [
+    {
+      "frontend": "lib/browser/qaap-devices-frontend-module",
+      "backend": "lib/node/qaap-devices-backend-module"
+    }
+  ]
+}

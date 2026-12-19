@@ -1,0 +1,309 @@
+// *****************************************************************************
+// Copyright (C) 2026 Qaap and others.
+//
+// This program and the accompanying materials are made available under the
+// terms of the Eclipse Public License v. 2.0 which is available at
+// http://www.eclipse.org/legal/epl-2.0.
+//
+// This Source Code may also be made available under the following Secondary
+// Licenses when the conditions for such availability set forth in the Eclipse
+// Public License v. 2.0 are satisfied: GNU General Public License, version 2
+// with the GNU Classpath Exception which is available at
+// https://www.gnu.org/software/classpath/license.html.
+//
+// SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+// *****************************************************************************
+
+import { expect } from 'chai';
+import { QaapDevice, QaapDeviceCaller, QaapDeviceError, QaapDevicePlatformStatus } from '../common/qaap-device-protocol';
+import { QaapAgentDeviceCli } from './qaap-agent-device-cli';
+import { QaapAndroidEmulatorBackend } from './qaap-android-emulator-backend';
+import { QaapDeviceLedger, QaapDeviceLedgerEntry } from './qaap-device-ledger';
+import { QaapDeviceService } from './qaap-device-service';
+import { QaapIosSimulatorBackend } from './qaap-ios-simulator-backend';
+
+/** Records every call made to a fake backend, so tests can assert what was (not) spawned. */
+type Calls = string[];
+
+const CONVERSATION_A: QaapDeviceCaller = { kind: 'agent', conversationId: 'conv-a', cwd: '/work' };
+const CONVERSATION_B: QaapDeviceCaller = { kind: 'agent', conversationId: 'conv-b', cwd: '/work' };
+
+const USER_BOOTED: QaapDevice = { hostId: 'local', id: 'USER-UDID', platform: 'ios', name: 'iPhone 17', booted: true, ownedByQaaq: false };
+const SHUTDOWN_USER: QaapDevice = { ...USER_BOOTED, booted: false };
+const OWNED: QaapDevice = { hostId: 'local', id: 'OWNED-UDID', platform: 'ios', name: 'Qaaq iPhone', booted: false, ownedByQaaq: true };
+
+interface FakeIos {
+    devices: QaapDevice[];
+}
+
+function fakeIos(state: FakeIos, calls: Calls): Partial<QaapIosSimulatorBackend> {
+    const find = (id: string): QaapDevice | undefined => state.devices.find(device => device.id === id);
+    return {
+        status: async (): Promise<QaapDevicePlatformStatus> => ({ platform: 'ios', available: true }),
+        list: async (): Promise<QaapDevice[]> => state.devices.map(device => ({ ...device })),
+        boot: async (id: string): Promise<{ alreadyRunning: boolean }> => {
+            calls.push(`ios.boot ${id}`);
+            const device = find(id);
+            if (device) {
+                state.devices[state.devices.indexOf(device)] = { ...device, booted: true };
+            }
+            return { alreadyRunning: false };
+        },
+        shutdown: async (id: string): Promise<void> => {
+            calls.push(`ios.shutdown ${id}`);
+            const device = find(id);
+            if (device) {
+                state.devices[state.devices.indexOf(device)] = { ...device, booted: false };
+            }
+        },
+        screenshot: async (id: string, type: 'png' | 'jpeg'): Promise<Buffer> => {
+            calls.push(`ios.screenshot ${id} ${type}`);
+            return Buffer.from('image');
+        },
+        resize: async (image: Buffer, mimeType: 'image/png' | 'image/jpeg', maxEdge: number) => {
+            calls.push(`ios.resize ${maxEdge}`);
+            return { data: image, mimeType };
+        },
+        createOwned: async (): Promise<QaapDevice> => {
+            calls.push('ios.createOwned');
+            state.devices.push({ ...OWNED });
+            return { ...OWNED };
+        }
+    };
+}
+
+function fakeAndroid(calls: Calls): Partial<QaapAndroidEmulatorBackend> {
+    return {
+        status: async (): Promise<QaapDevicePlatformStatus> => ({ platform: 'android', available: false, detail: 'no SDK' }),
+        list: async (): Promise<QaapDevice[]> => [],
+        boot: async (): Promise<never> => { calls.push('android.boot'); throw new Error('must not boot'); },
+        shutdown: async (): Promise<boolean> => { calls.push('android.shutdown'); return true; }
+    };
+}
+
+function fakeCli(calls: Calls): Partial<QaapAgentDeviceCli> {
+    return {
+        isAvailable: (): boolean => true,
+        buildCommand: (device: QaapDevice): string => `agent-device --udid ${device.id}`,
+        run: async (device: QaapDevice, args: readonly string[]) => {
+            calls.push(`cli.run ${device.id} ${args.join(' ')}`);
+            return { exitCode: 0, stdout: 'ok', stderr: '', truncated: false };
+        },
+        closeSession: async (device: QaapDevice): Promise<void> => { calls.push(`cli.closeSession ${device.id}`); },
+        shutdownDaemon: async (): Promise<void> => { calls.push('cli.shutdownDaemon'); },
+        shutdownDaemonSync: (): void => { calls.push('cli.shutdownDaemon'); }
+    };
+}
+
+function fakeLedger(): Partial<QaapDeviceLedger> {
+    const entries: QaapDeviceLedgerEntry[] = [];
+    return {
+        add: async (entry: QaapDeviceLedgerEntry): Promise<void> => { entries.push(entry); },
+        remove: async (): Promise<void> => undefined,
+        takeDeadEntries: async (): Promise<QaapDeviceLedgerEntry[]> => []
+    };
+}
+
+function serviceWith(options: { enabled: boolean; ios: FakeIos }): { service: QaapDeviceService; calls: Calls } {
+    const calls: Calls = [];
+    const service = new QaapDeviceService();
+    Object.assign(service, {
+        enablementInput: () => ({
+            env: {},
+            platform: 'darwin',
+            desktopRuntime: options.enabled,
+            hostedEnvironment: false,
+            tenantBackend: false,
+            publicMultiTenant: false
+        }),
+        ios: fakeIos(options.ios, calls),
+        android: fakeAndroid(calls),
+        cli: fakeCli(calls),
+        ledger: fakeLedger()
+    });
+    return { service, calls };
+}
+
+describe('QaapDeviceService', () => {
+
+    it('spawns nothing and throws "disabled" while the runtime is not allowed', async () => {
+        const { service, calls } = serviceWith({ enabled: false, ios: { devices: [USER_BOOTED] } });
+        const error = await service.open(CONVERSATION_A, {}).catch(reason => reason);
+        expect(error).to.be.instanceOf(QaapDeviceError);
+        expect(error.code).to.equal('disabled');
+        await service.onStart();
+        await service.onStop();
+        expect(calls).to.deep.equal([]);
+        expect((await service.config()).enabled).to.equal(false);
+    });
+
+    it('never shuts down a device the user had already booted, only releases the session', async () => {
+        const state = { devices: [USER_BOOTED] };
+        const { service, calls } = serviceWith({ enabled: true, ios: state });
+        await service.open(CONVERSATION_A, { deviceId: 'USER-UDID' });
+        const closed = await service.close(CONVERSATION_A, {});
+        expect(closed.shutDown).to.deep.equal([]);
+        expect(calls.filter(call => call.startsWith('ios.shutdown'))).to.deep.equal([]);
+        expect(calls).to.include('cli.closeSession USER-UDID');
+    });
+
+    it('shuts down a device Qaaq booted only after the last conversation closes it', async () => {
+        const state = { devices: [SHUTDOWN_USER] };
+        const { service, calls } = serviceWith({ enabled: true, ios: state });
+
+        await service.open(CONVERSATION_A, { deviceId: 'USER-UDID' });
+        expect(calls).to.include('ios.boot USER-UDID');
+        await service.open(CONVERSATION_B, { deviceId: 'USER-UDID' });
+
+        const first = await service.close(CONVERSATION_A, {});
+        expect(first.shutDown).to.deep.equal([]);
+        expect(calls.filter(call => call.startsWith('ios.shutdown'))).to.deep.equal([]);
+
+        const second = await service.close(CONVERSATION_B, {});
+        expect(second.shutDown).to.deep.equal(['USER-UDID']);
+        expect(calls.filter(call => call.startsWith('ios.shutdown'))).to.deep.equal(['ios.shutdown USER-UDID']);
+    });
+
+    it('creates and boots a Qaaq-owned simulator when no deviceId is given', async () => {
+        const state = { devices: [] as QaapDevice[] };
+        const { service, calls } = serviceWith({ enabled: true, ios: state });
+        const response = await service.open(CONVERSATION_A, { platform: 'ios' });
+        expect(calls).to.include('ios.createOwned');
+        expect(calls).to.include('ios.boot OWNED-UDID');
+        expect(response.device).to.deep.include({ id: 'OWNED-UDID', booted: true, ownedByQaaq: true });
+        expect(response.command).to.contain('--udid OWNED-UDID');
+    });
+
+    it('asks for a platform when both platforms are available', async () => {
+        const { service } = serviceWith({ enabled: true, ios: { devices: [] } });
+        Object.assign(service, { android: { ...fakeAndroid([]), status: async () => ({ platform: 'android', available: true }), list: async () => [] } });
+        const error = await service.open(CONVERSATION_A, {}).catch(reason => reason);
+        expect(error.code).to.equal('invalid');
+    });
+
+    it('refuses read-only turns for device_run and device_open', async () => {
+        const { service } = serviceWith({ enabled: true, ios: { devices: [USER_BOOTED] } });
+        const readOnly: QaapDeviceCaller = { kind: 'agent', conversationId: 'conv-a', readOnly: true };
+        expect((await service.run(readOnly, { args: ['snapshot'] }).catch(reason => reason)).code).to.equal('forbidden');
+        expect((await service.open(readOnly, {}).catch(reason => reason)).code).to.equal('forbidden');
+    });
+
+    it('asks for device_open before device_run', async () => {
+        const { service } = serviceWith({ enabled: true, ios: { devices: [USER_BOOTED] } });
+        const error = await service.run(CONVERSATION_A, { args: ['snapshot'] }).catch(reason => reason);
+        expect(error.code).to.equal('not-found');
+    });
+
+    it('pins device_run to the device open in the calling conversation', async () => {
+        const { service, calls } = serviceWith({ enabled: true, ios: { devices: [USER_BOOTED] } });
+        await service.open(CONVERSATION_A, { deviceId: 'USER-UDID' });
+        const output = await service.run(CONVERSATION_A, { args: ['press', '@e3', '--settle'] });
+        expect(output.exitCode).to.equal(0);
+        expect(calls).to.include('cli.run USER-UDID press @e3 --settle');
+        const other = await service.run(CONVERSATION_B, { args: ['snapshot'] }).catch(reason => reason);
+        expect(other.code).to.equal('not-found');
+    });
+
+    it('takes the agent screenshot at the default 1000 px edge and the panel at full size', async () => {
+        const { service, calls } = serviceWith({ enabled: true, ios: { devices: [USER_BOOTED] } });
+        await service.open(CONVERSATION_A, { deviceId: 'USER-UDID' });
+        const agentShot = await service.screenshot(CONVERSATION_A, {});
+        expect(agentShot.image.mimeType).to.equal('image/png');
+        expect(calls).to.include('ios.resize 1000');
+        const panelShot = await service.screenshot({ kind: 'user', conversationId: 'panel' }, {});
+        expect(panelShot.deviceId).to.equal('USER-UDID');
+        expect(calls.filter(call => call.startsWith('ios.resize'))).to.deep.equal(['ios.resize 1000']);
+    });
+
+    it('closes the agent-device session of a device only when its last session ends', async () => {
+        const { service, calls } = serviceWith({ enabled: true, ios: { devices: [USER_BOOTED] } });
+        await service.open(CONVERSATION_A, { deviceId: 'USER-UDID' });
+        await service.open(CONVERSATION_B, { deviceId: 'USER-UDID' });
+        await service.closeConversation('conv-a');
+        expect(calls).to.not.include('cli.closeSession USER-UDID');
+        await service.closeConversation('conv-b');
+        expect(calls).to.include('cli.closeSession USER-UDID');
+    });
+
+    it('stops the daemon on shutdown', async () => {
+        const { service, calls } = serviceWith({ enabled: true, ios: { devices: [USER_BOOTED] } });
+        await service.onStop();
+        expect(calls).to.include('cli.shutdownDaemon');
+    });
+
+    it('keeps the device ids well-formed', async () => {
+        const { service } = serviceWith({ enabled: true, ios: { devices: [] } });
+        const error = await service.open(CONVERSATION_A, { deviceId: '--udid' }).catch(reason => reason);
+        expect(error.code).to.equal('invalid');
+    });
+
+    it('does not claim a simulator another tool booted in the meantime, and never shuts it down', async () => {
+        const state = { devices: [SHUTDOWN_USER] };
+        const { service, calls } = serviceWith({ enabled: true, ios: state });
+        Object.assign(service, {
+            ios: {
+                ...fakeIos(state, calls),
+                boot: async (id: string): Promise<{ alreadyRunning: boolean }> => {
+                    calls.push(`ios.boot ${id}`);
+                    return { alreadyRunning: true };
+                }
+            }
+        });
+        await service.open(CONVERSATION_A, { deviceId: 'USER-UDID' });
+        const closed = await service.close(CONVERSATION_A, { shutdown: true });
+        expect(closed.shutDown).to.deep.equal([]);
+        expect(calls.filter(call => call.startsWith('ios.shutdown'))).to.deep.equal([]);
+    });
+
+    it('refuses an agent the shutdown of a foreign device that another tool booted', async () => {
+        const { service, calls } = serviceWith({ enabled: true, ios: { devices: [USER_BOOTED] } });
+        await service.open(CONVERSATION_A, { deviceId: 'USER-UDID' });
+        const refused = await service.close(CONVERSATION_A, { shutdown: true });
+        expect(refused.shutDown).to.deep.equal([]);
+        expect(calls.filter(call => call.startsWith('ios.shutdown'))).to.deep.equal([]);
+    });
+
+    it('lets the user shut down a device another tool booted', async () => {
+        const { service, calls } = serviceWith({ enabled: true, ios: { devices: [USER_BOOTED] } });
+        await service.open(CONVERSATION_A, { deviceId: 'USER-UDID' });
+        const closed = await service.close({ kind: 'user', conversationId: 'qaaq-device-panel' }, { deviceId: 'USER-UDID', shutdown: true });
+        expect(closed.shutDown).to.deep.equal(['USER-UDID']);
+        expect(calls).to.include('ios.shutdown USER-UDID');
+    });
+
+    it('lets an agent shut down a Qaaq-owned device', async () => {
+        const state = { devices: [] as QaapDevice[] };
+        const { service } = serviceWith({ enabled: true, ios: state });
+        await service.open(CONVERSATION_A, { platform: 'ios' });
+        const closed = await service.close(CONVERSATION_A, { shutdown: true });
+        expect(closed.shutDown).to.deep.equal(['OWNED-UDID']);
+    });
+
+    it('signals the agent-device daemon synchronously before awaiting anything, then shuts down what Qaaq booted', async () => {
+        const state = { devices: [SHUTDOWN_USER] };
+        const { service, calls } = serviceWith({ enabled: true, ios: state });
+        await service.open(CONVERSATION_A, { deviceId: 'USER-UDID' });
+        const stopping = service.onStop();
+        // The backend may exit at the first await of onStop: the daemon must already be signalled by then.
+        expect(calls).to.include('cli.shutdownDaemon');
+        await stopping;
+        expect(calls).to.include('ios.shutdown USER-UDID');
+    });
+
+    it('ends the frame stream when the device stops answering, so the panel can re-subscribe', async function (): Promise<void> {
+        this.timeout(10_000);
+        const state = { devices: [USER_BOOTED] };
+        const { service, calls } = serviceWith({ enabled: true, ios: state });
+        Object.assign(service, {
+            ios: {
+                ...fakeIos(state, calls),
+                screenshot: async (): Promise<Buffer> => { throw new QaapDeviceError('failed', 'no screen'); }
+            }
+        });
+        await service.list(CONVERSATION_A, {});
+        const ended = await new Promise<boolean>(resolve => {
+            service.subscribeFrames('USER-UDID', () => undefined, () => resolve(true));
+        });
+        expect(ended).to.equal(true);
+    });
+});

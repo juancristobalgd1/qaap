@@ -174,7 +174,37 @@ describe('qaap-lobehub-tool-renderer', () => {
     });
 
     describe('render — result content', () => {
-        it('renders text tool result content via MarkdownRender', () => {
+        it('renders MCP and Claude image tool results as inline images', () => {
+            const renderer = createRenderer();
+            const content = new ToolCallChatResponseContentImpl(
+                'id', 'ok', '{}', true,
+                {
+                    content: [
+                        { type: 'text', text: '{"deviceId":"d1"}' },
+                        { type: 'image', data: 'AAAA', mimeType: 'image/png' },
+                        { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'BBBB' } },
+                        { type: 'image', base64data: 'CCCC', mimeType: 'image/gif' },
+                    ],
+                } as unknown as ToolCallChatResponseContent['result']
+            );
+            const node = renderer.render(content, makeResponseNode(content));
+            const { container, root } = renderToContainer(node);
+
+            const details = container.querySelector('details.qaap-lh-tool-accordion')!;
+            details.setAttribute('open', '');
+            flushSync(() => { /* trigger re-render via attribute change */ });
+
+            const sources = Array.from(container.querySelectorAll('.theia-toolCall-image-result img'), img => img.getAttribute('src'));
+            expect(sources).to.deep.equal([
+                'data:image/png;base64,AAAA',
+                'data:image/jpeg;base64,BBBB',
+                'data:image/gif;base64,CCCC',
+            ]);
+
+            flushSync(() => root.unmount());
+        });
+
+it('renders text tool result content via MarkdownRender', () => {
             const renderer = createRenderer();
             const content = new ToolCallChatResponseContentImpl(
                 'id', 'ok', '{}', true,

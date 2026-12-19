@@ -16,6 +16,7 @@ import { nls } from '@theia/core/lib/common/nls';
 import { resolveAgentBrand } from '@theia/qaap-shared-core/lib/common/qaap-agent-branding';
 import { Application, Request, Response } from '@theia/core/shared/express';
 import { BackendApplicationContribution } from '@theia/core/lib/node';
+import { QaapDeviceServiceApi } from '@theia/qaap-devices/lib/common/qaap-device-protocol';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as http from 'http';
@@ -161,6 +162,9 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
 
     @inject(QaapTaskPlanFanOutService) @optional()
     protected readonly taskPlans: QaapTaskPlanFanOutService | undefined;
+
+    @inject(QaapDeviceServiceApi) @optional()
+    protected readonly devices: QaapDeviceServiceApi | undefined;
 
     /**
      * Idempotency guard for conversation creation: `${ownerLogin}:${clientRequestId}` → the id of the
@@ -722,6 +726,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             }
             const ok = this.store.delete(req.params.id);
             if (ok) {
+                this.closeConversationDevices(req.params.id);
                 this.cleanupDeletedConversationWorktree(conv);
             }
             res.status(ok ? 204 : 404).end();
@@ -1686,6 +1691,9 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             return;
         }
         const conv = this.store.update(req.params.id, patch);
+        if (patch.archived === true) {
+            this.closeConversationDevices(req.params.id);
+        }
         if (!conv) {
             res.status(404).json({ error: 'Conversation not found.' });
             return;
@@ -2001,6 +2009,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 ownerLogin,
             }) satisfies QaapApplyConversationWorktreeResponse;
             if (result.ok) {
+                this.closeConversationDevices(conv.id);
                 // The worktree directory is gone (merged, kept as a branch or discarded): keep the history, archived, under the source repository
                 // (its card in the sidebar) and drop every worktree-only field so nothing points at the removed directory.
                 this.store.updateHandoffConversation(conv.id, current => ({
@@ -2017,6 +2026,24 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
         } catch (error) {
             res.status(400).json({ error: error instanceof Error ? error.message : String(error) });
         }
+    }
+
+    /**
+     * An archived or deleted conversation closes its simulator / emulator sessions (shutting down what Qaaq booted). Fire and
+     * forget: a failure is logged, never thrown, and never blocks the archive or the delete.
+     */
+    protected closeConversationDevices(conversationId: string): void {
+        const devices = this.devices;
+        if (!devices) {
+            return;
+        }
+        void (async (): Promise<void> => {
+            try {
+                await devices.closeConversation(conversationId);
+            } catch {
+                console.warn('[qaap-agent-conversation] closing the devices of a conversation failed.');
+            }
+        })();
     }
 
     /** Fire-and-forget: drop the deleted conversation's own worktree + branch unless another conversation still uses it. */
