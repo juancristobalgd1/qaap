@@ -3106,6 +3106,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
                 previewActive: this.reservedDevPreviewPort(task) !== undefined,
                 previewEntryPoint: QaapAgentTaskRunner.workspaceLooksPreviewable(task.cwd),
                 terminalsOpen: this.agentTerminalService?.hasLiveTerminal(task.ownerLogin, task.cwd) === true,
+                deviceActive: this.devices?.hasOpenSessions?.() === true,
                 officeDocument: (request.attachmentPromptLines ?? []).some(line => /\.(?:pdf|docx?|xlsx?|pptx?)\b/i.test(line))
                     || (request.pluginIds ?? []).some(id => /office|pdf|document|spreadsheet|presentation/i.test(id)),
                 delegatedBefore: conversationId !== undefined && this.conversationDelegated(conversationId),

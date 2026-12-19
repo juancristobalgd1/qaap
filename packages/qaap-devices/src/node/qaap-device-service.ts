@@ -44,6 +44,7 @@ import {
 } from '../common/qaap-device-flow';
 import {
     QAAP_DEVICE_LOCAL_HOST_ID,
+    QAAP_DEVICE_PANEL_CONVERSATION_ID,
     QAAP_DEVICE_SCREENSHOT_ID_PATTERN,
     QaapDevice,
     QaapDeviceCaller,
@@ -97,7 +98,7 @@ const FLOW_QUEUE_BUSY_MS = 60_000;
 /** The least time a failure capture or snapshot gets, even after the deadline has passed. */
 const FLOW_MIN_TAIL_MS = 5_000;
 /** Pause after a native step (tap, swipe, home) when settle is on, before the next step. */
-const NATIVE_SETTLE_MS = 300;
+const NATIVE_SETTLE_MS = 180;
 /** First-use build of the iOS runner can take minutes. It runs once per device, outside the device queue. */
 const IOS_RUNNER_PREPARE_TIMEOUT_MS = 300_000;
 /** A flow, find or run that arrives while the iOS runner is still preparing waits at most this long, then goes on. */
@@ -225,6 +226,11 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
 
     isEnabled(): boolean {
         return isQaapDevicesEnabled(this.enablementInput());
+    }
+
+    /** True when any device is currently open (panel or conversation) so the tool planner keeps device tools hot. */
+    hasOpenSessions(): boolean {
+        return this.sessions.size > 0;
     }
 
     async config(): Promise<QaapDeviceConfigResponse> {
@@ -355,9 +361,11 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
     }
 
     /**
-     * Runs a whole multi-step flow on one device in one queue slot. Batchable steps go to agent-device as batches
-     * (one request per up to 12 steps); tap by coordinates, swipe, home and plain sleeps run natively. Stops at the
-     * first failed step, then returns the failure with a capture and the tree.
+     * Runs a whole multi-step flow on one device in one queue slot. Auto-attaches to the Device panel's open
+     * simulator (or opens one) when the conversation has no open device yet, so an entire journey runs in a single
+     * turn. Batchable steps go to agent-device as batches (one request per up to 12 steps); tap by coordinates,
+     * swipe, home and plain sleeps run natively. Stops at the first failed step and returns the compact screen tree
+     * as text (no screenshot unless `screenshot: true` was explicitly requested).
      */
     async flow(caller: QaapDeviceCaller, request: QaapDeviceFlowRequest): Promise<QaapDeviceFlowResult> {
         // The deadline starts here: the queue wait and any capture count inside the same FLOW_DEADLINE_MS.
@@ -367,10 +375,10 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
         this.checkHost(request.hostId);
         this.checkDeviceId(request.deviceId);
         const segments = buildQaapDeviceFlowPlan(request);
-        const device = this.findSession(caller, request.deviceId).device;
         if (!this.cli.isAvailable()) {
             throw new QaapDeviceError('unavailable', 'agent-device is not available in this build.');
         }
+        const device = await this.resolveOrOpenDeviceForFlow(caller, request);
         const key = deviceKey(device);
         await this.waitForIosRunnerWarmup(key);
         return this.serializeAgentDevice(key, () => this.runFlow(caller, device, key, request, segments, received));
@@ -384,7 +392,7 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
         if (!this.cli.isAvailable()) {
             throw new QaapDeviceError('unavailable', 'agent-device is not available in this build.');
         }
-        const device = this.findSession(caller, request.deviceId).device;
+        const device = this.resolveDeviceForFind(caller, request);
         const key = deviceKey(device);
         await this.waitForIosRunnerWarmup(key);
         const output = await this.serializeAgentDevice(key, async () => {
@@ -528,7 +536,9 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
                 tree = qaapDeviceTree(listedSnapshotNodes(snapshot.json.data));
             }
         }
-        const image = failed || request.screenshot === true ? await this.flowImage(device, budgetLeft()) : undefined;
+        // Text-first (DeviceDive): never capture or send a screenshot unless the caller explicitly asked for one.
+        // On failure the compact screen tree above already lists every interactive label for self-correction.
+        const image = request.screenshot === true ? await this.flowImage(device, budgetLeft()) : undefined;
         const app = steps.find(step => step.op === 'open')?.app;
         const treeWanted = request.includeTree !== false;
         return {
@@ -536,6 +546,7 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
             completedSteps: outcomes.filter(outcome => outcome.ok).length,
             totalSteps: steps.length,
             durationMs: Date.now() - started,
+            deviceId: device.id,
             ...(app !== undefined ? { app } : {}),
             steps: outcomes,
             ...(tree !== undefined ? { tree: tree.lines, ...(tree.truncated ? { treeTruncated: true } : {}) } : {}),
@@ -1558,6 +1569,87 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
             throw new QaapDeviceError('invalid', 'Several devices are open: pass deviceId.');
         }
         return candidates[0];
+    }
+
+    /**
+     * Resolves a device for `device_flow`: reuses this conversation's open session, else attaches to a unique
+     * Device-panel session the user already opened (0 ms, no reboot), else auto-opens a device right inside the flow
+     * so an entire journey completes in one turn.
+     */
+    protected async resolveOrOpenDeviceForFlow(
+        caller: QaapDeviceCaller,
+        request: QaapDeviceFlowRequest
+    ): Promise<QaapDevice> {
+        const matched = this.findMatchingSession(caller, request.deviceId, request.platform);
+        if (matched) {
+            return matched.device;
+        }
+        const panelDevice = this.findPanelDevice(request.deviceId, request.platform);
+        if (panelDevice) {
+            const key = deviceKey(panelDevice);
+            if (!this.sessions.has(sessionKey(caller.conversationId, key))) {
+                this.createSession(caller.conversationId, panelDevice);
+            }
+            return panelDevice;
+        }
+        const opened = await this.open(caller, {
+            hostId: request.hostId,
+            deviceId: request.deviceId,
+            platform: request.platform
+        });
+        return opened.device;
+    }
+
+    /**
+     * Read-only device lookup for `device_find`: checks this conversation's open session, else inspects a unique
+     * Device-panel session the user already opened without mutating sessions.
+     */
+    protected resolveDeviceForFind(caller: QaapDeviceCaller, request: QaapDeviceFindRequest): QaapDevice {
+        const matched = this.findMatchingSession(caller, request.deviceId, request.platform);
+        if (matched) {
+            return matched.device;
+        }
+        const panelDevice = this.findPanelDevice(request.deviceId, request.platform);
+        if (panelDevice) {
+            return panelDevice;
+        }
+        throw new QaapDeviceError('not-found', 'No device is open. Call device_flow (it auto-opens a device) or open one in the Device panel.');
+    }
+
+    protected findMatchingSession(
+        caller: QaapDeviceCaller,
+        deviceId: string | undefined,
+        platform: QaapDevicePlatform | undefined
+    ): QaapDeviceSessionRecord | undefined {
+        const candidates = [...this.sessions.values()].filter(session =>
+            (caller.kind === 'user' || session.conversationId === caller.conversationId)
+            && (deviceId === undefined || session.device.id === deviceId)
+            && (platform === undefined || session.device.platform === platform)
+        );
+        if (candidates.length === 0) {
+            return undefined;
+        }
+        const devices = new Set(candidates.map(session => deviceKey(session.device)));
+        if (devices.size > 1) {
+            throw new QaapDeviceError('invalid', 'Several devices are open: pass deviceId.');
+        }
+        return candidates[0];
+    }
+
+    protected findPanelDevice(deviceId: string | undefined, platform: QaapDevicePlatform | undefined): QaapDevice | undefined {
+        const candidates = [...this.sessions.values()].filter(session =>
+            session.conversationId === QAAP_DEVICE_PANEL_CONVERSATION_ID
+            && (deviceId === undefined || session.device.id === deviceId)
+            && (platform === undefined || session.device.platform === platform)
+        );
+        if (candidates.length === 0) {
+            return undefined;
+        }
+        const devices = new Set(candidates.map(session => deviceKey(session.device)));
+        if (devices.size > 1) {
+            throw new QaapDeviceError('invalid', 'Several devices are open in the Device panel: pass deviceId or platform.');
+        }
+        return candidates[0].device;
     }
 
     protected sessionInfos(caller: QaapDeviceCaller): QaapDeviceSessionInfo[] {

@@ -107,6 +107,13 @@ describe('on-demand agent tools', () => {
             expect(hot({ userQuery: 'check the REPL in my terminal' })).to.include('terminal');
         });
 
+        it('makes device hot when a device is open in the panel or on Spanish/English device wording', () => {
+            expect(hot({ deviceActive: true })).to.include('device');
+            expect(hot({ userQuery: 'abre la app en el dispositivo móvil' })).to.include('device');
+            expect(hot({ userQuery: 'usa devicedive en el simulador' })).to.include('device');
+            expect(hot({ userQuery: 'fix the date parser' })).to.not.include('device');
+        });
+
         it('lists every granted toolset (no catalog) without a plan or with harness tool search', () => {
             const toolsets = ['preview-dive', 'office', 'terminal'] as const;
             expect(resolveQaapAgentHotToolsets(toolsets, undefined)).to.equal(undefined);

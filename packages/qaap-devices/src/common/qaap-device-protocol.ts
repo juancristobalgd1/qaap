@@ -341,6 +341,8 @@ export const QaapDeviceServiceApi = Symbol('QaapDeviceServiceApi');
 /** What qaap-cloud-workspace and the user endpoint need from the node device service (`QaapDeviceService`). */
 export interface QaapDeviceServiceApi {
     isEnabled(): boolean;
+    /** True when at least one device is open in the panel or a conversation (keeps device tools hot). */
+    hasOpenSessions?(): boolean;
     config(): Promise<QaapDeviceConfigResponse>;
     list(caller: QaapDeviceCaller, request: QaapDeviceListRequest): Promise<QaapDeviceListResponse>;
     open(caller: QaapDeviceCaller, request: QaapDeviceOpenRequest): Promise<QaapDeviceOpenResponse>;
@@ -357,6 +359,8 @@ export interface QaapDeviceServiceApi {
 export interface QaapDeviceTargetRequest {
     readonly hostId?: string;
     readonly deviceId?: string;
+    /** Optional platform hint when auto-opening or disambiguating an open device. */
+    readonly platform?: QaapDevicePlatform;
 }
 
 export type QaapDeviceFlowOp = 'open' | 'tap' | 'fill' | 'type' | 'key' | 'swipe' | 'scroll' | 'back' | 'home' | 'wait' | 'assert';
@@ -404,7 +408,7 @@ export interface QaapDeviceFlowRequest extends QaapDeviceTargetRequest {
     readonly settle?: boolean;
     /** Default true: final compact interactive tree. */
     readonly includeTree?: boolean;
-    /** Default false: attach a screenshot even when the flow succeeds. */
+    /** Default false: attach a screenshot only when explicitly requested (visual/layout check). */
     readonly screenshot?: boolean;
 }
 
@@ -422,13 +426,14 @@ export interface QaapDeviceFlowResult {
     readonly completedSteps: number;
     readonly totalSteps: number;
     readonly durationMs: number;
+    readonly deviceId?: string;
     readonly app?: string;
     /** Executed steps only. */
     readonly steps: readonly QaapDeviceFlowStepOutcome[];
     /** Compact lines such as `@e7 [cell] "Versión de iOS, 26.2"`, at most 60. */
     readonly tree?: readonly string[];
     readonly treeTruncated?: boolean;
-    /** Only when the flow failed or `screenshot` was requested. */
+    /** Only when `screenshot: true` was explicitly requested. */
     readonly image?: QaapDeviceImage;
     readonly note?: string;
 }

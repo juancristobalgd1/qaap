@@ -57,6 +57,8 @@ export interface QaapAgentToolSignals {
     readonly previewEntryPoint?: boolean;
     /** The user has live integrated terminals for this workspace. */
     readonly terminalsOpen?: boolean;
+    /** True when any simulator or emulator is currently open in Qaaq's Device panel or a session. */
+    readonly deviceActive?: boolean;
     /** An office document is part of this turn (an attachment, or a document plugin selected for the conversation). */
     readonly officeDocument?: boolean;
     /** This conversation already delegated to a child agent. */
@@ -84,7 +86,7 @@ const OFFICE_INTENT = new RegExp([
 ].join('|'), 'i');
 
 /** Simulator / emulator wording: the device tools are hot (listed in full) on those turns; otherwise one catalog call away. */
-const DEVICE_INTENT = /\b(?:simulator|simulators|simulador(?:es)?|emulator|emulators|emulador(?:es)?|ios|iphone|ipad|android|xcode|avd|apk|ipa|deep\s*links?|device\s+panel)\b/i;
+const DEVICE_INTENT = /\b(?:simulator|simulators|simulador(?:es)?|emulator|emulators|emulador(?:es)?|dispositivos?|m[óo]vil(?:es)?|tel[ée]fonos?|phone|tablet|ios|iphone|ipad|android|xcode|avd|apk|ipa|deep\s*links?|device\s+panel|devicedive|device_flow)\b/i;
 
 const TERMINAL_INTENT = /\b(?:terminals?|terminales|repl|tmux|consola|integrated\s+terminal|ctrl\+c|stuck\s+process)\b/i;
 
@@ -149,7 +151,7 @@ export class QaapAgentToolPlanner {
     }
 
     protected wantsDevice(signals: QaapAgentToolSignals): boolean {
-        return DEVICE_INTENT.test(signals.userQuery ?? '');
+        return signals.deviceActive === true || DEVICE_INTENT.test(signals.userQuery ?? '');
     }
 }
 
