@@ -14,22 +14,29 @@ import {
     QAAP_SECRET_BODY_LIMIT,
     QAAP_SECRET_ERROR_MESSAGES,
     QAAP_SECRET_ERROR_STATUS,
+    QAAP_SECRET_REQUEST_ID_PATTERN,
     QAAP_SECRET_USAGE_HINT,
+    QAAP_SECRET_WAIT_MAX_SEC,
     type QaapSecretErrorCode,
     parseQaapSecretRequest,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-secret-protocol';
 import { QAAP_AGENT_DELEGATION_TOKEN_HEADER } from '../common/qaap-agent-delegation-protocol';
+import { isQaapSecretPersonTurn, qaapSecretAttendedParentTaskId } from '../common/qaap-agent-secret-attendance';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { QaapAgentSecretService, type QaapSecretRequestCaller } from './qaap-agent-secret-service';
 import { QaapToolGateTokenService, type QaapToolGateTokenScope } from './qaap-tool-gate-token-service';
 import { canonicalQaapTenantLogin } from './qaap-tenant-runtime-store';
 
-type AuthResult = { readonly ok: true; readonly caller: QaapSecretRequestCaller; readonly readOnly: boolean; readonly child: boolean } | { readonly ok: false; readonly code: QaapSecretErrorCode };
+type AuthResult = { readonly ok: true; readonly caller: QaapSecretRequestCaller; readonly readOnly: boolean } | { readonly ok: false; readonly code: QaapSecretErrorCode };
+
+/** `waitSec` when the CLI omits it. The CLI polls, so a shorter block is harmless. */
+const DEFAULT_WAIT_SEC = 20;
 
 /**
  * HTTP side of the private secret requests (`request_secret` and `qaaq-secret`), under
- * {@link QAAP_AGENT_SECRET_API_PATH}. Called by the per-task MCP shim (`request`) and by the `qaaq-secret` CLI
- * (`consume`). Each route takes its own per-task token scope; owner and task come only from that token.
+ * {@link QAAP_AGENT_SECRET_API_PATH}. Called by the per-task MCP shim (`request`, and `start`/`wait` for the CLI) and by
+ * the `qaaq-secret` CLI (`consume`). Each route takes its own per-task token scope; owner and task come only from that
+ * token.
  *
  * Nothing on this surface logs bodies, values or error details: failures answer a fixed message from
  * {@link QAAP_SECRET_ERROR_MESSAGES}. Every answer is `Cache-Control: no-store`.
@@ -59,6 +66,16 @@ export class QaapAgentSecretEndpoint implements BackendApplicationContribution {
                 this.handleRequest(req, res).catch(() => this.internal(res));
             },
             refuseMalformed);
+        app.post(`${QAAP_AGENT_SECRET_API_PATH}${QAAP_AGENT_SECRET_ROUTES.start}`, json({ limit: QAAP_SECRET_BODY_LIMIT }),
+            (req: Request, res: Response) => {
+                this.handleStart(req, res).catch(() => this.internal(res));
+            },
+            refuseMalformed);
+        app.post(`${QAAP_AGENT_SECRET_API_PATH}${QAAP_AGENT_SECRET_ROUTES.wait}`, json({ limit: QAAP_SECRET_BODY_LIMIT }),
+            (req: Request, res: Response) => {
+                this.handleWait(req, res).catch(() => this.internal(res));
+            },
+            refuseMalformed);
         app.post(`${QAAP_AGENT_SECRET_API_PATH}${QAAP_AGENT_SECRET_ROUTES.consume}`, json({ limit: QAAP_SECRET_BODY_LIMIT }),
             (req: Request, res: Response) => {
                 this.handleConsume(req, res).catch(() => this.internal(res));
@@ -70,8 +87,17 @@ export class QaapAgentSecretEndpoint implements BackendApplicationContribution {
      * Runs after every `configure()`, so this fallback sits behind the global body parsers other contributions register:
      * in Express 4 an error from an earlier middleware skips the route-level handlers above and reaches Express' default
      * handler, which prints the stack (and so the body). Logs nothing.
+     *
+     * Also wires the live flag: the conversation store asks the secret service whether a conversation has a request
+     * waiting, and the service tells the store which conversations changed (park and finish).
      */
     onStart(): void {
+        this.store.setSecretRequestPendingProvider(conversationId => this.secrets.hasPendingForConversation(conversationId));
+        this.secrets.setPendingListener(conversationIds => {
+            for (const conversationId of conversationIds) {
+                this.store.noteSecretRequestPending(conversationId);
+            }
+        });
         this.app?.use(QAAP_AGENT_SECRET_API_PATH, (error: unknown, _req: Request, res: Response, next: NextFunction): void => {
             if (res.headersSent) {
                 next(error);
@@ -88,7 +114,7 @@ export class QaapAgentSecretEndpoint implements BackendApplicationContribution {
             this.fail(res, auth.code);
             return;
         }
-        if (auth.readOnly || auth.child) {
+        if (auth.readOnly) {
             this.fail(res, 'forbidden');
             return;
         }
@@ -120,11 +146,81 @@ export class QaapAgentSecretEndpoint implements BackendApplicationContribution {
             this.secrets.discard(Object.values(outcome.refs));
             return;
         }
-        if (parsed.value.single) {
-            res.json({ status: 'provided', secretRef: outcome.refs.value, usage: QAAP_SECRET_USAGE_HINT });
+        this.answerProvided(res, parsed.value.single, outcome.refs);
+    }
+
+    /** CLI: parks the request and answers at once with its id. The CLI then polls `wait`. */
+    protected async handleStart(req: Request, res: Response): Promise<void> {
+        res.setHeader('Cache-Control', 'no-store');
+        const auth = this.authenticate(req, 'secret');
+        if (!auth.ok) {
+            this.fail(res, auth.code);
             return;
         }
-        res.json({ status: 'provided', secretRefs: outcome.refs, usage: QAAP_SECRET_USAGE_HINT });
+        if (auth.readOnly || !this.tokens.hasAgentSecretConsume(auth.caller.taskId)) {
+            this.fail(res, 'forbidden');
+            return;
+        }
+        const parsed = parseQaapSecretRequest(req.body);
+        if (!parsed.ok) {
+            res.status(400).json({ error: parsed.error, code: 'invalid-request' });
+            return;
+        }
+        const started = this.secrets.start(auth.caller, parsed.value);
+        if (!started.ok) {
+            this.fail(res, started.code);
+            return;
+        }
+        res.json({ status: 'pending', requestId: started.requestId, expiresAt: started.expiresAt });
+    }
+
+    /**
+     * CLI: waits up to `waitSec` for the outcome of a `start`. Answers `{status:'pending'}` while the user has not
+     * answered, then the provided refs once (the same answer as `request`), or the error of the outcome.
+     */
+    protected async handleWait(req: Request, res: Response): Promise<void> {
+        res.setHeader('Cache-Control', 'no-store');
+        const auth = this.authenticate(req, 'secret');
+        if (!auth.ok) {
+            this.fail(res, auth.code);
+            return;
+        }
+        if (auth.readOnly) {
+            this.fail(res, 'forbidden');
+            return;
+        }
+        const body = (req.body ?? {}) as { requestId?: unknown; waitSec?: unknown };
+        const requestId = typeof body.requestId === 'string' && QAAP_SECRET_REQUEST_ID_PATTERN.test(body.requestId) ? body.requestId : undefined;
+        if (!requestId) {
+            this.fail(res, 'invalid-request');
+            return;
+        }
+        const waitSec = body.waitSec === undefined ? DEFAULT_WAIT_SEC : body.waitSec;
+        if (typeof waitSec !== 'number' || !Number.isFinite(waitSec) || waitSec < 0 || waitSec > QAAP_SECRET_WAIT_MAX_SEC) {
+            this.fail(res, 'invalid-request');
+            return;
+        }
+        const abort = new AbortController();
+        res.on('close', () => {
+            if (!res.writableFinished) {
+                abort.abort();
+            }
+        });
+        const result = await this.secrets.wait(auth.caller.taskId, auth.caller.ownerLogin, requestId, waitSec * 1000, abort.signal);
+        if (!result.ok) {
+            if (result.code === 'pending') {
+                res.json({ status: 'pending' });
+                return;
+            }
+            this.fail(res, result.code);
+            return;
+        }
+        if (res.writableEnded || res.headersSent || res.destroyed) {
+            // Delivered to a taker that already left: wipe the refs rather than wait for the TTL.
+            this.secrets.discard(Object.values(result.refs));
+            return;
+        }
+        this.answerProvided(res, result.single, result.refs);
     }
 
     protected async handleConsume(req: Request, res: Response): Promise<void> {
@@ -143,9 +239,19 @@ export class QaapAgentSecretEndpoint implements BackendApplicationContribution {
         res.json({ values: result.values });
     }
 
+    /** The provided answer of `request` and `wait`: a single ref, or refs by field name. */
+    protected answerProvided(res: Response, single: boolean, refs: Record<string, string>): void {
+        if (single) {
+            res.json({ status: 'provided', secretRef: refs.value, usage: QAAP_SECRET_USAGE_HINT });
+            return;
+        }
+        res.json({ status: 'provided', secretRefs: refs, usage: QAAP_SECRET_USAGE_HINT });
+    }
+
     /**
      * Resolves the presented token for `scope` to its task. Refuses other tenants' tokens, one-shot grants and tasks
-     * that are no longer attached to a conversation turn.
+     * that are no longer attached to a conversation turn. A delegated helper is allowed only when a person attended its
+     * parent (`secretAttendedViaParentTaskId`) and that parent task is still live and was started by a person.
      */
     protected authenticate(req: Request, scope: QaapToolGateTokenScope): AuthResult {
         const env = this.env();
@@ -170,12 +276,45 @@ export class QaapAgentSecretEndpoint implements BackendApplicationContribution {
         if (!turn || !task) {
             return { ok: false, code: 'forbidden' };
         }
+        // A helper (any of its turns) needs an attended, live parent of the same owner. A top-level turn (a person's turn,
+        // also one typed into a helper's conversation) is attended by the person and needs no parent: it is gated where
+        // its token is issued.
+        const attendedViaTaskId = qaapSecretAttendedParentTaskId(task);
+        if (!isQaapSecretPersonTurn(task) && (attendedViaTaskId !== undefined || task.delegationRole === 'child')) {
+            if (attendedViaTaskId === undefined || !this.isAttendedParentLive(attendedViaTaskId, owner)) {
+                return { ok: false, code: 'forbidden' };
+            }
+        }
+        const caller = this.callerOf(result.grant.taskId, owner, turn.conversationId, attendedViaTaskId);
+        return { ok: true, caller, readOnly: task.readOnlyWorkspace === true };
+    }
+
+    /**
+     * The caller the secret service parks for. A helper's card names its conversation's parent (so the parent shows the
+     * card) and carries the helper's title, agent and branch, all read server-side from its conversation.
+     */
+    protected callerOf(taskId: string, owner: string, conversationId: string, attendedViaTaskId: string | undefined): QaapSecretRequestCaller {
+        if (attendedViaTaskId === undefined) {
+            return { taskId, ownerLogin: owner, conversationId };
+        }
+        const conversation = this.store.get(conversationId);
         return {
-            ok: true,
-            caller: { taskId: result.grant.taskId, ownerLogin: owner, conversationId: turn.conversationId },
-            readOnly: task.readOnlyWorkspace === true,
-            child: task.delegationRole === 'child',
+            taskId,
+            ownerLogin: owner,
+            conversationId,
+            attendedViaTaskId,
+            ...(conversation?.parentConversationId ? { parentConversationId: conversation.parentConversationId } : {}),
+            requester: { title: conversation?.title, agent: conversation?.agentId, branch: conversation?.worktreeBranch },
         };
+    }
+
+    /** The attended parent of a helper: still queued or running, started by a person, and owned by the same login as the helper. */
+    protected isAttendedParentLive(parentTaskId: string, owner: string): boolean {
+        const parent = this.store.findTaskById(parentTaskId);
+        return parent !== undefined
+            && parent.startedByPerson === true
+            && (parent.state === 'running' || parent.state === 'queued')
+            && canonicalQaapTenantLogin(parent.ownerLogin ?? '') === canonicalQaapTenantLogin(owner);
     }
 
     protected fail(res: Response, code: QaapSecretErrorCode): void {

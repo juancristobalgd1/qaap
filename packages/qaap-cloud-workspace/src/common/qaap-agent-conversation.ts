@@ -326,6 +326,11 @@ export interface QaapConversationDelegation {
     readonly isolation: QaapDelegationIsolation;
     /** Depth of the delegation tree; children are always depth 1. */
     readonly depth: number;
+    /**
+     * Set on a helper whose parent task was started by a person when the helper was created or last followed up: the
+     * parent task id. Its turns then get `request_secret`. Cleared (absent) when the parent was not attended.
+     */
+    readonly secretAttendedViaParentTaskId?: string;
     /** Commit of the parent's HEAD when the child was created; the base of its diff stat. */
     readonly baseSha?: string;
     /**
@@ -520,6 +525,12 @@ export interface QaapAgentConversation {
 export interface QaapAgentConversationSummary {
     readonly id: string;
     readonly cwd: string;
+    /**
+     * Transient, never persisted: true while a private secret request waits for this conversation, its own or a
+     * delegated helper's (the helper's card then shows here too). Absent otherwise. Set by the server's conversation
+     * store from the secret service's memory, so a restart leaves nothing pending.
+     */
+    readonly secretRequestPending?: boolean;
     /** Desktop ↔ cloud handoff lease, see {@link QaapAgentConversation.handoff}. */
     readonly handoff?: Pick<QaapConversationHandoffState, 'state' | 'epoch' | 'lastSyncAt'>;
     readonly agentId: string;
@@ -869,7 +880,12 @@ export type QaapAgentConversationEvent =
         readonly drainedMessageIds?: ReadonlyArray<string>;
         readonly drainedClientMessageIds?: ReadonlyArray<string>;
     }
-    | { readonly type: 'goal_loop'; readonly conversationId: string; readonly cwd: string; readonly goalLoop?: QaapAgentGoalLoopState };
+    | { readonly type: 'goal_loop'; readonly conversationId: string; readonly cwd: string; readonly goalLoop?: QaapAgentGoalLoopState }
+    /**
+     * The live secret-request flag of a conversation changed (a request was parked or ended). Carries no summary: it is
+     * not a conversation change, so listeners that switch on `updated` never see it.
+     */
+    | { readonly type: 'secret_pending'; readonly conversationId: string; readonly cwd: string; readonly secretRequestPending: boolean };
 
 /**
  * True when the latest turn (the last user message and everything after it) carries an error.

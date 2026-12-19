@@ -12,6 +12,7 @@ import {
     QAAP_AGENT_SECRET_ROUTES,
     QAAP_SECRET_ERROR_MESSAGES,
     QAAP_SECRET_USAGE_HINT,
+    QAAP_SECRET_WAIT_MAX_SEC,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-secret-protocol';
 import { QAAP_AGENT_DELEGATION_TOKEN_HEADER } from '../common/qaap-agent-delegation-protocol';
 import { QaapAgentSecretEndpoint } from './qaap-agent-secret-endpoint';
@@ -20,6 +21,8 @@ import { QaapToolGateTokenService } from './qaap-tool-gate-token-service';
 
 const REQUEST = `${QAAP_AGENT_SECRET_API_PATH}${QAAP_AGENT_SECRET_ROUTES.request}`;
 const CONSUME = `${QAAP_AGENT_SECRET_API_PATH}${QAAP_AGENT_SECRET_ROUTES.consume}`;
+const START = `${QAAP_AGENT_SECRET_API_PATH}${QAAP_AGENT_SECRET_ROUTES.start}`;
+const WAIT = `${QAAP_AGENT_SECRET_API_PATH}${QAAP_AGENT_SECRET_ROUTES.wait}`;
 
 interface Reply {
     readonly status: number;
@@ -33,8 +36,9 @@ describe('QaapAgentSecretEndpoint', () => {
     let baseUrl: string;
     let tokens: QaapToolGateTokenService;
     let secrets: QaapAgentSecretService;
-    let tasks: Map<string, { id: string; cwd: string; readOnlyWorkspace?: boolean; delegationRole?: 'parent' | 'child' }>;
+    let tasks: Map<string, Record<string, unknown>>;
     let taskToConversation: Map<string, { conversationId: string }>;
+    let conversations: Map<string, Record<string, unknown>>;
 
     async function send(path: string, payload: string, token?: string): Promise<Reply> {
         const res = await fetch(`${baseUrl}${path}`, {
@@ -71,9 +75,21 @@ describe('QaapAgentSecretEndpoint', () => {
         throw new Error('no card');
     }
 
-    function attachTask(taskId = 't1', extra: { readOnlyWorkspace?: boolean; delegationRole?: 'parent' | 'child' } = {}): void {
+    function attachTask(taskId = 't1', extra: Record<string, unknown> = {}): void {
         tasks.set(taskId, { id: taskId, cwd: '/repo', ...extra });
         taskToConversation.set(taskId, { conversationId: 'c1' });
+    }
+
+    /** A delegated helper's task (conversation c2, parent conversation c1); attended through `viaTaskId` when given. */
+    function attachHelper(taskId: string, viaTaskId: string | undefined): void {
+        tasks.set(taskId, { id: taskId, cwd: '/repo', delegationRole: 'child', ...(viaTaskId ? { secretAttendedViaParentTaskId: viaTaskId } : {}) });
+        taskToConversation.set(taskId, { conversationId: 'c2' });
+        conversations.set('c2', { id: 'c2', parentConversationId: 'c1', title: 'Helper  title', agentId: 'claude', worktreeBranch: 'qaap/helper' });
+    }
+
+    /** The task that attends a helper: started by a person (owned by `alice` unless `ownerLogin` says otherwise), in the given state. */
+    function attachParent(taskId: string, startedByPerson: boolean | undefined, state = 'running', ownerLogin = 'alice'): void {
+        tasks.set(taskId, { id: taskId, cwd: '/repo', ownerLogin, startedByPerson, state });
     }
 
     before(async () => {
@@ -81,6 +97,7 @@ describe('QaapAgentSecretEndpoint', () => {
         secrets = new QaapAgentSecretService();
         tasks = new Map();
         taskToConversation = new Map();
+        conversations = new Map();
         const endpoint = new QaapAgentSecretEndpoint();
         Object.assign(endpoint, {
             tokens,
@@ -88,6 +105,9 @@ describe('QaapAgentSecretEndpoint', () => {
             store: {
                 taskToConversation,
                 findTaskById: (id: string) => tasks.get(id),
+                get: (id: string) => conversations.get(id),
+                setSecretRequestPendingProvider: (): void => undefined,
+                noteSecretRequestPending: (): void => undefined,
             },
             env: () => ({}),
         });
@@ -101,6 +121,7 @@ describe('QaapAgentSecretEndpoint', () => {
     beforeEach(() => {
         tasks.clear();
         taskToConversation.clear();
+        conversations.clear();
         attachTask();
         // The CLI was staged for the task: request_secret is usable (see the 'no consume token' case).
         tokens.issueAgentSecretConsume('t1', 'alice', '/repo');
@@ -164,17 +185,135 @@ describe('QaapAgentSecretEndpoint', () => {
             expect(secrets.listPending('t1')).to.have.length(0);
         });
 
-        it('refuses a child task and a read-only task before anything is parked', async () => {
+        it('refuses a helper that no person attended, and a read-only task, before anything is parked', async () => {
             const mcp = tokens.issueAgentMcp('t1', 'alice', '/repo', ['secret'])!;
-            attachTask('t1', { delegationRole: 'child' });
-            const child = await post(REQUEST, { label: 'Sudo', reason: 'install' }, mcp.token);
-            expect(child.status).to.equal(403);
-            expect(child.body).to.deep.equal({ error: QAAP_SECRET_ERROR_MESSAGES.forbidden, code: 'forbidden' });
+            attachHelper('t1', undefined);
+            const helper = await post(REQUEST, { label: 'Sudo', reason: 'install' }, mcp.token);
+            expect(helper.status).to.equal(403);
+            expect(helper.body).to.deep.equal({ error: QAAP_SECRET_ERROR_MESSAGES.forbidden, code: 'forbidden' });
 
             attachTask('t1', { readOnlyWorkspace: true });
             const readOnly = await post(REQUEST, { label: 'Sudo', reason: 'install' }, mcp.token);
             expect(readOnly.status).to.equal(403);
             expect(secrets.listPending('t1')).to.have.length(0);
+        });
+    });
+
+    describe('helpers attended through a parent', () => {
+        it('parks a helper\'s request with the helper\'s server-side label and the parent conversation, and returns the ref', async () => {
+            attachParent('p1', true);
+            attachHelper('t1', 'p1');
+            const mcp = tokens.issueAgentMcp('t1', 'alice', '/repo', ['secret'])!;
+            const pending = post(REQUEST, { label: 'Sudo', reason: 'install' }, mcp.token);
+            const id = await waitForCard();
+            expect(secrets.listPending('t1')[0].requester).to.deep.equal({ title: 'Helper title', agent: 'claude', branch: 'qaap/helper' });
+            expect(secrets.hasPendingForConversation('c1')).to.equal(true);
+            secrets.submit('alice', 't1', id, { values: { value: 'helper-value' } });
+            const reply = await pending;
+            expect(reply.status).to.equal(200);
+            expect(reply.body.status).to.equal('provided');
+            expect(reply.text).to.not.include('helper-value');
+        });
+
+        it('refuses a helper whose parent was not started by a person, is no longer live, or is missing', async () => {
+            const mcp = tokens.issueAgentMcp('t1', 'alice', '/repo', ['secret'])!;
+            attachParent('p1', undefined);
+            attachHelper('t1', 'p1');
+            expect((await post(REQUEST, { label: 'Sudo', reason: 'install' }, mcp.token)).status).to.equal(403);
+
+            attachParent('p1', true, 'completed');
+            expect((await post(START, { label: 'Sudo', reason: 'install' }, mcp.token)).status).to.equal(403);
+
+            attachHelper('t1', 'p-missing');
+            expect((await post(START, { label: 'Sudo', reason: 'install' }, mcp.token)).status).to.equal(403);
+            expect(secrets.listPending('t1')).to.have.length(0);
+        });
+
+        it('refuses a helper whose attended parent belongs to another login', async () => {
+            const mcp = tokens.issueAgentMcp('t1', 'alice', '/repo', ['secret'])!;
+            attachParent('p1', true, 'running', 'bob');
+            attachHelper('t1', 'p1');
+            expect((await post(START, { label: 'Sudo', reason: 'install' }, mcp.token)).status).to.equal(403);
+            expect(secrets.listPending('t1')).to.have.length(0);
+        });
+
+        it('a person typed into a helper\'s conversation after its parent ended is a top-level turn: no parent check, no helper framing', async () => {
+            // The helper's conversation (c2, parent c1) with a turn a person started; its parent task p1 has ended.
+            conversations.set('c2', { id: 'c2', parentConversationId: 'c1', title: 'Helper title', agentId: 'claude', worktreeBranch: 'qaap/helper' });
+            attachParent('p1', true, 'completed');
+            attachTask('t1', { startedByPerson: true });
+            taskToConversation.set('t1', { conversationId: 'c2' });
+            const mcp = tokens.issueAgentMcp('t1', 'alice', '/repo', ['secret'])!;
+            const started = await post(START, { label: 'Sudo', reason: 'install' }, mcp.token);
+            expect(started.status).to.equal(200);
+            expect(started.body.status).to.equal('pending');
+            const [card] = secrets.listPending('t1');
+            expect(card.requester).to.equal(undefined);
+            expect(card.fromHelper).to.equal(undefined);
+            expect(secrets.hasPendingForConversation('c1')).to.equal(false);
+            secrets.releaseTask('t1');
+        });
+    });
+
+    describe('start and wait', () => {
+        it('start parks at once and answers the request id; wait is pending, then the ref once, then 410', async () => {
+            const mcp = tokens.issueAgentMcp('t1', 'alice', '/repo', ['secret'])!;
+            const started = await post(START, { label: 'Sudo', reason: 'install' }, mcp.token);
+            expect(started.status).to.equal(200);
+            expect(started.cacheControl).to.equal('no-store');
+            expect(started.body.status).to.equal('pending');
+            expect(started.body.requestId).to.match(/^[0-9a-f]{32}$/);
+            expect(started.body.expiresAt).to.be.a('number');
+            const requestId = started.body.requestId as string;
+
+            const waiting = await post(WAIT, { requestId, waitSec: 0.05 }, mcp.token);
+            expect(waiting.status).to.equal(200);
+            expect(waiting.body).to.deep.equal({ status: 'pending' });
+            expect(waiting.cacheControl).to.equal('no-store');
+
+            secrets.submit('alice', 't1', requestId, { values: { value: 'cli-value' } });
+            const provided = await post(WAIT, { requestId, waitSec: 1 }, mcp.token);
+            expect(provided.status).to.equal(200);
+            expect(provided.body.status).to.equal('provided');
+            expect(provided.body.secretRef).to.match(/^qsr_[0-9a-f]{32}$/);
+            expect(provided.body.usage).to.equal(QAAP_SECRET_USAGE_HINT);
+            expect(provided.text).to.not.include('cli-value');
+
+            const again = await post(WAIT, { requestId, waitSec: 1 }, mcp.token);
+            expect(again.status).to.equal(410);
+            expect(again.body).to.deep.equal({ error: QAAP_SECRET_ERROR_MESSAGES['used-or-expired'], code: 'used-or-expired' });
+        });
+
+        it('answers 409 with the cancelled message when the user declines a started request', async () => {
+            const mcp = tokens.issueAgentMcp('t1', 'alice', '/repo', ['secret'])!;
+            const started = await post(START, { label: 'Sudo', reason: 'install' }, mcp.token);
+            const requestId = started.body.requestId as string;
+            secrets.cancel('alice', 't1', requestId);
+            const reply = await post(WAIT, { requestId, waitSec: 1 }, mcp.token);
+            expect(reply.status).to.equal(409);
+            expect(reply.body).to.deep.equal({ error: QAAP_SECRET_ERROR_MESSAGES.cancelled, code: 'cancelled' });
+        });
+
+        it('answers 410 for a request id that belongs to another task, without revealing it', async () => {
+            const mcp = tokens.issueAgentMcp('t1', 'alice', '/repo', ['secret'])!;
+            const started = await post(START, { label: 'Sudo', reason: 'install' }, mcp.token);
+            const requestId = started.body.requestId as string;
+            attachTask('t2');
+            const other = tokens.issueAgentMcp('t2', 'alice', '/repo', ['secret'])!;
+            const reply = await post(WAIT, { requestId, waitSec: 1 }, other.token);
+            expect(reply.status).to.equal(410);
+            expect(reply.body.code).to.equal('used-or-expired');
+            expect(secrets.listPending('t1')).to.have.length(1);
+        });
+
+        it('validates the request id and the wait length before waiting', async () => {
+            const mcp = tokens.issueAgentMcp('t1', 'alice', '/repo', ['secret'])!;
+            const requestId = (await post(START, { label: 'Sudo', reason: 'install' }, mcp.token)).body.requestId as string;
+            for (const body of [{ requestId: 'not-hex' }, { requestId: requestId.toUpperCase() }, { requestId, waitSec: QAAP_SECRET_WAIT_MAX_SEC + 1 }, { requestId, waitSec: 'soon' }, {}]) {
+                const reply = await post(WAIT, body, mcp.token);
+                expect(reply.status, JSON.stringify(body)).to.equal(400);
+                expect(reply.body).to.deep.equal({ error: QAAP_SECRET_ERROR_MESSAGES['invalid-request'], code: 'invalid-request' });
+            }
         });
     });
 
@@ -291,7 +430,12 @@ describe('QaapAgentSecretEndpoint', () => {
             Object.assign(endpoint, {
                 tokens: otherTokens,
                 secrets: otherSecrets,
-                store: { taskToConversation, findTaskById: (id: string) => tasks.get(id) },
+                store: {
+                    taskToConversation,
+                    findTaskById: (id: string) => tasks.get(id),
+                    setSecretRequestPendingProvider: (): void => undefined,
+                    noteSecretRequestPending: (): void => undefined,
+                },
                 env: () => ({}),
             });
             const app = express();

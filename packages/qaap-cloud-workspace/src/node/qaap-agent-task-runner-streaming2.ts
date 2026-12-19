@@ -260,6 +260,7 @@ export function createExtracted(ctx: QaapAgentTaskRunnerContext, request: QaapCr
             ...(clientRequestId ? { clientRequestId } : {}),
             sharedWorkingTree,
             ...(request.delegationRole ? { delegationRole: request.delegationRole } : {}),
+            ...(request.secretAttendedViaParentTaskId ? { secretAttendedViaParentTaskId: request.secretAttendedViaParentTaskId } : {}),
             ...(request.resumedFromTaskId ? { resumedFromTaskId: request.resumedFromTaskId } : {}),
             ...(request.fallbackFromTaskId ? { fallbackFromTaskId: request.fallbackFromTaskId } : {}),
             ...(request.latencyMarks ? { latencyMarks: request.latencyMarks } : {}),

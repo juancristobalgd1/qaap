@@ -101,12 +101,20 @@ export class MobileProjectsHubTeamDataUi {
         const items: WorkHubApprovalItem[] = [];
         const seenConversationIds = new Set<string>();
         for (const approval of this.host.cachedAgentApprovals) {
-            const member = memberByConversationId.get(approval.conversationId)
+            // A delegated helper's secret card is the parent's business: it lands on the parent's row when the parent is listed.
+            const parentMember = approval.kind === 'secret' && approval.parentConversationId
+                ? memberByConversationId.get(approval.parentConversationId)
+                : undefined;
+            const member = parentMember
+                ?? memberByConversationId.get(approval.conversationId)
                 ?? this.buildApprovalMemberFromRequest(approval, members);
             if (!member) {
                 continue;
             }
             seenConversationIds.add(approval.conversationId);
+            if (parentMember && approval.parentConversationId) {
+                seenConversationIds.add(approval.parentConversationId);
+            }
             if (approval.kind === 'question' || approval.kind === 'secret') {
                 // A question is answered, and a secret is provided, in its conversation (the card above the composer),
                 // never approved or rejected from here.
