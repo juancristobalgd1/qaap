@@ -13,7 +13,6 @@
     .theia-mobile-sticky-composer-sheet-branch-menu-btn,
     .qaap-chat-mic-btn-sticky,
     .theia-mobile-projects-sticky-composer-input-expand,
-    .theia-mobile-agent-transcript-empty-action,
     .theia-mobile-agent-transcript-user-action,
     .theia-mobile-agent-transcript-queued-action,
     .theia-mobile-agent-activity-error-panel-action,
@@ -87,6 +86,26 @@
         inset: -8px 0;
     }
 
+    /* Quick-prompt suggestion chips above the mobile composer stay sleek (~32px visual height)
+       instead of boxy 44px pills, while expanding their vertical hit area to 44px through ::after
+       (leaving .theia-mod-preview-starting::after untouched for the Run app border-beam animation). */
+    body .theia-mobile-agent-transcript-empty-actions {
+        padding-block: 6px;
+        margin-block: -6px;
+    }
+
+    body .theia-mobile-agent-transcript-empty-action {
+        position: relative;
+        min-height: 32px;
+        padding: 5px 10px 5px 8px;
+    }
+
+    body .theia-mobile-agent-transcript-empty-action:not(.theia-mod-preview-starting)::after {
+        content: '';
+        position: absolute;
+        inset: -6px 0;
+    }
+
     /* Send is the one control here that paints a filled circle, so the 44px floor also grew the circle
        next to the bare mic glyph. The touch box stays 44px; the circle is drawn at 32px inside it. */
     body .theia-mobile-projects-sticky-composer-send {
@@ -142,7 +161,6 @@
 @media (max-width: 767px), (pointer: coarse) {
     body .qaap-work-hub-conversation-tab,
     body .qaap-empty-welcome-project,
-    body .theia-mobile-agent-transcript-empty-action,
     body .theia-mobile-sticky-composer-step-pill,
     body .theia-mobile-process-accordion-header,
     body .theia-mobile-terminal-output-summary,
