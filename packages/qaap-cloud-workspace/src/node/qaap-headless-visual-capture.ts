@@ -34,6 +34,8 @@ import {
 } from '@theia/qaap-shared-core/lib/node/qaap-dev-preview-port-registry';
 import { QaapDevPreviewEndpoint, canonicalizeQaapPreviewRoot } from '@theia/qaap-shared-core/lib/node/qaap-dev-preview-endpoint';
 import { deriveVisualFlowSteps } from '@theia/qaap-shared-core/lib/common/qaap-visual-flow-plan';
+import { parseQaapScriptPinnedPort } from '@theia/qaap-shared-core/lib/common/qaap-project-config-port';
+import { readQaapViteConfigServerPort } from './qaap-project-configured-port';
 import {
     QAAP_PREVIEW_CHANGE_WALK_MAX_DEPTH,
     QAAP_PREVIEW_CHANGE_WALK_MAX_ENTRIES,
@@ -184,22 +186,15 @@ function expectedPortForProject(dir: string, pkg: NonNullable<ReturnType<typeof 
     // A port pinned in the dev/start script itself wins over everything —
     // "http-server -p 8080", "python3 -m http.server 5173", "vite --port 4444".
     for (const script of [pkg.scripts?.['dev'], pkg.scripts?.['start']]) {
-        const pinned = /\b(\d{4,5})\b/.exec(script ?? '');
-        if (pinned) {
-            return Number(pinned[1]);
+        const pinned = parseQaapScriptPinnedPort(script ?? '');
+        if (pinned !== undefined) {
+            return pinned;
         }
     }
     // An explicit Vite server.port wins over framework defaults.
-    for (const name of ['vite.config.ts', 'vite.config.js', 'vite.config.mts', 'vite.config.mjs']) {
-        try {
-            const config = fs.readFileSync(path.join(dir, name), 'utf8');
-            const match = /port\s*:\s*(\d{2,5})/.exec(config);
-            if (match) {
-                return Number(match[1]);
-            }
-        } catch {
-            /* next candidate */
-        }
+    const viteConfigPort = readQaapViteConfigServerPort(dir);
+    if (viteConfigPort !== undefined) {
+        return viteConfigPort;
     }
     const deps = { ...pkg.dependencies, ...pkg.devDependencies };
     if (deps['vite']) {

@@ -34,7 +34,7 @@ import { disposeComposerContextEntries, type StickyComposerContextEntry } from '
 import { readQaapSignedIn } from '@theia/qaap-adapters/lib/browser/qaap-auth-session';
 import { startGithubOAuth } from '@theia/qaap-adapters/lib/browser/qaap-github-auth-client';
 import { ensureTranscriptSurfaceCss } from './ensure-transcript-surface-css';
-import { HubEmptyStateDom } from './mobile-projects-hub-empty-state-dom';
+import { createStartProjectEmptyState } from './mobile-projects-start-project-empty-state';
 
 /** Panel surface for the Agents Hub inline execution shell (tasks landing). */
 export interface MobileProjectsAgentsHubInlineHost {
@@ -122,6 +122,8 @@ export interface MobileProjectsAgentsHubInlineHost {
     conversations?: import('@theia/qaap-shared-core/lib/browser/mobile-projects-conversations').MobileProjectsConversations;
     conversationIndexUi: import('@theia/qaap-shared-core/lib/browser/mobile-projects-conversation-index-ui').MobileProjectsConversationIndexUi;
     onNewClick(): Promise<void>;
+    /** "Open local project" (desktop): a folder on this computer, picked with the native dialog. */
+    onOpenLocalProject(): Promise<void>;
     onStartNewProject(): Promise<void>;
     onOpenLocalWorkspaceFolder(): Promise<void>;
 }
@@ -310,12 +312,12 @@ export class MobileProjectsAgentsHubInlineUi {
             note.className = 'theia-mobile-agent-transcript-empty theia-mod-no-project';
             // No "Add your first project" onboarding: projects are added from the sessions sidebar.
             // Signed-out users still need a way in, so only the GitHub sign-in action remains.
-            // Signed-in users get the sidebar's own quiet empty state, so a first visit (sidebar
-            // still closed) is not a blank screen; CSS hides it while the sidebar shows the same CTA.
+            // Signed-in users get a centred "Start with a project" state, so a first visit (sidebar
+            // still closed) is not a blank screen. It is only rendered while there is no project.
             if (!this.isAgentsHubSignedIn()) {
                 note.append(this.createAgentsHubGithubSignInButton());
             } else {
-                note.append(this.createAgentsHubNoProjectEmptyState());
+                note.append(this.createAgentsHubStartProjectEmptyState());
             }
             this.host.scroll.append(note);
             this.host.updateTasksAttentionChrome();
@@ -425,17 +427,12 @@ export class MobileProjectsAgentsHubInlineUi {
         return this.host.readQaapSignedIn?.() ?? readQaapSignedIn();
     }
 
-    /** Same copy and action as the sessions sidebar's "No projects yet" state (`q-empty`). */
-    protected createAgentsHubNoProjectEmptyState(): HTMLElement {
-        return HubEmptyStateDom.createEmptyState({
-            icon: 'codicon-repo',
-            title: nls.localize('qaap/sessionsSidebar/noProjectsTitle', 'No projects yet'),
-            hint: '',
-            action: {
-                label: nls.localize('qaap/mobileProjects/newRepository', 'Add repository'),
-                onClick: () => this.host.onNewClick(),
-            },
-            className: 'theia-mobile-agents-hub-no-project-empty',
+    /** Centred landing state for a user with no project: desktop opens a folder or clones, the web adds a repository. */
+    protected createAgentsHubStartProjectEmptyState(): HTMLElement {
+        return createStartProjectEmptyState({
+            isDesktop: this.host.projectsService.isDesktop(),
+            onOpenLocalFolder: () => { void this.host.onOpenLocalProject(); },
+            onAddRepository: () => { void this.host.onNewClick(); },
         });
     }
 

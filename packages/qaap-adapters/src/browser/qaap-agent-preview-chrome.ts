@@ -20,6 +20,8 @@ import {
     QAAP_DEV_PREVIEW_PATH_PREFIX,
     QAAP_IDENTITY_PREVIEW_PATH_PREFIX,
     normalizePreviewUrlForSameOrigin,
+    resolveRememberedPreviewIdentityUrl,
+    toPreviewUrlBarDisplayUrl,
 } from './qaap-preview-url-utils';
 import {
     QaapPreviewInlineInspector,
@@ -914,7 +916,8 @@ export function mountEmbeddedAgentPreviewChrome(
         if (!force && (document.activeElement === urlInput || urlDraftDirty)) {
             return;
         }
-        urlInput.value = value;
+        // The bar shows the readable `localhost:<port>` form of an isolated identity preview.
+        urlInput.value = toPreviewUrlBarDisplayUrl(value);
     };
 
     const nativeBridge = getQaapNativeBrowserBridge();
@@ -1299,10 +1302,11 @@ export function mountEmbeddedAgentPreviewChrome(
         },
         openExternal: () => openExternalUrl(currentUrl),
         copyCurrentUrl: async () => {
+            const copied = toPreviewUrlBarDisplayUrl(currentUrl);
             if (options.clipboard) {
-                await options.clipboard.writeText(currentUrl);
+                await options.clipboard.writeText(copied);
             } else if (navigator.clipboard?.writeText) {
-                await navigator.clipboard.writeText(currentUrl);
+                await navigator.clipboard.writeText(copied);
             }
             options.messageService?.info(nls.localize('qaap/preview/urlCopied', 'URL copied to clipboard'));
         },
@@ -1538,7 +1542,8 @@ export function mountEmbeddedAgentPreviewChrome(
 
 function normalizePreviewNavigateUrl(url: string): string {
     const opened = normalizeMiniBrowserOpenUrl(url) || url;
-    return normalizePreviewUrlForSameOrigin(opened);
+    // A typed `localhost:<port>` maps to the remembered identity preview for that port, if any.
+    return normalizePreviewUrlForSameOrigin(resolveRememberedPreviewIdentityUrl(opened));
 }
 
 /**
@@ -1624,7 +1629,7 @@ export function attachAgentPreviewChromeToMiniBrowserContent(
         copyCurrentUrl: async () => {
             const url = host.getCurrentUrl();
             if (url) {
-                await deps.clipboard.writeText(url);
+                await deps.clipboard.writeText(toPreviewUrlBarDisplayUrl(url));
                 deps.messageService.info(nls.localize('qaap/preview/urlCopied', 'URL copied to clipboard'));
             }
         },

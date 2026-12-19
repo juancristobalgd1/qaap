@@ -519,3 +519,55 @@ describe('resolveQaapAgentPreviewIdleMs', () => {
         expect(resolveQaapAgentPreviewIdleMs({ QAAP_AGENT_PREVIEW_IDLE_MIN: '0' })).to.equal(0);
     });
 });
+
+describe('QaapAgentPreviewService preferred port from the project', () => {
+    let root: string;
+    let caller: QaapAgentPreviewCaller;
+
+    const writeProject = (scripts: Record<string, string>, extra: Record<string, unknown> = {}): void => {
+        fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ scripts, ...extra }));
+    };
+
+    beforeEach(() => {
+        root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-agent-preview-port-')));
+        caller = { ownerLogin: 'alice', conversationId: 'conv-port', cwd: root, canControl: true, ownership: 'agent' };
+    });
+
+    afterEach(() => {
+        fs.rmSync(root, { recursive: true, force: true });
+    });
+
+    it('prefers the vite.config server.port of a Vite script over the 3000 default', async () => {
+        writeProject({ dev: 'vite' }, { devDependencies: { vite: '^5.0.0' } });
+        fs.writeFileSync(path.join(root, 'vite.config.js'), 'export default { server: { port: 5199 } };');
+        const service = new TestService();
+        await service.start(caller, { script: 'dev', timeoutSec: 5 });
+        expect(service.fakeEndpoint.preferred[0]).to.equal(5199);
+    });
+
+    it('prefers the port pinned by next dev -p in the script', async () => {
+        writeProject({ dev: 'next dev -p 4000' }, { dependencies: { next: '14.0.0' } });
+        const service = new TestService();
+        await service.start(caller, { script: 'dev', timeoutSec: 5 });
+        expect(service.fakeEndpoint.preferred[0]).to.equal(4000);
+    });
+
+    it('keeps an explicit request.port ahead of the project port', async () => {
+        writeProject({ dev: 'next dev -p 4000' }, { dependencies: { next: '14.0.0' } });
+        const service = new TestService();
+        await service.start(caller, { script: 'dev', port: 4500, timeoutSec: 5 });
+        expect(service.fakeEndpoint.preferred[0]).to.equal(4500);
+    });
+
+    it('prefers a literal --port in an argv the agent runs', async () => {
+        const service = new TestService();
+        await service.start(caller, { argv: ['npx', 'vite', '--port', '5300'], timeoutSec: 5 });
+        expect(service.fakeEndpoint.preferred[0]).to.equal(5300);
+    });
+
+    it('falls back to the default port for an argv whose {{PORT}} pins nothing', async () => {
+        const service = new TestService();
+        await service.start(caller, { argv: ['python3', '-m', 'http.server', '{{PORT}}'], timeoutSec: 5 });
+        expect(service.fakeEndpoint.preferred[0]).to.equal(3000);
+    });
+});

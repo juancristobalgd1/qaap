@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { inject, injectable } from '@theia/core/shared/inversify';
+import { inject, injectable, optional } from '@theia/core/shared/inversify';
 import { BackendApplicationContribution } from '@theia/core/lib/node';
 import { ChildProcess } from 'child_process';
 import * as fs from 'fs';
@@ -20,6 +20,7 @@ import {
     type QaapPreviewProcessStatus,
 } from '../common/qaap-preview-supervisor-types';
 import { QaapTenantSpawnService } from './qaap-tenant-spawn-service';
+import { QaapPreviewRestoreStore } from './qaap-preview-restore-store';
 import { childProcessEnv } from './qaap-child-process-env';
 import { QaapDesktopTaskSandbox } from './qaap-desktop-task-sandbox';
 import { stripAnsiEscapes } from '@theia/qaap-shared-core/lib/common/qaap-transcript-content-display';
@@ -123,6 +124,29 @@ export function buildQaapPreviewScriptCommand(
     return { command: packageManager, args: ['run', script] };
 }
 
+/**
+ * The package-script argv that runs `dev` (or `start` when there is no `dev`) in `cwd`, or undefined
+ * when the directory has no usable package.json script. `detect` picks the package manager.
+ */
+export function resolveQaapPreviewDevScriptCommand(
+    cwd: string,
+    detect: (dir: string) => QaapPreviewPackageManager = detectQaapPreviewPackageManager,
+): { command: string; args: string[] } | undefined {
+    let script: 'dev' | 'start' = 'dev';
+    try {
+        const manifest = JSON.parse(fs.readFileSync(path.join(cwd, 'package.json'), 'utf8')) as { scripts?: Record<string, string> };
+        const scripts = manifest.scripts ?? {};
+        if (!scripts.dev && scripts.start) {
+            script = 'start';
+        } else if (!scripts.dev && !scripts.start) {
+            return undefined;
+        }
+    } catch {
+        return undefined;
+    }
+    return buildQaapPreviewScriptCommand(detect(cwd), script);
+}
+
 /** Package manager of the project in `cwd`, from its lockfile (npm when none). */
 export function detectQaapPreviewPackageManager(cwd: string): QaapPreviewPackageManager {
     if (fs.existsSync(path.join(cwd, 'pnpm-lock.yaml'))) {
@@ -186,6 +210,14 @@ export class QaapPreviewSupervisor implements BackendApplicationContribution {
 
     @inject(QaapTenantSpawnService)
     protected readonly tenantSpawn: QaapTenantSpawnService;
+
+    /**
+     * Persists the launch plan of every child spawned under an identity, so the restore service can start it
+     * again after a desktop restart. Optional: without it the supervisor behaves exactly as before.
+     */
+    @optional()
+    @inject(QaapPreviewRestoreStore)
+    protected readonly restoreStore?: QaapPreviewRestoreStore;
 
     protected readonly records = new Map<string, QaapPreviewProcessRecord>();
     /** macOS desktop write sandbox for isolated task worktrees (a seam for tests). */
@@ -291,6 +323,8 @@ export class QaapPreviewSupervisor implements BackendApplicationContribution {
     stop(previewId: string): boolean {
         const record = this.records.get(previewId);
         if (!record) {
+            // Explicit stop of a preview this process no longer holds (e.g. before a restore ran): it must not come back.
+            this.restoreStore?.remove(previewId);
             return false;
         }
         if (record.child && record.child.exitCode === null) {
@@ -300,11 +334,14 @@ export class QaapPreviewSupervisor implements BackendApplicationContribution {
                 console.warn(`[qaap-preview] could not stop preview ${previewId}; its dev server may still be running`);
                 return false;
             }
+            this.restoreStore?.remove(previewId);
             if (outcome === 'sent') {
                 // Not confirmed dead yet: the record and its port stay until the child exits (see recordExit).
                 record.stopRequested = true;
                 return true;
             }
+        } else {
+            this.restoreStore?.remove(previewId);
         }
         // Already gone (ESRCH or never spawned): nothing can still hold the port.
         this.records.delete(previewId);
@@ -452,6 +489,7 @@ export class QaapPreviewSupervisor implements BackendApplicationContribution {
             plan,
         };
         this.records.set(key, record);
+        this.rememberLaunch(key, identity, cwd, port, plan, options);
 
         child.stderr?.on('data', (chunk: Buffer) => {
             const text = chunk.toString();
@@ -558,20 +596,39 @@ export class QaapPreviewSupervisor implements BackendApplicationContribution {
     }
 
     protected resolveDevCommand(cwd: string): { command: string; args: string[] } | undefined {
-        let script: 'dev' | 'start' = 'dev';
-        try {
-            const manifest = JSON.parse(fs.readFileSync(path.join(cwd, 'package.json'), 'utf8')) as { scripts?: Record<string, string> };
-            const scripts = manifest.scripts ?? {};
-            if (!scripts.dev && scripts.start) {
-                script = 'start';
-            } else if (!scripts.dev && !scripts.start) {
-                return undefined;
-            }
-        } catch {
-            return undefined;
+        return resolveQaapPreviewDevScriptCommand(cwd, dir => this.detectPackageManager(dir));
+    }
+
+    /**
+     * Writes the restore entry for a child that just spawned under a preview identity. Only the plan that the
+     * supervisor was asked to run is stored (not the desktop-sandbox wrapper), so a restore re-applies the wrapper.
+     */
+    protected rememberLaunch(
+        key: string,
+        identity: QaapPreviewProcessIdentity | undefined,
+        cwd: string,
+        port: number,
+        plan: QaapPreviewSupervisorLaunch | undefined,
+        options: QaapPreviewSupervisorStartOptions,
+    ): void {
+        if (!this.restoreStore || !identity?.previewId || !identity.ownerLogin || !plan) {
+            return;
         }
-        const pm = this.detectPackageManager(cwd);
-        return buildQaapPreviewScriptCommand(pm, script);
+        try {
+            this.restoreStore.save({
+                previewId: identity.previewId,
+                ownerLogin: identity.ownerLogin,
+                root: cwd,
+                port,
+                cwd,
+                command: plan.command,
+                args: plan.args.map(arg => arg.replaceAll('{{PORT}}', String(port))),
+                ...(options.extraEnv ? { extraEnv: { ...options.extraEnv } } : {}),
+                savedAt: Date.now(),
+            });
+        } catch (error) {
+            console.warn(`[qaap-preview] could not record the restore plan for ${key}:`, error);
+        }
     }
 
     protected detectPackageManager(cwd: string): QaapPreviewPackageManager {

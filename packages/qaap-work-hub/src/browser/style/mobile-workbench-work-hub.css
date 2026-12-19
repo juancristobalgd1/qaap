@@ -661,62 +661,42 @@ body.theia-mobile-mod-landing #theia-app-shell:not(.theia-mod-mobile-one-column)
   flex-direction: column;
 }
 
-/* Same quiet note as the sidebar's empty state, centred: muted line + "+ Add repository" text row.
-   No entrance animation: the landing re-renders this node, which would replay it as a flicker. */
-.q-empty.theia-mobile-agents-hub-no-project-empty.theia-mobile-agents-hub-no-project-empty {
-  gap: 2px;
+/* Landing "Start with a project" state (zero projects): centred in the main panel, two stacked actions on desktop. */
+.theia-mobile-start-project-empty {
+  min-height: 100%;
+  justify-content: center;
   margin: auto;
-  padding: 0;
+  padding: var(--q-space-8) 16px;
+  box-sizing: border-box;
 }
 
-.q-empty.theia-mobile-agents-hub-no-project-empty.theia-mobile-agents-hub-no-project-empty .q-empty-icon,
-.q-empty.theia-mobile-agents-hub-no-project-empty.theia-mobile-agents-hub-no-project-empty .q-empty-hint {
-  display: none;
+.theia-mobile-start-project-empty .theia-mobile-start-project-primary,
+.theia-mobile-start-project-empty .theia-mobile-start-project-secondary {
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
-.q-empty.theia-mobile-agents-hub-no-project-empty.theia-mobile-agents-hub-no-project-empty .q-empty-title {
-  color: var(--theia-descriptionForeground);
-  font-size: 13px;
-  font-weight: 400;
-  letter-spacing: 0;
-}
-
-.q-empty.theia-mobile-agents-hub-no-project-empty.theia-mobile-agents-hub-no-project-empty .q-empty-action {
-  gap: 6px;
-  min-height: 28px;
-  margin: 2px 0 0;
-  padding: 0 8px;
+.theia-mobile-start-project-empty .theia-mobile-start-project-secondary {
+  min-height: 40px;
+  padding: 0 var(--q-space-8);
   border: none;
-  border-radius: 6px;
   background: transparent;
-  color: var(--theia-foreground);
-  font-size: 13px;
-  font-weight: 400;
-  cursor: pointer;
-  transition: background-color var(--qaap-duration-fast, 120ms) ease;
-}
-
-.q-empty.theia-mobile-agents-hub-no-project-empty.theia-mobile-agents-hub-no-project-empty .q-empty-action::before {
-  content: '+';
   color: var(--theia-descriptionForeground);
-  font-size: 15px;
-  line-height: 1;
+  font-size: 13px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
-.q-empty.theia-mobile-agents-hub-no-project-empty.theia-mobile-agents-hub-no-project-empty .q-empty-action:hover,
-.q-empty.theia-mobile-agents-hub-no-project-empty.theia-mobile-agents-hub-no-project-empty .q-empty-action:focus-visible {
-  background: color-mix(in srgb, var(--theia-foreground) 8%, transparent);
+.theia-mobile-start-project-empty .theia-mobile-start-project-secondary:hover,
+.theia-mobile-start-project-empty .theia-mobile-start-project-secondary:focus-visible {
+  color: var(--theia-foreground);
 }
 
 @media (pointer: coarse) {
-  .theia-mobile-agents-hub-no-project-empty.theia-mobile-agents-hub-no-project-empty .q-empty-action {
+  .theia-mobile-start-project-empty .theia-mobile-start-project-secondary {
     min-height: 44px;
   }
-}
-
-/* The open sessions sidebar already shows the same "No projects yet" call to action. */
-body.theia-mobile-mod-sessions-sidebar-open .theia-mobile-agents-hub-no-project-empty {
-  display: none;
 }
 
 .theia-mobile-agents-hub-onboarding-btn {

@@ -368,6 +368,35 @@
     white-space: nowrap;
 }
 
+/* Harness signed out: a small plug on its rail button and a muted "Sign in" hint on its rows. */
+.qaap-model-picker-rail-item {
+    position: relative;
+}
+
+.qaap-model-picker-rail-item.is-disconnected {
+    opacity: 0.7;
+}
+
+.qaap-model-picker-rail-disconnected {
+    position: absolute;
+    right: 3px;
+    bottom: 3px;
+    font-size: 10px;
+    line-height: 1;
+    color: var(--theia-descriptionForeground);
+}
+
+.qaap-model-picker-row-signin {
+    flex: 0 0 auto;
+    margin-left: auto;
+    padding: 0 6px;
+    border-radius: 4px;
+    font-size: 0.85em;
+    white-space: nowrap;
+    color: var(--theia-descriptionForeground);
+    border: 1px solid var(--theia-widget-border, currentColor);
+}
+
 .qaap-model-picker-row-provider {
     flex: 0 1 auto;
     min-width: 0;

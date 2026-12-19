@@ -431,4 +431,61 @@ describe('qaap-composer-model-picker', () => {
         expect(host.querySelector('.qaap-model-picker-empty')).to.be.null;
         expect(rows(host).length).to.be.greaterThan(0);
     });
+
+    describe('harness connection', () => {
+
+        it('marks a disconnected harness on the rail with a plug, a sign-in title and an aria-label', () => {
+            renderQaapComposerModelPicker(host, props({ harnessConnection: { claude: 'disconnected', codex: 'connected' } }));
+            const claude = host.querySelector<HTMLButtonElement>('.qaap-model-picker-rail-item.is-disconnected');
+            expect(claude?.title).to.equal('Claude is not connected — sign in to use it');
+            expect(claude?.getAttribute('aria-label')).to.equal('Claude is not connected — sign in to use it');
+            expect(claude?.querySelector('.codicon-plug')).to.not.equal(null);
+            // The connected harness keeps its plain label and no marker.
+            const codex = Array.from(host.querySelectorAll<HTMLButtonElement>('.qaap-model-picker-rail-item'))
+                .find(item => item.title === 'Codex');
+            expect(codex).to.not.equal(undefined);
+            expect(codex?.classList.contains('is-disconnected')).to.equal(false);
+            expect(codex?.querySelector('.codicon-plug')).to.equal(null);
+        });
+
+        it('adds a "Sign in" hint to the rows of a disconnected harness only, and keeps their click', () => {
+            const selected: string[] = [];
+            const signedIn: string[] = [];
+            const models = [
+                { agentId: 'claude', modelId: 'opus-4-6', label: 'Opus 4.6', available: true },
+                { agentId: 'codex', modelId: 'gpt-5', label: 'GPT-5', available: true },
+            ];
+            const harnessConnection = { claude: 'disconnected', codex: 'connected' } as const;
+            renderQaapComposerModelPicker(host, props({
+                state: state({ railSelection: 'claude', models, currentAgentId: 'codex', currentModelId: 'gpt-5' }),
+                harnessConnection,
+                onSelectModel: (_agent, model) => selected.push(model),
+                onSignIn: (agentId, modelId) => signedIn.push(`${agentId}:${modelId}`),
+            }));
+            const claudeRow = rows(host).find(row => row.dataset.agentId === 'claude');
+            expect(claudeRow?.querySelector('.qaap-model-picker-row-signin')?.textContent).to.equal('Sign in');
+            // Click behaviour is unchanged: a plain available row still selects.
+            claudeRow?.click();
+            expect(selected).to.deep.equal(['opus-4-6']);
+            expect(signedIn).to.deep.equal([]);
+
+            renderQaapComposerModelPicker(host, props({
+                state: state({ railSelection: 'codex', models, currentAgentId: 'codex', currentModelId: 'gpt-5' }),
+                harnessConnection,
+            }));
+            const codexRow = rows(host).find(row => row.dataset.agentId === 'codex');
+            expect(codexRow).to.not.equal(undefined);
+            expect(codexRow?.querySelector('.qaap-model-picker-row-signin')).to.equal(null);
+        });
+
+        it('shows nothing new for an unknown or absent connection state', () => {
+            renderQaapComposerModelPicker(host, props({ harnessConnection: { claude: 'unknown' } }));
+            expect(host.querySelector('.is-disconnected')).to.equal(null);
+            expect(host.querySelector('.codicon-plug')).to.equal(null);
+            expect(host.querySelector('.qaap-model-picker-row-signin')).to.equal(null);
+            renderQaapComposerModelPicker(host, props());
+            expect(host.querySelector('.qaap-model-picker-row-signin')).to.equal(null);
+        });
+
+    });
 });

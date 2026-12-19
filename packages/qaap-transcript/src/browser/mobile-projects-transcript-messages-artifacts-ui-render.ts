@@ -51,7 +51,8 @@ import { resolveTranscriptDiscardCheckpointId, resolveTranscriptTurnRetryAttempt
 import { createMobileStoppedTurnLineElement } from './mobile-stopped-turn-line';
 import { createMobileTurnClosingReportElement, parseMobileTurnClosingReport } from './mobile-turn-closing-report';
 import { MOBILE_TURN_RESULT_CLASS } from './mobile-turn-result-footer';
-import { createMobilePreviewToolCardElement, findLatestPreviewToolResultInSegments } from './mobile-preview-tool-card';
+import { createMobilePreviewToolCardElement, findLatestPreviewToolResultInSegments, type MobilePreviewToolCardCallbacks } from './mobile-preview-tool-card';
+import { createQaapConversationPreviewLiveResolver, syncMobilePreviewToolCardLiveState } from './mobile-preview-tool-card-live';
 import { findQaapClosingReport } from '@theia/qaap-shared-core/lib/common/qaap-transcript-trace-model';
 import { syncTranscriptDelegationTurnCardForSegments } from './qaap-transcript-delegation-ui';
 
@@ -210,11 +211,20 @@ export function createTranscriptAgentSegmentsRowExtracted(ctx: MobileProjectsTra
         }
         const previewToolResult = findLatestPreviewToolResultInSegments(segments);
         if (previewToolResult) {
-            body.append(createMobilePreviewToolCardElement(previewToolResult.state, {
+            const previewCallbacks: MobilePreviewToolCardCallbacks = {
                 onOpenPreview: url => {
                     void ctx.contentUi.openTranscriptPreviewUrlFromLink(url);
                 },
-            }));
+                resolveLiveState: conv ? createQaapConversationPreviewLiveResolver(conv) : undefined,
+                onRunApp: conv && ctx.host.turnResultApi
+                    ? () => ctx.host.turnResultApi?.runTurnResultPreview(conv)
+                    : undefined,
+            };
+            const previewCard = createMobilePreviewToolCardElement(previewToolResult.state, previewCallbacks);
+            body.append(previewCard);
+            // Only the conversation's newest agent message polls; older cards get one check.
+            const isLatestTurn = !conv || !options?.message || options.message.id === ctx.resolveLastAgentMessage(conv)?.id;
+            void syncMobilePreviewToolCardLiveState(previewCard, previewToolResult.state, previewCallbacks, { poll: isLatestTurn });
         }
         // The turn's closing report (blocked / warnings) as a quiet closing row. Clean "done" turns
         // stay quiet; failures have their own dialog above; turns with changes already carry warning
