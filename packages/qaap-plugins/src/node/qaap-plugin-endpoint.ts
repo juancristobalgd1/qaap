@@ -78,11 +78,9 @@ export class QaapPluginEndpoint implements BackendApplicationContribution {
         app.put(`${base}/marketplaces/:name`, QaapAsyncRoute.wrap('qaap-plugins-marketplace-enable', (req, res) => this.handleSetMarketplaceEnabled(req, res)));
         app.get(`${base}/catalog`, QaapAsyncRoute.wrap('qaap-plugins-catalog', (req, res) => this.handleCatalog(req, res)));
         app.get(`${base}/catalog/:id/details`, QaapAsyncRoute.wrap('qaap-plugins-details', (req, res) => this.handleDetails(req, res)));
-        const sendIcon = (extension: '.png' | '.svg') => (req: Request, res: Response): void => {
-            // Session-gated like the other routes; `private` keeps shared caches from holding a signed-in user's icon.
-            if (this.requireOwner(req, res, false) === undefined) {
-                return;
-            }
+        // Session-gated like the other routes (each route checks the owner itself, so the ownership guard sees it);
+        // `private` keeps shared caches from holding a signed-in user's icon.
+        const sendIcon = (extension: '.png' | '.svg', req: Request, res: Response): void => {
             const file = findQaapPluginIcon(String(req.params.name), String(req.params.marketplace));
             if (file && path.extname(file) === extension) {
                 const headers: Record<string, string> = { 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, max-age=86400' };
@@ -95,8 +93,16 @@ export class QaapPluginEndpoint implements BackendApplicationContribution {
                 this.sendError(res, 'not-found');
             }
         };
-        app.get(`${base}/icons/:marketplace/:name.png`, sendIcon('.png'));
-        app.get(`${base}/icons/:marketplace/:name.svg`, sendIcon('.svg'));
+        app.get(`${base}/icons/:marketplace/:name.png`, (req, res) => {
+            if (this.requireOwner(req, res, false) !== undefined) {
+                sendIcon('.png', req, res);
+            }
+        });
+        app.get(`${base}/icons/:marketplace/:name.svg`, (req, res) => {
+            if (this.requireOwner(req, res, false) !== undefined) {
+                sendIcon('.svg', req, res);
+            }
+        });
         app.get(`${base}/installed`, QaapAsyncRoute.wrap('qaap-plugins-installed', (req, res) => this.handleListInstalled(req, res)));
         app.get(`${base}/installed/:id/apps/:surfaceId`, QaapAsyncRoute.wrap('qaap-plugins-app', (req, res) => this.handleReadApp(req, res)));
         app.post(`${base}/install`, QaapAsyncRoute.wrap('qaap-plugins-install', (req, res) => this.handleInstall(req, res)));
