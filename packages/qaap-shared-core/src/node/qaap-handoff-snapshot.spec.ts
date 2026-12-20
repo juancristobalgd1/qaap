@@ -12,6 +12,7 @@ import {
     applyQaapHandoffSnapshotIntoWorktree,
     applyQaapReturnBundleLocally,
     createQaapHandoffSnapshot,
+    createQaapHandoffSnapshotCommit,
     createQaapReturnBundle,
     importQaapHandoffBundle,
     previewQaapHandoffSnapshot,
@@ -457,6 +458,52 @@ describe('qaap-handoff-snapshot against real repositories', function (): void {
             expect(read(result.worktreePath, 'src/keep.ts')).to.equal('export const keep = 3;\n');
             expect(read(result.worktreePath, 'draft.md')).to.equal('draft\n');
         }
+    });
+
+    it('replaces untouched post-sync local edits by the cloud result (replaceLocalEditsSince), only on the snapshot-covered paths', async () => {
+        const moved = await moveToCloud();
+        write(moved.wt, 'src/keep.ts', 'export const keep = 3;\n');
+        const { manifest, bundle } = await createQaapReturnBundle(qaapLocalHandoffGit, moved.wt, CONV, moved.snapshotSha);
+        // The agent kept editing after the last sync; an ignored file and a secret sit in the tree too.
+        write(local, '.git/info/exclude', 'cache.log\n');
+        write(local, 'src/late.ts', 'late\n');
+        write(local, 'draft.md', 'edited later\n');
+        write(local, 'cache.log', 'ignored\n');
+        write(local, '.env', 'TOKEN=1\n');
+        const suspended = await createQaapHandoffSnapshotCommit(qaapLocalHandoffGit, local);
+        git(local, 'update-ref', `refs/qaap/handoff/${CONV}/suspended`, suspended.snapshotSha);
+        const result = await applyQaapReturnBundleLocally({
+            git: qaapLocalHandoffGit, repoRoot: local, conversationId: CONV, bundle, returnManifest: manifest,
+            movedHeadSha: moved.headSha, createWorktree: createWorktree(local), replaceLocalEditsSince: suspended.snapshotSha,
+        });
+        expect(result).to.deep.equal({ kind: 'fast-forward', replacedLocalEdits: true });
+        expect(read(local, 'src/keep.ts')).to.equal('export const keep = 3;\n');
+        expect(read(local, 'draft.md')).to.equal('draft\n');
+        expect(fs.existsSync(path.join(local, 'src/late.ts'))).to.equal(false);
+        expect(read(local, 'cache.log')).to.equal('ignored\n');
+        expect(read(local, '.env')).to.equal('TOKEN=1\n');
+        expect(git(local, 'rev-parse', `refs/qaap/handoff/${CONV}/suspended`)).to.equal(suspended.snapshotSha);
+        expect(git(local, 'show', `${suspended.snapshotSha}:src/late.ts`)).to.equal('late');
+    });
+
+    it('does not replace anything when the tree or HEAD changed since the suspend snapshot, or when it is not a snapshot of this tree', async () => {
+        const moved = await moveToCloud();
+        write(moved.wt, 'src/keep.ts', 'export const keep = 3;\n');
+        const { manifest, bundle } = await createQaapReturnBundle(qaapLocalHandoffGit, moved.wt, CONV, moved.snapshotSha);
+        write(local, 'src/late.ts', 'late\n');
+        const suspended = await createQaapHandoffSnapshotCommit(qaapLocalHandoffGit, local);
+        write(local, 'src/late.ts', 'late, then edited after waking\n');
+        const apply = (replaceLocalEditsSince: string): ReturnType<typeof applyQaapReturnBundleLocally> => applyQaapReturnBundleLocally({
+            git: qaapLocalHandoffGit, repoRoot: local, conversationId: CONV, bundle, returnManifest: manifest,
+            movedHeadSha: moved.headSha, createWorktree: createWorktree(local), replaceLocalEditsSince,
+        });
+        const conflict = await apply(suspended.snapshotSha);
+        expect(conflict.kind).to.equal('conflict');
+        expect(read(local, 'src/late.ts')).to.equal('late, then edited after waking\n');
+        // Garbage and unknown shas are refused the same way, never throw, never touch the tree.
+        expect((await apply('0'.repeat(40))).kind).to.equal('conflict');
+        expect((await apply('not-a-sha')).kind).to.equal('conflict');
+        expect(read(local, 'src/late.ts')).to.equal('late, then edited after waking\n');
     });
 
     it('returns an empty bundle when the cloud changed nothing, and applies it as a no-op fast path', async () => {

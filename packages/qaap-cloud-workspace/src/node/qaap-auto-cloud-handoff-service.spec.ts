@@ -4,6 +4,10 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import { execFileSync } from 'child_process';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import { Emitter } from '@theia/core/lib/common/event';
 import type {
     QaapCloudHandoffPowerEvent,
@@ -125,8 +129,17 @@ class FakeClient {
         return { ...this.leaseResult, conversationId: id };
     }
 
+    readonly adopted: QaapHandoffAutoMarker[] = [];
+    suspendedSha: string | undefined = 's'.repeat(40);
+
+    async snapshotSuspended(id: string): Promise<string | undefined> {
+        this.calls.push(`snapshot-suspended:${id}`);
+        return this.suspendedSha;
+    }
+
     async adoptAutoCloudLease(id: string, lease: QaapHandoffLease, auto: QaapHandoffAutoMarker): Promise<void> {
         this.calls.push(`adopt:${id}`);
+        this.adopted.push(auto);
         this.store.updateHandoffConversation(id, conv => ({ ...conv, handoff: { state: 'cloud', epoch: lease.epoch, baseSha: lease.baseSha, auto } }));
     }
 
@@ -459,6 +472,34 @@ describe('QaapAutoCloudHandoffService (desktop side of the automatic handoff)', 
             expect(client.calls.indexOf('activate:conv-1')).to.be.greaterThan(client.calls.indexOf('heartbeat:conv-1:true'));
         });
 
+        it('snapshots the local tree at suspend and remembers its sha in the auto marker, without waiting for the cloud', async () => {
+            await armIt();
+            client.activateNeverAnswers = true;
+            power('suspend');
+            await settle();
+            expect(client.calls).to.include('snapshot-suspended:conv-1');
+            expect(store.get('conv-1')!.handoff!.auto).to.deep.equal({ reason: 'suspend', at: T0, suspendedSha: 's'.repeat(40) });
+            // No snapshot possible: the marker stays as it was (the return will use the conflict worktree).
+            client.suspendedSha = undefined;
+            store.conversations.set('conv-9', conversation('conv-9'));
+            service['armed'].set('conv-9', { id: 'conv-9', epoch: 0, lastHeartbeatOkAt: T0, lastHeartbeatAt: T0, lastMirrorAt: T0, lastSnapshotSha: 'x', lastMessageCount: 1,
+                heartbeating: false, mirroring: false, disarming: false });
+            service.stop();
+            service['suspended'] = false;
+            power('suspend');
+            await settle();
+            expect(store.get('conv-9')!.handoff!.auto).to.deep.equal({ reason: 'suspend', at: T0 });
+        });
+
+        it('keeps the suspend snapshot sha when the cloud\'s own marker is adopted', async () => {
+            store.conversations.set('conv-1', conversation('conv-1', { status: 'idle', handoff: {
+                state: 'moving', epoch: 0, auto: { reason: 'suspend', at: T0, suspendedSha: 's'.repeat(40) } } }));
+            client.leaseResult = { conversationId: 'conv-1', state: 'cloud', epoch: 1, busy: false, auto: { reason: 'suspend', at: T0 + 5 } };
+            power('resume');
+            await service.fireNext();
+            expect(client.adopted).to.deep.equal([{ reason: 'suspend', at: T0 + 5, suspendedSha: 's'.repeat(40) }]);
+        });
+
         it('ignores lock-screen style noise: only suspend moves anything, and nothing arms while suspended', async () => {
             await armIt();
             power('suspend');
@@ -648,5 +689,35 @@ describe('QaapAutoCloudHandoffService (desktop side of the automatic handoff)', 
         service.stop();
         expect(transport.listener).to.equal(undefined);
         expect(QAAP_AUTO_HANDOFF_TICK_MS).to.equal(5_000);
+    });
+
+    describe('backup refs', () => {
+        const day = 24 * 60 * 60 * 1000;
+        let repo: string;
+
+        beforeEach(() => {
+            repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-auto-refs-')));
+            execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: repo });
+            fs.writeFileSync(path.join(repo, 'a.txt'), 'a\n');
+            execFileSync('git', ['add', '-A'], { cwd: repo });
+            for (const [name, seconds] of [['old', Math.floor((Date.now() - 8 * day) / 1000)], ['recent', Math.floor((Date.now() - day) / 1000)], ['pending', Math.floor((Date.now() - 9 * day) / 1000)]] as const) {
+                const sha = execFileSync('git', ['-c', 'user.name=Spec', '-c', 'user.email=spec@example.com', 'commit-tree', '-m', name, execFileSync('git', ['write-tree'], { cwd: repo, encoding: 'utf8' }).trim()],
+                    { cwd: repo, encoding: 'utf8', env: { ...process.env, GIT_COMMITTER_DATE: `${seconds} +0000`, GIT_AUTHOR_DATE: `${seconds} +0000` } }).trim();
+                execFileSync('git', ['update-ref', `refs/qaap/handoff/conv-${name}/suspended`, sha], { cwd: repo });
+            }
+            execFileSync('git', ['update-ref', 'refs/qaap/handoff/conv-old/out', execFileSync('git', ['rev-parse', 'refs/qaap/handoff/conv-old/suspended'], { cwd: repo, encoding: 'utf8' }).trim()], { cwd: repo });
+        });
+
+        afterEach(() => fs.rmSync(repo, { recursive: true, force: true }));
+
+        it('deletes suspend backups after 7 days, but not newer ones, other refs, or one still being settled', async () => {
+            store.conversations.set('conv-old', conversation('conv-old', { cwd: repo, status: 'idle' }));
+            store.conversations.set('conv-recent', conversation('conv-recent', { cwd: repo, status: 'idle' }));
+            store.conversations.set('conv-pending', conversation('conv-pending', { cwd: repo, status: 'idle', handoff: { state: 'cloud', epoch: 1, auto: { reason: 'suspend', at: 1 } } }));
+            const deleted = await service.cleanupSuspendedRefs(Date.now());
+            expect(deleted).to.deep.equal(['refs/qaap/handoff/conv-old/suspended']);
+            const refs = execFileSync('git', ['for-each-ref', '--format=%(refname)', 'refs/qaap/handoff/'], { cwd: repo, encoding: 'utf8' }).split('\n').filter(Boolean).sort();
+            expect(refs).to.deep.equal(['refs/qaap/handoff/conv-old/out', 'refs/qaap/handoff/conv-pending/suspended', 'refs/qaap/handoff/conv-recent/suspended']);
+        });
     });
 });

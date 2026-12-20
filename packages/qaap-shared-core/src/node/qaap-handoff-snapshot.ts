@@ -136,9 +136,10 @@ export function isQaapHandoffDeniedPath(relativePath: string): boolean {
 
 /**
  * The refs a handoff keeps per conversation: `out` (S, sender), `in` (S, receiver), `return` (C), `mirror` (S of the
- * newest mirror the receiver stored without taking the lease, `doc/qaap-auto-cloud-handoff.md`).
+ * newest mirror the receiver stored without taking the lease, `doc/qaap-auto-cloud-handoff.md`), `suspended` (desktop: a
+ * snapshot of the local tree taken when the computer went to sleep mid-turn; the backup of what the cloud result replaces).
  */
-export function qaapHandoffRef(conversationId: string, name: 'out' | 'in' | 'return' | 'mirror'): string {
+export function qaapHandoffRef(conversationId: string, name: 'out' | 'in' | 'return' | 'mirror' | 'suspended'): string {
     assertConversationId(conversationId);
     return `refs/qaap/handoff/${conversationId}/${name}`;
 }
@@ -884,7 +885,7 @@ export function parseQaapHandoffReturnManifest(raw: unknown): QaapHandoffReturnM
 
 export type QaapReturnApplyResult =
     /** The local tree was still S: it now holds C (and the branch moved to the cloud's commits). */
-    | { readonly kind: 'fast-forward' }
+    | { readonly kind: 'fast-forward'; readonly replacedLocalEdits?: boolean }
     /** The local tree or HEAD changed meanwhile: C was put in a new task worktree; the local tree is untouched. */
     | { readonly kind: 'conflict'; readonly worktreePath: string; readonly branch?: string };
 
@@ -898,6 +899,13 @@ export interface QaapApplyReturnBundleInput {
     readonly movedHeadSha: string;
     readonly createWorktree: QaapHandoffWorktreeFactory;
     readonly snapshotOptions?: QaapHandoffSnapshotOptions;
+    /**
+     * Automatic handoff: snapshot of the local tree taken when the computer went to sleep. When the tree (and HEAD) are
+     * still exactly that snapshot, nobody touched anything since: the edits made after the last cloud sync are replaced by
+     * the cloud result (the working tree goes back to `haveSha`, only the paths the snapshots cover) and the usual fast
+     * path applies. The snapshot's own ref stays as the backup. Anything else keeps the conflict behaviour.
+     */
+    readonly replaceLocalEditsSince?: string;
 }
 
 /**
@@ -916,9 +924,11 @@ export async function applyQaapReturnBundleLocally(input: QaapApplyReturnBundleI
         throw new QaapHandoffError('bundle_invalid', nls.localize('theia/qaap/handoff/theReturnSnapshotIsNot', 'The return snapshot is not a child of the cloud head.'));
     }
     assertQaapHandoffBlobSizes(await listQaapHandoffIntroducedBlobs(git, repoRoot, returnManifest.snapshotSha, haveSha), input.snapshotOptions?.maxFileBytes);
-    const localHead = await gitTry(git, repoRoot, ['rev-parse', '--verify', 'HEAD^{commit}']);
     const descendant = cloudHead === input.movedHeadSha
         || (await git(repoRoot, ['merge-base', '--is-ancestor', input.movedHeadSha, cloudHead])).status === 0;
+    const replacedLocalEdits = !!input.replaceLocalEditsSince && descendant
+        && await resetUntouchedLocalTreeToSnapshot(git, repoRoot, input.replaceLocalEditsSince, haveSha, input.movedHeadSha, input.snapshotOptions);
+    const localHead = await gitTry(git, repoRoot, ['rev-parse', '--verify', 'HEAD^{commit}']);
     let fastPath = localHead === input.movedHeadSha && descendant;
     if (fastPath) {
         const local = await createQaapHandoffSnapshotCommit(git, repoRoot, input.snapshotOptions);
@@ -940,7 +950,7 @@ export async function applyQaapReturnBundleLocally(input: QaapApplyReturnBundleI
                 await gitOk(git, repoRoot, ['update-ref', '-m', 'qaap: bring back from cloud', 'HEAD', cloudHead, localHead!]);
             }
             await gitOk(git, repoRoot, ['reset', '-q'], { timeoutMs: 300_000 });
-            return { kind: 'fast-forward' };
+            return { kind: 'fast-forward', ...(replacedLocalEdits ? { replacedLocalEdits } : {}) };
         }
         // Put the index back (HEAD); the working tree was not changed.
         await gitOk(git, repoRoot, ['reset', '-q'], { timeoutMs: 300_000 });
@@ -948,4 +958,41 @@ export async function applyQaapReturnBundleLocally(input: QaapApplyReturnBundleI
     const worktree = await input.createWorktree(cloudHead);
     await materializeQaapHandoffSnapshot(git, worktree.worktreePath, returnManifest.snapshotSha);
     return { kind: 'conflict', worktreePath: worktree.worktreePath, ...(worktree.branch ? { branch: worktree.branch } : {}) };
+}
+
+/**
+ * The local tree is exactly the snapshot taken at suspend (HEAD unchanged, filtered working tree equal): put it back to
+ * `haveSha`'s tree with a two-tree switch, so only paths the two snapshots differ on are touched (a file in neither, such as
+ * an ignored file or a denied secret, is never read or removed), and git refuses without changing anything if a path is
+ * not what the snapshot recorded. HEAD goes back to the mirror's head when the agent committed after the mirror (those
+ * commits stay reachable from the suspend snapshot's ref). Returns false, with nothing changed, in every other case.
+ */
+async function resetUntouchedLocalTreeToSnapshot(git: QaapHandoffGit, repoRoot: string, suspendedSha: string, haveSha: string,
+    movedHeadSha: string, snapshotOptions: QaapHandoffSnapshotOptions | undefined): Promise<boolean> {
+    if (!SHA_PATTERN.test(suspendedSha) || !SHA_PATTERN.test(haveSha)) {
+        return false;
+    }
+    const [suspendedTree, haveTree, localHead] = await Promise.all([
+        gitTry(git, repoRoot, ['rev-parse', '--verify', `${suspendedSha}^{tree}`]),
+        gitTry(git, repoRoot, ['rev-parse', '--verify', `${haveSha}^{tree}`]),
+        gitTry(git, repoRoot, ['rev-parse', '--verify', 'HEAD^{commit}']),
+    ]);
+    if (!suspendedTree || !haveTree || !localHead || await gitTry(git, repoRoot, ['rev-parse', '--verify', `${suspendedSha}^1`]) !== localHead) {
+        return false;
+    }
+    if (localHead !== movedHeadSha && (await git(repoRoot, ['merge-base', '--is-ancestor', movedHeadSha, localHead])).status !== 0) {
+        return false;
+    }
+    const now = await createQaapHandoffSnapshotCommit(git, repoRoot, snapshotOptions);
+    if (await gitTry(git, repoRoot, ['rev-parse', `${now.snapshotSha}^{tree}`]) !== suspendedTree) {
+        return false;
+    }
+    await gitOk(git, repoRoot, ['read-tree', suspendedTree]);
+    await git(repoRoot, ['update-index', '-q', '--refresh'], { timeoutMs: 300_000 });
+    const switched = await git(repoRoot, ['read-tree', '-m', '-u', suspendedTree, haveTree], { timeoutMs: 300_000 });
+    if (switched.status === 0 && localHead !== movedHeadSha) {
+        await gitOk(git, repoRoot, ['update-ref', '-m', 'qaap: reset to the last cloud sync', 'HEAD', movedHeadSha, localHead]);
+    }
+    await gitOk(git, repoRoot, ['reset', '-q'], { timeoutMs: 300_000 });
+    return switched.status === 0;
 }

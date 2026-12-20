@@ -17,7 +17,7 @@ import {
     type QaapHandoffAutoMarker,
     type QaapHandoffErrorCode,
 } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
-import { QaapHandoffError, qaapLocalHandoffGit } from '@theia/qaap-shared-core/lib/node/qaap-handoff-snapshot';
+import { QaapHandoffError, qaapLocalHandoffGit, type QaapHandoffGit } from '@theia/qaap-shared-core/lib/node/qaap-handoff-snapshot';
 import type { QaapAgentConversation } from '../common/qaap-agent-conversation';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { QaapAutoCloudHandoffSettingsStore } from './qaap-auto-cloud-handoff-settings-store';
@@ -48,6 +48,9 @@ const BRING_BACK_RETRY_MS = 30_000;
 const MAX_BRING_BACK_FAILURES = 5;
 /** An unconfirmable disarm (offline) is retried for this long. */
 const DISARM_GIVE_UP_MS = 10 * 60_000;
+/** The `suspended` backup refs (the edits a cloud result replaced) are kept this long, like the cloud's returned handoffs. */
+const SUSPENDED_REF_RETENTION_MS = 7 * 24 * 60 * 60_000;
+const SUSPENDED_REF_CLEANUP_EVERY_MS = 60 * 60_000;
 /** The cached "is this desktop linked" answer. */
 const LINK_STATUS_TTL_MS = 30_000;
 
@@ -119,6 +122,7 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
     protected readonly ineligible = new Map<string, string>();
     protected suspended = false;
     protected lastWakeAt = 0;
+    protected lastRefCleanupAt = 0;
     protected busyCount = 0;
     protected enabledCache: boolean | undefined;
     protected linkedCache: { readonly at: number; readonly linked: boolean } | undefined;
@@ -162,6 +166,46 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
         } catch {
             return undefined;
         }
+    }
+
+    protected git(): QaapHandoffGit {
+        return qaapLocalHandoffGit;
+    }
+
+    /**
+     * Deletes `refs/qaap/handoff/<id>/suspended` backups older than 7 days (by their commit date), except for a
+     * conversation that is still settling an automatic handoff. Returns the refs deleted.
+     */
+    async cleanupSuspendedRefs(now = this.now()): Promise<string[]> {
+        const deleted: string[] = [];
+        const repos = new Set<string>();
+        const active = new Set<string>();
+        for (const conv of this.store.conversations.values()) {
+            repos.add(conv.cwd);
+            if (this.needsReconcile(conv)) {
+                active.add(conv.id);
+            }
+        }
+        const git = this.git();
+        for (const repo of [...repos].slice(0, 200)) {
+            try {
+                const listed = await git(repo, ['for-each-ref', '--format=%(refname)%09%(committerdate:unix)', 'refs/qaap/handoff/']);
+                if (listed.status !== 0) {
+                    continue;
+                }
+                for (const line of listed.stdout.split(/\r?\n/)) {
+                    const [ref, seconds] = line.split('\t');
+                    const match = /^refs\/qaap\/handoff\/([^/]+)\/suspended$/.exec(ref ?? '');
+                    if (match && !active.has(match[1]) && now - Number(seconds) * 1000 >= SUSPENDED_REF_RETENTION_MS) {
+                        await git(repo, ['update-ref', '-d', ref]);
+                        deleted.push(ref);
+                    }
+                }
+            } catch {
+                // Not a repository (any more): nothing to clean.
+            }
+        }
+        return deleted;
     }
 
     protected isServed(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -280,6 +324,10 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
                 ops.push(this.maintain(armed, now));
             }
             this.ensureReconcilers();
+            if (now - this.lastRefCleanupAt >= SUSPENDED_REF_CLEANUP_EVERY_MS) {
+                this.lastRefCleanupAt = now;
+                ops.push(this.cleanupSuspendedRefs(now));
+            }
         }
         await Promise.allSettled(ops);
     }
@@ -525,7 +573,22 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
         for (const armed of [...this.armed.values()]) {
             this.fence(armed, 'suspend');
             void this.client.activate(armed.id, armed.epoch).catch(() => undefined);
+            void this.recordSuspendedSnapshot(armed.id);
         }
+    }
+
+    /**
+     * After the turn was cancelled and the cloud told: snapshot the local tree into `refs/qaap/handoff/<id>/suspended` and
+     * remember its sha in the `auto` marker. Never delays the activate; if the process froze first it finishes on wake.
+     */
+    protected async recordSuspendedSnapshot(conversationId: string): Promise<void> {
+        const suspendedSha = await this.client.snapshotSuspended(conversationId);
+        if (!suspendedSha) {
+            return;
+        }
+        this.store.updateHandoffConversation(conversationId, current => current.handoff?.auto
+            ? { ...current, handoff: { ...current.handoff, auto: { ...current.handoff.auto, suspendedSha } } }
+            : current);
     }
 
     protected onWake(): void {
@@ -647,7 +710,10 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
         reconciler.attempt = 0;
         if (lease && lease.state === 'cloud' && lease.epoch >= handoff.epoch && (handoff.state === 'cloud' || lease.epoch > handoff.epoch)) {
             if (handoff.state === 'moving') {
-                await this.client.adoptAutoCloudLease(conv.id, lease, lease.auto ?? handoff.auto!);
+                // The cloud's marker says why and when; the suspend snapshot is only known here.
+                await this.client.adoptAutoCloudLease(conv.id, lease, {
+                    ...(lease.auto ?? handoff.auto!), ...(handoff.auto?.suspendedSha ? { suspendedSha: handoff.auto.suspendedSha } : {}),
+                });
             }
             if (lease.busy) {
                 this.scheduleReconcile(reconciler, QAAP_AUTO_HANDOFF_BUSY_POLL_MS);

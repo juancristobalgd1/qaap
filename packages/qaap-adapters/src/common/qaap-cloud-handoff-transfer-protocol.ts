@@ -147,6 +147,11 @@ export interface QaapConversationHandoffState {
 export interface QaapHandoffAutoMarker {
     readonly reason: 'suspend' | 'heartbeat_lost';
     readonly at: number;
+    /**
+     * Desktop only: snapshot of the local tree taken at suspend (kept under `refs/qaap/handoff/<id>/suspended`). When the
+     * tree is still exactly that when the work comes back, the cloud result replaces the edits made after the last mirror.
+     */
+    readonly suspendedSha?: string;
 }
 
 /** A cloud copy that is only a mirror of a conversation still owned by the desktop (never writable or listed on the cloud). */

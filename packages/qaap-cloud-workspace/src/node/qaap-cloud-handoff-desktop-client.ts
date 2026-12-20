@@ -33,6 +33,7 @@ import {
 import {
     applyQaapReturnBundleLocally,
     createQaapHandoffSnapshot,
+    createQaapHandoffSnapshotCommit,
     parseQaapHandoffReturnManifest,
     previewQaapHandoffSnapshot,
     QaapHandoffError,
@@ -241,6 +242,8 @@ export class QaapCloudHandoffDesktopClient {
             const baseRepo = conv.parallelBaseCwd ?? conv.cwd;
             const applied = await applyQaapReturnBundleLocally({
                 git: this.git(), repoRoot: conv.cwd, conversationId, bundle: frame.bundle, returnManifest, movedHeadSha,
+                // Automatic handoff only: an untouched tree gives way to the cloud result, which continued from the mirror.
+                ...(handoff.auto?.suspendedSha ? { replaceLocalEditsSince: handoff.auto.suspendedSha } : {}),
                 createWorktree: startSha => this.createLocalWorktree(baseRepo, conv.ownerLogin, startSha, conversationId, frame.header.lease.epoch),
             });
             const now = this.now();
@@ -259,6 +262,10 @@ export class QaapCloudHandoffDesktopClient {
             const cloudTurns = (Array.isArray(frame.header.delta?.messages) ? frame.header.delta.messages : [])
                 .filter(message => message?.role === 'user').length;
             this.addNotice(conversationId, formatQaapHandoffBackNotice(cloudTurns, applied.kind === 'fast-forward' ? returnManifest.changedFiles : undefined), 'back');
+            if (applied.kind === 'fast-forward' && applied.replacedLocalEdits) {
+                this.addNotice(conversationId, nls.localize('theia/qaap/handoff/replacedLocalEdits',
+                    'Local edits made after the last cloud sync were replaced by the cloud result (kept in a backup ref)'), 'back');
+            }
             return {
                 ok: true, state: 'local', epoch: frame.header.lease.epoch, applied: applied.kind,
                 ...(applied.kind === 'conflict' ? { worktreePath: applied.worktreePath } : {}),
@@ -378,6 +385,26 @@ export class QaapCloudHandoffDesktopClient {
             throw this.errorFrom(response);
         }
         return this.json<QaapHandoffActivateResponse>(response);
+    }
+
+    /**
+     * The computer is going to sleep: snapshot the local tree (same filters and limits as a move) under
+     * `refs/qaap/handoff/<id>/suspended`, so a return onto an untouched tree can replace the edits made after the last
+     * mirror, with this ref as their backup. Returns the snapshot sha, or `undefined` when it cannot be made.
+     */
+    async snapshotSuspended(conversationId: string): Promise<string | undefined> {
+        const conv = this.store.get(conversationId);
+        if (!conv) {
+            return undefined;
+        }
+        try {
+            const snapshot = await createQaapHandoffSnapshotCommit(this.git(), conv.cwd);
+            await this.git()(conv.cwd, ['update-ref', qaapHandoffRef(conversationId, 'suspended'), snapshot.snapshotSha]);
+            return snapshot.snapshotSha;
+        } catch (error) {
+            console.warn('[qaap-auto-handoff] could not snapshot the tree at suspend', error instanceof Error ? error.message : String(error));
+            return undefined;
+        }
     }
 
     /**
