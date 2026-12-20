@@ -476,3 +476,173 @@
 .qaap-cloud-link-auto-notice {
   font-size: var(--q-text-small, 12px);
 }
+
+/* ---- Settings → MCP: tabs (Installed / Recommended) and the Recommended grid ---- */
+.qaap-user-mcp-tabs {
+  display: flex;
+  gap: var(--q-space-8, 16px);
+  border-bottom: 1px solid var(--q-line, color-mix(in srgb, var(--theia-foreground) 9%, transparent));
+}
+
+.qaap-user-mcp-tab {
+  min-height: 40px;
+  padding: 0 var(--q-space-2, 4px);
+  margin-bottom: -1px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  font-size: var(--q-text-body, 14px);
+  font-weight: 500;
+  color: var(--theia-descriptionForeground);
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.qaap-user-mcp-tab.theia-mod-active {
+  color: var(--theia-foreground);
+  border-bottom-color: var(--theia-foreground);
+}
+
+.qaap-user-mcp-tab:focus-visible {
+  outline: 1px solid var(--theia-focusBorder);
+  outline-offset: 2px;
+}
+
+.qaap-user-mcp-pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--q-space-6, 12px);
+  min-width: 0;
+}
+
+.qaap-user-mcp-pane[hidden] {
+  display: none;
+}
+
+/* Installed only: the summary and the upstream widget below the section are hidden on the Recommended tab. */
+.theia-mobile-work-hub-settings-embedded-panel.theia-mod-mcp-recommended > :not(.qaap-user-mcp) {
+  display: none !important;
+}
+
+.qaap-user-mcp-reco-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.qaap-user-mcp-reco-search-icon {
+  position: absolute;
+  left: var(--q-space-6, 12px);
+  pointer-events: none;
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-user-mcp .qaap-user-mcp-reco-search-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 40px;
+  padding-left: 36px;
+  /* 16px keeps iOS Safari from zooming the page when the field is focused. */
+  font-size: 16px;
+}
+
+.qaap-user-mcp-reco-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--q-space-5, 10px);
+  min-width: 0;
+}
+
+.qaap-user-mcp-reco-empty {
+  grid-column: 1 / -1;
+  padding: var(--q-space-8, 16px);
+  font-size: var(--q-text-meta, 13px);
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-user-mcp-reco-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--q-space-5, 10px);
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 56px;
+  padding: var(--q-space-5, 10px) var(--q-space-6, 12px);
+  border: 1px solid var(--q-line, color-mix(in srgb, var(--theia-foreground) 9%, transparent));
+  border-radius: var(--q-radius-card, 14px);
+  background: transparent;
+  color: var(--theia-foreground);
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.qaap-user-mcp-reco-card:hover {
+  background: color-mix(in srgb, var(--theia-foreground) 5%, transparent);
+}
+
+.qaap-user-mcp-reco-card:focus-visible {
+  outline: 1px solid var(--theia-focusBorder);
+  outline-offset: 2px;
+}
+
+.qaap-user-mcp-reco-logo {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--q-radius-icon, 10px);
+  background: color-mix(in srgb, var(--theia-foreground) 7%, transparent);
+}
+
+.qaap-user-mcp-reco-logo-svg {
+  width: 22px;
+  height: 22px;
+}
+
+.qaap-user-mcp-reco-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--q-text-body, 14px);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qaap-user-mcp-reco-installed {
+  flex-shrink: 0;
+}
+
+.qaap-user-mcp-form-hint {
+  margin: 0;
+  font-size: var(--q-text-meta, 13px);
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-user-mcp-form-hint[hidden],
+.qaap-user-mcp-region[hidden] {
+  display: none;
+}
+
+.qaap-user-mcp-region-select {
+  min-height: 40px;
+  font-size: 16px;
+}
+
+@media (max-width: 1100px) {
+  .qaap-user-mcp-reco-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 767px) {
+  .qaap-user-mcp-reco-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

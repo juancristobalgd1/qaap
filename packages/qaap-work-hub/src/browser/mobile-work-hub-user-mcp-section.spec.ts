@@ -20,6 +20,7 @@ import type {
     QaapUserMcpStatus,
 } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
 import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
+import { QAAP_RECOMMENDED_MCP_CATALOG } from '../common/qaap-recommended-mcp-catalog';
 import { MobileWorkHubUserMcpSection, MobileWorkHubUserMcpSectionOptions } from './mobile-work-hub-user-mcp-section';
 
 disableImportJSDOM();
@@ -514,6 +515,117 @@ describe('MobileWorkHubUserMcpSection', () => {
             await submit(harness);
             expect(status(harness)).to.include('did not answer');
             expect(harness.log.some(entry => entry.startsWith('create'))).to.equal(false);
+        });
+    });
+
+    describe('tabs and recommended', () => {
+        const q = <T extends Element>(harness: Harness, selector: string): T => harness.section.node.querySelector<T>(selector)!;
+        const card = (harness: Harness, id: string): HTMLButtonElement => q<HTMLButtonElement>(harness, `.qaap-user-mcp-reco-card[data-entry-id="${id}"]`);
+        const openRecommended = (harness: Harness): void => q<HTMLButtonElement>(harness, '.qaap-user-mcp-tab[data-tab="recommended"]').click();
+        const submitForm = async (harness: Harness): Promise<void> => {
+            q<HTMLFormElement>(harness, '.qaap-user-mcp-form').dispatchEvent(new window.Event('submit', { cancelable: true }));
+            await flush();
+        };
+
+        it('has an accessible tablist with Installed selected by default, and a "+ Add MCP server" button', () => {
+            const harness = createHarness([]);
+            expect(q(harness, '.qaap-user-mcp-title').textContent).to.equal('MCP');
+            expect(q(harness, '.qaap-user-mcp-add').textContent).to.equal('+ Add MCP server');
+            expect(q(harness, '.qaap-user-mcp-tabs').getAttribute('role')).to.equal('tablist');
+            expect(q(harness, '.qaap-user-mcp-tab[data-tab="installed"]').getAttribute('aria-selected')).to.equal('true');
+            expect(q(harness, '.qaap-user-mcp-tab[data-tab="recommended"]').getAttribute('aria-selected')).to.equal('false');
+            expect(q<HTMLElement>(harness, '.qaap-user-mcp-pane-recommended').hidden).to.equal(true);
+            expect(q<HTMLElement>(harness, '.qaap-user-mcp-pane-installed').hidden).to.equal(false);
+        });
+
+        it('switches to Recommended and lists every catalog entry as a card', () => {
+            const harness = createHarness([]);
+            openRecommended(harness);
+            expect(q(harness, '.qaap-user-mcp-tab[data-tab="recommended"]').getAttribute('aria-selected')).to.equal('true');
+            expect(q<HTMLElement>(harness, '.qaap-user-mcp-pane-installed').hidden).to.equal(true);
+            expect(harness.section.node.querySelectorAll('.qaap-user-mcp-reco-card').length).to.equal(QAAP_RECOMMENDED_MCP_CATALOG.length);
+            expect(card(harness, 'notion').querySelector('svg')).to.not.equal(null);
+        });
+
+        it('filters cards by the search box', () => {
+            const harness = createHarness([]);
+            openRecommended(harness);
+            const input = q<HTMLInputElement>(harness, '.qaap-user-mcp-reco-search-input');
+            input.value = 'NOTI';
+            input.dispatchEvent(new window.Event('input'));
+            expect(Array.from(harness.section.node.querySelectorAll<HTMLElement>('.qaap-user-mcp-reco-card')).map(el => el.dataset.entryId)).to.deep.equal(['notion']);
+            input.value = 'zzzz';
+            input.dispatchEvent(new window.Event('input'));
+            expect(harness.section.node.querySelectorAll('.qaap-user-mcp-reco-card').length).to.equal(0);
+            expect(harness.section.node.querySelector('.qaap-user-mcp-reco-empty')).to.not.equal(null);
+        });
+
+        it('marks as Installed the cards whose address is already installed', () => {
+            const harness = createHarness([{ ...view('connected'), server: { ...view('connected').server, target: 'https://mcp.notion.com/mcp/' } }]);
+            openRecommended(harness);
+            expect(card(harness, 'notion').dataset.installed).to.equal('true');
+            expect(card(harness, 'notion').querySelector('.qaap-user-mcp-reco-installed')).to.not.equal(null);
+            expect(card(harness, 'linear').dataset.installed).to.equal('false');
+        });
+
+        it('opens the form pre-filled for an OAuth server and adds it with OAuth, returning to Installed', async () => {
+            const harness = createHarness([]);
+            openRecommended(harness);
+            card(harness, 'notion').click();
+            expect(q<HTMLFormElement>(harness, '.qaap-user-mcp-form').hidden).to.equal(false);
+            expect(q<HTMLInputElement>(harness, '.qaap-user-mcp-name-input').value).to.equal('Notion');
+            expect(q<HTMLInputElement>(harness, '.qaap-user-mcp-url-input').value).to.equal('https://mcp.notion.com/mcp');
+            expect(q<HTMLInputElement>(harness, '.qaap-user-mcp-header-name-input').value).to.equal('');
+            await submitForm(harness);
+            expect(harness.log).to.include('create:{"name":"Notion","url":"https://mcp.notion.com/mcp","oauth":true,"policy":"ask"}');
+            expect(harness.section.tab).to.equal('installed');
+        });
+
+        it('pre-fills Authorization / Bearer <token> for a server that takes a token, and adds without a header when left empty', async () => {
+            const harness = createHarness([]);
+            openRecommended(harness);
+            card(harness, 'linear').click();
+            expect(q<HTMLInputElement>(harness, '.qaap-user-mcp-header-name-input').value).to.equal('Authorization');
+            expect(q<HTMLInputElement>(harness, '.qaap-user-mcp-header-value-input').placeholder).to.equal('Bearer <token>');
+            expect(q<HTMLDetailsElement>(harness, '.qaap-user-mcp-advanced').open).to.equal(true);
+            await submitForm(harness);
+            const create = harness.log.find(entry => entry.startsWith('create:'))!;
+            expect(JSON.parse(create.slice('create:'.length))).to.deep.equal({ name: 'Linear', url: 'https://mcp.linear.app/mcp', oauth: true, policy: 'ask' });
+        });
+
+        it('sends the token header when a token was pasted', async () => {
+            const harness = createHarness([]);
+            openRecommended(harness);
+            card(harness, 'linear').click();
+            q<HTMLInputElement>(harness, '.qaap-user-mcp-header-value-input').value = 'Bearer lin_abc';
+            await submitForm(harness);
+            const create = harness.log.find(entry => entry.startsWith('create:'))!;
+            expect(JSON.parse(create.slice('create:'.length))).to.deep.equal({
+                name: 'Linear', url: 'https://mcp.linear.app/mcp', headers: { Authorization: 'Bearer lin_abc' }, policy: 'ask',
+            });
+        });
+
+        it('shows a region selector for regional servers and follows it in the address', async () => {
+            const harness = createHarness([]);
+            openRecommended(harness);
+            card(harness, 'datadog').click();
+            const region = q<HTMLSelectElement>(harness, '.qaap-user-mcp-region-select');
+            expect(q<HTMLElement>(harness, '.qaap-user-mcp-region').hidden).to.equal(false);
+            expect(Array.from(region.options).map(option => option.value)).to.deep.equal(['us1', 'eu1', 'us3', 'us5', 'ap1']);
+            expect(q<HTMLInputElement>(harness, '.qaap-user-mcp-url-input').value).to.equal('https://mcp.datadoghq.com/v1/mcp');
+            region.value = 'eu1';
+            region.dispatchEvent(new window.Event('change'));
+            expect(q<HTMLInputElement>(harness, '.qaap-user-mcp-url-input').value).to.equal('https://mcp.datadoghq.eu/v1/mcp');
+        });
+
+        it('hides the region selector for a server without regions and after the form is closed', () => {
+            const harness = createHarness([]);
+            openRecommended(harness);
+            card(harness, 'datadog').click();
+            q<HTMLButtonElement>(harness, '.qaap-user-mcp-form-actions button[type="button"]').click();
+            expect(q<HTMLElement>(harness, '.qaap-user-mcp-region').hidden).to.equal(true);
+            card(harness, 'notion').click();
+            expect(q<HTMLElement>(harness, '.qaap-user-mcp-region').hidden).to.equal(true);
         });
     });
 });
