@@ -1,6 +1,7 @@
 // Extracted from qaap-dev-preview-endpoint.ts
 
 import type { Request, Response } from '@theia/core/shared/express';
+import { nls } from '@theia/core/lib/common/nls';
 import { FileUri } from '@theia/core/lib/node';
 import * as http from 'http';
 import * as net from 'net';
@@ -555,7 +556,9 @@ export function handleProxyExtracted(ctx: QaapDevPreviewEndpointContext, req: Re
         void ctx.forwardHttp(req, res, port, targetPath);
 }
 
-const IDENTITY_PREVIEW_UNAVAILABLE_MESSAGE = 'This preview belongs to another execution.';
+function identityPreviewUnavailableMessage(): string {
+    return nls.localize('theia/qaap/preview/identityUnavailable', 'This preview belongs to another execution.');
+}
 
 export function handleIdentityProxyExtracted(ctx: QaapDevPreviewEndpointContext, req: Request, res: Response): void {
         const previewId = req.params.previewId;
@@ -566,10 +569,10 @@ export function handleIdentityProxyExtracted(ctx: QaapDevPreviewEndpointContext,
                 // then re-reserved under the same id): reload until it is back instead of a dead end.
                 // Same answer for "released" and "someone else's", so nothing about it leaks.
                 res.status(503).set({ 'Retry-After': '2', 'Cache-Control': 'no-store' }).type('text/html')
-                    .send(renderQaapPreviewReconnectingHtml(IDENTITY_PREVIEW_UNAVAILABLE_MESSAGE));
+                    .send(renderQaapPreviewReconnectingHtml(identityPreviewUnavailableMessage()));
                 return;
             }
-            res.status(403).type('text/plain').send(IDENTITY_PREVIEW_UNAVAILABLE_MESSAGE);
+            res.status(403).type('text/plain').send(identityPreviewUnavailableMessage());
             return;
         }
         if (ctx.isIdeListenPort(record.port)) {

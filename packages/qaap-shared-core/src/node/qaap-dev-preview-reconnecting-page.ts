@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { nls } from '@theia/core/lib/common/nls';
+
 /** How many times the reconnecting page reloads itself before it settles on its final message. */
 export const QAAP_PREVIEW_RECONNECT_MAX_ATTEMPTS = 15;
 /** Delay between two reloads of the reconnecting page, in milliseconds. */
@@ -18,17 +20,29 @@ export const QAAP_PREVIEW_RECONNECT_WINDOW_MS = 60_000;
  * discloses nothing, and it stops after a bounded number of attempts with `finalMessage`.
  */
 export function renderQaapPreviewReconnectingHtml(finalMessage: string): string {
-    const script = `(function(){var m=document.getElementById('m'),k='qaap-preview-reconnect:'+location.pathname,`
-        + `n=0,t=Date.now();try{var s=(sessionStorage.getItem(k)||'').split(':');`
+    const script = '(function(){var m=document.getElementById(\'m\'),k=\'qaap-preview-reconnect:\'+location.pathname,'
+        + 'n=0,t=Date.now();try{var s=(sessionStorage.getItem(k)||\'\').split(\':\');'
         + `if(s.length===2&&t-Number(s[1])<${QAAP_PREVIEW_RECONNECT_WINDOW_MS}){n=Number(s[0])||0;t=Number(s[1])}}catch(e){n=${QAAP_PREVIEW_RECONNECT_MAX_ATTEMPTS}}`
-        + `if(n>=${QAAP_PREVIEW_RECONNECT_MAX_ATTEMPTS}){m.textContent=${JSON.stringify(finalMessage)};`
-        + `try{sessionStorage.removeItem(k)}catch(e){}return}`
-        + `try{sessionStorage.setItem(k,(n+1)+':'+t)}catch(e){}`
+        + `if(n>=${QAAP_PREVIEW_RECONNECT_MAX_ATTEMPTS}){m.textContent=${embeddedJson(finalMessage)};`
+        + 'try{sessionStorage.removeItem(k)}catch(e){}return}'
+        + 'try{sessionStorage.setItem(k,(n+1)+\':\'+t)}catch(e){}'
         + `setTimeout(function(){location.reload()},${QAAP_PREVIEW_RECONNECT_DELAY_MS})})();`;
+    const title = escapeHtml(nls.localize('theia/qaap/preview/reconnectingTitle', 'Reconnecting preview'));
+    const status = escapeHtml(nls.localize('theia/qaap/preview/reconnectingStatus', 'Reconnecting preview\u2026'));
     return '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
-        + '<title>Reconnecting preview</title>'
-        + '<p id="m">Reconnecting preview\u2026</p>'
+        + `<title>${title}</title>`
+        + `<p id="m">${status}</p>`
         + `<script>${script}</script>`;
+}
+
+/** JSON for a value embedded in a script; `<` is escaped so a translation cannot close the script tag. */
+function embeddedJson(value: string): string {
+    return JSON.stringify(value).replace(/</g, '\\u003c');
+}
+
+/** Escapes text inserted into the page's HTML (titles and paragraphs). */
+function escapeHtml(text: string): string {
+    return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
 /** Whether a request is a page load (as opposed to an asset, fetch or socket) that can show HTML. */

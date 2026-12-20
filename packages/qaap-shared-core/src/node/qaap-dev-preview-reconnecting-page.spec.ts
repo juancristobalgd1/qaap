@@ -49,6 +49,12 @@ describe('qaap-dev-preview-reconnecting-page', () => {
             expect(html).to.contain('"final text"');
             expect(html).to.not.contain(PREVIEW_ID);
         });
+
+        it('escapes markup in the embedded final message so a translation cannot close the script tag', () => {
+            const html = renderQaapPreviewReconnectingHtml('</script><b>x</b>');
+            expect(html).to.not.contain('</script><b>');
+            expect(html).to.contain('\\u003c/script>\\u003cb>x\\u003c/b>');
+        });
     });
 
     describe('handleIdentityProxyExtracted without a live claim', () => {
