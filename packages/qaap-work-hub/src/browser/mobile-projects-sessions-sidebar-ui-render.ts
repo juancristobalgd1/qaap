@@ -437,7 +437,8 @@ export function collectSessionsSidebarConversationEntriesExtracted(ctx: MobilePr
     };
     const entries: SessionsSidebarConversationEntry[] = [];
     if (focusedProject) {
-        const allForProject = [...ctx.host.conversationIndexUi.conversationsForProject(focusedProject)];
+        const allForProject = [...ctx.host.conversationIndexUi.conversationsForProject(focusedProject)]
+            .filter(summary => !ctx.host.conversationIndexUi.resolveConversationFlags(summary).paused);
         const pinnedForProject = allForProject
             .filter(summary => ctx.isSessionsSidebarPinnedConversation(summary))
             .sort((a, b) => ctx.host.conversationIndexUi.compareConversationOrder(a, b));

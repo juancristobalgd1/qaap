@@ -23,12 +23,6 @@ import {
     resolveActiveQaapControlTowerBucket,
 } from '../common/qaap-work-hub-control-tower';
 import {
-    collectArchivedSidebarEntries,
-    listArchivedConversations,
-    openArchivedConversationsQuickPick,
-    shouldShowArchivedFilterItem,
-} from './mobile-projects-sessions-sidebar-archived';
-import {
     collectWorkHubControlTowerModel,
     controlTowerBucketLabel,
     createControlTowerBucketIcon,
@@ -251,17 +245,19 @@ function createSessionsSidebarHistoryRetryExtracted(ctx: MobileProjectsSessionsS
 const FOCUSED_PROJECT_SETTLED_INITIAL_LIMIT = 10;
 const FOCUSED_PROJECT_SETTLED_PAGE_SIZE = 25;
 
-/** Archived/settled conversations belonging to a single focused project, most recent first. */
+/** Settled conversations belonging to a single focused project, most recent first. */
 export function collectFocusedProjectSettledConversations(
     ctx: MobileProjectsSessionsSidebarUiContext,
     project: MobileProjectEntry,
     query: string,
 ): QaapAgentConversationSummaryDTO[] {
     const indexUi = ctx.host.conversationIndexUi;
-    if (typeof indexUi?.conversationsForProjectIncludingArchived !== 'function') {
+    if (!indexUi) {
         return [];
     }
-    let settled = listArchivedConversations<QaapAgentConversationSummaryDTO>(indexUi.conversationsForProjectIncludingArchived(project));
+    let settled = [...indexUi.conversationsForProject(project)]
+        .filter(summary => indexUi.resolveConversationFlags(summary).paused)
+        .sort((a, b) => indexUi.compareConversationOrder(a, b));
     if (query) {
         settled = settled.filter(c => ctx.host.hubQueryUi.conversationMatchesQuery(c, query));
     }
@@ -306,11 +302,25 @@ function createFocusedProjectSettledSectionExtracted(
     toggleBtn.addEventListener('click', ev => {
         ev.preventDefault();
         ev.stopPropagation();
+        const willExpand = !ctx.focusedProjectSettledExpanded;
         ctx.toggleFocusedProjectSettled?.();
+        if (willExpand) {
+            window.requestAnimationFrame(() => {
+                const liveSection = ctx.host.sessionsSidebar?.node?.querySelector<HTMLElement>('.qaap-sidebar-settled-section');
+                liveSection?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+            });
+        }
     });
     section.append(toggleBtn);
 
     if (expanded) {
+        if (settledConversations.length === 0) {
+            const empty = document.createElement('p');
+            empty.className = 'qaap-sidebar-settled-empty';
+            empty.textContent = nls.localize('qaap/sessionsSidebar/noSettledSessions', 'No settled sessions yet');
+            section.append(empty);
+            return section;
+        }
         const list = document.createElement('div');
         list.className = 'theia-mobile-projects-chats-list qaap-sidebar-settled-list';
         const limit = Math.max(FOCUSED_PROJECT_SETTLED_INITIAL_LIMIT, ctx.focusedProjectSettledVisibleCount ?? FOCUSED_PROJECT_SETTLED_INITIAL_LIMIT);
@@ -429,7 +439,8 @@ export function renderWorkHubSessionsSidebarListExtracted(ctx: MobileProjectsSes
         }
         if (focusedProject) {
             const focusedHead = createSessionsSidebarProjectsHeadExtracted(ctx, false, focusedProject);
-            const allForProject = [...ctx.host.conversationIndexUi.conversationsForProject(focusedProject)];
+            const allForProject = [...ctx.host.conversationIndexUi.conversationsForProject(focusedProject)]
+                .filter(summary => !ctx.host.conversationIndexUi.resolveConversationFlags(summary).paused);
             const pinnedForProject = allForProject
                 .filter(summary => ctx.isSessionsSidebarPinnedConversation(summary))
                 .sort((a, b) => ctx.host.conversationIndexUi.compareConversationOrder(a, b));
@@ -461,9 +472,7 @@ export function renderWorkHubSessionsSidebarListExtracted(ctx: MobileProjectsSes
                 ctx.appendSessionsSidebarConversationItems(chatsList, focusedProject, focusedConversations, onActivate, true);
                 focusedContainer.append(chatsList);
             }
-            if (settledConversations.length > 0) {
-                focusedContainer.append(createFocusedProjectSettledSectionExtracted(ctx, focusedProject, settledConversations, onActivate));
-            }
+            focusedContainer.append(createFocusedProjectSettledSectionExtracted(ctx, focusedProject, settledConversations, onActivate));
             host.append(focusedHead, focusedContainer);
             if (focusedConversations.length > 0) {
                 ctx.prefetchVisibleSidebarDocuments();
@@ -1159,30 +1168,6 @@ export function toggleSessionsSidebarProjectSortPopoverExtracted(ctx: MobileProj
                     count,
                     createControlTowerBucketIcon(bucket),
                 );
-            }
-            // Archived is a view, not a bucket: no check mark and it never touches controlTowerSelectedBucket.
-            const archivedCount = collectArchivedSidebarEntries(ctx).length;
-            if (shouldShowArchivedFilterItem(archivedCount)) {
-                const archivedItem = document.createElement('button');
-                archivedItem.type = 'button';
-                archivedItem.className = 'theia-mobile-work-hub-sessions-sidebar-head-popover-item';
-                archivedItem.dataset.qaapSidebarStatusFilter = 'archived';
-                archivedItem.setAttribute('role', 'menuitem');
-                const archivedIcon = document.createElement('span');
-                archivedIcon.className = 'codicon codicon-archive';
-                archivedIcon.setAttribute('aria-hidden', 'true');
-                const archivedLabel = document.createElement('span');
-                archivedLabel.className = 'theia-mobile-work-hub-sessions-sidebar-head-popover-item-label';
-                archivedLabel.textContent = nls.localizeByDefault('Archived');
-                const archivedBadge = document.createElement('span');
-                archivedBadge.className = 'theia-mobile-work-hub-sessions-sidebar-head-popover-count';
-                archivedBadge.textContent = String(archivedCount);
-                archivedItem.append(archivedIcon, archivedLabel, archivedBadge);
-                archivedItem.addEventListener('click', () => {
-                    ctx.closeSessionsSidebarHeadPopovers();
-                    openArchivedConversationsQuickPick(ctx);
-                });
-                popover.append(archivedItem);
             }
 
             const divider = document.createElement('div');

@@ -135,7 +135,7 @@ describe('mobile-work-hub-control-tower-ui', () => {
         });
 
         const model = collectWorkHubControlTowerModel(harness.ctx, [p1, p2]);
-        expect(model.counts).to.deep.equal({ 'needs-you': 1, working: 1, ready: 1 });
+        expect(model.counts).to.deep.equal({ 'needs-you': 1, working: 1, ready: 1, unread: 1 });
 
         // Default (no filter selected): renders nothing so sidebar vertical space is preserved.
         expect(createWorkHubControlTowerSection(harness.ctx, model, { onActivate: () => undefined })).to.equal(undefined);

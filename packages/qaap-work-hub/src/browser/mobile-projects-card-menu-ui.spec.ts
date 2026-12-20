@@ -327,64 +327,61 @@ describe('MobileProjectsCardMenuUi.buildConversationMenu', () => {
     });
 });
 
-describe('MobileProjectsCardMenuUi task pull request items', () => {
+describe('MobileProjectsCardMenuUi streamlined conversation menu', () => {
 
     useSuiteJSDOM();
 
-    function menuFor(summary: Record<string, unknown>, calls: string[]): HTMLElement {
-        const host = {
-            chatService: undefined,
-            conversations: undefined,
-            conversationIndexUi: { resolveConversationFlags: () => ({ priority: false, paused: false }) },
-            conversationFlags: {},
-            ensureOverlayUi: () => ({ parallel: { openVariantChooseSheet: () => undefined } }),
-            onSetConversationTaskPullRequest: async (_summary: unknown, enabled: boolean) => { calls.push(`enabled:${enabled}`); },
-            onRespondTaskPullRequestConsent: async (_summary: unknown, allow: boolean) => { calls.push(`allow:${allow}`); },
-            onSetConversationTaskPullRequestAutofix: async (_summary: unknown, enabled: boolean) => { calls.push(`autofix:${enabled}`); },
-        } as unknown as MobileProjectsCardMenuHost;
-        return new MobileProjectsCardMenuUi(host).buildConversationMenu(project({ id: 'alpha' }), {
-            id: 'c1', title: 'T', status: 'idle', createdAt: 1, updatedAt: 2, messageCount: 2, agentId: 'qaiq', cwd: '/repo', source: 'vps',
-            ...summary,
-        } as never);
-    }
+    it('omits worktree landing, pause, and PR consent/toggle items and offers Settle / Unsettle instead', () => {
+        const settledCalls: boolean[] = [];
+        const build = (paused: boolean): HTMLElement => {
+            const host = {
+                chatService: undefined,
+                conversations: undefined,
+                conversationIndexUi: { resolveConversationFlags: () => ({ priority: false, paused }) },
+                conversationFlags: {},
+                ensureOverlayUi: () => ({ parallel: { openVariantChooseSheet: () => undefined } }),
+                onSetConversationPaused: async (_project: unknown, _summary: unknown, next: boolean) => { settledCalls.push(next); },
+                onArchiveConversation: async () => undefined,
+                onDeleteConversation: async () => undefined,
+            } as unknown as MobileProjectsCardMenuHost;
+            return new MobileProjectsCardMenuUi(host).buildConversationMenu(project({ id: 'alpha' }), {
+                id: 'c1',
+                title: 'T',
+                status: 'idle',
+                createdAt: 1,
+                updatedAt: 2,
+                messageCount: 2,
+                agentId: 'qaiq',
+                cwd: '/repo',
+                source: 'vps',
+                worktreeBranch: 'qaap/worktree/abc',
+                parallelBaseCwd: '/repo',
+                taskPullRequest: { owner: 'acme', repo: 'demo', branch: 'qaap/task/c1', state: 'awaiting-consent', updatedAt: 1 },
+            } as never);
+        };
 
-    function click(menu: HTMLElement, label: string): void {
-        const item = [...menu.querySelectorAll('.theia-mobile-projects-card-menu-item')].find(entry => entry.textContent?.trim() === label);
-        expect(item, label).to.not.equal(undefined);
-        (item as HTMLElement).click();
-    }
+        const activeMenu = build(false);
+        const activeLabels = [...activeMenu.querySelectorAll('.theia-mobile-projects-card-menu-item')].map(item => item.textContent?.trim());
+        expect(activeLabels).to.not.include('Merge or close worktree');
+        expect(activeLabels).to.not.include('Pause task');
+        expect(activeLabels).to.not.include('Allow PRs on acme/demo');
+        expect(activeLabels).to.not.include('Not now');
+        expect(activeLabels).to.not.include('Create PR when done');
+        expect(activeLabels).to.include('Settle');
+        expect(activeLabels).to.include('Archive task');
+        expect(activeLabels).to.include('Delete task');
 
-    it('toggles "Create PR when done", on by default', () => {
-        const calls: string[] = [];
-        const menu = menuFor({}, calls);
-        expect(menu.querySelector('.codicon-check')).to.not.equal(null);
-        click(menu, 'Create PR when done');
-        click(menuFor({ taskPullRequestEnabled: false }, calls), 'Create PR when done');
-        expect(calls).to.deep.equal(['enabled:false', 'enabled:true']);
-    });
+        const settleItem = [...activeMenu.querySelectorAll<HTMLButtonElement>('.theia-mobile-projects-card-menu-item')]
+            .find(item => item.textContent?.trim() === 'Settle');
+        settleItem!.click();
 
-    it('offers "Fix CI and reviews automatically" only on a task PR the server armed for autofix', () => {
-        const calls: string[] = [];
-        const labels = (menu: HTMLElement): (string | undefined)[] =>
-            [...menu.querySelectorAll('.theia-mobile-projects-card-menu-item')].map(item => item.textContent?.trim());
-        const pr = { owner: 'acme', repo: 'demo', number: 42, branch: 'qaap/task/c1', state: 'open', updatedAt: 1 };
-        const watch = { owner: 'acme', repo: 'demo', number: 42, state: 'watching', startedBy: 'task-pr', mode: 'autofix' };
-        expect(labels(menuFor({ taskPullRequest: pr }, calls))).not.to.include('Fix CI and reviews automatically');
-        expect(labels(menuFor({ taskPullRequest: pr, pullRequestWatch: watch, taskPullRequestEnabled: false }, calls)))
-            .not.to.include('Fix CI and reviews automatically');
-        click(menuFor({ taskPullRequest: pr, pullRequestWatch: watch }, calls), 'Fix CI and reviews automatically');
-        click(menuFor({ taskPullRequest: pr, taskPullRequestAutofix: false }, calls), 'Fix CI and reviews automatically');
-        expect(calls).to.deep.equal(['autofix:false', 'autofix:true']);
-    });
+        const settledMenu = build(true);
+        const unsettleItem = [...settledMenu.querySelectorAll<HTMLButtonElement>('.theia-mobile-projects-card-menu-item')]
+            .find(item => item.textContent?.trim() === 'Unsettle');
+        expect(unsettleItem).to.not.equal(undefined);
+        unsettleItem!.click();
 
-    it('offers Allow / Not now while the task PR waits for consent', () => {
-        const calls: string[] = [];
-        const pr = { owner: 'acme', repo: 'demo', branch: 'qaap/task/c1', state: 'awaiting-consent', updatedAt: 1 };
-        click(menuFor({ taskPullRequest: pr }, calls), 'Allow PRs on acme/demo');
-        click(menuFor({ taskPullRequest: pr }, calls), 'Not now');
-        expect(calls).to.deep.equal(['allow:true', 'allow:false']);
-        const open = menuFor({ taskPullRequest: { ...pr, state: 'open' } }, calls);
-        expect([...open.querySelectorAll('.theia-mobile-projects-card-menu-item')].map(item => item.textContent?.trim())).not.to.include('Not now');
+        expect(settledCalls).to.deep.equal([true, false]);
     });
 });
 

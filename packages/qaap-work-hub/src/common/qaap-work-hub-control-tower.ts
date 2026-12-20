@@ -9,7 +9,7 @@ import type {
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-visual-status';
 
 /** Actionable triage buckets surfaced in the Work Hub Control Tower. */
-export type QaapControlTowerBucketId = 'needs-you' | 'working' | 'ready';
+export type QaapControlTowerBucketId = 'needs-you' | 'working' | 'ready' | 'unread';
 
 /** User bucket selection: a specific bucket, explicitly collapsed (`none`), or automatic (`undefined`). */
 export type QaapControlTowerBucketSelection = QaapControlTowerBucketId | 'none' | undefined;
@@ -18,6 +18,7 @@ export const QAAP_CONTROL_TOWER_BUCKET_ORDER: readonly QaapControlTowerBucketId[
     'needs-you',
     'working',
     'ready',
+    'unread',
 ];
 
 /** Default number of rows shown before the inline "Show all" toggle expands the rest. */
@@ -125,6 +126,7 @@ export function buildQaapControlTowerModel<TProject, TSummary>(
     const needsYou: QaapControlTowerItem<TProject, TSummary>[] = [];
     const working: QaapControlTowerItem<TProject, TSummary>[] = [];
     const ready: QaapControlTowerItem<TProject, TSummary>[] = [];
+    const unread: QaapControlTowerItem<TProject, TSummary>[] = [];
     const seenIds = new Set<string>();
 
     for (const candidate of candidates) {
@@ -132,6 +134,13 @@ export function buildQaapControlTowerModel<TProject, TSummary>(
             continue;
         }
         seenIds.add(candidate.conversationId);
+        if (candidate.unreadReply) {
+            unread.push({
+                ...candidate,
+                bucket: 'unread',
+                urgencyRank: 70,
+            });
+        }
         const bucket = classifyQaapControlTowerBucket(candidate.visualStatus.id, candidate.unreadReply);
         if (!bucket) {
             continue;
@@ -153,11 +162,13 @@ export function buildQaapControlTowerModel<TProject, TSummary>(
     needsYou.sort(compareControlTowerItems);
     working.sort(compareControlTowerItems);
     ready.sort(compareControlTowerItems);
+    unread.sort(compareControlTowerItems);
 
     const counts: Record<QaapControlTowerBucketId, number> = {
         'needs-you': needsYou.length,
         'working': working.length,
         'ready': ready.length,
+        'unread': unread.length,
     };
 
     return {
@@ -165,6 +176,7 @@ export function buildQaapControlTowerModel<TProject, TSummary>(
             'needs-you': needsYou,
             'working': working,
             'ready': ready,
+            'unread': unread,
         },
         counts,
         totalCount: needsYou.length + working.length + ready.length,
@@ -180,7 +192,7 @@ export function resolveActiveQaapControlTowerBucket<TProject, TSummary>(
     model: QaapControlTowerModel<TProject, TSummary>,
     selection: QaapControlTowerBucketSelection,
 ): QaapControlTowerBucketId | undefined {
-    if (model.totalCount === 0 || !selection || selection === 'none') {
+    if (!selection || selection === 'none') {
         return undefined;
     }
     return model.counts[selection] > 0 ? selection : undefined;
@@ -196,11 +208,11 @@ export function buildQaapControlTowerFingerprint<TProject, TSummary>(
     expandedAll: boolean,
     currentConversationId?: string,
 ): string {
-    if (model.totalCount === 0) {
+    if (model.totalCount === 0 && model.counts.unread === 0) {
         return 'ct:0';
     }
     const parts: string[] = [
-        `ct:${model.counts['needs-you']},${model.counts.working},${model.counts.ready}`,
+        `ct:${model.counts['needs-you']},${model.counts.working},${model.counts.ready},${model.counts.unread}`,
         `a:${activeBucket ?? 'none'}`,
         `x:${expandedAll ? 1 : 0}`,
     ];

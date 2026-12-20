@@ -4051,10 +4051,16 @@ body>.theia-mobile-transcript-files-menu {
 .theia-mobile-projects-sticky-composer>.theia-mobile-agent-transcript-empty-actions {
   display: none;
   --qaap-empty-actions-edge-inset: 0;
-  padding: 0 0 6px;
+  padding: 0 0 10px;
   padding-inline-start: 0;
   scroll-padding-inline-start: 0;
   scroll-padding-inline-end: 0;
+}
+
+@media (max-width: 767px), (pointer: coarse) {
+  .theia-mobile-projects-sticky-composer>.theia-mobile-agent-transcript-empty-actions {
+    padding-bottom: 14px;
+  }
 }
 
 .theia-mod-show-quick-actions .theia-mobile-projects-sticky-composer>.theia-mobile-agent-transcript-empty-actions {

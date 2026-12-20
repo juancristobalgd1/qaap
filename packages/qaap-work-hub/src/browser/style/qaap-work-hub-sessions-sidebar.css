@@ -153,6 +153,22 @@
       #000 calc(100% - 64px), transparent);
 }
 
+/* Keep the bottom-pinned Settled bar crisp and fully opaque when active sessions overflow above it. */
+.theia-mobile-work-hub-sessions-sidebar-scroll.theia-mod-more-below:has(.qaap-sidebar-settled-section:not(.theia-mod-expanded)) {
+  --qaap-sidebar-fade: linear-gradient(to bottom,
+      #000 calc(100% - 96px), transparent calc(100% - 46px),
+      #000 calc(100% - 46px), #000 100%);
+}
+
+.theia-mobile-work-hub-sessions-sidebar-scroll.theia-mod-more-above.theia-mod-more-below:has(.qaap-sidebar-settled-section:not(.theia-mod-expanded)) {
+  --qaap-sidebar-fade: linear-gradient(to bottom,
+      #000 0, #000 var(--qaap-sidebar-fade-top-start, 0px),
+      transparent var(--qaap-sidebar-fade-top-start, 0px),
+      #000 calc(var(--qaap-sidebar-fade-top-start, 0px) + 40px),
+      #000 calc(100% - 96px), transparent calc(100% - 46px),
+      #000 calc(100% - 46px), #000 100%);
+}
+
 .theia-mobile-work-hub-sessions-sidebar-resize-handle {
   display: none;
 }
@@ -1729,10 +1745,14 @@
   }
 }
 
+.theia-mobile-work-hub-sessions-sidebar-scroll:has(.theia-mobile-work-hub-sessions-sidebar-focused-project) {
+  padding-bottom: 0;
+}
+
 .theia-mobile-work-hub-sessions-sidebar-list:has(.theia-mobile-work-hub-sessions-sidebar-focused-project) {
   min-height: 100%;
   box-sizing: border-box;
-  padding-bottom: 6px;
+  padding-bottom: 0;
 }
 
 .theia-mobile-work-hub-sessions-sidebar-focused-project {
@@ -1752,13 +1772,27 @@
   width: auto;
 }
 
-/* Single-project Settled (archived) drawer anchored at the bottom of the project list. */
+/* Single-project Settled (archived) drawer pinned at the bottom right above the sidebar footer. */
 .qaap-sidebar-settled-section {
   margin-top: auto;
-  padding: 10px 8px 2px;
+  padding: 6px 8px 4px;
   display: flex;
   flex-direction: column;
   gap: 2px;
+  background: var(--qaap-sessions-sidebar-background);
+  border-top: 1px solid color-mix(in srgb, var(--theia-foreground) 8%, transparent);
+}
+
+.qaap-sidebar-settled-section:not(.theia-mod-expanded) {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+}
+
+.qaap-sidebar-settled-empty {
+  margin: 4px 10px 8px;
+  font-size: 12px;
+  color: var(--theia-descriptionForeground, var(--qaap-muted, #8a847c));
 }
 
 .qaap-sidebar-settled-toggle {
