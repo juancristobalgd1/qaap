@@ -352,4 +352,34 @@ describe('MobileWorkHubCloudLinkSection automatic handoff switch', () => {
         expect(input(section)).to.equal(null);
         expect(section.node.textContent).to.contain('Linked as @alice');
     });
+
+    it('says so when the opt-in is on but this computer is not linked to the configured cloud, and offers to link it', async () => {
+        const state = { enabled: true };
+        const section = new MobileWorkHubCloudLinkSection({
+            scheduler: new ManualScheduler(),
+            // A token for another cloud never counts: the status then has no `linked` account.
+            service: {
+                getStatus: async () => ({ enabled: true, storageAvailable: true, cloudUrl: 'https://staging.qaaq.dev' }),
+                startLink: async () => PENDING,
+                openVerificationPage: async () => undefined,
+                pollLink: async () => ({ state: 'pending' as const, interval: 5 }),
+                cancelLink: async () => undefined,
+                unlink: async () => ({ revokedRemotely: true }),
+            },
+            autoHandoff: { get: async () => ({ enabled: state.enabled }), set: async enabled => ({ enabled }) },
+        });
+        document.body.append(section.node);
+        await section.show();
+        await flush();
+        expect(section.currentState.kind).to.equal('not-linked');
+        const warning = section.node.querySelector('.qaap-cloud-link-auto-not-linked');
+        expect(warning?.textContent).to.contain('not linked to staging.qaaq.dev').and.to.contain('nothing will move');
+        expect(section.node.querySelector('.qaap-cloud-link-auto-input'), 'no switch until linked').to.equal(null);
+        expect(section.node.querySelector('.qaap-cloud-link-start')?.textContent).to.equal('Link to staging.qaaq.dev');
+        // Opt-in off: nothing to warn about.
+        state.enabled = false;
+        await section.show();
+        await flush();
+        expect(section.node.querySelector('.qaap-cloud-link-auto-not-linked')).to.equal(null);
+    });
 });

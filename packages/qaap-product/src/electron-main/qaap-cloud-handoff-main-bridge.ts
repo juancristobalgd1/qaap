@@ -38,6 +38,7 @@ export class QaapCloudHandoffMainBridge {
     /** Answers the forked backend's transfer requests. Other messages on the channel are ignored. */
     attachToBackendProcess(child: Pick<ChildProcess, 'on' | 'send' | 'connected'>): void {
         this.child = child;
+        console.info('[qaap-power] backend child attached to the handoff bridge');
         child.on('message', (message: unknown) => {
             if (!isQaapCloudHandoffBridgeMessage(message)) {
                 return;
@@ -47,6 +48,7 @@ export class QaapCloudHandoffMainBridge {
                     this.reply(child, { qaapCloudHandoff: 'response', id: message.id, response });
                 }).catch(() => undefined);
             } else if (message.qaapCloudHandoff === 'status') {
+                console.info(`[qaap-power] status asked by the backend: linked=${this.link.isLinked()}`);
                 this.reply(child, { qaapCloudHandoff: 'status-response', id: message.id, status: { linked: this.link.isLinked() } });
             } else if (message.qaapCloudHandoff === 'busy') {
                 this.reportBusy(message.busy === true);
@@ -77,10 +79,12 @@ export class QaapCloudHandoffMainBridge {
      * backend running in this process under `--no-cluster`; nobody listens there when the backend is forked).
      */
     sendPower(event: QaapCloudHandoffPowerEvent, target: Record<string, unknown> = globalThis as unknown as Record<string, unknown>): void {
+        const listeners = [...qaapCloudHandoffInProcessControl(target).powerListeners];
+        console.info(`[qaap-power] forwarding ${event}: backend child=${this.child ? (this.child.connected ? 'connected' : 'disconnected') : 'none'}, in-process listeners=${listeners.length}`);
         if (this.child) {
             this.reply(this.child, { qaapCloudHandoff: 'power', id: `power-${Date.now()}`, event });
         }
-        for (const listener of [...qaapCloudHandoffInProcessControl(target).powerListeners]) {
+        for (const listener of listeners) {
             try {
                 listener(event);
             } catch (error) {

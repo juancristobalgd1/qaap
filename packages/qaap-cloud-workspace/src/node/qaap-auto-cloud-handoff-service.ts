@@ -213,13 +213,53 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
     }
 
     // -----------------------------------------------------------------------------------------------------------
+    // Logging (console.info, `[qaap-auto-handoff]`): ids, codes, sizes and short shas only; never tokens or user paths.
+    // -----------------------------------------------------------------------------------------------------------
+
+    /** The last reason logged per key: a repeated reason is not logged again (a tick every 5 s would flood the log). */
+    protected readonly lastLogged = new Map<string, string>();
+
+    protected log(message: string): void {
+        console.info(`[qaap-auto-handoff] ${message}`);
+    }
+
+    /** Logs `message` unless the same one was the last for `key`; `clear` forgets it so a later repeat is logged again. */
+    protected logOnChange(key: string, message: string): void {
+        if (this.lastLogged.get(key) !== message) {
+            this.lastLogged.set(key, message);
+            this.log(message);
+        }
+    }
+
+    protected short(sha: string | undefined): string {
+        return sha ? sha.slice(0, 8) : '-';
+    }
+
+    protected describeError(error: unknown): string {
+        return error instanceof QaapHandoffError ? error.code : error instanceof Error ? error.message.slice(0, 120) : String(error).slice(0, 120);
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
     // Lifecycle and settings
     // -----------------------------------------------------------------------------------------------------------
 
     onStart(): void {
         if (this.isServed()) {
             this.start();
+            void this.logStartup();
+        } else {
+            this.log(`not started: flag=${isQaapCloudHandoffEnabled()} desktop=${isQaapDesktopRuntime()} tenant=${isQaapTenantBackendMode()}`);
         }
+    }
+
+    protected async logStartup(): Promise<void> {
+        let linked = 'unknown';
+        try {
+            linked = this.transport.status ? String((await this.transport.status()).linked) : 'unknown (no main process)';
+        } catch {
+            linked = 'unknown (status failed)';
+        }
+        this.log(`started: enabled=${this.getSettings().enabled} linked=${linked} flag=${isQaapCloudHandoffEnabled()} desktop=${isQaapDesktopRuntime()} power=${this.transport.onPower ? 'subscribed' : 'unavailable'}`);
     }
 
     onStop(): void {
@@ -275,6 +315,7 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
     async setSettings(settings: QaapAutoHandoffSettings): Promise<QaapAutoHandoffSettings> {
         const saved = this.settingsStore.set(settings);
         this.enabledCache = saved.enabled;
+        this.log(`setting changed: enabled=${saved.enabled}`);
         if (!saved.enabled) {
             await Promise.all([...this.armed.values()].map(armed => this.disarm(armed)));
         } else {
@@ -317,8 +358,15 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
                         ops.push(this.considerArming(conv.id));
                     }
                 }
-            } else if (this.armed.size > 0) {
-                ops.push(...[...this.armed.values()].map(armed => this.disarm(armed)));
+            } else {
+                for (const conv of this.store.conversations.values()) {
+                    if (conv.status === 'streaming') {
+                        this.logOnChange(`arm:${conv.id}`, `not arming ${conv.id}: disabled`);
+                    }
+                }
+                if (this.armed.size > 0) {
+                    ops.push(...[...this.armed.values()].map(armed => this.disarm(armed)));
+                }
             }
             for (const armed of [...this.armed.values()]) {
                 ops.push(this.maintain(armed, now));
@@ -355,11 +403,26 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
 
     protected async considerArming(id: string): Promise<void> {
         const now = this.now();
-        if (this.suspended || !this.isEnabled() || this.armed.has(id) || this.arming.has(id) || (this.nextArmAttemptAt.get(id) ?? 0) > now) {
+        if (this.armed.has(id) || this.arming.has(id)) {
+            return;
+        }
+        if (this.suspended) {
+            this.logOnChange(`arm:${id}`, `not arming ${id}: suspended`);
+            return;
+        }
+        if (!this.isEnabled()) {
+            this.logOnChange(`arm:${id}`, `not arming ${id}: disabled`);
+            return;
+        }
+        if ((this.nextArmAttemptAt.get(id) ?? 0) > now) {
             return;
         }
         const conv = this.store.get(id);
-        if (!conv || !this.isArmable(conv)) {
+        if (!conv) {
+            return;
+        }
+        if (!this.isArmable(conv)) {
+            this.logOnChange(`arm:${id}`, `not arming ${id}: ${conv.status !== 'streaming' ? 'idle' : `handoff state ${conv.handoff?.state ?? '-'}${conv.handoff?.auto ? ' (auto)' : ''}`}`);
             return;
         }
         this.arming.add(id);
@@ -369,11 +432,13 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
         try {
             if (!await this.isLinked()) {
                 this.nextArmAttemptAt.set(id, now + LINK_STATUS_TTL_MS);
+                this.logOnChange(`arm:${id}`, `not arming ${id}: not_linked (this computer is not linked to the configured Qaaq cloud)`);
                 return;
             }
             const head = await this.headOf(conv.cwd);
             const key = `${conv.cwd}\u0000${head ?? ''}`;
             if (this.ineligible.has(key)) {
+                this.logOnChange(`arm:${id}`, `not arming ${id}: ineligible (${this.ineligible.get(key)})`);
                 return;
             }
             let result: Awaited<ReturnType<QaapCloudHandoffDesktopClient['mirror']>>;
@@ -381,13 +446,17 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
                 result = await this.client.mirror(id);
                 await this.client.heartbeat(id, { epoch: result.epoch, armed: true, ttlMs: QAAP_AUTO_HANDOFF_TTL_MS });
             } catch (error) {
+                this.logOnChange(`arm:${id}`, `arm failed ${id}: ${this.describeError(error)}`);
                 this.onArmFailure(conv, key, error);
                 return;
             }
+            this.log(`mirror ok ${id}: epoch=${result.epoch} sha=${this.short(result.snapshotSha)} bytes=${result.bytes} messages=${result.messageCount}; armed (ttl ${QAAP_AUTO_HANDOFF_TTL_MS / 1000}s)`);
+            this.lastLogged.delete(`arm:${id}`);
             this.armFailures.delete(id);
             this.nextArmAttemptAt.delete(id);
             const at = this.now();
             if (this.suspended || !this.store.get(id)) {
+                this.log(`armed ${id} dropped: the computer went to sleep during the upload`);
                 // The computer went to sleep while the mirror was uploading: nothing is armed; a later pass starts again.
                 return;
             }
@@ -406,7 +475,7 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
         const code = error instanceof QaapHandoffError ? error.code : undefined;
         const message = error instanceof Error ? error.message : String(error);
         if (code && INELIGIBLE_CODES.has(code)) {
-            this.ineligible.set(key, message);
+            this.ineligible.set(key, code);
             this.reportOnce(conv, message);
             return;
         }
@@ -466,7 +535,11 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
         try {
             await this.client.heartbeat(armed.id, { epoch: armed.epoch, armed: true, ttlMs: QAAP_AUTO_HANDOFF_TTL_MS });
             armed.lastHeartbeatOkAt = this.now();
+            if (this.lastLogged.delete(`hb:${armed.id}`)) {
+                this.log(`heartbeat recovered ${armed.id}`);
+            }
         } catch (error) {
+            this.logOnChange(`hb:${armed.id}`, `heartbeat failed ${armed.id}: ${this.describeError(error)}`);
             if (this.isLeaseLost(error)) {
                 // The cloud holds the lease at a newer epoch (it took over while this computer was unreachable).
                 this.fence(armed, 'heartbeat_lost');
@@ -486,7 +559,11 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
             armed.lastSnapshotSha = result.snapshotSha;
             armed.lastMessageCount = result.messageCount;
             armed.lastMirrorAt = this.now();
+            if (result.uploaded) {
+                this.log(`re-mirror ok ${armed.id}: sha=${this.short(result.snapshotSha)} bytes=${result.bytes} messages=${result.messageCount}`);
+            }
         } catch (error) {
+            this.logOnChange(`mirror:${armed.id}`, `re-mirror failed ${armed.id}: ${this.describeError(error)}`);
             if (this.isLeaseLost(error)) {
                 this.fence(armed, 'heartbeat_lost');
             }
@@ -510,7 +587,10 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
         try {
             await this.client.heartbeat(armed.id, { epoch: armed.epoch, armed: false });
             this.armed.delete(armed.id);
+            this.lastLogged.delete(`arm:${armed.id}`);
+            this.log(`disarmed ${armed.id}`);
         } catch (error) {
+            this.logOnChange(`disarm:${armed.id}`, `disarm failed ${armed.id}: ${this.describeError(error)}`);
             if (this.isLeaseLost(error)) {
                 // The cloud took it before the disarm could land: settle it like any other automatic move.
                 this.fence(armed, 'heartbeat_lost');
@@ -527,6 +607,7 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
      * conversation as moving automatically (the composer is read-only) until {@link reconcile} knows who owns it.
      */
     protected fence(armed: ArmedConversation, reason: QaapHandoffAutoMarker['reason']): void {
+        this.log(`fencing ${armed.id}: reason=${reason} epoch=${armed.epoch} (local turn cancelled, lease parked as moving)`);
         this.armed.delete(armed.id);
         const conv = this.store.get(armed.id);
         if (!conv) {
@@ -549,6 +630,7 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
     // -----------------------------------------------------------------------------------------------------------
 
     onPower(event: QaapCloudHandoffPowerEvent): void {
+        this.log(`power event received: ${event} (armed=${this.armed.size} suspended=${this.suspended} served=${this.isServed()})`);
         if (!this.isServed()) {
             return;
         }
@@ -566,13 +648,18 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
      */
     protected onSuspend(): void {
         this.suspended = true;
+        this.log(`suspend: ${this.armed.size === 0 ? 'nothing armed, nothing to move' : `moving ${[...this.armed.keys()].join(', ')}`}`);
         for (const reconciler of this.reconcilers.values()) {
             this.clearReconcilerTimer(reconciler);
         }
         this.reconcilers.clear();
         for (const armed of [...this.armed.values()]) {
             this.fence(armed, 'suspend');
-            void this.client.activate(armed.id, armed.epoch).catch(() => undefined);
+            this.log(`activate sent ${armed.id}: epoch=${armed.epoch}`);
+            this.client.activate(armed.id, armed.epoch).then(
+                result => this.log(`activate ok ${armed.id}: cloud epoch=${result.lease?.epoch}${result.replayed ? ' (replayed)' : ''}`),
+                error => this.log(`activate failed ${armed.id}: ${this.describeError(error)} (the cloud promotes when the lease expires)`),
+            );
             void this.recordSuspendedSnapshot(armed.id);
         }
     }
@@ -583,6 +670,7 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
      */
     protected async recordSuspendedSnapshot(conversationId: string): Promise<void> {
         const suspendedSha = await this.client.snapshotSuspended(conversationId);
+        this.log(`suspend snapshot ${conversationId}: ${suspendedSha ? this.short(suspendedSha) : 'not available'}`);
         if (!suspendedSha) {
             return;
         }
@@ -595,8 +683,10 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
         const now = this.now();
         // `resume` and `unlock-screen` often arrive together: the second one is a duplicate. A wake after a suspend never is.
         if (!this.suspended && now - this.lastWakeAt < QAAP_AUTO_HANDOFF_WAKE_COOLDOWN_MS) {
+            this.log('wake ignored: duplicate of the previous one');
             return;
         }
+        this.log(`wake: reconciling ${[...this.store.conversations.values()].filter(conv => this.needsReconcile(conv)).length} conversation(s)`);
         this.lastWakeAt = now;
         this.gaveUp.clear();
         this.suspended = false;
@@ -688,6 +778,7 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
             if (this.reconcilers.get(conversationId) === reconciler && !this.suspended) {
                 this.retryLater(reconciler);
             }
+            this.log(`reconcile ${conversationId} failed: ${this.describeError(error)}; retrying with backoff`);
             if (!(error instanceof QaapHandoffError) || error.code === 'not_linked') {
                 this.linkedCache = undefined;
             }
@@ -708,6 +799,7 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
             }
         }
         reconciler.attempt = 0;
+        this.log(`reconcile ${conv.id}: local=${handoff.state}@${handoff.epoch} cloud=${lease ? `${lease.state}@${lease.epoch}${lease.busy ? ' busy' : ''}${lease.mirror ? ' mirror' : ''}` : 'no copy'}`);
         if (lease && lease.state === 'cloud' && lease.epoch >= handoff.epoch && (handoff.state === 'cloud' || lease.epoch > handoff.epoch)) {
             if (handoff.state === 'moving') {
                 // The cloud's marker says why and when; the suspend snapshot is only known here.
@@ -716,6 +808,7 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
                 });
             }
             if (lease.busy) {
+                this.log(`reconcile ${conv.id}: finishing in the cloud, polling every ${QAAP_AUTO_HANDOFF_BUSY_POLL_MS / 1000}s`);
                 this.scheduleReconcile(reconciler, QAAP_AUTO_HANDOFF_BUSY_POLL_MS);
                 return;
             }
@@ -736,7 +829,9 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
             // The cloud holds only a mirror: disarm it. The OK is what makes the local resume safe.
             try {
                 await this.client.heartbeat(conv.id, { epoch: handoff.epoch, armed: false });
+                this.log(`reconcile ${conv.id}: cloud never took it, mirror disarmed`);
             } catch (error) {
+                this.log(`reconcile ${conv.id}: disarm failed: ${this.describeError(error)}`);
                 if (this.isLeaseLost(error)) {
                     // It was promoted between the lease read and the disarm: look again, now as a cloud lease.
                     this.scheduleReconcile(reconciler, 0);
@@ -750,6 +845,7 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
 
     /** The cloud confirmed it never took the conversation: the lease is the desktop's again and the turn picks up. */
     protected resumeLocally(reconciler: Reconciler, conversationId: string, moving: QaapConversationHandoffState): void {
+        this.log(`resuming ${conversationId} locally (lease back on this computer, epoch ${moving.epoch})`);
         this.store.updateHandoffConversation(conversationId, current => {
             const { handoff: _handoff, ...rest } = current;
             return { ...rest, handoff: { state: 'local', epoch: moving.epoch, lastSyncAt: this.now(), ...(moving.uploadedSha ? { uploadedSha: moving.uploadedSha } : {}) } };
@@ -764,10 +860,12 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
 
     protected async bringBack(reconciler: Reconciler, conversationId: string): Promise<void> {
         try {
-            await this.client.bringBack(conversationId);
+            const result = await this.client.bringBack(conversationId);
+            this.log(`bring-back ok ${conversationId}: ${(result as { applied?: string }).applied ?? 'applied'}`);
             this.finishReconcile(reconciler);
         } catch (error) {
             const code = error instanceof QaapHandoffError ? error.code : undefined;
+            this.log(`bring-back failed ${conversationId}: ${this.describeError(error)} (attempt ${reconciler.bringBackFailures + 1})`);
             if (code === 'busy') {
                 // A turn is still running in the cloud, or an earlier export is being applied.
                 this.scheduleReconcile(reconciler, QAAP_AUTO_HANDOFF_BUSY_POLL_MS);
@@ -787,6 +885,7 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
                 }
             }
             if (reconciler.bringBackFailures >= MAX_BRING_BACK_FAILURES) {
+                this.log(`bring-back ${conversationId}: giving up until the next wake (use "Bring back now")`);
                 // Stop trying on its own: "Bring back" stays available by hand.
                 this.gaveUp.add(conversationId);
                 this.finishReconcile(reconciler);

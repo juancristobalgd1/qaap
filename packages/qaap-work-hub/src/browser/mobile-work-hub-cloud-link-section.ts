@@ -66,6 +66,8 @@ export class MobileWorkHubCloudLinkSection implements Disposable {
     /** The automatic-handoff opt-in once read from the desktop backend (`undefined`: not read, the switch stays hidden). */
     protected autoEnabled: boolean | undefined;
     protected autoNotice: string | undefined;
+    /** The cloud this desktop is configured for (from the link status): a link to another cloud does not count. */
+    protected cloudUrl: string | undefined;
     protected autoBusy = false;
 
     constructor(protected readonly options: MobileWorkHubCloudLinkSectionOptions) {
@@ -95,6 +97,7 @@ export class MobileWorkHubCloudLinkSection implements Disposable {
             if (this.disposed) {
                 return;
             }
+            this.cloudUrl = status.cloudUrl;
             if (!status.enabled) {
                 this.setState({ kind: 'hidden' });
             } else if (status.linked) {
@@ -109,6 +112,8 @@ export class MobileWorkHubCloudLinkSection implements Disposable {
                         ? nls.localize('qaap/handoff/revokedRemotely', 'This computer was unlinked from your account on qaaq.dev.')
                         : undefined,
                 });
+                // The opt-in may be on while nothing is linked (for this cloud): the card says so below.
+                void this.loadAutoSettings();
             }
         } catch {
             if (!this.disposed) {
@@ -319,7 +324,12 @@ export class MobileWorkHubCloudLinkSection implements Disposable {
                 if (state.notice) {
                     this.body.append(this.createText(state.notice, 'qaap-cloud-link-notice'));
                 }
-                this.body.append(this.createActions(this.createButton(nls.localize('qaap/handoff/link', 'Link to qaaq.dev'), 'qaap-cloud-link-start', () => this.link(), true)));
+                if (this.autoEnabled === true) {
+                    this.body.append(this.createText(nls.localize('qaap/handoff/auto/notLinked',
+                        'Moving running tasks to the cloud when this computer sleeps is on, but this computer is not linked to {0}, so nothing will move. Link it to make it work.',
+                        this.cloudHost()), 'qaap-cloud-link-error qaap-cloud-link-auto-not-linked'));
+                }
+                this.body.append(this.createActions(this.createButton(nls.localize('qaap/handoff/linkTo', 'Link to {0}', this.cloudHost()), 'qaap-cloud-link-start', () => this.link(), true)));
                 return;
             case 'starting':
                 this.body.append(this.createProgress(nls.localize('qaap/handoff/starting', 'Contacting qaaq.dev…')));
@@ -372,6 +382,15 @@ export class MobileWorkHubCloudLinkSection implements Disposable {
         const unlink = this.createButton(nls.localize('qaap/handoff/unlink', 'Unlink'), 'qaap-cloud-link-unlink', () => this.unlink());
         unlink.disabled = busy;
         this.body.append(this.createActions(unlink));
+    }
+
+    /** The configured cloud's host for messages ("staging.qaaq.dev"). */
+    protected cloudHost(): string {
+        try {
+            return new URL(this.cloudUrl ?? '').host || 'qaaq.dev';
+        } catch {
+            return 'qaaq.dev';
+        }
     }
 
     /** "Move running tasks to the cloud when this computer sleeps", with what it does and does not carry. */

@@ -89,7 +89,7 @@ class FakeClient {
 
     constructor(private readonly store: FakeStore, private readonly log: string[]) { }
 
-    async mirror(id: string, previous?: { snapshotSha: string; messageCount: number }): Promise<{ uploaded: boolean; snapshotSha: string; messageCount: number; epoch: number }> {
+    async mirror(id: string, previous?: { snapshotSha: string; messageCount: number }): Promise<{ uploaded: boolean; snapshotSha: string; messageCount: number; epoch: number; bytes: number }> {
         this.calls.push(`mirror:${id}`);
         this.mirrors.push({ id, previous });
         if (this.mirrorDelay) {
@@ -101,7 +101,7 @@ class FakeClient {
         const conv = this.store.get(id)!;
         const messageCount = conv.messages.length;
         const same = previous?.snapshotSha === this.snapshotSha && previous.messageCount === messageCount;
-        return { uploaded: !same, snapshotSha: this.snapshotSha, messageCount, epoch: conv.handoff?.epoch ?? 0 };
+        return { uploaded: !same, snapshotSha: this.snapshotSha, messageCount, epoch: conv.handoff?.epoch ?? 0, bytes: same ? 0 : 1234 };
     }
 
     async heartbeat(id: string, request: QaapHandoffHeartbeatRequest): Promise<QaapHandoffLease> {
@@ -118,7 +118,7 @@ class FakeClient {
     activate(id: string, epoch: number): Promise<unknown> {
         this.calls.push(`activate:${id}`);
         this.activations.push({ id, epoch });
-        return this.activateNeverAnswers ? new Promise(() => undefined) : Promise.resolve({ conversationId: id });
+        return this.activateNeverAnswers ? new Promise(() => undefined) : Promise.resolve({ conversationId: id, lease: { conversationId: id, state: 'cloud', epoch: epoch + 1, busy: false } });
     }
 
     async lease(id: string): Promise<QaapHandoffLease> {
@@ -671,6 +671,73 @@ describe('QaapAutoCloudHandoffService (desktop side of the automatic handoff)', 
             await service.tick();
             expect(client.calls).to.deep.equal([]);
             expect(service.pending()).to.deep.equal([]);
+        });
+    });
+
+    describe('diagnostic log', () => {
+        let lines: string[];
+        let original: typeof console.info;
+        beforeEach(() => {
+            lines = [];
+            original = console.info;
+            console.info = (...args: unknown[]) => { lines.push(args.join(' ')); };
+        });
+        afterEach(() => { console.info = original; });
+        const mine = (): string[] => lines.filter(line => line.startsWith('[qaap-auto-handoff] '));
+
+        it('says at startup whether it is enabled and linked, and why it does not start elsewhere', async () => {
+            transport.linked = false;
+            settings.enabled = false;
+            service.onStart();
+            await settle();
+            expect(mine()).to.include('[qaap-auto-handoff] started: enabled=false linked=false flag=true desktop=true power=subscribed');
+            lines.length = 0;
+            delete process.env.QAAP_DESKTOP;
+            service.onStart();
+            expect(mine()[0]).to.contain('not started: flag=true desktop=false');
+        });
+
+        it('logs each arm decision with its reason, once until the reason changes, without paths', async () => {
+            settings.enabled = false;
+            await armIt();
+            await armIt();
+            expect(mine()).to.deep.equal(['[qaap-auto-handoff] not arming conv-1: disabled']);
+            transport.linked = false;
+            await service.setSettings({ enabled: true });
+            await settle();
+            await armIt();
+            transport.linked = true;
+            (service as unknown as { linkedCache: unknown }).linkedCache = undefined;
+            client.mirrorError = fail('not_github_remote');
+            service.clock += 60_000;
+            await armIt();
+            client.mirrorError = undefined;
+            service.heads.set('/work/conv-1', 'b'.repeat(40));
+            service.clock += 60_000;
+            await armIt();
+            const text = mine().join('\n');
+            expect(text).to.contain('setting changed: enabled=true');
+            expect(text).to.contain('not arming conv-1: not_linked');
+            expect(text.match(/not_linked/g)).to.have.length(1);
+            expect(text).to.contain('arm failed conv-1: not_github_remote');
+            expect(text).to.match(/mirror ok conv-1: epoch=0 sha=aaaaaaaa bytes=\d+ messages=\d+; armed \(ttl 60s\)/);
+            expect(text).to.not.contain('/work/');
+        });
+
+        it('logs power events, the suspend decision, activate and the wake reconciliation', async () => {
+            await armIt();
+            lines.length = 0;
+            power('suspend');
+            await settle();
+            power('resume');
+            await settle();
+            const text = mine().join('\n');
+            expect(text).to.contain('power event received: suspend (armed=1 suspended=false served=true)');
+            expect(text).to.contain('suspend: moving conv-1');
+            expect(text).to.contain('fencing conv-1: reason=suspend');
+            expect(text).to.contain('activate sent conv-1: epoch=0');
+            expect(text).to.contain('activate ok conv-1');
+            expect(text).to.contain('wake: reconciling 1 conversation(s)');
         });
     });
 

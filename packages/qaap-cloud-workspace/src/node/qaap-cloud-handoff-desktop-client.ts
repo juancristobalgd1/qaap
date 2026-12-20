@@ -69,6 +69,8 @@ export interface QaapAutoMirrorResult {
     readonly snapshotSha: string;
     readonly messageCount: number;
     readonly epoch: number;
+    /** Size of the bundle sent (0 when nothing was uploaded). */
+    readonly bytes: number;
 }
 const IN_TRANSIT = (): string => nls.localize('theia/qaap/handoff/inTransit', 'This conversation is moving between this computer and Qaaq cloud. Try again in a moment.');
 
@@ -347,7 +349,7 @@ export class QaapCloudHandoffDesktopClient {
             const { manifest, bundle } = await createQaapHandoffSnapshot(this.git(), conv.cwd, conversationId, { now: () => MIRROR_SNAPSHOT_TIME_MS });
             const messageCount = conv.messages.length;
             if (previous && previous.snapshotSha === manifest.snapshotSha && previous.messageCount === messageCount) {
-                return { uploaded: false, snapshotSha: manifest.snapshotSha, messageCount, epoch };
+                return { uploaded: false, snapshotSha: manifest.snapshotSha, messageCount, epoch, bytes: 0 };
             }
             const header: QaapHandoffMirrorHeader = {
                 clientRequestId: randomUUID(), epoch, manifest, conversation: this.toDocument(conv), localPath: conv.cwd,
@@ -359,7 +361,7 @@ export class QaapCloudHandoffDesktopClient {
             if (response.status !== 200 && response.status !== 201) {
                 throw this.errorFrom(response);
             }
-            return { uploaded: true, snapshotSha: manifest.snapshotSha, messageCount, epoch };
+            return { uploaded: true, snapshotSha: manifest.snapshotSha, messageCount, epoch, bytes: bundle.length };
         });
     }
 

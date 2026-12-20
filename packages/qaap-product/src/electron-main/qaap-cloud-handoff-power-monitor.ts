@@ -50,9 +50,11 @@ export class QaapCloudHandoffPowerMonitor implements ElectronMainApplicationCont
     protected started = false;
 
     onStart(): void {
-        if (isQaapCloudHandoffEnabled()) {
-            this.start().catch(error => console.warn('[qaap-handoff] power monitor failed', error instanceof Error ? error.message : String(error)));
+        if (!isQaapCloudHandoffEnabled()) {
+            console.info('[qaap-power] not monitoring: QAAP_CLOUD_HANDOFF is off');
+            return;
         }
+        this.start().catch(error => console.warn('[qaap-power] power monitor failed', error instanceof Error ? error.message : String(error)));
     }
 
     /** Subscribes once the app is ready. Idempotent. */
@@ -64,15 +66,21 @@ export class QaapCloudHandoffPowerMonitor implements ElectronMainApplicationCont
         const source = this.source ?? createElectronQaapCloudHandoffPowerSource();
         await source.whenReady();
         for (const event of QAAP_CLOUD_HANDOFF_POWER_EVENTS) {
-            source.on(event, () => this.bridge.sendPower(event));
+            source.on(event, () => {
+                console.info(`[qaap-power] ${event}`);
+                this.bridge.sendPower(event);
+            });
         }
+        console.info(`[qaap-power] monitoring ${QAAP_CLOUD_HANDOFF_POWER_EVENTS.join(', ')}`);
         this.bridge.onDidChangeBusy(busy => this.setBlocker(source, busy));
     }
 
     protected setBlocker(source: QaapCloudHandoffPowerSource, busy: boolean): void {
         if (busy && this.blockerId === undefined) {
             this.blockerId = source.startBlocker();
+            console.info('[qaap-power] keeping the system awake: a handoff transfer is running');
         } else if (!busy && this.blockerId !== undefined) {
+            console.info('[qaap-power] transfer finished, releasing the wake lock');
             source.stopBlocker(this.blockerId);
             this.blockerId = undefined;
         }
