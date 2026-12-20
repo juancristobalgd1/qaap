@@ -7,6 +7,8 @@ import { expect } from 'chai';
 import { Emitter } from '@theia/core/lib/common/event';
 import {
     appendLastDevOutput,
+    buildDevRunFailureLogFields,
+    DEV_FAILURE_LOG_OUTPUT_LINES,
     describeDevProcessExit,
     QAAP_PREVIEW_BUILD_REQUIRED_MESSAGE,
     diagnoseBootstrapFailure,
@@ -335,6 +337,32 @@ describe('qaap-project-bootstrap-dev-errors', () => {
             const started = Date.now();
             await waitForDevExitOutput({ isDisposed: false, onTerminalDidClose: closed.event }, 20);
             expect(Date.now() - started).to.be.lessThan(1000);
+        });
+    });
+    describe('buildDevRunFailureLogFields', () => {
+        const base = {
+            message: 'dev server exited',
+            diagnosisKind: 'process-exit',
+            command: 'npm run dev',
+            cwd: 'file:///w/p',
+            conversationId: 'c1',
+            autoRetryAttempt: 1,
+            willAutoRetry: true,
+        };
+
+        it('keeps the diagnosis kind and the last lines of output without ANSI escapes', () => {
+            const lines = Array.from({ length: DEV_FAILURE_LOG_OUTPUT_LINES + 10 }, (_, i) => `\u001b[31mline ${i}\u001b[0m`);
+            const fields = buildDevRunFailureLogFields({ ...base, output: lines.join('\r\n') });
+            const tail = String(fields.outputTail).split('\n');
+            expect(fields.diagnosis).to.equal('process-exit');
+            expect(fields.willAutoRetry).to.equal(true);
+            expect(tail).to.have.length(DEV_FAILURE_LOG_OUTPUT_LINES);
+            expect(tail[tail.length - 1]).to.equal(`line ${DEV_FAILURE_LOG_OUTPUT_LINES + 9}`);
+            expect(String(fields.outputTail)).to.not.contain('\u001b');
+        });
+
+        it('says so when the terminal captured nothing', () => {
+            expect(buildDevRunFailureLogFields({ ...base, output: '' }).outputTail).to.equal('(no output captured)');
         });
     });
 });

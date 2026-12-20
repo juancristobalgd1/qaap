@@ -2946,7 +2946,11 @@ body.qaap-theme-light .theia-mobile-agent-transcript-empty-action.theia-mod-prev
   }
 }
 
+/* The verb never wraps (a narrow row used to break "Read" into one letter per line); the command preview beside it
+   is the element that gives way, via its own ellipsis. */
 .theia-mobile-tool-group-verb {
+  flex-shrink: 0;
+  white-space: nowrap;
   font-weight: 500;
   font-size: var(--q-text-body);
   color: var(--theia-descriptionForeground);

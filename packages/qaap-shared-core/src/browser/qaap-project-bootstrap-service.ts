@@ -903,8 +903,8 @@ export class QaapProjectBootstrapService {
     }
 
     /** @internal Used by the extracted qaap-project-bootstrap-service-* modules. */
-    public releaseActivePreview(reason: string): void {
-        releaseActivePreviewExtracted(this, reason);
+    public releaseActivePreview(reason: string, options?: { readonly keepAccessToken?: boolean }): void {
+        releaseActivePreviewExtracted(this, reason, options);
     }
 
     releasePreviewForConversation(conversationId: string | undefined): void {

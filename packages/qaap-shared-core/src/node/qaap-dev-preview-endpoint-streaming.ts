@@ -1,6 +1,7 @@
 // Extracted from qaap-dev-preview-endpoint.ts
 
 import type { Request, Response } from '@theia/core/shared/express';
+import { nls } from '@theia/core/lib/common/nls';
 import { FileUri } from '@theia/core/lib/node';
 import * as http from 'http';
 import * as net from 'net';
@@ -28,6 +29,7 @@ import { PREVIEW_REAPER_INTERVAL_MS } from './qaap-dev-preview-endpoint';
 import type { QaapDevPreviewEndpointContext } from './qaap-dev-preview-endpoint-context';
 import { qaapPreviewExitOf } from './qaap-preview-exit-registry';
 import { resolveListenerInRootExtracted } from './qaap-dev-preview-endpoint-render';
+import { isQaapPreviewDocumentNavigation, renderQaapPreviewReconnectingHtml } from './qaap-dev-preview-reconnecting-page';
 
 /** Longest gap between two `[qaap-preview] current claim` logs for an unchanged claim. */
 export const CURRENT_CLAIM_LOG_MAX_SILENCE_MS = 60_000;
@@ -104,8 +106,10 @@ export function handleReleaseExtracted(ctx: QaapDevPreviewEndpointContext, req: 
         // otherwise it keeps listening on the now-unclaimed port — the VPS orphan-process path.
         ctx.terminatePreviewProcess(record);
         // The port stays claimed until the dev server is confirmed gone; the reaper releases it after that.
-        releaseStoppedPreviewExtracted(ctx, record);
-        console.info('[qaap-preview] released', { previewId, ownerLogin: owner, port: record.port });
+        // Only an internal re-claim of the same identity (automatic dev-run retry) keeps the link alive.
+        const keepAccessToken = req.body?.keepAccessToken === true;
+        releaseStoppedPreviewExtracted(ctx, record, keepAccessToken ? { keepAccessToken } : undefined);
+        console.info('[qaap-preview] released', { previewId, ownerLogin: owner, port: record.port, keepAccessToken });
         res.sendStatus(204);
 }
 
@@ -552,11 +556,23 @@ export function handleProxyExtracted(ctx: QaapDevPreviewEndpointContext, req: Re
         void ctx.forwardHttp(req, res, port, targetPath);
 }
 
+function identityPreviewUnavailableMessage(): string {
+    return nls.localize('theia/qaap/preview/identityUnavailable', 'This preview belongs to another execution.');
+}
+
 export function handleIdentityProxyExtracted(ctx: QaapDevPreviewEndpointContext, req: Request, res: Response): void {
         const previewId = req.params.previewId;
         const record = ctx.previewForRequest(req, previewId);
         if (!record) {
-            res.status(403).type('text/plain').send('This preview belongs to another execution.');
+            if (isQaapPreviewDocumentNavigation(req.headers, req.method)) {
+                // The claim is gone for a moment while a crashed dev server is relaunched (released,
+                // then re-reserved under the same id): reload until it is back instead of a dead end.
+                // Same answer for "released" and "someone else's", so nothing about it leaks.
+                res.status(503).set({ 'Retry-After': '2', 'Cache-Control': 'no-store' }).type('text/html')
+                    .send(renderQaapPreviewReconnectingHtml(identityPreviewUnavailableMessage()));
+                return;
+            }
+            res.status(403).type('text/plain').send(identityPreviewUnavailableMessage());
             return;
         }
         if (ctx.isIdeListenPort(record.port)) {

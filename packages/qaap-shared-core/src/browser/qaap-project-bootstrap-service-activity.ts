@@ -29,6 +29,7 @@ import {
 } from './qaap-project-bootstrap-port';
 import {
     appendLastDevOutput,
+    buildDevRunFailureLogFields,
     describeDevProcessExit,
     diagnoseBootstrapFailure,
     diagnoseBuildFirstPreviewFailure,
@@ -172,10 +173,21 @@ async function handleDevRunFailure(ctx: QaapProjectBootstrapServiceContext, mess
             && (diagnosis.kind === 'process-exit' || diagnosis.kind === 'unknown')
             && ctx.previewAutoRetryAttempts < DEV_PREVIEW_AUTO_RETRY_MAX_ATTEMPTS
             && typeof window !== 'undefined';
+        console.warn('[qaap-bootstrap] dev run failed', buildDevRunFailureLogFields({
+            message,
+            output: ctx.devOutputTail || '',
+            diagnosisKind: diagnosis.kind,
+            command: plan.command,
+            cwd: plan.cwd.toString(),
+            conversationId: ctx.activePreviewConversationId,
+            autoRetryAttempt: ctx.previewAutoRetryAttempts,
+            willAutoRetry: !!(canAutoRetry && descriptor),
+        }));
         if (canAutoRetry && descriptor) {
             ctx.previewAutoRetryAttempts++;
             ctx.cleanupDevTerminal();
-            ctx.releaseActivePreview('failDevRun.autoRetry');
+            // Same identity re-claimed moments later: keep its link valid so the open tab survives.
+            ctx.releaseActivePreview('failDevRun.autoRetry', { keepAccessToken: true });
             ctx._previewReadiness = 'starting';
             ctx._previewWaitTimedOut = false;
             ctx._error = nls.localize(
