@@ -360,8 +360,8 @@ export function patchStickyComposerChangesPillHost(
                 label?.after(count);
             }
             count.textContent = fileCount === 1
-                ? nls.localizeByDefault('1 file')
-                : nls.localizeByDefault('{0} files', String(fileCount));
+                ? nls.localize('qaap/mobileProjects/stickyComposerChangesOneFileShort', '1 file')
+                : nls.localize('qaap/mobileProjects/stickyComposerChangesManyFilesShort', '{0} files', String(fileCount));
         } else {
             count?.remove();
         }
@@ -603,14 +603,14 @@ function renderStickyComposerChangedFilesSection(options: StickyComposerActivity
         );
         const label = document.createElement('span');
         label.className = 'theia-mobile-sticky-composer-changes-pill-label';
-        label.textContent = nls.localizeByDefault('Changes');
+        label.textContent = nls.localize('qaap/mobileProjects/changes', 'Changes');
         pill.append(label);
         if (fileCount > 0) {
             const count = document.createElement('span');
             count.className = 'theia-mobile-sticky-composer-changes-pill-count';
             count.textContent = fileCount === 1
-                ? nls.localizeByDefault('1 file')
-                : nls.localizeByDefault('{0} files', String(fileCount));
+                ? nls.localize('qaap/mobileProjects/stickyComposerChangesOneFileShort', '1 file')
+                : nls.localize('qaap/mobileProjects/stickyComposerChangesManyFilesShort', '{0} files', String(fileCount));
             pill.append(count);
         }
         appendDiffStatsInline(pill, stats, options.diffStatsScope, options.diffStatsBaselineCommit);
@@ -664,7 +664,7 @@ function buildChangesMenuItems(options: StickyComposerActivityStackOptions): Sti
     const items: StickyComposerSplitMenuItem[] = [];
     if (options.onCommitAction && options.hasCommittableChanges) {
         if (!options.hideApproveCommit) {
-            items.push({ label: nls.localizeByDefault('Commit'), onSelect: () => options.onCommitAction?.('commit') });
+            items.push({ label: nls.localize('qaap/mobileProjects/commit', 'Commit'), onSelect: () => options.onCommitAction?.('commit') });
         }
         for (const option of stickyComposerCommitMenuOptions()) {
             items.push({ label: option.label, onSelect: () => options.onCommitAction?.(option.action) });
@@ -676,13 +676,13 @@ function buildChangesMenuItems(options: StickyComposerActivityStackOptions): Sti
     }
     if (options.onKeepAll) {
         items.push({
-            label: nls.localizeByDefault('Accept'),
+            label: nls.localize('qaap/mobileProjects/changesAccept', 'Accept'),
             onSelect: options.onKeepAll,
         });
     }
     if (options.onUndoAll) {
         items.push({
-            label: nls.localizeByDefault('Discard'),
+            label: nls.localize('qaap/mobileProjects/changesDiscard', 'Discard'),
             onSelect: options.onUndoAll,
         });
     }
@@ -1014,7 +1014,7 @@ function renderChangesCommitGroup(options: StickyComposerActivityStackOptions): 
         commitBtn.type = 'button';
         commitBtn.className = 'theia-mobile-sticky-composer-commit-btn';
         commitBtn.disabled = disabled;
-        commitBtn.textContent = nls.localizeByDefault('Commit');
+        commitBtn.textContent = nls.localize('qaap/mobileProjects/commit', 'Commit');
         commitBtn.addEventListener('click', ev => {
             ev.preventDefault();
             ev.stopPropagation();

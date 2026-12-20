@@ -146,7 +146,7 @@ export interface QaapCloudHandoffFailure {
 
 /** "big/app.dmg (180 MB)" for the large-file messages. */
 export function formatQaapCloudHandoffLargeFile(file: { readonly path: string; readonly bytes: number }): string {
-    return nls.localizeByDefault('{0} ({1})', file.path, formatQaapCloudHandoffBytes(file.bytes));
+    return nls.localize('qaap/handoff/largeFile', '{0} ({1})', file.path, formatQaapCloudHandoffBytes(file.bytes));
 }
 
 /**
@@ -174,7 +174,7 @@ export function buildQaapCloudHandoffRemoveLargeFilesPrompt(files: ReadonlyArray
 function listPaths(paths: readonly string[] | undefined, fallback: string | undefined): string {
     if (paths?.length) {
         const shown = paths.slice(0, 8).join(', ');
-        return paths.length > 8 ? nls.localizeByDefault('{0} and {1} more', shown, String(paths.length - 8)) : shown;
+        return paths.length > 8 ? nls.localize('qaap/handoff/pathsAndMore', '{0} and {1} more', shown, String(paths.length - 8)) : shown;
     }
     return fallback ?? '';
 }
@@ -244,7 +244,7 @@ export function describeQaapCloudHandoffFailure(failure: QaapCloudHandoffFailure
                 const limit = formatQaapCloudHandoffBytes(failure.limitBytes ?? QAAP_CLOUD_HANDOFF_DEFAULT_FILE_LIMIT_BYTES);
                 const shown = failure.files.slice(0, 5).map(formatQaapCloudHandoffLargeFile).join(', ');
                 const more = failure.files.length > 5
-                    ? nls.localizeByDefault('{0} and {1} more', shown, String(failure.files.length - 5))
+                    ? nls.localize('qaap/handoff/pathsAndMore', '{0} and {1} more', shown, String(failure.files.length - 5))
                     : shown;
                 return failure.files.length === 1
                     ? nls.localize('qaap/handoff/error/fileOverLimit', '{0} exceeds the {1} per-file limit for moving to Qaaq cloud.', more, limit)
@@ -299,14 +299,14 @@ export function describeQaapCloudHandoffFailure(failure: QaapCloudHandoffFailure
 /** `1.2 MB`-style size for the confirmation dialog. */
 export function formatQaapCloudHandoffBytes(bytes: number): string {
     if (bytes < 1024) {
-        return nls.localizeByDefault('{0} B', String(bytes));
+        return nls.localize('qaap/handoff/bytes', '{0} B', String(bytes));
     }
     if (bytes < 1024 * 1024) {
-        return nls.localizeByDefault('{0} KB', String(Math.round(bytes / 1024)));
+        return nls.localize('qaap/handoff/kilobytes', '{0} KB', String(Math.round(bytes / 1024)));
     }
     const megabytes = bytes / 1024 / 1024;
     // "5 MB" for the cap and "180 MB" for a large file; one decimal only where it says something ("1.2 MB").
-    return nls.localizeByDefault('{0} MB', megabytes >= 10 || Number.isInteger(megabytes) ? String(Math.round(megabytes)) : megabytes.toFixed(1));
+    return nls.localize('qaap/handoff/megabytes', '{0} MB', megabytes >= 10 || Number.isInteger(megabytes) ? String(Math.round(megabytes)) : megabytes.toFixed(1));
 }
 
 /**

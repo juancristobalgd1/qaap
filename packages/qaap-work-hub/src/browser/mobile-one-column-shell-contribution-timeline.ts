@@ -168,7 +168,7 @@ export function registerCommandsExtracted(ctx: MobileOneColumnShellContributionC
     });
     registry.registerCommand({
         id: QAAP_WORK_HUB_OPEN_SETTINGS_COMMAND,
-        label: nls.localizeByDefault('Settings'),
+        label: nls.localize('qaap/accountMenu/settings', 'Settings'),
         category: 'Work Hub',
     }, {
         execute: (query?: string) => ctx.openWorkHubPreferencesSheet(query),
@@ -460,6 +460,7 @@ export async function openWorkHubPreferencesSheetExtracted(ctx: MobileOneColumnS
             ctx.keybindingsPanel,
             ctx.mcpFrontendService,
             ctx.cloudLinkService,
+            () => ctx.projectsService.loadProjects(),
             ctx.cloudHandoff ? { get: () => ctx.cloudHandoff!.getAutoSettings(), set: enabled => ctx.cloudHandoff!.setAutoSettings(enabled) } : undefined,
             ctx.cloudHandoff ? { refresh: async () => (ctx.cloudHandoff!.areDevicesAvailable() || (await ctx.cloudHandoff!.refreshDevices(), ctx.cloudHandoff!.areDevicesAvailable()) ? ctx.cloudHandoff!.listDevices() : undefined), unlink: id => ctx.cloudHandoff!.unlinkDevice(id) } : undefined,
         );

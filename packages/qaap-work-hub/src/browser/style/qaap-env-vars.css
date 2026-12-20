@@ -1,0 +1,302 @@
+/********************************************************************************
+ * Copyright (C) 2026 Theia contributors and Qaap product fork.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License v. 2.0 which is available at
+ * http://www.eclipse.org/legal/epl-2.0.
+ *
+ * This Source Code may also be made available under the following Secondary
+ * Licenses when the conditions for such availability set forth in the Eclipse
+ * Public License v. 2.0 are satisfied: GNU General Public License, version 2
+ * with the GNU Classpath Exception which is available at
+ * https://www.gnu.org/software/classpath/license.html.
+ *
+ * SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+ ********************************************************************************/
+
+/*
+ * Settings → Environment variables.
+ * Spacing and type use the conservador-dna tokens (q-space / q-text); loading and failure states use the
+ * q-skeleton / q-empty primitives of the same file. The surrounding custom-content host scrolls the section.
+ */
+
+.qaap-env-vars {
+  display: flex;
+  flex-direction: column;
+  gap: var(--q-space-6, 12px);
+  box-sizing: border-box;
+  padding: var(--q-space-9, 18px) var(--q-space-10, 20px) var(--q-space-4, 8px);
+  min-width: 0;
+}
+
+.qaap-env-vars-scope {
+  display: flex;
+  align-items: center;
+  gap: var(--q-space-5, 10px);
+  min-width: 0;
+}
+
+.qaap-env-vars-scope-label,
+.qaap-env-vars-field-label {
+  font-size: var(--q-text-meta, 13px);
+  font-weight: 600;
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-env-vars-scope-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 36px;
+  font-size: var(--q-text-meta, 13px);
+  color: var(--theia-dropdown-foreground);
+  background: var(--theia-dropdown-background);
+  border: 1px solid var(--theia-dropdown-border);
+  border-radius: var(--q-radius-icon, 10px);
+}
+
+.qaap-env-vars-note {
+  margin: 0;
+  font-size: var(--q-text-meta, 13px);
+  line-height: 1.4;
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-env-vars-note[hidden] {
+  display: none;
+}
+
+.qaap-env-vars-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--q-space-6, 12px);
+  flex-wrap: wrap;
+}
+
+.qaap-env-vars-title {
+  margin: 0;
+  font-size: var(--q-text-strong, 15px);
+  font-weight: 600;
+  color: var(--theia-foreground);
+}
+
+.qaap-env-vars-header-actions,
+.qaap-env-vars-form-actions,
+.qaap-env-vars-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--q-space-4, 8px);
+}
+
+.qaap-env-vars .theia-button {
+  min-height: 36px;
+  touch-action: manipulation;
+}
+
+.qaap-env-vars-danger {
+  color: var(--q-danger, var(--theia-errorForeground));
+}
+
+.qaap-env-vars .theia-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 40px;
+  /* 16px keeps iOS Safari from zooming the page when the field is focused. */
+  font-size: 16px;
+}
+
+.qaap-env-vars-search[hidden],
+.qaap-env-vars-form[hidden],
+.qaap-env-vars-import-panel[hidden] {
+  display: none;
+}
+
+.qaap-env-vars-form,
+.qaap-env-vars-import-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--q-space-5, 10px);
+  padding: var(--q-space-6, 12px) var(--q-space-7, 14px);
+  border: 1px solid var(--q-line, color-mix(in srgb, var(--theia-foreground) 9%, transparent));
+  border-radius: var(--q-radius-card, 14px);
+}
+
+.qaap-env-vars-value-row {
+  display: flex;
+  gap: var(--q-space-4, 8px);
+  align-items: center;
+}
+
+.qaap-env-vars-name-input,
+.qaap-env-vars-value-input {
+  font-family: var(--theia-code-font-family, monospace);
+}
+
+.qaap-env-vars-import-text {
+  min-height: 120px;
+  resize: vertical;
+  font-family: var(--theia-code-font-family, monospace);
+}
+
+.qaap-env-vars-form-status {
+  font-size: var(--q-text-meta, 13px);
+  color: var(--q-danger, var(--theia-errorForeground));
+  overflow-wrap: anywhere;
+}
+
+.qaap-env-vars-form-status:empty {
+  display: none;
+}
+
+.qaap-env-vars-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.qaap-env-vars-skeleton {
+  height: 72px;
+  border-radius: var(--q-radius-card, 14px);
+}
+
+.qaap-env-vars-load-failed,
+.qaap-env-vars-no-match {
+  padding: var(--q-space-8, 16px);
+  font-size: var(--q-text-meta, 13px);
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-env-vars-rows {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--q-line, color-mix(in srgb, var(--theia-foreground) 9%, transparent));
+  border-radius: var(--q-radius-card, 14px);
+  overflow: hidden;
+}
+
+.qaap-env-vars-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--q-space-4, 8px);
+  min-width: 0;
+  padding: var(--q-space-6, 12px) var(--q-space-7, 14px);
+}
+
+.qaap-env-vars-row + .qaap-env-vars-row {
+  border-top: 1px solid var(--q-line, color-mix(in srgb, var(--theia-foreground) 9%, transparent));
+}
+
+.qaap-env-vars-row-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--q-space-6, 12px);
+  min-width: 0;
+}
+
+.qaap-env-vars-row-name {
+  font-family: var(--theia-code-font-family, monospace);
+  font-size: var(--q-text-body, 14px);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.qaap-env-vars-row-mask {
+  flex-shrink: 0;
+  font-size: var(--q-text-meta, 13px);
+  letter-spacing: 1px;
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-env-vars-prompt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--q-space-4, 8px);
+  padding: var(--q-space-5, 10px);
+  border-radius: var(--q-radius-row, 12px);
+  background: color-mix(in srgb, var(--theia-foreground) 5%, transparent);
+}
+
+.qaap-env-vars-prompt-text {
+  margin: 0;
+  font-size: var(--q-text-meta, 13px);
+  line-height: 1.4;
+  color: var(--theia-foreground);
+  overflow-wrap: anywhere;
+}
+
+.qaap-env-vars-import-entry {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--q-space-6, 12px);
+  padding: var(--q-space-2, 4px) 0;
+}
+
+.qaap-env-vars-import-badge {
+  flex-shrink: 0;
+  padding: var(--q-space-1, 2px) var(--q-space-4, 8px);
+  border-radius: var(--q-radius-pill, 99px);
+  font-size: var(--q-text-overline, 11px);
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--theia-descriptionForeground);
+  background: color-mix(in srgb, var(--theia-foreground) 8%, transparent);
+}
+
+.qaap-env-vars-import-entry.theia-mod-new .qaap-env-vars-import-badge {
+  color: var(--q-success, var(--theia-successForeground));
+  background: color-mix(in srgb, var(--q-success, var(--theia-successForeground)) 14%, transparent);
+}
+
+.qaap-env-vars-import-entry.theia-mod-overwrite .qaap-env-vars-import-badge {
+  color: var(--q-warning, var(--theia-editorWarning-foreground));
+  background: color-mix(in srgb, var(--q-warning, var(--theia-editorWarning-foreground)) 14%, transparent);
+}
+
+.qaap-env-vars-import-entry.theia-mod-invalid .qaap-env-vars-import-badge,
+.qaap-env-vars-import-entry.theia-mod-reserved .qaap-env-vars-import-badge,
+.qaap-env-vars-import-entry.theia-mod-too-large .qaap-env-vars-import-badge,
+.qaap-env-vars-import-entry.theia-mod-over-limit .qaap-env-vars-import-badge {
+  color: var(--q-danger, var(--theia-errorForeground));
+  background: color-mix(in srgb, var(--q-danger, var(--theia-errorForeground)) 14%, transparent);
+}
+
+.qaap-env-vars-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--q-space-4, 8px);
+  padding: var(--q-space-12, 28px) var(--q-space-8, 16px);
+  text-align: center;
+  border: 1px solid var(--q-line, color-mix(in srgb, var(--theia-foreground) 9%, transparent));
+  border-radius: var(--q-radius-card, 14px);
+}
+
+.qaap-env-vars-empty-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--q-radius-icon, 10px);
+  font-family: var(--theia-code-font-family, monospace);
+  font-size: var(--q-text-strong, 15px);
+  font-weight: 600;
+  color: var(--theia-descriptionForeground);
+  background: color-mix(in srgb, var(--theia-foreground) 8%, transparent);
+}
+
+.qaap-env-vars-empty-title {
+  font-size: var(--q-text-body, 14px);
+  font-weight: 600;
+  color: var(--theia-foreground);
+}
+
+.qaap-env-vars-empty-text {
+  max-width: 320px;
+  font-size: var(--q-text-meta, 13px);
+  line-height: 1.4;
+  color: var(--theia-descriptionForeground);
+}

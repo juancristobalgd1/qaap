@@ -7,6 +7,7 @@ import { expect } from 'chai';
 import { EventEmitter } from 'events';
 import * as sinon from 'sinon';
 import { buildQaapPreviewProcessEnv, buildQaapPreviewScriptCommand, QaapPreviewSupervisor, redactQaapPreviewLogText } from './qaap-preview-supervisor';
+import { QaapEnvVarInjection } from './env-vars/qaap-env-var-injection';
 
 function errnoError(code: string): NodeJS.ErrnoException {
     return Object.assign(new Error(code), { code });
@@ -366,6 +367,29 @@ describe('QaapPreviewSupervisor start options (agent previews)', () => {
         const lines = supervisor.logOf('p-agent')!.tail(10).map(line => `${line.stream}:${line.text}`);
         expect(lines).to.deep.equal(['stdout:listening on 4100', 'stderr:deprecation warning', 'qaap:[qaap] the dev server exited (code 1).']);
         expect(supervisor.describe('p-agent')?.launch).to.deep.equal(LAUNCH);
+    });
+
+    it('injects the owner\'s environment variables into the dev server, under the env the supervisor pins', async () => {
+        const resolveStub = sinon.stub().callsFake(async (owner: string, scope: string | undefined) => owner === 'alice'
+            ? { MY_VAR: scope === 'github:acme/web' ? 'project' : 'all', PORT: '1', NODE_ENV: 'production' }
+            : {});
+        const injection = new QaapEnvVarInjection();
+        Object.assign(injection, { store: { resolve: resolveStub } });
+        const run = async (owner: string): Promise<NodeJS.ProcessEnv> => {
+            const spawn = sinon.stub().resolves(new StreamingDevServer(61010));
+            const supervisor = new OptionsSupervisor(spawn);
+            Object.assign(supervisor, { userEnvVars: injection });
+            await supervisor.start('/workspace/repos/users/alice/acme/web', 4101, { previewId: 'p-agent', workspaceId: 'w', projectId: 'pr', conversationId: 'c', ownerLogin: owner } as never, LAUNCH, {});
+            return (spawn.firstCall.args as [string, string[], { env: NodeJS.ProcessEnv }])[2].env;
+        };
+        const aliceEnv = await run('alice');
+        expect(aliceEnv.MY_VAR).to.equal('project');
+        expect(aliceEnv.PORT).to.equal('4101');
+        expect(aliceEnv.NODE_ENV).to.equal('development');
+        expect(resolveStub.firstCall.args).to.deep.equal(['alice', 'github:acme/web']);
+        const bobEnv = await run('bob');
+        expect(bobEnv.MY_VAR).to.equal(undefined);
+        expect(resolveStub.secondCall.args).to.deep.equal(['bob', 'github:acme/web']);
     });
 
     it('does not restart a crash with autoRestart "never" until switched to bounded', async () => {

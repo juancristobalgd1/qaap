@@ -257,6 +257,7 @@ import { withQaapHarnessInstanceDescriptors } from './qaap-harness-instance-desc
 import { type QaapHarnessLaunchEnvironment, resolveQaapHarnessLaunchEnvironment } from './qaap-harness-launch-environment';
 import { QaapHarnessLaunchOverrideError, resolveQaapHarnessLaunchPlan } from './qaap-harness-launch-overrides';
 import { QaapHarnessEnvSecretStore } from './qaap-harness-env-secret-store';
+import { QaapEnvVarInjection } from './env-vars/qaap-env-var-injection';
 import {
     QAAP_HARNESS_INSTANCES_PREF,
     readQaapHarnessInstances,
@@ -310,6 +311,10 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
     /** Values of the Settings → Harness environment variables; read at spawn on the desktop app only. */
     @inject(QaapHarnessEnvSecretStore) @optional()
     public readonly harnessEnvSecrets: QaapHarnessEnvSecretStore | undefined;
+
+    /** The owner's Settings → Environment variables, applied to every agent CLI turn at spawn. */
+    @inject(QaapEnvVarInjection) @optional()
+    public readonly userEnvVars: QaapEnvVarInjection | undefined;
 
     /** Enabled plugins of the owner, staged per turn (absent: no plugins module, nothing is injected). */
     @inject(QaapAgentPluginInjection) @optional()

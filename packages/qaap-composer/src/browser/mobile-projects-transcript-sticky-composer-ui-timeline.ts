@@ -55,7 +55,7 @@ import { TRANSCRIPT_BG_JOBS_CONTROL_CLASS, transferTranscriptBackgroundJobsPillT
 import type { StickyComposerChangedFileView } from '@theia/qaap-transcript/lib/browser/qaap-transcript-host-contracts';
 
 export function appendRunningGitActionToTranscriptExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, summary: QaapAgentConversationSummaryDTO,
-    action: QaapGitCommitWorkflowAction, ): string | undefined {
+    action: QaapGitCommitWorkflowAction,): string | undefined {
     const messageId = `pending-git-action-${Date.now()}`;
     const metadata = ctx.buildGitActionMetadata(action, 'running');
     const message: QaapAgentMessageDTO = {
@@ -81,7 +81,7 @@ export function appendRunningGitActionToTranscriptExtracted(ctx: MobileProjectsT
 }
 
 export function markPendingGitActionFailedExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, summary: QaapAgentConversationSummaryDTO,
-    action: QaapGitCommitWorkflowAction, error?: string, ): void {
+    action: QaapGitCommitWorkflowAction, error?: string,): void {
     const pendingId = ctx.pendingGitActionMessageId;
     const base = ctx.host.transcriptLastConv?.id === summary.id
         ? ctx.host.transcriptLastConv
@@ -101,7 +101,7 @@ export function markPendingGitActionFailedExtracted(ctx: MobileProjectsTranscrip
 }
 
 export function applyGitActionTranscriptConversationExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, summary: QaapAgentConversationSummaryDTO,
-    conv: QaapAgentConversationDTO, ): void {
+    conv: QaapAgentConversationDTO,): void {
     if (ctx.host.transcriptOpenSummary?.id !== summary.id) {
         return;
     }
@@ -174,7 +174,7 @@ export function buildComposerActivityFingerprintExtracted(ctx: MobileProjectsTra
         readonly stats?: { readonly added: number; readonly removed: number };
         readonly statsScope?: 'turn' | 'task';
         readonly statsBaselineCommit?: string;
-    }, ): string {
+    },): string {
     const pathsKey = activityFiles.files.map(file => file.path).sort().join('\n');
     return [
         pathsKey,
@@ -186,7 +186,7 @@ export function buildComposerActivityFingerprintExtracted(ctx: MobileProjectsTra
 
 export function syncComposerActivityFingerprintExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, summary: QaapAgentConversationSummaryDTO,
     project?: MobileProjectEntry,
-    activityOptions?: StickyComposerActivityStackOptions, ): void {
+    activityOptions?: StickyComposerActivityStackOptions,): void {
     const conv = ctx.host.transcriptLastConv?.id === summary.id ? ctx.host.transcriptLastConv : undefined;
     const resolvedProject = project ?? ctx.host.transcriptComposerProject;
     const activityFiles = resolvedProject
@@ -210,7 +210,7 @@ const lastTaskPrConsentKeyByContext = new WeakMap<object, string>();
  * (see {@link resolveTaskPullRequestConsentAction}); `undefined` once answered or when there is nothing to ask.
  */
 export function resolveTranscriptTaskPrConsentExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext,
-    latest?: TranscriptTaskPrState, ): TaskPullRequestConsentMenuAction | undefined {
+    latest?: TranscriptTaskPrState,): TaskPullRequestConsentMenuAction | undefined {
     const mounted = ctx.host.transcriptComposerSummary;
     if (!mounted) {
         return undefined;
@@ -290,7 +290,7 @@ export function bindTranscriptTaskPrConsentLiveExtracted(ctx: MobileProjectsTran
 }
 
 export function syncTranscriptTaskPrConsentBannerExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext,
-    latest?: TranscriptTaskPrState, ): void {
+    latest?: TranscriptTaskPrState,): void {
     const mounted = ctx.host.transcriptComposerSummary;
     if (!ctx.host.transcriptComposerHost?.isConnected || !mounted) {
         return;
@@ -308,7 +308,7 @@ export function syncTranscriptTaskPrConsentBannerExtracted(ctx: MobileProjectsTr
  * the handoff UI is unavailable (not the desktop app, flag off) or the composer starts a new task.
  */
 export function resolveTranscriptCloudHandoffStateExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext,
-    latest?: Pick<QaapAgentConversationDTO, 'id' | 'handoff'>, ): QaapCloudHandoffUiState | undefined {
+    latest?: Pick<QaapAgentConversationDTO, 'id' | 'handoff'>,): QaapCloudHandoffUiState | undefined {
     const service = ctx.host.cloudHandoff;
     const mounted = ctx.host.transcriptComposerSummary;
     if (!mounted || isAgentsHubIdleConversationSummary(mounted)) {
@@ -336,7 +336,7 @@ export function resolveTranscriptCloudHandoffStateExtracted(ctx: MobileProjectsT
  * not moving). A running turn keeps it visible but disabled. Agents Chat sessions (`theia-chat`) never move.
  */
 export function resolveTranscriptComposerCloudMoveExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext,
-    agentWorking: boolean, ): StickyComposerCloudMoveAction | undefined {
+    agentWorking: boolean,): StickyComposerCloudMoveAction | undefined {
     const service = ctx.host.cloudHandoff;
     const mounted = ctx.host.transcriptComposerSummary;
     if (service?.isCloudSide() && mounted && mounted.source !== 'theia-chat') {
@@ -422,7 +422,7 @@ export function isTranscriptComposerHandoffReadOnlyExtracted(ctx: MobileProjects
  * lease (and with a transfer this window runs).
  */
 export function syncTranscriptCloudHandoffExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext,
-    latest?: Pick<QaapAgentConversationDTO, 'id' | 'handoff'>, ): void {
+    latest?: Pick<QaapAgentConversationDTO, 'id' | 'handoff'>,): void {
     const mounted = ctx.host.transcriptComposerSummary;
     const state = resolveTranscriptCloudHandoffStateExtracted(ctx, latest);
     const chatHost = ctx.host.transcriptChatHost;
@@ -619,7 +619,7 @@ export function isTranscriptFollowUpReadyExtracted(ctx: MobileProjectsTranscript
 }
 
 export async function flushTranscriptFollowUpQueueExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, project: MobileProjectEntry,
-    summary: QaapAgentConversationSummaryDTO, ): Promise<void> {
+    summary: QaapAgentConversationSummaryDTO,): Promise<void> {
     if (!ctx.isTranscriptFollowUpReady(summary)) {
         return;
     }
@@ -673,7 +673,7 @@ function resolveServerPendingIdForEntry(
 export async function sendQueuedFollowUpNowExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, project: MobileProjectEntry,
     summary: QaapAgentConversationSummaryDTO,
     index: number,
-    fallbackPending?: QaapPendingUserMessageDTO, ): Promise<void> {
+    fallbackPending?: QaapPendingUserMessageDTO,): Promise<void> {
     const entry = ctx.host.transcriptFollowUpQueue.takeAt(summary.id, index);
     if (!entry) {
         return;
@@ -709,7 +709,7 @@ export async function sendQueuedFollowUpNowExtracted(ctx: MobileProjectsTranscri
  */
 export async function interruptQueuedFollowUpExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, project: MobileProjectEntry,
     summary: QaapAgentConversationSummaryDTO,
-    index: number, ): Promise<void> {
+    index: number,): Promise<void> {
     const entry = ctx.host.transcriptFollowUpQueue.takeAt(summary.id, index);
     if (!entry) {
         return;
@@ -728,7 +728,7 @@ export async function interruptQueuedFollowUpExtracted(ctx: MobileProjectsTransc
 
 export async function dispatchQueuedFollowUpInParallelExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, project: MobileProjectEntry,
     summary: QaapAgentConversationSummaryDTO,
-    entry: TranscriptFollowUpEntry, ): Promise<void> {
+    entry: TranscriptFollowUpEntry,): Promise<void> {
     ctx.refreshComposerActivityStack();
     (entry as TranscriptFollowUpEntry & { deliveryMode?: QaapMessageDeliveryMode }).deliveryMode = 'parallel';
     const ok = await ctx.startPeerRunOrQueue(project, summary, entry);
@@ -744,7 +744,7 @@ export async function dispatchQueuedFollowUpInParallelExtracted(ctx: MobileProje
  */
 export function editQueuedFollowUpExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, summary: QaapAgentConversationSummaryDTO,
     index: number,
-    fallbackPendingId?: string, ): void {
+    fallbackPendingId?: string,): void {
     const entry = ctx.host.transcriptFollowUpQueue.peek(summary.id)[index];
     if (!entry) {
         return;
@@ -785,7 +785,7 @@ function isQueueEntryForPendingMessage(entry: TranscriptFollowUpEntry, pending: 
 export async function handleTranscriptQueuedMessageActionExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext,
     conversationId: string,
     pending: QaapPendingUserMessageDTO,
-    action: QaapQueuedMessageAction, ): Promise<void> {
+    action: QaapQueuedMessageAction,): Promise<void> {
     const messagesUi = ctx.host.transcriptMessagesUi;
     const summary = ctx.host.transcriptComposerSummary?.id === conversationId ? ctx.host.transcriptComposerSummary : undefined;
     const project = ctx.host.transcriptComposerProject;
