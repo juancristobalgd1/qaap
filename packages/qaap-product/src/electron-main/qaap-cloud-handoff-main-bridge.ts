@@ -54,6 +54,42 @@ export class QaapCloudHandoffMainBridge {
                 this.reportBusy(message.busy === true);
             }
         });
+        this.hideBridgeMessagesFromLaterListeners(child);
+    }
+
+    /**
+     * Upstream resolves the backend port from the FIRST `message` the forked backend sends (`address.port`). The handoff
+     * channel shares that IPC pipe, and the backend may ask `status` before it announces its address: that message would
+     * be taken for the address (port `undefined`, "invalid Domain attribute" on the token cookie, app quits). Listeners
+     * registered after this one therefore never see bridge messages.
+     */
+    protected hideBridgeMessagesFromLaterListeners(child: Pick<ChildProcess, 'on'>): void {
+        type Listener = (...args: unknown[]) => void;
+        type Registrar = (event: string, listener: Listener) => unknown;
+        const target = child as unknown as Record<string, Registrar | undefined>;
+        const wrappers = new WeakMap<Listener, Listener>();
+        const wrap = (listener: Listener): Listener => {
+            let wrapper = wrappers.get(listener);
+            if (!wrapper) {
+                wrapper = (message: unknown, ...rest: unknown[]) => {
+                    if (!isQaapCloudHandoffBridgeMessage(message)) {
+                        listener(message, ...rest);
+                    }
+                };
+                wrappers.set(listener, wrapper);
+            }
+            return wrapper;
+        };
+        for (const name of ['on', 'addListener', 'once', 'prependListener', 'prependOnceListener', 'off', 'removeListener']) {
+            const original = target[name];
+            if (typeof original !== 'function') {
+                continue;
+            }
+            target[name] = (event: string, listener: Listener): unknown => {
+                const result = original.call(child, event, event === 'message' && typeof listener === 'function' ? wrap(listener) : listener);
+                return result === undefined ? result : child;
+            };
+        }
     }
 
     protected reply(child: Pick<ChildProcess, 'send' | 'connected'>, message: QaapCloudHandoffBridgeMessage): void {
