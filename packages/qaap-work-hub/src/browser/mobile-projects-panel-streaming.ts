@@ -255,6 +255,7 @@ export function shouldEmbedSessionsSidebarInPanelExtracted(ctx: MobileProjectsPa
 export async function openConversationSummaryExtracted(ctx: MobileProjectsPanelContext, project: MobileProjectEntry,
     summary: QaapAgentConversationSummaryDTO,): Promise<void> {
     await ctx.conversationOpenUi.openConversationSummary(project, summary);
+    ctx.sessionsSidebarUi.syncFocusedProjectToActiveProject(project);
 }
 
 export async function submitBackgroundAgentTaskExtracted(ctx: MobileProjectsPanelContext, project: MobileProjectEntry,

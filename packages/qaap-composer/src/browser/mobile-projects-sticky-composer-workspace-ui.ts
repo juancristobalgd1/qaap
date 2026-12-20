@@ -5,6 +5,7 @@
 
 import { QaapUserFacingErrors } from '@theia/qaap-adapters/lib/common/qaap-user-facing-error';
 import { nls } from '@theia/core/lib/common/nls';
+import { isOSX } from '@theia/core/lib/common/os';
 import {
     QAAP_GIT_REVIEW_API_PATH,
     isQaapGitReviewMissingRootError,
@@ -557,11 +558,105 @@ export class MobileProjectsStickyComposerWorkspaceUi {
         list.className = 'theia-mobile-sticky-composer-sheet-list';
         attachSheetListEdgeFades(list);
         const current = this.resolveComposerWorkspaceDestination(project);
-        const destinations: Array<{
-            readonly id: QaapComposerWorkspaceDestination;
+        const appendDestinationOption = (option: {
             readonly iconClass: string;
             readonly label: string;
+            readonly meta?: string;
             readonly title?: string;
+            readonly selected: boolean;
+            readonly onSelect: () => void;
+        }): void => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'theia-mobile-sticky-composer-sheet-option';
+            if (option.title) {
+                btn.title = option.title;
+            }
+            if (option.selected) {
+                btn.classList.add('theia-mod-selected');
+            }
+            const content = document.createElement('span');
+            content.className = 'theia-mobile-sticky-composer-sheet-option-content';
+            const icon = document.createElement('span');
+            icon.className = `codicon ${option.iconClass} theia-mobile-sticky-composer-sheet-option-icon`;
+            icon.setAttribute('aria-hidden', 'true');
+            const label = document.createElement('span');
+            label.className = 'theia-mobile-sticky-composer-sheet-option-label';
+            label.textContent = option.label;
+            content.append(icon, label);
+            if (option.meta) {
+                const meta = document.createElement('span');
+                meta.className = 'theia-mobile-sticky-composer-sheet-option-meta';
+                meta.textContent = option.meta;
+                content.append(meta);
+            }
+            if (option.selected) {
+                const check = document.createElement('span');
+                check.className = 'codicon codicon-check theia-mobile-sticky-composer-sheet-option-check';
+                check.setAttribute('aria-hidden', 'true');
+                content.append(check);
+            }
+            btn.append(content);
+            btn.addEventListener('click', () => {
+                this.host.stickyComposerSheetsUi.closeStickyComposerSheets();
+                option.onSelect();
+            });
+            list.append(btn);
+        };
+
+        const handoff = this.host.cloudHandoff;
+        if (handoff?.isAvailable()) {
+            const heading = document.createElement('div');
+            heading.className = 'theia-mobile-sticky-composer-sheet-section-heading';
+            heading.textContent = nls.localize('qaap/composerWorkspace/machineSection', 'Machine');
+            list.append(heading);
+
+            const thisMachineTag = isOSX
+                ? nls.localize('qaap/handoff/target/thisMac', 'This Mac')
+                : nls.localize('qaap/handoff/target/thisComputer', 'This computer');
+            const machineName = handoff.deviceName?.();
+
+            appendDestinationOption({
+                iconClass: 'codicon-cloud',
+                label: nls.localize('qaap/handoff/target/cloud', 'Cloud'),
+                title: nls.localize(
+                    'qaap/handoff/target/cloudTitle',
+                    'Run the task in Qaaq cloud: it keeps going when this computer sleeps.',
+                ),
+                selected: current === 'cloud',
+                onSelect: () => {
+                    void handoff.chooseNewTaskTarget(project.id, 'cloud').then(() => {
+                        this.remountComposerWithWorkspaceBar(project);
+                        this.host.syncCloudHandoffNewTaskChip?.();
+                    });
+                },
+            });
+            appendDestinationOption({
+                iconClass: 'codicon-device-desktop',
+                label: machineName ?? thisMachineTag,
+                meta: machineName ? thisMachineTag : undefined,
+                title: nls.localize('qaap/handoff/target/localTitle', 'Run the task on this computer.'),
+                selected: current !== 'cloud',
+                onSelect: () => {
+                    if (handoff.newTaskTarget(project.id) === 'cloud') {
+                        void handoff.chooseNewTaskTarget(project.id, 'local').then(() => {
+                            this.remountComposerWithWorkspaceBar(project);
+                            this.host.syncCloudHandoffNewTaskChip?.();
+                        });
+                    }
+                },
+            });
+
+            const divider = document.createElement('div');
+            divider.className = 'theia-mobile-sticky-composer-sheet-divider';
+            divider.setAttribute('role', 'separator');
+            list.append(divider);
+        }
+
+        const localDestinations: ReadonlyArray<{
+            readonly id: 'local' | 'worktree';
+            readonly iconClass: string;
+            readonly label: string;
         }> = [
             {
                 id: 'local',
@@ -574,69 +669,24 @@ export class MobileProjectsStickyComposerWorkspaceUi {
                 label: nls.localize('qaap/composerWorkspace/destinationWorktree', 'New Worktree'),
             },
         ];
-        if (this.host.cloudHandoff?.isAvailable()) {
-            destinations.push({
-                id: 'cloud',
-                iconClass: 'codicon-cloud',
-                label: nls.localize('qaap/handoff/target/cloud', 'Cloud'),
-                title: nls.localize(
-                    'qaap/handoff/target/cloudTitle',
-                    'Run the task in Qaaq cloud: it keeps going when this computer sleeps.',
-                ),
-            });
-        }
-        for (const destination of destinations) {
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = 'theia-mobile-sticky-composer-sheet-option';
-            if (destination.title) {
-                btn.title = destination.title;
-            }
-            if (destination.id === current) {
-                btn.classList.add('theia-mod-selected');
-            }
-            const content = document.createElement('span');
-            content.className = 'theia-mobile-sticky-composer-sheet-option-content';
-            const icon = document.createElement('span');
-            icon.className = `codicon ${destination.iconClass} theia-mobile-sticky-composer-sheet-option-icon`;
-            icon.setAttribute('aria-hidden', 'true');
-            const label = document.createElement('span');
-            label.className = 'theia-mobile-sticky-composer-sheet-option-label';
-            label.textContent = destination.label;
-            content.append(icon, label);
-            if (destination.id === current) {
-                const check = document.createElement('span');
-                check.className = 'codicon codicon-check theia-mobile-sticky-composer-sheet-option-check';
-                check.setAttribute('aria-hidden', 'true');
-                content.append(check);
-            }
-            btn.append(content);
-            btn.addEventListener('click', () => {
-                this.host.stickyComposerSheetsUi.closeStickyComposerSheets();
-                if (destination.id === 'cloud') {
-                    const handoff = this.host.cloudHandoff;
-                    if (!handoff) {
+        for (const destination of localDestinations) {
+            appendDestinationOption({
+                iconClass: destination.iconClass,
+                label: destination.label,
+                selected: current === destination.id,
+                onSelect: () => {
+                    this.workspaceDestinationByProjectId.set(project.id, destination.id);
+                    if (handoff?.isAvailable() && handoff.newTaskTarget(project.id) === 'cloud') {
+                        void handoff.chooseNewTaskTarget(project.id, 'local').then(() => {
+                            this.remountComposerWithWorkspaceBar(project);
+                            this.host.syncCloudHandoffNewTaskChip?.();
+                        });
                         return;
                     }
-                    void handoff.chooseNewTaskTarget(project.id, 'cloud').then(chosen => {
-                        if (chosen === 'cloud') {
-                            this.workspaceDestinationByProjectId.set(project.id, 'cloud');
-                        }
-                        this.remountComposerWithWorkspaceBar(project);
-                        this.host.syncCloudHandoffNewTaskChip?.();
-                    });
-                    return;
-                }
-                this.workspaceDestinationByProjectId.set(project.id, destination.id);
-                if (this.host.cloudHandoff?.isAvailable() && this.host.cloudHandoff.newTaskTarget(project.id) === 'cloud') {
-                    void this.host.cloudHandoff.chooseNewTaskTarget(project.id, 'local').then(() => {
-                        this.host.syncCloudHandoffNewTaskChip?.();
-                    });
-                }
-                this.remountComposerWithWorkspaceBar(project);
-                this.host.syncCloudHandoffNewTaskChip?.();
+                    this.remountComposerWithWorkspaceBar(project);
+                    this.host.syncCloudHandoffNewTaskChip?.();
+                },
             });
-            list.append(btn);
         }
 
         panel.append(list);

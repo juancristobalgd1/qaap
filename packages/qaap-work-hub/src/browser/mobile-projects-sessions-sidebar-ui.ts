@@ -191,10 +191,47 @@ export class MobileProjectsSessionsSidebarUi {
     public controlTowerExpandedAll = false;
     /** @internal Project id drilled into via the Projects breadcrumb (undefined = all projects). */
     public focusedProjectId: string | undefined;
+    /** @internal Normalized project URI fallback so catalog refreshes preserve the focused project. */
+    public focusedProjectKey: string | undefined;
+    /** @internal Whether the Settled (archived) drawer is expanded inside the focused project view. */
+    public focusedProjectSettledExpanded = false;
+    /** @internal Number of settled conversations visible when the Settled drawer is expanded. */
+    public focusedProjectSettledVisibleCount = 10;
+
+    /** Resolves the currently focused project across refreshes (matching by id, then normalized URI). */
+    resolveFocusedSessionsSidebarProject(projects: readonly MobileProjectEntry[]): MobileProjectEntry | undefined {
+        if (!this.focusedProjectId && !this.focusedProjectKey) {
+            return undefined;
+        }
+        const byId = this.focusedProjectId
+            ? projects.find(project => project.id === this.focusedProjectId)
+            : undefined;
+        if (byId) {
+            return byId;
+        }
+        if (this.focusedProjectKey) {
+            const byKey = projects.find(project =>
+                project.uri?.toString().toLowerCase().replace(/\/+$/, '') === this.focusedProjectKey
+            );
+            if (byKey) {
+                this.focusedProjectId = byKey.id;
+                return byKey;
+            }
+        }
+        return undefined;
+    }
 
     /** Drills the Projects section into a single project (`Projects / <name>`), showing all its sessions. */
     openSessionsSidebarProjectFocus(project: MobileProjectEntry): void {
+        const nextKey = project.uri?.toString().toLowerCase().replace(/\/+$/, '') || undefined;
+        const changingProject = this.focusedProjectId !== project.id
+            && (nextKey === undefined || nextKey !== this.focusedProjectKey);
         this.focusedProjectId = project.id;
+        this.focusedProjectKey = nextKey;
+        if (changingProject) {
+            this.focusedProjectSettledExpanded = false;
+            this.focusedProjectSettledVisibleCount = 10;
+        }
         this.host.sessionsSidebarExpandedProjectIds.add(project.id);
         this.closeSessionsSidebarHeadPopovers();
         this.refreshWorkHubSessionsSidebarList(true);
@@ -206,16 +243,50 @@ export class MobileProjectsSessionsSidebarUi {
 
     /** Returns the Projects section from a focused project breadcrumb back to all projects. */
     clearSessionsSidebarProjectFocus(): void {
-        if (this.focusedProjectId === undefined) {
+        if (this.focusedProjectId === undefined && this.focusedProjectKey === undefined) {
             return;
         }
         this.focusedProjectId = undefined;
+        this.focusedProjectKey = undefined;
+        this.focusedProjectSettledExpanded = false;
+        this.focusedProjectSettledVisibleCount = 10;
+        this.host.sessionsSidebarExpandedProjectIds.clear();
         this.closeSessionsSidebarHeadPopovers();
         this.refreshWorkHubSessionsSidebarList(true);
         const scrollEl = this.host.sessionsSidebar?.getScrollElement?.();
         if (scrollEl) {
             scrollEl.scrollTop = 0;
         }
+    }
+
+    /** Expands or collapses the Settled (archived) sessions drawer inside single-project view. */
+    toggleFocusedProjectSettled(): void {
+        this.focusedProjectSettledExpanded = !this.focusedProjectSettledExpanded;
+        if (!this.focusedProjectSettledExpanded) {
+            this.focusedProjectSettledVisibleCount = 10;
+        }
+        this.refreshWorkHubSessionsSidebarList(true);
+    }
+
+    /** Reveals the next page of Settled (archived) sessions inside single-project view. */
+    showMoreFocusedProjectSettled(pageSize = 25): void {
+        this.focusedProjectSettledVisibleCount += pageSize;
+        this.refreshWorkHubSessionsSidebarList(true);
+    }
+
+    /**
+     * When the sidebar is in single-project breadcrumb mode (`Projects / <name>`), switch the
+     * focused project to match the active conversation's project (e.g. switching horizontal tabs).
+     */
+    syncFocusedProjectToActiveProject(project: MobileProjectEntry | undefined): void {
+        if (!project || (this.focusedProjectId === undefined && this.focusedProjectKey === undefined)) {
+            return;
+        }
+        const nextKey = project.uri?.toString().toLowerCase().replace(/\/+$/, '') || undefined;
+        if (this.focusedProjectId === project.id || (nextKey !== undefined && nextKey === this.focusedProjectKey)) {
+            return;
+        }
+        this.openSessionsSidebarProjectFocus(project);
     }
 
     openWorkHubSessionsSidebar(): void {

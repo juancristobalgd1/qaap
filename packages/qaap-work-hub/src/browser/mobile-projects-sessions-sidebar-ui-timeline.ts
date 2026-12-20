@@ -27,7 +27,10 @@ export function createSessionsSidebarProjectGroupExtracted(ctx: MobileProjectsSe
     conversations: readonly QaapAgentConversationSummaryDTO[],
     onActivate: () => void,
     bypassConversationLimit = false,): HTMLElement {
-    const expanded = ctx.host.sessionsSidebarExpandedProjectIds.has(project.id);
+    const useBreadcrumbDrillDown = typeof ctx.openSessionsSidebarProjectFocus === 'function';
+    const expanded = useBreadcrumbDrillDown
+        ? bypassConversationLimit
+        : ctx.host.sessionsSidebarExpandedProjectIds.has(project.id);
     const section = document.createElement('section');
     section.className = 'theia-mobile-work-hub-sessions-sidebar-project-group';
     if (!expanded) {
@@ -93,14 +96,17 @@ export function createSessionsSidebarProjectRowHeadExtracted(ctx: MobileProjects
     if (ctx.host.agentsHubSelectedProjectId === project.id) {
         head.setAttribute('aria-current', 'true');
     }
-    // The chevron and the folder row share one disclosure control: both toggle the group and
-    // both carry the same aria-expanded / aria-label.
+    const useBreadcrumbDrillDown = typeof ctx.openSessionsSidebarProjectFocus === 'function';
     const syncToggleAria = (isExpanded: boolean): void => {
-        const label = isExpanded
-            ? nls.localize('qaap/sessionsSidebar/collapseProject', 'Collapse {0}', project.name)
-            : nls.localize('qaap/sessionsSidebar/expandProject', 'Expand {0}', project.name);
+        const label = useBreadcrumbDrillDown
+            ? nls.localize('qaap/sessionsSidebar/openProject', 'Open {0}', project.name)
+            : isExpanded
+                ? nls.localize('qaap/sessionsSidebar/collapseProject', 'Collapse {0}', project.name)
+                : nls.localize('qaap/sessionsSidebar/expandProject', 'Expand {0}', project.name);
         for (const control of [chevronBtn, head]) {
-            control.setAttribute('aria-expanded', String(isExpanded));
+            if (!useBreadcrumbDrillDown) {
+                control.setAttribute('aria-expanded', String(isExpanded));
+            }
             control.setAttribute('aria-label', label);
         }
     };
@@ -110,10 +116,9 @@ export function createSessionsSidebarProjectRowHeadExtracted(ctx: MobileProjects
         onToggleExpand();
         syncToggleAria(ctx.host.sessionsSidebarExpandedProjectIds.has(project.id));
     };
-    chevronBtn.addEventListener('click', toggleFromControl);
-    // Clicking the folder/name row drills the Projects section into this project (`Projects / <name>`),
-    // showing only this project and all its sessions; the chevron toggles inline expansion.
-    const openProjectFromName = (ev: MouseEvent): void => {
+    // Clicking anywhere on the project row (chevron, folder, or name) drills the Projects section
+    // into `Projects / <name>`, showing only this project and all its sessions.
+    const openProjectFromRow = (ev: MouseEvent): void => {
         if (isSessionsSidebarIdleNewTaskScreen(ctx) && ctx.host.agentsHubSelectedProjectId !== project.id) {
             const sidebarEl = ctx.host.sessionsSidebar?.node;
             if (sidebarEl) {
@@ -130,6 +135,7 @@ export function createSessionsSidebarProjectRowHeadExtracted(ctx: MobileProjects
         }
         toggleFromControl(ev);
     };
+    chevronBtn.addEventListener('click', openProjectFromRow);
     const folder = document.createElement('span');
     folder.className = 'theia-mobile-work-hub-sessions-sidebar-project-folder codicon '
         + (expanded ? 'codicon-folder-opened' : 'codicon-folder');
@@ -140,7 +146,7 @@ export function createSessionsSidebarProjectRowHeadExtracted(ctx: MobileProjects
     name.title = project.name;
     head.append(folder, name);
     // Native button activation maps Enter and Space to this click, so keyboard users get the same drill-down.
-    head.addEventListener('click', openProjectFromName);
+    head.addEventListener('click', openProjectFromRow);
     const actions = document.createElement('div');
     actions.className = 'theia-mobile-work-hub-sessions-sidebar-project-actions';
     actions.append(ctx.createSessionsSidebarNewAgentControl(project));

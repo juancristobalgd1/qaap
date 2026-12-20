@@ -1889,7 +1889,13 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
             .find(candidate => candidate.summary.id === conversationId);
         const summary = this.findConversationSummaryById(conversationId) ?? entry?.summary;
         const remembered = this.conversationTabProjects.get(conversationId);
-        const project = (remembered && this.projects.find(candidate => candidate.id === remembered.id)) ?? remembered ?? entry?.project;
+        const projectBySummary = this.projects.find(candidate =>
+            this.conversationIndexUi.conversationsForProject(candidate).some(item => item.id === conversationId)
+        );
+        const project = (remembered && this.projects.find(candidate => candidate.id === remembered.id))
+            ?? projectBySummary
+            ?? remembered
+            ?? entry?.project;
         if (project && summary) {
             await this.openConversationSummary(project, summary);
             return;

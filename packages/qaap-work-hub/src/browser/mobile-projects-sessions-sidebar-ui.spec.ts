@@ -940,17 +940,19 @@ describe('mobile-projects-sessions-sidebar-ui', () => {
         const name = row.querySelector('.theia-mobile-work-hub-sessions-sidebar-project-row') as HTMLButtonElement;
         expect(chevron).to.not.equal(null);
         expect(name).to.not.equal(null);
-        expect(name.getAttribute('aria-expanded')).to.equal('false');
-        expect(name.getAttribute('aria-label')).to.equal('Expand json-server');
+        expect(name.getAttribute('aria-label')).to.equal('Open json-server');
+        expect(chevron.getAttribute('aria-label')).to.equal('Open json-server');
 
         name.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
         expect(ui.focusedProjectId).to.equal(project.id);
         expect(expandedIds.has(project.id)).to.equal(true);
 
+        ui.clearSessionsSidebarProjectFocus();
+        expect(ui.focusedProjectId).to.equal(undefined);
+
         chevron.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-        expect(expandedIds.has(project.id)).to.equal(false);
-        expect(name.getAttribute('aria-expanded')).to.equal('false');
-        expect(chevron.getAttribute('aria-label')).to.equal('Expand json-server');
+        expect(ui.focusedProjectId).to.equal(project.id);
+        expect(expandedIds.has(project.id)).to.equal(true);
 
         expect(selected).to.equal(0);
         expect(hidOverlay).to.equal(false);
@@ -1111,13 +1113,15 @@ describe('mobile-projects-sessions-sidebar-ui', () => {
 
         const listHost = document.createElement('div');
         ui.renderWorkHubSessionsSidebarList(listHost);
-        // Default view lists both projects and no breadcrumb.
+        // Default view lists both projects collapsed and no breadcrumb.
         expect(listHost.querySelector('.qaap-sidebar-projects-breadcrumb-root')).to.equal(null);
-        expect(listHost.querySelectorAll('.theia-mobile-work-hub-sessions-sidebar-project-group')).to.have.length(2);
+        const groups = [...listHost.querySelectorAll('.theia-mobile-work-hub-sessions-sidebar-project-group')];
+        expect(groups).to.have.length(2);
+        expect(groups.every(g => g.classList.contains('theia-mod-collapsed'))).to.equal(true);
 
-        // Clicking Alpha's row focuses Alpha.
-        const alphaRow = listHost.querySelector('.theia-mobile-work-hub-sessions-sidebar-project-row') as HTMLButtonElement;
-        alphaRow.click();
+        // Clicking Alpha's chevron button focuses Alpha into the breadcrumb too.
+        const alphaChevron = listHost.querySelector('.theia-mobile-work-hub-sessions-sidebar-project-chevron-btn') as HTMLButtonElement;
+        alphaChevron.click();
         expect(ui.focusedProjectId).to.equal(alpha.id);
         expect(refreshed).to.be.greaterThan(0);
 
@@ -1126,21 +1130,166 @@ describe('mobile-projects-sessions-sidebar-ui', () => {
         const breadcrumbRoot = listHost.querySelector('.qaap-sidebar-projects-breadcrumb-root') as HTMLButtonElement;
         const breadcrumbCurrent = listHost.querySelector('.qaap-sidebar-projects-breadcrumb-current') as HTMLElement;
         expect(breadcrumbRoot?.textContent).to.equal('Projects');
+        expect(listHost.querySelector('.qaap-sidebar-projects-breadcrumb-sep.codicon-chevron-right')).to.not.equal(null);
+        expect(listHost.querySelector('.qaap-sidebar-projects-breadcrumb-icon.codicon-folder')).to.not.equal(null);
         expect(breadcrumbCurrent?.textContent).to.equal('Alpha Very Long Project Name');
         expect(breadcrumbCurrent?.title).to.equal('Alpha Very Long Project Name');
+        // Focused project header stays clean: only the sort/filter button, no '+' or project menu kebab.
+        expect(listHost.querySelector('.theia-mod-sessions-sidebar-projects-head .theia-mod-sort')).to.not.equal(null);
+        expect(listHost.querySelector('.theia-mod-sessions-sidebar-projects-head .theia-mobile-work-hub-sessions-sidebar-project-new-agent')).to.equal(null);
+        expect(listHost.querySelector('.theia-mod-sessions-sidebar-projects-head .theia-mobile-projects-card-menu-btn')).to.equal(null);
         // All 7 sessions of Alpha are shown (bypassing the 5-item cap), and none of Beta's.
         const rows = [...listHost.querySelectorAll<HTMLElement>('.theia-mobile-projects-task-row')];
         expect(rows).to.have.length(7);
         expect(rows.every(r => r.dataset.qaapConversationId?.startsWith('alpha-conv-'))).to.equal(true);
         expect(listHost.querySelectorAll('.theia-mobile-work-hub-sessions-sidebar-project-group')).to.have.length(0);
 
-        // Clicking "Projects" in the breadcrumb returns to all projects.
-        breadcrumbRoot.click();
+        // Switching to a conversation belonging to Beta while in single-project mode updates the focused project to Beta.
+        ui.syncFocusedProjectToActiveProject(beta);
+        expect(ui.focusedProjectId).to.equal(beta.id);
+        listHost.replaceChildren();
+        ui.renderWorkHubSessionsSidebarList(listHost);
+        expect(listHost.querySelector('.qaap-sidebar-projects-breadcrumb-current')?.textContent).to.equal('Beta');
+
+        // Clicking "Projects" in the breadcrumb returns to all projects cleanly collapsed.
+        (listHost.querySelector('.qaap-sidebar-projects-breadcrumb-root') as HTMLButtonElement).click();
+        expect(ui.focusedProjectId).to.equal(undefined);
+        // While viewing all projects, syncing to an active conversation does not force single-project mode.
+        ui.syncFocusedProjectToActiveProject(alpha);
         expect(ui.focusedProjectId).to.equal(undefined);
         listHost.replaceChildren();
         ui.renderWorkHubSessionsSidebarList(listHost);
         expect(listHost.querySelector('.qaap-sidebar-projects-breadcrumb-root')).to.equal(null);
-        expect(listHost.querySelectorAll('.theia-mobile-work-hub-sessions-sidebar-project-group')).to.have.length(2);
+        const restoredGroups = [...listHost.querySelectorAll('.theia-mobile-work-hub-sessions-sidebar-project-group')];
+        expect(restoredGroups).to.have.length(2);
+        expect(restoredGroups.every(g => g.classList.contains('theia-mod-collapsed'))).to.equal(true);
+
+        // Clicking Alpha's folder/name row also drills into Alpha, and survives a catalog id refresh via URI fallback.
+        const alphaWithUri = { ...alpha, uri: { toString: () => 'file:///workspace/alpha' } } as MobileProjectEntry;
+        host.projects = [alphaWithUri, beta];
+        listHost.replaceChildren();
+        ui.renderWorkHubSessionsSidebarList(listHost);
+        const alphaRow = listHost.querySelector('.theia-mobile-work-hub-sessions-sidebar-project-row') as HTMLButtonElement;
+        alphaRow.click();
+        expect(ui.focusedProjectId).to.equal(alpha.id);
+        host.projects = [{ ...alphaWithUri, id: 'github:org/alpha' }, beta];
+        listHost.replaceChildren();
+        ui.renderWorkHubSessionsSidebarList(listHost);
+        expect(ui.focusedProjectId).to.equal('github:org/alpha');
+        expect(listHost.querySelector('.qaap-sidebar-projects-breadcrumb-current')?.textContent).to.equal('Alpha Very Long Project Name');
+    });
+
+    it('targets the focused single project for New task and renders collapsible paginated Settled drawer only in single-project mode', () => {
+        const alpha = { id: 'p-alpha', name: 'Alpha', status: 'working', isCurrent: true } as MobileProjectEntry;
+        const beta = { id: 'p-beta', name: 'Beta', status: 'idle', isCurrent: false } as MobileProjectEntry;
+        const betaActive = [{
+            id: 'beta-live-0',
+            cwd: '/workspace/beta',
+            agentId: 'codex',
+            title: 'Beta live task',
+            status: 'idle',
+            createdAt: 5000,
+            updatedAt: 5000,
+            messageCount: 1,
+        }];
+        const betaArchived = Array.from({ length: 15 }, (_, i) => ({
+            id: `beta-settled-${i}`,
+            cwd: '/workspace/beta',
+            agentId: 'codex',
+            title: `Beta settled ${i}`,
+            status: 'idle',
+            archived: true,
+            createdAt: 1000 + i,
+            updatedAt: 2000 + i,
+            messageCount: 1,
+        }));
+        const host = {
+            projects: [alpha, beta],
+            query: '',
+            transcriptOpenSummaryId: undefined,
+            sessionsSidebarExpandedProjectIds: new Set<string>(),
+            sessionsSidebarVisibleConversationCountByProjectId: new Map<string, number>(),
+            sessionsSidebarAccordionDefaultsApplied: true,
+            agentsHubSelectedProjectId: alpha.id,
+            cardMenuUi: {
+                buildProjectOptionsMenu: () => document.createElement('div'),
+                toggleCardMenu: () => undefined,
+            },
+            conversationIndexUi: {
+                conversationsForProject: (p: MobileProjectEntry) => p.id === beta.id ? betaActive : [],
+                conversationsForProjectIncludingArchived: (p: MobileProjectEntry) => p.id === beta.id ? [...betaActive, ...betaArchived] : [],
+                compareConversationOrder: (a: { updatedAt: number }, b: { updatedAt: number }) => b.updatedAt - a.updatedAt,
+                activeInfoForProject: () => undefined,
+                summaryToTaskView: (s: { id: string; title: string }) => ({ id: s.id, title: s.title, status: 'idle' }),
+                isConversationUnread: () => false,
+                resolveConversationFlags: () => ({ priority: false, paused: false }),
+                countRunningTasks: () => 0,
+            },
+            projectRowsUi: {
+                createTaskItem: (_p: MobileProjectEntry, task: { id: string; title: string }) => {
+                    const el = document.createElement('div');
+                    el.className = 'theia-mobile-projects-task-row';
+                    el.dataset.qaapConversationId = task.id;
+                    el.textContent = task.title;
+                    return el;
+                },
+            },
+            compareChatInboxProjectOrder: (a: MobileProjectEntry, b: MobileProjectEntry) => a.name.localeCompare(b.name),
+            resolveHomePinnedProject: () => alpha,
+            hubQueryUi: {
+                projectsForCurrentHubList: () => [alpha, beta],
+                conversationMatchesQuery: () => true,
+            },
+            sessionsSidebar: {
+                refreshList: () => undefined,
+                getScrollElement: () => document.createElement('div'),
+                hideForMobileOverlay: () => undefined,
+            },
+        } as unknown as MobileProjectsSessionsSidebarHost;
+        const ui = new MobileProjectsSessionsSidebarUi(host);
+        ui.readQaapSignedIn = () => true;
+
+        const listHost = document.createElement('div');
+        // All-projects view: New task resolves current/selected Alpha, and Settled drawer is NOT rendered.
+        ui.renderWorkHubSessionsSidebarList(listHost);
+        expect(ui.resolveWorkHubSessionsSidebarProject()?.id).to.equal(alpha.id);
+        expect(listHost.querySelector('.qaap-sidebar-settled-section')).to.equal(null);
+
+        // Focus Beta: New task now targets Beta even though Alpha is isCurrent & agentsHubSelectedProjectId.
+        ui.openSessionsSidebarProjectFocus(beta);
+        expect(ui.resolveWorkHubSessionsSidebarProject()?.id).to.equal(beta.id);
+
+        // Collapsed Settled drawer shows label + 15 count, 0 settled rows rendered yet.
+        listHost.replaceChildren();
+        ui.renderWorkHubSessionsSidebarList(listHost);
+        const toggle = listHost.querySelector('.qaap-sidebar-settled-toggle') as HTMLButtonElement;
+        expect(toggle).to.not.equal(null);
+        expect(toggle.getAttribute('aria-expanded')).to.equal('false');
+        expect(listHost.querySelector('.qaap-sidebar-settled-count')?.textContent).to.equal('15');
+        expect(listHost.querySelector('.qaap-sidebar-settled-list')).to.equal(null);
+
+        // Expanding Settled shows the first 10 rows and "Show 5 more".
+        toggle.click();
+        listHost.replaceChildren();
+        ui.renderWorkHubSessionsSidebarList(listHost);
+        expect(listHost.querySelector('.qaap-sidebar-settled-toggle')?.getAttribute('aria-expanded')).to.equal('true');
+        expect(listHost.querySelectorAll('.qaap-sidebar-settled-list .theia-mobile-projects-task-row')).to.have.length(10);
+        const showMore = listHost.querySelector('.qaap-sidebar-settled-show-more') as HTMLButtonElement;
+        expect(showMore?.textContent).to.include('Show 5 more');
+
+        // Clicking "Show 5 more" reveals all 15 settled rows and hides the button.
+        showMore.click();
+        listHost.replaceChildren();
+        ui.renderWorkHubSessionsSidebarList(listHost);
+        expect(listHost.querySelectorAll('.qaap-sidebar-settled-list .theia-mobile-projects-task-row')).to.have.length(15);
+        expect(listHost.querySelector('.qaap-sidebar-settled-show-more')).to.equal(null);
+
+        // Switching to Alpha resets Settled drawer state and hides it (Alpha has 0 archived sessions).
+        ui.openSessionsSidebarProjectFocus(alpha);
+        expect(ui.focusedProjectSettledExpanded).to.equal(false);
+        listHost.replaceChildren();
+        ui.renderWorkHubSessionsSidebarList(listHost);
+        expect(listHost.querySelector('.qaap-sidebar-settled-section')).to.equal(null);
     });
 
     it('Avatar menu Settings dismisses Automations/Plugins/Issues/PR detail and preserves desktop sidebar', () => {

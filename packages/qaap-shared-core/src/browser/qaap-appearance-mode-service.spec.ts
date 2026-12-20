@@ -71,6 +71,23 @@ describe('QaapAppearanceModeService', () => {
         disableJSDOM();
     });
 
+    it('defaults to System mode when no appearance mode has been saved', async () => {
+        const electronCalls: string[] = [];
+        (window as unknown as { electronTheiaCore?: { setTheme(t: string): void } }).electronTheiaCore = {
+            setTheme: (value: string) => { electronCalls.push(value); },
+        };
+        try {
+            service.onStart();
+            expect(service.getMode()).to.equal('system');
+            await flush();
+            expect(service.getMode()).to.equal('system');
+            expect(theme.calls.filter(call => call.persist)).to.deep.equal([]);
+            expect(electronCalls.at(-1)).to.equal('system');
+        } finally {
+            delete (window as unknown as { electronTheiaCore?: { setTheme(t: string): void } }).electronTheiaCore;
+        }
+    });
+
     it('applies an explicit Light pick and writes it to the shared setting', async () => {
         service.onStart();
         await flush();

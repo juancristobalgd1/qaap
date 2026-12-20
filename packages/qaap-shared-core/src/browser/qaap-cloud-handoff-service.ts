@@ -169,6 +169,11 @@ export class QaapCloudHandoffService {
         return this.status?.cloudUrl ?? QAAP_CLOUD_DEFAULT_URL;
     }
 
+    /** Human-readable name of this linked desktop machine (when known), else undefined. */
+    deviceName(): string | undefined {
+        return this.status?.linked?.deviceName?.trim() || undefined;
+    }
+
     async refreshStatus(): Promise<QaapCloudLinkStatus | undefined> {
         if (!this.isDesktop() || !this.linkService) {
             return undefined;

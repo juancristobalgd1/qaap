@@ -372,7 +372,7 @@ describe('MobileProjectsStickyComposerWorkspaceUi', () => {
         expect(selected?.querySelector('.codicon-check')).to.not.equal(null);
     });
 
-    it('lists Cloud third in the Run in menu when cloud handoff is available and switches cleanly between local, worktree and cloud', async () => {
+    it('groups Machine (Cloud / this computer) above a separator in the Run in menu when cloud handoff is available', async () => {
         const projects = [project('p1', 'Current', true)];
         let target: 'local' | 'cloud' = 'local';
         let linked = true;
@@ -381,6 +381,7 @@ describe('MobileProjectsStickyComposerWorkspaceUi', () => {
         const host = createHost(projects);
         host.cloudHandoff = {
             isAvailable: () => true,
+            deviceName: () => 'MacBook Pro de Juan',
             newTaskTarget: () => target,
             chooseNewTaskTarget: async (projectId: string, next: 'local' | 'cloud') => {
                 chooseCalls.push({ projectId, target: next });
@@ -396,15 +397,19 @@ describe('MobileProjectsStickyComposerWorkspaceUi', () => {
         const ui = new MobileProjectsStickyComposerWorkspaceUi(host);
         ui.openComposerWorkspaceDestinationSheet(projects[0]);
 
+        expect(document.body.querySelector('.theia-mobile-sticky-composer-sheet-section-heading')?.textContent)
+            .to.equal('Machine');
+        expect(document.body.querySelector('.theia-mobile-sticky-composer-sheet-divider[role="separator"]'))
+            .to.not.equal(null);
         const labels = Array.from(
             document.body.querySelectorAll('.theia-mobile-sticky-composer-sheet-option-label'),
         ).map(el => el.textContent);
-        expect(labels).to.deep.equal(['Current workspace', 'New Worktree', 'Cloud']);
+        expect(labels).to.deep.equal(['Cloud', 'MacBook Pro de Juan', 'Current workspace', 'New Worktree']);
 
         // Picking Cloud while unlinked keeps Current workspace.
         linked = false;
         const buttons = Array.from(document.body.querySelectorAll<HTMLButtonElement>('.theia-mobile-sticky-composer-sheet-option'));
-        buttons[2].click();
+        buttons[0].click();
         await Promise.resolve();
         expect(ui.resolveComposerWorkspaceDestination(projects[0])).to.equal('local');
         expect(ui.resolveComposerWorkspaceDestinationIconClass(projects[0])).to.equal('codicon-repo');
@@ -412,7 +417,7 @@ describe('MobileProjectsStickyComposerWorkspaceUi', () => {
         // Picking Cloud while linked switches to Cloud.
         linked = true;
         ui.openComposerWorkspaceDestinationSheet(projects[0]);
-        Array.from(document.body.querySelectorAll<HTMLButtonElement>('.theia-mobile-sticky-composer-sheet-option'))[2].click();
+        Array.from(document.body.querySelectorAll<HTMLButtonElement>('.theia-mobile-sticky-composer-sheet-option'))[0].click();
         await Promise.resolve();
         expect(ui.resolveComposerWorkspaceDestination(projects[0])).to.equal('cloud');
         expect(ui.resolveComposerWorkspaceDestinationLabel(projects[0])).to.equal('Cloud');
@@ -421,8 +426,19 @@ describe('MobileProjectsStickyComposerWorkspaceUi', () => {
 
         // Switching back to New Worktree resets the cloud target to local.
         ui.openComposerWorkspaceDestinationSheet(projects[0]);
+        Array.from(document.body.querySelectorAll<HTMLButtonElement>('.theia-mobile-sticky-composer-sheet-option'))[3].click();
+        await Promise.resolve();
+        expect(ui.resolveComposerWorkspaceDestination(projects[0])).to.equal('worktree');
+
+        // Switching to Cloud and then clicking This Mac restores the local New Worktree choice.
+        ui.openComposerWorkspaceDestinationSheet(projects[0]);
+        Array.from(document.body.querySelectorAll<HTMLButtonElement>('.theia-mobile-sticky-composer-sheet-option'))[0].click();
+        await Promise.resolve();
+        expect(ui.resolveComposerWorkspaceDestination(projects[0])).to.equal('cloud');
+        ui.openComposerWorkspaceDestinationSheet(projects[0]);
         Array.from(document.body.querySelectorAll<HTMLButtonElement>('.theia-mobile-sticky-composer-sheet-option'))[1].click();
         await Promise.resolve();
+        expect(ui.resolveComposerWorkspaceDestination(projects[0])).to.equal('worktree');
         expect(ui.resolveComposerWorkspaceDestination(projects[0])).to.equal('worktree');
         expect(ui.resolveComposerWorkspaceDestinationIconClass(projects[0])).to.equal('codicon-repo-forked');
         expect(chooseCalls[chooseCalls.length - 1]).to.deep.equal({ projectId: 'p1', target: 'local' });
