@@ -8,7 +8,7 @@ import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 import type { QaapAgentMessageSegmentDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { buildMobileExecutionEvents } from './mobile-execution-event-builder';
 import { describeMobileToolGroupMeta, describeMobileToolGroupVerb, formatMobileEventSummary } from './mobile-execution-event-fingerprint';
-import { createMobileToolGroupElement } from './mobile-execution-event-renderer';
+import { createMobileToolGroupElement, mobileToolGroupStateLabel } from './mobile-execution-event-renderer';
 
 /**
  * A collapsed tool group names what ran: a single command or file shows its own detail in the summary line, several
@@ -78,7 +78,40 @@ describe('mobile execution trace: tool group meta shows what ran', () => {
         expect(metaEl.textContent).to.equal('ls -la');
         expect(metaEl.classList.contains('theia-mod-command')).to.equal(true);
         expect(metaEl.title).to.equal('ls -la');
-        expect(group.querySelector('.theia-mobile-tool-group-verb')!.textContent).to.equal('Run');
+        expect(group.querySelector('.theia-mobile-tool-group-verb')).to.equal(null);
+    });
+
+    it('shows no visible "Run" label in a command row, and the accessible name carries "Run" and the command', () => {
+        const event = firstEvent([bash('t1', 'wc -l src/ai/*.ts')]);
+        const group = createMobileToolGroupElement(event);
+        const summary = group.querySelector<HTMLElement>('.theia-mobile-tool-group-summary')!;
+
+        expect(group.querySelector('.theia-mobile-tool-group-verb')).to.equal(null);
+        expect(summary.textContent).to.not.contain('Run');
+        expect(summary.textContent).to.contain('wc -l src/ai/*.ts');
+
+        const name = summary.getAttribute('aria-label') ?? '';
+        expect(name).to.contain('Run');
+        expect(name).to.contain('wc -l src/ai/*.ts');
+        expect(name).to.equal(`Run: wc -l src/ai/*.ts, ${mobileToolGroupStateLabel(event)}`);
+    });
+
+    it('keeps the full command in the accessible name of a multi-command row, one command per line joined', () => {
+        const event = firstEvent([bash('t1', 'npm test'), bash('t2', 'npm run lint')]);
+        const group = createMobileToolGroupElement(event);
+        const summary = group.querySelector<HTMLElement>('.theia-mobile-tool-group-summary')!;
+
+        expect(summary.textContent).to.not.contain('Run');
+        expect(summary.getAttribute('aria-label')).to.contain('npm test, npm run lint');
+    });
+
+    it('keeps the visible verb of a non-command row and sets no command accessible name on it', () => {
+        const event = firstEvent([edit('t1', 'math.js')]);
+        const group = createMobileToolGroupElement(event);
+        const summary = group.querySelector<HTMLElement>('.theia-mobile-tool-group-summary')!;
+
+        expect(group.querySelector('.theia-mobile-tool-group-verb')!.textContent).to.equal('Update');
+        expect(summary.hasAttribute('aria-label')).to.equal(false);
     });
 
     it('collapses newlines and repeated whitespace of a single command to one line', () => {
