@@ -581,9 +581,10 @@ export class QaapConversationWorktreeService {
      * Best-effort removal of the worktree + branch of a deleted conversation. Refuses (returns false)
      * unless `worktreePath` is exactly `{worktreesRoot}/{tenant}/{slug}` under the qaap worktrees root
      * (never a symlink, never the base checkout) and `branch` is a `qaap/worktree/*` branch.
+     * With `keepIfDirty`, a worktree with uncommitted changes is left in place (returns false).
      * Never throws: failures are logged.
      */
-    async removeForDeletedConversation(input: { worktreePath: string; branch: string; baseCwd: string }): Promise<boolean> {
+    async removeForDeletedConversation(input: { worktreePath: string; branch: string; baseCwd: string; keepIfDirty?: boolean }): Promise<boolean> {
         try {
             const worktreePath = path.resolve(input.worktreePath ?? '');
             const baseCwd = path.resolve(input.baseCwd ?? '');
@@ -591,6 +592,13 @@ export class QaapConversationWorktreeService {
             if (!this.isManagedWorktreePath(worktreePath) || !branch.startsWith('qaap/worktree/')
                 || worktreePath === baseCwd || !this.isDirectory(baseCwd)) {
                 return false;
+            }
+            if (input.keepIfDirty && this.isDirectory(worktreePath)) {
+                // Uncommitted work (or a status we cannot read) is the user's: keep the worktree and its branch.
+                const status = await this.git(worktreePath, ['status', '--porcelain']).catch(() => undefined);
+                if (status === undefined || status.trim().length > 0) {
+                    return false;
+                }
             }
             await this.ensureTenantContainerReady(baseCwd);
             await this.removeWorktree(baseCwd, worktreePath).catch(error =>

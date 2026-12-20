@@ -18,6 +18,9 @@ import { isDesktopIdeProjectAlreadyOpen, planDesktopIdeWorkspaceOpen, QaapDeskto
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import { MobileAgentTaskComposer } from '@theia/qaap-composer/lib/browser/mobile-agent-task-composer';
 import { MobileWorkHubPreferencesSheet } from './mobile-work-hub-preferences-sheet';
+import { MobileWorkHubPanelProjectsSource } from './mobile-work-hub-projects-source';
+import type { MobileWorkHubProjectsSource } from './mobile-work-hub-projects-section';
+import { environment } from '@theia/core/lib/common';
 import { MobileWorkHubBillingSheet } from './mobile-work-hub-billing-sheet';
 import {
     markPreferAgentsSurface,
@@ -462,6 +465,9 @@ export async function openWorkHubPreferencesSheetExtracted(ctx: MobileOneColumnS
             ctx.cloudLinkService,
             () => ctx.projectsService.loadProjects(),
             ctx.cloudHandoff ? { get: () => ctx.cloudHandoff!.getAutoSettings(), set: enabled => ctx.cloudHandoff!.setAutoSettings(enabled) } : undefined,
+            (): MobileWorkHubProjectsSource | undefined => ctx.projectsPanel
+                ? new MobileWorkHubPanelProjectsSource(() => ctx.projectsPanel, environment.electron.is())
+                : undefined,
         );
         ctx.toDispose.push(Disposable.create(() => {
             ctx.workHubPreferencesSheet?.dispose();
