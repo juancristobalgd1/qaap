@@ -140,31 +140,30 @@ describe('sessions sidebar head popovers', () => {
                     conversationsForProject: () => [
                         { id: 'c-fail', title: 'Broken build', cwd: '/repo', status: 'failed', updatedAt: 2000, createdAt: 1000, messageCount: 2, lastMessageRole: 'agent' },
                         { id: 'c-run', title: 'Running task', cwd: '/repo', status: 'streaming', updatedAt: 3000, createdAt: 1000, messageCount: 2, lastMessageRole: 'agent' },
-                    ],
-                    conversationsForProjectIncludingArchived: () => [
-                        { id: 'c-fail', title: 'Broken build', cwd: '/repo', status: 'failed', updatedAt: 2000, createdAt: 1000, messageCount: 2, lastMessageRole: 'agent' },
-                        { id: 'c-old', title: 'Merged worktree task', cwd: '/repo', status: 'idle', updatedAt: 1500, createdAt: 1000, messageCount: 4, lastMessageRole: 'agent', archived: true },
+                        { id: 'c-unread', title: 'New reply', cwd: '/repo', status: 'idle', updatedAt: 4000, createdAt: 1000, messageCount: 2, lastMessageRole: 'agent' },
                     ],
                     compareConversationOrder: (a: any, b: any) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0),
                     summaryToTaskView: (s: any) => ({ id: s.id, title: s.title, state: s.status === 'streaming' ? 'running' : s.status }),
-                    isConversationUnread: () => false,
+                    isConversationUnread: (s: any) => s.id === 'c-unread',
                 },
             },
         };
 
         toggleSessionsSidebarProjectSortPopoverExtracted(ctx, anchor);
         const filterItems = [...document.querySelectorAll<HTMLButtonElement>('[data-qaap-sidebar-status-filter]')];
-        expect(filterItems.map(el => el.dataset.qaapSidebarStatusFilter)).to.deep.equal(['all', 'needs-you', 'working', 'ready', 'archived']);
-        // Archived is a picker entry, not a bucket: it shows the archived count and has no check state.
+        expect(filterItems.map(el => el.dataset.qaapSidebarStatusFilter)).to.deep.equal(['all', 'needs-you', 'working', 'ready', 'unread']);
+        // Unread shows the count of unread conversations and is a selectable status filter bucket.
+        expect(filterItems[4].textContent).to.contain('Unread');
         expect(filterItems[4].textContent).to.contain('1');
-        expect(filterItems[4].hasAttribute('aria-checked')).to.equal(false);
+        expect(filterItems[4].getAttribute('aria-checked')).to.equal('false');
         expect(filterItems[0].getAttribute('aria-checked')).to.equal('true');
         expect(filterItems[1].disabled).to.equal(false);
         expect(filterItems[2].disabled).to.equal(false);
-        expect(filterItems[3].disabled).to.equal(true); // 0 ready tasks
+        expect(filterItems[3].disabled).to.equal(false); // c-unread also enters ready
+        expect(filterItems[4].disabled).to.equal(false); // 1 unread task
 
-        filterItems[1].click();
-        expect(ctx.controlTowerSelectedBucket).to.equal('needs-you');
+        filterItems[4].click();
+        expect(ctx.controlTowerSelectedBucket).to.equal('unread');
         expect(refreshes).to.equal(1);
         expect(document.querySelector('[role="menu"]')).to.equal(null);
 

@@ -105,6 +105,7 @@ export const QAAP_SPANISH_TRANSLATIONS: Readonly<Record<string, string>> = {
     'qaap/sessionsSidebar/settled': 'Resueltas',
     'qaap/sessionsSidebar/settledShowMore': 'Mostrar {0} más',
     'qaap/sessionsSidebar/noSettledSessions': 'Todavía no hay sesiones resueltas',
+    'qaap/controlTower/bucketUnread': 'No leídos',
     'qaap/mobileProjects/settleTask': 'Marcar como resuelta',
     'qaap/mobileProjects/unsettleTask': 'Devolver a activas',
     'qaap/mobileProjects/settleTaskTitle': 'Mover esta sesión a Resueltas al final del proyecto.',

@@ -96,8 +96,9 @@ describe('qaap-work-hub-control-tower', () => {
             candidate('plain-idle', 'idle', { updatedAt: 7000 }),
         ]);
 
-        expect(model.counts).to.deep.equal({ 'needs-you': 3, working: 2, ready: 2 });
+        expect(model.counts).to.deep.equal({ 'needs-you': 3, working: 2, ready: 2, unread: 1 });
         expect(model.totalCount).to.equal(7);
+        expect(model.buckets.unread.map(item => item.conversationId)).to.deep.equal(['unread-1']);
         expect(model.buckets['needs-you'].map(item => item.conversationId)).to.deep.equal([
             'needs-old',
             'blocked-mid',
