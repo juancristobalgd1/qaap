@@ -259,3 +259,97 @@ describe('MobileWorkHubCloudLinkSection', () => {
         expect(harness.calls).to.include('cancel');
     });
 });
+
+describe('MobileWorkHubCloudLinkSection automatic handoff switch', () => {
+
+    useSuiteJSDOM();
+
+    const create = (options: { linked?: boolean; getError?: boolean; setError?: boolean } = {}): {
+        section: MobileWorkHubCloudLinkSection; saved: boolean[]; state: { enabled: boolean };
+    } => {
+        const state = { enabled: false };
+        const saved: boolean[] = [];
+        const section = new MobileWorkHubCloudLinkSection({
+            scheduler: new ManualScheduler(),
+            service: {
+                getStatus: async () => ({
+                    enabled: true, storageAvailable: true, cloudUrl: 'https://qaaq.dev',
+                    ...(options.linked === false ? {} : { linked: { login: 'alice', deviceName: 'Laptop' } }),
+                }),
+                startLink: async () => PENDING,
+                openVerificationPage: async () => undefined,
+                pollLink: async () => ({ state: 'pending' as const, interval: 5 }),
+                cancelLink: async () => undefined,
+                unlink: async () => ({ revokedRemotely: true }),
+            },
+            autoHandoff: {
+                get: async () => {
+                    if (options.getError) {
+                        throw new Error('backend down');
+                    }
+                    return { enabled: state.enabled };
+                },
+                set: async (enabled: boolean) => {
+                    if (options.setError) {
+                        throw new Error('refused');
+                    }
+                    saved.push(enabled);
+                    state.enabled = enabled;
+                    return { enabled };
+                },
+            },
+        });
+        document.body.append(section.node);
+        return { section, saved, state };
+    };
+
+    const input = (section: MobileWorkHubCloudLinkSection): HTMLInputElement | null => section.node.querySelector<HTMLInputElement>('.qaap-cloud-link-auto-input');
+
+    it('shows the switch with its explanation only once linked', async () => {
+        const unlinked = create({ linked: false });
+        await unlinked.section.show();
+        await flush();
+        expect(input(unlinked.section)).to.equal(null);
+        const { section } = create();
+        await section.show();
+        await flush();
+        expect(input(section)).to.not.equal(null);
+        expect(input(section)!.checked).to.equal(false);
+        expect(section.node.textContent).to.contain('Move running tasks to the cloud when this computer sleeps');
+        expect(section.node.textContent).to.contain('GitHub').and.to.contain('Secret files').and.to.contain('5 MB');
+    });
+
+    it('saves the choice through the desktop backend and shows it on', async () => {
+        const { section, saved } = create();
+        await section.show();
+        await flush();
+        input(section)!.click();
+        await flush();
+        expect(saved).to.deep.equal([true]);
+        expect(input(section)!.checked).to.equal(true);
+        expect(input(section)!.disabled).to.equal(false);
+        input(section)!.click();
+        await flush();
+        expect(saved).to.deep.equal([true, false]);
+        expect(input(section)!.checked).to.equal(false);
+    });
+
+    it('puts the switch back and says so when the backend refuses', async () => {
+        const { section, saved } = create({ setError: true });
+        await section.show();
+        await flush();
+        input(section)!.click();
+        await flush();
+        expect(saved).to.deep.equal([]);
+        expect(input(section)!.checked).to.equal(false);
+        expect(section.node.querySelector('.qaap-cloud-link-auto-notice')?.textContent).to.equal('Could not save this setting. Try again.');
+    });
+
+    it('hides the switch when the desktop backend cannot be asked', async () => {
+        const { section } = create({ getError: true });
+        await section.show();
+        await flush();
+        expect(input(section)).to.equal(null);
+        expect(section.node.textContent).to.contain('Linked as @alice');
+    });
+});

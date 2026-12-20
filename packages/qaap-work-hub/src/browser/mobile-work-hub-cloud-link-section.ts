@@ -32,9 +32,17 @@ export interface MobileWorkHubCloudLinkScheduler {
     clearTimeout(handle: unknown): void;
 }
 
+/** The opt-in for the automatic handoff (`QaapCloudHandoffService.getAutoSettings` / `setAutoSettings`). */
+export interface MobileWorkHubAutoHandoffSettings {
+    get(): Promise<{ readonly enabled: boolean }>;
+    set(enabled: boolean): Promise<{ readonly enabled: boolean }>;
+}
+
 export interface MobileWorkHubCloudLinkSectionOptions {
     readonly service: Pick<QaapCloudLinkService, 'getStatus' | 'startLink' | 'openVerificationPage' | 'pollLink' | 'cancelLink' | 'unlink'>;
     readonly scheduler?: MobileWorkHubCloudLinkScheduler;
+    /** With it, a linked account shows the "Move running tasks to the cloud when this computer sleeps" switch. */
+    readonly autoHandoff?: MobileWorkHubAutoHandoffSettings;
 }
 
 /**
@@ -55,6 +63,10 @@ export class MobileWorkHubCloudLinkSection implements Disposable {
     protected disposed = false;
     /** Bumped on every flow start/cancel so a late poll answer of an earlier flow is ignored. */
     protected flow = 0;
+    /** The automatic-handoff opt-in once read from the desktop backend (`undefined`: not read, the switch stays hidden). */
+    protected autoEnabled: boolean | undefined;
+    protected autoNotice: string | undefined;
+    protected autoBusy = false;
 
     constructor(protected readonly options: MobileWorkHubCloudLinkSectionOptions) {
         this.node = document.createElement('section');
@@ -87,6 +99,7 @@ export class MobileWorkHubCloudLinkSection implements Disposable {
                 this.setState({ kind: 'hidden' });
             } else if (status.linked) {
                 this.setState({ kind: 'linked', account: status.linked });
+                void this.loadAutoSettings();
             } else if (!status.storageAvailable) {
                 this.setState({ kind: 'storage-unavailable' });
             } else {
@@ -124,6 +137,50 @@ export class MobileWorkHubCloudLinkSection implements Disposable {
                 return;
             }
             this.setState({ kind: 'error', message: nls.localize('qaap/handoff/startFailed', 'Could not reach qaaq.dev. Check your connection and try again.') });
+        }
+    }
+
+    /** Reads the opt-in from the desktop backend; without an answer the switch simply is not shown. */
+    async loadAutoSettings(): Promise<void> {
+        if (!this.options.autoHandoff) {
+            return;
+        }
+        try {
+            const settings = await this.options.autoHandoff.get();
+            if (!this.disposed) {
+                this.autoEnabled = settings.enabled;
+                this.autoNotice = undefined;
+                this.render();
+            }
+        } catch {
+            if (!this.disposed) {
+                this.autoEnabled = undefined;
+                this.render();
+            }
+        }
+    }
+
+    /** The switch: saves the opt-in, and puts the old value back (with a note) when the backend refuses. */
+    async setAutoEnabled(enabled: boolean): Promise<void> {
+        if (!this.options.autoHandoff || this.autoBusy) {
+            return;
+        }
+        const previous = this.autoEnabled;
+        this.autoBusy = true;
+        this.autoEnabled = enabled;
+        this.autoNotice = undefined;
+        this.render();
+        try {
+            const saved = await this.options.autoHandoff.set(enabled);
+            this.autoEnabled = saved.enabled;
+        } catch {
+            this.autoEnabled = previous;
+            this.autoNotice = nls.localize('qaap/handoff/auto/saveFailed', 'Could not save this setting. Try again.');
+        } finally {
+            this.autoBusy = false;
+            if (!this.disposed) {
+                this.render();
+            }
         }
     }
 
@@ -183,6 +240,7 @@ export class MobileWorkHubCloudLinkSection implements Disposable {
                 return;
             case 'linked':
                 this.setState({ kind: 'linked', account: result.account });
+                void this.loadAutoSettings();
                 return;
             case 'expired':
                 this.setState({ kind: 'expired' });
@@ -308,9 +366,51 @@ export class MobileWorkHubCloudLinkSection implements Disposable {
         if (notice) {
             this.body.append(this.createText(notice, 'qaap-cloud-link-error'));
         }
+        if (this.autoEnabled !== undefined && !busy) {
+            this.body.append(this.createAutoHandoffRow());
+        }
         const unlink = this.createButton(nls.localize('qaap/handoff/unlink', 'Unlink'), 'qaap-cloud-link-unlink', () => this.unlink());
         unlink.disabled = busy;
         this.body.append(this.createActions(unlink));
+    }
+
+    /** "Move running tasks to the cloud when this computer sleeps", with what it does and does not carry. */
+    protected createAutoHandoffRow(): HTMLElement {
+        const label = nls.localize('qaap/handoff/auto/toggle', 'Move running tasks to the cloud when this computer sleeps');
+        const row = document.createElement('div');
+        row.className = 'theia-mobile-work-hub-settings-row qaap-cloud-link-auto';
+        const copy = document.createElement('div');
+        copy.className = 'theia-mobile-work-hub-settings-row-copy';
+        const title = document.createElement('strong');
+        title.textContent = label;
+        const hint = document.createElement('span');
+        hint.className = 'qaap-cloud-link-auto-hint';
+        hint.textContent = nls.localize('qaap/handoff/auto/hint',
+            'Only projects with a GitHub remote move. Secret files (such as .env and keys) are never copied, and files over 5 MB stay on this computer. '
+            + 'The task comes back by itself when you return.');
+        copy.append(title, hint);
+        if (this.autoNotice) {
+            const notice = document.createElement('span');
+            notice.className = 'qaap-cloud-link-error qaap-cloud-link-auto-notice';
+            notice.textContent = this.autoNotice;
+            copy.append(notice);
+        }
+        const toggle = document.createElement('label');
+        toggle.className = 'theia-mobile-work-hub-settings-toggle qaap-cloud-link-auto-toggle';
+        toggle.title = label;
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.className = 'qaap-cloud-link-auto-input';
+        input.checked = this.autoEnabled === true;
+        input.disabled = this.autoBusy;
+        input.setAttribute('aria-label', label);
+        const track = document.createElement('span');
+        track.className = 'theia-mobile-work-hub-settings-toggle-track';
+        track.setAttribute('aria-hidden', 'true');
+        input.addEventListener('change', () => { void this.setAutoEnabled(input.checked); });
+        toggle.append(input, track);
+        row.append(copy, toggle);
+        return row;
     }
 
     protected createText(text: string, extraClass?: string): HTMLElement {

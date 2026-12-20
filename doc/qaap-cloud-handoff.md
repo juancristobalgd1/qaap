@@ -5,6 +5,9 @@ This document covers **step 1: linking the desktop app to the user's Qaaq accoun
 conversation and its working tree** ([Moving a conversation](#moving-a-conversation-steps-23)), and **step 4: the Work
 Hub UI** ([Using it](#using-it-step-4)).
 
+On top of it, the opt-in **automatic handoff on sleep / wake** (a running task keeps going in the cloud when the laptop
+sleeps and comes back when it wakes) is described in [`qaap-auto-cloud-handoff.md`](qaap-auto-cloud-handoff.md).
+
 Everything is behind the flag `QAAP_CLOUD_HANDOFF=1`. Since 2026-12-08 it is on in production (qaaq.dev `.env`, forwarded
 by `docker-compose.yml`) and on by default in the desktop app (installed builds and `start:electron`; `QAAP_CLOUD_HANDOFF=0`
 turns it off). Anywhere else it is off unless set.

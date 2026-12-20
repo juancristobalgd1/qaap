@@ -139,6 +139,10 @@ export class FakeHandoffStore {
         return this.conversations.get(id)!;
     }
 
+    delete(id: string): boolean {
+        return this.conversations.delete(id);
+    }
+
     cancel(id: string): QaapAgentConversation | undefined {
         this.cancelled.push(id);
         this.activeTasks.delete(id);

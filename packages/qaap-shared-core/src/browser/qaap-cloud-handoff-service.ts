@@ -17,9 +17,11 @@ import {
     type QaapCloudLinkStatus,
 } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
 import {
+    QAAP_LOCAL_AUTO_HANDOFF_SETTINGS_PATH,
     qaapLocalHandoffBringBackPath,
     qaapLocalHandoffMovePath,
     qaapLocalHandoffPreviewPath,
+    type QaapAutoHandoffSettings,
     type QaapLocalHandoffPreview,
     type QaapLocalHandoffResult,
 } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
@@ -201,7 +203,51 @@ export class QaapCloudHandoffService {
 
     /** What the views show for a conversation: its lease, or the transfer this window has in flight. */
     stateOf(conversation: { readonly id: string; readonly handoff?: QaapCloudHandoffLeaseView }): QaapCloudHandoffUiState {
+        this.noteAutoReturn(conversation);
         return resolveQaapCloudHandoffUiState(conversation.handoff, this.inFlight.get(conversation.id));
+    }
+
+    /** Conversations last seen mid automatic handoff (they came back by themselves when this stops being true). */
+    protected readonly seenAutoHandoff = new Set<string>();
+
+    /**
+     * Every view that draws a conversation asks {@link stateOf}, so this is where a return from an automatic handoff is
+     * noticed: the conversation was in the middle of one and now lives on this computer again. A quiet toast says so.
+     */
+    protected noteAutoReturn(conversation: { readonly id: string; readonly handoff?: QaapCloudHandoffLeaseView }): void {
+        const handoff = conversation.handoff;
+        if (handoff?.auto) {
+            this.seenAutoHandoff.add(conversation.id);
+        } else if (this.seenAutoHandoff.delete(conversation.id) && (!handoff || handoff.state === 'local') && this.isAvailable()) {
+            MobileSnackbar.show(nls.localize('qaap/handoff/auto/returned', 'Updated from Qaaq cloud'), { kind: 'success', duration: 4000 });
+        }
+    }
+
+    /** The opt-in for moving running tasks to the cloud when this computer sleeps (`doc/qaap-auto-cloud-handoff.md`). */
+    async getAutoSettings(): Promise<QaapAutoHandoffSettings> {
+        return this.autoSettingsRequest('GET');
+    }
+
+    async setAutoSettings(enabled: boolean): Promise<QaapAutoHandoffSettings> {
+        return this.autoSettingsRequest('PUT', { enabled });
+    }
+
+    protected async autoSettingsRequest(method: 'GET' | 'PUT', body?: object): Promise<QaapAutoHandoffSettings> {
+        let response: Response;
+        try {
+            response = await fetch(QAAP_LOCAL_AUTO_HANDOFF_SETTINGS_PATH, {
+                method, credentials: 'include',
+                ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
+            });
+        } catch (error) {
+            throw new QaapCloudHandoffRequestError('local_backend_unreachable', error instanceof Error ? error.message : undefined, 0);
+        }
+        const payload = await response.json().catch(() => ({})) as { enabled?: unknown; error?: unknown; message?: unknown };
+        if (!response.ok || typeof payload.enabled !== 'boolean') {
+            throw new QaapCloudHandoffRequestError(typeof payload.error === 'string' ? payload.error : `http_${response.status}`,
+                typeof payload.message === 'string' ? payload.message : undefined, response.status);
+        }
+        return { enabled: payload.enabled };
     }
 
     /** Opens Settings → Profile → Qaaq cloud account; set by the Work Hub that owns the settings sheet. */

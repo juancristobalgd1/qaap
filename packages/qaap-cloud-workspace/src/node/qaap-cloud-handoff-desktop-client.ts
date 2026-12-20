@@ -9,9 +9,16 @@ import { nls } from '@theia/core/lib/common/nls';
 import {
     QAAP_HANDOFF_FRAMING_CONTENT_TYPE,
     QAAP_HANDOFF_IMPORT_PATH,
+    QAAP_HANDOFF_MIRROR_PATH,
+    qaapHandoffActivatePath,
     qaapHandoffExportPath,
+    qaapHandoffHeartbeatPath,
     qaapHandoffLeasePath,
     type QaapConversationHandoffState,
+    type QaapHandoffActivateResponse,
+    type QaapHandoffAutoMarker,
+    type QaapHandoffHeartbeatRequest,
+    type QaapHandoffMirrorHeader,
     type QaapHandoffConversationDelta,
     type QaapHandoffConversationDocument,
     type QaapHandoffErrorCode,
@@ -53,6 +60,15 @@ const TRANSFER_TIMEOUT_MS = 15 * 60_000;
  * 10 minutes, the desktop 15): a local failure may then restore the previous lease.
  */
 const TRANSIT_SETTLE_MS = 30 * 60_000;
+/** Snapshot commits of a mirror carry this fixed date, so an unchanged tree gives the same snapshot commit every time. */
+const MIRROR_SNAPSHOT_TIME_MS = 1_000_000_000_000;
+/** What a mirror upload reports back: which snapshot and conversation state the cloud now holds. */
+export interface QaapAutoMirrorResult {
+    readonly uploaded: boolean;
+    readonly snapshotSha: string;
+    readonly messageCount: number;
+    readonly epoch: number;
+}
 const IN_TRANSIT = (): string => nls.localize('theia/qaap/handoff/inTransit', 'This conversation is moving between this computer and Qaaq cloud. Try again in a moment.');
 
 /**
@@ -94,6 +110,10 @@ export class QaapCloudHandoffDesktopClient {
             // conversation is in flight in this process. Ask the cloud first; when it does not hold the conversation, retry
             // with the same epoch and request id, so the cloud replays the import if it lands meanwhile.
             const leftover = conv.handoff?.state === 'moving' ? conv.handoff : undefined;
+            if (leftover?.auto) {
+                // The automatic handoff owns this lease until it is settled (it never moves by a manual retry).
+                throw new QaapHandoffError('busy', IN_TRANSIT());
+            }
             if (leftover) {
                 const settled = await this.settleMoving(conv, leftover);
                 if (settled) {
@@ -277,7 +297,7 @@ export class QaapCloudHandoffDesktopClient {
 
     /** Records the cloud's lease locally: `cloud`, read-only here. */
     protected async markInCloud(conv: QaapAgentConversation, lease: QaapHandoffLease, clientRequestId: string,
-        manifest: QaapHandoffManifest | undefined, cloudPath: string | undefined): Promise<QaapLocalHandoffResult> {
+        manifest: QaapHandoffManifest | undefined, cloudPath: string | undefined, notice?: string | false): Promise<QaapLocalHandoffResult> {
         const conversationId = conv.id;
         const baseSha = lease.baseSha ?? manifest?.snapshotSha;
         let headSha: string | undefined;
@@ -293,12 +313,85 @@ export class QaapCloudHandoffDesktopClient {
         });
         // A new task created for the cloud has no messages yet: no notice row ahead of its first message.
         const hasMessages = (this.store.get(conversationId)?.messages ?? []).some(message => !isQaapHandoffPlaceholderMessage(message));
-        if (hasMessages) {
-            this.addNotice(conversationId, manifest
+        if (hasMessages && notice !== false) {
+            this.addNotice(conversationId, notice ?? (manifest
                 ? formatQaapHandoffMovedNotice(manifest)
-                : nls.localize('theia/qaap/handoff/movedToCloudResumed', 'Moved to cloud'));
+                : nls.localize('theia/qaap/handoff/movedToCloudResumed', 'Moved to cloud')));
         }
         return { ok: true, state: 'cloud', epoch: lease.epoch, ...(manifest ? { manifest } : {}), ...(cloudPath ? { cloudPath } : {}) };
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // Automatic handoff (`doc/qaap-auto-cloud-handoff.md`): mirror, heartbeat, activate, adopt
+    // -----------------------------------------------------------------------------------------------------------
+
+    /**
+     * Uploads a mirror of the running conversation: the same snapshot, framing and limits as a move, but the desktop
+     * keeps the lease (the cloud copy is read-only). With `previous` equal to the new snapshot and message count nothing
+     * is sent (`uploaded: false`). Errors keep their code (`stale_epoch`: the cloud owns the conversation now).
+     */
+    async mirror(conversationId: string, previous?: { readonly snapshotSha: string; readonly messageCount: number }): Promise<QaapAutoMirrorResult> {
+        return this.exclusive(conversationId, async () => {
+            const conv = this.requireConversation(conversationId);
+            if (conv.handoff && conv.handoff.state !== 'local') {
+                throw new QaapHandoffError('already_in_cloud', nls.localize('theia/qaap/handoff/alreadyMoved', 'This conversation is already in Qaaq cloud.'));
+            }
+            const epoch = conv.handoff?.epoch ?? 0;
+            const { manifest, bundle } = await createQaapHandoffSnapshot(this.git(), conv.cwd, conversationId, { now: () => MIRROR_SNAPSHOT_TIME_MS });
+            const messageCount = conv.messages.length;
+            if (previous && previous.snapshotSha === manifest.snapshotSha && previous.messageCount === messageCount) {
+                return { uploaded: false, snapshotSha: manifest.snapshotSha, messageCount, epoch };
+            }
+            const header: QaapHandoffMirrorHeader = {
+                clientRequestId: randomUUID(), epoch, manifest, conversation: this.toDocument(conv), localPath: conv.cwd,
+            };
+            const response = await this.sendTransfer({
+                method: 'POST', path: QAAP_HANDOFF_MIRROR_PATH, contentType: QAAP_HANDOFF_FRAMING_CONTENT_TYPE,
+                body: encodeQaapHandoffFrame(header, bundle), timeoutMs: TRANSFER_TIMEOUT_MS,
+            });
+            if (response.status !== 200 && response.status !== 201) {
+                throw this.errorFrom(response);
+            }
+            return { uploaded: true, snapshotSha: manifest.snapshotSha, messageCount, epoch };
+        });
+    }
+
+    /** Heartbeat of the lease the desktop holds; `armed` / `ttlMs` arm or disarm the cloud's takeover of the mirror. */
+    async heartbeat(conversationId: string, request: QaapHandoffHeartbeatRequest): Promise<QaapHandoffLease> {
+        const response = await this.sendTransfer({
+            method: 'POST', path: qaapHandoffHeartbeatPath(conversationId), contentType: 'application/json',
+            body: Buffer.from(JSON.stringify(request)), timeoutMs: 20_000,
+        });
+        if (response.status !== 200) {
+            throw this.errorFrom(response);
+        }
+        return this.json<QaapHandoffLease>(response);
+    }
+
+    /** Asks the cloud to promote the mirror now (the computer is going to sleep). */
+    async activate(conversationId: string, epoch: number): Promise<QaapHandoffActivateResponse> {
+        const response = await this.sendTransfer({
+            method: 'POST', path: qaapHandoffActivatePath(conversationId), contentType: 'application/json',
+            body: Buffer.from(JSON.stringify({ clientRequestId: randomUUID(), epoch })), timeoutMs: 60_000,
+        });
+        if (response.status !== 200 && response.status !== 201) {
+            throw this.errorFrom(response);
+        }
+        return this.json<QaapHandoffActivateResponse>(response);
+    }
+
+    /**
+     * The cloud took the conversation automatically (the lease says `cloud` at a newer epoch): record it locally, read-only
+     * here, with the `auto` marker, ready for {@link bringBack}.
+     */
+    async adoptAutoCloudLease(conversationId: string, lease: QaapHandoffLease, auto: QaapHandoffAutoMarker): Promise<void> {
+        await this.exclusive(conversationId, async () => {
+            const conv = this.requireConversation(conversationId);
+            await this.markInCloud(conv, lease, randomUUID(), undefined, undefined, auto.reason === 'suspend'
+                ? nls.localize('theia/qaap/handoff/autoMovedNoticeSuspend', 'Moved to the cloud when this computer slept')
+                : nls.localize('theia/qaap/handoff/autoMovedNoticeLost', 'Moved to the cloud when this computer stopped responding'));
+            this.store.updateHandoffConversation(conversationId, current => ({ ...current, handoff: { ...current.handoff!, auto } }));
+        });
     }
 
     /** The lease before a `moving` attempt (`undefined` for a first move). */

@@ -134,6 +134,11 @@ export interface QaapConversationHandoffState {
     readonly mirrorAt?: number;
     /** Cloud only: the owner is armed until then (epoch ms); past it the cloud may promote the mirror. Absent: disarmed. */
     readonly armedUntil?: number;
+    /**
+     * Cloud only: when the owner explicitly disarmed the mirror (`armed: false`). A mirror disarmed this way is never
+     * promoted, not even by a late `activate`; arming again clears it.
+     */
+    readonly disarmedAt?: number;
     /** Both sides: this lease moved automatically (not by a manual "Move to cloud"), and why. */
     readonly auto?: QaapHandoffAutoMarker;
 }
@@ -394,19 +399,58 @@ export interface QaapCloudHandoffBridgeResponse {
     readonly error?: QaapHandoffErrorCode;
 }
 
-/** IPC envelope over the forked backend's channel (`process.send` / `child.on('message')`). */
+/** Power events the Electron main process forwards to the desktop backend (`doc/qaap-auto-cloud-handoff.md`). `lock-screen` is never one. */
+export type QaapCloudHandoffPowerEvent = 'suspend' | 'resume' | 'unlock-screen';
+
+export const QAAP_CLOUD_HANDOFF_POWER_EVENTS: readonly QaapCloudHandoffPowerEvent[] = ['suspend', 'resume', 'unlock-screen'];
+
+/** What the cheap `status` request answers: read from the token vault, no network. */
+export interface QaapCloudHandoffBridgeStatus {
+    readonly linked: boolean;
+}
+
+/**
+ * IPC envelope over the forked backend's channel (`process.send` / `child.on('message')`).
+ *
+ * - `request` / `response`: a transfer, backend → main → backend.
+ * - `power`: main → backend notification (`event`).
+ * - `status` / `status-response`: the backend asks whether this desktop is linked (`id` correlates).
+ * - `busy`: backend → main, a mirror or bring-back transfer started (`busy: true`) or ended; main keeps the system awake meanwhile.
+ */
 export interface QaapCloudHandoffBridgeMessage {
-    readonly qaapCloudHandoff: 'request' | 'response';
+    readonly qaapCloudHandoff: 'request' | 'response' | 'power' | 'status' | 'status-response' | 'busy';
     readonly id: string;
     readonly request?: QaapCloudHandoffBridgeRequest;
     readonly response?: QaapCloudHandoffBridgeResponse;
+    readonly event?: QaapCloudHandoffPowerEvent;
+    readonly status?: QaapCloudHandoffBridgeStatus;
+    readonly busy?: boolean;
 }
+
+const BRIDGE_MESSAGE_KINDS: readonly string[] = ['request', 'response', 'power', 'status', 'status-response', 'busy'];
 
 export function isQaapCloudHandoffBridgeMessage(value: unknown): value is QaapCloudHandoffBridgeMessage {
     const message = value as Partial<QaapCloudHandoffBridgeMessage> | undefined;
     return !!message && typeof message === 'object'
-        && (message.qaapCloudHandoff === 'request' || message.qaapCloudHandoff === 'response')
+        && typeof message.qaapCloudHandoff === 'string' && BRIDGE_MESSAGE_KINDS.includes(message.qaapCloudHandoff)
         && typeof message.id === 'string';
+}
+
+/**
+ * Global the main process and an in-process backend (`--no-cluster`) share for the main → backend and the cheap
+ * backend → main calls: a registry of power listeners and the status / busy hooks the main process installs.
+ */
+export const QAAP_CLOUD_HANDOFF_IN_PROCESS_CONTROL = '__qaapCloudHandoffControl';
+
+export interface QaapCloudHandoffInProcessControl {
+    readonly powerListeners: Set<(event: QaapCloudHandoffPowerEvent) => void>;
+    status?: () => QaapCloudHandoffBridgeStatus;
+    setBusy?: (busy: boolean) => void;
+}
+
+/** The shared control object (created on first use). */
+export function qaapCloudHandoffInProcessControl(target: Record<string, unknown> = globalThis as unknown as Record<string, unknown>): QaapCloudHandoffInProcessControl {
+    return (target[QAAP_CLOUD_HANDOFF_IN_PROCESS_CONTROL] ??= { powerListeners: new Set() }) as QaapCloudHandoffInProcessControl;
 }
 
 /** Directory name (under the OS temp dir) where request and response bodies cross between the two processes. */
@@ -417,6 +461,14 @@ export const QAAP_CLOUD_HANDOFF_EXCHANGE_DIR_NAME = 'qaap-cloud-handoff';
 // ---------------------------------------------------------------------------------------------------------------
 
 export const QAAP_LOCAL_HANDOFF_API_PATH = '/qaap/api/cloud-handoff';
+/** `GET` → {@link QaapAutoHandoffSettings}; `PUT` `{ enabled }` → {@link QaapAutoHandoffSettings} (`doc/qaap-auto-cloud-handoff.md`). */
+export const QAAP_LOCAL_AUTO_HANDOFF_SETTINGS_PATH = `${QAAP_LOCAL_HANDOFF_API_PATH}/auto-settings`;
+
+/** The desktop's opt-in for moving running tasks to the cloud when the computer sleeps. */
+export interface QaapAutoHandoffSettings {
+    readonly enabled: boolean;
+}
+
 /** `POST` `{ start?: { message } }` → {@link QaapLocalHandoffResult}. */
 export const qaapLocalHandoffMovePath = (conversationId: string): string => `${QAAP_LOCAL_HANDOFF_API_PATH}/conversations/${encodeURIComponent(conversationId)}/move-to-cloud`;
 /** `POST` `{ force?: boolean }` → {@link QaapLocalHandoffResult}. */

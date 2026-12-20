@@ -343,6 +343,8 @@ export class MobileWorkHubPreferencesSheet {
         protected readonly mcpFrontendService?: MCPFrontendService,
         /** Electron main's link service (desktop only); unbound in the browser, where the card never shows. */
         protected readonly cloudLinkService?: MobileWorkHubCloudLinkSectionOptions['service'],
+        /** The automatic-handoff opt-in of the desktop backend (`QaapCloudHandoffService`); desktop only. */
+        protected readonly autoHandoffSettings?: MobileWorkHubCloudLinkSectionOptions['autoHandoff'],
     ) {
         this.resolveWorkHubHost = resolveWorkHubHost;
         this.resolveSettingsSidebar = resolveSettingsSidebar;
@@ -1192,7 +1194,7 @@ export class MobileWorkHubPreferencesSheet {
             panel.append(this.cloudLinkSection.node);
             return;
         }
-        this.cloudLinkSection = new MobileWorkHubCloudLinkSection({ service: this.cloudLinkService });
+        this.cloudLinkSection = new MobileWorkHubCloudLinkSection({ service: this.cloudLinkService, autoHandoff: this.autoHandoffSettings });
         panel.append(this.cloudLinkSection.node);
         void this.cloudLinkSection.show();
     }

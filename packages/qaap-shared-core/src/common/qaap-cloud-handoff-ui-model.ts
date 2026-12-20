@@ -4,7 +4,7 @@
 // *****************************************************************************
 
 import { nls } from '@theia/core/lib/common/nls';
-import type { QaapConversationHandoffLocation } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
+import type { QaapConversationHandoffLocation, QaapHandoffAutoMarker } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
 
 /**
  * Desktop ↔ cloud handoff UI state (`doc/qaap-cloud-handoff.md`, step 4): what the Work Hub shows for one conversation,
@@ -22,11 +22,14 @@ export interface QaapCloudHandoffUiState {
      * is read-only until the desktop moves it back to the cloud.
      */
     readonly returnedToDesktop?: boolean;
+    /** The conversation moved on its own (the computer slept, `doc/qaap-auto-cloud-handoff.md`): it comes back by itself. */
+    readonly auto?: QaapHandoffAutoMarker;
 }
 
 /** The lease of a conversation as the frontend sees it (summary or document). */
 export interface QaapCloudHandoffLeaseView {
     readonly state: QaapConversationHandoffLocation;
+    readonly auto?: QaapHandoffAutoMarker;
 }
 
 export function resolveQaapCloudHandoffUiState(handoff: QaapCloudHandoffLeaseView | undefined,
@@ -34,7 +37,27 @@ export function resolveQaapCloudHandoffUiState(handoff: QaapCloudHandoffLeaseVie
     if (inFlight) {
         return { phase: inFlight, inFlight: true };
     }
-    return { phase: handoff?.state ?? 'local', inFlight: false };
+    return { phase: handoff?.state ?? 'local', inFlight: false, ...(handoff?.auto ? { auto: handoff.auto } : {}) };
+}
+
+/**
+ * The line that says an automatic handoff is under way, or `undefined` for a manual one (and for a conversation that is
+ * back): "Moved to the cloud when this computer slept" while the desktop waits to learn who owns it, "Finishing in the
+ * cloud — comes back automatically" while the cloud works on it.
+ */
+export function describeQaapAutoHandoff(state: QaapCloudHandoffUiState | undefined): string | undefined {
+    if (!state?.auto || state.inFlight) {
+        return undefined;
+    }
+    if (state.phase === 'cloud') {
+        return nls.localize('qaap/handoff/auto/finishing', 'Finishing in the cloud — comes back automatically');
+    }
+    if (state.phase === 'moving') {
+        return state.auto.reason === 'suspend'
+            ? nls.localize('qaap/handoff/auto/slept', 'Moved to the cloud when this computer slept')
+            : nls.localize('qaap/handoff/auto/lost', 'Moved to the cloud when this computer stopped responding');
+    }
+    return undefined;
 }
 
 /**

@@ -22,6 +22,7 @@ import type { QaapCloudHandoffMoveChoice } from './qaap-cloud-handoff-dialogs';
 import {
     canOfferQaapBringBack,
     canOfferQaapMoveToCloud,
+    describeQaapAutoHandoff,
     describeQaapCloudHandoffFailure,
     isQaapCloudHandoffComposerReadOnly,
     resolveQaapCloudHandoffUiState,
@@ -734,6 +735,78 @@ describe('QaapCloudHandoffService', () => {
             service.replies.push(() => PREVIEW, () => ({ ok: true, state: 'cloud', epoch: 1 }));
             expect(await service.moveToCloud(MOVE)).to.equal('moved');
             expect(service.movedNotices).to.deep.equal(['conv-1']);
+        });
+    });
+
+    describe('automatic handoff', () => {
+        const withFetch = async (reply: (url: string, init?: RequestInit) => Response, run: (calls: Array<{ url: string; init?: RequestInit }>) => Promise<void>): Promise<void> => {
+            const original = globalThis.fetch;
+            const calls: Array<{ url: string; init?: RequestInit }> = [];
+            globalThis.fetch = (async (url: string, init?: RequestInit) => { calls.push({ url, init }); return reply(url, init); }) as typeof fetch;
+            try {
+                await run(calls);
+            } finally {
+                globalThis.fetch = original;
+            }
+        };
+
+        it('reads and writes the opt-in on the desktop backend', async () => {
+            const service = await ready(new TestHandoffService({ linked: { login: 'octo', deviceName: 'Mac' } }));
+            await withFetch((_url, init) => new Response(JSON.stringify({ enabled: init?.method === 'PUT' }), { status: 200 }), async calls => {
+                expect(await service.getAutoSettings()).to.deep.equal({ enabled: false });
+                expect(await service.setAutoSettings(true)).to.deep.equal({ enabled: true });
+                expect(calls.map(call => `${call.init?.method} ${call.url}`)).to.deep.equal([
+                    'GET /qaap/api/cloud-handoff/auto-settings', 'PUT /qaap/api/cloud-handoff/auto-settings']);
+                expect(calls[1].init?.body).to.equal('{"enabled":true}');
+                expect(calls[1].init?.credentials).to.equal('include');
+            });
+        });
+
+        it('raises a request error when the backend refuses or is unreachable', async () => {
+            const service = await ready(new TestHandoffService({ linked: { login: 'octo', deviceName: 'Mac' } }));
+            await withFetch(() => new Response(JSON.stringify({ error: 'Forbidden' }), { status: 403 }), async () => {
+                try {
+                    await service.setAutoSettings(true);
+                    expect.fail('expected a refusal');
+                } catch (error) {
+                    expect(error).to.be.instanceOf(QaapCloudHandoffRequestError);
+                    expect((error as QaapCloudHandoffRequestError).code).to.equal('Forbidden');
+                }
+            });
+            await withFetch(() => { throw new Error('offline'); }, async () => {
+                try {
+                    await service.getAutoSettings();
+                    expect.fail('expected an error');
+                } catch (error) {
+                    expect((error as QaapCloudHandoffRequestError).code).to.equal('local_backend_unreachable');
+                }
+            });
+        });
+
+        it('shows a discreet "Updated from Qaaq cloud" toast when a conversation comes back from an automatic handoff, and not for a manual one', async () => {
+            const service = await ready(new TestHandoffService({ linked: { login: 'octo', deviceName: 'Mac' } }));
+            const toasts = (): string => document.querySelector('.theia-mobile-snackbar')?.textContent ?? '';
+            service.stateOf({ id: 'c1', handoff: { state: 'moving', auto: { reason: 'suspend', at: 1 } } });
+            service.stateOf({ id: 'c1', handoff: { state: 'cloud', auto: { reason: 'suspend', at: 1 } } });
+            expect(toasts()).to.not.contain('Updated from Qaaq cloud');
+            service.stateOf({ id: 'c1', handoff: { state: 'local' } });
+            expect(toasts()).to.contain('Updated from Qaaq cloud');
+            document.querySelector('.theia-mobile-snackbar')?.remove();
+            // Seen again as local: no second toast. A manual round trip never toasts.
+            service.stateOf({ id: 'c1', handoff: { state: 'local' } });
+            service.stateOf({ id: 'c2', handoff: { state: 'cloud' } });
+            service.stateOf({ id: 'c2', handoff: { state: 'local' } });
+            expect(document.querySelector('.theia-mobile-snackbar')).to.equal(null);
+        });
+
+        it('describes the automatic handoff lines from the lease', () => {
+            expect(describeQaapAutoHandoff(resolveQaapCloudHandoffUiState({ state: 'moving', auto: { reason: 'suspend', at: 1 } }, undefined)))
+                .to.equal('Moved to the cloud when this computer slept');
+            expect(describeQaapAutoHandoff(resolveQaapCloudHandoffUiState({ state: 'cloud', auto: { reason: 'heartbeat_lost', at: 1 } }, undefined)))
+                .to.equal('Finishing in the cloud — comes back automatically');
+            expect(describeQaapAutoHandoff(resolveQaapCloudHandoffUiState({ state: 'cloud' }, undefined))).to.equal(undefined);
+            expect(describeQaapAutoHandoff(resolveQaapCloudHandoffUiState({ state: 'moving', auto: { reason: 'suspend', at: 1 } }, 'moving'))).to.equal(undefined);
+            expect(describeQaapAutoHandoff(undefined)).to.equal(undefined);
         });
     });
 });

@@ -230,6 +230,57 @@ describe('Automatic cloud handoff: mirror, heartbeat, activate and sweep (cloud 
             expect(git(repos.cloud, 'rev-parse', 'refs/qaap/handoff/conv-123/in')).to.equal(header.manifest.snapshotSha);
         });
 
+        it('accepts a mirror that was never armed, but not one the desktop explicitly disarmed (a late activate cannot take it)', async () => {
+            await mirror();
+            service.heartbeat(ALICE, 'conv-123', { epoch: 0, armed: true, ttlMs: 60_000 });
+            service.heartbeat(ALICE, 'conv-123', { epoch: 0, armed: false });
+            expect(store.get('conv-123')!.handoff!.disarmedAt).to.equal(T0);
+            await expectCode(service.activate(ALICE, 'conv-123', { clientRequestId: 'activate-0001', epoch: 0 }), 'stale_epoch');
+            expect(isQaapHandoffMirror(store.get('conv-123')!.handoff)).to.equal(true);
+            // Arming again (a new turn) clears the explicit disarm.
+            service.heartbeat(ALICE, 'conv-123', { epoch: 0, armed: true, ttlMs: 60_000 });
+            expect(store.get('conv-123')!.handoff).to.not.have.property('disarmedAt');
+            // A re-mirror keeps the disarm.
+            service.heartbeat(ALICE, 'conv-123', { epoch: 0, armed: false });
+            const again = await mirrorHeader('conv-123', 0, 'mirror-0002');
+            await service.mirrorConversation(ALICE, again.header, again.bundle);
+            expect(store.get('conv-123')!.handoff!.disarmedAt).to.equal(T0);
+        });
+
+        it('never promotes after the desktop got an OK for its disarm, even when the disarm lands mid-promotion', async () => {
+            await mirror();
+            service.heartbeat(ALICE, 'conv-123', { epoch: 0, armed: true, ttlMs: 30_000 });
+            clock = T0 + 31_000;
+            const raw = service as unknown as { createHandoffWorktree: (...args: unknown[]) => Promise<unknown> };
+            const original = raw.createHandoffWorktree.bind(service);
+            let disarmed: unknown;
+            raw.createHandoffWorktree = async (...args: unknown[]) => {
+                const created = await original(...args);
+                // The desktop woke up and disarmed while the cloud was still materializing the worktree.
+                disarmed = service.heartbeat(ALICE, 'conv-123', { epoch: 0, armed: false });
+                return created;
+            };
+            expect(await service.sweepArmedMirrors(clock)).to.deep.equal([]);
+            expect(disarmed).to.include({ state: 'local', mirror: true });
+            const stored = store.get('conv-123')!;
+            expect(isQaapHandoffMirror(stored.handoff)).to.equal(true);
+            expect(stored.handoff).to.not.have.property('armedUntil');
+            expect(store.posted).to.deep.equal([]);
+            expect(pushes).to.deep.equal([]);
+            // The worktree that was being made is gone again, and later sweeps leave the disarmed mirror alone.
+            expect(fs.readdirSync(repos.root).filter(name => name.includes('-wt'))).to.deep.equal([]);
+            expect(await service.sweepArmedMirrors(clock + 60_000)).to.deep.equal([]);
+        });
+
+        it('promotes when the disarm lands only after the promotion committed: the desktop then hears stale_epoch', async () => {
+            await mirror();
+            service.heartbeat(ALICE, 'conv-123', { epoch: 0, armed: true, ttlMs: 30_000 });
+            clock = T0 + 31_000;
+            expect(await service.sweepArmedMirrors(clock)).to.deep.equal(['conv-123']);
+            await expectCode(() => service.heartbeat(ALICE, 'conv-123', { epoch: 0, armed: false }), 'stale_epoch');
+            expect(store.get('conv-123')!.handoff).to.include({ state: 'cloud', epoch: 1 });
+        });
+
         it('accepts a disarmed mirror at the same epoch', async () => {
             await mirror();
             const result = await service.activate(ALICE, 'conv-123', { clientRequestId: 'activate-0001', epoch: 0 });
@@ -278,6 +329,30 @@ describe('Automatic cloud handoff: mirror, heartbeat, activate and sweep (cloud 
             expect(failed).to.equal(true);
             expect(isQaapHandoffMirror(store.get('conv-123')!.handoff)).to.equal(true);
             expect(store.posted).to.deep.equal([]);
+        });
+    });
+
+    describe('stale mirrors', () => {
+        it('drops unarmed mirrors with no heartbeat or snapshot for 7 days, and never an armed or fresh one', async () => {
+            const day = 24 * 60 * 60 * 1000;
+            await mirror('conv-old', 0, 'mirror-o001');
+            await mirror('conv-fresh', 0, 'mirror-f001');
+            await mirror('conv-armed', 0, 'mirror-a001');
+            service.heartbeat(ALICE, 'conv-armed', { epoch: 0, armed: true, ttlMs: 120_000 });
+            service.heartbeat(ALICE, 'conv-old', { epoch: 0, armed: true, ttlMs: 30_000 });
+            service.heartbeat(ALICE, 'conv-old', { epoch: 0, armed: false });
+            clock = T0 + 6 * day;
+            await mirror('conv-fresh', 0, 'mirror-f002');
+            expect(await service.sweepStaleMirrors(T0 + 6 * day)).to.deep.equal([]);
+            clock = T0 + 8 * day;
+            expect(await service.sweepStaleMirrors(clock)).to.deep.equal(['conv-old']);
+            expect(store.get('conv-old')).to.equal(undefined);
+            expect(() => git(repos.cloud, 'rev-parse', '--verify', 'refs/qaap/handoff/conv-old/mirror')).to.throw();
+            expect(store.get('conv-fresh')).to.not.equal(undefined);
+            expect(store.get('conv-armed')).to.not.equal(undefined);
+            // A conversation the cloud owns is never touched here.
+            store.updateHandoffConversation('conv-fresh', conv => ({ ...conv, handoff: { state: 'cloud', epoch: 1, mirrorAt: undefined } }));
+            expect(await service.sweepStaleMirrors(T0 + 30 * day)).to.deep.equal([]);
         });
     });
 

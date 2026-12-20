@@ -33,6 +33,7 @@ describe('QaapLocalHandoffEndpoint (desktop routes for the window)', () => {
     let calls: string[];
     let endpointFields: Record<string, unknown>;
     let previewError: Error | undefined;
+    let autoEnabled = false;
 
     beforeEach(async () => {
         saved = Object.fromEntries(ENV_KEYS.map(key => [key, process.env[key]]));
@@ -59,6 +60,11 @@ describe('QaapLocalHandoffEndpoint (desktop routes for the window)', () => {
                 return { ok: true, repoIdentity: 'github:octo/repo', changedFiles: 2, unpushedCommits: 0, bytes: 10, excluded: ['.env'], skipped: [] };
             },
         };
+        endpoint.autoHandoff = {
+            getSettings: () => ({ enabled: autoEnabled }),
+            setSettings: async (settings: { enabled: boolean }) => { calls.push(`auto-settings:${settings.enabled}`); autoEnabled = settings.enabled; return { enabled: autoEnabled }; },
+        };
+        autoEnabled = false;
         endpointFields = endpoint;
         endpoint.requestValidator = { allowRequest: (req: http.IncomingMessage) => req.headers.cookie === 'electron-token=valid' };
         const app = express();
@@ -138,5 +144,41 @@ describe('QaapLocalHandoffEndpoint (desktop routes for the window)', () => {
         const refused = await request(port, { method: 'POST', path: previewPath, body: '{}', headers: trusted({ 'content-type': 'application/json' }) });
         expect(refused.status).to.equal(422);
         expect(JSON.parse(refused.body)).to.deep.equal({ ok: false, error: 'secrets_in_unpushed_commits', message: 'secret files', paths: ['.env', 'id_rsa'] });
+    });
+
+    describe('auto-settings (automatic handoff opt-in)', () => {
+        const settingsPath = '/qaap/api/cloud-handoff/auto-settings';
+
+        it('reads and writes the opt-in for the window only, as JSON only', async () => {
+            const headers = trusted({ 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' });
+            const read = await request(port, { path: settingsPath, headers });
+            expect([read.status, JSON.parse(read.body)]).to.deep.equal([200, { enabled: false }]);
+            const written = await request(port, { method: 'PUT', path: settingsPath, body: '{"enabled":true}', headers });
+            expect([written.status, JSON.parse(written.body)]).to.deep.equal([200, { enabled: true }]);
+            expect(JSON.parse((await request(port, { path: settingsPath, headers })).body)).to.deep.equal({ enabled: true });
+            expect(calls).to.deep.equal(['auto-settings:true']);
+            const notBoolean = await request(port, { method: 'PUT', path: settingsPath, body: '{"enabled":"yes"}', headers });
+            const form = await request(port, { method: 'PUT', path: settingsPath, body: 'enabled=true', headers: trusted({ 'content-type': 'application/x-www-form-urlencoded' }) });
+            expect([notBoolean.status, form.status]).to.deep.equal([400, 400]);
+            expect(calls).to.deep.equal(['auto-settings:true']);
+        });
+
+        it('refuses a missing cookie, a foreign Host and another site, and 404s off the desktop or with the flag off', async () => {
+            const json = { 'content-type': 'application/json' };
+            const noCookie = await request(port, { method: 'PUT', path: settingsPath, body: '{"enabled":true}', headers: { host: `localhost:${port}`, ...json } });
+            const wrongCookie = await request(port, { path: settingsPath, headers: { cookie: 'electron-token=forged', host: `localhost:${port}` } });
+            const rebinding = await request(port, { method: 'PUT', path: settingsPath, body: '{"enabled":true}', headers: trusted({ host: `evil.example:${port}`, ...json }) });
+            const crossSite = await request(port, { method: 'PUT', path: settingsPath, body: '{"enabled":true}', headers: trusted({ ...json, 'sec-fetch-site': 'cross-site' }) });
+            expect([noCookie.status, wrongCookie.status, rebinding.status, crossSite.status]).to.deep.equal([403, 403, 403, 403]);
+            expect(calls).to.deep.equal([]);
+            endpointFields.requestValidator = undefined;
+            expect((await request(port, { path: settingsPath, headers: trusted() })).status).to.equal(403);
+            process.env.QAAP_DESKTOP = '0';
+            expect((await request(port, { path: settingsPath, headers: trusted() })).status).to.equal(404);
+            process.env.QAAP_DESKTOP = '1';
+            process.env.QAAP_CLOUD_HANDOFF = '0';
+            expect((await request(port, { method: 'PUT', path: settingsPath, body: '{"enabled":true}', headers: trusted(json) })).status).to.equal(404);
+            expect(calls).to.deep.equal([]);
+        });
     });
 });

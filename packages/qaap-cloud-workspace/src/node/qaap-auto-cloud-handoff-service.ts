@@ -1,0 +1,732 @@
+// *****************************************************************************
+// Copyright (C) 2026 Theia contributors and Qaap product fork.
+// SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+// *****************************************************************************
+
+import { inject, injectable } from '@theia/core/shared/inversify';
+import { nls } from '@theia/core/lib/common/nls';
+import { BackendApplicationContribution } from '@theia/core/lib/node';
+import { isQaapDesktopRuntime } from '@theia/qaap-adapters/lib/common/qaap-desktop-runtime';
+import { isQaapTenantBackendMode } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
+import { isQaapCloudHandoffEnabled } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
+import {
+    QAAP_HANDOFF_DEFAULT_ARMED_TTL_MS,
+    type QaapAutoHandoffSettings,
+    type QaapCloudHandoffPowerEvent,
+    type QaapConversationHandoffState,
+    type QaapHandoffAutoMarker,
+    type QaapHandoffErrorCode,
+} from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
+import { QaapHandoffError, qaapLocalHandoffGit } from '@theia/qaap-shared-core/lib/node/qaap-handoff-snapshot';
+import type { QaapAgentConversation } from '../common/qaap-agent-conversation';
+import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
+import { QaapAutoCloudHandoffSettingsStore } from './qaap-auto-cloud-handoff-settings-store';
+import { QaapCloudHandoffDesktopClient } from './qaap-cloud-handoff-desktop-client';
+import { QaapCloudHandoffTransport } from './qaap-cloud-handoff-transport';
+import { appendHandoffNotice } from './qaap-handoff-conversation-service';
+
+/** Housekeeping tick: arms new running conversations, heartbeats, re-mirrors, starts reconcilers. */
+export const QAAP_AUTO_HANDOFF_TICK_MS = 5_000;
+/** The lease the desktop asks for with every armed heartbeat. */
+export const QAAP_AUTO_HANDOFF_TTL_MS = QAAP_HANDOFF_DEFAULT_ARMED_TTL_MS;
+export const QAAP_AUTO_HANDOFF_HEARTBEAT_MS = 15_000;
+/** The desktop stops its own turn this long before the cloud may take the lease. */
+export const QAAP_AUTO_HANDOFF_FENCE_MARGIN_MS = 15_000;
+/** At most one re-mirror per conversation in this time. */
+export const QAAP_AUTO_HANDOFF_REMIRROR_MS = 20_000;
+/** Duplicate OS wake events (`resume` then `unlock-screen`) inside this window count once. */
+export const QAAP_AUTO_HANDOFF_WAKE_COOLDOWN_MS = 3_000;
+/** Reconcile polling: 1, 2, 4, 8, 15 s, then every 15 s while awake. */
+export const QAAP_AUTO_HANDOFF_BACKOFF_MS: readonly number[] = [1_000, 2_000, 4_000, 8_000, 15_000];
+/** While the cloud still runs the continuation turn. */
+export const QAAP_AUTO_HANDOFF_BUSY_POLL_MS = 8_000;
+/** After a failed attempt to arm a conversation (transient failure) the next one waits this long, growing to the cap. */
+const ARM_RETRY_MS = 15_000;
+const ARM_RETRY_MAX_MS = 120_000;
+/** A failed bring-back is retried this often, at most {@link MAX_BRING_BACK_FAILURES} times, then left to the manual button. */
+const BRING_BACK_RETRY_MS = 30_000;
+const MAX_BRING_BACK_FAILURES = 5;
+/** An unconfirmable disarm (offline) is retried for this long. */
+const DISARM_GIVE_UP_MS = 10 * 60_000;
+/** The cached "is this desktop linked" answer. */
+const LINK_STATUS_TTL_MS = 30_000;
+
+/** The message that resumes a turn locally after the cloud confirmed it never promoted (the turn was cancelled at suspend). */
+const LOCAL_RESUME_MESSAGE = 'This computer went to sleep and your turn was interrupted. Check the working tree (git status and git diff), then continue and finish the task you were working on.';
+
+/** Failures that will not go away by waiting: the conversation is left alone until its repository state changes. */
+const INELIGIBLE_CODES: ReadonlySet<QaapHandoffErrorCode> = new Set<QaapHandoffErrorCode>([
+    'no_remote_base', 'no_remote', 'not_github_remote', 'secrets_in_unpushed_commits', 'bundle_too_large', 'bundle_invalid',
+    'snapshot_failed', 'repository_unavailable', 'conflict', 'cloud_sign_in_required',
+]);
+
+interface ArmedConversation {
+    readonly id: string;
+    readonly epoch: number;
+    /** Wall-clock time of the last heartbeat the cloud answered (also set when armed). */
+    lastHeartbeatOkAt: number;
+    lastHeartbeatAt: number;
+    lastMirrorAt: number;
+    lastSnapshotSha: string;
+    lastMessageCount: number;
+    heartbeating: boolean;
+    mirroring: boolean;
+    disarming: boolean;
+    disarmStartedAt?: number;
+}
+
+interface Reconciler {
+    readonly id: string;
+    attempt: number;
+    bringBackFailures: number;
+    timer?: unknown;
+    running: boolean;
+    reported: boolean;
+}
+
+/**
+ * The automatic handoff of the desktop (`doc/qaap-auto-cloud-handoff.md`), desktop runtime only and only when the user
+ * turned it on: while a local turn runs it keeps a mirror of the conversation in the cloud and a heartbeat that arms the
+ * cloud to take over, cancels its own turn before the cloud could (self-fencing), moves the conversation when the
+ * computer sleeps, and on wake brings it back (or resumes it locally once the cloud confirmed it never took it).
+ *
+ * Every timer and the clock are overridable ({@link now}, {@link scheduleInterval}, {@link scheduleTimeout}) so specs
+ * drive the whole thing by hand; {@link tick} runs one housekeeping pass.
+ */
+@injectable()
+export class QaapAutoCloudHandoffService implements BackendApplicationContribution {
+
+    @inject(QaapAgentConversationStore)
+    protected readonly store: QaapAgentConversationStore;
+
+    @inject(QaapCloudHandoffDesktopClient)
+    protected readonly client: QaapCloudHandoffDesktopClient;
+
+    @inject(QaapCloudHandoffTransport)
+    protected readonly transport: QaapCloudHandoffTransport;
+
+    @inject(QaapAutoCloudHandoffSettingsStore)
+    protected readonly settingsStore: QaapAutoCloudHandoffSettingsStore;
+
+    protected readonly armed = new Map<string, ArmedConversation>();
+    protected readonly arming = new Set<string>();
+    protected readonly nextArmAttemptAt = new Map<string, number>();
+    protected readonly armFailures = new Map<string, number>();
+    protected readonly reconcilers = new Map<string, Reconciler>();
+    /** Conversations whose automatic bring-back kept failing: left to the manual button until the next wake. */
+    protected readonly gaveUp = new Set<string>();
+    /** `${cwd}\0${HEAD}` → why the conversation cannot move; the user hears it once. */
+    protected readonly ineligible = new Map<string, string>();
+    protected suspended = false;
+    protected lastWakeAt = 0;
+    protected busyCount = 0;
+    protected enabledCache: boolean | undefined;
+    protected linkedCache: { readonly at: number; readonly linked: boolean } | undefined;
+    protected tickTimer: unknown;
+    protected readonly disposables: Array<() => void> = [];
+
+    // -----------------------------------------------------------------------------------------------------------
+    // Seams
+    // -----------------------------------------------------------------------------------------------------------
+
+    protected now(): number {
+        return Date.now();
+    }
+
+    protected scheduleInterval(job: () => void, intervalMs: number): unknown {
+        const timer = setInterval(job, intervalMs);
+        timer.unref?.();
+        return timer;
+    }
+
+    protected cancelInterval(timer: unknown): void {
+        clearInterval(timer as ReturnType<typeof setInterval>);
+    }
+
+    protected scheduleTimeout(job: () => void, delayMs: number): unknown {
+        const timer = setTimeout(job, delayMs);
+        timer.unref?.();
+        return timer;
+    }
+
+    protected cancelTimeout(timer: unknown): void {
+        clearTimeout(timer as ReturnType<typeof setTimeout>);
+    }
+
+    /** `HEAD` of a working tree (the eligibility cache key); `undefined` when it cannot be read. */
+    protected async headOf(cwd: string): Promise<string | undefined> {
+        try {
+            const result = await qaapLocalHandoffGit(cwd, ['rev-parse', '--verify', 'HEAD']);
+            const head = result.stdout.trim();
+            return result.status === 0 && head ? head : undefined;
+        } catch {
+            return undefined;
+        }
+    }
+
+    protected isServed(env: NodeJS.ProcessEnv = process.env): boolean {
+        return isQaapCloudHandoffEnabled(env) && isQaapDesktopRuntime(env) && !isQaapTenantBackendMode(env);
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // Lifecycle and settings
+    // -----------------------------------------------------------------------------------------------------------
+
+    onStart(): void {
+        if (this.isServed()) {
+            this.start();
+        }
+    }
+
+    onStop(): void {
+        this.stop();
+    }
+
+    /** Starts the observers and the housekeeping timer. Idempotent. */
+    start(): void {
+        if (this.tickTimer) {
+            return;
+        }
+        const changes = this.store.onDidChange(event => {
+            if ((event.type === 'created' || event.type === 'updated') && event.conversation.status === 'streaming') {
+                void this.considerArming(event.conversation.id);
+            }
+        });
+        this.disposables.push(() => changes.dispose());
+        const settles = this.store.onDidSettleTurn(settlement => {
+            const armed = this.armed.get(settlement.conversationId);
+            if (armed) {
+                void this.maintain(armed, this.now());
+            }
+        });
+        this.disposables.push(() => settles.dispose());
+        const unsubscribe = this.transport.onPower?.(event => this.onPower(event));
+        if (unsubscribe) {
+            this.disposables.push(unsubscribe);
+        }
+        this.tickTimer = this.scheduleInterval(() => { void this.tick(); }, QAAP_AUTO_HANDOFF_TICK_MS);
+        void this.tick();
+    }
+
+    stop(): void {
+        if (this.tickTimer) {
+            this.cancelInterval(this.tickTimer);
+            this.tickTimer = undefined;
+        }
+        for (const dispose of this.disposables.splice(0)) {
+            dispose();
+        }
+        for (const reconciler of this.reconcilers.values()) {
+            this.clearReconcilerTimer(reconciler);
+        }
+        this.reconcilers.clear();
+    }
+
+    getSettings(): QaapAutoHandoffSettings {
+        this.enabledCache ??= this.settingsStore.get().enabled;
+        return { enabled: this.enabledCache };
+    }
+
+    /** Persists the opt-in. Turning it off disarms every mirror (the cloud then never takes anything over). */
+    async setSettings(settings: QaapAutoHandoffSettings): Promise<QaapAutoHandoffSettings> {
+        const saved = this.settingsStore.set(settings);
+        this.enabledCache = saved.enabled;
+        if (!saved.enabled) {
+            await Promise.all([...this.armed.values()].map(armed => this.disarm(armed)));
+        } else {
+            void this.tick();
+        }
+        return saved;
+    }
+
+    protected isEnabled(): boolean {
+        return this.isServed() && this.getSettings().enabled;
+    }
+
+    protected async isLinked(): Promise<boolean> {
+        const now = this.now();
+        if (this.linkedCache && now - this.linkedCache.at < LINK_STATUS_TTL_MS) {
+            return this.linkedCache.linked;
+        }
+        // Without a status question (no main process) the transfers themselves fail with `not_linked`.
+        const linked = this.transport.status ? (await this.transport.status().catch(() => ({ linked: false }))).linked : true;
+        this.linkedCache = { at: now, linked };
+        return linked;
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // Housekeeping
+    // -----------------------------------------------------------------------------------------------------------
+
+    /**
+     * One pass: arms conversations whose turn is running, heartbeats / re-mirrors / disarms the armed ones and starts the
+     * reconcilers of conversations that moved automatically. Long transfers run in the background and never hold up a
+     * heartbeat; the returned promise settles when everything this pass started has.
+     */
+    async tick(): Promise<void> {
+        const now = this.now();
+        const ops: Array<Promise<unknown>> = [];
+        if (!this.suspended && this.isServed()) {
+            if (this.isEnabled()) {
+                for (const conv of [...this.store.conversations.values()]) {
+                    if (conv.status === 'streaming' && !this.armed.has(conv.id)) {
+                        ops.push(this.considerArming(conv.id));
+                    }
+                }
+            } else if (this.armed.size > 0) {
+                ops.push(...[...this.armed.values()].map(armed => this.disarm(armed)));
+            }
+            for (const armed of [...this.armed.values()]) {
+                ops.push(this.maintain(armed, now));
+            }
+            this.ensureReconcilers();
+        }
+        await Promise.allSettled(ops);
+    }
+
+    protected isTurnRunning(conv: QaapAgentConversation): boolean {
+        return conv.status === 'streaming' || this.store.getActiveTaskIdsForConversation(conv.id).length > 0;
+    }
+
+    /** A conversation the automatic handoff may arm: its lease is the desktop's and nothing is moving. */
+    protected isArmable(conv: QaapAgentConversation): boolean {
+        return conv.status === 'streaming' && (!conv.handoff || (conv.handoff.state === 'local' && !conv.handoff.auto));
+    }
+
+    protected busy(delta: 1 | -1): void {
+        const before = this.busyCount;
+        this.busyCount = Math.max(0, this.busyCount + delta);
+        if ((before === 0) !== (this.busyCount === 0)) {
+            this.transport.reportBusy?.(this.busyCount > 0);
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // Arming: mirror, then heartbeat
+    // -----------------------------------------------------------------------------------------------------------
+
+    protected async considerArming(id: string): Promise<void> {
+        const now = this.now();
+        if (this.suspended || !this.isEnabled() || this.armed.has(id) || this.arming.has(id) || (this.nextArmAttemptAt.get(id) ?? 0) > now) {
+            return;
+        }
+        const conv = this.store.get(id);
+        if (!conv || !this.isArmable(conv)) {
+            return;
+        }
+        this.arming.add(id);
+        this.busy(1);
+        // Set first: update events arrive many times a second, and each pass costs a git call.
+        this.nextArmAttemptAt.set(id, now + ARM_RETRY_MS);
+        try {
+            if (!await this.isLinked()) {
+                this.nextArmAttemptAt.set(id, now + LINK_STATUS_TTL_MS);
+                return;
+            }
+            const head = await this.headOf(conv.cwd);
+            const key = `${conv.cwd}\u0000${head ?? ''}`;
+            if (this.ineligible.has(key)) {
+                return;
+            }
+            let result: Awaited<ReturnType<QaapCloudHandoffDesktopClient['mirror']>>;
+            try {
+                result = await this.client.mirror(id);
+                await this.client.heartbeat(id, { epoch: result.epoch, armed: true, ttlMs: QAAP_AUTO_HANDOFF_TTL_MS });
+            } catch (error) {
+                this.onArmFailure(conv, key, error);
+                return;
+            }
+            this.armFailures.delete(id);
+            this.nextArmAttemptAt.delete(id);
+            const at = this.now();
+            if (this.suspended || !this.store.get(id)) {
+                // The computer went to sleep while the mirror was uploading: nothing is armed; a later pass starts again.
+                return;
+            }
+            this.armed.set(id, {
+                id, epoch: result.epoch, lastHeartbeatOkAt: at, lastHeartbeatAt: at, lastMirrorAt: at,
+                lastSnapshotSha: result.snapshotSha, lastMessageCount: result.messageCount,
+                heartbeating: false, mirroring: false, disarming: false,
+            });
+        } finally {
+            this.arming.delete(id);
+            this.busy(-1);
+        }
+    }
+
+    protected onArmFailure(conv: QaapAgentConversation, key: string, error: unknown): void {
+        const code = error instanceof QaapHandoffError ? error.code : undefined;
+        const message = error instanceof Error ? error.message : String(error);
+        if (code && INELIGIBLE_CODES.has(code)) {
+            this.ineligible.set(key, message);
+            this.reportOnce(conv, message);
+            return;
+        }
+        const failures = (this.armFailures.get(conv.id) ?? 0) + 1;
+        this.armFailures.set(conv.id, failures);
+        // Transient (offline, rate limited, not linked, a stale epoch): back off, no tight loop.
+        this.nextArmAttemptAt.set(conv.id, this.now() + Math.min(ARM_RETRY_MAX_MS, ARM_RETRY_MS * 2 ** (failures - 1)));
+        if (code === 'not_linked') {
+            this.linkedCache = undefined;
+        }
+    }
+
+    /** Says once, as a quiet row in the transcript, why this conversation is not covered by the automatic handoff. */
+    protected reportOnce(conv: QaapAgentConversation, reason: string): void {
+        const text = nls.localize('theia/qaap/handoff/autoNotCovered', 'Automatic cloud handoff is off for this task: {0}', reason);
+        this.store.updateHandoffConversation(conv.id, current => ({ ...current, messages: appendHandoffNotice(current.messages, text, this.now(), 'moved') }));
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // Armed conversations
+    // -----------------------------------------------------------------------------------------------------------
+
+    protected fenceAfterMs(): number {
+        return QAAP_AUTO_HANDOFF_TTL_MS - QAAP_AUTO_HANDOFF_FENCE_MARGIN_MS;
+    }
+
+    protected async maintain(armed: ArmedConversation, now: number): Promise<void> {
+        if (!this.armed.has(armed.id) || this.suspended) {
+            return;
+        }
+        const conv = this.store.get(armed.id);
+        if (!conv || (conv.handoff && conv.handoff.state !== 'local')) {
+            this.armed.delete(armed.id);
+            return;
+        }
+        if (!this.isTurnRunning(conv)) {
+            await this.disarm(armed);
+            return;
+        }
+        if (now - armed.lastHeartbeatOkAt >= this.fenceAfterMs()) {
+            this.fence(armed, 'heartbeat_lost');
+            return;
+        }
+        const ops: Array<Promise<void>> = [];
+        if (now - armed.lastHeartbeatAt >= QAAP_AUTO_HANDOFF_HEARTBEAT_MS && !armed.heartbeating) {
+            ops.push(this.heartbeat(armed));
+        }
+        if (now - armed.lastMirrorAt >= QAAP_AUTO_HANDOFF_REMIRROR_MS && !armed.mirroring) {
+            ops.push(this.remirror(armed));
+        }
+        await Promise.all(ops);
+    }
+
+    protected async heartbeat(armed: ArmedConversation): Promise<void> {
+        armed.heartbeating = true;
+        armed.lastHeartbeatAt = this.now();
+        try {
+            await this.client.heartbeat(armed.id, { epoch: armed.epoch, armed: true, ttlMs: QAAP_AUTO_HANDOFF_TTL_MS });
+            armed.lastHeartbeatOkAt = this.now();
+        } catch (error) {
+            if (this.isLeaseLost(error)) {
+                // The cloud holds the lease at a newer epoch (it took over while this computer was unreachable).
+                this.fence(armed, 'heartbeat_lost');
+            }
+            // Any other failure: the next heartbeat tries again; the fence below catches a lease that is running out.
+        } finally {
+            armed.heartbeating = false;
+        }
+    }
+
+    protected async remirror(armed: ArmedConversation): Promise<void> {
+        armed.mirroring = true;
+        armed.lastMirrorAt = this.now();
+        this.busy(1);
+        try {
+            const result = await this.client.mirror(armed.id, { snapshotSha: armed.lastSnapshotSha, messageCount: armed.lastMessageCount });
+            armed.lastSnapshotSha = result.snapshotSha;
+            armed.lastMessageCount = result.messageCount;
+            armed.lastMirrorAt = this.now();
+        } catch (error) {
+            if (this.isLeaseLost(error)) {
+                this.fence(armed, 'heartbeat_lost');
+            }
+        } finally {
+            armed.mirroring = false;
+            this.busy(-1);
+        }
+    }
+
+    protected isLeaseLost(error: unknown): boolean {
+        return error instanceof QaapHandoffError && (error.code === 'stale_epoch' || error.code === 'already_in_cloud');
+    }
+
+    /** The turn settled (or the opt-in went off): tell the cloud never to take this mirror. Retried until confirmed. */
+    protected async disarm(armed: ArmedConversation): Promise<void> {
+        if (armed.disarming) {
+            return;
+        }
+        armed.disarming = true;
+        armed.disarmStartedAt ??= this.now();
+        try {
+            await this.client.heartbeat(armed.id, { epoch: armed.epoch, armed: false });
+            this.armed.delete(armed.id);
+        } catch (error) {
+            if (this.isLeaseLost(error)) {
+                // The cloud took it before the disarm could land: settle it like any other automatic move.
+                this.fence(armed, 'heartbeat_lost');
+            } else if (this.now() - armed.disarmStartedAt >= DISARM_GIVE_UP_MS) {
+                this.armed.delete(armed.id);
+            }
+        } finally {
+            armed.disarming = false;
+        }
+    }
+
+    /**
+     * Self-fencing and suspend share this: stop the local turn so nothing changes the tree afterwards, and park the
+     * conversation as moving automatically (the composer is read-only) until {@link reconcile} knows who owns it.
+     */
+    protected fence(armed: ArmedConversation, reason: QaapHandoffAutoMarker['reason']): void {
+        this.armed.delete(armed.id);
+        const conv = this.store.get(armed.id);
+        if (!conv) {
+            return;
+        }
+        try {
+            this.store.cancel(armed.id);
+        } catch (error) {
+            console.warn('[qaap-auto-handoff] could not cancel the local turn', error instanceof Error ? error.message : String(error));
+        }
+        const at = this.now();
+        this.store.updateHandoffConversation(armed.id, current => ({
+            ...current,
+            handoff: { ...(current.handoff ?? {}), state: 'moving', epoch: armed.epoch, auto: { reason, at }, transitStartedAt: at },
+        }));
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // Power
+    // -----------------------------------------------------------------------------------------------------------
+
+    onPower(event: QaapCloudHandoffPowerEvent): void {
+        if (!this.isServed()) {
+            return;
+        }
+        if (event === 'suspend') {
+            this.onSuspend();
+        } else if (event === 'resume' || event === 'unlock-screen') {
+            this.onWake();
+        }
+    }
+
+    /**
+     * Lid closed: nothing may change the tree from here on. Every armed conversation is cancelled, parked as moving with
+     * `auto: suspend`, and the cloud is told to promote its mirror right now, without waiting for an answer (the network
+     * may already be gone: the lease expiring does the same).
+     */
+    protected onSuspend(): void {
+        this.suspended = true;
+        for (const reconciler of this.reconcilers.values()) {
+            this.clearReconcilerTimer(reconciler);
+        }
+        this.reconcilers.clear();
+        for (const armed of [...this.armed.values()]) {
+            this.fence(armed, 'suspend');
+            void this.client.activate(armed.id, armed.epoch).catch(() => undefined);
+        }
+    }
+
+    protected onWake(): void {
+        const now = this.now();
+        // `resume` and `unlock-screen` often arrive together: the second one is a duplicate. A wake after a suspend never is.
+        if (!this.suspended && now - this.lastWakeAt < QAAP_AUTO_HANDOFF_WAKE_COOLDOWN_MS) {
+            return;
+        }
+        this.lastWakeAt = now;
+        this.gaveUp.clear();
+        this.suspended = false;
+        this.linkedCache = undefined;
+        // Timers froze while asleep: judge the heartbeats by the wall clock before anything else.
+        for (const armed of [...this.armed.values()]) {
+            if (now - armed.lastHeartbeatOkAt >= this.fenceAfterMs()) {
+                this.fence(armed, 'heartbeat_lost');
+            }
+        }
+        this.ensureReconcilers(true);
+        void this.tick();
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // Reconciliation after wake
+    // -----------------------------------------------------------------------------------------------------------
+
+    protected needsReconcile(conv: QaapAgentConversation): boolean {
+        return !!conv.handoff?.auto && (conv.handoff.state === 'moving' || conv.handoff.state === 'cloud');
+    }
+
+    protected ensureReconcilers(reset = false): void {
+        for (const conv of this.store.conversations.values()) {
+            if (!this.needsReconcile(conv) || (this.gaveUp.has(conv.id) && !reset)) {
+                continue;
+            }
+            const existing = this.reconcilers.get(conv.id);
+            if (existing && reset) {
+                this.clearReconcilerTimer(existing);
+                existing.attempt = 0;
+                this.scheduleReconcile(existing, 0);
+            } else if (!existing) {
+                const reconciler: Reconciler = { id: conv.id, attempt: 0, bringBackFailures: 0, running: false, reported: false };
+                this.reconcilers.set(conv.id, reconciler);
+                this.scheduleReconcile(reconciler, 0);
+            }
+        }
+    }
+
+    protected scheduleReconcile(reconciler: Reconciler, delayMs: number): void {
+        this.clearReconcilerTimer(reconciler);
+        reconciler.timer = this.scheduleTimeout(() => {
+            reconciler.timer = undefined;
+            void this.reconcile(reconciler.id);
+        }, delayMs);
+    }
+
+    protected clearReconcilerTimer(reconciler: Reconciler): void {
+        if (reconciler.timer !== undefined) {
+            this.cancelTimeout(reconciler.timer);
+            reconciler.timer = undefined;
+        }
+    }
+
+    protected finishReconcile(reconciler: Reconciler): void {
+        this.clearReconcilerTimer(reconciler);
+        this.reconcilers.delete(reconciler.id);
+    }
+
+    protected retryLater(reconciler: Reconciler): void {
+        const delay = QAAP_AUTO_HANDOFF_BACKOFF_MS[Math.min(reconciler.attempt, QAAP_AUTO_HANDOFF_BACKOFF_MS.length - 1)];
+        reconciler.attempt++;
+        this.scheduleReconcile(reconciler, delay);
+    }
+
+    /**
+     * Settles who owns an automatically moved conversation, per the cloud's lease (`doc/qaap-auto-cloud-handoff.md`):
+     * - cloud, idle: adopt the lease and bring the work back;
+     * - cloud, busy: adopt it and poll every 8 s;
+     * - a mirror that never promoted (or no cloud copy): disarm it, and only once the cloud confirmed that, give the
+     *   conversation back its local lease and resume the turn here. No split brain.
+     */
+    async reconcile(conversationId: string): Promise<void> {
+        const reconciler = this.reconcilers.get(conversationId);
+        if (!reconciler || reconciler.running || this.suspended) {
+            return;
+        }
+        const conv = this.store.get(conversationId);
+        if (!conv || !this.needsReconcile(conv)) {
+            this.finishReconcile(reconciler);
+            return;
+        }
+        reconciler.running = true;
+        this.busy(1);
+        try {
+            await this.reconcileOnce(reconciler, conv);
+        } catch (error) {
+            if (this.reconcilers.get(conversationId) === reconciler && !this.suspended) {
+                this.retryLater(reconciler);
+            }
+            if (!(error instanceof QaapHandoffError) || error.code === 'not_linked') {
+                this.linkedCache = undefined;
+            }
+        } finally {
+            reconciler.running = false;
+            this.busy(-1);
+        }
+    }
+
+    protected async reconcileOnce(reconciler: Reconciler, conv: QaapAgentConversation): Promise<void> {
+        const handoff = conv.handoff!;
+        let lease: Awaited<ReturnType<QaapCloudHandoffDesktopClient['lease']>> | undefined;
+        try {
+            lease = await this.client.lease(conv.id);
+        } catch (error) {
+            if (!(error instanceof QaapHandoffError) || error.code !== 'not_found') {
+                throw error;
+            }
+        }
+        reconciler.attempt = 0;
+        if (lease && lease.state === 'cloud' && lease.epoch >= handoff.epoch && (handoff.state === 'cloud' || lease.epoch > handoff.epoch)) {
+            if (handoff.state === 'moving') {
+                await this.client.adoptAutoCloudLease(conv.id, lease, lease.auto ?? handoff.auto!);
+            }
+            if (lease.busy) {
+                this.scheduleReconcile(reconciler, QAAP_AUTO_HANDOFF_BUSY_POLL_MS);
+                return;
+            }
+            await this.bringBack(reconciler, conv.id);
+            return;
+        }
+        if (handoff.state !== 'moving') {
+            // Already adopted but the cloud's lease is not (yet) a cloud one: look again.
+            this.retryLater(reconciler);
+            return;
+        }
+        if (lease && lease.state !== 'local') {
+            // Moving or returning in the cloud: not settled; ask again soon.
+            this.retryLater(reconciler);
+            return;
+        }
+        if (lease?.mirror) {
+            // The cloud holds only a mirror: disarm it. The OK is what makes the local resume safe.
+            try {
+                await this.client.heartbeat(conv.id, { epoch: handoff.epoch, armed: false });
+            } catch (error) {
+                if (this.isLeaseLost(error)) {
+                    // It was promoted between the lease read and the disarm: look again, now as a cloud lease.
+                    this.scheduleReconcile(reconciler, 0);
+                    return;
+                }
+                throw error;
+            }
+        }
+        this.resumeLocally(reconciler, conv.id, handoff);
+    }
+
+    /** The cloud confirmed it never took the conversation: the lease is the desktop's again and the turn picks up. */
+    protected resumeLocally(reconciler: Reconciler, conversationId: string, moving: QaapConversationHandoffState): void {
+        this.store.updateHandoffConversation(conversationId, current => {
+            const { handoff: _handoff, ...rest } = current;
+            return { ...rest, handoff: { state: 'local', epoch: moving.epoch, lastSyncAt: this.now(), ...(moving.uploadedSha ? { uploadedSha: moving.uploadedSha } : {}) } };
+        });
+        this.finishReconcile(reconciler);
+        try {
+            this.store.postUserMessage(conversationId, LOCAL_RESUME_MESSAGE);
+        } catch (error) {
+            console.warn('[qaap-auto-handoff] could not resume the turn locally', error instanceof Error ? error.message : String(error));
+        }
+    }
+
+    protected async bringBack(reconciler: Reconciler, conversationId: string): Promise<void> {
+        try {
+            await this.client.bringBack(conversationId);
+            this.finishReconcile(reconciler);
+        } catch (error) {
+            const code = error instanceof QaapHandoffError ? error.code : undefined;
+            if (code === 'busy') {
+                // A turn is still running in the cloud, or an earlier export is being applied.
+                this.scheduleReconcile(reconciler, QAAP_AUTO_HANDOFF_BUSY_POLL_MS);
+                return;
+            }
+            reconciler.bringBackFailures++;
+            if (!reconciler.reported) {
+                reconciler.reported = true;
+                const conv = this.store.get(conversationId);
+                if (conv) {
+                    this.store.updateHandoffConversation(conversationId, current => ({
+                        ...current,
+                        messages: appendHandoffNotice(current.messages, nls.localize('theia/qaap/handoff/autoBringBackFailed',
+                            'Could not bring this task back from the cloud automatically: {0}', error instanceof Error ? error.message : String(error)),
+                        this.now(), 'back'),
+                    }));
+                }
+            }
+            if (reconciler.bringBackFailures >= MAX_BRING_BACK_FAILURES) {
+                // Stop trying on its own: "Bring back" stays available by hand.
+                this.gaveUp.add(conversationId);
+                this.finishReconcile(reconciler);
+                return;
+            }
+            this.scheduleReconcile(reconciler, BRING_BACK_RETRY_MS);
+        }
+    }
+}

@@ -10,6 +10,7 @@ import * as os from 'os';
 import * as path from 'path';
 import {
     QAAP_CLOUD_HANDOFF_IN_PROCESS_BRIDGE,
+    QAAP_CLOUD_HANDOFF_IN_PROCESS_CONTROL,
     type QaapCloudHandoffBridgeMessage,
     type QaapCloudHandoffBridgeRequest,
 } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
@@ -28,6 +29,7 @@ describe('QaapCloudHandoffBridgeTransport (desktop backend → Electron main)', 
 
     afterEach(() => {
         delete (globalThis as Record<string, unknown>)[QAAP_CLOUD_HANDOFF_IN_PROCESS_BRIDGE];
+        delete (globalThis as Record<string, unknown>)[QAAP_CLOUD_HANDOFF_IN_PROCESS_CONTROL];
         fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     });
 
@@ -81,5 +83,48 @@ describe('QaapCloudHandoffBridgeTransport (desktop backend → Electron main)', 
         } catch (error) {
             expect((error as QaapHandoffError).code).to.equal('not_linked');
         }
+    });
+
+    describe('power, status and busy (automatic handoff)', () => {
+        it('delivers the main process\'s power events to its listeners, until they unsubscribe', () => {
+            const fakeProcess = new EventEmitter() as EventEmitter & { send?: (message: unknown) => boolean };
+            fakeProcess.send = () => true;
+            const transport = transportWith(fakeProcess);
+            const seen: string[] = [];
+            const unsubscribe = transport.onPower(event => seen.push(event));
+            fakeProcess.emit('message', { qaapCloudHandoff: 'power', id: 'p1', event: 'suspend' });
+            fakeProcess.emit('message', { qaapCloudHandoff: 'power', id: 'p2', event: 'resume' });
+            fakeProcess.emit('message', { qaapCloudHandoff: 'power', id: 'p3' });
+            unsubscribe();
+            fakeProcess.emit('message', { qaapCloudHandoff: 'power', id: 'p4', event: 'unlock-screen' });
+            expect(seen).to.deep.equal(['suspend', 'resume']);
+        });
+
+        it('asks main whether the desktop is linked, and says "not linked" when nobody answers', async () => {
+            const fakeProcess = new EventEmitter() as EventEmitter & { send?: (message: unknown) => boolean };
+            fakeProcess.send = (message: unknown) => {
+                const { id, qaapCloudHandoff } = message as QaapCloudHandoffBridgeMessage;
+                expect(qaapCloudHandoff).to.equal('status');
+                fakeProcess.emit('message', { qaapCloudHandoff: 'status-response', id, status: { linked: true } });
+                return true;
+            };
+            expect(await transportWith(fakeProcess).status()).to.deep.equal({ linked: true });
+            expect(await transportWith(new EventEmitter()).status()).to.deep.equal({ linked: false });
+        });
+
+        it('reports a transfer in progress to main, and uses the in-process hooks under --no-cluster', () => {
+            const sent: QaapCloudHandoffBridgeMessage[] = [];
+            const fakeProcess = new EventEmitter() as EventEmitter & { send?: (message: unknown) => boolean };
+            fakeProcess.send = (message: unknown) => { sent.push(message as QaapCloudHandoffBridgeMessage); return true; };
+            const transport = transportWith(fakeProcess);
+            transport.reportBusy(true);
+            transport.reportBusy(false);
+            expect(sent.map(message => [message.qaapCloudHandoff, message.busy])).to.deep.equal([['busy', true], ['busy', false]]);
+            const hooked: boolean[] = [];
+            (globalThis as Record<string, unknown>)[QAAP_CLOUD_HANDOFF_IN_PROCESS_CONTROL] = { powerListeners: new Set(), status: () => ({ linked: true }), setBusy: (busy: boolean) => hooked.push(busy) };
+            transport.reportBusy(true);
+            expect(hooked).to.deep.equal([true]);
+            expect(sent).to.have.length(2);
+        });
     });
 });
