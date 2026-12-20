@@ -28,8 +28,8 @@ import { CommandRegistry } from '@theia/core/lib/common/command';
 import { PreferenceService } from '@theia/core/lib/common/preferences';
 import { Disposable } from '@theia/core/lib/common/disposable';
 import { inject, injectable, optional, postConstruct } from '@theia/core/shared/inversify';
-import { Widget as LuminoWidget } from '@lumino/widgets';
-import { Message } from '@lumino/messaging';
+import { Widget as LuminoWidget } from '@theia/core/shared/@lumino/widgets';
+import { Message } from '@theia/core/shared/@lumino/messaging';
 import { EditorManager } from '@theia/editor/lib/browser';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { FileUploadService } from '@theia/filesystem/lib/common/upload/file-upload';
@@ -394,6 +394,7 @@ export class QaapWorkHubChatViewWidget extends ChatViewWidget {
                 this.mcpFrontendService,
                 this.cloudLinkService,
                 this.cloudHandoff ? { get: () => this.cloudHandoff!.getAutoSettings(), set: enabled => this.cloudHandoff!.setAutoSettings(enabled) } : undefined,
+                this.cloudHandoff ? { refresh: async () => (this.cloudHandoff!.areDevicesAvailable() || (await this.cloudHandoff!.refreshDevices(), this.cloudHandoff!.areDevicesAvailable()) ? this.cloudHandoff!.listDevices() : undefined), unlink: id => this.cloudHandoff!.unlinkDevice(id) } : undefined,
             );
             document.body.appendChild(this.preferencesSheet.node);
             this.toDispose.push(Disposable.create(() => {

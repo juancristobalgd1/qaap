@@ -46,3 +46,37 @@ The desktop is behind NAT, so it pulls:
 
 - Web/phone: the "Move to <device>" pill in the composer rail; in Settings → **Cloud & devices**, the list of linked devices with online/offline state and Unlink.
 - Desktop: Settings → **Cloud & devices** (link, automatic handoff toggle, this device's name); a discreet toast "Moved here from the cloud" when a conversation arrives.
+
+## Implementation notes
+
+What the code does where the design above left room, in the order of the stages.
+
+**Cloud (protocol, presence, mailbox)**
+
+- `QaapHandoffLinkRecord.lastSeenAt` is written by every long poll (`touchSeen`); the device list (`GET /qaap/api/handoff/devices`) now carries `online` and `lastSeenAt`.
+- The long poll (`GET /qaap/api/handoff/device-requests?wait=N`, N at most 25) is answered by the control plane itself from an in-memory mailbox (`QaapHandoffDeviceBroker`): it never wakes the tenant, so a desktop that stays online does not keep the tenant container running. A request is delivered once; if the desktop hangs up while the poll waits, what was handed over goes back to the mailbox. The mailbox does not survive a control-plane restart: the tenant's 2 minute timeout restores those conversations.
+- `POST /qaap/api/handoff/conversations/:id/send-to-device` is the owner's browser session only: a bearer token (even a link token) is refused, a cross-site request is refused, the body must be JSON, and the device must be one of the owner's own devices that is online (someone else's device reads as not found). The control plane forwards it to the tenant (assertion purpose `handoff`), which checks and marks the family, and queues the requests it returns. The desktop's link token is never allowed on this route.
+- The tenant marks every family member with `handoff.pendingDevice` (read-only meanwhile). A conversation born in the cloud gets a synthetic `{ state: 'cloud', epoch: 0 }` lease for that; a failed move restores it (`cloudBorn`). `kind: 'return'` members (they came from this desktop) go back through the normal export, which also clears the request; `kind: 'pull'` members are pulled (`POST …/pull`: a snapshot of the cloud worktree with the same filters and limits as a move, plus the conversation document) and finished by `POST …/device-ack`.
+- Requests and acknowledgements carry the device id the control plane resolved from the link token (a header it sets itself, never copied from a request); the tenant accepts a pull or an ack only for the device the request was made for.
+- A request nobody answers in 2 minutes is restored by the tenant's 10 s sweep: every member still waiting loses `pendingDevice` and gets `deviceFailure` (the phone toasts once); the cancelled turn is not resumed. A member the desktop already acknowledged stays moved, so the desktop only acknowledges after the whole family arrived.
+- A pull that takes longer than the 2 minute window (a very large repository clone) is restored by the cloud while the desktop is still working; the desktop's later acknowledgement is refused. Nothing is lost, but the move has to be asked again.
+
+**Desktop**
+
+- `QaapDeviceRequestPoller` keeps the long poll open while the app runs, is linked and the computer is awake (paused on `suspend`); failures back off 5, 10, 20, 40, 60 s; "not linked" waits a minute. Requests are handled in the background so the next poll is never held up.
+- `QaapDeviceHandoffService` takes one family at a time: members in order (bring-back or pull), then the acknowledgements, then the continuation messages. A failure throws away what was pulled, sends what was already returned back to the cloud, and tells the cloud so for the rest.
+- A pulled conversation joins the project's one card: the repository is found by canonical path identity (`parseQaapWorkspaceRepoRoot`, any login segment) or by `origin` among the roots of existing conversations; only if there is none is it cloned into `<workspaces>/users/<login>/<owner>/<repo>` with this computer's own git credentials. The worktree comes from the GitHub base plus the snapshot bundle.
+- The Electron main process lets the long poll carry `?wait=<seconds>` and nothing else in a query.
+
+**Families**
+
+- A family is the root plus every conversation whose `parentConversationId` chain reaches it (`collectQaapFamilyIds`; side chats are never members; at most 24 members).
+- Manual move to cloud: every member is checked first (a member that cannot move is named, nothing moves); running members are stopped here and continue in the cloud with a message; a failure brings the members already moved back.
+- Manual and automatic bring-back: members that are in the cloud are checked first (a running one blocks unless forced), come back in order, and a failure sends the ones already back to the cloud again. In the automatic return the family root drives it, after every member is adopted and idle.
+- Automatic handoff: arming mirrors and arms every member (all or none, an unarmable member disarms the rest); the family stays armed while any member runs; a child that appears later joins or the family is disarmed; fencing and suspend stop the whole family, including a running member that was never mirrored. On the cloud, a promotion (activate or lease expiry) prepares every member's worktree first and switches all of them in one synchronous step, or none; only members that had a turn running when mirrored continue, and one push goes out.
+
+**UI**
+
+- Web/phone: the "Move to <device>" chip appears in the composer's action row only when a linked desktop is online and the conversation runs in the cloud (born there, or moved earlier); with several online desktops the chip names the one seen last and its click lists them all. While a request waits the chip reads "Moving to <device>…" and the composer is read-only.
+- Settings → Cloud & devices exists on the web when the cloud answers the device list; it lists the linked computers with Online/Offline and Unlink. On the desktop it is the link card as before.
+- Toasts: "Moved to <device>" and "your computer did not take this task" on the phone, "Moved here from the cloud" on the desktop.

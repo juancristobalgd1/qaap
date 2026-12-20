@@ -152,6 +152,11 @@ export interface StickyComposerCloudMoveAction {
     /** Tooltip and accessible name: what the move does, or why it has to wait. */
     readonly title: string;
     readonly onMove: () => void;
+    /** Another chip with the same slot: "Move to <device>" on the phone (label, icon and a menu for the other desktops). */
+    readonly label?: string;
+    readonly iconClass?: string;
+    /** More than one choice: the click opens this menu instead of moving at once. */
+    readonly menu?: ReadonlyArray<{ readonly label: string; readonly onSelect: () => void }>;
 }
 
 interface StickyComposerCommitMenuOption {
@@ -355,8 +360,8 @@ export function patchStickyComposerChangesPillHost(
                 label?.after(count);
             }
             count.textContent = fileCount === 1
-                ? nls.localize('qaap/mobileProjects/stickyComposerChangesOneFileShort', '1 file')
-                : nls.localize('qaap/mobileProjects/stickyComposerChangesManyFilesShort', '{0} files', String(fileCount));
+                ? nls.localizeByDefault('1 file')
+                : nls.localizeByDefault('{0} files', String(fileCount));
         } else {
             count?.remove();
         }
@@ -598,14 +603,14 @@ function renderStickyComposerChangedFilesSection(options: StickyComposerActivity
         );
         const label = document.createElement('span');
         label.className = 'theia-mobile-sticky-composer-changes-pill-label';
-        label.textContent = nls.localize('qaap/mobileProjects/changes', 'Changes');
+        label.textContent = nls.localizeByDefault('Changes');
         pill.append(label);
         if (fileCount > 0) {
             const count = document.createElement('span');
             count.className = 'theia-mobile-sticky-composer-changes-pill-count';
             count.textContent = fileCount === 1
-                ? nls.localize('qaap/mobileProjects/stickyComposerChangesOneFileShort', '1 file')
-                : nls.localize('qaap/mobileProjects/stickyComposerChangesManyFilesShort', '{0} files', String(fileCount));
+                ? nls.localizeByDefault('1 file')
+                : nls.localizeByDefault('{0} files', String(fileCount));
             pill.append(count);
         }
         appendDiffStatsInline(pill, stats, options.diffStatsScope, options.diffStatsBaselineCommit);
@@ -659,7 +664,7 @@ function buildChangesMenuItems(options: StickyComposerActivityStackOptions): Sti
     const items: StickyComposerSplitMenuItem[] = [];
     if (options.onCommitAction && options.hasCommittableChanges) {
         if (!options.hideApproveCommit) {
-            items.push({ label: nls.localize('qaap/mobileProjects/commit', 'Commit'), onSelect: () => options.onCommitAction?.('commit') });
+            items.push({ label: nls.localizeByDefault('Commit'), onSelect: () => options.onCommitAction?.('commit') });
         }
         for (const option of stickyComposerCommitMenuOptions()) {
             items.push({ label: option.label, onSelect: () => options.onCommitAction?.(option.action) });
@@ -671,13 +676,13 @@ function buildChangesMenuItems(options: StickyComposerActivityStackOptions): Sti
     }
     if (options.onKeepAll) {
         items.push({
-            label: nls.localize('qaap/mobileProjects/changesAccept', 'Accept'),
+            label: nls.localizeByDefault('Accept'),
             onSelect: options.onKeepAll,
         });
     }
     if (options.onUndoAll) {
         items.push({
-            label: nls.localize('qaap/mobileProjects/changesDiscard', 'Discard'),
+            label: nls.localizeByDefault('Discard'),
             onSelect: options.onUndoAll,
         });
     }
@@ -778,17 +783,50 @@ function appendRunPreviewNextAction(group: HTMLElement, options: StickyComposerA
 export function createCloudMoveNextActionButton(action: StickyComposerCloudMoveAction): HTMLButtonElement {
     const btn = createChangesNextActionButton({
         className: action.busy ? 'theia-mod-cloud-move theia-mod-cloud-move-busy' : 'theia-mod-cloud-move',
-        label: action.busy
+        label: action.label ?? (action.busy
             ? nls.localize('qaap/handoff/header/movePreparing', 'Preparing…')
-            : nls.localize('qaap/handoff/header/moveToCloud', 'Move to cloud'),
+            : nls.localize('qaap/handoff/header/moveToCloud', 'Move to cloud')),
         hint: action.title,
-        iconClass: action.busy ? 'codicon-loading' : 'codicon-cloud-upload',
+        iconClass: action.busy ? 'codicon-loading' : action.iconClass ?? 'codicon-cloud-upload',
         busy: action.busy,
-        onClick: action.onMove,
+        onClick: action.menu?.length ? () => toggleCloudMoveMenu(btn, action.menu!) : action.onMove,
     });
+    if (action.menu?.length) {
+        btn.setAttribute('aria-haspopup', 'menu');
+    }
     btn.disabled = action.disabled || !!action.busy;
     btn.setAttribute('aria-disabled', btn.disabled ? 'true' : 'false');
     return btn;
+}
+
+/** The small list under a "Move to <device>" chip when several desktops are online (one choice per desktop). */
+function toggleCloudMoveMenu(anchor: HTMLElement, items: ReadonlyArray<{ readonly label: string; readonly onSelect: () => void }>): void {
+    const existing = anchor.parentElement?.querySelector('.theia-mobile-sticky-composer-device-menu');
+    if (existing) {
+        existing.remove();
+        anchor.setAttribute('aria-expanded', 'false');
+        return;
+    }
+    const menu = document.createElement('div');
+    menu.className = 'theia-mobile-sticky-composer-device-menu';
+    menu.setAttribute('role', 'menu');
+    for (const item of items) {
+        const entry = document.createElement('button');
+        entry.type = 'button';
+        entry.className = 'theia-mobile-sticky-composer-device-menu-item';
+        entry.setAttribute('role', 'menuitem');
+        entry.textContent = item.label;
+        entry.addEventListener('click', event => {
+            event.preventDefault();
+            event.stopPropagation();
+            menu.remove();
+            anchor.setAttribute('aria-expanded', 'false');
+            item.onSelect();
+        });
+        menu.append(entry);
+    }
+    anchor.after(menu);
+    anchor.setAttribute('aria-expanded', 'true');
 }
 
 function createChangesNextActionButton(options: {
@@ -976,7 +1014,7 @@ function renderChangesCommitGroup(options: StickyComposerActivityStackOptions): 
         commitBtn.type = 'button';
         commitBtn.className = 'theia-mobile-sticky-composer-commit-btn';
         commitBtn.disabled = disabled;
-        commitBtn.textContent = nls.localize('qaap/mobileProjects/commit', 'Commit');
+        commitBtn.textContent = nls.localizeByDefault('Commit');
         commitBtn.addEventListener('click', ev => {
             ev.preventDefault();
             ev.stopPropagation();

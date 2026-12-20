@@ -1,8 +1,8 @@
 import type { MobileOneColumnShellContributionContext } from './mobile-one-column-shell-contribution-context';
 // Extracted from mobile-one-column-shell-contribution.ts
 
-import { toArray } from '@lumino/algorithm';
-import { Widget as LuminoWidget } from '@lumino/widgets';
+import { toArray } from '@theia/core/shared/@lumino/algorithm';
+import { Widget as LuminoWidget } from '@theia/core/shared/@lumino/widgets';
 import { Disposable } from '@theia/core/lib/common/disposable';
 import { CommandRegistry } from '@theia/core/lib/common/command';
 import { nls } from '@theia/core/lib/common/nls';
@@ -168,7 +168,7 @@ export function registerCommandsExtracted(ctx: MobileOneColumnShellContributionC
     });
     registry.registerCommand({
         id: QAAP_WORK_HUB_OPEN_SETTINGS_COMMAND,
-        label: nls.localize('qaap/accountMenu/settings', 'Settings'),
+        label: nls.localizeByDefault('Settings'),
         category: 'Work Hub',
     }, {
         execute: (query?: string) => ctx.openWorkHubPreferencesSheet(query),
@@ -461,6 +461,7 @@ export async function openWorkHubPreferencesSheetExtracted(ctx: MobileOneColumnS
             ctx.mcpFrontendService,
             ctx.cloudLinkService,
             ctx.cloudHandoff ? { get: () => ctx.cloudHandoff!.getAutoSettings(), set: enabled => ctx.cloudHandoff!.setAutoSettings(enabled) } : undefined,
+            ctx.cloudHandoff ? { refresh: async () => (ctx.cloudHandoff!.areDevicesAvailable() || (await ctx.cloudHandoff!.refreshDevices(), ctx.cloudHandoff!.areDevicesAvailable()) ? ctx.cloudHandoff!.listDevices() : undefined), unlink: id => ctx.cloudHandoff!.unlinkDevice(id) } : undefined,
         );
         ctx.toDispose.push(Disposable.create(() => {
             ctx.workHubPreferencesSheet?.dispose();

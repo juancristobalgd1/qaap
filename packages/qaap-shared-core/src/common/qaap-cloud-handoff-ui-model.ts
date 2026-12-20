@@ -4,7 +4,8 @@
 // *****************************************************************************
 
 import { nls } from '@theia/core/lib/common/nls';
-import type { QaapConversationHandoffLocation, QaapHandoffAutoMarker } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
+import type { QaapHandoffDeviceSummary } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
+import type { QaapConversationHandoffLocation, QaapConversationHandoffState, QaapHandoffAutoMarker } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
 
 /**
  * Desktop ↔ cloud handoff UI state (`doc/qaap-cloud-handoff.md`, step 4): what the Work Hub shows for one conversation,
@@ -30,6 +31,12 @@ export interface QaapCloudHandoffUiState {
 export interface QaapCloudHandoffLeaseView {
     readonly state: QaapConversationHandoffLocation;
     readonly auto?: QaapHandoffAutoMarker;
+    /** Cloud copy: a move to a desktop was requested and waits for it (`doc/qaap-move-to-device-handoff.md`). */
+    readonly pendingDevice?: Pick<NonNullable<QaapConversationHandoffState['pendingDevice']>, 'deviceId' | 'requestedAt'>;
+    readonly deviceFailure?: NonNullable<QaapConversationHandoffState['deviceFailure']>;
+    readonly movedToDevice?: NonNullable<QaapConversationHandoffState['movedToDevice']>;
+    /** Desktop copy: it arrived from the cloud at the user's request. */
+    readonly movedHereAt?: number;
 }
 
 export function resolveQaapCloudHandoffUiState(handoff: QaapCloudHandoffLeaseView | undefined,
@@ -65,6 +72,10 @@ export function describeQaapAutoHandoff(state: QaapCloudHandoffUiState | undefin
  * app brought it back and the cloud copy is read-only until moved back to the cloud.
  */
 export function resolveQaapCloudWebHandoffUiState(handoff: QaapCloudHandoffLeaseView | undefined): QaapCloudHandoffUiState | undefined {
+    if (handoff?.pendingDevice) {
+        // The phone asked for it to move to a desktop: read-only until the desktop answers.
+        return { phase: 'returning', inFlight: true };
+    }
     if (handoff?.state === 'local') {
         return { phase: 'local', inFlight: false, returnedToDesktop: true };
     }
@@ -129,7 +140,7 @@ export interface QaapCloudHandoffFailure {
 
 /** "big/app.dmg (180 MB)" for the large-file messages. */
 export function formatQaapCloudHandoffLargeFile(file: { readonly path: string; readonly bytes: number }): string {
-    return nls.localize('qaap/handoff/largeFile', '{0} ({1})', file.path, formatQaapCloudHandoffBytes(file.bytes));
+    return nls.localizeByDefault('{0} ({1})', file.path, formatQaapCloudHandoffBytes(file.bytes));
 }
 
 /**
@@ -157,7 +168,7 @@ export function buildQaapCloudHandoffRemoveLargeFilesPrompt(files: ReadonlyArray
 function listPaths(paths: readonly string[] | undefined, fallback: string | undefined): string {
     if (paths?.length) {
         const shown = paths.slice(0, 8).join(', ');
-        return paths.length > 8 ? nls.localize('qaap/handoff/pathsAndMore', '{0} and {1} more', shown, String(paths.length - 8)) : shown;
+        return paths.length > 8 ? nls.localizeByDefault('{0} and {1} more', shown, String(paths.length - 8)) : shown;
     }
     return fallback ?? '';
 }
@@ -227,7 +238,7 @@ export function describeQaapCloudHandoffFailure(failure: QaapCloudHandoffFailure
                 const limit = formatQaapCloudHandoffBytes(failure.limitBytes ?? QAAP_CLOUD_HANDOFF_DEFAULT_FILE_LIMIT_BYTES);
                 const shown = failure.files.slice(0, 5).map(formatQaapCloudHandoffLargeFile).join(', ');
                 const more = failure.files.length > 5
-                    ? nls.localize('qaap/handoff/pathsAndMore', '{0} and {1} more', shown, String(failure.files.length - 5))
+                    ? nls.localizeByDefault('{0} and {1} more', shown, String(failure.files.length - 5))
                     : shown;
                 return failure.files.length === 1
                     ? nls.localize('qaap/handoff/error/fileOverLimit', '{0} exceeds the {1} per-file limit for moving to Qaaq cloud.', more, limit)
@@ -282,14 +293,14 @@ export function describeQaapCloudHandoffFailure(failure: QaapCloudHandoffFailure
 /** `1.2 MB`-style size for the confirmation dialog. */
 export function formatQaapCloudHandoffBytes(bytes: number): string {
     if (bytes < 1024) {
-        return nls.localize('qaap/handoff/bytes', '{0} B', String(bytes));
+        return nls.localizeByDefault('{0} B', String(bytes));
     }
     if (bytes < 1024 * 1024) {
-        return nls.localize('qaap/handoff/kilobytes', '{0} KB', String(Math.round(bytes / 1024)));
+        return nls.localizeByDefault('{0} KB', String(Math.round(bytes / 1024)));
     }
     const megabytes = bytes / 1024 / 1024;
     // "5 MB" for the cap and "180 MB" for a large file; one decimal only where it says something ("1.2 MB").
-    return nls.localize('qaap/handoff/megabytes', '{0} MB', megabytes >= 10 || Number.isInteger(megabytes) ? String(Math.round(megabytes)) : megabytes.toFixed(1));
+    return nls.localizeByDefault('{0} MB', megabytes >= 10 || Number.isInteger(megabytes) ? String(Math.round(megabytes)) : megabytes.toFixed(1));
 }
 
 /**
@@ -300,4 +311,38 @@ export function resolveQaapCloudOpenUrl(cloudUrl: string, conversationId?: strin
     const base = `${cloudUrl.replace(/\/+$/, '')}/`;
     const trimmedId = conversationId?.trim();
     return trimmedId ? `${base}?qaap_conversation=${encodeURIComponent(trimmedId)}` : base;
+}
+
+/** A linked desktop the phone can move a conversation to. */
+export type QaapMoveToDeviceTarget = Pick<QaapHandoffDeviceSummary, 'id' | 'deviceName' | 'online' | 'lastSeenAt'>;
+
+/** The phone's "Move to <device>" pill (`doc/qaap-move-to-device-handoff.md`). */
+export interface QaapMoveToDevicePillView {
+    /** The most recently seen online desktop. */
+    readonly primary: QaapMoveToDeviceTarget;
+    /** The other online desktops, for the menu. */
+    readonly others: readonly QaapMoveToDeviceTarget[];
+    /** A move is waiting for its desktop: the pill reads "Moving to <name>…" and is not clickable. */
+    readonly busy: boolean;
+}
+
+/**
+ * Whether the phone offers "Move to <device>": the conversation runs in the cloud (born there, or moved there earlier;
+ * not returned to a desktop, not in transit) and at least one linked desktop is online. A running turn does not hide it
+ * (it is stopped in the cloud and continued on the desktop). Nothing is queued for an offline desktop, so none, no pill.
+ */
+export function resolveQaapMoveToDevicePill(handoff: QaapCloudHandoffLeaseView | undefined, devices: readonly QaapMoveToDeviceTarget[] | undefined): QaapMoveToDevicePillView | undefined {
+    if (handoff && handoff.state !== 'cloud') {
+        return undefined;
+    }
+    const online = [...(devices ?? [])].filter(device => device.online).sort((a, b) => (b.lastSeenAt ?? 0) - (a.lastSeenAt ?? 0));
+    if (online.length === 0) {
+        return undefined;
+    }
+    const pending = handoff?.pendingDevice;
+    if (pending) {
+        const target = online.find(device => device.id === pending.deviceId) ?? online[0];
+        return { primary: target, others: [], busy: true };
+    }
+    return { primary: online[0], others: online.slice(1), busy: false };
 }

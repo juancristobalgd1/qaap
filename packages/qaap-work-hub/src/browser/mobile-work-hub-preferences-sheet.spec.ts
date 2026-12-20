@@ -117,4 +117,36 @@ describe('Settings → Cloud & devices section', () => {
         expect(sheet.renderSection(CLOUD_DEVICES_SECTION_ID).querySelector('.qaap-cloud-link')).to.not.equal(null);
         expect(sheet.renderSection('profile').querySelector('.qaap-cloud-link')).to.equal(null);
     });
+
+    describe('on the web / phone', () => {
+        const devices = (available: boolean): never => ({
+            refresh: async () => available ? [{ id: 'd1', deviceName: 'MacBook', createdAt: 1, scope: 'handoff', online: true }] : undefined,
+            unlink: async () => true,
+        } as never);
+
+        const createWeb = (available: boolean, withSource = true): TestSheet => {
+            const sheet = new TestSheet({} as never, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+                undefined, undefined, withSource ? devices(available) : undefined);
+            sheet.desktop = false;
+            return sheet;
+        };
+
+        it('is offered when the cloud answers the list of linked computers, and lists them', async () => {
+            const sheet = createWeb(true);
+            await sheet.probe();
+            expect(sheet.sections()).to.include(CLOUD_DEVICES_SECTION_ID);
+            const host = sheet.renderSection(CLOUD_DEVICES_SECTION_ID);
+            expect(host.querySelector('.qaap-linked-devices')).to.not.equal(null);
+            expect(host.querySelector('.qaap-cloud-link')).to.equal(null);
+        });
+
+        it('is not offered when the cloud has no handoff, or there is no source', async () => {
+            const off = createWeb(false);
+            await off.probe();
+            expect(off.sections()).to.not.include(CLOUD_DEVICES_SECTION_ID);
+            const none = createWeb(true, false);
+            await none.probe();
+            expect(none.sections()).to.not.include(CLOUD_DEVICES_SECTION_ID);
+        });
+    });
 });
