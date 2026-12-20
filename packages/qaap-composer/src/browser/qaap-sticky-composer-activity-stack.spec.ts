@@ -877,6 +877,31 @@ describe('qaap-sticky-composer-activity-stack', () => {
             expect(nextActionLabels(host!)).to.deep.equal(['Run app', 'Move to cloud']);
         });
 
+        it('puts Starting preview… and Move to cloud in the same rail, with no second row', () => {
+            const moves: string[] = [];
+            const options = {
+                onRunApp: () => undefined,
+                onStopPreview: () => undefined,
+                previewStarting: true,
+                cloudMove: { disabled: false, title: 'Move this conversation', onMove: () => { moves.push('move'); } },
+            };
+            const host = renderStickyComposerChangesPill(options);
+            document.body.append(host!);
+
+            const rows = host!.querySelectorAll('.theia-mobile-sticky-composer-changes-pill-row');
+            expect(rows.length).to.equal(1);
+            const group = rows[0].querySelector('.theia-mobile-sticky-composer-next-actions')!;
+            expect(Array.from(group.children).map(child => child.textContent)).to.deep.equal(['Starting preview…', 'Move to cloud']);
+            const chip = rows[0].querySelector<HTMLButtonElement>('.theia-mod-cloud-move')!;
+            expect(chip.closest('.theia-mobile-sticky-composer-changes-pill-row')).to.equal(rows[0]);
+            expect(chip.disabled).to.equal(false);
+            expect(chip.title).to.equal('Move this conversation');
+            chip.click();
+            expect(moves).to.deep.equal(['move']);
+            // The rail owns the preview chip, so the quick-actions strip drops its own.
+            expect(stickyComposerPillRowOwnsRunApp(options)).to.equal(true);
+        });
+
         it('stays visible but disabled while a turn runs, and the patch path follows the change', () => {
             const moves: string[] = [];
             const waiting = { disabled: true, title: 'Wait for the current turn to finish', onMove: () => { moves.push('move'); } };
