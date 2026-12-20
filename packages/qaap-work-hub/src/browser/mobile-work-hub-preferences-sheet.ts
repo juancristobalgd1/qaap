@@ -12,8 +12,8 @@ import {
     NOTIFICATION_TYPE_OFF,
     NOTIFICATION_TYPE_OS_NOTIFICATION,
 } from '@theia/ai-core/lib/common/notification-types';
-import { MessageLoop } from '@theia/core/shared/@lumino/messaging';
-import { Widget as LuminoWidget } from '@theia/core/shared/@lumino/widgets';
+import { MessageLoop } from '@lumino/messaging';
+import { Widget as LuminoWidget } from '@lumino/widgets';
 import { PreferencesWidget } from '@theia/preferences/lib/browser/views/preference-widget';
 import { PreferencesSearchbarWidget } from '@theia/preferences/lib/browser/views/preference-searchbar-widget';
 import {

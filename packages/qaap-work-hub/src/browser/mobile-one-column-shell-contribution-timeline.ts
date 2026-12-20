@@ -1,8 +1,8 @@
 import type { MobileOneColumnShellContributionContext } from './mobile-one-column-shell-contribution-context';
 // Extracted from mobile-one-column-shell-contribution.ts
 
-import { toArray } from '@theia/core/shared/@lumino/algorithm';
-import { Widget as LuminoWidget } from '@theia/core/shared/@lumino/widgets';
+import { toArray } from '@lumino/algorithm';
+import { Widget as LuminoWidget } from '@lumino/widgets';
 import { Disposable } from '@theia/core/lib/common/disposable';
 import { CommandRegistry } from '@theia/core/lib/common/command';
 import { nls } from '@theia/core/lib/common/nls';

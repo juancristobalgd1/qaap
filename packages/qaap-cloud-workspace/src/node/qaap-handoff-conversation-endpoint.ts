@@ -479,7 +479,6 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
         });
     }
 
-
     // -----------------------------------------------------------------------------------------------------------
     // Move to a device (`doc/qaap-move-to-device-handoff.md`), control plane side
     // -----------------------------------------------------------------------------------------------------------
