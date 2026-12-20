@@ -88,6 +88,7 @@ export function buildWorkHubSessionsSidebarVisibleStructureFingerprint(
         readonly pinnedSectionProjectIds: readonly string[];
         readonly visibleSlots: readonly WorkHubSessionsSidebarVisibleStructureSlot[];
         readonly controlTowerFingerprint?: string;
+        readonly focusedProjectId?: string;
     },
 ): string {
     const parts: string[] = [
@@ -95,6 +96,9 @@ export function buildWorkHubSessionsSidebarVisibleStructureFingerprint(
         `o:${options.transcriptOpenSummaryId ?? ''}`,
         `e:${[...options.expandedProjectIds].sort().join(',')}`,
     ];
+    if (options.focusedProjectId) {
+        parts.push(`fp:${options.focusedProjectId}`);
+    }
     if (options.controlTowerFingerprint) {
         parts.push(`ct:${options.controlTowerFingerprint}`);
     }

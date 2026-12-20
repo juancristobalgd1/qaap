@@ -347,7 +347,11 @@ export class MobileWorkHubSessionsSidebar {
         this.searchBtn.className = 'theia-mobile-work-hub-sessions-sidebar-search codicon codicon-search';
         this.searchBtn.title = nls.localizeByDefault('Search');
         this.searchBtn.setAttribute('aria-label', this.searchBtn.title);
-        this.searchBtn.addEventListener('click', () => this.delegate.onSearch?.());
+        this.searchBtn.addEventListener('click', event => {
+            event.preventDefault();
+            event.stopPropagation();
+            this.delegate.onSearch?.();
+        });
         this.pullRequestSearchBtn = document.createElement('button');
         this.pullRequestSearchBtn.type = 'button';
         this.pullRequestSearchBtn.className = 'theia-mobile-work-hub-sessions-sidebar-pull-request-search codicon codicon-search';
@@ -356,7 +360,11 @@ export class MobileWorkHubSessionsSidebar {
         this.pullRequestSearchBtn.setAttribute('aria-haspopup', 'dialog');
         this.pullRequestSearchBtn.setAttribute('aria-expanded', 'false');
         this.pullRequestSearchBtn.hidden = true;
-        this.pullRequestSearchBtn.addEventListener('click', () => this.delegate.onPullRequestSearch?.(this.pullRequestSearchBtn));
+        this.pullRequestSearchBtn.addEventListener('click', event => {
+            event.preventDefault();
+            event.stopPropagation();
+            this.delegate.onPullRequestSearch?.(this.pullRequestSearchBtn);
+        });
         this.settingsSearchBtn = document.createElement('button');
         this.settingsSearchBtn.type = 'button';
         this.settingsSearchBtn.className = 'theia-mobile-work-hub-sessions-sidebar-search theia-mobile-work-hub-sessions-sidebar-settings-search-toggle codicon codicon-search';
@@ -364,7 +372,11 @@ export class MobileWorkHubSessionsSidebar {
         this.settingsSearchBtn.setAttribute('aria-label', this.settingsSearchBtn.title);
         this.settingsSearchBtn.setAttribute('aria-expanded', 'false');
         this.settingsSearchBtn.hidden = true;
-        this.settingsSearchBtn.addEventListener('click', () => this.toggleSettingsSearch());
+        this.settingsSearchBtn.addEventListener('click', event => {
+            event.preventDefault();
+            event.stopPropagation();
+            this.toggleSettingsSearch();
+        });
         const viewModeSwitch = this.delegate.createViewModeSwitch?.();
         if (viewModeSwitch) {
             const viewModeHost = document.createElement('div');
@@ -1255,6 +1267,9 @@ export class MobileWorkHubSessionsSidebar {
      */
     protected updateProjectsHeading(): void {
         const heading = this.listHost.querySelector<HTMLElement>('.theia-mod-sessions-sidebar-projects-head');
+        if (heading?.classList.contains('theia-mod-project-focused')) {
+            return;
+        }
         const label = heading?.querySelector<HTMLElement>('.theia-mobile-tasks-inbox-section-label');
         if (!heading || !label) {
             return;

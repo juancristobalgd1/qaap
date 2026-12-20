@@ -111,15 +111,10 @@ export function createSessionsSidebarProjectRowHeadExtracted(ctx: MobileProjects
         syncToggleAria(ctx.host.sessionsSidebarExpandedProjectIds.has(project.id));
     };
     chevronBtn.addEventListener('click', toggleFromControl);
-    // The name row also makes the project the new task's destination while the idle "new task" composer shows,
-    // so the header and the next send follow the project the user just picked (the chevron only toggles).
-    const toggleAndScopeFromName = (ev: MouseEvent): void => {
+    // Clicking the folder/name row drills the Projects section into this project (`Projects / <name>`),
+    // showing only this project and all its sessions; the chevron toggles inline expansion.
+    const openProjectFromName = (ev: MouseEvent): void => {
         if (isSessionsSidebarIdleNewTaskScreen(ctx) && ctx.host.agentsHubSelectedProjectId !== project.id) {
-            ev.stopPropagation();
-            if (!ctx.host.sessionsSidebarExpandedProjectIds.has(project.id)) {
-                onToggleExpand();
-            }
-            syncToggleAria(ctx.host.sessionsSidebarExpandedProjectIds.has(project.id));
             const sidebarEl = ctx.host.sessionsSidebar?.node;
             if (sidebarEl) {
                 const currentRows = sidebarEl.querySelectorAll('.theia-mobile-work-hub-sessions-sidebar-project-row[aria-current]');
@@ -127,6 +122,10 @@ export function createSessionsSidebarProjectRowHeadExtracted(ctx: MobileProjects
             }
             head.setAttribute('aria-current', 'true');
             void scopeIdleComposerToProject(ctx, project);
+        }
+        if (typeof ctx.openSessionsSidebarProjectFocus === 'function') {
+            ev.stopPropagation();
+            ctx.openSessionsSidebarProjectFocus(project);
             return;
         }
         toggleFromControl(ev);
@@ -140,8 +139,8 @@ export function createSessionsSidebarProjectRowHeadExtracted(ctx: MobileProjects
     name.textContent = project.name;
     name.title = project.name;
     head.append(folder, name);
-    // Native button activation maps Enter and Space to this click, so keyboard users get the same toggle.
-    head.addEventListener('click', toggleAndScopeFromName);
+    // Native button activation maps Enter and Space to this click, so keyboard users get the same drill-down.
+    head.addEventListener('click', openProjectFromName);
     const actions = document.createElement('div');
     actions.className = 'theia-mobile-work-hub-sessions-sidebar-project-actions';
     actions.append(ctx.createSessionsSidebarNewAgentControl(project));
@@ -304,7 +303,12 @@ export function onSessionsSidebarAccountClickExtracted(ctx: MobileProjectsSessio
         buildQaapAccountMenuEntries(readQaapSignedIn(), {
             workHub: true,
             openBilling: () => ctx.host.openBillingSheet?.(),
-            openSettings: () => ctx.host.commands.executeCommand(QAAP_WORK_HUB_OPEN_SETTINGS_COMMAND),
+            openSettings: () => {
+                ctx.host.closeAutomationsPage?.();
+                ctx.host.closeIssuesPage?.();
+                ctx.host.closePullRequestDetail?.();
+                return ctx.host.commands.executeCommand(QAAP_WORK_HUB_OPEN_SETTINGS_COMMAND);
+            },
             openUsage: () => ctx.host.sessionsSidebar?.openUsageDialog(),
             openCommandSearch: () => openSessionsSidebarSearchExtracted(ctx, 'commands'),
         }),
@@ -315,7 +319,13 @@ export function onSessionsSidebarAccountClickExtracted(ctx: MobileProjectsSessio
         {
             placement: 'above',
             anchorGap: 2,
-            onMenuAction: () => { ctx.host.sessionsSidebar?.hide(); },
+            onMenuAction: () => {
+                if (typeof ctx.host.sessionsSidebar?.hideForMobileOverlay === 'function') {
+                    ctx.host.sessionsSidebar.hideForMobileOverlay();
+                } else {
+                    ctx.host.sessionsSidebar?.hide();
+                }
+            },
         },
     );
 }
@@ -340,18 +350,32 @@ export async function openSessionsSidebarSearchExtracted(
     ctx: MobileProjectsSessionsSidebarUiContext,
     initialTab?: MobileWorkHubUnifiedSearchTab,
 ): Promise<void> {
-    const chats = ctx.host.projects.flatMap(project =>
-        ctx.host.conversationIndexUi.conversationsForProject(project)
+    if (initialTab === undefined && MobileWorkHubUnifiedSearchDialog.dismissActive()) {
+        return;
+    }
+    const projects = Array.isArray(ctx.host.projects) ? ctx.host.projects : [];
+    const chats = projects.flatMap(project =>
+        (ctx.host.conversationIndexUi?.conversationsForProject(project) ?? [])
             .map(summary => ({ project, summary })));
+    const hideSidebarForOverlay = (): void => {
+        if (typeof ctx.host.sessionsSidebar?.hideForMobileOverlay === 'function') {
+            ctx.host.sessionsSidebar.hideForMobileOverlay();
+        } else {
+            ctx.host.sessionsSidebar?.hide();
+        }
+    };
     const dialog = new MobileWorkHubUnifiedSearchDialog(
         ctx.host.commands,
         chats,
         chat => {
-            ctx.host.sessionsSidebar?.hide();
+            ctx.host.closeAutomationsPage?.();
+            ctx.host.closeIssuesPage?.();
+            ctx.host.closePullRequestDetail?.();
+            hideSidebarForOverlay();
             void ctx.host.openConversationSummary(chat.project, chat.summary);
         },
         command => {
-            ctx.host.sessionsSidebar?.hide();
+            hideSidebarForOverlay();
             void ctx.host.commands.executeCommand(command.id).catch(error => {
                 console.warn('[qaap-unified-search] command failed', command.id, error);
             });

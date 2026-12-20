@@ -51,8 +51,8 @@ export function createQaapViewModeSwitch(
             },
             {
                 id: 'agent',
-                label: nls.localize('qaap/mobileBottomBar/agents', 'Agents'),
-                title: nls.localize('qaap/workbench/viewModeAgentsTooltip', 'Back to Work Hub — your agents and tasks'),
+                label: nls.localize('qaap/mobileBottomBar/ade', 'ADE'),
+                title: nls.localize('qaap/workbench/viewModeAdeTooltip', 'ADE — Agentic Development Environment (agents and tasks)'),
                 iconClass: QAAP_MESSAGE_CIRCLE_ICON_CLASS,
             },
         ],

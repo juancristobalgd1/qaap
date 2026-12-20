@@ -168,7 +168,11 @@ export function ensureWorkHubSessionsSidebarExtracted(ctx: MobileProjectsSession
                 ctx.host.closeIssuesPage?.();
                 return ctx.host.openPreferencesSheet?.();
             },
-            onSearch: () => { void ctx.openSessionsSidebarSearch(); },
+            onSearch: () => {
+                void ctx.openSessionsSidebarSearch().catch((error: unknown) => {
+                    console.warn('[qaap-unified-search] failed to open search', error);
+                });
+            },
             onPullRequestSearch: anchor => { ctx.togglePullRequestSearch(anchor); },
             onPullRequestSearchClose: () => { ctx.closePullRequestSearch?.(); },
             onPullRequests: () => {
@@ -250,11 +254,13 @@ export function bindSessionsSidebarInteractionGuardExtracted(ctx: MobileProjects
 export function buildSessionsSidebarStructureFingerprintExtracted(ctx: MobileProjectsSessionsSidebarUiContext): string {
     const projects = [...ctx.host.projects].sort((a, b) => ctx.compareSessionsSidebarProjectOrder(a, b));
     const query = ctx.host.query.trim().toLowerCase();
-    const pinnedGroups = ctx.collectSessionsSidebarPinnedGroups(projects, query);
+    const focusedProject = ctx.focusedProjectId ? projects.find(p => p.id === ctx.focusedProjectId) : undefined;
+    const pinnedGroups = focusedProject ? [] : ctx.collectSessionsSidebarPinnedGroups(projects, query);
     const visibleProjectGroupIds: string[] = [];
-    for (const project of projects) {
+    const targetProjects = focusedProject ? [focusedProject] : projects;
+    for (const project of targetProjects) {
         let conversations = [...ctx.host.conversationIndexUi.conversationsForProject(project)]
-            .filter(summary => !ctx.isSessionsSidebarPinnedConversation(summary))
+            .filter(summary => focusedProject ? true : !ctx.isSessionsSidebarPinnedConversation(summary))
             .sort((a, b) => ctx.host.conversationIndexUi.compareConversationOrder(a, b));
         if (query) {
             conversations = conversations.filter(c => ctx.host.hubQueryUi.conversationMatchesQuery(c, query));
@@ -282,6 +288,7 @@ export function buildSessionsSidebarStructureFingerprintExtracted(ctx: MobilePro
         pinnedSectionProjectIds: pinnedGroups.map(group => group.project.id),
         visibleSlots,
         controlTowerFingerprint,
+        focusedProjectId: focusedProject?.id,
     });
 }
 
@@ -413,11 +420,42 @@ export function buildSidebarRowFingerprintExtracted(
 export function collectSessionsSidebarConversationEntriesExtracted(ctx: MobileProjectsSessionsSidebarUiContext): SessionsSidebarConversationEntry[] {
     const projects = [...ctx.host.projects].sort((a, b) => ctx.compareSessionsSidebarProjectOrder(a, b));
     const query = ctx.host.query.trim().toLowerCase();
-    const bypassConversationLimit = query.length > 0;
+    const focusedProject = ctx.focusedProjectId ? projects.find(p => p.id === ctx.focusedProjectId) : undefined;
+    const bypassConversationLimit = query.length > 0 || focusedProject !== undefined;
     const onActivate = (): void => {
         ctx.host.sessionsSidebar?.hideForMobileOverlay();
     };
     const entries: SessionsSidebarConversationEntry[] = [];
+    if (focusedProject) {
+        const allForProject = [...ctx.host.conversationIndexUi.conversationsForProject(focusedProject)];
+        const pinnedForProject = allForProject
+            .filter(summary => ctx.isSessionsSidebarPinnedConversation(summary))
+            .sort((a, b) => ctx.host.conversationIndexUi.compareConversationOrder(a, b));
+        const regularForProject = allForProject
+            .filter(summary => !ctx.isSessionsSidebarPinnedConversation(summary))
+            .sort((a, b) => ctx.host.conversationIndexUi.compareConversationOrder(a, b));
+        let conversations = [...pinnedForProject, ...regularForProject];
+        if (query) {
+            conversations = conversations.filter(c => ctx.host.hubQueryUi.conversationMatchesQuery(c, query));
+        }
+        if (conversations.length === 0) {
+            return entries;
+        }
+        const collapsed = collapseSessionsSidebarFailedDuplicates(ctx, focusedProject, conversations);
+        conversations = collapsed.conversations;
+        const parentIds = ctx.collectParentIds(conversations);
+        const partitioned = partitionAgentConversations(conversations);
+        const { visible } = ctx.resolveSessionsSidebarVisibleConversations(
+            focusedProject,
+            partitioned.roots,
+            true,
+        );
+        for (const summary of expandConversationSlots(visible, partitioned.forksByParentId)) {
+            const failedDuplicateCount = collapsed.hiddenFailedByKeptId.get(summary.id) ?? 0;
+            entries.push({ project: focusedProject, summary, pinned: false, parentIds, failedDuplicateCount, onActivate });
+        }
+        return entries;
+    }
     const pinnedGroups = ctx.collectSessionsSidebarPinnedGroups(projects, query);
     for (const { project, conversations: all } of pinnedGroups) {
         // Same rows as the renderer (see collapseSessionsSidebarFailedDuplicates).
@@ -492,7 +530,7 @@ export function refreshWorkHubSessionsSidebarListExtracted(ctx: MobileProjectsSe
     if (force) {
         ctx.resetSessionsSidebarListFingerprint();
     }
-    ctx.host.sessionsSidebar?.refreshList(force ? { force: true } : undefined);
+    ctx.host.sessionsSidebar?.refreshList?.(force ? { force: true } : undefined);
 }
 
 export function resolveWorkHubSessionsSidebarProjectExtracted(ctx: MobileProjectsSessionsSidebarUiContext): MobileProjectEntry | undefined {

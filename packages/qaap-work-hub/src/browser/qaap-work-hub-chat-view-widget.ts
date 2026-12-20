@@ -370,6 +370,9 @@ export class QaapWorkHubChatViewWidget extends ChatViewWidget {
     }
 
     protected async openWorkHubPreferencesSheet(query?: string): Promise<void> {
+        this.workHubPanel?.closeAutomationsPage?.();
+        this.workHubPanel?.closeIssuesPage?.();
+        this.workHubPanel?.closePullRequestDetail?.();
         if (!this.preferencesSheet) {
             this.preferencesSheet = new MobileWorkHubPreferencesSheet(
                 this.widgetManager,

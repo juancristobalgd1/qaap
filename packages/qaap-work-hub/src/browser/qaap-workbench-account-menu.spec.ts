@@ -276,12 +276,12 @@ describe('account menu controls', () => {
         expect(buttons).to.have.length(2);
         // Visible text labels (shown on desktop by CSS, hidden on mobile and narrow hosts).
         expect(buttons[0].querySelector('.theia-qaap-segmented-option-label')?.textContent).to.equal('IDE');
-        expect(buttons[1].querySelector('.theia-qaap-segmented-option-label')?.textContent).to.equal('Agents');
+        expect(buttons[1].querySelector('.theia-qaap-segmented-option-label')?.textContent).to.equal('ADE');
         // Accessible names stay short; tooltips are the longer descriptions.
         expect(buttons[0].getAttribute('aria-label')).to.equal('IDE');
-        expect(buttons[1].getAttribute('aria-label')).to.equal('Agents');
+        expect(buttons[1].getAttribute('aria-label')).to.equal('ADE');
         expect(buttons[0].title).to.equal('Open the IDE (editor, terminal, files)');
-        expect(buttons[1].title).to.equal('Back to Work Hub — your agents and tasks');
+        expect(buttons[1].title).to.equal('ADE — Agentic Development Environment (agents and tasks)');
 
         buttons[1].click();
         expect(field.getValue()).to.equal('agent');
