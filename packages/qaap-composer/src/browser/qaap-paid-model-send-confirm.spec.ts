@@ -9,7 +9,9 @@ import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 // so no suite depends on another spec file leaving jsdom behind.
 const disableImportJSDOM = enableJSDOM();
 
+import { ConfirmDialog } from '@theia/core/lib/browser';
 import { expect } from 'chai';
+import * as sinon from 'sinon';
 import { clearQaapAuthSession, writeQaapAuthSession } from '@theia/qaap-adapters/lib/browser/qaap-auth-session';
 import { writeComposerAgentCatalogSession } from './composer-agent-catalog-session-cache';
 import { hashString } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
@@ -321,6 +323,48 @@ describe('paid model send confirmation', () => {
         it('recognizes a connected Claude Code', () => {
             writeComposerAgentCatalogSession([{ id: 'claude', label: 'Claude Code', available: true, connectionState: 'connected' }]);
             expect(isConnectedSubscriptionAgent('claude')).to.be.true;
+        });
+    });
+
+    describe('plan-billed CLIs (Cursor, GitHub Copilot) follow the same connected rule', () => {
+        const cursorModel = { provider: 'openai' as const, vendor: 'cursor', modelId: 'grok-4.6-low', label: 'Grok 4.6 Low' };
+        let confirmOpen: sinon.SinonStub;
+        // The auth session helpers dispatch through the global CustomEvent, which must come from the suite's jsdom window.
+        const globalScope = globalThis as unknown as { CustomEvent?: unknown };
+        let importedCustomEvent: unknown;
+
+        beforeEach(() => {
+            importedCustomEvent = globalScope.CustomEvent;
+            globalScope.CustomEvent = window.CustomEvent;
+            writeQaapAuthSession('github', { provider: 'github', login: 'dev', name: 'dev' });
+            // Stands in for the dialog: resolves as Cancel, so a dialog that opens is observable and nothing is remembered.
+            confirmOpen = sinon.stub(ConfirmDialog.prototype, 'open').resolves(false);
+        });
+
+        afterEach(() => {
+            confirmOpen.restore();
+            clearQaapAuthSession();
+            globalScope.CustomEvent = importedCustomEvent;
+        });
+
+        it('sends a connected Cursor model without the paid confirmation', async () => {
+            writeComposerAgentCatalogSession([{ id: 'cursor', label: 'Cursor Agent', available: true, connectionState: 'connected' }]);
+            expect(isConnectedSubscriptionAgent('cursor')).to.be.true;
+            expect(await confirmPaidModelSend('/repo/cursor-connected', cursorModel, 'cursor')).to.be.true;
+            expect(confirmOpen.notCalled).to.be.true;
+        });
+
+        it('asks before a disconnected Cursor model is sent', async () => {
+            writeComposerAgentCatalogSession([{ id: 'cursor', label: 'Cursor Agent', available: true, connectionState: 'disconnected' }]);
+            expect(await confirmPaidModelSend('/repo/cursor-disconnected', cursorModel, 'cursor')).to.be.false;
+            expect(confirmOpen.calledOnce).to.be.true;
+        });
+
+        it('asks before a paid OpenCode model even while OpenCode is connected', async () => {
+            writeComposerAgentCatalogSession([{ id: 'opencode', label: 'OpenCode', available: true, connectionState: 'connected' }]);
+            expect(isConnectedSubscriptionAgent('opencode')).to.be.false;
+            expect(await confirmPaidModelSend('/repo/opencode-paid', openCodePaid, 'opencode')).to.be.false;
+            expect(confirmOpen.calledOnce).to.be.true;
         });
     });
 

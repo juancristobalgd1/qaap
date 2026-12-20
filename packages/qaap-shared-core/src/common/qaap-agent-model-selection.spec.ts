@@ -12,6 +12,7 @@ import {
     ensureConnectedSubscriptionAgentModel,
     ensureStoredAgentModel,
     isFreeAgentModel,
+    isPlanBilledAgent,
     isSubscriptionDefaultAgent,
     isStoredAgentModelUsable,
     pickDefaultAgentModel,
@@ -181,6 +182,18 @@ describe('qaap-agent-model-selection', () => {
             expect(isSubscriptionDefaultAgent('opencode')).to.equal(false);
             expect(isSubscriptionDefaultAgent(QAIQ_AGENT_ID)).to.equal(false);
             expect(isSubscriptionDefaultAgent(undefined)).to.equal(false);
+        });
+
+        it('plan-billed harnesses are Codex, Claude Code, Cursor and GitHub Copilot; provider-credit harnesses are not', () => {
+            for (const agentId of ['codex', ' Claude ', 'cursor', 'copilot']) {
+                expect(isPlanBilledAgent(agentId), agentId).to.equal(true);
+            }
+            for (const agentId of ['opencode', 'pi', 'grok', QAIQ_AGENT_ID, undefined]) {
+                expect(isPlanBilledAgent(agentId), String(agentId)).to.equal(false);
+            }
+            // The default-model choice stays on Codex and Claude Code only.
+            expect(isSubscriptionDefaultAgent('cursor')).to.equal(false);
+            expect(isSubscriptionDefaultAgent('copilot')).to.equal(false);
         });
 
         it('seeds the first model the account can run, as a non-user choice, while the free-only default stays empty', () => {

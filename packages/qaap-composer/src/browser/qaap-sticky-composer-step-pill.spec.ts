@@ -122,6 +122,60 @@ describe('qaap-sticky-composer-step-pill', () => {
         expect(document.querySelector(`.${STEP_MENU_CLASS}`)).to.equal(null);
     });
 
+    describe('visibility follows the plan', () => {
+        const pending = {
+            current: 1,
+            total: 2,
+            items: [
+                { label: 'Active', status: 'in_progress' as const },
+                { label: 'Next', status: 'pending' as const },
+            ],
+        };
+        const allDone = {
+            current: 2,
+            total: 2,
+            items: [
+                { label: 'Active', status: 'completed' as const },
+                { label: 'Next', status: 'completed' as const },
+            ],
+        };
+
+        it('shows the chip while the plan has pending or in-progress steps', () => {
+            const wrap = createComposerWrap();
+            document.body.append(wrap);
+            syncStickyComposerStepPill(wrap, { progress: pending });
+            expect(wrap.querySelector(`.${STEP_PILL_CLASS}`)).to.not.equal(null);
+        });
+
+        it('hides the chip when every step is completed or cancelled', () => {
+            const wrap = createComposerWrap();
+            document.body.append(wrap);
+            syncStickyComposerStepPill(wrap, { progress: allDone });
+            expect(wrap.querySelector(`.${STEP_PILL_CLASS}`)).to.equal(null);
+            const cancelled = { current: 2, total: 2, items: [
+                { label: 'A', status: 'completed' as const },
+                { label: 'B', status: 'cancelled' as unknown as 'completed' },
+            ] };
+            syncStickyComposerStepPill(wrap, { progress: cancelled });
+            expect(wrap.querySelector(`.${STEP_PILL_CLASS}`)).to.equal(null);
+        });
+
+        it('hides the chip and closes its popover when the plan goes from pending to completed, and brings it back with a new plan', () => {
+            const wrap = createComposerWrap();
+            document.body.append(wrap);
+            syncStickyComposerStepPill(wrap, { progress: pending });
+            wrap.querySelector<HTMLButtonElement>(`.${STEP_PILL_CLASS}`)!.click();
+            expect(document.querySelector(`.${STEP_MENU_CLASS}`)).to.not.equal(null);
+
+            syncStickyComposerStepPill(wrap, { progress: allDone });
+            expect(wrap.querySelector(`.${STEP_PILL_CLASS}`)).to.equal(null);
+            expect(document.querySelector(`.${STEP_MENU_CLASS}`)).to.equal(null);
+
+            syncStickyComposerStepPill(wrap, { progress: pending });
+            expect(wrap.querySelector(`.${STEP_PILL_CLASS}`)).to.not.equal(null);
+        });
+    });
+
     it('opens the step menu above the pill when there is room', () => {
         const wrap = createComposerWrap();
         document.body.append(wrap);
