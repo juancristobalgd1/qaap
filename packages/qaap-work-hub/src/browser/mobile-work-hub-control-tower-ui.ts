@@ -104,6 +104,8 @@ export function controlTowerBucketLabel(bucket: QaapControlTowerBucketId): strin
             return nls.localizeByDefault('Working');
         case 'ready':
             return nls.localize('qaap/controlTower/bucketReady', 'Ready');
+        case 'unread':
+            return nls.localize('qaap/controlTower/bucketUnread', 'Unread');
     }
 }
 
@@ -112,6 +114,10 @@ export function createControlTowerBucketIcon(bucket: QaapControlTowerBucketId): 
     icon.setAttribute('aria-hidden', 'true');
     if (bucket === 'working') {
         icon.className = 'qaap-work-hub-control-tower-pulse';
+        return icon;
+    }
+    if (bucket === 'unread') {
+        icon.className = 'qaap-work-hub-control-tower-unread-dot';
         return icon;
     }
     icon.className = bucket === 'needs-you'
