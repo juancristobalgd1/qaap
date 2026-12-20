@@ -553,7 +553,17 @@ export class QaapHandoffConversationService {
                 git, repoRoot, bundle, manifest, conversationId: doc.id,
                 ensureBase: () => this.fetchBase(caller, repoRoot, manifest, doc.id),
             }, 'mirror');
-            const previous = existing && isQaapHandoffMirror(existing.handoff) ? existing.handoff! : undefined;
+            // A heartbeat or disarm may have landed during the awaits: carry the newest lease fields, not the captured ones.
+            const latest = this.store.get(doc.id);
+            const latestHandoff = latest?.handoff;
+            const sameLease = existing?.handoff
+                ? !!latestHandoff && latestHandoff.state === existing.handoff.state && latestHandoff.epoch === existing.handoff.epoch
+                    && isQaapHandoffMirror(latestHandoff) === isQaapHandoffMirror(existing.handoff)
+                : !latest;
+            if (!sameLease) {
+                throw new QaapHandoffError('stale_epoch', nls.localize('theia/qaap/handoff/theDesktopHoldsAnOlder', 'The desktop holds an older lease than the cloud.'));
+            }
+            const previous = latest && isQaapHandoffMirror(latestHandoff) ? latestHandoff! : undefined;
             const conversation = this.buildImportedConversation({
                 doc, login, repoRoot, worktreePath: repoRoot, manifest, epoch, clientRequestId,
                 localPath: typeof header.localPath === 'string' ? header.localPath.slice(0, 1024) : undefined,

@@ -121,6 +121,8 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
     /** `${cwd}\0${HEAD}` → why the conversation cannot move; the user hears it once. */
     protected readonly ineligible = new Map<string, string>();
     protected suspended = false;
+    /** Counts suspends, so an arm that straddled one notices even if the computer already woke. */
+    protected suspendCount = 0;
     protected lastWakeAt = 0;
     protected lastRefCleanupAt = 0;
     protected busyCount = 0;
@@ -426,6 +428,7 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
             return;
         }
         this.arming.add(id);
+        const suspendCountAtStart = this.suspendCount;
         this.busy(1);
         // Set first: update events arrive many times a second, and each pass costs a git call.
         this.nextArmAttemptAt.set(id, now + ARM_RETRY_MS);
@@ -455,16 +458,22 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
             this.armFailures.delete(id);
             this.nextArmAttemptAt.delete(id);
             const at = this.now();
-            if (this.suspended || !this.store.get(id)) {
-                this.log(`armed ${id} dropped: the computer went to sleep during the upload`);
-                // The computer went to sleep while the mirror was uploading: nothing is armed; a later pass starts again.
+            if (!this.store.get(id)) {
                 return;
             }
-            this.armed.set(id, {
+            const armedNow: ArmedConversation = {
                 id, epoch: result.epoch, lastHeartbeatOkAt: at, lastHeartbeatAt: at, lastMirrorAt: at,
                 lastSnapshotSha: result.snapshotSha, lastMessageCount: result.messageCount,
                 heartbeating: false, mirroring: false, disarming: false,
-            });
+            };
+            if (this.suspended || this.suspendCount !== suspendCountAtStart) {
+                // The computer slept while the mirror uploaded: the cloud is armed now, so it goes through the suspend path
+                // (turn cancelled, lease moving, activate, snapshot) and the wake reconciles it.
+                this.log(`suspend arrived while arming ${id}: moving it`);
+                this.suspendArmed(armedNow);
+                return;
+            }
+            this.armed.set(id, armedNow);
         } finally {
             this.arming.delete(id);
             this.busy(-1);
@@ -653,15 +662,21 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
             this.clearReconcilerTimer(reconciler);
         }
         this.reconcilers.clear();
+        this.suspendCount++;
         for (const armed of [...this.armed.values()]) {
-            this.fence(armed, 'suspend');
-            this.log(`activate sent ${armed.id}: epoch=${armed.epoch}`);
-            this.client.activate(armed.id, armed.epoch).then(
-                result => this.log(`activate ok ${armed.id}: cloud epoch=${result.lease?.epoch}${result.replayed ? ' (replayed)' : ''}`),
-                error => this.log(`activate failed ${armed.id}: ${this.describeError(error)} (the cloud promotes when the lease expires)`),
-            );
-            void this.recordSuspendedSnapshot(armed.id);
+            this.suspendArmed(armed);
         }
+    }
+
+    /** Fences an armed conversation for the sleep and tells the cloud to promote its mirror (no waiting for the answer). */
+    protected suspendArmed(armed: ArmedConversation): void {
+        this.fence(armed, 'suspend');
+        this.log(`activate sent ${armed.id}: epoch=${armed.epoch}`);
+        this.client.activate(armed.id, armed.epoch).then(
+            result => this.log(`activate ok ${armed.id}: cloud epoch=${result.lease?.epoch}${result.replayed ? ' (replayed)' : ''}`),
+            error => this.log(`activate failed ${armed.id}: ${this.describeError(error)} (the cloud promotes when the lease expires)`),
+        );
+        void this.recordSuspendedSnapshot(armed.id);
     }
 
     /**

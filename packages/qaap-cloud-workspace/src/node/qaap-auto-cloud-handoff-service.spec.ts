@@ -457,6 +457,46 @@ describe('QaapAutoCloudHandoffService (desktop side of the automatic handoff)', 
         });
     });
 
+    describe('suspend during the initial arm', () => {
+        it('fences, activates and snapshots a conversation whose mirror finished after the suspend', async () => {
+            let release: () => void = () => undefined;
+            client.mirrorDelay = new Promise(resolve => { release = resolve; });
+            const ticking = service.tick();
+            await settle();
+            power('suspend');
+            expect(store.cancelled).to.deep.equal([]);
+            release();
+            await ticking;
+            await settle();
+            expect(store.cancelled).to.deep.equal(['conv-1']);
+            expect(client.activations).to.deep.equal([{ id: 'conv-1', epoch: 0 }]);
+            expect(client.calls).to.include('snapshot-suspended:conv-1');
+            expect(store.get('conv-1')!.handoff).to.include({ state: 'moving' });
+            expect(store.get('conv-1')!.handoff!.auto).to.deep.include({ reason: 'suspend' });
+            expect(service['armed'].size).to.equal(0);
+            // It wakes up: the reconciler picks the conversation up.
+            client.leaseResult = { conversationId: 'conv-1', state: 'cloud', epoch: 1, busy: false };
+            power('resume');
+            await service.fireNext();
+            expect(client.calls).to.include('bring-back:conv-1');
+        });
+
+        it('also covers a suspend and wake that both happened during the arm', async () => {
+            let release: () => void = () => undefined;
+            client.mirrorDelay = new Promise(resolve => { release = resolve; });
+            const ticking = service.tick();
+            await settle();
+            power('suspend');
+            service.clock += 10_000;
+            power('resume');
+            release();
+            await ticking;
+            await settle();
+            expect(store.cancelled).to.deep.equal(['conv-1']);
+            expect(client.activations).to.have.length(1);
+        });
+    });
+
     describe('suspend', () => {
         it('cancels armed turns, parks them as moving automatically and activates the cloud without waiting', async () => {
             store.conversations.set('conv-2', conversation('conv-2', { status: 'idle' }));

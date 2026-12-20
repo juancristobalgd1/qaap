@@ -170,6 +170,35 @@ describe('Automatic cloud handoff: mirror, heartbeat, activate and sweep (cloud 
         });
     });
 
+    describe('mirror racing a heartbeat', () => {
+        it('keeps a disarm or heartbeat that landed while the mirror was being stored, and aborts if the lease moved', async () => {
+            await mirror();
+            service.heartbeat(ALICE, 'conv-123', { epoch: 0, armed: true, ttlMs: 60_000 });
+            const raw = service as unknown as { resolveRepository: (...args: unknown[]) => Promise<string> };
+            const original = raw.resolveRepository.bind(service);
+            raw.resolveRepository = async (...args: unknown[]) => {
+                const repo = await original(...args);
+                service.heartbeat(ALICE, 'conv-123', { epoch: 0, armed: false });
+                return repo;
+            };
+            const next = await mirrorHeader('conv-123', 0, 'mirror-0002');
+            await service.mirrorConversation(ALICE, next.header, next.bundle);
+            const handoff = store.get('conv-123')!.handoff!;
+            expect(handoff.disarmedAt).to.equal(T0);
+            expect(handoff).to.not.have.property('armedUntil');
+            expect(await service.sweepArmedMirrors(T0 + 10 * 60_000)).to.deep.equal([]);
+
+            raw.resolveRepository = async (...args: unknown[]) => {
+                const repo = await original(...args);
+                store.updateHandoffConversation('conv-123', conv => ({ ...conv, handoff: { state: 'cloud', epoch: 1 } }));
+                return repo;
+            };
+            const third = await mirrorHeader('conv-123', 0, 'mirror-0003');
+            await expectCode(service.mirrorConversation(ALICE, third.header, third.bundle), 'stale_epoch');
+            expect(store.get('conv-123')!.handoff).to.deep.equal({ state: 'cloud', epoch: 1 });
+        });
+    });
+
     describe('heartbeat', () => {
         it('arms a mirror for the clamped TTL, disarms it, and ignores arming on a conversation the cloud owns', async () => {
             await mirror();
