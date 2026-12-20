@@ -460,6 +460,7 @@ export async function openWorkHubPreferencesSheetExtracted(ctx: MobileOneColumnS
             ctx.keybindingsPanel,
             ctx.mcpFrontendService,
             ctx.cloudLinkService,
+            ctx.cloudHandoff ? { get: () => ctx.cloudHandoff!.getAutoSettings(), set: enabled => ctx.cloudHandoff!.setAutoSettings(enabled) } : undefined,
         );
         ctx.toDispose.push(Disposable.create(() => {
             ctx.workHubPreferencesSheet?.dispose();

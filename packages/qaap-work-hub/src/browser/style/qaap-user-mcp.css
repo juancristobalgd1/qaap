@@ -460,3 +460,19 @@
   height: 56px;
   border-radius: var(--q-radius-s, 6px);
 }
+
+/* Automatic handoff switch of the same card ("Move running tasks to the cloud when this computer sleeps"). */
+.qaap-cloud-link-auto {
+  align-items: flex-start;
+  gap: var(--q-space-6, 12px);
+}
+
+.qaap-cloud-link-auto-hint {
+  color: var(--theia-descriptionForeground);
+  font-size: var(--q-text-small, 12px);
+  line-height: 1.45;
+}
+
+.qaap-cloud-link-auto-notice {
+  font-size: var(--q-text-small, 12px);
+}

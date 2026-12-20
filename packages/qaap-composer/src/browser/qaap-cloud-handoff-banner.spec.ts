@@ -358,3 +358,47 @@ describe('cloud handoff banner and read-only composer', () => {
         });
     });
 });
+
+describe('cloud handoff banner for an automatic handoff (the computer slept)', () => {
+
+    useSuiteJSDOM();
+
+    const sync = (anchor: HTMLElement, state: QaapCloudHandoffUiState | undefined, calls: string[] = []): HTMLElement | undefined =>
+        syncQaapCloudHandoffBanner({
+            anchor, conversationId: 'c1', state,
+            onBringBack: () => calls.push('bring-back'), onRetryMove: () => calls.push('retry'), onOpenWeb: noop,
+        });
+
+    it('says "Moved to the cloud when this computer slept" while it settles, with nothing to retry by hand', () => {
+        const { chatHost } = transcript();
+        const banner = sync(chatHost, resolveQaapCloudHandoffUiState({ state: 'moving', auto: { reason: 'suspend', at: 1 } }, undefined))!;
+        expect(banner.textContent).to.equal('Moved to the cloud when this computer slept');
+        expect(banner.classList.contains('qaap-mod-auto')).to.equal(true);
+        expect(banner.querySelector('button'), 'it settles by itself').to.equal(null);
+        const lost = sync(chatHost, resolveQaapCloudHandoffUiState({ state: 'moving', auto: { reason: 'heartbeat_lost', at: 1 } }, undefined))!;
+        expect(lost.textContent).to.equal('Moved to the cloud when this computer stopped responding');
+        // A manual interrupted move still offers Try again.
+        expect(sync(chatHost, resolveQaapCloudHandoffUiState({ state: 'moving' }, undefined))!.querySelector('.qaap-cloud-handoff-banner-retry')).to.not.equal(null);
+    });
+
+    it('says "Finishing in the cloud — comes back automatically" with a "Bring back now" button', () => {
+        const { chatHost } = transcript();
+        const calls: string[] = [];
+        const banner = sync(chatHost, resolveQaapCloudHandoffUiState({ state: 'cloud', auto: { reason: 'suspend', at: 1 } }, undefined), calls)!;
+        expect(banner.textContent).to.contain('Finishing in the cloud — comes back automatically');
+        const bringBack = banner.querySelector<HTMLButtonElement>('.qaap-cloud-handoff-banner-bring-back')!;
+        expect(bringBack.textContent).to.equal('Bring back now');
+        bringBack.click();
+        expect(calls).to.deep.equal(['bring-back']);
+        // The manual copy is unchanged, and the banner goes away once the conversation is back.
+        expect(sync(chatHost, { phase: 'cloud', inFlight: false })!.textContent).to.contain('Running in Qaaq cloud');
+        expect(sync(chatHost, { phase: 'local', inFlight: false })).to.equal(undefined);
+    });
+
+    it('keeps the composer read-only while it moves automatically', () => {
+        const column = composerColumn();
+        applyQaapCloudHandoffComposerReadOnly(column, resolveQaapCloudHandoffUiState({ state: 'moving', auto: { reason: 'suspend', at: 1 } }, undefined));
+        expect(column.classList.contains(QAAP_CLOUD_HANDOFF_READONLY_CLASS)).to.equal(true);
+        expect(column.querySelector<HTMLTextAreaElement>('textarea')!.disabled).to.equal(true);
+    });
+});

@@ -6,6 +6,7 @@
 import { nls } from '@theia/core/lib/common/nls';
 import {
     canOfferQaapBringBack,
+    describeQaapAutoHandoff,
     isQaapCloudHandoffComposerReadOnly,
     type QaapCloudHandoffUiState,
 } from '@theia/qaap-shared-core/lib/common/qaap-cloud-handoff-ui-model';
@@ -40,11 +41,13 @@ export interface QaapCloudHandoffBannerOptions extends QaapCloudHandoffBannerAct
 }
 
 function bannerKey(conversationId: string, state: QaapCloudHandoffUiState, hasPhoneAction: boolean, hasDraft: boolean): string {
-    return `${conversationId}|${state.phase}|${state.inFlight ? 1 : 0}|${state.returnedToDesktop ? 1 : 0}|${hasPhoneAction ? 1 : 0}|${hasDraft ? 1 : 0}`;
+    return `${conversationId}|${state.phase}|${state.inFlight ? 1 : 0}|${state.returnedToDesktop ? 1 : 0}|${state.auto?.reason ?? 0}|${hasPhoneAction ? 1 : 0}|${hasDraft ? 1 : 0}`;
 }
 
 /**
  * Shows, updates or removes the handoff banner above `anchor`:
+ * - desktop, moved automatically (the computer slept): "Moved to the cloud when this computer slept" while it settles, then
+ *   "Finishing in the cloud — comes back automatically" with "Bring back now";
  * - desktop, in the cloud: "Running in the cloud · Continue on phone · Open on qaaq.dev" with a primary "Bring back";
  * - desktop, moving / returning (this window): a spinner and a label, no actions;
  * - desktop, interrupted move / return: what happened and "Try again";
@@ -69,7 +72,7 @@ export function syncQaapCloudHandoffBanner(options: QaapCloudHandoffBannerOption
     const doc = options.anchor.ownerDocument;
     const banner = doc.createElement('div');
     const phaseClass = state.returnedToDesktop ? 'qaap-mod-returned-desktop' : `qaap-mod-${state.phase}`;
-    banner.className = `${QAAP_CLOUD_HANDOFF_BANNER_CLASS} ${phaseClass}${state.inFlight ? ' qaap-mod-in-flight' : ''}`;
+    banner.className = `${QAAP_CLOUD_HANDOFF_BANNER_CLASS} ${phaseClass}${state.inFlight ? ' qaap-mod-in-flight' : ''}${state.auto ? ' qaap-mod-auto' : ''}`;
     banner.dataset.handoffKey = key;
     banner.setAttribute('role', 'status');
     banner.setAttribute('aria-live', 'polite');
@@ -128,7 +131,7 @@ export function syncQaapCloudHandoffBanner(options: QaapCloudHandoffBannerOption
             : nls.localize('qaap/handoff/banner/returning', 'Bringing it back to this computer…');
     } else if (state.phase === 'cloud') {
         icon.className = 'codicon codicon-cloud';
-        text.textContent = nls.localize('qaap/handoff/banner/inQaaqCloud', 'Running in Qaaq cloud');
+        text.textContent = describeQaapAutoHandoff(state) ?? nls.localize('qaap/handoff/banner/inQaaqCloud', 'Running in Qaaq cloud');
         if (options.onCopyDraft) {
             actions.append(button(nls.localize('qaap/handoff/banner/copyDraft', 'Copy your draft'), 'qaap-cloud-handoff-banner-copy-draft', options.onCopyDraft));
         }
@@ -138,8 +141,15 @@ export function syncQaapCloudHandoffBanner(options: QaapCloudHandoffBannerOption
         }
         actions.append(
             button(nls.localize('qaap/handoff/banner/openInCloud', 'Open in cloud'), 'qaap-cloud-handoff-banner-open', options.onOpenWeb),
-            button(nls.localize('qaap/handoff/banner/bringBackToMac', 'Bring back to this Mac'), 'qaap-cloud-handoff-banner-bring-back', options.onBringBack, true),
+            button(state.auto
+                ? nls.localize('qaap/handoff/banner/bringBackNow', 'Bring back now')
+                : nls.localize('qaap/handoff/banner/bringBackToMac', 'Bring back to this Mac'),
+            'qaap-cloud-handoff-banner-bring-back', options.onBringBack, true),
         );
+    } else if (state.phase === 'moving' && state.auto) {
+        // Settles by itself once the computer reaches the cloud again: nothing to retry by hand.
+        icon.className = 'codicon codicon-cloud-upload';
+        text.textContent = describeQaapAutoHandoff(state) ?? '';
     } else if (state.phase === 'moving') {
         icon.className = 'codicon codicon-warning';
         text.textContent = nls.localize('qaap/handoff/banner/moveInterrupted',

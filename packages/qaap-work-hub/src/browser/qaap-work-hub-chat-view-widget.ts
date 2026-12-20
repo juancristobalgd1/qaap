@@ -15,6 +15,7 @@ import { ChatViewWidget } from '@theia/ai-chat-ui/lib/browser/chat-view-widget';
 import { AI_CHAT_SHOW_CHATS_COMMAND, ChatCommands } from '@theia/ai-chat-ui/lib/browser/chat-view-commands';
 import { MCPFrontendService } from '@theia/ai-mcp/lib/common/mcp-server-manager';
 import { QaapCloudLinkService } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
+import { QaapCloudHandoffService } from '@theia/qaap-shared-core/lib/browser/qaap-cloud-handoff-service';
 import { ClipboardService } from '@theia/core/lib/browser/clipboard-service';
 import { ApplicationShell, LabelProvider, PanelLayout } from '@theia/core/lib/browser';
 import { ThemeService } from '@theia/core/lib/browser/theming';
@@ -140,6 +141,9 @@ export class QaapWorkHubChatViewWidget extends ChatViewWidget {
     /** Desktop only (bound by the Electron renderer module): Profile → "Qaaq cloud account". */
     @inject(QaapCloudLinkService) @optional()
     protected readonly cloudLinkService?: QaapCloudLinkService;
+    /** Desktop only: the automatic-handoff opt-in shown in the same card. */
+    @inject(QaapCloudHandoffService) @optional()
+    protected readonly cloudHandoff?: QaapCloudHandoffService;
     @inject(FrontendLanguageModelRegistry) @optional()
     protected readonly workHubLanguageModelRegistry?: FrontendLanguageModelRegistry;
     @inject(QaapCommitMessageAi) @optional()
@@ -389,6 +393,7 @@ export class QaapWorkHubChatViewWidget extends ChatViewWidget {
                 this.keybindingsPanel,
                 this.mcpFrontendService,
                 this.cloudLinkService,
+                this.cloudHandoff ? { get: () => this.cloudHandoff!.getAutoSettings(), set: enabled => this.cloudHandoff!.setAutoSettings(enabled) } : undefined,
             );
             document.body.appendChild(this.preferencesSheet.node);
             this.toDispose.push(Disposable.create(() => {

@@ -53,6 +53,11 @@ if (env.QAAP_CLOUD_HANDOFF === undefined) {
 }
 // Enable the interactive integrated-browser preview MCP/CLI tools by default in the desktop app.
 env.QAAP_AGENT_PREVIEW_TOOLS = env.QAAP_AGENT_PREVIEW_TOOLS || '1';
+// Same default as the packaged app (`resolveQaapPackagedRuntimeEnvironment`): the plugin marketplace is on
+// unless explicitly disabled (`QAAP_PLUGINS=0`), so a local run shows the same product as the installer.
+if (env.QAAP_PLUGINS === undefined) {
+    env.QAAP_PLUGINS = '1';
+}
 // The web OAuth public URL (`.env` shares it with `start:browser`) names a fixed origin such as
 // http://localhost:3000. The desktop backend listens on a loopback port chosen at launch and signs in
 // with the device flow, so that origin is another server: every reader of the variable (preview URLs,

@@ -317,6 +317,78 @@ describe('QaapHandoffConversationService (cloud side) and QaapCloudHandoffDeskto
             expect(fs.readFileSync(path.join(conv.cwd, 'src/app.ts'), 'utf8')).to.equal('export const app = 3;\n');
         });
 
+        describe('automatic return after the computer slept', () => {
+            /** Moves, then edits the local tree as the agent did after the last mirror and takes the suspend snapshot. */
+            async function slept(): Promise<string> {
+                writeFile(repos.local, '.gitignore', 'cache.log\n');
+                await client.moveToCloud('conv-123');
+                writeFile(repos.local, 'src/app.ts', 'export const app = 5;\n');
+                writeFile(repos.local, 'src/late.ts', 'export const late = 1;\n');
+                writeFile(repos.local, '.env', 'TOKEN=secret\n');
+                writeFile(repos.local, 'cache.log', 'ignored\n');
+                const suspendedSha = (await client.snapshotSuspended('conv-123'))!;
+                localStore.updateHandoffConversation('conv-123', conv => ({ ...conv, handoff: { ...conv.handoff!, auto: { reason: 'suspend', at: 1, suspendedSha } } }));
+                writeFile(cloudStore.get('conv-123')!.cwd, 'src/app.ts', 'export const app = 3;\n');
+                return suspendedSha;
+            }
+            const notices = (): string[] => localStore.get('conv-123')!.messages.flatMap(message => message.traceEvents ?? [])
+                .flatMap(event => 'message' in event && typeof event.message === 'string' ? [event.message] : []);
+
+            it('replaces the edits made after the last cloud sync by the cloud result when nothing changed since, and keeps ignored files and the backup ref', async () => {
+                const suspendedSha = await slept();
+                expect(git(repos.local, 'rev-parse', 'refs/qaap/handoff/conv-123/suspended')).to.equal(suspendedSha);
+                const back = await client.bringBack('conv-123');
+                expect(back).to.include({ ok: true, state: 'local', applied: 'fast-forward' });
+                expect(fs.readFileSync(path.join(repos.local, 'src/app.ts'), 'utf8')).to.equal('export const app = 3;\n');
+                expect(fs.existsSync(path.join(repos.local, 'src/late.ts'))).to.equal(false);
+                // Neither a denied secret nor an ignored file is ever read or removed.
+                expect(fs.readFileSync(path.join(repos.local, '.env'), 'utf8')).to.equal('TOKEN=secret\n');
+                expect(fs.readFileSync(path.join(repos.local, 'cache.log'), 'utf8')).to.equal('ignored\n');
+                // The backup stays: the replaced edits are in it.
+                expect(git(repos.local, 'rev-parse', 'refs/qaap/handoff/conv-123/suspended')).to.equal(suspendedSha);
+                expect(git(repos.local, 'show', `${suspendedSha}:src/late.ts`)).to.equal('export const late = 1;');
+                expect(notices()).to.include('Local edits made after the last cloud sync were replaced by the cloud result (kept in a backup ref)');
+                expect(localStore.get('conv-123')!.handoff).to.not.have.property('auto');
+            });
+
+            it('keeps the conflict worktree when the user edited after waking up', async () => {
+                await slept();
+                writeFile(repos.local, 'src/app.ts', 'export const app = 99;\n');
+                const back = await client.bringBack('conv-123');
+                expect(back).to.include({ ok: true, applied: 'conflict' });
+                expect(fs.readFileSync(path.join(repos.local, 'src/app.ts'), 'utf8')).to.equal('export const app = 99;\n');
+                expect(fs.existsSync(path.join(repos.local, 'src/late.ts'))).to.equal(true);
+                expect(fs.readFileSync(path.join(localStore.get('conv-123')!.cwd, 'src/app.ts'), 'utf8')).to.equal('export const app = 3;\n');
+                expect(notices().join('\n')).to.not.contain('replaced by the cloud result');
+            });
+
+            it('never replaces anything for a conversation that did not move automatically (no suspend snapshot)', async () => {
+                await client.moveToCloud('conv-123');
+                writeFile(repos.local, 'src/late.ts', 'export const late = 1;\n');
+                writeFile(cloudStore.get('conv-123')!.cwd, 'src/app.ts', 'export const app = 3;\n');
+                const back = await client.bringBack('conv-123');
+                expect(back).to.include({ ok: true, applied: 'conflict' });
+                expect(fs.existsSync(path.join(repos.local, 'src/late.ts'))).to.equal(true);
+            });
+
+            it('also goes back over a commit the agent made after the last sync (kept reachable from the backup ref)', async () => {
+                await client.moveToCloud('conv-123');
+                writeFile(repos.local, 'src/late.ts', 'export const late = 1;\n');
+                git(repos.local, 'add', 'src/late.ts');
+                git(repos.local, '-c', 'user.name=Spec', '-c', 'user.email=spec@example.com', 'commit', '-q', '-m', 'late local commit');
+                const lateCommit = git(repos.local, 'rev-parse', 'HEAD');
+                const suspendedSha = (await client.snapshotSuspended('conv-123'))!;
+                localStore.updateHandoffConversation('conv-123', conv => ({ ...conv, handoff: { ...conv.handoff!, auto: { reason: 'suspend', at: 1, suspendedSha } } }));
+                writeFile(cloudStore.get('conv-123')!.cwd, 'src/app.ts', 'export const app = 3;\n');
+                const back = await client.bringBack('conv-123');
+                expect(back).to.include({ ok: true, applied: 'fast-forward' });
+                expect(fs.existsSync(path.join(repos.local, 'src/late.ts'))).to.equal(false);
+                expect(git(repos.local, 'status', '--porcelain')).to.equal('M src/app.ts');
+                git(repos.local, 'merge-base', '--is-ancestor', lateCommit, suspendedSha);
+                expect(git(repos.local, 'rev-parse', `${suspendedSha}^1`)).to.equal(lateCommit);
+            });
+        });
+
         it('retries a move left half-done (crash) with the same request id, so the cloud replays it', async () => {
             await client.moveToCloud('conv-123');
             const landed = localStore.get('conv-123')!.handoff!;

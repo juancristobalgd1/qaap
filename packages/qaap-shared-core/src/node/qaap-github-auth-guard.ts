@@ -99,7 +99,7 @@ export const QAAP_API_TOKEN_ROUTES: ReadonlyArray<{ readonly method: string; rea
 export const QAAP_HANDOFF_LINK_TOKEN_ROUTES: ReadonlyArray<{ readonly method: string; readonly path: RegExp }> = [
     { method: 'GET', path: new RegExp(`^${QAAP_HANDOFF_WHOAMI_PATH}$`) },
     { method: 'DELETE', path: new RegExp(`^${QAAP_HANDOFF_LINK_PATH}$`) },
-    // Step 3: moving conversations (import, export, lease, heartbeat), exactly these four routes.
+    // Step 3: moving conversations (import, export, lease, heartbeat) and the automatic handoff (mirror, activate), exactly these six routes.
     ...QAAP_HANDOFF_TRANSFER_ROUTES,
 ];
 
