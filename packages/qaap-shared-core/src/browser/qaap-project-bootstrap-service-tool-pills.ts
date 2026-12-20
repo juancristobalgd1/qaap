@@ -71,14 +71,14 @@ export function beginDevRunExtracted(ctx: QaapProjectBootstrapServiceContext): v
         }
 }
 
-export function releaseActivePreviewExtracted(ctx: QaapProjectBootstrapServiceContext, reason: string): void {
+export function releaseActivePreviewExtracted(ctx: QaapProjectBootstrapServiceContext, reason: string, options?: { readonly keepAccessToken?: boolean }): void {
         logBootstrapReleaseExtracted(ctx, reason);
         const scope = ctx.activePreviewConversationId;
         const claim = ctx.previewClaimByConversation.get(scope);
         ctx.previewClaimByConversation.delete(scope);
         ctx.activePreviewClaim = undefined;
         if (claim) {
-            void ctx.previewPortClaimService.release?.(claim.previewId);
+            void ctx.previewPortClaimService.release?.(claim.previewId, options);
         }
         ctx.activePreviewRunId = ctx.previewRunIdByConversation.get(scope);
 }
