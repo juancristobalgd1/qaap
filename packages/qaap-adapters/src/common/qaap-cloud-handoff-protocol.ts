@@ -89,7 +89,14 @@ export interface QaapHandoffDeviceSummary {
     readonly createdAt: number;
     readonly lastUsedAt?: number;
     readonly scope: 'handoff';
+    /** Last time the desktop's long poll reached the cloud (`doc/qaap-move-to-device-handoff.md`). */
+    readonly lastSeenAt?: number;
+    /** The desktop polled in the last {@link QAAP_HANDOFF_DEVICE_ONLINE_MS}: "Move to <device>" is offered. */
+    readonly online: boolean;
 }
+
+/** A linked desktop counts as online when its long poll reached the cloud this recently. */
+export const QAAP_HANDOFF_DEVICE_ONLINE_MS = 60_000;
 
 export interface QaapHandoffDeviceListResponse {
     readonly devices: readonly QaapHandoffDeviceSummary[];

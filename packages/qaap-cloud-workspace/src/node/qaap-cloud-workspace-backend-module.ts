@@ -57,6 +57,7 @@ import { QaapAgentLoginCallbackEndpoint } from './qaap-agent-login-callback-endp
 import { QaapHandoffLinkEndpoint } from './qaap-handoff-link-endpoint';
 import { QaapHandoffConversationEndpoint } from './qaap-handoff-conversation-endpoint';
 import { QaapHandoffConversationService } from './qaap-handoff-conversation-service';
+import { QaapHandoffDeviceBroker } from './qaap-handoff-device-broker';
 import { QaapCloudHandoffBridgeTransport, QaapCloudHandoffTransport } from './qaap-cloud-handoff-transport';
 import { QaapCloudHandoffDesktopClient } from './qaap-cloud-handoff-desktop-client';
 import { QaapLocalHandoffEndpoint } from './qaap-local-handoff-endpoint';
@@ -612,6 +613,7 @@ export default new ContainerModule((bind, _unbind, isBound, rebind, _unbindAsync
     bind(BackendApplicationContribution).toService(QaapHandoffLinkEndpoint);
     // Steps 2–3: moving conversations between the desktop and the cloud (control plane forwards, tenant serves).
     bind(QaapHandoffConversationService).toSelf().inSingletonScope();
+    bind(QaapHandoffDeviceBroker).toSelf().inSingletonScope();
     bind(QaapHandoffConversationEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapHandoffConversationEndpoint);
     // Desktop side (desktop runtime only, 404 elsewhere): the link token stays in Electron main (bridge transport).

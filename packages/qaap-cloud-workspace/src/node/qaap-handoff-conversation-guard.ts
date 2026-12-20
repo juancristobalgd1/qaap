@@ -44,6 +44,10 @@ export function assertQaapConversationWritableHere(conv: Pick<QaapAgentConversat
         return;
     }
     const state = conv.handoff?.state;
+    if (conv.handoff?.pendingDevice) {
+        throw new QaapHandoffElsewhereError(nls.localize('theia/qaap/handoff/movingToDevice',
+            'This conversation is moving to your computer. Try again in a moment.'));
+    }
     if (state === 'moving' || state === 'returning') {
         throw new QaapHandoffElsewhereError(nls.localize('theia/qaap/handoff/inTransit',
             'This conversation is moving between this computer and Qaaq cloud. Try again in a moment.'));

@@ -33,6 +33,22 @@ export const QAAP_HANDOFF_MIRROR_PATH = `${QAAP_HANDOFF_CONVERSATIONS_PATH}/mirr
 /** `POST /:id/activate` JSON {@link QaapHandoffActivateRequest} → {@link QaapHandoffActivateResponse}, or 409 `stale_epoch`. */
 export const qaapHandoffActivatePath = (conversationId: string): string => `${QAAP_HANDOFF_CONVERSATIONS_PATH}/${encodeURIComponent(conversationId)}/activate`;
 
+/**
+ * Move to a device (`doc/qaap-move-to-device-handoff.md`). `GET ?wait=N` (link token, answered by the control plane): the
+ * desktop's long poll, which is also its presence → {@link QaapHandoffDeviceRequestsResponse}.
+ */
+export const QAAP_HANDOFF_DEVICE_REQUESTS_PATH = `${QAAP_HANDOFF_API_PATH}/device-requests`;
+/** Longest long poll the cloud honours. */
+export const QAAP_HANDOFF_DEVICE_POLL_MAX_WAIT_SECONDS = 25;
+/** The desktop has this long to pull and acknowledge a request before the cloud restores the conversation. */
+export const QAAP_HANDOFF_DEVICE_REQUEST_TTL_MS = 2 * 60_000;
+/** `POST /:id/send-to-device` JSON {@link QaapHandoffSendToDeviceRequest} (browser session of the owner) → {@link QaapHandoffSendToDeviceResponse}. */
+export const qaapHandoffSendToDevicePath = (conversationId: string): string => `${QAAP_HANDOFF_CONVERSATIONS_PATH}/${encodeURIComponent(conversationId)}/send-to-device`;
+/** `POST /:id/pull` JSON `{ requestId }` (link token) → framed {@link QaapHandoffPullHeader} + bundle: a conversation born in the cloud. */
+export const qaapHandoffPullPath = (conversationId: string): string => `${QAAP_HANDOFF_CONVERSATIONS_PATH}/${encodeURIComponent(conversationId)}/pull`;
+/** `POST /:id/device-ack` JSON {@link QaapHandoffDeviceAckRequest} (link token) → {@link QaapHandoffLease}. */
+export const qaapHandoffDeviceAckPath = (conversationId: string): string => `${QAAP_HANDOFF_CONVERSATIONS_PATH}/${encodeURIComponent(conversationId)}/device-ack`;
+
 /** A conversation id as it may appear in a handoff route (UUIDs and the store's own ids). */
 export const QAAP_HANDOFF_CONVERSATION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const ID_SEGMENT = '[A-Za-z0-9][A-Za-z0-9_-]{0,127}';
@@ -48,6 +64,9 @@ export const QAAP_HANDOFF_TRANSFER_ROUTES: ReadonlyArray<{ readonly method: stri
     { method: 'POST', path: new RegExp(`^${QAAP_HANDOFF_CONVERSATIONS_PATH}/${ID_SEGMENT}/heartbeat$`) },
     { method: 'POST', path: new RegExp(`^${QAAP_HANDOFF_MIRROR_PATH}$`) },
     { method: 'POST', path: new RegExp(`^${QAAP_HANDOFF_CONVERSATIONS_PATH}/${ID_SEGMENT}/activate$`) },
+    { method: 'GET', path: new RegExp(`^${QAAP_HANDOFF_DEVICE_REQUESTS_PATH}$`) },
+    { method: 'POST', path: new RegExp(`^${QAAP_HANDOFF_CONVERSATIONS_PATH}/${ID_SEGMENT}/pull$`) },
+    { method: 'POST', path: new RegExp(`^${QAAP_HANDOFF_CONVERSATIONS_PATH}/${ID_SEGMENT}/device-ack$`) },
 ];
 
 /** True for a method + path (query ignored) that is one of {@link QAAP_HANDOFF_TRANSFER_ROUTES}. */
@@ -139,8 +158,29 @@ export interface QaapConversationHandoffState {
      * promoted, not even by a late `activate`; arming again clears it.
      */
     readonly disarmedAt?: number;
+    /** Cloud only: a move to a desktop was requested from the phone and waits for it (read-only meanwhile). */
+    readonly pendingDevice?: QaapHandoffPendingDevice;
+    /** Cloud only: the desktop did not take the conversation in time (the phone shows it once). */
+    readonly deviceFailure?: { readonly at: number; readonly deviceId: string; readonly reason: 'timeout' | 'error' };
+    /** Cloud only: the conversation moved to this desktop from the phone. */
+    readonly movedToDevice?: { readonly deviceId: string; readonly at: number };
     /** Both sides: this lease moved automatically (not by a manual "Move to cloud"), and why. */
     readonly auto?: QaapHandoffAutoMarker;
+}
+
+/** A move to a desktop that is waiting for the desktop to pull it. */
+export interface QaapHandoffPendingDevice {
+    readonly deviceId: string;
+    readonly requestId: string;
+    readonly requestedAt: number;
+    /** `return`: the desktop has a local copy (bring back); `pull`: born in the cloud, the desktop creates it. */
+    readonly kind: 'return' | 'pull';
+    /** A turn was cancelled in the cloud: the desktop continues it with a message. */
+    readonly continuation: boolean;
+    /** The cloud had no lease for it (born here): a failed move puts it back as it was. */
+    readonly cloudBorn?: boolean;
+    /** The whole family moves together; every member carries the root's id. */
+    readonly rootConversationId: string;
 }
 
 /** Why and when an automatic handoff happened. */
@@ -206,7 +246,7 @@ export type QaapHandoffSide = 'local' | 'cloud';
 
 /** A conversation may take new turns on this side only while it never moved or its lease says it lives here. */
 export function isQaapConversationHandoffWritableHere(handoff: QaapConversationHandoffState | undefined, side: QaapHandoffSide): boolean {
-    return !handoff || handoff.state === side;
+    return !handoff || (handoff.state === side && !handoff.pendingDevice);
 }
 
 export interface QaapHandoffManifest {
@@ -264,6 +304,8 @@ export interface QaapHandoffConversationDocument {
     readonly toolApprovalRules?: unknown;
     readonly autoApprove?: boolean;
     readonly contextWindowSize?: number;
+    /** Task family: the conversation this one was fanned out from (`doc/qaap-move-to-device-handoff.md`). */
+    readonly parentConversationId?: string;
 }
 
 export interface QaapHandoffMessageDocument {
@@ -344,6 +386,49 @@ export interface QaapHandoffLease {
     readonly auto?: QaapHandoffAutoMarker;
 }
 
+/** Body of `POST …/:id/send-to-device`. */
+export interface QaapHandoffSendToDeviceRequest {
+    readonly deviceId: string;
+}
+
+/** One conversation the desktop has to take; the cloud lists them on its long poll. */
+export interface QaapHandoffDeviceRequest {
+    readonly requestId: string;
+    readonly conversationId: string;
+    /** The family root (equal to `conversationId` for the root itself). Root first in the list. */
+    readonly rootConversationId: string;
+    readonly kind: QaapHandoffPendingDevice['kind'];
+    readonly continuation: boolean;
+    readonly requestedAt: number;
+}
+
+export interface QaapHandoffDeviceRequestsResponse {
+    readonly requests: readonly QaapHandoffDeviceRequest[];
+}
+
+export interface QaapHandoffSendToDeviceResponse {
+    readonly ok: true;
+    readonly deviceName: string;
+    /** Conversations that will move (the whole family). */
+    readonly conversationIds: readonly string[];
+}
+
+/** Header of the framed answer of `POST …/:id/pull`: what a conversation born in the cloud needs on the desktop. */
+export interface QaapHandoffPullHeader extends Omit<QaapHandoffImportHeader, 'start' | 'clientRequestId'> {
+    readonly requestId: string;
+    readonly kind: 'pull';
+    readonly continuation: boolean;
+    /** The conversation's own id of the family root and the parent link are in `conversation.parentConversationId`. */
+    readonly rootConversationId: string;
+}
+
+/** Body of `POST …/:id/device-ack`: the desktop took the conversation (`ok`) or could not (`error`). */
+export interface QaapHandoffDeviceAckRequest {
+    readonly requestId: string;
+    readonly ok: boolean;
+    readonly error?: string;
+}
+
 /** Error codes of the transfer routes (`{ error, message? }`). */
 export type QaapHandoffErrorCode =
     | 'no_remote_base'
@@ -365,6 +450,11 @@ export type QaapHandoffErrorCode =
     | 'not_linked'
     | 'cloud_unreachable'
     | 'conflict'
+    /** Move to a device: no such linked device, or it is not online right now. */
+    | 'device_offline'
+    | 'device_not_found'
+    /** A family member cannot move: nothing moved (the message names it). */
+    | 'family_ineligible'
     /** The cloud's work cannot travel back (a committed file above the per-file cap, or too much in total); the lease stays in the cloud. */
     | 'return_too_large'
     /** Desktop only: the answer was lost (connection dropped, gateway error); the cloud may have done it. Retrying replays the same request. */

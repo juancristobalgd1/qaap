@@ -8,6 +8,7 @@ import { inject, injectable, optional, postConstruct } from '@theia/core/shared/
 import { nls } from '@theia/core/lib/common/nls';
 import { isQaapHostedEnvironment } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
 import { isQaapCloudHandoffEnabled } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
+import { randomUUID } from 'crypto';
 import {
     isQaapHandoffMirror,
     QAAP_HANDOFF_CONVERSATION_ID_PATTERN,
@@ -17,7 +18,11 @@ import {
     QAAP_HANDOFF_MIN_ARMED_TTL_MS,
     QAAP_HANDOFF_RETENTION_MS,
     type QaapConversationHandoffState,
+    QAAP_HANDOFF_DEVICE_REQUEST_TTL_MS,
     type QaapHandoffActivateResponse,
+    type QaapHandoffDeviceRequest,
+    type QaapHandoffPendingDevice,
+    type QaapHandoffPullHeader,
     type QaapHandoffAutoMarker,
     type QaapHandoffConversationDelta,
     type QaapHandoffConversationDocument,
@@ -37,10 +42,12 @@ import { qaapHandoffNoticeTraceIdPrefix, type QaapHandoffNoticeKind } from '@the
 import { QaapAgentEffort } from '@theia/qaap-shared-core/lib/common/qaap-agent-effort';
 import {
     applyQaapHandoffSnapshotIntoWorktree,
+    createQaapHandoffSnapshot,
     createQaapReturnBundle,
     importQaapHandoffSnapshotRefs,
     materializeQaapHandoffSnapshot,
     parseQaapHandoffManifest,
+    previewQaapHandoffSnapshot,
     QAAP_HANDOFF_GIT_MEMORY_BOUNDS,
     QaapHandoffError,
     qaapHandoffRef,
@@ -59,6 +66,7 @@ import { QaapConversationWorktreeService } from './qaap-conversation-worktree';
 import { tenantSnapshotFileOps } from './qaap-agent-conversation-store-snapshot-file-ops';
 import { resolveQaapHandoffSide } from './qaap-handoff-conversation-guard';
 import { QaapWebPushService } from './qaap-web-push-service';
+import { collectQaapFamilyIds } from './qaap-handoff-family';
 
 /**
  * Fields a moved message may never bring: they point at the other side's processes. `attachments` are refs into the
@@ -149,6 +157,11 @@ export class QaapHandoffConversationService {
             return;
         }
         this.armedSweepTimer = this.scheduleInterval(() => {
+            try {
+                this.sweepPendingDevices();
+            } catch (error) {
+                console.warn('[qaap-handoff] device request sweep failed', error instanceof Error ? error.message : String(error));
+            }
             this.sweepArmedMirrors().catch(error => console.warn('[qaap-handoff] armed sweep failed', error instanceof Error ? error.message : String(error)));
         }, QAAP_HANDOFF_ARMED_SWEEP_INTERVAL_MS);
     }
@@ -423,6 +436,8 @@ export class QaapHandoffConversationService {
             ...(value.toolApprovalRules && typeof value.toolApprovalRules === 'object' ? { toolApprovalRules: value.toolApprovalRules } : {}),
             ...(value.autoApprove === false ? { autoApprove: false } : {}),
             ...(typeof value.contextWindowSize === 'number' ? { contextWindowSize: value.contextWindowSize } : {}),
+            ...(typeof value.parentConversationId === 'string' && QAAP_HANDOFF_CONVERSATION_ID_PATTERN.test(value.parentConversationId)
+                ? { parentConversationId: value.parentConversationId } : {}),
         };
     }
 
@@ -486,6 +501,7 @@ export class QaapHandoffConversationService {
             messages: withNotice,
             ownerLogin: input.login,
             ...(input.mirror ? {} : { parallelBaseCwd: input.repoRoot }),
+            ...(doc.parentConversationId ? { parentConversationId: doc.parentConversationId } : {}),
             ...(input.branch ? { worktreeBranch: input.branch } : {}),
             contextPreamble: `Earlier turns of this conversation ran on the user's computer${where}; the repository is now at ${input.worktreePath} `
                 + `(branch ${input.branch ?? 'detached'}, uncommitted changes carried over${secretsNote}).`,
@@ -782,6 +798,201 @@ export class QaapHandoffConversationService {
         }
     }
 
+
+    // -----------------------------------------------------------------------------------------------------------
+    // Move to a device (`doc/qaap-move-to-device-handoff.md`): the phone asks, the desktop pulls
+    // -----------------------------------------------------------------------------------------------------------
+
+    /**
+     * The owner asked (from the phone) to continue on one of their desktops. The control plane already checked that the
+     * device is theirs and online. The whole family moves or nothing does: every member is checked first, running turns are
+     * cancelled, and each member is marked `pendingDevice` (read-only here until the desktop acknowledges). A failure
+     * half-way puts every member back as it was.
+     */
+    async sendToDevice(caller: QaapHandoffCaller, conversationId: string, raw: unknown): Promise<{
+        readonly conversationIds: readonly string[]; readonly requests: readonly QaapHandoffDeviceRequest[] }> {
+        const body = (raw ?? {}) as { deviceId?: unknown };
+        const deviceId = typeof body.deviceId === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(body.deviceId) ? body.deviceId : undefined;
+        if (!deviceId) {
+            throw new QaapHandoffError('bad_request', nls.localize('theia/qaap/handoff/deviceIdRequired', 'deviceId is required.'));
+        }
+        if (!QAAP_HANDOFF_CONVERSATION_ID_PATTERN.test(conversationId)) {
+            throw new QaapHandoffError('not_found', nls.localize('theia/qaap/handoff/unknownConversation', 'Unknown conversation.'));
+        }
+        const requested = this.store.get(conversationId);
+        if (!requested || !this.ownedBy(requested, caller.userLogin) || !requested.ownerLogin) {
+            throw new QaapHandoffError('not_found', nls.localize('theia/qaap/handoff/unknownConversation', 'Unknown conversation.'));
+        }
+        const ids = collectQaapFamilyIds([...this.store.conversations.values()], conversationId);
+        const rootId = ids[0];
+        const members = ids.map(id => this.store.get(id)!);
+        for (const member of members) {
+            if (!this.ownedBy(member, caller.userLogin) || !member.ownerLogin || this.inFlight.has(member.id) || member.handoff?.pendingDevice
+                || (member.handoff && member.handoff.state !== 'cloud')) {
+                throw new QaapHandoffError('family_ineligible', nls.localize('theia/qaap/handoff/familyMemberNotInCloud',
+                    '"{0}" is not running in the cloud, so this task cannot move to your computer.', member.title || member.id));
+            }
+        }
+        // Everything that can refuse refuses before anything changes.
+        for (const member of members) {
+            if (member.handoff?.state === 'cloud' && member.handoff.baseSha) {
+                // It came from this desktop: it goes back through the export, which needs no remote base.
+                continue;
+            }
+            try {
+                await previewQaapHandoffSnapshot(this.git(), member.cwd);
+            } catch (error) {
+                throw new QaapHandoffError('family_ineligible', nls.localize('theia/qaap/handoff/familyMemberCannotMove',
+                    '"{0}" cannot move to your computer: {1}', member.title || member.id, error instanceof Error ? error.message : String(error)));
+            }
+        }
+        for (const member of members) {
+            this.inFlight.add(member.id);
+        }
+        const before = new Map<string, QaapAgentConversation>();
+        const requests: QaapHandoffDeviceRequest[] = [];
+        try {
+            const now = this.now();
+            for (const member of members) {
+                const running = this.isBusy(this.store.get(member.id)!);
+                if (running) {
+                    this.store.cancel(member.id);
+                    await this.waitUntilIdle(member.id);
+                }
+                const fresh = this.store.get(member.id)!;
+                before.set(member.id, member);
+                const handoff = fresh.handoff;
+                const pendingDevice: QaapHandoffPendingDevice = {
+                    deviceId, requestId: randomUUID(), requestedAt: now,
+                    kind: handoff?.state === 'cloud' && handoff.baseSha ? 'return' : 'pull',
+                    continuation: running,
+                    ...(handoff ? {} : { cloudBorn: true }),
+                    rootConversationId: rootId,
+                };
+                const { deviceFailure: _failure, ...kept } = handoff ?? { state: 'cloud' as const, epoch: 0 };
+                this.setHandoff(member.id, { ...kept, pendingDevice });
+                requests.push({
+                    requestId: pendingDevice.requestId, conversationId: member.id, rootConversationId: rootId,
+                    kind: pendingDevice.kind, continuation: running, requestedAt: now,
+                });
+            }
+        } catch (error) {
+            for (const [id, original] of before) {
+                this.store.updateHandoffConversation(id, current => ({ ...current, ...(original.handoff ? { handoff: original.handoff } : { handoff: undefined }) }));
+            }
+            throw error;
+        } finally {
+            for (const member of members) {
+                this.inFlight.delete(member.id);
+            }
+        }
+        this.auth.logSecurityEvent('handoff_send_to_device', { userLogin: caller.userLogin, conversationId, members: ids.length, deviceId });
+        console.info(`[qaap-device-handoff] send-to-device ${conversationId}: family of ${ids.length}, device=${deviceId.slice(0, 8)}, kinds=${requests.map(request => request.kind).join(',')}`);
+        return { conversationIds: ids, requests };
+    }
+
+    /**
+     * The desktop pulls a conversation born in the cloud (`kind: 'pull'`): a snapshot of its working tree (the same
+     * filters and limits as a move) and the conversation document. Idempotent: the same request answers again.
+     */
+    async pullConversation(caller: QaapHandoffCaller, conversationId: string, raw: unknown, deviceId: string | undefined): Promise<QaapDecodedHandoffFrame<QaapHandoffPullHeader>> {
+        const requestId = (raw as { requestId?: unknown } | undefined)?.requestId;
+        const conv = this.requireOwned(caller, conversationId);
+        const pending = conv.handoff.pendingDevice;
+        if (!pending || typeof requestId !== 'string' || pending.requestId !== requestId || pending.kind !== 'pull' || !deviceId || pending.deviceId !== deviceId) {
+            throw new QaapHandoffError('stale_epoch', nls.localize('theia/qaap/handoff/noSuchDeviceRequest', 'This request is no longer pending.'));
+        }
+        if (this.inFlight.has(conversationId)) {
+            throw new QaapHandoffError('busy', nls.localize('theia/qaap/handoff/thisConversationIsAlreadyMoving', 'This conversation is already moving.'));
+        }
+        this.inFlight.add(conversationId);
+        try {
+            const { manifest, bundle } = await createQaapHandoffSnapshot(this.git(), conv.cwd, conversationId, { now: () => pending.requestedAt });
+            console.info(`[qaap-device-handoff] pull ${conversationId}: sha=${manifest.snapshotSha.slice(0, 8)} bytes=${bundle.length}`);
+            return {
+                header: {
+                    requestId, kind: 'pull', continuation: pending.continuation, rootConversationId: pending.rootConversationId,
+                    epoch: conv.handoff.epoch, manifest, conversation: toQaapHandoffConversationDocument(conv, 'cloud'), localPath: conv.cwd,
+                },
+                bundle,
+            };
+        } finally {
+            this.inFlight.delete(conversationId);
+        }
+    }
+
+    /**
+     * The desktop answers for one conversation. `ok` finishes the move (a pulled conversation now lives there, read-only
+     * here; an exported one was already handed back); `error` puts it back as it was and tells the phone once.
+     */
+    deviceAck(caller: QaapHandoffCaller, conversationId: string, raw: unknown, deviceId: string | undefined): QaapHandoffLease {
+        const body = (raw ?? {}) as { requestId?: unknown; ok?: unknown; error?: unknown };
+        const conv = this.requireOwned(caller, conversationId);
+        const handoff = conv.handoff;
+        const pending = handoff.pendingDevice;
+        if (typeof body.requestId !== 'string' || typeof body.ok !== 'boolean') {
+            throw new QaapHandoffError('bad_request', nls.localize('theia/qaap/handoff/requestIdAndOkRequired', 'requestId and ok are required.'));
+        }
+        if (!pending) {
+            // An exported conversation (or one that already failed) has nothing pending: the answer is a replay.
+            if (body.ok && handoff.state === 'local' && handoff.movedToDevice) {
+                return this.leaseOf(conv);
+            }
+            throw new QaapHandoffError('stale_epoch', nls.localize('theia/qaap/handoff/noSuchDeviceRequest', 'This request is no longer pending.'));
+        }
+        if (pending.requestId !== body.requestId || !deviceId || pending.deviceId !== deviceId) {
+            throw new QaapHandoffError('stale_epoch', nls.localize('theia/qaap/handoff/noSuchDeviceRequest', 'This request is no longer pending.'));
+        }
+        const now = this.now();
+        if (body.ok) {
+            const { pendingDevice: _pending, ...rest } = handoff;
+            const moved = this.setHandoff(conversationId, {
+                ...rest, state: 'local', epoch: handoff.epoch + 1, lastSyncAt: now, returnedAt: now,
+                exportRequestId: pending.requestId, movedToDevice: { deviceId: pending.deviceId, at: now },
+            })!;
+            console.info(`[qaap-device-handoff] ack ok ${conversationId}: now on the desktop, epoch=${handoff.epoch + 1}`);
+            return this.leaseOf(moved);
+        }
+        this.restoreAfterDeviceFailure(conv, 'error');
+        console.info(`[qaap-device-handoff] ack error ${conversationId}: ${typeof body.error === 'string' ? body.error.slice(0, 120) : 'unspecified'}; restored`);
+        return this.leaseOf(this.store.get(conversationId) ?? conv);
+    }
+
+    /** Puts a conversation whose move to a device failed back as it was; the phone shows `deviceFailure` once. */
+    protected restoreAfterDeviceFailure(conv: QaapAgentConversation, reason: 'timeout' | 'error'): void {
+        const handoff = conv.handoff;
+        const pending = handoff?.pendingDevice;
+        if (!handoff || !pending) {
+            return;
+        }
+        const { pendingDevice: _pending, ...rest } = handoff;
+        const failure = { at: this.now(), deviceId: pending.deviceId, reason };
+        if (pending.cloudBorn) {
+            // It never had a lease: it is a plain cloud conversation again (the notice rides on a minimal marker).
+            this.store.updateHandoffConversation(conv.id, current => ({ ...current, handoff: { ...rest, deviceFailure: failure } }));
+        } else {
+            this.setHandoff(conv.id, { ...rest, deviceFailure: failure });
+        }
+    }
+
+    /**
+     * Requests the desktop did not answer within {@link QAAP_HANDOFF_DEVICE_REQUEST_TTL_MS}: every member of that family
+     * still waiting is restored (the cancelled turn is not resumed) and flagged for the phone. Returns the ids restored.
+     */
+    sweepPendingDevices(now = this.now()): string[] {
+        const restored: string[] = [];
+        for (const conv of [...this.store.conversations.values()]) {
+            const pending = conv.handoff?.pendingDevice;
+            if (!pending || now - pending.requestedAt < QAAP_HANDOFF_DEVICE_REQUEST_TTL_MS || this.inFlight.has(conv.id)) {
+                continue;
+            }
+            this.restoreAfterDeviceFailure(conv, 'timeout');
+            console.info(`[qaap-device-handoff] request ${conv.id} timed out: restored in the cloud`);
+            restored.push(conv.id);
+        }
+        return restored;
+    }
+
     // -----------------------------------------------------------------------------------------------------------
     // Export, lease, heartbeat
     // -----------------------------------------------------------------------------------------------------------
@@ -825,8 +1036,10 @@ export class QaapHandoffConversationService {
                 throw error;
             }
             const now = this.now();
+            const { pendingDevice, ...withoutPending } = handoff;
             const returned = this.setHandoff(conversationId, {
-                ...handoff,
+                ...withoutPending,
+                ...(pendingDevice ? { movedToDevice: { deviceId: pendingDevice.deviceId, at: now } } : {}),
                 state: 'local',
                 epoch: handoff.epoch + 1,
                 uploadedSha: result.manifest.snapshotSha,
@@ -1036,6 +1249,28 @@ export function appendHandoffNotice(messages: readonly QaapAgentMessage[], text:
 function clampArmedTtl(raw: unknown): number {
     const ttl = typeof raw === 'number' && Number.isFinite(raw) ? Math.floor(raw) : QAAP_HANDOFF_DEFAULT_ARMED_TTL_MS;
     return Math.min(QAAP_HANDOFF_MAX_ARMED_TTL_MS, Math.max(QAAP_HANDOFF_MIN_ARMED_TTL_MS, ttl));
+}
+
+/** The part of a conversation that travels, from either side (`location`: where its messages ran). */
+export function toQaapHandoffConversationDocument(conv: QaapAgentConversation, location: 'local' | 'cloud'): QaapHandoffConversationDocument {
+    return {
+        id: conv.id,
+        title: conv.title,
+        agentId: conv.agentId,
+        ...(conv.agentModel ? { agentModel: conv.agentModel } : {}),
+        createdAt: conv.createdAt,
+        // Empty agent placeholders never travel.
+        messages: conv.messages.filter(message => !isQaapHandoffPlaceholderMessage(message)).map(message => toDocumentMessage(message, location)),
+        ...(conv.pendingUserMessages?.length ? { pendingUserMessages: conv.pendingUserMessages.map(withoutPendingAttachments) } : {}),
+        ...(conv.contextCompaction ? { contextCompaction: conv.contextCompaction } : {}),
+        ...(conv.interactionModeId ? { interactionModeId: conv.interactionModeId } : {}),
+        ...(conv.effort ? { effort: conv.effort } : {}),
+        ...(conv.approvalPolicyId ? { approvalPolicyId: conv.approvalPolicyId } : {}),
+        ...(conv.toolApprovalRules ? { toolApprovalRules: conv.toolApprovalRules } : {}),
+        ...(conv.autoApprove === false ? { autoApprove: false } : {}),
+        ...(conv.contextWindowSize ? { contextWindowSize: conv.contextWindowSize } : {}),
+        ...(conv.parentConversationId ? { parentConversationId: conv.parentConversationId } : {}),
+    };
 }
 
 /** A queued message as it travels: its attachment refs point at the sender's store, so they never leave it. */

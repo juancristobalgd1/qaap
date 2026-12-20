@@ -532,7 +532,7 @@ export interface QaapAgentConversationSummary {
      */
     readonly secretRequestPending?: boolean;
     /** Desktop ↔ cloud handoff lease, see {@link QaapAgentConversation.handoff}. */
-    readonly handoff?: Pick<QaapConversationHandoffState, 'state' | 'epoch' | 'lastSyncAt' | 'auto' | 'mirrorAt'>;
+    readonly handoff?: Pick<QaapConversationHandoffState, 'state' | 'epoch' | 'lastSyncAt' | 'auto' | 'mirrorAt' | 'pendingDevice' | 'deviceFailure' | 'movedToDevice'>;
     readonly agentId: string;
     readonly title: string;
     readonly status: QaapAgentConversationStatus;
@@ -1024,6 +1024,9 @@ function buildConversationSummaryStamp(conv: QaapAgentConversation): string {
         conv.handoff?.epoch ?? '',
         conv.handoff?.lastSyncAt ?? '',
         conv.handoff?.auto?.reason ?? '',
+        conv.handoff?.pendingDevice?.requestId ?? '',
+        conv.handoff?.deviceFailure?.at ?? '',
+        conv.handoff?.movedToDevice?.at ?? '',
         conv.externalTask?.deliveryId ?? '',
         conv.taskPlan?.updatedAt ?? '',
         conv.contextUsage?.inputTokens ?? '',
@@ -1111,7 +1114,10 @@ export function toConversationSummary(conv: QaapAgentConversation): QaapAgentCon
         ...(conv.taskPlanSubtaskId ? { taskPlanSubtaskId: conv.taskPlanSubtaskId } : {}),
         ...(conv.externalTask ? { externalTask: conv.externalTask } : {}),
         ...(conv.handoff ? { handoff: { state: conv.handoff.state, epoch: conv.handoff.epoch, ...(conv.handoff.lastSyncAt ? { lastSyncAt: conv.handoff.lastSyncAt } : {}),
-            ...(conv.handoff.auto ? { auto: conv.handoff.auto } : {}), ...(conv.handoff.mirrorAt ? { mirrorAt: conv.handoff.mirrorAt } : {}) } } : {}),
+            ...(conv.handoff.auto ? { auto: conv.handoff.auto } : {}), ...(conv.handoff.mirrorAt ? { mirrorAt: conv.handoff.mirrorAt } : {}),
+            ...(conv.handoff.pendingDevice ? { pendingDevice: conv.handoff.pendingDevice } : {}),
+            ...(conv.handoff.deviceFailure ? { deviceFailure: conv.handoff.deviceFailure } : {}),
+            ...(conv.handoff.movedToDevice ? { movedToDevice: conv.handoff.movedToDevice } : {}) } } : {}),
         ...(conv.promptSuggestion ? promptSuggestionSummaryField({ ...conv, status }) : {}),
         contextCompaction: conv.contextCompaction,
         pendingUserMessageCount: conv.pendingUserMessages?.length || undefined,

@@ -52,7 +52,7 @@ import {
     formatQaapHandoffBackNotice,
     formatQaapHandoffMovedNotice,
     isQaapHandoffPlaceholderMessage,
-    toDocumentMessage,
+    toQaapHandoffConversationDocument,
 } from './qaap-handoff-conversation-service';
 
 const TRANSFER_TIMEOUT_MS = 15 * 60_000;
@@ -562,23 +562,7 @@ export class QaapCloudHandoffDesktopClient {
     }
 
     protected toDocument(conv: QaapAgentConversation): QaapHandoffConversationDocument {
-        return {
-            id: conv.id,
-            title: conv.title,
-            agentId: conv.agentId,
-            ...(conv.agentModel ? { agentModel: conv.agentModel } : {}),
-            createdAt: conv.createdAt,
-            // Empty agent placeholders never travel.
-            messages: conv.messages.filter(message => !isQaapHandoffPlaceholderMessage(message)).map(message => toDocumentMessage(message, 'local')),
-            ...(conv.pendingUserMessages?.length ? { pendingUserMessages: conv.pendingUserMessages } : {}),
-            ...(conv.contextCompaction ? { contextCompaction: conv.contextCompaction } : {}),
-            ...(conv.interactionModeId ? { interactionModeId: conv.interactionModeId } : {}),
-            ...(conv.effort ? { effort: conv.effort } : {}),
-            ...(conv.approvalPolicyId ? { approvalPolicyId: conv.approvalPolicyId } : {}),
-            ...(conv.toolApprovalRules ? { toolApprovalRules: conv.toolApprovalRules } : {}),
-            ...(conv.autoApprove === false ? { autoApprove: false } : {}),
-            ...(conv.contextWindowSize ? { contextWindowSize: conv.contextWindowSize } : {}),
-        };
+        return toQaapHandoffConversationDocument(conv, 'local');
     }
 
     protected json<T>(response: QaapCloudHandoffTransportResponse): T {
