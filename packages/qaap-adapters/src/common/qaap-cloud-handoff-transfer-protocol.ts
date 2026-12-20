@@ -149,6 +149,8 @@ export interface QaapConversationHandoffState {
      * the lease expiring. Cleared when it is promoted.
      */
     readonly mirrorSha?: string;
+    /** Cloud only: a turn was running in this conversation when the last mirror was taken (promotion continues it). */
+    readonly mirrorRunning?: boolean;
     /** Cloud only: when the last mirror landed (marks the copy as a mirror, see {@link isQaapHandoffMirror}). */
     readonly mirrorAt?: number;
     /** Cloud only: the owner is armed until then (epoch ms); past it the cloud may promote the mirror. Absent: disarmed. */
@@ -306,6 +308,8 @@ export interface QaapHandoffConversationDocument {
     readonly toolApprovalRules?: unknown;
     readonly autoApprove?: boolean;
     readonly contextWindowSize?: number;
+    /** A turn was running when this snapshot was taken (a mirror of a family member that only travels as history says no). */
+    readonly running?: boolean;
     /** Task family: the conversation this one was fanned out from (`doc/qaap-move-to-device-handoff.md`). */
     readonly parentConversationId?: string;
 }

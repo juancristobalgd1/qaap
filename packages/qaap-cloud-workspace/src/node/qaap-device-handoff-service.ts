@@ -79,7 +79,7 @@ export class QaapDeviceHandoffService {
         try {
             for (const request of family) {
                 if (request.kind === 'return') {
-                    await this.client.bringBack(request.conversationId);
+                    await this.client.bringBack(request.conversationId, { single: true });
                     returned.push(request);
                     this.log(`returned ${request.conversationId} from the cloud`);
                 } else {
@@ -120,7 +120,7 @@ export class QaapDeviceHandoffService {
             await this.client.discardPulled(conversation).catch(error => this.log(`could not discard ${conversation.conversationId}: ${String(error)}`));
         }
         for (const request of [...returned].reverse()) {
-            await this.client.moveToCloud(request.conversationId)
+            await this.client.moveToCloud(request.conversationId, { single: true })
                 .catch(error => this.log(`could not send ${request.conversationId} back to the cloud: ${error instanceof Error ? error.message : String(error)}`));
         }
         const done = new Set(returned.map(request => request.requestId));

@@ -436,6 +436,7 @@ export class QaapHandoffConversationService {
             ...(value.toolApprovalRules && typeof value.toolApprovalRules === 'object' ? { toolApprovalRules: value.toolApprovalRules } : {}),
             ...(value.autoApprove === false ? { autoApprove: false } : {}),
             ...(typeof value.contextWindowSize === 'number' ? { contextWindowSize: value.contextWindowSize } : {}),
+            ...(typeof value.running === 'boolean' ? { running: value.running } : {}),
             ...(typeof value.parentConversationId === 'string' && QAAP_HANDOFF_CONVERSATION_ID_PATTERN.test(value.parentConversationId)
                 ? { parentConversationId: value.parentConversationId } : {}),
         };
@@ -452,7 +453,7 @@ export class QaapHandoffConversationService {
         readonly clientRequestId: string;
         readonly localPath?: string;
         /** A mirror: the desktop keeps the lease, so the copy is `state: 'local'`, has no worktree yet and no notice row. */
-        readonly mirror?: Pick<QaapConversationHandoffState, 'armedUntil' | 'heartbeatAt' | 'disarmedAt'>;
+        readonly mirror?: Pick<QaapConversationHandoffState, 'armedUntil' | 'heartbeatAt' | 'disarmedAt' | 'mirrorRunning'>;
     }): QaapAgentConversation {
         const { doc, manifest } = input;
         const now = this.now();
@@ -477,6 +478,7 @@ export class QaapHandoffConversationService {
                 ...(input.mirror.armedUntil ? { armedUntil: input.mirror.armedUntil } : {}),
                 ...(input.mirror.heartbeatAt ? { heartbeatAt: input.mirror.heartbeatAt } : {}),
                 ...(input.mirror.disarmedAt ? { disarmedAt: input.mirror.disarmedAt } : {}),
+                ...(input.mirror.mirrorRunning !== undefined ? { mirrorRunning: input.mirror.mirrorRunning } : {}),
             }
             : {
                 state: 'cloud',
@@ -583,7 +585,7 @@ export class QaapHandoffConversationService {
             const conversation = this.buildImportedConversation({
                 doc, login, repoRoot, worktreePath: repoRoot, manifest, epoch, clientRequestId,
                 localPath: typeof header.localPath === 'string' ? header.localPath.slice(0, 1024) : undefined,
-                mirror: { armedUntil: previous?.armedUntil, heartbeatAt: previous?.heartbeatAt, disarmedAt: previous?.disarmedAt },
+                mirror: { armedUntil: previous?.armedUntil, heartbeatAt: previous?.heartbeatAt, disarmedAt: previous?.disarmedAt, mirrorRunning: doc.running },
             });
             const stored = this.store.upsertHandoffConversation(conversation);
             this.auth.logSecurityEvent('handoff_mirrored', { userLogin: login, conversationId: doc.id, epoch, bytes: bundle.length });
@@ -634,16 +636,20 @@ export class QaapHandoffConversationService {
         this.armedSweepRunning = true;
         const promoted: string[] = [];
         try {
-            for (const conv of [...this.store.conversations.values()]) {
+            for (const listed of [...this.store.conversations.values()]) {
+                // A family promotes as a whole: an earlier iteration may have switched this one already.
+                const conv = this.store.get(listed.id) ?? listed;
                 const handoff = conv.handoff;
                 if (!handoff || !isQaapHandoffMirror(handoff) || typeof handoff.armedUntil !== 'number' || handoff.armedUntil > now
                     || this.inFlight.has(conv.id) || (this.promotionRetryAt.get(conv.id) ?? 0) > now) {
                     continue;
                 }
                 try {
-                    await this.promoteMirror(conv, 'heartbeat_lost', `auto-sweep-${conv.id}-${handoff.epoch}`.slice(0, 160));
-                    this.promotionRetryAt.delete(conv.id);
-                    promoted.push(conv.id);
+                    const result = await this.promoteMirror(conv, 'heartbeat_lost', `auto-sweep-${conv.id}-${handoff.epoch}`.slice(0, 160));
+                    for (const promotedId of result.promotedIds) {
+                        this.promotionRetryAt.delete(promotedId);
+                        promoted.push(promotedId);
+                    }
                 } catch (error) {
                     this.promotionRetryAt.set(conv.id, now + PROMOTION_RETRY_BACKOFF_MS);
                     console.warn('[qaap-handoff] could not promote a mirror', conv.id, error instanceof Error ? error.message : String(error));
@@ -703,57 +709,141 @@ export class QaapHandoffConversationService {
         if (typeof handoff.disarmedAt === 'number' && handoff.disarmedAt >= startedAt) {
             return false;
         }
-        return reason !== 'heartbeat_lost' || (typeof handoff.armedUntil === 'number' && handoff.armedUntil <= this.now());
+        // A lease-expiry promotion takes armed members only; that the family really expired is checked once for all of them.
+        return reason !== 'heartbeat_lost' || typeof handoff.armedUntil === 'number';
+    }
+
+    /** The mirrors that promote together with `conv`: its task family, the ones at the same epoch the desktop did not disarm. */
+    protected mirrorFamily(conv: QaapAgentConversation): QaapAgentConversation[] {
+        const epoch = conv.handoff?.epoch;
+        const ids = collectQaapFamilyIds([...this.store.conversations.values()], conv.id);
+        const members: QaapAgentConversation[] = [];
+        for (const id of ids) {
+            const member = this.store.get(id);
+            if (member && (member.id === conv.id || (isQaapHandoffMirror(member.handoff) && member.handoff!.epoch === epoch
+                && member.handoff!.disarmedAt === undefined && member.ownerLogin?.toLowerCase() === conv.ownerLogin?.toLowerCase()))) {
+                members.push(member);
+            }
+        }
+        return members;
     }
 
     /**
-     * The mirror becomes the cloud's: worktree at the mirror's head with its changes uncommitted (the import's own
-     * materialization, from the stored snapshot ref instead of a bundle), the lease at `epoch + 1` with the `auto`
-     * marker, a continuation turn and the "Ready on your phone" push.
+     * The mirror becomes the cloud's, together with the rest of its task family (all or nothing): every member gets its
+     * worktree first (the import's own materialization, from the stored snapshot ref), and only when all are ready, and
+     * every member is still a mirror the owner has not disarmed, they all switch at once (lease at `epoch + 1` with the
+     * `auto` marker). A failure before that removes the worktrees again and nothing changed. Then the members that had a
+     * turn running continue it, and one "Ready on your phone" push goes out.
      */
     protected async promoteMirror(conv: QaapAgentConversation, reason: QaapHandoffAutoMarker['reason'], clientRequestId: string): Promise<{
-        readonly conversation: QaapAgentConversation; readonly started: boolean }> {
+        readonly conversation: QaapAgentConversation; readonly started: boolean; readonly promotedIds: readonly string[] }> {
+        const members = this.mirrorFamily(conv);
+        for (const member of members) {
+            if (this.inFlight.has(member.id)) {
+                throw new QaapHandoffError('busy', nls.localize('theia/qaap/handoff/thisConversationIsAlreadyMoving', 'This conversation is already moving.'));
+            }
+        }
+        for (const member of members) {
+            this.inFlight.add(member.id);
+        }
+        const startedAt = this.now();
+        const prepared: PreparedMirrorPromotion[] = [];
+        try {
+            for (const member of members) {
+                prepared.push(await this.prepareMirrorPromotion(member, reason, clientRequestId, startedAt));
+            }
+            // The awaits above gave the owner time to disarm or heartbeat. Everything from this check to the store writes is
+            // synchronous, so a disarm the desktop already got an OK for either lands before it (the promotion is dropped)
+            // or after it (the desktop then hears `stale_epoch`): never both owners, never half a family.
+            if (reason === 'heartbeat_lost' && !this.familyExpired(conv)) {
+                throw new QaapHandoffError('stale_epoch', nls.localize('theia/qaap/handoff/theLeaseMovedOnRefresh', 'The lease moved on; refresh it first.'));
+            }
+            for (const item of prepared) {
+                if (!this.stillPromotable(this.store.get(item.id), item.expectedEpoch, reason, startedAt)) {
+                    throw new QaapHandoffError('stale_epoch', nls.localize('theia/qaap/handoff/theLeaseMovedOnRefresh', 'The lease moved on; refresh it first.'));
+                }
+            }
+            for (const item of prepared) {
+                item.commit();
+            }
+        } catch (error) {
+            for (const item of prepared) {
+                await item.abort();
+            }
+            for (const member of members) {
+                this.inFlight.delete(member.id);
+            }
+            throw error;
+        }
+        try {
+            let started = false;
+            for (const item of prepared) {
+                if (item.running) {
+                    try {
+                        // The store has no hidden-message option: the continuation is a short visible user message.
+                        this.store.postUserMessage(item.id, QAAP_AUTO_HANDOFF_CONTINUATION_MESSAGE);
+                        if (item.id === conv.id) {
+                            started = true;
+                        }
+                    } catch (error) {
+                        console.warn('[qaap-handoff] could not start the continuation turn', error instanceof Error ? error.message : String(error));
+                    }
+                }
+            }
+            const login = conv.ownerLogin ?? '';
+            const root = this.store.get(prepared[0].id);
+            if (root) {
+                void this.notifyMovedToCloud(login, root);
+            }
+            if (prepared.length > 1) {
+                console.info(`[qaap-device-handoff] promoted a family of ${prepared.length} (root ${prepared[0].id}) reason=${reason}`);
+            }
+            return { conversation: this.store.get(conv.id) ?? conv, started, promotedIds: prepared.map(item => item.id) };
+        } finally {
+            for (const member of members) {
+                this.inFlight.delete(member.id);
+            }
+        }
+    }
+
+    /** Everything a promotion needs except the switch: the worktree, ready; `commit` switches (sync), `abort` undoes. */
+    protected async prepareMirrorPromotion(conv: QaapAgentConversation, reason: QaapHandoffAutoMarker['reason'], clientRequestId: string,
+        startedAt: number): Promise<PreparedMirrorPromotion> {
         const id = conv.id;
         const login = conv.ownerLogin ?? '';
-        if (this.inFlight.has(id)) {
-            throw new QaapHandoffError('busy', nls.localize('theia/qaap/handoff/thisConversationIsAlreadyMoving', 'This conversation is already moving.'));
+        // Re-read under the guard: a heartbeat, a mirror or another promotion may have landed meanwhile.
+        const current = this.store.get(id);
+        const handoff = current?.handoff;
+        if (!current || !handoff || !isQaapHandoffMirror(handoff) || !handoff.mirrorSha || handoff.epoch !== conv.handoff?.epoch) {
+            throw new QaapHandoffError('stale_epoch', nls.localize('theia/qaap/handoff/theLeaseMovedOnRefresh', 'The lease moved on; refresh it first.'));
         }
-        this.inFlight.add(id);
-        const startedAt = this.now();
+        if (reason === 'heartbeat_lost' && !this.familyExpired(conv)) {
+            throw new QaapHandoffError('stale_epoch', nls.localize('theia/qaap/handoff/theLeaseMovedOnRefresh', 'The lease moved on; refresh it first.'));
+        }
+        const repoRoot = current.cwd;
+        const mirrorSha = handoff.mirrorSha;
+        const git = this.git();
+        const head = await git(repoRoot, ['rev-parse', '--verify', `${mirrorSha}^1`]);
+        const headSha = head.stdout.trim();
+        if (head.status !== 0 || !SHA_PATTERN.test(headSha)) {
+            throw new QaapHandoffError('not_found', nls.localize('theia/qaap/handoff/theMirrorIsNoLonger', 'The mirrored snapshot is no longer available.'));
+        }
+        const epoch = handoff.epoch + 1;
+        const worktree = await this.createHandoffWorktree(repoRoot, login, headSha, id, epoch);
+        const abort = async (): Promise<void> => {
+            await git(repoRoot, ['worktree', 'remove', '--force', worktree.worktreePath]).catch(() => undefined);
+            if (worktree.branch) {
+                await git(repoRoot, ['branch', '-D', worktree.branch]).catch(() => undefined);
+            }
+        };
         try {
-            // Re-read under the guard: a heartbeat, a mirror or another promotion may have landed meanwhile.
-            const current = this.store.get(id);
-            const handoff = current?.handoff;
-            if (!current || !handoff || !isQaapHandoffMirror(handoff) || !handoff.mirrorSha || handoff.epoch !== conv.handoff?.epoch) {
-                throw new QaapHandoffError('stale_epoch', nls.localize('theia/qaap/handoff/theLeaseMovedOnRefresh', 'The lease moved on; refresh it first.'));
-            }
-            if (reason === 'heartbeat_lost' && !(typeof handoff.armedUntil === 'number' && handoff.armedUntil <= this.now())) {
-                throw new QaapHandoffError('stale_epoch', nls.localize('theia/qaap/handoff/theLeaseMovedOnRefresh', 'The lease moved on; refresh it first.'));
-            }
-            const repoRoot = current.cwd;
-            const mirrorSha = handoff.mirrorSha;
-            const git = this.git();
-            const head = await git(repoRoot, ['rev-parse', '--verify', `${mirrorSha}^1`]);
-            const headSha = head.stdout.trim();
-            if (head.status !== 0 || !SHA_PATTERN.test(headSha)) {
-                throw new QaapHandoffError('not_found', nls.localize('theia/qaap/handoff/theMirrorIsNoLonger', 'The mirrored snapshot is no longer available.'));
-            }
-            const epoch = handoff.epoch + 1;
-            const worktree = await this.createHandoffWorktree(repoRoot, login, headSha, id, epoch);
-            try {
-                await materializeQaapHandoffSnapshot(git, worktree.worktreePath, mirrorSha);
-                await git(repoRoot, ['update-ref', qaapHandoffRef(id, 'in'), mirrorSha]);
-            } catch (error) {
-                await git(repoRoot, ['worktree', 'remove', '--force', worktree.worktreePath]).catch(() => undefined);
-                throw error;
-            }
-            // The awaits above gave the owner time to disarm or heartbeat. Everything from this check to the store write is
-            // synchronous, so a disarm the desktop already got an OK for either lands before it (the promotion is dropped)
-            // or after it (the desktop then hears `stale_epoch`): never both owners.
-            if (!this.stillPromotable(this.store.get(id), conv.handoff!.epoch, reason, startedAt)) {
-                await git(repoRoot, ['worktree', 'remove', '--force', worktree.worktreePath]).catch(() => undefined);
-                throw new QaapHandoffError('stale_epoch', nls.localize('theia/qaap/handoff/theLeaseMovedOnRefresh', 'The lease moved on; refresh it first.'));
-            }
+            await materializeQaapHandoffSnapshot(git, worktree.worktreePath, mirrorSha);
+            await git(repoRoot, ['update-ref', qaapHandoffRef(id, 'in'), mirrorSha]);
+        } catch (error) {
+            await abort();
+            throw error;
+        }
+        const commit = (): QaapAgentConversation => {
             const now = this.now();
             const noticeText = reason === 'suspend'
                 ? nls.localize('theia/qaap/handoff/autoSuspendNotice', 'Moved to the cloud when this computer went to sleep')
@@ -782,22 +872,17 @@ export class QaapHandoffConversationService {
                 handoff: promotedHandoff,
             });
             this.auth.logSecurityEvent('handoff_auto_promoted', { userLogin: login, conversationId: id, epoch, reason });
-            let started = false;
-            try {
-                // The store has no hidden-message option: the continuation is a short visible user message.
-                this.store.postUserMessage(id, QAAP_AUTO_HANDOFF_CONTINUATION_MESSAGE);
-                started = true;
-            } catch (error) {
-                console.warn('[qaap-handoff] could not start the continuation turn', error instanceof Error ? error.message : String(error));
-            }
-            const stored = this.store.get(id) ?? promoted;
-            void this.notifyMovedToCloud(login, stored);
-            return { conversation: stored, started };
-        } finally {
-            this.inFlight.delete(id);
-        }
+            return promoted;
+        };
+        // A mirror taken by an older desktop does not say whether a turn ran: it did (a mirror only exists for a running turn).
+        return { id, expectedEpoch: handoff.epoch, running: handoff.mirrorRunning !== false, commit, abort };
     }
 
+    /** True when some member of `conv`'s family has an expired armed lease (the family then promotes as a whole). */
+    protected familyExpired(conv: QaapAgentConversation): boolean {
+        const now = this.now();
+        return this.mirrorFamily(conv).some(member => typeof member.handoff?.armedUntil === 'number' && member.handoff.armedUntil <= now);
+    }
 
     // -----------------------------------------------------------------------------------------------------------
     // Move to a device (`doc/qaap-move-to-device-handoff.md`): the phone asks, the desktop pulls
@@ -1296,6 +1381,16 @@ export function formatBytes(bytes: number): string {
         return `${Math.round(bytes / 1024)} KB`;
     }
     return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/** A mirror promotion that is ready except for the switch (`doc/qaap-move-to-device-handoff.md`: families promote all or nothing). */
+interface PreparedMirrorPromotion {
+    readonly id: string;
+    readonly expectedEpoch: number;
+    /** A turn was running when the mirror was taken: it continues after the promotion. */
+    readonly running: boolean;
+    readonly commit: () => QaapAgentConversation;
+    readonly abort: () => Promise<void>;
 }
 
 /** Returned handoffs (lease back on the desktop) older than `retentionMs` and not swept yet. */

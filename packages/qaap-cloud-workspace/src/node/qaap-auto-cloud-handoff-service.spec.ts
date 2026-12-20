@@ -130,6 +130,7 @@ class FakeClient {
     }
 
     readonly adopted: QaapHandoffAutoMarker[] = [];
+    heartbeatErrorFor: ((id: string) => Error | undefined) | undefined;
     suspendedSha: string | undefined = 's'.repeat(40);
 
     async snapshotSuspended(id: string): Promise<string | undefined> {
@@ -148,7 +149,12 @@ class FakeClient {
         if (this.bringBackError) {
             throw this.bringBackError;
         }
-        this.store.updateHandoffConversation(id, conv => ({ ...conv, handoff: { state: 'local', epoch: (conv.handoff?.epoch ?? 0) + 1 } }));
+        // The real client brings the whole family back in one go.
+        for (const member of [...this.store.conversations.values()]) {
+            if (member.id === id || member.parentConversationId === id) {
+                this.store.updateHandoffConversation(member.id, conv => ({ ...conv, handoff: { state: 'local', epoch: (conv.handoff?.epoch ?? 0) + 1 } }));
+            }
+        }
         return { ok: true };
     }
 }
@@ -454,6 +460,133 @@ describe('QaapAutoCloudHandoffService (desktop side of the automatic handoff)', 
             await settle();
             expect(store.cancelled).to.deep.equal(['conv-1']);
             expect(store.get('conv-1')!.handoff!.auto).to.deep.include({ reason: 'heartbeat_lost' });
+        });
+    });
+
+    describe('task families', () => {
+        beforeEach(() => {
+            store.conversations.set('conv-1', conversation('conv-1', { status: 'idle' }));
+            store.conversations.set('child-a', conversation('child-a', { status: 'streaming', parentConversationId: 'conv-1', createdAt: 2 }));
+            store.conversations.set('child-b', conversation('child-b', { status: 'idle', parentConversationId: 'conv-1', createdAt: 3 }));
+            store.conversations.set('unrelated', conversation('unrelated', { status: 'idle' }));
+        });
+
+        it('mirrors and arms every member of the family when one of them runs, and nothing else', async () => {
+            await armIt();
+            expect(client.calls.filter(call => call.startsWith('mirror:')).sort()).to.deep.equal(['mirror:child-a', 'mirror:child-b', 'mirror:conv-1']);
+            expect(client.heartbeats.filter(entry => entry.request.armed === true).map(entry => entry.id).sort()).to.deep.equal(['child-a', 'child-b', 'conv-1']);
+            expect([...service['armed'].keys()].sort()).to.deep.equal(['child-a', 'child-b', 'conv-1']);
+            // Idle members travel as history: they are mirrored as not running.
+            expect(client.mirrors.every(entry => entry.id !== 'unrelated')).to.equal(true);
+        });
+
+        it('arms all or none: when one member cannot be mirrored the ones armed meanwhile are disarmed again', async () => {
+            const original = client.mirror.bind(client);
+            client.mirror = async (id, previous) => {
+                if (id === 'child-b') {
+                    throw fail('secrets_in_unpushed_commits');
+                }
+                return original(id, previous);
+            };
+            await armIt();
+            expect(service['armed'].size).to.equal(0);
+            const disarmed = client.heartbeats.filter(entry => entry.request.armed === false).map(entry => entry.id).sort();
+            expect(disarmed).to.deep.equal(['child-a', 'conv-1']);
+            // The family is left alone for that repository state, not retried every tick.
+            const attempts = client.mirrors.length;
+            service.clock += 20_000;
+            await armIt();
+            expect(client.mirrors.length).to.equal(attempts);
+        });
+
+        it('does not arm a family with a member that already moved', async () => {
+            store.conversations.set('child-b', conversation('child-b', { status: 'idle', parentConversationId: 'conv-1', handoff: { state: 'cloud', epoch: 1 } }));
+            await armIt();
+            expect(client.calls).to.deep.equal([]);
+        });
+
+        it('stays armed while any member runs, and disarms every member when none does', async () => {
+            await armIt();
+            store.updateHandoffConversation('child-a', conv => ({ ...conv, status: 'idle' }));
+            client.heartbeats.length = 0;
+            await armIt();
+            await armIt();
+            expect(client.heartbeats.filter(entry => entry.request.armed === false).map(entry => entry.id).sort()).to.deep.equal(['child-a', 'child-b', 'conv-1']);
+            expect(service['armed'].size).to.equal(0);
+        });
+
+        it('arms a child that appears after the family was armed, or disarms the whole family if it cannot', async () => {
+            await armIt();
+            store.conversations.set('child-c', conversation('child-c', { status: 'streaming', parentConversationId: 'conv-1', createdAt: 4 }));
+            service.clock += 16_000;
+            await armIt();
+            await settle();
+            expect([...service['armed'].keys()].sort()).to.deep.equal(['child-a', 'child-b', 'child-c', 'conv-1']);
+        });
+
+        it('stops the whole family when the cloud says it took one member: every running member is cancelled and parked', async () => {
+            await armIt();
+            store.updateHandoffConversation('child-b', conv => ({ ...conv, status: 'streaming' }));
+            client.heartbeatError = fail('stale_epoch');
+            service.clock += 16_000;
+            await armIt();
+            await settle();
+            expect(store.cancelled.sort()).to.deep.equal(['child-a', 'child-b', 'conv-1']);
+            for (const id of ['conv-1', 'child-a', 'child-b']) {
+                expect(store.get(id)!.handoff, id).to.include({ state: 'moving' });
+                expect(store.get(id)!.handoff!.auto, id).to.deep.include({ reason: 'heartbeat_lost' });
+            }
+            expect(store.get('unrelated')!.handoff).to.equal(undefined);
+        });
+
+        it('on suspend activates every armed member and parks a running member that was never mirrored', async () => {
+            await armIt();
+            store.conversations.set('child-late', conversation('child-late', { status: 'streaming', parentConversationId: 'conv-1', createdAt: 9 }));
+            power('suspend');
+            await settle();
+            expect(client.activations.map(entry => entry.id).sort()).to.deep.equal(['child-a', 'child-b', 'conv-1']);
+            for (const id of ['conv-1', 'child-a', 'child-b', 'child-late']) {
+                expect(store.get(id)!.handoff, id).to.include({ state: 'moving' });
+                expect(store.get(id)!.handoff!.auto, id).to.deep.include({ reason: 'suspend' });
+            }
+            expect(store.cancelled).to.include('child-late');
+        });
+
+        describe('on wake', () => {
+            const park = (): void => {
+                for (const id of ['conv-1', 'child-a', 'child-b']) {
+                    store.conversations.set(id, conversation(id, {
+                        status: 'idle', ...(id === 'conv-1' ? {} : { parentConversationId: 'conv-1' }),
+                        handoff: { state: 'moving', epoch: 0, auto: { reason: 'suspend', at: T0 } },
+                    }));
+                }
+            };
+
+            it('brings the family back once, from the root, when every member is idle in the cloud', async () => {
+                park();
+                client.leaseResult = { conversationId: 'x', state: 'cloud', epoch: 1, busy: false, auto: { reason: 'suspend', at: T0 } };
+                power('resume');
+                for (let i = 0; i < 6 && service.pending().length > 0; i++) {
+                    await service.fireNext();
+                }
+                expect(client.calls.filter(call => call.startsWith('bring-back'))).to.deep.equal(['bring-back:conv-1']);
+                expect(client.calls.filter(call => call.startsWith('adopt')).sort()).to.deep.equal(['adopt:child-a', 'adopt:child-b', 'adopt:conv-1']);
+            });
+
+            it('waits while any member still works in the cloud', async () => {
+                park();
+                const base = { state: 'cloud' as const, epoch: 1, auto: { reason: 'suspend' as const, at: T0 } };
+                client.lease = async (id: string): Promise<QaapHandoffLease> => {
+                    client.calls.push(`lease:${id}`);
+                    return { conversationId: id, busy: id === 'child-a', ...base };
+                };
+                power('resume');
+                for (let i = 0; i < 4 && service.pending().length > 0; i++) {
+                    await service.fireNext();
+                }
+                expect(client.calls.filter(call => call.startsWith('bring-back'))).to.deep.equal([]);
+                expect(service.pending().length).to.be.greaterThan(0);
+            });
         });
     });
 

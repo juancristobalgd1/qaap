@@ -55,6 +55,7 @@ import { decodeQaapHandoffFrame, encodeQaapHandoffFrame } from '@theia/qaap-shar
 import type { QaapHandoffNoticeKind } from '@theia/qaap-shared-core/lib/common/qaap-transcript-trace-model';
 import type { QaapAgentConversation, QaapAgentMessage } from '../common/qaap-agent-conversation';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
+import { collectQaapFamilyIds } from './qaap-handoff-family';
 import { QaapConversationWorktreeService } from './qaap-conversation-worktree';
 import { QaapCloudHandoffTransport, type QaapCloudHandoffTransportRequest, type QaapCloudHandoffTransportResponse } from './qaap-cloud-handoff-transport';
 import {
@@ -90,6 +91,9 @@ export interface QaapAutoMirrorResult {
     /** Size of the bundle sent (0 when nothing was uploaded). */
     readonly bytes: number;
 }
+/** What a family member that was running continues with in the cloud. */
+const FAMILY_CLOUD_CONTINUATION_MESSAGE = 'This task was moved from the user\'s computer to the cloud while a turn was running, so that turn was stopped. '
+    + 'Check the working tree (git status and git diff) to see where it stopped, then continue and finish the task.';
 const IN_TRANSIT = (): string => nls.localize('theia/qaap/handoff/inTransit', 'This conversation is moving between this computer and Qaaq cloud. Try again in a moment.');
 
 /**
@@ -123,7 +127,88 @@ export class QaapCloudHandoffDesktopClient {
         return Date.now();
     }
 
+    /**
+     * Moves a conversation to the cloud together with its task family (`doc/qaap-move-to-device-handoff.md`): the root and
+     * every conversation fanned out from it travel as one. All or nothing: every member is checked first (naming the one
+     * that cannot move), running turns are stopped here and continue in the cloud, and a failure half-way brings the
+     * members already moved back. `single` moves just this conversation (the family's own rollbacks use it).
+     */
     async moveToCloud(conversationId: string,
+        options: { readonly start?: { readonly message: string }; readonly omitPaths?: readonly string[]; readonly single?: boolean } = {}): Promise<QaapLocalHandoffResult> {
+        const family = options.single ? [conversationId] : this.localFamily(conversationId);
+        if (family.length <= 1) {
+            return this.moveOneToCloud(conversationId, options);
+        }
+        return this.moveFamilyToCloud(family, options);
+    }
+
+    /** The task family of `conversationId` on this computer, root first. */
+    protected localFamily(conversationId: string): string[] {
+        return collectQaapFamilyIds([...this.store.conversations.values()], conversationId);
+    }
+
+    protected async moveFamilyToCloud(ids: readonly string[], options: { readonly omitPaths?: readonly string[] }): Promise<QaapLocalHandoffResult> {
+        const members = ids.map(id => this.requireConversation(id));
+        for (const member of members) {
+            if (member.handoff && member.handoff.state !== 'local') {
+                throw new QaapHandoffError('family_ineligible', nls.localize('theia/qaap/handoff/familyMemberAlreadyMoved',
+                    '"{0}" is already in Qaaq cloud or moving, so this task cannot move as a whole.', member.title || member.id));
+            }
+        }
+        for (const member of members) {
+            try {
+                await previewQaapHandoffSnapshot(this.git(), member.cwd, member === members[0] && options.omitPaths?.length ? { omitPaths: options.omitPaths } : {});
+            } catch (error) {
+                throw new QaapHandoffError('family_ineligible', nls.localize('theia/qaap/handoff/familyMemberCannotMoveToCloud',
+                    '"{0}" cannot move to the cloud, so nothing moved: {1}', member.title || member.id, error instanceof Error ? error.message : String(error)));
+            }
+        }
+        const running = new Set<string>();
+        for (const member of members) {
+            if (this.isBusy(this.requireConversation(member.id))) {
+                running.add(member.id);
+                this.store.cancel(member.id);
+                await this.waitUntilSettled(member.id);
+            }
+        }
+        console.info(`[qaap-device-handoff] moving a family of ${members.length} to the cloud (${running.size} running turn(s) continue there)`);
+        const moved: string[] = [];
+        let rootResult: QaapLocalHandoffResult | undefined;
+        try {
+            for (const member of members) {
+                const result = await this.moveOneToCloud(member.id, {
+                    ...(running.has(member.id) ? { start: { message: FAMILY_CLOUD_CONTINUATION_MESSAGE } } : {}),
+                    ...(member === members[0] && options.omitPaths?.length ? { omitPaths: options.omitPaths } : {}),
+                });
+                moved.push(member.id);
+                rootResult ??= result;
+            }
+        } catch (error) {
+            console.info(`[qaap-device-handoff] family move failed (${error instanceof Error ? error.message : String(error)}); bringing ${moved.length} member(s) back`);
+            for (const id of [...moved].reverse()) {
+                await this.bringBackOne(id, { force: true })
+                    .catch(rollbackError => console.warn('[qaap-device-handoff] could not roll a family member back', id, rollbackError instanceof Error ? rollbackError.message : String(rollbackError)));
+            }
+            throw error;
+        }
+        return rootResult!;
+    }
+
+    /** Waits for a cancelled turn to stop (at most 30 s). */
+    protected async waitUntilSettled(conversationId: string): Promise<void> {
+        const deadline = this.now() + 30_000;
+        while (this.now() < deadline) {
+            const conv = this.store.get(conversationId);
+            if (!conv || !this.isBusy(conv)) {
+                return;
+            }
+            await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        throw new QaapHandoffError('busy', nls.localize('theia/qaap/handoff/theRunningTurnDidNot', 'The running turn did not stop in time.'));
+    }
+
+    /** One conversation, without its family. */
+    protected async moveOneToCloud(conversationId: string,
         options: { readonly start?: { readonly message: string }; readonly omitPaths?: readonly string[] } = {}): Promise<QaapLocalHandoffResult> {
         return this.exclusive(conversationId, async () => {
             const conv = this.requireConversation(conversationId);
@@ -215,7 +300,51 @@ export class QaapCloudHandoffDesktopClient {
         });
     }
 
-    async bringBack(conversationId: string, options: { readonly force?: boolean } = {}): Promise<QaapLocalHandoffResult> {
+    /**
+     * Brings a conversation back with its task family: every member that is in the cloud is checked first, then they come
+     * back in order, and a failure half-way sends the ones already back to the cloud again (never half a family here).
+     */
+    async bringBack(conversationId: string, options: { readonly force?: boolean; readonly single?: boolean } = {}): Promise<QaapLocalHandoffResult> {
+        const inCloud = options.single ? [] : this.localFamily(conversationId).filter(id => {
+            const state = this.store.get(id)?.handoff?.state;
+            return state === 'cloud' || state === 'returning';
+        });
+        if (inCloud.length <= 1) {
+            return this.bringBackOne(conversationId, options);
+        }
+        for (const id of inCloud) {
+            const member = this.requireConversation(id);
+            const lease = await this.fetchCloudLease(id);
+            if (!lease || (lease.state !== 'cloud' && lease.state !== 'returning')) {
+                throw new QaapHandoffError('family_ineligible', nls.localize('theia/qaap/handoff/familyMemberNotInCloud',
+                    '"{0}" is not running in the cloud, so this task cannot move as a whole.', member.title || member.id));
+            }
+            if (lease.busy && options.force !== true) {
+                throw new QaapHandoffError('busy', nls.localize('theia/qaap/handoff/aTurnIsRunningIn',
+                    'A turn is running in the cloud. Wait for it to finish or bring the conversation back anyway.'));
+            }
+        }
+        console.info(`[qaap-device-handoff] bringing a family of ${inCloud.length} back from the cloud`);
+        const done: string[] = [];
+        let rootResult: QaapLocalHandoffResult | undefined;
+        try {
+            for (const id of inCloud) {
+                const result = await this.bringBackOne(id, { force: options.force });
+                done.push(id);
+                rootResult ??= result;
+            }
+        } catch (error) {
+            console.info(`[qaap-device-handoff] family bring-back failed (${error instanceof Error ? error.message : String(error)}); sending ${done.length} member(s) back to the cloud`);
+            for (const id of [...done].reverse()) {
+                await this.moveOneToCloud(id).catch(rollbackError => console.warn('[qaap-device-handoff] could not roll a family member back', id,
+                    rollbackError instanceof Error ? rollbackError.message : String(rollbackError)));
+            }
+            throw error;
+        }
+        return rootResult!;
+    }
+
+    protected async bringBackOne(conversationId: string, options: { readonly force?: boolean } = {}): Promise<QaapLocalHandoffResult> {
         return this.exclusive(conversationId, async () => {
             const conv = this.requireConversation(conversationId);
             const handoff = conv.handoff;
@@ -370,7 +499,7 @@ export class QaapCloudHandoffDesktopClient {
                 return { uploaded: false, snapshotSha: manifest.snapshotSha, messageCount, epoch, bytes: 0 };
             }
             const header: QaapHandoffMirrorHeader = {
-                clientRequestId: randomUUID(), epoch, manifest, conversation: this.toDocument(conv), localPath: conv.cwd,
+                clientRequestId: randomUUID(), epoch, manifest, conversation: { ...this.toDocument(conv), running: this.isBusy(conv) }, localPath: conv.cwd,
             };
             const response = await this.sendTransfer({
                 method: 'POST', path: QAAP_HANDOFF_MIRROR_PATH, contentType: QAAP_HANDOFF_FRAMING_CONTENT_TYPE,
