@@ -20,6 +20,18 @@ export type MobileWorkHubUnifiedSearchTab = 'chats' | 'commands';
 /** Search chats and executable commands in one Work Hub dialog. */
 export class MobileWorkHubUnifiedSearchDialog {
 
+    protected static activeDialog: MobileWorkHubUnifiedSearchDialog | undefined;
+
+    /** Dismisses any currently open unified search dialog. Returns true if one was open. */
+    static dismissActive(): boolean {
+        if (!MobileWorkHubUnifiedSearchDialog.activeDialog) {
+            return false;
+        }
+        const active = MobileWorkHubUnifiedSearchDialog.activeDialog;
+        active.close(false);
+        return true;
+    }
+
     readonly node: HTMLElement;
     protected readonly searchInput: HTMLInputElement;
     protected readonly chatsTab: HTMLButtonElement;
@@ -132,6 +144,10 @@ export class MobileWorkHubUnifiedSearchDialog {
     }
 
     show(): void {
+        if (MobileWorkHubUnifiedSearchDialog.activeDialog && MobileWorkHubUnifiedSearchDialog.activeDialog !== this) {
+            MobileWorkHubUnifiedSearchDialog.activeDialog.close(false);
+        }
+        MobileWorkHubUnifiedSearchDialog.activeDialog = this;
         document.body.append(this.node);
         document.addEventListener('keydown', this.onKeyDown, true);
         this.renderResults();
@@ -144,9 +160,12 @@ export class MobileWorkHubUnifiedSearchDialog {
     }
 
     protected close(restoreFocus = true): void {
+        if (MobileWorkHubUnifiedSearchDialog.activeDialog === this) {
+            MobileWorkHubUnifiedSearchDialog.activeDialog = undefined;
+        }
         document.removeEventListener('keydown', this.onKeyDown, true);
         this.node.remove();
-        if (restoreFocus && this.returnFocus.isConnected) {
+        if (restoreFocus && this.returnFocus?.isConnected) {
             this.returnFocus.focus({ preventScroll: true });
         }
     }
@@ -205,14 +224,17 @@ export class MobileWorkHubUnifiedSearchDialog {
         const query = this.searchInput.value.trim().toLocaleLowerCase();
         if (this.activeTab === 'chats') {
             for (const chat of this.filteredChats(query).slice(0, 30)) {
-                const label = chat.summary.title?.trim() || nls.localize(
+                const rawTitle = typeof chat.summary?.title === 'string' ? chat.summary.title.trim() : '';
+                const label = rawTitle || nls.localize(
                     'qaap/mobileProjects/untitledChat',
                     'Untitled chat',
                 );
-                const branch = chat.summary.worktreeBranch?.trim();
+                const branch = typeof chat.summary?.worktreeBranch === 'string' ? chat.summary.worktreeBranch.trim() : '';
+                const projectName = chat.project?.name ?? '';
+                const agentId = chat.summary?.agentId ?? '';
                 const detail = branch
-                    ? `${chat.project.name} · ${branch} · ${chat.summary.agentId}`
-                    : `${chat.project.name} · ${chat.summary.agentId}`;
+                    ? `${projectName} · ${branch} · ${agentId}`
+                    : `${projectName} · ${agentId}`;
                 this.appendResult(label, detail, () => {
                     this.close(false);
                     this.onOpenChat(chat);
@@ -248,21 +270,21 @@ export class MobileWorkHubUnifiedSearchDialog {
 
     protected filteredChats(query: string): MobileWorkHubUnifiedSearchChat[] {
         if (!query) {
-            return [...this.chats].sort((a, b) => b.summary.updatedAt - a.summary.updatedAt);
+            return [...this.chats].sort((a, b) => (b.summary?.updatedAt ?? 0) - (a.summary?.updatedAt ?? 0));
         }
         return this.chats.filter(({ project, summary }) => [
-            summary.title,
-            summary.agentId,
-            summary.lastMessagePreview,
-            summary.worktreeBranch,
-            summary.taskPullRequest?.branch,
-            summary.linkedPullRequest ? `#${summary.linkedPullRequest.number}` : undefined,
-            summary.linkedPullRequest?.title,
-            summary.taskPullRequest ? `#${summary.taskPullRequest.number}` : undefined,
-            summary.pullRequestWatch ? `#${summary.pullRequestWatch.number}` : undefined,
-            project.name,
-            project.github?.fullName,
-        ].some(value => value?.toLocaleLowerCase().includes(query)));
+            summary?.title,
+            summary?.agentId,
+            summary?.lastMessagePreview,
+            summary?.worktreeBranch,
+            summary?.taskPullRequest?.branch,
+            summary?.linkedPullRequest ? `#${summary.linkedPullRequest.number}` : undefined,
+            summary?.linkedPullRequest?.title,
+            summary?.taskPullRequest ? `#${summary.taskPullRequest.number}` : undefined,
+            summary?.pullRequestWatch ? `#${summary.pullRequestWatch.number}` : undefined,
+            project?.name,
+            project?.github?.fullName,
+        ].some(value => typeof value === 'string' && value.toLocaleLowerCase().includes(query)));
     }
 
     /** Only the Work Hub's own commands, in the Work Hub order, each when visible; IDE commands stay in the IDE palette. */

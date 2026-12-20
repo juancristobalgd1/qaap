@@ -8,7 +8,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { nls } from '@theia/core/lib/common/nls';
 import { findQaapPackageFile } from '@theia/qaap-shared-core/lib/node/qaap-package-file';
-import { QAAP_BUILTIN_MARKETPLACE } from '../common/qaap-browser-plugin';
+import { QAAP_BROWSER_PLUGIN_ID, QAAP_BUILTIN_MARKETPLACE, QAAP_DIVE_PLUGIN_ID } from '../common/qaap-browser-plugin';
 import { findQaapBuiltinPlugin, QAAP_BUILTIN_PLUGINS, QaapBuiltinPluginDescriptor } from '../common/qaap-builtin-plugins';
 import { QAAP_PLUGINS_API_PATH, QaapPluginDetailsDTO } from '../common/qaap-plugin-types';
 import { QaapInstalledPluginRecord } from './qaap-plugin-store';
@@ -73,7 +73,13 @@ export function listBuiltinPlugins(
 ): QaapInstalledPluginRecord[] {
     const records: QaapInstalledPluginRecord[] = [];
     for (const descriptor of QAAP_BUILTIN_PLUGINS) {
-        const record = builtinPluginInstalledRecord(owner, descriptor.id, getStored(descriptor.id));
+        let override = getStored(descriptor.id);
+        // Legacy migration: users who previously enabled QaaqDive (which disabled the old slow Qaaq Browser)
+        // keep Qaaq Browser enabled now that QaaqDive IS Qaaq Browser.
+        if (descriptor.id === QAAP_BROWSER_PLUGIN_ID && getStored(QAAP_DIVE_PLUGIN_ID)?.enabled === true) {
+            override = override ? { ...override, enabled: true } : undefined;
+        }
+        const record = builtinPluginInstalledRecord(owner, descriptor.id, override);
         if (record) {
             records.push(record);
         }

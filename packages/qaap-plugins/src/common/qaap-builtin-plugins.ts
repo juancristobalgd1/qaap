@@ -8,8 +8,6 @@ import {
     QAAP_BROWSER_PLUGIN_ID,
     QAAP_BROWSER_PLUGIN_NAME,
     QAAP_BUILTIN_MARKETPLACE,
-    QAAP_DIVE_PLUGIN_ID,
-    QAAP_DIVE_PLUGIN_NAME,
 } from './qaap-browser-plugin';
 
 /** Plugin name of Qaaq Devices: iOS Simulator and Android Emulator for agents and the live Device panel. */
@@ -48,25 +46,13 @@ export const QAAP_BUILTIN_PLUGINS: readonly QaapBuiltinPluginDescriptor[] = [
         id: QAAP_BROWSER_PLUGIN_ID,
         name: QAAP_BROWSER_PLUGIN_NAME,
         displayName: 'Qaaq Browser',
-        description: 'Drives Qaaq\'s integrated Preview browser for agents (snapshots, navigation, clicks, JS evaluation, console logs, and visual verification). Disable or switch to QaaqDive while keeping the Preview tab and dev server running.',
+        description: 'Instant, zero-turn browser automation driver for Qaaq\'s integrated Preview. Lets the active harness chain multi-step flows (goto, fill, click, select, press, scroll, wait, assert) in a single call using semantic target labels and Qaaq\'s live cursor.',
         defaultEnabled: true,
         exclusiveGroup: 'browser-driver',
         codicon: 'codicon-browser',
         iconExtension: 'png',
         keywords: BROWSER_KEYWORDS,
         mcpServers: ['qaaq-browser'],
-    },
-    {
-        id: QAAP_DIVE_PLUGIN_ID,
-        name: QAAP_DIVE_PLUGIN_NAME,
-        displayName: 'QaaqDive',
-        description: 'Instant, zero-turn browser automation driver for Qaaq\'s integrated Preview. Lets the active harness chain multi-step flows (goto, fill, click, select, press, scroll, wait, assert) in a single call using semantic target labels and Qaaq\'s live cursor — no voice or external apps.',
-        defaultEnabled: false,
-        exclusiveGroup: 'browser-driver',
-        codicon: 'codicon-browser',
-        iconExtension: 'png',
-        keywords: BROWSER_KEYWORDS,
-        mcpServers: ['qaaqdive'],
     },
     {
         id: QAAP_BUILTIN_DEVICES_PLUGIN_ID,

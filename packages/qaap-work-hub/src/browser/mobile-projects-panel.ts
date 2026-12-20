@@ -867,7 +867,12 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
             buildQaapAccountMenuEntries(readQaapSignedIn(), {
                 workHub: true,
                 openBilling: () => this.openBillingSheet?.(),
-                openSettings: () => this.commands.executeCommand(QAAP_WORK_HUB_OPEN_SETTINGS_COMMAND),
+                openSettings: () => {
+                    this.closeAutomationsPage();
+                    this.closeIssuesPage();
+                    this.closePullRequestDetail();
+                    return this.commands.executeCommand(QAAP_WORK_HUB_OPEN_SETTINGS_COMMAND);
+                },
                 openUsage: () => this.sessionsSidebar?.openUsageDialog(),
                 openCommandSearch: () => this.openWorkHubCommandSearch(),
             }),
@@ -1622,7 +1627,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
         return githubRepoKeysForProjects(this.hubQueryUi.projectsForCurrentHubList());
     }
 
-    protected closePullRequestDetail(): void {
+    closePullRequestDetail(): void {
         if (!this.pullRequestDetail) {
             if (this.visible) {
                 this.render();

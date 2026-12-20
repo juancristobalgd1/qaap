@@ -74,6 +74,8 @@ body.qaap-electron-macos-inset-titlebar:not(.qaap-electron-macos-fullscreen) .th
 }
 
 body.qaap-electron-macos-inset-titlebar .theia-mobile-work-hub-sessions-sidebar-head button,
+body.qaap-electron-macos-inset-titlebar .theia-mobile-work-hub-sessions-sidebar-head button *,
+body.qaap-electron-macos-inset-titlebar .theia-mobile-work-hub-sessions-sidebar-head .theia-mobile-work-hub-sessions-sidebar-search,
 body.qaap-electron-macos-inset-titlebar .theia-mobile-work-hub-sessions-sidebar-head input {
   -webkit-app-region: no-drag;
 }

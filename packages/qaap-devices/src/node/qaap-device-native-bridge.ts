@@ -46,6 +46,7 @@ export interface QaapIosNativeSession {
     sendHome(): boolean;
     requestFrame(): boolean;
     setPaused(paused: boolean): boolean;
+    setOrientation?(landscape: boolean): boolean;
     isAlive(): boolean;
     /** Last stderr text of the helper process (bounded), for diagnostics when it gives no frames. */
     stderrTail(): string;
@@ -334,6 +335,7 @@ export class QaapDeviceNativeBridge {
             sendHome: () => sendCommand({ op: 'home' }),
             requestFrame: () => sendCommand({ op: 'frame' }),
             setPaused: paused => sendCommand({ op: paused ? 'pause' : 'resume' }),
+            setOrientation: landscape => sendCommand({ op: 'orientation', landscape }),
             isAlive: () => alive,
             stderrTail: () => stderrTail.trim(),
             close: () => {

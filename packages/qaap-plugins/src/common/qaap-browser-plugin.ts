@@ -23,7 +23,6 @@ export const QAAP_DIVE_PLUGIN_ID = `${QAAP_DIVE_PLUGIN_NAME}${QAAP_PLUGIN_ID_SEP
 /** Ordered list of all bundled browser-driver plugin ids (mutually exclusive when enabled). */
 export const QAAP_BUILTIN_BROWSER_DRIVER_PLUGIN_IDS: readonly string[] = [
     QAAP_BROWSER_PLUGIN_ID,
-    QAAP_DIVE_PLUGIN_ID,
 ];
 
 export function isQaapBuiltinMarketplace(marketplace: string): boolean {

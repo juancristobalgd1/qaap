@@ -54,19 +54,73 @@ export function createSessionsSidebarSignInHintExtracted(options?: { readonly co
         return hint;
 }
 
-/** The Projects section head (filter/sort + add project), painted in every state of the list. */
+/** The Projects section head (or `Projects / <name>` breadcrumb when drilled into one project). */
 export function createSessionsSidebarProjectsHeadExtracted(
     ctx: MobileProjectsSessionsSidebarUiContext,
     activeStatusFilter?: boolean,
+    focusedProject?: MobileProjectEntry,
 ): HTMLElement {
     const sectionHead = document.createElement('div');
     sectionHead.className = 'theia-mobile-tasks-inbox-section-head theia-mod-sessions-sidebar-projects-head';
-    const sectionLabel = document.createElement('span');
-    sectionLabel.className = 'theia-mobile-tasks-inbox-section-label';
-    sectionLabel.textContent = nls.localize('qaap/sessionsSidebar/projectsSection', 'Projects');
-    sectionHead.append(sectionLabel);
+    const projectsLabelText = nls.localize('qaap/sessionsSidebar/projectsSection', 'Projects');
+    if (focusedProject) {
+        sectionHead.classList.add('theia-mod-project-focused');
+        const breadcrumb = document.createElement('nav');
+        breadcrumb.className = 'theia-mobile-tasks-inbox-section-label theia-mod-breadcrumb';
+        breadcrumb.setAttribute('aria-label', nls.localize('qaap/sessionsSidebar/projectsBreadcrumb', 'Projects breadcrumb'));
+        const rootBtn = document.createElement('button');
+        rootBtn.type = 'button';
+        rootBtn.className = 'qaap-sidebar-projects-breadcrumb-root';
+        rootBtn.textContent = projectsLabelText;
+        rootBtn.title = nls.localize('qaap/sessionsSidebar/backToAllProjects', 'Back to all projects');
+        rootBtn.setAttribute('aria-label', rootBtn.title);
+        rootBtn.addEventListener('click', event => {
+            event.stopPropagation();
+            ctx.clearSessionsSidebarProjectFocus?.();
+        });
+        const sep = document.createElement('span');
+        sep.className = 'qaap-sidebar-projects-breadcrumb-sep';
+        sep.setAttribute('aria-hidden', 'true');
+        sep.textContent = '/';
+        const current = document.createElement('span');
+        current.className = 'qaap-sidebar-projects-breadcrumb-current';
+        current.textContent = focusedProject.name;
+        current.title = focusedProject.name;
+        current.setAttribute('aria-current', 'page');
+        breadcrumb.append(rootBtn, sep, current);
+        sectionHead.append(breadcrumb);
+    } else {
+        const sectionLabel = document.createElement('span');
+        sectionLabel.className = 'theia-mobile-tasks-inbox-section-label';
+        sectionLabel.textContent = projectsLabelText;
+        sectionHead.append(sectionLabel);
+    }
     const sectionActions = document.createElement('div');
     sectionActions.className = 'theia-mobile-work-hub-sessions-sidebar-projects-head-actions';
+    if (focusedProject) {
+        const newTaskBtn = ctx.createSessionsSidebarNewAgentControl(focusedProject);
+        newTaskBtn.classList.add('theia-mobile-work-hub-sessions-sidebar-head-action');
+        sectionActions.append(newTaskBtn);
+        if (ctx.host.cardMenuUi) {
+            const menu = ctx.host.cardMenuUi.buildProjectOptionsMenu(focusedProject);
+            const menuBtn = document.createElement('button');
+            menuBtn.type = 'button';
+            menuBtn.className = 'theia-mobile-work-hub-sessions-sidebar-head-action theia-mobile-projects-card-menu-btn';
+            menuBtn.title = nls.localize('qaap/mobileProjects/cardMenu', 'Project options');
+            menuBtn.setAttribute('aria-label', menuBtn.title);
+            menuBtn.setAttribute('aria-haspopup', 'menu');
+            menuBtn.setAttribute('aria-expanded', 'false');
+            const menuIcon = document.createElement('span');
+            menuIcon.className = 'codicon codicon-kebab-vertical';
+            menuIcon.setAttribute('aria-hidden', 'true');
+            menuBtn.append(menuIcon);
+            menuBtn.addEventListener('click', ev => {
+                ev.stopPropagation();
+                ctx.host.cardMenuUi.toggleCardMenu(sectionHead, menu, menuBtn);
+            });
+            sectionActions.append(menuBtn, menu);
+        }
+    }
     const sortBtn = document.createElement('button');
     sortBtn.type = 'button';
     sortBtn.className = 'theia-mobile-work-hub-sessions-sidebar-head-action theia-mod-sort';
@@ -84,6 +138,11 @@ export function createSessionsSidebarProjectsHeadExtracted(
         event.stopPropagation();
         ctx.toggleSessionsSidebarProjectSortPopover(sortBtn);
     });
+    if (focusedProject) {
+        sectionActions.append(sortBtn);
+        sectionHead.append(sectionActions);
+        return sectionHead;
+    }
     const addProjectBtn = document.createElement('button');
     addProjectBtn.type = 'button';
     addProjectBtn.className = 'theia-mobile-work-hub-sessions-sidebar-head-action theia-mod-add-project';
@@ -272,6 +331,51 @@ export function renderWorkHubSessionsSidebarListExtracted(ctx: MobileProjectsSes
         const controlTowerSection = controlTowerModel
             ? createWorkHubControlTowerSection(ctx, controlTowerModel, { onActivate })
             : undefined;
+        const focusedProject = !controlTowerSection && ctx.focusedProjectId
+            ? projects.find(p => p.id === ctx.focusedProjectId)
+            : undefined;
+        if (!controlTowerSection && ctx.focusedProjectId && !focusedProject) {
+            ctx.focusedProjectId = undefined;
+        }
+        if (focusedProject) {
+            const focusedHead = createSessionsSidebarProjectsHeadExtracted(ctx, false, focusedProject);
+            const allForProject = [...ctx.host.conversationIndexUi.conversationsForProject(focusedProject)];
+            const pinnedForProject = allForProject
+                .filter(summary => ctx.isSessionsSidebarPinnedConversation(summary))
+                .sort((a, b) => ctx.host.conversationIndexUi.compareConversationOrder(a, b));
+            const regularForProject = allForProject
+                .filter(summary => !ctx.isSessionsSidebarPinnedConversation(summary))
+                .sort((a, b) => ctx.host.conversationIndexUi.compareConversationOrder(a, b));
+            let focusedConversations = [...pinnedForProject, ...regularForProject];
+            if (query) {
+                focusedConversations = focusedConversations.filter(c => ctx.host.hubQueryUi.conversationMatchesQuery(c, query));
+            }
+            if (focusedConversations.length === 0) {
+                host.append(focusedHead, query
+                    ? createSessionsSidebarNoMatchesExtracted(rawQuery)
+                    : createSessionsSidebarEmptyState({
+                        icon: 'codicon-comment-discussion',
+                        title: nls.localize('qaap/sessionsSidebar/noProjectSessionsTitle', 'No sessions yet'),
+                        hint: '',
+                        action: {
+                            label: nls.localize('qaap/sessionsSidebar/newTask', 'New task'),
+                            onClick: () => { void ctx.openEmptyMobileChatSheet(focusedProject); },
+                        },
+                    }));
+                ctx.bindSessionsSidebarThreadStoreSubscriptions();
+                return;
+            }
+            const focusedContainer = document.createElement('div');
+            focusedContainer.className = 'theia-mobile-work-hub-sessions-sidebar-focused-project';
+            const chatsList = document.createElement('div');
+            chatsList.className = 'theia-mobile-projects-chats-list';
+            ctx.appendSessionsSidebarConversationItems(chatsList, focusedProject, focusedConversations, onActivate, true);
+            focusedContainer.append(chatsList);
+            host.append(focusedHead, focusedContainer);
+            ctx.prefetchVisibleSidebarDocuments();
+            ctx.bindSessionsSidebarThreadStoreSubscriptions();
+            return;
+        }
         const pinnedGroups = ctx.collectSessionsSidebarPinnedGroups(projects, query);
         const bypassConversationLimit = query.length > 0;
         if (!controlTowerSection && pinnedGroups.length > 0) {

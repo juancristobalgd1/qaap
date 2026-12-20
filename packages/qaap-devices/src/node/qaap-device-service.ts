@@ -208,6 +208,8 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
     protected readonly lastFrames = new Map<string, QaapDeviceFrame>();
     /** Persistent native macOS IOSurface + IndigoHID sessions per iOS device key. */
     protected readonly iosNativeSessions = new Map<string, QaapIosNativeSession>();
+    /** Tracks whether the panel toggled an iOS simulator into landscape-left orientation. */
+    protected readonly iosLandscape = new Map<string, boolean>();
     protected readonly iosNativeStarting = new Map<string, Promise<QaapIosNativeSession | undefined>>();
     /** Native sessions that have delivered at least one frame. */
     protected readonly iosNativeFramed = new WeakSet<QaapIosNativeSession>();
@@ -991,7 +993,12 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
                 await this.android.rotate(this.requireSerial(device));
                 this.wakeFrameLoop(key);
             } else {
-                throw new QaapDeviceError('unavailable', 'Headless rotation is currently supported on Android emulators.');
+                const nextLandscape = !(this.iosLandscape.get(key) === true);
+                await this.runAgentDevice(device, ['orientation', nextLandscape ? 'landscape-left' : 'portrait']);
+                this.iosLandscape.set(key, nextLandscape);
+                const native = await this.ensureIosNativeSession(key, device);
+                native?.setOrientation?.(nextLandscape);
+                this.wakeFrameLoop(key);
             }
             return;
         }
@@ -1425,7 +1432,7 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
             return this.cli.run(device, args, undefined);
         });
         if (result.exitCode !== 0) {
-            throw new QaapDeviceError('failed', `agent-device ${args[0]} failed: ${result.stderr || result.stdout}`.trim());
+            throw new QaapDeviceError('failed', humanizeAgentDeviceError(args[0] ?? 'action', result.stderr || result.stdout));
         }
     }
 
@@ -1454,6 +1461,7 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
             this.android.closeInputSession?.(device.serial);
         }
         this.lastFrames.delete(key);
+        this.iosLandscape.delete(key);
     }
 
     protected async ensureIosNativeSession(key: string, device: QaapDevice): Promise<QaapIosNativeSession | undefined> {
@@ -1477,6 +1485,9 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
                     return undefined;
                 }
                 this.iosNativeSessions.set(key, session);
+                if (this.iosLandscape.get(key) === true) {
+                    session.setOrientation?.(true);
+                }
                 session.onFrame(nativeFrame => {
                     this.iosNativeFramed.add(session);
                     const frame: QaapDeviceFrame = {
@@ -1980,6 +1991,33 @@ function deviceKey(device: Pick<QaapDevice, 'platform' | 'id'>): string {
 
 function sessionKey(conversationId: string, key: string): string {
     return `${conversationId}\u0000${key}`;
+}
+
+/** Turns raw `agent-device` CLI failures into a short, human-readable message with no internal log paths. */
+export function humanizeAgentDeviceError(command: string, raw: string): string {
+    const text = raw.trim();
+    if (/TEXT_INPUT_NOT_FOCUSED|No focused text input/i.test(text)) {
+        return 'Tap a text field on the device before typing.';
+    }
+    if (/SESSION_NOT_FOUND|NO_SESSION/i.test(text)) {
+        return 'The device session expired. Reopen the device and try again.';
+    }
+    if (/DEVICE_OFFLINE|NOT_BOOTED/i.test(text)) {
+        return 'The device is not responding. Try reopening it.';
+    }
+    if (/cannot dismiss this keyboard|UNSUPPORTED/i.test(text)) {
+        return 'This action is not supported on the current screen.';
+    }
+    const cleaned = text
+        .replace(/\s*Log:\s*\S+/gi, '')
+        .replace(/\s*Next:\s*[\s\S]*$/i, '')
+        .replace(/^Error\s*\([^)]+\):\s*/i, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+    if (!cleaned) {
+        return `Could not run ${command} on the device.`;
+    }
+    return cleaned.length > 160 ? `${cleaned.slice(0, 157)}…` : cleaned;
 }
 
 /** Fast sampled FNV-1a hash (~0.05 ms on a 10 MB framebuffer) to skip encoding idle Android frames. */

@@ -431,6 +431,11 @@ export async function openAgentTaskComposerExtracted(ctx: MobileOneColumnShellCo
 }
 
 export async function openWorkHubPreferencesSheetExtracted(ctx: MobileOneColumnShellContributionContext, query?: string): Promise<void> {
+    // Dismiss any center-column page (Automations, Plugins, Issues, PR detail) so Settings renders cleanly
+    // regardless of the entry point (sidebar footer, Avatar menu, Harnesses, Command Palette, Cmd+,).
+    ctx.projectsPanel?.closeAutomationsPage?.();
+    ctx.projectsPanel?.closeIssuesPage?.();
+    ctx.projectsPanel?.closePullRequestDetail?.();
     if (!ctx.workHubPreferencesSheet) {
         ctx.workHubPreferencesSheet = new MobileWorkHubPreferencesSheet(
             ctx.widgetManager,

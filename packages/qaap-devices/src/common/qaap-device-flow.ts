@@ -114,6 +114,12 @@ function invalid(message: string): QaapDeviceError {
     return new QaapDeviceError('invalid', message);
 }
 
+const NOISY_OTHER_LABELS = /^(?:Padding-(?:Left|Right|Top|Bottom)|(?:Vertical|Horizontal) scroll bar|Barra de desplazamiento (?:vertical|horizontal)\b)/i;
+
+function isNoisyLayoutChrome(label: string | undefined): boolean {
+    return label !== undefined && NOISY_OTHER_LABELS.test(label);
+}
+
 /** Escapes a value for `text="..."`: backslash and double quote are escaped with a backslash. */
 export function escapeSelectorText(value: string): string {
     return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
@@ -133,13 +139,58 @@ function singleLine(value: string, field: string): string {
     return value;
 }
 
-/** The selector of a step: `target` becomes `text="..."`, `selector` is passed as given. Both at once is ambiguous. */
+const KNOWN_SELECTOR_KEY_PATTERN = /(?:^|\s)(text|label|value|id|name|role|hint|desc|placeholder)=/g;
+
+/**
+ * Normalizes unquoted multi-word values in a key=value selector so inputs like
+ * `role=cell text=Añadir a pantalla de inicio` become `role=cell text="Añadir a pantalla de inicio"`.
+ * Already-quoted selectors, single-word terms and `@eN` refs are returned unchanged.
+ */
+export function normalizeSelectorTerms(raw: string): string {
+    const trimmed = raw.trim();
+    if (trimmed.length === 0 || REF_PATTERN.test(trimmed)) {
+        return trimmed;
+    }
+    const matches: { keyStart: number; key: string; valueStart: number }[] = [];
+    KNOWN_SELECTOR_KEY_PATTERN.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = KNOWN_SELECTOR_KEY_PATTERN.exec(trimmed)) !== null) {
+        const leadingSpace = match[0].startsWith(' ') || match[0].startsWith('\t') ? 1 : 0;
+        matches.push({
+            keyStart: match.index + leadingSpace,
+            key: match[1],
+            valueStart: match.index + match[0].length
+        });
+    }
+    if (matches.length === 0 || matches[0].keyStart !== 0) {
+        return trimmed;
+    }
+    const parts: string[] = [];
+    for (let i = 0; i < matches.length; i++) {
+        const current = matches[i];
+        const rawEnd = i + 1 < matches.length ? matches[i + 1].keyStart : trimmed.length;
+        const value = trimmed.slice(current.valueStart, rawEnd).trim();
+        if (value.length === 0) {
+            return trimmed;
+        }
+        const alreadyQuoted = (value.startsWith('"') && value.endsWith('"') && value.length >= 2)
+            || (value.startsWith('\'') && value.endsWith('\'') && value.length >= 2);
+        if (!alreadyQuoted && /\s/.test(value)) {
+            parts.push(`${current.key}="${escapeSelectorText(value)}"`);
+        } else {
+            parts.push(`${current.key}=${value}`);
+        }
+    }
+    return parts.join(' ');
+}
+
+/** The selector of a step: `target` becomes `text="..."`, `selector` normalizes unquoted multi-word values. Both at once is ambiguous. */
 function selectorOf(step: QaapDeviceFlowStep): string | undefined {
     if (step.target !== undefined && step.selector !== undefined) {
         throw invalid(`${step.op}: give either target or selector, not both.`);
     }
     if (step.selector !== undefined) {
-        return singleLine(step.selector, 'selector');
+        return normalizeSelectorTerms(singleLine(step.selector, 'selector'));
     }
     if (step.target !== undefined) {
         return textSelector(step.target, 'target');
@@ -660,8 +711,11 @@ export function listedSnapshotNodes(data: unknown): QaapDeviceSnapshotNode[] {
         if (label === undefined && value === undefined && identifier === undefined) {
             continue;
         }
-        if (raw.kind === 'other' && (!hittable || (value !== undefined && SCROLL_INDICATOR_VALUE.test(value)))) {
-            // Containers and scroll indicators (value "0 %"): noise for the agent.
+        if (raw.kind === 'other' && (!hittable || (value !== undefined && SCROLL_INDICATOR_VALUE.test(value)) || isNoisyLayoutChrome(label))) {
+            // Containers, scroll indicators (value "0 %") and layout/scrollbar chrome: noise for the agent.
+            continue;
+        }
+        if (raw.kind === 'image' && label === 'AdditionalDimmingOverlay') {
             continue;
         }
         nodes.push({

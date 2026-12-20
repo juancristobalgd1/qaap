@@ -37,7 +37,7 @@ export class QaapBuiltinBrowserDriver implements QaapBrowserDriver {
     readonly pluginId: string = QAAP_BROWSER_PLUGIN_ID;
     readonly defaultEnabled: boolean = true;
     readonly priority: number = 0;
-    readonly supportsFlow: boolean = false;
+    readonly supportsFlow: boolean = true;
 
     @inject(QaapPreviewPageInspector)
     protected readonly inspector: QaapPreviewPageInspector;

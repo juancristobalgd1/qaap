@@ -49,6 +49,8 @@ export const QAAP_DEVICE_FRAME_RETRY_MS = 1000;
 export const QAAP_DEVICE_FRAME_START_TIMEOUT_MS = 15_000;
 /** Pointer movement below this distance (px) counts as a tap on Android; above it sends a swipe. */
 const SWIPE_THRESHOLD_PX = 8;
+/** How long a panel notice/error toast stays visible before auto-dismissing. */
+const ERROR_TOAST_DURATION_MS = 4_500;
 /** Minimum interval between live iOS touch-move messages (~60 Hz). */
 const TOUCH_MOVE_INTERVAL_MS = 16;
 /** Coalescing window for wheel-to-swipe gestures. */
@@ -122,6 +124,7 @@ export class QaapDevicePanelWidget extends ReactWidget {
     protected screenshotFeedbackTimer: number | undefined;
     protected screenshotAttached = false;
     protected attachFeedbackTimer: number | undefined;
+    protected errorToastTimer: number | undefined;
     protected directTextBuffer = '';
     protected directTextDeviceId: string | undefined;
     protected directTextTimer: number | undefined;
@@ -332,6 +335,16 @@ export class QaapDevicePanelWidget extends ReactWidget {
                 >
                     <i className={codicon('arrow-left')} aria-hidden='true' />
                 </button>
+                <button
+                    type='button'
+                    className='qaap-device-button'
+                    disabled={this.busy}
+                    title={nls.localize('theia/qaap-devices/rotateDevice', 'Rotate portrait / landscape')}
+                    aria-label={nls.localize('theia/qaap-devices/rotateDevice', 'Rotate portrait / landscape')}
+                    onClick={this.onRotate}
+                >
+                    <i className={codicon('sync')} aria-hidden='true' />
+                </button>
                 <span className='qaap-device-toolbar-sep' aria-hidden='true' />
                 <button
                     type='button'
@@ -392,12 +405,6 @@ export class QaapDevicePanelWidget extends ReactWidget {
                                     </button>
                                 </div>
                             </div>
-                            {isAndroid ? (
-                                <button type='button' role='menuitem' className='qaap-device-menu-item' onClick={this.onRotate}>
-                                    <i className={codicon('sync')} aria-hidden='true' />
-                                    <span>{nls.localize('theia/qaap-devices/rotateDevice', 'Rotate portrait / landscape')}</span>
-                                </button>
-                            ) : undefined}
                             {isAndroid ? (
                                 <button type='button' role='menuitem' className='qaap-device-menu-item' onClick={this.onWake}>
                                     <i className={codicon('lightbulb')} aria-hidden='true' />
@@ -643,7 +650,21 @@ export class QaapDevicePanelWidget extends ReactWidget {
         if (!this.errorMessage) {
             return undefined;
         }
-        return <div className='qaap-device-panel-error' role='status'>{this.errorMessage}</div>;
+        return (
+            <div className='qaap-device-toast' role='status' aria-live='polite'>
+                <i className={`${codicon('info')} qaap-device-toast-icon`} aria-hidden='true' />
+                <span className='qaap-device-toast-text'>{this.errorMessage}</span>
+                <button
+                    type='button'
+                    className='qaap-device-toast-close'
+                    title={nls.localize('theia/qaap-devices/dismiss', 'Dismiss')}
+                    aria-label={nls.localize('theia/qaap-devices/dismiss', 'Dismiss')}
+                    onClick={this.onDismissError}
+                >
+                    <i className={codicon('close')} aria-hidden='true' />
+                </button>
+            </div>
+        );
     }
 
     protected renderOpenDevices(): React.ReactNode {
@@ -1115,7 +1136,7 @@ export class QaapDevicePanelWidget extends ReactWidget {
             this.installedAppsDeviceId = deviceId;
         }
         this.appsLoading = true;
-        this.errorMessage = undefined;
+        this.clearErrorToast(false);
         this.update();
         try {
             const response = await this.client.listApps(deviceId);
@@ -1124,7 +1145,7 @@ export class QaapDevicePanelWidget extends ReactWidget {
                 this.installedAppsDeviceId = deviceId;
             }
         } catch (error) {
-            this.errorMessage = this.describeError(error);
+            this.showErrorToast(this.describeError(error));
         } finally {
             this.appsLoading = false;
             this.update();
@@ -1155,21 +1176,19 @@ export class QaapDevicePanelWidget extends ReactWidget {
         const fallbackSerial = this.inventory?.devices.find(device => device.id === session.deviceId && device.platform === session.platform)?.serial;
         const command = buildDeviceLogsCommand(session, fallbackSerial);
         if (!command) {
-            this.errorMessage = nls.localize('theia/qaap-devices/logsUnavailable', 'Could not determine the device identifier to stream logs.');
-            this.update();
+            this.showErrorToast(nls.localize('theia/qaap-devices/logsUnavailable', 'Could not determine the device identifier to stream logs.'));
             return;
         }
         const title = nls.localize('theia/qaap-devices/logsTabTitle', 'Logs · {0}', session.name);
         if (!this.terminalRunner) {
-            this.errorMessage = nls.localize('theia/qaap-devices/terminalUnavailable', 'Terminal is not available in this window.');
-            this.update();
+            this.showErrorToast(nls.localize('theia/qaap-devices/terminalUnavailable', 'Terminal is not available in this window.'));
             return;
         }
         const runner = this.terminalRunner;
         void this.runAction(async () => {
             const opened = await runner(title, command);
             if (!opened) {
-                this.errorMessage = nls.localize('theia/qaap-devices/terminalOpenFailed', 'Could not open a Terminal tab for device logs.');
+                this.showErrorToast(nls.localize('theia/qaap-devices/terminalOpenFailed', 'Could not open a Terminal tab for device logs.'));
             }
         });
     };
@@ -1277,7 +1296,7 @@ export class QaapDevicePanelWidget extends ReactWidget {
             };
             const attached = await this.commands?.executeCommand<boolean>(QAAP_WORK_HUB_ATTACH_COMPOSER_IMAGES_COMMAND, [attachment]);
             if (!attached) {
-                this.errorMessage = nls.localize('theia/qaap-devices/attachToChatUnavailable', 'Open a Work Hub chat to attach a screenshot.');
+                this.showErrorToast(nls.localize('theia/qaap-devices/attachToChatUnavailable', 'Open a Work Hub chat to attach a screenshot.'));
                 return;
             }
             this.screenshotAttached = true;
@@ -1459,19 +1478,17 @@ export class QaapDevicePanelWidget extends ReactWidget {
         const electron = (window as unknown as { electronTheiaCore?: { getPathForFile(file: File): string } }).electronTheiaCore;
         const droppedPath = extractDroppedPackagePath(event.dataTransfer, electron ? file => electron.getPathForFile(file) : undefined);
         if (!droppedPath) {
-            this.errorMessage = session.platform === 'ios'
+            this.showErrorToast(session.platform === 'ios'
                 ? nls.localize('theia/qaap-devices/dropNeedAppIos', 'Drop a local .app bundle to install on iOS Simulator.')
-                : nls.localize('theia/qaap-devices/dropNeedApkAndroid', 'Drop a local .apk file to install on Android Emulator.');
-            this.update();
+                : nls.localize('theia/qaap-devices/dropNeedApkAndroid', 'Drop a local .apk file to install on Android Emulator.'));
             return;
         }
         const expectedExt = session.platform === 'ios' ? '.app' : '.apk';
         const normalized = droppedPath.replace(/\/+$/, '');
         if (!normalized.toLowerCase().endsWith(expectedExt)) {
-            this.errorMessage = session.platform === 'ios'
+            this.showErrorToast(session.platform === 'ios'
                 ? nls.localize('theia/qaap-devices/dropNeedAppIos', 'Drop a local .app bundle to install on iOS Simulator.')
-                : nls.localize('theia/qaap-devices/dropNeedApkAndroid', 'Drop a local .apk file to install on Android Emulator.');
-            this.update();
+                : nls.localize('theia/qaap-devices/dropNeedApkAndroid', 'Drop a local .apk file to install on Android Emulator.'));
             return;
         }
         const appName = normalized.split('/').pop() || normalized;
@@ -1698,8 +1715,7 @@ export class QaapDevicePanelWidget extends ReactWidget {
             this.reconcileSelection();
             this.update();
         } catch (error) {
-            this.errorMessage = this.describeError(error);
-            this.update();
+            this.showErrorToast(this.describeError(error));
         }
     }
 
@@ -1707,22 +1723,51 @@ export class QaapDevicePanelWidget extends ReactWidget {
         try {
             await this.client.input(request);
         } catch (error) {
-            this.errorMessage = this.describeError(error);
-            this.update();
+            this.showErrorToast(this.describeError(error));
         }
     }
 
     protected async runAction(action: () => Promise<void>): Promise<void> {
         this.busy = true;
-        this.errorMessage = undefined;
+        this.clearErrorToast(false);
         this.update();
         try {
             await action();
         } catch (error) {
-            this.errorMessage = this.describeError(error);
+            this.showErrorToast(this.describeError(error));
         } finally {
             this.busy = false;
             this.update();
+        }
+    }
+
+    protected readonly onDismissError = (): void => {
+        this.clearErrorToast(true);
+    };
+
+    protected showErrorToast(message: string): void {
+        this.errorMessage = message;
+        if (this.errorToastTimer !== undefined) {
+            window.clearTimeout(this.errorToastTimer);
+        }
+        this.errorToastTimer = window.setTimeout(() => {
+            this.errorToastTimer = undefined;
+            this.errorMessage = undefined;
+            this.update();
+        }, ERROR_TOAST_DURATION_MS);
+        this.update();
+    }
+
+    protected clearErrorToast(triggerUpdate: boolean): void {
+        if (this.errorToastTimer !== undefined) {
+            window.clearTimeout(this.errorToastTimer);
+            this.errorToastTimer = undefined;
+        }
+        if (this.errorMessage !== undefined) {
+            this.errorMessage = undefined;
+            if (triggerUpdate) {
+                this.update();
+            }
         }
     }
 
@@ -1803,6 +1848,10 @@ export class QaapDevicePanelWidget extends ReactWidget {
         if (this.attachFeedbackTimer !== undefined) {
             window.clearTimeout(this.attachFeedbackTimer);
             this.attachFeedbackTimer = undefined;
+        }
+        if (this.errorToastTimer !== undefined) {
+            window.clearTimeout(this.errorToastTimer);
+            this.errorToastTimer = undefined;
         }
     }
 

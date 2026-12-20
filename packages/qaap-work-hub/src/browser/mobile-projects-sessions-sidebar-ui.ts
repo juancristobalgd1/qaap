@@ -189,6 +189,34 @@ export class MobileProjectsSessionsSidebarUi {
     public controlTowerSelectedBucket: QaapControlTowerBucketSelection = undefined;
     /** @internal Whether the active Control Tower bucket is expanded beyond the preview limit. */
     public controlTowerExpandedAll = false;
+    /** @internal Project id drilled into via the Projects breadcrumb (undefined = all projects). */
+    public focusedProjectId: string | undefined;
+
+    /** Drills the Projects section into a single project (`Projects / <name>`), showing all its sessions. */
+    openSessionsSidebarProjectFocus(project: MobileProjectEntry): void {
+        this.focusedProjectId = project.id;
+        this.host.sessionsSidebarExpandedProjectIds.add(project.id);
+        this.closeSessionsSidebarHeadPopovers();
+        this.refreshWorkHubSessionsSidebarList(true);
+        const scrollEl = this.host.sessionsSidebar?.getScrollElement?.();
+        if (scrollEl) {
+            scrollEl.scrollTop = 0;
+        }
+    }
+
+    /** Returns the Projects section from a focused project breadcrumb back to all projects. */
+    clearSessionsSidebarProjectFocus(): void {
+        if (this.focusedProjectId === undefined) {
+            return;
+        }
+        this.focusedProjectId = undefined;
+        this.closeSessionsSidebarHeadPopovers();
+        this.refreshWorkHubSessionsSidebarList(true);
+        const scrollEl = this.host.sessionsSidebar?.getScrollElement?.();
+        if (scrollEl) {
+            scrollEl.scrollTop = 0;
+        }
+    }
 
     openWorkHubSessionsSidebar(): void {
         openWorkHubSessionsSidebarExtracted(this);

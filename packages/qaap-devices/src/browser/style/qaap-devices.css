@@ -5,6 +5,7 @@
  */
 
 .qaap-device-panel .qaap-device-panel-root {
+    position: relative;
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -383,13 +384,69 @@
     font-size: 12px;
 }
 
-.qaap-device-panel-error {
+.qaap-device-toast {
+    position: absolute;
+    left: 50%;
+    bottom: 16px;
+    transform: translateX(-50%);
+    z-index: 50;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    max-width: calc(100% - 24px);
+    padding: 8px 10px 8px 12px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 10px;
+    background: var(--theia-notifications-background, var(--theia-editorWidget-background, var(--theia-editor-background)));
+    color: var(--theia-notifications-foreground, var(--theia-foreground));
+    font-size: 12px;
+    line-height: 1.35;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+    animation: qaap-device-toast-in 160ms ease-out;
+}
+
+@keyframes qaap-device-toast-in {
+    from {
+        opacity: 0;
+        transform: translate(-50%, 6px);
+    }
+    to {
+        opacity: 1;
+        transform: translate(-50%, 0);
+    }
+}
+
+.qaap-device-toast-icon {
     flex: 0 0 auto;
-    padding: 8px 10px;
-    border-left: 3px solid var(--theia-errorForeground);
-    color: var(--theia-errorForeground);
-    background: var(--theia-inputValidation-errorBackground, transparent);
+    color: var(--theia-notificationsWarningIcon-foreground, var(--theia-editorWarning-foreground, var(--theia-errorForeground)));
+    font-size: 14px;
+}
+
+.qaap-device-toast-text {
+    min-width: 0;
     overflow-wrap: anywhere;
+}
+
+.qaap-device-toast-close {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--theia-descriptionForeground);
+    cursor: pointer;
+}
+
+.qaap-device-toast-close:hover,
+.qaap-device-toast-close:focus-visible {
+    background: var(--theia-toolbar-hoverBackground);
+    color: var(--theia-foreground);
+    outline: none;
 }
 
 .qaap-device-panel-state {

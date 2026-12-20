@@ -34,7 +34,6 @@ import {
     type QaapBrowserDriver,
     type QaapBrowserDriverTarget,
 } from './qaap-browser-driver';
-import { QaapBuiltinBrowserDriver } from './qaap-builtin-browser-driver';
 import { QaapCodexGateOverlayBuilder } from './qaap-codex-gate-overlay';
 import { QaapDiveBrowserDriver } from './qaap-dive-browser-driver';
 import { QaapHeadlessVisualCaptureService } from './qaap-headless-visual-capture';
@@ -353,8 +352,8 @@ describe('QaapBrowserDriverRegistry and browser plugin gating', () => {
         expect(parseQaapPreviewFlowRequest({ steps: [{ op: 'click' }] }).ok).to.equal(false);
         expect(parseQaapPreviewFlowRequest({ steps: [{ op: 'assert' }] }).ok).to.equal(false);
 
-        // Service gates `flow()` unless QaaqDive (supportsFlow) is active.
-        const builtin = new QaapBuiltinBrowserDriver();
+        // Service gates `flow()` unless an active driver supports flow (`supportsFlow: true`).
+        const nonFlowDriver = stubDriver({ id: 'no-flow-browser', pluginId: QAAP_BROWSER_PLUGIN_ID, defaultEnabled: true, priority: 0 });
         const dive = new QaapDiveBrowserDriver();
         const flowCalls: unknown[] = [];
         const stubFlowResult: QaapAgentPreviewFlowResult = {
@@ -380,7 +379,7 @@ describe('QaapBrowserDriverRegistry and browser plugin gating', () => {
             ['alice:' + QAAP_BROWSER_PLUGIN_ID, false],
             ['alice:' + QAAP_DIVE_PLUGIN_ID, true],
         ]);
-        const registry = makeRegistry([builtin, dive], states);
+        const registry = makeRegistry([nonFlowDriver, dive], states);
 
         const service = new QaapAgentPreviewService();
         Object.assign(service, {

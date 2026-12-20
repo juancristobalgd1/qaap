@@ -944,10 +944,8 @@ describe('mobile-projects-sessions-sidebar-ui', () => {
         expect(name.getAttribute('aria-label')).to.equal('Expand json-server');
 
         name.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        expect(ui.focusedProjectId).to.equal(project.id);
         expect(expandedIds.has(project.id)).to.equal(true);
-        expect(name.getAttribute('aria-expanded')).to.equal('true');
-        expect(name.getAttribute('aria-label')).to.equal('Collapse json-server');
-        expect(chevron.getAttribute('aria-expanded')).to.equal('true');
 
         chevron.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
         expect(expandedIds.has(project.id)).to.equal(false);
@@ -1024,9 +1022,8 @@ describe('mobile-projects-sessions-sidebar-ui', () => {
         expect(name.getAttribute('aria-current')).to.equal('true');
     });
 
-    it('clicking the folder row of a collapsed project expands it so its conversations become visible', () => {
+    it('clicking the folder row of a project drills into that project focus', () => {
         const project = { id: 'marked', name: 'marked', status: 'working' } as MobileProjectEntry;
-        let toggled = 0;
         const expandedIds = new Set<string>();
         const host = {
             sessionsSidebarExpandedProjectIds: expandedIds,
@@ -1039,14 +1036,207 @@ describe('mobile-projects-sessions-sidebar-ui', () => {
             sessionsSidebar: { hideForMobileOverlay: () => undefined },
         } as unknown as MobileProjectsSessionsSidebarHost;
         const ui = new MobileProjectsSessionsSidebarUi(host);
-        const row = ui.createSessionsSidebarProjectRowHead(project, false, () => {
-            toggled += 1;
-            expandedIds.add(project.id);
-        });
+        const row = ui.createSessionsSidebarProjectRowHead(project, false, () => undefined);
         const name = row.querySelector('.theia-mobile-work-hub-sessions-sidebar-project-row') as HTMLButtonElement;
         name.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-        expect(toggled).to.equal(1);
+        expect(ui.focusedProjectId).to.equal(project.id);
         expect(expandedIds.has(project.id)).to.equal(true);
+    });
+
+    it('renders Projects / <name> breadcrumb with all sessions when focused on a project, and returns to all projects on Projects click', () => {
+        const alpha = { id: 'p-alpha', name: 'Alpha Very Long Project Name', status: 'working' } as MobileProjectEntry;
+        const beta = { id: 'p-beta', name: 'Beta', status: 'idle' } as MobileProjectEntry;
+        const alphaConversations = Array.from({ length: 7 }, (_, i) => ({
+            id: `alpha-conv-${i}`,
+            cwd: '/workspace/alpha',
+            agentId: 'codex',
+            title: `Alpha task ${i}`,
+            status: 'idle',
+            createdAt: 1000 + i,
+            updatedAt: 2000 + i,
+            messageCount: 1,
+        }));
+        const betaConversations = [{
+            id: 'beta-conv-0',
+            cwd: '/workspace/beta',
+            agentId: 'codex',
+            title: 'Beta task 0',
+            status: 'idle',
+            createdAt: 1000,
+            updatedAt: 2000,
+            messageCount: 1,
+        }];
+        let refreshed = 0;
+        const host = {
+            projects: [alpha, beta],
+            query: '',
+            transcriptOpenSummaryId: undefined,
+            sessionsSidebarExpandedProjectIds: new Set<string>(),
+            sessionsSidebarVisibleConversationCountByProjectId: new Map<string, number>(),
+            sessionsSidebarAccordionDefaultsApplied: true,
+            agentsHubSelectedProjectId: undefined,
+            cardMenuUi: {
+                buildProjectOptionsMenu: () => document.createElement('div'),
+                toggleCardMenu: () => undefined,
+            },
+            conversationIndexUi: {
+                conversationsForProject: (p: MobileProjectEntry) => p.id === alpha.id ? alphaConversations : betaConversations,
+                compareConversationOrder: (a: { updatedAt: number }, b: { updatedAt: number }) => b.updatedAt - a.updatedAt,
+                activeInfoForProject: () => undefined,
+                summaryToTaskView: (s: { id: string; title: string }) => ({ id: s.id, title: s.title, status: 'idle' }),
+                isConversationUnread: () => false,
+                resolveConversationFlags: () => ({ priority: false, paused: false }),
+                countRunningTasks: () => 0,
+            },
+            projectRowsUi: {
+                createTaskItem: (_p: MobileProjectEntry, task: { id: string; title: string }) => {
+                    const el = document.createElement('div');
+                    el.className = 'theia-mobile-projects-task-row';
+                    el.dataset.qaapConversationId = task.id;
+                    el.textContent = task.title;
+                    return el;
+                },
+            },
+            compareChatInboxProjectOrder: (a: MobileProjectEntry, b: MobileProjectEntry) => a.name.localeCompare(b.name),
+            resolveHomePinnedProject: () => undefined,
+            hubQueryUi: { projectsForCurrentHubList: () => [alpha, beta] },
+            sessionsSidebar: {
+                refreshList: () => { refreshed += 1; },
+                getScrollElement: () => document.createElement('div'),
+                hideForMobileOverlay: () => undefined,
+            },
+        } as unknown as MobileProjectsSessionsSidebarHost;
+        const ui = new MobileProjectsSessionsSidebarUi(host);
+        ui.readQaapSignedIn = () => true;
+
+        const listHost = document.createElement('div');
+        ui.renderWorkHubSessionsSidebarList(listHost);
+        // Default view lists both projects and no breadcrumb.
+        expect(listHost.querySelector('.qaap-sidebar-projects-breadcrumb-root')).to.equal(null);
+        expect(listHost.querySelectorAll('.theia-mobile-work-hub-sessions-sidebar-project-group')).to.have.length(2);
+
+        // Clicking Alpha's row focuses Alpha.
+        const alphaRow = listHost.querySelector('.theia-mobile-work-hub-sessions-sidebar-project-row') as HTMLButtonElement;
+        alphaRow.click();
+        expect(ui.focusedProjectId).to.equal(alpha.id);
+        expect(refreshed).to.be.greaterThan(0);
+
+        listHost.replaceChildren();
+        ui.renderWorkHubSessionsSidebarList(listHost);
+        const breadcrumbRoot = listHost.querySelector('.qaap-sidebar-projects-breadcrumb-root') as HTMLButtonElement;
+        const breadcrumbCurrent = listHost.querySelector('.qaap-sidebar-projects-breadcrumb-current') as HTMLElement;
+        expect(breadcrumbRoot?.textContent).to.equal('Projects');
+        expect(breadcrumbCurrent?.textContent).to.equal('Alpha Very Long Project Name');
+        expect(breadcrumbCurrent?.title).to.equal('Alpha Very Long Project Name');
+        // All 7 sessions of Alpha are shown (bypassing the 5-item cap), and none of Beta's.
+        const rows = [...listHost.querySelectorAll<HTMLElement>('.theia-mobile-projects-task-row')];
+        expect(rows).to.have.length(7);
+        expect(rows.every(r => r.dataset.qaapConversationId?.startsWith('alpha-conv-'))).to.equal(true);
+        expect(listHost.querySelectorAll('.theia-mobile-work-hub-sessions-sidebar-project-group')).to.have.length(0);
+
+        // Clicking "Projects" in the breadcrumb returns to all projects.
+        breadcrumbRoot.click();
+        expect(ui.focusedProjectId).to.equal(undefined);
+        listHost.replaceChildren();
+        ui.renderWorkHubSessionsSidebarList(listHost);
+        expect(listHost.querySelector('.qaap-sidebar-projects-breadcrumb-root')).to.equal(null);
+        expect(listHost.querySelectorAll('.theia-mobile-work-hub-sessions-sidebar-project-group')).to.have.length(2);
+    });
+
+    it('Avatar menu Settings dismisses Automations/Plugins/Issues/PR detail and preserves desktop sidebar', () => {
+        const previousRaf = (global as { requestAnimationFrame?: typeof requestAnimationFrame }).requestAnimationFrame;
+        (global as { requestAnimationFrame?: typeof requestAnimationFrame }).requestAnimationFrame = (cb: FrameRequestCallback): number => {
+            cb(0);
+            return 0;
+        };
+        const calls: string[] = [];
+        const anchor = document.createElement('button');
+        document.body.append(anchor);
+        try {
+            const host = {
+                commands: {
+                    getCommand: () => ({ id: 'qaap.workHub.openSettings' }),
+                    isEnabled: () => true,
+                    executeCommand: async (id: string) => { calls.push(`cmd:${id}`); },
+                },
+                closeAutomationsPage: () => { calls.push('closeAutomations'); },
+                closeIssuesPage: () => { calls.push('closeIssues'); },
+                closePullRequestDetail: () => { calls.push('closePR'); },
+                sessionsSidebar: {
+                    hide: () => { calls.push('hide'); },
+                    hideForMobileOverlay: () => { calls.push('hideForMobileOverlay'); },
+                },
+                runCatalogAction: async () => undefined,
+            } as unknown as MobileProjectsSessionsSidebarHost;
+            const ui = new MobileProjectsSessionsSidebarUi(host);
+            ui.onSessionsSidebarAccountClick(anchor);
+
+            const settingsItem = [...document.querySelectorAll<HTMLButtonElement>('.theia-qaap-account-menu-item')]
+                .find(btn => btn.textContent?.trim() === 'Settings');
+            expect(settingsItem).to.not.equal(undefined);
+            settingsItem!.click();
+
+            expect(calls).to.include('closeAutomations');
+            expect(calls).to.include('closeIssues');
+            expect(calls).to.include('closePR');
+            expect(calls).to.include('cmd:qaap.workHub.openSettings');
+            expect(calls).to.include('hideForMobileOverlay');
+            expect(calls).to.not.include('hide');
+        } finally {
+            anchor.remove();
+            if (previousRaf) {
+                (global as { requestAnimationFrame?: typeof requestAnimationFrame }).requestAnimationFrame = previousRaf;
+            } else {
+                delete (global as { requestAnimationFrame?: typeof requestAnimationFrame }).requestAnimationFrame;
+            }
+        }
+    });
+
+    it('sidebar search opens unified search dialog, toggles on second click, and dismisses center pages when opening a chat', async () => {
+        const calls: string[] = [];
+        const project = { id: 'p-1', name: 'DOMINIQ' } as MobileProjectEntry;
+        const summary = {
+            id: 'c-1',
+            cwd: '/workspace/DOMINIQ',
+            agentId: 'codex',
+            title: 'Test search chat',
+            status: 'idle',
+            createdAt: 1,
+            updatedAt: 100,
+            messageCount: 1,
+        };
+        const host = {
+            projects: [project],
+            commands: { getCommand: () => undefined, isVisible: () => false, executeCommand: async () => undefined },
+            conversationIndexUi: {
+                conversationsForProject: () => [summary],
+            },
+            closeAutomationsPage: () => { calls.push('closeAutomations'); },
+            closeIssuesPage: () => { calls.push('closeIssues'); },
+            closePullRequestDetail: () => { calls.push('closePR'); },
+            openConversationSummary: async () => { calls.push('openConversation'); },
+            sessionsSidebar: {
+                node: document.createElement('aside'),
+                hideForMobileOverlay: () => { calls.push('hideForMobileOverlay'); },
+                hide: () => { calls.push('hide'); },
+            },
+        } as unknown as MobileProjectsSessionsSidebarHost;
+        const ui = new MobileProjectsSessionsSidebarUi(host);
+
+        await ui.openSessionsSidebarSearch();
+        expect(document.querySelector('.theia-mobile-work-hub-unified-search')).to.not.equal(null);
+
+        // Second call toggles it closed.
+        await ui.openSessionsSidebarSearch();
+        expect(document.querySelector('.theia-mobile-work-hub-unified-search')).to.equal(null);
+
+        // Opening again and picking a chat closes active center pages without collapsing desktop sidebar.
+        await ui.openSessionsSidebarSearch();
+        const resultBtn = document.querySelector<HTMLButtonElement>('.theia-mobile-work-hub-unified-search-result');
+        expect(resultBtn).to.not.equal(null);
+        resultBtn!.click();
+
+        expect(calls).to.deep.equal(['closeAutomations', 'closeIssues', 'closePR', 'hideForMobileOverlay', 'openConversation']);
     });
 
 });
