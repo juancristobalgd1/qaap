@@ -445,7 +445,7 @@ export class MobileProjectsPanelLifecycleUi {
             }
             const cloudHandoff = this.host.cloudHandoff;
             if (cloudHandoff) {
-                cloudHandoff.setLinkSettingsOpener(() => this.host.openPreferencesSheet?.(workHubSettingsSectionQuery('profile')));
+                cloudHandoff.setLinkSettingsOpener(() => this.host.openPreferencesSheet?.(workHubSettingsSectionQuery('cloud-devices')));
                 // "Ask the agent to remove them": only into the composer of that very conversation, never sent.
                 cloudHandoff.setComposerPrefiller((conversationId, text) => this.host.transcriptOpenSummaryId === conversationId
                     && prefillStickyComposerInput(MobileSnackbar.findVisibleStickyComposer(document), text));

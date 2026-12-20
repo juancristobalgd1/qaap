@@ -85,6 +85,7 @@ const MAX_WORK_HUB_SETTINGS_SIDEBAR_WIDTH = 420;
 const CUSTOM_SETTINGS_SECTIONS = new Set([
     'general',
     'profile',
+    'cloud-devices',
     'appearance',
     'plan-usage',
     'agents',
@@ -93,6 +94,9 @@ const CUSTOM_SETTINGS_SECTIONS = new Set([
     'servers',
     'keybindings',
 ]);
+
+/** The section that exists only in the desktop app with the cloud handoff available (`QAAP_CLOUD_HANDOFF`). */
+export const CLOUD_DEVICES_SECTION_ID = 'cloud-devices';
 
 /** The section that exists only where the server enables remote SSH servers. */
 const REMOTE_SERVERS_SECTION_ID = 'servers';
@@ -138,6 +142,8 @@ const WORK_HUB_SETTINGS_SECTIONS: readonly WorkHubSettingsSection[] = [
         id: 'profile', label: nls.localize('qaap/workHubSettings/profile', 'Profile'), icon: 'account', query: '',
         group: nls.localize('qaap/workHubSettings/groupAccount', 'Account'),
     },
+    // Desktop only, and only while the cloud handoff is available (see `cloudSectionAvailable`).
+    { id: CLOUD_DEVICES_SECTION_ID, label: nls.localize('qaap/workHubSettings/cloudDevices', 'Cloud & devices'), icon: 'cloud', query: '' },
     // Usage has its own view (sidebar footer); this section only shows the plan.
     { id: 'plan-usage', label: nls.localize('qaap/workHubSettings/plan', 'Plan'), icon: 'credit-card', query: '' },
 ];
@@ -249,7 +255,10 @@ export class MobileWorkHubPreferencesSheet {
     /** `true` once the server said it serves remote SSH servers to this user (feature flag `QAAP_REMOTE_SSH`). */
     protected remoteServersAvailable = false;
     protected remoteServersProbe: Promise<void> | undefined;
-    /** Profile → "Qaaq cloud account" (desktop only, `QAAP_CLOUD_HANDOFF`). */
+    /** `true` once the desktop app said the cloud handoff is available: the "Cloud & devices" section is offered. */
+    protected cloudSectionAvailable = false;
+    protected cloudSectionProbe: Promise<void> | undefined;
+    /** Cloud & devices → "Qaaq cloud account" (desktop only, `QAAP_CLOUD_HANDOFF`). */
     protected cloudLinkSection: MobileWorkHubCloudLinkSection | undefined;
     protected settingsSidebarController: MobileWorkHubSessionsSidebar | undefined;
 
@@ -425,6 +434,7 @@ export class MobileWorkHubPreferencesSheet {
         settingsSectionLabel.hidden = true;
         this.populateSettingsNav();
         void this.probeRemoteServers();
+        void this.probeCloudSection();
 
         sidebar.append(sidebarHeader, searchLabel, settingsSectionLabel, settingsNav);
 
@@ -514,6 +524,7 @@ export class MobileWorkHubPreferencesSheet {
         // slow control plane hold Settings: the Servers entry is added later if the answer arrives after this.
         await Promise.race([
             this.probeRemoteServers(),
+            this.probeCloudSection(),
             new Promise<void>(resolve => setTimeout(resolve, REMOTE_SERVERS_PROBE_WAIT_MS)),
         ]);
         const widget = await this.widgetManager.getOrCreateWidget<PreferencesWidget>(PreferencesWidget.ID);
@@ -727,6 +738,21 @@ export class MobileWorkHubPreferencesSheet {
         return this.remoteServersProbe;
     }
 
+    /** Asks Electron main once whether the cloud handoff is enabled; the answer adds the "Cloud & devices" section. */
+    protected probeCloudSection(): Promise<void> {
+        if (!this.cloudLinkService || !this.isDesktopSettingsRuntime()) {
+            return Promise.resolve();
+        }
+        this.cloudSectionProbe ??= this.cloudLinkService.getStatus().then(status => {
+            if (status.enabled && !this.cloudSectionAvailable) {
+                this.cloudSectionAvailable = true;
+                this.populateSettingsNav();
+                this.updateSettingsNavigation();
+            }
+        }).catch(() => undefined);
+        return this.cloudSectionProbe;
+    }
+
     protected createRemoteSshClient(): QaapRemoteSshClient {
         return new QaapRemoteSshClient();
     }
@@ -734,12 +760,15 @@ export class MobileWorkHubPreferencesSheet {
     protected getVisibleSettingsSections(): readonly WorkHubSettingsSection[] {
         const desktop = this.isDesktopSettingsRuntime();
         return WORK_HUB_SETTINGS_SECTIONS.filter(section => isWorkHubSettingsSectionVisible(section.id, desktop)
-            && (section.id !== REMOTE_SERVERS_SECTION_ID || this.remoteServersAvailable));
+            && (section.id !== REMOTE_SERVERS_SECTION_ID || this.remoteServersAvailable)
+            && (section.id !== CLOUD_DEVICES_SECTION_ID || (desktop && this.cloudSectionAvailable)));
     }
 
     protected getSettingsSection(id: string): WorkHubSettingsSection {
         const resolved = resolveWorkHubSettingsSectionId(id, this.isDesktopSettingsRuntime());
-        const sectionId = resolved === REMOTE_SERVERS_SECTION_ID && !this.remoteServersAvailable ? WORK_HUB_SETTINGS_DEFAULT_SECTION_ID : resolved;
+        const hidden = (resolved === REMOTE_SERVERS_SECTION_ID && !this.remoteServersAvailable)
+            || (resolved === CLOUD_DEVICES_SECTION_ID && !(this.isDesktopSettingsRuntime() && this.cloudSectionAvailable));
+        const sectionId = hidden ? WORK_HUB_SETTINGS_DEFAULT_SECTION_ID : resolved;
         return WORK_HUB_SETTINGS_SECTIONS.find(section => section.id === sectionId)
             ?? WORK_HUB_SETTINGS_SECTIONS[0];
     }
@@ -981,13 +1010,16 @@ export class MobileWorkHubPreferencesSheet {
 
     protected renderCustomSettingsSection(sectionId: string): void {
         this.customContentHost.replaceChildren();
-        if (sectionId !== 'profile') {
-            // A pending link flow survives a repaint of the Profile itself (the GitHub credential refresh), not leaving it.
+        if (sectionId !== CLOUD_DEVICES_SECTION_ID) {
+            // A pending link flow survives a repaint of this section, not leaving it.
             this.disposeCloudLinkSection();
         }
         switch (sectionId) {
             case 'profile':
                 this.renderProfileSection();
+                break;
+            case CLOUD_DEVICES_SECTION_ID:
+                this.renderCloudDevicesSection();
                 break;
             case 'appearance':
                 this.renderAppearanceSection();
@@ -1178,16 +1210,23 @@ export class MobileWorkHubPreferencesSheet {
         if (identityInfo.showActivity) {
             this.renderProfileActivity(overview);
         }
-        this.renderCloudLinkSection(panel);
         this.customContentHost.append(panel);
         if (environment.electron.is()) {
             this.refreshDesktopProfileCredential(desktopCredential?.user.login);
         }
     }
 
+    /** "Cloud & devices": the Qaaq cloud account card (link, automatic handoff switch). */
+    protected renderCloudDevicesSection(): void {
+        const panel = this.createCustomPanel();
+        panel.classList.add('theia-mod-mcp');
+        this.renderCloudLinkSection(panel);
+        this.customContentHost.replaceChildren(panel);
+    }
+
     /** Desktop only: the card hides itself while `QAAP_CLOUD_HANDOFF` is off in the app. */
     protected renderCloudLinkSection(panel: HTMLElement): void {
-        if (!this.cloudLinkService || !environment.electron.is()) {
+        if (!this.cloudLinkService || !this.isDesktopSettingsRuntime()) {
             return;
         }
         if (this.cloudLinkSection) {
