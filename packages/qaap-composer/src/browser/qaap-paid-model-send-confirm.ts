@@ -11,8 +11,8 @@ import {
     agentUsesSettingsModelCatalog,
     ensureStoredAgentModel,
     isFreeAgentModel,
+    isPlanBilledAgent,
     isStoredAgentModelUsable,
-    isSubscriptionDefaultAgent,
     pickDefaultAgentModel,
     readStoredAgentModelSelection,
     seedStoredAgentModelDefault,
@@ -346,11 +346,11 @@ export function warnChooseSendModel(agentLabel: string, openModelPicker?: () => 
 }
 
 /**
- * Whether `agentId` is a subscription CLI (Codex, Claude Code) the last agent catalog reported as signed in.
- * Its models run on the user's own ChatGPT / Claude plan, not on provider credits.
+ * Whether `agentId` is a plan-billed CLI (Codex, Claude Code, Cursor, GitHub Copilot) the last agent catalog reported
+ * as signed in. Its models run on the user's own plan, not on provider credits.
  */
 export function isConnectedSubscriptionAgent(agentId: string | undefined): boolean {
-    if (!agentId || !isSubscriptionDefaultAgent(agentId)) {
+    if (!agentId || !isPlanBilledAgent(agentId)) {
         return false;
     }
     const key = (migrateLegacyBackendAgentId(agentId.trim()) ?? agentId.trim()).toLowerCase();
@@ -360,7 +360,7 @@ export function isConnectedSubscriptionAgent(agentId: string | undefined): boole
 /**
  * Before the first send to a paid model in a project during this browser session, asks the user to
  * confirm (paid sends spend provider credits). Free models, already-confirmed projects and a signed-in
- * subscription CLI (`agentId` Codex or Claude Code, which runs on the user's plan) pass through.
+ * plan-billed CLI (`agentId` Codex, Claude Code, Cursor or GitHub Copilot, which runs on the user's plan) pass through.
  * Resolves true when the send may proceed.
  */
 export async function confirmPaidModelSend(

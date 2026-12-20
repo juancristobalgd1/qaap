@@ -480,6 +480,20 @@ export function isSubscriptionDefaultAgent(agentId: string | undefined): boolean
 }
 
 /**
+ * Harnesses whose models run on the user's own signed-in plan (ChatGPT, Claude, Cursor, GitHub Copilot), not on
+ * provider credits. Kept apart from {@link SUBSCRIPTION_DEFAULT_AGENT_IDS}, which also drives the default-model choice.
+ * OpenCode, Pi, OpenRouter / QAIQ and every API-key (BYOK) harness are deliberately absent: they spend provider credits.
+ */
+const PLAN_BILLED_AGENT_IDS: ReadonlySet<string> = new Set(['codex', 'claude', 'cursor', 'copilot']);
+
+/** Whether `agentId` runs its models on the user's own signed-in plan, so a send never spends provider credits. */
+export function isPlanBilledAgent(agentId: string | undefined): boolean {
+    const trimmed = agentId?.trim();
+    const normalized = (trimmed ? migrateLegacyBackendAgentId(trimmed) ?? trimmed : undefined)?.toLowerCase();
+    return !!normalized && PLAN_BILLED_AGENT_IDS.has(normalized);
+}
+
+/**
  * Default model of a **signed-in** subscription CLI (Codex, Claude Code) whose catalog has no free model.
  * {@link pickDefaultAgentModel} never picks a paid model, which made a fresh desktop profile with Codex
  * connected open on another harness (OpenCode). A signed-in subscription runs on the user's own plan, so its
