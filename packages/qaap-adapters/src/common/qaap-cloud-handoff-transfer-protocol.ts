@@ -21,8 +21,17 @@ export const QAAP_HANDOFF_IMPORT_PATH = `${QAAP_HANDOFF_CONVERSATIONS_PATH}/impo
 export const qaapHandoffExportPath = (conversationId: string): string => `${QAAP_HANDOFF_CONVERSATIONS_PATH}/${encodeURIComponent(conversationId)}/export`;
 /** `GET /:id/lease` → {@link QaapHandoffLease}. */
 export const qaapHandoffLeasePath = (conversationId: string): string => `${QAAP_HANDOFF_CONVERSATIONS_PATH}/${encodeURIComponent(conversationId)}/lease`;
-/** `POST /:id/heartbeat` JSON `{ epoch }` → {@link QaapHandoffLease}, or 409 `stale_epoch`. */
+/**
+ * `POST /:id/heartbeat` JSON {@link QaapHandoffHeartbeatRequest} → {@link QaapHandoffLease}, or 409 `stale_epoch`.
+ */
 export const qaapHandoffHeartbeatPath = (conversationId: string): string => `${QAAP_HANDOFF_CONVERSATIONS_PATH}/${encodeURIComponent(conversationId)}/heartbeat`;
+/**
+ * `POST`, framed body like import ({@link QaapHandoffMirrorHeader} + bundle) → {@link QaapHandoffMirrorResponse}. Stores a
+ * snapshot WITHOUT taking the lease (`doc/qaap-auto-cloud-handoff.md`).
+ */
+export const QAAP_HANDOFF_MIRROR_PATH = `${QAAP_HANDOFF_CONVERSATIONS_PATH}/mirror`;
+/** `POST /:id/activate` JSON {@link QaapHandoffActivateRequest} → {@link QaapHandoffActivateResponse}, or 409 `stale_epoch`. */
+export const qaapHandoffActivatePath = (conversationId: string): string => `${QAAP_HANDOFF_CONVERSATIONS_PATH}/${encodeURIComponent(conversationId)}/activate`;
 
 /** A conversation id as it may appear in a handoff route (UUIDs and the store's own ids). */
 export const QAAP_HANDOFF_CONVERSATION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
@@ -37,6 +46,8 @@ export const QAAP_HANDOFF_TRANSFER_ROUTES: ReadonlyArray<{ readonly method: stri
     { method: 'POST', path: new RegExp(`^${QAAP_HANDOFF_CONVERSATIONS_PATH}/${ID_SEGMENT}/export$`) },
     { method: 'GET', path: new RegExp(`^${QAAP_HANDOFF_CONVERSATIONS_PATH}/${ID_SEGMENT}/lease$`) },
     { method: 'POST', path: new RegExp(`^${QAAP_HANDOFF_CONVERSATIONS_PATH}/${ID_SEGMENT}/heartbeat$`) },
+    { method: 'POST', path: new RegExp(`^${QAAP_HANDOFF_MIRROR_PATH}$`) },
+    { method: 'POST', path: new RegExp(`^${QAAP_HANDOFF_CONVERSATIONS_PATH}/${ID_SEGMENT}/activate$`) },
 ];
 
 /** True for a method + path (query ignored) that is one of {@link QAAP_HANDOFF_TRANSFER_ROUTES}. */
@@ -113,6 +124,71 @@ export interface QaapConversationHandoffState {
     readonly transitStartedAt?: number;
     /** Cloud only: when the sweeper removed the returned worktree and refs ({@link QAAP_HANDOFF_RETENTION_MS} after return). */
     readonly sweptAt?: number;
+    /**
+     * Cloud only: snapshot commit of the mirror the desktop last uploaded (`doc/qaap-auto-cloud-handoff.md`). A mirror is a
+     * cloud copy with `state: 'local'` and `mirrorAt` set: read-only, hidden from the sidebar, promoted by activate or by
+     * the lease expiring. Cleared when it is promoted.
+     */
+    readonly mirrorSha?: string;
+    /** Cloud only: when the last mirror landed (marks the copy as a mirror, see {@link isQaapHandoffMirror}). */
+    readonly mirrorAt?: number;
+    /** Cloud only: the owner is armed until then (epoch ms); past it the cloud may promote the mirror. Absent: disarmed. */
+    readonly armedUntil?: number;
+    /** Both sides: this lease moved automatically (not by a manual "Move to cloud"), and why. */
+    readonly auto?: QaapHandoffAutoMarker;
+}
+
+/** Why and when an automatic handoff happened. */
+export interface QaapHandoffAutoMarker {
+    readonly reason: 'suspend' | 'heartbeat_lost';
+    readonly at: number;
+}
+
+/** A cloud copy that is only a mirror of a conversation still owned by the desktop (never writable or listed on the cloud). */
+export function isQaapHandoffMirror(handoff: Pick<QaapConversationHandoffState, 'state' | 'mirrorAt'> | undefined): boolean {
+    return handoff?.state === 'local' && typeof handoff.mirrorAt === 'number';
+}
+
+/** Heartbeat TTL bounds (`armed` heartbeats), clamped on the cloud. */
+export const QAAP_HANDOFF_MIN_ARMED_TTL_MS = 30_000;
+export const QAAP_HANDOFF_MAX_ARMED_TTL_MS = 180_000;
+export const QAAP_HANDOFF_DEFAULT_ARMED_TTL_MS = 60_000;
+
+/** Body of `POST …/:id/heartbeat`. */
+export interface QaapHandoffHeartbeatRequest {
+    readonly epoch: number;
+    /** `true`: arm the mirror (the cloud may take over once `ttlMs` passes without a new heartbeat). `false`: disarm it. */
+    readonly armed?: boolean;
+    /** Armed lease length; clamped to {@link QAAP_HANDOFF_MIN_ARMED_TTL_MS}…{@link QAAP_HANDOFF_MAX_ARMED_TTL_MS}. */
+    readonly ttlMs?: number;
+}
+
+/** Header of `POST …/conversations/mirror`: same shape as the import header; `epoch` is the desktop's CURRENT epoch. */
+export type QaapHandoffMirrorHeader = Omit<QaapHandoffImportHeader, 'start'>;
+
+export interface QaapHandoffMirrorResponse {
+    readonly conversationId: string;
+    /** The mirror's lease: `state: 'local'`, the epoch it was uploaded at. */
+    readonly lease: QaapHandoffLease;
+    /** The mirror was a replay of an earlier one with the same `clientRequestId`. */
+    readonly replayed?: boolean;
+}
+
+/** Body of `POST …/:id/activate`. */
+export interface QaapHandoffActivateRequest {
+    readonly clientRequestId: string;
+    /** The desktop's epoch the mirror was uploaded at; the cloud lease becomes `epoch + 1`. */
+    readonly epoch: number;
+}
+
+export interface QaapHandoffActivateResponse {
+    readonly conversationId: string;
+    readonly lease: QaapHandoffLease;
+    readonly cloudPath: string;
+    /** The mirror had already been promoted at this epoch (by an earlier activate or by the lease expiring). */
+    readonly replayed?: boolean;
+    /** The continuation turn was started. */
+    readonly started?: boolean;
 }
 
 /** Which side this process is, for {@link isQaapConversationHandoffWritableHere}. */
@@ -250,6 +326,12 @@ export interface QaapHandoffLease {
     /** A turn is running in the cloud. */
     readonly busy: boolean;
     readonly heartbeatAt?: number;
+    /** The cloud copy is a mirror (never promoted); see {@link isQaapHandoffMirror}. */
+    readonly mirror?: boolean;
+    /** Mirror armed until then (epoch ms). */
+    readonly armedUntil?: number;
+    /** The lease moved automatically. */
+    readonly auto?: QaapHandoffAutoMarker;
 }
 
 /** Error codes of the transfer routes (`{ error, message? }`). */

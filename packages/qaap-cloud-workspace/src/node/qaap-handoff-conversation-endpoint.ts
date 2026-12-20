@@ -21,7 +21,9 @@ import {
     QAAP_HANDOFF_CONVERSATIONS_PATH,
     QAAP_HANDOFF_FRAMING_CONTENT_TYPE,
     QAAP_HANDOFF_IMPORT_PATH,
+    QAAP_HANDOFF_MAX_ARMED_TTL_MS,
     QAAP_HANDOFF_MAX_BODY_BYTES,
+    QAAP_HANDOFF_MIRROR_PATH,
     type QaapHandoffErrorCode,
 } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
 import { resolveQaapReposRoot, resolveUserReposRoot } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
@@ -34,10 +36,16 @@ import { QaapDockerOrchestrator } from './qaap-docker-orchestrator';
 import { QaapTenantActivityTracker } from './qaap-tenant-activity-tracker';
 import { QaapHandoffConversationService, type QaapHandoffCaller } from './qaap-handoff-conversation-service';
 
-type QaapHandoffRoute = 'import' | 'export' | 'lease' | 'heartbeat';
+type QaapHandoffRoute = 'import' | 'export' | 'lease' | 'heartbeat' | 'mirror' | 'activate';
 
 /** Imports and exports running at once per login (each holds up to ~116 MB in memory). */
 const MAX_CONCURRENT_TRANSFERS = 2;
+
+/**
+ * How long past an armed heartbeat's `armedUntil` the control plane keeps the tenant awake (the 10 s armed sweep plus a
+ * cold promotion), so a sleeping laptop's mirror can still be promoted.
+ */
+const ARMED_TENANT_GRACE_MS = 60_000;
 
 /** Upper bound for one transfer (a cold tenant start, a clone and a 100 MB bundle on a slow link). */
 const TRANSFER_TIMEOUT_MS = 10 * 60_000;
@@ -69,7 +77,8 @@ const STATUS_BY_CODE: Readonly<Record<QaapHandoffErrorCode, number>> = {
  * HTTP side of moving conversations between the desktop and the cloud (`doc/qaap-cloud-handoff.md`, step 3):
  *
  * - `POST /qaap/api/handoff/conversations/import` (framed body), `POST …/:id/export`, `GET …/:id/lease`,
- *   `POST …/:id/heartbeat`.
+ *   `POST …/:id/heartbeat`, and for the automatic handoff (`doc/qaap-auto-cloud-handoff.md`) `POST …/mirror` (framed body)
+ *   and `POST …/:id/activate`.
  * - On a control plane with per-tenant backends these paths are control-plane only (`isControlPlanePath`): the caller
  *   must hold a desktop link token (`QAAP_HANDOFF_LINK_TOKEN_ROUTES`), and the request is streamed to THAT login's
  *   tenant backend with the usual tenant assertion (the token itself never crosses). Without a GitHub session for the
@@ -99,6 +108,8 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
 
     /** Imports and exports per login: 10 per minute (each can carry 100 MB). */
     protected readonly transferLimiter = new QaapFrameCheckRateLimiter(10, 10 / 60, 10_000);
+    /** Mirrors per login: the same 10 per minute as imports, in their own bucket so a mirror never starves a real move. */
+    protected readonly mirrorLimiter = new QaapFrameCheckRateLimiter(10, 10 / 60, 10_000);
     /** Imports and exports running now, per login (a tenant backend serves one login). */
     protected readonly activeTransfers = new Map<string, number>();
 
@@ -107,6 +118,13 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
         app.post(`${QAAP_HANDOFF_CONVERSATIONS_PATH}/:id/export`, (req, res) => this.handle(req, res, 'export'));
         app.get(`${QAAP_HANDOFF_CONVERSATIONS_PATH}/:id/lease`, (req, res) => this.handle(req, res, 'lease'));
         app.post(`${QAAP_HANDOFF_CONVERSATIONS_PATH}/:id/heartbeat`, (req, res) => this.handle(req, res, 'heartbeat'));
+        app.post(QAAP_HANDOFF_MIRROR_PATH, (req, res) => this.handle(req, res, 'mirror'));
+        app.post(`${QAAP_HANDOFF_CONVERSATIONS_PATH}/:id/activate`, (req, res) => this.handle(req, res, 'activate'));
+    }
+
+    /** The backend is shutting down: the sweeps stop with it. */
+    onStop(): void {
+        this.service.stop();
     }
 
     protected isEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -170,7 +188,7 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
 
     protected async serve(req: Request, res: Response, route: QaapHandoffRoute, caller: QaapHandoffCaller): Promise<void> {
         const id = req.params.id ?? '';
-        if ((route === 'export' || route === 'heartbeat') && !req.is('application/json')) {
+        if ((route === 'export' || route === 'heartbeat' || route === 'activate') && !req.is('application/json')) {
             res.status(415).json({ error: 'bad_request', message: nls.localize('theia/qaap/handoff/jsonOnly', 'Send this request as JSON.') });
             return;
         }
@@ -186,16 +204,17 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
     }
 
     /**
-     * Imports and exports are rate limited (10/min) and at most {@link MAX_CONCURRENT_TRANSFERS} run at once per login;
+     * Imports, exports and mirrors are rate limited (10/min each) and at most {@link MAX_CONCURRENT_TRANSFERS} run at once per login;
      * a refusal is answered here (429 `busy`) and `undefined` returned. The returned function ends the transfer.
      */
     protected admitTransfer(res: Response, login: string, route: QaapHandoffRoute): (() => void) | undefined {
-        if (route !== 'import' && route !== 'export') {
+        if (route !== 'import' && route !== 'export' && route !== 'mirror') {
             return () => undefined;
         }
         const key = login.toLowerCase();
         const running = this.activeTransfers.get(key) ?? 0;
-        if (running >= MAX_CONCURRENT_TRANSFERS || !this.transferLimiter.tryTake(key)) {
+        const limiter = route === 'mirror' ? this.mirrorLimiter : this.transferLimiter;
+        if (running >= MAX_CONCURRENT_TRANSFERS || !limiter.tryTake(key)) {
             res.set('Retry-After', '10').status(429).json({ error: 'busy', message: nls.localize('theia/qaap/handoff/tooMany', 'Too many transfers; wait a few seconds.') });
             return undefined;
         }
@@ -221,6 +240,20 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
             }
             const frame = decodeQaapHandoffFrame(await readQaapHandoffBody(req));
             const result = await this.service.importConversation(caller, frame.header, frame.bundle);
+            res.status(result.replayed ? 200 : 201).json(result);
+            return;
+        }
+        if (route === 'mirror') {
+            if (!req.is(QAAP_HANDOFF_FRAMING_CONTENT_TYPE)) {
+                throw new QaapHandoffError('bad_request', nls.localize('theia/qaap/handoff/badContentType', 'Unexpected request format.'));
+            }
+            const frame = decodeQaapHandoffFrame(await readQaapHandoffBody(req));
+            const result = await this.service.mirrorConversation(caller, frame.header, frame.bundle);
+            res.status(result.replayed ? 200 : 201).json(result);
+            return;
+        }
+        if (route === 'activate') {
+            const result = await this.service.activate(caller, id, await this.readJsonBody(req));
             res.status(result.replayed ? 200 : 201).json(result);
             return;
         }
@@ -306,6 +339,7 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
         this.activity?.touch(login, 'user');
         const release = this.activity?.beginOperation(login, `handoff:${route}:${Date.now()}`, 'user');
         res.once('close', () => release?.());
+        this.protectArmedTenant(login, route, req);
         const target = await docker.ensureTenantBackend(login, root);
         const assertion = createQaapTenantBackendAssertion({
             tenantLogin: login, user: session.user, githubAccessToken: session.accessToken, purpose: 'handoff',
@@ -378,6 +412,19 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
                 req.pipe(this.byteLimit()).on('error', () => upstream.destroy(new Error('Request body too large.'))).pipe(upstream);
             }
         });
+    }
+
+    /**
+     * An armed heartbeat tells the cloud it may take over once `ttlMs` lapses: the tenant has to be running then, so the
+     * control plane keeps it awake until `armedUntil` plus {@link ARMED_TENANT_GRACE_MS} (the tenant is idle once the
+     * laptop sleeps, and nothing else would hold it).
+     */
+    protected protectArmedTenant(login: string, route: QaapHandoffRoute, req: Request): void {
+        const body = (req as Request & { _body?: boolean })._body ? req.body as { armed?: unknown; ttlMs?: unknown } | undefined : undefined;
+        if (route === 'heartbeat' && body?.armed === true) {
+            const ttl = typeof body.ttlMs === 'number' && Number.isFinite(body.ttlMs) ? Math.min(QAAP_HANDOFF_MAX_ARMED_TTL_MS, Math.max(0, body.ttlMs)) : QAAP_HANDOFF_MAX_ARMED_TTL_MS;
+            this.activity?.protect(login, ttl + ARMED_TENANT_GRACE_MS, 'user');
+        }
     }
 
     /** A pass-through that fails once more than {@link QAAP_HANDOFF_MAX_BODY_BYTES} went through. */

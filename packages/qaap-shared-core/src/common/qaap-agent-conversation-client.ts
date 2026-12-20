@@ -201,7 +201,7 @@ export interface QaapAgentConversationSummaryDTO {
     /** Pre-turn checkpoint of the last cancelled turn, published once its agent process exited. */
     readonly discardCheckpointId?: string;
     /** Desktop ↔ cloud handoff lease (`doc/qaap-cloud-handoff.md`); absent for conversations that never moved. */
-    readonly handoff?: Pick<QaapConversationHandoffState, 'state' | 'epoch' | 'lastSyncAt'>;
+    readonly handoff?: Pick<QaapConversationHandoffState, 'state' | 'epoch' | 'lastSyncAt' | 'auto' | 'mirrorAt'>;
     /** The harness's predicted next prompt; present only while its turn is the latest and nothing runs. */
     readonly promptSuggestion?: QaapPromptSuggestion;
 }
@@ -762,7 +762,8 @@ export function conversationToSummary(conv: QaapAgentConversationDTO): QaapAgent
         ...(conv.turnPhase && status === 'streaming' ? { turnPhase: conv.turnPhase } : {}),
         ...(conv.providerRetry && status === 'streaming' ? { providerRetry: conv.providerRetry } : {}),
         ...(conv.discardCheckpointId ? { discardCheckpointId: conv.discardCheckpointId } : {}),
-        ...(conv.handoff ? { handoff: { state: conv.handoff.state, epoch: conv.handoff.epoch, ...(conv.handoff.lastSyncAt ? { lastSyncAt: conv.handoff.lastSyncAt } : {}) } } : {}),
+        ...(conv.handoff ? { handoff: { state: conv.handoff.state, epoch: conv.handoff.epoch, ...(conv.handoff.lastSyncAt ? { lastSyncAt: conv.handoff.lastSyncAt } : {}),
+            ...(conv.handoff.auto ? { auto: conv.handoff.auto } : {}), ...(conv.handoff.mirrorAt ? { mirrorAt: conv.handoff.mirrorAt } : {}) } } : {}),
         ...(conv.promptSuggestion ? promptSuggestionSummaryField({ ...conv, status }) : {}),
     };
 }

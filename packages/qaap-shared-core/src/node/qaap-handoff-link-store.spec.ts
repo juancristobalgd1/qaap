@@ -252,6 +252,16 @@ describe('QaapHandoffLinkStore (desktop link device flow)', function (): void {
             expect(guard.resolveHandoffLinkToken(request(token, '/qaap/api/handoff/whoami', 'GET', { upgrade: 'websocket' }))).to.equal(undefined);
         });
 
+        it('accepts a link token on the mirror and activate routes, and nowhere near them', () => {
+            const token = link('alice', 'Laptop');
+            expect(guard.resolveHandoffLinkToken(request(token, '/qaap/api/handoff/conversations/mirror', 'POST'))?.login).to.equal('alice');
+            expect(guard.resolveHandoffLinkToken(request(token, '/qaap/api/handoff/conversations/conv-1/activate', 'POST'))?.login).to.equal('alice');
+            expect(guard.resolveHandoffLinkToken(request(token, '/qaap/api/handoff/conversations/mirror', 'GET'))).to.equal(undefined);
+            expect(guard.resolveHandoffLinkToken(request(token, '/qaap/api/handoff/conversations/conv-1/activate', 'GET'))).to.equal(undefined);
+            expect(guard.resolveHandoffLinkToken(request(token, '/qaap/api/handoff/conversations/conv-1/activate/extra', 'POST'))).to.equal(undefined);
+            expect(guard.resolveHandoffLinkToken(request(token, '/qaap/api/handoff/conversations/mirror/extra', 'POST'))).to.equal(undefined);
+        });
+
         it('never authenticates a link token anywhere else in the API', () => {
             const token = link('alice', 'Laptop');
             for (const [url, method] of [
