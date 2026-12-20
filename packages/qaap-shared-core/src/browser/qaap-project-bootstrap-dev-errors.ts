@@ -346,6 +346,38 @@ export function lastDevOutputLines(output: string, maxLines: number = DEV_EXIT_O
         .join('\n');
 }
 
+/** How many output lines the crash log of a failed dev run keeps. */
+export const DEV_FAILURE_LOG_OUTPUT_LINES = 40;
+
+export interface QaapDevRunFailureLogInput {
+    readonly message: string;
+    readonly output: string;
+    readonly diagnosisKind: string;
+    readonly command: string;
+    readonly cwd: string;
+    readonly conversationId?: string;
+    readonly autoRetryAttempt: number;
+    readonly willAutoRetry: boolean;
+}
+
+/**
+ * Fields of the `[qaap-bootstrap] dev run failed` log line: the diagnosis kind plus the last lines
+ * of the dev server output. That output lives only in the terminal widget, so without this line a
+ * crash that is auto-retried leaves nothing in the backend log to explain it afterwards.
+ */
+export function buildDevRunFailureLogFields(input: QaapDevRunFailureLogInput): Record<string, unknown> {
+    return {
+        diagnosis: input.diagnosisKind,
+        message: input.message,
+        command: input.command,
+        cwd: input.cwd,
+        conversationId: input.conversationId,
+        autoRetryAttempt: input.autoRetryAttempt,
+        willAutoRetry: input.willAutoRetry,
+        outputTail: lastDevOutputLines(input.output, DEV_FAILURE_LOG_OUTPUT_LINES) || '(no output captured)',
+    };
+}
+
 function lastOutputLabel(): string {
     return nls.localize('qaap/projectBootstrap/devExitLastOutput', 'Last output:');
 }

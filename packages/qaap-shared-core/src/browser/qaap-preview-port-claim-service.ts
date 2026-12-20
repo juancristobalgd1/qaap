@@ -99,7 +99,12 @@ export class QaapWorkspacePreviewPortClaimService implements QaapPreviewPortClai
         }
     }
 
-    async release(previewId: string): Promise<boolean> {
+    /**
+     * Releases a claim. `keepAccessToken` marks an internal re-claim of the same identity (the
+     * automatic dev-run retry): the backend then keeps the preview's rotating link valid so the open
+     * preview tab survives the retry. An explicit stop never sets it, so its old link dies.
+     */
+    async release(previewId: string, options: { readonly keepAccessToken?: boolean } = {}): Promise<boolean> {
         if (typeof window === 'undefined' || !window.location?.origin) {
             return false;
         }
@@ -107,7 +112,7 @@ export class QaapWorkspacePreviewPortClaimService implements QaapPreviewPortClai
             const response = await fetch(`${window.location.origin}${QAAP_DEV_PREVIEW_RELEASE_PATH}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ previewId }),
+                body: JSON.stringify(options.keepAccessToken ? { previewId, keepAccessToken: true } : { previewId }),
             });
             return response.status === 204 || response.status === 404;
         } catch {

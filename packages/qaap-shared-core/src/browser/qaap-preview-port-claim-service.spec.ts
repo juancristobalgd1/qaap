@@ -10,7 +10,7 @@ import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-js
 const disableImportJSDOM = enableJSDOM();
 // Load core's browser barrel first: entering via @theia/workspace alone hits a core import cycle.
 import '@theia/core/lib/browser';
-import { requestQaapPreviewPortClaim } from './qaap-preview-port-claim-service';
+import { QaapWorkspacePreviewPortClaimService, requestQaapPreviewPortClaim } from './qaap-preview-port-claim-service';
 disableImportJSDOM();
 
 describe('qaap-preview-port-claim-service', () => {
@@ -67,5 +67,33 @@ describe('qaap-preview-port-claim-service', () => {
         expect(requestedBody).to.deep.equal({ port: 5173, ...identity });
         expect(result.kind).to.equal('claimed');
         expect(result.kind === 'claimed' && result.port).to.equal(5174);
+    });
+    describe('release', () => {
+        const previewId = 'u-alice-w-project-p-project-x-process-abc1234';
+        let originalFetch: typeof fetch | undefined;
+        let bodies: unknown[];
+
+        beforeEach(() => {
+            originalFetch = globalThis.fetch;
+            bodies = [];
+            globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
+                bodies.push(JSON.parse(String(init?.body)));
+                return { status: 204 };
+            }) as unknown as typeof fetch;
+        });
+
+        afterEach(() => {
+            globalThis.fetch = originalFetch as typeof fetch;
+        });
+
+        it('sends only the preview id for an explicit stop, so its old link dies', async () => {
+            expect(await new QaapWorkspacePreviewPortClaimService().release(previewId)).to.equal(true);
+            expect(bodies).to.deep.equal([{ previewId }]);
+        });
+
+        it('asks the backend to keep the link valid for an internal re-claim', async () => {
+            expect(await new QaapWorkspacePreviewPortClaimService().release(previewId, { keepAccessToken: true })).to.equal(true);
+            expect(bodies).to.deep.equal([{ previewId, keepAccessToken: true }]);
+        });
     });
 });

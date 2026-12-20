@@ -15,7 +15,7 @@ export type QaapPreviewPortClaimResult =
 
 export interface QaapPreviewPortClaimService {
     claim(port: number, identity?: QaapPreviewExecutionIdentity): Promise<QaapPreviewPortClaimResult>;
-    release?(previewId: string): Promise<boolean>;
+    release?(previewId: string, options?: { readonly keepAccessToken?: boolean }): Promise<boolean>;
 }
 
 export interface QaapPreviewExecutionIdentity {
