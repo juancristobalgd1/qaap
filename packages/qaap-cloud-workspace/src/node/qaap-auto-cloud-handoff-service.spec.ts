@@ -524,6 +524,25 @@ describe('QaapAutoCloudHandoffService (desktop side of the automatic handoff)', 
             expect([...service['armed'].keys()].sort()).to.deep.equal(['child-a', 'child-b', 'child-c', 'conv-1']);
         });
 
+        it('disarms the already armed family when a child that joins it cannot be mirrored', async () => {
+            await armIt();
+            expect(service['armed'].size).to.equal(3);
+            const original = client.mirror.bind(client);
+            client.mirror = async (id, previous) => {
+                if (id === 'child-c') {
+                    throw fail('secrets_in_unpushed_commits');
+                }
+                return original(id, previous);
+            };
+            store.conversations.set('child-c', conversation('child-c', { status: 'streaming', parentConversationId: 'conv-1', createdAt: 4 }));
+            client.heartbeats.length = 0;
+            service.clock += 16_000;
+            await armIt();
+            await settle();
+            expect(service['armed'].size).to.equal(0);
+            expect(client.heartbeats.filter(entry => entry.request.armed === false).map(entry => entry.id).sort()).to.deep.equal(['child-a', 'child-b', 'conv-1']);
+        });
+
         it('stops the whole family when the cloud says it took one member: every running member is cancelled and parked', async () => {
             await armIt();
             store.updateHandoffConversation('child-b', conv => ({ ...conv, status: 'streaming' }));

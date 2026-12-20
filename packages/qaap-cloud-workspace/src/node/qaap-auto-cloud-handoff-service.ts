@@ -474,6 +474,7 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
                 keys.set(member.id, key);
                 if (this.ineligible.has(key)) {
                     this.logOnChange(`arm:${id}`, `not arming ${id}: ineligible (${this.ineligible.get(key)})${members.length > 1 ? ` for family member ${member.id}` : ''}`);
+                    await this.disarmExistingFamily(members, toArm);
                     return;
                 }
             }
@@ -496,6 +497,7 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
                     }
                     armedNow.length = 0;
                     this.onArmFailure(member, keys.get(member.id) ?? '', error);
+                    await this.disarmExistingFamily(members, toArm);
                     if (members.length > 1) {
                         this.log(`family of ${id} is not armed: ${member.id} could not be mirrored`);
                     }
@@ -528,6 +530,16 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
             }
             this.busy(-1);
         }
+    }
+
+    /**
+     * All or nothing also for a child that joins an already armed family: when it cannot be armed, the members armed
+     * earlier are disarmed too, so the cloud never promotes the family without it (the desktop would fence the child).
+     */
+    protected async disarmExistingFamily(members: QaapAgentConversation[], toArm: QaapAgentConversation[]): Promise<void> {
+        const joining = new Set(toArm.map(member => member.id));
+        const existing = members.filter(member => !joining.has(member.id)).map(member => this.armed.get(member.id)).filter((entry): entry is ArmedConversation => !!entry);
+        await Promise.all(existing.map(entry => this.disarm(entry)));
     }
 
     protected onArmFailure(conv: QaapAgentConversation, key: string, error: unknown): void {
