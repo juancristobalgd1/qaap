@@ -104,6 +104,7 @@ export const QAAP_SPANISH_TRANSLATIONS: Readonly<Record<string, string>> = {
     'qaap/sessionsSidebar/noProjectSessionsTitle': 'Todavía no hay sesiones',
     'qaap/sessionsSidebar/settled': 'Resueltas',
     'qaap/sessionsSidebar/settledShowMore': 'Mostrar {0} más',
+    'qaap/sessionsSidebar/noSettledSessions': 'Todavía no hay sesiones resueltas',
     'qaap/composerWorkspace/machineSection': 'Máquina',
     'qaap/sessionsSidebar/signIn': 'Iniciar sesión con GitHub',
     'qaap/sessionsSidebar/signInHint': 'Inicia sesión con GitHub para ver tus sesiones de agentes.',

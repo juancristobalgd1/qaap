@@ -1284,12 +1284,17 @@ describe('mobile-projects-sessions-sidebar-ui', () => {
         expect(listHost.querySelectorAll('.qaap-sidebar-settled-list .theia-mobile-projects-task-row')).to.have.length(15);
         expect(listHost.querySelector('.qaap-sidebar-settled-show-more')).to.equal(null);
 
-        // Switching to Alpha resets Settled drawer state and hides it (Alpha has 0 archived sessions).
+        // Switching to Alpha resets Settled drawer state and still shows the pinned Settled bar with 0 count.
         ui.openSessionsSidebarProjectFocus(alpha);
         expect(ui.focusedProjectSettledExpanded).to.equal(false);
         listHost.replaceChildren();
         ui.renderWorkHubSessionsSidebarList(listHost);
-        expect(listHost.querySelector('.qaap-sidebar-settled-section')).to.equal(null);
+        expect(listHost.querySelector('.qaap-sidebar-settled-section')).to.not.equal(null);
+        expect(listHost.querySelector('.qaap-sidebar-settled-count')?.textContent).to.equal('0');
+        (listHost.querySelector('.qaap-sidebar-settled-toggle') as HTMLButtonElement).click();
+        listHost.replaceChildren();
+        ui.renderWorkHubSessionsSidebarList(listHost);
+        expect(listHost.querySelector('.qaap-sidebar-settled-empty')?.textContent).to.equal('No settled sessions yet');
     });
 
     it('Avatar menu Settings dismisses Automations/Plugins/Issues/PR detail and preserves desktop sidebar', () => {

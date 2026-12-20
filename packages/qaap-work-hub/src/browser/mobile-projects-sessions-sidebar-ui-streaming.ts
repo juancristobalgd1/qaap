@@ -306,11 +306,25 @@ function createFocusedProjectSettledSectionExtracted(
     toggleBtn.addEventListener('click', ev => {
         ev.preventDefault();
         ev.stopPropagation();
+        const willExpand = !ctx.focusedProjectSettledExpanded;
         ctx.toggleFocusedProjectSettled?.();
+        if (willExpand) {
+            window.requestAnimationFrame(() => {
+                const liveSection = ctx.host.sessionsSidebar?.node?.querySelector<HTMLElement>('.qaap-sidebar-settled-section');
+                liveSection?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+            });
+        }
     });
     section.append(toggleBtn);
 
     if (expanded) {
+        if (settledConversations.length === 0) {
+            const empty = document.createElement('p');
+            empty.className = 'qaap-sidebar-settled-empty';
+            empty.textContent = nls.localize('qaap/sessionsSidebar/noSettledSessions', 'No settled sessions yet');
+            section.append(empty);
+            return section;
+        }
         const list = document.createElement('div');
         list.className = 'theia-mobile-projects-chats-list qaap-sidebar-settled-list';
         const limit = Math.max(FOCUSED_PROJECT_SETTLED_INITIAL_LIMIT, ctx.focusedProjectSettledVisibleCount ?? FOCUSED_PROJECT_SETTLED_INITIAL_LIMIT);
@@ -461,9 +475,7 @@ export function renderWorkHubSessionsSidebarListExtracted(ctx: MobileProjectsSes
                 ctx.appendSessionsSidebarConversationItems(chatsList, focusedProject, focusedConversations, onActivate, true);
                 focusedContainer.append(chatsList);
             }
-            if (settledConversations.length > 0) {
-                focusedContainer.append(createFocusedProjectSettledSectionExtracted(ctx, focusedProject, settledConversations, onActivate));
-            }
+            focusedContainer.append(createFocusedProjectSettledSectionExtracted(ctx, focusedProject, settledConversations, onActivate));
             host.append(focusedHead, focusedContainer);
             if (focusedConversations.length > 0) {
                 ctx.prefetchVisibleSidebarDocuments();

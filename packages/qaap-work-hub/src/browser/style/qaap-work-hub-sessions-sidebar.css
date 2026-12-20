@@ -1729,10 +1729,14 @@
   }
 }
 
+.theia-mobile-work-hub-sessions-sidebar-scroll:has(.theia-mobile-work-hub-sessions-sidebar-focused-project) {
+  padding-bottom: 0;
+}
+
 .theia-mobile-work-hub-sessions-sidebar-list:has(.theia-mobile-work-hub-sessions-sidebar-focused-project) {
   min-height: 100%;
   box-sizing: border-box;
-  padding-bottom: 6px;
+  padding-bottom: 0;
 }
 
 .theia-mobile-work-hub-sessions-sidebar-focused-project {
@@ -1752,13 +1756,27 @@
   width: auto;
 }
 
-/* Single-project Settled (archived) drawer anchored at the bottom of the project list. */
+/* Single-project Settled (archived) drawer pinned at the bottom right above the sidebar footer. */
 .qaap-sidebar-settled-section {
   margin-top: auto;
-  padding: 10px 8px 2px;
+  padding: 6px 8px 4px;
   display: flex;
   flex-direction: column;
   gap: 2px;
+  background: var(--qaap-sessions-sidebar-background);
+  border-top: 1px solid color-mix(in srgb, var(--theia-foreground) 8%, transparent);
+}
+
+.qaap-sidebar-settled-section:not(.theia-mod-expanded) {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+}
+
+.qaap-sidebar-settled-empty {
+  margin: 4px 10px 8px;
+  font-size: 12px;
+  color: var(--theia-descriptionForeground, var(--qaap-muted, #8a847c));
 }
 
 .qaap-sidebar-settled-toggle {
