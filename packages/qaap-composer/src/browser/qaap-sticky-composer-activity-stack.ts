@@ -229,7 +229,13 @@ function stickyComposerHasActivityRow(options: StickyComposerActivityStackOption
  * cloud move or for Push & create PR (a clean task must not gain a Run app chip).
  */
 function stickyComposerShowsRunPreview(options: StickyComposerActivityStackOptions): boolean {
-    return stickyComposerHasPostEditWork(options) && (!!options.onRunApp || !!options.onOpenPreview);
+    if (!options.onRunApp && !options.onOpenPreview) {
+        return false;
+    }
+    // A row kept for the cloud move still owns a preview that is booting or live: the chip joins "Move to cloud" in
+    // the same rail instead of the quick-actions strip stacking a second row of chips above the composer.
+    return stickyComposerHasPostEditWork(options)
+        || (!!options.cloudMove && (!!options.previewStarting || !!options.onOpenPreview));
 }
 
 /**

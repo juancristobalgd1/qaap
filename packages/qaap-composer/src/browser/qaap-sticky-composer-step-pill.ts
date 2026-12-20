@@ -45,7 +45,9 @@ export function syncStickyComposerStepPill(
         return;
     }
 
-    const progress = options.progress;
+    // A plan whose steps are all done (or cancelled) has nothing left to follow: the chip steps aside, closing its
+    // popover, and returns with the next plan that has pending or in-progress steps.
+    const progress = stickyComposerStepPillHasOpenSteps(options.progress) ? options.progress : undefined;
     if (!progress) {
         closeStickyComposerStepMenu(true);
         removeStepPills(wrap);
@@ -58,6 +60,14 @@ export function syncStickyComposerStepPill(
         return;
     }
     upsertStepPillInRow(row, progress);
+}
+
+/** True while the plan still has a pending or in-progress step; completed and cancelled steps are finished. */
+function stickyComposerStepPillHasOpenSteps(progress: QaapTodoStepProgress | undefined): boolean {
+    return !!progress && progress.items.some(item => {
+        const status: string = item.status;
+        return status !== 'completed' && status !== 'cancelled';
+    });
 }
 
 /** Sync the Step pill into every sticky-composer column under the given roots. */
