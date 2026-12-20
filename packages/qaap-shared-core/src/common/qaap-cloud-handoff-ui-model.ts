@@ -23,6 +23,8 @@ export interface QaapCloudHandoffUiState {
      * is read-only until the desktop moves it back to the cloud.
      */
     readonly returnedToDesktop?: boolean;
+    /** Web/phone only: a "Move to <device>" waits for its desktop; the conversation is still in the cloud (read-only meanwhile). */
+    readonly movingToDevice?: { readonly deviceId: string; readonly deviceName?: string };
     /** The conversation moved on its own (the computer slept, `doc/qaap-auto-cloud-handoff.md`): it comes back by itself. */
     readonly auto?: QaapHandoffAutoMarker;
 }
@@ -77,10 +79,12 @@ export function describeQaapAutoHandoff(state: QaapCloudHandoffUiState | undefin
  * Web/mobile side of a handoff lease: when the cloud copy has `handoff.state === 'local'`, the desktop
  * app brought it back and the cloud copy is read-only until moved back to the cloud.
  */
-export function resolveQaapCloudWebHandoffUiState(handoff: QaapCloudHandoffLeaseView | undefined): QaapCloudHandoffUiState | undefined {
+export function resolveQaapCloudWebHandoffUiState(handoff: QaapCloudHandoffLeaseView | undefined,
+    devices?: readonly Pick<QaapMoveToDeviceTarget, 'id' | 'deviceName'>[]): QaapCloudHandoffUiState | undefined {
     if (handoff?.pendingDevice) {
-        // The phone asked for it to move to a desktop: read-only until the desktop answers.
-        return { phase: 'returning', inFlight: true };
+        // The phone asked for it to move to a desktop: read-only until the desktop answers (it is still in the cloud).
+        const deviceName = devices?.find(device => device.id === handoff.pendingDevice!.deviceId)?.deviceName;
+        return { phase: 'returning', inFlight: true, movingToDevice: { deviceId: handoff.pendingDevice.deviceId, ...(deviceName ? { deviceName } : {}) } };
     }
     if (handoff?.state === 'local') {
         return { phase: 'local', inFlight: false, returnedToDesktop: true };
@@ -317,6 +321,22 @@ export function resolveQaapCloudOpenUrl(cloudUrl: string, conversationId?: strin
     const base = `${cloudUrl.replace(/\/+$/, '')}/`;
     const trimmedId = conversationId?.trim();
     return trimmedId ? `${base}?qaap_conversation=${encodeURIComponent(trimmedId)}` : base;
+}
+
+/**
+ * The freshest of several copies of one conversation's lease (live update, open document, open summary, mounted copy):
+ * the highest `epoch` wins, so a stale copy that still carries `pendingDevice` never overrides the finished move. Equal
+ * epochs keep the given order (newest first).
+ */
+export function pickFreshestQaapHandoffLease<T extends QaapCloudHandoffLeaseView & { readonly epoch?: number }>(
+    candidates: readonly (T | undefined)[]): T | undefined {
+    let best: T | undefined;
+    for (const candidate of candidates) {
+        if (candidate && (!best || (candidate.epoch ?? 0) > (best.epoch ?? 0))) {
+            best = candidate;
+        }
+    }
+    return best;
 }
 
 /** A linked desktop the phone can move a conversation to. */

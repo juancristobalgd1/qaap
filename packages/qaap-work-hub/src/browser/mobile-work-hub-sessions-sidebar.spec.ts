@@ -514,6 +514,39 @@ describe('mobile-work-hub-sessions-sidebar', () => {
         sidebar.hide();
     });
 
+    it('draws a Settings section that appears after the menu rendered (a late probe)', () => {
+        const currentWindow = (global as { window?: Window }).window;
+        (global as { window?: Window }).window = {
+            ...currentWindow,
+            setTimeout: (callback: (...args: unknown[]) => void, delayMs?: number) =>
+                setTimeout(callback, delayMs ?? 0) as unknown as number,
+            clearTimeout: (id: number) => clearTimeout(id),
+        } as unknown as Window;
+        const sections = [{ id: 'general', label: 'General', icon: 'settings-gear' }];
+        const options: MobileWorkHubSettingsSidebarOptions = {
+            get sections() { return sections; },
+            activeSectionId: () => 'general',
+            onBack: () => undefined,
+            onClose: () => undefined,
+            onSectionSelected: () => undefined,
+            onSearch: () => undefined,
+        };
+        const sidebar = new MobileWorkHubSessionsSidebar({
+            renderSessionList: () => undefined,
+            onNewChat: () => undefined,
+            onClose: () => undefined,
+        });
+        document.body.append(sidebar.node);
+        sidebar.showSettings(options);
+        expect(sidebar.node.querySelector('[data-qaap-settings-section="cloud-devices"]')).to.equal(null);
+
+        sections.push({ id: 'cloud-devices', label: 'Cloud & devices', icon: 'cloud' });
+        sidebar.refreshSettingsSections();
+
+        expect(sidebar.node.querySelector('[data-qaap-settings-section="cloud-devices"]')).to.not.equal(null);
+        sidebar.hide();
+    });
+
     it('places the Settings close control at the trailing edge', () => {
         const currentWindow = (global as { window?: Window }).window;
         (global as { window?: Window }).window = {

@@ -41,7 +41,7 @@ export interface QaapCloudHandoffBannerOptions extends QaapCloudHandoffBannerAct
 }
 
 function bannerKey(conversationId: string, state: QaapCloudHandoffUiState, hasPhoneAction: boolean, hasDraft: boolean): string {
-    return `${conversationId}|${state.phase}|${state.inFlight ? 1 : 0}|${state.returnedToDesktop ? 1 : 0}|${state.auto?.reason ?? 0}|${hasPhoneAction ? 1 : 0}|${hasDraft ? 1 : 0}`;
+    return `${conversationId}|${state.phase}|${state.inFlight ? 1 : 0}|${state.returnedToDesktop ? 1 : 0}|${state.auto?.reason ?? 0}|${state.movingToDevice ? state.movingToDevice.deviceName ?? '?' : 0}|${hasPhoneAction ? 1 : 0}|${hasDraft ? 1 : 0}`;
 }
 
 /**
@@ -126,7 +126,9 @@ export function syncQaapCloudHandoffBanner(options: QaapCloudHandoffBannerOption
         );
     } else if (state.inFlight) {
         icon.className = 'codicon codicon-loading codicon-modifier-spin';
-        text.textContent = state.phase === 'moving'
+        text.textContent = state.movingToDevice
+            ? describeMovingToDevice(state)
+            : state.phase === 'moving'
             ? nls.localize('qaap/handoff/banner/moving', 'Moving to the cloud…')
             : nls.localize('qaap/handoff/banner/returning', 'Bringing it back to this computer…');
     } else if (state.phase === 'cloud') {
@@ -175,13 +177,19 @@ export function syncQaapCloudHandoffBanner(options: QaapCloudHandoffBannerOption
     return banner;
 }
 
+/** "Moving to <device>…" for a move requested from the phone (the conversation is still in the cloud). */
+function describeMovingToDevice(state: QaapCloudHandoffUiState): string {
+    return nls.localize('qaap/handoff/device/pillMoving', 'Moving to {0}…',
+        state.movingToDevice?.deviceName ?? nls.localize('qaap/handoff/device/yourComputer', 'your computer'));
+}
+
 /**
  * Makes the sticky composer read-only while the conversation lives on the other side or travels:
  * the input is disabled and its placeholder says why; the original placeholder comes back when local.
  */
 export function applyQaapCloudHandoffComposerReadOnly(column: HTMLElement, state: QaapCloudHandoffUiState | undefined): void {
     const readOnly = !!state && isQaapCloudHandoffComposerReadOnly(state);
-    const reason = !readOnly ? '' : state?.returnedToDesktop ? 'desktop' : 'cloud';
+    const reason = !readOnly ? '' : state?.returnedToDesktop ? 'desktop' : state?.movingToDevice ? `moving:${state.movingToDevice.deviceName ?? ''}` : 'cloud';
     const input = column.querySelector<HTMLTextAreaElement>('textarea.theia-mobile-projects-sticky-composer-input');
     const send = column.querySelector<HTMLButtonElement>('.theia-mobile-projects-sticky-composer-send');
     // Model picker, attachments, approvals and Send: inert while locked (no clicks, no focus), live again when local.
@@ -215,7 +223,9 @@ export function applyQaapCloudHandoffComposerReadOnly(column: HTMLElement, state
         if (input.dataset.qaapHandoffPlaceholder === undefined) {
             input.dataset.qaapHandoffPlaceholder = input.placeholder;
         }
-        input.placeholder = state?.returnedToDesktop
+        input.placeholder = state?.movingToDevice
+            ? describeMovingToDevice(state)
+            : state?.returnedToDesktop
             ? nls.localize('qaap/handoff/composerReturnedDesktop',
                 'This conversation is back on your computer. Move it to the cloud from your desktop app to continue here.')
             : nls.localize('qaap/handoff/composerInQaaqCloud',

@@ -32,6 +32,7 @@ import {
     describeQaapCloudHandoffPushFailure,
     buildQaapCloudHandoffRemoveLargeFilesPrompt,
     resolveQaapMoveToCloudChip,
+    pickFreshestQaapHandoffLease,
     resolveQaapMoveToDevicePill,
 } from '../common/qaap-cloud-handoff-ui-model';
 
@@ -906,6 +907,14 @@ describe('QaapCloudHandoffService', () => {
             expect(pill({ state: 'cloud' })!.busy).to.equal(false);
             expect(pill(undefined, [old])).to.equal(undefined);
             expect(pill(undefined, [])).to.equal(undefined);
+            // The finished move (epoch + 1, no pendingDevice) wins over a stale copy that still waits for the desktop.
+            const stale = { state: 'cloud' as const, epoch: 1, pendingDevice: { deviceId: mac.id, requestedAt: 1 } };
+            const done = { state: 'local' as const, epoch: 2, movedToDevice: { deviceId: mac.id, at: 2 } };
+            expect(pickFreshestQaapHandoffLease([stale, done])).to.equal(done);
+            expect(pickFreshestQaapHandoffLease([done, stale])).to.equal(done);
+            expect(pickFreshestQaapHandoffLease([undefined, stale])).to.equal(stale);
+            expect(pickFreshestQaapHandoffLease([undefined])).to.equal(undefined);
+            expect(resolveQaapMoveToDevicePill(pickFreshestQaapHandoffLease([stale, done]), [desk, mac, old])).to.equal(undefined);
             expect(resolveQaapMoveToDevicePill(undefined, undefined)).to.equal(undefined);
             // Not in the cloud: back on a desktop, in transit.
             for (const state of ['local', 'moving', 'returning'] as const) {
@@ -923,7 +932,10 @@ describe('QaapCloudHandoffService', () => {
         });
 
         it('shows a conversation waiting for its computer as read-only in transit on the web', () => {
-            expect(resolveQaapCloudWebHandoffUiState({ state: 'cloud', pendingDevice: { deviceId: mac.id, requestedAt: 1 } })).to.deep.equal({ phase: 'returning', inFlight: true });
+            expect(resolveQaapCloudWebHandoffUiState({ state: 'cloud', pendingDevice: { deviceId: mac.id, requestedAt: 1 } }))
+                .to.deep.equal({ phase: 'returning', inFlight: true, movingToDevice: { deviceId: mac.id } });
+            expect(resolveQaapCloudWebHandoffUiState({ state: 'cloud', pendingDevice: { deviceId: mac.id, requestedAt: 1 } }, [mac]))
+                .to.deep.equal({ phase: 'returning', inFlight: true, movingToDevice: { deviceId: mac.id, deviceName: mac.deviceName } });
             expect(resolveQaapCloudWebHandoffUiState({ state: 'cloud' })).to.equal(undefined);
         });
     });

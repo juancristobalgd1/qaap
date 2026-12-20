@@ -998,6 +998,13 @@ export class MobileWorkHubSessionsSidebar {
         }
     }
 
+    /** Re-draws the settings menu from the options' current sections (one appeared or went away after it rendered). */
+    refreshSettingsSections(): void {
+        if (this.settingsOptions && this.sidebarMode === 'settings') {
+            this.renderSettingsSidebar();
+        }
+    }
+
     protected renderSettingsSidebar(): void {
         const options = this.settingsOptions;
         if (!options) {

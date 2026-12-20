@@ -740,6 +740,9 @@ export class MobileWorkHubPreferencesSheet {
             item.addEventListener('click', () => { void this.selectSettingsSection(section); });
             settingsNav.append(item);
         }
+        // On desktop the visible menu is the Work Hub sessions sidebar: a section that appears after it rendered
+        // (a probe answering late) must be drawn there as well.
+        this.settingsSidebarController?.refreshSettingsSections();
     }
 
     /**
@@ -770,7 +773,7 @@ export class MobileWorkHubPreferencesSheet {
                     this.populateSettingsNav();
                     this.updateSettingsNavigation();
                 }
-            }).catch(() => undefined);
+            }).catch(() => { this.cloudSectionProbe = undefined; });
             return this.cloudSectionProbe;
         }
         if (!this.cloudLinkService) {
@@ -782,7 +785,10 @@ export class MobileWorkHubPreferencesSheet {
                 this.populateSettingsNav();
                 this.updateSettingsNavigation();
             }
-        }).catch(() => undefined);
+        }).catch(() => {
+            // A failed answer (IPC not ready yet) is not final: the next Settings open asks again.
+            this.cloudSectionProbe = undefined;
+        });
         return this.cloudSectionProbe;
     }
 
@@ -859,8 +865,11 @@ export class MobileWorkHubPreferencesSheet {
     }
 
     protected createSettingsSidebarOptions(): MobileWorkHubSettingsSidebarOptions {
+        // eslint-disable-next-line @typescript-eslint/no-this-alias
+        const sheet = this;
         return {
-            sections: this.getVisibleSettingsSections(),
+            // A getter: a probe that settles after Settings opened (Cloud & devices, Servers) must reach the sidebar too.
+            get sections(): readonly WorkHubSettingsSection[] { return sheet.getVisibleSettingsSections(); },
             activeSectionId: () => this.activeSettingsSectionId,
             searchValue: () => this.settingsSearchInput.value,
             searchReadOnly: () => this.settingsSearchInput.readOnly,

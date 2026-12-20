@@ -20,6 +20,7 @@ import {
     resolveQaapCloudWebHandoffUiState,
     type QaapCloudHandoffUiState,
     resolveQaapMoveToCloudChip,
+    pickFreshestQaapHandoffLease,
     resolveQaapMoveToDevicePill,
 } from '@theia/qaap-shared-core/lib/common/qaap-cloud-handoff-ui-model';
 import { nls } from '@theia/core/lib/common/nls';
@@ -304,6 +305,24 @@ export function syncTranscriptTaskPrConsentBannerExtracted(ctx: MobileProjectsTr
 }
 
 /**
+ * The lease of the mounted conversation from every copy the transcript holds (live update, open document, open summary,
+ * mounted copy): the freshest by epoch, so a finished move to a device never shows as "Moving…" from a stale copy.
+ */
+function resolveTranscriptHandoffLease(ctx: MobileProjectsTranscriptStickyComposerUiContext, mounted: { readonly id: string; readonly handoff?: QaapAgentConversationSummaryDTO['handoff'] },
+    latest?: Pick<QaapAgentConversationDTO, 'id' | 'handoff'>): QaapAgentConversationSummaryDTO['handoff'] {
+    const host = ctx.host;
+    if (latest?.id === mounted.id) {
+        // A live update is the newest word there is.
+        return latest.handoff;
+    }
+    return pickFreshestQaapHandoffLease<NonNullable<QaapAgentConversationSummaryDTO['handoff']>>([
+        host.transcriptLastConv?.id === mounted.id ? host.transcriptLastConv.handoff : undefined,
+        host.transcriptOpenSummary?.id === mounted.id ? host.transcriptOpenSummary.handoff : undefined,
+        mounted.handoff,
+    ]);
+}
+
+/**
  * Desktop ↔ cloud handoff state of the conversation the composer shows (`doc/qaap-cloud-handoff.md`): `undefined` when
  * the handoff UI is unavailable (not the desktop app, flag off) or the composer starts a new task.
  */
@@ -315,10 +334,7 @@ export function resolveTranscriptCloudHandoffStateExtracted(ctx: MobileProjectsT
         return undefined;
     }
     // Newest first: a live update, the open document, the open summary, the copy the composer was mounted with.
-    const handoff = latest?.id === mounted.id ? latest.handoff
-        : ctx.host.transcriptLastConv?.id === mounted.id ? ctx.host.transcriptLastConv.handoff
-            : ctx.host.transcriptOpenSummary?.id === mounted.id ? ctx.host.transcriptOpenSummary.handoff
-                : mounted.handoff;
+    const handoff = resolveTranscriptHandoffLease(ctx, mounted, latest);
     if (service?.isAvailable()) {
         return service.stateOf({ id: mounted.id, handoff });
     }
@@ -326,7 +342,7 @@ export function resolveTranscriptCloudHandoffStateExtracted(ctx: MobileProjectsT
     // with the handoff flag off renders nothing (a returned conversation is local there).
     if (service?.isCloudSide()) {
         service.noteConversation?.({ id: mounted.id, handoff });
-        return resolveQaapCloudWebHandoffUiState(handoff);
+        return resolveQaapCloudWebHandoffUiState(handoff, service.listDevices?.());
     }
     return undefined;
 }
@@ -378,8 +394,7 @@ export function resolveTranscriptComposerDeviceMoveExtracted(ctx: MobileProjects
     if (!service || !mounted || isAgentsHubIdleConversationSummary(mounted)) {
         return undefined;
     }
-    const handoff = ctx.host.transcriptLastConv?.id === mounted.id ? ctx.host.transcriptLastConv.handoff
-        : ctx.host.transcriptOpenSummary?.id === mounted.id ? ctx.host.transcriptOpenSummary.handoff : mounted.handoff;
+    const handoff = resolveTranscriptHandoffLease(ctx, mounted);
     const pill = resolveQaapMoveToDevicePill(handoff, service.listDevices());
     if (!pill) {
         return undefined;

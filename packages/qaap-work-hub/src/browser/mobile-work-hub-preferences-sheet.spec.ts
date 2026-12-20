@@ -67,6 +67,12 @@ describe('Settings → Cloud & devices section', () => {
         nav(): HTMLElement {
             return this.settingsNav;
         }
+        sidebarSectionIds(): string[] {
+            return this.createSettingsSidebarOptions().sections.map(section => section.id);
+        }
+        setSidebar(sidebar: unknown): void {
+            this.settingsSidebarController = sidebar as never;
+        }
         async probe(): Promise<void> {
             await this.probeCloudSection();
         }
@@ -116,6 +122,59 @@ describe('Settings → Cloud & devices section', () => {
         await sheet.probe();
         expect(sheet.renderSection(CLOUD_DEVICES_SECTION_ID).querySelector('.qaap-cloud-link')).to.not.equal(null);
         expect(sheet.renderSection('profile').querySelector('.qaap-cloud-link')).to.equal(null);
+    });
+
+    it('is built from the arguments of both real call sites (shell contribution and IDE chat view)', async () => {
+        const handoff = { getAutoSettings: async () => ({ enabled: false }), setAutoSettings: async () => undefined };
+        const positional = (): TestSheet => {
+            const sheet = new TestSheet(
+                {} as never, undefined, undefined, undefined, () => Promise.resolve(), () => undefined, () => undefined, undefined, undefined,
+                service(true), async () => [], handoff as never, undefined,
+            );
+            sheet.desktop = true;
+            return sheet;
+        };
+        for (let site = 0; site < 2; site++) {
+            const sheet = positional();
+            await sheet.probe();
+            expect(sheet.sections(), `call site ${site}`).to.include(CLOUD_DEVICES_SECTION_ID);
+        }
+    });
+
+    it('reaches the sidebar menu when the probe answers after Settings opened', async () => {
+        let release: () => void = () => undefined;
+        const slow = {
+            ...(service(true) as object),
+            getStatus: () => new Promise(resolve => { release = () => resolve({ enabled: true, storageAvailable: true, cloudUrl: 'https://qaaq.dev' }); }),
+        } as never;
+        const sheet = new TestSheet({} as never, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, slow);
+        let refreshed = 0;
+        sheet.setSidebar({ refreshSettingsSections: () => { refreshed++; }, refreshSettingsNavigation: () => undefined });
+        const options = (): string[] => sheet.sidebarSectionIds();
+        expect(options()).to.not.include(CLOUD_DEVICES_SECTION_ID);
+        const probing = sheet.probe();
+        release();
+        await probing;
+        expect(refreshed).to.be.greaterThan(0);
+        expect(options()).to.include(CLOUD_DEVICES_SECTION_ID);
+    });
+
+    it('asks again after a failed answer instead of caching the failure', async () => {
+        let calls = 0;
+        const flaky = {
+            ...(service(true) as object),
+            getStatus: async () => {
+                if (++calls === 1) {
+                    throw new Error('ipc not ready');
+                }
+                return { enabled: true, storageAvailable: true, cloudUrl: 'https://qaaq.dev' };
+            },
+        } as never;
+        const sheet = new TestSheet({} as never, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, flaky);
+        await sheet.probe();
+        expect(sheet.sections()).to.not.include(CLOUD_DEVICES_SECTION_ID);
+        await sheet.probe();
+        expect(sheet.sections()).to.include(CLOUD_DEVICES_SECTION_ID);
     });
 
     describe('on the web / phone', () => {

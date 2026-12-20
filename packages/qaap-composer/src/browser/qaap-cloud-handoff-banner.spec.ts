@@ -164,6 +164,30 @@ describe('cloud handoff banner and read-only composer', () => {
         expect(input.disabled).to.equal(false);
     });
 
+    it('says "Moving to <device>…" (not "in Qaaq cloud") while a move to a device waits, and the usual text once it is done', () => {
+        const column = composerColumn();
+        const input = column.querySelector('textarea')!;
+        applyQaapCloudHandoffComposerReadOnly(column, { phase: 'returning', inFlight: true, movingToDevice: { deviceId: 'd1', deviceName: 'MacBook' } });
+        expect(input.disabled).to.equal(true);
+        expect(input.placeholder).to.equal('Moving to MacBook…');
+        applyQaapCloudHandoffComposerReadOnly(column, { phase: 'returning', inFlight: true, movingToDevice: { deviceId: 'd1' } });
+        expect(input.placeholder).to.equal('Moving to your computer…');
+        applyQaapCloudHandoffComposerReadOnly(column, { phase: 'local', inFlight: false, returnedToDesktop: true });
+        expect(input.placeholder).to.contain('back on your computer');
+        applyQaapCloudHandoffComposerReadOnly(column, undefined);
+        expect(input.disabled).to.equal(false);
+    });
+
+    it('banner reads "Moving to <device>…" for a move to a device, not "Bringing it back"', () => {
+        const { chatHost } = transcript();
+        const banner = syncQaapCloudHandoffBanner({
+            anchor: chatHost, conversationId: 'c1', onBringBack: noop, onRetryMove: noop, onOpenWeb: noop,
+            state: { phase: 'returning', inFlight: true, movingToDevice: { deviceId: 'd1', deviceName: 'MacBook' } },
+        })!;
+        expect(banner.textContent).to.contain('Moving to MacBook…');
+        expect(banner.textContent).to.not.contain('Bringing it back');
+    });
+
     it('makes the composer read-only with a hint while the conversation is away, and restores it', () => {
         const column = composerColumn();
         const input = column.querySelector('textarea')!;
