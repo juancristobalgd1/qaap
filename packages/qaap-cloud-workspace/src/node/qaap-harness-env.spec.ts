@@ -190,6 +190,8 @@ describe('harness environment variables', () => {
                 processes: new Map(),
                 detectedAgents: new Map([['claude', { id: 'claude', bin: 'claude' }]]),
                 harnessEnvSecrets: store,
+                // The stub's Proxy answers an unknown key with a function; this one is optional in the real context.
+                userEnvVars: undefined,
                 observability: undefined,
                 acquireTaskSandbox: undefined,
                 releaseTaskSandbox: undefined,

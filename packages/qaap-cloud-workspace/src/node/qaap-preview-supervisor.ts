@@ -20,6 +20,7 @@ import {
     type QaapPreviewProcessStatus,
 } from '../common/qaap-preview-supervisor-types';
 import { QaapTenantSpawnService } from './qaap-tenant-spawn-service';
+import { QaapEnvVarInjection } from './env-vars/qaap-env-var-injection';
 import { QaapPreviewRestoreStore, resolveQaapPreviewRestoreEnabled } from './qaap-preview-restore-store';
 import { childProcessEnv } from './qaap-child-process-env';
 import { QaapDesktopTaskSandbox } from './qaap-desktop-task-sandbox';
@@ -223,6 +224,11 @@ export class QaapPreviewSupervisor implements BackendApplicationContribution {
     @optional()
     @inject(QaapPreviewRestoreStore)
     protected readonly restoreStore?: QaapPreviewRestoreStore;
+
+    /** The owner's Settings → Environment variables, injected into the dev server's environment. Optional: tests. */
+    @optional()
+    @inject(QaapEnvVarInjection)
+    protected readonly userEnvVars?: QaapEnvVarInjection;
 
     protected readonly records = new Map<string, QaapPreviewProcessRecord>();
     /** macOS desktop write sandbox for isolated task worktrees (a seam for tests). */
@@ -444,8 +450,14 @@ export class QaapPreviewSupervisor implements BackendApplicationContribution {
         // points HOME/USER at the tenant's writable home. No-op when uid-per-user is off / not root.
         let child: ChildProcess;
         try {
+            // Settings → Environment variables of the preview's owner (`all` + this project's). They sit in the base
+            // env, so the port, NODE_ENV, NODE_OPTIONS and BROWSER this supervisor pins below still win.
+            const baseEnv = childProcessEnv();
+            if (this.userEnvVars) {
+                await this.userEnvVars.applyTo(baseEnv, identity?.ownerLogin, cwd);
+            }
             const env = this.tenantSpawn.resolveProcessEnv(cwd, {
-                ...buildQaapPreviewProcessEnv(childProcessEnv(), port),
+                ...buildQaapPreviewProcessEnv(baseEnv, port),
                 ...(options.extraEnv ?? {}),
             });
             // macOS desktop, isolated task worktree: the dev server runs repo code the agent may have just written,

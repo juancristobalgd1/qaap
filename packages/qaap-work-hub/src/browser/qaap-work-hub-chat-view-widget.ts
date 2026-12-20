@@ -389,6 +389,7 @@ export class QaapWorkHubChatViewWidget extends ChatViewWidget {
                 this.keybindingsPanel,
                 this.mcpFrontendService,
                 this.cloudLinkService,
+                () => this.projectsService.loadProjects(),
             );
             document.body.appendChild(this.preferencesSheet.node);
             this.toDispose.push(Disposable.create(() => {

@@ -64,6 +64,9 @@ import { MCPOAuthCallbackService } from '@theia/ai-mcp/lib/node/mcp-oauth-callba
 import { QaapUserMcpAgentEndpoint } from './user-mcp/qaap-user-mcp-agent-endpoint';
 import { QaapUserMcpAgentService } from './user-mcp/qaap-user-mcp-agent-service';
 import { QaapUserMcpEndpoint } from './user-mcp/qaap-user-mcp-endpoint';
+import { QaapEnvVarStore } from './env-vars/qaap-env-var-store';
+import { QaapEnvVarInjection } from './env-vars/qaap-env-var-injection';
+import { QaapEnvVarEndpoint } from './env-vars/qaap-env-var-endpoint';
 import { QaapUserMcpGateway } from './user-mcp/qaap-user-mcp-gateway';
 import { QaapUserMcpRegistry } from './user-mcp/qaap-user-mcp-registry';
 import { QaapUserMcpSettingsMigration } from './user-mcp/qaap-user-mcp-settings-migration';
@@ -632,6 +635,11 @@ export default new ContainerModule((bind, _unbind, isBound, rebind, _unbindAsync
     })).inSingletonScope();
     bind(QaapUserMcpEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapUserMcpEndpoint);
+    // Settings → Environment variables: store, the spawn-time injection seam and the REST routes.
+    bind(QaapEnvVarStore).toSelf().inSingletonScope();
+    bind(QaapEnvVarInjection).toSelf().inSingletonScope();
+    bind(QaapEnvVarEndpoint).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapEnvVarEndpoint);
     // The user's MCP tools for agent turns (toolset `user`): the per-turn snapshot and policy, and the shim's HTTP door.
     bind(QaapUserMcpAgentService).toSelf().inSingletonScope();
     bind(QaapUserMcpAgentEndpoint).toSelf().inSingletonScope();
@@ -785,6 +793,11 @@ export default new ContainerModule((bind, _unbind, isBound, rebind, _unbindAsync
                 // Short prompt for interactive shells: no user, host or container id in PS1. The caller's
                 // explicit env still wins, and managed `-c` commands get nothing (see buildTerminalPromptEnv).
                 options.env = { ...buildTerminalPromptEnv({ shellPath: shell, shellArgs, cwd }), ...(options.env ?? {}) };
+            }
+            if (options.strictEnv !== true) {
+                // Settings → Environment variables: the owner's `all` + this project's variables, underneath the
+                // env the terminal was explicitly opened with (and the helper env set above), which wins.
+                options.env = await ctx.container.get(QaapEnvVarInjection).mergeTerminalEnv(options.env, registry.getCurrentLogin(), cwd);
             }
             const tenantEnvironment: NodeJS.ProcessEnv = {};
             for (const [key, value] of Object.entries(options.env ?? {})) {

@@ -460,6 +460,7 @@ export async function openWorkHubPreferencesSheetExtracted(ctx: MobileOneColumnS
             ctx.keybindingsPanel,
             ctx.mcpFrontendService,
             ctx.cloudLinkService,
+            () => ctx.projectsService.loadProjects(),
         );
         ctx.toDispose.push(Disposable.create(() => {
             ctx.workHubPreferencesSheet?.dispose();

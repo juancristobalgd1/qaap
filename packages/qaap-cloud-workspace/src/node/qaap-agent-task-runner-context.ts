@@ -15,6 +15,7 @@
 
 import type { QaapDelegationWiring } from './qaap-agent-delegation-launch';
 import type { QaapHarnessEnvSecretStore } from './qaap-harness-env-secret-store';
+import type { QaapEnvVarInjection } from './env-vars/qaap-env-var-injection';
 import type { QaapAgentEffortLevel } from '@theia/qaap-shared-core/lib/common/qaap-agent-effort';
 import type { Emitter } from '@theia/core/lib/common/event';
 import type { PreferenceService } from '@theia/core/lib/common/preferences';
@@ -127,6 +128,8 @@ export interface QaapAgentTaskRunnerContext {
     readonly detectedAgents: Map<string, AgentCandidate>;
     /** Values of the Settings → Harness environment variables (desktop app); absent in tests. */
     readonly harnessEnvSecrets?: QaapHarnessEnvSecretStore;
+    /** The owner's Settings → Environment variables (`all` + this project's); absent in tests. */
+    readonly userEnvVars?: QaapEnvVarInjection;
     readonly helperTokens: Map<string, string>;
     readonly projectNameCache: Map<string, string>;
     readonly projectInfoCache: Map<string, string | undefined>;

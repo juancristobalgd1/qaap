@@ -1034,6 +1034,11 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                 const harnessKey = task.harnessInstanceId ?? ctx.resolveTaskAgentId(task);
                 applyQaapHarnessUserEnv(childEnv, await ctx.harnessEnvSecrets.resolve(harnessKey, launchPlan.envNames));
             }
+            if (ctx.userEnvVars) {
+                // Settings → Environment variables (owner + project of this task). After the harness variables, so a
+                // runner- or harness-owned value wins; the Tool Gate, Codex overlay and config folder write after.
+                await ctx.userEnvVars.applyTo(childEnv, task.ownerLogin, task.cwd);
+            }
             if (launchPlan.homeEnvVar && launchPlan.homeDir) {
                 childEnv[launchPlan.homeEnvVar] = launchPlan.homeDir;
             }
