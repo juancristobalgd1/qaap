@@ -28,7 +28,16 @@ if [[ "$1 $2 $3 $4" == 'exec -i cafe00000001 node' && "$5" == -e ]]; then
     exec node -e "$@"
 fi
 case "$*" in
-    *'docker exec --user 1001:1001'*) printf '%b' "${TEST_PROBE_OUTPUT-PROBE:uid:1001\nPROBE:backend-procs:1\nPROBE:done\n}" ;;
+    *'docker exec --user 1001:1001'*)
+        # TEST_PROBE_FIRST_OUTPUT: what the first probe prints (e.g. nothing: the reaper paused the backend mid-exec).
+        if [[ -n "${TEST_PROBE_FIRST_OUTPUT+x}" && ! -e "$TEST_PROBE_CALLS" ]]; then
+            : > "$TEST_PROBE_CALLS"
+            printf '%b' "$TEST_PROBE_FIRST_OUTPUT"
+        else
+            printf '%b' "${TEST_PROBE_OUTPUT-PROBE:uid:1001\nPROBE:backend-procs:1\nPROBE:done\n}"
+        fi
+        [[ "$*" == *'timeout '*' docker exec'* ]] || echo "unbounded probe: $*" >> "$TEST_UNPAUSE_LOG" ;;
+    *'docker container inspect'*) printf '%s' "${TEST_BACKEND_STATE-running}" ;;
     *'docker top'*) printf '%b' "${TEST_TOP_OUTPUT-PID UID COMMAND\n1 1000 docker-init\n2 1000 node\n3 101001 claude\n}" ;;
     *'docker unpause'*) echo "$*" >> "$TEST_UNPAUSE_LOG"; exit "${TEST_UNPAUSE_EXIT:-0}" ;;
     *'docker ps --filter'*) printf '%b' "${TEST_RUNNING_BACKENDS-qaap-backend-aaaaaaaaaaaa running
@@ -279,6 +288,27 @@ for contract in '1000:1000 DROP AGENT ' '0:0 AGENT ' '0:0 DROP ' ''; do
     [[ ! -e "$TEST_ROOT/unpaused" ]] || { cat "$TEST_ROOT/unpaused"; echo 'must not unpause a drifted backend' >&2; exit 1; }
 done
 unset TEST_PAUSED_CONTRACT
+# The reaper pauses a running backend during its probe: the bounded probe gives up, the backend is found
+# paused, unpaused and probed again (the 19 Dec 2026 deploy hung 75 min on such an exec).
+rm -f "$TEST_ROOT/unpaused"
+export TEST_PROBE_CALLS="$TEST_ROOT/probe-calls"
+rm -f "$TEST_PROBE_CALLS"
+export TEST_RUNNING_BACKENDS='qaap-backend-aaaaaaaaaaaa running\n'
+export TEST_PROBE_FIRST_OUTPUT=''
+export TEST_BACKEND_STATE=paused
+expect_status 0 qaap-vps-launch-gate.sh
+grep -q 'qaap-backend-aaaaaaaaaaaa was paused by the reaper during the probe' "$TEST_ROOT/output" || { cat "$TEST_ROOT/output"; echo 'expected re-probe after pause' >&2; exit 1; }
+grep -q 'agent uid 1001 cannot read backend secrets in qaap-backend-aaaaaaaaaaaa' "$TEST_ROOT/output" || { cat "$TEST_ROOT/output"; echo 'expected OK after re-probe' >&2; exit 1; }
+grep -q "unpause 'qaap-backend-aaaaaaaaaaaa'" "$TEST_ROOT/unpaused" || { cat "$TEST_ROOT/unpaused"; echo 'expected unpause of the re-probed backend' >&2; exit 1; }
+grep -q 'unbounded probe' "$TEST_ROOT/unpaused" && { cat "$TEST_ROOT/unpaused"; echo 'every probe must be bounded by timeout' >&2; exit 1; }
+# Still running but no answer (not paused): no unpause, fails closed.
+rm -f "$TEST_ROOT/unpaused" "$TEST_PROBE_CALLS"
+export TEST_BACKEND_STATE=running
+expect_status 1 qaap-vps-launch-gate.sh
+grep -q 'probe inconclusive in qaap-backend-aaaaaaaaaaaa' "$TEST_ROOT/output" || { cat "$TEST_ROOT/output"; echo 'expected inconclusive' >&2; exit 1; }
+[[ ! -e "$TEST_ROOT/unpaused" ]] || { cat "$TEST_ROOT/unpaused"; echo 'must not unpause a running backend' >&2; exit 1; }
+unset TEST_PROBE_FIRST_OUTPUT TEST_BACKEND_STATE TEST_RUNNING_BACKENDS
+rm -f "$TEST_PROBE_CALLS"
 # A restarting backend is reported, not silently skipped.
 export TEST_RUNNING_BACKENDS='qaap-backend-aaaaaaaaaaaa restarting\n'
 expect_status 0 qaap-vps-launch-gate.sh
@@ -306,4 +336,4 @@ export TEST_AUTH_CONFIG='{"ok":true,"ready":true,"skipAuth":false,"oauthConfigur
 expect_status 1 qaap-verify-launch-readiness.sh
 export TEST_AUTH_CONFIG='{"ok":true,"ready":true,"skipAuth":false,"oauthConfigured":true,"githubOAuth":true,"productionRuntime":true,"agentUidPerUser":true,"backendIsolationReady":true,"backendIsolationMode":"per-tenant","build":"abcdef123456","betaAccessRequired":true,"betaAccessConfigured":true}'
 expect_status 0 qaap-verify-launch-readiness.sh
-echo 'PASS: fewer than two tenants (warning), missing tenants, uid/flag/LEAK/writable-state/inconclusive probes, stopped/paused-backend drift, paused-only/drifted-paused/restarting/none probe targets, failed isolation, per-tenant backend evidence/isolation, successful isolation, missing preview domain, operator-only allowlist, missing invitations, configured invitations'
+echo 'PASS: fewer than two tenants (warning), missing tenants, uid/flag/LEAK/writable-state/inconclusive probes, stopped/paused-backend drift, paused-only/drifted-paused/paused-during-probe/restarting/none probe targets, failed isolation, per-tenant backend evidence/isolation, successful isolation, missing preview domain, operator-only allowlist, missing invitations, configured invitations'

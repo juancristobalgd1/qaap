@@ -213,8 +213,21 @@ if [[ "$BACKEND_ISOLATION_MODE" == "per-tenant" && "$BACKEND_PER_TENANT" =~ ^(1|
                 bad "could not unpause ${PAUSED_TARGET} to probe it as agent uid 1001 — release blocked"
             fi
         fi
+        # The reaper can pause a backend between the state read above and the probe: an exec into a
+        # container frozen mid-command never returns (a deploy hung 75 min on it, 19 Dec 2026). So every
+        # probe is bounded, and a backend found paused afterwards is unpaused and probed once more.
+        probe_backend() {
+            dexec "timeout ${QAAP_LAUNCH_GATE_PROBE_TIMEOUT_S:-60} docker exec --user 1001:1001 '$1' sh -c '${PROBE_SCRIPT}'" 2>/dev/null || true
+        }
         for backend_name in "${PROBE_TARGETS[@]}"; do
-            PROBE_OUT="$(dexec "docker exec --user 1001:1001 '${backend_name}' sh -c '${PROBE_SCRIPT}'" 2>/dev/null || true)"
+            PROBE_OUT="$(probe_backend "$backend_name")"
+            if ! grep -qx 'PROBE:done' <<< "$PROBE_OUT"; then
+                PROBE_STATE="$(dexec "docker container inspect -f '{{.State.Status}}' '${backend_name}'" 2>/dev/null || true)"
+                if [[ "$PROBE_STATE" == paused ]] && dexec "docker unpause '${backend_name}'" >/dev/null 2>&1; then
+                    echo "  INFO ${backend_name} was paused by the reaper during the probe: unpaused it and probed again"
+                    PROBE_OUT="$(probe_backend "$backend_name")"
+                fi
+            fi
             # `docker top` needs the pid column; the first row is the container init, which shares the
             # backend's (host-mapped) uid. A named agent CLI running under that uid shares it with the backend.
             TOP_OUT="$(dexec "docker top '${backend_name}' -eo pid,uid,comm" 2>/dev/null || true)"
