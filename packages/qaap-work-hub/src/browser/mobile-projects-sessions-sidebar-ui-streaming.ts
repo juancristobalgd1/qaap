@@ -97,30 +97,6 @@ export function createSessionsSidebarProjectsHeadExtracted(
     }
     const sectionActions = document.createElement('div');
     sectionActions.className = 'theia-mobile-work-hub-sessions-sidebar-projects-head-actions';
-    if (focusedProject) {
-        const newTaskBtn = ctx.createSessionsSidebarNewAgentControl(focusedProject);
-        newTaskBtn.classList.add('theia-mobile-work-hub-sessions-sidebar-head-action');
-        sectionActions.append(newTaskBtn);
-        if (ctx.host.cardMenuUi) {
-            const menu = ctx.host.cardMenuUi.buildProjectOptionsMenu(focusedProject);
-            const menuBtn = document.createElement('button');
-            menuBtn.type = 'button';
-            menuBtn.className = 'theia-mobile-work-hub-sessions-sidebar-head-action theia-mobile-projects-card-menu-btn';
-            menuBtn.title = nls.localize('qaap/mobileProjects/cardMenu', 'Project options');
-            menuBtn.setAttribute('aria-label', menuBtn.title);
-            menuBtn.setAttribute('aria-haspopup', 'menu');
-            menuBtn.setAttribute('aria-expanded', 'false');
-            const menuIcon = document.createElement('span');
-            menuIcon.className = 'codicon codicon-kebab-vertical';
-            menuIcon.setAttribute('aria-hidden', 'true');
-            menuBtn.append(menuIcon);
-            menuBtn.addEventListener('click', ev => {
-                ev.stopPropagation();
-                ctx.host.cardMenuUi.toggleCardMenu(sectionHead, menu, menuBtn);
-            });
-            sectionActions.append(menuBtn, menu);
-        }
-    }
     const sortBtn = document.createElement('button');
     sortBtn.type = 'button';
     sortBtn.className = 'theia-mobile-work-hub-sessions-sidebar-head-action theia-mod-sort';

@@ -1132,14 +1132,28 @@ describe('mobile-projects-sessions-sidebar-ui', () => {
         expect(breadcrumbRoot?.textContent).to.equal('Projects');
         expect(breadcrumbCurrent?.textContent).to.equal('Alpha Very Long Project Name');
         expect(breadcrumbCurrent?.title).to.equal('Alpha Very Long Project Name');
+        // Focused project header stays clean: only the sort/filter button, no '+' or project menu kebab.
+        expect(listHost.querySelector('.theia-mod-sessions-sidebar-projects-head .theia-mod-sort')).to.not.equal(null);
+        expect(listHost.querySelector('.theia-mod-sessions-sidebar-projects-head .theia-mobile-work-hub-sessions-sidebar-project-new-agent')).to.equal(null);
+        expect(listHost.querySelector('.theia-mod-sessions-sidebar-projects-head .theia-mobile-projects-card-menu-btn')).to.equal(null);
         // All 7 sessions of Alpha are shown (bypassing the 5-item cap), and none of Beta's.
         const rows = [...listHost.querySelectorAll<HTMLElement>('.theia-mobile-projects-task-row')];
         expect(rows).to.have.length(7);
         expect(rows.every(r => r.dataset.qaapConversationId?.startsWith('alpha-conv-'))).to.equal(true);
         expect(listHost.querySelectorAll('.theia-mobile-work-hub-sessions-sidebar-project-group')).to.have.length(0);
 
+        // Switching to a conversation belonging to Beta while in single-project mode updates the focused project to Beta.
+        ui.syncFocusedProjectToActiveProject(beta);
+        expect(ui.focusedProjectId).to.equal(beta.id);
+        listHost.replaceChildren();
+        ui.renderWorkHubSessionsSidebarList(listHost);
+        expect(listHost.querySelector('.qaap-sidebar-projects-breadcrumb-current')?.textContent).to.equal('Beta');
+
         // Clicking "Projects" in the breadcrumb returns to all projects cleanly collapsed.
-        breadcrumbRoot.click();
+        (listHost.querySelector('.qaap-sidebar-projects-breadcrumb-root') as HTMLButtonElement).click();
+        expect(ui.focusedProjectId).to.equal(undefined);
+        // While viewing all projects, syncing to an active conversation does not force single-project mode.
+        ui.syncFocusedProjectToActiveProject(alpha);
         expect(ui.focusedProjectId).to.equal(undefined);
         listHost.replaceChildren();
         ui.renderWorkHubSessionsSidebarList(listHost);

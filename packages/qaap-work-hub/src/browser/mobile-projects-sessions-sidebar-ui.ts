@@ -246,6 +246,21 @@ export class MobileProjectsSessionsSidebarUi {
         }
     }
 
+    /**
+     * When the sidebar is in single-project breadcrumb mode (`Projects / <name>`), switch the
+     * focused project to match the active conversation's project (e.g. switching horizontal tabs).
+     */
+    syncFocusedProjectToActiveProject(project: MobileProjectEntry | undefined): void {
+        if (!project || (this.focusedProjectId === undefined && this.focusedProjectKey === undefined)) {
+            return;
+        }
+        const nextKey = project.uri?.toString().toLowerCase().replace(/\/+$/, '') || undefined;
+        if (this.focusedProjectId === project.id || (nextKey !== undefined && nextKey === this.focusedProjectKey)) {
+            return;
+        }
+        this.openSessionsSidebarProjectFocus(project);
+    }
+
     openWorkHubSessionsSidebar(): void {
         openWorkHubSessionsSidebarExtracted(this);
     }
