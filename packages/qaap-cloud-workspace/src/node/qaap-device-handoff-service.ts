@@ -7,6 +7,7 @@ import { inject, injectable } from '@theia/core/shared/inversify';
 import type { QaapHandoffDeviceRequest } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
 import { QaapHandoffError } from '@theia/qaap-shared-core/lib/node/qaap-handoff-snapshot';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
+import { QaapHandoffFamilyContinuation } from './qaap-handoff-family-continuation';
 import { QaapCloudHandoffDesktopClient, type QaapPulledConversation } from './qaap-cloud-handoff-desktop-client';
 
 /** The message a conversation continues with when its turn was cancelled in the cloud to move here. */
@@ -117,10 +118,14 @@ export class QaapDeviceHandoffService {
                 // Already final in the cloud (the export finished it): the answer only closes the request.
                 await this.acknowledge(request, { ok: true }).catch(() => undefined);
             }
-            for (const request of family) {
+            // Every member with unfinished work continues here (not only the root), helpers before the conversation that
+            // delegated to them; that one is told its subtasks came along, so it does not delegate them again.
+            const members = family.map(request => this.store.get(request.conversationId)).filter((member): member is NonNullable<typeof member> => !!member);
+            for (const request of QaapHandoffFamilyContinuation.helpersFirst(family, id => this.store.get(id)?.parentConversationId)) {
                 if (request.continuation) {
                     try {
-                        this.store.postUserMessage(request.conversationId, CONTINUATION_MESSAGE);
+                        this.store.postUserMessage(request.conversationId, QaapHandoffFamilyContinuation.messageFor(
+                            CONTINUATION_MESSAGE, QaapHandoffFamilyContinuation.childrenOf(members, request.conversationId)));
                         this.log(`continuing ${request.conversationId} here (its cloud turn was stopped)`);
                     } catch (error) {
                         this.log(`could not continue ${request.conversationId}: ${error instanceof Error ? error.message : String(error)}`);

@@ -208,11 +208,12 @@ describe('Move to a device: the cloud side (families, pull, acknowledgement, tim
             store.conversations.set('side-chat', { ...store.get('side-chat')!, sideChatParentId: 'root' } as QaapAgentConversation);
             store.activeTasks.set('child-b', ['task-1']);
 
-            // Tapping the pill on a child moves the family of its root.
+            // Tapping the pill on a child moves the family of its root. The root's last message is a user message nobody
+            // answered, so it continues on the desktop too (not only the running child).
             const result = await service.sendToDevice(ALICE, 'child-a', { deviceId: DEVICE });
             expect(result.conversationIds).to.deep.equal(['root', 'child-a', 'child-b']);
             expect(result.requests.map(request => [request.conversationId, request.kind, request.continuation, request.rootConversationId]))
-                .to.deep.equal([['root', 'pull', false, 'root'], ['child-a', 'pull', false, 'root'], ['child-b', 'pull', true, 'root']]);
+                .to.deep.equal([['root', 'pull', true, 'root'], ['child-a', 'pull', false, 'root'], ['child-b', 'pull', true, 'root']]);
             expect(new Set(result.requests.map(request => request.requestId)).size).to.equal(3);
             expect(store.cancelled).to.deep.equal(['child-b']);
             for (const id of ['root', 'child-a', 'child-b']) {

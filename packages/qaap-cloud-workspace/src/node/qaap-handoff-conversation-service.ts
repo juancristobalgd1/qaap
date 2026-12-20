@@ -67,6 +67,7 @@ import { tenantSnapshotFileOps } from './qaap-agent-conversation-store-snapshot-
 import { resolveQaapHandoffSide } from './qaap-handoff-conversation-guard';
 import { QaapWebPushService } from './qaap-web-push-service';
 import { collectQaapFamilyIds, isQaapFamilyTooLarge, QAAP_HANDOFF_MAX_FAMILY_SIZE } from './qaap-handoff-family';
+import { QaapHandoffFamilyContinuation } from './qaap-handoff-family-continuation';
 
 /**
  * Fields a moved message may never bring: they point at the other side's processes. `attachments` are refs into the
@@ -783,11 +784,16 @@ export class QaapHandoffConversationService {
         }
         try {
             let started = false;
-            for (const item of prepared) {
-                if (item.running) {
+            const promoted = prepared.map(item => this.store.get(item.id)).filter((member): member is QaapAgentConversation => !!member);
+            for (const item of QaapHandoffFamilyContinuation.helpersFirst(prepared.map(entry => ({ ...entry, conversationId: entry.id })),
+                id => this.store.get(id)?.parentConversationId)) {
+                const member = this.store.get(item.id);
+                if (item.running || (!!member && QaapHandoffFamilyContinuation.hasUnansweredUserMessage(member))) {
                     try {
-                        // The store has no hidden-message option: the continuation is a short visible user message.
-                        this.store.postUserMessage(item.id, QAAP_AUTO_HANDOFF_CONTINUATION_MESSAGE);
+                        // The store has no hidden-message option: the continuation is a short visible user message. A parent
+                        // that delegated is told its subtasks moved with it, so it does not delegate them again.
+                        this.store.postUserMessage(item.id, QaapHandoffFamilyContinuation.messageFor(
+                            QAAP_AUTO_HANDOFF_CONTINUATION_MESSAGE, QaapHandoffFamilyContinuation.childrenOf(promoted, item.id)));
                         if (item.id === conv.id) {
                             started = true;
                         }
@@ -958,12 +964,14 @@ export class QaapHandoffConversationService {
                     await this.waitUntilIdle(member.id);
                 }
                 const fresh = this.store.get(member.id)!;
+                // A running turn, or a task that was given and never answered (a queued helper): it continues on the desktop.
+                const continues = QaapHandoffFamilyContinuation.needsContinuation(fresh, running);
                 before.set(member.id, member);
                 const handoff = fresh.handoff;
                 const pendingDevice: QaapHandoffPendingDevice = {
                     deviceId, requestId: randomUUID(), requestedAt: now,
                     kind: kindOf(fresh),
-                    continuation: running,
+                    continuation: continues,
                     ...(handoff ? {} : { cloudBorn: true }),
                     rootConversationId: rootId,
                 };
@@ -971,7 +979,7 @@ export class QaapHandoffConversationService {
                 this.setHandoff(member.id, { ...kept, pendingDevice });
                 requests.push({
                     requestId: pendingDevice.requestId, conversationId: member.id, rootConversationId: rootId,
-                    kind: pendingDevice.kind, continuation: running, requestedAt: now,
+                    kind: pendingDevice.kind, continuation: continues, requestedAt: now,
                 });
             }
         } catch (error) {

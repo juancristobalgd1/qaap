@@ -58,6 +58,7 @@ import type { QaapHandoffNoticeKind } from '@theia/qaap-shared-core/lib/common/q
 import type { QaapAgentConversation, QaapAgentMessage } from '../common/qaap-agent-conversation';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { collectQaapFamilyIds, isQaapFamilyTooLarge, QAAP_HANDOFF_MAX_FAMILY_SIZE } from './qaap-handoff-family';
+import { QaapHandoffFamilyContinuation } from './qaap-handoff-family-continuation';
 import { QaapConversationWorktreeService } from './qaap-conversation-worktree';
 import { QaapCloudHandoffTransport, type QaapCloudHandoffTransportRequest, type QaapCloudHandoffTransportResponse } from './qaap-cloud-handoff-transport';
 import {
@@ -181,10 +182,15 @@ export class QaapCloudHandoffDesktopClient {
         }
         const running = new Set<string>();
         for (const member of members) {
-            if (this.isBusy(this.requireConversation(member.id))) {
-                running.add(member.id);
+            const current = this.requireConversation(member.id);
+            const busy = this.isBusy(current);
+            if (busy) {
                 this.store.cancel(member.id);
                 await this.waitUntilSettled(member.id);
+            }
+            // A running turn, or a task that was given and never answered: it continues in the cloud.
+            if (QaapHandoffFamilyContinuation.needsContinuation(this.requireConversation(member.id), busy)) {
+                running.add(member.id);
             }
         }
         console.info(`[qaap-device-handoff] moving a family of ${members.length} to the cloud (${running.size} running turn(s) continue there)`);
@@ -193,7 +199,8 @@ export class QaapCloudHandoffDesktopClient {
         try {
             for (const member of members) {
                 const result = await this.moveOneToCloud(member.id, {
-                    ...(running.has(member.id) ? { start: { message: FAMILY_CLOUD_CONTINUATION_MESSAGE } } : {}),
+                    ...(running.has(member.id) ? { start: { message: QaapHandoffFamilyContinuation.messageFor(
+                        FAMILY_CLOUD_CONTINUATION_MESSAGE, QaapHandoffFamilyContinuation.childrenOf(members, member.id)) } } : {}),
                     ...(member === members[0] && options.omitPaths?.length ? { omitPaths: options.omitPaths } : {}),
                 });
                 moved.push(member.id);

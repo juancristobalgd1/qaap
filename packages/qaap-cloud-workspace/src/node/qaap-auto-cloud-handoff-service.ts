@@ -25,6 +25,7 @@ import { QaapCloudHandoffDesktopClient } from './qaap-cloud-handoff-desktop-clie
 import { QaapCloudHandoffTransport } from './qaap-cloud-handoff-transport';
 import { appendHandoffNotice } from './qaap-handoff-conversation-service';
 import { collectQaapFamilyIds } from './qaap-handoff-family';
+import { QaapHandoffFamilyContinuation } from './qaap-handoff-family-continuation';
 
 /** Housekeeping tick: arms new running conversations, heartbeats, re-mirrors, starts reconcilers. */
 export const QAAP_AUTO_HANDOFF_TICK_MS = 5_000;
@@ -1023,7 +1024,9 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
         });
         this.finishReconcile(reconciler);
         try {
-            this.store.postUserMessage(conversationId, LOCAL_RESUME_MESSAGE);
+            // A parent that delegated is reminded that its subtasks are still its own: it consults them, it does not delegate again.
+            this.store.postUserMessage(conversationId, QaapHandoffFamilyContinuation.messageFor(
+                LOCAL_RESUME_MESSAGE, QaapHandoffFamilyContinuation.childrenOf(this.familyMembers(conversationId), conversationId)));
         } catch (error) {
             console.warn('[qaap-auto-handoff] could not resume the turn locally', error instanceof Error ? error.message : String(error));
         }

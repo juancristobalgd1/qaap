@@ -30,7 +30,7 @@ export namespace MobileSnackbar {
         kind?: Kind;
         /**
          * Display duration in ms. Defaults to `1800` (short / Material `LENGTH_SHORT`).
-         * Use `0` with `kind: 'loading'` to keep the toast until the next `show()` / `dismiss()`.
+         * Use `0` (or omit it) with `kind: 'loading'` to keep the toast until the next `show()` / `dismiss()`; a positive value hides it after that long.
          */
         duration?: number;
         /** Optional action text. When provided, an inline button is shown. */
@@ -138,7 +138,8 @@ export namespace MobileSnackbar {
         }
         const node = ensureHost();
         const isLoading = options.kind === 'loading';
-        const duration = isLoading
+        // A loading toast stays until the next show() / dismiss() unless the caller gives it an explicit duration.
+        const duration = isLoading && !(options.duration && options.duration > 0)
             ? 0
             : Math.max(800, Math.min(8000, options.duration ?? 1800));
         node.classList.remove('theia-mod-kind-success', 'theia-mod-kind-warning', 'theia-mod-kind-loading');

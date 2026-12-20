@@ -14,6 +14,7 @@ import type { QaapCloudHandoffService } from '@theia/qaap-shared-core/lib/browse
 import { resolveQaapCloudHandoffUiState, type QaapCloudHandoffUiState } from '@theia/qaap-shared-core/lib/common/qaap-cloud-handoff-ui-model';
 import { buildAgentsHubIdleConversationSummary } from '@theia/qaap-shared-core/lib/common/qaap-agents-hub-landing';
 import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import { qaapStopAck } from '@theia/qaap-shared-core/lib/browser/qaap-stop-ack';
 import { createCloudMoveNextActionButton } from './qaap-sticky-composer-activity-stack';
 import {
     applyQaapCloudHandoffComposerReadOnly,
@@ -503,5 +504,25 @@ describe('"Move to <device>" chip in the composer (the phone)', () => {
         expect(action).to.include({ busy: true, disabled: true, label: 'Moving to MacBook…' });
         const button = createCloudMoveNextActionButton(action);
         expect(button.disabled).to.equal(true);
+    });
+
+    it('drops "Moving to <device>…" as soon as a live update says the move finished, even when the stored copies are stale', () => {
+        const stale = { state: 'cloud', epoch: 1, pendingDevice: { deviceId: mac.id, requestedAt: 1 } };
+        const ctx = context(webService([mac]), stale);
+        expect(resolveTranscriptComposerCloudMoveExtracted(ctx, false)).to.include({ busy: true, label: 'Moving to MacBook…' });
+        // The move finished: the live update carries the new lease; the open document and summary still hold the old one.
+        syncTranscriptCloudHandoffExtracted(ctx, { id: 'c1', handoff: { state: 'local', epoch: 2, movedToDevice: { deviceId: mac.id, at: 5 } } });
+        expect(resolveTranscriptComposerCloudMoveExtracted(ctx, false)).to.equal(undefined);
+        // A later refresh without the live update (the activity stack rebuild) must not bring the stale copy back.
+        syncTranscriptCloudHandoffExtracted(ctx);
+        expect(resolveTranscriptComposerCloudMoveExtracted(ctx, false)).to.equal(undefined);
+    });
+
+    it('releases a Stop that was waiting for its acknowledgement once the conversation left this side', () => {
+        const ctx = context(webService([mac]), { state: 'cloud', epoch: 1, pendingDevice: { deviceId: mac.id, requestedAt: 1 } });
+        void qaapStopAck.track('c1', new Promise<void>(() => undefined), { isStillStreaming: async () => true, onSettled: () => undefined });
+        expect(qaapStopAck.isSendBlocked('c1')).to.equal(true);
+        syncTranscriptCloudHandoffExtracted(ctx, { id: 'c1', handoff: { state: 'local', epoch: 2, movedToDevice: { deviceId: mac.id, at: 5 } } });
+        expect(qaapStopAck.isSendBlocked('c1')).to.equal(false);
     });
 });

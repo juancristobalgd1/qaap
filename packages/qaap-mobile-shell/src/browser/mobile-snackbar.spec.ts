@@ -60,6 +60,22 @@ describe('mobile-snackbar', () => {
         expect(snackbar().style.getPropertyValue(MobileSnackbar.COMPOSER_LIFT_PROPERTY)).to.equal('0px');
     });
 
+    it('a loading toast stays until dismissed, unless the caller gives it a duration (then it hides itself)', () => {
+        const scheduled: number[] = [];
+        const original = window.setTimeout;
+        window.setTimeout = ((handler: () => void, timeout?: number) => { scheduled.push(timeout ?? 0); return original(handler, timeout); }) as typeof window.setTimeout;
+        try {
+            MobileSnackbar.show('Working…', { kind: 'loading' });
+            expect(scheduled).to.deep.equal([]);
+            MobileSnackbar.show('Working…', { kind: 'loading', duration: 0 });
+            expect(scheduled).to.deep.equal([]);
+            MobileSnackbar.show('Moving to MacBook…', { kind: 'loading', duration: 5000 });
+            expect(scheduled).to.deep.equal([5000]);
+        } finally {
+            window.setTimeout = original;
+        }
+    });
+
     it('a late auto-dismiss from an earlier window never cancels a timer of the current window', async () => {
         // Capture the auto-dismiss timer the toast schedules on this window.
         const firstWindow = window;

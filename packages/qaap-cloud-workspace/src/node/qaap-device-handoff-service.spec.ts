@@ -243,6 +243,27 @@ describe('Move to a device: the desktop side (pull, families, rollback)', functi
         expect(client.cloneCalls).to.deep.equal(['octo/repo']);
     });
 
+    it('every member with unfinished work continues here, not only the root; the parent is told its subtasks came along', async () => {
+        const unanswered = [{ id: 'u9', role: 'user' as const, content: 'Do the helper part', createdAt: 1_700_000_000_000 }];
+        cloudBorn('root', { status: 'streaming' });
+        cloudStore.activeTasks.set('root', ['t0']);
+        cloudBorn('child-a', { parentConversationId: 'root', createdAt: 5_000_000, messages: unanswered });
+        cloudBorn('child-b', { parentConversationId: 'root', createdAt: 6_000_000, status: 'streaming', title: 'Task child-b' });
+        cloudStore.activeTasks.set('child-b', ['t1']);
+        cloudBorn('child-done', { parentConversationId: 'root', createdAt: 7_000_000 });
+        await device.handleRequests(await request('root'));
+        const posted = localStore.posted.map(post => post.id);
+        expect(posted).to.have.members(['root', 'child-a', 'child-b']);
+        // Helpers first, the conversation that delegated to them last.
+        expect(posted[posted.length - 1]).to.equal('root');
+        const rootMessage = localStore.posted.find(post => post.id === 'root')!.content;
+        for (const id of ['child-a', 'child-b', 'child-done']) {
+            expect(rootMessage, id).to.contain(`(${id})`);
+        }
+        expect(rootMessage).to.contain('do NOT delegate them again');
+        expect(localStore.posted.find(post => post.id === 'child-a')!.content).to.not.contain('delegated');
+    });
+
     it('rolls everything back when one member fails: nothing stays here, the cloud restores the family and tells the phone', async () => {
         cloudBorn('root');
         cloudBorn('child-a', { parentConversationId: 'root', createdAt: 5_000_000 });
@@ -488,6 +509,18 @@ describe('Move to a device: the desktop side (pull, families, rollback)', functi
             expect(cloudStore.get('child-a')!.parentConversationId).to.equal('root');
             expect(localStore.cancelled).to.deep.equal(['child-b']);
             expect(cloudStore.posted.map(post => post.id)).to.deep.equal(['child-b']);
+        });
+
+        it('moves every unfinished member to the cloud, helpers with a task nobody answered included, and tells the parent not to delegate again', async () => {
+            localFamily({
+                root: { status: 'streaming' },
+                'child-a': { messages: [{ id: 'u9', role: 'user', content: 'Do the helper part', createdAt: 1_700_000_000_000 }] },
+            });
+            localStore.activeTasks.set('root', ['t0']);
+            await client.moveToCloud('root');
+            expect(cloudStore.posted.map(post => post.id)).to.have.members(['root', 'child-a']);
+            const rootMessage = cloudStore.posted.find(post => post.id === 'root')!.content;
+            expect(rootMessage).to.contain('(child-a)').and.to.contain('(child-b)').and.to.contain('do NOT delegate them again');
         });
 
         it('refuses a family that is too big as a whole, before anything moves', async () => {

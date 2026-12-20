@@ -330,9 +330,16 @@ export function resolveQaapCloudOpenUrl(cloudUrl: string, conversationId?: strin
  */
 export function pickFreshestQaapHandoffLease<T extends QaapCloudHandoffLeaseView & { readonly epoch?: number }>(
     candidates: readonly (T | undefined)[]): T | undefined {
+    const progress = (lease: T): number => Math.max(lease.pendingDevice?.requestedAt ?? 0, lease.deviceFailure?.at ?? 0, lease.movedToDevice?.at ?? 0);
     let best: T | undefined;
     for (const candidate of candidates) {
-        if (candidate && (!best || (candidate.epoch ?? 0) > (best.epoch ?? 0))) {
+        if (!candidate) {
+            continue;
+        }
+        const newer = !best || (candidate.epoch ?? 0) > (best.epoch ?? 0)
+            // Same epoch (the request, its timeout and its outcome do not move it): the later event wins.
+            || ((candidate.epoch ?? 0) === (best.epoch ?? 0) && progress(candidate) > progress(best));
+        if (newer) {
             best = candidate;
         }
     }

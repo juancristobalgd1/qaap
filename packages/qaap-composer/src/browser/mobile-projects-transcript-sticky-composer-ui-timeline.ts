@@ -25,6 +25,7 @@ import {
 } from '@theia/qaap-shared-core/lib/common/qaap-cloud-handoff-ui-model';
 import { nls } from '@theia/core/lib/common/nls';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
+import { qaapStopAck } from '@theia/qaap-shared-core/lib/browser/qaap-stop-ack';
 import type { QaapGitCommitActionFacts } from '@theia/qaap-shared-core/lib/common/qaap-git-commit-action-record';
 import { createComposerGitActionDisplayMarker } from '@theia/qaap-shared-core/lib/common/qaap-composer-git-action-display';
 import { requestTaskComposerFocusOnOpen } from './qaap-task-open-composer-focus';
@@ -304,6 +305,9 @@ export function syncTranscriptTaskPrConsentBannerExtracted(ctx: MobileProjectsTr
     }
 }
 
+/** The newest lease a live update delivered per transcript host (see {@link resolveTranscriptHandoffLease}). */
+const latestLeaseByHost = new WeakMap<object, { readonly id: string; readonly handoff: QaapAgentConversationSummaryDTO['handoff'] }>();
+
 /**
  * The lease of the mounted conversation from every copy the transcript holds (live update, open document, open summary,
  * mounted copy): the freshest by epoch, so a finished move to a device never shows as "Moving…" from a stale copy.
@@ -312,10 +316,14 @@ function resolveTranscriptHandoffLease(ctx: MobileProjectsTranscriptStickyCompos
     latest?: Pick<QaapAgentConversationDTO, 'id' | 'handoff'>): QaapAgentConversationSummaryDTO['handoff'] {
     const host = ctx.host;
     if (latest?.id === mounted.id) {
-        // A live update is the newest word there is.
+        // A live update is the newest word there is; it is remembered, because the Move-to-device pill is built from the
+        // same lease later, without it, and must not fall back to a stale copy that still says "moving".
+        latestLeaseByHost.set(host, { id: latest.id, handoff: latest.handoff });
         return latest.handoff;
     }
+    const remembered = latestLeaseByHost.get(host);
     return pickFreshestQaapHandoffLease<NonNullable<QaapAgentConversationSummaryDTO['handoff']>>([
+        remembered?.id === mounted.id ? remembered.handoff : undefined,
         host.transcriptLastConv?.id === mounted.id ? host.transcriptLastConv.handoff : undefined,
         host.transcriptOpenSummary?.id === mounted.id ? host.transcriptOpenSummary.handoff : undefined,
         mounted.handoff,
@@ -462,6 +470,11 @@ export function syncTranscriptCloudHandoffExtracted(ctx: MobileProjectsTranscrip
     }
     if (column) {
         applyQaapCloudHandoffComposerReadOnly(column, state);
+    }
+    // A conversation that left (or is leaving) this side cannot be stopped from here any more: a Stop still waiting for
+    // its acknowledgement would keep the control on "Stopping…" for good, so the block is released.
+    if (mounted && state && isQaapCloudHandoffComposerReadOnly(state) && qaapStopAck.reportServerIdle(mounted.id)) {
+        ctx.host.transcriptComposerSendRefresh?.();
     }
 }
 

@@ -243,7 +243,7 @@ export class QaapCloudHandoffService {
             return 'failed';
         }
         MobileSnackbar.show(nls.localize('qaap/handoff/device/moving', 'Moving to {0}…', device?.deviceName ?? nls.localize('qaap/handoff/device/yourComputer', 'your computer')),
-            { kind: 'loading', duration: 6000 });
+            { kind: 'loading', duration: 5000 });
         this.onDidChangeEmitter.fire(conversationId);
         return 'requested';
     }
@@ -353,7 +353,7 @@ export class QaapCloudHandoffService {
             const name = this.devices.find(device => device.id === handoff.movedToDevice!.deviceId)?.deviceName;
             MobileSnackbar.show(name
                 ? nls.localize('qaap/handoff/device/movedTo', 'Moved to {0}', name)
-                : nls.localize('qaap/handoff/device/movedToComputer', 'Moved to your computer'), { kind: 'success', duration: 4000 });
+                : nls.localize('qaap/handoff/device/movedToComputer', 'Moved to your computer'), { kind: 'success', duration: 5000 });
         }
         if (!this.isDesktop() && handoff.deviceFailure && Date.now() - handoff.deviceFailure.at < 5 * 60_000
             && this.markOutcomeSeen(`${conversation.id}:failed:${handoff.deviceFailure.at}`)) {
