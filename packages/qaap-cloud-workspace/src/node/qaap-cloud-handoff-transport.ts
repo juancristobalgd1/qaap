@@ -41,6 +41,8 @@ export interface QaapCloudHandoffTransport {
     status?(): Promise<QaapCloudHandoffBridgeStatus>;
     /** Tells the main process a mirror or bring-back transfer started (`true`) or ended, so it keeps the system awake. */
     reportBusy?(busy: boolean): void;
+    /** Tells the main process how many local agent turns are running (caffeinate, restart on update). */
+    reportAgentTurns?(running: number): void;
     /** Power events (suspend, resume, unlock-screen) the main process forwards. Returns the unsubscribe function. */
     onPower?(listener: (event: QaapCloudHandoffPowerEvent) => void): () => void;
 }
@@ -128,6 +130,19 @@ export class QaapCloudHandoffBridgeTransport implements QaapCloudHandoffTranspor
         }
         try {
             this.bridgeProcess().send?.({ qaapCloudHandoff: 'busy', id: randomUUID(), busy } satisfies QaapCloudHandoffBridgeMessage);
+        } catch {
+            // No main process to tell (a headless backend).
+        }
+    }
+
+    reportAgentTurns(running: number): void {
+        const control = qaapCloudHandoffInProcessControl();
+        if (control.setAgentTurns) {
+            control.setAgentTurns(running);
+            return;
+        }
+        try {
+            this.bridgeProcess().send?.({ qaapCloudHandoff: 'agent-turns', id: randomUUID(), running } satisfies QaapCloudHandoffBridgeMessage);
         } catch {
             // No main process to tell (a headless backend).
         }

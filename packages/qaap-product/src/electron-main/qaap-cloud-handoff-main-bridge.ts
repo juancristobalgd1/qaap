@@ -34,6 +34,8 @@ export class QaapCloudHandoffMainBridge {
 
     protected child: Pick<ChildProcess, 'on' | 'send' | 'connected'> | undefined;
     protected readonly busyListeners = new Set<(busy: boolean) => void>();
+    protected readonly agentTurnsListeners = new Set<(running: number) => void>();
+    protected agentTurns = 0;
 
     /** Answers the forked backend's transfer requests. Other messages on the channel are ignored. */
     attachToBackendProcess(child: Pick<ChildProcess, 'on' | 'send' | 'connected'>): void {
@@ -52,8 +54,12 @@ export class QaapCloudHandoffMainBridge {
                 this.reply(child, { qaapCloudHandoff: 'status-response', id: message.id, status: { linked: this.link.isLinked() } });
             } else if (message.qaapCloudHandoff === 'busy') {
                 this.reportBusy(message.busy === true);
+            } else if (message.qaapCloudHandoff === 'agent-turns') {
+                this.reportAgentTurns(message.running);
             }
         });
+        // A backend that went away runs no turns any more (a crash must not keep the Mac awake or block an update).
+        child.on('exit', () => this.reportAgentTurns(0));
         this.hideBridgeMessagesFromLaterListeners(child);
     }
 
@@ -108,6 +114,7 @@ export class QaapCloudHandoffMainBridge {
         const control = qaapCloudHandoffInProcessControl(target);
         control.status = () => ({ linked: this.link.isLinked() });
         control.setBusy = busy => this.reportBusy(busy);
+        control.setAgentTurns = running => this.reportAgentTurns(running);
     }
 
     /**
@@ -133,6 +140,28 @@ export class QaapCloudHandoffMainBridge {
     onDidChangeBusy(listener: (busy: boolean) => void): () => void {
         this.busyListeners.add(listener);
         return () => this.busyListeners.delete(listener);
+    }
+
+    /** Local agent turns running in the backend now. Independent of the cloud handoff: see the `agent-turns` message. */
+    getAgentTurns(): number {
+        return this.agentTurns;
+    }
+
+    /** Called with the number of running local agent turns every time it changes. */
+    onDidChangeAgentTurns(listener: (running: number) => void): () => void {
+        this.agentTurnsListeners.add(listener);
+        return () => this.agentTurnsListeners.delete(listener);
+    }
+
+    protected reportAgentTurns(running: unknown): void {
+        const next = typeof running === 'number' && Number.isFinite(running) ? Math.max(0, Math.floor(running)) : 0;
+        if (next === this.agentTurns) {
+            return;
+        }
+        this.agentTurns = next;
+        for (const listener of [...this.agentTurnsListeners]) {
+            listener(next);
+        }
     }
 
     protected reportBusy(busy: boolean): void {

@@ -100,6 +100,8 @@ export type MobileOneColumnShellContributionContextMember =
     | 'markdownPreviewHandler'
     | 'mcpFrontendService'
     | 'cloudLinkService'
+    | 'desktopSettings'
+    | 'codeThemeService'
     | 'messageService'
     | 'miniBrowserOpenHandler'
     | 'mobileActive'

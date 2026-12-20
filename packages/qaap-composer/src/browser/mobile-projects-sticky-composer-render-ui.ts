@@ -5,6 +5,7 @@
 
 import { nls } from '@theia/core/lib/common/nls';
 import { PreferenceService } from '@theia/core/lib/common/preferences';
+import { QAAP_COMPOSER_AUTO_CONVERT_LONG_PASTE_PREF } from '@theia/qaap-shared-core/lib/common/qaap-composer-paste-attachment';
 import { Disposable, DisposableCollection } from '@theia/core/lib/common/disposable';
 import URI from '@theia/core/lib/common/uri';
 import { ChatAgentService } from '@theia/ai-chat/lib/common/chat-agent-service';
@@ -483,6 +484,7 @@ export class MobileProjectsStickyComposerRenderUi {
                 console.log('[qaap-drop] onDropFiles called', { fileCount: files.length, targetDir: targetDir?.toString(), projectUri: project.uri?.toString(), cwd });
                 this.host.stickyComposerContextUi.dropStickyComposerFiles(project, files, targetDir);
             },
+            isAutoConvertLongPasteEnabled: () => this.host.preferenceService?.get<boolean>(QAAP_COMPOSER_AUTO_CONVERT_LONG_PASTE_PREF, true) !== false,
             onOpenAgentSheet: isChatSurface
                 ? () => { /* Chat is Coder-only */ }
                 : anchor => { this.host.stickyComposerSheetsUi.openStickyComposerAgentSheet(project, anchor); },

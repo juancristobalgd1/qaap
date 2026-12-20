@@ -81,6 +81,8 @@ import { QaapWorkHubKeybindingsPanel } from './qaap-work-hub-keybindings-panel';
 import { MobileWorkHubBillingSheet } from './mobile-work-hub-billing-sheet';
 import { MCPFrontendService } from '@theia/ai-mcp/lib/common/mcp-server-manager';
 import { QaapCloudLinkService } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
+import { QaapDesktopSettingsService } from '@theia/qaap-adapters/lib/common/qaap-desktop-settings-protocol';
+import { QaapCodeThemeService } from '@theia/qaap-transcript-overlay/lib/browser/qaap-code-theme-service';
 import { QaapCloudHandoffService } from '@theia/qaap-shared-core/lib/browser/qaap-cloud-handoff-service';
 import {
     markPreferAgentsSurface,
@@ -293,6 +295,14 @@ export class MobileOneColumnShellContribution implements FrontendApplicationCont
     @inject(QaapWorkHubDiffService)
     /** @internal Used by the extracted mobile-one-column-shell-contribution-* modules. */
     public readonly workHubDiff: QaapWorkHubDiffService;
+
+    @inject(QaapDesktopSettingsService) @optional()
+    /** @internal Desktop only: Settings → General "Caffeinate" and "Restart on update". */
+    public readonly desktopSettings?: QaapDesktopSettingsService;
+
+    @inject(QaapCodeThemeService) @optional()
+    /** @internal Settings → Appearance "Code theme"; unbound where the transcript overlay is not loaded. */
+    public readonly codeThemeService?: QaapCodeThemeService;
 
     @inject(QaapCloudHandoffService) @optional()
     /** @internal Desktop ↔ cloud handoff UI (renders nothing off the desktop app or with the flag off). */
