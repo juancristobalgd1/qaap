@@ -126,7 +126,7 @@ describe('Settings → Cloud & devices section', () => {
 
         const createWeb = (available: boolean, withSource = true): TestSheet => {
             const sheet = new TestSheet({} as never, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
-                undefined, undefined, withSource ? devices(available) : undefined);
+                undefined, undefined, undefined, withSource ? devices(available) : undefined);
             sheet.desktop = false;
             return sheet;
         };
