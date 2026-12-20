@@ -181,11 +181,15 @@ export class QaapCloudHandoffDesktopClient {
             }
         }
         const running = new Set<string>();
+        // Who is running is read for the whole family BEFORE anything is stopped: stopping the root cascades the Stop to
+        // its delegated helpers, so a helper read after that looks idle and would not continue in the cloud.
+        const busyIds = new Set(members.filter(member => this.isBusy(this.requireConversation(member.id))).map(member => member.id));
         for (const member of members) {
-            const current = this.requireConversation(member.id);
-            const busy = this.isBusy(current);
-            if (busy) {
+            const busy = busyIds.has(member.id);
+            if (busy && this.isBusy(this.requireConversation(member.id))) {
                 this.store.cancel(member.id);
+            }
+            if (busy) {
                 await this.waitUntilSettled(member.id);
             }
             // A running turn, or a task that was given and never answered: it continues in the cloud.

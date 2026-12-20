@@ -55,6 +55,37 @@ describe('mergeConversationCwdProjects', () => {
         expect(merged.map(project => project.name)).to.deep.equal(['claude-of-duty']);
     });
 
+    // CRITICAL (E2E 3 of "Move to <device>", 20 Dec): helpers delegated by a task that itself runs in a worktree get the
+    // parent's worktree as `parallelBaseCwd` (a worktree of a worktree). They showed up as `<hash>_1` / `<hash>_2` cards.
+    describe('helpers delegated from a task that runs in a worktree', () => {
+        const PARENT_WT = '/tmp/qaap-worktrees/alice/353a4c3f';
+        const HELPER_WT1 = '/tmp/qaap-worktrees/alice/e1f5fb66';
+        const HELPER_WT2 = '/tmp/qaap-worktrees/alice/43cf87f7';
+        const helpers = (): QaapAgentConversationSummaryDTO[] => [
+            summary('sub1', HELPER_WT1, 2, { parallelBaseCwd: PARENT_WT, parentConversationId: 'parent', worktreeOrdinal: 1 }),
+            summary('sub2', HELPER_WT2, 3, { parallelBaseCwd: PARENT_WT, parentConversationId: 'parent', worktreeOrdinal: 2 }),
+        ];
+
+        it('lists them under the source project card, never as cards of the parent\'s worktree', () => {
+            const merged = mergeConversationCwdProjects([baseProject('kalea')], [
+                summary('parent', PARENT_WT, 1, { parallelBaseCwd: BASE, worktreeOrdinal: 3 }),
+                ...helpers(),
+            ]);
+            expect(merged.map(project => project.name)).to.deep.equal(['kalea']);
+        });
+
+        it('still lists them once after the parent moved to a device and its cloud copy was rewritten under the clone', () => {
+            const merged = mergeConversationCwdProjects([baseProject('kalea')], [summary('parent', BASE, 1), ...helpers()]);
+            expect(merged.map(project => project.name)).to.deep.equal(['kalea']);
+        });
+
+        it('drops the worktree-of-a-worktree cards an earlier merge synthesized', () => {
+            const cached = mergeConversationCwdProjects([], [summary('parent', PARENT_WT, 1, { parallelBaseCwd: BASE }), ...helpers()]);
+            const merged = mergeConversationCwdProjects([baseProject('kalea'), ...cached], [summary('parent', BASE, 1), ...helpers()]);
+            expect(merged.map(project => project.name)).to.deep.equal(['kalea']);
+        });
+    });
+
     // Desktop ↔ cloud handoff: a conversation in the cloud, or brought back into a handoff worktree (conflict), stays on
     // the source project's card; the handoff never creates a card.
     it('keeps a conversation in the cloud and its handoff worktree on the source project card', () => {
@@ -242,6 +273,19 @@ describe('mergeConversationCwdProjects canonical project identity', () => {
     };
     const listedByCard = (projects: readonly MobileProjectEntry[], summaries: readonly QaapAgentConversationSummaryDTO[]): Map<string, string[]> =>
         new Map([...listedSummariesByCard(projects, summaries)].map(([id, listed]) => [id, listed.map(entry => entry.id).sort()]));
+
+    it('lists helpers delegated from a task in a worktree under the one project card, before and after the task moved', () => {
+        const parentWt = '/tmp/qaap-worktrees/jcristgd/353a4c3f';
+        const helpers = [
+            summary('sub1', '/tmp/qaap-worktrees/jcristgd/e1f5fb66', 2, { parallelBaseCwd: parentWt, parentConversationId: 'parent', worktreeOrdinal: 1 }),
+            summary('sub2', '/tmp/qaap-worktrees/jcristgd/43cf87f7', 3, { parallelBaseCwd: parentWt, parentConversationId: 'parent', worktreeOrdinal: 2 }),
+        ];
+        for (const parent of [summary('parent', parentWt, 1, { parallelBaseCwd: CLONE }), summary('parent', CLONE, 1)]) {
+            const listed = listedByCard([githubCard(CLONE)], [parent, ...helpers]);
+            expect([...listed.keys()]).to.deep.equal(['github:juancristobalgd1/OpenDots']);
+            expect(listed.get('github:juancristobalgd1/OpenDots')).to.deep.equal(['parent', 'sub1', 'sub2']);
+        }
+    });
 
     it('lists conversations of a legacy, trailing-slash or re-cased cwd under the canonical card, each exactly once', () => {
         const summaries = [

@@ -77,6 +77,7 @@ function fakeService(available: boolean, calls: string[] = [], inFlight?: 'movin
             return 'moved';
         },
         openOnWeb: (id?: string) => { calls.push(id ? `open-web:${id}` : 'open-web'); },
+        listDevices: () => [],
     } as unknown as QaapCloudHandoffService;
 }
 
@@ -448,12 +449,15 @@ describe('"Move to <device>" chip in the composer (the phone)', () => {
 
     const summary = { id: 'c1', cwd: '/repo', agentId: 'claude', title: 'Task', status: 'idle', createdAt: 1, updatedAt: 1, messageCount: 2 } as unknown as QaapAgentConversationSummaryDTO;
 
+    let activityStackRefreshes = 0;
     function context(service: QaapCloudHandoffService | undefined, handoff?: unknown): MobileProjectsTranscriptStickyComposerUiContext {
+        activityStackRefreshes = 0;
         return {
             host: {
                 cloudHandoff: service, transcriptComposerSummary: summary,
                 transcriptLastConv: handoff ? { id: 'c1', handoff } : undefined, transcriptOpenSummary: undefined,
             },
+            refreshComposerActivityStack: () => { activityStackRefreshes++; },
         } as unknown as MobileProjectsTranscriptStickyComposerUiContext;
     }
 
@@ -510,9 +514,13 @@ describe('"Move to <device>" chip in the composer (the phone)', () => {
         const stale = { state: 'cloud', epoch: 1, pendingDevice: { deviceId: mac.id, requestedAt: 1 } };
         const ctx = context(webService([mac]), stale);
         expect(resolveTranscriptComposerCloudMoveExtracted(ctx, false)).to.include({ busy: true, label: 'Moving to MacBook…' });
+        syncTranscriptCloudHandoffExtracted(ctx);
+        expect(activityStackRefreshes).to.equal(0);
         // The move finished: the live update carries the new lease; the open document and summary still hold the old one.
         syncTranscriptCloudHandoffExtracted(ctx, { id: 'c1', handoff: { state: 'local', epoch: 2, movedToDevice: { deviceId: mac.id, at: 5 } } });
         expect(resolveTranscriptComposerCloudMoveExtracted(ctx, false)).to.equal(undefined);
+        // The pill lives in the activity stack: it is rebuilt by the same sync that shows the banner, not seconds later.
+        expect(activityStackRefreshes).to.equal(1);
         // A later refresh without the live update (the activity stack rebuild) must not bring the stale copy back.
         syncTranscriptCloudHandoffExtracted(ctx);
         expect(resolveTranscriptComposerCloudMoveExtracted(ctx, false)).to.equal(undefined);

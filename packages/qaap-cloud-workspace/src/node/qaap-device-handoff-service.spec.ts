@@ -523,6 +523,24 @@ describe('Move to a device: the desktop side (pull, families, rollback)', functi
             expect(rootMessage).to.contain('(child-a)').and.to.contain('(child-b)').and.to.contain('do NOT delegate them again');
         });
 
+        it('continues every running helper in the cloud although stopping the root cascades the Stop to them first', async () => {
+            localFamily({ root: { status: 'streaming' }, 'child-a': { status: 'streaming' }, 'child-b': { status: 'streaming' } });
+            for (const id of ['root', 'child-a', 'child-b']) {
+                localStore.activeTasks.set(id, [`t-${id}`]);
+            }
+            const original = localStore.cancel.bind(localStore);
+            localStore.cancel = (id: string) => {
+                const result = original(id);
+                if (id === 'root') {
+                    original('child-a');
+                    original('child-b');
+                }
+                return result;
+            };
+            await client.moveToCloud('root');
+            expect(cloudStore.posted.map(post => post.id)).to.have.members(['root', 'child-a', 'child-b']);
+        });
+
         it('refuses a family that is too big as a whole, before anything moves', async () => {
             localStore.upsertHandoffConversation(sampleConversation(repos.local, { id: 'root', title: 'Root' }));
             for (let index = 0; index < 24; index++) {

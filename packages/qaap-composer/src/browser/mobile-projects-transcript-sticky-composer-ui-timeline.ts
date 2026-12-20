@@ -305,6 +305,9 @@ export function syncTranscriptTaskPrConsentBannerExtracted(ctx: MobileProjectsTr
     }
 }
 
+/** What the "Move to <device>" pill showed at the last handoff sync, per composer context. */
+const lastDeviceMovePillKeyByContext = new WeakMap<object, string>();
+
 /** The newest lease a live update delivered per transcript host (see {@link resolveTranscriptHandoffLease}). */
 const latestLeaseByHost = new WeakMap<object, { readonly id: string; readonly handoff: QaapAgentConversationSummaryDTO['handoff'] }>();
 
@@ -470,6 +473,17 @@ export function syncTranscriptCloudHandoffExtracted(ctx: MobileProjectsTranscrip
     }
     if (column) {
         applyQaapCloudHandoffComposerReadOnly(column, state);
+    }
+    // The "Move to <device>" pill lives in the composer's activity stack, which rebuilds on its own cadence: when the lease
+    // this sync saw changes what the pill shows ("Moving to…" → gone), rebuild it now, together with the banner.
+    if (mounted && service?.isCloudSide()) {
+        const move = resolveTranscriptComposerDeviceMoveExtracted(ctx);
+        const pillKey = `${mounted.id}#${move ? `${move.busy ? 'busy' : 'idle'}:${move.label ?? ''}` : ''}`;
+        const previousPillKey = lastDeviceMovePillKeyByContext.get(ctx);
+        lastDeviceMovePillKeyByContext.set(ctx, pillKey);
+        if (previousPillKey !== undefined && previousPillKey !== pillKey) {
+            ctx.refreshComposerActivityStack();
+        }
     }
     // A conversation that left (or is leaving) this side cannot be stopped from here any more: a Stop still waiting for
     // its acknowledgement would keep the control on "Stopping…" for good, so the block is released.

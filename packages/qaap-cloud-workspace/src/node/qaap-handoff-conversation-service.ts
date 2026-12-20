@@ -957,10 +957,15 @@ export class QaapHandoffConversationService {
         const requests: QaapHandoffDeviceRequest[] = [];
         try {
             const now = this.now();
+            // Who is running is read for the whole family BEFORE anything is stopped: stopping the root cascades the Stop
+            // to its delegated helpers, so a helper read after that looks idle and would not continue on the desktop.
+            const runningIds = new Set(members.filter(member => this.isBusy(this.store.get(member.id)!)).map(member => member.id));
             for (const member of members) {
-                const running = this.isBusy(this.store.get(member.id)!);
-                if (running) {
+                const running = runningIds.has(member.id);
+                if (running && this.isBusy(this.store.get(member.id)!)) {
                     this.store.cancel(member.id);
+                }
+                if (running) {
                     await this.waitUntilIdle(member.id);
                 }
                 const fresh = this.store.get(member.id)!;

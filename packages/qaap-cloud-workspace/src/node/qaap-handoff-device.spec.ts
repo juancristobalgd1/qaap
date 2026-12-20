@@ -225,6 +225,32 @@ describe('Move to a device: the cloud side (families, pull, acknowledgement, tim
             expect(store.get('side-chat')!.handoff).to.equal(undefined);
         });
 
+        it('continues every running helper on the desktop although stopping the root cascades the Stop to them first', async () => {
+            // The real store cascades a Stop of the root to its delegated helpers (E2E 3, 20 Dec: both helpers were running a
+            // 90 s loop, had already answered once, and were read as idle after the root's Stop, so only the root continued).
+            const answered = (id: string): QaapAgentConversation['messages'] => [
+                { id: `${id}-u`, role: 'user', content: 'loop', createdAt: 1 }, { id: `${id}-a`, role: 'agent', content: 'running the loop', createdAt: 2 }];
+            bornInCloud('root', { status: 'streaming', messages: answered('root') });
+            bornInCloud('child-a', { parentConversationId: 'root', createdAt: 2, status: 'streaming', messages: answered('child-a') });
+            bornInCloud('child-b', { parentConversationId: 'root', createdAt: 3, status: 'streaming', messages: answered('child-b') });
+            for (const id of ['root', 'child-a', 'child-b']) {
+                store.activeTasks.set(id, [`task-${id}`]);
+            }
+            const original = store.cancel.bind(store);
+            store.cancel = (id: string) => {
+                const result = original(id);
+                if (id === 'root') {
+                    original('child-a');
+                    original('child-b');
+                }
+                return result;
+            };
+            const result = await service.sendToDevice(ALICE, 'root', { deviceId: DEVICE });
+            expect(result.requests.map(request => [request.conversationId, request.continuation]))
+                .to.deep.equal([['root', true], ['child-a', true], ['child-b', true]]);
+            expect(result.requests.every(request => store.get(request.conversationId)!.handoff!.pendingDevice!.continuation)).to.equal(true);
+        });
+
         it('is all or nothing: one member that cannot move stops everything, naming it, before anything changes', async () => {
             bornInCloud('root');
             bornInCloud('child-a', { parentConversationId: 'root' });

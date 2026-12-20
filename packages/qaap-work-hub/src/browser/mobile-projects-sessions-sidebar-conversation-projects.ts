@@ -42,6 +42,58 @@ export const worktreeSourceCwdOf = (
 };
 
 /**
+ * The project a conversation belongs to when it does not run in the project's own clone, for the "never list a project
+ * twice" rule. A delegated helper belongs to its parent's project, whatever its own cwd says: a helper delegated from a
+ * task that itself runs in a worktree gets that worktree as its `parallelBaseCwd` (a worktree of a worktree), and a
+ * conversation moved to a device and mirrored back is rewritten under the clone while its helpers' copies still name the
+ * parent's old worktree. A worktree source that is itself a known worktree is followed to its own source.
+ */
+export const resolveConversationProjectSources = (summaries: readonly QaapAgentConversationSummaryDTO[]): {
+    /** Project clone of the conversation when it is not its own cwd; `undefined` when it runs in the project itself. */
+    sourceOf(summary: QaapAgentConversationSummaryDTO): string | undefined;
+    /** `path` followed through known worktrees to the clone they came from (`path` itself when it is no known worktree). */
+    resolvePath(path: string | undefined): string | undefined;
+} => {
+    const byId = new Map(summaries.map(summary => [summary.id, summary]));
+    const directSources = new Map<string, string>();
+    for (const summary of summaries) {
+        const source = conversationWorktreeSourceCwd(summary);
+        if (summary.cwd && source) {
+            directSources.set(uriKey(FileUri.create(summary.cwd))!, source);
+        }
+    }
+    const resolvePath = (path: string | undefined): string | undefined => {
+        const visited = new Set<string>();
+        let current = path;
+        while (current) {
+            const key = uriKey(FileUri.create(current))!;
+            const next = directSources.get(key);
+            if (!next || visited.has(key)) {
+                break;
+            }
+            visited.add(key);
+            current = next;
+        }
+        return current;
+    };
+    const projectCwdOf = (summary: QaapAgentConversationSummaryDTO, visited: Set<string>): string | undefined => {
+        const parent = summary.parentConversationId ? byId.get(summary.parentConversationId) : undefined;
+        if (parent && !visited.has(parent.id)) {
+            visited.add(summary.id);
+            return projectCwdOf(parent, visited);
+        }
+        return resolvePath(conversationWorktreeSourceCwd(summary) ?? summary.cwd);
+    };
+    return {
+        resolvePath,
+        sourceOf: summary => {
+            const project = projectCwdOf(summary, new Set());
+            return project && summary.cwd && uriKey(FileUri.create(project)) !== uriKey(FileUri.create(summary.cwd)) ? project : undefined;
+        },
+    };
+};
+
+/**
  * Add a synthetic project for every conversation cwd that no catalog project covers, so authenticated
  * history stays reachable before the repository catalog loads. Worktree conversations (cwd is a hash
  * directory under the worktrees root, `parallelBaseCwd` is the source repo) are named
@@ -102,10 +154,12 @@ export const mergeConversationCwdProjects = (
         return key ? labelsByUri.get(key) : undefined;
     };
 
-    // Task worktrees (`parallelBaseCwd`) and linked worktrees the IDE made (`linkedWorktreeSourceCwd`) alike.
+    // Task worktrees (`parallelBaseCwd`) and linked worktrees the IDE made (`linkedWorktreeSourceCwd`) alike, resolved to
+    // the project they belong to (see resolveConversationProjectSources).
+    const projectSources = resolveConversationProjectSources(summaries);
     const worktreeSources = new Map<string, string>();
     for (const summary of summaries) {
-        const source = conversationWorktreeSourceCwd(summary);
+        const source = projectSources.sourceOf(summary);
         if (summary.cwd && source) {
             worktreeSources.set(uriKey(FileUri.create(summary.cwd))!, source);
         }
@@ -127,7 +181,7 @@ export const mergeConversationCwdProjects = (
             return [project];
         }
         const key = uriKey(project.uri);
-        const worktreeSourceCwd = key ? worktreeSources.get(key) : undefined;
+        const worktreeSourceCwd = key ? worktreeSources.get(key) ?? projectSources.resolvePath(project.worktreeSourceCwd) : undefined;
         if (sourceHasCard(worktreeSourceCwd)) {
             return [];
         }
@@ -162,7 +216,7 @@ export const mergeConversationCwdProjects = (
     }
     const seen = new Set(merged.map(project => uriKey(project.uri)).filter((key): key is string => !!key));
     for (const summary of summaries) {
-        const sourceCwd = conversationWorktreeSourceCwd(summary);
+        const sourceCwd = projectSources.sourceOf(summary);
         if (!summary.cwd || summary.archived || inRemovedProject(summary.cwd) || inRemovedProject(sourceCwd)) {
             continue;
         }
@@ -192,7 +246,7 @@ export const mergeConversationCwdProjects = (
         if (!project.id.startsWith('ws:') || !isWorktreeCard(project)) {
             return true;
         }
-        const source = project.worktreeSourceCwd ?? worktreeSources.get(uriKey(project.uri) ?? '');
+        const source = worktreeSources.get(uriKey(project.uri) ?? '') ?? projectSources.resolvePath(project.worktreeSourceCwd);
         return !source || !(finalSourceKeys.has(uriKey(FileUri.create(source))!) || coveredByCatalog(source));
     });
 };
