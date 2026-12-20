@@ -153,6 +153,22 @@
       #000 calc(100% - 64px), transparent);
 }
 
+/* Keep the bottom-pinned Settled bar crisp and fully opaque when active sessions overflow above it. */
+.theia-mobile-work-hub-sessions-sidebar-scroll.theia-mod-more-below:has(.qaap-sidebar-settled-section:not(.theia-mod-expanded)) {
+  --qaap-sidebar-fade: linear-gradient(to bottom,
+      #000 calc(100% - 96px), transparent calc(100% - 46px),
+      #000 calc(100% - 46px), #000 100%);
+}
+
+.theia-mobile-work-hub-sessions-sidebar-scroll.theia-mod-more-above.theia-mod-more-below:has(.qaap-sidebar-settled-section:not(.theia-mod-expanded)) {
+  --qaap-sidebar-fade: linear-gradient(to bottom,
+      #000 0, #000 var(--qaap-sidebar-fade-top-start, 0px),
+      transparent var(--qaap-sidebar-fade-top-start, 0px),
+      #000 calc(var(--qaap-sidebar-fade-top-start, 0px) + 40px),
+      #000 calc(100% - 96px), transparent calc(100% - 46px),
+      #000 calc(100% - 46px), #000 100%);
+}
+
 .theia-mobile-work-hub-sessions-sidebar-resize-handle {
   display: none;
 }
