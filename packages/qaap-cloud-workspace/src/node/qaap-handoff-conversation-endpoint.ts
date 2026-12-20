@@ -40,7 +40,7 @@ import { QaapHandoffConversationService, type QaapHandoffCaller } from './qaap-h
 import { QaapHandoffDeviceBroker } from './qaap-handoff-device-broker';
 import { QaapHandoffLinkStore } from '@theia/qaap-shared-core/lib/node/qaap-handoff-link-store';
 
-type QaapHandoffRoute = 'import' | 'export' | 'lease' | 'heartbeat' | 'mirror' | 'activate' | 'deviceRequests' | 'sendToDevice' | 'pull' | 'deviceAck';
+type QaapHandoffRoute = 'import' | 'export' | 'lease' | 'heartbeat' | 'mirror' | 'activate' | 'deviceRequests' | 'sendToDevice' | 'pull' | 'deviceAck' | 'deviceClaim';
 
 /** Set by the control plane (never copied from a request) on what it forwards for a linked desktop: which device asks. */
 const DEVICE_HEADER = 'x-qaap-handoff-device-id';
@@ -144,6 +144,7 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
         app.post(`${QAAP_HANDOFF_CONVERSATIONS_PATH}/:id/send-to-device`, (req, res) => this.handle(req, res, 'sendToDevice'));
         app.post(`${QAAP_HANDOFF_CONVERSATIONS_PATH}/:id/pull`, (req, res) => this.handle(req, res, 'pull'));
         app.post(`${QAAP_HANDOFF_CONVERSATIONS_PATH}/:id/device-ack`, (req, res) => this.handle(req, res, 'deviceAck'));
+        app.post(`${QAAP_HANDOFF_CONVERSATIONS_PATH}/:id/device-claim`, (req, res) => this.handle(req, res, 'deviceClaim'));
     }
 
     /** The backend is shutting down: the sweeps stop with it. */
@@ -233,7 +234,7 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
 
     protected async serve(req: Request, res: Response, route: QaapHandoffRoute, caller: QaapHandoffCaller, deviceId?: string): Promise<void> {
         const id = req.params.id ?? '';
-        if ((route === 'export' || route === 'heartbeat' || route === 'activate' || route === 'pull' || route === 'deviceAck' || route === 'sendToDevice')
+        if ((route === 'export' || route === 'heartbeat' || route === 'activate' || route === 'pull' || route === 'deviceAck' || route === 'deviceClaim' || route === 'sendToDevice')
             && !req.is('application/json')) {
             res.status(415).json({ error: 'bad_request', message: nls.localize('theia/qaap/handoff/jsonOnly', 'Send this request as JSON.') });
             return;
@@ -285,7 +286,7 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
                 throw new QaapHandoffError('bad_request', nls.localize('theia/qaap/handoff/badContentType', 'Unexpected request format.'));
             }
             const frame = decodeQaapHandoffFrame(await readQaapHandoffBody(req));
-            const result = await this.service.importConversation(caller, frame.header, frame.bundle);
+            const result = await this.service.importConversation(caller, frame.header, frame.bundle, deviceId);
             res.status(result.replayed ? 200 : 201).json(result);
             return;
         }
@@ -294,7 +295,7 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
                 throw new QaapHandoffError('bad_request', nls.localize('theia/qaap/handoff/badContentType', 'Unexpected request format.'));
             }
             const frame = decodeQaapHandoffFrame(await readQaapHandoffBody(req));
-            const result = await this.service.mirrorConversation(caller, frame.header, frame.bundle);
+            const result = await this.service.mirrorConversation(caller, frame.header, frame.bundle, deviceId);
             res.status(result.replayed ? 200 : 201).json(result);
             return;
         }
@@ -312,6 +313,10 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
             res.end(body);
             return;
         }
+        if (route === 'deviceClaim') {
+            res.json(this.service.claimDeviceRequest(caller, id, await this.readJsonBody(req), deviceId));
+            return;
+        }
         if (route === 'deviceAck') {
             res.json(this.service.deviceAck(caller, id, await this.readJsonBody(req), deviceId));
             return;
@@ -322,7 +327,7 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
             return;
         }
         if (route === 'export') {
-            const frame = await this.service.exportConversation(caller, id, await this.readJsonBody(req));
+            const frame = await this.service.exportConversation(caller, id, await this.readJsonBody(req), deviceId);
             const body = encodeQaapHandoffFrame(frame.header, frame.bundle);
             res.status(200).setHeader('Content-Type', QAAP_HANDOFF_FRAMING_CONTENT_TYPE);
             res.setHeader('Content-Length', String(body.length));

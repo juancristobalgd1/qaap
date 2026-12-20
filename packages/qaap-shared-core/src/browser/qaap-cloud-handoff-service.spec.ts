@@ -917,6 +917,11 @@ describe('QaapCloudHandoffService', () => {
             expect(waiting.others).to.deep.equal([]);
         });
 
+        it('shows a pulled copy that the cloud has not confirmed as read-only in transit on the desktop', () => {
+            expect(resolveQaapCloudHandoffUiState({ state: 'local', arriving: { requestId: 'r1', since: 1 } }, undefined)).to.deep.equal({ phase: 'returning', inFlight: true });
+            expect(resolveQaapCloudHandoffUiState({ state: 'local' }, undefined)).to.deep.equal({ phase: 'local', inFlight: false });
+        });
+
         it('shows a conversation waiting for its computer as read-only in transit on the web', () => {
             expect(resolveQaapCloudWebHandoffUiState({ state: 'cloud', pendingDevice: { deviceId: mac.id, requestedAt: 1 } })).to.deep.equal({ phase: 'returning', inFlight: true });
             expect(resolveQaapCloudWebHandoffUiState({ state: 'cloud' })).to.equal(undefined);

@@ -16,6 +16,7 @@ import {
     QAAP_HANDOFF_DEVICE_REQUESTS_PATH,
     QAAP_HANDOFF_MIRROR_PATH,
     qaapHandoffDeviceAckPath,
+    qaapHandoffDeviceClaimPath,
     qaapHandoffPullPath,
     qaapHandoffSendToDevicePath,
     qaapHandoffActivatePath,
@@ -250,6 +251,8 @@ describe('handoff transfer routes', () => {
         expect(allowed('POST', '/qaap/api/handoff/conversations/conv-1/heartbeat')).to.equal(true);
         expect(allowed('POST', QAAP_HANDOFF_MIRROR_PATH)).to.equal(true);
         expect(allowed('POST', qaapHandoffActivatePath('conv-1'))).to.equal(true);
+        expect(allowed('POST', qaapHandoffDeviceClaimPath('conv-1'))).to.equal(true);
+        expect(allowed('GET', qaapHandoffDeviceClaimPath('conv-1'))).to.equal(false);
         expect(allowed('GET', QAAP_HANDOFF_MIRROR_PATH)).to.equal(false);
         expect(allowed('GET', qaapHandoffActivatePath('conv-1'))).to.equal(false);
         expect(allowed('POST', `${qaapHandoffActivatePath('conv-1')}/extra`)).to.equal(false);
@@ -571,6 +574,10 @@ describe('QaapHandoffConversationEndpoint (move to a device, control plane)', ()
             expect(pull.status).to.equal(200);
             expect(hits.map(hit => `${hit.method} ${hit.url}`)).to.deep.equal([`POST ${qaapHandoffDeviceAckPath('c1')}`, `POST ${qaapHandoffPullPath('c1')}`]);
             expect(hits.map(hit => hit.headers['x-qaap-handoff-device-id'])).to.deep.equal(['device-aaaa-1111', 'device-aaaa-1111']);
+            const claim = await fetch(`${url}${qaapHandoffDeviceClaimPath('c1')}`, { method: 'POST', headers: { ...LINK, 'content-type': 'application/json' }, body: JSON.stringify({ requestId: 'req-1' }) });
+            expect(claim.status).to.equal(200);
+            expect(hits.at(-1)!.url).to.equal(qaapHandoffDeviceClaimPath('c1'));
+            expect(hits.at(-1)!.headers['x-qaap-handoff-device-id']).to.equal('device-aaaa-1111');
             const noToken = await fetch(`${url}${qaapHandoffPullPath('c1')}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
             expect(noToken.status).to.equal(401);
         });

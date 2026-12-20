@@ -291,6 +291,8 @@ describe('QaapHandoffLinkStore (desktop link device flow)', function (): void {
             expect(guard.resolveHandoffLinkToken(request(token, '/qaap/api/handoff/device-requests?wait=25'))?.login).to.equal('alice');
             expect(guard.resolveHandoffLinkToken(request(token, '/qaap/api/handoff/conversations/conv-1/pull', 'POST'))?.login).to.equal('alice');
             expect(guard.resolveHandoffLinkToken(request(token, '/qaap/api/handoff/conversations/conv-1/device-ack', 'POST'))?.login).to.equal('alice');
+            expect(guard.resolveHandoffLinkToken(request(token, '/qaap/api/handoff/conversations/conv-1/device-claim', 'POST'))?.login).to.equal('alice');
+            expect(guard.resolveHandoffLinkToken(request(token, '/qaap/api/handoff/conversations/conv-1/device-claim', 'GET'))).to.equal(undefined);
             expect(guard.resolveHandoffLinkToken(request(token, '/qaap/api/handoff/device-requests', 'POST'))).to.equal(undefined);
             // Sending a conversation to a device is the owner's browser's act, never a desktop's.
             expect(guard.resolveHandoffLinkToken(request(token, '/qaap/api/handoff/conversations/conv-1/send-to-device', 'POST'))).to.equal(undefined);

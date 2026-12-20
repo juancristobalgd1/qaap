@@ -37,12 +37,18 @@ export interface QaapCloudHandoffLeaseView {
     readonly movedToDevice?: NonNullable<QaapConversationHandoffState['movedToDevice']>;
     /** Desktop copy: it arrived from the cloud at the user's request. */
     readonly movedHereAt?: number;
+    /** Desktop copy: pulled from the cloud, waiting for the cloud's confirmation (read-only). */
+    readonly arriving?: { readonly requestId: string; readonly since: number };
 }
 
 export function resolveQaapCloudHandoffUiState(handoff: QaapCloudHandoffLeaseView | undefined,
     inFlight: 'moving' | 'returning' | undefined): QaapCloudHandoffUiState {
     if (inFlight) {
         return { phase: inFlight, inFlight: true };
+    }
+    if (handoff?.arriving) {
+        // Arriving from the cloud: read-only until the cloud confirms.
+        return { phase: 'returning', inFlight: true };
     }
     return { phase: handoff?.state ?? 'local', inFlight: false, ...(handoff?.auto ? { auto: handoff.auto } : {}) };
 }

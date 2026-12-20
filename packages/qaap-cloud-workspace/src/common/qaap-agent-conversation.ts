@@ -532,7 +532,7 @@ export interface QaapAgentConversationSummary {
      */
     readonly secretRequestPending?: boolean;
     /** Desktop ↔ cloud handoff lease, see {@link QaapAgentConversation.handoff}. */
-    readonly handoff?: Pick<QaapConversationHandoffState, 'state' | 'epoch' | 'lastSyncAt' | 'auto' | 'mirrorAt' | 'pendingDevice' | 'deviceFailure' | 'movedToDevice' | 'movedHereAt'>;
+    readonly handoff?: Pick<QaapConversationHandoffState, 'state' | 'epoch' | 'lastSyncAt' | 'auto' | 'mirrorAt' | 'pendingDevice' | 'deviceFailure' | 'movedToDevice' | 'movedHereAt' | 'arriving'>;
     readonly agentId: string;
     readonly title: string;
     readonly status: QaapAgentConversationStatus;
@@ -1118,7 +1118,8 @@ export function toConversationSummary(conv: QaapAgentConversation): QaapAgentCon
             ...(conv.handoff.pendingDevice ? { pendingDevice: conv.handoff.pendingDevice } : {}),
             ...(conv.handoff.deviceFailure ? { deviceFailure: conv.handoff.deviceFailure } : {}),
             ...(conv.handoff.movedToDevice ? { movedToDevice: conv.handoff.movedToDevice } : {}),
-            ...(conv.handoff.movedHereAt ? { movedHereAt: conv.handoff.movedHereAt } : {}) } } : {}),
+            ...(conv.handoff.movedHereAt ? { movedHereAt: conv.handoff.movedHereAt } : {}),
+            ...(conv.handoff.arriving ? { arriving: conv.handoff.arriving } : {}) } } : {}),
         ...(conv.promptSuggestion ? promptSuggestionSummaryField({ ...conv, status }) : {}),
         contextCompaction: conv.contextCompaction,
         pendingUserMessageCount: conv.pendingUserMessages?.length || undefined,

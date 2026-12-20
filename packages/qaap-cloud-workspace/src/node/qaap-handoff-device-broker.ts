@@ -45,6 +45,7 @@ export class QaapHandoffDeviceBroker {
 
     /** Queues requests for a device and wakes its waiting poll. */
     enqueue(login: string, deviceId: string, requests: readonly QaapHandoffDeviceRequest[]): void {
+        this.purgeExpired();
         const key = this.key(login, deviceId);
         const queued = [...this.fresh(this.queues.get(key)), ...requests];
         this.queues.set(key, queued);
@@ -76,6 +77,18 @@ export class QaapHandoffDeviceBroker {
         });
     }
 
+    /** Drops what nobody collected in time, in every mailbox (a device that never polls again would keep it forever). */
+    protected purgeExpired(): void {
+        for (const [key, queued] of [...this.queues.entries()]) {
+            const fresh = this.fresh(queued);
+            if (fresh.length === 0) {
+                this.queues.delete(key);
+            } else if (fresh.length !== queued.length) {
+                this.queues.set(key, fresh);
+            }
+        }
+    }
+
     /** Drops the queue and the waiting poll of a device (it was unlinked). */
     forget(login: string, deviceId: string): void {
         const key = this.key(login, deviceId);
@@ -83,6 +96,20 @@ export class QaapHandoffDeviceBroker {
         const waiter = this.waiters.get(key);
         if (waiter) {
             this.finish(key, waiter, true);
+        }
+    }
+
+    /** Drops the queues and the waiting polls of every device of a login (all of them were unlinked). */
+    forgetAll(login: string): void {
+        const prefix = `${login.toLowerCase()}\u0000`;
+        for (const key of new Set([...this.queues.keys(), ...this.waiters.keys()])) {
+            if (key.startsWith(prefix)) {
+                this.queues.delete(key);
+                const waiter = this.waiters.get(key);
+                if (waiter) {
+                    this.finish(key, waiter, true);
+                }
+            }
         }
     }
 

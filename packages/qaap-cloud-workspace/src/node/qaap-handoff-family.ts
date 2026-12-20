@@ -16,8 +16,15 @@ export interface QaapFamilyNode {
 
 /** Longest parent chain followed (a cycle or a runaway chain stops here). */
 const MAX_FAMILY_DEPTH = 32;
-/** Largest family that moves as one. */
+/** Largest family that moves as one. A bigger one is refused, never cut down to a subset. */
 export const QAAP_HANDOFF_MAX_FAMILY_SIZE = 24;
+/** Safety bound of the walk itself (a runaway tree); {@link QAAP_HANDOFF_MAX_FAMILY_SIZE} is what a move accepts. */
+const FAMILY_WALK_LIMIT = 500;
+
+/** True when a family is too big to move as one (it is refused as a whole, so nothing moves as a silent subset). */
+export function isQaapFamilyTooLarge(ids: readonly string[]): boolean {
+    return ids.length > QAAP_HANDOFF_MAX_FAMILY_SIZE;
+}
 
 /** The root of the family `id` belongs to: follows `parentConversationId` while the parent exists. */
 export function qaapFamilyRootId(get: (id: string) => QaapFamilyNode | undefined, id: string): string {
@@ -52,7 +59,7 @@ export function collectQaapFamilyIds(all: Iterable<QaapFamilyNode>, id: string):
     const root = qaapFamilyRootId(known => nodes.get(known), id);
     const ids = [root];
     const seen = new Set<string>(ids);
-    for (let index = 0; index < ids.length && ids.length <= QAAP_HANDOFF_MAX_FAMILY_SIZE; index++) {
+    for (let index = 0; index < ids.length && ids.length <= FAMILY_WALK_LIMIT; index++) {
         const next = [...(children.get(ids[index]) ?? [])].sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0));
         for (const child of next) {
             if (!seen.has(child.id)) {

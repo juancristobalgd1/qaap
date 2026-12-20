@@ -66,7 +66,7 @@ import { QaapConversationWorktreeService } from './qaap-conversation-worktree';
 import { tenantSnapshotFileOps } from './qaap-agent-conversation-store-snapshot-file-ops';
 import { resolveQaapHandoffSide } from './qaap-handoff-conversation-guard';
 import { QaapWebPushService } from './qaap-web-push-service';
-import { collectQaapFamilyIds } from './qaap-handoff-family';
+import { collectQaapFamilyIds, isQaapFamilyTooLarge, QAAP_HANDOFF_MAX_FAMILY_SIZE } from './qaap-handoff-family';
 
 /**
  * Fields a moved message may never bring: they point at the other side's processes. `attachments` are refs into the
@@ -263,7 +263,7 @@ export class QaapHandoffConversationService {
     // Import
     // -----------------------------------------------------------------------------------------------------------
 
-    async importConversation(caller: QaapHandoffCaller, rawHeader: unknown, bundle: Buffer): Promise<QaapHandoffImportResponse> {
+    async importConversation(caller: QaapHandoffCaller, rawHeader: unknown, bundle: Buffer, deviceId?: string): Promise<QaapHandoffImportResponse> {
         const header = (rawHeader ?? {}) as Record<string, unknown>;
         const clientRequestId = typeof header.clientRequestId === 'string' && CLIENT_REQUEST_ID_PATTERN.test(header.clientRequestId)
             ? header.clientRequestId : undefined;
@@ -304,6 +304,7 @@ export class QaapHandoffConversationService {
             const conversation = this.buildImportedConversation({
                 doc, login, repoRoot, worktreePath: worktree.worktreePath, branch: worktree.branch, manifest, epoch, clientRequestId,
                 localPath: typeof header.localPath === 'string' ? header.localPath.slice(0, 1024) : undefined,
+                originDeviceId: deviceId,
             });
             this.store.upsertHandoffConversation(conversation);
             this.auth.logSecurityEvent('handoff_imported', { userLogin: login, conversationId: doc.id, epoch, bytes: bundle.length });
@@ -452,6 +453,8 @@ export class QaapHandoffConversationService {
         readonly epoch: number;
         readonly clientRequestId: string;
         readonly localPath?: string;
+        /** The linked desktop that sent it (moving it to ANOTHER desktop is a pull, not a return). */
+        readonly originDeviceId?: string;
         /** A mirror: the desktop keeps the lease, so the copy is `state: 'local'`, has no worktree yet and no notice row. */
         readonly mirror?: Pick<QaapConversationHandoffState, 'armedUntil' | 'heartbeatAt' | 'disarmedAt' | 'mirrorRunning'>;
     }): QaapAgentConversation {
@@ -475,6 +478,7 @@ export class QaapHandoffConversationService {
                 clientRequestId: input.clientRequestId,
                 mirrorSha: manifest.snapshotSha,
                 mirrorAt: now,
+                ...(input.originDeviceId ? { originDeviceId: input.originDeviceId } : {}),
                 ...(input.mirror.armedUntil ? { armedUntil: input.mirror.armedUntil } : {}),
                 ...(input.mirror.heartbeatAt ? { heartbeatAt: input.mirror.heartbeatAt } : {}),
                 ...(input.mirror.disarmedAt ? { disarmedAt: input.mirror.disarmedAt } : {}),
@@ -488,6 +492,7 @@ export class QaapHandoffConversationService {
                 lastSyncAt: now,
                 clientRequestId: input.clientRequestId,
                 importedMessageCount: withNotice.length,
+                ...(input.originDeviceId ? { originDeviceId: input.originDeviceId } : {}),
             };
         const where = input.localPath ? ` at ${input.localPath}` : '';
         const secretsNote = manifest.excluded.length ? `; secret files such as ${manifest.excluded.slice(0, 3).join(', ')} were not copied` : '';
@@ -529,7 +534,7 @@ export class QaapHandoffConversationService {
      * it is promoted. A copy the cloud owns (or one at a newer epoch) answers `stale_epoch`. Re-mirroring replaces the
      * snapshot and keeps the armed state. Idempotent by `clientRequestId`.
      */
-    async mirrorConversation(caller: QaapHandoffCaller, rawHeader: unknown, bundle: Buffer): Promise<QaapHandoffMirrorResponse> {
+    async mirrorConversation(caller: QaapHandoffCaller, rawHeader: unknown, bundle: Buffer, deviceId?: string): Promise<QaapHandoffMirrorResponse> {
         const header = (rawHeader ?? {}) as Record<string, unknown>;
         const clientRequestId = typeof header.clientRequestId === 'string' && CLIENT_REQUEST_ID_PATTERN.test(header.clientRequestId)
             ? header.clientRequestId : undefined;
@@ -585,6 +590,7 @@ export class QaapHandoffConversationService {
             const conversation = this.buildImportedConversation({
                 doc, login, repoRoot, worktreePath: repoRoot, manifest, epoch, clientRequestId,
                 localPath: typeof header.localPath === 'string' ? header.localPath.slice(0, 1024) : undefined,
+                originDeviceId: deviceId ?? previous?.originDeviceId,
                 mirror: { armedUntil: previous?.armedUntil, heartbeatAt: previous?.heartbeatAt, disarmedAt: previous?.disarmedAt, mirrorRunning: doc.running },
             });
             const stored = this.store.upsertHandoffConversation(conversation);
@@ -859,6 +865,7 @@ export class QaapHandoffConversationService {
                 clientRequestId,
                 importedMessageCount: messages.length,
                 auto: { reason, at: now },
+                ...(handoff.originDeviceId ? { originDeviceId: handoff.originDeviceId } : {}),
             };
             const promoted = this.store.upsertHandoffConversation({
                 ...fresh,
@@ -909,6 +916,10 @@ export class QaapHandoffConversationService {
             throw new QaapHandoffError('not_found', nls.localize('theia/qaap/handoff/unknownConversation', 'Unknown conversation.'));
         }
         const ids = collectQaapFamilyIds([...this.store.conversations.values()], conversationId);
+        if (isQaapFamilyTooLarge(ids)) {
+            throw new QaapHandoffError('family_ineligible', nls.localize('theia/qaap/handoff/familyTooLarge',
+                'This task has {0} parts; at most {1} can move together, so none moved.', String(ids.length), String(QAAP_HANDOFF_MAX_FAMILY_SIZE)));
+        }
         const rootId = ids[0];
         const members = ids.map(id => this.store.get(id)!);
         for (const member of members) {
@@ -919,9 +930,11 @@ export class QaapHandoffConversationService {
             }
         }
         // Everything that can refuse refuses before anything changes.
+        const kindOf = (member: QaapAgentConversation): 'return' | 'pull' => member.handoff?.state === 'cloud' && member.handoff.baseSha
+            && (!member.handoff.originDeviceId || member.handoff.originDeviceId === deviceId) ? 'return' : 'pull';
         for (const member of members) {
-            if (member.handoff?.state === 'cloud' && member.handoff.baseSha) {
-                // It came from this desktop: it goes back through the export, which needs no remote base.
+            if (kindOf(member) === 'return') {
+                // It came from this very desktop: it goes back through the export, which needs no remote base.
                 continue;
             }
             try {
@@ -949,7 +962,7 @@ export class QaapHandoffConversationService {
                 const handoff = fresh.handoff;
                 const pendingDevice: QaapHandoffPendingDevice = {
                     deviceId, requestId: randomUUID(), requestedAt: now,
-                    kind: handoff?.state === 'cloud' && handoff.baseSha ? 'return' : 'pull',
+                    kind: kindOf(fresh),
                     continuation: running,
                     ...(handoff ? {} : { cloudBorn: true }),
                     rootConversationId: rootId,
@@ -997,7 +1010,7 @@ export class QaapHandoffConversationService {
             return {
                 header: {
                     requestId, kind: 'pull', continuation: pending.continuation, rootConversationId: pending.rootConversationId,
-                    epoch: conv.handoff.epoch, manifest, conversation: toQaapHandoffConversationDocument(conv, 'cloud'), localPath: conv.cwd,
+                    epoch: conv.handoff.epoch, manifest, conversation: toQaapHandoffConversationDocument(conv, 'cloud'),
                 },
                 bundle,
             };
@@ -1043,6 +1056,20 @@ export class QaapHandoffConversationService {
         return this.leaseOf(this.store.get(conversationId) ?? conv);
     }
 
+    /**
+     * The desktop is still working on a request (a long clone, a big snapshot): the 2 minute window of the whole family
+     * counts from now. Only for the device the request was made for.
+     */
+    claimDeviceRequest(caller: QaapHandoffCaller, conversationId: string, raw: unknown, deviceId: string | undefined): QaapHandoffLease {
+        const requestId = (raw as { requestId?: unknown } | undefined)?.requestId;
+        const conv = this.requireOwned(caller, conversationId);
+        const pending = conv.handoff.pendingDevice;
+        if (!pending || typeof requestId !== 'string' || pending.requestId !== requestId || !deviceId || pending.deviceId !== deviceId) {
+            throw new QaapHandoffError('stale_epoch', nls.localize('theia/qaap/handoff/noSuchDeviceRequest', 'This request is no longer pending.'));
+        }
+        return this.leaseOf(this.setHandoff(conversationId, { ...conv.handoff, pendingDevice: { ...pending, claimedAt: this.now() } }) ?? conv);
+    }
+
     /** Puts a conversation whose move to a device failed back as it was; the phone shows `deviceFailure` once. */
     protected restoreAfterDeviceFailure(conv: QaapAgentConversation, reason: 'timeout' | 'error'): void {
         const handoff = conv.handoff;
@@ -1065,15 +1092,31 @@ export class QaapHandoffConversationService {
      * still waiting is restored (the cancelled turn is not resumed) and flagged for the phone. Returns the ids restored.
      */
     sweepPendingDevices(now = this.now()): string[] {
-        const restored: string[] = [];
+        // A family is one unit: it waits as long as its most recently claimed member, and is restored as a whole.
+        const families = new Map<string, QaapAgentConversation[]>();
         for (const conv of [...this.store.conversations.values()]) {
             const pending = conv.handoff?.pendingDevice;
-            if (!pending || now - pending.requestedAt < QAAP_HANDOFF_DEVICE_REQUEST_TTL_MS || this.inFlight.has(conv.id)) {
+            if (pending) {
+                const key = `${pending.rootConversationId}\u0000${pending.deviceId}`;
+                const family = families.get(key);
+                if (family) {
+                    family.push(conv);
+                } else {
+                    families.set(key, [conv]);
+                }
+            }
+        }
+        const restored: string[] = [];
+        for (const members of families.values()) {
+            const deadline = Math.max(...members.map(member => member.handoff!.pendingDevice!.claimedAt ?? member.handoff!.pendingDevice!.requestedAt));
+            if (now - deadline < QAAP_HANDOFF_DEVICE_REQUEST_TTL_MS || members.some(member => this.inFlight.has(member.id))) {
                 continue;
             }
-            this.restoreAfterDeviceFailure(conv, 'timeout');
-            console.info(`[qaap-device-handoff] request ${conv.id} timed out: restored in the cloud`);
-            restored.push(conv.id);
+            for (const conv of members) {
+                this.restoreAfterDeviceFailure(conv, 'timeout');
+                console.info(`[qaap-device-handoff] request ${conv.id} timed out: restored in the cloud`);
+                restored.push(conv.id);
+            }
         }
         return restored;
     }
@@ -1082,7 +1125,7 @@ export class QaapHandoffConversationService {
     // Export, lease, heartbeat
     // -----------------------------------------------------------------------------------------------------------
 
-    async exportConversation(caller: QaapHandoffCaller, conversationId: string, raw: unknown): Promise<QaapDecodedHandoffFrame<QaapHandoffExportHeader>> {
+    async exportConversation(caller: QaapHandoffCaller, conversationId: string, raw: unknown, deviceId?: string): Promise<QaapDecodedHandoffFrame<QaapHandoffExportHeader>> {
         const body = (raw ?? {}) as Record<string, unknown>;
         const clientRequestId = typeof body.clientRequestId === 'string' && CLIENT_REQUEST_ID_PATTERN.test(body.clientRequestId) ? body.clientRequestId : undefined;
         const epoch = typeof body.epoch === 'number' && Number.isSafeInteger(body.epoch) ? body.epoch : undefined;
@@ -1092,6 +1135,10 @@ export class QaapHandoffConversationService {
         }
         const conv = this.requireOwned(caller, conversationId);
         const handoff = conv.handoff!;
+        // A conversation waiting for one desktop is exported to that desktop only, and only as a return (a pull is not one).
+        if (handoff.pendingDevice && (handoff.pendingDevice.kind !== 'return' || !deviceId || handoff.pendingDevice.deviceId !== deviceId)) {
+            throw new QaapHandoffError('stale_epoch', nls.localize('theia/qaap/handoff/noSuchDeviceRequest', 'This request is no longer pending.'));
+        }
         if (handoff.state === 'local' && handoff.exportRequestId === clientRequestId && epoch === handoff.epoch - 1) {
             return this.replayExport(conv, haveSha);
         }
@@ -1364,7 +1411,7 @@ function withoutPendingAttachments(message: QaapPendingUserMessage): QaapPending
     return rest;
 }
 
-function sanitizePending(raw: readonly unknown[]): QaapPendingUserMessage[] {
+export function sanitizePending(raw: readonly unknown[]): QaapPendingUserMessage[] {
     return raw.flatMap(item => {
         const value = (item ?? {}) as Partial<QaapPendingUserMessage>;
         return typeof value.id === 'string' && typeof value.content === 'string' && typeof value.createdAt === 'number'

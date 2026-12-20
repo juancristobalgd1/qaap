@@ -16,7 +16,7 @@ import type { QaapAgentConversation } from '../common/qaap-agent-conversation';
 import { assertQaapConversationWritableHere } from './qaap-handoff-conversation-guard';
 import { QaapHandoffConversationService, type QaapHandoffCaller } from './qaap-handoff-conversation-service';
 import { QaapHandoffDeviceBroker } from './qaap-handoff-device-broker';
-import { collectQaapFamilyIds, qaapFamilyRootId } from './qaap-handoff-family';
+import { collectQaapFamilyIds, isQaapFamilyTooLarge, qaapFamilyRootId } from './qaap-handoff-family';
 import {
     createHandoffSpecRepos,
     FakeHandoffStore,
@@ -121,6 +121,34 @@ describe('QaapHandoffDeviceBroker (the desktop\'s long poll)', () => {
         broker.enqueue('alice', DEVICE, [request('stale', T0)]);
         broker.clock = T0 + QAAP_HANDOFF_DEVICE_REQUEST_TTL_MS + 1;
         expect(await broker.take('alice', DEVICE, 0)).to.deep.equal([]);
+    });
+
+    it('purges what expired in every mailbox when something is queued, so a device that never polls again holds nothing forever', async () => {
+        class Peeking extends TestBroker {
+            get queued(): number {
+                return this.queues.size;
+            }
+        }
+        const broker = new Peeking();
+        broker.enqueue('alice', 'device-aaaa-1111', [request('old', T0)]);
+        broker.enqueue('alice', 'device-bbbb-2222', [request('older', T0)]);
+        expect(broker.queued).to.equal(2);
+        broker.clock = T0 + QAAP_HANDOFF_DEVICE_REQUEST_TTL_MS + 1;
+        broker.enqueue('bob', 'device-cccc-3333', [request('new', broker.clock)]);
+        expect(broker.queued).to.equal(1);
+        expect(await broker.take('alice', 'device-aaaa-1111', 0)).to.deep.equal([]);
+    });
+
+    it('forgets every device of a login at once', async () => {
+        const broker = new TestBroker();
+        broker.enqueue('alice', 'device-aaaa-1111', [request('c1')]);
+        broker.enqueue('alice', 'device-bbbb-2222', [request('c2')]);
+        broker.enqueue('bob', 'device-cccc-3333', [request('c3')]);
+        const waiting = broker.take('alice', 'device-dddd-4444', 25);
+        broker.forgetAll('alice');
+        expect(await waiting).to.deep.equal([]);
+        expect(await broker.take('alice', 'device-aaaa-1111', 0)).to.deep.equal([]);
+        expect((await broker.take('bob', 'device-cccc-3333', 0)).map(item => item.conversationId)).to.deep.equal(['c3']);
     });
 
     it('forgets an unlinked device\'s queue and poll', async () => {
@@ -324,17 +352,122 @@ describe('Move to a device: the cloud side (families, pull, acknowledgement, tim
                 clientRequestId: 'request-0001', epoch: 1, manifest, localPath: repos.local,
                 conversation: { id: conv.id, title: conv.title, agentId: conv.agentId, createdAt: conv.createdAt, messages: conv.messages as never },
             };
-            await service.importConversation(ALICE, header, bundle);
+            await service.importConversation(ALICE, header, bundle, DEVICE);
             const { requests } = await service.sendToDevice(ALICE, 'conv-123', { deviceId: DEVICE });
             expect(requests[0]).to.include({ kind: 'return', conversationId: 'conv-123' });
-            await expectCode(service.exportConversation(BOB, 'conv-123', { clientRequestId: 'export-0001', epoch: 1, haveSha: manifest.snapshotSha }), 'not_found');
-            const frame = await service.exportConversation(ALICE, 'conv-123', { clientRequestId: 'export-0001', epoch: 1, haveSha: manifest.snapshotSha });
+            await expectCode(service.exportConversation(BOB, 'conv-123', { clientRequestId: 'export-0001', epoch: 1, haveSha: manifest.snapshotSha }, DEVICE), 'not_found');
+            // Another desktop's token (or none) cannot take it while it waits for this one.
+            await expectCode(service.exportConversation(ALICE, 'conv-123', { clientRequestId: 'export-0002', epoch: 1, haveSha: manifest.snapshotSha }, 'device-other-2222'), 'stale_epoch');
+            await expectCode(service.exportConversation(ALICE, 'conv-123', { clientRequestId: 'export-0002', epoch: 1, haveSha: manifest.snapshotSha }), 'stale_epoch');
+            expect(store.get('conv-123')!.handoff).to.include({ state: 'cloud' });
+            const frame = await service.exportConversation(ALICE, 'conv-123', { clientRequestId: 'export-0001', epoch: 1, haveSha: manifest.snapshotSha }, DEVICE);
             expect(frame.header.lease).to.include({ state: 'local', epoch: 2 });
             const handoff = store.get('conv-123')!.handoff!;
             expect(handoff).to.not.have.property('pendingDevice');
             expect(handoff.movedToDevice).to.deep.include({ deviceId: DEVICE });
             // The desktop's OK afterwards is a harmless replay.
             expect(service.deviceAck(ALICE, 'conv-123', { requestId: requests[0].requestId, ok: true }, DEVICE)).to.include({ state: 'local', epoch: 2 });
+        });
+    });
+
+    describe('a conversation that came from one desktop, moved to another', () => {
+        async function importedFrom(deviceId: string): Promise<void> {
+            const conv = sampleConversation(repos.local, { id: 'conv-123' });
+            const { manifest, bundle } = await createQaapHandoffSnapshot(qaapLocalHandoffGit, repos.local, conv.id);
+            const header: QaapHandoffImportHeader = {
+                clientRequestId: 'request-0001', epoch: 1, manifest, localPath: repos.local,
+                conversation: { id: conv.id, title: conv.title, agentId: conv.agentId, createdAt: conv.createdAt, messages: conv.messages as never },
+            };
+            await service.importConversation(ALICE, header, bundle, deviceId);
+            // The cloud's clone of the spec has a bare-path origin; a real one points at GitHub.
+            git(repos.cloud, 'remote', 'set-url', 'origin', 'https://github.com/octo/repo.git');
+        }
+
+        it('is a pull (a snapshot of the cloud copy), not a return, for a desktop that never had it, and a return for the one it came from', async () => {
+            await importedFrom('device-bbbb-2222');
+            const toOther = await service.sendToDevice(ALICE, 'conv-123', { deviceId: DEVICE });
+            expect(toOther.requests[0]).to.include({ kind: 'pull' });
+            const frame = await service.pullConversation(ALICE, 'conv-123', { requestId: toOther.requests[0].requestId }, DEVICE);
+            expect(frame.header).to.include({ kind: 'pull', epoch: 1 });
+            expect(frame.header.localPath, 'no cloud path leaks to the desktop').to.equal(undefined);
+            // It still cannot be exported by the wrong desktop, and a pull is never an export.
+            await expectCode(service.exportConversation(ALICE, 'conv-123', { clientRequestId: 'export-0009', epoch: 1, haveSha: frame.header.manifest.snapshotSha }, DEVICE), 'stale_epoch');
+            service.deviceAck(ALICE, 'conv-123', { requestId: toOther.requests[0].requestId, ok: false }, DEVICE);
+
+            const toOrigin = await service.sendToDevice(ALICE, 'conv-123', { deviceId: 'device-bbbb-2222' });
+            expect(toOrigin.requests[0]).to.include({ kind: 'return' });
+        });
+
+        it('keeps the origin through an automatic handoff: a mirror and its promotion remember the desktop that sent it', async () => {
+            const sent = await (async () => {
+                const conv = sampleConversation(repos.local, { id: 'conv-mir' });
+                const { manifest, bundle } = await createQaapHandoffSnapshot(qaapLocalHandoffGit, repos.local, conv.id);
+                return { header: { clientRequestId: 'mirror-0001', epoch: 0, manifest, conversation: { id: conv.id, title: conv.title, agentId: conv.agentId, createdAt: conv.createdAt, messages: conv.messages as never } }, bundle };
+            })();
+            await service.mirrorConversation(ALICE, sent.header, sent.bundle, 'device-bbbb-2222');
+            expect(store.get('conv-mir')!.handoff!.originDeviceId).to.equal('device-bbbb-2222');
+            await service.activate(ALICE, 'conv-mir', { clientRequestId: 'activate-0001', epoch: 0 });
+            expect(store.get('conv-mir')!.handoff).to.include({ state: 'cloud', originDeviceId: 'device-bbbb-2222' });
+        });
+    });
+
+    describe('a task family that is too big', () => {
+        it('is refused as a whole: it never moves as a silent subset', async () => {
+            bornInCloud('root');
+            for (let index = 0; index < 24; index++) {
+                store.upsertHandoffConversation(sampleConversation(worktreeOf.get('root')!, { id: `child-${index}`, parentConversationId: 'root', createdAt: index + 1 }));
+            }
+            const ids = collectQaapFamilyIds([...store.conversations.values()], 'root');
+            expect(ids).to.have.length(25);
+            await expectCode(service.sendToDevice(ALICE, 'root', { deviceId: DEVICE }), 'family_ineligible');
+            for (const id of ids) {
+                expect(store.get(id)!.handoff, id).to.equal(undefined);
+            }
+            expect(store.cancelled).to.deep.equal([]);
+            expect(isQaapFamilyTooLarge(ids)).to.equal(true);
+            expect(isQaapFamilyTooLarge(ids.slice(0, 24))).to.equal(false);
+        });
+    });
+
+    describe('the desktop keeps the request open while it works', () => {
+        it('renews the window of the whole family from each claim, and only for the right device and request', async () => {
+            bornInCloud('root');
+            bornInCloud('child-a', { parentConversationId: 'root' });
+            const { requests } = await service.sendToDevice(ALICE, 'root', { deviceId: DEVICE });
+            const rootRequest = requests[0];
+            clock = T0 + QAAP_HANDOFF_DEVICE_REQUEST_TTL_MS - 1_000;
+            service.claimDeviceRequest(ALICE, 'root', { requestId: rootRequest.requestId }, DEVICE);
+            // The family waits as long as its most recently claimed member: nothing is restored 2 minutes after the first request.
+            clock = T0 + QAAP_HANDOFF_DEVICE_REQUEST_TTL_MS + 5_000;
+            expect(service.sweepPendingDevices(clock)).to.deep.equal([]);
+            clock = T0 + QAAP_HANDOFF_DEVICE_REQUEST_TTL_MS - 1_000 + QAAP_HANDOFF_DEVICE_REQUEST_TTL_MS;
+            expect(service.sweepPendingDevices(clock).sort()).to.deep.equal(['child-a', 'root']);
+            for (const id of ['root', 'child-a']) {
+                expect(store.get(id)!.handoff!.deviceFailure, id).to.deep.include({ reason: 'timeout' });
+            }
+        });
+
+        it('refuses a claim from another device, for another request, or from someone else', async () => {
+            bornInCloud('root');
+            const { requests } = await service.sendToDevice(ALICE, 'root', { deviceId: DEVICE });
+            const requestId = requests[0].requestId;
+            expect(() => service.claimDeviceRequest(ALICE, 'root', { requestId }, 'device-other-2222')).to.throw();
+            expect(() => service.claimDeviceRequest(ALICE, 'root', { requestId }, undefined)).to.throw();
+            expect(() => service.claimDeviceRequest(ALICE, 'root', { requestId: 'nope' }, DEVICE)).to.throw();
+            expect(() => service.claimDeviceRequest(BOB, 'root', { requestId }, DEVICE)).to.throw();
+            expect(store.get('root')!.handoff!.pendingDevice!.claimedAt).to.equal(undefined);
+        });
+
+        it('restores the family as a unit: a member that was never claimed does not get restored alone', async () => {
+            bornInCloud('root');
+            bornInCloud('child-a', { parentConversationId: 'root' });
+            const { requests } = await service.sendToDevice(ALICE, 'root', { deviceId: DEVICE });
+            clock = T0 + QAAP_HANDOFF_DEVICE_REQUEST_TTL_MS - 1;
+            service.claimDeviceRequest(ALICE, 'child-a', { requestId: requests[1].requestId }, DEVICE);
+            clock = T0 + QAAP_HANDOFF_DEVICE_REQUEST_TTL_MS + 10;
+            // The root's own window ended, the child's has not: neither is restored.
+            expect(service.sweepPendingDevices(clock)).to.deep.equal([]);
+            expect(store.get('root')!.handoff!.pendingDevice).to.not.equal(undefined);
         });
     });
 

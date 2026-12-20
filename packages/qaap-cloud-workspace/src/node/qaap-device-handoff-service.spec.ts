@@ -7,6 +7,7 @@ import { expect } from 'chai';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
+    QAAP_HANDOFF_DEVICE_REQUEST_TTL_MS,
     QAAP_HANDOFF_DEVICE_REQUESTS_PATH,
     QAAP_HANDOFF_IMPORT_PATH,
     type QaapHandoffDeviceRequest,
@@ -15,6 +16,7 @@ import { parseQaapWorkspaceRepoRoot } from '@theia/qaap-adapters/lib/common/qaap
 import { decodeQaapHandoffFrame, encodeQaapHandoffFrame } from '@theia/qaap-shared-core/lib/node/qaap-handoff-framing';
 import { QaapHandoffError } from '@theia/qaap-shared-core/lib/node/qaap-handoff-snapshot';
 import type { QaapAgentConversation } from '../common/qaap-agent-conversation';
+import { assertQaapConversationWritableHere } from './qaap-handoff-conversation-guard';
 import { QaapCloudHandoffDesktopClient } from './qaap-cloud-handoff-desktop-client';
 import type { QaapCloudHandoffTransport, QaapCloudHandoffTransportRequest, QaapCloudHandoffTransportResponse } from './qaap-cloud-handoff-transport';
 import { QaapDeviceHandoffService } from './qaap-device-handoff-service';
@@ -64,6 +66,9 @@ describe('Move to a device: the desktop side (pull, families, rollback)', functi
     let failPullFor: string | undefined;
     let failImportFor: string | undefined;
     let failExportFor: string | undefined;
+    let failAckFor: string | undefined;
+    let beforeAck: (() => void) | undefined;
+    let cloudClock: number;
     let transferred: string[];
 
     function cloudBorn(id: string, overrides: Partial<QaapAgentConversation> = {}, file?: string): QaapAgentConversation {
@@ -90,6 +95,9 @@ describe('Move to a device: the desktop side (pull, families, rollback)', functi
         failPullFor = undefined;
         failImportFor = undefined;
         failExportFor = undefined;
+        failAckFor = undefined;
+        beforeAck = undefined;
+        cloudClock = Date.now();
         const cloudRaw = new QaapHandoffConversationService() as unknown as Record<string, unknown>;
         cloudRaw.store = cloudStore;
         cloudRaw.worktrees = new FakeWorktrees(repos.root);
@@ -98,6 +106,7 @@ describe('Move to a device: the desktop side (pull, families, rollback)', functi
             logSecurityEvent: () => undefined,
         };
         cloudRaw.fetchBase = async () => undefined;
+        cloudRaw.now = () => cloudClock;
         cloud = cloudRaw as unknown as QaapHandoffConversationService;
 
         const route = async (request: QaapCloudHandoffTransportRequest): Promise<QaapCloudHandoffTransportResponse> => {
@@ -109,9 +118,9 @@ describe('Move to a device: the desktop side (pull, families, rollback)', functi
                     if ((incoming.header as { conversation: { id: string } }).conversation.id === failImportFor) {
                         throw new QaapHandoffError('bundle_invalid', 'the cloud refused it');
                     }
-                    return reply(201, await cloud.importConversation(ALICE, incoming.header, incoming.bundle));
+                    return reply(201, await cloud.importConversation(ALICE, incoming.header, incoming.bundle, DEVICE));
                 }
-                const match = /\/conversations\/([^/]+)\/(export|lease|pull|device-ack)$/.exec(request.path)!;
+                const match = /\/conversations\/([^/]+)\/(export|lease|pull|device-ack|device-claim)$/.exec(request.path)!;
                 transferred.push(`${match[2]}:${match[1]}`);
                 if (match[2] === 'lease') {
                     return reply(200, cloud.lease(ALICE, match[1]));
@@ -120,7 +129,7 @@ describe('Move to a device: the desktop side (pull, families, rollback)', functi
                     if (failExportFor === match[1]) {
                         throw new QaapHandoffError('bundle_invalid', 'the cloud could not export it');
                     }
-                    const frame = await cloud.exportConversation(ALICE, match[1], json());
+                    const frame = await cloud.exportConversation(ALICE, match[1], json(), DEVICE);
                     return { status: 200, body: encodeQaapHandoffFrame(frame.header, frame.bundle) };
                 }
                 if (match[2] === 'pull') {
@@ -130,10 +139,17 @@ describe('Move to a device: the desktop side (pull, families, rollback)', functi
                     const frame = await cloud.pullConversation(ALICE, match[1], json(), DEVICE);
                     return { status: 200, body: encodeQaapHandoffFrame(frame.header, frame.bundle) };
                 }
+                if (match[2] === 'device-claim') {
+                    return reply(200, cloud.claimDeviceRequest(ALICE, match[1], json(), DEVICE));
+                }
+                beforeAck?.();
+                if (failAckFor === match[1] && json().ok === true) {
+                    throw new QaapHandoffError('cloud_unreachable', 'the cloud did not answer');
+                }
                 return reply(200, cloud.deviceAck(ALICE, match[1], json(), DEVICE));
             } catch (error) {
                 const handoff = error as QaapHandoffError;
-                return reply(handoff.code === 'not_found' ? 404 : handoff.code === 'snapshot_failed' ? 500 : handoff.code === 'bundle_invalid' ? 422 : 409, { error: handoff.code, message: handoff.message });
+                return reply(handoff.code === 'not_found' ? 404 : handoff.code === 'snapshot_failed' ? 500 : handoff.code === 'bundle_invalid' ? 422 : handoff.code === 'cloud_unreachable' ? 502 : 409, { error: handoff.code, message: handoff.message });
             }
         };
         const transport: QaapCloudHandoffTransport = { send: async request => route(request) };
@@ -276,6 +292,176 @@ describe('Move to a device: the desktop side (pull, families, rollback)', functi
         expect(cloudStore.get('child-a')!.handoff!.deviceFailure).to.deep.include({ reason: 'error' });
     });
 
+    describe('an acknowledgement that is late or fails (nothing is writable on both sides)', () => {
+        const arrivingOf = (id: string): boolean => !!localStore.get(id)?.handoff?.arriving;
+
+        it('keeps the pulled copy read-only until the cloud confirms, then makes it writable', async () => {
+            cloudBorn('root');
+            let seenDuringAck: { arriving: boolean; writable: boolean } | undefined;
+            beforeAck = () => {
+                const conv = localStore.get('root')!;
+                let writable = true;
+                try {
+                    assertQaapConversationWritableHere(conv, 'local');
+                } catch {
+                    writable = false;
+                }
+                seenDuringAck = { arriving: arrivingOf('root'), writable };
+            };
+            await device.handleRequests(await request('root'));
+            expect(seenDuringAck).to.deep.equal({ arriving: true, writable: false });
+            expect(arrivingOf('root')).to.equal(false);
+            expect(() => assertQaapConversationWritableHere(localStore.get('root')!, 'local')).to.not.throw();
+        });
+
+        it('keeps asking the cloud to wait while it works ("still working on it"), for every member', async () => {
+            cloudBorn('root');
+            cloudBorn('child-a', { parentConversationId: 'root', createdAt: 5_000_000 });
+            await device.handleRequests(await request('root'));
+            expect(transferred.filter(item => item.startsWith('device-claim:')).sort()).to.deep.equal(['device-claim:child-a', 'device-claim:root']);
+        });
+
+        it('discards the copy when the cloud already took the request back, keeps the clone, and a new Move to device works', async () => {
+            cloudBorn('root');
+            const requests = await request('root');
+            // The cloud restored the request after its window, between the pull and the acknowledgement.
+            beforeAck = () => { cloudClock += QAAP_HANDOFF_DEVICE_REQUEST_TTL_MS + 1; cloud.sweepPendingDevices(cloudClock); beforeAck = undefined; };
+            await device.handleRequests(requests);
+            expect(localStore.get('root')).to.equal(undefined);
+            expect(fs.existsSync(path.join(reposRoot, 'users', '_dev', 'octo', 'repo', '.git'))).to.equal(true);
+            expect(fs.readdirSync(repos.root).filter(name => /^repo-wt\d+$/.test(name))).to.deep.equal([]);
+            expect(cloudStore.get('root')!.handoff!.deviceFailure).to.deep.include({ reason: 'timeout' });
+            expect(localStore.posted).to.deep.equal([]);
+            // Asking again is not refused because of the old copy.
+            await device.handleRequests(await request('root'));
+            expect(localStore.get('root')!.handoff).to.include({ state: 'local', epoch: 1 });
+            expect(client.cloneCalls).to.have.length(1);
+        });
+
+        it('treats the family as one when the cloud restored it: nothing stays here, the cloud has all of it', async () => {
+            cloudBorn('root');
+            cloudBorn('child-a', { parentConversationId: 'root', createdAt: 5_000_000 });
+            const requests = await request('root');
+            beforeAck = () => { cloudClock += QAAP_HANDOFF_DEVICE_REQUEST_TTL_MS + 1; cloud.sweepPendingDevices(cloudClock); beforeAck = undefined; };
+            await device.handleRequests(requests);
+            for (const id of ['root', 'child-a']) {
+                expect(localStore.get(id), id).to.equal(undefined);
+                expect(cloudStore.get(id)!.handoff, id).to.not.have.property('pendingDevice');
+                expect(cloudStore.get(id)!.handoff!.deviceFailure, id).to.deep.include({ reason: 'timeout' });
+            }
+        });
+
+        it('rolls back when an acknowledgement fails for the second member: the first goes back to the cloud, the second is discarded', async () => {
+            cloudBorn('root');
+            cloudBorn('child-a', { parentConversationId: 'root', createdAt: 5_000_000 });
+            const requests = await request('root');
+            failAckFor = 'child-a';
+            // The clone this computer made has a GitHub remote (the spec clones from a local bare repository).
+            beforeAck = () => {
+                git(path.join(reposRoot, 'users', '_dev', 'octo', 'repo'), 'remote', 'set-url', 'origin', 'https://github.com/octo/repo.git');
+                beforeAck = undefined;
+            };
+            await device.handleRequests(requests);
+            // Not split: nothing of the family is writable here, the confirmed member is back in the cloud.
+            expect(localStore.get('child-a')).to.equal(undefined);
+            expect(localStore.get('root')!.handoff!.state).to.equal('cloud');
+            expect(cloudStore.get('root')!.handoff).to.include({ state: 'cloud' });
+            expect(cloudStore.get('root')!.handoff).to.not.have.property('pendingDevice');
+            expect(localStore.posted).to.deep.equal([]);
+            // The member whose confirmation never arrived was told it failed: the cloud put it back and flags it for the phone.
+            expect(cloudStore.get('child-a')!.handoff).to.not.have.property('pendingDevice');
+            expect(cloudStore.get('child-a')!.handoff!.deviceFailure).to.deep.include({ reason: 'error' });
+        });
+
+        it('replaces the leftover of an earlier unconfirmed arrival instead of refusing with a conflict', async () => {
+            cloudBorn('root');
+            const first = await request('root');
+            // A crash after the pull: the copy stays, read-only, and the cloud takes the request back.
+            failAckFor = 'root';
+            await device.handleRequests(first);
+            cloudClock += QAAP_HANDOFF_DEVICE_REQUEST_TTL_MS + 1;
+            cloud.sweepPendingDevices(cloudClock);
+            localStore.upsertHandoffConversation({ ...sampleConversation(repos.local, { id: 'root' }), handoff: { state: 'local', epoch: 1, arriving: { requestId: 'req-old', since: 1 } } });
+            failAckFor = undefined;
+            await device.handleRequests(await request('root'));
+            expect(localStore.get('root')!.handoff).to.include({ state: 'local', epoch: 1 });
+            expect(localStore.get('root')!.handoff).to.not.have.property('arriving');
+        });
+
+        it('settles an arrival nobody finished with the cloud: confirmed there means writable, otherwise thrown away', async () => {
+            cloudBorn('root');
+            const [req] = await request('root');
+            // The cloud confirmed (ack ok) but this computer crashed before finishing: the copy is still marked arriving.
+            await client.pullFromCloud(req);
+            cloud.deviceAck(ALICE, 'root', { requestId: req.requestId, ok: true }, DEVICE);
+            expect(localStore.get('root')!.handoff!.arriving).to.not.equal(undefined);
+            await device.discardStaleArrivals(Date.now() + 11 * 60_000);
+            expect(localStore.get('root')!.handoff).to.not.have.property('arriving');
+            // An arrival the cloud never confirmed (and has restored) is discarded.
+            cloudBorn('other');
+            const [otherReq] = await request('other');
+            await client.pullFromCloud(otherReq);
+            cloudClock += QAAP_HANDOFF_DEVICE_REQUEST_TTL_MS + 1;
+            cloud.sweepPendingDevices(cloudClock);
+            await device.discardStaleArrivals(Date.now() + 11 * 60_000);
+            expect(localStore.get('other')).to.equal(undefined);
+            // A recent one is left alone.
+            cloudBorn('recent');
+            const [recentReq] = await request('recent');
+            await client.pullFromCloud(recentReq);
+            await device.discardStaleArrivals(Date.now());
+            expect(localStore.get('recent')).to.not.equal(undefined);
+        });
+
+        it('never discards a pulled copy somebody already wrote to or that is running', async () => {
+            cloudBorn('root');
+            const [req] = await request('root');
+            const pulled = await client.pullFromCloud(req);
+            localStore.updateHandoffConversation('root', conv => ({ ...conv, messages: [...conv.messages, { id: 'late', role: 'user', content: 'hi', createdAt: 9 }] }));
+            expect(await client.discardPulled(pulled)).to.equal(false);
+            expect(localStore.get('root')).to.not.equal(undefined);
+            localStore.updateHandoffConversation('root', conv => ({ ...conv, messages: conv.messages.slice(0, pulled.messageCount), status: 'streaming' }));
+            expect(await client.discardPulled(pulled)).to.equal(false);
+            localStore.updateHandoffConversation('root', conv => ({ ...conv, status: 'idle' }));
+            expect(await client.discardPulled(pulled)).to.equal(true);
+            expect(localStore.get('root')).to.equal(undefined);
+        });
+
+        it('copies what the cloud importer copies: queued messages, a finished compaction and the effort', async () => {
+            cloudBorn('root', {
+                effort: 'high',
+                pendingUserMessages: [{ id: 'q1', content: 'next', createdAt: 5 }],
+                contextCompaction: { status: 'complete', summary: 'short', startedAt: 1, compactedMessageCount: 1, sourceMessageCount: 2 } as never,
+            });
+            await device.handleRequests(await request('root'));
+            const local = localStore.get('root')!;
+            expect(local.effort).to.equal('high');
+            expect(local.pendingUserMessages).to.deep.equal([{ id: 'q1', content: 'next', createdAt: 5 }]);
+            expect(local.contextCompaction).to.include({ status: 'complete', summary: 'short' });
+        });
+
+        it('checks before anything moves that a returned member is still here and idle: a busy one keeps the whole family where it is', async () => {
+            localStore.upsertHandoffConversation(sampleConversation(repos.local, { id: 'conv-123' }));
+            await client.moveToCloud('conv-123');
+            cloudBorn('child-a', { parentConversationId: 'conv-123', createdAt: 5_000_000 });
+            const requests = await request('conv-123');
+            localStore.updateHandoffConversation('conv-123', conv => ({ ...conv, status: 'streaming' }));
+            await device.handleRequests(requests);
+            expect(transferred.filter(item => item.startsWith('export:') || item.startsWith('pull:'))).to.deep.equal([]);
+            expect(localStore.get('child-a')).to.equal(undefined);
+            expect(cloudStore.get('conv-123')!.handoff).to.include({ state: 'cloud' });
+            expect(cloudStore.get('child-a')!.handoff!.deviceFailure).to.deep.include({ reason: 'error' });
+        });
+
+        it('refuses a repository whose name would leave the workspace directory', async () => {
+            const resolve = (identity: string): Promise<string> => (client as unknown as { resolveLocalRepository(id: string): Promise<string> }).resolveLocalRepository(identity);
+            for (const identity of ['github:./repo', 'github:../repo', 'github:owner/..', 'github:owner/.', 'owner/repo']) {
+                await resolve(identity).then(() => expect.fail(`${identity} must be refused`), error => expect((error as QaapHandoffError).code).to.equal('not_github_remote'));
+            }
+            expect(client.cloneCalls).to.deep.equal([]);
+        });
+    });
+
     describe('task families in the manual moves', () => {
         /** A local family: the root in the repository, each child in its own worktree. */
         function localFamily(extra: Partial<Record<string, Partial<QaapAgentConversation>>> = {}): void {
@@ -302,6 +488,18 @@ describe('Move to a device: the desktop side (pull, families, rollback)', functi
             expect(cloudStore.get('child-a')!.parentConversationId).to.equal('root');
             expect(localStore.cancelled).to.deep.equal(['child-b']);
             expect(cloudStore.posted.map(post => post.id)).to.deep.equal(['child-b']);
+        });
+
+        it('refuses a family that is too big as a whole, before anything moves', async () => {
+            localStore.upsertHandoffConversation(sampleConversation(repos.local, { id: 'root', title: 'Root' }));
+            for (let index = 0; index < 24; index++) {
+                localStore.upsertHandoffConversation(sampleConversation(repos.local, { id: `big-${index}`, parentConversationId: 'root', createdAt: index + 1 }));
+            }
+            await client.moveToCloud('root').then(() => expect.fail('expected a refusal'), error => expect((error as QaapHandoffError).code).to.equal('family_ineligible'));
+            for (const conv of localStore.conversations.values()) {
+                expect(conv.handoff, conv.id).to.equal(undefined);
+            }
+            expect(cloudStore.conversations.size).to.equal(0);
         });
 
         it('is all or nothing before anything moves: the member that cannot move is named', async () => {

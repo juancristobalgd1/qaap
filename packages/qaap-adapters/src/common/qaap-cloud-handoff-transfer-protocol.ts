@@ -46,6 +46,8 @@ export const QAAP_HANDOFF_DEVICE_REQUEST_TTL_MS = 2 * 60_000;
 export const qaapHandoffSendToDevicePath = (conversationId: string): string => `${QAAP_HANDOFF_CONVERSATIONS_PATH}/${encodeURIComponent(conversationId)}/send-to-device`;
 /** `POST /:id/pull` JSON `{ requestId }` (link token) → framed {@link QaapHandoffPullHeader} + bundle: a conversation born in the cloud. */
 export const qaapHandoffPullPath = (conversationId: string): string => `${QAAP_HANDOFF_CONVERSATIONS_PATH}/${encodeURIComponent(conversationId)}/pull`;
+/** `POST /:id/device-claim` JSON `{ requestId }` (link token): "still working on it", extends the request's deadline for the family. */
+export const qaapHandoffDeviceClaimPath = (conversationId: string): string => `${QAAP_HANDOFF_CONVERSATIONS_PATH}/${encodeURIComponent(conversationId)}/device-claim`;
 /** `POST /:id/device-ack` JSON {@link QaapHandoffDeviceAckRequest} (link token) → {@link QaapHandoffLease}. */
 export const qaapHandoffDeviceAckPath = (conversationId: string): string => `${QAAP_HANDOFF_CONVERSATIONS_PATH}/${encodeURIComponent(conversationId)}/device-ack`;
 
@@ -67,6 +69,7 @@ export const QAAP_HANDOFF_TRANSFER_ROUTES: ReadonlyArray<{ readonly method: stri
     { method: 'GET', path: new RegExp(`^${QAAP_HANDOFF_DEVICE_REQUESTS_PATH}$`) },
     { method: 'POST', path: new RegExp(`^${QAAP_HANDOFF_CONVERSATIONS_PATH}/${ID_SEGMENT}/pull$`) },
     { method: 'POST', path: new RegExp(`^${QAAP_HANDOFF_CONVERSATIONS_PATH}/${ID_SEGMENT}/device-ack$`) },
+    { method: 'POST', path: new RegExp(`^${QAAP_HANDOFF_CONVERSATIONS_PATH}/${ID_SEGMENT}/device-claim$`) },
 ];
 
 /** True for a method + path (query ignored) that is one of {@link QAAP_HANDOFF_TRANSFER_ROUTES}. */
@@ -151,6 +154,8 @@ export interface QaapConversationHandoffState {
     readonly mirrorSha?: string;
     /** Cloud only: a turn was running in this conversation when the last mirror was taken (promotion continues it). */
     readonly mirrorRunning?: boolean;
+    /** Cloud only: the linked desktop this conversation came from (import or mirror); moving it to ANOTHER desktop is a pull. */
+    readonly originDeviceId?: string;
     /** Cloud only: when the last mirror landed (marks the copy as a mirror, see {@link isQaapHandoffMirror}). */
     readonly mirrorAt?: number;
     /** Cloud only: the owner is armed until then (epoch ms); past it the cloud may promote the mirror. Absent: disarmed. */
@@ -164,6 +169,11 @@ export interface QaapConversationHandoffState {
     readonly pendingDevice?: QaapHandoffPendingDevice;
     /** Cloud only: the desktop did not take the conversation in time (the phone shows it once). */
     readonly deviceFailure?: { readonly at: number; readonly deviceId: string; readonly reason: 'timeout' | 'error' };
+    /**
+     * Desktop only: the conversation was pulled from the cloud but the cloud has not confirmed it yet. It is read-only until
+     * it does (a late or failed acknowledgement must never leave it writable on both sides).
+     */
+    readonly arriving?: { readonly requestId: string; readonly since: number };
     /** Desktop only: when this conversation arrived from the cloud at the user's request (a toast says so once). */
     readonly movedHereAt?: number;
     /** Cloud only: the conversation moved to this desktop from the phone. */
@@ -185,6 +195,8 @@ export interface QaapHandoffPendingDevice {
     readonly cloudBorn?: boolean;
     /** The whole family moves together; every member carries the root's id. */
     readonly rootConversationId: string;
+    /** The desktop said it is still working on the request: the 2 minute window counts from here. */
+    readonly claimedAt?: number;
 }
 
 /** Why and when an automatic handoff happened. */
@@ -250,7 +262,7 @@ export type QaapHandoffSide = 'local' | 'cloud';
 
 /** A conversation may take new turns on this side only while it never moved or its lease says it lives here. */
 export function isQaapConversationHandoffWritableHere(handoff: QaapConversationHandoffState | undefined, side: QaapHandoffSide): boolean {
-    return !handoff || (handoff.state === side && !handoff.pendingDevice);
+    return !handoff || (handoff.state === side && !handoff.pendingDevice && !handoff.arriving);
 }
 
 export interface QaapHandoffManifest {

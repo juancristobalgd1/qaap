@@ -201,7 +201,7 @@ export interface QaapAgentConversationSummaryDTO {
     /** Pre-turn checkpoint of the last cancelled turn, published once its agent process exited. */
     readonly discardCheckpointId?: string;
     /** Desktop ↔ cloud handoff lease (`doc/qaap-cloud-handoff.md`); absent for conversations that never moved. */
-    readonly handoff?: Pick<QaapConversationHandoffState, 'state' | 'epoch' | 'lastSyncAt' | 'auto' | 'mirrorAt' | 'pendingDevice' | 'deviceFailure' | 'movedToDevice' | 'movedHereAt'>;
+    readonly handoff?: Pick<QaapConversationHandoffState, 'state' | 'epoch' | 'lastSyncAt' | 'auto' | 'mirrorAt' | 'pendingDevice' | 'deviceFailure' | 'movedToDevice' | 'movedHereAt' | 'arriving'>;
     /** The harness's predicted next prompt; present only while its turn is the latest and nothing runs. */
     readonly promptSuggestion?: QaapPromptSuggestion;
 }
@@ -767,7 +767,8 @@ export function conversationToSummary(conv: QaapAgentConversationDTO): QaapAgent
             ...(conv.handoff.pendingDevice ? { pendingDevice: conv.handoff.pendingDevice } : {}),
             ...(conv.handoff.deviceFailure ? { deviceFailure: conv.handoff.deviceFailure } : {}),
             ...(conv.handoff.movedToDevice ? { movedToDevice: conv.handoff.movedToDevice } : {}),
-            ...(conv.handoff.movedHereAt ? { movedHereAt: conv.handoff.movedHereAt } : {}) } } : {}),
+            ...(conv.handoff.movedHereAt ? { movedHereAt: conv.handoff.movedHereAt } : {}),
+            ...(conv.handoff.arriving ? { arriving: conv.handoff.arriving } : {}) } } : {}),
         ...(conv.promptSuggestion ? promptSuggestionSummaryField({ ...conv, status }) : {}),
     };
 }

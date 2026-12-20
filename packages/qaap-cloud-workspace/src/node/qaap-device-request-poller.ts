@@ -78,6 +78,8 @@ export class QaapDeviceRequestPoller implements BackendApplicationContribution {
         this.running = true;
         this.unsubscribe = this.transport.onPower?.(event => this.onPower(event));
         this.log('presence poller started');
+        // Copies of an arrival nobody confirmed (a crash) are settled with the cloud before anything new is taken.
+        void this.device.discardStaleArrivals().catch(() => undefined);
         void this.loop();
     }
 

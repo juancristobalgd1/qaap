@@ -14,6 +14,7 @@ import {
     QAAP_HANDOFF_MIRROR_PATH,
     qaapHandoffActivatePath,
     qaapHandoffDeviceAckPath,
+    qaapHandoffDeviceClaimPath,
     qaapHandoffExportPath,
     qaapHandoffHeartbeatPath,
     qaapHandoffPullPath,
@@ -36,7 +37,7 @@ import {
     type QaapLocalHandoffPreview,
     type QaapLocalHandoffResult,
 } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
-import { QAAP_SKIP_AUTH_USER_LOGIN, parseQaapWorkspaceRepoRoot, resolveQaapReposRoot, resolveRepositoryWorkspacePath } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
+import { QAAP_SKIP_AUTH_USER_LOGIN, parseQaapWorkspaceRepoRoot, resolveQaapReposRoot, resolveRepositoryWorkspacePath, resolveUserReposRoot } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
 import {
     applyQaapHandoffSnapshotIntoWorktree,
     applyQaapReturnBundleLocally,
@@ -51,16 +52,18 @@ import {
     qaapLocalHandoffGit,
     type QaapHandoffGit,
 } from '@theia/qaap-shared-core/lib/node/qaap-handoff-snapshot';
+import { QaapAgentEffort } from '@theia/qaap-shared-core/lib/common/qaap-agent-effort';
 import { decodeQaapHandoffFrame, encodeQaapHandoffFrame } from '@theia/qaap-shared-core/lib/node/qaap-handoff-framing';
 import type { QaapHandoffNoticeKind } from '@theia/qaap-shared-core/lib/common/qaap-transcript-trace-model';
 import type { QaapAgentConversation, QaapAgentMessage } from '../common/qaap-agent-conversation';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
-import { collectQaapFamilyIds } from './qaap-handoff-family';
+import { collectQaapFamilyIds, isQaapFamilyTooLarge, QAAP_HANDOFF_MAX_FAMILY_SIZE } from './qaap-handoff-family';
 import { QaapConversationWorktreeService } from './qaap-conversation-worktree';
 import { QaapCloudHandoffTransport, type QaapCloudHandoffTransportRequest, type QaapCloudHandoffTransportResponse } from './qaap-cloud-handoff-transport';
 import {
     appendHandoffNotice,
     formatQaapHandoffBackNotice,
+    sanitizePending,
     toStoredMessage,
     formatQaapHandoffMovedNotice,
     isQaapHandoffPlaceholderMessage,
@@ -81,6 +84,10 @@ export interface QaapPulledConversation {
     readonly repoRoot: string;
     readonly worktreePath: string;
     readonly branch?: string;
+    /** Messages the conversation had when it arrived: more than that means somebody wrote to it. */
+    readonly messageCount: number;
+    /** The request that brought it (the confirmation and the claims name it). */
+    readonly requestId: string;
 }
 /** What a mirror upload reports back: which snapshot and conversation state the cloud now holds. */
 export interface QaapAutoMirrorResult {
@@ -136,10 +143,19 @@ export class QaapCloudHandoffDesktopClient {
     async moveToCloud(conversationId: string,
         options: { readonly start?: { readonly message: string }; readonly omitPaths?: readonly string[]; readonly single?: boolean } = {}): Promise<QaapLocalHandoffResult> {
         const family = options.single ? [conversationId] : this.localFamily(conversationId);
+        this.assertFamilySize(family);
         if (family.length <= 1) {
             return this.moveOneToCloud(conversationId, options);
         }
         return this.moveFamilyToCloud(family, options);
+    }
+
+    /** A family that is too big is refused as a whole: it never moves as a silent subset. */
+    protected assertFamilySize(ids: readonly string[]): void {
+        if (isQaapFamilyTooLarge(ids)) {
+            throw new QaapHandoffError('family_ineligible', nls.localize('theia/qaap/handoff/familyTooLarge',
+                'This task has {0} parts; at most {1} can move together, so none moved.', String(ids.length), String(QAAP_HANDOFF_MAX_FAMILY_SIZE)));
+        }
     }
 
     /** The task family of `conversationId` on this computer, root first. */
@@ -305,7 +321,9 @@ export class QaapCloudHandoffDesktopClient {
      * back in order, and a failure half-way sends the ones already back to the cloud again (never half a family here).
      */
     async bringBack(conversationId: string, options: { readonly force?: boolean; readonly single?: boolean } = {}): Promise<QaapLocalHandoffResult> {
-        const inCloud = options.single ? [] : this.localFamily(conversationId).filter(id => {
+        const wholeFamily = options.single ? [] : this.localFamily(conversationId);
+        this.assertFamilySize(wholeFamily);
+        const inCloud = options.single ? [] : wholeFamily.filter(id => {
             const state = this.store.get(id)?.handoff?.state;
             return state === 'cloud' || state === 'returning';
         });
@@ -584,7 +602,10 @@ export class QaapCloudHandoffDesktopClient {
         return this.exclusive(request.conversationId, async () => {
             const id = request.conversationId;
             const existing = this.store.get(id);
-            if (existing) {
+            if (existing?.handoff?.arriving) {
+                // The leftover of an earlier attempt that was never confirmed: it is thrown away, not a reason to refuse.
+                await this.discardArriving(existing);
+            } else if (existing) {
                 throw new QaapHandoffError('conflict', nls.localize('theia/qaap/handoff/idTaken', 'A cloud conversation already uses this id.'));
             }
             const response = await this.sendTransfer({
@@ -612,6 +633,8 @@ export class QaapCloudHandoffDesktopClient {
             const agentId = this.store.isKnownAgentId(doc.agentId) ? doc.agentId : this.store.taskRunner.defaultAgent(login);
             const messages = doc.messages.filter(message => !isQaapHandoffPlaceholderMessage(message)).map(message => toStoredMessage(message, 'cloud'));
             const arrived = nls.localize('theia/qaap/handoff/movedHereNotice', 'Moved here from the cloud');
+            const compaction = doc.contextCompaction as QaapAgentConversation['contextCompaction'] | undefined;
+            const effort = QaapAgentEffort.parse(doc.effort);
             const conversation: QaapAgentConversation = {
                 id, cwd: worktree.worktreePath, agentId,
                 ...(doc.agentModel ? { agentModel: doc.agentModel as QaapAgentConversation['agentModel'], qaiqModel: doc.agentModel as QaapAgentConversation['agentModel'] } : {}),
@@ -626,21 +649,73 @@ export class QaapCloudHandoffDesktopClient {
                 ...(doc.toolApprovalRules ? { toolApprovalRules: doc.toolApprovalRules as QaapAgentConversation['toolApprovalRules'] } : {}),
                 ...(doc.autoApprove === false ? { autoApprove: false } : {}),
                 ...(doc.contextWindowSize ? { contextWindowSize: doc.contextWindowSize } : {}),
-                handoff: { state: 'local', epoch: header.epoch + 1, uploadedSha: manifest.snapshotSha, lastSyncAt: now, movedHereAt: now },
+                ...(effort ? { effort } : {}),
+                ...(compaction?.status === 'complete' ? { contextCompaction: compaction } : {}),
+                ...(doc.pendingUserMessages?.length ? { pendingUserMessages: sanitizePending(doc.pendingUserMessages) } : {}),
+                // Read-only until the cloud confirms: an acknowledgement that is late or fails must never leave it writable on
+                // both sides.
+                handoff: {
+                    state: 'local', epoch: header.epoch + 1, uploadedSha: manifest.snapshotSha, lastSyncAt: now, movedHereAt: now,
+                    arriving: { requestId: request.requestId, since: now },
+                },
             };
             this.store.upsertHandoffConversation(conversation);
             console.info(`[qaap-device-handoff] pulled ${id}: worktree ready, epoch=${header.epoch + 1}`);
-            return { conversationId: id, repoRoot, worktreePath: worktree.worktreePath, ...(worktree.branch ? { branch: worktree.branch } : {}) };
+            return {
+                conversationId: id, repoRoot, worktreePath: worktree.worktreePath, ...(worktree.branch ? { branch: worktree.branch } : {}),
+                messageCount: conversation.messages.length, requestId: request.requestId,
+            };
         });
     }
 
-    /** Throws the pulled conversation away again (a family member failed): its record, its worktree and its branch. */
-    async discardPulled(pulled: QaapPulledConversation): Promise<void> {
+    /**
+     * Throws a pulled conversation away again (a family member failed, or the cloud took the request back): its record, its
+     * worktree and its branch; the cloned repository stays. A conversation somebody already wrote to is kept, never deleted.
+     * Returns whether it was discarded.
+     */
+    async discardPulled(pulled: QaapPulledConversation, options: { readonly force?: boolean } = {}): Promise<boolean> {
+        const conv = this.store.get(pulled.conversationId);
+        if (!options.force && conv && (this.isBusy(conv) || conv.messages.length > pulled.messageCount)) {
+            console.warn(`[qaap-device-handoff] ${pulled.conversationId} changed since it arrived: kept, not discarded`);
+            return false;
+        }
         this.store.delete(pulled.conversationId);
         const git = this.git();
         await git(pulled.repoRoot, ['worktree', 'remove', '--force', pulled.worktreePath]).catch(() => undefined);
         if (pulled.branch) {
             await git(pulled.repoRoot, ['branch', '-D', pulled.branch]).catch(() => undefined);
+        }
+        return true;
+    }
+
+    /** The leftover of an arrival that was never confirmed (a crash, a cloud that restored it): same as {@link discardPulled}. */
+    async discardArriving(conv: QaapAgentConversation): Promise<boolean> {
+        const repoRoot = conv.parallelBaseCwd ?? conv.cwd;
+        return this.discardPulled({
+            conversationId: conv.id, repoRoot, worktreePath: conv.cwd, ...(conv.worktreeBranch ? { branch: conv.worktreeBranch } : {}),
+            messageCount: conv.messages.length, requestId: conv.handoff?.arriving?.requestId ?? '',
+        });
+    }
+
+    /** The cloud confirmed the arrival: the conversation is writable here now. */
+    finalizeArrival(conversationId: string): void {
+        this.store.updateHandoffConversation(conversationId, conv => {
+            if (!conv.handoff?.arriving) {
+                return conv;
+            }
+            const { arriving: _arriving, ...rest } = conv.handoff;
+            return { ...conv, handoff: rest };
+        });
+    }
+
+    /** "Still working on it": tells the cloud to keep the request's window open for the whole family. */
+    async claimDeviceRequest(request: QaapHandoffDeviceRequest): Promise<void> {
+        const response = await this.sendTransfer({
+            method: 'POST', path: qaapHandoffDeviceClaimPath(request.conversationId), contentType: 'application/json',
+            body: Buffer.from(JSON.stringify({ requestId: request.requestId })), timeoutMs: 20_000,
+        });
+        if (response.status !== 200) {
+            throw this.errorFrom(response);
         }
     }
 
@@ -693,7 +768,14 @@ export class QaapCloudHandoffDesktopClient {
                 return root;
             }
         }
-        const target = resolveRepositoryWorkspacePath(resolveQaapReposRoot(), this.localOwnerLogin(), owner, repo);
+        const reposRoot = resolveQaapReposRoot();
+        const target = resolveRepositoryWorkspacePath(reposRoot, this.localOwnerLogin(), owner, repo);
+        const userRoot = path.resolve(resolveUserReposRoot(reposRoot, this.localOwnerLogin()));
+        const relative = path.relative(userRoot, path.resolve(target));
+        if (!relative || relative.startsWith('..') || path.isAbsolute(relative) || relative.split(path.sep).length !== 2) {
+            // An owner or repository name that points outside the user's workspace directory is never cloned into.
+            throw new QaapHandoffError('not_github_remote', nls.localize('theia/qaap/handoff/onlyRepositoriesWithAGithub', 'Only repositories with a GitHub remote can move to the cloud.'));
+        }
         if (isRepo(target)) {
             return target;
         }
