@@ -24,7 +24,6 @@ import {
 } from '../common/qaap-work-hub-control-tower';
 import {
     collectArchivedSidebarEntries,
-    listArchivedConversations,
     openArchivedConversationsQuickPick,
     shouldShowArchivedFilterItem,
 } from './mobile-projects-sessions-sidebar-archived';
@@ -251,17 +250,19 @@ function createSessionsSidebarHistoryRetryExtracted(ctx: MobileProjectsSessionsS
 const FOCUSED_PROJECT_SETTLED_INITIAL_LIMIT = 10;
 const FOCUSED_PROJECT_SETTLED_PAGE_SIZE = 25;
 
-/** Archived/settled conversations belonging to a single focused project, most recent first. */
+/** Settled conversations belonging to a single focused project, most recent first. */
 export function collectFocusedProjectSettledConversations(
     ctx: MobileProjectsSessionsSidebarUiContext,
     project: MobileProjectEntry,
     query: string,
 ): QaapAgentConversationSummaryDTO[] {
     const indexUi = ctx.host.conversationIndexUi;
-    if (typeof indexUi?.conversationsForProjectIncludingArchived !== 'function') {
+    if (!indexUi) {
         return [];
     }
-    let settled = listArchivedConversations<QaapAgentConversationSummaryDTO>(indexUi.conversationsForProjectIncludingArchived(project));
+    let settled = [...indexUi.conversationsForProject(project)]
+        .filter(summary => indexUi.resolveConversationFlags(summary).paused)
+        .sort((a, b) => indexUi.compareConversationOrder(a, b));
     if (query) {
         settled = settled.filter(c => ctx.host.hubQueryUi.conversationMatchesQuery(c, query));
     }
@@ -443,7 +444,8 @@ export function renderWorkHubSessionsSidebarListExtracted(ctx: MobileProjectsSes
         }
         if (focusedProject) {
             const focusedHead = createSessionsSidebarProjectsHeadExtracted(ctx, false, focusedProject);
-            const allForProject = [...ctx.host.conversationIndexUi.conversationsForProject(focusedProject)];
+            const allForProject = [...ctx.host.conversationIndexUi.conversationsForProject(focusedProject)]
+                .filter(summary => !ctx.host.conversationIndexUi.resolveConversationFlags(summary).paused);
             const pinnedForProject = allForProject
                 .filter(summary => ctx.isSessionsSidebarPinnedConversation(summary))
                 .sort((a, b) => ctx.host.conversationIndexUi.compareConversationOrder(a, b));

@@ -1192,13 +1192,13 @@ describe('mobile-projects-sessions-sidebar-ui', () => {
             updatedAt: 5000,
             messageCount: 1,
         }];
-        const betaArchived = Array.from({ length: 15 }, (_, i) => ({
+        const betaSettled = Array.from({ length: 15 }, (_, i) => ({
             id: `beta-settled-${i}`,
             cwd: '/workspace/beta',
             agentId: 'codex',
             title: `Beta settled ${i}`,
             status: 'idle',
-            archived: true,
+            paused: true,
             createdAt: 1000 + i,
             updatedAt: 2000 + i,
             messageCount: 1,
@@ -1216,13 +1216,12 @@ describe('mobile-projects-sessions-sidebar-ui', () => {
                 toggleCardMenu: () => undefined,
             },
             conversationIndexUi: {
-                conversationsForProject: (p: MobileProjectEntry) => p.id === beta.id ? betaActive : [],
-                conversationsForProjectIncludingArchived: (p: MobileProjectEntry) => p.id === beta.id ? [...betaActive, ...betaArchived] : [],
+                conversationsForProject: (p: MobileProjectEntry) => p.id === beta.id ? [...betaActive, ...betaSettled] : [],
                 compareConversationOrder: (a: { updatedAt: number }, b: { updatedAt: number }) => b.updatedAt - a.updatedAt,
                 activeInfoForProject: () => undefined,
                 summaryToTaskView: (s: { id: string; title: string }) => ({ id: s.id, title: s.title, status: 'idle' }),
                 isConversationUnread: () => false,
-                resolveConversationFlags: () => ({ priority: false, paused: false }),
+                resolveConversationFlags: (s: { paused?: boolean }) => ({ priority: false, paused: !!s.paused }),
                 countRunningTasks: () => 0,
             },
             projectRowsUi: {

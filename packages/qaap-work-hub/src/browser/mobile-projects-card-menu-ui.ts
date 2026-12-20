@@ -270,20 +270,6 @@ export class MobileProjectsCardMenuUi {
             onSelect: () => { void this.host.onForkConversation(project, summary); },
         });
 
-        // A thread running in its own worktree (fork or auto-isolated): merge, keep its branch or close it.
-        if (summary.worktreeBranch && summary.parallelBaseCwd) {
-            this.appendCardMenuItem(menu, {
-                label: nls.localize('qaap/mobileProjects/landWorktree', 'Merge or close worktree'),
-                iconClass: 'codicon-git-merge',
-                disabled: summary.status === 'streaming',
-                title: nls.localize('qaap/mobileProjects/landWorktreeTitle', 'Bring this thread\'s branch {0} back into the repository.', summary.worktreeBranch),
-                onSelect: () => {
-                    this.closeCardMenu();
-                    this.host.ensureOverlayUi().parallel.openVariantChooseSheet(summary);
-                },
-            });
-        }
-
         // Desktop ↔ cloud handoff (desktop app + QAAP_CLOUD_HANDOFF only).
         const handoffItem = buildCloudHandoffMenuItem(this.host.cloudHandoff, summary, () => this.closeCardMenu());
         if (handoffItem) {
@@ -326,22 +312,15 @@ export class MobileProjectsCardMenuUi {
         });
         this.appendCardMenuItem(menu, {
             label: flags.paused
-                ? nls.localize('qaap/mobileProjects/resumeTask', 'Resume task')
-                : nls.localize('qaap/mobileProjects/pauseTask', 'Pause task'),
-            iconClass: flags.paused ? 'codicon-debug-start' : 'codicon-debug-pause',
+                ? nls.localize('qaap/mobileProjects/unsettleTask', 'Unsettle')
+                : nls.localize('qaap/mobileProjects/settleTask', 'Settle'),
+            iconClass: flags.paused ? 'codicon-arrow-up' : 'codicon-pass',
             disabled: !canFlag,
             title: flags.paused
-                ? nls.localize('qaap/mobileProjects/resumeTaskTitle', 'Move this task back to the active list.')
-                : nls.localize(
-                    'qaap/mobileProjects/pauseTaskTitle',
-                    'Stop any active turn and push this task to the bottom of the list.'
-                ),
+                ? nls.localize('qaap/mobileProjects/unsettleTaskTitle', 'Move this session back to the active list.')
+                : nls.localize('qaap/mobileProjects/settleTaskTitle', 'Move this session to Settled at the bottom of the project.'),
             onSelect: () => { void this.host.onSetConversationPaused(project, summary, !flags.paused); },
         });
-
-        if (!isTheiaChat) {
-            this.appendTaskPullRequestItems(menu, summary);
-        }
 
         if (summary.status === 'streaming') {
             const separator = document.createElement('div');
