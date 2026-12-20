@@ -165,7 +165,7 @@ export function normalizeSelectorTerms(raw: string): string {
             } else if (ch === activeQuote) {
                 activeQuote = undefined;
             }
-        } else if (ch === '"' || ch === '\'') {
+        } else if ((ch === '"' || ch === '\'') && i > 0 && trimmed[i - 1] === '=') {
             activeQuote = ch;
             insideQuotes[i] = 1;
         }
