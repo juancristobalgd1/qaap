@@ -42,6 +42,7 @@ import {
 import {
     describeMobileToolGroupMeta,
     describeMobileToolGroupVerb,
+    isMobileCommandToolGroupRow,
     mobileToolGroupStateIconClass,
     resolveMobileToolGroupState,
 } from './mobile-execution-event-fingerprint';
@@ -209,6 +210,22 @@ export function createMobileExecutionEventElement(
     return section;
 }
 
+/**
+ * Accessible name of a command row's summary, which has no visible verb: "Run: <command>, <state>". The full command
+ * (the hover title when the visible preview is shortened) is used, with its lines joined, so the whole command is read.
+ */
+export function mobileToolGroupSummaryAriaLabel(event: MobileExecutionEvent): string {
+    const metaDescription = describeMobileToolGroupMeta(event);
+    const command = (metaDescription.title ?? metaDescription.text).split('\n').join(', ');
+    return nls.localize(
+        'qaap/mobileProjects/toolGroupCommandAriaLabel',
+        '{0}: {1}, {2}',
+        describeMobileToolGroupVerb(event),
+        command,
+        mobileToolGroupStateLabel(event),
+    );
+}
+
 /** Localized accessible name of a tool group's state icon (completed, failed, running or denied). */
 export function mobileToolGroupStateLabel(
     event: Pick<MobileExecutionEvent, 'hasError' | 'hasPending'> & Partial<Pick<MobileExecutionEvent, 'deniedCount' | 'tools'>>,
@@ -250,9 +267,14 @@ export function createMobileToolGroupElement(
     icon.setAttribute('aria-hidden', 'true');
     syncActivityToolIconMotion(icon, event.hasPending && !event.hasError, event.kind);
 
-    const verb = document.createElement('span');
-    verb.className = `theia-mobile-tool-group-verb ${event.hasPending ? 'theia-mod-shimmer' : ''}`;
-    verb.textContent = describeMobileToolGroupVerb(event);
+    // A command row has no visible verb: "Run" moves into the summary's accessible name (set below).
+    const commandRow = isMobileCommandToolGroupRow(event);
+    let verb: HTMLElement | undefined;
+    if (!commandRow) {
+        verb = document.createElement('span');
+        verb.className = `theia-mobile-tool-group-verb ${event.hasPending ? 'theia-mod-shimmer' : ''}`;
+        verb.textContent = describeMobileToolGroupVerb(event);
+    }
 
     const meta = document.createElement('span');
     const metaDescription = describeMobileToolGroupMeta(event);
@@ -280,7 +302,10 @@ export function createMobileToolGroupElement(
     chevron.className = 'codicon codicon-chevron-down theia-mobile-tool-group-chevron';
     chevron.setAttribute('aria-hidden', 'true');
 
-    summary.append(icon, verb, meta, state, chevron);
+    summary.append(icon, ...(verb ? [verb] : []), meta, state, chevron);
+    if (commandRow) {
+        summary.setAttribute('aria-label', mobileToolGroupSummaryAriaLabel(event));
+    }
     details.append(summary);
 
     // Details: individual tools

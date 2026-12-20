@@ -41,6 +41,7 @@ import {
     fingerprintMobileExecutionEvents,
     describeMobileToolGroupMeta,
     describeMobileToolGroupVerb,
+    isMobileCommandToolGroupRow,
     mobileToolGroupStateIconClass,
     resolveMobileToolGroupState,
 } from './mobile-execution-event-fingerprint';
@@ -55,6 +56,7 @@ import {
     createMobileToolFileDetailSpan,
     createMobileExecutionEventElement,
     mobileToolGroupStateLabel,
+    mobileToolGroupSummaryAriaLabel,
     mobileToolStateIconClass,
     syncMobileNarrativeToggle,
 } from './mobile-execution-event-renderer';
@@ -217,6 +219,12 @@ function patchMobileExecutionEventSection(
         if (verb.textContent !== verbText) {
             verb.textContent = verbText;
         }
+    }
+
+    const summary = group.querySelector<HTMLElement>(':scope > summary.theia-mobile-tool-group-summary');
+    if (summary && isMobileCommandToolGroupRow(next)) {
+        // The command row's accessible name carries the verb, command and state, so it follows every patch.
+        summary.setAttribute('aria-label', mobileToolGroupSummaryAriaLabel(next));
     }
 
     const state = group.querySelector<HTMLElement>('.theia-mobile-tool-group-state');

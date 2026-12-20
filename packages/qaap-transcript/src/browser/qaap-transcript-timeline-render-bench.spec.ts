@@ -869,8 +869,11 @@ describe('qaap-transcript-timeline-render-bench', () => {
         const toolGroups = Array.from(row.querySelectorAll<HTMLDetailsElement>('.theia-mobile-tool-group'));
         expect(toolGroups.length).to.be.greaterThan(0);
 
-        const bashGroup = toolGroups.find(el => el.querySelector('.theia-mobile-tool-group-verb')?.textContent === 'Run');
-        expect(bashGroup?.querySelector('.theia-mobile-tool-group-verb')?.textContent).to.equal('Run');
+        // A command row has no visible verb: it is found by its accessible name ("Run: <command>, <state>").
+        const bashGroup = toolGroups.find(el => el.querySelector('.theia-mobile-tool-group-summary')?.getAttribute('aria-label')?.startsWith('Run:'));
+        expect(bashGroup).to.not.equal(undefined);
+        expect(bashGroup?.querySelector('.theia-mobile-tool-group-verb')).to.equal(null);
+        expect(bashGroup?.querySelector('.theia-mobile-tool-group-summary')?.getAttribute('aria-label')).to.contain('ls -la /workspace/repos/demo');
         expect(bashGroup?.querySelector('.theia-mobile-tool-group-meta')?.textContent).to.equal('ls -la /workspace/repos/demo');
 
         const readGroup = toolGroups.find(el => el.querySelector('.theia-mobile-tool-group-verb')?.textContent === 'Read');

@@ -79,6 +79,14 @@ export function describeMobileToolGroupVerb(event: MobileExecutionEvent): string
     return isMobileTodoPlanGroup(event) ? 'Update' : event.verb;
 }
 
+/**
+ * A shell-command group (verb "Run"). Its summary shows the command preview without the visible verb label, which
+ * wrapped letter by letter in narrow widths; the verb moves into the summary's accessible name instead.
+ */
+export function isMobileCommandToolGroupRow(event: MobileExecutionEvent): boolean {
+    return event.kind === 'run';
+}
+
 function formatMobileCountSummary(event: MobileExecutionEvent): string {
     const denied = event.deniedCount ?? 0;
     const count = event.tools.length - denied;
