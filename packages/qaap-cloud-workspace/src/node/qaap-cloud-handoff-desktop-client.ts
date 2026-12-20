@@ -6,17 +6,23 @@
 import { randomUUID } from 'crypto';
 import { inject, injectable } from '@theia/core/shared/inversify';
 import { nls } from '@theia/core/lib/common/nls';
+import * as fs from 'fs';
+import * as path from 'path';
 import {
     QAAP_HANDOFF_FRAMING_CONTENT_TYPE,
     QAAP_HANDOFF_IMPORT_PATH,
     QAAP_HANDOFF_MIRROR_PATH,
     qaapHandoffActivatePath,
+    qaapHandoffDeviceAckPath,
     qaapHandoffExportPath,
     qaapHandoffHeartbeatPath,
+    qaapHandoffPullPath,
     qaapHandoffLeasePath,
     type QaapConversationHandoffState,
     type QaapHandoffActivateResponse,
     type QaapHandoffAutoMarker,
+    type QaapHandoffDeviceRequest,
+    type QaapHandoffPullHeader,
     type QaapHandoffHeartbeatRequest,
     type QaapHandoffMirrorHeader,
     type QaapHandoffConversationDelta,
@@ -30,8 +36,12 @@ import {
     type QaapLocalHandoffPreview,
     type QaapLocalHandoffResult,
 } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
+import { QAAP_SKIP_AUTH_USER_LOGIN, parseQaapWorkspaceRepoRoot, resolveQaapReposRoot, resolveRepositoryWorkspacePath } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
 import {
+    applyQaapHandoffSnapshotIntoWorktree,
     applyQaapReturnBundleLocally,
+    parseQaapGithubRepoIdentity,
+    parseQaapHandoffManifest,
     createQaapHandoffSnapshot,
     createQaapHandoffSnapshotCommit,
     parseQaapHandoffReturnManifest,
@@ -50,6 +60,7 @@ import { QaapCloudHandoffTransport, type QaapCloudHandoffTransportRequest, type 
 import {
     appendHandoffNotice,
     formatQaapHandoffBackNotice,
+    toStoredMessage,
     formatQaapHandoffMovedNotice,
     isQaapHandoffPlaceholderMessage,
     toQaapHandoffConversationDocument,
@@ -63,6 +74,13 @@ const TRANSFER_TIMEOUT_MS = 15 * 60_000;
 const TRANSIT_SETTLE_MS = 30 * 60_000;
 /** Snapshot commits of a mirror carry this fixed date, so an unchanged tree gives the same snapshot commit every time. */
 const MIRROR_SNAPSHOT_TIME_MS = 1_000_000_000_000;
+/** A conversation born in the cloud that now exists on this computer (not yet acknowledged to the cloud). */
+export interface QaapPulledConversation {
+    readonly conversationId: string;
+    readonly repoRoot: string;
+    readonly worktreePath: string;
+    readonly branch?: string;
+}
 /** What a mirror upload reports back: which snapshot and conversation state the cloud now holds. */
 export interface QaapAutoMirrorResult {
     readonly uploaded: boolean;
@@ -421,6 +439,166 @@ export class QaapCloudHandoffDesktopClient {
                 : nls.localize('theia/qaap/handoff/autoMovedNoticeLost', 'Moved to the cloud when this computer stopped responding'));
             this.store.updateHandoffConversation(conversationId, current => ({ ...current, handoff: { ...current.handoff!, auto } }));
         });
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // Move to a device (`doc/qaap-move-to-device-handoff.md`): a conversation born in the cloud arrives here
+    // -----------------------------------------------------------------------------------------------------------
+
+    /**
+     * Takes a conversation born in the cloud: asks the cloud for its snapshot (`pull`), finds the repository on this
+     * computer (or clones it into the canonical workspace path, so it lands on the project's one card), applies the snapshot
+     * into a task worktree from the GitHub base and creates the local conversation under the same id with the lease here.
+     * The cloud is NOT told yet: the caller acknowledges once the whole family arrived.
+     */
+    async pullFromCloud(request: QaapHandoffDeviceRequest): Promise<QaapPulledConversation> {
+        return this.exclusive(request.conversationId, async () => {
+            const id = request.conversationId;
+            const existing = this.store.get(id);
+            if (existing) {
+                throw new QaapHandoffError('conflict', nls.localize('theia/qaap/handoff/idTaken', 'A cloud conversation already uses this id.'));
+            }
+            const response = await this.sendTransfer({
+                method: 'POST', path: qaapHandoffPullPath(id), contentType: 'application/json',
+                body: Buffer.from(JSON.stringify({ requestId: request.requestId })), timeoutMs: TRANSFER_TIMEOUT_MS,
+            });
+            if (response.status !== 200) {
+                throw this.errorFrom(response);
+            }
+            const frame = decodeQaapHandoffFrame<QaapHandoffPullHeader>(response.body);
+            const header = frame.header;
+            const manifest = parseQaapHandoffManifest(header.manifest);
+            const doc = header.conversation;
+            if (!doc || doc.id !== id || !Array.isArray(doc.messages) || !Number.isSafeInteger(header.epoch)) {
+                throw new QaapHandoffError('bundle_invalid', nls.localize('theia/qaap/handoff/badAnswer', 'Qaaq cloud sent an unexpected answer.'));
+            }
+            const repoRoot = await this.resolveLocalRepository(manifest.repoIdentity);
+            const login = this.localOwnerLogin();
+            const worktree = await applyQaapHandoffSnapshotIntoWorktree({
+                git: this.git(), repoRoot, bundle: frame.bundle, manifest, conversationId: id,
+                ensureBase: () => this.fetchBaseLocally(repoRoot, manifest.baseRef, id),
+                createWorktree: startSha => this.createLocalWorktree(repoRoot, login, startSha, id, header.epoch + 1),
+            });
+            const now = this.now();
+            const agentId = this.store.isKnownAgentId(doc.agentId) ? doc.agentId : this.store.taskRunner.defaultAgent(login);
+            const messages = doc.messages.filter(message => !isQaapHandoffPlaceholderMessage(message)).map(message => toStoredMessage(message, 'cloud'));
+            const arrived = nls.localize('theia/qaap/handoff/movedHereNotice', 'Moved here from the cloud');
+            const conversation: QaapAgentConversation = {
+                id, cwd: worktree.worktreePath, agentId,
+                ...(doc.agentModel ? { agentModel: doc.agentModel as QaapAgentConversation['agentModel'], qaiqModel: doc.agentModel as QaapAgentConversation['agentModel'] } : {}),
+                title: doc.title || nls.localize('theia/qaap/handoff/untitled', 'Moved conversation'),
+                status: 'idle', createdAt: doc.createdAt, updatedAt: now,
+                messages: messages.length > 0 ? appendHandoffNotice(messages, arrived, now, 'back') : messages,
+                ownerLogin: login, parallelBaseCwd: repoRoot,
+                ...(worktree.branch ? { worktreeBranch: worktree.branch } : {}),
+                ...(doc.parentConversationId ? { parentConversationId: doc.parentConversationId } : {}),
+                ...(doc.interactionModeId ? { interactionModeId: doc.interactionModeId } : {}),
+                ...(doc.approvalPolicyId ? { approvalPolicyId: doc.approvalPolicyId } : {}),
+                ...(doc.toolApprovalRules ? { toolApprovalRules: doc.toolApprovalRules as QaapAgentConversation['toolApprovalRules'] } : {}),
+                ...(doc.autoApprove === false ? { autoApprove: false } : {}),
+                ...(doc.contextWindowSize ? { contextWindowSize: doc.contextWindowSize } : {}),
+                handoff: { state: 'local', epoch: header.epoch + 1, uploadedSha: manifest.snapshotSha, lastSyncAt: now, movedHereAt: now },
+            };
+            this.store.upsertHandoffConversation(conversation);
+            console.info(`[qaap-device-handoff] pulled ${id}: worktree ready, epoch=${header.epoch + 1}`);
+            return { conversationId: id, repoRoot, worktreePath: worktree.worktreePath, ...(worktree.branch ? { branch: worktree.branch } : {}) };
+        });
+    }
+
+    /** Throws the pulled conversation away again (a family member failed): its record, its worktree and its branch. */
+    async discardPulled(pulled: QaapPulledConversation): Promise<void> {
+        this.store.delete(pulled.conversationId);
+        const git = this.git();
+        await git(pulled.repoRoot, ['worktree', 'remove', '--force', pulled.worktreePath]).catch(() => undefined);
+        if (pulled.branch) {
+            await git(pulled.repoRoot, ['branch', '-D', pulled.branch]).catch(() => undefined);
+        }
+    }
+
+    /** Tells the cloud this device took (or could not take) a request; the cloud finishes or restores the conversation. */
+    async acknowledgeDeviceRequest(request: QaapHandoffDeviceRequest, outcome: { readonly ok: boolean; readonly error?: string }): Promise<void> {
+        const response = await this.sendTransfer({
+            method: 'POST', path: qaapHandoffDeviceAckPath(request.conversationId), contentType: 'application/json',
+            body: Buffer.from(JSON.stringify({ requestId: request.requestId, ok: outcome.ok, ...(outcome.error ? { error: outcome.error.slice(0, 200) } : {}) })), timeoutMs: 30_000,
+        });
+        if (response.status !== 200) {
+            throw this.errorFrom(response);
+        }
+    }
+
+    /** The login new local conversations belong to on this computer: the one of the existing ones, else the dev bucket. */
+    protected localOwnerLogin(): string {
+        const counts = new Map<string, number>();
+        for (const conv of this.store.conversations.values()) {
+            if (conv.ownerLogin) {
+                counts.set(conv.ownerLogin, (counts.get(conv.ownerLogin) ?? 0) + 1);
+            }
+        }
+        return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? QAAP_SKIP_AUTH_USER_LOGIN;
+    }
+
+    /**
+     * The clone of `github:owner/repo` on this computer: the root of an existing project whose canonical path (or whose
+     * `origin`) is that repository, so the conversation joins that project's one card; otherwise the canonical clone path
+     * under the workspaces directory, cloned from GitHub when it does not exist yet.
+     */
+    protected async resolveLocalRepository(repoIdentity: string): Promise<string> {
+        const wanted = /^github:([^/]+)\/([^/]+)$/.exec(repoIdentity);
+        if (!wanted) {
+            throw new QaapHandoffError('not_github_remote', nls.localize('theia/qaap/handoff/onlyRepositoriesWithAGithub', 'Only repositories with a GitHub remote can move to the cloud.'));
+        }
+        const [, owner, repo] = wanted;
+        const roots = new Set<string>();
+        for (const conv of this.store.conversations.values()) {
+            roots.add(conv.parallelBaseCwd ?? conv.cwd);
+        }
+        const isRepo = (root: string): boolean => fs.existsSync(path.join(root, '.git'));
+        for (const root of roots) {
+            const clone = parseQaapWorkspaceRepoRoot(root);
+            if (clone && clone.owner.toLowerCase() === owner.toLowerCase() && clone.repo.toLowerCase() === repo.toLowerCase() && isRepo(root)) {
+                return root;
+            }
+        }
+        for (const root of roots) {
+            if (isRepo(root) && await this.originIdentity(root) === repoIdentity.toLowerCase()) {
+                return root;
+            }
+        }
+        const target = resolveRepositoryWorkspacePath(resolveQaapReposRoot(), this.localOwnerLogin(), owner, repo);
+        if (isRepo(target)) {
+            return target;
+        }
+        console.info(`[qaap-device-handoff] cloning ${repoIdentity} into the workspaces directory`);
+        await this.cloneRepository(owner, repo, target);
+        return target;
+    }
+
+    protected async originIdentity(root: string): Promise<string | undefined> {
+        const result = await this.git()(root, ['remote', 'get-url', 'origin']);
+        return result.status === 0 ? parseQaapGithubRepoIdentity(result.stdout.trim())?.toLowerCase() : undefined;
+    }
+
+    /** Clones from GitHub with this computer's own git credentials. Overridable (specs clone from a local bare repository). */
+    protected async cloneRepository(owner: string, repo: string, target: string): Promise<void> {
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        const result = await this.git()(path.dirname(target), ['clone', '--quiet', this.cloneUrl(owner, repo), target], { timeoutMs: 15 * 60_000 });
+        if (result.status !== 0) {
+            throw new QaapHandoffError('repository_unavailable', nls.localize('theia/qaap/handoff/cloneFailedHere',
+                'Could not clone {0}/{1} on this computer: {2}', owner, repo, result.stderr.trim().slice(0, 300)));
+        }
+    }
+
+    protected cloneUrl(owner: string, repo: string): string {
+        return `https://github.com/${owner}/${repo}.git`;
+    }
+
+    /** The base commit's branch from GitHub into `refs/qaap/handoff/<id>/base`, with this computer's credentials. */
+    protected async fetchBaseLocally(repoRoot: string, baseRef: string, conversationId: string): Promise<void> {
+        const result = await this.git()(repoRoot, ['fetch', '--no-tags', '--no-write-fetch-head', '--refmap=', '--', 'origin',
+            `+refs/heads/${baseRef}:${qaapHandoffRef(conversationId, 'in').replace(/\/in$/, '/base')}`], { timeoutMs: 5 * 60_000 });
+        if (result.status !== 0) {
+            throw new QaapHandoffError('no_remote_base', nls.localize('theia/qaap/handoff/baseFetchFailed', 'Could not fetch {0} from GitHub: {1}', baseRef, result.stderr.trim().slice(0, 300)));
+        }
     }
 
     /** The lease before a `moving` attempt (`undefined` for a first move). */

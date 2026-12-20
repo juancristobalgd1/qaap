@@ -162,6 +162,8 @@ export interface QaapConversationHandoffState {
     readonly pendingDevice?: QaapHandoffPendingDevice;
     /** Cloud only: the desktop did not take the conversation in time (the phone shows it once). */
     readonly deviceFailure?: { readonly at: number; readonly deviceId: string; readonly reason: 'timeout' | 'error' };
+    /** Desktop only: when this conversation arrived from the cloud at the user's request (a toast says so once). */
+    readonly movedHereAt?: number;
     /** Cloud only: the conversation moved to this desktop from the phone. */
     readonly movedToDevice?: { readonly deviceId: string; readonly at: number };
     /** Both sides: this lease moved automatically (not by a manual "Move to cloud"), and why. */

@@ -62,6 +62,8 @@ import { QaapCloudHandoffBridgeTransport, QaapCloudHandoffTransport } from './qa
 import { QaapCloudHandoffDesktopClient } from './qaap-cloud-handoff-desktop-client';
 import { QaapLocalHandoffEndpoint } from './qaap-local-handoff-endpoint';
 import { QaapAutoCloudHandoffService } from './qaap-auto-cloud-handoff-service';
+import { QaapDeviceHandoffService } from './qaap-device-handoff-service';
+import { QaapDeviceRequestPoller } from './qaap-device-request-poller';
 import { QaapAutoCloudHandoffSettingsStore } from './qaap-auto-cloud-handoff-settings-store';
 import { MCPOAuthCallbackService } from '@theia/ai-mcp/lib/node/mcp-oauth-callback-service';
 import { QaapUserMcpAgentEndpoint } from './user-mcp/qaap-user-mcp-agent-endpoint';
@@ -620,6 +622,9 @@ export default new ContainerModule((bind, _unbind, isBound, rebind, _unbindAsync
     bind(QaapCloudHandoffBridgeTransport).toSelf().inSingletonScope();
     bind(QaapCloudHandoffTransport).toService(QaapCloudHandoffBridgeTransport);
     bind(QaapCloudHandoffDesktopClient).toSelf().inSingletonScope();
+    bind(QaapDeviceHandoffService).toSelf().inSingletonScope();
+    bind(QaapDeviceRequestPoller).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapDeviceRequestPoller);
     bind(QaapAutoCloudHandoffSettingsStore).toSelf().inSingletonScope();
     bind(QaapAutoCloudHandoffService).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapAutoCloudHandoffService);

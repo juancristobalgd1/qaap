@@ -17,6 +17,7 @@ import {
 import { QaapCloudHandoffClient, type QaapCloudHandoffFetch } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-client';
 import {
     isQaapHandoffTransferRoute,
+    QAAP_HANDOFF_DEVICE_REQUESTS_PATH,
     QAAP_HANDOFF_MAX_BODY_BYTES,
     type QaapCloudHandoffBridgeRequest,
     type QaapCloudHandoffBridgeResponse,
@@ -219,7 +220,10 @@ export class QaapCloudLinkMainService implements QaapCloudLinkService {
         }
         const method = request?.method;
         const requestPath = typeof request?.path === 'string' ? request.path : '';
-        if ((method !== 'GET' && method !== 'POST') || requestPath.includes('?') || !isQaapHandoffTransferRoute(method, requestPath)) {
+        // The only query a transfer carries is the long poll's `?wait=<seconds>` (`doc/qaap-move-to-device-handoff.md`).
+        const [pathOnly, query] = requestPath.split('?', 2);
+        const queryAllowed = query === undefined || (pathOnly === QAAP_HANDOFF_DEVICE_REQUESTS_PATH && /^wait=\d{1,2}$/.test(query));
+        if ((method !== 'GET' && method !== 'POST') || !queryAllowed || !isQaapHandoffTransferRoute(method, pathOnly)) {
             return { status: 0, error: 'bad_request' };
         }
         const cloudUrl = this.cloudUrl();
