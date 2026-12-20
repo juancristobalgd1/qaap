@@ -393,6 +393,7 @@ export class QaapWorkHubChatViewWidget extends ChatViewWidget {
                 this.keybindingsPanel,
                 this.mcpFrontendService,
                 this.cloudLinkService,
+                () => this.projectsService.loadProjects(),
                 this.cloudHandoff ? { get: () => this.cloudHandoff!.getAutoSettings(), set: enabled => this.cloudHandoff!.setAutoSettings(enabled) } : undefined,
             );
             document.body.appendChild(this.preferencesSheet.node);

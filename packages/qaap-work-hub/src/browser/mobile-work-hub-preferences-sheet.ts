@@ -52,6 +52,9 @@ import { MobileWorkHubMcpServerSummary } from './mobile-work-hub-mcp-server-summ
 import { MobileWorkHubRemoteServersSection } from './mobile-work-hub-remote-servers-section';
 import { MobileWorkHubCloudLinkSection, type MobileWorkHubCloudLinkSectionOptions } from './mobile-work-hub-cloud-link-section';
 import { MobileWorkHubUserMcpSection } from './mobile-work-hub-user-mcp-section';
+import { MobileWorkHubEnvVarsSection, toMobileWorkHubEnvVarsProjects } from './mobile-work-hub-env-vars-section';
+import { QaapEnvVarsClient } from '@theia/qaap-shared-core/lib/common/qaap-environment-variables-client';
+import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import { QaapUserMcpConnectFlow } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-connect-flow';
 import { QaapUserMcpService } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-service';
 import { QaapRemoteSshClient } from '@theia/qaap-remote/lib/browser/qaap-remote-ssh-client';
@@ -90,11 +93,14 @@ const CUSTOM_SETTINGS_SECTIONS = new Set([
     'plan-usage',
     'agents',
     'mcp',
+    'environment-variables',
     'skills',
     'servers',
     'keybindings',
 ]);
 
+/** Settings → Environment variables (own section component, not an embedded widget). */
+const ENV_VARS_SECTION_ID = 'environment-variables';
 /** The section that exists only in the desktop app with the cloud handoff available (`QAAP_CLOUD_HANDOFF`). */
 export const CLOUD_DEVICES_SECTION_ID = 'cloud-devices';
 
@@ -135,6 +141,10 @@ const WORK_HUB_SETTINGS_SECTIONS: readonly WorkHubSettingsSection[] = [
         group: nls.localize('qaap/workHubSettings/groupAgents', 'Agents'),
     },
     { id: 'mcp', label: nls.localize('qaap/workHubSettings/mcp', 'MCP'), icon: 'plug', query: 'MCP' },
+    {
+        id: ENV_VARS_SECTION_ID, label: nls.localize('qaap/workHubSettings/environmentVariables', 'Environment variables'),
+        icon: 'symbol-variable', query: '',
+    },
     { id: 'skills', label: nls.localize('qaap/workHubSettings/skills', 'Skills'), icon: 'lightbulb', query: 'Skills' },
     // Only offered while the server answers for QAAP_REMOTE_SSH (see `remoteServersAvailable`).
     { id: 'servers', label: nls.localize('qaap/workHubSettings/servers', 'Servers'), icon: 'remote', query: '' },
@@ -251,6 +261,7 @@ export class MobileWorkHubPreferencesSheet {
     protected embeddedSettingsWidget: Widget | undefined;
     protected mcpServerSummary: MobileWorkHubMcpServerSummary | undefined;
     protected userMcpSection: MobileWorkHubUserMcpSection | undefined;
+    protected envVarsSection: MobileWorkHubEnvVarsSection | undefined;
     protected remoteServersSection: MobileWorkHubRemoteServersSection | undefined;
     /** `true` once the server said it serves remote SSH servers to this user (feature flag `QAAP_REMOTE_SSH`). */
     protected remoteServersAvailable = false;
@@ -352,6 +363,8 @@ export class MobileWorkHubPreferencesSheet {
         protected readonly mcpFrontendService?: MCPFrontendService,
         /** Electron main's link service (desktop only); unbound in the browser, where the card never shows. */
         protected readonly cloudLinkService?: MobileWorkHubCloudLinkSectionOptions['service'],
+        /** The Work Hub projects (Settings → Environment variables offers one entry per repository). */
+        protected readonly loadProjects?: () => Promise<readonly MobileProjectEntry[]>,
         /** The automatic-handoff opt-in of the desktop backend (`QaapCloudHandoffService`); desktop only. */
         protected readonly autoHandoffSettings?: MobileWorkHubCloudLinkSectionOptions['autoHandoff'],
     ) {
@@ -625,6 +638,8 @@ export class MobileWorkHubPreferencesSheet {
         this.mcpServerSummary = undefined;
         this.userMcpSection?.dispose();
         this.userMcpSection = undefined;
+        this.envVarsSection?.dispose();
+        this.envVarsSection = undefined;
         this.remoteServersSection?.dispose();
         this.remoteServersSection = undefined;
         this.disposeCloudLinkSection();
@@ -1034,6 +1049,9 @@ export class MobileWorkHubPreferencesSheet {
             case REMOTE_SERVERS_SECTION_ID:
                 this.renderRemoteServersSection();
                 break;
+            case ENV_VARS_SECTION_ID:
+                this.renderEnvVarsSection();
+                break;
             case 'keybindings':
                 this.renderKeybindingsSection();
                 break;
@@ -1066,6 +1084,19 @@ export class MobileWorkHubPreferencesSheet {
         await this.preferenceService?.ready;
         await this.preferencesWidget.setSearchTerm(value);
         this.scheduleLayoutSync(this.preferencesWidget);
+    }
+
+    protected renderEnvVarsSection(): void {
+        // A plain custom panel: the custom-content host around it scrolls (like General), so no touch-scroll class is needed.
+        const panel = this.createCustomPanel();
+        this.envVarsSection?.dispose();
+        this.envVarsSection = new MobileWorkHubEnvVarsSection({
+            client: new QaapEnvVarsClient(),
+            loadProjects: async () => this.loadProjects ? toMobileWorkHubEnvVarsProjects(await this.loadProjects()) : [],
+        });
+        panel.append(this.envVarsSection.node);
+        this.customContentHost.replaceChildren(panel);
+        void this.envVarsSection.show();
     }
 
     protected renderRemoteServersSection(): void {
