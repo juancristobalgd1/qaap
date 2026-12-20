@@ -16,6 +16,7 @@
 
 import { BackendApplicationContribution } from '@theia/core/lib/node';
 import { Disposable } from '@theia/core/lib/common/disposable';
+import { nls } from '@theia/core/lib/common/nls';
 import { inject, injectable, optional } from '@theia/core/shared/inversify';
 import { randomUUID } from 'crypto';
 import { AsyncLocalStorage } from 'async_hooks';
@@ -1997,16 +1998,16 @@ function sessionKey(conversationId: string, key: string): string {
 export function humanizeAgentDeviceError(command: string, raw: string): string {
     const text = raw.trim();
     if (/TEXT_INPUT_NOT_FOCUSED|No focused text input/i.test(text)) {
-        return 'Tap a text field on the device before typing.';
+        return nls.localize('qaap/devices/error/noFocusedInput', 'Tap a text field on the device before typing.');
     }
     if (/SESSION_NOT_FOUND|NO_SESSION/i.test(text)) {
-        return 'The device session expired. Reopen the device and try again.';
+        return nls.localize('qaap/devices/error/sessionExpired', 'The device session expired. Reopen the device and try again.');
     }
     if (/DEVICE_OFFLINE|NOT_BOOTED/i.test(text)) {
-        return 'The device is not responding. Try reopening it.';
+        return nls.localize('qaap/devices/error/notResponding', 'The device is not responding. Try reopening it.');
     }
     if (/cannot dismiss this keyboard|UNSUPPORTED/i.test(text)) {
-        return 'This action is not supported on the current screen.';
+        return nls.localize('qaap/devices/error/unsupported', 'This action is not supported on the current screen.');
     }
     const cleaned = text
         .replace(/\s*Log:\s*\S+/gi, '')
@@ -2015,7 +2016,7 @@ export function humanizeAgentDeviceError(command: string, raw: string): string {
         .replace(/\s+/g, ' ')
         .trim();
     if (!cleaned) {
-        return `Could not run ${command} on the device.`;
+        return nls.localize('qaap/devices/error/commandFailed', 'Could not run {0} on the device.', command);
     }
     return cleaned.length > 160 ? `${cleaned.slice(0, 157)}…` : cleaned;
 }

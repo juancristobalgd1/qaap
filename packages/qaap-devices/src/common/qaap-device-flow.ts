@@ -151,13 +151,36 @@ export function normalizeSelectorTerms(raw: string): string {
     if (trimmed.length === 0 || REF_PATTERN.test(trimmed)) {
         return trimmed;
     }
+    const insideQuotes = new Uint8Array(trimmed.length);
+    let activeQuote: '"' | '\'' | undefined;
+    let escaped = false;
+    for (let i = 0; i < trimmed.length; i++) {
+        const ch = trimmed[i];
+        if (activeQuote) {
+            insideQuotes[i] = 1;
+            if (escaped) {
+                escaped = false;
+            } else if (ch === '\\') {
+                escaped = true;
+            } else if (ch === activeQuote) {
+                activeQuote = undefined;
+            }
+        } else if (ch === '"' || ch === '\'') {
+            activeQuote = ch;
+            insideQuotes[i] = 1;
+        }
+    }
     const matches: { keyStart: number; key: string; valueStart: number }[] = [];
     KNOWN_SELECTOR_KEY_PATTERN.lastIndex = 0;
     let match: RegExpExecArray | null;
     while ((match = KNOWN_SELECTOR_KEY_PATTERN.exec(trimmed)) !== null) {
         const leadingSpace = match[0].startsWith(' ') || match[0].startsWith('\t') ? 1 : 0;
+        const keyStart = match.index + leadingSpace;
+        if (insideQuotes[keyStart]) {
+            continue;
+        }
         matches.push({
-            keyStart: match.index + leadingSpace,
+            keyStart,
             key: match[1],
             valueStart: match.index + match[0].length
         });

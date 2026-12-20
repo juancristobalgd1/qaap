@@ -254,7 +254,9 @@ export function bindSessionsSidebarInteractionGuardExtracted(ctx: MobileProjects
 export function buildSessionsSidebarStructureFingerprintExtracted(ctx: MobileProjectsSessionsSidebarUiContext): string {
     const projects = [...ctx.host.projects].sort((a, b) => ctx.compareSessionsSidebarProjectOrder(a, b));
     const query = ctx.host.query.trim().toLowerCase();
-    const focusedProject = ctx.focusedProjectId ? projects.find(p => p.id === ctx.focusedProjectId) : undefined;
+    const focusedProject = typeof ctx.resolveFocusedSessionsSidebarProject === 'function'
+        ? ctx.resolveFocusedSessionsSidebarProject(projects)
+        : (ctx.focusedProjectId ? projects.find(p => p.id === ctx.focusedProjectId) : undefined);
     const pinnedGroups = focusedProject ? [] : ctx.collectSessionsSidebarPinnedGroups(projects, query);
     const visibleProjectGroupIds: string[] = [];
     const targetProjects = focusedProject ? [focusedProject] : projects;
@@ -420,7 +422,9 @@ export function buildSidebarRowFingerprintExtracted(
 export function collectSessionsSidebarConversationEntriesExtracted(ctx: MobileProjectsSessionsSidebarUiContext): SessionsSidebarConversationEntry[] {
     const projects = [...ctx.host.projects].sort((a, b) => ctx.compareSessionsSidebarProjectOrder(a, b));
     const query = ctx.host.query.trim().toLowerCase();
-    const focusedProject = ctx.focusedProjectId ? projects.find(p => p.id === ctx.focusedProjectId) : undefined;
+    const focusedProject = typeof ctx.resolveFocusedSessionsSidebarProject === 'function'
+        ? ctx.resolveFocusedSessionsSidebarProject(projects)
+        : (ctx.focusedProjectId ? projects.find(p => p.id === ctx.focusedProjectId) : undefined);
     const bypassConversationLimit = query.length > 0 || focusedProject !== undefined;
     const onActivate = (): void => {
         ctx.host.sessionsSidebar?.hideForMobileOverlay();

@@ -191,10 +191,36 @@ export class MobileProjectsSessionsSidebarUi {
     public controlTowerExpandedAll = false;
     /** @internal Project id drilled into via the Projects breadcrumb (undefined = all projects). */
     public focusedProjectId: string | undefined;
+    /** @internal Normalized project URI fallback so catalog refreshes preserve the focused project. */
+    public focusedProjectKey: string | undefined;
+
+    /** Resolves the currently focused project across refreshes (matching by id, then normalized URI). */
+    resolveFocusedSessionsSidebarProject(projects: readonly MobileProjectEntry[]): MobileProjectEntry | undefined {
+        if (!this.focusedProjectId && !this.focusedProjectKey) {
+            return undefined;
+        }
+        const byId = this.focusedProjectId
+            ? projects.find(project => project.id === this.focusedProjectId)
+            : undefined;
+        if (byId) {
+            return byId;
+        }
+        if (this.focusedProjectKey) {
+            const byKey = projects.find(project =>
+                project.uri?.toString().toLowerCase().replace(/\/+$/, '') === this.focusedProjectKey
+            );
+            if (byKey) {
+                this.focusedProjectId = byKey.id;
+                return byKey;
+            }
+        }
+        return undefined;
+    }
 
     /** Drills the Projects section into a single project (`Projects / <name>`), showing all its sessions. */
     openSessionsSidebarProjectFocus(project: MobileProjectEntry): void {
         this.focusedProjectId = project.id;
+        this.focusedProjectKey = project.uri?.toString().toLowerCase().replace(/\/+$/, '') || undefined;
         this.host.sessionsSidebarExpandedProjectIds.add(project.id);
         this.closeSessionsSidebarHeadPopovers();
         this.refreshWorkHubSessionsSidebarList(true);
@@ -206,10 +232,12 @@ export class MobileProjectsSessionsSidebarUi {
 
     /** Returns the Projects section from a focused project breadcrumb back to all projects. */
     clearSessionsSidebarProjectFocus(): void {
-        if (this.focusedProjectId === undefined) {
+        if (this.focusedProjectId === undefined && this.focusedProjectKey === undefined) {
             return;
         }
         this.focusedProjectId = undefined;
+        this.focusedProjectKey = undefined;
+        this.host.sessionsSidebarExpandedProjectIds.clear();
         this.closeSessionsSidebarHeadPopovers();
         this.refreshWorkHubSessionsSidebarList(true);
         const scrollEl = this.host.sessionsSidebar?.getScrollElement?.();

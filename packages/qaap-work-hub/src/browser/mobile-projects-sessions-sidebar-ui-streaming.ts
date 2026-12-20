@@ -323,19 +323,24 @@ export function renderWorkHubSessionsSidebarListExtracted(ctx: MobileProjectsSes
         const onActivate = (): void => {
             ctx.host.sessionsSidebar?.hideForMobileOverlay();
         };
-        ctx.seedSessionsSidebarAccordionDefaults(projects);
-        ctx.ensureSessionsSidebarActiveProjectExpanded(projects);
+        if (typeof ctx.openSessionsSidebarProjectFocus !== 'function') {
+            ctx.seedSessionsSidebarAccordionDefaults(projects);
+            ctx.ensureSessionsSidebarActiveProjectExpanded(projects);
+        }
         const controlTowerModel = !query && ctx.host.conversationIndexUi
             ? collectWorkHubControlTowerModel(ctx, projects)
             : undefined;
         const controlTowerSection = controlTowerModel
             ? createWorkHubControlTowerSection(ctx, controlTowerModel, { onActivate })
             : undefined;
-        const focusedProject = !controlTowerSection && ctx.focusedProjectId
-            ? projects.find(p => p.id === ctx.focusedProjectId)
+        const focusedProject = !controlTowerSection
+            ? (typeof ctx.resolveFocusedSessionsSidebarProject === 'function'
+                ? ctx.resolveFocusedSessionsSidebarProject(projects)
+                : (ctx.focusedProjectId ? projects.find(p => p.id === ctx.focusedProjectId) : undefined))
             : undefined;
-        if (!controlTowerSection && ctx.focusedProjectId && !focusedProject) {
+        if (!controlTowerSection && (ctx.focusedProjectId || ctx.focusedProjectKey) && !focusedProject) {
             ctx.focusedProjectId = undefined;
+            ctx.focusedProjectKey = undefined;
         }
         if (focusedProject) {
             const focusedHead = createSessionsSidebarProjectsHeadExtracted(ctx, false, focusedProject);

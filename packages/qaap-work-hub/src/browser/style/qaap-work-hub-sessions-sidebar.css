@@ -1677,6 +1677,8 @@
 .qaap-sidebar-projects-breadcrumb-root:focus-visible {
   background: color-mix(in srgb, var(--theia-foreground) 8%, transparent);
   color: var(--theia-foreground);
+  text-decoration: underline;
+  text-underline-offset: 2px;
   outline: none;
 }
 
@@ -1708,6 +1710,11 @@
 
 .theia-mobile-work-hub-sessions-sidebar-focused-project > .theia-mobile-projects-chats-list {
   padding: 0 6px 0 8px;
+}
+
+.theia-mobile-work-hub-sessions-sidebar-focused-project > .theia-mobile-projects-chats-list .theia-mobile-projects-variant-row > .theia-mobile-projects-task-row.theia-mod-sidebar-compact {
+  margin-left: 16px;
+  width: auto;
 }
 
 .theia-mobile-work-hub-sessions-sidebar-projects-head-actions {

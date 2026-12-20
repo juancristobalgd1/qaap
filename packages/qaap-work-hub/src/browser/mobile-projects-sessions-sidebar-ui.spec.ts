@@ -940,17 +940,19 @@ describe('mobile-projects-sessions-sidebar-ui', () => {
         const name = row.querySelector('.theia-mobile-work-hub-sessions-sidebar-project-row') as HTMLButtonElement;
         expect(chevron).to.not.equal(null);
         expect(name).to.not.equal(null);
-        expect(name.getAttribute('aria-expanded')).to.equal('false');
-        expect(name.getAttribute('aria-label')).to.equal('Expand json-server');
+        expect(name.getAttribute('aria-label')).to.equal('Open json-server');
+        expect(chevron.getAttribute('aria-label')).to.equal('Open json-server');
 
         name.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
         expect(ui.focusedProjectId).to.equal(project.id);
         expect(expandedIds.has(project.id)).to.equal(true);
 
+        ui.clearSessionsSidebarProjectFocus();
+        expect(ui.focusedProjectId).to.equal(undefined);
+
         chevron.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-        expect(expandedIds.has(project.id)).to.equal(false);
-        expect(name.getAttribute('aria-expanded')).to.equal('false');
-        expect(chevron.getAttribute('aria-label')).to.equal('Expand json-server');
+        expect(ui.focusedProjectId).to.equal(project.id);
+        expect(expandedIds.has(project.id)).to.equal(true);
 
         expect(selected).to.equal(0);
         expect(hidOverlay).to.equal(false);
@@ -1111,13 +1113,15 @@ describe('mobile-projects-sessions-sidebar-ui', () => {
 
         const listHost = document.createElement('div');
         ui.renderWorkHubSessionsSidebarList(listHost);
-        // Default view lists both projects and no breadcrumb.
+        // Default view lists both projects collapsed and no breadcrumb.
         expect(listHost.querySelector('.qaap-sidebar-projects-breadcrumb-root')).to.equal(null);
-        expect(listHost.querySelectorAll('.theia-mobile-work-hub-sessions-sidebar-project-group')).to.have.length(2);
+        const groups = [...listHost.querySelectorAll('.theia-mobile-work-hub-sessions-sidebar-project-group')];
+        expect(groups).to.have.length(2);
+        expect(groups.every(g => g.classList.contains('theia-mod-collapsed'))).to.equal(true);
 
-        // Clicking Alpha's row focuses Alpha.
-        const alphaRow = listHost.querySelector('.theia-mobile-work-hub-sessions-sidebar-project-row') as HTMLButtonElement;
-        alphaRow.click();
+        // Clicking Alpha's chevron button focuses Alpha into the breadcrumb too.
+        const alphaChevron = listHost.querySelector('.theia-mobile-work-hub-sessions-sidebar-project-chevron-btn') as HTMLButtonElement;
+        alphaChevron.click();
         expect(ui.focusedProjectId).to.equal(alpha.id);
         expect(refreshed).to.be.greaterThan(0);
 
@@ -1134,13 +1138,29 @@ describe('mobile-projects-sessions-sidebar-ui', () => {
         expect(rows.every(r => r.dataset.qaapConversationId?.startsWith('alpha-conv-'))).to.equal(true);
         expect(listHost.querySelectorAll('.theia-mobile-work-hub-sessions-sidebar-project-group')).to.have.length(0);
 
-        // Clicking "Projects" in the breadcrumb returns to all projects.
+        // Clicking "Projects" in the breadcrumb returns to all projects cleanly collapsed.
         breadcrumbRoot.click();
         expect(ui.focusedProjectId).to.equal(undefined);
         listHost.replaceChildren();
         ui.renderWorkHubSessionsSidebarList(listHost);
         expect(listHost.querySelector('.qaap-sidebar-projects-breadcrumb-root')).to.equal(null);
-        expect(listHost.querySelectorAll('.theia-mobile-work-hub-sessions-sidebar-project-group')).to.have.length(2);
+        const restoredGroups = [...listHost.querySelectorAll('.theia-mobile-work-hub-sessions-sidebar-project-group')];
+        expect(restoredGroups).to.have.length(2);
+        expect(restoredGroups.every(g => g.classList.contains('theia-mod-collapsed'))).to.equal(true);
+
+        // Clicking Alpha's folder/name row also drills into Alpha, and survives a catalog id refresh via URI fallback.
+        const alphaWithUri = { ...alpha, uri: { toString: () => 'file:///workspace/alpha' } } as MobileProjectEntry;
+        host.projects = [alphaWithUri, beta];
+        listHost.replaceChildren();
+        ui.renderWorkHubSessionsSidebarList(listHost);
+        const alphaRow = listHost.querySelector('.theia-mobile-work-hub-sessions-sidebar-project-row') as HTMLButtonElement;
+        alphaRow.click();
+        expect(ui.focusedProjectId).to.equal(alpha.id);
+        host.projects = [{ ...alphaWithUri, id: 'github:org/alpha' }, beta];
+        listHost.replaceChildren();
+        ui.renderWorkHubSessionsSidebarList(listHost);
+        expect(ui.focusedProjectId).to.equal('github:org/alpha');
+        expect(listHost.querySelector('.qaap-sidebar-projects-breadcrumb-current')?.textContent).to.equal('Alpha Very Long Project Name');
     });
 
     it('Avatar menu Settings dismisses Automations/Plugins/Issues/PR detail and preserves desktop sidebar', () => {

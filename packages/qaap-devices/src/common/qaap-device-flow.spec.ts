@@ -268,6 +268,8 @@ describe('buildQaapDeviceFlowPlan', () => {
         expect(normalizeSelectorTerms('role=cell text=Añadir a pantalla de inicio')).to.equal('role=cell text="Añadir a pantalla de inicio"');
         expect(normalizeSelectorTerms('text=Añadir a pantalla de inicio')).to.equal('text="Añadir a pantalla de inicio"');
         expect(normalizeSelectorTerms('role=button text="Already quoted"')).to.equal('role=button text="Already quoted"');
+        expect(normalizeSelectorTerms('text="Show role=button now"')).to.equal('text="Show role=button now"');
+        expect(normalizeSelectorTerms('text="Say \\"role=button\\" now" label=Next item')).to.equal('text="Say \\"role=button\\" now" label="Next item"');
         expect(normalizeSelectorTerms('@e53')).to.equal('@e53');
 
         const plan = buildQaapDeviceFlowPlan(flow([{ op: 'tap', selector: 'role=cell text=Añadir a pantalla de inicio' }], { includeTree: false }));

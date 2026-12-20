@@ -72,17 +72,13 @@ export class QaapAppearanceModeService implements FrontendApplicationContributio
         this.pair = readQaapAppearanceThemePair();
         const stored = readQaapAppearanceMode();
         this.hasExplicitMode = stored !== undefined;
-        this.mode = stored ?? this.inferModeFromCurrentTheme();
+        this.mode = stored ?? 'system';
         void this.themeService.initialized.then(() => {
             this.rememberCurrentThemeInPair();
-            if (!this.hasExplicitMode) {
-                this.mode = this.inferModeFromCurrentTheme();
-                this.onDidChangeModeEmitter.fire(this.mode);
-                return;
-            }
-            // Restores this device's mode at boot without writing the shared setting.
+            // Restores this device's mode (defaulting to System) at boot without writing the shared setting.
             this.applyResolvedTheme(false);
             this.syncMediaListener();
+            this.onDidChangeModeEmitter.fire(this.mode);
         });
         if (this.preferences) {
             this.toDispose.push(this.preferences.onPreferenceChanged(change => {
@@ -105,14 +101,14 @@ export class QaapAppearanceModeService implements FrontendApplicationContributio
     }
 
     protected onExternalOrPickedThemeChange(): void {
-        if (this.hasExplicitMode && Date.now() - this.lastExternalThemeSettingChange < QAAP_EXTERNAL_THEME_CHANGE_WINDOW_MS) {
+        if (Date.now() - this.lastExternalThemeSettingChange < QAAP_EXTERNAL_THEME_CHANGE_WINDOW_MS) {
             // The shared setting moved under this device: keep this device's mode and show its side again,
             // without writing the setting back (two devices would otherwise overwrite each other forever).
             this.applyResolvedTheme(false);
             return;
         }
         this.rememberCurrentThemeInPair();
-        if (this.isExplicitSystem()) {
+        if (this.isSystemMode()) {
             // A color pick in System mode is remembered for its side, but the OS decides which side is shown.
             this.scheduleResolvedTheme();
             return;
@@ -120,8 +116,8 @@ export class QaapAppearanceModeService implements FrontendApplicationContributio
         this.syncModeFromActiveTheme();
     }
 
-    protected isExplicitSystem(): boolean {
-        return this.hasExplicitMode && this.mode === 'system';
+    protected isSystemMode(): boolean {
+        return this.mode === 'system';
     }
 
     /**
@@ -131,7 +127,7 @@ export class QaapAppearanceModeService implements FrontendApplicationContributio
      */
     protected scheduleResolvedTheme(): void {
         queueMicrotask(() => {
-            if (this.isExplicitSystem()) {
+            if (this.isSystemMode()) {
                 this.applyResolvedTheme();
             }
         });
@@ -146,13 +142,7 @@ export class QaapAppearanceModeService implements FrontendApplicationContributio
     }
 
     getMode(): QaapAppearanceMode {
-        if (this.hasExplicitMode && this.mode === 'system') {
-            return 'system';
-        }
-        if (this.hasExplicitMode && (this.mode === 'light' || this.mode === 'dark')) {
-            return this.mode;
-        }
-        return this.inferModeFromCurrentTheme();
+        return this.mode;
     }
 
     setMode(mode: QaapAppearanceMode): void {
@@ -202,7 +192,7 @@ export class QaapAppearanceModeService implements FrontendApplicationContributio
      * color theme elsewhere. System stays selected until they explicitly pick Light/Dark.
      */
     protected syncModeFromActiveTheme(): void {
-        if (this.mode === 'system' && this.hasExplicitMode) {
+        if (this.mode === 'system') {
             return;
         }
         const next = this.inferModeFromCurrentTheme();
@@ -244,7 +234,7 @@ export class QaapAppearanceModeService implements FrontendApplicationContributio
      */
     protected syncElectronThemeSource(): void {
         const electronCore = (window as unknown as { electronTheiaCore?: { setTheme(theme: string): void } }).electronTheiaCore;
-        if (!electronCore || !this.hasExplicitMode) {
+        if (!electronCore) {
             return;
         }
         try {
