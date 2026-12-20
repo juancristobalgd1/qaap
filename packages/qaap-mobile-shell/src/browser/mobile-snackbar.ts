@@ -70,7 +70,8 @@ export namespace MobileSnackbar {
      * on their own window and once fired may be reused there, so a fired handle is forgotten and a
      * pending one is always cleared on its owner (never on whatever `window` is current later).
      */
-    let timer: { handle: number; owner: Window } | undefined;
+    let timer: { handle: number; owner: Window; deadline: number } | undefined;
+    const visibilityDocuments = new WeakSet<Document>();
     let composerObserver: ResizeObserver | undefined;
     let observedComposer: HTMLElement | undefined;
     let resizeListening = false;
@@ -192,8 +193,26 @@ export namespace MobileSnackbar {
                 timer = undefined;
                 dismiss();
             }, duration);
-            timer = { handle, owner };
+            timer = { handle, owner, deadline: Date.now() + duration };
+            listenForVisibility(node.ownerDocument);
         }
+    }
+
+    /**
+     * Browsers throttle (or freeze) timers of a background tab, so the auto-dismiss can fire many seconds after its
+     * deadline. When the page comes back, a toast whose deadline already passed is hidden right away instead of waiting
+     * for the late timer.
+     */
+    function listenForVisibility(doc: Document): void {
+        if (visibilityDocuments.has(doc) || typeof doc.addEventListener !== 'function') {
+            return;
+        }
+        visibilityDocuments.add(doc);
+        doc.addEventListener('visibilitychange', () => {
+            if (timer && doc.visibilityState !== 'hidden' && Date.now() >= timer.deadline) {
+                dismiss();
+            }
+        });
     }
 
     function clearDismissTimer(): void {

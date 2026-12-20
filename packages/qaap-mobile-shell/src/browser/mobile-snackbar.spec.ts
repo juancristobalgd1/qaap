@@ -114,4 +114,68 @@ describe('mobile-snackbar', () => {
         await new Promise(resolve => setTimeout(resolve, 100));
         expect(collidingTimerFired).to.equal(true);
     });
+
+    describe('auto-dismiss of a timed toast', () => {
+        let pending: Array<{ handler: () => void; timeout: number; cleared: boolean }>;
+        let original: typeof window.setTimeout;
+        let originalClear: typeof window.clearTimeout;
+        let originalNow: () => number;
+        let now: number;
+
+        beforeEach(() => {
+            pending = [];
+            now = 1_000_000;
+            original = window.setTimeout;
+            originalClear = window.clearTimeout;
+            originalNow = Date.now;
+            Date.now = () => now;
+            window.setTimeout = ((handler: () => void, timeout?: number) => {
+                pending.push({ handler, timeout: timeout ?? 0, cleared: false });
+                return pending.length;
+            }) as typeof window.setTimeout;
+            window.clearTimeout = ((handle: number) => { if (pending[handle - 1]) { pending[handle - 1].cleared = true; } }) as typeof window.clearTimeout;
+        });
+
+        afterEach(() => {
+            window.setTimeout = original;
+            window.clearTimeout = originalClear;
+            Date.now = originalNow;
+        });
+
+        function fire(index: number): void {
+            if (!pending[index].cleared) {
+                pending[index].handler();
+            }
+        }
+
+        it('hides after its duration, then removes the node after the fade', () => {
+            MobileSnackbar.show('Moved to MacBook', { kind: 'success', duration: 5000 });
+            expect(pending.map(entry => entry.timeout)).to.deep.equal([5000]);
+            fire(0);
+            expect(snackbar().classList.contains('theia-mod-visible')).to.equal(false);
+            expect(snackbar().hidden).to.equal(false);
+            fire(1);
+            expect(snackbar().hidden).to.equal(true);
+        });
+
+        it('a re-shown toast restarts the countdown and the superseded timer never fires', () => {
+            MobileSnackbar.show('Moved to MacBook', { kind: 'success', duration: 5000 });
+            MobileSnackbar.show('Moved to MacBook', { kind: 'success', duration: 5000 });
+            expect(pending.map(entry => entry.cleared)).to.deep.equal([true, false]);
+            fire(0);
+            expect(snackbar().classList.contains('theia-mod-visible')).to.equal(true);
+            fire(1);
+            expect(snackbar().classList.contains('theia-mod-visible')).to.equal(false);
+        });
+
+        it('a throttled timer does not keep the toast up once the page is visible again past the deadline', () => {
+            MobileSnackbar.show('Moved to MacBook', { kind: 'success', duration: 5000 });
+            now += 4000;
+            document.dispatchEvent(new window.Event('visibilitychange'));
+            expect(snackbar().classList.contains('theia-mod-visible')).to.equal(true);
+            now += 2000;
+            document.dispatchEvent(new window.Event('visibilitychange'));
+            expect(snackbar().classList.contains('theia-mod-visible')).to.equal(false);
+        });
+    });
 });

@@ -351,9 +351,6 @@ export class QaapCloudHandoffService {
         if (!this.isDesktop() && handoff.movedToDevice && Date.now() - handoff.movedToDevice.at < 2 * 60_000
             && this.markOutcomeSeen(`${conversation.id}:to:${handoff.movedToDevice.at}`)) {
             const name = this.devices.find(device => device.id === handoff.movedToDevice!.deviceId)?.deviceName;
-            // Diagnostic for the E2E runs: a "Moved to <device>" toast reported as never hiding (the snackbar itself hides
-            // after its duration, verified live on staging), so every show is logged with its key to spot a repeat.
-            console.info(`[qaap-cloud-handoff] toast moved-to ${conversation.id} at=${handoff.movedToDevice.at}`);
             MobileSnackbar.show(name
                 ? nls.localize('qaap/handoff/device/movedTo', 'Moved to {0}', name)
                 : nls.localize('qaap/handoff/device/movedToComputer', 'Moved to your computer'), { kind: 'success', duration: 5000 });
