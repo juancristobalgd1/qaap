@@ -369,6 +369,15 @@ describe('qaap-handoff-snapshot against real repositories', function (): void {
         expect(git(local, 'rev-parse', `${manifest.snapshotSha}:README.md`)).to.equal(git(local, 'rev-parse', `${baseSha}:README.md`));
     });
 
+    it('refuses a manifest whose owner or repository is a path component (`.` or `..`)', () => {
+        const manifest = { repoIdentity: 'github:octo/repo', headSha: 'a'.repeat(40), baseSha: 'b'.repeat(40), baseRef: 'main', snapshotSha: 'c'.repeat(40) };
+        expect(parseQaapHandoffManifest(manifest).repoIdentity).to.equal('github:octo/repo');
+        expect(parseQaapHandoffManifest({ ...manifest, repoIdentity: 'github:octo/.dot-repo' }).repoIdentity).to.equal('github:octo/.dot-repo');
+        for (const repoIdentity of ['github:../repo', 'github:./repo', 'github:octo/..', 'github:octo/.', 'github:../..']) {
+            expect(() => parseQaapHandoffManifest({ ...manifest, repoIdentity }), repoIdentity).to.throw();
+        }
+    });
+
     it('validates omitted paths from the client', () => {
         expect(normalizeQaapHandoffOmitPaths(['big/a.dmg', './b.gif', 'big/a.dmg', '/etc/passwd', '../x', 'a//b', 'c\u0000d', 3, '']))
             .to.deep.equal(['big/a.dmg', 'b.gif']);

@@ -51,6 +51,7 @@ import type {
 import { MobileWorkHubMcpServerSummary } from './mobile-work-hub-mcp-server-summary';
 import { MobileWorkHubRemoteServersSection } from './mobile-work-hub-remote-servers-section';
 import { MobileWorkHubCloudLinkSection, type MobileWorkHubCloudLinkSectionOptions } from './mobile-work-hub-cloud-link-section';
+import { MobileWorkHubLinkedDevicesSection, type MobileWorkHubLinkedDevicesSource } from './mobile-work-hub-linked-devices-section';
 import { MobileWorkHubUserMcpSection } from './mobile-work-hub-user-mcp-section';
 import { MobileWorkHubEnvVarsSection, toMobileWorkHubEnvVarsProjects } from './mobile-work-hub-env-vars-section';
 import { QaapEnvVarsClient } from '@theia/qaap-shared-core/lib/common/qaap-environment-variables-client';
@@ -271,6 +272,7 @@ export class MobileWorkHubPreferencesSheet {
     protected cloudSectionProbe: Promise<void> | undefined;
     /** Cloud & devices → "Qaaq cloud account" (desktop only, `QAAP_CLOUD_HANDOFF`). */
     protected cloudLinkSection: MobileWorkHubCloudLinkSection | undefined;
+    protected linkedDevicesSection: MobileWorkHubLinkedDevicesSection | undefined;
     protected settingsSidebarController: MobileWorkHubSessionsSidebar | undefined;
 
     protected readonly resolveWorkHubHost: (() => HTMLElement | undefined) | undefined;
@@ -367,6 +369,8 @@ export class MobileWorkHubPreferencesSheet {
         protected readonly loadProjects?: () => Promise<readonly MobileProjectEntry[]>,
         /** The automatic-handoff opt-in of the desktop backend (`QaapCloudHandoffService`); desktop only. */
         protected readonly autoHandoffSettings?: MobileWorkHubCloudLinkSectionOptions['autoHandoff'],
+        /** Web / phone: the linked desktops (`QaapCloudHandoffService`), for Cloud & devices. */
+        protected readonly linkedDevices?: MobileWorkHubLinkedDevicesSource,
     ) {
         this.resolveWorkHubHost = resolveWorkHubHost;
         this.resolveSettingsSidebar = resolveSettingsSidebar;
@@ -736,6 +740,9 @@ export class MobileWorkHubPreferencesSheet {
             item.addEventListener('click', () => { void this.selectSettingsSection(section); });
             settingsNav.append(item);
         }
+        // On desktop the visible menu is the Work Hub sessions sidebar: a section that appears after it rendered
+        // (a probe answering late) must be drawn there as well.
+        this.settingsSidebarController?.refreshSettingsSections();
     }
 
     /**
@@ -755,7 +762,21 @@ export class MobileWorkHubPreferencesSheet {
 
     /** Asks Electron main once whether the cloud handoff is enabled; the answer adds the "Cloud & devices" section. */
     protected probeCloudSection(): Promise<void> {
-        if (!this.cloudLinkService || !this.isDesktopSettingsRuntime()) {
+        if (!this.isDesktopSettingsRuntime()) {
+            // The web / phone: offered once the cloud answers the list of linked computers (the handoff is on there).
+            if (!this.linkedDevices) {
+                return Promise.resolve();
+            }
+            this.cloudSectionProbe ??= this.linkedDevices.refresh().then(devices => {
+                if (devices && !this.cloudSectionAvailable) {
+                    this.cloudSectionAvailable = true;
+                    this.populateSettingsNav();
+                    this.updateSettingsNavigation();
+                }
+            }).catch(() => { this.cloudSectionProbe = undefined; });
+            return this.cloudSectionProbe;
+        }
+        if (!this.cloudLinkService) {
             return Promise.resolve();
         }
         this.cloudSectionProbe ??= this.cloudLinkService.getStatus().then(status => {
@@ -764,7 +785,10 @@ export class MobileWorkHubPreferencesSheet {
                 this.populateSettingsNav();
                 this.updateSettingsNavigation();
             }
-        }).catch(() => undefined);
+        }).catch(() => {
+            // A failed answer (IPC not ready yet) is not final: the next Settings open asks again.
+            this.cloudSectionProbe = undefined;
+        });
         return this.cloudSectionProbe;
     }
 
@@ -776,13 +800,13 @@ export class MobileWorkHubPreferencesSheet {
         const desktop = this.isDesktopSettingsRuntime();
         return WORK_HUB_SETTINGS_SECTIONS.filter(section => isWorkHubSettingsSectionVisible(section.id, desktop)
             && (section.id !== REMOTE_SERVERS_SECTION_ID || this.remoteServersAvailable)
-            && (section.id !== CLOUD_DEVICES_SECTION_ID || (desktop && this.cloudSectionAvailable)));
+            && (section.id !== CLOUD_DEVICES_SECTION_ID || this.cloudSectionAvailable));
     }
 
     protected getSettingsSection(id: string): WorkHubSettingsSection {
         const resolved = resolveWorkHubSettingsSectionId(id, this.isDesktopSettingsRuntime());
         const hidden = (resolved === REMOTE_SERVERS_SECTION_ID && !this.remoteServersAvailable)
-            || (resolved === CLOUD_DEVICES_SECTION_ID && !(this.isDesktopSettingsRuntime() && this.cloudSectionAvailable));
+            || (resolved === CLOUD_DEVICES_SECTION_ID && !this.cloudSectionAvailable);
         const sectionId = hidden ? WORK_HUB_SETTINGS_DEFAULT_SECTION_ID : resolved;
         return WORK_HUB_SETTINGS_SECTIONS.find(section => section.id === sectionId)
             ?? WORK_HUB_SETTINGS_SECTIONS[0];
@@ -841,8 +865,11 @@ export class MobileWorkHubPreferencesSheet {
     }
 
     protected createSettingsSidebarOptions(): MobileWorkHubSettingsSidebarOptions {
+        // eslint-disable-next-line @typescript-eslint/no-this-alias
+        const sheet = this;
         return {
-            sections: this.getVisibleSettingsSections(),
+            // A getter: a probe that settles after Settings opened (Cloud & devices, Servers) must reach the sidebar too.
+            get sections(): readonly WorkHubSettingsSection[] { return sheet.getVisibleSettingsSections(); },
             activeSectionId: () => this.activeSettingsSectionId,
             searchValue: () => this.settingsSearchInput.value,
             searchReadOnly: () => this.settingsSearchInput.readOnly,
@@ -1251,7 +1278,14 @@ export class MobileWorkHubPreferencesSheet {
     protected renderCloudDevicesSection(): void {
         const panel = this.createCustomPanel();
         panel.classList.add('theia-mod-mcp');
-        this.renderCloudLinkSection(panel);
+        if (this.isDesktopSettingsRuntime()) {
+            this.renderCloudLinkSection(panel);
+        } else if (this.linkedDevices) {
+            this.linkedDevicesSection?.dispose();
+            this.linkedDevicesSection = new MobileWorkHubLinkedDevicesSection(this.linkedDevices);
+            panel.append(this.linkedDevicesSection.node);
+            void this.linkedDevicesSection.show();
+        }
         this.customContentHost.replaceChildren(panel);
     }
 
@@ -1270,6 +1304,8 @@ export class MobileWorkHubPreferencesSheet {
     }
 
     protected disposeCloudLinkSection(): void {
+        this.linkedDevicesSection?.dispose();
+        this.linkedDevicesSection = undefined;
         this.cloudLinkSection?.dispose();
         this.cloudLinkSection = undefined;
     }

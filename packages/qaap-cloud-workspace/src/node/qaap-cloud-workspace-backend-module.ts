@@ -57,10 +57,13 @@ import { QaapAgentLoginCallbackEndpoint } from './qaap-agent-login-callback-endp
 import { QaapHandoffLinkEndpoint } from './qaap-handoff-link-endpoint';
 import { QaapHandoffConversationEndpoint } from './qaap-handoff-conversation-endpoint';
 import { QaapHandoffConversationService } from './qaap-handoff-conversation-service';
+import { QaapHandoffDeviceBroker } from './qaap-handoff-device-broker';
 import { QaapCloudHandoffBridgeTransport, QaapCloudHandoffTransport } from './qaap-cloud-handoff-transport';
 import { QaapCloudHandoffDesktopClient } from './qaap-cloud-handoff-desktop-client';
 import { QaapLocalHandoffEndpoint } from './qaap-local-handoff-endpoint';
 import { QaapAutoCloudHandoffService } from './qaap-auto-cloud-handoff-service';
+import { QaapDeviceHandoffService } from './qaap-device-handoff-service';
+import { QaapDeviceRequestPoller } from './qaap-device-request-poller';
 import { QaapAutoCloudHandoffSettingsStore } from './qaap-auto-cloud-handoff-settings-store';
 import { MCPOAuthCallbackService } from '@theia/ai-mcp/lib/node/mcp-oauth-callback-service';
 import { QaapUserMcpAgentEndpoint } from './user-mcp/qaap-user-mcp-agent-endpoint';
@@ -615,12 +618,16 @@ export default new ContainerModule((bind, _unbind, isBound, rebind, _unbindAsync
     bind(BackendApplicationContribution).toService(QaapHandoffLinkEndpoint);
     // Steps 2–3: moving conversations between the desktop and the cloud (control plane forwards, tenant serves).
     bind(QaapHandoffConversationService).toSelf().inSingletonScope();
+    bind(QaapHandoffDeviceBroker).toSelf().inSingletonScope();
     bind(QaapHandoffConversationEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapHandoffConversationEndpoint);
     // Desktop side (desktop runtime only, 404 elsewhere): the link token stays in Electron main (bridge transport).
     bind(QaapCloudHandoffBridgeTransport).toSelf().inSingletonScope();
     bind(QaapCloudHandoffTransport).toService(QaapCloudHandoffBridgeTransport);
     bind(QaapCloudHandoffDesktopClient).toSelf().inSingletonScope();
+    bind(QaapDeviceHandoffService).toSelf().inSingletonScope();
+    bind(QaapDeviceRequestPoller).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapDeviceRequestPoller);
     bind(QaapAutoCloudHandoffSettingsStore).toSelf().inSingletonScope();
     bind(QaapAutoCloudHandoffService).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapAutoCloudHandoffService);

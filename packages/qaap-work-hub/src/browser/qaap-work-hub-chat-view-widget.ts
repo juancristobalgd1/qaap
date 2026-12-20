@@ -395,6 +395,7 @@ export class QaapWorkHubChatViewWidget extends ChatViewWidget {
                 this.cloudLinkService,
                 () => this.projectsService.loadProjects(),
                 this.cloudHandoff ? { get: () => this.cloudHandoff!.getAutoSettings(), set: enabled => this.cloudHandoff!.setAutoSettings(enabled) } : undefined,
+                this.cloudHandoff ? { refresh: async () => (this.cloudHandoff!.areDevicesAvailable() || (await this.cloudHandoff!.refreshDevices(), this.cloudHandoff!.areDevicesAvailable()) ? this.cloudHandoff!.listDevices() : undefined), unlink: id => this.cloudHandoff!.unlinkDevice(id) } : undefined,
             );
             document.body.appendChild(this.preferencesSheet.node);
             this.toDispose.push(Disposable.create(() => {

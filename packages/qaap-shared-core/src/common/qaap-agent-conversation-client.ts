@@ -201,7 +201,7 @@ export interface QaapAgentConversationSummaryDTO {
     /** Pre-turn checkpoint of the last cancelled turn, published once its agent process exited. */
     readonly discardCheckpointId?: string;
     /** Desktop ↔ cloud handoff lease (`doc/qaap-cloud-handoff.md`); absent for conversations that never moved. */
-    readonly handoff?: Pick<QaapConversationHandoffState, 'state' | 'epoch' | 'lastSyncAt' | 'auto' | 'mirrorAt'>;
+    readonly handoff?: Pick<QaapConversationHandoffState, 'state' | 'epoch' | 'lastSyncAt' | 'auto' | 'mirrorAt' | 'pendingDevice' | 'deviceFailure' | 'movedToDevice' | 'movedHereAt' | 'arriving'>;
     /** The harness's predicted next prompt; present only while its turn is the latest and nothing runs. */
     readonly promptSuggestion?: QaapPromptSuggestion;
 }
@@ -763,7 +763,12 @@ export function conversationToSummary(conv: QaapAgentConversationDTO): QaapAgent
         ...(conv.providerRetry && status === 'streaming' ? { providerRetry: conv.providerRetry } : {}),
         ...(conv.discardCheckpointId ? { discardCheckpointId: conv.discardCheckpointId } : {}),
         ...(conv.handoff ? { handoff: { state: conv.handoff.state, epoch: conv.handoff.epoch, ...(conv.handoff.lastSyncAt ? { lastSyncAt: conv.handoff.lastSyncAt } : {}),
-            ...(conv.handoff.auto ? { auto: conv.handoff.auto } : {}), ...(conv.handoff.mirrorAt ? { mirrorAt: conv.handoff.mirrorAt } : {}) } } : {}),
+            ...(conv.handoff.auto ? { auto: conv.handoff.auto } : {}), ...(conv.handoff.mirrorAt ? { mirrorAt: conv.handoff.mirrorAt } : {}),
+            ...(conv.handoff.pendingDevice ? { pendingDevice: conv.handoff.pendingDevice } : {}),
+            ...(conv.handoff.deviceFailure ? { deviceFailure: conv.handoff.deviceFailure } : {}),
+            ...(conv.handoff.movedToDevice ? { movedToDevice: conv.handoff.movedToDevice } : {}),
+            ...(conv.handoff.movedHereAt ? { movedHereAt: conv.handoff.movedHereAt } : {}),
+            ...(conv.handoff.arriving ? { arriving: conv.handoff.arriving } : {}) } } : {}),
         ...(conv.promptSuggestion ? promptSuggestionSummaryField({ ...conv, status }) : {}),
     };
 }

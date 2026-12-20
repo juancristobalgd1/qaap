@@ -7,6 +7,7 @@ import { injectable } from '@theia/core/shared/inversify';
 import * as crypto from 'crypto';
 import { QaapSqliteStore, resolveQaapSqlitePath } from '@theia/qaap-persistence/lib/node/qaap-sqlite-store';
 import {
+    QAAP_HANDOFF_DEVICE_ONLINE_MS,
     QAAP_HANDOFF_LINK_EXPIRES_IN_SECONDS,
     QAAP_HANDOFF_LINK_INTERVAL_SECONDS,
     QAAP_HANDOFF_LINK_TOKEN_PREFIX,
@@ -48,6 +49,8 @@ export interface QaapHandoffLinkRecord {
     readonly deviceName: string;
     readonly createdAt: number;
     readonly lastUsedAt?: number;
+    /** Last long poll of the desktop (`doc/qaap-move-to-device-handoff.md`): the device is online while it is recent. */
+    readonly lastSeenAt?: number;
     readonly scope: 'handoff';
 }
 
@@ -232,9 +235,9 @@ export class QaapHandoffLinkStore {
         return record;
     }
 
-    list(login: string): QaapHandoffDeviceSummary[] {
+    list(login: string, now = Date.now()): QaapHandoffDeviceSummary[] {
         return this.ownedEntries(login)
-            .map(([, record]) => this.summarize(record))
+            .map(([, record]) => this.summarize(record, now))
             .sort((left, right) => right.createdAt - left.createdAt);
     }
 
@@ -352,8 +355,28 @@ export class QaapHandoffLinkStore {
         return entries;
     }
 
-    protected summarize(record: QaapHandoffLinkRecord): QaapHandoffDeviceSummary {
-        return { id: record.id, deviceName: record.deviceName, createdAt: record.createdAt, lastUsedAt: record.lastUsedAt, scope: 'handoff' };
+    /** The device polled just now (presence). Returns the record, or `undefined` when the login has no such device. */
+    touchSeen(login: string, deviceId: string, now = Date.now()): QaapHandoffLinkRecord | undefined {
+        const entry = this.ownedEntries(login).find(([, record]) => record.id === deviceId);
+        if (!entry) {
+            return undefined;
+        }
+        const updated: QaapHandoffLinkRecord = { ...entry[1], lastSeenAt: now };
+        this.getLinkStore().set(entry[0], updated);
+        return updated;
+    }
+
+    /** One of the login's devices that polled within {@link QAAP_HANDOFF_DEVICE_ONLINE_MS}. */
+    findOnlineDevice(login: string, deviceId: string, now = Date.now()): QaapHandoffDeviceSummary | undefined {
+        return this.list(login, now).find(device => device.id === deviceId && device.online);
+    }
+
+    protected summarize(record: QaapHandoffLinkRecord, now = Date.now()): QaapHandoffDeviceSummary {
+        return {
+            id: record.id, deviceName: record.deviceName, createdAt: record.createdAt, lastUsedAt: record.lastUsedAt, scope: 'handoff',
+            ...(record.lastSeenAt ? { lastSeenAt: record.lastSeenAt } : {}),
+            online: record.lastSeenAt !== undefined && now - record.lastSeenAt < QAAP_HANDOFF_DEVICE_ONLINE_MS,
+        };
     }
 
     protected loginKey(login: string): string {

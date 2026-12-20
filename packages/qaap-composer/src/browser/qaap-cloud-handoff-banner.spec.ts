@@ -14,6 +14,8 @@ import type { QaapCloudHandoffService } from '@theia/qaap-shared-core/lib/browse
 import { resolveQaapCloudHandoffUiState, type QaapCloudHandoffUiState } from '@theia/qaap-shared-core/lib/common/qaap-cloud-handoff-ui-model';
 import { buildAgentsHubIdleConversationSummary } from '@theia/qaap-shared-core/lib/common/qaap-agents-hub-landing';
 import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import { qaapStopAck } from '@theia/qaap-shared-core/lib/browser/qaap-stop-ack';
+import { createCloudMoveNextActionButton } from './qaap-sticky-composer-activity-stack';
 import {
     applyQaapCloudHandoffComposerReadOnly,
     QAAP_CLOUD_HANDOFF_BANNER_CLASS,
@@ -75,6 +77,7 @@ function fakeService(available: boolean, calls: string[] = [], inFlight?: 'movin
             return 'moved';
         },
         openOnWeb: (id?: string) => { calls.push(id ? `open-web:${id}` : 'open-web'); },
+        listDevices: () => [],
     } as unknown as QaapCloudHandoffService;
 }
 
@@ -161,6 +164,30 @@ describe('cloud handoff banner and read-only composer', () => {
         // The original placeholder survives switching between the two read-only reasons.
         expect(input.placeholder).to.equal('Follow up on this task…');
         expect(input.disabled).to.equal(false);
+    });
+
+    it('says "Moving to <device>…" (not "in Qaaq cloud") while a move to a device waits, and the usual text once it is done', () => {
+        const column = composerColumn();
+        const input = column.querySelector('textarea')!;
+        applyQaapCloudHandoffComposerReadOnly(column, { phase: 'returning', inFlight: true, movingToDevice: { deviceId: 'd1', deviceName: 'MacBook' } });
+        expect(input.disabled).to.equal(true);
+        expect(input.placeholder).to.equal('Moving to MacBook…');
+        applyQaapCloudHandoffComposerReadOnly(column, { phase: 'returning', inFlight: true, movingToDevice: { deviceId: 'd1' } });
+        expect(input.placeholder).to.equal('Moving to your computer…');
+        applyQaapCloudHandoffComposerReadOnly(column, { phase: 'local', inFlight: false, returnedToDesktop: true });
+        expect(input.placeholder).to.contain('back on your computer');
+        applyQaapCloudHandoffComposerReadOnly(column, undefined);
+        expect(input.disabled).to.equal(false);
+    });
+
+    it('banner reads "Moving to <device>…" for a move to a device, not "Bringing it back"', () => {
+        const { chatHost } = transcript();
+        const banner = syncQaapCloudHandoffBanner({
+            anchor: chatHost, conversationId: 'c1', onBringBack: noop, onRetryMove: noop, onOpenWeb: noop,
+            state: { phase: 'returning', inFlight: true, movingToDevice: { deviceId: 'd1', deviceName: 'MacBook' } },
+        })!;
+        expect(banner.textContent).to.contain('Moving to MacBook…');
+        expect(banner.textContent).to.not.contain('Bringing it back');
     });
 
     it('makes the composer read-only with a hint while the conversation is away, and restores it', () => {
@@ -400,5 +427,110 @@ describe('cloud handoff banner for an automatic handoff (the computer slept)', (
         applyQaapCloudHandoffComposerReadOnly(column, resolveQaapCloudHandoffUiState({ state: 'moving', auto: { reason: 'suspend', at: 1 } }, undefined));
         expect(column.classList.contains(QAAP_CLOUD_HANDOFF_READONLY_CLASS)).to.equal(true);
         expect(column.querySelector<HTMLTextAreaElement>('textarea')!.disabled).to.equal(true);
+    });
+});
+
+describe('"Move to <device>" chip in the composer (the phone)', () => {
+
+    useSuiteJSDOM();
+
+    const mac = { id: 'device-aaaa-1111', deviceName: 'MacBook', createdAt: 1, scope: 'handoff' as const, online: true, lastSeenAt: 2_000 };
+    const desk = { id: 'device-bbbb-2222', deviceName: 'Desk', createdAt: 1, scope: 'handoff' as const, online: true, lastSeenAt: 1_000 };
+    const old = { id: 'device-cccc-3333', deviceName: 'Old laptop', createdAt: 1, scope: 'handoff' as const, online: false, lastSeenAt: 3 };
+
+    function webService(devices: unknown[], calls: string[] = [], cloudSide = true): QaapCloudHandoffService {
+        return {
+            isAvailable: () => false,
+            isCloudSide: () => cloudSide,
+            listDevices: () => devices,
+            moveToDevice: async (id: string, deviceId: string) => { calls.push(`move-to-device:${id}:${deviceId}`); return 'requested'; },
+        } as unknown as QaapCloudHandoffService;
+    }
+
+    const summary = { id: 'c1', cwd: '/repo', agentId: 'claude', title: 'Task', status: 'idle', createdAt: 1, updatedAt: 1, messageCount: 2 } as unknown as QaapAgentConversationSummaryDTO;
+
+    let activityStackRefreshes = 0;
+    function context(service: QaapCloudHandoffService | undefined, handoff?: unknown): MobileProjectsTranscriptStickyComposerUiContext {
+        activityStackRefreshes = 0;
+        return {
+            host: {
+                cloudHandoff: service, transcriptComposerSummary: summary,
+                transcriptLastConv: handoff ? { id: 'c1', handoff } : undefined, transcriptOpenSummary: undefined,
+            },
+            refreshComposerActivityStack: () => { activityStackRefreshes++; },
+        } as unknown as MobileProjectsTranscriptStickyComposerUiContext;
+    }
+
+    it('is hidden unless a linked computer is online', () => {
+        expect(resolveTranscriptComposerCloudMoveExtracted(context(webService([old])), false)).to.equal(undefined);
+        expect(resolveTranscriptComposerCloudMoveExtracted(context(webService([])), false)).to.equal(undefined);
+        expect(resolveTranscriptComposerCloudMoveExtracted(context(webService([mac])), false)).to.not.equal(undefined);
+        // Never on the desktop app (it has the Move to cloud chip instead), and never for a conversation that is on a desktop.
+        expect(resolveTranscriptComposerCloudMoveExtracted(context(webService([mac], [], false)), false)).to.equal(undefined);
+        expect(resolveTranscriptComposerCloudMoveExtracted(context(webService([mac]), { state: 'local', epoch: 2 }), false)).to.equal(undefined);
+    });
+
+    it('names the computer seen last and moves there with one tap; a running turn does not hide it', () => {
+        const calls: string[] = [];
+        const action = resolveTranscriptComposerCloudMoveExtracted(context(webService([mac], calls)), true)!;
+        expect(action.label).to.equal('Move to MacBook');
+        expect(action.iconClass).to.equal('codicon-device-desktop');
+        expect(action.disabled).to.equal(false);
+        expect(action.menu).to.equal(undefined);
+        action.onMove();
+        expect(calls).to.deep.equal(['move-to-device:c1:device-aaaa-1111']);
+        const button = createCloudMoveNextActionButton(action);
+        expect(button.textContent).to.contain('Move to MacBook');
+        expect(button.querySelector('.codicon-device-desktop')).to.not.equal(null);
+    });
+
+    it('opens a menu of the online computers when there are several, and moves to the chosen one', () => {
+        const calls: string[] = [];
+        const action = resolveTranscriptComposerCloudMoveExtracted(context(webService([desk, mac, old], calls)), false)!;
+        expect(action.label).to.equal('Move to MacBook');
+        expect(action.menu!.map(item => item.label)).to.deep.equal(['Move to MacBook', 'Move to Desk']);
+        const holder = document.createElement('div');
+        const button = createCloudMoveNextActionButton(action);
+        holder.append(button);
+        document.body.append(holder);
+        button.click();
+        const items = [...holder.querySelectorAll<HTMLButtonElement>('.theia-mobile-sticky-composer-device-menu-item')];
+        expect(items.map(item => item.textContent)).to.deep.equal(['Move to MacBook', 'Move to Desk']);
+        expect(calls).to.deep.equal([]);
+        items[1].click();
+        expect(calls).to.deep.equal(['move-to-device:c1:device-bbbb-2222']);
+        expect(holder.querySelector('.theia-mobile-sticky-composer-device-menu')).to.equal(null);
+    });
+
+    it('reads "Moving to <device>…" and cannot be tapped again while the computer has not taken the task', () => {
+        const action = resolveTranscriptComposerCloudMoveExtracted(context(webService([mac]),
+            { state: 'cloud', epoch: 0, pendingDevice: { deviceId: mac.id, requestedAt: 1 } }), false)!;
+        expect(action).to.include({ busy: true, disabled: true, label: 'Moving to MacBook…' });
+        const button = createCloudMoveNextActionButton(action);
+        expect(button.disabled).to.equal(true);
+    });
+
+    it('drops "Moving to <device>…" as soon as a live update says the move finished, even when the stored copies are stale', () => {
+        const stale = { state: 'cloud', epoch: 1, pendingDevice: { deviceId: mac.id, requestedAt: 1 } };
+        const ctx = context(webService([mac]), stale);
+        expect(resolveTranscriptComposerCloudMoveExtracted(ctx, false)).to.include({ busy: true, label: 'Moving to MacBook…' });
+        syncTranscriptCloudHandoffExtracted(ctx);
+        expect(activityStackRefreshes).to.equal(0);
+        // The move finished: the live update carries the new lease; the open document and summary still hold the old one.
+        syncTranscriptCloudHandoffExtracted(ctx, { id: 'c1', handoff: { state: 'local', epoch: 2, movedToDevice: { deviceId: mac.id, at: 5 } } });
+        expect(resolveTranscriptComposerCloudMoveExtracted(ctx, false)).to.equal(undefined);
+        // The pill lives in the activity stack: it is rebuilt by the same sync that shows the banner, not seconds later.
+        expect(activityStackRefreshes).to.equal(1);
+        // A later refresh without the live update (the activity stack rebuild) must not bring the stale copy back.
+        syncTranscriptCloudHandoffExtracted(ctx);
+        expect(resolveTranscriptComposerCloudMoveExtracted(ctx, false)).to.equal(undefined);
+    });
+
+    it('releases a Stop that was waiting for its acknowledgement once the conversation left this side', () => {
+        const ctx = context(webService([mac]), { state: 'cloud', epoch: 1, pendingDevice: { deviceId: mac.id, requestedAt: 1 } });
+        void qaapStopAck.track('c1', new Promise<void>(() => undefined), { isStillStreaming: async () => true, onSettled: () => undefined });
+        expect(qaapStopAck.isSendBlocked('c1')).to.equal(true);
+        syncTranscriptCloudHandoffExtracted(ctx, { id: 'c1', handoff: { state: 'local', epoch: 2, movedToDevice: { deviceId: mac.id, at: 5 } } });
+        expect(qaapStopAck.isSendBlocked('c1')).to.equal(false);
     });
 });

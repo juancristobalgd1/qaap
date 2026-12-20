@@ -32,6 +32,8 @@ import {
     describeQaapCloudHandoffPushFailure,
     buildQaapCloudHandoffRemoveLargeFilesPrompt,
     resolveQaapMoveToCloudChip,
+    pickFreshestQaapHandoffLease,
+    resolveQaapMoveToDevicePill,
 } from '../common/qaap-cloud-handoff-ui-model';
 
 disableImportJSDOM();
@@ -101,6 +103,8 @@ class TestHandoffService extends QaapCloudHandoffService {
     protected override isDesktop(): boolean {
         return this.desktop;
     }
+
+    protected override startDevicePolling(): void { }
 
     protected override async post<T>(path: string, body: object, timeoutMs?: number): Promise<T> {
         const state = this.stateOf({ id: 'conv-1' });
@@ -807,6 +811,132 @@ describe('QaapCloudHandoffService', () => {
             expect(describeQaapAutoHandoff(resolveQaapCloudHandoffUiState({ state: 'cloud' }, undefined))).to.equal(undefined);
             expect(describeQaapAutoHandoff(resolveQaapCloudHandoffUiState({ state: 'moving', auto: { reason: 'suspend', at: 1 } }, 'moving'))).to.equal(undefined);
             expect(describeQaapAutoHandoff(undefined)).to.equal(undefined);
+        });
+    });
+
+    describe('move to a device (the phone)', () => {
+        const mac = { id: 'device-aaaa-1111', deviceName: 'MacBook', createdAt: 1, scope: 'handoff' as const, online: true, lastSeenAt: 2_000 };
+        const desk = { id: 'device-bbbb-2222', deviceName: 'Desk', createdAt: 1, scope: 'handoff' as const, online: true, lastSeenAt: 1_000 };
+        const old = { id: 'device-cccc-3333', deviceName: 'Old laptop', createdAt: 1, scope: 'handoff' as const, online: false, lastSeenAt: 3 };
+        const withFetch = async (reply: (url: string, init?: RequestInit) => Response, run: (calls: Array<{ url: string; init?: RequestInit }>) => Promise<void>): Promise<void> => {
+            const original = globalThis.fetch;
+            const calls: Array<{ url: string; init?: RequestInit }> = [];
+            globalThis.fetch = (async (url: string, init?: RequestInit) => { calls.push({ url, init }); return reply(url, init); }) as typeof fetch;
+            try {
+                await run(calls);
+            } finally {
+                globalThis.fetch = original;
+            }
+        };
+        const toast = (): string => document.querySelector('.theia-mobile-snackbar')?.textContent ?? '';
+
+        it('lists the linked computers with their online state, most recently seen online one first, and tells when the cloud has none', async () => {
+            const service = await ready(new TestHandoffService({ linked: { login: 'octo', deviceName: 'Mac' } }));
+            await withFetch(() => new Response(JSON.stringify({ devices: [desk, old, mac], max: 5 }), { status: 200 }), async calls => {
+                await service.refreshDevices();
+                expect(calls[0].url).to.equal('/qaap/api/handoff/devices');
+                expect(calls[0].init?.credentials).to.equal('include');
+                expect(service.areDevicesAvailable()).to.equal(true);
+                expect(service.listDevices()).to.have.length(3);
+                expect(service.onlineDevices().map(device => device.deviceName)).to.deep.equal(['MacBook', 'Desk']);
+            });
+            await withFetch(() => new Response('{}', { status: 404 }), async () => {
+                await service.refreshDevices();
+                expect(service.areDevicesAvailable()).to.equal(false);
+                expect(service.listDevices()).to.deep.equal([]);
+            });
+        });
+
+        it('unlinks a computer from the web and refreshes the list', async () => {
+            const service = await ready(new TestHandoffService({ linked: { login: 'octo', deviceName: 'Mac' } }));
+            await withFetch((_url, init) => init?.method === 'DELETE' ? new Response(null, { status: 204 }) : new Response(JSON.stringify({ devices: [], max: 5 }), { status: 200 }), async calls => {
+                expect(await service.unlinkDevice('device-aaaa-1111')).to.equal(true);
+                expect(calls.map(call => `${call.init?.method ?? 'GET'} ${call.url}`)).to.deep.equal([
+                    'DELETE /qaap/api/handoff/devices/device-aaaa-1111', 'GET /qaap/api/handoff/devices']);
+            });
+        });
+
+        it('asks the cloud to move the task to the chosen computer and says so; a refusal is shown, not swallowed', async () => {
+            const service = await ready(new TestHandoffService({ linked: { login: 'octo', deviceName: 'Mac' } }));
+            service.desktop = false;
+            await withFetch(() => new Response(JSON.stringify({ devices: [mac], max: 5 }), { status: 200 }), () => service.refreshDevices().then(() => undefined));
+            service.replies.push(() => ({ ok: true, deviceName: 'MacBook', conversationIds: ['conv-1'] }));
+            expect(await service.moveToDevice('conv-1', 'device-aaaa-1111')).to.equal('requested');
+            expect(service.posts[0].path).to.equal('/qaap/api/handoff/conversations/conv-1/send-to-device');
+            expect(service.posts[0].body).to.deep.equal({ deviceId: 'device-aaaa-1111' });
+            expect(toast()).to.contain('Moving to MacBook…');
+            service.replies.push(() => { throw new QaapCloudHandoffRequestError('device_offline', 'MacBook is not online right now.', 409); });
+            await withFetch(() => new Response('{}', { status: 404 }), async () => {
+                expect(await service.moveToDevice('conv-1', 'device-aaaa-1111')).to.equal('failed');
+            });
+            expect(toast()).to.contain('MacBook is not online right now.');
+        });
+
+        it('shows the outcome once: "Moved to <device>", the desktop not taking it, and on the desktop "Moved here from the cloud"', async () => {
+            const service = await ready(new TestHandoffService({ linked: { login: 'octo', deviceName: 'Mac' } }));
+            service.desktop = false;
+            await withFetch(() => new Response(JSON.stringify({ devices: [mac], max: 5 }), { status: 200 }), () => service.refreshDevices().then(() => undefined));
+            const clear = (): void => { document.querySelector('.theia-mobile-snackbar')?.remove(); };
+            service.stateOf({ id: 'c1', handoff: { state: 'local', movedToDevice: { deviceId: mac.id, at: Date.now() } } });
+            expect(toast()).to.contain('Moved to MacBook');
+            clear();
+            service.stateOf({ id: 'c1', handoff: { state: 'local', movedToDevice: { deviceId: mac.id, at: Date.now() - 1 } } });
+            service.stateOf({ id: 'c1', handoff: { state: 'local', movedToDevice: { deviceId: mac.id, at: Number.MAX_SAFE_INTEGER } } });
+            clear();
+            service.stateOf({ id: 'c2', handoff: { state: 'cloud', deviceFailure: { at: Date.now(), deviceId: mac.id, reason: 'timeout' } } });
+            expect(toast()).to.contain('did not take this task');
+            clear();
+            service.stateOf({ id: 'c2', handoff: { state: 'cloud', deviceFailure: { at: Date.now() - 5, deviceId: mac.id, reason: 'timeout' } } });
+            service.stateOf({ id: 'c2', handoff: { state: 'cloud', deviceFailure: { at: Date.now(), deviceId: mac.id, reason: 'timeout' } } });
+            // Old outcomes (an earlier session) are not toasted.
+            clear();
+            service.stateOf({ id: 'c3', handoff: { state: 'local', movedToDevice: { deviceId: mac.id, at: Date.now() - 60 * 60_000 } } });
+            expect(document.querySelector('.theia-mobile-snackbar')).to.equal(null);
+            service.desktop = true;
+            service.stateOf({ id: 'c4', handoff: { state: 'local', movedHereAt: Date.now() } });
+            expect(toast()).to.contain('Moved here from the cloud');
+            clear();
+            service.stateOf({ id: 'c4', handoff: { state: 'local', movedHereAt: Date.now() - 100_000 } });
+        });
+
+        it('offers the pill only for a conversation in the cloud with a computer online, most recently seen first', () => {
+            const pill = (handoff: Parameters<typeof resolveQaapMoveToDevicePill>[0], devices = [desk, mac, old]): ReturnType<typeof resolveQaapMoveToDevicePill> =>
+                resolveQaapMoveToDevicePill(handoff, devices);
+            expect(pill(undefined)!.primary.deviceName).to.equal('MacBook');
+            expect(pill(undefined)!.others.map(device => device.deviceName)).to.deep.equal(['Desk']);
+            expect(pill({ state: 'cloud' })!.busy).to.equal(false);
+            expect(pill(undefined, [old])).to.equal(undefined);
+            expect(pill(undefined, [])).to.equal(undefined);
+            // The finished move (epoch + 1, no pendingDevice) wins over a stale copy that still waits for the desktop.
+            const stale = { state: 'cloud' as const, epoch: 1, pendingDevice: { deviceId: mac.id, requestedAt: 1 } };
+            const done = { state: 'local' as const, epoch: 2, movedToDevice: { deviceId: mac.id, at: 2 } };
+            expect(pickFreshestQaapHandoffLease([stale, done])).to.equal(done);
+            expect(pickFreshestQaapHandoffLease([done, stale])).to.equal(done);
+            expect(pickFreshestQaapHandoffLease([undefined, stale])).to.equal(stale);
+            expect(pickFreshestQaapHandoffLease([undefined])).to.equal(undefined);
+            expect(resolveQaapMoveToDevicePill(pickFreshestQaapHandoffLease([stale, done]), [desk, mac, old])).to.equal(undefined);
+            expect(resolveQaapMoveToDevicePill(undefined, undefined)).to.equal(undefined);
+            // Not in the cloud: back on a desktop, in transit.
+            for (const state of ['local', 'moving', 'returning'] as const) {
+                expect(pill({ state }), state).to.equal(undefined);
+            }
+            const waiting = pill({ state: 'cloud', pendingDevice: { deviceId: desk.id, requestedAt: 1 } })!;
+            expect(waiting).to.include({ busy: true });
+            expect(waiting.primary.deviceName).to.equal('Desk');
+            expect(waiting.others).to.deep.equal([]);
+        });
+
+        it('shows a pulled copy that the cloud has not confirmed as read-only in transit on the desktop', () => {
+            expect(resolveQaapCloudHandoffUiState({ state: 'local', arriving: { requestId: 'r1', since: 1 } }, undefined)).to.deep.equal({ phase: 'returning', inFlight: true });
+            expect(resolveQaapCloudHandoffUiState({ state: 'local' }, undefined)).to.deep.equal({ phase: 'local', inFlight: false });
+        });
+
+        it('shows a conversation waiting for its computer as read-only in transit on the web', () => {
+            expect(resolveQaapCloudWebHandoffUiState({ state: 'cloud', pendingDevice: { deviceId: mac.id, requestedAt: 1 } }))
+                .to.deep.equal({ phase: 'returning', inFlight: true, movingToDevice: { deviceId: mac.id } });
+            expect(resolveQaapCloudWebHandoffUiState({ state: 'cloud', pendingDevice: { deviceId: mac.id, requestedAt: 1 } }, [mac]))
+                .to.deep.equal({ phase: 'returning', inFlight: true, movingToDevice: { deviceId: mac.id, deviceName: mac.deviceName } });
+            expect(resolveQaapCloudWebHandoffUiState({ state: 'cloud' })).to.equal(undefined);
         });
     });
 });

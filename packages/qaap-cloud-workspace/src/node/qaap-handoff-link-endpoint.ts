@@ -6,7 +6,7 @@
 import { nls } from '@theia/core/lib/common/nls';
 import type * as http from 'http';
 import * as net from 'net';
-import { inject, injectable } from '@theia/core/shared/inversify';
+import { inject, injectable, optional } from '@theia/core/shared/inversify';
 import type { Application, NextFunction, Request, Response } from '@theia/core/shared/express';
 import { BackendApplicationContribution } from '@theia/core/lib/node';
 import { json, urlencoded } from 'body-parser';
@@ -37,6 +37,7 @@ import { QaapFrameCheckRateLimiter } from '@theia/qaap-shared-core/lib/node/qaap
 import { QaapGithubAuthGuard } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
 import type { QaapGithubStoredSession } from '@theia/qaap-shared-core/lib/node/qaap-github-session-store';
 import { resolveQaapPublicOrigin } from '@theia/qaap-shared-core/lib/node/qaap-github-oauth-config';
+import { QaapHandoffDeviceBroker } from './qaap-handoff-device-broker';
 import { QaapHandoffLinkPage, type QaapHandoffLinkPageView } from '@theia/qaap-shared-core/lib/node/qaap-handoff-link-page';
 import { QaapHandoffLinkStore } from '@theia/qaap-shared-core/lib/node/qaap-handoff-link-store';
 import { QaapSecurityLogRateLimiter } from './qaap-security-log-rate-limiter';
@@ -66,6 +67,10 @@ export class QaapHandoffLinkEndpoint implements BackendApplicationContribution {
 
     @inject(QaapGithubAuthGuard)
     protected readonly auth: QaapGithubAuthGuard;
+
+    /** A device that is unlinked loses what was queued for it and its waiting long poll. */
+    @inject(QaapHandoffDeviceBroker) @optional()
+    protected readonly broker: QaapHandoffDeviceBroker | undefined;
 
     @inject(QaapHandoffLinkPage)
     protected readonly page: QaapHandoffLinkPage;
@@ -168,6 +173,7 @@ export class QaapHandoffLinkEndpoint implements BackendApplicationContribution {
             res.status(401).json({ error: 'Link token required.' });
             return;
         }
+        this.broker?.forget(record.login, record.id);
         this.auth.logSecurityEvent('link_revoked', { userLogin: record.login, deviceId: record.id, by: 'device' });
         res.status(204).end();
     }
@@ -189,6 +195,7 @@ export class QaapHandoffLinkEndpoint implements BackendApplicationContribution {
             res.status(404).json({ error: 'Unknown device.' });
             return;
         }
+        this.broker?.forget(login, id);
         this.auth.logSecurityEvent('link_revoked', { userLogin: login, deviceId: id, by: 'session' });
         res.status(204).end();
     }
@@ -282,6 +289,7 @@ export class QaapHandoffLinkEndpoint implements BackendApplicationContribution {
             this.sendEnterCode(res, 404, login, { notice: { tone: 'warn', text: L('thatDeviceWasAlreadyUnlinked', 'That device was already unlinked.') } });
             return;
         }
+        this.broker?.forget(login, id);
         this.auth.logSecurityEvent('link_revoked', { userLogin: login, deviceId: id, by: 'session' });
         this.sendEnterCode(res, 200, login, { notice: { tone: 'ok', text: L('deviceUnlinked', 'Device unlinked.') } });
     }
@@ -293,6 +301,7 @@ export class QaapHandoffLinkEndpoint implements BackendApplicationContribution {
         }
         const login = session.stored.user.login;
         const count = this.store.revokeAllForLogin(login);
+        this.broker?.forgetAll(login);
         if (count > 0) {
             this.auth.logSecurityEvent('link_revoked', { userLogin: login, count, by: 'session', reason: 'revoke_all' });
         }

@@ -462,6 +462,7 @@ export async function openWorkHubPreferencesSheetExtracted(ctx: MobileOneColumnS
             ctx.cloudLinkService,
             () => ctx.projectsService.loadProjects(),
             ctx.cloudHandoff ? { get: () => ctx.cloudHandoff!.getAutoSettings(), set: enabled => ctx.cloudHandoff!.setAutoSettings(enabled) } : undefined,
+            ctx.cloudHandoff ? { refresh: async () => (ctx.cloudHandoff!.areDevicesAvailable() || (await ctx.cloudHandoff!.refreshDevices(), ctx.cloudHandoff!.areDevicesAvailable()) ? ctx.cloudHandoff!.listDevices() : undefined), unlink: id => ctx.cloudHandoff!.unlinkDevice(id) } : undefined,
         );
         ctx.toDispose.push(Disposable.create(() => {
             ctx.workHubPreferencesSheet?.dispose();

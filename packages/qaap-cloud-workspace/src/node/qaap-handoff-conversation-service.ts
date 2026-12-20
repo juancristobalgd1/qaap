@@ -8,6 +8,7 @@ import { inject, injectable, optional, postConstruct } from '@theia/core/shared/
 import { nls } from '@theia/core/lib/common/nls';
 import { isQaapHostedEnvironment } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
 import { isQaapCloudHandoffEnabled } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
+import { randomUUID } from 'crypto';
 import {
     isQaapHandoffMirror,
     QAAP_HANDOFF_CONVERSATION_ID_PATTERN,
@@ -17,7 +18,11 @@ import {
     QAAP_HANDOFF_MIN_ARMED_TTL_MS,
     QAAP_HANDOFF_RETENTION_MS,
     type QaapConversationHandoffState,
+    QAAP_HANDOFF_DEVICE_REQUEST_TTL_MS,
     type QaapHandoffActivateResponse,
+    type QaapHandoffDeviceRequest,
+    type QaapHandoffPendingDevice,
+    type QaapHandoffPullHeader,
     type QaapHandoffAutoMarker,
     type QaapHandoffConversationDelta,
     type QaapHandoffConversationDocument,
@@ -37,10 +42,12 @@ import { qaapHandoffNoticeTraceIdPrefix, type QaapHandoffNoticeKind } from '@the
 import { QaapAgentEffort } from '@theia/qaap-shared-core/lib/common/qaap-agent-effort';
 import {
     applyQaapHandoffSnapshotIntoWorktree,
+    createQaapHandoffSnapshot,
     createQaapReturnBundle,
     importQaapHandoffSnapshotRefs,
     materializeQaapHandoffSnapshot,
     parseQaapHandoffManifest,
+    previewQaapHandoffSnapshot,
     QAAP_HANDOFF_GIT_MEMORY_BOUNDS,
     QaapHandoffError,
     qaapHandoffRef,
@@ -59,6 +66,8 @@ import { QaapConversationWorktreeService } from './qaap-conversation-worktree';
 import { tenantSnapshotFileOps } from './qaap-agent-conversation-store-snapshot-file-ops';
 import { resolveQaapHandoffSide } from './qaap-handoff-conversation-guard';
 import { QaapWebPushService } from './qaap-web-push-service';
+import { collectQaapFamilyIds, isQaapFamilyTooLarge, QAAP_HANDOFF_MAX_FAMILY_SIZE } from './qaap-handoff-family';
+import { QaapHandoffFamilyContinuation } from './qaap-handoff-family-continuation';
 
 /**
  * Fields a moved message may never bring: they point at the other side's processes. `attachments` are refs into the
@@ -149,6 +158,11 @@ export class QaapHandoffConversationService {
             return;
         }
         this.armedSweepTimer = this.scheduleInterval(() => {
+            try {
+                this.sweepPendingDevices();
+            } catch (error) {
+                console.warn('[qaap-handoff] device request sweep failed', error instanceof Error ? error.message : String(error));
+            }
             this.sweepArmedMirrors().catch(error => console.warn('[qaap-handoff] armed sweep failed', error instanceof Error ? error.message : String(error)));
         }, QAAP_HANDOFF_ARMED_SWEEP_INTERVAL_MS);
     }
@@ -250,7 +264,7 @@ export class QaapHandoffConversationService {
     // Import
     // -----------------------------------------------------------------------------------------------------------
 
-    async importConversation(caller: QaapHandoffCaller, rawHeader: unknown, bundle: Buffer): Promise<QaapHandoffImportResponse> {
+    async importConversation(caller: QaapHandoffCaller, rawHeader: unknown, bundle: Buffer, deviceId?: string): Promise<QaapHandoffImportResponse> {
         const header = (rawHeader ?? {}) as Record<string, unknown>;
         const clientRequestId = typeof header.clientRequestId === 'string' && CLIENT_REQUEST_ID_PATTERN.test(header.clientRequestId)
             ? header.clientRequestId : undefined;
@@ -291,6 +305,7 @@ export class QaapHandoffConversationService {
             const conversation = this.buildImportedConversation({
                 doc, login, repoRoot, worktreePath: worktree.worktreePath, branch: worktree.branch, manifest, epoch, clientRequestId,
                 localPath: typeof header.localPath === 'string' ? header.localPath.slice(0, 1024) : undefined,
+                originDeviceId: deviceId,
             });
             this.store.upsertHandoffConversation(conversation);
             this.auth.logSecurityEvent('handoff_imported', { userLogin: login, conversationId: doc.id, epoch, bytes: bundle.length });
@@ -423,6 +438,9 @@ export class QaapHandoffConversationService {
             ...(value.toolApprovalRules && typeof value.toolApprovalRules === 'object' ? { toolApprovalRules: value.toolApprovalRules } : {}),
             ...(value.autoApprove === false ? { autoApprove: false } : {}),
             ...(typeof value.contextWindowSize === 'number' ? { contextWindowSize: value.contextWindowSize } : {}),
+            ...(typeof value.running === 'boolean' ? { running: value.running } : {}),
+            ...(typeof value.parentConversationId === 'string' && QAAP_HANDOFF_CONVERSATION_ID_PATTERN.test(value.parentConversationId)
+                ? { parentConversationId: value.parentConversationId } : {}),
         };
     }
 
@@ -436,8 +454,10 @@ export class QaapHandoffConversationService {
         readonly epoch: number;
         readonly clientRequestId: string;
         readonly localPath?: string;
+        /** The linked desktop that sent it (moving it to ANOTHER desktop is a pull, not a return). */
+        readonly originDeviceId?: string;
         /** A mirror: the desktop keeps the lease, so the copy is `state: 'local'`, has no worktree yet and no notice row. */
-        readonly mirror?: Pick<QaapConversationHandoffState, 'armedUntil' | 'heartbeatAt' | 'disarmedAt'>;
+        readonly mirror?: Pick<QaapConversationHandoffState, 'armedUntil' | 'heartbeatAt' | 'disarmedAt' | 'mirrorRunning'>;
     }): QaapAgentConversation {
         const { doc, manifest } = input;
         const now = this.now();
@@ -459,9 +479,11 @@ export class QaapHandoffConversationService {
                 clientRequestId: input.clientRequestId,
                 mirrorSha: manifest.snapshotSha,
                 mirrorAt: now,
+                ...(input.originDeviceId ? { originDeviceId: input.originDeviceId } : {}),
                 ...(input.mirror.armedUntil ? { armedUntil: input.mirror.armedUntil } : {}),
                 ...(input.mirror.heartbeatAt ? { heartbeatAt: input.mirror.heartbeatAt } : {}),
                 ...(input.mirror.disarmedAt ? { disarmedAt: input.mirror.disarmedAt } : {}),
+                ...(input.mirror.mirrorRunning !== undefined ? { mirrorRunning: input.mirror.mirrorRunning } : {}),
             }
             : {
                 state: 'cloud',
@@ -471,6 +493,7 @@ export class QaapHandoffConversationService {
                 lastSyncAt: now,
                 clientRequestId: input.clientRequestId,
                 importedMessageCount: withNotice.length,
+                ...(input.originDeviceId ? { originDeviceId: input.originDeviceId } : {}),
             };
         const where = input.localPath ? ` at ${input.localPath}` : '';
         const secretsNote = manifest.excluded.length ? `; secret files such as ${manifest.excluded.slice(0, 3).join(', ')} were not copied` : '';
@@ -486,6 +509,7 @@ export class QaapHandoffConversationService {
             messages: withNotice,
             ownerLogin: input.login,
             ...(input.mirror ? {} : { parallelBaseCwd: input.repoRoot }),
+            ...(doc.parentConversationId ? { parentConversationId: doc.parentConversationId } : {}),
             ...(input.branch ? { worktreeBranch: input.branch } : {}),
             contextPreamble: `Earlier turns of this conversation ran on the user's computer${where}; the repository is now at ${input.worktreePath} `
                 + `(branch ${input.branch ?? 'detached'}, uncommitted changes carried over${secretsNote}).`,
@@ -511,7 +535,7 @@ export class QaapHandoffConversationService {
      * it is promoted. A copy the cloud owns (or one at a newer epoch) answers `stale_epoch`. Re-mirroring replaces the
      * snapshot and keeps the armed state. Idempotent by `clientRequestId`.
      */
-    async mirrorConversation(caller: QaapHandoffCaller, rawHeader: unknown, bundle: Buffer): Promise<QaapHandoffMirrorResponse> {
+    async mirrorConversation(caller: QaapHandoffCaller, rawHeader: unknown, bundle: Buffer, deviceId?: string): Promise<QaapHandoffMirrorResponse> {
         const header = (rawHeader ?? {}) as Record<string, unknown>;
         const clientRequestId = typeof header.clientRequestId === 'string' && CLIENT_REQUEST_ID_PATTERN.test(header.clientRequestId)
             ? header.clientRequestId : undefined;
@@ -567,7 +591,8 @@ export class QaapHandoffConversationService {
             const conversation = this.buildImportedConversation({
                 doc, login, repoRoot, worktreePath: repoRoot, manifest, epoch, clientRequestId,
                 localPath: typeof header.localPath === 'string' ? header.localPath.slice(0, 1024) : undefined,
-                mirror: { armedUntil: previous?.armedUntil, heartbeatAt: previous?.heartbeatAt, disarmedAt: previous?.disarmedAt },
+                originDeviceId: deviceId ?? previous?.originDeviceId,
+                mirror: { armedUntil: previous?.armedUntil, heartbeatAt: previous?.heartbeatAt, disarmedAt: previous?.disarmedAt, mirrorRunning: doc.running },
             });
             const stored = this.store.upsertHandoffConversation(conversation);
             this.auth.logSecurityEvent('handoff_mirrored', { userLogin: login, conversationId: doc.id, epoch, bytes: bundle.length });
@@ -618,16 +643,20 @@ export class QaapHandoffConversationService {
         this.armedSweepRunning = true;
         const promoted: string[] = [];
         try {
-            for (const conv of [...this.store.conversations.values()]) {
+            for (const listed of [...this.store.conversations.values()]) {
+                // A family promotes as a whole: an earlier iteration may have switched this one already.
+                const conv = this.store.get(listed.id) ?? listed;
                 const handoff = conv.handoff;
                 if (!handoff || !isQaapHandoffMirror(handoff) || typeof handoff.armedUntil !== 'number' || handoff.armedUntil > now
                     || this.inFlight.has(conv.id) || (this.promotionRetryAt.get(conv.id) ?? 0) > now) {
                     continue;
                 }
                 try {
-                    await this.promoteMirror(conv, 'heartbeat_lost', `auto-sweep-${conv.id}-${handoff.epoch}`.slice(0, 160));
-                    this.promotionRetryAt.delete(conv.id);
-                    promoted.push(conv.id);
+                    const result = await this.promoteMirror(conv, 'heartbeat_lost', `auto-sweep-${conv.id}-${handoff.epoch}`.slice(0, 160));
+                    for (const promotedId of result.promotedIds) {
+                        this.promotionRetryAt.delete(promotedId);
+                        promoted.push(promotedId);
+                    }
                 } catch (error) {
                     this.promotionRetryAt.set(conv.id, now + PROMOTION_RETRY_BACKOFF_MS);
                     console.warn('[qaap-handoff] could not promote a mirror', conv.id, error instanceof Error ? error.message : String(error));
@@ -687,57 +716,146 @@ export class QaapHandoffConversationService {
         if (typeof handoff.disarmedAt === 'number' && handoff.disarmedAt >= startedAt) {
             return false;
         }
-        return reason !== 'heartbeat_lost' || (typeof handoff.armedUntil === 'number' && handoff.armedUntil <= this.now());
+        // A lease-expiry promotion takes armed members only; that the family really expired is checked once for all of them.
+        return reason !== 'heartbeat_lost' || typeof handoff.armedUntil === 'number';
+    }
+
+    /** The mirrors that promote together with `conv`: its task family, the ones at the same epoch the desktop did not disarm. */
+    protected mirrorFamily(conv: QaapAgentConversation): QaapAgentConversation[] {
+        const epoch = conv.handoff?.epoch;
+        const ids = collectQaapFamilyIds([...this.store.conversations.values()], conv.id);
+        const members: QaapAgentConversation[] = [];
+        for (const id of ids) {
+            const member = this.store.get(id);
+            if (member && (member.id === conv.id || (isQaapHandoffMirror(member.handoff) && member.handoff!.epoch === epoch
+                && member.handoff!.disarmedAt === undefined && member.ownerLogin?.toLowerCase() === conv.ownerLogin?.toLowerCase()))) {
+                members.push(member);
+            }
+        }
+        return members;
     }
 
     /**
-     * The mirror becomes the cloud's: worktree at the mirror's head with its changes uncommitted (the import's own
-     * materialization, from the stored snapshot ref instead of a bundle), the lease at `epoch + 1` with the `auto`
-     * marker, a continuation turn and the "Ready on your phone" push.
+     * The mirror becomes the cloud's, together with the rest of its task family (all or nothing): every member gets its
+     * worktree first (the import's own materialization, from the stored snapshot ref), and only when all are ready, and
+     * every member is still a mirror the owner has not disarmed, they all switch at once (lease at `epoch + 1` with the
+     * `auto` marker). A failure before that removes the worktrees again and nothing changed. Then the members that had a
+     * turn running continue it, and one "Ready on your phone" push goes out.
      */
     protected async promoteMirror(conv: QaapAgentConversation, reason: QaapHandoffAutoMarker['reason'], clientRequestId: string): Promise<{
-        readonly conversation: QaapAgentConversation; readonly started: boolean }> {
+        readonly conversation: QaapAgentConversation; readonly started: boolean; readonly promotedIds: readonly string[] }> {
+        const members = this.mirrorFamily(conv);
+        for (const member of members) {
+            if (this.inFlight.has(member.id)) {
+                throw new QaapHandoffError('busy', nls.localize('theia/qaap/handoff/thisConversationIsAlreadyMoving', 'This conversation is already moving.'));
+            }
+        }
+        for (const member of members) {
+            this.inFlight.add(member.id);
+        }
+        const startedAt = this.now();
+        const prepared: PreparedMirrorPromotion[] = [];
+        try {
+            for (const member of members) {
+                prepared.push(await this.prepareMirrorPromotion(member, reason, clientRequestId, startedAt));
+            }
+            // The awaits above gave the owner time to disarm or heartbeat. Everything from this check to the store writes is
+            // synchronous, so a disarm the desktop already got an OK for either lands before it (the promotion is dropped)
+            // or after it (the desktop then hears `stale_epoch`): never both owners, never half a family.
+            if (reason === 'heartbeat_lost' && !this.familyExpired(conv)) {
+                throw new QaapHandoffError('stale_epoch', nls.localize('theia/qaap/handoff/theLeaseMovedOnRefresh', 'The lease moved on; refresh it first.'));
+            }
+            for (const item of prepared) {
+                if (!this.stillPromotable(this.store.get(item.id), item.expectedEpoch, reason, startedAt)) {
+                    throw new QaapHandoffError('stale_epoch', nls.localize('theia/qaap/handoff/theLeaseMovedOnRefresh', 'The lease moved on; refresh it first.'));
+                }
+            }
+            for (const item of prepared) {
+                item.commit();
+            }
+        } catch (error) {
+            for (const item of prepared) {
+                await item.abort();
+            }
+            for (const member of members) {
+                this.inFlight.delete(member.id);
+            }
+            throw error;
+        }
+        try {
+            let started = false;
+            const promoted = prepared.map(item => this.store.get(item.id)).filter((member): member is QaapAgentConversation => !!member);
+            for (const item of QaapHandoffFamilyContinuation.helpersFirst(prepared.map(entry => ({ ...entry, conversationId: entry.id })),
+                id => this.store.get(id)?.parentConversationId)) {
+                const member = this.store.get(item.id);
+                if (item.running || (!!member && QaapHandoffFamilyContinuation.hasUnansweredUserMessage(member))) {
+                    try {
+                        // The store has no hidden-message option: the continuation is a short visible user message. A parent
+                        // that delegated is told its subtasks moved with it, so it does not delegate them again.
+                        this.store.postUserMessage(item.id, QaapHandoffFamilyContinuation.messageFor(
+                            QAAP_AUTO_HANDOFF_CONTINUATION_MESSAGE, QaapHandoffFamilyContinuation.childrenOf(promoted, item.id)));
+                        if (item.id === conv.id) {
+                            started = true;
+                        }
+                    } catch (error) {
+                        console.warn('[qaap-handoff] could not start the continuation turn', error instanceof Error ? error.message : String(error));
+                    }
+                }
+            }
+            const login = conv.ownerLogin ?? '';
+            const root = this.store.get(prepared[0].id);
+            if (root) {
+                void this.notifyMovedToCloud(login, root);
+            }
+            if (prepared.length > 1) {
+                console.info(`[qaap-device-handoff] promoted a family of ${prepared.length} (root ${prepared[0].id}) reason=${reason}`);
+            }
+            return { conversation: this.store.get(conv.id) ?? conv, started, promotedIds: prepared.map(item => item.id) };
+        } finally {
+            for (const member of members) {
+                this.inFlight.delete(member.id);
+            }
+        }
+    }
+
+    /** Everything a promotion needs except the switch: the worktree, ready; `commit` switches (sync), `abort` undoes. */
+    protected async prepareMirrorPromotion(conv: QaapAgentConversation, reason: QaapHandoffAutoMarker['reason'], clientRequestId: string,
+        startedAt: number): Promise<PreparedMirrorPromotion> {
         const id = conv.id;
         const login = conv.ownerLogin ?? '';
-        if (this.inFlight.has(id)) {
-            throw new QaapHandoffError('busy', nls.localize('theia/qaap/handoff/thisConversationIsAlreadyMoving', 'This conversation is already moving.'));
+        // Re-read under the guard: a heartbeat, a mirror or another promotion may have landed meanwhile.
+        const current = this.store.get(id);
+        const handoff = current?.handoff;
+        if (!current || !handoff || !isQaapHandoffMirror(handoff) || !handoff.mirrorSha || handoff.epoch !== conv.handoff?.epoch) {
+            throw new QaapHandoffError('stale_epoch', nls.localize('theia/qaap/handoff/theLeaseMovedOnRefresh', 'The lease moved on; refresh it first.'));
         }
-        this.inFlight.add(id);
-        const startedAt = this.now();
+        if (reason === 'heartbeat_lost' && !this.familyExpired(conv)) {
+            throw new QaapHandoffError('stale_epoch', nls.localize('theia/qaap/handoff/theLeaseMovedOnRefresh', 'The lease moved on; refresh it first.'));
+        }
+        const repoRoot = current.cwd;
+        const mirrorSha = handoff.mirrorSha;
+        const git = this.git();
+        const head = await git(repoRoot, ['rev-parse', '--verify', `${mirrorSha}^1`]);
+        const headSha = head.stdout.trim();
+        if (head.status !== 0 || !SHA_PATTERN.test(headSha)) {
+            throw new QaapHandoffError('not_found', nls.localize('theia/qaap/handoff/theMirrorIsNoLonger', 'The mirrored snapshot is no longer available.'));
+        }
+        const epoch = handoff.epoch + 1;
+        const worktree = await this.createHandoffWorktree(repoRoot, login, headSha, id, epoch);
+        const abort = async (): Promise<void> => {
+            await git(repoRoot, ['worktree', 'remove', '--force', worktree.worktreePath]).catch(() => undefined);
+            if (worktree.branch) {
+                await git(repoRoot, ['branch', '-D', worktree.branch]).catch(() => undefined);
+            }
+        };
         try {
-            // Re-read under the guard: a heartbeat, a mirror or another promotion may have landed meanwhile.
-            const current = this.store.get(id);
-            const handoff = current?.handoff;
-            if (!current || !handoff || !isQaapHandoffMirror(handoff) || !handoff.mirrorSha || handoff.epoch !== conv.handoff?.epoch) {
-                throw new QaapHandoffError('stale_epoch', nls.localize('theia/qaap/handoff/theLeaseMovedOnRefresh', 'The lease moved on; refresh it first.'));
-            }
-            if (reason === 'heartbeat_lost' && !(typeof handoff.armedUntil === 'number' && handoff.armedUntil <= this.now())) {
-                throw new QaapHandoffError('stale_epoch', nls.localize('theia/qaap/handoff/theLeaseMovedOnRefresh', 'The lease moved on; refresh it first.'));
-            }
-            const repoRoot = current.cwd;
-            const mirrorSha = handoff.mirrorSha;
-            const git = this.git();
-            const head = await git(repoRoot, ['rev-parse', '--verify', `${mirrorSha}^1`]);
-            const headSha = head.stdout.trim();
-            if (head.status !== 0 || !SHA_PATTERN.test(headSha)) {
-                throw new QaapHandoffError('not_found', nls.localize('theia/qaap/handoff/theMirrorIsNoLonger', 'The mirrored snapshot is no longer available.'));
-            }
-            const epoch = handoff.epoch + 1;
-            const worktree = await this.createHandoffWorktree(repoRoot, login, headSha, id, epoch);
-            try {
-                await materializeQaapHandoffSnapshot(git, worktree.worktreePath, mirrorSha);
-                await git(repoRoot, ['update-ref', qaapHandoffRef(id, 'in'), mirrorSha]);
-            } catch (error) {
-                await git(repoRoot, ['worktree', 'remove', '--force', worktree.worktreePath]).catch(() => undefined);
-                throw error;
-            }
-            // The awaits above gave the owner time to disarm or heartbeat. Everything from this check to the store write is
-            // synchronous, so a disarm the desktop already got an OK for either lands before it (the promotion is dropped)
-            // or after it (the desktop then hears `stale_epoch`): never both owners.
-            if (!this.stillPromotable(this.store.get(id), conv.handoff!.epoch, reason, startedAt)) {
-                await git(repoRoot, ['worktree', 'remove', '--force', worktree.worktreePath]).catch(() => undefined);
-                throw new QaapHandoffError('stale_epoch', nls.localize('theia/qaap/handoff/theLeaseMovedOnRefresh', 'The lease moved on; refresh it first.'));
-            }
+            await materializeQaapHandoffSnapshot(git, worktree.worktreePath, mirrorSha);
+            await git(repoRoot, ['update-ref', qaapHandoffRef(id, 'in'), mirrorSha]);
+        } catch (error) {
+            await abort();
+            throw error;
+        }
+        const commit = (): QaapAgentConversation => {
             const now = this.now();
             const noticeText = reason === 'suspend'
                 ? nls.localize('theia/qaap/handoff/autoSuspendNotice', 'Moved to the cloud when this computer went to sleep')
@@ -753,6 +871,7 @@ export class QaapHandoffConversationService {
                 clientRequestId,
                 importedMessageCount: messages.length,
                 auto: { reason, at: now },
+                ...(handoff.originDeviceId ? { originDeviceId: handoff.originDeviceId } : {}),
             };
             const promoted = this.store.upsertHandoffConversation({
                 ...fresh,
@@ -766,27 +885,260 @@ export class QaapHandoffConversationService {
                 handoff: promotedHandoff,
             });
             this.auth.logSecurityEvent('handoff_auto_promoted', { userLogin: login, conversationId: id, epoch, reason });
-            let started = false;
-            try {
-                // The store has no hidden-message option: the continuation is a short visible user message.
-                this.store.postUserMessage(id, QAAP_AUTO_HANDOFF_CONTINUATION_MESSAGE);
-                started = true;
-            } catch (error) {
-                console.warn('[qaap-handoff] could not start the continuation turn', error instanceof Error ? error.message : String(error));
-            }
-            const stored = this.store.get(id) ?? promoted;
-            void this.notifyMovedToCloud(login, stored);
-            return { conversation: stored, started };
-        } finally {
-            this.inFlight.delete(id);
+            return promoted;
+        };
+        // A mirror taken by an older desktop does not say whether a turn ran: it did (a mirror only exists for a running turn).
+        return { id, expectedEpoch: handoff.epoch, running: handoff.mirrorRunning !== false, commit, abort };
+    }
+
+    /** True when some member of `conv`'s family has an expired armed lease (the family then promotes as a whole). */
+    protected familyExpired(conv: QaapAgentConversation): boolean {
+        const now = this.now();
+        return this.mirrorFamily(conv).some(member => typeof member.handoff?.armedUntil === 'number' && member.handoff.armedUntil <= now);
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // Move to a device (`doc/qaap-move-to-device-handoff.md`): the phone asks, the desktop pulls
+    // -----------------------------------------------------------------------------------------------------------
+
+    /**
+     * The owner asked (from the phone) to continue on one of their desktops. The control plane already checked that the
+     * device is theirs and online. The whole family moves or nothing does: every member is checked first, running turns are
+     * cancelled, and each member is marked `pendingDevice` (read-only here until the desktop acknowledges). A failure
+     * half-way puts every member back as it was.
+     */
+    async sendToDevice(caller: QaapHandoffCaller, conversationId: string, raw: unknown): Promise<{
+        readonly conversationIds: readonly string[]; readonly requests: readonly QaapHandoffDeviceRequest[] }> {
+        const body = (raw ?? {}) as { deviceId?: unknown };
+        const deviceId = typeof body.deviceId === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(body.deviceId) ? body.deviceId : undefined;
+        if (!deviceId) {
+            throw new QaapHandoffError('bad_request', nls.localize('theia/qaap/handoff/deviceIdRequired', 'deviceId is required.'));
         }
+        if (!QAAP_HANDOFF_CONVERSATION_ID_PATTERN.test(conversationId)) {
+            throw new QaapHandoffError('not_found', nls.localize('theia/qaap/handoff/unknownConversation', 'Unknown conversation.'));
+        }
+        const requested = this.store.get(conversationId);
+        if (!requested || !this.ownedBy(requested, caller.userLogin) || !requested.ownerLogin) {
+            throw new QaapHandoffError('not_found', nls.localize('theia/qaap/handoff/unknownConversation', 'Unknown conversation.'));
+        }
+        const ids = collectQaapFamilyIds([...this.store.conversations.values()], conversationId);
+        if (isQaapFamilyTooLarge(ids)) {
+            throw new QaapHandoffError('family_ineligible', nls.localize('theia/qaap/handoff/familyTooLarge',
+                'This task has {0} parts; at most {1} can move together, so none moved.', String(ids.length), String(QAAP_HANDOFF_MAX_FAMILY_SIZE)));
+        }
+        const rootId = ids[0];
+        const members = ids.map(id => this.store.get(id)!);
+        for (const member of members) {
+            if (!this.ownedBy(member, caller.userLogin) || !member.ownerLogin || this.inFlight.has(member.id) || member.handoff?.pendingDevice
+                || (member.handoff && member.handoff.state !== 'cloud')) {
+                throw new QaapHandoffError('family_ineligible', nls.localize('theia/qaap/handoff/familyMemberNotInCloud',
+                    '"{0}" is not running in the cloud, so this task cannot move to your computer.', member.title || member.id));
+            }
+        }
+        // Everything that can refuse refuses before anything changes.
+        const kindOf = (member: QaapAgentConversation): 'return' | 'pull' => member.handoff?.state === 'cloud' && member.handoff.baseSha
+            && (!member.handoff.originDeviceId || member.handoff.originDeviceId === deviceId) ? 'return' : 'pull';
+        for (const member of members) {
+            if (kindOf(member) === 'return') {
+                // It came from this very desktop: it goes back through the export, which needs no remote base.
+                continue;
+            }
+            try {
+                await previewQaapHandoffSnapshot(this.git(), member.cwd);
+            } catch (error) {
+                throw new QaapHandoffError('family_ineligible', nls.localize('theia/qaap/handoff/familyMemberCannotMove',
+                    '"{0}" cannot move to your computer: {1}', member.title || member.id, error instanceof Error ? error.message : String(error)));
+            }
+        }
+        for (const member of members) {
+            this.inFlight.add(member.id);
+        }
+        const before = new Map<string, QaapAgentConversation>();
+        const requests: QaapHandoffDeviceRequest[] = [];
+        try {
+            const now = this.now();
+            // Who is running is read for the whole family BEFORE anything is stopped: stopping the root cascades the Stop
+            // to its delegated helpers, so a helper read after that looks idle and would not continue on the desktop.
+            const runningIds = new Set(members.filter(member => this.isBusy(this.store.get(member.id)!)).map(member => member.id));
+            for (const member of members) {
+                const running = runningIds.has(member.id);
+                if (running && this.isBusy(this.store.get(member.id)!)) {
+                    this.store.cancel(member.id);
+                }
+                if (running) {
+                    await this.waitUntilIdle(member.id);
+                }
+                const fresh = this.store.get(member.id)!;
+                // A running turn, or a task that was given and never answered (a queued helper): it continues on the desktop.
+                const continues = QaapHandoffFamilyContinuation.needsContinuation(fresh, running);
+                before.set(member.id, member);
+                const handoff = fresh.handoff;
+                const pendingDevice: QaapHandoffPendingDevice = {
+                    deviceId, requestId: randomUUID(), requestedAt: now,
+                    kind: kindOf(fresh),
+                    continuation: continues,
+                    ...(handoff ? {} : { cloudBorn: true }),
+                    rootConversationId: rootId,
+                };
+                const { deviceFailure: _failure, ...kept } = handoff ?? { state: 'cloud' as const, epoch: 0 };
+                this.setHandoff(member.id, { ...kept, pendingDevice });
+                requests.push({
+                    requestId: pendingDevice.requestId, conversationId: member.id, rootConversationId: rootId,
+                    kind: pendingDevice.kind, continuation: continues, requestedAt: now,
+                });
+            }
+        } catch (error) {
+            for (const [id, original] of before) {
+                this.store.updateHandoffConversation(id, current => ({ ...current, ...(original.handoff ? { handoff: original.handoff } : { handoff: undefined }) }));
+            }
+            throw error;
+        } finally {
+            for (const member of members) {
+                this.inFlight.delete(member.id);
+            }
+        }
+        this.auth.logSecurityEvent('handoff_send_to_device', { userLogin: caller.userLogin, conversationId, members: ids.length, deviceId });
+        console.info(`[qaap-device-handoff] send-to-device ${conversationId}: family of ${ids.length}, device=${deviceId.slice(0, 8)}, kinds=${requests.map(request => request.kind).join(',')}`);
+        return { conversationIds: ids, requests };
+    }
+
+    /**
+     * The desktop pulls a conversation born in the cloud (`kind: 'pull'`): a snapshot of its working tree (the same
+     * filters and limits as a move) and the conversation document. Idempotent: the same request answers again.
+     */
+    async pullConversation(caller: QaapHandoffCaller, conversationId: string, raw: unknown, deviceId: string | undefined): Promise<QaapDecodedHandoffFrame<QaapHandoffPullHeader>> {
+        const requestId = (raw as { requestId?: unknown } | undefined)?.requestId;
+        const conv = this.requireOwned(caller, conversationId);
+        const pending = conv.handoff.pendingDevice;
+        if (!pending || typeof requestId !== 'string' || pending.requestId !== requestId || pending.kind !== 'pull' || !deviceId || pending.deviceId !== deviceId) {
+            throw new QaapHandoffError('stale_epoch', nls.localize('theia/qaap/handoff/noSuchDeviceRequest', 'This request is no longer pending.'));
+        }
+        if (this.inFlight.has(conversationId)) {
+            throw new QaapHandoffError('busy', nls.localize('theia/qaap/handoff/thisConversationIsAlreadyMoving', 'This conversation is already moving.'));
+        }
+        this.inFlight.add(conversationId);
+        try {
+            const { manifest, bundle } = await createQaapHandoffSnapshot(this.git(), conv.cwd, conversationId, { now: () => pending.requestedAt });
+            console.info(`[qaap-device-handoff] pull ${conversationId}: sha=${manifest.snapshotSha.slice(0, 8)} bytes=${bundle.length}`);
+            return {
+                header: {
+                    requestId, kind: 'pull', continuation: pending.continuation, rootConversationId: pending.rootConversationId,
+                    epoch: conv.handoff.epoch, manifest, conversation: toQaapHandoffConversationDocument(conv, 'cloud'),
+                },
+                bundle,
+            };
+        } finally {
+            this.inFlight.delete(conversationId);
+        }
+    }
+
+    /**
+     * The desktop answers for one conversation. `ok` finishes the move (a pulled conversation now lives there, read-only
+     * here; an exported one was already handed back); `error` puts it back as it was and tells the phone once.
+     */
+    deviceAck(caller: QaapHandoffCaller, conversationId: string, raw: unknown, deviceId: string | undefined): QaapHandoffLease {
+        const body = (raw ?? {}) as { requestId?: unknown; ok?: unknown; error?: unknown };
+        const conv = this.requireOwned(caller, conversationId);
+        const handoff = conv.handoff;
+        const pending = handoff.pendingDevice;
+        if (typeof body.requestId !== 'string' || typeof body.ok !== 'boolean') {
+            throw new QaapHandoffError('bad_request', nls.localize('theia/qaap/handoff/requestIdAndOkRequired', 'requestId and ok are required.'));
+        }
+        if (!pending) {
+            // An exported conversation (or one that already failed) has nothing pending: the answer is a replay.
+            if (body.ok && handoff.state === 'local' && handoff.movedToDevice) {
+                return this.leaseOf(conv);
+            }
+            throw new QaapHandoffError('stale_epoch', nls.localize('theia/qaap/handoff/noSuchDeviceRequest', 'This request is no longer pending.'));
+        }
+        if (pending.requestId !== body.requestId || !deviceId || pending.deviceId !== deviceId) {
+            throw new QaapHandoffError('stale_epoch', nls.localize('theia/qaap/handoff/noSuchDeviceRequest', 'This request is no longer pending.'));
+        }
+        const now = this.now();
+        if (body.ok) {
+            const { pendingDevice: _pending, ...rest } = handoff;
+            const moved = this.setHandoff(conversationId, {
+                ...rest, state: 'local', epoch: handoff.epoch + 1, lastSyncAt: now, returnedAt: now,
+                exportRequestId: pending.requestId, movedToDevice: { deviceId: pending.deviceId, at: now },
+            })!;
+            console.info(`[qaap-device-handoff] ack ok ${conversationId}: now on the desktop, epoch=${handoff.epoch + 1}`);
+            return this.leaseOf(moved);
+        }
+        this.restoreAfterDeviceFailure(conv, 'error');
+        console.info(`[qaap-device-handoff] ack error ${conversationId}: ${typeof body.error === 'string' ? body.error.slice(0, 120) : 'unspecified'}; restored`);
+        return this.leaseOf(this.store.get(conversationId) ?? conv);
+    }
+
+    /**
+     * The desktop is still working on a request (a long clone, a big snapshot): the 2 minute window of the whole family
+     * counts from now. Only for the device the request was made for.
+     */
+    claimDeviceRequest(caller: QaapHandoffCaller, conversationId: string, raw: unknown, deviceId: string | undefined): QaapHandoffLease {
+        const requestId = (raw as { requestId?: unknown } | undefined)?.requestId;
+        const conv = this.requireOwned(caller, conversationId);
+        const pending = conv.handoff.pendingDevice;
+        if (!pending || typeof requestId !== 'string' || pending.requestId !== requestId || !deviceId || pending.deviceId !== deviceId) {
+            throw new QaapHandoffError('stale_epoch', nls.localize('theia/qaap/handoff/noSuchDeviceRequest', 'This request is no longer pending.'));
+        }
+        return this.leaseOf(this.setHandoff(conversationId, { ...conv.handoff, pendingDevice: { ...pending, claimedAt: this.now() } }) ?? conv);
+    }
+
+    /** Puts a conversation whose move to a device failed back as it was; the phone shows `deviceFailure` once. */
+    protected restoreAfterDeviceFailure(conv: QaapAgentConversation, reason: 'timeout' | 'error'): void {
+        const handoff = conv.handoff;
+        const pending = handoff?.pendingDevice;
+        if (!handoff || !pending) {
+            return;
+        }
+        const { pendingDevice: _pending, ...rest } = handoff;
+        const failure = { at: this.now(), deviceId: pending.deviceId, reason };
+        if (pending.cloudBorn) {
+            // It never had a lease: it is a plain cloud conversation again (the notice rides on a minimal marker).
+            this.store.updateHandoffConversation(conv.id, current => ({ ...current, handoff: { ...rest, deviceFailure: failure } }));
+        } else {
+            this.setHandoff(conv.id, { ...rest, deviceFailure: failure });
+        }
+    }
+
+    /**
+     * Requests the desktop did not answer within {@link QAAP_HANDOFF_DEVICE_REQUEST_TTL_MS}: every member of that family
+     * still waiting is restored (the cancelled turn is not resumed) and flagged for the phone. Returns the ids restored.
+     */
+    sweepPendingDevices(now = this.now()): string[] {
+        // A family is one unit: it waits as long as its most recently claimed member, and is restored as a whole.
+        const families = new Map<string, QaapAgentConversation[]>();
+        for (const conv of [...this.store.conversations.values()]) {
+            const pending = conv.handoff?.pendingDevice;
+            if (pending) {
+                const key = `${pending.rootConversationId}\u0000${pending.deviceId}`;
+                const family = families.get(key);
+                if (family) {
+                    family.push(conv);
+                } else {
+                    families.set(key, [conv]);
+                }
+            }
+        }
+        const restored: string[] = [];
+        for (const members of families.values()) {
+            const deadline = Math.max(...members.map(member => member.handoff!.pendingDevice!.claimedAt ?? member.handoff!.pendingDevice!.requestedAt));
+            if (now - deadline < QAAP_HANDOFF_DEVICE_REQUEST_TTL_MS || members.some(member => this.inFlight.has(member.id))) {
+                continue;
+            }
+            for (const conv of members) {
+                this.restoreAfterDeviceFailure(conv, 'timeout');
+                console.info(`[qaap-device-handoff] request ${conv.id} timed out: restored in the cloud`);
+                restored.push(conv.id);
+            }
+        }
+        return restored;
     }
 
     // -----------------------------------------------------------------------------------------------------------
     // Export, lease, heartbeat
     // -----------------------------------------------------------------------------------------------------------
 
-    async exportConversation(caller: QaapHandoffCaller, conversationId: string, raw: unknown): Promise<QaapDecodedHandoffFrame<QaapHandoffExportHeader>> {
+    async exportConversation(caller: QaapHandoffCaller, conversationId: string, raw: unknown, deviceId?: string): Promise<QaapDecodedHandoffFrame<QaapHandoffExportHeader>> {
         const body = (raw ?? {}) as Record<string, unknown>;
         const clientRequestId = typeof body.clientRequestId === 'string' && CLIENT_REQUEST_ID_PATTERN.test(body.clientRequestId) ? body.clientRequestId : undefined;
         const epoch = typeof body.epoch === 'number' && Number.isSafeInteger(body.epoch) ? body.epoch : undefined;
@@ -796,6 +1148,10 @@ export class QaapHandoffConversationService {
         }
         const conv = this.requireOwned(caller, conversationId);
         const handoff = conv.handoff!;
+        // A conversation waiting for one desktop is exported to that desktop only, and only as a return (a pull is not one).
+        if (handoff.pendingDevice && (handoff.pendingDevice.kind !== 'return' || !deviceId || handoff.pendingDevice.deviceId !== deviceId)) {
+            throw new QaapHandoffError('stale_epoch', nls.localize('theia/qaap/handoff/noSuchDeviceRequest', 'This request is no longer pending.'));
+        }
         if (handoff.state === 'local' && handoff.exportRequestId === clientRequestId && epoch === handoff.epoch - 1) {
             return this.replayExport(conv, haveSha);
         }
@@ -825,8 +1181,10 @@ export class QaapHandoffConversationService {
                 throw error;
             }
             const now = this.now();
+            const { pendingDevice, ...withoutPending } = handoff;
             const returned = this.setHandoff(conversationId, {
-                ...handoff,
+                ...withoutPending,
+                ...(pendingDevice ? { movedToDevice: { deviceId: pendingDevice.deviceId, at: now } } : {}),
                 state: 'local',
                 epoch: handoff.epoch + 1,
                 uploadedSha: result.manifest.snapshotSha,
@@ -1038,13 +1396,35 @@ function clampArmedTtl(raw: unknown): number {
     return Math.min(QAAP_HANDOFF_MAX_ARMED_TTL_MS, Math.max(QAAP_HANDOFF_MIN_ARMED_TTL_MS, ttl));
 }
 
+/** The part of a conversation that travels, from either side (`location`: where its messages ran). */
+export function toQaapHandoffConversationDocument(conv: QaapAgentConversation, location: 'local' | 'cloud'): QaapHandoffConversationDocument {
+    return {
+        id: conv.id,
+        title: conv.title,
+        agentId: conv.agentId,
+        ...(conv.agentModel ? { agentModel: conv.agentModel } : {}),
+        createdAt: conv.createdAt,
+        // Empty agent placeholders never travel.
+        messages: conv.messages.filter(message => !isQaapHandoffPlaceholderMessage(message)).map(message => toDocumentMessage(message, location)),
+        ...(conv.pendingUserMessages?.length ? { pendingUserMessages: conv.pendingUserMessages.map(withoutPendingAttachments) } : {}),
+        ...(conv.contextCompaction ? { contextCompaction: conv.contextCompaction } : {}),
+        ...(conv.interactionModeId ? { interactionModeId: conv.interactionModeId } : {}),
+        ...(conv.effort ? { effort: conv.effort } : {}),
+        ...(conv.approvalPolicyId ? { approvalPolicyId: conv.approvalPolicyId } : {}),
+        ...(conv.toolApprovalRules ? { toolApprovalRules: conv.toolApprovalRules } : {}),
+        ...(conv.autoApprove === false ? { autoApprove: false } : {}),
+        ...(conv.contextWindowSize ? { contextWindowSize: conv.contextWindowSize } : {}),
+        ...(conv.parentConversationId ? { parentConversationId: conv.parentConversationId } : {}),
+    };
+}
+
 /** A queued message as it travels: its attachment refs point at the sender's store, so they never leave it. */
 function withoutPendingAttachments(message: QaapPendingUserMessage): QaapPendingUserMessage {
     const { attachments: _attachments, ...rest } = message;
     return rest;
 }
 
-function sanitizePending(raw: readonly unknown[]): QaapPendingUserMessage[] {
+export function sanitizePending(raw: readonly unknown[]): QaapPendingUserMessage[] {
     return raw.flatMap(item => {
         const value = (item ?? {}) as Partial<QaapPendingUserMessage>;
         return typeof value.id === 'string' && typeof value.content === 'string' && typeof value.createdAt === 'number'
@@ -1061,6 +1441,16 @@ export function formatBytes(bytes: number): string {
         return `${Math.round(bytes / 1024)} KB`;
     }
     return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/** A mirror promotion that is ready except for the switch (`doc/qaap-move-to-device-handoff.md`: families promote all or nothing). */
+interface PreparedMirrorPromotion {
+    readonly id: string;
+    readonly expectedEpoch: number;
+    /** A turn was running when the mirror was taken: it continues after the promotion. */
+    readonly running: boolean;
+    readonly commit: () => QaapAgentConversation;
+    readonly abort: () => Promise<void>;
 }
 
 /** Returned handoffs (lease back on the desktop) older than `retentionMs` and not swept yet. */

@@ -82,6 +82,48 @@ describe('sticky composer working effect', () => {
         expect(css).to.match(/\.theia-mobile-projects-sticky-composer-card\.theia-mod-has-context:has\(\.theia-mobile-projects-sticky-composer-input-panel\.theia-mod-agent-working\)\s+\.qaap-card-beam-bloom/);
     });
 
+    // E2E 3 of "Move to <device>" (20 Dec): after the move the web composer is read-only (submit blocked), and the blocked
+    // Send read "Stopping…" for good although nobody pressed Stop.
+    it('reads "Stopping…" only for an unacknowledged Stop, not for a Send blocked because the conversation moved away', () => {
+        let stopPending = false;
+        let refreshSend: (() => void) | undefined;
+        const host = {
+            stickyComposerAgentsUi: {
+                isAgentDisconnected: () => false,
+                resolveModelLabel: () => '',
+                resolveStickyComposerAgentModel: () => undefined,
+                warmModelLabels: () => undefined,
+            },
+        } as unknown as MobileProjectsStickyComposerColumnHost;
+        const column = new MobileProjectsStickyComposerColumnUi(host).buildStickyComposerColumn({
+            project: { id: 'p', uri: 'file:///p' },
+            getContext: () => [],
+            clearContext: () => undefined,
+            removeContextItem: () => undefined,
+            formatContextChip: () => ({ label: '', title: '' }),
+            getDraft: () => '',
+            setDraft: () => undefined,
+            onAttach: () => undefined,
+            onOpenAgentSheet: () => undefined,
+            resolveAgentLabel: () => 'Claude',
+            resolveAgentId: () => 'claude',
+            canSubmit: true,
+            isAgentWorking: () => false,
+            isSubmitBlocked: () => true,
+            isStopPending: () => stopPending,
+            onSendControlMounted: (refresh: () => void) => { refreshSend = refresh; },
+        } as unknown as ColumnOptions);
+        const sendBtn = column.querySelector<HTMLButtonElement>('.theia-mobile-projects-sticky-composer-send')!;
+        refreshSend?.();
+        expect(sendBtn.disabled).to.equal(true);
+        expect(sendBtn.classList.contains('theia-mod-stopping')).to.equal(false);
+        expect(sendBtn.getAttribute('aria-label')).to.not.equal('Stopping…');
+        stopPending = true;
+        refreshSend?.();
+        expect(sendBtn.classList.contains('theia-mod-stopping')).to.equal(true);
+        expect(sendBtn.getAttribute('aria-label')).to.equal('Stopping…');
+    });
+
     it('shows the 1-tap Steer button only while working with a non-empty draft and dispatches onSubmitInterrupt', () => {
         const queued: string[] = [];
         const steered: string[] = [];

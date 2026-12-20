@@ -157,8 +157,8 @@ describe('QaapHandoffLinkStore (desktop link device flow)', function (): void {
         expect(store.resolveToken('qaap_pat_whatever')).to.equal(undefined);
         expect(store.resolveToken(`${token}x`)).to.equal(undefined);
 
-        const [device] = store.list('alice');
-        expect(device).to.deep.equal({ id: resolved!.id, deviceName: 'Laptop', createdAt: T0 + 2000, lastUsedAt: T0 + 5000, scope: 'handoff' });
+        const [device] = store.list('alice', T0 + 6000);
+        expect(device).to.deep.equal({ id: resolved!.id, deviceName: 'Laptop', createdAt: T0 + 2000, lastUsedAt: T0 + 5000, scope: 'handoff', online: false });
         expect(JSON.stringify(store.list('alice'))).to.not.contain('qaap_lnk_');
         expect(store.list('bob')).to.deep.equal([]);
 
@@ -166,6 +166,30 @@ describe('QaapHandoffLinkStore (desktop link device flow)', function (): void {
         expect(store.revoke('alice', device.id)).to.equal(true);
         expect(store.resolveToken(token)).to.equal(undefined);
         expect(store.revoke('alice', device.id)).to.equal(false);
+    });
+
+    it('tracks presence: a device is online for 60 s after its last long poll, only for its own login', () => {
+        const token = link('alice', 'Laptop');
+        const other = link('alice', 'Desk');
+        const bobToken = link('bob', 'Bob laptop');
+        const laptop = store.resolveToken(token)!;
+        const desk = store.resolveToken(other)!;
+        const bob = store.resolveToken(bobToken)!;
+        expect(store.list('alice', T0 + 10_000).every(device => !device.online && device.lastSeenAt === undefined)).to.equal(true);
+        expect(store.touchSeen('alice', laptop.id, T0 + 10_000)?.lastSeenAt).to.equal(T0 + 10_000);
+        // Someone else's device id is not found: a login can only touch (and read) its own devices.
+        expect(store.touchSeen('alice', bob.id, T0 + 10_000)).to.equal(undefined);
+        expect(store.touchSeen('bob', laptop.id, T0 + 10_000)).to.equal(undefined);
+        const byName = (now: number): Record<string, boolean> => Object.fromEntries(store.list('alice', now).map(device => [device.deviceName, device.online]));
+        expect(byName(T0 + 10_000)).to.deep.equal({ Laptop: true, Desk: false });
+        expect(byName(T0 + 69_999)).to.deep.equal({ Laptop: true, Desk: false });
+        expect(byName(T0 + 70_000)).to.deep.equal({ Laptop: false, Desk: false });
+        expect(store.findOnlineDevice('alice', laptop.id, T0 + 30_000)?.deviceName).to.equal('Laptop');
+        expect(store.findOnlineDevice('alice', desk.id, T0 + 30_000)).to.equal(undefined);
+        expect(store.findOnlineDevice('bob', laptop.id, T0 + 30_000)).to.equal(undefined);
+        // A later token lookup (last-use refresh) never erases the presence.
+        store.resolveToken(token, T0 + 80_000);
+        expect(store.list('alice', T0 + 80_000).find(device => device.id === laptop.id)?.lastSeenAt).to.equal(T0 + 10_000);
     });
 
     it('lets the device revoke its own link with the token', () => {
@@ -260,6 +284,18 @@ describe('QaapHandoffLinkStore (desktop link device flow)', function (): void {
             expect(guard.resolveHandoffLinkToken(request(token, '/qaap/api/handoff/conversations/conv-1/activate', 'GET'))).to.equal(undefined);
             expect(guard.resolveHandoffLinkToken(request(token, '/qaap/api/handoff/conversations/conv-1/activate/extra', 'POST'))).to.equal(undefined);
             expect(guard.resolveHandoffLinkToken(request(token, '/qaap/api/handoff/conversations/mirror/extra', 'POST'))).to.equal(undefined);
+        });
+
+        it('accepts a link token on the device long poll, pull and device-ack routes, and never on send-to-device', () => {
+            const token = link('alice', 'Laptop');
+            expect(guard.resolveHandoffLinkToken(request(token, '/qaap/api/handoff/device-requests?wait=25'))?.login).to.equal('alice');
+            expect(guard.resolveHandoffLinkToken(request(token, '/qaap/api/handoff/conversations/conv-1/pull', 'POST'))?.login).to.equal('alice');
+            expect(guard.resolveHandoffLinkToken(request(token, '/qaap/api/handoff/conversations/conv-1/device-ack', 'POST'))?.login).to.equal('alice');
+            expect(guard.resolveHandoffLinkToken(request(token, '/qaap/api/handoff/conversations/conv-1/device-claim', 'POST'))?.login).to.equal('alice');
+            expect(guard.resolveHandoffLinkToken(request(token, '/qaap/api/handoff/conversations/conv-1/device-claim', 'GET'))).to.equal(undefined);
+            expect(guard.resolveHandoffLinkToken(request(token, '/qaap/api/handoff/device-requests', 'POST'))).to.equal(undefined);
+            // Sending a conversation to a device is the owner's browser's act, never a desktop's.
+            expect(guard.resolveHandoffLinkToken(request(token, '/qaap/api/handoff/conversations/conv-1/send-to-device', 'POST'))).to.equal(undefined);
         });
 
         it('never authenticates a link token anywhere else in the API', () => {

@@ -739,7 +739,9 @@ async function countChangedPaths(git: QaapHandoffGit, cwd: string, from: string,
 export function parseQaapHandoffManifest(raw: unknown): QaapHandoffManifest {
     const value = (raw ?? {}) as Partial<QaapHandoffManifest>;
     const strings = (list: unknown): string[] => Array.isArray(list) ? list.filter((item): item is string => typeof item === 'string').slice(0, 10_000) : [];
-    if (typeof value.repoIdentity !== 'string' || !/^github:[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value.repoIdentity)) {
+    if (typeof value.repoIdentity !== 'string' || !/^github:[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value.repoIdentity)
+        // The same exclusion as `parseQaapGithubRepoIdentity`: an owner or repository of `.` or `..` is a path, not a name.
+        || value.repoIdentity.slice('github:'.length).split('/').some(segment => segment === '.' || segment === '..')) {
         throw new QaapHandoffError('not_github_remote', nls.localize('theia/qaap/handoff/onlyRepositoriesWithAGithub', 'Only repositories with a GitHub remote can move to the cloud.'));
     }
     if (typeof value.baseRef !== 'string' || !/^[A-Za-z0-9._/-]{1,250}$/.test(value.baseRef) || value.baseRef.includes('..')) {

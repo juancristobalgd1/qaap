@@ -108,8 +108,14 @@ export class MobileProjectsStickyComposerColumnUi {
         /** Harness the approval preset applies to; a harness that cannot ask shows its effective mode. */
         /** "Until done" goal-loop toggle; VPS agent (task) surface only. */
         canSubmit: boolean;
-        /** True while a Stop for this conversation is unacknowledged: Send is disabled and reads "Stopping…". */
+        /** True while Send must not submit (a Stop is unacknowledged, or the conversation is read-only here). */
         isSubmitBlocked?: () => boolean;
+        /**
+         * True while a Stop for this conversation is unacknowledged: the blocked Send reads "Stopping…". Defaults to
+         * {@link isSubmitBlocked}; a block for another reason (a conversation that moved to the other side) must not read
+         * as a Stop that never ends.
+         */
+        isStopPending?: () => boolean;
         /** Attachments still uploading: Send keeps the draft in the input and reports through `onSubmitBlocked`. */
         hasPendingAttachments?: () => boolean;
         /** True when a Stop expired while the server still streams: the Stop control is offered again. */
@@ -381,6 +387,7 @@ export class MobileProjectsStickyComposerColumnUi {
             updateRunPermissions(working);
             const submitBlocked = options.isSubmitBlocked?.() ?? false;
             const stopRetryable = options.isStopRetryable?.() ?? false;
+            const stopPending = submitBlocked && (options.isStopPending?.() ?? true);
             // Send waits for the Stop; the Stop control itself returns once that Stop has expired unconfirmed.
             const showStop = resolveQaapComposerSendControl({ working, hasContent: hasComposerContent(), submitBlocked, stopRetryable }) === 'stop';
             stopClickGuard.noteControl(showStop ? 'stop' : 'send');
@@ -388,7 +395,7 @@ export class MobileProjectsStickyComposerColumnUi {
             const stopLabel = options.stopLabel ?? nls.localize('qaap/mobileProjects/cancelTaskRun', 'Cancel run');
             sendBtn.classList.toggle('theia-mod-stop', showStop);
             sendBtn.classList.toggle('theia-mod-ready', !showStop && has && options.canSubmit && !submitBlocked);
-            sendBtn.classList.toggle('theia-mod-stopping', submitBlocked && !stopRetryable);
+            sendBtn.classList.toggle('theia-mod-stopping', stopPending && !stopRetryable);
             const nextIcon: 'send' | 'stop' = showStop ? 'stop' : 'send';
             const pendingAttachments = options.hasPendingAttachments?.() ?? false;
             const showSteer = working && has && options.canSubmit && !submitBlocked && !pendingAttachments && !!options.onSubmitInterrupt;
@@ -406,11 +413,11 @@ export class MobileProjectsStickyComposerColumnUi {
                 const stoppingLabel = nls.localize('qaap/mobileProjects/stopAckPending', 'Stopping…');
                 const queueLabel = nls.localize('qaap/mobileProjects/queueFollowUp', 'Queue follow-up (Enter)');
                 const disabled = !has || !options.canSubmit || submitBlocked;
-                const accessibleLabel = submitBlocked && !stopRetryable
+                const accessibleLabel = stopPending && !stopRetryable
                     ? stoppingLabel
                     : (working && has ? queueLabel : sendLabel);
                 let tooltipLabel = accessibleLabel;
-                if (submitBlocked && !stopRetryable) {
+                if (stopPending && !stopRetryable) {
                     tooltipLabel = stoppingLabel;
                 } else if (!options.canSubmit) {
                     tooltipLabel = nls.localize('qaap/composer/sendDisabledNoProject', 'Open or clone a project to send');
