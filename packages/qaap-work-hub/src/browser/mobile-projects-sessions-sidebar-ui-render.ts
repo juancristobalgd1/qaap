@@ -14,7 +14,7 @@ import { buildSessionsSidebarControlTowerFingerprint } from './mobile-work-hub-c
 import { expandConversationSlots, partitionAgentConversations } from '@theia/qaap-shared-core/lib/common/qaap-isolated-fork-grouping';
 import { isQaapAgentTaskUnreadReply, resolveQaapAgentTaskVisualStatus } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-visual-status';
 import { SESSIONS_SIDEBAR_INTERACTION_GUARD_MS, SESSIONS_SIDEBAR_STREAM_REFRESH_MS } from './mobile-projects-sessions-sidebar-ui';
-import { collapseSessionsSidebarFailedDuplicates } from './mobile-projects-sessions-sidebar-ui-streaming';
+import { collapseSessionsSidebarFailedDuplicates, collectFocusedProjectSettledConversations } from './mobile-projects-sessions-sidebar-ui-streaming';
 import { sidebarRowFailureKey } from './mobile-projects-project-rows-ui-timeline';
 import { readLocalRemovedProjects } from '@theia/qaap-shared-core/lib/browser/mobile-projects-session-cache';
 import { withoutRemovedMobileProjects } from '@theia/qaap-shared-core/lib/browser/mobile-projects-dedup';
@@ -281,6 +281,12 @@ export function buildSessionsSidebarStructureFingerprintExtracted(ctx: MobilePro
     const controlTowerFingerprint = !query && ctx.host.conversationIndexUi
         ? buildSessionsSidebarControlTowerFingerprint(ctx, projects)
         : undefined;
+    const settledCount = focusedProject
+        ? collectFocusedProjectSettledConversations(ctx, focusedProject, query).length
+        : 0;
+    const focusedFingerprintKey = focusedProject
+        ? `${focusedProject.id}:settled:${ctx.focusedProjectSettledExpanded ? ctx.focusedProjectSettledVisibleCount : 0}:${settledCount}`
+        : undefined;
     return buildWorkHubSessionsSidebarVisibleStructureFingerprint({
         query,
         transcriptOpenSummaryId: ctx.host.transcriptOpenSummaryId,
@@ -290,7 +296,7 @@ export function buildSessionsSidebarStructureFingerprintExtracted(ctx: MobilePro
         pinnedSectionProjectIds: pinnedGroups.map(group => group.project.id),
         visibleSlots,
         controlTowerFingerprint,
-        focusedProjectId: focusedProject?.id,
+        focusedProjectId: focusedFingerprintKey,
     });
 }
 
@@ -442,21 +448,28 @@ export function collectSessionsSidebarConversationEntriesExtracted(ctx: MobilePr
         if (query) {
             conversations = conversations.filter(c => ctx.host.hubQueryUi.conversationMatchesQuery(c, query));
         }
-        if (conversations.length === 0) {
-            return entries;
+        if (conversations.length > 0) {
+            const collapsed = collapseSessionsSidebarFailedDuplicates(ctx, focusedProject, conversations);
+            conversations = collapsed.conversations;
+            const parentIds = ctx.collectParentIds(conversations);
+            const partitioned = partitionAgentConversations(conversations);
+            const { visible } = ctx.resolveSessionsSidebarVisibleConversations(
+                focusedProject,
+                partitioned.roots,
+                true,
+            );
+            for (const summary of expandConversationSlots(visible, partitioned.forksByParentId)) {
+                const failedDuplicateCount = collapsed.hiddenFailedByKeptId.get(summary.id) ?? 0;
+                entries.push({ project: focusedProject, summary, pinned: false, parentIds, failedDuplicateCount, onActivate });
+            }
         }
-        const collapsed = collapseSessionsSidebarFailedDuplicates(ctx, focusedProject, conversations);
-        conversations = collapsed.conversations;
-        const parentIds = ctx.collectParentIds(conversations);
-        const partitioned = partitionAgentConversations(conversations);
-        const { visible } = ctx.resolveSessionsSidebarVisibleConversations(
-            focusedProject,
-            partitioned.roots,
-            true,
-        );
-        for (const summary of expandConversationSlots(visible, partitioned.forksByParentId)) {
-            const failedDuplicateCount = collapsed.hiddenFailedByKeptId.get(summary.id) ?? 0;
-            entries.push({ project: focusedProject, summary, pinned: false, parentIds, failedDuplicateCount, onActivate });
+        if (ctx.focusedProjectSettledExpanded) {
+            const settled = collectFocusedProjectSettledConversations(ctx, focusedProject, query);
+            const visibleSettled = settled.slice(0, Math.max(0, ctx.focusedProjectSettledVisibleCount ?? 10));
+            const emptyParents = new Set<string>();
+            for (const summary of visibleSettled) {
+                entries.push({ project: focusedProject, summary, pinned: false, parentIds: emptyParents, failedDuplicateCount: 0, onActivate });
+            }
         }
         return entries;
     }
@@ -538,6 +551,12 @@ export function refreshWorkHubSessionsSidebarListExtracted(ctx: MobileProjectsSe
 }
 
 export function resolveWorkHubSessionsSidebarProjectExtracted(ctx: MobileProjectsSessionsSidebarUiContext): MobileProjectEntry | undefined {
+    const focused = typeof ctx.resolveFocusedSessionsSidebarProject === 'function'
+        ? ctx.resolveFocusedSessionsSidebarProject(ctx.host.projects)
+        : (ctx.focusedProjectId ? ctx.host.projects.find(p => p.id === ctx.focusedProjectId) : undefined);
+    if (focused) {
+        return focused;
+    }
     if (ctx.host.agentsHubSelectedProjectId) {
         const selected = ctx.host.projects.find(p => p.id === ctx.host.agentsHubSelectedProjectId);
         if (selected) {

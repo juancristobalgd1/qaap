@@ -102,6 +102,8 @@ export const QAAP_SPANISH_TRANSLATIONS: Readonly<Record<string, string>> = {
     'qaap/sessionsSidebar/projectsBreadcrumb': 'Ruta de proyectos',
     'qaap/sessionsSidebar/backToAllProjects': 'Volver a todos los proyectos',
     'qaap/sessionsSidebar/noProjectSessionsTitle': 'Todavía no hay sesiones',
+    'qaap/sessionsSidebar/settled': 'Resueltas',
+    'qaap/sessionsSidebar/settledShowMore': 'Mostrar {0} más',
     'qaap/sessionsSidebar/signIn': 'Iniciar sesión con GitHub',
     'qaap/sessionsSidebar/signInHint': 'Inicia sesión con GitHub para ver tus sesiones de agentes.',
     'qaap/sessionsSidebar/newTask': 'Nueva tarea',

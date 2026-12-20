@@ -193,6 +193,10 @@ export class MobileProjectsSessionsSidebarUi {
     public focusedProjectId: string | undefined;
     /** @internal Normalized project URI fallback so catalog refreshes preserve the focused project. */
     public focusedProjectKey: string | undefined;
+    /** @internal Whether the Settled (archived) drawer is expanded inside the focused project view. */
+    public focusedProjectSettledExpanded = false;
+    /** @internal Number of settled conversations visible when the Settled drawer is expanded. */
+    public focusedProjectSettledVisibleCount = 10;
 
     /** Resolves the currently focused project across refreshes (matching by id, then normalized URI). */
     resolveFocusedSessionsSidebarProject(projects: readonly MobileProjectEntry[]): MobileProjectEntry | undefined {
@@ -219,8 +223,15 @@ export class MobileProjectsSessionsSidebarUi {
 
     /** Drills the Projects section into a single project (`Projects / <name>`), showing all its sessions. */
     openSessionsSidebarProjectFocus(project: MobileProjectEntry): void {
+        const nextKey = project.uri?.toString().toLowerCase().replace(/\/+$/, '') || undefined;
+        const changingProject = this.focusedProjectId !== project.id
+            && (nextKey === undefined || nextKey !== this.focusedProjectKey);
         this.focusedProjectId = project.id;
-        this.focusedProjectKey = project.uri?.toString().toLowerCase().replace(/\/+$/, '') || undefined;
+        this.focusedProjectKey = nextKey;
+        if (changingProject) {
+            this.focusedProjectSettledExpanded = false;
+            this.focusedProjectSettledVisibleCount = 10;
+        }
         this.host.sessionsSidebarExpandedProjectIds.add(project.id);
         this.closeSessionsSidebarHeadPopovers();
         this.refreshWorkHubSessionsSidebarList(true);
@@ -237,6 +248,8 @@ export class MobileProjectsSessionsSidebarUi {
         }
         this.focusedProjectId = undefined;
         this.focusedProjectKey = undefined;
+        this.focusedProjectSettledExpanded = false;
+        this.focusedProjectSettledVisibleCount = 10;
         this.host.sessionsSidebarExpandedProjectIds.clear();
         this.closeSessionsSidebarHeadPopovers();
         this.refreshWorkHubSessionsSidebarList(true);
@@ -244,6 +257,21 @@ export class MobileProjectsSessionsSidebarUi {
         if (scrollEl) {
             scrollEl.scrollTop = 0;
         }
+    }
+
+    /** Expands or collapses the Settled (archived) sessions drawer inside single-project view. */
+    toggleFocusedProjectSettled(): void {
+        this.focusedProjectSettledExpanded = !this.focusedProjectSettledExpanded;
+        if (!this.focusedProjectSettledExpanded) {
+            this.focusedProjectSettledVisibleCount = 10;
+        }
+        this.refreshWorkHubSessionsSidebarList(true);
+    }
+
+    /** Reveals the next page of Settled (archived) sessions inside single-project view. */
+    showMoreFocusedProjectSettled(pageSize = 25): void {
+        this.focusedProjectSettledVisibleCount += pageSize;
+        this.refreshWorkHubSessionsSidebarList(true);
     }
 
     /**

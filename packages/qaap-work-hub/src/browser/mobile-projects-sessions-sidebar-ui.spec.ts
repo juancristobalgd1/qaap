@@ -1130,6 +1130,8 @@ describe('mobile-projects-sessions-sidebar-ui', () => {
         const breadcrumbRoot = listHost.querySelector('.qaap-sidebar-projects-breadcrumb-root') as HTMLButtonElement;
         const breadcrumbCurrent = listHost.querySelector('.qaap-sidebar-projects-breadcrumb-current') as HTMLElement;
         expect(breadcrumbRoot?.textContent).to.equal('Projects');
+        expect(listHost.querySelector('.qaap-sidebar-projects-breadcrumb-sep.codicon-chevron-right')).to.not.equal(null);
+        expect(listHost.querySelector('.qaap-sidebar-projects-breadcrumb-icon.codicon-folder')).to.not.equal(null);
         expect(breadcrumbCurrent?.textContent).to.equal('Alpha Very Long Project Name');
         expect(breadcrumbCurrent?.title).to.equal('Alpha Very Long Project Name');
         // Focused project header stays clean: only the sort/filter button, no '+' or project menu kebab.
@@ -1175,6 +1177,119 @@ describe('mobile-projects-sessions-sidebar-ui', () => {
         ui.renderWorkHubSessionsSidebarList(listHost);
         expect(ui.focusedProjectId).to.equal('github:org/alpha');
         expect(listHost.querySelector('.qaap-sidebar-projects-breadcrumb-current')?.textContent).to.equal('Alpha Very Long Project Name');
+    });
+
+    it('targets the focused single project for New task and renders collapsible paginated Settled drawer only in single-project mode', () => {
+        const alpha = { id: 'p-alpha', name: 'Alpha', status: 'working', isCurrent: true } as MobileProjectEntry;
+        const beta = { id: 'p-beta', name: 'Beta', status: 'idle', isCurrent: false } as MobileProjectEntry;
+        const betaActive = [{
+            id: 'beta-live-0',
+            cwd: '/workspace/beta',
+            agentId: 'codex',
+            title: 'Beta live task',
+            status: 'idle',
+            createdAt: 5000,
+            updatedAt: 5000,
+            messageCount: 1,
+        }];
+        const betaArchived = Array.from({ length: 15 }, (_, i) => ({
+            id: `beta-settled-${i}`,
+            cwd: '/workspace/beta',
+            agentId: 'codex',
+            title: `Beta settled ${i}`,
+            status: 'idle',
+            archived: true,
+            createdAt: 1000 + i,
+            updatedAt: 2000 + i,
+            messageCount: 1,
+        }));
+        const host = {
+            projects: [alpha, beta],
+            query: '',
+            transcriptOpenSummaryId: undefined,
+            sessionsSidebarExpandedProjectIds: new Set<string>(),
+            sessionsSidebarVisibleConversationCountByProjectId: new Map<string, number>(),
+            sessionsSidebarAccordionDefaultsApplied: true,
+            agentsHubSelectedProjectId: alpha.id,
+            cardMenuUi: {
+                buildProjectOptionsMenu: () => document.createElement('div'),
+                toggleCardMenu: () => undefined,
+            },
+            conversationIndexUi: {
+                conversationsForProject: (p: MobileProjectEntry) => p.id === beta.id ? betaActive : [],
+                conversationsForProjectIncludingArchived: (p: MobileProjectEntry) => p.id === beta.id ? [...betaActive, ...betaArchived] : [],
+                compareConversationOrder: (a: { updatedAt: number }, b: { updatedAt: number }) => b.updatedAt - a.updatedAt,
+                activeInfoForProject: () => undefined,
+                summaryToTaskView: (s: { id: string; title: string }) => ({ id: s.id, title: s.title, status: 'idle' }),
+                isConversationUnread: () => false,
+                resolveConversationFlags: () => ({ priority: false, paused: false }),
+                countRunningTasks: () => 0,
+            },
+            projectRowsUi: {
+                createTaskItem: (_p: MobileProjectEntry, task: { id: string; title: string }) => {
+                    const el = document.createElement('div');
+                    el.className = 'theia-mobile-projects-task-row';
+                    el.dataset.qaapConversationId = task.id;
+                    el.textContent = task.title;
+                    return el;
+                },
+            },
+            compareChatInboxProjectOrder: (a: MobileProjectEntry, b: MobileProjectEntry) => a.name.localeCompare(b.name),
+            resolveHomePinnedProject: () => alpha,
+            hubQueryUi: {
+                projectsForCurrentHubList: () => [alpha, beta],
+                conversationMatchesQuery: () => true,
+            },
+            sessionsSidebar: {
+                refreshList: () => undefined,
+                getScrollElement: () => document.createElement('div'),
+                hideForMobileOverlay: () => undefined,
+            },
+        } as unknown as MobileProjectsSessionsSidebarHost;
+        const ui = new MobileProjectsSessionsSidebarUi(host);
+        ui.readQaapSignedIn = () => true;
+
+        const listHost = document.createElement('div');
+        // All-projects view: New task resolves current/selected Alpha, and Settled drawer is NOT rendered.
+        ui.renderWorkHubSessionsSidebarList(listHost);
+        expect(ui.resolveWorkHubSessionsSidebarProject()?.id).to.equal(alpha.id);
+        expect(listHost.querySelector('.qaap-sidebar-settled-section')).to.equal(null);
+
+        // Focus Beta: New task now targets Beta even though Alpha is isCurrent & agentsHubSelectedProjectId.
+        ui.openSessionsSidebarProjectFocus(beta);
+        expect(ui.resolveWorkHubSessionsSidebarProject()?.id).to.equal(beta.id);
+
+        // Collapsed Settled drawer shows label + 15 count, 0 settled rows rendered yet.
+        listHost.replaceChildren();
+        ui.renderWorkHubSessionsSidebarList(listHost);
+        const toggle = listHost.querySelector('.qaap-sidebar-settled-toggle') as HTMLButtonElement;
+        expect(toggle).to.not.equal(null);
+        expect(toggle.getAttribute('aria-expanded')).to.equal('false');
+        expect(listHost.querySelector('.qaap-sidebar-settled-count')?.textContent).to.equal('15');
+        expect(listHost.querySelector('.qaap-sidebar-settled-list')).to.equal(null);
+
+        // Expanding Settled shows the first 10 rows and "Show 5 more".
+        toggle.click();
+        listHost.replaceChildren();
+        ui.renderWorkHubSessionsSidebarList(listHost);
+        expect(listHost.querySelector('.qaap-sidebar-settled-toggle')?.getAttribute('aria-expanded')).to.equal('true');
+        expect(listHost.querySelectorAll('.qaap-sidebar-settled-list .theia-mobile-projects-task-row')).to.have.length(10);
+        const showMore = listHost.querySelector('.qaap-sidebar-settled-show-more') as HTMLButtonElement;
+        expect(showMore?.textContent).to.include('Show 5 more');
+
+        // Clicking "Show 5 more" reveals all 15 settled rows and hides the button.
+        showMore.click();
+        listHost.replaceChildren();
+        ui.renderWorkHubSessionsSidebarList(listHost);
+        expect(listHost.querySelectorAll('.qaap-sidebar-settled-list .theia-mobile-projects-task-row')).to.have.length(15);
+        expect(listHost.querySelector('.qaap-sidebar-settled-show-more')).to.equal(null);
+
+        // Switching to Alpha resets Settled drawer state and hides it (Alpha has 0 archived sessions).
+        ui.openSessionsSidebarProjectFocus(alpha);
+        expect(ui.focusedProjectSettledExpanded).to.equal(false);
+        listHost.replaceChildren();
+        ui.renderWorkHubSessionsSidebarList(listHost);
+        expect(listHost.querySelector('.qaap-sidebar-settled-section')).to.equal(null);
     });
 
     it('Avatar menu Settings dismisses Automations/Plugins/Issues/PR detail and preserves desktop sidebar', () => {

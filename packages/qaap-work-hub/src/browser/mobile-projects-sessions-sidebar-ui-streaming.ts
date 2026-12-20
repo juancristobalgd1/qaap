@@ -24,6 +24,7 @@ import {
 } from '../common/qaap-work-hub-control-tower';
 import {
     collectArchivedSidebarEntries,
+    listArchivedConversations,
     openArchivedConversationsQuickPick,
     shouldShowArchivedFilterItem,
 } from './mobile-projects-sessions-sidebar-archived';
@@ -79,15 +80,17 @@ export function createSessionsSidebarProjectsHeadExtracted(
             ctx.clearSessionsSidebarProjectFocus?.();
         });
         const sep = document.createElement('span');
-        sep.className = 'qaap-sidebar-projects-breadcrumb-sep';
+        sep.className = 'codicon codicon-chevron-right qaap-sidebar-projects-breadcrumb-sep';
         sep.setAttribute('aria-hidden', 'true');
-        sep.textContent = '/';
+        const folderIcon = document.createElement('span');
+        folderIcon.className = 'codicon codicon-folder qaap-sidebar-projects-breadcrumb-icon';
+        folderIcon.setAttribute('aria-hidden', 'true');
         const current = document.createElement('span');
         current.className = 'qaap-sidebar-projects-breadcrumb-current';
         current.textContent = focusedProject.name;
         current.title = focusedProject.name;
         current.setAttribute('aria-current', 'page');
-        breadcrumb.append(rootBtn, sep, current);
+        breadcrumb.append(rootBtn, sep, folderIcon, current);
         sectionHead.append(breadcrumb);
     } else {
         const sectionLabel = document.createElement('span');
@@ -245,6 +248,112 @@ function createSessionsSidebarHistoryRetryExtracted(ctx: MobileProjectsSessionsS
     });
 }
 
+const FOCUSED_PROJECT_SETTLED_INITIAL_LIMIT = 10;
+const FOCUSED_PROJECT_SETTLED_PAGE_SIZE = 25;
+
+/** Archived/settled conversations belonging to a single focused project, most recent first. */
+export function collectFocusedProjectSettledConversations(
+    ctx: MobileProjectsSessionsSidebarUiContext,
+    project: MobileProjectEntry,
+    query: string,
+): QaapAgentConversationSummaryDTO[] {
+    const indexUi = ctx.host.conversationIndexUi;
+    if (typeof indexUi?.conversationsForProjectIncludingArchived !== 'function') {
+        return [];
+    }
+    let settled = listArchivedConversations<QaapAgentConversationSummaryDTO>(indexUi.conversationsForProjectIncludingArchived(project));
+    if (query) {
+        settled = settled.filter(c => ctx.host.hubQueryUi.conversationMatchesQuery(c, query));
+    }
+    return settled;
+}
+
+/**
+ * Collapsible "Settled" (archived) sessions drawer anchored at the bottom of the single-project view:
+ * collapsed shows `Settled  <count> >`; expanded shows paginated rows + `Show N more`.
+ */
+function createFocusedProjectSettledSectionExtracted(
+    ctx: MobileProjectsSessionsSidebarUiContext,
+    project: MobileProjectEntry,
+    settledConversations: readonly QaapAgentConversationSummaryDTO[],
+    onActivate: () => void,
+): HTMLElement {
+    const expanded = ctx.focusedProjectSettledExpanded === true;
+    const section = document.createElement('section');
+    section.className = 'qaap-sidebar-settled-section';
+    if (expanded) {
+        section.classList.add('theia-mod-expanded');
+    }
+
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'qaap-sidebar-settled-toggle';
+    toggleBtn.setAttribute('aria-expanded', String(expanded));
+    const settledLabelText = nls.localize('qaap/sessionsSidebar/settled', 'Settled');
+    const label = document.createElement('span');
+    label.className = 'qaap-sidebar-settled-label';
+    label.textContent = settledLabelText;
+    const meta = document.createElement('span');
+    meta.className = 'qaap-sidebar-settled-meta';
+    const count = document.createElement('span');
+    count.className = 'qaap-sidebar-settled-count';
+    count.textContent = String(settledConversations.length);
+    const chevron = document.createElement('span');
+    chevron.className = 'codicon codicon-chevron-right qaap-sidebar-settled-chevron';
+    chevron.setAttribute('aria-hidden', 'true');
+    meta.append(count, chevron);
+    toggleBtn.append(label, meta);
+    toggleBtn.addEventListener('click', ev => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        ctx.toggleFocusedProjectSettled?.();
+    });
+    section.append(toggleBtn);
+
+    if (expanded) {
+        const list = document.createElement('div');
+        list.className = 'theia-mobile-projects-chats-list qaap-sidebar-settled-list';
+        const limit = Math.max(FOCUSED_PROJECT_SETTLED_INITIAL_LIMIT, ctx.focusedProjectSettledVisibleCount ?? FOCUSED_PROJECT_SETTLED_INITIAL_LIMIT);
+        const visible = settledConversations.slice(0, limit);
+        const activeInfo = ctx.host.conversationIndexUi.activeInfoForProject(project);
+        const emptyParents = new Set<string>();
+        for (const summary of visible) {
+            const task = ctx.host.conversationIndexUi.summaryToTaskView(summary);
+            list.append(ctx.host.projectRowsUi.createTaskItem(project, task, activeInfo, summary, emptyParents, {
+                onActivate: () => {
+                    ctx.beginSessionsSidebarConversationActivation(summary.id);
+                    onActivate();
+                },
+                compact: true,
+                failedDuplicateCount: 0,
+            }));
+        }
+        section.append(list);
+
+        const remaining = settledConversations.length - visible.length;
+        if (remaining > 0) {
+            const step = Math.min(FOCUSED_PROJECT_SETTLED_PAGE_SIZE, remaining);
+            const moreBtn = document.createElement('button');
+            moreBtn.type = 'button';
+            moreBtn.className = 'qaap-sidebar-settled-show-more';
+            const moreIcon = document.createElement('span');
+            moreIcon.className = 'codicon codicon-chevron-down qaap-sidebar-settled-show-more-icon';
+            moreIcon.setAttribute('aria-hidden', 'true');
+            const moreText = document.createElement('span');
+            moreText.textContent = nls.localize('qaap/sessionsSidebar/settledShowMore', 'Show {0} more', String(step));
+            moreBtn.append(moreIcon, moreText);
+            moreBtn.addEventListener('click', ev => {
+                ev.preventDefault();
+                ev.stopPropagation();
+                ctx.showMoreFocusedProjectSettled?.(FOCUSED_PROJECT_SETTLED_PAGE_SIZE);
+            });
+            section.append(moreBtn);
+        }
+    }
+
+    return section;
+}
+
 export function renderWorkHubSessionsSidebarListExtracted(ctx: MobileProjectsSessionsSidebarUiContext, host: HTMLElement): void {
         // Empty first paints need subscriptions too; otherwise the first snapshot
         // cannot replace the loading/empty state until a later navigation.
@@ -331,8 +440,11 @@ export function renderWorkHubSessionsSidebarListExtracted(ctx: MobileProjectsSes
             if (query) {
                 focusedConversations = focusedConversations.filter(c => ctx.host.hubQueryUi.conversationMatchesQuery(c, query));
             }
+            const settledConversations = collectFocusedProjectSettledConversations(ctx, focusedProject, query);
+            const focusedContainer = document.createElement('div');
+            focusedContainer.className = 'theia-mobile-work-hub-sessions-sidebar-focused-project';
             if (focusedConversations.length === 0) {
-                host.append(focusedHead, query
+                focusedContainer.append(query
                     ? createSessionsSidebarNoMatchesExtracted(rawQuery)
                     : createSessionsSidebarEmptyState({
                         icon: 'codicon-comment-discussion',
@@ -343,17 +455,19 @@ export function renderWorkHubSessionsSidebarListExtracted(ctx: MobileProjectsSes
                             onClick: () => { void ctx.openEmptyMobileChatSheet(focusedProject); },
                         },
                     }));
-                ctx.bindSessionsSidebarThreadStoreSubscriptions();
-                return;
+            } else {
+                const chatsList = document.createElement('div');
+                chatsList.className = 'theia-mobile-projects-chats-list';
+                ctx.appendSessionsSidebarConversationItems(chatsList, focusedProject, focusedConversations, onActivate, true);
+                focusedContainer.append(chatsList);
             }
-            const focusedContainer = document.createElement('div');
-            focusedContainer.className = 'theia-mobile-work-hub-sessions-sidebar-focused-project';
-            const chatsList = document.createElement('div');
-            chatsList.className = 'theia-mobile-projects-chats-list';
-            ctx.appendSessionsSidebarConversationItems(chatsList, focusedProject, focusedConversations, onActivate, true);
-            focusedContainer.append(chatsList);
+            if (settledConversations.length > 0) {
+                focusedContainer.append(createFocusedProjectSettledSectionExtracted(ctx, focusedProject, settledConversations, onActivate));
+            }
             host.append(focusedHead, focusedContainer);
-            ctx.prefetchVisibleSidebarDocuments();
+            if (focusedConversations.length > 0) {
+                ctx.prefetchVisibleSidebarDocuments();
+            }
             ctx.bindSessionsSidebarThreadStoreSubscriptions();
             return;
         }
