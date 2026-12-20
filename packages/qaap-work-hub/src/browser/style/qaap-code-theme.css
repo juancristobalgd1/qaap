@@ -1,0 +1,102 @@
+/********************************************************************************
+ * Copyright (C) 2026 Theia contributors and Qaap product fork.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License v. 2.0 which is available at
+ * http://www.eclipse.org/legal/epl-2.0.
+ *
+ * This Source Code may also be made available under the following Secondary
+ * Licenses when the conditions for such availability set forth in the Eclipse
+ * Public License v. 2.0 are satisfied: GNU General Public License, version 2
+ * with the GNU Classpath Exception which is available at
+ * https://www.gnu.org/software/classpath/license.html.
+ *
+ * SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+ ********************************************************************************/
+
+/*
+ * "Code theme" (Settings -> Appearance): recolors the transcript highlighter tokens with the colors of the
+ * selected color theme. `QaapCodeThemeService` sets `--qaap-code-theme-<token>` on <body> at runtime (the colors
+ * come from theme data, so they cannot live in this stylesheet) and adds `.qaap-code-theme-custom`. With the
+ * "Default" code theme neither exists and none of these rules apply, so today's colors are untouched.
+ *
+ * The active class is repeated on purpose: it lifts specificity above the per-surface token rules (transcript,
+ * light mode, terminal detail, file preview) without !important. A token the theme does not color falls back
+ * to the surrounding text color, as in an editor.
+ */
+html body.qaap-code-theme-custom.qaap-code-theme-custom.qaap-code-theme-custom .theia-mobile-agent-token.theia-mod-sep {
+  color: var(--qaap-code-theme-sep);
+}
+
+html body.qaap-code-theme-custom.qaap-code-theme-custom.qaap-code-theme-custom .theia-mobile-agent-token.theia-mod-operator {
+  color: var(--qaap-code-theme-operator);
+}
+
+html body.qaap-code-theme-custom.qaap-code-theme-custom.qaap-code-theme-custom .theia-mobile-agent-token.theia-mod-key {
+  color: var(--qaap-code-theme-key);
+}
+
+html body.qaap-code-theme-custom.qaap-code-theme-custom.qaap-code-theme-custom .theia-mobile-agent-token.theia-mod-parameter {
+  color: var(--qaap-code-theme-parameter);
+}
+
+html body.qaap-code-theme-custom.qaap-code-theme-custom.qaap-code-theme-custom .theia-mobile-agent-token.theia-mod-keyword {
+  color: var(--qaap-code-theme-keyword);
+}
+
+html body.qaap-code-theme-custom.qaap-code-theme-custom.qaap-code-theme-custom .theia-mobile-agent-token.theia-mod-function {
+  color: var(--qaap-code-theme-function);
+}
+
+html body.qaap-code-theme-custom.qaap-code-theme-custom.qaap-code-theme-custom .theia-mobile-agent-token.theia-mod-number {
+  color: var(--qaap-code-theme-number);
+}
+
+html body.qaap-code-theme-custom.qaap-code-theme-custom.qaap-code-theme-custom .theia-mobile-agent-token.theia-mod-string {
+  color: var(--qaap-code-theme-string);
+}
+
+html body.qaap-code-theme-custom.qaap-code-theme-custom.qaap-code-theme-custom .theia-mobile-agent-token.theia-mod-comment {
+  color: var(--qaap-code-theme-comment);
+}
+
+html body.qaap-code-theme-custom.qaap-code-theme-custom.qaap-code-theme-custom .theia-mobile-agent-token.theia-mod-type {
+  color: var(--qaap-code-theme-type);
+}
+
+/* Settings -> Appearance: selector on the right of the row, live preview of the selected code theme below. */
+.theia-mobile-work-hub-settings-code-theme-card > .theia-mobile-work-hub-settings-row {
+  border-bottom: 0;
+}
+
+.theia-mobile-work-hub-settings-code-theme-select {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 160px;
+  max-width: 50%;
+}
+
+.theia-mobile-work-hub-settings-code-theme-preview {
+  margin: 0 20px 18px;
+  padding: 14px 16px;
+  overflow-x: auto;
+  border: 1px solid var(--theia-editorWidget-border, var(--theia-panel-border));
+  border-radius: 12px;
+  background: var(--theia-editor-background);
+  color: var(--theia-editor-foreground);
+  font-family: var(--theia-code-font-family, var(--theia-editor-font-family, monospace));
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.theia-mobile-work-hub-settings-code-theme-line {
+  display: block;
+  min-height: 1.6em;
+  white-space: pre;
+}
+
+@media (max-width: 767px) {
+  .theia-mobile-work-hub-settings-code-theme-preview {
+    margin: 0 16px 16px;
+  }
+}
