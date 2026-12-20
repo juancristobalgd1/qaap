@@ -266,6 +266,7 @@ static int runIosMode(NSString *udid, int fps, double maxEdge, double quality) {
 
     __block atomic_int forceFrame = 1;
     __block atomic_int paused = 0;
+    __block atomic_int landscape = 0;
     __block atomic_int shouldExit = 0;
 
     // Register display consumer callbacks so CoreSimulator renders at full 60 FPS (instead of headless throttling)
@@ -322,6 +323,9 @@ static int runIosMode(NSString *udid, int fps, double maxEdge, double quality) {
                 } else if ([op isEqualToString:@"resume"]) {
                     atomic_store(&paused, 0);
                     atomic_store(&forceFrame, 1);
+                } else if ([op isEqualToString:@"orientation"]) {
+                    atomic_store(&landscape, [cmd[@"landscape"] boolValue] ? 1 : 0);
+                    atomic_store(&forceFrame, 1);
                 } else if ([op isEqualToString:@"home"]) {
                     if (hid) {
                         sendHidMessage(hid, hidQueue, fnButton(1, 1, INDIGO_TARGET_HARDWARE));
@@ -331,7 +335,9 @@ static int runIosMode(NSString *udid, int fps, double maxEdge, double quality) {
                     }
                 } else if ([op isEqualToString:@"tap"]) {
                     if (hid) {
-                        CGPoint pt = CGPointMake(clampUnit([cmd[@"x"] doubleValue]), clampUnit([cmd[@"y"] doubleValue]));
+                        double lx = clampUnit([cmd[@"x"] doubleValue]);
+                        double ly = clampUnit([cmd[@"y"] doubleValue]);
+                        CGPoint pt = atomic_load(&landscape) ? CGPointMake(clampUnit(1.0 - ly), lx) : CGPointMake(lx, ly);
                         sendHidMessage(hid, hidQueue, fnMouse(&pt, NULL, INDIGO_TARGET_HARDWARE, 1, 0, 1.0, 1.0));
                         usleep(25000);
                         sendHidMessage(hid, hidQueue, fnMouse(&pt, NULL, INDIGO_TARGET_HARDWARE, 2, 0, 1.0, 1.0));
@@ -345,7 +351,9 @@ static int runIosMode(NSString *udid, int fps, double maxEdge, double quality) {
                         else if ([phase isEqualToString:@"move"]) ev = 6;
                         else if ([phase isEqualToString:@"up"]) ev = 2;
                         if (ev != 0) {
-                            CGPoint pt = CGPointMake(clampUnit([cmd[@"x"] doubleValue]), clampUnit([cmd[@"y"] doubleValue]));
+                            double lx = clampUnit([cmd[@"x"] doubleValue]);
+                            double ly = clampUnit([cmd[@"y"] doubleValue]);
+                            CGPoint pt = atomic_load(&landscape) ? CGPointMake(clampUnit(1.0 - ly), lx) : CGPointMake(lx, ly);
                             sendHidMessage(hid, hidQueue, fnMouse(&pt, NULL, INDIGO_TARGET_HARDWARE, ev, 0, 1.0, 1.0));
                             if (ev == 2) atomic_store(&forceFrame, 1);
                         }
@@ -356,6 +364,7 @@ static int runIosMode(NSString *udid, int fps, double maxEdge, double quality) {
                         double y1 = clampUnit([cmd[@"y1"] doubleValue]);
                         double x2 = clampUnit([cmd[@"x2"] doubleValue]);
                         double y2 = clampUnit([cmd[@"y2"] doubleValue]);
+                        int isLand = atomic_load(&landscape);
                         double durationMs = [cmd[@"durationMs"] doubleValue];
                         if (!isfinite(durationMs) || durationMs < 40.0) durationMs = 180.0;
                         if (durationMs > 2000.0) durationMs = 2000.0;
@@ -363,7 +372,9 @@ static int runIosMode(NSString *udid, int fps, double maxEdge, double quality) {
                         useconds_t stepUs = (useconds_t)((durationMs * 1000.0) / steps);
                         for (int s = 0; s <= steps; s++) {
                             double frac = (double)s / (double)steps;
-                            CGPoint sp = CGPointMake(x1 + (x2 - x1) * frac, y1 + (y2 - y1) * frac);
+                            double lx = x1 + (x2 - x1) * frac;
+                            double ly = y1 + (y2 - y1) * frac;
+                            CGPoint sp = isLand ? CGPointMake(clampUnit(1.0 - ly), clampUnit(lx)) : CGPointMake(lx, ly);
                             uint64_t ev = (s == 0) ? 1 : (s == steps ? 2 : 6);
                             sendHidMessage(hid, hidQueue, fnMouse(&sp, NULL, INDIGO_TARGET_HARDWARE, ev, 0, 1.0, 1.0));
                             if (s < steps) usleep(stepUs);
@@ -438,13 +449,20 @@ static int runIosMode(NSString *udid, int fps, double maxEdge, double quality) {
                     size_t h = IOSurfaceGetHeight(surface);
                     if (w > 0 && h > 0) {
                         CIImage *img = [CIImage imageWithIOSurface:surface];
-                        CGFloat scale = fmin(1.0, maxEdge / fmax((CGFloat)w, (CGFloat)h));
+                        size_t outW = w;
+                        size_t outH = h;
+                        if (atomic_load(&landscape)) {
+                            img = [img imageByApplyingOrientation:kCGImagePropertyOrientationLeft];
+                            outW = h;
+                            outH = w;
+                        }
+                        CGFloat scale = fmin(1.0, maxEdge / fmax((CGFloat)outW, (CGFloat)outH));
                         if (scale < 1.0) {
                             img = [img imageByApplyingTransform:CGAffineTransformMakeScale(scale, scale)];
                         }
                         NSData *jpeg = [ciCtx JPEGRepresentationOfImage:img colorSpace:cs options:jpegOpts];
                         if (jpeg.length > 0) {
-                            if (!writeFramePacket(jpeg, (uint32_t)w, (uint32_t)h)) {
+                            if (!writeFramePacket(jpeg, (uint32_t)outW, (uint32_t)outH)) {
                                 break;
                             }
                             lastSid = sid;

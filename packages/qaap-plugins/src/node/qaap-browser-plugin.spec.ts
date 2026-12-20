@@ -150,43 +150,39 @@ describe('bundled Qaaq Browser plugin', () => {
         expect((caught as QaapPluginError).code).to.equal('reserved-name');
     });
 
-    it('ships QaaqDive disabled by default with its icon and enforces single active built-in browser driver per owner', async () => {
+    it('keeps Qaaq Browser as the sole built-in browser driver and migrates legacy QaaqDive enabled state', async () => {
         const installed = catalog.listInstalled('alice');
-        const dive = installed.find(plugin => plugin.id === QAAP_DIVE_PLUGIN_ID);
-        expect(dive).to.not.equal(undefined);
-        expect(dive?.bundled).to.equal(true);
-        expect(dive?.enabled).to.equal(false);
-        expect(dive?.iconUrl).to.match(new RegExp(`^${QAAP_PLUGINS_API_PATH}/icons/${QAAP_BUILTIN_MARKETPLACE}/${QAAP_DIVE_PLUGIN_NAME}\\.png\\?v=[0-9a-f]{10}$`));
-        const iconFile = findQaapPluginIcon(QAAP_DIVE_PLUGIN_NAME, QAAP_BUILTIN_MARKETPLACE);
-        expect(iconFile).to.be.a('string');
-        expect(fs.existsSync(iconFile!)).to.equal(true);
+        expect(installed.find(plugin => plugin.id === QAAP_DIVE_PLUGIN_ID)).to.equal(undefined);
+        const browser = installed.find(plugin => plugin.id === QAAP_BROWSER_PLUGIN_ID);
+        expect(browser?.enabled).to.equal(true);
 
         const catalogEntries = await catalog.getCatalog('alice', { tab: 'public', q: 'qaaqdive' });
-        const diveEntry = catalogEntries.find(item => item.id === QAAP_DIVE_PLUGIN_ID);
-        expect(diveEntry?.author).to.equal('Qaaq');
-        expect(diveEntry?.bundled).to.equal(true);
-        expect(diveEntry?.installed?.enabled).to.equal(false);
+        const browserEntry = catalogEntries.find(item => item.id === QAAP_BROWSER_PLUGIN_ID);
+        expect(browserEntry?.author).to.equal('Qaaq');
+        expect(browserEntry?.bundled).to.equal(true);
+        expect(browserEntry?.installed?.enabled).to.equal(true);
 
-        // Enabling QaaqDive automatically disables sibling Qaaq Browser for alice only.
-        const enabledDive = await installer.setEnabled('alice', QAAP_DIVE_PLUGIN_ID, true);
-        expect(enabledDive.enabled).to.equal(true);
-        expect(reader.isPluginEnabled('alice', QAAP_DIVE_PLUGIN_ID, false)).to.equal(true);
-        expect(reader.isPluginEnabled('alice', QAAP_BROWSER_PLUGIN_ID, true)).to.equal(false);
-        expect(reader.isPluginEnabled('bob', QAAP_BROWSER_PLUGIN_ID, true)).to.equal(true);
-        expect(reader.isPluginEnabled('bob', QAAP_DIVE_PLUGIN_ID, false)).to.equal(false);
-
-        // Re-enabling Qaaq Browser automatically disables QaaqDive for alice.
-        const reenabledBrowser = await installer.setEnabled('alice', QAAP_BROWSER_PLUGIN_ID, true);
-        expect(reenabledBrowser.enabled).to.equal(true);
+        // Legacy migration: an owner who had disabled old qaaq-browser and enabled qaaqdive keeps Qaaq Browser ON.
+        const store = (installer as unknown as { store: QaapPluginStore }).store;
+        const baseRecord = {
+            owner: 'alice',
+            marketplace: QAAP_BUILTIN_MARKETPLACE,
+            version: '1.0.0',
+            sha: 'bundled',
+            path: '',
+            installedAt: 0,
+            manifest: {},
+            components: { skills: [], commands: [] },
+            unsupported: [],
+        };
+        store.putInstalled({ ...baseRecord, id: QAAP_BROWSER_PLUGIN_ID, name: QAAP_BROWSER_PLUGIN_NAME, enabled: false });
+        store.putInstalled({ ...baseRecord, id: QAAP_DIVE_PLUGIN_ID, name: QAAP_DIVE_PLUGIN_NAME, enabled: true });
         expect(reader.isPluginEnabled('alice', QAAP_BROWSER_PLUGIN_ID, true)).to.equal(true);
-        expect(reader.isPluginEnabled('alice', QAAP_DIVE_PLUGIN_ID, false)).to.equal(false);
+        expect(catalog.listInstalled('alice').find(plugin => plugin.id === QAAP_BROWSER_PLUGIN_ID)?.enabled).to.equal(true);
 
-        // Disabling the active driver still allows running with zero browser drivers enabled.
+        // Explicitly disabling Qaaq Browser clears the legacy QaaqDive override and persists OFF.
         await installer.setEnabled('alice', QAAP_BROWSER_PLUGIN_ID, false);
         expect(reader.isPluginEnabled('alice', QAAP_BROWSER_PLUGIN_ID, true)).to.equal(false);
-        expect(reader.isPluginEnabled('alice', QAAP_DIVE_PLUGIN_ID, false)).to.equal(false);
-
-        // Neither built-in driver is ever returned as a filesystem skill pack.
-        expect(reader.listEnabled('alice').some(plugin => plugin.id === QAAP_DIVE_PLUGIN_ID)).to.equal(false);
+        expect(catalog.listInstalled('alice').find(plugin => plugin.id === QAAP_BROWSER_PLUGIN_ID)?.enabled).to.equal(false);
     });
 });

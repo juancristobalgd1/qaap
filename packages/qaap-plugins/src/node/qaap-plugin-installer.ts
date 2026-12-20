@@ -19,7 +19,7 @@ import {
     QaapPluginSource,
 } from '../common/qaap-plugin-manifest';
 import { QaapPluginComponentDetails, QaapPluginDetailsDTO, QaapPluginError, QAAP_PLUGIN_ID_SEPARATOR } from '../common/qaap-plugin-types';
-import { QAAP_BUILTIN_MARKETPLACE } from '../common/qaap-browser-plugin';
+import { QAAP_BROWSER_PLUGIN_ID, QAAP_BUILTIN_MARKETPLACE, QAAP_DIVE_PLUGIN_ID } from '../common/qaap-browser-plugin';
 import { isQaapBuiltinPluginId, qaapBuiltinExclusiveSiblingIds } from '../common/qaap-builtin-plugins';
 import { isQaapOfficeAppName, QAAP_OFFICE_MARKETPLACE, QAAP_OFFICE_VIEWER_ID } from '../common/qaap-office-apps';
 import { builtinPluginInstalledRecord } from './qaap-builtin-plugins';
@@ -236,6 +236,10 @@ export class QaapPluginInstaller {
             const current = this.requireInstalled(owner, id);
             const updated: QaapInstalledPluginRecord = { ...current, enabled };
             this.store.putInstalled(updated);
+            if (id === QAAP_BROWSER_PLUGIN_ID) {
+                // Clear legacy QaaqDive override once the user explicitly toggles the unified Qaaq Browser.
+                this.store.deleteInstalled(owner, QAAP_DIVE_PLUGIN_ID);
+            }
             if (enabled) {
                 // Built-ins of one exclusive group (the browser drivers) switch each other off, so only one driver is
                 // active at a time; each can still be disabled individually. Independent built-ins are never touched.
@@ -271,8 +275,11 @@ export class QaapPluginInstaller {
     }
 
     protected getInstalled(owner: string, id: string): QaapInstalledPluginRecord | undefined {
-        const record = this.store.getInstalled(owner, id);
+        let record = this.store.getInstalled(owner, id);
         if (isQaapBuiltinPluginId(id)) {
+            if (id === QAAP_BROWSER_PLUGIN_ID && this.store.getInstalled(owner, QAAP_DIVE_PLUGIN_ID)?.enabled === true) {
+                record = record ? { ...record, enabled: true } : undefined;
+            }
             return builtinPluginInstalledRecord(owner, id, record);
         }
         return id.endsWith(`@${QAAP_OFFICE_MARKETPLACE}`) ? officeAppInstalledRecord(owner, id, record) : record;

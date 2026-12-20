@@ -208,6 +208,8 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
     protected readonly lastFrames = new Map<string, QaapDeviceFrame>();
     /** Persistent native macOS IOSurface + IndigoHID sessions per iOS device key. */
     protected readonly iosNativeSessions = new Map<string, QaapIosNativeSession>();
+    /** Tracks whether the panel toggled an iOS simulator into landscape-left orientation. */
+    protected readonly iosLandscape = new Map<string, boolean>();
     protected readonly iosNativeStarting = new Map<string, Promise<QaapIosNativeSession | undefined>>();
     /** Native sessions that have delivered at least one frame. */
     protected readonly iosNativeFramed = new WeakSet<QaapIosNativeSession>();
@@ -991,7 +993,12 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
                 await this.android.rotate(this.requireSerial(device));
                 this.wakeFrameLoop(key);
             } else {
-                throw new QaapDeviceError('unavailable', 'Headless rotation is currently supported on Android emulators.');
+                const nextLandscape = !(this.iosLandscape.get(key) === true);
+                await this.runAgentDevice(device, ['orientation', nextLandscape ? 'landscape-left' : 'portrait']);
+                this.iosLandscape.set(key, nextLandscape);
+                const native = await this.ensureIosNativeSession(key, device);
+                native?.setOrientation?.(nextLandscape);
+                this.wakeFrameLoop(key);
             }
             return;
         }
@@ -1454,6 +1461,7 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
             this.android.closeInputSession?.(device.serial);
         }
         this.lastFrames.delete(key);
+        this.iosLandscape.delete(key);
     }
 
     protected async ensureIosNativeSession(key: string, device: QaapDevice): Promise<QaapIosNativeSession | undefined> {
@@ -1477,6 +1485,9 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
                     return undefined;
                 }
                 this.iosNativeSessions.set(key, session);
+                if (this.iosLandscape.get(key) === true) {
+                    session.setOrientation?.(true);
+                }
                 session.onFrame(nativeFrame => {
                     this.iosNativeFramed.add(session);
                     const frame: QaapDeviceFrame = {

@@ -9,7 +9,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { isValidQaapPluginName, normalizeQaapPluginRelativePath } from '../common/qaap-plugin-manifest';
 import { normalizeQaapPluginOwner } from '../common/qaap-plugin-owner';
-import { QAAP_BUILTIN_MARKETPLACE } from '../common/qaap-browser-plugin';
+import { QAAP_BROWSER_PLUGIN_ID, QAAP_BUILTIN_MARKETPLACE, QAAP_DIVE_PLUGIN_ID } from '../common/qaap-browser-plugin';
 import { QAAP_OFFICE_MARKETPLACE } from '../common/qaap-office-apps';
 import { QaapPluginComponents } from './qaap-plugin-components';
 import { QaapPluginStore } from './qaap-plugin-store';
@@ -91,7 +91,11 @@ export class QaapInstalledPluginsReader {
         if (!trimmedOwner) {
             return defaultWhenUninstalled;
         }
-        const record = this.store.getInstalled(normalizeQaapPluginOwner(trimmedOwner), pluginId);
+        const normalizedOwner = normalizeQaapPluginOwner(trimmedOwner);
+        if (pluginId === QAAP_BROWSER_PLUGIN_ID && this.store.getInstalled(normalizedOwner, QAAP_DIVE_PLUGIN_ID)?.enabled === true) {
+            return true;
+        }
+        const record = this.store.getInstalled(normalizedOwner, pluginId);
         return record ? record.enabled : defaultWhenUninstalled;
     }
 

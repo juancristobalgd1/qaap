@@ -8,7 +8,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { QaapSqliteConnectionRegistry } from '@theia/qaap-persistence/lib/node/qaap-sqlite-store';
-import { QAAP_BROWSER_PLUGIN_ID, QAAP_BUILTIN_MARKETPLACE, QAAP_DIVE_PLUGIN_ID } from '../common/qaap-browser-plugin';
+import { QAAP_BROWSER_PLUGIN_ID, QAAP_BUILTIN_MARKETPLACE } from '../common/qaap-browser-plugin';
 import { QAAP_BUILTIN_DEVICES_PLUGIN_ID, qaapBuiltinExclusiveSiblingIds } from '../common/qaap-builtin-plugins';
 import { QAAP_PLUGINS_API_PATH, QAAP_PLUGINS_FLAG_ENV, QaapPluginError } from '../common/qaap-plugin-types';
 import { findQaapPluginIcon } from './qaap-plugin-icons';
@@ -93,14 +93,13 @@ describe('bundled Qaaq Devices plugin', () => {
         expect(reader.isPluginEnabled('alice', QAAP_BUILTIN_DEVICES_PLUGIN_ID, true)).to.equal(true);
     });
 
-    it('stays enabled when a browser driver is activated, and activating Devices leaves the drivers alone', async () => {
-        await installer.setEnabled('alice', QAAP_DIVE_PLUGIN_ID, true);
+    it('stays enabled when Qaaq Browser is toggled, and toggling Devices leaves Qaaq Browser alone', async () => {
+        await installer.setEnabled('alice', QAAP_BROWSER_PLUGIN_ID, false);
         expect(reader.isPluginEnabled('alice', QAAP_BUILTIN_DEVICES_PLUGIN_ID, true)).to.equal(true);
         expect(reader.isPluginEnabled('alice', QAAP_BROWSER_PLUGIN_ID, true)).to.equal(false);
 
         await installer.setEnabled('alice', QAAP_BROWSER_PLUGIN_ID, true);
         expect(reader.isPluginEnabled('alice', QAAP_BUILTIN_DEVICES_PLUGIN_ID, true)).to.equal(true);
-        expect(reader.isPluginEnabled('alice', QAAP_DIVE_PLUGIN_ID, false)).to.equal(false);
 
         await installer.setEnabled('alice', QAAP_BUILTIN_DEVICES_PLUGIN_ID, false);
         await installer.setEnabled('alice', QAAP_BUILTIN_DEVICES_PLUGIN_ID, true);
@@ -109,7 +108,7 @@ describe('bundled Qaaq Devices plugin', () => {
 
     it('is not a driver group member and is never listed as a skill pack', () => {
         expect(qaapBuiltinExclusiveSiblingIds(QAAP_BUILTIN_DEVICES_PLUGIN_ID)).to.deep.equal([]);
-        expect(qaapBuiltinExclusiveSiblingIds(QAAP_BROWSER_PLUGIN_ID)).to.deep.equal([QAAP_DIVE_PLUGIN_ID]);
+        expect(qaapBuiltinExclusiveSiblingIds(QAAP_BROWSER_PLUGIN_ID)).to.deep.equal([]);
         expect(reader.listEnabled('alice').some(plugin => plugin.id === QAAP_BUILTIN_DEVICES_PLUGIN_ID)).to.equal(false);
     });
 

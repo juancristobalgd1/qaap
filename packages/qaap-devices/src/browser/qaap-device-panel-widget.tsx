@@ -335,6 +335,16 @@ export class QaapDevicePanelWidget extends ReactWidget {
                 >
                     <i className={codicon('arrow-left')} aria-hidden='true' />
                 </button>
+                <button
+                    type='button'
+                    className='qaap-device-button'
+                    disabled={this.busy}
+                    title={nls.localize('theia/qaap-devices/rotateDevice', 'Rotate portrait / landscape')}
+                    aria-label={nls.localize('theia/qaap-devices/rotateDevice', 'Rotate portrait / landscape')}
+                    onClick={this.onRotate}
+                >
+                    <i className={codicon('sync')} aria-hidden='true' />
+                </button>
                 <span className='qaap-device-toolbar-sep' aria-hidden='true' />
                 <button
                     type='button'
@@ -395,12 +405,6 @@ export class QaapDevicePanelWidget extends ReactWidget {
                                     </button>
                                 </div>
                             </div>
-                            {isAndroid ? (
-                                <button type='button' role='menuitem' className='qaap-device-menu-item' onClick={this.onRotate}>
-                                    <i className={codicon('sync')} aria-hidden='true' />
-                                    <span>{nls.localize('theia/qaap-devices/rotateDevice', 'Rotate portrait / landscape')}</span>
-                                </button>
-                            ) : undefined}
                             {isAndroid ? (
                                 <button type='button' role='menuitem' className='qaap-device-menu-item' onClick={this.onWake}>
                                     <i className={codicon('lightbulb')} aria-hidden='true' />
