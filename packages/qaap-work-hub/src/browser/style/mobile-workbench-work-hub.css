@@ -8046,6 +8046,29 @@ body.theia-mobile-mod-keyboard-open .theia-mobile-sticky-composer-sheet-panel {
   white-space: nowrap;
 }
 
+.theia-mobile-sticky-composer-sheet-section-heading {
+  padding: 4px 10px 4px;
+  color: var(--theia-descriptionForeground, rgba(255, 255, 255, 0.58));
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  user-select: none;
+}
+
+.theia-mobile-sticky-composer-sheet-divider {
+  height: 1px;
+  margin: 6px 4px;
+  background: color-mix(in srgb, var(--theia-foreground) 12%, transparent);
+}
+
+.theia-mobile-sticky-composer-sheet-option-meta {
+  flex: 0 0 auto;
+  color: var(--theia-descriptionForeground, rgba(255, 255, 255, 0.58));
+  font-size: 12px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
 .theia-mobile-sticky-composer-sheet-option-check {
   flex: 0 0 auto;
   font-size: 14px;
