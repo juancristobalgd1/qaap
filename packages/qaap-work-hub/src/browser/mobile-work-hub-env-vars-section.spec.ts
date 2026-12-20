@@ -47,6 +47,7 @@ describe('MobileWorkHubEnvVarsSection', () => {
         stored: Map<string, QaapEnvVarSummary[]>;
         failNext: { message?: string };
         importResult: { current: QaapEnvVarImportResult };
+        importGate: { current?: Promise<void> };
     }
 
     function createHarness(initial: Record<string, string[]> = {}, projects: MobileWorkHubEnvVarsProject[] = []): Harness {
@@ -61,6 +62,7 @@ describe('MobileWorkHubEnvVarsSection', () => {
             stored,
             failNext: {},
             importResult: { current: { applied: false, entries: [], skippedLines: [] } },
+            importGate: {},
         };
         const maybeFail = (): void => {
             if (harness.failNext.message) {
@@ -91,6 +93,7 @@ describe('MobileWorkHubEnvVarsSection', () => {
                 },
                 async importDotEnv(request: QaapEnvVarImportRequest): Promise<QaapEnvVarImportResult> {
                     harness.imports.push(request);
+                    await harness.importGate.current;
                     maybeFail();
                     return { ...harness.importResult.current, applied: request.apply === true };
                 },
@@ -390,6 +393,29 @@ describe('MobileWorkHubEnvVarsSection', () => {
             text.dispatchEvent(new window.Event('input', { bubbles: true }));
             expect(q(harness, '.qaap-env-vars-import-primary').textContent).to.equal('Preview');
             expect(harness.section.node.querySelectorAll('.qaap-env-vars-import-entry')).to.have.length(0);
+        });
+
+        it('discards a preview that arrives after the text or the scope changed', async () => {
+            const harness = createHarness();
+            harness.importResult.current = preview;
+            await harness.section.show();
+            click(q(harness, '.qaap-env-vars-import'));
+            const text = q<HTMLTextAreaElement>(harness, '.qaap-env-vars-import-text');
+            text.value = 'A=1';
+            let release!: () => void;
+            harness.importGate.current = new Promise<void>(resolve => { release = resolve; });
+            click(q(harness, '.qaap-env-vars-import-primary'));
+            text.value = 'A=2';
+            text.dispatchEvent(new window.Event('input', { bubbles: true }));
+            release();
+            await flush();
+            expect(harness.section.node.querySelectorAll('.qaap-env-vars-import-entry')).to.have.length(0);
+            expect(q(harness, '.qaap-env-vars-import-primary').textContent).to.equal('Preview');
+            harness.importGate.current = undefined;
+            click(q(harness, '.qaap-env-vars-import-primary'));
+            await flush();
+            expect(harness.imports[1]).to.deep.equal({ scope: 'all', content: 'A=2', apply: false });
+            expect(harness.section.node.querySelectorAll('.qaap-env-vars-import-entry')).to.have.length(3);
         });
 
         it('reads a .env file into the text area', async () => {

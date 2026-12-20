@@ -13,6 +13,8 @@ import {
     isQaapHandoffTransferRoute,
     QAAP_HANDOFF_FRAMING_CONTENT_TYPE,
     QAAP_HANDOFF_IMPORT_PATH,
+    QAAP_HANDOFF_MIRROR_PATH,
+    qaapHandoffActivatePath,
     qaapHandoffExportPath,
     qaapHandoffLeasePath,
 } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
@@ -66,6 +68,7 @@ describe('QaapHandoffConversationEndpoint (control plane forwarding)', () => {
     let ensured: string[];
     let linkLogin: string | undefined;
     let sessionForLogin: typeof SESSION | undefined;
+    let controlPlaneEndpoint: QaapHandoffConversationEndpoint;
 
     beforeEach(async () => {
         restoreEnv = saveEnv();
@@ -87,6 +90,7 @@ describe('QaapHandoffConversationEndpoint (control plane forwarding)', () => {
         });
         const tenantPort = await listen(tenant);
         const endpoint = new QaapHandoffConversationEndpoint() as unknown as Record<string, unknown>;
+        controlPlaneEndpoint = endpoint as unknown as QaapHandoffConversationEndpoint;
         endpoint.auth = {
             resolveHandoffLinkToken: (req: http.IncomingMessage) =>
                 linkLogin && req.headers.authorization === 'Bearer qaap_lnk_valid'
@@ -157,6 +161,45 @@ describe('QaapHandoffConversationEndpoint (control plane forwarding)', () => {
         expect(hits.map(hit => `${hit.method} ${hit.url}`)).to.deep.equal([`POST ${qaapHandoffExportPath('conv-1')}`, `GET ${qaapHandoffLeasePath('conv-1')}`]);
     });
 
+    it('streams a mirror (framed) and an armed heartbeat / activate (JSON) to the tenant, keeping the tenant awake while armed', async () => {
+        const protectedFor: Array<{ login: string; durationMs: number }> = [];
+        (controlPlaneEndpoint as unknown as { activity: unknown }).activity = {
+            touch: () => undefined, beginOperation: () => () => undefined,
+            protect: (login: string, durationMs: number) => protectedFor.push({ login, durationMs }),
+        };
+        const frame = encodeQaapHandoffFrame({ clientRequestId: 'mirror-0001' }, Buffer.from('bundle-bytes'));
+        const mirrored = await fetch(`${controlPlaneUrl}${QAAP_HANDOFF_MIRROR_PATH}`, {
+            method: 'POST', headers: { authorization: 'Bearer qaap_lnk_valid', 'content-type': QAAP_HANDOFF_FRAMING_CONTENT_TYPE }, body: new Uint8Array(frame),
+        });
+        expect(mirrored.status).to.equal(201);
+        expect(hits[0].url).to.equal(QAAP_HANDOFF_MIRROR_PATH);
+        expect(hits[0].body.equals(frame)).to.equal(true);
+        expect(verifyQaapTenantBackendAssertion(String(hits[0].headers[QAAP_TENANT_BACKEND_ASSERTION_HEADER]), SECRET, 'alice')?.purpose).to.equal('handoff');
+        const beat = await fetch(`${controlPlaneUrl}/qaap/api/handoff/conversations/conv-1/heartbeat`, {
+            method: 'POST', headers: { authorization: 'Bearer qaap_lnk_valid', 'content-type': 'application/json' },
+            body: JSON.stringify({ epoch: 1, armed: true, ttlMs: 60_000 }),
+        });
+        expect(beat.status).to.equal(201);
+        expect(JSON.parse(hits[1].body.toString('utf8'))).to.deep.equal({ epoch: 1, armed: true, ttlMs: 60_000 });
+        expect(protectedFor).to.deep.equal([{ login: 'alice', durationMs: 120_000 }]);
+        await fetch(`${controlPlaneUrl}/qaap/api/handoff/conversations/conv-1/heartbeat`, {
+            method: 'POST', headers: { authorization: 'Bearer qaap_lnk_valid', 'content-type': 'application/json' }, body: JSON.stringify({ epoch: 1, armed: false }),
+        });
+        expect(protectedFor).to.have.length(1);
+        const activated = await fetch(`${controlPlaneUrl}${qaapHandoffActivatePath('conv-1')}`, {
+            method: 'POST', headers: { authorization: 'Bearer qaap_lnk_valid', 'content-type': 'application/json' },
+            body: JSON.stringify({ clientRequestId: 'activate-0001', epoch: 1 }),
+        });
+        expect(activated.status).to.equal(201);
+        expect(hits[3].method).to.equal('POST');
+        expect(hits[3].url).to.equal(qaapHandoffActivatePath('conv-1'));
+        expect(JSON.parse(hits[3].body.toString('utf8'))).to.deep.equal({ clientRequestId: 'activate-0001', epoch: 1 });
+        // No link token, no forwarding.
+        const anonymous = await fetch(`${controlPlaneUrl}${qaapHandoffActivatePath('conv-1')}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+        expect(anonymous.status).to.equal(401);
+        expect(hits).to.have.length(4);
+    });
+
     it('refuses callers without a link token, and logins without a GitHub session, before touching a tenant', async () => {
         const anonymous = await fetch(`${controlPlaneUrl}${qaapHandoffLeasePath('conv-1')}`, { headers: { cookie: 'qaap-auth-session=browser' } });
         expect(anonymous.status).to.equal(401);
@@ -200,6 +243,14 @@ describe('handoff transfer routes', () => {
         expect(allowed('POST', qaapHandoffExportPath('conv-1'))).to.equal(true);
         expect(allowed('GET', qaapHandoffLeasePath('conv-1'))).to.equal(true);
         expect(allowed('POST', '/qaap/api/handoff/conversations/conv-1/heartbeat')).to.equal(true);
+        expect(allowed('POST', QAAP_HANDOFF_MIRROR_PATH)).to.equal(true);
+        expect(allowed('POST', qaapHandoffActivatePath('conv-1'))).to.equal(true);
+        expect(allowed('GET', QAAP_HANDOFF_MIRROR_PATH)).to.equal(false);
+        expect(allowed('GET', qaapHandoffActivatePath('conv-1'))).to.equal(false);
+        expect(allowed('POST', `${qaapHandoffActivatePath('conv-1')}/extra`)).to.equal(false);
+        expect(isQaapHandoffTransferRoute('POST', `${QAAP_HANDOFF_MIRROR_PATH}?x=1`)).to.equal(true);
+        expect(isQaapHandoffTransferRoute('POST', qaapHandoffActivatePath('conv-1'))).to.equal(true);
+        expect(isQaapHandoffTransferRoute('GET', qaapHandoffActivatePath('conv-1'))).to.equal(false);
         expect(allowed('GET', '/qaap/api/handoff/whoami')).to.equal(true);
         expect(allowed('GET', QAAP_HANDOFF_IMPORT_PATH)).to.equal(false);
         expect(allowed('POST', '/qaap/api/handoff/conversations/conv-1/export/extra')).to.equal(false);
@@ -217,6 +268,7 @@ describe('QaapHandoffConversationEndpoint (tenant backend)', () => {
     let server: http.Server;
     let url: string;
     let leaseCalls: string[];
+    let activateCalls: string[];
     let releaseImports: (() => void) | undefined;
 
     beforeEach(async () => {
@@ -224,6 +276,7 @@ describe('QaapHandoffConversationEndpoint (tenant backend)', () => {
         process.env.QAAP_CLOUD_HANDOFF = '1';
         process.env.QAAP_TENANT_BACKEND_MODE = '1';
         leaseCalls = [];
+        activateCalls = [];
         const endpoint = new QaapHandoffConversationEndpoint() as unknown as Record<string, unknown>;
         endpoint.auth = {
             // 'handoff-assertion': forwarded by the control plane for a link token; 'browser-assertion': a proxied browser session.
@@ -241,6 +294,11 @@ describe('QaapHandoffConversationEndpoint (tenant backend)', () => {
             importConversation: async () => {
                 await importsHeld;
                 return { conversationId: 'conv-1', lease: { conversationId: 'conv-1', state: 'cloud', epoch: 1, busy: false }, cloudPath: '/w' };
+            },
+            mirrorConversation: async () => ({ conversationId: 'conv-1', lease: { conversationId: 'conv-1', state: 'local', epoch: 1, busy: false, mirror: true } }),
+            activate: async (caller: { userLogin: string }, id: string) => {
+                activateCalls.push(`${caller.userLogin}:${id}`);
+                return { conversationId: id, lease: { conversationId: id, state: 'cloud', epoch: 2, busy: false }, cloudPath: '/w' };
             },
             lease: (caller: { userLogin: string }, id: string) => {
                 leaseCalls.push(`${caller.userLogin}:${id}`);
@@ -277,6 +335,29 @@ describe('QaapHandoffConversationEndpoint (tenant backend)', () => {
             method: 'POST', headers: { [QAAP_TENANT_BACKEND_ASSERTION_HEADER]: 'handoff-assertion', 'content-type': 'text/plain' }, body: '{"epoch":1}',
         });
         expect(plain.status).to.equal(415);
+        const plainActivate = await fetch(`${url}${qaapHandoffActivatePath('conv-1')}`, {
+            method: 'POST', headers: { [QAAP_TENANT_BACKEND_ASSERTION_HEADER]: 'handoff-assertion', 'content-type': 'text/plain' }, body: '{}',
+        });
+        expect(plainActivate.status).to.equal(415);
+        const activated = await fetch(`${url}${qaapHandoffActivatePath('conv-1')}`, {
+            method: 'POST', headers: { [QAAP_TENANT_BACKEND_ASSERTION_HEADER]: 'handoff-assertion', 'content-type': 'application/json' },
+            body: JSON.stringify({ clientRequestId: 'activate-0001', epoch: 1 }),
+        });
+        expect(activated.status).to.equal(201);
+        expect(activateCalls).to.deep.equal(['alice:conv-1']);
+        const browserActivate = await fetch(`${url}${qaapHandoffActivatePath('conv-1')}`, {
+            method: 'POST', headers: { [QAAP_TENANT_BACKEND_ASSERTION_HEADER]: 'browser-assertion', 'content-type': 'application/json' }, body: '{}',
+        });
+        expect(browserActivate.status).to.equal(403);
+        const mirrorBody = new Uint8Array(encodeQaapHandoffFrame({ clientRequestId: 'mirror-0001' }, Buffer.alloc(0)));
+        const mirrored = await fetch(`${url}${QAAP_HANDOFF_MIRROR_PATH}`, {
+            method: 'POST', body: mirrorBody, headers: { [QAAP_TENANT_BACKEND_ASSERTION_HEADER]: 'handoff-assertion', 'content-type': QAAP_HANDOFF_FRAMING_CONTENT_TYPE },
+        });
+        expect(mirrored.status).to.equal(201);
+        const jsonMirror = await fetch(`${url}${QAAP_HANDOFF_MIRROR_PATH}`, {
+            method: 'POST', body: '{}', headers: { [QAAP_TENANT_BACKEND_ASSERTION_HEADER]: 'handoff-assertion', 'content-type': 'application/json' },
+        });
+        expect(jsonMirror.status).to.equal(400);
         const token = await fetch(`${url}${qaapHandoffLeasePath('conv-1')}`, { headers: { authorization: 'Bearer qaap_lnk_valid' } });
         expect(token.status).to.equal(401);
         const whoami = await fetch(`${url}/qaap/api/handoff/whoami`, { headers: { authorization: 'Bearer qaap_lnk_valid' } });

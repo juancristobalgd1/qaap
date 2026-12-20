@@ -10,7 +10,10 @@ import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 const disableImportJSDOM = enableJSDOM();
 
 import { expect } from 'chai';
+import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
 import {
+    CLOUD_DEVICES_SECTION_ID,
+    MobileWorkHubPreferencesSheet,
     isWorkHubAiFeaturesPreferencesQuery,
     resolveWorkHubProfileIdentity,
     WORK_HUB_AI_FEATURES_PREFERENCES_QUERY,
@@ -43,5 +46,75 @@ describe('resolveWorkHubProfileIdentity', () => {
         const identity = resolveWorkHubProfileIdentity(undefined, undefined);
         expect(identity.name).to.equal('Not signed in');
         expect(identity.showActivity).to.equal(false);
+    });
+});
+
+describe('Settings → Cloud & devices section', () => {
+
+    useSuiteJSDOM();
+
+    class TestSheet extends MobileWorkHubPreferencesSheet {
+        desktop = true;
+        protected override isDesktopSettingsRuntime(): boolean {
+            return this.desktop;
+        }
+        protected override createRemoteSshClient(): never {
+            return { isAvailable: async () => false } as never;
+        }
+        sections(): string[] {
+            return this.getVisibleSettingsSections().map(section => section.id);
+        }
+        nav(): HTMLElement {
+            return this.settingsNav;
+        }
+        async probe(): Promise<void> {
+            await this.probeCloudSection();
+        }
+        renderSection(id: string): HTMLElement {
+            this.renderCustomSettingsSection(id);
+            return this.customContentHost;
+        }
+    }
+
+    const service = (enabled: boolean): never => ({
+        getStatus: async () => ({ enabled, storageAvailable: true, cloudUrl: 'https://qaaq.dev' }),
+        startLink: async () => undefined, openVerificationPage: async () => undefined, pollLink: async () => ({ state: 'pending', interval: 5 }),
+        cancelLink: async () => undefined, unlink: async () => ({ revokedRemotely: true }),
+    } as never);
+
+    const create = (enabled: boolean, desktop = true, withService = true): TestSheet => {
+        const sheet = new TestSheet({} as never, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+            withService ? service(enabled) : undefined);
+        sheet.desktop = desktop;
+        return sheet;
+    };
+
+    it('is offered on the desktop once the handoff is available, with its own nav entry', async () => {
+        const sheet = create(true);
+        expect(sheet.sections()).to.not.include(CLOUD_DEVICES_SECTION_ID);
+        await sheet.probe();
+        expect(sheet.sections()).to.include(CLOUD_DEVICES_SECTION_ID);
+        const item = sheet.nav().querySelector(`[data-qaap-settings-section="${CLOUD_DEVICES_SECTION_ID}"]`);
+        expect(item?.textContent).to.contain('Cloud & devices');
+        expect(item?.querySelector('.codicon-cloud')).to.not.equal(null);
+    });
+
+    it('is not offered with the handoff off, on the web / hosted mobile app, or without the link service', async () => {
+        const off = create(false);
+        await off.probe();
+        expect(off.sections()).to.not.include(CLOUD_DEVICES_SECTION_ID);
+        const web = create(true, false);
+        await web.probe();
+        expect(web.sections()).to.not.include(CLOUD_DEVICES_SECTION_ID);
+        const none = create(true, true, false);
+        await none.probe();
+        expect(none.sections()).to.not.include(CLOUD_DEVICES_SECTION_ID);
+    });
+
+    it('holds the cloud account card, and Profile no longer does', async () => {
+        const sheet = create(true);
+        await sheet.probe();
+        expect(sheet.renderSection(CLOUD_DEVICES_SECTION_ID).querySelector('.qaap-cloud-link')).to.not.equal(null);
+        expect(sheet.renderSection('profile').querySelector('.qaap-cloud-link')).to.equal(null);
     });
 });

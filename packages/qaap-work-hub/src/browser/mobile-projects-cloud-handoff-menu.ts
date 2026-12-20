@@ -6,7 +6,7 @@
 import { nls } from '@theia/core/lib/common/nls';
 import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import type { QaapCloudHandoffService } from '@theia/qaap-shared-core/lib/browser/qaap-cloud-handoff-service';
-import { canOfferQaapBringBack, canOfferQaapMoveToCloud } from '@theia/qaap-shared-core/lib/common/qaap-cloud-handoff-ui-model';
+import { canOfferQaapBringBack, canOfferQaapMoveToCloud, describeQaapAutoHandoff } from '@theia/qaap-shared-core/lib/common/qaap-cloud-handoff-ui-model';
 import type { MobileProjectsCardMenuItemOptions } from './mobile-projects-card-menu-ui';
 
 /** The project a conversation belongs to, for "Remember for this project": its source repository (worktrees included). */
@@ -52,6 +52,15 @@ export function buildCloudHandoffMenuItem(service: QaapCloudHandoffService | und
             onSelect: move,
         };
     }
+    if (state.phase === 'moving' && state.auto) {
+        // Parked by the automatic handoff until the cloud's answer is known: it settles by itself.
+        return {
+            label: describeQaapAutoHandoff(state) ?? '',
+            iconClass: 'codicon-cloud-upload',
+            disabled: true,
+            onSelect: () => undefined,
+        };
+    }
     if (state.phase === 'moving') {
         return {
             label: nls.localize('qaap/handoff/menu/retryMove', 'Retry moving to cloud'),
@@ -61,7 +70,7 @@ export function buildCloudHandoffMenuItem(service: QaapCloudHandoffService | und
         };
     }
     return {
-        label: nls.localize('qaap/handoff/bringBack', 'Bring back'),
+        label: state.auto ? nls.localize('qaap/handoff/menu/bringBackNow', 'Bring back now') : nls.localize('qaap/handoff/bringBack', 'Bring back'),
         iconClass: 'codicon-cloud-download',
         disabled: !canOfferQaapBringBack(state),
         title: nls.localize('qaap/handoff/menu/bringBackTitle', 'Bring this conversation and the cloud\'s work back to this computer.'),
@@ -91,11 +100,11 @@ export function createCloudHandoffRowBadge(service: QaapCloudHandoffService | un
     }
     const badge = doc.createElement('span');
     badge.className = `codicon ${state.phase === 'cloud' ? 'codicon-cloud' : state.phase === 'moving' ? 'codicon-cloud-upload' : 'codicon-cloud-download'} ${QAAP_CLOUD_HANDOFF_ROW_BADGE_CLASS}`;
-    const label = state.phase === 'cloud'
+    const label = describeQaapAutoHandoff(state) ?? (state.phase === 'cloud'
         ? nls.localize('qaap/handoff/rowBadge/cloud', 'Running in Qaaq cloud')
         : state.phase === 'moving'
             ? nls.localize('qaap/handoff/rowBadge/moving', 'Moving to Qaaq cloud')
-            : nls.localize('qaap/handoff/rowBadge/returning', 'Coming back from Qaaq cloud');
+            : nls.localize('qaap/handoff/rowBadge/returning', 'Coming back from Qaaq cloud'));
     badge.title = label;
     badge.setAttribute('role', 'img');
     badge.setAttribute('aria-label', label);

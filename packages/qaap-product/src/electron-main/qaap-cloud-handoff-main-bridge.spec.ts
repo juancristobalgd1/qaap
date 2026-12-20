@@ -142,4 +142,46 @@ describe('Desktop handoff transfers through Electron main', () => {
         expect(child.sent[0].response?.status).to.equal(201);
         await exchange.remove(child.sent[0].response?.bodyFile);
     });
+
+    it('keeps bridge messages away from listeners registered after it (the backend port handshake), without breaking removal', async () => {
+        link();
+        const bridge = new QaapCloudHandoffMainBridge() as unknown as Record<string, unknown>;
+        bridge.link = service;
+        const emitter = new EventEmitter();
+        const sent: QaapCloudHandoffBridgeMessage[] = [];
+        const child = Object.assign(emitter, {
+            connected: true,
+            send(message: QaapCloudHandoffBridgeMessage): boolean {
+                sent.push(message);
+                return true;
+            },
+        });
+        const before: unknown[] = [];
+        child.on('message', message => before.push(message));
+        (bridge as unknown as QaapCloudHandoffMainBridge).attachToBackendProcess(child as never);
+        const upstream: unknown[] = [];
+        const upstreamListener = (message: unknown): void => { upstream.push(message); };
+        child.on('message', upstreamListener);
+        const once: unknown[] = [];
+        child.once('message', message => once.push(message));
+
+        child.emit('message', { qaapCloudHandoff: 'status', id: 's1' });
+        child.emit('message', { port: 1234 });
+        expect(upstream).to.deep.equal([{ port: 1234 }]);
+        expect(once).to.deep.equal([{ port: 1234 }]);
+        // A listener registered before the bridge is untouched.
+        expect(before).to.have.length(2);
+        // The bridge answered its own message.
+        expect(sent).to.have.length(1);
+        expect(sent[0]).to.include({ qaapCloudHandoff: 'status-response', id: 's1' });
+
+        child.off('message', upstreamListener);
+        child.emit('message', { port: 5678 });
+        expect(upstream).to.have.length(1);
+        child.on('message', upstreamListener);
+        child.removeListener('message', upstreamListener);
+        child.emit('message', { port: 9 });
+        expect(upstream).to.have.length(1);
+        expect(child.listenerCount('message')).to.equal(2 + 0 + 0);
+    });
 });

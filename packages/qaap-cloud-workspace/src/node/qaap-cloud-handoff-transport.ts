@@ -9,9 +9,12 @@ import { nls } from '@theia/core/lib/common/nls';
 import {
     isQaapCloudHandoffBridgeMessage,
     QAAP_CLOUD_HANDOFF_IN_PROCESS_BRIDGE,
+    qaapCloudHandoffInProcessControl,
     type QaapCloudHandoffBridgeMessage,
     type QaapCloudHandoffBridgeRequest,
     type QaapCloudHandoffBridgeResponse,
+    type QaapCloudHandoffBridgeStatus,
+    type QaapCloudHandoffPowerEvent,
 } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
 import { QaapCloudHandoffExchange } from '@theia/qaap-shared-core/lib/node/qaap-cloud-handoff-exchange';
 import { QaapHandoffError } from '@theia/qaap-shared-core/lib/node/qaap-handoff-snapshot';
@@ -34,6 +37,12 @@ export interface QaapCloudHandoffTransportResponse {
 export const QaapCloudHandoffTransport = Symbol('QaapCloudHandoffTransport');
 export interface QaapCloudHandoffTransport {
     send(request: QaapCloudHandoffTransportRequest): Promise<QaapCloudHandoffTransportResponse>;
+    /** Cheap "is this desktop linked" question answered from the token vault, no network. */
+    status?(): Promise<QaapCloudHandoffBridgeStatus>;
+    /** Tells the main process a mirror or bring-back transfer started (`true`) or ended, so it keeps the system awake. */
+    reportBusy?(busy: boolean): void;
+    /** Power events (suspend, resume, unlock-screen) the main process forwards. Returns the unsubscribe function. */
+    onPower?(listener: (event: QaapCloudHandoffPowerEvent) => void): () => void;
 }
 
 type BridgeProcess = Pick<NodeJS.Process, 'on' | 'off'> & { send?: (message: unknown) => boolean };
@@ -48,6 +57,8 @@ export class QaapCloudHandoffBridgeTransport implements QaapCloudHandoffTranspor
 
     protected readonly exchange = new QaapCloudHandoffExchange();
     protected readonly pending = new Map<string, (response: QaapCloudHandoffBridgeResponse) => void>();
+    protected readonly pendingStatus = new Map<string, (status: QaapCloudHandoffBridgeStatus) => void>();
+    protected readonly powerListeners = new Set<(event: QaapCloudHandoffPowerEvent) => void>();
     protected listening = false;
 
     protected bridgeProcess(): BridgeProcess {
@@ -77,6 +88,63 @@ export class QaapCloudHandoffBridgeTransport implements QaapCloudHandoffTranspor
             await this.exchange.remove(bodyFile);
             await this.exchange.remove(responseFile);
         }
+    }
+
+    async status(): Promise<QaapCloudHandoffBridgeStatus> {
+        const control = qaapCloudHandoffInProcessControl();
+        if (control.status) {
+            return control.status();
+        }
+        const target = this.bridgeProcess();
+        if (typeof target.send !== 'function') {
+            return { linked: false };
+        }
+        this.listen(target);
+        const id = randomUUID();
+        return new Promise(resolve => {
+            const timer = setTimeout(() => {
+                this.pendingStatus.delete(id);
+                resolve({ linked: false });
+            }, 5_000);
+            this.pendingStatus.set(id, status => {
+                clearTimeout(timer);
+                resolve(status);
+            });
+            try {
+                target.send!({ qaapCloudHandoff: 'status', id } satisfies QaapCloudHandoffBridgeMessage);
+            } catch {
+                clearTimeout(timer);
+                this.pendingStatus.delete(id);
+                resolve({ linked: false });
+            }
+        });
+    }
+
+    reportBusy(busy: boolean): void {
+        const control = qaapCloudHandoffInProcessControl();
+        if (control.setBusy) {
+            control.setBusy(busy);
+            return;
+        }
+        try {
+            this.bridgeProcess().send?.({ qaapCloudHandoff: 'busy', id: randomUUID(), busy } satisfies QaapCloudHandoffBridgeMessage);
+        } catch {
+            // No main process to tell (a headless backend).
+        }
+    }
+
+    onPower(listener: (event: QaapCloudHandoffPowerEvent) => void): () => void {
+        const control = qaapCloudHandoffInProcessControl();
+        control.powerListeners.add(listener);
+        this.powerListeners.add(listener);
+        const target = this.bridgeProcess();
+        if (typeof target.send === 'function') {
+            this.listen(target);
+        }
+        return () => {
+            control.powerListeners.delete(listener);
+            this.powerListeners.delete(listener);
+        };
     }
 
     protected dispatch(request: QaapCloudHandoffBridgeRequest, timeoutMs: number): Promise<QaapCloudHandoffBridgeResponse> {
@@ -116,13 +184,25 @@ export class QaapCloudHandoffBridgeTransport implements QaapCloudHandoffTranspor
         }
         this.listening = true;
         target.on('message', (message: unknown) => {
-            if (!isQaapCloudHandoffBridgeMessage(message) || message.qaapCloudHandoff !== 'response' || !message.response) {
+            if (!isQaapCloudHandoffBridgeMessage(message)) {
                 return;
             }
-            const settle = this.pending.get(message.id);
-            if (settle) {
-                this.pending.delete(message.id);
-                settle(message.response);
+            if (message.qaapCloudHandoff === 'power' && message.event) {
+                for (const listener of [...this.powerListeners]) {
+                    listener(message.event);
+                }
+            } else if (message.qaapCloudHandoff === 'status-response' && message.status) {
+                const settleStatus = this.pendingStatus.get(message.id);
+                if (settleStatus) {
+                    this.pendingStatus.delete(message.id);
+                    settleStatus(message.status);
+                }
+            } else if (message.qaapCloudHandoff === 'response' && message.response) {
+                const settle = this.pending.get(message.id);
+                if (settle) {
+                    this.pending.delete(message.id);
+                    settle(message.response);
+                }
             }
         });
     }

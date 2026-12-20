@@ -101,6 +101,8 @@ export class MobileWorkHubEnvVarsSection implements Disposable {
     protected deleteError: string | undefined;
     protected importStep: ImportStep = 'closed';
     protected previewEntries: readonly QaapEnvVarImportEntry[] | undefined;
+    /** Bumped whenever the import text, scope or panel changes: a response for an older request is discarded. */
+    protected importGeneration = 0;
     protected busy = false;
     protected disposed = false;
     protected loadToken = 0;
@@ -210,9 +212,10 @@ export class MobileWorkHubEnvVarsSection implements Disposable {
         this.importText.className = 'theia-input qaap-env-vars-import-text';
         this.importText.rows = 6;
         this.importText.spellcheck = false;
-        this.importText.placeholder = 'API_KEY=…\nexport DATABASE_URL="…"\n# comments are ignored';
+        this.importText.placeholder = nls.localize('qaap/envVars/importPlaceholder', 'API_KEY=…\nexport DATABASE_URL="…"\n# comments are ignored');
         this.importText.setAttribute('aria-label', nls.localize('qaap/envVars/importTextLabel', 'Contents of a .env file'));
         this.importText.addEventListener('input', () => {
+            this.importGeneration++;
             // Edited after a preview: the preview no longer describes the text.
             if (this.importStep === 'preview') {
                 this.importStep = 'input';
@@ -617,6 +620,7 @@ export class MobileWorkHubEnvVarsSection implements Disposable {
 
     protected openImport(): void {
         this.closeForm();
+        this.importGeneration++;
         this.importStep = 'input';
         this.previewEntries = undefined;
         this.importText.value = '';
@@ -630,6 +634,7 @@ export class MobileWorkHubEnvVarsSection implements Disposable {
     }
 
     protected closeImport(): void {
+        this.importGeneration++;
         this.importStep = 'closed';
         this.previewEntries = undefined;
         this.importPanel.hidden = true;
@@ -682,9 +687,14 @@ export class MobileWorkHubEnvVarsSection implements Disposable {
             this.importStatus.textContent = nls.localize('qaap/envVars/error/importEmpty', 'Paste the contents of a .env file or choose one.');
             return;
         }
+        const generation = ++this.importGeneration;
         this.setBusy(true);
         try {
             const result = await this.options.client.importDotEnv({ scope: this.scope, content, apply });
+            if (generation !== this.importGeneration) {
+                // The text, scope or panel changed while the request was pending: it describes something else now.
+                return;
+            }
             if (apply) {
                 this.closeImport();
                 await this.refresh();
@@ -695,6 +705,9 @@ export class MobileWorkHubEnvVarsSection implements Disposable {
             this.importStatus.textContent = '';
             this.renderImportPreview(result);
         } catch (error) {
+            if (generation !== this.importGeneration) {
+                return;
+            }
             this.importStatus.textContent = this.messageOf(error, nls.localize('qaap/envVars/error/importFailed', 'The .env text could not be imported.'));
         } finally {
             this.setBusy(false);

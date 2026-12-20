@@ -532,7 +532,7 @@ export interface QaapAgentConversationSummary {
      */
     readonly secretRequestPending?: boolean;
     /** Desktop ↔ cloud handoff lease, see {@link QaapAgentConversation.handoff}. */
-    readonly handoff?: Pick<QaapConversationHandoffState, 'state' | 'epoch' | 'lastSyncAt'>;
+    readonly handoff?: Pick<QaapConversationHandoffState, 'state' | 'epoch' | 'lastSyncAt' | 'auto' | 'mirrorAt'>;
     readonly agentId: string;
     readonly title: string;
     readonly status: QaapAgentConversationStatus;
@@ -1023,6 +1023,7 @@ function buildConversationSummaryStamp(conv: QaapAgentConversation): string {
         conv.handoff?.state ?? '',
         conv.handoff?.epoch ?? '',
         conv.handoff?.lastSyncAt ?? '',
+        conv.handoff?.auto?.reason ?? '',
         conv.externalTask?.deliveryId ?? '',
         conv.taskPlan?.updatedAt ?? '',
         conv.contextUsage?.inputTokens ?? '',
@@ -1109,7 +1110,8 @@ export function toConversationSummary(conv: QaapAgentConversation): QaapAgentCon
         ...(conv.sideChatParentId ? { sideChatParentId: conv.sideChatParentId } : {}),
         ...(conv.taskPlanSubtaskId ? { taskPlanSubtaskId: conv.taskPlanSubtaskId } : {}),
         ...(conv.externalTask ? { externalTask: conv.externalTask } : {}),
-        ...(conv.handoff ? { handoff: { state: conv.handoff.state, epoch: conv.handoff.epoch, ...(conv.handoff.lastSyncAt ? { lastSyncAt: conv.handoff.lastSyncAt } : {}) } } : {}),
+        ...(conv.handoff ? { handoff: { state: conv.handoff.state, epoch: conv.handoff.epoch, ...(conv.handoff.lastSyncAt ? { lastSyncAt: conv.handoff.lastSyncAt } : {}),
+            ...(conv.handoff.auto ? { auto: conv.handoff.auto } : {}), ...(conv.handoff.mirrorAt ? { mirrorAt: conv.handoff.mirrorAt } : {}) } } : {}),
         ...(conv.promptSuggestion ? promptSuggestionSummaryField({ ...conv, status }) : {}),
         contextCompaction: conv.contextCompaction,
         pendingUserMessageCount: conv.pendingUserMessages?.length || undefined,

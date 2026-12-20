@@ -60,6 +60,8 @@ import { QaapHandoffConversationService } from './qaap-handoff-conversation-serv
 import { QaapCloudHandoffBridgeTransport, QaapCloudHandoffTransport } from './qaap-cloud-handoff-transport';
 import { QaapCloudHandoffDesktopClient } from './qaap-cloud-handoff-desktop-client';
 import { QaapLocalHandoffEndpoint } from './qaap-local-handoff-endpoint';
+import { QaapAutoCloudHandoffService } from './qaap-auto-cloud-handoff-service';
+import { QaapAutoCloudHandoffSettingsStore } from './qaap-auto-cloud-handoff-settings-store';
 import { MCPOAuthCallbackService } from '@theia/ai-mcp/lib/node/mcp-oauth-callback-service';
 import { QaapUserMcpAgentEndpoint } from './user-mcp/qaap-user-mcp-agent-endpoint';
 import { QaapUserMcpAgentService } from './user-mcp/qaap-user-mcp-agent-service';
@@ -619,6 +621,9 @@ export default new ContainerModule((bind, _unbind, isBound, rebind, _unbindAsync
     bind(QaapCloudHandoffBridgeTransport).toSelf().inSingletonScope();
     bind(QaapCloudHandoffTransport).toService(QaapCloudHandoffBridgeTransport);
     bind(QaapCloudHandoffDesktopClient).toSelf().inSingletonScope();
+    bind(QaapAutoCloudHandoffSettingsStore).toSelf().inSingletonScope();
+    bind(QaapAutoCloudHandoffService).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapAutoCloudHandoffService);
     bind(QaapLocalHandoffEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapLocalHandoffEndpoint);
     // User MCP gateway: a root singleton (one per backend, i.e. one per tenant in production), not per frontend connection.

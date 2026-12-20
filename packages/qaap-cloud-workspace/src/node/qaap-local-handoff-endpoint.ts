@@ -11,10 +11,11 @@ import { BackendApplicationContribution } from '@theia/core/lib/node';
 import { isQaapDesktopRuntime } from '@theia/qaap-adapters/lib/common/qaap-desktop-runtime';
 import { isQaapTenantBackendMode } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
 import { isQaapCloudHandoffEnabled } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
-import { QAAP_LOCAL_HANDOFF_API_PATH, type QaapHandoffErrorCode } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
+import { QAAP_LOCAL_AUTO_HANDOFF_SETTINGS_PATH, QAAP_LOCAL_HANDOFF_API_PATH, type QaapHandoffErrorCode } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
 import { QaapGithubAuthGuard } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
 import { QaapHandoffError, normalizeQaapHandoffOmitPaths } from '@theia/qaap-shared-core/lib/node/qaap-handoff-snapshot';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
+import { QaapAutoCloudHandoffService } from './qaap-auto-cloud-handoff-service';
 import { QaapCloudHandoffDesktopClient } from './qaap-cloud-handoff-desktop-client';
 
 type QaapLocalHandoffRoute = 'move' | 'bring-back' | 'lease' | 'preview';
@@ -71,6 +72,9 @@ export class QaapLocalHandoffEndpoint implements BackendApplicationContribution 
     @inject(QaapCloudHandoffDesktopClient)
     protected readonly client: QaapCloudHandoffDesktopClient;
 
+    @inject(QaapAutoCloudHandoffService)
+    protected readonly autoHandoff: QaapAutoCloudHandoffService;
+
     @inject(QaapLocalHandoffRequestValidator) @optional()
     protected readonly requestValidator: QaapLocalHandoffRequestValidator | undefined;
 
@@ -80,6 +84,42 @@ export class QaapLocalHandoffEndpoint implements BackendApplicationContribution 
         app.post(`${base}/bring-back`, (req, res) => this.handle(req, res, 'bring-back'));
         app.get(`${base}/lease`, (req, res) => this.handle(req, res, 'lease'));
         app.post(`${base}/preview`, (req, res) => this.handle(req, res, 'preview'));
+        // Automatic handoff on sleep (`doc/qaap-auto-cloud-handoff.md`): the opt-in, same trust as the other routes.
+        app.get(QAAP_LOCAL_AUTO_HANDOFF_SETTINGS_PATH, (req, res) => { void this.handleAutoSettings(req, res); });
+        app.put(QAAP_LOCAL_AUTO_HANDOFF_SETTINGS_PATH, (req, res) => { void this.handleAutoSettings(req, res); });
+    }
+
+    /** `GET` → `{ enabled }`; `PUT { enabled: boolean }` → `{ enabled }`. */
+    protected async handleAutoSettings(req: Request, res: Response): Promise<void> {
+        res.setHeader('Cache-Control', 'no-store');
+        if (!this.isServed()) {
+            res.status(404).end();
+            return;
+        }
+        if (!this.isTrustedLocalRequest(req)) {
+            this.auth.logSecurityEvent('local_handoff_refused', { route: 'auto-settings', host: req.headers.host, fetchSite: req.headers['sec-fetch-site'] });
+            res.status(403).json({ error: 'Forbidden' });
+            return;
+        }
+        if (this.auth.authenticate(req).kind === 'unauthorized') {
+            res.status(401).json({ error: 'Not signed in' });
+            return;
+        }
+        if (req.method === 'GET') {
+            res.json(this.autoHandoff.getSettings());
+            return;
+        }
+        const enabled = (req.body as { enabled?: unknown } | undefined)?.enabled;
+        if (!req.is('application/json') || typeof enabled !== 'boolean') {
+            res.status(400).json({ error: 'bad_request', message: nls.localize('theia/qaap/handoff/autoSettingsBody', 'Send { "enabled": true | false } as JSON.') });
+            return;
+        }
+        try {
+            res.json(await this.autoHandoff.setSettings({ enabled }));
+        } catch (error) {
+            console.warn('[qaap-auto-handoff] could not save the settings', error instanceof Error ? error.message : String(error));
+            res.status(500).json({ error: 'snapshot_failed', message: nls.localize('theia/qaap/handoff/failed', 'The transfer failed. Try again.') });
+        }
     }
 
     protected isServed(env: NodeJS.ProcessEnv = process.env): boolean {

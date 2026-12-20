@@ -163,3 +163,29 @@ describe('Work Hub cloud handoff entry points', () => {
         });
     });
 });
+
+describe('cloud handoff menu and badge for an automatic handoff', () => {
+
+    useSuiteJSDOM();
+
+    it('shows a disabled "Moved to the cloud when this computer slept" while it settles and "Bring back now" while the cloud finishes', () => {
+        const fake = fakeService();
+        const parked = buildCloudHandoffMenuItem(fake.service, summary({ handoff: { state: 'moving', epoch: 0, auto: { reason: 'suspend', at: 1 } } }))!;
+        expect(parked.label).to.equal('Moved to the cloud when this computer slept');
+        expect(parked.disabled).to.equal(true);
+        const finishing = buildCloudHandoffMenuItem(fake.service, summary({ handoff: { state: 'cloud', epoch: 1, auto: { reason: 'suspend', at: 1 } } }))!;
+        expect(finishing.label).to.equal('Bring back now');
+        expect(finishing.disabled).to.equal(false);
+        finishing.onSelect();
+        expect(fake.calls).to.deep.equal(['bring-back:c1']);
+        // A manual interrupted move keeps its retry entry.
+        expect(buildCloudHandoffMenuItem(fake.service, summary({ handoff: { state: 'moving', epoch: 1 } }))!.label).to.equal('Retry moving to cloud');
+    });
+
+    it('titles the row badge with the automatic copy', () => {
+        const fake = fakeService();
+        const badge = createCloudHandoffRowBadge(fake.service, summary({ handoff: { state: 'cloud', epoch: 1, auto: { reason: 'suspend', at: 1 } } }))!;
+        expect(badge.title).to.equal('Finishing in the cloud — comes back automatically');
+        expect(createCloudHandoffRowBadge(fake.service, summary({ handoff: { state: 'cloud', epoch: 1 } }))!.title).to.equal('Running in Qaaq cloud');
+    });
+});

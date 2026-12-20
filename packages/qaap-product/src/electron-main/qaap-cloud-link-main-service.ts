@@ -89,6 +89,19 @@ export class QaapCloudLinkMainService implements QaapCloudLinkService {
         }
     }
 
+    /** Whether this desktop holds a link token for the configured cloud: the token vault only, never the network. */
+    isLinked(): boolean {
+        if (!this.isEnabled()) {
+            return false;
+        }
+        try {
+            const stored = this.vault().read();
+            return !!stored && stored.cloudUrl === this.cloudUrl();
+        } catch {
+            return false;
+        }
+    }
+
     async startLink(): Promise<QaapCloudLinkPending> {
         if (!this.isEnabled()) {
             throw new Error('Linking to Qaaq cloud is not enabled.');
