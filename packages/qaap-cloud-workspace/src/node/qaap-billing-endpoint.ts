@@ -130,7 +130,9 @@ export class QaapBillingEndpoint implements BackendApplicationContribution {
             const [subscription, card, invoices] = await Promise.all([
                 account.subscriptionId ? this.readOptional('subscription', () => fetchAirwallexSubscription(account.subscriptionId!)) : undefined,
                 account.customerId ? this.readOptional('payment method', () => fetchAirwallexCardSummary(account.customerId!)) : undefined,
-                account.customerId ? this.readOptional('invoices', () => fetchAirwallexInvoices(account.customerId!)) : undefined,
+                account.subscriptionId || account.customerId
+                    ? this.readOptional('invoices', () => fetchAirwallexInvoices({ subscriptionId: account.subscriptionId, customerId: account.customerId }))
+                    : undefined,
             ]);
             const periodEnd = subscription?.currentPeriodEnd ? Date.parse(subscription.currentPeriodEnd.replace(/([+-]\d{2})(\d{2})$/, '$1:$2')) : NaN;
             if (Number.isFinite(periodEnd)) {

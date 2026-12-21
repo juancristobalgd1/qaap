@@ -812,15 +812,27 @@ describe('QaapBillingEndpoint details', () => {
         restoreFetch = stubAirwallexFetch({
             ...LOGIN_ROUTE,
             'GET /api/v1/billing/subscriptions/sub_own': { id: 'sub_own', status: 'ACTIVE', price_id: 'price_pro', current_period_ends_at: '2026-12-25T10:00:00+0000' },
-            'GET /api/v1/pa/payment_methods': { items: [{ type: 'card', card: { brand: 'visa', last4: '5822', expiry_month: '02', expiry_year: 2031 } }] },
-            'GET /api/v1/invoices': {
+            'GET /api/v1/pa/payment_methods': { has_more: false, items: [{ id: 'mtd_1', customer_id: 'cus_own', type: 'card', status: 'CREATED', card: { brand: 'visa', last4: '5822', expiry_month: '02', expiry_year: '2031', bin: '411111', card_type: 'CREDIT' } }] },
+            'GET /api/v1/billing/invoices': {
                 items: [
-                    { id: 'inv_old', customer_id: 'cus_own', status: 'PAID', total_amount: 12, currency: 'usd', paid_at: '2026-11-25T00:00:00+0000', hosted_url: 'https://pay.airwallex.com/i/1' },
-                    { id: 'inv_new', customer_id: 'cus_own', status: 'PAID', total_amount: '12.00', currency: 'USD', created_at: '2026-12-25T00:00:00+0000', pdf_url: 'https://pay.airwallex.com/i/2.pdf' },
-                    { id: 'inv_foreign', customer_id: 'cus_other', status: 'PAID', total_amount: 99, currency: 'USD', created_at: '2026-12-01T00:00:00+0000' },
-                    { id: 'inv_draft', customer_id: 'cus_own', status: 'DRAFT', total_amount: 12, currency: 'USD', created_at: '2026-12-02T00:00:00+0000' },
-                    { id: 'inv_evil', customer_id: 'cus_own', status: 'PAID', total_amount: 5, currency: 'USD', created_at: '2026-10-01T00:00:00+0000', pdf_url: 'https://evil.example/x.pdf', hosted_url: 'http://pay.airwallex.com/x' },
+                    {
+                        id: 'inv_old', number: 'ABCD-0001', billing_customer_id: 'cus_own', subscription_id: 'sub_own', status: 'FINALIZED', payment_status: 'PAID',
+                        total_amount: 12, amount_due: 0, currency: 'USD', created_at: '2026-11-25T00:00:00+0000', finalized_at: '2026-11-25T00:01:00+0000',
+                        paid_at: '2026-11-25T00:02:00+0000', due_at: '2026-12-02T00:00:00+0000', pdf_url: 'https://invoice.airwallex.com/inv_old.pdf', hosted_url: 'https://pay.airwallex.com/i/1',
+                    },
+                    {
+                        id: 'inv_new', number: 'ABCD-0002', billing_customer_id: 'cus_own', subscription_id: 'sub_own', status: 'FINALIZED', payment_status: 'UNPAID',
+                        total_amount: 12, amount_due: 12, currency: 'USD', created_at: '2026-12-25T00:00:00+0000', finalized_at: '2026-12-25T00:01:00+0000',
+                        due_at: '2999-01-01T00:00:00+0000', pdf_url: null, hosted_url: 'https://pay.airwallex.com/i/2',
+                    },
+                    { id: 'inv_foreign', billing_customer_id: 'cus_other', subscription_id: 'sub_other', status: 'FINALIZED', payment_status: 'PAID', total_amount: 99, currency: 'USD', created_at: '2026-12-01T00:00:00+0000' },
+                    { id: 'inv_draft', billing_customer_id: 'cus_own', subscription_id: 'sub_own', status: 'DRAFT', payment_status: 'UNPAID', total_amount: 12, currency: 'USD', created_at: '2026-12-02T00:00:00+0000' },
+                    { id: 'inv_void', billing_customer_id: 'cus_own', subscription_id: 'sub_own', status: 'VOIDED', payment_status: 'UNPAID', total_amount: 5, currency: 'USD', created_at: '2026-10-01T00:00:00+0000', pdf_url: 'https://evil.example/x.pdf', hosted_url: 'http://pay.airwallex.com/x' },
+                    { id: 'inv_late', billing_customer_id: 'cus_own', subscription_id: 'sub_own', status: 'FINALIZED', payment_status: 'UNPAID', total_amount: 12, currency: 'USD', created_at: '2026-09-01T00:00:00+0000', due_at: '2026-09-08T00:00:00+0000' },
+                    { id: 'inv_unowned', status: 'FINALIZED', payment_status: 'PAID', total_amount: 1, currency: 'USD', created_at: '2026-08-01T00:00:00+0000' },
                 ],
+                page_after: null,
+                page_before: null,
             },
         }, fetchCalls);
         const res = await details(makeEndpoint(true, OWN));
@@ -828,11 +840,14 @@ describe('QaapBillingEndpoint details', () => {
         const body = res.body as { renewsAt?: string; paymentMethod?: Record<string, unknown>; invoices?: Record<string, unknown>[] };
         expect(body.renewsAt).to.equal('2026-12-25T10:00:00.000Z');
         expect(body.paymentMethod).to.deep.equal({ brand: 'visa', last4: '5822', expiryMonth: 2, expiryYear: 2031 });
-        expect(body.invoices?.map(invoice => invoice.id)).to.deep.equal(['inv_new', 'inv_old', 'inv_evil']);
-        expect(body.invoices?.[0].pdfUrl).to.equal('https://pay.airwallex.com/i/2.pdf');
+        expect(body.invoices?.map(invoice => invoice.id)).to.deep.equal(['inv_new', 'inv_old', 'inv_void', 'inv_late']);
+        expect(body.invoices?.map(invoice => invoice.status)).to.deep.equal(['unpaid', 'paid', 'void', 'overdue']);
+        expect(body.invoices?.[0].pdfUrl).to.equal(undefined);
         expect(body.invoices?.[1].hostedUrl).to.equal('https://pay.airwallex.com/i/1');
+        expect(body.invoices?.[1].pdfUrl).to.equal('https://invoice.airwallex.com/inv_old.pdf');
         expect(body.invoices?.[2].pdfUrl).to.equal(undefined);
         expect(body.invoices?.[2].hostedUrl).to.equal(undefined);
+        expect(fetchCalls).to.include('GET /api/v1/billing/invoices');
         expect(fetchCalls).to.include('GET /api/v1/billing/subscriptions/sub_own');
         expect(fetchCalls.some(call => call.includes('cus_other'))).to.equal(false);
     });

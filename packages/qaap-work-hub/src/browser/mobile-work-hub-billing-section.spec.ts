@@ -142,7 +142,7 @@ describe('MobileWorkHubBillingSection', () => {
 
     describe('invoices', () => {
         const invoices = [
-            { id: 'i1', date: '2026-11-25T00:00:00.000Z', totalAmount: 12, currency: 'USD', status: 'paid', pdfUrl: 'https://pay.airwallex.com/i1.pdf' },
+            { id: 'i1', date: '2026-11-25T00:00:00.000Z', totalAmount: 12, currency: 'USD', status: 'paid', pdfUrl: 'https://invoice.airwallex.com/i1.pdf' },
             { id: 'i2', date: '2026-10-25T00:00:00.000Z', totalAmount: 21.78, currency: 'EUR', status: 'paid', hostedUrl: 'https://pay.airwallex.com/i2' },
             { id: 'i3', date: '2026-09-25T00:00:00.000Z', totalAmount: 5, currency: 'USD', status: 'void', pdfUrl: 'https://evil.example/i3.pdf' },
         ];
@@ -159,7 +159,7 @@ describe('MobileWorkHubBillingSection', () => {
             expect(rows[1].textContent).to.contain('€');
             const pdf = rows[0].querySelector('a')!;
             expect(pdf.textContent).to.equal('Download PDF');
-            expect(pdf.getAttribute('href')).to.equal('https://pay.airwallex.com/i1.pdf');
+            expect(pdf.getAttribute('href')).to.equal('https://invoice.airwallex.com/i1.pdf');
             expect(pdf.target).to.equal('_blank');
             expect(pdf.rel).to.contain('noopener');
             expect(pdf.getAttribute('aria-label')).to.contain('Download PDF');
@@ -172,7 +172,7 @@ describe('MobileWorkHubBillingSection', () => {
             const h = create(billing({ status: 'active', subscriptionId: 'sub_1' }), { invoices });
             await h.section.show();
             h.section.node.querySelector<HTMLAnchorElement>('tbody a')!.click();
-            expect(h.opened).to.deep.equal(['https://pay.airwallex.com/i1.pdf']);
+            expect(h.opened).to.deep.equal(['https://invoice.airwallex.com/i1.pdf']);
         });
 
         it('is hidden for an empty list', async () => {
@@ -181,7 +181,21 @@ describe('MobileWorkHubBillingSection', () => {
             expect(h.section.node.querySelector('.qaap-billing-invoices')).to.equal(null);
         });
 
+        it('labels unpaid and overdue invoices', async () => {
+            const h = create(billing({ status: 'active', subscriptionId: 'sub_1' }), {
+                invoices: [
+                    { id: 'u', date: '2026-12-25T00:00:00.000Z', totalAmount: 12, currency: 'USD', status: 'unpaid' },
+                    { id: 'o', date: '2026-11-25T00:00:00.000Z', totalAmount: 12, currency: 'USD', status: 'overdue' },
+                ],
+            });
+            await h.section.show();
+            const rows = h.section.node.querySelectorAll('tbody tr');
+            expect(rows[0].textContent).to.contain('Unpaid');
+            expect(rows[1].textContent).to.contain('Overdue');
+        });
+
         it('only accepts https Airwallex urls', () => {
+            expect(isMobileWorkHubBillingDocumentUrl('https://invoice.airwallex.com/a.pdf')).to.equal(true);
             expect(isMobileWorkHubBillingDocumentUrl('https://pay.airwallex.com/a')).to.equal(true);
             expect(isMobileWorkHubBillingDocumentUrl('https://airwallex.com/a')).to.equal(true);
             expect(isMobileWorkHubBillingDocumentUrl('http://pay.airwallex.com/a')).to.equal(false);

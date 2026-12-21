@@ -96,8 +96,10 @@ function statusLabel(status: string): string {
     switch (status) {
         case 'paid':
             return nls.localize('qaap/billingSection/statusPaid', 'Paid');
-        case 'finalized':
-            return nls.localize('qaap/billingSection/statusOpen', 'Open');
+        case 'unpaid':
+            return nls.localize('qaap/billingSection/statusUnpaid', 'Unpaid');
+        case 'overdue':
+            return nls.localize('qaap/billingSection/statusOverdue', 'Overdue');
         case 'void':
             return nls.localize('qaap/billingSection/statusVoid', 'Void');
         default:
