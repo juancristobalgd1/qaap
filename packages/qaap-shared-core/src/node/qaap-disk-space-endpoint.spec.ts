@@ -22,33 +22,37 @@ function createFileSystem(existing: string[], volumes: Record<string, { free: nu
 
 describe('qaap-disk-space-endpoint', () => {
 
+    // Native absolute paths, so the expectations hold on Windows (path.resolve('/home/u') is a drive path there).
+    const home = path.resolve('/home/u');
+    const data = path.resolve('/data');
+
     it('measures the nearest existing ancestor of a root that was not created yet', async () => {
-        const fileSystem = createFileSystem(['/home/u'], {});
-        expect(await findQaapExistingAncestor('/home/u/.qaap/workspaces', fileSystem)).to.equal('/home/u');
-        expect(await findQaapExistingAncestor('/home/u', fileSystem)).to.equal('/home/u');
+        const fileSystem = createFileSystem([home], {});
+        expect(await findQaapExistingAncestor(path.join(home, '.qaap', 'workspaces'), fileSystem)).to.equal(home);
+        expect(await findQaapExistingAncestor(home, fileSystem)).to.equal(home);
     });
 
     it('stops at the file system root when nothing exists', async () => {
         const fileSystem = createFileSystem([], {});
-        expect(await findQaapExistingAncestor('/a/b', fileSystem)).to.equal(path.resolve('/'));
+        expect(await findQaapExistingAncestor(path.resolve('/a/b'), fileSystem)).to.equal(path.resolve('/'));
     });
 
     it('reports free and total bytes of the volume', async () => {
-        const fileSystem = createFileSystem(['/home/u'], { '/home/u': { free: 5, total: 20 } });
-        expect(await readQaapDiskSpace(['/home/u/.qaap/workspaces', '/home/u/.qaap/qaap-worktrees'], 'My Mac', fileSystem))
+        const fileSystem = createFileSystem([home], { [home]: { free: 5, total: 20 } });
+        expect(await readQaapDiskSpace([path.join(home, '.qaap', 'workspaces'), path.join(home, '.qaap', 'qaap-worktrees')], 'My Mac', fileSystem))
             .to.deep.equal({ freeBytes: 5, totalBytes: 20, hostName: 'My Mac' });
     });
 
     it('reports the volume with the least free space when the roots live on different volumes', async () => {
-        const fileSystem = createFileSystem(['/home/u', '/data'], { '/home/u': { free: 50, total: 100 }, '/data': { free: 4, total: 80 } });
-        expect(await readQaapDiskSpace(['/home/u/.qaap/workspaces', '/data/worktrees'], undefined, fileSystem))
+        const fileSystem = createFileSystem([home, data], { [home]: { free: 50, total: 100 }, [data]: { free: 4, total: 80 } });
+        expect(await readQaapDiskSpace([path.join(home, '.qaap', 'workspaces'), path.join(data, 'worktrees')], undefined, fileSystem))
             .to.deep.equal({ freeBytes: 4, totalBytes: 80 });
     });
 
     it('ignores a volume it cannot read and gives up when none can be read', async () => {
-        const partial = createFileSystem(['/home/u', '/data'], { '/home/u': { free: 7, total: 9 } });
-        expect((await readQaapDiskSpace(['/data/x', '/home/u/y'], undefined, partial))?.freeBytes).to.equal(7);
-        const none = createFileSystem(['/data'], {});
-        expect(await readQaapDiskSpace(['/data/x'], undefined, none)).to.equal(undefined);
+        const partial = createFileSystem([home, data], { [home]: { free: 7, total: 9 } });
+        expect((await readQaapDiskSpace([path.join(data, 'x'), path.join(home, 'y')], undefined, partial))?.freeBytes).to.equal(7);
+        const none = createFileSystem([data], {});
+        expect(await readQaapDiskSpace([path.join(data, 'x')], undefined, none)).to.equal(undefined);
     });
 });
