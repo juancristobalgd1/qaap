@@ -7,6 +7,9 @@ import { workHubSettingsSectionQuery } from '../common/qaap-work-hub-surface-red
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import { prefillStickyComposerInput } from '@theia/qaap-composer/lib/browser/mobile-projects-transcript-sticky-composer-helpers';
 import { Disposable, DisposableCollection } from '@theia/core/lib/common/disposable';
+import { resolveAgentDisplayLabel } from '@theia/qaap-agents-ui/lib/browser/qaap-agent-ui';
+import type { QaapSidebarNoticeService } from '@theia/qaap-shared-core/lib/browser/qaap-sidebar-notice-service';
+import { QaapAgentSignInNoticeSource } from './qaap-agent-signin-notice-source';
 import { ChatService } from '@theia/ai-chat';
 import { dismissQaapAccountMenu } from './qaap-workbench-account-menu';
 import { isPreviewOnlyConversationChange } from '@theia/qaap-shared-core/lib/common/qaap-conversation-change';
@@ -75,6 +78,11 @@ export interface MobileProjectsPanelLifecycleHost {
     onAccountClick: () => void;
     activeTasks: MobileProjectsActiveTasks | undefined;
     conversations: MobileProjectsConversations | undefined;
+    /** Notices of the sessions sidebar footer. */
+    sidebarNotices?: QaapSidebarNoticeService;
+    stickyComposerPinnedAgentId?: string;
+    stickyComposerAgentsUi?: { isAgentDisconnected(agentId: string | undefined): boolean; isAgentNotInstalled(agentId: string | undefined): boolean };
+    openAgentSignInTerminal?(agentId?: string): void;
     inboxStream: MobileWorkHubInboxStream | undefined;
     chatService: ChatService | undefined;
     projectsService: MobileProjectsService;
@@ -450,6 +458,21 @@ export class MobileProjectsPanelLifecycleUi {
                 cloudHandoff.setComposerPrefiller((conversationId, text) => this.host.transcriptOpenSummaryId === conversationId
                     && prefillStickyComposerInput(MobileSnackbar.findVisibleStickyComposer(document), text));
                 conversationUpdates.push(cloudHandoff.onDidChange(id => this.refreshCloudHandoffChrome(id)));
+            }
+            // Harnesses the user relies on that lost their session: a warning in the sidebar footer, while this panel lives.
+            const sidebarNotices = this.host.sidebarNotices;
+            const conversations = this.host.conversations;
+            if (sidebarNotices && conversations) {
+                const signInSource = new QaapAgentSignInNoticeSource({
+                    selectedAgentId: () => this.host.stickyComposerPinnedAgentId,
+                    conversations: () => conversations.listAllSummaries(),
+                    isDisconnected: agentId => this.host.stickyComposerAgentsUi?.isAgentDisconnected(agentId) === true,
+                    isNotInstalled: agentId => this.host.stickyComposerAgentsUi?.isAgentNotInstalled(agentId) === true,
+                    labelOf: agentId => resolveAgentDisplayLabel(agentId),
+                    signIn: agentId => this.host.openAgentSignInTerminal?.(agentId),
+                }, this.host.root.ownerDocument.defaultView);
+                conversationUpdates.push(signInSource);
+                conversationUpdates.push(sidebarNotices.registerSource(signInSource));
             }
             this.host.conversationsDispose = conversationUpdates;
         }

@@ -13,8 +13,8 @@ describe('QaapCodeThemeService', () => {
     let QaapCodeThemeService: any;
 
     before(async function (): Promise<void> {
-        // The first import pulls in Monaco; on Windows runners that alone can exceed Mocha's 2 s default.
-        this.timeout(60_000);
+        // The first import pulls in Monaco's theme registry; cold module loading takes over 2 s on the Windows CI runners.
+        this.timeout(30_000);
         disableJSDOM = enableJSDOM();
         ({ QaapCodeThemeService } = await import('./qaap-code-theme-service'));
     });

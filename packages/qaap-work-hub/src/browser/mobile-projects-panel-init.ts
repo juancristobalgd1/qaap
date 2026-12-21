@@ -55,6 +55,7 @@ export function applyPanelOptions(self: MobileProjectsPanelContext, options: Mob
     self.commitMessageAi = options.commitMessageAi;
     self.composerPromptImprover = options.composerPromptImprover;
     self.cloudHandoff = options.cloudHandoff;
+    self.sidebarNotices = options.sidebarNotices;
     self.openPreferencesSheet = options.openPreferencesSheet;
     self.openBillingSheet = options.openBillingSheet;
     self.openAiConfigurationSheet = options.openAiConfigurationSheet;

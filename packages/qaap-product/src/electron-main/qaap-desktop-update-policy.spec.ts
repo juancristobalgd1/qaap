@@ -4,7 +4,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import { decideQaapDesktopUpdateMode, decideQaapUpdateRestart, pickLatestDesktopReleaseTag, QaapDesktopUpdateContext } from './qaap-desktop-update-policy';
+import { decideQaapDesktopUpdateMode, decideQaapUpdateRestart, describeQaapDesktopUpdateStatus, pickLatestDesktopReleaseTag, QaapDesktopUpdateContext } from './qaap-desktop-update-policy';
 
 function decide(overrides: Partial<QaapDesktopUpdateContext>): string {
     return decideQaapDesktopUpdateMode({ isPackaged: true, platform: 'win32', env: {}, ...overrides }).mode;
@@ -88,5 +88,28 @@ describe('decideQaapUpdateRestart', () => {
     it('keeps the "Restart to update" notification when the option is off, whatever runs', () => {
         expect(decideQaapUpdateRestart({ restartAutomatically: false, runningTurns: 0 })).to.equal('offer-restart');
         expect(decideQaapUpdateRestart({ restartAutomatically: false, runningTurns: 2 })).to.equal('offer-restart');
+    });
+});
+
+describe('describeQaapDesktopUpdateStatus', () => {
+
+    it('reports nothing before an update is downloaded', () => {
+        expect(describeQaapDesktopUpdateStatus({ downloadedVersion: undefined, canAutoInstall: true, restartAutomatically: true, runningTurns: 0 }))
+            .to.deep.equal({ downloaded: false, waitingForAgents: false, canAutoInstall: true });
+    });
+
+    it('reports a downloaded update that waits for the running agents when the automatic restart is on', () => {
+        expect(describeQaapDesktopUpdateStatus({ downloadedVersion: '0.2.0', canAutoInstall: true, restartAutomatically: true, runningTurns: 2 }))
+            .to.deep.equal({ downloaded: true, version: '0.2.0', waitingForAgents: true, canAutoInstall: true });
+    });
+
+    it('does not wait for agents when the option is off or nothing runs', () => {
+        expect(describeQaapDesktopUpdateStatus({ downloadedVersion: '0.2.0', canAutoInstall: true, restartAutomatically: false, runningTurns: 2 }).waitingForAgents).to.equal(false);
+        expect(describeQaapDesktopUpdateStatus({ downloadedVersion: '0.2.0', canAutoInstall: true, restartAutomatically: true, runningTurns: 0 }).waitingForAgents).to.equal(false);
+    });
+
+    it('never reports a download on a build that cannot install in place', () => {
+        expect(describeQaapDesktopUpdateStatus({ downloadedVersion: '0.2.0', canAutoInstall: false, restartAutomatically: true, runningTurns: 0 }))
+            .to.deep.equal({ downloaded: false, waitingForAgents: false, canAutoInstall: false });
     });
 });

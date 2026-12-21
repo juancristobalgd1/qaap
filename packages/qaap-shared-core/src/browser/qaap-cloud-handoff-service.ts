@@ -61,6 +61,16 @@ export class QaapCloudHandoffRequestError extends Error implements QaapCloudHand
     }
 }
 
+/** What {@link QaapCloudHandoffService.getNoticeState} reports to the sidebar notices. */
+export interface QaapCloudHandoffNoticeState {
+    /** Linked to qaaq.dev, but the last link check did not get an answer. */
+    readonly cloudUnreachable: boolean;
+    /** The cloud revoked this computer's link (Settings → Profile). */
+    readonly linkRevoked: boolean;
+    /** The last move to the cloud or bring back failed, and none succeeded since. */
+    readonly lastFailure?: { readonly message: string; readonly at: number };
+}
+
 export type QaapCloudHandoffMoveOutcome = 'moved' | 'cancelled' | 'failed' | 'unavailable';
 export type QaapCloudHandoffBringBackOutcome = 'returned' | 'cancelled' | 'failed' | 'unavailable';
 
@@ -128,6 +138,12 @@ export class QaapCloudHandoffService {
     protected status: QaapCloudLinkStatus | undefined;
     /** The last link check threw or timed out (as opposed to answering "not enabled" / "not linked"). */
     protected statusCheckFailed = false;
+    /** The last link check found this computer linked (kept across a failed check, which leaves {@link status} empty). */
+    protected wasLinked = false;
+    /** The link check has answered at least once (so the notice state is a reading, not a blank). */
+    protected statusChecked = false;
+    /** The last move or bring back that failed, until one succeeds (the sidebar notice "Moving to Qaaq cloud failed"). */
+    protected lastFailure: { readonly message: string; readonly at: number } | undefined;
     /** Conversations whose "Move to cloud" click is being prepared (link check + dry run), before any dialog shows. */
     protected readonly preparing = new Set<string>();
     /** Conversations whose branch is being pushed for a move ("Push branch"). */
@@ -286,18 +302,63 @@ export class QaapCloudHandoffService {
         }
         const wasAvailable = this.isAvailable();
         const wasLinked = this.isLinked();
+        const healthBefore = this.noticeHealthKey();
         try {
             this.status = await this.linkService.getStatus();
             this.statusCheckFailed = false;
+            this.statusChecked = true;
+            this.wasLinked = !!this.status?.linked;
         } catch (error) {
             console.warn('[qaap-cloud-handoff] link status check failed', error);
             this.status = undefined;
             this.statusCheckFailed = true;
         }
-        if (wasAvailable !== this.isAvailable() || wasLinked !== this.isLinked()) {
+        if (wasAvailable !== this.isAvailable() || wasLinked !== this.isLinked() || healthBefore !== this.noticeHealthKey()) {
             this.onDidChangeEmitter.fire(undefined);
         }
         return this.status;
+    }
+
+    /** Whether the link check has answered at least once (off the desktop app there is nothing to check). */
+    hasCheckedStatus(): boolean {
+        return !this.isDesktop() || !this.linkService || this.statusChecked;
+    }
+
+    /**
+     * What the sidebar notices need to know about the cloud link: the computer is linked but the cloud did not answer
+     * the last check, the cloud revoked the link, or the last move / bring back failed. Empty off the desktop app.
+     */
+    getNoticeState(): QaapCloudHandoffNoticeState {
+        if (!this.isDesktop() || !this.linkService) {
+            return { cloudUnreachable: false, linkRevoked: false };
+        }
+        return {
+            cloudUnreachable: this.isCloudUnreachable(),
+            linkRevoked: !!this.status?.enabled && !!this.status.revokedRemotely,
+            ...(this.lastFailure ? { lastFailure: this.lastFailure } : {}),
+        };
+    }
+
+    /** Opens Settings → Profile → Qaaq cloud account (when the Work Hub that owns the settings sheet registered the opener). */
+    openLinkSettings(): void {
+        void this.linkSettingsOpener?.();
+    }
+
+    /** The computer is linked but the cloud did not answer: the IPC check failed, or the main process fell back to its cached link. */
+    protected isCloudUnreachable(): boolean {
+        return (this.statusCheckFailed && this.wasLinked) || (!!this.status?.linked && this.status.reachable === false);
+    }
+
+    protected noticeHealthKey(): string {
+        return `${this.isCloudUnreachable()}|${!!this.status?.revokedRemotely}`;
+    }
+
+    protected setLastFailure(failure: { readonly message: string } | undefined): void {
+        if (!failure && !this.lastFailure) {
+            return;
+        }
+        this.lastFailure = failure ? { message: failure.message, at: Date.now() } : undefined;
+        this.onDidChangeEmitter.fire(undefined);
     }
 
     /** True while a "Move to cloud" click is being prepared: the chip shows "Preparing…" until a dialog or message takes over. */
@@ -547,6 +608,7 @@ export class QaapCloudHandoffService {
                 ...(start ? { start: { message: start } } : {}),
                 ...(request.omitPaths?.length ? { omitPaths: request.omitPaths } : {}),
             });
+            this.setLastFailure(undefined);
             this.notifyMoved(conversationId);
             return 'moved';
         } catch (error) {
@@ -647,6 +709,7 @@ export class QaapCloudHandoffService {
             try {
                 const result = await this.post<QaapLocalHandoffResult>(qaapLocalHandoffBringBackPath(conversationId), { force });
                 this.setInFlight(conversationId, undefined);
+                this.setLastFailure(undefined);
                 this.notifySuccess(result.ok && result.applied === 'conflict'
                     ? nls.localize('qaap/handoff/broughtBackConflict',
                         'Back on this computer. Your local copy changed meanwhile, so the cloud work is in a separate worktree to review.')
@@ -746,6 +809,10 @@ export class QaapCloudHandoffService {
             ? error
             : { code: 'unexpected', message: error instanceof Error ? error.message : String(error) };
         const text = describeQaapCloudHandoffFailure(failure);
+        // A failed link check is the "cloud not responding" notice; every other failure is the last transfer's.
+        if (failure.code !== 'status_unavailable') {
+            this.setLastFailure({ message: text });
+        }
         const offered = resolveQaapCloudHandoffFailureAction(failure.code);
         const action = offered === 'push-branch' && actions.pushBranch
             ? { actionLabel: nls.localize('qaap/handoff/push/action', 'Push branch'), onAction: actions.pushBranch }

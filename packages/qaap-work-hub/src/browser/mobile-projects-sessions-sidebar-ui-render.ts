@@ -154,6 +154,7 @@ export function ensureWorkHubSessionsSidebarExtracted(ctx: MobileProjectsSession
                 return wrapper;
             },
             onStartNewProject: () => { void ctx.host.onStartNewProject(); },
+            sidebarNotices: ctx.host.sidebarNotices,
             onClose: () => {
                 ctx.host.cardMenuUi.closeCardMenu();
                 ctx.exitClearFailedMode({ refresh: false });

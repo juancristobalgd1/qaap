@@ -1,0 +1,242 @@
+/*
+ * Sidebar notices: the warning icon in the Work Hub sidebar footer and the popover (a bottom sheet on narrow
+ * viewports, 767px as MOBILE_NARROW_VIEWPORT_MEDIA_QUERY) it opens. Built by qaap-sidebar-notice-button.ts.
+ * Colours come from the Theia theme only: warning = editorWarning, error = errorForeground.
+ */
+
+/* Footer button: hidden until a notice is active, then coloured by the most serious one. */
+.theia-mobile-work-hub-sessions-sidebar-notices-button {
+  display: inline-flex;
+  flex: 0 0 36px;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--theia-editorWarning-foreground);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.theia-mobile-work-hub-sessions-sidebar-notices-button[hidden] {
+  display: none !important;
+}
+
+.theia-mobile-work-hub-sessions-sidebar-notices-button.theia-mod-error {
+  color: var(--theia-errorForeground);
+}
+
+.theia-mobile-work-hub-sessions-sidebar-notices-button:hover,
+.theia-mobile-work-hub-sessions-sidebar-notices-button[aria-expanded='true'] {
+  background: color-mix(in srgb, var(--theia-foreground) 8%, transparent);
+}
+
+.theia-mobile-work-hub-sessions-sidebar-notices-button:focus-visible {
+  outline: 1px solid var(--theia-focusBorder);
+  outline-offset: -1px;
+}
+
+/* Popover (wide layouts): fixed above the footer button; left / bottom / max-height come from custom properties. */
+.qaap-sidebar-notices.theia-mod-popover {
+  position: fixed;
+  left: var(--qaap-sidebar-notices-left, 8px);
+  bottom: var(--qaap-sidebar-notices-bottom, 8px);
+  z-index: 10900;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: 320px;
+  max-width: calc(100vw - 16px);
+  max-height: var(--qaap-sidebar-notices-max-height, 480px);
+  border: 1px solid var(--theia-editorHoverWidget-border, var(--theia-widget-border));
+  border-radius: 10px;
+  background: var(--theia-editorWidget-background);
+  color: var(--theia-editorWidget-foreground, var(--theia-foreground));
+  box-shadow: 0 6px 20px var(--theia-widget-shadow);
+  font-size: var(--theia-ui-font-size1);
+  line-height: 1.4;
+}
+
+.theia-hc .qaap-sidebar-notices.theia-mod-popover,
+.theia-hcLight .qaap-sidebar-notices.theia-mod-popover {
+  border-color: var(--theia-contrastBorder);
+  box-shadow: none;
+}
+
+/* Bottom sheet (narrow viewports). */
+.qaap-sidebar-notices.theia-mod-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 10900;
+  display: flex;
+  align-items: flex-end;
+}
+
+.qaap-sidebar-notices-backdrop {
+  position: absolute;
+  inset: 0;
+  background: var(--theia-widget-shadow);
+}
+
+.qaap-sidebar-notices.theia-mod-sheet .qaap-sidebar-notices-panel {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-height: min(80dvh, 560px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  border-radius: 16px 16px 0 0;
+  background: var(--theia-editorWidget-background);
+  color: var(--theia-editorWidget-foreground, var(--theia-foreground));
+  box-shadow: 0 -6px 24px var(--theia-widget-shadow);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.qaap-sidebar-notices-head {
+  flex: 0 0 auto;
+  padding: 12px 14px 6px;
+}
+
+.qaap-sidebar-notices-heading {
+  font-weight: 600;
+}
+
+/* Scroll host: native overflow, registered in qaap-mobile-touch-scroll.css and MOBILE_VERTICAL_SCROLL_SELECTOR. */
+.qaap-sidebar-notices-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 6px 6px;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  overscroll-behavior-y: contain;
+}
+
+.qaap-sidebar-notices-item {
+  padding: 8px;
+  border-radius: 8px;
+}
+
+.qaap-sidebar-notices-item + .qaap-sidebar-notices-item {
+  margin-top: 4px;
+  border-top: 1px solid var(--theia-widget-border, var(--theia-panel-border));
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.qaap-sidebar-notices-item-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.qaap-sidebar-notices-item-icon {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  font-size: 16px;
+  color: var(--theia-editorWarning-foreground);
+}
+
+.qaap-sidebar-notices-item.theia-mod-error .qaap-sidebar-notices-item-icon {
+  color: var(--theia-errorForeground);
+}
+
+.qaap-sidebar-notices-item-text {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.qaap-sidebar-notices-item-title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.qaap-sidebar-notices-item-description {
+  margin-top: 2px;
+  color: var(--theia-descriptionForeground);
+  overflow-wrap: anywhere;
+}
+
+.qaap-sidebar-notices-action {
+  margin: 8px 0 0 24px;
+  padding: 4px 12px;
+  min-height: 28px;
+  border: 1px solid var(--theia-button-border, transparent);
+  border-radius: 6px;
+  background: var(--theia-button-background);
+  color: var(--theia-button-foreground);
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.qaap-sidebar-notices-action:hover {
+  background: var(--theia-button-hoverBackground);
+}
+
+.qaap-sidebar-notices-dismiss {
+  margin-top: 10px;
+  padding-top: 6px;
+  border-top: 1px solid var(--theia-widget-border, var(--theia-panel-border));
+}
+
+.qaap-sidebar-notices-dismiss-label {
+  padding: 2px 6px 4px;
+  color: var(--theia-descriptionForeground);
+  font-size: 0.9em;
+  font-weight: 600;
+}
+
+.qaap-sidebar-notices-dismiss-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.qaap-sidebar-notices-dismiss-option:hover,
+.qaap-sidebar-notices-dismiss-option:active {
+  background: var(--theia-list-hoverBackground);
+}
+
+.qaap-sidebar-notices-dismiss-option .codicon {
+  flex: 0 0 auto;
+  font-size: 16px;
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-sidebar-notices-action:focus-visible,
+.qaap-sidebar-notices-dismiss-option:focus-visible {
+  outline: 1px solid var(--theia-focusBorder);
+  outline-offset: -1px;
+}
+
+@media (max-width: 767px) {
+  .qaap-sidebar-notices-action,
+  .qaap-sidebar-notices-dismiss-option {
+    min-height: 44px;
+  }
+
+  .qaap-sidebar-notices-item-description {
+    font-size: 13px;
+  }
+}

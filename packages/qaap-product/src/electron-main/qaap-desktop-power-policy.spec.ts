@@ -4,7 +4,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import { parsePmsetBattery, shouldHoldCaffeinate } from './qaap-desktop-power-policy';
+import { isCaffeinateReleasedForLowBattery, parsePmsetBattery, shouldHoldCaffeinate } from './qaap-desktop-power-policy';
 
 describe('qaap-desktop-power-policy', () => {
     describe('shouldHoldCaffeinate', () => {
@@ -24,6 +24,17 @@ describe('qaap-desktop-power-policy', () => {
         it('keeps holding when plugged in at a low level or when the level is unknown', () => {
             expect(shouldHoldCaffeinate({ enabled: true, runningTurns: 1, battery: { percent: 4, onBattery: false } })).to.equal(true);
             expect(shouldHoldCaffeinate({ enabled: true, runningTurns: 1, battery: { onBattery: true } })).to.equal(true);
+        });
+    });
+
+    describe('isCaffeinateReleasedForLowBattery', () => {
+        it('is true only while the option is on, a turn runs and the battery is below the minimum', () => {
+            expect(isCaffeinateReleasedForLowBattery({ enabled: true, runningTurns: 1, battery: { percent: 9, onBattery: true } })).to.equal(true);
+            expect(isCaffeinateReleasedForLowBattery({ enabled: true, runningTurns: 1, battery: { percent: 10, onBattery: true } })).to.equal(false);
+            expect(isCaffeinateReleasedForLowBattery({ enabled: true, runningTurns: 1, battery: { percent: 5, onBattery: false } })).to.equal(false);
+            expect(isCaffeinateReleasedForLowBattery({ enabled: true, runningTurns: 0, battery: { percent: 5, onBattery: true } })).to.equal(false);
+            expect(isCaffeinateReleasedForLowBattery({ enabled: false, runningTurns: 1, battery: { percent: 5, onBattery: true } })).to.equal(false);
+            expect(isCaffeinateReleasedForLowBattery({ enabled: true, runningTurns: 1 })).to.equal(false);
         });
     });
 

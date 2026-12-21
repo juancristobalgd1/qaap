@@ -187,6 +187,11 @@ export interface QaapCloudLinkStatus {
     readonly linked?: QaapCloudLinkAccount;
     /** The cloud said the stored link is no longer valid (revoked there); the local copy was removed. */
     readonly revokedRemotely?: boolean;
+    /**
+     * `false` when the connectivity check against the cloud failed (offline, timeout) and `linked` is the cached local copy.
+     * Absent when the cloud answered.
+     */
+    readonly reachable?: boolean;
 }
 
 export interface QaapCloudLinkPending {

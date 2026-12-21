@@ -18,6 +18,7 @@ import { QaapCloudLinkService } from '@theia/qaap-adapters/lib/common/qaap-cloud
 import { QaapDesktopSettingsService } from '@theia/qaap-adapters/lib/common/qaap-desktop-settings-protocol';
 import { QaapCodeThemeService } from '@theia/qaap-transcript-overlay/lib/browser/qaap-code-theme-service';
 import { QaapCloudHandoffService } from '@theia/qaap-shared-core/lib/browser/qaap-cloud-handoff-service';
+import { QaapSidebarNoticeService } from '@theia/qaap-shared-core/lib/browser/qaap-sidebar-notice-service';
 import { ClipboardService } from '@theia/core/lib/browser/clipboard-service';
 import { ApplicationShell, LabelProvider, PanelLayout } from '@theia/core/lib/browser';
 import { ThemeService } from '@theia/core/lib/browser/theming';
@@ -149,6 +150,9 @@ export class QaapWorkHubChatViewWidget extends ChatViewWidget {
     /** Desktop only: the automatic-handoff opt-in shown in the same card. */
     @inject(QaapCloudHandoffService) @optional()
     protected readonly cloudHandoff?: QaapCloudHandoffService;
+    /** The sidebar footer notices (also in the IDE's Work Hub side panel). */
+    @inject(QaapSidebarNoticeService) @optional()
+    protected readonly sidebarNotices?: QaapSidebarNoticeService;
 
     /** Desktop only (Electron renderer module): Settings → General "Caffeinate" and "Restart on update". */
     @inject(QaapDesktopSettingsService) @optional()
@@ -262,6 +266,7 @@ export class QaapWorkHubChatViewWidget extends ChatViewWidget {
                 languageModelRegistry: this.workHubLanguageModelRegistry ?? this.languageModelRegistry,
                 commitMessageAi: this.commitMessageAi,
                 composerPromptImprover: this.composerPromptImprover,
+                sidebarNotices: this.sidebarNotices,
                 composerEditorContextService: this.composerEditorContextService,
                 workHubProjectSkillRoots: this.workHubProjectSkillRoots,
                 projectBootstrap: this.projectBootstrap,
