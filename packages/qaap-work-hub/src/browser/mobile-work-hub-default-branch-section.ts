@@ -10,7 +10,7 @@ import type {
     QaapDefaultBranchSyncPreferenceUpdate,
     QaapDefaultBranchSyncPreferencesResponse,
 } from '@theia/qaap-shared-core/lib/common/qaap-default-branch-sync';
-import { qaapProjectCloneIdentities, type QaapCloneIdentityProject } from '@theia/qaap-shared-core/lib/common/qaap-project-clone-identity';
+import { qaapCloneRootIdentity, qaapProjectCloneIdentities, type QaapCloneIdentityProject } from '@theia/qaap-shared-core/lib/common/qaap-project-clone-identity';
 
 /** A Work Hub project card as far as this section needs it. */
 export type MobileWorkHubDefaultBranchProject = QaapCloneIdentityProject & { readonly name: string };
@@ -22,6 +22,8 @@ export interface MobileWorkHubDefaultBranchSectionOptions {
     };
     /** The Work Hub project cards; the current one is listed even before the backend knows it. */
     readonly loadProjects?: () => Promise<readonly MobileWorkHubDefaultBranchProject[]>;
+    /** Folder of the project the Work Hub header shows; covers a current card that carries no usable cwd. */
+    readonly currentProjectCwd?: () => string | undefined;
 }
 
 /** Path of a project card's folder as the backend expects it (`uri.path`), if it has one. */
@@ -30,15 +32,25 @@ function projectCwd(project: MobileWorkHubDefaultBranchProject): string | undefi
     return path || undefined;
 }
 
+function normalizeCwd(cwd: string): string {
+    return cwd.replace(/[\\/]+$/, '').toLowerCase();
+}
+
+function basename(cwd: string): string {
+    return cwd.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || cwd;
+}
+
 /**
  * One row per repository: the backend's preference entries (deduped by `projectKey`), plus the current project when
  * none of them is the same repository. "Same repository" is decided by the canonical clone identity the sessions
  * sidebar uses (a desktop clone, a prod clone and a task worktree are one repository) or an identical cwd, so a
- * project is never listed twice.
+ * project is never listed twice. The current project's folder is `currentProjectCwd` (what the Work Hub header
+ * shows) when given, else the card's own folder.
  */
 export function mergeDefaultBranchSyncSettingsEntries(
     entries: readonly QaapDefaultBranchSyncPreferenceEntry[],
     projects: readonly MobileWorkHubDefaultBranchProject[],
+    currentProjectCwd?: string,
 ): QaapDefaultBranchSyncPreferenceEntry[] {
     const byKey = new Map<string, QaapDefaultBranchSyncPreferenceEntry>();
     for (const entry of entries) {
@@ -48,14 +60,26 @@ export function mergeDefaultBranchSyncSettingsEntries(
         }
     }
     const current = projects.find(project => project.isCurrent);
-    const cwd = current ? projectCwd(current) : undefined;
-    if (current && cwd) {
-        const identities = qaapProjectCloneIdentities(current).map(identity => identity.toLowerCase());
+    const cwd = currentProjectCwd || (current ? projectCwd(current) : undefined);
+    if (cwd) {
+        const cwdIdentity = qaapCloneRootIdentity(cwd);
+        const identities = new Set<string>(current ? qaapProjectCloneIdentities(current).map(identity => identity.toLowerCase()) : []);
+        if (cwdIdentity) {
+            identities.add(cwdIdentity.toLowerCase());
+        }
+        const normalized = normalizeCwd(cwd);
         const known = [...byKey.values()].some(entry =>
-            identities.includes(entry.projectKey.toLowerCase()) || entry.cwd === cwd);
+            identities.has(entry.projectKey.toLowerCase()) || normalizeCwd(entry.cwd) === normalized);
         if (!known) {
-            const projectKey = identities[0] ?? current.id;
-            byKey.set(projectKey.toLowerCase(), { projectKey, label: current.name || projectKey, cwd });
+            const projectKey = cwdIdentity ?? (current ? qaapProjectCloneIdentities(current)[0] : undefined) ?? `path:${cwd}`;
+            // The card that names this folder gives the label; otherwise the folder's own name.
+            const named = projects.find(project => {
+                const projectPath = projectCwd(project);
+                return (projectPath !== undefined && normalizeCwd(projectPath) === normalized)
+                    || (cwdIdentity !== undefined && qaapProjectCloneIdentities(project).some(id => id.toLowerCase() === cwdIdentity.toLowerCase()));
+            });
+            const label = named?.name || (!currentProjectCwd ? current?.name : undefined) || basename(cwd);
+            byKey.set(projectKey.toLowerCase(), { projectKey, label, cwd });
         }
     }
     return [...byKey.values()].sort((a, b) => a.label.localeCompare(b.label));
@@ -114,7 +138,7 @@ export class MobileWorkHubDefaultBranchSection implements Disposable {
         if (this.disposed) {
             return;
         }
-        this.entries = mergeDefaultBranchSyncSettingsEntries(entries, projects);
+        this.entries = mergeDefaultBranchSyncSettingsEntries(entries, projects, this.options.currentProjectCwd?.());
         this.loaded = true;
         this.renderList();
     }

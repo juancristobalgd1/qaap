@@ -65,6 +65,30 @@ describe('mergeDefaultBranchSyncSettingsEntries', () => {
         expect(merged.map(row => row.projectKey).sort()).to.deep.equal(['github:acme/app', 'github:acme/other']);
         expect(merged.find(row => row.projectKey === 'github:acme/app')?.cwd).to.equal('/work/app');
     });
+
+    it('lists the current project from currentProjectCwd when its card has no cwd', () => {
+        const noCwd: MobileWorkHubDefaultBranchProject = { id: 'p1', name: 'DOMINIQ', isCurrent: true };
+        const cwd = '/Users/jc/.qaap/workspaces/users/_dev/acme/DOMINIQ';
+        const merged = mergeDefaultBranchSyncSettingsEntries([], [noCwd], cwd);
+        expect(merged).to.have.length(1);
+        expect(merged[0].cwd).to.equal(cwd);
+        expect(merged[0].label).to.equal('DOMINIQ');
+    });
+
+    it('does not duplicate currentProjectCwd already present in the backend entries', () => {
+        const noCwd: MobileWorkHubDefaultBranchProject = { id: 'p1', name: 'DOMINIQ', isCurrent: true };
+        const cwd = '/Users/jc/.qaap/workspaces/users/_dev/acme/DOMINIQ';
+        const byCwd = mergeDefaultBranchSyncSettingsEntries([entry('path:/x', 'DOMINIQ', `${cwd}/`)], [noCwd], cwd);
+        expect(byCwd).to.have.length(1);
+        const byKey = mergeDefaultBranchSyncSettingsEntries(
+            [entry('github:acme/dominiq', 'acme/dominiq', '/other/clone')], [noCwd], '/srv/repos/users/_dev/acme/DOMINIQ');
+        expect(byKey).to.have.length(1);
+    });
+
+    it('labels a cwd without a matching card by its folder name', () => {
+        const merged = mergeDefaultBranchSyncSettingsEntries([], [], '/work/my-repo/');
+        expect(merged.map(row => [row.projectKey, row.label])).to.deep.equal([['path:/work/my-repo/', 'my-repo']]);
+    });
 });
 
 describe('MobileWorkHubDefaultBranchSection', () => {

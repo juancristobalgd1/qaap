@@ -388,6 +388,8 @@ export class MobileWorkHubPreferencesSheet {
         protected readonly projectsSource?: () => MobileWorkHubProjectsSource | undefined,
         /** Web / phone: the linked desktops (`QaapCloudHandoffService`), for Cloud & devices. */
         protected readonly linkedDevices?: MobileWorkHubLinkedDevicesSource,
+        /** Folder of the project the Work Hub header shows (Settings → Git sync lists it even without a card cwd). */
+        protected readonly currentProjectCwd?: () => string | undefined,
     ) {
         this.resolveWorkHubHost = resolveWorkHubHost;
         this.resolveSettingsSidebar = resolveSettingsSidebar;
@@ -1185,6 +1187,7 @@ export class MobileWorkHubPreferencesSheet {
         this.defaultBranchSection = new MobileWorkHubDefaultBranchSection({
             client: new QaapDefaultBranchSyncClient(),
             loadProjects: async () => this.loadProjects ? await this.loadProjects() : [],
+            currentProjectCwd: this.currentProjectCwd,
         });
         panel.append(this.defaultBranchSection.node);
         this.customContentHost.replaceChildren(panel);
