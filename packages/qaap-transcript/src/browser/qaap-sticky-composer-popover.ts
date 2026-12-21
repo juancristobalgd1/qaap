@@ -21,6 +21,8 @@ export interface StickyComposerPopoverPositionOptions {
     readonly align?: StickyComposerPopoverAlign;
     readonly minimumWidth?: number;
     readonly onAnchorUnavailable?: () => void;
+    /** Shared with the dismissal handlers so both follow the same live anchor. */
+    readonly liveAnchor?: StickyComposerLiveAnchor;
 }
 
 export function shouldUseStickyComposerDesktopPopover(anchor?: HTMLElement): anchor is HTMLElement {
@@ -191,13 +193,36 @@ function resolveStickyComposerPopoverLayoutHost(anchor: HTMLElement): HTMLElemen
     return host instanceof HTMLElement ? host : undefined;
 }
 
+/** The anchor shared by the positioning and dismissal handlers of one popover; follows the composer's re-renders. */
+export interface StickyComposerLiveAnchor {
+    current: HTMLElement;
+}
+
+/**
+ * Re-points the holder at the visible composer pill when the held one was replaced by a re-render, moving the
+ * expanded marker with it. Returns the (possibly new) current anchor.
+ */
+export function refreshStickyComposerLiveAnchor(holder: StickyComposerLiveAnchor): HTMLElement {
+    const anchor = holder.current;
+    if (!hasStickyComposerAnchorBox(anchor) && anchor.classList.contains(STICKY_COMPOSER_AGENT_PILL_CLASS)) {
+        const live = resolveLiveStickyComposerAnchor(anchor);
+        if (live && live !== anchor) {
+            markStickyComposerPopoverAnchor(anchor, false);
+            holder.current = live;
+            markStickyComposerPopoverAnchor(live, true);
+        }
+    }
+    return holder.current;
+}
+
 export function wireStickyComposerPopoverPosition(
     popover: HTMLElement,
     initialAnchor: HTMLElement,
     options: StickyComposerPopoverPositionOptions = {},
 ): () => void {
     // The composer repaints while a popover is open: a pill that was replaced is looked up again, never measured empty.
-    let anchor = initialAnchor;
+    const holder: StickyComposerLiveAnchor = options.liveAnchor ?? { current: initialAnchor };
+    let anchor = holder.current;
     const controller = new AbortController();
     const { signal } = controller;
     const align = options.align ?? 'start';
@@ -208,14 +233,10 @@ export function wireStickyComposerPopoverPosition(
     let layoutObserver: MutationObserver | undefined;
 
     const position = (): void => {
-        if (!hasStickyComposerAnchorBox(anchor) && anchor.classList.contains(STICKY_COMPOSER_AGENT_PILL_CLASS)) {
-            const live = resolveLiveStickyComposerAnchor(anchor);
-            if (live && live !== anchor) {
-                markStickyComposerPopoverAnchor(anchor, false);
-                anchor = live;
-                markStickyComposerPopoverAnchor(anchor, true);
-                resizeObserver?.observe(anchor);
-            }
+        const refreshed = refreshStickyComposerLiveAnchor(holder);
+        if (refreshed !== anchor) {
+            anchor = refreshed;
+            resizeObserver?.observe(anchor);
         }
         const anchorRect = anchor.getBoundingClientRect();
         if (!anchor.isConnected || anchorRect.width <= 0 || anchorRect.height <= 0) {
@@ -319,9 +340,12 @@ export function wireStickyComposerPopoverDismiss(
 ): () => void {
     const controller = new AbortController();
     const { signal } = controller;
+    // One live anchor for positioning and dismissal: a re-rendered pill must not read as an "outside" target.
+    const liveAnchor: StickyComposerLiveAnchor = { current: anchor };
     const onPointerDown = (event: PointerEvent): void => {
         const target = event.target as Node | null;
-        if (target && (popover.contains(target) || anchor.contains(target))) {
+        const currentAnchor = refreshStickyComposerLiveAnchor(liveAnchor);
+        if (target && (popover.contains(target) || currentAnchor.contains(target))) {
             return;
         }
         // Floating sub-menus (e.g. the branch kebab menu) are appended to
@@ -340,7 +364,7 @@ export function wireStickyComposerPopoverDismiss(
             event.preventDefault();
             event.stopPropagation();
             onClose();
-            anchor.focus();
+            refreshStickyComposerLiveAnchor(liveAnchor).focus();
         }
     };
     document.addEventListener('pointerdown', onPointerDown, { capture: true, signal });
@@ -349,6 +373,7 @@ export function wireStickyComposerPopoverDismiss(
     const stopPositioning = wireStickyComposerPopoverPosition(popover, anchor, {
         align,
         minimumWidth,
+        liveAnchor,
         onAnchorUnavailable: onClose,
     });
     return () => {
