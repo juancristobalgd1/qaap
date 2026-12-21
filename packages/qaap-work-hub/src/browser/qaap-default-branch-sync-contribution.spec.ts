@@ -23,8 +23,9 @@ disableImportJSDOM();
 
 const NOW = 1_000_000;
 
+/** Defaults model a user who turned "Keep all projects up to date" off (the only case where the card shows). */
 function status(overrides: Partial<QaapDefaultBranchSyncStatus> = {}): QaapDefaultBranchSyncStatus {
-    return { state: 'behind', defaultBranch: 'master', behind: 5, ahead: 0, preference: {}, ...overrides };
+    return { state: 'behind', defaultBranch: 'master', behind: 5, ahead: 0, preference: {}, autoSyncAll: false, ...overrides };
 }
 
 describe('decideDefaultBranchSyncAction', () => {
@@ -35,6 +36,16 @@ describe('decideDefaultBranchSyncAction', () => {
 
     it('syncs silently when auto-sync is on and the branch is behind', () => {
         expect(decideDefaultBranchSyncAction(status({ preference: { autoSync: true } }), NOW)).to.equal('sync');
+    });
+
+    it('syncs without any project choice while the global switch is on, and never offers the card', () => {
+        expect(decideDefaultBranchSyncAction(status({ autoSyncAll: true }), NOW)).to.equal('sync');
+        expect(decideDefaultBranchSyncAction(status({ autoSyncAll: true, state: 'dirty' }), NOW)).to.equal('none');
+    });
+
+    it('lets the project override win over the global switch', () => {
+        expect(decideDefaultBranchSyncAction(status({ autoSyncAll: true, preference: { autoSync: false } }), NOW)).to.equal('none');
+        expect(decideDefaultBranchSyncAction(status({ autoSyncAll: false, preference: { autoSync: true } }), NOW)).to.equal('sync');
     });
 
     it('stays silent under auto-sync when the branch is dirty, diverged or busy', () => {
@@ -103,6 +114,13 @@ describe('QaapDefaultBranchSyncContribution', () => {
         expect(calls).to.deep.equal(['status /work/repo']);
         expect(document.querySelector('.qaap-default-branch-sync-notice-title')?.textContent).to.equal('Keep master up to date?');
         contribution.onStop();
+    });
+
+    it('syncs without a card when the global switch is on', async () => {
+        const { contribution, calls } = createHarness(status({ autoSyncAll: true }));
+        await contribution.check();
+        expect(calls).to.deep.equal(['status /work/repo', 'sync /work/repo']);
+        expect(document.querySelector('.qaap-default-branch-sync-notice')).to.equal(null);
     });
 
     it('syncs without a card when auto-sync is on', async () => {

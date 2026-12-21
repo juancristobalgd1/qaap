@@ -5,10 +5,12 @@
 
 import { injectable } from '@theia/core/shared/inversify';
 import {
+    QAAP_DEFAULT_BRANCH_SYNC_GLOBAL_PATH,
     QAAP_DEFAULT_BRANCH_SYNC_PREFERENCES_PATH,
     QAAP_DEFAULT_BRANCH_SYNC_PREFERENCE_PATH,
     QAAP_DEFAULT_BRANCH_SYNC_RUN_PATH,
     QAAP_DEFAULT_BRANCH_SYNC_STATUS_PATH,
+    type QaapDefaultBranchSyncGlobalUpdate,
     type QaapDefaultBranchSyncPreferenceUpdate,
     type QaapDefaultBranchSyncPreferencesResponse,
     type QaapDefaultBranchSyncRequest,
@@ -37,6 +39,12 @@ export class QaapDefaultBranchSyncClient {
     /** Stores auto-sync and/or the 24h snooze for the project of `update.cwd` (server-side, per user). */
     updatePreference(update: QaapDefaultBranchSyncPreferenceUpdate): Promise<void> {
         return this.request<void>(QAAP_DEFAULT_BRANCH_SYNC_PREFERENCE_PATH, 'POST', update);
+    }
+
+    /** Stores the per-user "Keep all projects up to date" switch. */
+    updateGlobal(autoSyncAll: boolean): Promise<void> {
+        const body: QaapDefaultBranchSyncGlobalUpdate = { autoSyncAll };
+        return this.request<void>(QAAP_DEFAULT_BRANCH_SYNC_GLOBAL_PATH, 'POST', body);
     }
 
     listPreferences(): Promise<QaapDefaultBranchSyncPreferencesResponse> {

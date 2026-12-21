@@ -9,6 +9,7 @@ import { BackendApplicationContribution } from '@theia/core/lib/node';
 import { json } from 'body-parser';
 import { QAAP_CONTAINER_CWD_ERROR } from '@theia/qaap-adapters/lib/common/qaap-workspace-container-path';
 import {
+    QAAP_DEFAULT_BRANCH_SYNC_GLOBAL_PATH,
     QAAP_DEFAULT_BRANCH_SYNC_PREFERENCES_PATH,
     QAAP_DEFAULT_BRANCH_SYNC_PREFERENCE_PATH,
     QAAP_DEFAULT_BRANCH_SYNC_RUN_PATH,
@@ -43,10 +44,11 @@ export class QaapDefaultBranchSyncEndpoint implements BackendApplicationContribu
         });
         app.post(QAAP_DEFAULT_BRANCH_SYNC_PREFERENCE_PATH, json({ limit: BODY_LIMIT }), (req, res) => {
             void this.handle(req, res, async (cwd, login) => {
-                const body = (req.body ?? {}) as { autoSync?: unknown; snooze?: unknown };
+                const body = (req.body ?? {}) as { autoSync?: unknown; snooze?: unknown; resetAutoSync?: unknown };
                 const preference = await this.service.updatePreference(cwd, login, {
                     autoSync: typeof body.autoSync === 'boolean' ? body.autoSync : undefined,
                     snooze: typeof body.snooze === 'boolean' ? body.snooze : undefined,
+                    resetAutoSync: body.resetAutoSync === true ? true : undefined,
                 });
                 if (!preference) {
                     res.status(400).json({ error: 'The project is not a git repository.' });
@@ -55,12 +57,28 @@ export class QaapDefaultBranchSyncEndpoint implements BackendApplicationContribu
                 res.json(preference);
             });
         });
+        app.post(QAAP_DEFAULT_BRANCH_SYNC_GLOBAL_PATH, json({ limit: BODY_LIMIT }), (req, res) => {
+            const ctx = this.requireAuth(req, res);
+            if (!ctx) {
+                return;
+            }
+            const body = (req.body ?? {}) as { autoSyncAll?: unknown };
+            if (typeof body.autoSyncAll !== 'boolean') {
+                res.status(400).json({ error: '"autoSyncAll" must be a boolean.' });
+                return;
+            }
+            res.json({ autoSyncAll: this.service.setAutoSyncAll(this.auth.resolveUserLogin(ctx), body.autoSyncAll) });
+        });
         app.get(QAAP_DEFAULT_BRANCH_SYNC_PREFERENCES_PATH, (req, res) => {
             const ctx = this.requireAuth(req, res);
             if (!ctx) {
                 return;
             }
-            res.json({ projects: this.service.listPreferences(this.auth.resolveUserLogin(ctx)) } satisfies QaapDefaultBranchSyncPreferencesResponse);
+            const login = this.auth.resolveUserLogin(ctx);
+            res.json({
+                projects: this.service.listPreferences(login),
+                autoSyncAll: this.service.getAutoSyncAll(login),
+            } satisfies QaapDefaultBranchSyncPreferencesResponse);
         });
     }
 

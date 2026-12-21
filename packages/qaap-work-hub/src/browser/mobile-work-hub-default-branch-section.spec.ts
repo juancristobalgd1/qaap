@@ -99,13 +99,14 @@ describe('MobileWorkHubDefaultBranchSection', () => {
         const updates: QaapDefaultBranchSyncPreferenceUpdate[] = [];
         const section = new MobileWorkHubDefaultBranchSection({
             client: {
-                listPreferences: async () => ({ projects: [entry('github:acme/app', 'acme/app', '/a', false)] }),
+                listPreferences: async () => ({ projects: [entry('github:acme/app', 'acme/app', '/a', false)], autoSyncAll: true }),
                 updatePreference: async update => { updates.push(update); },
+                updateGlobal: async () => undefined,
             },
         });
         document.body.append(section.node);
         await section.show();
-        const toggle = section.node.querySelector('button[role="switch"]') as HTMLButtonElement;
+        const toggle = section.node.querySelector('.qaap-default-branch-settings-row button[role="switch"]') as HTMLButtonElement;
         expect(toggle.getAttribute('aria-checked')).to.equal('false');
         expect(section.node.querySelector(`#${toggle.getAttribute('aria-labelledby')}`)?.textContent).to.equal('acme/app');
         toggle.click();
@@ -121,13 +122,14 @@ describe('MobileWorkHubDefaultBranchSection', () => {
     it('reverts the switch and reports when the update fails', async () => {
         const section = new MobileWorkHubDefaultBranchSection({
             client: {
-                listPreferences: async () => ({ projects: [entry('github:acme/app', 'acme/app', '/a')] }),
+                listPreferences: async () => ({ projects: [entry('github:acme/app', 'acme/app', '/a')], autoSyncAll: false }),
                 updatePreference: async () => { throw new Error('nope'); },
+                updateGlobal: async () => undefined,
             },
         });
         document.body.append(section.node);
         await section.show();
-        const toggle = section.node.querySelector('button[role="switch"]') as HTMLButtonElement;
+        const toggle = section.node.querySelector('.qaap-default-branch-settings-row button[role="switch"]') as HTMLButtonElement;
         toggle.click();
         await flush();
         expect(toggle.getAttribute('aria-checked')).to.equal('false');
@@ -137,11 +139,97 @@ describe('MobileWorkHubDefaultBranchSection', () => {
 
     it('shows an empty state without projects', async () => {
         const section = new MobileWorkHubDefaultBranchSection({
-            client: { listPreferences: async () => ({ projects: [] }), updatePreference: async () => undefined },
+            client: { listPreferences: async () => ({ projects: [], autoSyncAll: true }), updatePreference: async () => undefined, updateGlobal: async () => undefined },
         });
         document.body.append(section.node);
         await section.show();
         expect(section.node.querySelector('.q-empty')).to.not.equal(null);
         section.dispose();
+    });
+
+    describe('global switch and overrides', () => {
+
+        const create = (projects: QaapDefaultBranchSyncPreferenceEntry[], autoSyncAll: boolean | undefined = true, failGlobal = false): {
+            section: MobileWorkHubDefaultBranchSection; updates: QaapDefaultBranchSyncPreferenceUpdate[]; globals: boolean[];
+        } => {
+            const updates: QaapDefaultBranchSyncPreferenceUpdate[] = [];
+            const globals: boolean[] = [];
+            const section = new MobileWorkHubDefaultBranchSection({
+                client: {
+                    listPreferences: async () => ({ projects, autoSyncAll: autoSyncAll as boolean }),
+                    updatePreference: async update => { updates.push(update); },
+                    updateGlobal: async value => {
+                        if (failGlobal) {
+                            throw new Error('global failed');
+                        }
+                        globals.push(value);
+                    },
+                },
+            });
+            document.body.append(section.node);
+            return { section, updates, globals };
+        };
+        const globalSwitch = (section: MobileWorkHubDefaultBranchSection): HTMLButtonElement =>
+            section.node.querySelector('.qaap-default-branch-settings-global button[role="switch"]') as HTMLButtonElement;
+        const rowSwitch = (section: MobileWorkHubDefaultBranchSection): HTMLButtonElement =>
+            section.node.querySelector('.qaap-default-branch-settings-row button[role="switch"]') as HTMLButtonElement;
+
+        it('renders the global switch on by default with its hint', async () => {
+            const { section } = create([], undefined);
+            await section.show();
+            expect(globalSwitch(section).getAttribute('aria-checked')).to.equal('true');
+            expect(section.node.querySelector('.qaap-default-branch-settings-global')?.textContent)
+                .to.contain('Keep all projects up to date').and.to.contain('Applies to every project unless you change it below.');
+            section.dispose();
+        });
+
+        it('posts the global toggle and updates rows that follow it', async () => {
+            const { section, globals, updates } = create([entry('github:acme/app', 'acme/app', '/a')]);
+            await section.show();
+            expect(rowSwitch(section).getAttribute('aria-checked')).to.equal('true');
+            expect(section.node.querySelector('.qaap-default-branch-settings-default-caption')?.textContent).to.equal('Default');
+            globalSwitch(section).click();
+            await flush();
+            expect(globals).to.deep.equal([false]);
+            expect(globalSwitch(section).getAttribute('aria-checked')).to.equal('false');
+            expect(rowSwitch(section).getAttribute('aria-checked')).to.equal('false');
+            expect(updates).to.deep.equal([]);
+            section.dispose();
+        });
+
+        it('rolls the global switch back when the request fails', async () => {
+            const { section } = create([entry('github:acme/app', 'acme/app', '/a')], true, true);
+            await section.show();
+            globalSwitch(section).click();
+            await flush();
+            expect(globalSwitch(section).getAttribute('aria-checked')).to.equal('true');
+            expect(rowSwitch(section).getAttribute('aria-checked')).to.equal('true');
+            expect(section.node.querySelector('[role="status"]')?.textContent).to.equal('global failed');
+            section.dispose();
+        });
+
+        it('shows the override over the global value and "Use default" sends resetAutoSync', async () => {
+            const { section, updates } = create([entry('github:acme/app', 'acme/app', '/a', false)]);
+            await section.show();
+            expect(rowSwitch(section).getAttribute('aria-checked')).to.equal('false');
+            expect(section.node.querySelector('.qaap-default-branch-settings-default-caption')).to.equal(null);
+            (section.node.querySelector('.qaap-default-branch-settings-reset') as HTMLButtonElement).click();
+            await flush();
+            expect(updates).to.deep.equal([{ cwd: '/a', resetAutoSync: true }]);
+            expect(rowSwitch(section).getAttribute('aria-checked')).to.equal('true');
+            expect(section.node.querySelector('.qaap-default-branch-settings-reset')).to.equal(null);
+            expect(section.node.querySelector('.qaap-default-branch-settings-default-caption')).to.not.equal(null);
+            section.dispose();
+        });
+
+        it('toggling a row creates an explicit override with a "Use default" button', async () => {
+            const { section, updates } = create([entry('github:acme/app', 'acme/app', '/a')]);
+            await section.show();
+            rowSwitch(section).click();
+            await flush();
+            expect(updates).to.deep.equal([{ cwd: '/a', autoSync: false }]);
+            expect(section.node.querySelector('.qaap-default-branch-settings-reset')?.textContent).to.equal('Use default');
+            section.dispose();
+        });
     });
 });

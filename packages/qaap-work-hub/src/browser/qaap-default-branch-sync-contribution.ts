@@ -13,6 +13,7 @@ import { WorkspaceService } from '@theia/workspace/lib/browser/workspace-service
 import { QaapProjectBootstrapService } from '@theia/qaap-shared-core/lib/browser/qaap-project-bootstrap-service';
 import {
     QAAP_DEFAULT_BRANCH_SYNC_INTERVAL_MS,
+    effectiveDefaultBranchAutoSync,
     shouldOfferDefaultBranchSyncNotice,
     type QaapDefaultBranchSyncStatus,
 } from '@theia/qaap-shared-core/lib/common/qaap-default-branch-sync';
@@ -30,8 +31,8 @@ const PROJECT_CHANGE_DEBOUNCE_MS = 1_500;
 export type QaapDefaultBranchSyncDecision = 'sync' | 'offer' | 'none';
 
 /**
- * - `sync`: auto-sync is on and the branch is behind and safe to fast-forward.
- * - `offer`: the user never decided, the branch is behind and the 24h snooze is not running: show the card.
+ * - `sync`: auto-sync is effectively on (project override, else the global switch) and the branch is behind and safe to fast-forward.
+ * - `offer`: auto-sync is effectively off, the user never decided for this project, the branch is behind and the 24h snooze is not running: show the card.
  * - `none`: everything else. Dirty / diverged / busy under auto-sync are deliberately silent (retried on the next
  *   tick), so a background sync never nags.
  */
@@ -39,7 +40,7 @@ export function decideDefaultBranchSyncAction(status: QaapDefaultBranchSyncStatu
     if (!status) {
         return 'none';
     }
-    if (status.preference.autoSync === true) {
+    if (effectiveDefaultBranchAutoSync(status.preference, status.autoSyncAll)) {
         return status.state === 'behind' ? 'sync' : 'none';
     }
     return shouldOfferDefaultBranchSyncNotice(status, now) ? 'offer' : 'none';

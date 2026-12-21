@@ -21,6 +21,9 @@ export const QAAP_DEFAULT_BRANCH_SYNC_PREFERENCE_PATH = `${QAAP_DEFAULT_BRANCH_S
 /** `GET {path}/preferences` — every per-project preference of the signed-in user (Settings list). */
 export const QAAP_DEFAULT_BRANCH_SYNC_PREFERENCES_PATH = `${QAAP_DEFAULT_BRANCH_SYNC_API_PATH}/preferences`;
 
+/** `POST {path}/global` — body `{ autoSyncAll }`: the per-user "Keep all projects up to date" switch (no cwd). */
+export const QAAP_DEFAULT_BRANCH_SYNC_GLOBAL_PATH = `${QAAP_DEFAULT_BRANCH_SYNC_API_PATH}/global`;
+
 /** Minimum commits behind before the notice is offered. */
 export const QAAP_DEFAULT_BRANCH_SYNC_NOTICE_THRESHOLD = 1;
 /** "Not now" / × hides the notice for this long (per user and project). */
@@ -72,10 +75,12 @@ export interface QaapDefaultBranchSyncStatus {
     /** Commits applied by that fast-forward. */
     readonly syncedCommits?: number;
     readonly preference: QaapDefaultBranchSyncPreference;
+    /** The user's global "Keep all projects up to date" switch (default on). */
+    readonly autoSyncAll: boolean;
 }
 
 export interface QaapDefaultBranchSyncPreference {
-    /** Keep the local default branch fast-forwarded automatically. Absent = never decided. */
+    /** Explicit per-project override of the global switch. Absent = follow `autoSyncAll`. */
     readonly autoSync?: boolean;
     /** Epoch ms until which the notice stays hidden ("Not now"). */
     readonly snoozedUntil?: number;
@@ -83,6 +88,8 @@ export interface QaapDefaultBranchSyncPreference {
 
 export interface QaapDefaultBranchSyncPreferenceUpdate extends QaapDefaultBranchSyncRequest {
     readonly autoSync?: boolean;
+    /** `true` removes the explicit per-project override (the project follows the global switch again). */
+    readonly resetAutoSync?: true;
     /** `true` snoozes for {@link QAAP_DEFAULT_BRANCH_SYNC_SNOOZE_MS}; `false` clears the snooze. */
     readonly snooze?: boolean;
 }
@@ -98,14 +105,29 @@ export interface QaapDefaultBranchSyncPreferenceEntry extends QaapDefaultBranchS
 
 export interface QaapDefaultBranchSyncPreferencesResponse {
     readonly projects: QaapDefaultBranchSyncPreferenceEntry[];
+    /** The user's global "Keep all projects up to date" switch (default on). */
+    readonly autoSyncAll: boolean;
 }
 
-/** Whether the floating notice should be offered for this status. */
+/** Body of `POST {path}/global`. */
+export interface QaapDefaultBranchSyncGlobalUpdate {
+    readonly autoSyncAll: boolean;
+}
+
+/** Whether a project is kept up to date: its explicit override, else the global switch (on when never set). */
+export function effectiveDefaultBranchAutoSync(preference: QaapDefaultBranchSyncPreference, autoSyncAll: boolean | undefined): boolean {
+    return preference.autoSync ?? autoSyncAll ?? true;
+}
+
+/**
+ * Whether the floating notice should be offered: only when the project is NOT kept up to date (the user turned the
+ * global switch off), has no explicit choice, is not snoozed and is behind by the threshold.
+ */
 export function shouldOfferDefaultBranchSyncNotice(status: QaapDefaultBranchSyncStatus | undefined, now: number): boolean {
     if (!status || status.state !== 'behind' || status.behind < QAAP_DEFAULT_BRANCH_SYNC_NOTICE_THRESHOLD) {
         return false;
     }
-    if (status.preference.autoSync !== undefined) {
+    if (effectiveDefaultBranchAutoSync(status.preference, status.autoSyncAll) || status.preference.autoSync !== undefined) {
         return false;
     }
     return !(status.preference.snoozedUntil && status.preference.snoozedUntil > now);

@@ -33,7 +33,7 @@ const REFLOG_MESSAGE = 'qaap: keep default branch up to date';
 
 /** Facts about one repository gathered by {@link QaapDefaultBranchSyncService.inspect}. */
 interface Inspection {
-    readonly status: Omit<QaapDefaultBranchSyncStatus, 'preference'>;
+    readonly status: Omit<QaapDefaultBranchSyncStatus, 'preference' | 'autoSyncAll'>;
     readonly mainCwd: string;
     readonly remote?: string;
     readonly entries: readonly QaapWorktreeListEntry[];
@@ -98,11 +98,20 @@ export class QaapDefaultBranchSyncService extends QaapConversationWorktreeServic
             autoSync: typeof update.autoSync === 'boolean' ? update.autoSync : undefined,
             snoozedUntil: update.snooze === true ? now + QAAP_DEFAULT_BRANCH_SYNC_SNOOZE_MS : undefined,
             clearSnooze: update.snooze === false,
+            resetAutoSync: update.resetAutoSync === true,
         });
     }
 
     listPreferences(login: string | undefined): QaapDefaultBranchSyncPreferenceEntry[] {
         return this.preferences.list(login);
+    }
+
+    getAutoSyncAll(login: string | undefined): boolean {
+        return this.preferences.getAutoSyncAll(login);
+    }
+
+    setAutoSyncAll(login: string | undefined, autoSyncAll: boolean): boolean {
+        return this.preferences.setAutoSyncAll(login, autoSyncAll);
     }
 
     /**
@@ -315,12 +324,16 @@ export class QaapDefaultBranchSyncService extends QaapConversationWorktreeServic
         return true;
     }
 
-    protected emptyStatus(state: QaapDefaultBranchSyncState): Omit<QaapDefaultBranchSyncStatus, 'preference'> {
+    protected emptyStatus(state: QaapDefaultBranchSyncState): Omit<QaapDefaultBranchSyncStatus, 'preference' | 'autoSyncAll'> {
         return { state, behind: 0, ahead: 0 };
     }
 
     protected withPreference(inspection: Inspection, login: string | undefined): QaapDefaultBranchSyncStatus {
-        return { ...inspection.status, preference: this.preferences.get(login, this.preferenceKey(inspection.mainCwd)) };
+        return {
+            ...inspection.status,
+            preference: this.preferences.get(login, this.preferenceKey(inspection.mainCwd)),
+            autoSyncAll: this.preferences.getAutoSyncAll(login),
+        };
     }
 
     protected preferenceKey(mainCwd: string): string {

@@ -135,3 +135,59 @@
         transition: none;
     }
 }
+
+/* Global "Keep all projects up to date" row and the per-project override controls. */
+.qaap-default-branch-settings-global {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--q-space-6, 12px);
+    min-height: 48px;
+    padding: var(--q-space-3, 6px) var(--q-space-7, 14px);
+    border: 1px solid var(--theia-widget-border, rgba(0, 0, 0, 0.12));
+    border-radius: var(--q-radius-card, 14px);
+}
+
+.qaap-default-branch-settings-global-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.qaap-default-branch-settings-hint,
+.qaap-default-branch-settings-default-caption {
+    font-size: var(--q-text-meta, 13px);
+    color: var(--theia-descriptionForeground);
+}
+
+.qaap-default-branch-settings-controls {
+    display: flex;
+    align-items: center;
+    gap: var(--q-space-5, 10px);
+    flex: 0 0 auto;
+}
+
+.qaap-default-branch-settings-reset {
+    padding: 0;
+    border: none;
+    background: transparent;
+    font-size: var(--q-text-meta, 13px);
+    color: var(--theia-textLink-foreground);
+    cursor: pointer;
+}
+
+.qaap-default-branch-settings-reset:hover:not(:disabled) {
+    color: var(--theia-textLink-activeForeground);
+    text-decoration: underline;
+}
+
+.qaap-default-branch-settings-reset:disabled {
+    opacity: 0.6;
+    cursor: default;
+}
+
+.qaap-default-branch-settings-reset:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: 2px;
+}

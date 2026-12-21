@@ -53,10 +53,13 @@ describe('QaapDefaultBranchSyncService', function (): void {
     const buildService = (): QaapDefaultBranchSyncService => {
         const service = Object.create(QaapDefaultBranchSyncService.prototype) as QaapDefaultBranchSyncService;
         const prefs: Record<string, QaapDefaultBranchSyncPreference> = {};
+        let autoSyncAll = true;
         const store = {
             get: (_login: string | undefined, key: string) => prefs[key] ?? {},
             update: () => ({}),
             list: () => [],
+            getAutoSyncAll: () => autoSyncAll,
+            setAutoSyncAll: (_login: string | undefined, value: boolean) => { autoSyncAll = value; return value; },
         } as unknown as QaapDefaultBranchSyncPreferenceStore;
         Object.assign(service, {
             tenantSpawn: {
@@ -93,6 +96,14 @@ describe('QaapDefaultBranchSyncService', function (): void {
 
     afterEach(() => {
         fs.rmSync(scratch, { recursive: true, force: true });
+    });
+
+    it('carries the global switch (default on) in the status', async () => {
+        const service = buildService();
+        expect((await service.status(clone, 'u')).autoSyncAll).to.equal(true);
+        service.setAutoSyncAll('u', false);
+        expect((await service.status(clone, 'u')).autoSyncAll).to.equal(false);
+        expect(service.getAutoSyncAll('u')).to.equal(false);
     });
 
     it('reports behind N after upstream commits and up-to-date once synced', async () => {

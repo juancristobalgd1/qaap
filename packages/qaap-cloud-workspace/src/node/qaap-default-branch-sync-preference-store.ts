@@ -25,6 +25,15 @@ export interface QaapDefaultBranchSyncPreferencePatch {
     /** Epoch ms until which the notice stays hidden; use {@link clearSnooze} to remove it. */
     readonly snoozedUntil?: number;
     readonly clearSnooze?: boolean;
+    /** Removes the explicit per-project override. */
+    readonly resetAutoSync?: boolean;
+}
+
+/** Reserved key of the per-user global switch; never a project row (it has no `cwd`, so `list` skips it). */
+export const QAAP_DEFAULT_BRANCH_SYNC_GLOBAL_KEY = '__all__';
+
+interface StoredGlobalDefaultBranchSyncPreference {
+    autoSyncAll: boolean;
 }
 
 /**
@@ -53,7 +62,9 @@ export class QaapDefaultBranchSyncPreferenceStore {
         const store = this.getSqliteStore(userLogin);
         const current = store.get<StoredDefaultBranchSyncPreference>(projectKey);
         const next: StoredDefaultBranchSyncPreference = { ...current, cwd: project.cwd, label: project.label };
-        if (typeof patch.autoSync === 'boolean') {
+        if (patch.resetAutoSync) {
+            delete next.autoSync;
+        } else if (typeof patch.autoSync === 'boolean') {
             next.autoSync = patch.autoSync;
         }
         if (patch.clearSnooze) {
@@ -65,10 +76,26 @@ export class QaapDefaultBranchSyncPreferenceStore {
         return this.toPreference(next);
     }
 
+    /** The global "Keep all projects up to date" switch; on when the user never set it. */
+    getAutoSyncAll(userLogin: string | undefined): boolean {
+        try {
+            const stored = this.getSqliteStore(userLogin).get<StoredGlobalDefaultBranchSyncPreference>(QAAP_DEFAULT_BRANCH_SYNC_GLOBAL_KEY);
+            return typeof stored?.autoSyncAll === 'boolean' ? stored.autoSyncAll : true;
+        } catch (error) {
+            console.warn('[qaap-default-branch-sync] global preference read failed:', error instanceof Error ? error.message : String(error));
+            return true;
+        }
+    }
+
+    setAutoSyncAll(userLogin: string | undefined, autoSyncAll: boolean): boolean {
+        this.getSqliteStore(userLogin).set(QAAP_DEFAULT_BRANCH_SYNC_GLOBAL_KEY, { autoSyncAll } satisfies StoredGlobalDefaultBranchSyncPreference);
+        return autoSyncAll;
+    }
+
     list(userLogin: string | undefined): QaapDefaultBranchSyncPreferenceEntry[] {
         try {
             return this.getSqliteStore(userLogin).list<StoredDefaultBranchSyncPreference>()
-                .filter(([, value]) => !!value && typeof value.cwd === 'string')
+                .filter(([projectKey, value]) => projectKey !== QAAP_DEFAULT_BRANCH_SYNC_GLOBAL_KEY && !!value && typeof value.cwd === 'string')
                 .map(([projectKey, value]) => ({ projectKey, label: value.label, cwd: value.cwd, ...this.toPreference(value) }))
                 .sort((a, b) => a.label.localeCompare(b.label));
         } catch (error) {
