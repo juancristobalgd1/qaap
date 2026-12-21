@@ -138,6 +138,8 @@ describe('MobileWorkHubBillingSection', () => {
         expect(block.textContent).to.contain('Visa •••• 5822');
         expect(block.textContent).to.contain('Expires 02/2031');
         expect(block.querySelector('button')).to.equal(null);
+        expect(block.querySelector('.qaap-billing-brand')?.textContent).to.equal('Visa');
+        expect(block.querySelector('.theia-mobile-work-hub-settings-card')).to.not.equal(null);
     });
 
     describe('invoices', () => {
@@ -216,6 +218,7 @@ describe('MobileWorkHubBillingSection', () => {
             h.section.node.querySelector<HTMLButtonElement>('.qaap-billing-cancel button')!.click();
             await flush();
             expect(h.confirmed).to.deep.equal(['Pro']);
+            expect(h.section.node.textContent).to.contain("You'll move to the Starter plan.");
             expect(h.cancels).to.equal(1);
         });
 
