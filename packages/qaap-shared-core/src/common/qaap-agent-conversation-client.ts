@@ -1764,8 +1764,13 @@ export async function retryConversation(id: string, options?: QaapRetryConversat
     return response.json() as Promise<QaapAgentConversationDTO>;
 }
 
-export async function deleteConversation(id: string): Promise<void> {
-    const response = await fetch(`${QAAP_AGENT_CONVERSATION_API_PATH}/${encodeURIComponent(id)}`, {
+/**
+ * Permanently deletes a conversation. With `keepDirtyWorktree` the backend leaves the thread's own worktree and
+ * branch in place when the worktree holds uncommitted changes (deleting a thread must not discard that work).
+ */
+export async function deleteConversation(id: string, options?: { readonly keepDirtyWorktree?: boolean }): Promise<void> {
+    const query = options?.keepDirtyWorktree ? '?keepDirtyWorktree=1' : '';
+    const response = await fetch(`${QAAP_AGENT_CONVERSATION_API_PATH}/${encodeURIComponent(id)}${query}`, {
         method: 'DELETE',
         credentials: 'include',
     });

@@ -341,6 +341,20 @@ describe('QaapConversationWorktreeService.removeForDeletedConversation', functio
         }
     });
 
+    it('keepIfDirty leaves a worktree with uncommitted changes (and its branch) in place, and removes a clean one', async () => {
+        const worktreePath = path.join(root, 'dirty123');
+        fs.mkdirSync(path.dirname(worktreePath), { recursive: true });
+        git(baseRepo, 'worktree', 'add', '-b', 'qaap/worktree/dirty123', worktreePath, 'HEAD');
+        fs.writeFileSync(path.join(worktreePath, 'work.txt'), 'unsaved work\n');
+        const input = { worktreePath, branch: 'qaap/worktree/dirty123', baseCwd: baseRepo, keepIfDirty: true };
+        expect(await buildService().removeForDeletedConversation(input)).to.equal(false);
+        expect(fs.existsSync(path.join(worktreePath, 'work.txt'))).to.equal(true);
+        expect(git(baseRepo, 'branch', '--list', 'qaap/worktree/dirty123').trim()).to.not.equal('');
+        fs.rmSync(path.join(worktreePath, 'work.txt'));
+        expect(await buildService().removeForDeletedConversation(input)).to.equal(true);
+        expect(fs.existsSync(worktreePath)).to.equal(false);
+    });
+
     it('refuses paths outside the worktrees root, the base checkout, and non-qaap branches', async () => {
         const service = buildService();
         const outside = path.join(scratch, 'outside');

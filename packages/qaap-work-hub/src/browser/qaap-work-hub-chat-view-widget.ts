@@ -55,6 +55,9 @@ import { MobileWorkHubInboxStream } from './mobile-work-hub-inbox-stream';
 import { MobileProjectChatViewWidgetFactory } from '@theia/qaap-composer/lib/browser/mobile-project-ai-chat-input-widget';
 import { MobileWorkHubBillingSheet } from './mobile-work-hub-billing-sheet';
 import { MobileWorkHubPreferencesSheet } from './mobile-work-hub-preferences-sheet';
+import { MobileWorkHubPanelProjectsSource } from './mobile-work-hub-projects-source';
+import type { MobileWorkHubProjectsSource } from './mobile-work-hub-projects-section';
+import { environment } from '@theia/core/lib/common';
 import { QaapWorkHubKeybindingsPanel } from './qaap-work-hub-keybindings-panel';
 import { QaapAgUiFrontendToolService } from '@theia/qaap-shared-core/lib/browser/qaap-ag-ui-frontend-tool-service';
 import { QaapBackgroundContextProvider } from '@theia/qaap-shared-core/lib/browser/qaap-background-context-provider';
@@ -395,6 +398,9 @@ export class QaapWorkHubChatViewWidget extends ChatViewWidget {
                 this.cloudLinkService,
                 () => this.projectsService.loadProjects(),
                 this.cloudHandoff ? { get: () => this.cloudHandoff!.getAutoSettings(), set: enabled => this.cloudHandoff!.setAutoSettings(enabled) } : undefined,
+                (): MobileWorkHubProjectsSource | undefined => this.workHubPanel
+                    ? new MobileWorkHubPanelProjectsSource(() => this.workHubPanel, environment.electron.is())
+                    : undefined,
                 this.cloudHandoff ? { refresh: async () => (this.cloudHandoff!.areDevicesAvailable() || (await this.cloudHandoff!.refreshDevices(), this.cloudHandoff!.areDevicesAvailable()) ? this.cloudHandoff!.listDevices() : undefined), unlink: id => this.cloudHandoff!.unlinkDevice(id) } : undefined,
             );
             document.body.appendChild(this.preferencesSheet.node);

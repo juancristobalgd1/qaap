@@ -719,18 +719,25 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 }
             })();
         });
-        app.delete(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id`, (req, res) => {
-            const conv = this.getConversationIfOwned(req, res, req.params.id);
-            if (!conv) {
-                return;
-            }
-            const ok = this.store.delete(req.params.id);
-            if (ok) {
-                this.closeConversationDevices(req.params.id);
-                this.cleanupDeletedConversationWorktree(conv);
-            }
-            res.status(ok ? 204 : 404).end();
-        });
+        app.delete(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id`, (req, res) => this.handleDelete(req, res));
+    }
+
+    /**
+     * Permanently deletes an owned conversation. `?keepDirtyWorktree=1` (the Settings → Projects "Delete" action) keeps
+     * the thread's own worktree and branch when the worktree holds uncommitted changes: deleting the thread must never
+     * silently discard the user's work.
+     */
+    protected handleDelete(req: Request, res: Response): void {
+        const conv = this.getConversationIfOwned(req, res, req.params.id);
+        if (!conv) {
+            return;
+        }
+        const ok = this.store.delete(req.params.id);
+        if (ok) {
+            this.closeConversationDevices(req.params.id);
+            this.cleanupDeletedConversationWorktree(conv, req.query?.keepDirtyWorktree === '1');
+        }
+        res.status(ok ? 204 : 404).end();
     }
 
     onStart(server: http.Server | https.Server): void {
@@ -2047,7 +2054,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
     }
 
     /** Fire-and-forget: drop the deleted conversation's own worktree + branch unless another conversation still uses it. */
-    protected cleanupDeletedConversationWorktree(conv: QaapAgentConversation): void {
+    protected cleanupDeletedConversationWorktree(conv: QaapAgentConversation, keepIfDirty = false): void {
         if (!conv.worktreeBranch || !conv.parallelBaseCwd) {
             return;
         }
@@ -2058,6 +2065,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             worktreePath: conv.cwd,
             branch: conv.worktreeBranch,
             baseCwd: conv.parallelBaseCwd,
+            ...(keepIfDirty ? { keepIfDirty: true } : {}),
         });
     }
 

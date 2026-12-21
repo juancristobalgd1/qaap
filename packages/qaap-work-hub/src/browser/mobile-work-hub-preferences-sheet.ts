@@ -54,6 +54,7 @@ import { MobileWorkHubCloudLinkSection, type MobileWorkHubCloudLinkSectionOption
 import { MobileWorkHubLinkedDevicesSection, type MobileWorkHubLinkedDevicesSource } from './mobile-work-hub-linked-devices-section';
 import { MobileWorkHubUserMcpSection } from './mobile-work-hub-user-mcp-section';
 import { MobileWorkHubEnvVarsSection, toMobileWorkHubEnvVarsProjects } from './mobile-work-hub-env-vars-section';
+import { MobileWorkHubProjectsSection, type MobileWorkHubProjectsSource } from './mobile-work-hub-projects-section';
 import { QaapEnvVarsClient } from '@theia/qaap-shared-core/lib/common/qaap-environment-variables-client';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import { QaapUserMcpConnectFlow } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-connect-flow';
@@ -94,11 +95,15 @@ const CUSTOM_SETTINGS_SECTIONS = new Set([
     'plan-usage',
     'agents',
     'mcp',
+    'projects',
     'environment-variables',
     'skills',
     'servers',
     'keybindings',
 ]);
+
+/** Settings → Projects (own section component: open projects and archived threads). */
+const PROJECTS_SECTION_ID = 'projects';
 
 /** Settings → Environment variables (own section component, not an embedded widget). */
 const ENV_VARS_SECTION_ID = 'environment-variables';
@@ -136,6 +141,7 @@ const WORK_HUB_SETTINGS_SECTIONS: readonly WorkHubSettingsSection[] = [
         group: nls.localize('qaap/workHubSettings/groupApp', 'App'),
     },
     { id: 'appearance', label: nls.localize('qaap/workHubSettings/appearance', 'Appearance'), icon: 'symbol-color', query: 'workbench' },
+    { id: PROJECTS_SECTION_ID, label: nls.localize('qaap/workHubSettings/projects', 'Projects'), icon: 'folder-library', query: '' },
     { id: 'keybindings', label: nls.localize('qaap/workHubSettings/keybindings', 'Keybindings'), icon: 'keyboard', query: '' },
     {
         id: 'agents', label: nls.localize('qaap/workHubSettings/agents', 'Harness'), icon: 'hubot', query: 'Agents',
@@ -263,6 +269,7 @@ export class MobileWorkHubPreferencesSheet {
     protected mcpServerSummary: MobileWorkHubMcpServerSummary | undefined;
     protected userMcpSection: MobileWorkHubUserMcpSection | undefined;
     protected envVarsSection: MobileWorkHubEnvVarsSection | undefined;
+    protected projectsSection: MobileWorkHubProjectsSection | undefined;
     protected remoteServersSection: MobileWorkHubRemoteServersSection | undefined;
     /** `true` once the server said it serves remote SSH servers to this user (feature flag `QAAP_REMOTE_SSH`). */
     protected remoteServersAvailable = false;
@@ -369,6 +376,8 @@ export class MobileWorkHubPreferencesSheet {
         protected readonly loadProjects?: () => Promise<readonly MobileProjectEntry[]>,
         /** The automatic-handoff opt-in of the desktop backend (`QaapCloudHandoffService`); desktop only. */
         protected readonly autoHandoffSettings?: MobileWorkHubCloudLinkSectionOptions['autoHandoff'],
+        /** The live Work Hub project list and archived threads (Settings → Projects); the section is hidden without it. */
+        protected readonly projectsSource?: () => MobileWorkHubProjectsSource | undefined,
         /** Web / phone: the linked desktops (`QaapCloudHandoffService`), for Cloud & devices. */
         protected readonly linkedDevices?: MobileWorkHubLinkedDevicesSource,
     ) {
@@ -621,6 +630,7 @@ export class MobileWorkHubPreferencesSheet {
         this.activeSettingsSectionId = 'general';
         this.updateSettingsNavigation();
         this.disposeKeybindingsRender();
+        this.disposeProjectsSection();
         this.detachWidget();
         this.detachEmbeddedSettingsWidget();
         this.settingsSidebarController?.hide();
@@ -644,6 +654,8 @@ export class MobileWorkHubPreferencesSheet {
         this.userMcpSection = undefined;
         this.envVarsSection?.dispose();
         this.envVarsSection = undefined;
+        this.projectsSection?.dispose();
+        this.projectsSection = undefined;
         this.remoteServersSection?.dispose();
         this.remoteServersSection = undefined;
         this.disposeCloudLinkSection();
@@ -799,6 +811,7 @@ export class MobileWorkHubPreferencesSheet {
     protected getVisibleSettingsSections(): readonly WorkHubSettingsSection[] {
         const desktop = this.isDesktopSettingsRuntime();
         return WORK_HUB_SETTINGS_SECTIONS.filter(section => isWorkHubSettingsSectionVisible(section.id, desktop)
+            && (section.id !== PROJECTS_SECTION_ID || !!this.projectsSource)
             && (section.id !== REMOTE_SERVERS_SECTION_ID || this.remoteServersAvailable)
             && (section.id !== CLOUD_DEVICES_SECTION_ID || this.cloudSectionAvailable));
     }
@@ -1052,6 +1065,10 @@ export class MobileWorkHubPreferencesSheet {
 
     protected renderCustomSettingsSection(sectionId: string): void {
         this.customContentHost.replaceChildren();
+        if (sectionId !== PROJECTS_SECTION_ID) {
+            // Leaving Projects stops its live subscription (the section is rebuilt when it is shown again).
+            this.disposeProjectsSection();
+        }
         if (sectionId !== CLOUD_DEVICES_SECTION_ID) {
             // A pending link flow survives a repaint of this section, not leaving it.
             this.disposeCloudLinkSection();
@@ -1075,6 +1092,9 @@ export class MobileWorkHubPreferencesSheet {
                 break;
             case REMOTE_SERVERS_SECTION_ID:
                 this.renderRemoteServersSection();
+                break;
+            case PROJECTS_SECTION_ID:
+                this.renderProjectsSection();
                 break;
             case ENV_VARS_SECTION_ID:
                 this.renderEnvVarsSection();
@@ -1111,6 +1131,26 @@ export class MobileWorkHubPreferencesSheet {
         await this.preferenceService?.ready;
         await this.preferencesWidget.setSearchTerm(value);
         this.scheduleLayoutSync(this.preferencesWidget);
+    }
+
+    protected disposeProjectsSection(): void {
+        this.projectsSection?.dispose();
+        this.projectsSection = undefined;
+    }
+
+    protected renderProjectsSection(): void {
+        const panel = this.createCustomPanel();
+        this.projectsSection?.dispose();
+        const source = this.projectsSource?.();
+        if (!source) {
+            this.projectsSection = undefined;
+            this.customContentHost.replaceChildren(panel);
+            return;
+        }
+        this.projectsSection = new MobileWorkHubProjectsSection({ source });
+        panel.append(this.projectsSection.node);
+        this.customContentHost.replaceChildren(panel);
+        void this.projectsSection.show();
     }
 
     protected renderEnvVarsSection(): void {
