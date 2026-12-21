@@ -5,9 +5,10 @@
 
 import { execFile } from 'child_process';
 import { inject, injectable, optional } from '@theia/core/shared/inversify';
+import type { QaapDesktopPowerStatus } from '@theia/qaap-adapters/lib/common/qaap-desktop-settings-protocol';
 import type { ElectronMainApplicationContribution } from '@theia/core/lib/electron-main/electron-main-application';
 import { QaapCloudHandoffMainBridge } from './qaap-cloud-handoff-main-bridge';
-import { parsePmsetBattery, shouldHoldCaffeinate, type QaapBatteryReading } from './qaap-desktop-power-policy';
+import { isCaffeinateReleasedForLowBattery, parsePmsetBattery, shouldHoldCaffeinate, type QaapBatteryReading } from './qaap-desktop-power-policy';
 import { QaapDesktopSettingsStore } from './qaap-desktop-settings-store';
 
 /** The slice of Electron and the OS this class uses, injectable so specs run without Electron. */
@@ -88,6 +89,9 @@ export class QaapDesktopCaffeinate implements ElectronMainApplicationContributio
     /** Removes the powerMonitor listeners registered while polling; they live exactly as long as the poll timer. */
     protected unsubscribePowerSource: (() => void) | undefined;
     protected evaluations = 0;
+    /** Last battery reading of {@link evaluate} (reported by {@link getPowerStatus}). */
+    protected lastBattery: QaapBatteryReading | undefined;
+    protected releasedForLowBattery = false;
     protected started = false;
 
     onStart(): void {
@@ -118,6 +122,8 @@ export class QaapDesktopCaffeinate implements ElectronMainApplicationContributio
         if (!enabled || runningTurns <= 0) {
             this.stopPolling();
             this.release();
+            this.lastBattery = undefined;
+            this.releasedForLowBattery = false;
             return;
         }
         const source = this.getSource();
@@ -135,11 +141,24 @@ export class QaapDesktopCaffeinate implements ElectronMainApplicationContributio
         if (evaluation !== this.evaluations) {
             return;
         }
+        this.lastBattery = battery;
+        this.releasedForLowBattery = isCaffeinateReleasedForLowBattery({ enabled, runningTurns, battery });
         if (shouldHoldCaffeinate({ enabled, runningTurns, battery })) {
             this.hold(source);
         } else {
             this.release();
         }
+    }
+
+    /** For the sidebar notice "Caffeinate paused: battery below 10%". */
+    getPowerStatus(): QaapDesktopPowerStatus {
+        const percent = this.lastBattery?.onBattery ? this.lastBattery.percent : undefined;
+        return {
+            caffeinateEnabled: this.settings.get().caffeinateWhileAgentsRunning,
+            agentTurns: this.bridge.getAgentTurns(),
+            ...(percent !== undefined ? { batteryPercent: percent } : {}),
+            releasedForLowBattery: this.releasedForLowBattery
+        };
     }
 
     protected getSource(): QaapDesktopCaffeinateSource {

@@ -47,3 +47,11 @@ export function parsePmsetBattery(output: string): QaapBatteryReading {
     const percent = percentMatch ? Math.min(100, Number(percentMatch[1])) : undefined;
     return { ...(percent !== undefined ? { percent } : {}), onBattery: /battery/i.test(source ?? '') };
 }
+
+/**
+ * The option is on and agents run, yet the wake lock is not held because the computer discharges below
+ * {@link QAAP_CAFFEINATE_MIN_BATTERY_PERCENT}: what the "Caffeinate paused" notice reports.
+ */
+export function isCaffeinateReleasedForLowBattery(input: QaapCaffeinateInput): boolean {
+    return input.enabled && input.runningTurns > 0 && !shouldHoldCaffeinate(input);
+}

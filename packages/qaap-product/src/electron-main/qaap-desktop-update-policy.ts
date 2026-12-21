@@ -98,6 +98,28 @@ export function decideQaapUpdateRestart(context: QaapUpdateRestartContext): Qaap
     return context.runningTurns > 0 ? 'wait-for-agents' : 'restart-now';
 }
 
+/**
+ * The update state shown to the renderer: an update is "downloaded" only in auto-install mode, and "waiting for
+ * agents" when the automatic restart is on but a turn still runs (see {@link decideQaapUpdateRestart}).
+ */
+export function describeQaapDesktopUpdateStatus(input: {
+    readonly downloadedVersion: string | undefined;
+    readonly canAutoInstall: boolean;
+    readonly restartAutomatically: boolean;
+    readonly runningTurns: number;
+}): { downloaded: boolean; version?: string; waitingForAgents: boolean; canAutoInstall: boolean } {
+    const downloaded = input.canAutoInstall && !!input.downloadedVersion;
+    return {
+        downloaded,
+        ...(downloaded ? { version: input.downloadedVersion } : {}),
+        waitingForAgents: downloaded && decideQaapUpdateRestart({
+            restartAutomatically: input.restartAutomatically,
+            runningTurns: input.runningTurns
+        }) === 'wait-for-agents',
+        canAutoInstall: input.canAutoInstall
+    };
+}
+
 /** Repository whose releases carry the installers. Keep in sync with the `publish` block of `examples/electron/electron-builder.yml`. */
 export const QAAP_DESKTOP_RELEASES_API_URL = 'https://api.github.com/repos/juancristobalgd1/qaap/releases?per_page=50';
 

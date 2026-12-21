@@ -804,6 +804,8 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     public readonly composerPromptImprover: MobileProjectsPanelOptions['composerPromptImprover'];
     /** Desktop ↔ cloud handoff UI; `undefined` or unavailable outside the desktop app (`doc/qaap-cloud-handoff.md`). */
     public readonly cloudHandoff: MobileProjectsPanelOptions['cloudHandoff'];
+    /** @internal Footer notices of the sessions sidebar. */
+    public readonly sidebarNotices: MobileProjectsPanelOptions['sidebarNotices'];
     /** @internal Used by the extracted mobile-projects-panel-* modules. */
     public readonly openPreferencesSheet: MobileProjectsPanelOptions['openPreferencesSheet'];
     /** @internal Used by the extracted mobile-projects-panel-* modules. */

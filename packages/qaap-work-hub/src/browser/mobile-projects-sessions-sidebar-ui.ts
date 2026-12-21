@@ -33,6 +33,8 @@ export interface MobileProjectsSessionsSidebarHost {
     openIssuesPage?(): void;
     closeIssuesPage?(): void;
     openPreferencesSheet?: (query?: string) => Promise<void>;
+    /** Notices of the sidebar footer warning icon. */
+    sidebarNotices?: import('@theia/qaap-shared-core/lib/browser/qaap-sidebar-notice-service').QaapSidebarNoticeService;
     sessionsSidebar: MobileWorkHubSessionsSidebar | undefined;
     sessionsSidebarExpandedProjectIds: Set<string>;
     sessionsSidebarVisibleConversationCountByProjectId: Map<string, number>;

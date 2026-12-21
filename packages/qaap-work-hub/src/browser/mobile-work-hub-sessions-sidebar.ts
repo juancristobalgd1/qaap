@@ -24,6 +24,8 @@ import { TASK_TITLE_OVERFLOW_CLASS } from './mobile-projects-task-title-marquee'
 import { QAAP_NEW_TASK_ICON_CLASS } from './qaap-new-task-icon';
 import { createLucideCalendarClockIcon } from '@theia/qaap-adapters/lib/browser/qaap-lucide-icons';
 import { UsageDialog } from './usage-dialog';
+import type { QaapSidebarNoticeService } from '@theia/qaap-shared-core/lib/browser/qaap-sidebar-notice-service';
+import { QaapSidebarNoticeButton } from './qaap-sidebar-notice-button';
 import { isQaapPluginsMarketplaceEnabled } from '@theia/qaap-composer/lib/common/qaap-plugins-marketplace-entry';
 
 export const QAAP_MOBILE_SESSIONS_SIDEBAR_BODY_CLASS = 'theia-mobile-mod-sessions-sidebar-open';
@@ -103,6 +105,8 @@ export interface MobileWorkHubSessionsSidebarDelegate {
     /** Closes GitHub Issues and returns to the app (footer Back button). */
     onIssuesBack?: () => void;
     onStartNewProject?: () => void;
+    /** Without it the footer has no notices button. */
+    sidebarNotices?: QaapSidebarNoticeService;
     isEmbedded?: () => boolean;
     /** Skip DOM rebuild when live ticks did not change visible sidebar rows. */
     shouldSkipSessionListRefresh?(): boolean;
@@ -167,6 +171,8 @@ export class MobileWorkHubSessionsSidebar {
     protected readonly issuesBtn: HTMLButtonElement;
     protected readonly pullRequestsBtn: HTMLButtonElement;
     protected readonly usageBtn: HTMLButtonElement;
+    /** Footer warning icon with the active notices (disk space, update ready, signed-out agents...). */
+    protected readonly noticeButton: QaapSidebarNoticeButton | undefined;
     protected readonly settingsBtn: HTMLButtonElement;
     /** Built lazily on first open; the sidebar only owns the entry point. */
     protected readonly usageDialog = new UsageDialog();
@@ -484,7 +490,12 @@ export class MobileWorkHubSessionsSidebar {
                 this.showSessions();
             }
         });
-        footer.append(this.footBackBtn, this.accountBtn, this.updateChip, this.issuesBtn, this.pullRequestsBtn, this.usageBtn, this.settingsBtn);
+        this.noticeButton = this.delegate.sidebarNotices ? new QaapSidebarNoticeButton(this.delegate.sidebarNotices) : undefined;
+        footer.append(this.footBackBtn, this.accountBtn, this.updateChip);
+        if (this.noticeButton) {
+            footer.append(this.noticeButton.button);
+        }
+        footer.append(this.issuesBtn, this.pullRequestsBtn, this.usageBtn, this.settingsBtn);
         this.updateAccountAvatar();
         this.loadDeployedBuildSha();
 
@@ -624,6 +635,7 @@ export class MobileWorkHubSessionsSidebar {
     }
 
     show(): void {
+        this.noticeButton?.refresh();
         if (this.visible) {
             this.shownAt = performance.now();
             this.root.hidden = false;
@@ -867,6 +879,7 @@ export class MobileWorkHubSessionsSidebar {
             return;
         }
         const isSettings = this.sidebarMode === 'settings';
+        this.noticeButton?.closePopover();
         dismissQaapAccountMenu();
         this.delegate.onPullRequestSearchClose?.();
         this.scrollTouchDispose.dispose();

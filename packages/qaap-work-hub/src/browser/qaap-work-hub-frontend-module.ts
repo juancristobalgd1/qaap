@@ -37,6 +37,7 @@ import '@theia/qaap-composer/src/browser/style/qaap-chat-select-dropdown.css';
 import '@theia/qaap-composer/src/browser/style/qaap-composer-goal-loop.css';
 import '@theia/qaap-composer/src/browser/style/qaap-task-pr-consent.css';
 import '../../src/browser/style/qaap-work-hub-sessions-sidebar.css';
+import '../../src/browser/style/qaap-sidebar-notices.css';
 import '../../src/browser/style/qaap-task-hover-card.css';
 import '../../src/browser/style/qaap-work-hub-aux-panel.css';
 import '../../src/browser/style/qaap-work-hub-plugins.css';
@@ -140,6 +141,16 @@ import { QaapWorkHubKeybindingContribution, QaapWorkHubSurfaceKeybindingContext 
 import { MobileProjectsActiveTasks } from '@theia/qaap-shared-core/lib/browser/mobile-projects-active-tasks';
 import { MobileProjectsConversations } from '@theia/qaap-shared-core/lib/browser/mobile-projects-conversations';
 import { QaapCloudHandoffService } from '@theia/qaap-shared-core/lib/browser/qaap-cloud-handoff-service';
+import { bindRootContributionProvider } from '@theia/core/lib/common/contribution-provider';
+import { QaapCloudHandoffNoticeContribution } from '@theia/qaap-shared-core/lib/browser/qaap-cloud-handoff-notice-contribution';
+import { QaapDesktopPowerNoticeContribution } from '@theia/qaap-shared-core/lib/browser/qaap-desktop-power-notice-contribution';
+import { QaapDesktopUpdateNoticeContribution } from '@theia/qaap-shared-core/lib/browser/qaap-desktop-update-notice-contribution';
+import { QaapDiskSpaceNoticeContribution } from '@theia/qaap-shared-core/lib/browser/qaap-disk-space-notice-contribution';
+import {
+    QaapSidebarNoticeContribution,
+    QaapSidebarNoticeDismissStore,
+    QaapSidebarNoticeService,
+} from '@theia/qaap-shared-core/lib/browser/qaap-sidebar-notice-service';
 import { MobileWorkHubInboxStream } from './mobile-work-hub-inbox-stream';
 import { MobileProjectsConversationFlags } from '@theia/qaap-shared-core/lib/browser/mobile-projects-conversation-flags';
 import {
@@ -251,6 +262,21 @@ export default new ContainerModule((bind, _unbind, isBound, rebind, _unbindAsync
     bind(MobileProjectsConversations).toSelf().inSingletonScope();
     // Desktop ↔ cloud handoff UI (doc/qaap-cloud-handoff.md, step 4): renders nothing outside the desktop app or with the flag off.
     bind(QaapCloudHandoffService).toSelf().inSingletonScope();
+    // Sidebar footer notices (disk space, update waiting for a restart, cloud link, low battery): each source is a
+    // QaapSidebarNoticeContribution; signed-out agents register from the panel that owns the harness catalog.
+    bindRootContributionProvider(bind, QaapSidebarNoticeContribution);
+    bind(QaapSidebarNoticeDismissStore).toSelf().inSingletonScope();
+    bind(QaapSidebarNoticeService).toSelf().inSingletonScope();
+    for (const source of [
+        QaapDiskSpaceNoticeContribution,
+        QaapDesktopUpdateNoticeContribution,
+        QaapDesktopPowerNoticeContribution,
+        QaapCloudHandoffNoticeContribution,
+    ]) {
+        bind(source).toSelf().inSingletonScope();
+        bind(QaapSidebarNoticeContribution).toService(source);
+        bind(FrontendApplicationContribution).toService(source);
+    }
     bind(MobileWorkHubInboxStream).toSelf().inSingletonScope();
     bind(MobileProjectsConversationFlags).toSelf().inSingletonScope();
     bind(QaapWorkHubKeybindingsPanel).toSelf().inSingletonScope();

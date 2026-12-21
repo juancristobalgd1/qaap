@@ -84,6 +84,7 @@ import { QaapCloudLinkService } from '@theia/qaap-adapters/lib/common/qaap-cloud
 import { QaapDesktopSettingsService } from '@theia/qaap-adapters/lib/common/qaap-desktop-settings-protocol';
 import { QaapCodeThemeService } from '@theia/qaap-transcript-overlay/lib/browser/qaap-code-theme-service';
 import { QaapCloudHandoffService } from '@theia/qaap-shared-core/lib/browser/qaap-cloud-handoff-service';
+import { QaapSidebarNoticeService } from '@theia/qaap-shared-core/lib/browser/qaap-sidebar-notice-service';
 import {
     markPreferAgentsSurface,
     peekPreferDesktopIde,
@@ -307,6 +308,10 @@ export class MobileOneColumnShellContribution implements FrontendApplicationCont
     @inject(QaapCloudHandoffService) @optional()
     /** @internal Desktop ↔ cloud handoff UI (renders nothing off the desktop app or with the flag off). */
     public readonly cloudHandoff?: QaapCloudHandoffService;
+
+    @inject(QaapSidebarNoticeService) @optional()
+    /** @internal Footer notices of the sessions sidebar. */
+    public readonly sidebarNotices?: QaapSidebarNoticeService;
 
     @inject(QaapCommitMessageAi) @optional()
     /** @internal Used by the extracted mobile-one-column-shell-contribution-* modules. */
