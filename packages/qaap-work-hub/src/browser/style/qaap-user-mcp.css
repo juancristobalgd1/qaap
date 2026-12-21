@@ -85,22 +85,42 @@
   touch-action: manipulation;
 }
 
-/* "Add MCP server": the light (inverse) button of the header. */
-.qaap-user-mcp .qaap-user-mcp-add {
+/* "Add MCP server" (header) and "Browse" (empty state): the light, fully opaque primary buttons. They are plain
+   `.theia-button`s without the `secondary` class, and every state is spelled out at a specificity above the core
+   `.theia-button.secondary:hover/:active/[disabled]` rules, so they can never read as dimmed or disabled. */
+.qaap-user-mcp .theia-button.qaap-user-mcp-light-button {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: var(--q-space-4, 8px);
+  min-height: 36px;
   padding: 0 var(--q-space-7, 14px);
   border: none;
   border-radius: var(--q-radius-icon, 10px);
-  background: var(--theia-foreground);
+  background-color: var(--theia-foreground);
   color: var(--theia-editor-background);
   font-weight: 500;
   white-space: nowrap;
+  opacity: 1;
+  filter: none;
+  cursor: pointer;
 }
 
-.qaap-user-mcp .qaap-user-mcp-add:hover {
-  background: color-mix(in srgb, var(--theia-foreground) 88%, var(--theia-editor-background));
+.qaap-user-mcp .theia-button.qaap-user-mcp-light-button:hover,
+.qaap-user-mcp .theia-button.qaap-user-mcp-light-button:focus-visible {
+  background-color: color-mix(in srgb, var(--theia-foreground) 82%, var(--theia-editor-background));
+  color: var(--theia-editor-background);
+  opacity: 1;
+}
+
+.qaap-user-mcp .theia-button.qaap-user-mcp-light-button:active {
+  background-color: color-mix(in srgb, var(--theia-foreground) 70%, var(--theia-editor-background));
+  color: var(--theia-editor-background);
+}
+
+.qaap-user-mcp .theia-button.qaap-user-mcp-light-button:focus-visible {
+  outline: 1px solid var(--theia-focusBorder);
+  outline-offset: 2px;
 }
 
 /* Nothing installed: a dashed box, a muted round tile with the extensions icon, a title and "Browse". */
@@ -136,16 +156,6 @@
   margin: 0;
   font-size: var(--q-text-strong, 15px);
   color: var(--theia-foreground);
-}
-
-.qaap-user-mcp .qaap-user-mcp-browse {
-  min-height: 36px;
-  padding: 0 var(--q-space-8, 16px);
-  border: none;
-  border-radius: var(--q-radius-icon, 10px);
-  background: var(--theia-foreground);
-  color: var(--theia-editor-background);
-  font-weight: 500;
 }
 
 .qaap-user-mcp-list {

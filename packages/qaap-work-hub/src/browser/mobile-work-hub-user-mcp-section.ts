@@ -114,7 +114,7 @@ export class MobileWorkHubUserMcpSection implements Disposable {
         title.textContent = nls.localize('qaap/userMcp/title/mcp', 'MCP');
         this.addButton = document.createElement('button');
         this.addButton.type = 'button';
-        this.addButton.className = 'theia-button secondary qaap-user-mcp-add';
+        this.addButton.className = 'theia-button qaap-user-mcp-add qaap-user-mcp-light-button';
         const addIcon = document.createElement('span');
         addIcon.className = 'codicon codicon-add';
         addIcon.setAttribute('aria-hidden', 'true');
@@ -633,7 +633,7 @@ export class MobileWorkHubUserMcpSection implements Disposable {
         title.textContent = nls.localize('qaap/userMcp/emptyTitle', 'No MCP servers yet');
         const browse = document.createElement('button');
         browse.type = 'button';
-        browse.className = 'theia-button secondary qaap-user-mcp-browse';
+        browse.className = 'theia-button qaap-user-mcp-browse qaap-user-mcp-light-button';
         browse.dataset.action = 'browse';
         browse.textContent = nls.localize('qaap/userMcp/browse', 'Browse');
         browse.addEventListener('click', () => {
