@@ -57,7 +57,7 @@ describe('MobileWorkHubUserMcpSection', () => {
         buttonsOf(row?: Element): string[];
     }
 
-    function createHarness(initial: QaapUserMcpServerView[] = [], options: { loadFailed?: boolean; loaded?: boolean; blockPopups?: boolean; localServers?: boolean; local?: Array<{ name: string; url?: string }>; removeDrops?: boolean } = {}): Harness {
+    function createHarness(initial: QaapUserMcpServerView[] = [], options: { loadFailed?: boolean; loaded?: boolean; blockPopups?: boolean; localServers?: boolean; local?: Array<{ name: string; url?: string; label?: string; plugin?: boolean }>; removeDrops?: boolean } = {}): Harness {
         let views = initial;
         const log: string[] = [];
         const opened: Harness['opened'] = [];
@@ -746,9 +746,45 @@ describe('MobileWorkHubUserMcpSection', () => {
             expect(harness.section.tab).to.equal('recommended');
         });
 
-        it('does not show the empty state when a local server is installed', () => {
-            const harness = createHarness([], { local: [{ name: 'linear' }] });
+        it('lists local servers as Installed rows (mark, name, source caption, Uninstall) and hides the empty state', () => {
+            const harness = createHarness([], { local: [{ name: 'linear', url: 'https://mcp.linear.app/mcp' }, { name: 'slack', label: 'Slack', plugin: true }] });
             expect(harness.section.node.querySelector('.qaap-user-mcp-empty-state')).to.equal(null);
+            const rows = Array.from(harness.section.node.querySelectorAll<HTMLElement>('.qaap-user-mcp-list .qaap-user-mcp-row'));
+            expect(rows.map(row => row.dataset.localName)).to.deep.equal(['linear', 'slack']);
+            expect(rows[0].querySelector('.qaap-user-mcp-host')!.textContent).to.equal('Local');
+            expect(rows[1].querySelector('.qaap-user-mcp-name')!.textContent).to.equal('Slack');
+            expect(rows[1].querySelector('.qaap-user-mcp-host')!.textContent).to.equal('Plugin');
+            for (const row of rows) {
+                expect(row.querySelector('.qaap-user-mcp-mark')).to.not.equal(null);
+                expect(row.querySelector('button[data-action="uninstall-local"]')).to.not.equal(null);
+            }
+        });
+
+        it('has no composer enable toggle or settings gear in Settings', () => {
+            const harness = createHarness([notionView()], { local: [{ name: 'linear' }] });
+            expect(harness.section.node.querySelector('.theia-mobile-mcp-attach-toggle, .theia-mobile-mcp-attach-settings-button, [role="switch"]')).to.equal(null);
+            expect(harness.section.node.parentElement?.querySelector('.theia-mobile-work-hub-mcp-summary') ?? null).to.equal(null);
+        });
+
+        it('shows a server that is both in the gateway and local once, as the gateway row', () => {
+            const harness = createHarness([notionView()], { local: [{ name: 'notion', url: 'https://mcp.notion.com/mcp' }, { name: 'linear' }] });
+            const rows = harness.section.node.querySelectorAll('.qaap-user-mcp-list .qaap-user-mcp-row');
+            expect(rows.length).to.equal(2);
+            expect((rows[0] as HTMLElement).dataset.serverId).to.equal(ID);
+            expect((rows[1] as HTMLElement).dataset.localName).to.equal('linear');
+        });
+
+        it('uninstalls a local row after confirming', async () => {
+            const local = [{ name: 'linear' }];
+            const harness = createHarness([], { local });
+            harness.section.node.querySelector<HTMLButtonElement>('button[data-action="uninstall-local"]')!.click();
+            expect(q(harness, '.qaap-user-mcp-row .qaap-user-mcp-prompt-text').textContent).to.equal('Uninstall linear? It is removed from your MCP servers.');
+            expect(harness.log).to.not.include('removeLocal:linear');
+            q<HTMLButtonElement>(harness, '.qaap-user-mcp-row button[data-action="confirm"]').click();
+            await flush();
+            expect(harness.log).to.include('removeLocal:linear');
+            expect(harness.section.node.querySelector('.qaap-user-mcp-row')).to.equal(null);
+            expect(q(harness, '.qaap-user-mcp-empty-state-title').textContent).to.equal('No MCP servers yet');
         });
 
         it('refuses a duplicate: adding an installed recommended server shows Installed with a message, and creates nothing', async () => {

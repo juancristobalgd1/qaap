@@ -25,7 +25,9 @@ export interface MobileWorkHubUserMcpSectionOptions {
     readonly connectFlow: Pick<QaapUserMcpConnectFlow, 'start'>;
     readonly egress: Pick<QaapTenantEgressClient, 'add'>;
     /** Servers configured locally (the `ai-features.mcp.mcpServers` preference), so "Recommended" can mark them installed too. */
-    readonly localServers?: () => ReadonlyArray<{ readonly name?: string; readonly url?: string }>;
+    readonly localServers?: () => ReadonlyArray<{ readonly name?: string; readonly url?: string; readonly label?: string; readonly plugin?: boolean }>;
+    /** Fires when the local servers change, so the Installed list follows without a reload. */
+    readonly onDidChangeLocalServers?: (listener: () => void) => Disposable;
     /** Removes one local server by name (deletes it from `ai-features.mcp.mcpServers`); without it a local server can only be managed, not uninstalled, from Recommended. */
     readonly removeLocalServer?: (name: string) => Promise<void>;
 }
@@ -221,6 +223,10 @@ export class MobileWorkHubUserMcpSection implements Disposable {
 
         this.node.append(header, tabs, this.form, this.installedPane, this.recommendedPane, this.liveRegion);
         this.toDispose.push(options.service.onDidChange(() => this.render()));
+        const localChanges = options.onDidChangeLocalServers?.(() => this.render());
+        if (localChanges) {
+            this.toDispose.push(localChanges);
+        }
         // A press outside the open card menu closes it (focus stays where the press put it).
         const outside = (event: Event): void => {
             const open = this.openMenuEntryId;
@@ -604,21 +610,122 @@ export class MobileWorkHubUserMcpSection implements Disposable {
             return;
         }
         this.list.classList.remove('theia-mod-empty');
-        if (views.length === 0) {
-            if (service.hasLoadFailed()) {
-                const failed = document.createElement('div');
-                failed.className = 'q-empty qaap-user-mcp-empty';
-                failed.textContent = nls.localize('qaap/userMcp/loadFailed', 'Remote MCP servers are not available right now.');
-                this.list.append(failed);
-            } else if ((this.options.localServers?.() ?? []).length === 0) {
-                this.list.classList.add('theia-mod-empty');
-                this.list.append(this.createEmptyState());
-            }
+        const locals = this.localOnlyServers();
+        if (views.length === 0 && service.hasLoadFailed()) {
+            const failed = document.createElement('div');
+            failed.className = 'q-empty qaap-user-mcp-empty';
+            failed.textContent = nls.localize('qaap/userMcp/loadFailed', 'Remote MCP servers are not available right now.');
+            this.list.append(failed);
+        } else if (views.length === 0 && locals.length === 0) {
+            this.list.classList.add('theia-mod-empty');
+            this.list.append(this.createEmptyState());
             return;
         }
         for (const view of views) {
             this.list.append(this.createRow(view));
         }
+        for (const server of locals) {
+            this.list.append(this.createLocalRow(server));
+        }
+    }
+
+    /** The local servers that are not also a gateway server (the same address or name shows once, as the gateway's row). */
+    protected localOnlyServers(): Array<{ readonly name: string; readonly url?: string; readonly label?: string; readonly plugin?: boolean }> {
+        const remote = this.options.service.getViews().map(view => ({
+            name: QaapRecommendedMcp.normalizeText(view.server.name),
+            url: QaapRecommendedMcp.normalizeUrl(view.server.target),
+        }));
+        const result: Array<{ readonly name: string; readonly url?: string; readonly label?: string; readonly plugin?: boolean }> = [];
+        for (const server of this.options.localServers?.() ?? []) {
+            if (!server.name) {
+                continue;
+            }
+            const name = QaapRecommendedMcp.normalizeText(server.name);
+            const url = server.url ? QaapRecommendedMcp.normalizeUrl(server.url) : undefined;
+            if (!remote.some(item => item.name === name || (url !== undefined && item.url === url))) {
+                result.push({ ...server, name: server.name });
+            }
+        }
+        return result;
+    }
+
+    /** A local (`ai-features.mcp.mcpServers`) server as an Installed row: mark, name, source caption and Uninstall. */
+    protected createLocalRow(server: { readonly name: string; readonly url?: string; readonly label?: string; readonly plugin?: boolean }): HTMLElement {
+        const key = `local:${server.name}`;
+        const label = server.label ?? server.name;
+        const row = document.createElement('article');
+        row.className = 'qaap-user-mcp-row theia-mod-local';
+        row.dataset.localName = server.name;
+        const top = document.createElement('div');
+        top.className = 'qaap-user-mcp-row-top';
+        const identity = document.createElement('div');
+        identity.className = 'qaap-user-mcp-identity';
+        const name = document.createElement('span');
+        name.className = 'qaap-user-mcp-name';
+        name.textContent = label;
+        const source = document.createElement('span');
+        source.className = 'qaap-user-mcp-host';
+        source.textContent = server.plugin ? nls.localize('qaap/userMcp/source/plugin', 'Plugin') : nls.localize('qaap/userMcp/source/local', 'Local');
+        identity.append(name, source);
+        const heading = document.createElement('div');
+        heading.className = 'qaap-user-mcp-row-id';
+        heading.append(createQaapMcpMark(resolveQaapMcpIconId({ name: server.name, url: server.url }), label), identity);
+        top.append(heading);
+        row.append(top);
+        const remove = this.options.removeLocalServer;
+        if (remove) {
+            if (this.prompts.has(key)) {
+                const box = document.createElement('div');
+                box.className = 'qaap-user-mcp-prompt';
+                box.setAttribute('role', 'alertdialog');
+                const message = document.createElement('p');
+                message.className = 'qaap-user-mcp-prompt-text';
+                message.textContent = nls.localize('qaap/userMcp/local/uninstallPrompt', 'Uninstall {0}? It is removed from your MCP servers.', label);
+                const actions = document.createElement('div');
+                actions.className = 'qaap-user-mcp-actions';
+                const confirm = this.createCardButton('confirm', nls.localize('qaap/userMcp/recommended/uninstall', 'Uninstall'),
+                    nls.localize('qaap/userMcp/recommended/uninstallLabel', 'Uninstall {0}', label), false, () => {
+                        this.prompts.delete(key);
+                        void this.runUninstallLocal(server.name, label);
+                    }, 'main qaap-user-mcp-danger');
+                const cancel = this.createCardButton('cancel', nls.localizeByDefault('Cancel'), nls.localizeByDefault('Cancel'), false, () => {
+                    this.prompts.delete(key);
+                    this.render();
+                });
+                actions.append(confirm, cancel);
+                box.append(message, actions);
+                row.append(box);
+            } else {
+                const actions = document.createElement('div');
+                actions.className = 'qaap-user-mcp-actions';
+                actions.append(this.createCardButton('uninstall-local', nls.localize('qaap/userMcp/recommended/uninstall', 'Uninstall'),
+                    nls.localize('qaap/userMcp/recommended/uninstallLabel', 'Uninstall {0}', label), this.busy.has(key), () => {
+                        this.prompts.set(key, { kind: 'remove' });
+                        this.render();
+                    }, 'secondary qaap-user-mcp-danger'));
+                row.append(actions);
+            }
+        }
+        const problem = this.notices.get(key);
+        if (problem) {
+            row.append(this.createNotice(problem));
+        }
+        return row;
+    }
+
+    protected async runUninstallLocal(name: string, label: string): Promise<void> {
+        const key = `local:${name}`;
+        this.notices.delete(key);
+        this.busy.add(key);
+        this.render();
+        try {
+            await this.options.removeLocalServer?.(name);
+            this.announce(nls.localize('qaap/userMcp/recommended/uninstalled', '{0} uninstalled.', label));
+        } catch (error) {
+            this.notices.set(key, { text: this.messageOf(error) });
+        }
+        this.busy.delete(key);
+        this.render();
     }
 
     /** Nothing installed anywhere: a dashed box with a way to the recommended servers. */
