@@ -32,7 +32,7 @@ describe('QaapDefaultBranchSyncService', function (): void {
         }).trim();
 
     const norm = (p: string | undefined): string => {
-        const real = fs.realpathSync(p!);
+        const real = fs.realpathSync.native(p!);
         return process.platform === 'win32' ? real.toLowerCase() : real;
     };
 
@@ -77,7 +77,7 @@ describe('QaapDefaultBranchSyncService', function (): void {
 
     beforeEach(() => {
         runningCwds = [];
-        scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-dbs-')));
+        scratch = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-dbs-')));
         origin = path.join(scratch, 'origin.git');
         const seed = path.join(scratch, 'seed');
         clone = path.join(scratch, 'clone');

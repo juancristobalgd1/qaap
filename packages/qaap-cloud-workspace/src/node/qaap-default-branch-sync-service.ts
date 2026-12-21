@@ -355,7 +355,7 @@ export class QaapDefaultBranchSyncService extends QaapConversationWorktreeServic
     protected pathKey(p: string): string {
         let resolved = path.resolve(p);
         try {
-            resolved = fs.realpathSync(resolved);
+            resolved = fs.realpathSync.native(resolved);
         } catch {
             // keep the lexical path
         }
