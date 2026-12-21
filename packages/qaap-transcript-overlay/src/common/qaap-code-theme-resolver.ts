@@ -8,8 +8,45 @@ import { injectable } from '@theia/core/shared/inversify';
 /** Value of `qaap.appearance.codeTheme` that follows the current workbench color theme (today's behavior). */
 export const QAAP_CODE_THEME_DEFAULT = 'default';
 
-/** Name of the preference holding the selected code theme id. */
+/**
+ * Legacy single-slot preference holding the selected code theme id. Still read (as a fallback for the slot that matches
+ * the theme's type) but no longer written; see `QAAP_CODE_THEME_LIGHT_PREFERENCE` / `QAAP_CODE_THEME_DARK_PREFERENCE`.
+ */
 export const QAAP_CODE_THEME_PREFERENCE = 'qaap.appearance.codeTheme';
+
+/** Preference holding the code theme used while the workbench theme is light (or high-contrast light). */
+export const QAAP_CODE_THEME_LIGHT_PREFERENCE = 'qaap.codeTheme.light';
+
+/** Preference holding the code theme used while the workbench theme is dark (or high-contrast dark). */
+export const QAAP_CODE_THEME_DARK_PREFERENCE = 'qaap.codeTheme.dark';
+
+/** The two code theme slots: one per workbench mode. */
+export type QaapCodeThemeSlot = 'light' | 'dark';
+
+/** Colors of a theme (`ThemeMix.colors`, VS Code color ids) used by the live preview. */
+export type QaapCodeThemeWorkbenchColors = Readonly<Record<string, string | undefined>>;
+
+/** Fallbacks for preview colors a theme does not define (VS Code's own defaults per mode). */
+const PREVIEW_FALLBACKS: Readonly<Record<QaapCodeThemeSlot, Readonly<Record<string, string>>>> = {
+    light: {
+        background: '#ffffff',
+        foreground: '#000000',
+        lineNumber: '#237893',
+        removedBackground: '#ff00001a',
+        addedBackground: '#9bb95540',
+        removedMarker: '#e5484d',
+        addedMarker: '#2e7d32'
+    },
+    dark: {
+        background: '#1e1e1e',
+        foreground: '#d4d4d4',
+        lineNumber: '#858585',
+        removedBackground: '#ff000033',
+        addedBackground: '#9ccc2c26',
+        removedMarker: '#f14c4c',
+        addedMarker: '#3fb950'
+    }
+};
 
 /** Token classes emitted by the transcript highlighter (`theia-mobile-agent-token theia-mod-<class>`) that a code theme can recolor. */
 export type QaapCodeThemeTokenClass =
@@ -118,6 +155,45 @@ export class QaapCodeThemeResolver {
             }
         }
         return properties;
+    }
+
+    /** Name of the preview custom property for a preview color key (`lineNumber` -> `--qaap-code-preview-line-number`). */
+    previewPropertyName(key: string): string {
+        return `--qaap-code-preview-${key.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)}`;
+    }
+
+    /**
+     * Custom properties that paint a self-contained preview in a theme's own colors: every token class
+     * (`--qaap-code-theme-<class>`) plus editor background/foreground, line numbers and the diff row colors
+     * (`--qaap-code-preview-*`). Colors the theme does not define fall back to the mode's VS Code defaults.
+     */
+    toPreviewProperties(colors: QaapCodeThemeTokenColors, workbench: QaapCodeThemeWorkbenchColors, mode: QaapCodeThemeSlot): Record<string, string> {
+        const fallback = PREVIEW_FALLBACKS[mode];
+        const pick = (key: string, ...ids: string[]): string => {
+            for (const id of ids) {
+                const color = this.normalizeColor(workbench[id]);
+                if (color) {
+                    return color;
+                }
+            }
+            return fallback[key];
+        };
+        const foreground = pick('foreground', 'editor.foreground');
+        // Every token property is set locally (unresolved ones to the foreground) so none inherits the body's active code theme.
+        const tokens: Record<string, string> = {};
+        for (const tokenClass of this.tokenClasses) {
+            tokens[this.cssVariableName(tokenClass)] = colors[tokenClass] ?? foreground;
+        }
+        return {
+            ...tokens,
+            [this.previewPropertyName('background')]: pick('background', 'editor.background'),
+            [this.previewPropertyName('foreground')]: pick('foreground', 'editor.foreground'),
+            [this.previewPropertyName('lineNumber')]: pick('lineNumber', 'editorLineNumber.foreground'),
+            [this.previewPropertyName('removedBackground')]: pick('removedBackground', 'diffEditor.removedLineBackground', 'diffEditor.removedTextBackground'),
+            [this.previewPropertyName('addedBackground')]: pick('addedBackground', 'diffEditor.insertedLineBackground', 'diffEditor.insertedTextBackground'),
+            [this.previewPropertyName('removedMarker')]: pick('removedMarker', 'editorGutter.deletedBackground'),
+            [this.previewPropertyName('addedMarker')]: pick('addedMarker', 'editorGutter.addedBackground')
+        };
     }
 
     protected selectorsOf(entry: QaapCodeThemeTokenSetting): string[] {
