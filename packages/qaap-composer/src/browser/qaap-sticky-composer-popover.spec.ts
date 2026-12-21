@@ -16,6 +16,7 @@ import {
     mountStickyComposerBottomSheet,
     mountStickyComposerSheetPopover,
     positionStickyComposerPopover,
+    STICKY_COMPOSER_AGENT_PILL_CLASS,
     shouldUseStickyComposerPopover,
     wireStickyComposerPopoverPosition,
 } from '@theia/qaap-transcript/lib/browser/qaap-sticky-composer-popover';
@@ -502,5 +503,49 @@ describe('qaap-sticky-composer-popover', () => {
         floatingMenu.remove();
         outside.remove();
         anchor.remove();
+    });
+
+    it('shares the re-rendered composer pill with the dismissal handlers', () => {
+        if (typeof PointerEvent === 'undefined') {
+            class PointerEventPolyfill extends MouseEvent {
+                constructor(type: string, eventInitDict?: MouseEventInit) {
+                    super(type, eventInitDict);
+                }
+            }
+            (globalThis as typeof globalThis & { PointerEvent: typeof PointerEvent }).PointerEvent =
+                PointerEventPolyfill as unknown as typeof PointerEvent;
+        }
+        const box = { x: 0, y: 500, top: 500, left: 10, right: 110, bottom: 530, width: 100, height: 30, toJSON: () => ({}) };
+        const makePill = (): HTMLButtonElement => {
+            const pill = document.createElement('button');
+            pill.className = STICKY_COMPOSER_AGENT_PILL_CLASS;
+            pill.getBoundingClientRect = () => box as DOMRect;
+            return pill;
+        };
+        const original = makePill();
+        document.body.append(original);
+        const panel = document.createElement('section');
+        let closed = 0;
+        const mounted = mountStickyComposerSheetPopover(panel, { anchor: original, onClose: () => { closed++; } });
+        document.body.append(mounted.root);
+
+        // The composer re-renders: the original pill leaves the page and a fresh one takes its place.
+        original.remove();
+        const replacement = makePill();
+        document.body.append(replacement);
+
+        replacement.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+        expect(closed).to.equal(0);
+        expect(replacement.getAttribute('aria-expanded')).to.equal('true');
+
+        replacement.focus();
+        (document.activeElement as HTMLElement | null)?.blur();
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        expect(closed).to.equal(1);
+        expect(document.activeElement).to.equal(replacement);
+
+        mounted.cleanup();
+        mounted.root.remove();
+        replacement.remove();
     });
 });

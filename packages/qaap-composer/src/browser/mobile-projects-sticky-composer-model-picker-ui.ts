@@ -243,6 +243,8 @@ export async function renderStickyComposerModelPicker(
         openPickerUiState.delete(chrome.sheet);
         disposeQaapComposerModelPicker(host);
         window.removeEventListener('resize', onResize);
+        window.visualViewport?.removeEventListener('resize', onResize);
+        window.visualViewport?.removeEventListener('scroll', onResize);
         window.removeEventListener(QAAP_AGENT_MODELS_CHANGED_EVENT, onModelsChanged);
         chrome.list.replaceChildren();
         options.onRefresh();
@@ -250,6 +252,9 @@ export async function renderStickyComposerModelPicker(
     observer.observe(document.body, { childList: true, subtree: true });
     const onResize = (): void => placePickerAbove(chrome.sheet, options.anchor);
     window.addEventListener('resize', onResize);
+    // The on-screen keyboard changes the visual viewport without a window resize: the box moves, so place again.
+    window.visualViewport?.addEventListener('resize', onResize);
+    window.visualViewport?.addEventListener('scroll', onResize);
 
     /**
      * The "Connect another provider" action of the Pi rail once Pi is connected. Pi's Connect dialog adds a provider
