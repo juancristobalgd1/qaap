@@ -78,7 +78,7 @@ html body.qaap-code-theme-custom.qaap-code-theme-custom.qaap-code-theme-custom .
 
 .theia-mobile-work-hub-settings-code-theme-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
   gap: 16px;
   padding: 16px 18px 18px;
 }
@@ -96,13 +96,13 @@ html body.qaap-code-theme-custom.qaap-code-theme-custom.qaap-code-theme-custom .
 }
 
 .theia-mobile-work-hub-settings-code-theme-preview {
-  overflow-x: auto;
+  overflow: hidden;
   border: 1px solid var(--theia-editorWidget-border, var(--theia-panel-border));
   border-radius: 12px;
   background: var(--qaap-code-preview-background);
   color: var(--qaap-code-preview-foreground);
   font-family: var(--theia-code-font-family, var(--theia-editor-font-family, monospace));
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.7;
 }
 
@@ -146,6 +146,19 @@ html body.qaap-code-theme-custom.qaap-code-theme-custom.qaap-code-theme-custom .
   flex: 1 0 auto;
   padding-right: 16px;
   white-space: pre;
+}
+
+/* Plain text and every token without a resolved color use the preview theme's own default foreground. */
+html body .qaap-code-theme-preview.qaap-code-theme-preview.qaap-code-theme-preview .theia-mobile-work-hub-settings-code-theme-code,
+html body .qaap-code-theme-preview.qaap-code-theme-preview.qaap-code-theme-preview .theia-mobile-agent-token {
+  color: var(--qaap-code-preview-foreground);
+  opacity: 1;
+}
+
+.theia-mobile-work-hub-settings-code-theme-error {
+  margin: 0;
+  padding: 0 18px 16px;
+  color: var(--theia-errorForeground);
 }
 
 /* Preview tokens always use the preview's own palette; the repeated class beats the per-surface token rules. */
@@ -201,11 +214,12 @@ html body .qaap-code-theme-preview.qaap-code-theme-preview.qaap-code-theme-previ
 
 @media (max-width: 767px) {
   .theia-mobile-work-hub-settings-code-theme-grid {
-    grid-template-columns: minmax(0, 1fr);
     padding: 14px 16px 16px;
   }
 
-  .theia-mobile-work-hub-settings-code-theme-description {
-    padding: 0 16px;
+  .theia-mobile-work-hub-settings-code-theme-description,
+  .theia-mobile-work-hub-settings-code-theme-error {
+    padding-right: 16px;
+    padding-left: 16px;
   }
 }

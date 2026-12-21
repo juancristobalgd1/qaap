@@ -112,13 +112,29 @@ export class QaapCodeThemeService {
 
     /** Slot of the current workbench theme: light and high-contrast light use the light slot, dark and high-contrast the dark one. */
     getCurrentSlot(): QaapCodeThemeSlot {
-        return getThemeMode(this.themeService.getCurrentTheme().type);
+        return this.modeOf(this.themeService.getCurrentTheme());
+    }
+
+    /**
+     * Light or dark mode of a theme. Theia's `stateToTheme` maps every Monaco base other than `vs` / `vs-dark` to type
+     * `hc`, so VS Code's "Light High Contrast" (`hc-light`) arrives as `hc`; the Monaco base of its token data tells
+     * the truth, with the declared type as the fallback.
+     */
+    protected modeOf(theme: Theme): QaapCodeThemeSlot {
+        const base = theme.editorTheme ? this.monacoThemeRegistry.getThemeData(theme.editorTheme)?.base : undefined;
+        if (base === 'vs' || base === 'hc-light') {
+            return 'light';
+        }
+        if (base === 'vs-dark' || base === 'hc-black') {
+            return 'dark';
+        }
+        return getThemeMode(theme.type);
     }
 
     /** `default` plus every color theme of the slot's mode that is registered right now and carries token rules. */
     getAvailableThemes(slot: QaapCodeThemeSlot = this.getCurrentSlot()): QaapCodeThemeOption[] {
         const options = this.themeService.getThemes()
-            .filter(theme => getThemeMode(theme.type) === slot && this.getTokenSettings(theme.id).length > 0)
+            .filter(theme => this.modeOf(theme) === slot && this.getTokenSettings(theme.id).length > 0)
             .map(theme => ({ id: theme.id, label: theme.label }))
             .sort((a, b) => a.label.localeCompare(b.label));
         return [{ id: QAAP_CODE_THEME_DEFAULT, label: nls.localize('qaap/codeTheme/default', 'Default') }, ...options];
@@ -168,7 +184,10 @@ export class QaapCodeThemeService {
     getPreviewProperties(slot: QaapCodeThemeSlot, themeId: string = this.getSelectedThemeId(slot)): Record<string, string> {
         const data = this.getPreviewThemeData(slot, themeId);
         const colors = this.resolver.resolveTokenColors(this.tokenSettingsOf(data));
-        return this.resolver.toPreviewProperties(colors, data?.colors ?? {}, slot);
+        // A theme without `editor.foreground` still declares its default text color in the scope-less first rule.
+        const defaultForeground = data?.settings?.find(setting => setting.scope === undefined)?.settings?.foreground;
+        const workbench = { ...(defaultForeground ? { 'editor.foreground': defaultForeground } : {}), ...(data?.colors ?? {}) };
+        return this.resolver.toPreviewProperties(colors, workbench, slot);
     }
 
     /**
@@ -215,7 +234,7 @@ export class QaapCodeThemeService {
 
     protected slotOfTheme(themeId: string): QaapCodeThemeSlot | undefined {
         const theme = this.findTheme(themeId);
-        return theme ? getThemeMode(theme.type) : undefined;
+        return theme ? this.modeOf(theme) : undefined;
     }
 
     protected getPreviewThemeData(slot: QaapCodeThemeSlot, themeId: string): ReturnType<MonacoThemeRegistry['getThemeData']> | undefined {
@@ -227,7 +246,7 @@ export class QaapCodeThemeService {
             }
         }
         const current = this.themeService.getCurrentTheme();
-        const base = getThemeMode(current.type) === slot && current.editorTheme
+        const base = this.modeOf(current) === slot && current.editorTheme
             ? current.editorTheme
             : slot === 'light' ? MonacoThemeRegistry.LIGHT_DEFAULT_THEME : MonacoThemeRegistry.DARK_DEFAULT_THEME;
         return this.monacoThemeRegistry.getThemeData(base);

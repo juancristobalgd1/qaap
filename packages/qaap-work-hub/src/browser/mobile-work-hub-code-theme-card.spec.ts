@@ -21,7 +21,7 @@ describe('MobileWorkHubCodeThemeCard', () => {
         disableJSDOM = undefined;
     });
 
-    function createService(): { service: any, setCalls: Array<[string, string]> } { // eslint-disable-line @typescript-eslint/no-explicit-any
+    function createService(failWith?: Error): { service: any, setCalls: Array<[string, string]> } { // eslint-disable-line @typescript-eslint/no-explicit-any
         const setCalls: Array<[string, string]> = [];
         const selected: Record<string, string> = { light: 'paper', dark: 'default' };
         const themes: Record<string, Array<{ id: string, label: string }>> = {
@@ -36,7 +36,7 @@ describe('MobileWorkHubCodeThemeCard', () => {
                 '--qaap-code-preview-background': slot === 'dark' && id === 'default' ? '#1e1e1e' : colors[id],
                 '--qaap-code-theme-keyword': id === 'snow' ? '#00f' : '#f0f'
             }),
-            setSelectedThemeId: async (id: string, slot: string) => { selected[slot] = id; setCalls.push([slot, id]); }
+            setSelectedThemeId: async (id: string, slot: string) => { if (failWith) { throw failWith; } selected[slot] = id; setCalls.push([slot, id]); }
         };
         return { service, setCalls };
     }
@@ -97,5 +97,21 @@ describe('MobileWorkHubCodeThemeCard', () => {
         expect(setCalls[1]).to.deep.equal(['dark', 'night']);
         expect(darkPreview.style.getPropertyValue('--qaap-code-preview-background')).to.equal('#101010');
         expect(lightPreview.style.getPropertyValue('--qaap-code-preview-background')).to.equal('#f0f8ff');
+    });
+
+    it('a failed save reverts the select and the preview and shows one error line', async () => {
+        const { service } = createService(new Error('Unable to write to User Settings.'));
+        const card = build(service);
+        const lightSelect = card.querySelector('select')!;
+        const lightPreview = card.querySelector<HTMLElement>('.qaap-code-theme-preview')!;
+        const error = card.querySelector<HTMLElement>('.theia-mobile-work-hub-settings-code-theme-error')!;
+        expect(error.hidden).to.equal(true);
+        lightSelect.value = 'snow';
+        lightSelect.dispatchEvent(new window.Event('change'));
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(lightSelect.value).to.equal('paper');
+        expect(lightPreview.style.getPropertyValue('--qaap-code-preview-background')).to.equal('#fefefe');
+        expect(error.hidden).to.equal(false);
+        expect(error.textContent).to.equal('Could not save the code theme: Unable to write to User Settings.');
     });
 });

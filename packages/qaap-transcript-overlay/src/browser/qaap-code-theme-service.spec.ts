@@ -22,7 +22,7 @@ describe('QaapCodeThemeService', () => {
         disableJSDOM = undefined;
     });
 
-    interface FakeTheme { id: string, type: string, settings: unknown[], colors?: Record<string, string> }
+    interface FakeTheme { id: string, type: string, settings: unknown[], colors?: Record<string, string>, base?: string }
 
     const KEYWORD = [{ scope: 'keyword', settings: { foreground: '#f92672' } }];
 
@@ -62,7 +62,7 @@ describe('QaapCodeThemeService', () => {
         service.monacoThemeRegistry = {
             getThemeData: (name: string) => {
                 const theme = all.find(candidate => candidate.id === name);
-                return theme && { base: theme.type === 'light' ? 'vs' : 'vs-dark', colors: theme.colors ?? {}, settings: theme.settings };
+                return theme && { base: theme.base ?? (theme.type === 'light' || theme.type === 'hcLight' ? 'vs' : 'vs-dark'), colors: theme.colors ?? {}, settings: theme.settings };
             },
             register: (...args: unknown[]) => { registerCalls.push(args); }
         };
@@ -101,6 +101,22 @@ describe('QaapCodeThemeService', () => {
         const ids = (slot: string): string[] => service.getAvailableThemes(slot).map((theme: { id: string }) => theme.id);
         expect(ids('light')).to.deep.equal([QAAP_CODE_THEME_DEFAULT, 'light-default', 'mono-light']);
         expect(ids('dark')).to.deep.equal([QAAP_CODE_THEME_DEFAULT, 'dark-default', 'hc-black', 'mono-dark']);
+    });
+
+    it('classifies Light High Contrast (type hc, Monaco base hc-light) as light, not dark', () => {
+        const hcLight: FakeTheme = { id: 'hc-light-vscode', type: 'hc', base: 'hc-light', settings: KEYWORD };
+        const hcDark: FakeTheme = { id: 'hc-black-vscode', type: 'hc', base: 'hc-black', settings: KEYWORD };
+        const { service } = createService({}, [hcLight, hcDark]);
+        const ids = (slot: string): string[] => service.getAvailableThemes(slot).map((theme: { id: string }) => theme.id);
+        expect(ids('light')).to.include('hc-light-vscode').and.not.include('hc-black-vscode');
+        expect(ids('dark')).to.include('hc-black-vscode').and.not.include('hc-light-vscode');
+        const current = createService({}, [hcLight], 'hc');
+        expect(current.service.getCurrentSlot()).to.equal('light');
+    });
+
+    it('preview default foreground falls back to the scope-less rule when editor.foreground is missing', () => {
+        const { service } = createService({}, [{ id: 'plain', type: 'light', settings: [{ settings: { foreground: '#222222' } }, ...KEYWORD] }]);
+        expect(service.getPreviewProperties('light', 'plain')['--qaap-code-preview-foreground']).to.equal('#222222');
     });
 
     it('the effective code theme is the slot of the current workbench type', () => {

@@ -53,12 +53,16 @@ export class MobileWorkHubCodeThemeCard {
         );
         const grid = document.createElement('div');
         grid.className = 'theia-mobile-work-hub-settings-code-theme-grid';
-        grid.append(this.createColumn(service, 'light'), this.createColumn(service, 'dark'));
-        card.append(heading, description, grid);
+        const error = document.createElement('p');
+        error.className = 'theia-mobile-work-hub-settings-code-theme-error';
+        error.setAttribute('role', 'alert');
+        error.hidden = true;
+        grid.append(this.createColumn(service, 'light', error), this.createColumn(service, 'dark', error));
+        card.append(heading, description, grid, error);
         return card;
     }
 
-    protected createColumn(service: QaapCodeThemeService, slot: CodeThemeSlot): HTMLElement {
+    protected createColumn(service: QaapCodeThemeService, slot: CodeThemeSlot, error: HTMLElement): HTMLElement {
         const column = document.createElement('div');
         column.className = `theia-mobile-work-hub-settings-code-theme-column theia-mod-${slot}`;
         const label = slot === 'light'
@@ -69,6 +73,7 @@ export class MobileWorkHubCodeThemeCard {
         select.setAttribute('aria-label', label);
         const preview = this.createPreview();
         const appliedProperties: string[] = [];
+        let committed = service.getSelectedThemeId(slot);
 
         const renderPreview = (themeId: string): void => {
             for (const name of appliedProperties.splice(0)) {
@@ -80,7 +85,7 @@ export class MobileWorkHubCodeThemeCard {
             }
         };
         const populate = (): void => {
-            const selected = service.getSelectedThemeId(slot);
+            const selected = committed;
             select.replaceChildren();
             for (const theme of service.getAvailableThemes(slot)) {
                 const option = document.createElement('option');
@@ -98,8 +103,23 @@ export class MobileWorkHubCodeThemeCard {
             select.value = current;
         });
         select.addEventListener('change', () => {
-            void service.setSelectedThemeId(select.value, slot);
-            renderPreview(select.value);
+            const previous = committed;
+            const next = select.value;
+            committed = next;
+            error.hidden = true;
+            renderPreview(next);
+            service.setSelectedThemeId(next, slot).catch((reason: unknown) => {
+                // The write failed (e.g. an unwritable settings file): go back to what is actually stored and say so.
+                committed = previous;
+                select.value = previous;
+                renderPreview(previous);
+                error.textContent = nls.localize(
+                    'qaap/workHubSettings/appearance/codeThemeSaveFailed',
+                    'Could not save the code theme: {0}',
+                    reason instanceof Error ? reason.message : String(reason)
+                );
+                error.hidden = false;
+            });
         });
         populate();
         column.append(select, preview);
