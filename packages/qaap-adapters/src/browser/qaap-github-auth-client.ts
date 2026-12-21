@@ -10,6 +10,7 @@ import {
     QAAP_GITHUB_SIGN_IN_REQUIRED_CODE,
     QAAP_BILLING_API_PATH,
     QAAP_BILLING_CANCEL_API_PATH,
+    QAAP_BILLING_DETAILS_API_PATH,
     QAAP_BILLING_CHECKOUT_API_PATH,
     QAAP_BILLING_CONFIRM_CHECKOUT_API_PATH,
     QAAP_BILLING_DEV_ACTIVATE_API_PATH,
@@ -1027,6 +1028,47 @@ export async function cancelQaapBillingSubscription(): Promise<QaapBillingApiRes
         throw await QaapUserFacingErrors.fromResponse(response, `Cancel subscription failed (${response.status})`);
     }
     return response.json() as Promise<QaapBillingApiResponse>;
+}
+
+/** Card on file reported by the payment provider. */
+export interface QaapBillingCardSummary {
+    readonly brand?: string;
+    readonly last4: string;
+    readonly expiryMonth?: number;
+    readonly expiryYear?: number;
+}
+
+/** One issued invoice; its URLs are https links the backend already restricted to Airwallex. */
+export interface QaapBillingInvoiceSummary {
+    readonly id: string;
+    readonly number?: string;
+    readonly date: string;
+    readonly totalAmount: number;
+    readonly currency: string;
+    readonly status: string;
+    readonly pdfUrl?: string;
+    readonly hostedUrl?: string;
+}
+
+/** Read-only billing details; a part the provider could not supply is absent. */
+export interface QaapBillingDetailsResponse {
+    readonly renewsAt?: string;
+    readonly paymentMethod?: QaapBillingCardSummary;
+    readonly invoices?: ReadonlyArray<QaapBillingInvoiceSummary>;
+}
+
+/** Renewal date, card on file and invoices of the signed-in user; `undefined` when they cannot be read. */
+export async function fetchQaapBillingDetails(): Promise<QaapBillingDetailsResponse | undefined> {
+    const response = await fetchQaapOrTimeoutError(
+        QAAP_BILLING_DETAILS_API_PATH,
+        qaapAuthenticatedFetchInit(),
+        QAAP_BILLING_CHECKOUT_TIMEOUT_MS,
+        billingTimedOut,
+    );
+    if (!response.ok) {
+        return undefined;
+    }
+    return response.json() as Promise<QaapBillingDetailsResponse>;
 }
 
 /** Container memory choice of one repository (`repo` is `owner/name`); the plan decides the allowed values. */

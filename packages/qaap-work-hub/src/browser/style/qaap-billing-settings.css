@@ -1,0 +1,202 @@
+/********************************************************************************
+ * Copyright (C) 2026 Theia contributors and Qaap product fork.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License v. 2.0 which is available at
+ * http://www.eclipse.org/legal/epl-2.0.
+ *
+ * This Source Code may also be made available under the following Secondary
+ * Licenses when the conditions for such availability set forth in the Eclipse
+ * Public License v. 2.0 are satisfied: GNU General Public License, version 2
+ * with the GNU Classpath Exception which is available at
+ * https://www.gnu.org/software/classpath/license.html.
+ *
+ * SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+
+/*
+ * Settings → Billing. Spacing and type use the conservador-dna tokens (q-space / q-text); the surrounding
+ * custom-content host scrolls the section. The invoices table scrolls sideways on its own and stacks on phones.
+ */
+
+.qaap-billing {
+  display: flex;
+  flex-direction: column;
+  gap: var(--q-space-10, 20px);
+  box-sizing: border-box;
+  padding: var(--q-space-9, 18px) var(--q-space-10, 20px) var(--q-space-4, 8px);
+  min-width: 0;
+}
+
+.qaap-billing-status {
+  margin: 0;
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-billing-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--q-space-5, 10px);
+  min-width: 0;
+}
+
+.qaap-billing-plan {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--q-space-7, 14px);
+}
+
+.qaap-billing-plan-icon {
+  font-size: 28px;
+  color: var(--theia-foreground);
+}
+
+.qaap-billing-plan-copy {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.qaap-billing-plan-name,
+.qaap-billing-heading {
+  margin: 0;
+  font-size: var(--q-text-body, 15px);
+  font-weight: 600;
+  color: var(--theia-foreground);
+}
+
+.qaap-billing-plan-line,
+.qaap-billing-card-title,
+.qaap-billing-cancel-label {
+  margin: var(--q-space-2, 4px) 0 0;
+  font-size: var(--q-text-meta, 13px);
+  overflow-wrap: anywhere;
+}
+
+.qaap-billing-plan-line.theia-mod-muted {
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-billing-plan-picker {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.qaap-billing-plan-picker[hidden],
+.qaap-billing-error[hidden] {
+  display: none;
+}
+
+.qaap-billing-button {
+  align-self: flex-start;
+  min-height: 36px;
+  padding: 0 var(--q-space-6, 12px);
+  border: 1px solid var(--q-line, color-mix(in srgb, var(--theia-foreground) 14%, transparent));
+  border-radius: var(--q-radius-control, 8px);
+  background: var(--theia-button-secondaryBackground, transparent);
+  color: var(--theia-button-secondaryForeground, var(--theia-foreground));
+  font: inherit;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+
+.qaap-billing-button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.qaap-billing-button.theia-mod-danger {
+  color: var(--q-danger, var(--theia-errorForeground));
+  background: color-mix(in srgb, var(--q-danger, var(--theia-errorForeground)) 14%, transparent);
+}
+
+.qaap-billing-error {
+  margin: 0;
+  color: var(--q-danger, var(--theia-errorForeground));
+  font-size: var(--q-text-meta, 13px);
+}
+
+.qaap-billing-card {
+  min-width: 0;
+}
+
+.qaap-billing-invoices-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--q-line, color-mix(in srgb, var(--theia-foreground) 9%, transparent));
+  border-radius: var(--q-radius-card, 14px);
+}
+
+.qaap-billing-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--q-text-meta, 13px);
+}
+
+.qaap-billing-table th,
+.qaap-billing-table td {
+  padding: var(--q-space-5, 10px) var(--q-space-6, 12px);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.qaap-billing-table th {
+  font-weight: 500;
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-billing-table tbody tr + tr td,
+.qaap-billing-table thead th {
+  border-top: 0;
+  border-bottom: 1px solid var(--q-line, color-mix(in srgb, var(--theia-foreground) 9%, transparent));
+}
+
+.qaap-billing-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.qaap-billing-link {
+  color: var(--theia-textLink-foreground);
+  text-decoration: underline;
+}
+
+@media (max-width: 767px) {
+  .qaap-billing {
+    padding-inline: var(--q-space-7, 14px);
+  }
+
+  .qaap-billing-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+
+  .qaap-billing-table,
+  .qaap-billing-table tbody,
+  .qaap-billing-table tr,
+  .qaap-billing-table td {
+    display: block;
+  }
+
+  .qaap-billing-table tbody tr {
+    padding: var(--q-space-4, 8px) 0;
+    border-bottom: 1px solid var(--q-line, color-mix(in srgb, var(--theia-foreground) 9%, transparent));
+  }
+
+  .qaap-billing-table tbody tr:last-child {
+    border-bottom: 0;
+  }
+
+  .qaap-billing-table td {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--q-space-6, 12px);
+    padding: var(--q-space-2, 4px) var(--q-space-6, 12px);
+    border: 0;
+  }
+
+  .qaap-billing-table td::before {
+    content: attr(data-label);
+    color: var(--theia-descriptionForeground);
+  }
+}

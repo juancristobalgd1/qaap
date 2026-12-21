@@ -432,6 +432,122 @@ export async function cancelAirwallexSubscription(subscriptionId: string): Promi
 }
 
 // ---------------------------------------------------------------------------------------------
+// Read-only billing details (payment method and invoices of one customer)
+// ---------------------------------------------------------------------------------------------
+
+/** Card on file for a customer. Only the fields Airwallex reports; nothing is inferred. */
+export interface QaapAirwallexCardSummary {
+    readonly brand?: string;
+    readonly last4: string;
+    readonly expiryMonth?: number;
+    readonly expiryYear?: number;
+}
+
+/** One issued invoice. `pdfUrl` / `hostedUrl` are only ever https URLs on an Airwallex domain. */
+export interface QaapAirwallexInvoiceSummary {
+    readonly id: string;
+    readonly number?: string;
+    /** ISO date the invoice was paid or created. */
+    readonly date: string;
+    readonly totalAmount: number;
+    /** ISO 4217 code reported by the invoice. */
+    readonly currency: string;
+    /** `paid`, or the provider's own status lower-cased (`finalized`, `void`, ...). */
+    readonly status: string;
+    readonly pdfUrl?: string;
+    readonly hostedUrl?: string;
+}
+
+const MAX_INVOICES = 12;
+
+/** Accepts only https URLs on an Airwallex domain: they are opened by the browser from the Billing section. */
+export function safeAirwallexDocumentUrl(value: unknown): string | undefined {
+    if (typeof value !== 'string') {
+        return undefined;
+    }
+    try {
+        const url = new URL(value.trim());
+        const host = url.hostname.toLowerCase();
+        return url.protocol === 'https:' && (host === 'airwallex.com' || host.endsWith('.airwallex.com')) ? url.toString() : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+function numericField(record: Record<string, unknown> | undefined, key: string): number | undefined {
+    const value = record?.[key];
+    const parsed = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : NaN;
+    return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function itemsOf(body: Record<string, unknown>): Record<string, unknown>[] {
+    return Array.isArray(body.items)
+        ? (body.items as unknown[]).map(asRecord).filter((item): item is Record<string, unknown> => !!item)
+        : [];
+}
+
+/** First card payment method of a `payment_methods` list, or undefined when none carries a last4. */
+export function mapAirwallexCardSummary(body: Record<string, unknown>): QaapAirwallexCardSummary | undefined {
+    for (const item of itemsOf(body)) {
+        const card = asRecord(item.card);
+        const last4 = stringField(card, 'last4');
+        if (!card || !last4 || !/^\d{4}$/.test(last4)) {
+            continue;
+        }
+        return {
+            brand: stringField(card, 'brand'),
+            last4,
+            expiryMonth: numericField(card, 'expiry_month'),
+            expiryYear: numericField(card, 'expiry_year'),
+        };
+    }
+    return undefined;
+}
+
+/** Issued invoices of `customerId` only (an item that names another customer is dropped), newest first. */
+export function mapAirwallexInvoices(body: Record<string, unknown>, customerId: string): QaapAirwallexInvoiceSummary[] {
+    const invoices: QaapAirwallexInvoiceSummary[] = [];
+    for (const item of itemsOf(body)) {
+        const id = stringField(item, 'id');
+        const itemCustomer = stringField(item, 'customer_id');
+        const status = stringField(item, 'status')?.toLowerCase();
+        const currency = stringField(item, 'currency')?.toUpperCase();
+        const totalAmount = numericField(item, 'total_amount');
+        const date = stringField(item, 'paid_at') ?? stringField(item, 'created_at') ?? stringField(item, 'period_start_at');
+        const parsedDate = date ? Date.parse(date.replace(/([+-]\d{2})(\d{2})$/, '$1:$2')) : NaN;
+        if (!id || !status || status === 'draft' || !currency || !/^[A-Z]{3}$/.test(currency)
+            || totalAmount === undefined || !Number.isFinite(parsedDate) || (itemCustomer && itemCustomer !== customerId)) {
+            continue;
+        }
+        invoices.push({
+            id,
+            number: stringField(item, 'number'),
+            date: new Date(parsedDate).toISOString(),
+            totalAmount,
+            currency,
+            status,
+            pdfUrl: safeAirwallexDocumentUrl(item.pdf_url ?? item.invoice_pdf_url ?? item.invoice_pdf),
+            hostedUrl: safeAirwallexDocumentUrl(item.hosted_url),
+        });
+    }
+    return invoices.sort((left, right) => right.date.localeCompare(left.date)).slice(0, MAX_INVOICES);
+}
+
+/** Card on file for the customer; the customer id must come from the signed-in user's own billing account. */
+export async function fetchAirwallexCardSummary(customerId: string): Promise<QaapAirwallexCardSummary | undefined> {
+    const id = assertAirwallexId(customerId);
+    const query = new URLSearchParams({ customer_id: id, type: 'card', page_size: '10' });
+    return mapAirwallexCardSummary(await airwallexRequest('GET', `/api/v1/pa/payment_methods?${query}`, undefined));
+}
+
+/** Invoices of the customer; the customer id must come from the signed-in user's own billing account. */
+export async function fetchAirwallexInvoices(customerId: string): Promise<QaapAirwallexInvoiceSummary[]> {
+    const id = assertAirwallexId(customerId);
+    const query = new URLSearchParams({ customer_id: id, page_size: String(MAX_INVOICES) });
+    return mapAirwallexInvoices(await airwallexRequest('GET', `/api/v1/invoices?${query}`, undefined), id);
+}
+
+// ---------------------------------------------------------------------------------------------
 // Webhooks
 // ---------------------------------------------------------------------------------------------
 
