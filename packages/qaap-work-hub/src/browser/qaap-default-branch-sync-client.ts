@@ -1,0 +1,71 @@
+// *****************************************************************************
+// Copyright (C) 2026 Theia contributors and Qaap product fork.
+// SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+// *****************************************************************************
+
+import { injectable } from '@theia/core/shared/inversify';
+import {
+    QAAP_DEFAULT_BRANCH_SYNC_PREFERENCES_PATH,
+    QAAP_DEFAULT_BRANCH_SYNC_PREFERENCE_PATH,
+    QAAP_DEFAULT_BRANCH_SYNC_RUN_PATH,
+    QAAP_DEFAULT_BRANCH_SYNC_STATUS_PATH,
+    type QaapDefaultBranchSyncPreferenceUpdate,
+    type QaapDefaultBranchSyncPreferencesResponse,
+    type QaapDefaultBranchSyncRequest,
+    type QaapDefaultBranchSyncStatus,
+} from '@theia/qaap-shared-core/lib/common/qaap-default-branch-sync';
+
+export type QaapDefaultBranchSyncFetch = (input: string, init?: RequestInit) => Promise<Response>;
+
+/** HTTP client of the "Keep the default branch up to date" API (`/qaap/api/default-branch-sync`). */
+@injectable()
+export class QaapDefaultBranchSyncClient {
+
+    /** Replaced by specs; defaults to the global `fetch` (resolved per call so a late polyfill still works). */
+    fetchImpl: QaapDefaultBranchSyncFetch = (input, init) => fetch(input, init);
+
+    status(cwd: string): Promise<QaapDefaultBranchSyncStatus> {
+        const body: QaapDefaultBranchSyncRequest = { cwd };
+        return this.request<QaapDefaultBranchSyncStatus>(QAAP_DEFAULT_BRANCH_SYNC_STATUS_PATH, 'POST', body);
+    }
+
+    sync(cwd: string): Promise<QaapDefaultBranchSyncStatus> {
+        const body: QaapDefaultBranchSyncRequest = { cwd };
+        return this.request<QaapDefaultBranchSyncStatus>(QAAP_DEFAULT_BRANCH_SYNC_RUN_PATH, 'POST', body);
+    }
+
+    /** Stores auto-sync and/or the 24h snooze for the project of `update.cwd` (server-side, per user). */
+    updatePreference(update: QaapDefaultBranchSyncPreferenceUpdate): Promise<void> {
+        return this.request<void>(QAAP_DEFAULT_BRANCH_SYNC_PREFERENCE_PATH, 'POST', update);
+    }
+
+    listPreferences(): Promise<QaapDefaultBranchSyncPreferencesResponse> {
+        return this.request<QaapDefaultBranchSyncPreferencesResponse>(QAAP_DEFAULT_BRANCH_SYNC_PREFERENCES_PATH, 'GET');
+    }
+
+    protected async request<T>(url: string, method: 'GET' | 'POST', body?: unknown): Promise<T> {
+        const response = await this.fetchImpl(url, {
+            method,
+            credentials: 'include',
+            headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+            body: body === undefined ? undefined : JSON.stringify(body),
+        });
+        if (!response.ok) {
+            let message = `${response.status} ${response.statusText}`.trim();
+            try {
+                const payload = await response.json() as { error?: unknown };
+                if (typeof payload?.error === 'string' && payload.error) {
+                    message = payload.error;
+                }
+            } catch {
+                // Not JSON: keep the status line.
+            }
+            throw new Error(message);
+        }
+        if (response.status === 204) {
+            return undefined as T;
+        }
+        const text = await response.text();
+        return (text ? JSON.parse(text) : undefined) as T;
+    }
+}

@@ -119,6 +119,12 @@
         min-height: 44px;
     }
 
+    /* Keep-the-default-branch-up-to-date notice: Not now / Keep it up to date and the close X keep a 44px touch height. */
+    body .qaap-default-branch-sync-notice-action,
+    body .qaap-default-branch-sync-notice-close {
+        min-height: 44px;
+    }
+
     /* Turn-failure "Retry task" sits at 24px visual height: keep a 44px touch height. The shell
        window rule (0,3,0) sets min-height 24px, so this selector repeats its chain under body. */
     body .theia-mobile-agent-shell-window.theia-mod-turn-failure .theia-mobile-agent-turn-failure-summary-retry {

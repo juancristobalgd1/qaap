@@ -1,0 +1,266 @@
+// *****************************************************************************
+// Copyright (C) 2026 Theia contributors and Qaap product fork.
+// SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+// *****************************************************************************
+
+import { inject, injectable, optional } from '@theia/core/shared/inversify';
+import { Disposable, DisposableCollection } from '@theia/core/lib/common/disposable';
+import { MessageService } from '@theia/core/lib/common/message-service';
+import { nls } from '@theia/core/lib/common/nls';
+import { FrontendApplicationContribution } from '@theia/core/lib/browser/frontend-application-contribution';
+import { FrontendApplicationStateService } from '@theia/core/lib/browser/frontend-application-state';
+import { WorkspaceService } from '@theia/workspace/lib/browser/workspace-service';
+import { QaapProjectBootstrapService } from '@theia/qaap-shared-core/lib/browser/qaap-project-bootstrap-service';
+import {
+    QAAP_DEFAULT_BRANCH_SYNC_INTERVAL_MS,
+    shouldOfferDefaultBranchSyncNotice,
+    type QaapDefaultBranchSyncStatus,
+} from '@theia/qaap-shared-core/lib/common/qaap-default-branch-sync';
+import { QaapDefaultBranchSyncClient } from './qaap-default-branch-sync-client';
+import {
+    showDefaultBranchSyncNotice,
+    type QaapDefaultBranchSyncNoticeController,
+} from './qaap-default-branch-sync-notice';
+
+/** Coalesces the burst of project/workspace events that one project switch fires. */
+const PROJECT_CHANGE_DEBOUNCE_MS = 1_500;
+
+/** What a status result asks the frontend to do. */
+export type QaapDefaultBranchSyncDecision = 'sync' | 'offer' | 'none';
+
+/**
+ * - `sync`: auto-sync is on and the branch is behind and safe to fast-forward.
+ * - `offer`: the user never decided, the branch is behind and the 24h snooze is not running: show the card.
+ * - `none`: everything else. Dirty / diverged / busy under auto-sync are deliberately silent (retried on the next
+ *   tick), so a background sync never nags.
+ */
+export function decideDefaultBranchSyncAction(status: QaapDefaultBranchSyncStatus | undefined, now: number): QaapDefaultBranchSyncDecision {
+    if (!status) {
+        return 'none';
+    }
+    if (status.preference.autoSync === true) {
+        return status.state === 'behind' ? 'sync' : 'none';
+    }
+    return shouldOfferDefaultBranchSyncNotice(status, now) ? 'offer' : 'none';
+}
+
+/**
+ * Keeps the local default branch of the current Work Hub project fast-forwarded.
+ *
+ * On project open/change and every {@link QAAP_DEFAULT_BRANCH_SYNC_INTERVAL_MS} while the page is visible it asks the
+ * backend for the status: with auto-sync on it syncs silently; otherwise it offers the "Keep <branch> up to date?" card
+ * (once per snooze). The backend owns the preference and the snooze, so both follow the user across devices.
+ * Every failure is swallowed: no project, no backend (browser-only) or a rejected cwd just means no card.
+ */
+@injectable()
+export class QaapDefaultBranchSyncContribution implements FrontendApplicationContribution {
+
+    @inject(FrontendApplicationStateService)
+    protected readonly stateService: FrontendApplicationStateService;
+
+    @inject(QaapDefaultBranchSyncClient)
+    protected readonly client: QaapDefaultBranchSyncClient;
+
+    @inject(QaapProjectBootstrapService) @optional()
+    protected readonly bootstrap: QaapProjectBootstrapService | undefined;
+
+    @inject(WorkspaceService) @optional()
+    protected readonly workspace: WorkspaceService | undefined;
+
+    @inject(MessageService) @optional()
+    protected readonly messages: MessageService | undefined;
+
+    protected readonly toDispose = new DisposableCollection();
+    protected notice: QaapDefaultBranchSyncNoticeController | undefined;
+    /** Project the card on screen belongs to. */
+    protected noticeCwd: string | undefined;
+    /** Projects whose card was dismissed in this page (covers a failed snooze request). */
+    protected readonly dismissedCwds = new Set<string>();
+    protected checking = false;
+    protected lastCheckAt = 0;
+    protected changeTimer: number | undefined;
+    protected disposed = false;
+
+    onStart(): void {
+        void this.stateService.reachedState('ready').then(() => {
+            if (this.disposed) {
+                return;
+            }
+            this.start();
+        });
+    }
+
+    onStop(): void {
+        this.disposed = true;
+        this.toDispose.dispose();
+        this.hideNotice();
+    }
+
+    protected start(): void {
+        const scheduleCheck = (): void => this.scheduleProjectCheck();
+        if (this.bootstrap) {
+            this.toDispose.push(this.bootstrap.onDidChangeHubProjectRoot(scheduleCheck));
+        }
+        if (this.workspace) {
+            this.toDispose.push(this.workspace.onWorkspaceChanged(scheduleCheck));
+        }
+        const interval = window.setInterval(() => {
+            if (window.document.visibilityState === 'visible') {
+                void this.check();
+            }
+        }, QAAP_DEFAULT_BRANCH_SYNC_INTERVAL_MS);
+        this.toDispose.push(Disposable.create(() => window.clearInterval(interval)));
+        const onVisible = (): void => {
+            if (window.document.visibilityState === 'visible' && Date.now() - this.lastCheckAt >= QAAP_DEFAULT_BRANCH_SYNC_INTERVAL_MS) {
+                void this.check();
+            }
+        };
+        window.document.addEventListener('visibilitychange', onVisible);
+        this.toDispose.push(Disposable.create(() => window.document.removeEventListener('visibilitychange', onVisible)));
+        this.toDispose.push(Disposable.create(() => {
+            if (this.changeTimer !== undefined) {
+                window.clearTimeout(this.changeTimer);
+                this.changeTimer = undefined;
+            }
+        }));
+        void this.check();
+    }
+
+    protected scheduleProjectCheck(): void {
+        if (this.disposed) {
+            return;
+        }
+        if (this.changeTimer !== undefined) {
+            window.clearTimeout(this.changeTimer);
+        }
+        this.changeTimer = window.setTimeout(() => {
+            this.changeTimer = undefined;
+            void this.check();
+        }, PROJECT_CHANGE_DEBOUNCE_MS);
+    }
+
+    /**
+     * The project the Work Hub shows: the root it pinned (`hubPinnedWorkspaceRoot`, set when a project card is
+     * opened, task worktrees included: the backend resolves those to the source repository), else the bootstrap
+     * service's active root, else the first root of the open workspace. `undefined` while no project is open.
+     */
+    protected resolveProjectCwd(): string | undefined {
+        const root = this.bootstrap?.hubPinnedWorkspaceRoot
+            ?? this.bootstrap?.activeWorkspaceRoot
+            ?? this.workspace?.tryGetRoots()[0]?.resource;
+        return root?.path.toString() || undefined;
+    }
+
+    /** One status round for the current project; never throws. */
+    async check(): Promise<void> {
+        if (this.disposed || this.checking) {
+            return;
+        }
+        const cwd = this.resolveProjectCwd();
+        if (this.noticeCwd !== undefined && this.noticeCwd !== cwd) {
+            this.hideNotice();
+        }
+        if (!cwd || this.dismissedCwds.has(cwd) || this.noticeCwd === cwd) {
+            return;
+        }
+        this.checking = true;
+        this.lastCheckAt = Date.now();
+        try {
+            const status = await this.client.status(cwd);
+            // The project may have changed while the request ran.
+            if (this.disposed || this.resolveProjectCwd() !== cwd) {
+                return;
+            }
+            const decision = decideDefaultBranchSyncAction(status, Date.now());
+            if (decision === 'sync') {
+                await this.client.sync(cwd);
+            } else if (decision === 'offer') {
+                this.offer(cwd, status);
+            }
+        } catch (error) {
+            console.debug('[qaap] default-branch sync check skipped', error);
+        } finally {
+            this.checking = false;
+        }
+    }
+
+    protected offer(cwd: string, status: QaapDefaultBranchSyncStatus): void {
+        const branch = status.defaultBranch ?? '';
+        if (!branch) {
+            return;
+        }
+        this.hideNotice();
+        this.noticeCwd = cwd;
+        this.notice = showDefaultBranchSyncNotice(
+            { branch, behind: status.behind },
+            {
+                onAccept: () => void this.accept(cwd, branch),
+                onDismiss: () => this.dismiss(cwd),
+            },
+        );
+    }
+
+    /** "Not now", the close button and Escape: hide now, snooze for 24h server-side (shared across devices). */
+    protected dismiss(cwd: string): void {
+        this.dismissedCwds.add(cwd);
+        this.hideNotice();
+        this.client.updatePreference({ cwd, snooze: true }).catch(error => console.debug('[qaap] default-branch snooze failed', error));
+    }
+
+    /** "Keep it up to date": remember the choice, sync now, then report in one line. */
+    protected async accept(cwd: string, branch: string): Promise<void> {
+        const notice = this.notice;
+        notice?.setBusy(true);
+        try {
+            await this.client.updatePreference({ cwd, autoSync: true });
+            const result = await this.client.sync(cwd);
+            this.hideNotice();
+            this.report(branch, result);
+        } catch (error) {
+            notice?.setBusy(false);
+            const reason = error instanceof Error ? error.message : String(error);
+            this.messages?.warn(nls.localize(
+                'theia/qaap-work-hub/defaultBranchSync/failed', 'Could not update local {0}: {1}', branch, reason));
+        }
+    }
+
+    protected report(branch: string, result: QaapDefaultBranchSyncStatus): void {
+        const messages = this.messages;
+        if (!messages) {
+            return;
+        }
+        if (result.synced) {
+            const commits = result.syncedCommits ?? 0;
+            messages.info(commits === 1
+                ? nls.localize('theia/qaap-work-hub/defaultBranchSync/syncedOne', 'Updated local {0} ({1} commit).', branch, commits)
+                : nls.localize('theia/qaap-work-hub/defaultBranchSync/syncedMany', 'Updated local {0} ({1} commits).', branch, commits));
+            return;
+        }
+        switch (result.state) {
+            case 'up-to-date':
+                messages.info(nls.localize('theia/qaap-work-hub/defaultBranchSync/upToDate', 'Local {0} is already up to date.', branch));
+                break;
+            case 'dirty':
+                messages.warn(nls.localize('theia/qaap-work-hub/defaultBranchSync/dirty',
+                    'Local {0} has uncommitted changes, so it was not updated. It stays on automatic sync.', branch));
+                break;
+            case 'diverged':
+                messages.warn(nls.localize('theia/qaap-work-hub/defaultBranchSync/diverged',
+                    'Local {0} has commits that are not on origin, so it was not updated.', branch));
+                break;
+            case 'busy':
+                messages.info(nls.localize('theia/qaap-work-hub/defaultBranchSync/busy',
+                    'An agent is working on {0}. It will be updated later.', branch));
+                break;
+            default:
+                messages.warn(nls.localize('theia/qaap-work-hub/defaultBranchSync/notUpdated',
+                    'Could not update local {0} right now.', branch));
+        }
+    }
+
+    protected hideNotice(): void {
+        this.notice?.dispose();
+        this.notice = undefined;
+        this.noticeCwd = undefined;
+    }
+}

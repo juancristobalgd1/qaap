@@ -48,6 +48,8 @@ import '../../src/browser/style/qaap-work-hub-automations.css';
 import '../../src/browser/style/qaap-work-hub-issues.css';
 import '../../src/browser/style/qaap-user-mcp.css';
 import '../../src/browser/style/qaap-env-vars.css';
+import '../../src/browser/style/qaap-default-branch-sync-notice.css';
+import '../../src/browser/style/qaap-default-branch-sync-settings.css';
 import '../../src/browser/style/qaap-projects-settings.css';
 import '../../src/browser/style/qaap-cloud-handoff.css';
 import '@theia/qaap-transcript/src/browser/style/qaap-transcript-lobehub.css';
@@ -103,6 +105,8 @@ import { QaapWorkHubDialogScrollFadesContribution } from './qaap-work-hub-dialog
 import { QaapWindowTitleProjectContribution } from './qaap-window-title-project-contribution';
 import { QaapWorkHubBootReplicaContribution } from './qaap-work-hub-boot-replica-contribution';
 import { QaapWorkHubKeybindingsPanel } from './qaap-work-hub-keybindings-panel';
+import { QaapDefaultBranchSyncClient } from './qaap-default-branch-sync-client';
+import { QaapDefaultBranchSyncContribution } from './qaap-default-branch-sync-contribution';
 import { QaapAgentCliUpdateContribution } from '@theia/qaap-agents-ui/lib/browser/qaap-agent-cli-update-contribution';
 import { QaapAgentCliUpdateTracker } from '@theia/qaap-agents-ui/lib/browser/qaap-agent-cli-update-tracker';
 import { QaapAgentCliUpdateStatusChip } from '@theia/qaap-agents-ui/lib/browser/qaap-agent-cli-update-status-chip';
@@ -305,6 +309,9 @@ export default new ContainerModule((bind, _unbind, isBound, rebind, _unbindAsync
     // The login gate repaints the phone Work Hub exactly from this record on the next load.
     bind(QaapWorkHubBootReplicaContribution).toSelf().inSingletonScope();
     bind(FrontendApplicationContribution).toService(QaapWorkHubBootReplicaContribution);
+    bind(QaapDefaultBranchSyncClient).toSelf().inSingletonScope();
+    bind(QaapDefaultBranchSyncContribution).toSelf().inSingletonScope();
+    bind(FrontendApplicationContribution).toService(QaapDefaultBranchSyncContribution);
     bind(QaapAgentCliUpdateContribution).toSelf().inSingletonScope();
     bind(FrontendApplicationContribution).toService(QaapAgentCliUpdateContribution);
     // One-time import of the old `ai-features.mcp.mcpServers` entries into the user MCP gateway's registry.
