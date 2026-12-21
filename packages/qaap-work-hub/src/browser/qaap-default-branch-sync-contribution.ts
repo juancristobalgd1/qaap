@@ -13,6 +13,7 @@ import { WorkspaceService } from '@theia/workspace/lib/browser/workspace-service
 import { QaapProjectBootstrapService } from '@theia/qaap-shared-core/lib/browser/qaap-project-bootstrap-service';
 import {
     QAAP_DEFAULT_BRANCH_SYNC_INTERVAL_MS,
+    QAAP_DEFAULT_BRANCH_SYNC_SNOOZE_MS,
     effectiveDefaultBranchAutoSync,
     shouldOfferDefaultBranchSyncNotice,
     type QaapDefaultBranchSyncStatus,
@@ -79,9 +80,14 @@ export class QaapDefaultBranchSyncContribution implements FrontendApplicationCon
     protected notice: QaapDefaultBranchSyncNoticeController | undefined;
     /** Project the card on screen belongs to. */
     protected noticeCwd: string | undefined;
-    /** Projects whose card was dismissed in this page (covers a failed snooze request). */
-    protected readonly dismissedCwds = new Set<string>();
+    /**
+     * Projects whose card was dismissed in this page, with the time (covers a failed snooze request). It only keeps the
+     * card from reappearing for the snooze window; status checks and automatic syncs are never skipped because of it.
+     */
+    protected readonly dismissedCwds = new Map<string, number>();
     protected checking = false;
+    /** The accepted card is saving the choice and syncing: checks wait. */
+    protected accepting = false;
     protected lastCheckAt = 0;
     protected changeTimer: number | undefined;
     protected disposed = false;
@@ -112,6 +118,7 @@ export class QaapDefaultBranchSyncContribution implements FrontendApplicationCon
         if (this.workspace) {
             this.toDispose.push(this.workspace.onWorkspaceChanged(scheduleCheck));
         }
+        this.toDispose.push(this.client.onDidChangePreferences?.(scheduleCheck) ?? Disposable.NULL);
         const interval = window.setInterval(() => {
             if (window.document.visibilityState === 'visible') {
                 void this.check();
@@ -166,14 +173,14 @@ export class QaapDefaultBranchSyncContribution implements FrontendApplicationCon
 
     /** One status round for the current project; never throws. */
     async check(): Promise<void> {
-        if (this.disposed || this.checking) {
+        if (this.disposed || this.checking || this.accepting) {
             return;
         }
         const cwd = this.resolveProjectCwd();
         if (this.noticeCwd !== undefined && this.noticeCwd !== cwd) {
             this.hideNotice();
         }
-        if (!cwd || this.dismissedCwds.has(cwd) || this.noticeCwd === cwd) {
+        if (!cwd) {
             return;
         }
         this.checking = true;
@@ -184,10 +191,14 @@ export class QaapDefaultBranchSyncContribution implements FrontendApplicationCon
             if (this.disposed || this.resolveProjectCwd() !== cwd) {
                 return;
             }
-            const decision = decideDefaultBranchSyncAction(status, Date.now());
+            const decision = decideDefaultBranchSyncAction(status, this.now());
+            if (decision !== 'offer' && this.noticeCwd === cwd) {
+                // Settings turned auto-sync on (or the branch caught up) while the card was open.
+                this.hideNotice();
+            }
             if (decision === 'sync') {
                 await this.client.sync(cwd);
-            } else if (decision === 'offer') {
+            } else if (decision === 'offer' && this.noticeCwd !== cwd && !this.isDismissed(cwd)) {
                 this.offer(cwd, status);
             }
         } catch (error) {
@@ -195,6 +206,23 @@ export class QaapDefaultBranchSyncContribution implements FrontendApplicationCon
         } finally {
             this.checking = false;
         }
+    }
+
+    protected now(): number {
+        return Date.now();
+    }
+
+    /** Dismissed in this page less than one snooze window ago. */
+    protected isDismissed(cwd: string): boolean {
+        const at = this.dismissedCwds.get(cwd);
+        if (at === undefined) {
+            return false;
+        }
+        if (this.now() - at < QAAP_DEFAULT_BRANCH_SYNC_SNOOZE_MS) {
+            return true;
+        }
+        this.dismissedCwds.delete(cwd);
+        return false;
     }
 
     protected offer(cwd: string, status: QaapDefaultBranchSyncStatus): void {
@@ -215,7 +243,7 @@ export class QaapDefaultBranchSyncContribution implements FrontendApplicationCon
 
     /** "Not now", the close button and Escape: hide now, snooze for 24h server-side (shared across devices). */
     protected dismiss(cwd: string): void {
-        this.dismissedCwds.add(cwd);
+        this.dismissedCwds.set(cwd, this.now());
         this.hideNotice();
         this.client.updatePreference({ cwd, snooze: true }).catch(error => console.debug('[qaap] default-branch snooze failed', error));
     }
@@ -224,13 +252,16 @@ export class QaapDefaultBranchSyncContribution implements FrontendApplicationCon
     protected async accept(cwd: string, branch: string): Promise<void> {
         const notice = this.notice;
         notice?.setBusy(true);
+        this.accepting = true;
         try {
             await this.client.updatePreference({ cwd, autoSync: true });
             const result = await this.client.sync(cwd);
+            this.accepting = false;
             this.hideNotice();
             this.report(branch, result);
         } catch (error) {
             notice?.setBusy(false);
+            this.accepting = false;
             const reason = error instanceof Error ? error.message : String(error);
             this.messages?.warn(nls.localize(
                 'theia/qaap-work-hub/defaultBranchSync/failed', 'Could not update local {0}: {1}', branch, reason));

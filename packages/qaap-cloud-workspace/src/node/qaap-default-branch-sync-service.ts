@@ -23,6 +23,7 @@ import {
     decideDefaultBranchSyncState,
     findWorktreeForBranch,
     parseWorktreeListPorcelain,
+    translateWorkerWorktreeEntries,
     type QaapWorktreeListEntry,
 } from './qaap-default-branch-sync-decision';
 import { QaapDefaultBranchSyncPreferenceStore } from './qaap-default-branch-sync-preference-store';
@@ -123,11 +124,11 @@ export class QaapDefaultBranchSyncService extends QaapConversationWorktreeServic
         const resolved = path.resolve(cwd ?? '');
         let entries: QaapWorktreeListEntry[];
         try {
-            entries = parseWorktreeListPorcelain(await this.git(resolved, ['worktree', 'list', '--porcelain'], true));
+            entries = await this.listWorktrees(resolved);
         } catch {
             return undefined;
         }
-        const mainCwd = entries[0]?.path ? path.resolve(entries[0].path) : undefined;
+        const mainCwd = entries[0]?.path && !entries[0].foreign ? path.resolve(entries[0].path) : undefined;
         if (!mainCwd) {
             return undefined;
         }
@@ -137,6 +138,15 @@ export class QaapDefaultBranchSyncService extends QaapConversationWorktreeServic
         }
         const normalized = this.pathKey(mainCwd);
         return { mainCwd, key: `path:${normalized}`, label: path.basename(mainCwd) || mainCwd, entries };
+    }
+
+    /**
+     * `git worktree list` with backend paths: under Docker tenant isolation git runs in the worker, where the tenant
+     * repos root is `/workspace`, so the printed paths are mapped back through the orchestrator's mounts.
+     */
+    protected async listWorktrees(cwd: string): Promise<QaapWorktreeListEntry[]> {
+        const output = await this.git(cwd, ['worktree', 'list', '--porcelain'], true);
+        return translateWorkerWorktreeEntries(parseWorktreeListPorcelain(output), this.tenantSpawn.resolveTenantWorkerMountPairs?.(cwd));
     }
 
     protected async inspect(cwd: string, login: string | undefined, token: string | undefined, forceFetch: boolean): Promise<Inspection> {
@@ -172,13 +182,15 @@ export class QaapDefaultBranchSyncService extends QaapConversationWorktreeServic
             }
         }
         const checkedOut = findWorktreeForBranch(entries, localRef);
+        const foreign = checkedOut?.foreign === true;
         const checkedOutIn = checkedOut?.path;
-        const dirty = checkedOutIn ? await this.isDirty(checkedOutIn) : false;
-        const busy = checkedOutIn ? this.isBusy(checkedOutIn, entries) : false;
+        // A checkout we cannot map to a backend path is never inspected or touched: report it as busy.
+        const dirty = checkedOutIn && !foreign ? await this.isDirty(checkedOutIn) : false;
+        const busy = checkedOutIn ? foreign || this.isBusy(checkedOutIn, entries) : false;
         const state = decideDefaultBranchSyncState({
             hasRemote: true, defaultBranch, localExists, remoteRefExists, behind, ahead, checkedOutIn, dirty, busy, fetchFailed: !fetchOk,
         });
-        return { status: { state, defaultBranch, behind, ahead, ...(checkedOutIn ? { checkedOutIn } : {}) }, mainCwd, remote, entries };
+        return { status: { state, defaultBranch, behind, ahead, ...(checkedOutIn && !foreign ? { checkedOutIn } : {}) }, mainCwd, remote, entries };
     }
 
     /** `refs/remotes/<remote>/HEAD`, else `<remote>/main`, else `<remote>/master` (short name), from local refs only. */
@@ -314,8 +326,7 @@ export class QaapDefaultBranchSyncService extends QaapConversationWorktreeServic
             return false;
         }
         // Moving the ref under a checkout would leave its index and files behind HEAD: re-check right before.
-        const nowCheckedOut = findWorktreeForBranch(
-            parseWorktreeListPorcelain(await this.git(mainCwd, ['worktree', 'list', '--porcelain'], true)), localRef);
+        const nowCheckedOut = findWorktreeForBranch(await this.listWorktrees(mainCwd), localRef);
         if (nowCheckedOut) {
             return false;
         }

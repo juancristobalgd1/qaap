@@ -201,4 +201,41 @@ describe('QaapDefaultBranchSyncService', function (): void {
         fs.mkdirSync(plain);
         expect((await buildService().status(plain, 'u')).state).to.equal('unavailable');
     });
+
+    describe('under Docker tenant isolation (git prints worker paths)', () => {
+        const buildContainerService = (): QaapDefaultBranchSyncService => {
+            const service = buildService() as unknown as { tenantSpawn: Record<string, unknown>; git: (cwd: string, args: string[], neutral?: boolean) => Promise<string> };
+            const realGit = service.git.bind(service);
+            service.tenantSpawn.resolveTenantWorkerMountPairs = () => [{ root: scratch, mount: '/workspace' }];
+            // The worker sees the tenant repos root (here `scratch`) as `/workspace`.
+            service.git = async (cwd, args, neutral) => {
+                const out = await realGit(cwd, args, neutral);
+                return args[0] === 'worktree' ? out.split(scratch).join('/workspace') : out;
+            };
+            return service as unknown as QaapDefaultBranchSyncService;
+        };
+
+        it('translates mainCwd and checkedOutIn back to backend paths and still sees the remote', async () => {
+            pushUpstream(1);
+            const status = await buildContainerService().status(clone, 'u');
+            expect(status.state).to.equal('behind');
+            expect(norm(status.checkedOutIn)).to.equal(norm(clone));
+        });
+
+        it('fast-forwards the checkout through the translated path', async () => {
+            pushUpstream(2);
+            const result = await buildContainerService().sync(clone, 'u');
+            expect(result).to.include({ synced: true, state: 'up-to-date' });
+        });
+
+        it('never touches a default-branch checkout it cannot map', async () => {
+            pushUpstream(1);
+            const service = buildContainerService() as unknown as { tenantSpawn: Record<string, unknown> };
+            service.tenantSpawn.resolveTenantWorkerMountPairs = () => [{ root: scratch, mount: '/nowhere' }];
+            const before = git(clone, 'rev-parse', 'master');
+            const result = await (service as unknown as QaapDefaultBranchSyncService).sync(clone, 'u');
+            expect(result.state).to.equal('unavailable');
+            expect(git(clone, 'rev-parse', 'master')).to.equal(before);
+        });
+    });
 });

@@ -37,6 +37,34 @@ export interface QaapWorktreeListEntry {
     /** Full ref the worktree has checked out (`refs/heads/master`); absent when detached or bare. */
     readonly branchRef?: string;
     readonly bare?: boolean;
+    /** The path lies outside every tenant mount: its backend path is unknown, so it is never touched. */
+    readonly foreign?: boolean;
+}
+
+/**
+ * Maps the paths git printed inside a tenant worker (`/workspace/...`) back to backend paths, the inverse of
+ * `QaapDockerOrchestrator.toContainerPath`. `pairs` are host root → worker mount; the longest mount wins (the
+ * worktrees/parallel mounts nest under `/workspace`). A path under no mount keeps its worker path and is marked
+ * `foreign`. Without pairs (git ran on the host) the entries are returned unchanged.
+ */
+export function translateWorkerWorktreeEntries(entries: readonly QaapWorktreeListEntry[],
+    pairs: ReadonlyArray<{ root: string; mount: string }> | undefined): QaapWorktreeListEntry[] {
+    if (!pairs || pairs.length === 0) {
+        return [...entries];
+    }
+    const ordered = [...pairs].sort((a, b) => b.mount.length - a.mount.length);
+    return entries.map(entry => {
+        const normalized = entry.path.replace(/\\/g, '/').replace(/\/$/, '');
+        for (const pair of ordered) {
+            if (normalized === pair.mount) {
+                return { ...entry, path: pair.root };
+            }
+            if (normalized.startsWith(`${pair.mount}/`)) {
+                return { ...entry, path: `${pair.root}/${normalized.slice(pair.mount.length + 1)}` };
+            }
+        }
+        return { ...entry, foreign: true };
+    });
 }
 
 /**

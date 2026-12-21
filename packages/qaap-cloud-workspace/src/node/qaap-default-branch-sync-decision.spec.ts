@@ -8,6 +8,7 @@ import {
     decideDefaultBranchSyncState,
     findWorktreeForBranch,
     parseWorktreeListPorcelain,
+    translateWorkerWorktreeEntries,
     type QaapDefaultBranchSyncDecisionInput,
 } from './qaap-default-branch-sync-decision';
 
@@ -71,5 +72,29 @@ describe('parseWorktreeListPorcelain', () => {
     });
     it('marks bare repositories', () => {
         expect(parseWorktreeListPorcelain('worktree /bare.git\nbare\n')).to.deep.equal([{ path: '/bare.git', bare: true }]);
+    });
+});
+
+describe('translateWorkerWorktreeEntries', () => {
+    const pairs = [
+        { root: '/srv/repos/users/ana', mount: '/workspace' },
+        { root: '/srv/worktrees/ana', mount: '/workspace/.qaap-worktrees' },
+    ];
+    it('maps worker paths back to backend paths, longest mount first', () => {
+        const entries = translateWorkerWorktreeEntries([
+            { path: '/workspace/acme/app', branchRef: 'refs/heads/master' },
+            { path: '/workspace/.qaap-worktrees/t1', branchRef: 'refs/heads/task' },
+            { path: '/workspace', bare: true },
+        ], pairs);
+        expect(entries.map(e => e.path)).to.deep.equal(['/srv/repos/users/ana/acme/app', '/srv/worktrees/ana/t1', '/srv/repos/users/ana']);
+        expect(entries.some(e => e.foreign)).to.equal(false);
+    });
+    it('marks paths outside every mount as foreign and leaves them unmapped', () => {
+        const [entry] = translateWorkerWorktreeEntries([{ path: '/workspace-evil/x' }], pairs);
+        expect(entry).to.deep.equal({ path: '/workspace-evil/x', foreign: true });
+    });
+    it('is the identity without mounts (git ran on the host)', () => {
+        const input = [{ path: '/repo' }];
+        expect(translateWorkerWorktreeEntries(input, undefined)).to.deep.equal(input);
     });
 });

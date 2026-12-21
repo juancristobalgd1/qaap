@@ -72,6 +72,10 @@ describe('QaapDefaultBranchSyncContribution', () => {
 
     class TestContribution extends QaapDefaultBranchSyncContribution {
         cwd: string | undefined = '/work/repo';
+        clock = NOW;
+        protected override now(): number {
+            return this.clock;
+        }
         protected override resolveProjectCwd(): string | undefined {
             return this.cwd;
         }
@@ -81,6 +85,7 @@ describe('QaapDefaultBranchSyncContribution', () => {
         contribution: TestContribution;
         calls: string[];
         preferences: QaapDefaultBranchSyncPreferenceUpdate[];
+        setCurrent(next: QaapDefaultBranchSyncStatus): void;
     }
 
     function createHarness(current: QaapDefaultBranchSyncStatus, synced?: QaapDefaultBranchSyncStatus): Harness {
@@ -93,7 +98,7 @@ describe('QaapDefaultBranchSyncContribution', () => {
         } as unknown as QaapDefaultBranchSyncClient;
         const contribution = new TestContribution();
         Object.assign(contribution, { client });
-        return { contribution, calls, preferences };
+        return { contribution, calls, preferences, setCurrent: next => { current = next; } };
     }
 
     afterEach(() => {
@@ -136,14 +141,44 @@ describe('QaapDefaultBranchSyncContribution', () => {
         expect(document.querySelector('.qaap-default-branch-sync-notice')).to.equal(null);
     });
 
-    it('snoozes on Not now and does not offer the project again in this page', async () => {
+    it('snoozes on Not now and does not offer the card again in this page', async () => {
         const { contribution, calls, preferences } = createHarness(status());
         await contribution.check();
         (document.querySelector('.qaap-mod-later') as HTMLButtonElement).click();
         expect(document.querySelector('.qaap-default-branch-sync-notice')).to.equal(null);
         expect(preferences).to.deep.equal([{ cwd: '/work/repo', snooze: true }]);
         await contribution.check();
-        expect(calls).to.deep.equal(['status /work/repo']);
+        expect(calls).to.deep.equal(['status /work/repo', 'status /work/repo']);
+        expect(document.querySelector('.qaap-default-branch-sync-notice')).to.equal(null);
+    });
+
+    it('keeps checking after Not now and syncs once auto-sync is on', async () => {
+        const { contribution, calls, setCurrent } = createHarness(status());
+        await contribution.check();
+        (document.querySelector('.qaap-mod-later') as HTMLButtonElement).click();
+        setCurrent(status({ preference: { autoSync: true } }));
+        await contribution.check();
+        expect(calls).to.deep.equal(['status /work/repo', 'status /work/repo', 'sync /work/repo']);
+    });
+
+    it('offers the card again once the dismissal window has passed', async () => {
+        const { contribution } = createHarness(status());
+        await contribution.check();
+        (document.querySelector('.qaap-mod-later') as HTMLButtonElement).click();
+        contribution.clock += 24 * 60 * 60 * 1000 + 1;
+        await contribution.check();
+        expect(document.querySelector('.qaap-default-branch-sync-notice')).to.not.equal(null);
+        contribution.onStop();
+    });
+
+    it('closes the open card and syncs when auto-sync gets turned on elsewhere', async () => {
+        const { contribution, calls, setCurrent } = createHarness(status());
+        await contribution.check();
+        expect(document.querySelector('.qaap-default-branch-sync-notice')).to.not.equal(null);
+        setCurrent(status({ autoSyncAll: true }));
+        await contribution.check();
+        expect(document.querySelector('.qaap-default-branch-sync-notice')).to.equal(null);
+        expect(calls).to.deep.equal(['status /work/repo', 'status /work/repo', 'sync /work/repo']);
     });
 
     it('turns auto-sync on and syncs when the card is accepted', async () => {

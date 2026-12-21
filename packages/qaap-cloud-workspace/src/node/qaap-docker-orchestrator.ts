@@ -3131,6 +3131,11 @@ export class QaapDockerOrchestrator {
             `${prefix}${pairs.find(pair => pair.root === hostRoot)!.mount}`));
     }
 
+    /** Host root → worker mount pairs of the tenant owning `tenantRootHostPath`; the inverse of {@link toContainerPath}. */
+    tenantWorkerMountPairs(tenantRootHostPath: string): Array<{ root: string; mount: string }> {
+        return this.tenantHostMountPairs(tenantRootHostPath);
+    }
+
     /** Host root → worker mount pairs for the tenant owning `tenantRootHostPath` (POSIX separators). */
     protected tenantHostMountPairs(tenantRootHostPath: string): Array<{ root: string; mount: string }> {
         const clean = (value: string): string => value.replace(/\\/g, '/').replace(/\/$/, '');

@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { injectable } from '@theia/core/shared/inversify';
+import { Emitter, type Event } from '@theia/core/lib/common/event';
 import {
     QAAP_DEFAULT_BRANCH_SYNC_GLOBAL_PATH,
     QAAP_DEFAULT_BRANCH_SYNC_PREFERENCES_PATH,
@@ -17,6 +18,9 @@ import {
     type QaapDefaultBranchSyncStatus,
 } from '@theia/qaap-shared-core/lib/common/qaap-default-branch-sync';
 
+/** Shared by every client instance (Settings builds its own), so the Work Hub contribution hears Settings changes. */
+const preferencesChangedEmitter = new Emitter<void>();
+
 export type QaapDefaultBranchSyncFetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 /** HTTP client of the "Keep the default branch up to date" API (`/qaap/api/default-branch-sync`). */
@@ -25,6 +29,9 @@ export class QaapDefaultBranchSyncClient {
 
     /** Replaced by specs; defaults to the global `fetch` (resolved per call so a late polyfill still works). */
     fetchImpl: QaapDefaultBranchSyncFetch = (input, init) => fetch(input, init);
+
+    /** Fires after any client stored a project preference, snooze or the global switch. */
+    readonly onDidChangePreferences: Event<void> = preferencesChangedEmitter.event;
 
     status(cwd: string): Promise<QaapDefaultBranchSyncStatus> {
         const body: QaapDefaultBranchSyncRequest = { cwd };
@@ -38,13 +45,13 @@ export class QaapDefaultBranchSyncClient {
 
     /** Stores auto-sync and/or the 24h snooze for the project of `update.cwd` (server-side, per user). */
     updatePreference(update: QaapDefaultBranchSyncPreferenceUpdate): Promise<void> {
-        return this.request<void>(QAAP_DEFAULT_BRANCH_SYNC_PREFERENCE_PATH, 'POST', update);
+        return this.request<void>(QAAP_DEFAULT_BRANCH_SYNC_PREFERENCE_PATH, 'POST', update).then(() => preferencesChangedEmitter.fire());
     }
 
     /** Stores the per-user "Keep all projects up to date" switch. */
     updateGlobal(autoSyncAll: boolean): Promise<void> {
         const body: QaapDefaultBranchSyncGlobalUpdate = { autoSyncAll };
-        return this.request<void>(QAAP_DEFAULT_BRANCH_SYNC_GLOBAL_PATH, 'POST', body);
+        return this.request<void>(QAAP_DEFAULT_BRANCH_SYNC_GLOBAL_PATH, 'POST', body).then(() => preferencesChangedEmitter.fire());
     }
 
     listPreferences(): Promise<QaapDefaultBranchSyncPreferencesResponse> {
