@@ -6,6 +6,7 @@ import { matchesMobileNarrowViewport } from '@theia/core/lib/browser/shell/mobil
 // *****************************************************************************
 
 import { nls } from '@theia/core/lib/common/nls';
+import { resolveLiveStickyComposerAnchor } from '@theia/qaap-transcript/lib/browser/qaap-sticky-composer-popover';
 import { ChatAgentService } from '@theia/ai-chat/lib/common/chat-agent-service';
 import type {
     QaapAgentConversationSummaryDTO,
@@ -450,12 +451,14 @@ export class MobileProjectsTranscriptComposerUi {
     openTranscriptComposerAgentSheet(
         project: MobileProjectEntry,
         summary: QaapAgentConversationSummaryDTO,
-        anchor?: HTMLElement,
+        openerAnchor?: HTMLElement,
         options?: { readonly onSelectionApplied?: () => void },
     ): void {
         if (summary.source === 'theia-chat') {
             return;
         }
+        // Openers without a pill at hand still open the popover over the visible composer, never a bottom sheet.
+        const anchor = resolveLiveStickyComposerAnchor(openerAnchor) ?? openerAnchor;
         const usePopover = this.host.stickyComposerSheetsUi.shouldUseAgentPickerPopover(anchor);
         if (usePopover
             && this.host.stickyComposerSheetsUi.isAgentPickerPopoverAnchoredTo(anchor)

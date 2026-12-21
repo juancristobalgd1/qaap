@@ -5,7 +5,7 @@
  ********************************************************************************/
 
 /*-----------------------------------------------------------------------------
-| Chat scroll-to-bottom — glass FAB with chevron-down (mobile transcript + IDE).
+| Chat scroll-to-bottom — glass square button with chevron-down (mobile transcript + IDE).
 |-----------------------------------------------------------------------------*/
 
 .theia-mod-transcript-scroll-to-bottom-mount {
@@ -29,7 +29,7 @@
  * Sticky composer is a flex sibling below the mount, so do not add --theia-mobile-projects-fab-lift
  * (full composer height) — that floats the FAB mid-transcript.
  * Lift by the composer lip overlap (--theia-mobile-transcript-composer-scroll-gap, −28/−34px)
- * so the 40px circle clears the overlapping chrome instead of sitting under it.
+ * so the 44px square clears the overlapping chrome instead of sitting under it.
  */
 .theia-mobile-agent-transcript-scroll-to-bottom {
   position: absolute;
@@ -47,7 +47,7 @@
   height: 44px;
   padding: 0;
   margin: 0;
-  border-radius: 50%;
+  border-radius: var(--qaap-scroll-to-bottom-radius, 10px);
   border: 1px solid var(--theia-widget-border, var(--theia-panel-border, transparent));
   background: color-mix(in srgb, var(--theia-editorWidget-background, var(--theia-editor-background)) 92%, transparent);
   color: var(--theia-foreground);
@@ -122,11 +122,11 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   padding: 0;
   margin: 0;
-  border-radius: 50%;
+  border-radius: var(--qaap-scroll-to-bottom-radius, 10px);
   border: 1px solid var(--theia-widget-border, var(--theia-panel-border, transparent));
   background: color-mix(in srgb, var(--theia-editorWidget-background, var(--theia-editor-background)) 92%, transparent);
   color: var(--theia-foreground);
@@ -178,26 +178,38 @@
 }
 
 /*
- * Composer-docked scroll-to-bottom: park the control in the right gutter, just above the
- * Changes / Run app row, instead of centred over the reply text column.
+ * Every host (mobile transcript sheet, Work Hub inline transcript, IDE chat) keeps the control centred on the
+ * transcript column, as one square with softly rounded corners. It sits above the Changes / View Preview chips row
+ * (the lift above), so the centred position never covers a chip.
  */
-.theia-mobile-agent-transcript-root .theia-mobile-agent-transcript-scroll-to-bottom,
-.theia-mobile-agents-hub-inline-transcript .theia-mobile-agent-transcript-scroll-to-bottom {
-  left: auto;
-  right: 12px;
-  transform: none;
+
+/* New-message count: a corner badge, so it stays legible and is never clipped by the square. */
+.theia-mobile-agent-transcript-scroll-to-bottom {
+  overflow: visible;
 }
 
-.theia-mobile-agent-transcript-root .theia-mobile-agent-transcript-scroll-to-bottom:hover,
-.theia-mobile-agent-transcript-root .theia-mobile-agent-transcript-scroll-to-bottom:focus-visible,
-.theia-mobile-agents-hub-inline-transcript .theia-mobile-agent-transcript-scroll-to-bottom:hover,
-.theia-mobile-agents-hub-inline-transcript .theia-mobile-agent-transcript-scroll-to-bottom:focus-visible {
-  transform: translateY(-1px);
+.theia-mobile-agent-transcript-scroll-badge {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: var(--theia-button-background, var(--theia-focusBorder));
+  color: var(--theia-button-foreground, #fff);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  pointer-events: none;
 }
 
-.theia-mobile-agent-transcript-root .theia-mobile-agent-transcript-scroll-to-bottom:active,
-.theia-mobile-agents-hub-inline-transcript .theia-mobile-agent-transcript-scroll-to-bottom:active {
-  transform: scale(0.96);
+.theia-mobile-agent-transcript-scroll-badge[hidden] {
+  display: none;
 }
 
 /* Classic IDE chat panel — no composer lift token; beat upstream flat button styles. */
@@ -208,7 +220,7 @@
   transform: translateX(-50%);
   width: 44px;
   height: 44px;
-  border-radius: 50%;
+  border-radius: var(--qaap-scroll-to-bottom-radius, 10px);
   border: 1px solid var(--theia-widget-border, var(--theia-panel-border, transparent));
   background: color-mix(in srgb, var(--theia-editorWidget-background, var(--theia-editor-background)) 92%, transparent);
   color: var(--theia-foreground);

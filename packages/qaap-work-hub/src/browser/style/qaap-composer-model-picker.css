@@ -519,6 +519,8 @@
 @media (max-width: 767px) {
     .qaap-sticky-composer-sheet-popover.theia-mod-agent-picker.theia-mod-model-picker {
         height: min(440px, 70vh);
+        /* Opens over the composer box with its width (set at runtime when the popover is placed). */
+        width: var(--qaap-popover-box-width, min(400px, calc(100vw - 32px)));
     }
 
     .qaap-model-picker-row {

@@ -3,20 +3,46 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { positionStickyComposerPopover } from '@theia/qaap-transcript/lib/browser/qaap-sticky-composer-popover';
+import { matchesMobileNarrowViewport } from '@theia/core/lib/browser/shell/mobile-layout-state';
+import {
+    positionStickyComposerPopover,
+    resolveLiveStickyComposerAnchor,
+} from '@theia/qaap-transcript/lib/browser/qaap-sticky-composer-popover';
 import { pickerPopoverHeight } from './qaap-composer-model-picker';
 
 /**
- * The one placement for the picker, used on open, on every repaint (rail, search, effort) and on resize:
- * the height is set first, then the popover is placed with its bottom edge 8px over the pill and its
- * left edge on the pill (clamped 16px inside the viewport). The list scrolls inside the fixed height.
+ * The one placement for the picker, used on open, on every repaint (rail, search, effort), on resize and on every
+ * visual viewport change (keyboard): the height is set first, then the popover is placed with its bottom edge 8px
+ * over the pill (over the composer box on mobile, with its width) and its left edge on the pill, clamped 16px inside
+ * the viewport. The list scrolls inside the fixed height.
+ *
+ * The anchor is looked up again every time: a composer that was re-rendered since the tap leaves the original pill
+ * detached (empty rect), and the visible pill takes over. With no visible pill nothing is placed, so the popover
+ * never falls to the top-left corner of the page.
  */
 export function placePickerAbove(popover: HTMLElement, anchor: HTMLElement | undefined): void {
-    if (!anchor || !popover.classList.contains('qaap-sticky-composer-sheet-popover')) {
+    if (!popover.classList.contains('qaap-sticky-composer-sheet-popover')) {
         return;
     }
-    // The shared popover positioning reads this flag on every resize and scroll too.
+    const live = resolveLiveStickyComposerAnchor(anchor);
+    if (!live) {
+        return;
+    }
+    // The shared popover positioning reads these flags on every resize and scroll too.
     popover.dataset.placement = 'above-start';
-    popover.style.height = `${pickerPopoverHeight(anchor.getBoundingClientRect().top, window.innerHeight)}px`;
-    positionStickyComposerPopover(popover, anchor, 'start', Math.min(560, window.innerWidth - 32));
+    const mobile = matchesMobileNarrowViewport();
+    if (mobile) {
+        popover.dataset.placementBox = 'composer';
+    } else {
+        delete popover.dataset.placementBox;
+    }
+    const box = mobile ? live.closest('.theia-mobile-projects-sticky-composer-card, .theia-mobile-projects-sticky-composer-column') : undefined;
+    const boxRect = box?.getBoundingClientRect();
+    const referenceTop = boxRect && boxRect.height > 0 ? boxRect.top : live.getBoundingClientRect().top;
+    // Space above the pill is measured inside the visual viewport: with the keyboard up it is the visible part only.
+    const viewport = window.visualViewport;
+    const viewportTop = viewport?.offsetTop ?? 0;
+    const viewportHeight = viewport?.height ?? window.innerHeight;
+    popover.style.height = `${pickerPopoverHeight(referenceTop - viewportTop, viewportHeight)}px`;
+    positionStickyComposerPopover(popover, live, 'start', Math.min(560, window.innerWidth - 32));
 }

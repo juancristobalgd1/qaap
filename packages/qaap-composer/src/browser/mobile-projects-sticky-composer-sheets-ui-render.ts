@@ -20,6 +20,7 @@ import {
 import {
     isStickyComposerAnnotationPopoverAnchor,
     markStickyComposerPopoverAnchor,
+    resolveLiveStickyComposerAnchor,
     scheduleStickyComposerPopoverPosition,
     } from '@theia/qaap-transcript/lib/browser/qaap-sticky-composer-popover';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
@@ -74,10 +75,13 @@ export function assignAgentPickerPopoverExtracted(ctx: MobileProjectsStickyCompo
         ctx.agentPopoverCleanup = cleanup;
 }
 
-export function openStickyComposerAgentSheetExtracted(ctx: MobileProjectsStickyComposerSheetsUiContext, project: MobileProjectEntry, anchor?: HTMLElement): void {
+export function openStickyComposerAgentSheetExtracted(ctx: MobileProjectsStickyComposerSheetsUiContext, project: MobileProjectEntry, openerAnchor?: HTMLElement): void {
         if (ctx.host.stickyComposerSurface === 'chat') {
             return;
         }
+        // Openers without a pill at hand (failed-turn "Change model", send with a locked model) still open the
+        // popover over the visible composer, never a bottom sheet pinned to a stale keyboard-shrunk viewport.
+        const anchor = resolveLiveStickyComposerAnchor(openerAnchor) ?? openerAnchor;
         const usePopover = ctx.shouldUseAgentPickerPopover(anchor);
         if (usePopover
             && ctx.agentSheetAnchor === anchor
