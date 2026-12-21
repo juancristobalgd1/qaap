@@ -203,6 +203,13 @@ describe('QaapDefaultBranchSyncService', function (): void {
     });
 
     describe('under Docker tenant isolation (git prints worker paths)', () => {
+        before(function (): void {
+            // Docker tenant isolation only exists on Linux hosts; the simulated `/workspace` mount cannot
+            // stand in for a Windows drive path, so these cases are meaningless on win32.
+            if (process.platform === 'win32') {
+                this.skip();
+            }
+        });
         const buildContainerService = (): QaapDefaultBranchSyncService => {
             const service = buildService() as unknown as { tenantSpawn: Record<string, unknown>; git: (cwd: string, args: string[], neutral?: boolean) => Promise<string> };
             const realGit = service.git.bind(service);
