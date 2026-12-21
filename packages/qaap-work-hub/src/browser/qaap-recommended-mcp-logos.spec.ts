@@ -18,7 +18,7 @@ describe('qaap-recommended-mcp-logos', () => {
 
     useSuiteJSDOM();
 
-    const MONOGRAM_ONLY = ['granola', 'amplitude', 'hex', 'honeycomb', 'context7', 'firecrawl', 'exa'];
+    const MONOGRAM_ONLY = ['granola', 'honeycomb'];
 
     it('has a brand mark for every catalog entry except the ones without an official mark', () => {
         for (const entry of QAAP_RECOMMENDED_MCP_CATALOG) {
@@ -43,7 +43,7 @@ describe('qaap-recommended-mcp-logos', () => {
         const mono = createQaapMcpMark('my-own-server', 'Zeta');
         expect(mono.classList.contains('theia-mod-branded')).to.equal(false);
         expect(mono.textContent).to.equal('Z');
-        expect(createQaapMcpMark('exa', 'Exa').textContent).to.equal('E');
+        expect(createQaapMcpMark('granola', 'Granola').textContent).to.equal('G');
     });
 
     it('resolves a server to its catalog entry by address or name, else to its lower-cased name', () => {

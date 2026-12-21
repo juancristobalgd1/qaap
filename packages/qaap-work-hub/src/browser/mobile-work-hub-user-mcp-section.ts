@@ -98,6 +98,8 @@ export class MobileWorkHubUserMcpSection implements Disposable {
     protected readonly recommendedProblems = new Map<string, string>();
     /** The control to focus once the Recommended cards are rebuilt, so a re-render never drops keyboard focus. */
     protected pendingRecommendedFocus: { readonly entryId: string; readonly action: string } | undefined;
+    /** The recommended card whose menu (Manage / Uninstall) is open. */
+    protected openMenuEntryId: string | undefined;
     /** The server row highlighted after "Manage" or a duplicate add. */
     protected highlightedServerId: string | undefined;
 
@@ -113,7 +115,10 @@ export class MobileWorkHubUserMcpSection implements Disposable {
         this.addButton = document.createElement('button');
         this.addButton.type = 'button';
         this.addButton.className = 'theia-button secondary qaap-user-mcp-add';
-        this.addButton.textContent = nls.localize('qaap/userMcp/addMcpServer', '+ Add MCP server');
+        const addIcon = document.createElement('span');
+        addIcon.className = 'codicon codicon-add';
+        addIcon.setAttribute('aria-hidden', 'true');
+        this.addButton.append(addIcon, nls.localize('qaap/userMcp/addMcpServer', 'Add MCP server'));
         this.addButton.addEventListener('click', () => this.toggleForm(this.form.hidden));
         header.append(title, this.addButton);
 
@@ -131,7 +136,10 @@ export class MobileWorkHubUserMcpSection implements Disposable {
         const searchLabel = nls.localize('qaap/userMcp/recommended/search', 'Search recommended MCPs');
         this.searchInput.placeholder = searchLabel;
         this.searchInput.setAttribute('aria-label', searchLabel);
-        this.searchInput.addEventListener('input', () => this.renderRecommended());
+        this.searchInput.addEventListener('input', () => {
+            this.openMenuEntryId = undefined;
+            this.renderRecommended();
+        });
         const search = document.createElement('div');
         search.className = 'qaap-user-mcp-reco-search';
         const searchIcon = document.createElement('span');
@@ -213,6 +221,17 @@ export class MobileWorkHubUserMcpSection implements Disposable {
 
         this.node.append(header, tabs, this.form, this.installedPane, this.recommendedPane, this.liveRegion);
         this.toDispose.push(options.service.onDidChange(() => this.render()));
+        // A press outside the open card menu closes it (focus stays where the press put it).
+        const outside = (event: Event): void => {
+            const open = this.openMenuEntryId;
+            if (open && !(event.target instanceof Node && this.recommendedGrid.querySelector(`.qaap-user-mcp-reco-item[data-entry-id="${open}"]`)?.contains(event.target))) {
+                this.openMenuEntryId = undefined;
+                this.prompts.delete(this.recommendedKey({ id: open } as QaapRecommendedMcpEntry));
+                this.renderRecommended();
+            }
+        };
+        document.addEventListener('pointerdown', outside, true);
+        this.toDispose.push(Disposable.create(() => document.removeEventListener('pointerdown', outside, true)));
     }
 
     // ---- tabs and recommended --------------------------------------------------------------------------------
@@ -230,6 +249,7 @@ export class MobileWorkHubUserMcpSection implements Disposable {
             button.tabIndex = active ? 0 : -1;
             button.classList.toggle('theia-mod-active', active);
         }
+        this.openMenuEntryId = undefined;
         if (tab === 'recommended') {
             this.highlightedServerId = undefined;
         }
@@ -308,6 +328,13 @@ export class MobileWorkHubUserMcpSection implements Disposable {
 
     /** Rebuilds the cards (filtered by the search box); the search box itself is left alone so it keeps focus. */
     protected renderRecommended(): void {
+        const active = document.activeElement;
+        if (!this.pendingRecommendedFocus && active instanceof HTMLElement && this.recommendedGrid.contains(active) && active.dataset.action) {
+            const entryId = active.closest<HTMLElement>('[data-entry-id]')?.dataset.entryId;
+            if (entryId) {
+                this.pendingRecommendedFocus = { entryId, action: active.dataset.action };
+            }
+        }
         this.recommendedGrid.replaceChildren();
         const entries = QaapRecommendedMcp.search(this.searchInput.value);
         if (entries.length === 0) {
@@ -333,9 +360,10 @@ export class MobileWorkHubUserMcpSection implements Disposable {
     }
 
     /**
-     * One recommended server: its mark, its name, whether it is installed, and the buttons for that state. An installed
-     * card never offers "Add" (no duplicates): it offers "Manage" (jump to Installed) and, where it can be removed here,
-     * "Uninstall", after which the card is a plain recommendation again.
+     * One recommended server, as a single compact button: its mark, its name and, when installed, a check. A card that
+     * is not installed opens the Add form. An installed card never does (no duplicates): it opens a small menu with
+     * "Manage" (jump to Installed) and, where it can be removed here, "Uninstall", after which the card is a plain
+     * recommendation again.
      */
     protected createCard(entry: QaapRecommendedMcpEntry): HTMLElement {
         const remote = this.remoteMatches(entry);
@@ -343,57 +371,101 @@ export class MobileWorkHubUserMcpSection implements Disposable {
         const installed = remote.length > 0 || local.length > 0;
         const canUninstall = remote.length > 0 || (local.length > 0 && !!this.options.removeLocalServer);
         const key = this.recommendedKey(entry);
-        const card = document.createElement('article');
+        const item = document.createElement('div');
+        item.className = 'qaap-user-mcp-reco-item';
+        item.dataset.entryId = entry.id;
+
+        const card = document.createElement('button');
+        card.type = 'button';
         card.className = 'qaap-user-mcp-reco-card';
         card.dataset.entryId = entry.id;
         card.dataset.installed = String(installed);
-
-        const head = document.createElement('div');
-        head.className = 'qaap-user-mcp-reco-head';
+        card.dataset.action = installed ? 'menu' : 'add';
+        card.disabled = this.busy.has(key);
+        card.setAttribute('aria-label', installed
+            ? nls.localize('qaap/userMcp/recommended/installedLabel', '{0}, installed', entry.name)
+            : nls.localize('qaap/userMcp/recommended/addLabel', 'Add {0}', entry.name));
         const name = document.createElement('span');
         name.className = 'qaap-user-mcp-reco-name';
         name.textContent = entry.name;
-        head.append(createQaapMcpMark(entry.id, entry.name), name);
+        card.append(createQaapMcpMark(entry.id, entry.name), name);
+        const menuOpen = installed && this.openMenuEntryId === entry.id;
         if (installed) {
-            const badge = document.createElement('span');
-            badge.className = 'qaap-user-mcp-badge theia-mod-ok qaap-user-mcp-reco-installed';
             const check = document.createElement('span');
-            check.className = 'codicon codicon-check';
+            check.className = 'codicon codicon-check qaap-user-mcp-reco-installed';
             check.setAttribute('aria-hidden', 'true');
-            badge.append(check, nls.localize('qaap/userMcp/tabs/installed', 'Installed'));
-            head.append(badge);
-        }
-        card.append(head);
-
-        if (this.prompts.get(key)) {
-            card.append(this.createUninstallPrompt(entry));
+            card.append(check);
+            card.setAttribute('aria-haspopup', 'true');
+            card.setAttribute('aria-expanded', String(menuOpen));
+            card.addEventListener('click', () => {
+                this.openMenuEntryId = menuOpen ? undefined : entry.id;
+                this.recommendedProblems.delete(entry.id);
+                this.pendingRecommendedFocus = { entryId: entry.id, action: menuOpen ? 'menu' : 'manage' };
+                this.renderRecommended();
+            });
         } else {
-            const actions = document.createElement('div');
-            actions.className = 'qaap-user-mcp-actions qaap-user-mcp-reco-actions';
-            const busy = this.busy.has(key);
-            if (!installed) {
-                actions.append(this.createCardButton('add', nls.localize('qaap/userMcp/recommended/add', 'Add'),
-                    nls.localize('qaap/userMcp/recommended/addLabel', 'Add {0}', entry.name), busy, () => this.openRecommended(entry), 'main'));
-            } else {
-                actions.append(this.createCardButton('manage', nls.localize('qaap/userMcp/recommended/manage', 'Manage'),
-                    nls.localize('qaap/userMcp/recommended/manageLabel', 'Manage {0}', entry.name), busy, () => this.focusInstalled(entry)));
-                if (canUninstall) {
-                    actions.append(this.createCardButton('uninstall', nls.localize('qaap/userMcp/recommended/uninstall', 'Uninstall'),
-                        nls.localize('qaap/userMcp/recommended/uninstallLabel', 'Uninstall {0}', entry.name), busy, () => {
-                            this.recommendedProblems.delete(entry.id);
-                            this.prompts.set(key, { kind: 'remove' });
-                            this.pendingRecommendedFocus = { entryId: entry.id, action: 'cancel' };
-                            this.renderRecommended();
-                        }, 'secondary qaap-user-mcp-danger'));
+            card.addEventListener('click', () => this.openRecommended(entry));
+        }
+        item.append(card);
+
+        if (menuOpen) {
+            item.append(this.prompts.get(key) ? this.createUninstallPrompt(entry) : this.createCardMenu(entry, canUninstall));
+            item.addEventListener('keydown', event => {
+                if (event.key === 'Escape') {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    this.closeCardMenu(entry);
                 }
-            }
-            card.append(actions);
+            });
         }
         const problem = this.recommendedProblems.get(entry.id);
         if (problem) {
-            card.append(this.createNotice({ text: problem }));
+            item.append(this.createNotice({ text: problem }));
         }
-        return card;
+        return item;
+    }
+
+    /** Closes the card's menu (and any pending uninstall question) and gives focus back to the card. */
+    protected closeCardMenu(entry: QaapRecommendedMcpEntry): void {
+        this.openMenuEntryId = undefined;
+        this.prompts.delete(this.recommendedKey(entry));
+        this.pendingRecommendedFocus = { entryId: entry.id, action: 'menu' };
+        this.renderRecommended();
+    }
+
+    protected createCardMenu(entry: QaapRecommendedMcpEntry, canUninstall: boolean): HTMLElement {
+        const menu = document.createElement('div');
+        menu.className = 'qaap-user-mcp-reco-menu';
+        menu.setAttribute('role', 'menu');
+        menu.setAttribute('aria-label', entry.name);
+        const items: HTMLButtonElement[] = [
+            this.createCardButton('manage', nls.localize('qaap/userMcp/recommended/manage', 'Manage'),
+                nls.localize('qaap/userMcp/recommended/manageLabel', 'Manage {0}', entry.name), false, () => {
+                    this.openMenuEntryId = undefined;
+                    this.focusInstalled(entry);
+                }, 'secondary'),
+        ];
+        if (canUninstall) {
+            items.push(this.createCardButton('uninstall', nls.localize('qaap/userMcp/recommended/uninstall', 'Uninstall'),
+                nls.localize('qaap/userMcp/recommended/uninstallLabel', 'Uninstall {0}', entry.name), false, () => {
+                    this.recommendedProblems.delete(entry.id);
+                    this.prompts.set(this.recommendedKey(entry), { kind: 'remove' });
+                    this.pendingRecommendedFocus = { entryId: entry.id, action: 'cancel' };
+                    this.renderRecommended();
+                }, 'secondary qaap-user-mcp-danger'));
+        }
+        for (const button of items) {
+            button.setAttribute('role', 'menuitem');
+            button.addEventListener('keydown', event => {
+                if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                    event.preventDefault();
+                    const index = items.indexOf(button);
+                    items[(index + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus();
+                }
+            });
+        }
+        menu.append(...items);
+        return menu;
     }
 
     protected createCardButton(action: string, text: string, label: string, disabled: boolean, onClick: () => void, variant = 'secondary'): HTMLButtonElement {
@@ -411,8 +483,9 @@ export class MobileWorkHubUserMcpSection implements Disposable {
     protected createUninstallPrompt(entry: QaapRecommendedMcpEntry): HTMLElement {
         const key = this.recommendedKey(entry);
         const box = document.createElement('div');
-        box.className = 'qaap-user-mcp-prompt';
+        box.className = 'qaap-user-mcp-prompt qaap-user-mcp-reco-menu';
         box.setAttribute('role', 'alertdialog');
+        box.setAttribute('aria-label', nls.localize('qaap/userMcp/recommended/uninstallLabel', 'Uninstall {0}', entry.name));
         const message = document.createElement('p');
         message.className = 'qaap-user-mcp-prompt-text';
         message.textContent = nls.localize('qaap/userMcp/recommended/uninstallPrompt', 'Uninstall {0}? Its sign-in is deleted too.', entry.name);
@@ -421,13 +494,10 @@ export class MobileWorkHubUserMcpSection implements Disposable {
         const confirm = this.createCardButton('confirm', nls.localize('qaap/userMcp/recommended/uninstall', 'Uninstall'),
             nls.localize('qaap/userMcp/recommended/uninstallLabel', 'Uninstall {0}', entry.name), false, () => {
                 this.prompts.delete(key);
+                this.openMenuEntryId = undefined;
                 void this.runUninstall(entry);
             }, 'main qaap-user-mcp-danger');
-        const cancel = this.createCardButton('cancel', nls.localizeByDefault('Cancel'), nls.localizeByDefault('Cancel'), false, () => {
-            this.prompts.delete(key);
-            this.pendingRecommendedFocus = { entryId: entry.id, action: 'uninstall' };
-            this.renderRecommended();
-        });
+        const cancel = this.createCardButton('cancel', nls.localizeByDefault('Cancel'), nls.localizeByDefault('Cancel'), false, () => this.closeCardMenu(entry));
         actions.append(confirm, cancel);
         box.append(message, actions);
         return box;
@@ -463,7 +533,7 @@ export class MobileWorkHubUserMcpSection implements Disposable {
             this.recommendedProblems.set(entry.id, problem);
         }
         this.announce(problem ?? nls.localize('qaap/userMcp/recommended/uninstalled', '{0} uninstalled.', entry.name));
-        this.pendingRecommendedFocus = { entryId: entry.id, action: problem ? 'uninstall' : 'add' };
+        this.pendingRecommendedFocus = { entryId: entry.id, action: problem ? 'menu' : 'add' };
         this.render();
     }
 
@@ -516,6 +586,7 @@ export class MobileWorkHubUserMcpSection implements Disposable {
 
     render(): void {
         this.list.replaceChildren();
+        this.list.classList.remove('theia-mod-empty');
         const { service } = this.options;
         // Where only remote servers work, the upstream widget's "Add MCP Server" (command) and registry buttons would
         // mislead: the panel's class lets the stylesheet hide them (see qaap-user-mcp.css).
@@ -532,18 +603,45 @@ export class MobileWorkHubUserMcpSection implements Disposable {
             this.list.append(skeleton);
             return;
         }
+        this.list.classList.remove('theia-mod-empty');
         if (views.length === 0) {
-            const empty = document.createElement('div');
-            empty.className = 'q-empty qaap-user-mcp-empty';
-            empty.textContent = service.hasLoadFailed()
-                ? nls.localize('qaap/userMcp/loadFailed', 'Remote MCP servers are not available right now.')
-                : nls.localize('qaap/userMcp/empty', 'No remote servers yet. Add one to let agents use its tools.');
-            this.list.append(empty);
+            if (service.hasLoadFailed()) {
+                const failed = document.createElement('div');
+                failed.className = 'q-empty qaap-user-mcp-empty';
+                failed.textContent = nls.localize('qaap/userMcp/loadFailed', 'Remote MCP servers are not available right now.');
+                this.list.append(failed);
+            } else if ((this.options.localServers?.() ?? []).length === 0) {
+                this.list.classList.add('theia-mod-empty');
+                this.list.append(this.createEmptyState());
+            }
             return;
         }
         for (const view of views) {
             this.list.append(this.createRow(view));
         }
+    }
+
+    /** Nothing installed anywhere: a dashed box with a way to the recommended servers. */
+    protected createEmptyState(): HTMLElement {
+        const box = document.createElement('div');
+        box.className = 'qaap-user-mcp-empty-state';
+        const tile = document.createElement('span');
+        tile.className = 'codicon codicon-extensions qaap-user-mcp-empty-state-icon';
+        tile.setAttribute('aria-hidden', 'true');
+        const title = document.createElement('p');
+        title.className = 'qaap-user-mcp-empty-state-title';
+        title.textContent = nls.localize('qaap/userMcp/emptyTitle', 'No MCP servers yet');
+        const browse = document.createElement('button');
+        browse.type = 'button';
+        browse.className = 'theia-button secondary qaap-user-mcp-browse';
+        browse.dataset.action = 'browse';
+        browse.textContent = nls.localize('qaap/userMcp/browse', 'Browse');
+        browse.addEventListener('click', () => {
+            this.setTab('recommended');
+            this.searchInput.focus();
+        });
+        box.append(tile, title, browse);
+        return box;
     }
 
     protected createRow(view: QaapUserMcpServerView): HTMLElement {

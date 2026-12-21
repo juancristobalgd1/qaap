@@ -9,7 +9,8 @@
  * which spawns `npx` packages); nothing here runs on the user's machine.
  *
  * Every URL was taken from the vendor's own documentation (`docsUrl`). Servers whose URL is generated per user or per
- * account (Composio, Snowflake) are deliberately absent: they cannot be offered as a fixed address.
+ * account (Snowflake's managed MCP servers, Composio's per-session endpoints) are deliberately absent: they cannot be
+ * offered as a fixed address. Composio is offered through its shared Composio Connect server only.
  */
 
 /** How a server signs the user in. */
@@ -110,6 +111,12 @@ export const QAAP_RECOMMENDED_MCP_CATALOG: readonly QaapRecommendedMcpEntry[] = 
             region('ap1', 'AP1', 'https://mcp.ap1.datadoghq.com/v1/mcp'),
         ],
         docsUrl: 'https://docs.datadoghq.com/mcp_server/setup'
+    },
+    {
+        // Composio Connect: the shared remote server of https://docs.composio.dev/docs/composio-connect. It answers 401 with
+        // an OAuth protected-resource document, so it signs in with OAuth.
+        id: 'composio', name: 'Composio', url: 'https://connect.composio.dev/mcp', auth: 'oauth',
+        docsUrl: 'https://docs.composio.dev/docs/composio-connect'
     },
     {
         id: 'stripe', name: 'Stripe', url: 'https://mcp.stripe.com', auth: 'oauth-or-token',

@@ -114,6 +114,8 @@ mcp.datadoghq.eu
 mcp.us3.datadoghq.com
 mcp.us5.datadoghq.com
 mcp.ap1.datadoghq.com
+# Composio Connect (https://docs.composio.dev/docs/composio-connect).
+connect.composio.dev
 mcp.vercel.com
 mcp.cloudflare.com
 mcp.pscale.dev
