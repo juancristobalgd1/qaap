@@ -134,7 +134,7 @@ export class QaapDefaultBranchSyncService extends QaapConversationWorktreeServic
         }
         const identity = qaapCloneRootIdentity(mainCwd);
         if (identity) {
-            return { mainCwd, key: identity, label: identity.replace(/^github:/, ''), entries };
+            return { mainCwd, key: identity, label: path.basename(mainCwd) || mainCwd, entries };
         }
         const normalized = this.pathKey(mainCwd);
         return { mainCwd, key: `path:${normalized}`, label: path.basename(mainCwd) || mainCwd, entries };

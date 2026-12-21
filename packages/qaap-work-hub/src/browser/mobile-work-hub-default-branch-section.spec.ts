@@ -89,6 +89,22 @@ describe('mergeDefaultBranchSyncSettingsEntries', () => {
         const merged = mergeDefaultBranchSyncSettingsEntries([], [], '/work/my-repo/');
         expect(merged.map(row => [row.projectKey, row.label])).to.deep.equal([['path:/work/my-repo/', 'my-repo']]);
     });
+
+    it('labels a backend entry with the project card name of the same folder', () => {
+        const merged = mergeDefaultBranchSyncSettingsEntries(
+            [entry('github:owner/dominiq', 'owner/dominiq', '/x/owner/DOMINIQ')],
+            [project('p1', 'DOMINIQ', 'owner', 'dominiq', '/x/owner/DOMINIQ', false)],
+        );
+        expect(merged.map(row => row.label)).to.deep.equal(['DOMINIQ']);
+    });
+
+    it('labels a backend entry without a matching card by its folder name, not the owner/repo label', () => {
+        const merged = mergeDefaultBranchSyncSettingsEntries(
+            [entry('github:owner/dominiq', 'owner/dominiq', '/x/owner/DOMINIQ')],
+            [],
+        );
+        expect(merged.map(row => row.label)).to.deep.equal(['DOMINIQ']);
+    });
 });
 
 describe('MobileWorkHubDefaultBranchSection', () => {
@@ -108,7 +124,7 @@ describe('MobileWorkHubDefaultBranchSection', () => {
         await section.show();
         const toggle = section.node.querySelector('.qaap-default-branch-settings-row button[role="switch"]') as HTMLButtonElement;
         expect(toggle.getAttribute('aria-checked')).to.equal('false');
-        expect(section.node.querySelector(`#${toggle.getAttribute('aria-labelledby')}`)?.textContent).to.equal('acme/app');
+        expect(section.node.querySelector(`#${toggle.getAttribute('aria-labelledby')}`)?.textContent).to.equal('a');
         toggle.click();
         await flush();
         expect(toggle.getAttribute('aria-checked')).to.equal('true');

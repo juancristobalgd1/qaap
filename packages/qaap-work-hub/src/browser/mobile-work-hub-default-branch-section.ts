@@ -84,7 +84,28 @@ export function mergeDefaultBranchSyncSettingsEntries(
             byKey.set(projectKey.toLowerCase(), { projectKey, label, cwd });
         }
     }
-    return [...byKey.values()].sort((a, b) => a.label.localeCompare(b.label));
+    return [...byKey.values()]
+        .map(entry => ({ ...entry, label: backendEntryLabel(entry, projects) }))
+        .sort((a, b) => a.label.localeCompare(b.label));
+}
+
+/**
+ * The row label of a backend entry: the name of the project card for the same repository (matched by folder or clone
+ * identity), else the folder's own name. The backend label (`owner/repo`) is only a last resort.
+ */
+function backendEntryLabel(entry: QaapDefaultBranchSyncPreferenceEntry, projects: readonly MobileWorkHubDefaultBranchProject[]): string {
+    const entryCwd = entry.cwd ? normalizeCwd(entry.cwd) : undefined;
+    const entryKey = entry.projectKey.toLowerCase();
+    const cwdIdentity = entry.cwd ? qaapCloneRootIdentity(entry.cwd)?.toLowerCase() : undefined;
+    const matchingCard = projects.find(project => {
+        const projectPath = projectCwd(project);
+        if (entryCwd !== undefined && projectPath !== undefined && normalizeCwd(projectPath) === entryCwd) {
+            return true;
+        }
+        const identities = qaapProjectCloneIdentities(project).map(identity => identity.toLowerCase());
+        return identities.includes(entryKey) || (cwdIdentity !== undefined && identities.includes(cwdIdentity));
+    });
+    return matchingCard?.name || (entry.cwd ? basename(entry.cwd) : '') || entry.label;
 }
 
 /**
