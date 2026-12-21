@@ -32,6 +32,9 @@ const flush = async (): Promise<void> => {
     }
 };
 
+const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+const CHANGE_WAIT = 450;
+
 const project = (key: string, name: string, extra: Partial<MobileWorkHubProjectRow> = {}): MobileWorkHubProjectRow => ({
     key, name, detail: key.replace('github:', ''), openThreads: 2, archivedThreads: 0, isCurrent: false, canRemove: true, ...extra,
 });
@@ -53,11 +56,12 @@ describe('MobileWorkHubProjectsSection', () => {
         confirmAnswer: { value: boolean };
         fail: { message?: string };
         change: { fire?: () => void };
+        loads: { count: number };
     }
 
     function create(projects: MobileWorkHubProjectRow[], archived: MobileWorkHubArchivedThread[]): Harness {
         const harness: Harness = {
-            section: undefined as never, projects, archived, calls: [], confirms: [], confirmAnswer: { value: true }, fail: {}, change: {},
+            section: undefined as never, projects, archived, calls: [], confirms: [], confirmAnswer: { value: true }, fail: {}, change: {}, loads: { count: 0 },
         };
         const guard = (): void => {
             if (harness.fail.message) {
@@ -65,7 +69,7 @@ describe('MobileWorkHubProjectsSection', () => {
             }
         };
         const source: MobileWorkHubProjectsSource = {
-            loadProjects: async () => harness.projects,
+            loadProjects: async () => { harness.loads.count++; return harness.projects; },
             loadArchivedThreads: async () => harness.archived,
             openProject: async key => { harness.calls.push(`open:${key}`); },
             removeProject: async key => { harness.calls.push(`remove:${key}`); harness.projects = harness.projects.filter(row => row.key !== key); },
@@ -290,8 +294,54 @@ describe('MobileWorkHubProjectsSection', () => {
             expect(h.section.node.textContent).to.contain('No archived threads.');
             h.archived = [thread('t9', 'Late', 'github:a/one', 'one')];
             h.change.fire?.();
-            await flush();
+            await wait(CHANGE_WAIT);
             expect(q(h, '[data-thread-id="t9"]')).to.not.equal(null);
+        });
+
+        it('keeps the search input (and its focus) while live updates re-render the list', async () => {
+            const h = create([project('github:a/one', 'one')], [thread('t1', 'Alpha', 'github:a/one', 'one')]);
+            await showArchived(h);
+            const search = q<HTMLInputElement>(h, '.qaap-projects-settings-search')!;
+            search.focus();
+            search.value = 'al';
+            search.dispatchEvent(new window.Event('input'));
+            h.archived = [thread('t1', 'Alpha', 'github:a/one', 'one'), thread('t2', 'Alfred', 'github:a/one', 'one')];
+            h.change.fire?.();
+            await wait(CHANGE_WAIT);
+            expect(q(h, '[data-thread-id="t2"]')).to.not.equal(null);
+            expect(q<HTMLInputElement>(h, '.qaap-projects-settings-search')).to.equal(search);
+            expect(search.value).to.equal('al');
+            expect(document.activeElement).to.equal(search);
+        });
+
+        it('skips the render when a reload returns the same data', async () => {
+            const h = create([project('github:a/one', 'one')], [thread('t1', 'Alpha', 'github:a/one', 'one')]);
+            await showArchived(h);
+            const row = q(h, '[data-thread-id="t1"]');
+            h.archived = [thread('t1', 'Alpha', 'github:a/one', 'one')];
+            h.change.fire?.();
+            await wait(CHANGE_WAIT);
+            expect(q(h, '[data-thread-id="t1"]')).to.equal(row);
+        });
+
+        it('coalesces a burst of change events into one reload', async () => {
+            const h = create([project('github:a/one', 'one')], []);
+            await h.section.show();
+            const before = h.loads.count;
+            for (let i = 0; i < 20; i++) {
+                h.change.fire?.();
+            }
+            await wait(CHANGE_WAIT);
+            expect(h.loads.count - before).to.equal(1);
+        });
+
+        it('stops following changes after suspend() and resumes on show()', async () => {
+            const h = create([project('github:a/one', 'one')], []);
+            await h.section.show();
+            h.section.suspend();
+            expect(h.change.fire).to.equal(undefined);
+            await h.section.show();
+            expect(h.change.fire).to.not.equal(undefined);
         });
     });
 

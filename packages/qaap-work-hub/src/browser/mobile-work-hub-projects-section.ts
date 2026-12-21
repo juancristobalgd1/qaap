@@ -61,6 +61,8 @@ type ProjectsTab = 'open' | 'archived';
 
 const ALL = 'all';
 const NO_PROJECT_GROUP = '';
+/** Live changes (streaming deltas fire the source emitter) are coalesced into one reload per window. */
+const CHANGE_RELOAD_DEBOUNCE_MS = 300;
 
 export interface MobileWorkHubArchivedGroup {
     readonly projectKey: string | undefined;
@@ -145,6 +147,16 @@ export class MobileWorkHubProjectsSection implements Disposable {
     protected loadToken = 0;
     protected disposed = false;
     protected changeSubscription: Disposable | undefined;
+    protected reloadTimer: number | undefined;
+    /** Cheap signature of the last rendered data; an identical reload does not touch the DOM. */
+    protected fingerprint: string | undefined;
+
+    /** Archived tab controls, created once so live updates never replace the focused search input. */
+    protected archivedRoot: HTMLElement | undefined;
+    protected archivedHeader: HTMLElement | undefined;
+    protected archivedSearch: HTMLInputElement | undefined;
+    protected archivedBody: HTMLElement | undefined;
+    protected archivedEmpty: HTMLElement | undefined;
 
     constructor(protected readonly options: MobileWorkHubProjectsSectionOptions) {
         this.node = document.createElement('section');
@@ -190,15 +202,39 @@ export class MobileWorkHubProjectsSection implements Disposable {
 
     /** Loads (or reloads) both lists and starts following live changes. */
     async show(): Promise<void> {
-        this.changeSubscription ??= this.options.source.onDidChange?.(() => { void this.load(); });
+        this.changeSubscription ??= this.options.source.onDidChange?.(() => this.scheduleReload());
         await this.load();
+    }
+
+    /** Stops following live changes (the section is not visible); `show()` subscribes again. */
+    suspend(): void {
+        this.changeSubscription?.dispose();
+        this.changeSubscription = undefined;
+        this.clearReloadTimer();
     }
 
     dispose(): void {
         this.disposed = true;
-        this.changeSubscription?.dispose();
-        this.changeSubscription = undefined;
+        this.suspend();
         this.node.remove();
+    }
+
+    protected scheduleReload(): void {
+        if (this.disposed || this.reloadTimer !== undefined) {
+            return;
+        }
+        const view = this.node.ownerDocument.defaultView ?? window;
+        this.reloadTimer = view.setTimeout(() => {
+            this.reloadTimer = undefined;
+            void this.load();
+        }, CHANGE_RELOAD_DEBOUNCE_MS);
+    }
+
+    protected clearReloadTimer(): void {
+        if (this.reloadTimer !== undefined) {
+            (this.node.ownerDocument.defaultView ?? window).clearTimeout(this.reloadTimer);
+            this.reloadTimer = undefined;
+        }
     }
 
     protected async load(): Promise<void> {
@@ -211,7 +247,13 @@ export class MobileWorkHubProjectsSection implements Disposable {
             if (this.disposed || token !== this.loadToken) {
                 return;
             }
-            this.projects = dedupeProjectRows(projects);
+            const nextProjects = dedupeProjectRows(projects);
+            const nextFingerprint = JSON.stringify([nextProjects, archived]);
+            if (this.loaded && !this.loadFailed && nextFingerprint === this.fingerprint) {
+                return;
+            }
+            this.fingerprint = nextFingerprint;
+            this.projects = nextProjects;
             this.archived = archived;
             this.loadFailed = undefined;
             if (this.projectFilter !== ALL && !this.projectFilterOptions().some(option => option.key === this.projectFilter)) {
@@ -222,6 +264,7 @@ export class MobileWorkHubProjectsSection implements Disposable {
                 return;
             }
             this.loadFailed = error instanceof Error ? error.message : String(error);
+            this.fingerprint = undefined;
         }
         this.loaded = true;
         this.renderPanel();
@@ -271,7 +314,11 @@ export class MobileWorkHubProjectsSection implements Disposable {
                 nls.localize('qaap/projectsSettings/loadFailed', 'Could not load projects: {0}', this.loadFailed), 'error'));
             return;
         }
-        this.panel.replaceChildren(this.tab === 'open' ? this.createOpenPanel() : this.createArchivedPanel());
+        const content = this.tab === 'open' ? this.createOpenPanel() : this.createArchivedPanel();
+        // Re-attaching the same (persistent) Archived root would blur the focused search input.
+        if (this.panel.firstChild !== content || this.panel.childNodes.length !== 1) {
+            this.panel.replaceChildren(content);
+        }
     }
 
     protected createMessage(text: string, kind: string): HTMLElement {
@@ -351,16 +398,56 @@ export class MobileWorkHubProjectsSection implements Disposable {
         return (['device', 'cloud'] as const).filter(environment => this.archived.some(thread => thread.environment === environment));
     }
 
+    /** Builds the Archived tab once; later renders only refresh the filter options and the list (see `syncArchivedPanel`). */
     protected createArchivedPanel(): HTMLElement {
-        const root = document.createElement('div');
-        root.className = 'qaap-projects-settings-archived';
-        if (this.archived.length === 0) {
-            root.append(this.createMessage(nls.localize('qaap/projectsSettings/noArchived', 'No archived threads.'), 'empty'));
-            return root;
+        if (!this.archivedRoot) {
+            const root = document.createElement('div');
+            root.className = 'qaap-projects-settings-archived';
+            const header = document.createElement('div');
+            header.className = 'qaap-projects-settings-scope';
+            const search = document.createElement('input');
+            search.type = 'search';
+            search.className = 'theia-input qaap-projects-settings-search';
+            search.placeholder = nls.localize('qaap/projectsSettings/searchArchived', 'Search archived threads');
+            search.setAttribute('aria-label', search.placeholder);
+            search.addEventListener('input', () => {
+                this.search = search.value;
+                this.renderArchivedBody();
+            });
+            const body = document.createElement('div');
+            body.className = 'qaap-projects-settings-archived-body';
+            const empty = this.createMessage(nls.localize('qaap/projectsSettings/noArchived', 'No archived threads.'), 'empty');
+            root.append(header, search, body, empty);
+            this.archivedRoot = root;
+            this.archivedHeader = header;
+            this.archivedSearch = search;
+            this.archivedBody = body;
+            this.archivedEmpty = empty;
         }
+        this.syncArchivedPanel();
+        return this.archivedRoot;
+    }
 
-        const header = document.createElement('div');
-        header.className = 'qaap-projects-settings-scope';
+    /** Refreshes the selects (in place when they exist) and the list; the search input is never replaced. */
+    protected syncArchivedPanel(): void {
+        const header = this.archivedHeader!;
+        const search = this.archivedSearch!;
+        const body = this.archivedBody!;
+        const hasThreads = this.archived.length > 0;
+        header.hidden = !hasThreads;
+        search.hidden = !hasThreads;
+        body.hidden = !hasThreads;
+        if (!hasThreads) {
+            header.replaceChildren();
+            body.replaceChildren();
+            this.archivedRoot!.append(this.archivedEmpty!);
+            return;
+        }
+        this.archivedEmpty!.remove();
+        const environments = this.environmentsPresent();
+        if (environments.length <= 1) {
+            this.environmentFilter = ALL;
+        }
         const projectSelect = this.createSelect(
             nls.localize('qaap/projectsSettings/projectFilter', 'Project'),
             [{ value: ALL, label: nls.localize('qaap/projectsSettings/allProjects', 'All projects') },
@@ -372,8 +459,7 @@ export class MobileWorkHubProjectsSection implements Disposable {
             value => { this.projectFilter = value; this.renderArchivedBody(); },
         );
         projectSelect.dataset.filter = 'project';
-        header.append(document.createTextNode(`${nls.localize('qaap/projectsSettings/applyingFor', 'Applying settings for')} `), projectSelect);
-        const environments = this.environmentsPresent();
+        const nodes: Node[] = [document.createTextNode(`${nls.localize('qaap/projectsSettings/applyingFor', 'Applying settings for')} `), projectSelect];
         if (environments.length > 1) {
             const environmentSelect = this.createSelect(
                 nls.localize('qaap/projectsSettings/environmentFilter', 'Environment'),
@@ -384,33 +470,22 @@ export class MobileWorkHubProjectsSection implements Disposable {
                 value => { this.environmentFilter = value; this.renderArchivedBody(); },
             );
             environmentSelect.dataset.filter = 'environment';
-            header.append(document.createTextNode(` ${nls.localize('qaap/projectsSettings/across', 'across')} `), environmentSelect);
-        } else {
-            this.environmentFilter = ALL;
+            nodes.push(document.createTextNode(` ${nls.localize('qaap/projectsSettings/across', 'across')} `), environmentSelect);
         }
-
-        const search = document.createElement('input');
-        search.type = 'search';
-        search.className = 'theia-input qaap-projects-settings-search';
-        search.placeholder = nls.localize('qaap/projectsSettings/searchArchived', 'Search archived threads');
-        search.setAttribute('aria-label', search.placeholder);
-        search.value = this.search;
-        search.addEventListener('input', () => {
-            this.search = search.value;
-            this.renderArchivedBody();
-        });
-
-        const body = document.createElement('div');
-        body.className = 'qaap-projects-settings-archived-body';
-        root.append(header, search, body);
+        const focusedFilter = header.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.filter : undefined;
+        header.replaceChildren(...nodes);
+        if (focusedFilter) {
+            header.querySelector<HTMLElement>(`[data-filter="${focusedFilter}"]`)?.focus();
+        }
+        if (search.value !== this.search) {
+            search.value = this.search;
+        }
         this.fillArchivedBody(body);
-        return root;
     }
 
     protected renderArchivedBody(): void {
-        const body = this.panel.querySelector<HTMLElement>('.qaap-projects-settings-archived-body');
-        if (body) {
-            this.fillArchivedBody(body);
+        if (this.archivedBody) {
+            this.fillArchivedBody(this.archivedBody);
         }
     }
 

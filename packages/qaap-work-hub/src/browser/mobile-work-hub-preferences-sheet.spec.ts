@@ -209,3 +209,60 @@ describe('Settings → Cloud & devices section', () => {
         });
     });
 });
+
+describe('MobileWorkHubPreferencesSheet Projects subscription', () => {
+
+    useSuiteJSDOM();
+
+    class ProjectsSheet extends MobileWorkHubPreferencesSheet {
+        protected override createRemoteSshClient(): never {
+            return { isAvailable: async () => false } as never;
+        }
+        renderSection(id: string): void {
+            this.renderCustomSettingsSection(id);
+        }
+        markVisible(): void {
+            this.visible = true;
+        }
+    }
+
+    const create = (): { sheet: ProjectsSheet; subscribed: { count: number } } => {
+        const subscribed = { count: 0 };
+        const source = {
+            loadProjects: async () => [],
+            loadArchivedThreads: async () => [],
+            openProject: async () => undefined,
+            removeProject: async () => undefined,
+            unarchiveThread: async () => undefined,
+            deleteThread: async () => undefined,
+            onDidChange: () => { subscribed.count++; return { dispose: () => { subscribed.count--; } }; },
+        };
+        const sheet = new ProjectsSheet({} as never, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+            undefined, undefined, undefined, () => source as never);
+        return { sheet, subscribed };
+    };
+
+    const settle = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
+
+    it('drops the live subscription when another section is shown', async () => {
+        const { sheet, subscribed } = create();
+        sheet.renderSection('projects');
+        await settle();
+        expect(subscribed.count).to.equal(1);
+        sheet.renderSection('general');
+        expect(subscribed.count).to.equal(0);
+        sheet.renderSection('projects');
+        await settle();
+        expect(subscribed.count).to.equal(1);
+    });
+
+    it('drops the live subscription when Settings is hidden', async () => {
+        const { sheet, subscribed } = create();
+        sheet.renderSection('projects');
+        await settle();
+        expect(subscribed.count).to.equal(1);
+        sheet.markVisible();
+        sheet.hide();
+        expect(subscribed.count).to.equal(0);
+    });
+});

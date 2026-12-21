@@ -630,6 +630,7 @@ export class MobileWorkHubPreferencesSheet {
         this.activeSettingsSectionId = 'general';
         this.updateSettingsNavigation();
         this.disposeKeybindingsRender();
+        this.disposeProjectsSection();
         this.detachWidget();
         this.detachEmbeddedSettingsWidget();
         this.settingsSidebarController?.hide();
@@ -1064,6 +1065,10 @@ export class MobileWorkHubPreferencesSheet {
 
     protected renderCustomSettingsSection(sectionId: string): void {
         this.customContentHost.replaceChildren();
+        if (sectionId !== PROJECTS_SECTION_ID) {
+            // Leaving Projects stops its live subscription (the section is rebuilt when it is shown again).
+            this.disposeProjectsSection();
+        }
         if (sectionId !== CLOUD_DEVICES_SECTION_ID) {
             // A pending link flow survives a repaint of this section, not leaving it.
             this.disposeCloudLinkSection();
@@ -1126,6 +1131,11 @@ export class MobileWorkHubPreferencesSheet {
         await this.preferenceService?.ready;
         await this.preferencesWidget.setSearchTerm(value);
         this.scheduleLayoutSync(this.preferencesWidget);
+    }
+
+    protected disposeProjectsSection(): void {
+        this.projectsSection?.dispose();
+        this.projectsSection = undefined;
     }
 
     protected renderProjectsSection(): void {
