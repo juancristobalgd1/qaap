@@ -20,6 +20,8 @@ export abstract class QaapPolledNoticeSource implements QaapSidebarNoticeContrib
     protected abstract readonly intervalMs: number;
     protected timer: ReturnType<typeof setInterval> | undefined;
     protected current: readonly QaapSidebarNotice[] = [];
+    /** A read has succeeded at least once: before that {@link current} is "unknown", not "nothing to report". */
+    protected hasRead = false;
     protected readonly onDidChangeEmitter = new Emitter<void>();
     readonly onDidChange: Event<void> = this.onDidChangeEmitter.event;
 
@@ -44,6 +46,14 @@ export abstract class QaapPolledNoticeSource implements QaapSidebarNoticeContrib
         }
     }
 
+    /** The ids of the notices this source reports. */
+    abstract ownsNotice(id: string): boolean;
+
+    /** A source that is off in this runtime never reads and never reports: it has nothing to wait for. */
+    isReady(): boolean {
+        return this.hasRead || !this.isRelevant();
+    }
+
     getNotices(): readonly QaapSidebarNotice[] {
         return this.current;
     }
@@ -56,6 +66,7 @@ export abstract class QaapPolledNoticeSource implements QaapSidebarNoticeContrib
         } catch {
             return;
         }
+        this.hasRead = true;
         if (this.fingerprint(next) !== this.fingerprint(this.current)) {
             this.current = next;
             this.onDidChangeEmitter.fire();

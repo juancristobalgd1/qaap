@@ -94,6 +94,10 @@ export class QaapAgentSignInNoticeSource implements QaapSidebarNoticeContributio
 
     protected readonly view: Window | undefined;
 
+    ownsNotice(id: string): boolean {
+        return id.startsWith('agent-signin:');
+    }
+
     getNotices(): readonly QaapSidebarNotice[] {
         return QaapAgentSignInNotices.resolve(this.host, this.now());
     }

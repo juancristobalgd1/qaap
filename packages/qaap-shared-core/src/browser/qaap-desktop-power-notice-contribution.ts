@@ -24,6 +24,10 @@ export class QaapDesktopPowerNoticeContribution extends QaapPolledNoticeSource {
 
     protected readonly intervalMs = QAAP_DESKTOP_POWER_NOTICE_POLL_MS;
 
+    ownsNotice(id: string): boolean {
+        return id === 'caffeinate-low-battery';
+    }
+
     protected isRelevant(): boolean {
         return !!this.desktopSettings;
     }

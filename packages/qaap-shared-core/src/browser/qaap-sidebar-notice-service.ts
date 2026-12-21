@@ -24,6 +24,13 @@ export interface QaapSidebarNoticeContribution {
     getNotices(): readonly QaapSidebarNotice[];
     /** Fires when {@link getNotices} may answer something else. */
     readonly onDidChange: Event<void>;
+    /** Whether this source is the one that reports the notice with this id (its ids, or an id prefix like `agent-signin:`). */
+    ownsNotice(id: string): boolean;
+    /**
+     * Whether {@link getNotices} reflects a real reading. A source that reads asynchronously answers `[]` until its
+     * first reading; that is "not known yet", not "cleared". Absent means always ready.
+     */
+    isReady?(): boolean;
 }
 
 /** Where dismissals are kept, one entry per notice id, on this device. */
@@ -129,11 +136,20 @@ export class QaapSidebarNoticeService {
 
     /** Every active notice, dismissed or not, most serious first. */
     getActiveNotices(): QaapSidebarNotice[] {
+        return this.collect().notices;
+    }
+
+    /** The active notices, plus the sources whose answer is a real reading (registered, ready and not failing). */
+    protected collect(): { notices: QaapSidebarNotice[]; confirmed: QaapSidebarNoticeContribution[] } {
         const byId = new Map<string, QaapSidebarNotice>();
+        const confirmed: QaapSidebarNoticeContribution[] = [];
         for (const source of this.sources) {
             let notices: readonly QaapSidebarNotice[] = [];
             try {
                 notices = source.getNotices();
+                if (source.isReady?.() ?? true) {
+                    confirmed.push(source);
+                }
             } catch (error) {
                 console.warn('[qaap-sidebar-notice] a notice source failed', error);
             }
@@ -143,16 +159,22 @@ export class QaapSidebarNoticeService {
                 }
             }
         }
-        return QaapSidebarNotices.sort([...byId.values()]);
+        return { notices: QaapSidebarNotices.sort([...byId.values()]), confirmed };
     }
 
     /** The notices to show: active and not dismissed, most serious first. Also forgets the dismissals that no longer apply. */
     getNotices(): QaapSidebarNotice[] {
         const now = this.now();
-        const active = this.getActiveNotices();
+        const { notices: active, confirmed } = this.collect();
         const activeIds = new Set(active.map(notice => notice.id));
         for (const id of this.store.ids()) {
             if (activeIds.has(id)) {
+                continue;
+            }
+            // Only a source that is registered, has read at least once and no longer reports the notice proves the
+            // condition cleared. After a reload the polled sources answer [] and the panel-scoped ones are not
+            // registered yet: their persisted dismissals must survive until then.
+            if (!confirmed.some(source => source.ownsNotice(id))) {
                 continue;
             }
             const dismissal = this.store.read(id);

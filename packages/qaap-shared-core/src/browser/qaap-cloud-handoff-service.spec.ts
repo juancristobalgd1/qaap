@@ -79,6 +79,7 @@ class TestHandoffService extends QaapCloudHandoffService {
     stored = new Map<string, unknown>();
     statusError: Error | undefined;
     statusHangs = false;
+    statusExtra: Partial<QaapCloudLinkStatus> = {};
 
     constructor(status: Partial<QaapCloudLinkStatus> | undefined) {
         super();
@@ -91,7 +92,7 @@ class TestHandoffService extends QaapCloudHandoffService {
                 if (this.statusHangs) {
                     return new Promise(() => undefined);
                 }
-                return { enabled: true, storageAvailable: true, cloudUrl: 'https://qaaq.dev', ...status };
+                return { enabled: true, storageAvailable: true, cloudUrl: 'https://qaaq.dev', ...status, ...this.statusExtra };
             },
         };
         fields.storage = {
@@ -962,6 +963,20 @@ describe('QaapCloudHandoffService', () => {
             await service.refreshStatus();
             expect(service.getNoticeState().cloudUnreachable).to.equal(false);
             expect(changes).to.equal(2);
+        });
+
+        it('says the cloud is unreachable when the main process answers with its cached link and reachable: false', async () => {
+            const service = await ready(new TestHandoffService(linked));
+            let changes = 0;
+            service.onDidChange(() => { changes++; });
+            service.statusExtra = { reachable: false };
+            await service.refreshStatus();
+            expect(service.getNoticeState().cloudUnreachable).to.equal(true);
+            expect(service.isLinked()).to.equal(true);
+            expect(changes).to.equal(1);
+            service.statusExtra = {};
+            await service.refreshStatus();
+            expect(service.getNoticeState().cloudUnreachable).to.equal(false);
         });
 
         it('stays quiet when a computer that never linked cannot reach the cloud', async () => {

@@ -263,9 +263,11 @@ export class MobileWorkHubSessionsSidebar {
         // In Settings mode the preferences page is the content behind the drawer, so a click on it
         // collapses the drawer (hide() routes to the sheet's onClose) — except the control that opened it.
         const keepOpenSelector = settings
-            ? '.theia-qaap-account-menu, .theia-mobile-work-hub-settings-sidebar-toggle-open'
+            ? '.theia-qaap-account-menu, .theia-mobile-work-hub-settings-sidebar-toggle-open, .qaap-sidebar-notices'
             : [
                 '.theia-qaap-account-menu',
+                // The notices layer lives on document.body (outside this root) and handles its own dismissal.
+                '.qaap-sidebar-notices',
                 '.theia-mobile-work-hub-preferences',
                 '.theia-mobile-projects-sessions-menu',
                 '.theia-mobile-work-hub-pull-request-header-sidebar-toggle',
@@ -1317,6 +1319,11 @@ export class MobileWorkHubSessionsSidebar {
 
     protected onKeyDown(event: KeyboardEvent): void {
         if (event.key !== 'Escape') {
+            return;
+        }
+        if (this.noticeButton?.isOpen) {
+            // The notices layer is on top: its own capture listener (registered later, on the same document) closes
+            // just the layer. Reading the button's state is exact; sniffing the DOM could match a stale layer.
             return;
         }
         if (isDesktopSessionsSidebarLayout()) {

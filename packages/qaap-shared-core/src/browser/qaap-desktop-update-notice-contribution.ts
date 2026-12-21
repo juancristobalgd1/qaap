@@ -24,6 +24,10 @@ export class QaapDesktopUpdateNoticeContribution extends QaapPolledNoticeSource 
 
     protected readonly intervalMs = QAAP_DESKTOP_UPDATE_NOTICE_POLL_MS;
 
+    ownsNotice(id: string): boolean {
+        return id === 'desktop-update-ready';
+    }
+
     protected isRelevant(): boolean {
         return !!this.desktopSettings;
     }

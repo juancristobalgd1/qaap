@@ -140,6 +140,8 @@ export class QaapCloudHandoffService {
     protected statusCheckFailed = false;
     /** The last link check found this computer linked (kept across a failed check, which leaves {@link status} empty). */
     protected wasLinked = false;
+    /** The link check has answered at least once (so the notice state is a reading, not a blank). */
+    protected statusChecked = false;
     /** The last move or bring back that failed, until one succeeds (the sidebar notice "Moving to Qaaq cloud failed"). */
     protected lastFailure: { readonly message: string; readonly at: number } | undefined;
     /** Conversations whose "Move to cloud" click is being prepared (link check + dry run), before any dialog shows. */
@@ -304,6 +306,7 @@ export class QaapCloudHandoffService {
         try {
             this.status = await this.linkService.getStatus();
             this.statusCheckFailed = false;
+            this.statusChecked = true;
             this.wasLinked = !!this.status?.linked;
         } catch (error) {
             console.warn('[qaap-cloud-handoff] link status check failed', error);
@@ -316,6 +319,11 @@ export class QaapCloudHandoffService {
         return this.status;
     }
 
+    /** Whether the link check has answered at least once (off the desktop app there is nothing to check). */
+    hasCheckedStatus(): boolean {
+        return !this.isDesktop() || !this.linkService || this.statusChecked;
+    }
+
     /**
      * What the sidebar notices need to know about the cloud link: the computer is linked but the cloud did not answer
      * the last check, the cloud revoked the link, or the last move / bring back failed. Empty off the desktop app.
@@ -325,7 +333,7 @@ export class QaapCloudHandoffService {
             return { cloudUnreachable: false, linkRevoked: false };
         }
         return {
-            cloudUnreachable: this.statusCheckFailed && this.wasLinked,
+            cloudUnreachable: this.isCloudUnreachable(),
             linkRevoked: !!this.status?.enabled && !!this.status.revokedRemotely,
             ...(this.lastFailure ? { lastFailure: this.lastFailure } : {}),
         };
@@ -336,8 +344,13 @@ export class QaapCloudHandoffService {
         void this.linkSettingsOpener?.();
     }
 
+    /** The computer is linked but the cloud did not answer: the IPC check failed, or the main process fell back to its cached link. */
+    protected isCloudUnreachable(): boolean {
+        return (this.statusCheckFailed && this.wasLinked) || (!!this.status?.linked && this.status.reachable === false);
+    }
+
     protected noticeHealthKey(): string {
-        return `${this.statusCheckFailed && this.wasLinked}|${!!this.status?.revokedRemotely}`;
+        return `${this.isCloudUnreachable()}|${!!this.status?.revokedRemotely}`;
     }
 
     protected setLastFailure(failure: { readonly message: string } | undefined): void {

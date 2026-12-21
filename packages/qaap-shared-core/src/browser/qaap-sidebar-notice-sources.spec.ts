@@ -61,6 +61,26 @@ describe('sidebar notice sources', () => {
             expect(polled.getNotices()).to.have.length(0);
             expect(fired).to.equal(2);
         });
+
+        it('is not ready until its first successful read, and owns only its notice id', async () => {
+            const polled = new QaapDiskSpaceNoticeContribution();
+            (polled as unknown as { isRelevant(): boolean }).isRelevant = () => true;
+            let failing = true;
+            (polled as unknown as { read(): Promise<unknown[]> }).read = async () => {
+                if (failing) {
+                    throw new Error('offline');
+                }
+                return [];
+            };
+            expect(polled.isReady()).to.equal(false);
+            await polled.poll();
+            expect(polled.isReady()).to.equal(false);
+            failing = false;
+            await polled.poll();
+            expect(polled.isReady()).to.equal(true);
+            expect(polled.ownsNotice('disk-space')).to.equal(true);
+            expect(polled.ownsNotice('desktop-update-ready')).to.equal(false);
+        });
     });
 
     describe('desktop update', () => {

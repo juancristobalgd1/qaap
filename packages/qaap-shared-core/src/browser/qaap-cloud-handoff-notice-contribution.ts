@@ -63,6 +63,15 @@ export class QaapCloudHandoffNoticeContribution implements QaapSidebarNoticeCont
         }
     }
 
+    ownsNotice(id: string): boolean {
+        return id === 'cloud-handoff-failed' || id === 'cloud-link-revoked' || id === 'cloud-unreachable';
+    }
+
+    /** Off the desktop app there is nothing to wait for; on it, the link check must have answered once. */
+    isReady(): boolean {
+        return !this.handoff || this.handoff.hasCheckedStatus();
+    }
+
     getNotices(): readonly QaapSidebarNotice[] {
         return this.handoff ? this.buildNotices(this.handoff.getNoticeState(), this.now()) : [];
     }

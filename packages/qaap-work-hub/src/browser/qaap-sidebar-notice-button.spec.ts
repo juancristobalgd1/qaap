@@ -42,6 +42,9 @@ class FakeSource implements QaapSidebarNoticeContribution {
     notices: QaapSidebarNotice[] = [];
     readonly emitter = new Emitter<void>();
     readonly onDidChange = this.emitter.event;
+    ownsNotice(): boolean {
+        return true;
+    }
     getNotices(): readonly QaapSidebarNotice[] {
         return this.notices;
     }
@@ -247,6 +250,50 @@ describe('sessions sidebar notices button', () => {
         source.set([error('disk')]);
         expect(button.hidden).to.equal(false);
         expect(button.classList.contains('theia-mod-error')).to.equal(true);
+    });
+
+    function createShownSidebar(): { sidebar: MobileWorkHubSessionsSidebar; source: FakeSource; button: HTMLButtonElement } {
+        const source = new FakeSource();
+        const sidebar = new MobileWorkHubSessionsSidebar({
+            renderSessionList: () => undefined,
+            onNewChat: () => undefined,
+            onClose: () => undefined,
+            isEmbedded: () => true,
+            sidebarNotices: createService(source),
+        });
+        document.body.append(sidebar.node);
+        source.set([error('disk')]);
+        sidebar.show();
+        // The click that opened the sidebar is long gone.
+        (sidebar as unknown as { shownAt: number }).shownAt = -1;
+        const button = sidebar.node.querySelector('.theia-mobile-work-hub-sessions-sidebar-notices-button') as HTMLButtonElement;
+        return { sidebar, source, button };
+    }
+
+    it('keeps the sidebar open when the click lands inside the notices layer (it lives on document.body)', () => {
+        const { sidebar, button } = createShownSidebar();
+        button.click();
+        const layer = document.querySelector('.qaap-sidebar-notices') as HTMLElement;
+        expect(layer).to.not.equal(null);
+        expect(layer.parentElement).to.equal(document.body);
+        layer.querySelector<HTMLElement>('.qaap-sidebar-notices-dismiss-label')?.click();
+        layer.click();
+        expect(sidebar.isVisible()).to.equal(true);
+        sidebar.hide();
+    });
+
+    it('closes only the notices layer on the first Escape and the sidebar on the second', () => {
+        const { sidebar, button } = createShownSidebar();
+        const escape = (): void => {
+            document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        };
+        button.click();
+        expect(document.querySelector('.qaap-sidebar-notices')).to.not.equal(null);
+        escape();
+        expect(document.querySelector('.qaap-sidebar-notices')).to.equal(null);
+        expect(sidebar.isVisible()).to.equal(true);
+        escape();
+        expect(sidebar.isVisible()).to.equal(false);
     });
 
     it('has no notices button when the host gives no notice service', () => {

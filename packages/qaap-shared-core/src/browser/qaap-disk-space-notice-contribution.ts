@@ -19,6 +19,10 @@ export class QaapDiskSpaceNoticeContribution extends QaapPolledNoticeSource {
 
     protected readonly intervalMs = QAAP_DISK_SPACE_POLL_MS;
 
+    ownsNotice(id: string): boolean {
+        return id === 'disk-space';
+    }
+
     protected isRelevant(): boolean {
         return environment.electron.is();
     }

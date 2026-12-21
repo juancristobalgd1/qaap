@@ -27,6 +27,13 @@ class FakeSource implements QaapSidebarNoticeContribution {
     notices: QaapSidebarNotice[] = [];
     readonly emitter = new Emitter<void>();
     readonly onDidChange = this.emitter.event;
+    ready = true;
+    ownsNotice(_id: string): boolean {
+        return true;
+    }
+    isReady(): boolean {
+        return this.ready;
+    }
     getNotices(): readonly QaapSidebarNotice[] {
         return this.notices;
     }
@@ -165,6 +172,45 @@ describe('QaapSidebarNoticeService', () => {
         registration.dispose();
         expect(service.getNotices()).to.deep.equal([]);
         expect(fired).to.equal(2);
+    });
+
+    it('keeps an until-cleared dismissal while its source has not read yet (reload)', () => {
+        source.notices = [notice('a')];
+        service.dismiss(notice('a'), 'until-cleared');
+        // After a reload: the polled source answers [] until its first reading.
+        source.notices = [];
+        source.ready = false;
+        expect(service.getNotices()).to.deep.equal([]);
+        source.notices = [notice('a')];
+        source.ready = true;
+        expect(service.getNotices()).to.deep.equal([]);
+    });
+
+    it('keeps the dismissal while the source that owns the notice is not registered yet, then forgets it once cleared', () => {
+        source.ownsNotice = (id: string) => !id.startsWith('agent-signin:');
+        source.notices = [];
+        const sign = notice('agent-signin:claude');
+        service.dismiss(sign, 'until-cleared');
+        service.getNotices();
+        expect([...store.entries.keys()]).to.deep.equal(['qaap.sidebarNotice.dismissed.agent-signin:claude']);
+        const panel = new FakeSource();
+        panel.ownsNotice = (id: string) => id.startsWith('agent-signin:');
+        panel.notices = [sign];
+        service.registerSource(panel);
+        expect(service.getNotices()).to.deep.equal([]);
+        panel.notices = [];
+        service.getNotices();
+        expect([...store.entries.keys()]).to.deep.equal([]);
+    });
+
+    it('does not trust a source that throws to say a condition cleared', () => {
+        const broken = new FakeSource();
+        broken.getNotices = () => { throw new Error('boom'); };
+        create(broken);
+        source.ownsNotice = () => false;
+        service.dismiss(notice('a'), 'until-cleared');
+        service.getNotices();
+        expect([...store.entries.keys()]).to.have.length(1);
     });
 
     it('survives a source that throws', () => {
