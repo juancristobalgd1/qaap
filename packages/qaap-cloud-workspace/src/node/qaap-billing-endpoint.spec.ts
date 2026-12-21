@@ -749,3 +749,135 @@ describe('QaapBillingEndpoint confirm and cancel', () => {
         expect(QAAP_BILLING_CONFIRM_CHECKOUT_API_PATH).to.equal('/qaap/api/billing/confirm-checkout');
     });
 });
+
+describe('QaapBillingEndpoint details', () => {
+
+    let savedEnv: Map<string, string | undefined>;
+    let restoreFetch: (() => void) | undefined;
+    let fetchCalls: string[];
+
+    beforeEach(() => {
+        savedEnv = new Map(AIRWALLEX_ENV_KEYS.map(key => [key, process.env[key]]));
+        process.env.AIRWALLEX_CLIENT_ID = 'cid_test';
+        process.env.AIRWALLEX_API_KEY = 'key_test';
+        process.env.AIRWALLEX_PRICE_STARTER_MONTHLY = 'price_starter';
+        process.env.AIRWALLEX_PRICE_PRO_MONTHLY = 'price_pro';
+        process.env.AIRWALLEX_API_BASE = 'https://airwallex.test';
+        clearAirwallexTokenCache();
+        fetchCalls = [];
+    });
+
+    afterEach(() => {
+        restoreFetch?.();
+        restoreFetch = undefined;
+        for (const [key, value] of savedEnv) {
+            if (value === undefined) {
+                delete process.env[key];
+            } else {
+                process.env[key] = value;
+            }
+        }
+        clearAirwallexTokenCache();
+    });
+
+    const makeEndpoint = (authenticated: boolean, account: Record<string, unknown>): QaapBillingEndpoint => {
+        const endpoint = Object.create(QaapBillingEndpoint.prototype) as QaapBillingEndpoint;
+        Object.assign(endpoint, {
+            auth: {
+                authenticate: () => authenticated ? { kind: 'authenticated', userLogin: 'octocat' } : { kind: 'unauthorized' },
+                resolveUserLogin: () => authenticated ? 'octocat' : undefined,
+                isSkipAuthEnabled: () => false,
+            },
+            store: { getOrCreateAccount: async () => account },
+        });
+        return endpoint;
+    };
+
+    const details = async (endpoint: QaapBillingEndpoint): Promise<ReturnType<typeof makeRes>> => {
+        const res = makeRes();
+        await (endpoint as unknown as { handleDetails(req: object, response: typeof res): Promise<void> }).handleDetails({ query: { customerId: 'cus_other' } }, res);
+        return res;
+    };
+
+    const OWN = { login: 'octocat', planId: 'pro', customerId: 'cus_own', subscriptionId: 'sub_own' };
+
+    it('requires a session and never calls Airwallex without one', async () => {
+        restoreFetch = stubAirwallexFetch({ ...LOGIN_ROUTE }, fetchCalls);
+        const res = await details(makeEndpoint(false, OWN));
+        expect(res.statusCode).to.equal(401);
+        expect(fetchCalls).to.have.length(0);
+    });
+
+    it('reads renewal, card and invoices for the account\'s own customer, ignoring ids in the request', async () => {
+        restoreFetch = stubAirwallexFetch({
+            ...LOGIN_ROUTE,
+            'GET /api/v1/billing/subscriptions/sub_own': { id: 'sub_own', status: 'ACTIVE', price_id: 'price_pro', current_period_ends_at: '2026-12-25T10:00:00+0000' },
+            'GET /api/v1/pa/payment_methods': { has_more: false, items: [{ id: 'mtd_1', customer_id: 'cus_own', type: 'card', status: 'CREATED', card: { brand: 'visa', last4: '5822', expiry_month: '02', expiry_year: '2031', bin: '411111', card_type: 'CREDIT' } }] },
+            'GET /api/v1/billing/invoices': {
+                items: [
+                    {
+                        id: 'inv_old', number: 'ABCD-0001', billing_customer_id: 'cus_own', subscription_id: 'sub_own', status: 'FINALIZED', payment_status: 'PAID',
+                        total_amount: 12, amount_due: 0, currency: 'USD', created_at: '2026-11-25T00:00:00+0000', finalized_at: '2026-11-25T00:01:00+0000',
+                        paid_at: '2026-11-25T00:02:00+0000', due_at: '2026-12-02T00:00:00+0000', pdf_url: 'https://invoice.airwallex.com/inv_old.pdf', hosted_url: 'https://pay.airwallex.com/i/1',
+                    },
+                    {
+                        id: 'inv_new', number: 'ABCD-0002', billing_customer_id: 'cus_own', subscription_id: 'sub_own', status: 'FINALIZED', payment_status: 'UNPAID',
+                        total_amount: 12, amount_due: 12, currency: 'USD', created_at: '2026-12-25T00:00:00+0000', finalized_at: '2026-12-25T00:01:00+0000',
+                        due_at: '2999-01-01T00:00:00+0000', pdf_url: null, hosted_url: 'https://pay.airwallex.com/i/2',
+                    },
+                    { id: 'inv_foreign', billing_customer_id: 'cus_other', subscription_id: 'sub_other', status: 'FINALIZED', payment_status: 'PAID', total_amount: 99, currency: 'USD', created_at: '2026-12-01T00:00:00+0000' },
+                    { id: 'inv_draft', billing_customer_id: 'cus_own', subscription_id: 'sub_own', status: 'DRAFT', payment_status: 'UNPAID', total_amount: 12, currency: 'USD', created_at: '2026-12-02T00:00:00+0000' },
+                    { id: 'inv_void', billing_customer_id: 'cus_own', subscription_id: 'sub_own', status: 'VOIDED', payment_status: 'UNPAID', total_amount: 5, currency: 'USD', created_at: '2026-10-01T00:00:00+0000', pdf_url: 'https://evil.example/x.pdf', hosted_url: 'http://pay.airwallex.com/x' },
+                    { id: 'inv_late', billing_customer_id: 'cus_own', subscription_id: 'sub_own', status: 'FINALIZED', payment_status: 'UNPAID', total_amount: 12, currency: 'USD', created_at: '2026-09-01T00:00:00+0000', due_at: '2026-09-08T00:00:00+0000' },
+                    { id: 'inv_unowned', status: 'FINALIZED', payment_status: 'PAID', total_amount: 1, currency: 'USD', created_at: '2026-08-01T00:00:00+0000' },
+                ],
+                page_after: null,
+                page_before: null,
+            },
+        }, fetchCalls);
+        const res = await details(makeEndpoint(true, OWN));
+        expect(res.statusCode).to.equal(200);
+        const body = res.body as { renewsAt?: string; paymentMethod?: Record<string, unknown>; invoices?: Record<string, unknown>[] };
+        expect(body.renewsAt).to.equal('2026-12-25T10:00:00.000Z');
+        expect(body.paymentMethod).to.deep.equal({ brand: 'visa', last4: '5822', expiryMonth: 2, expiryYear: 2031 });
+        expect(body.invoices?.map(invoice => invoice.id)).to.deep.equal(['inv_new', 'inv_old', 'inv_void', 'inv_late']);
+        expect(body.invoices?.map(invoice => invoice.status)).to.deep.equal(['unpaid', 'paid', 'void', 'overdue']);
+        expect(body.invoices?.[0].pdfUrl).to.equal(undefined);
+        expect(body.invoices?.[1].hostedUrl).to.equal('https://pay.airwallex.com/i/1');
+        expect(body.invoices?.[1].pdfUrl).to.equal('https://invoice.airwallex.com/inv_old.pdf');
+        expect(body.invoices?.[2].pdfUrl).to.equal(undefined);
+        expect(body.invoices?.[2].hostedUrl).to.equal(undefined);
+        expect(fetchCalls).to.include('GET /api/v1/billing/invoices');
+        expect(fetchCalls).to.include('GET /api/v1/billing/subscriptions/sub_own');
+        expect(fetchCalls.some(call => call.includes('cus_other'))).to.equal(false);
+    });
+
+    it('leaves out the parts Airwallex refuses (e.g. an API key without payment method access)', async () => {
+        restoreFetch = stubAirwallexFetch({
+            ...LOGIN_ROUTE,
+            'GET /api/v1/billing/subscriptions/sub_own': { id: 'sub_own', status: 'ACTIVE', current_period_ends_at: '2026-12-25T10:00:00+0000' },
+        }, fetchCalls);
+        const res = await details(makeEndpoint(true, OWN));
+        expect(res.statusCode).to.equal(200);
+        const body = res.body as Record<string, unknown>;
+        expect(body.renewsAt).to.equal('2026-12-25T10:00:00.000Z');
+        expect(body).to.not.have.property('paymentMethod');
+        expect(body).to.not.have.property('invoices');
+    });
+
+    it('answers an empty object when billing is not configured or the account has no subscription', async () => {
+        restoreFetch = stubAirwallexFetch({}, fetchCalls);
+        for (const key of AIRWALLEX_ENV_KEYS) {
+            delete process.env[key];
+        }
+        const unconfigured = await details(makeEndpoint(true, OWN));
+        expect(unconfigured.body).to.deep.equal({});
+        process.env.AIRWALLEX_CLIENT_ID = 'cid_test';
+        process.env.AIRWALLEX_API_KEY = 'key_test';
+        process.env.AIRWALLEX_PRICE_STARTER_MONTHLY = 'price_starter';
+        process.env.AIRWALLEX_PRICE_PRO_MONTHLY = 'price_pro';
+        const free = await details(makeEndpoint(true, { login: 'octocat', planId: 'starter' }));
+        expect(free.body).to.deep.equal({});
+        expect(fetchCalls).to.have.length(0);
+    });
+});

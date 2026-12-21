@@ -9,7 +9,7 @@ import type { QaapCodeThemeService } from '@theia/qaap-transcript-overlay/lib/br
 import { QAAP_COMPOSER_AUTO_CONVERT_LONG_PASTE_PREF, QAAP_COMPOSER_LONG_PASTE_THRESHOLD } from '@theia/qaap-shared-core/lib/common/qaap-composer-paste-attachment';
 import { resolveWorkHubDesktopGeneralRows } from './mobile-work-hub-general-options';
 import { PreferenceService } from '@theia/core/lib/common/preferences';
-import { animationFrame, UnsafeWidgetUtilities, Widget, WidgetManager } from '@theia/core/lib/browser';
+import { animationFrame, ConfirmDialog, UnsafeWidgetUtilities, Widget, WidgetManager } from '@theia/core/lib/browser';
 import { ThemeService } from '@theia/core/lib/browser/theming';
 import { PREFERENCE_NAME_DEFAULT_NOTIFICATION_TYPE } from '@theia/ai-core/lib/common/ai-core-preferences';
 import {
@@ -26,8 +26,10 @@ import {
     readQaapAuthUser,
 } from '@theia/qaap-adapters/lib/browser/qaap-auth-session';
 import {
+    cancelQaapBillingSubscription,
     createQaapBillingCheckout,
     fetchQaapBilling,
+    fetchQaapBillingDetails,
     readQaapDesktopGithubCredential,
     refreshQaapDesktopGithubCredential,
     type QaapBillingApiResponse,
@@ -58,6 +60,7 @@ import { MobileWorkHubCloudLinkSection, type MobileWorkHubCloudLinkSectionOption
 import { MobileWorkHubLinkedDevicesSection, type MobileWorkHubLinkedDevicesSource } from './mobile-work-hub-linked-devices-section';
 import { MobileWorkHubUserMcpSection } from './mobile-work-hub-user-mcp-section';
 import { MobileWorkHubCodeThemeCard } from './mobile-work-hub-code-theme-card';
+import { MobileWorkHubBillingSection } from './mobile-work-hub-billing-section';
 import { MobileWorkHubEnvVarsSection, toMobileWorkHubEnvVarsProjects } from './mobile-work-hub-env-vars-section';
 import { MobileWorkHubProjectsSection, type MobileWorkHubProjectsSource } from './mobile-work-hub-projects-section';
 import { QaapEnvVarsClient } from '@theia/qaap-shared-core/lib/common/qaap-environment-variables-client';
@@ -141,6 +144,15 @@ interface WorkHubSettingsSection {
  * existing preferences widget so values, scopes and persistence stay intact.
  */
 const WORK_HUB_SETTINGS_SECTIONS: readonly WorkHubSettingsSection[] = [
+    // The Account group comes first; General (below) stays the section Settings opens on.
+    {
+        id: 'profile', label: nls.localize('qaap/workHubSettings/profile', 'Profile'), icon: 'account', query: '',
+        group: nls.localize('qaap/workHubSettings/groupAccount', 'Account'),
+    },
+    // Desktop only, and only while the cloud handoff is available (see `cloudSectionAvailable`).
+    { id: CLOUD_DEVICES_SECTION_ID, label: nls.localize('qaap/workHubSettings/cloudDevices', 'Cloud & devices'), icon: 'cloud', query: '' },
+    // Plan, renewal, card on file, invoices and cancellation (usage has its own view in the sidebar footer).
+    { id: 'plan-usage', label: nls.localize('qaap/workHubSettings/billing', 'Billing'), icon: 'credit-card', query: '' },
     {
         id: 'general', label: nls.localize('qaap/workHubSettings/general', 'General'), icon: 'settings-gear', query: '',
         group: nls.localize('qaap/workHubSettings/groupApp', 'App'),
@@ -160,14 +172,6 @@ const WORK_HUB_SETTINGS_SECTIONS: readonly WorkHubSettingsSection[] = [
     { id: 'skills', label: nls.localize('qaap/workHubSettings/skills', 'Skills'), icon: 'lightbulb', query: 'Skills' },
     // Only offered while the server answers for QAAP_REMOTE_SSH (see `remoteServersAvailable`).
     { id: 'servers', label: nls.localize('qaap/workHubSettings/servers', 'Servers'), icon: 'remote', query: '' },
-    {
-        id: 'profile', label: nls.localize('qaap/workHubSettings/profile', 'Profile'), icon: 'account', query: '',
-        group: nls.localize('qaap/workHubSettings/groupAccount', 'Account'),
-    },
-    // Desktop only, and only while the cloud handoff is available (see `cloudSectionAvailable`).
-    { id: CLOUD_DEVICES_SECTION_ID, label: nls.localize('qaap/workHubSettings/cloudDevices', 'Cloud & devices'), icon: 'cloud', query: '' },
-    // Usage has its own view (sidebar footer); this section only shows the plan.
-    { id: 'plan-usage', label: nls.localize('qaap/workHubSettings/plan', 'Plan'), icon: 'credit-card', query: '' },
 ];
 
 /** Small heading that opens a group of Settings nav items (the Work Hub sidebar renders the same markup). */
@@ -267,7 +271,7 @@ export class MobileWorkHubPreferencesSheet {
     protected settingsSidebarResizePointerId: number | undefined;
     protected settingsSidebarResizeStartX = 0;
     protected settingsSidebarResizeStartWidth = DEFAULT_WORK_HUB_SETTINGS_SIDEBAR_WIDTH;
-    protected planUsageRenderToken = 0;
+    protected billingSection: MobileWorkHubBillingSection | undefined;
     protected profileActivityRenderToken = 0;
     protected embeddedSettingsRenderToken = 0;
     protected embeddedSettingsWidget: Widget | undefined;
@@ -663,6 +667,8 @@ export class MobileWorkHubPreferencesSheet {
         this.userMcpSection = undefined;
         this.envVarsSection?.dispose();
         this.envVarsSection = undefined;
+        this.billingSection?.dispose();
+        this.billingSection = undefined;
         this.projectsSection?.dispose();
         this.projectsSection = undefined;
         this.remoteServersSection?.dispose();
@@ -843,6 +849,7 @@ export class MobileWorkHubPreferencesSheet {
             || (resolved === CLOUD_DEVICES_SECTION_ID && !this.cloudSectionAvailable);
         const sectionId = hidden ? WORK_HUB_SETTINGS_DEFAULT_SECTION_ID : resolved;
         return WORK_HUB_SETTINGS_SECTIONS.find(section => section.id === sectionId)
+            ?? WORK_HUB_SETTINGS_SECTIONS.find(section => section.id === WORK_HUB_SETTINGS_DEFAULT_SECTION_ID)
             ?? WORK_HUB_SETTINGS_SECTIONS[0];
     }
 
@@ -1106,7 +1113,7 @@ export class MobileWorkHubPreferencesSheet {
                 this.renderAppearanceSection();
                 break;
             case 'plan-usage':
-                void this.renderPlanUsageSection();
+                this.renderPlanUsageSection();
                 break;
             case 'agents':
             case 'mcp':
@@ -1620,47 +1627,37 @@ export class MobileWorkHubPreferencesSheet {
         this.customContentHost.append(panel);
     }
 
-    protected async renderPlanUsageSection(): Promise<void> {
-        const token = ++this.planUsageRenderToken;
+    /**
+     * Settings → Billing: plan and renewal, card on file, invoices and cancellation (each only when the backend
+     * reports it). "Change plan" opens the plan picker below it.
+     */
+    protected renderPlanUsageSection(): void {
         const panel = this.createCustomPanel();
-        const loading = document.createElement('p');
-        loading.className = 'theia-mobile-work-hub-settings-status';
-        loading.textContent = nls.localize('qaap/workHubSettings/plan/loading', 'Loading plan…');
-        panel.append(loading);
-        this.customContentHost.append(panel);
-
-        let data: QaapBillingApiResponse | undefined;
-        try {
-            data = await fetchQaapBilling();
-        } catch {
-            data = undefined;
-        }
-        if (!this.visible || token !== this.planUsageRenderToken || this.activeSettingsSectionId !== 'plan-usage') {
-            return;
-        }
-        panel.replaceChildren();
-        if (!data) {
-            this.renderPlanUsageFallback(panel);
-            return;
-        }
-        this.renderPlanUsageData(panel, data);
+        this.billingSection?.dispose();
+        this.billingSection = new MobileWorkHubBillingSection({
+            loadBilling: () => fetchQaapBilling(),
+            loadDetails: () => fetchQaapBillingDetails(),
+            cancel: () => cancelQaapBillingSubscription(),
+            confirmCancel: planName => this.confirmBillingCancel(planName),
+            renderPlanPicker: (host, data) => this.renderPlanUsageData(host, data),
+            errorMessage: error => QaapUserFacingErrors.toMessageAndLog(error),
+        });
+        panel.append(this.billingSection.node);
+        this.customContentHost.replaceChildren(panel);
+        void this.billingSection.show();
     }
 
-    protected renderPlanUsageFallback(panel: HTMLElement): void {
-        panel.append(this.createCustomHeading(
-            nls.localize('qaap/workHubSettings/planUsage/currentPlan', 'Current plan'),
-        ));
-        const card = this.createSettingsCard();
-        const title = document.createElement('h3');
-        title.textContent = nls.localize('qaap/workHubSettings/planUsage/starter', 'Starter');
-        const description = document.createElement('p');
-        description.textContent = nls.localize(
-            'qaap/workHubSettings/plan/unavailable',
-            'Plan details will appear here when your Qaap account is connected.',
-        );
-        card.append(title, description);
-        panel.append(card);
-        this.appendBillingButton(panel);
+    protected async confirmBillingCancel(planName: string): Promise<boolean> {
+        return !!await new ConfirmDialog({
+            title: nls.localize('qaap/workHubSettings/billing/cancelTitle', 'Cancel plan'),
+            msg: nls.localize(
+                'qaap/workHubSettings/billing/cancelMessage',
+                'Cancel your {0} subscription? You will not be billed again and your account moves to the Starter plan.',
+                planName,
+            ),
+            ok: nls.localize('qaap/workHubSettings/billing/cancelConfirm', 'Cancel plan'),
+            cancel: nls.localize('qaap/workHubSettings/billing/cancelKeep', 'Keep plan'),
+        }).open();
     }
 
     /**
@@ -1842,28 +1839,6 @@ export class MobileWorkHubPreferencesSheet {
         valueEl.textContent = value;
         line.append(labelEl, valueEl);
         return line;
-    }
-
-    protected appendBillingButton(panel: HTMLElement): void {
-        if (!this.openBilling) {
-            return;
-        }
-        const actions = document.createElement('div');
-        actions.className = 'theia-mobile-work-hub-settings-actions';
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'theia-mobile-work-hub-settings-primary-button';
-        button.textContent = nls.localize('qaap/workHubSettings/planUsage/billing', 'Billing');
-        button.setAttribute('aria-label', nls.localize(
-            'qaap/workHubSettings/planUsage/openBilling',
-            'Open Billing to view plans and manage payment',
-        ));
-        button.addEventListener('click', () => {
-            this.hide();
-            void this.openBilling?.();
-        });
-        actions.append(button);
-        panel.append(actions);
     }
 
     protected createCustomPanel(): HTMLElement {

@@ -367,7 +367,7 @@ export function mapAirwallexCheckout(raw: Record<string, unknown>): QaapAirwalle
         checkoutId,
         status: stringField(raw, 'status'),
         subscriptionId: stringField(raw, 'subscription_id'),
-        customerId: stringField(raw, 'customer_id'),
+        customerId: stringField(raw, 'billing_customer_id') ?? stringField(raw, 'customer_id'),
         login: stringField(metadata, 'qaapLogin'),
         planId: metadataPlan && isQaapBillingPlanId(metadataPlan) ? metadataPlan : undefined,
     };
@@ -407,7 +407,7 @@ export function mapAirwallexSubscription(raw: Record<string, unknown>, env: Node
         ?? (metadataPlan && isQaapBillingPlanId(metadataPlan) ? metadataPlan : undefined);
     return {
         subscriptionId,
-        customerId: stringField(raw, 'customer_id'),
+        customerId: stringField(raw, 'billing_customer_id') ?? stringField(raw, 'customer_id'),
         status: airwallexSubscriptionStatus(raw.status),
         planId,
         login: stringField(metadata, 'qaapLogin'),
@@ -429,6 +429,158 @@ export async function cancelAirwallexSubscription(subscriptionId: string): Promi
         request_id: crypto.randomUUID(),
         proration_behavior: 'NONE',
     });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Read-only billing details (payment method and invoices of one customer)
+// ---------------------------------------------------------------------------------------------
+
+/** Card on file for a customer. Only the fields Airwallex reports; nothing is inferred. */
+export interface QaapAirwallexCardSummary {
+    readonly brand?: string;
+    readonly last4: string;
+    readonly expiryMonth?: number;
+    readonly expiryYear?: number;
+}
+
+/** One issued invoice. `pdfUrl` / `hostedUrl` are only ever https URLs on an Airwallex domain. */
+export interface QaapAirwallexInvoiceSummary {
+    readonly id: string;
+    readonly number?: string;
+    /** ISO date the invoice was paid or created. */
+    readonly date: string;
+    readonly totalAmount: number;
+    /** ISO 4217 code reported by the invoice. */
+    readonly currency: string;
+    /** From `payment_status`: `paid`, `unpaid` or `overdue` (unpaid past `due_at`); `void` for a voided invoice. */
+    readonly status: string;
+    readonly pdfUrl?: string;
+    readonly hostedUrl?: string;
+}
+
+const MAX_INVOICES = 12;
+
+/** Accepts only https URLs on an Airwallex domain: they are opened by the browser from the Billing section. */
+export function safeAirwallexDocumentUrl(value: unknown): string | undefined {
+    if (typeof value !== 'string') {
+        return undefined;
+    }
+    try {
+        const url = new URL(value.trim());
+        const host = url.hostname.toLowerCase();
+        return url.protocol === 'https:' && (host === 'airwallex.com' || host.endsWith('.airwallex.com')) ? url.toString() : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+function numericField(record: Record<string, unknown> | undefined, key: string): number | undefined {
+    const value = record?.[key];
+    const parsed = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : NaN;
+    return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function itemsOf(body: Record<string, unknown>): Record<string, unknown>[] {
+    return Array.isArray(body.items)
+        ? (body.items as unknown[]).map(asRecord).filter((item): item is Record<string, unknown> => !!item)
+        : [];
+}
+
+/** First enabled card of a `payment_methods` list (documented `card.brand/last4/expiry_month/expiry_year`), or undefined when none carries a last4. */
+export function mapAirwallexCardSummary(body: Record<string, unknown>, customerId?: string): QaapAirwallexCardSummary | undefined {
+    for (const item of itemsOf(body)) {
+        const itemCustomer = stringField(item, 'customer_id');
+        if ((!!customerId && !!itemCustomer && itemCustomer !== customerId) || stringField(item, 'status')?.toUpperCase() === 'DISABLED') {
+            continue;
+        }
+        const card = asRecord(item.card);
+        const last4 = stringField(card, 'last4');
+        if (!card || !last4 || !/^\d{4}$/.test(last4)) {
+            continue;
+        }
+        return {
+            brand: stringField(card, 'brand'),
+            last4,
+            expiryMonth: numericField(card, 'expiry_month'),
+            expiryYear: numericField(card, 'expiry_year'),
+        };
+    }
+    return undefined;
+}
+
+/** Who an invoice list is read for: the ids come from the signed-in user's own stored billing account. */
+export interface QaapAirwallexInvoiceOwner {
+    readonly subscriptionId?: string;
+    /** Billing customer id (`billing_customer_id` on subscriptions and invoices). */
+    readonly customerId?: string;
+}
+
+/**
+ * Issued (non-draft) invoices of the owner, newest first. An item that names another subscription or billing
+ * customer is dropped, and an item that matches neither known id is dropped too. The shown status follows
+ * `payment_status` (`paid` / `unpaid`, `overdue` once an unpaid invoice is past `due_at`); a voided invoice is `void`.
+ */
+export function mapAirwallexInvoices(body: Record<string, unknown>, owner: QaapAirwallexInvoiceOwner, now: number = Date.now()): QaapAirwallexInvoiceSummary[] {
+    const invoices: QaapAirwallexInvoiceSummary[] = [];
+    for (const item of itemsOf(body)) {
+        const id = stringField(item, 'id');
+        const itemSubscription = stringField(item, 'subscription_id');
+        const itemCustomer = stringField(item, 'billing_customer_id');
+        const rawStatus = stringField(item, 'status')?.toUpperCase();
+        const paymentStatus = stringField(item, 'payment_status')?.toUpperCase();
+        const currency = stringField(item, 'currency')?.toUpperCase();
+        const totalAmount = numericField(item, 'total_amount');
+        const date = stringField(item, 'finalized_at') ?? stringField(item, 'created_at');
+        const parsedDate = date ? Date.parse(date.replace(/([+-]\d{2})(\d{2})$/, '$1:$2')) : NaN;
+        const subscriptionMismatch = !!owner.subscriptionId && !!itemSubscription && itemSubscription !== owner.subscriptionId;
+        const customerMismatch = !!owner.customerId && !!itemCustomer && itemCustomer !== owner.customerId;
+        const owned = (!!owner.subscriptionId && itemSubscription === owner.subscriptionId)
+            || (!!owner.customerId && itemCustomer === owner.customerId);
+        if (!id || !rawStatus || rawStatus === 'DRAFT' || !currency || !/^[A-Z]{3}$/.test(currency)
+            || totalAmount === undefined || !Number.isFinite(parsedDate) || subscriptionMismatch || customerMismatch || !owned) {
+            continue;
+        }
+        const dueAt = stringField(item, 'due_at');
+        const due = dueAt ? Date.parse(dueAt.replace(/([+-]\d{2})(\d{2})$/, '$1:$2')) : NaN;
+        const status = rawStatus === 'VOIDED'
+            ? 'void'
+            : paymentStatus === 'PAID'
+                ? 'paid'
+                : Number.isFinite(due) && due < now ? 'overdue' : 'unpaid';
+        invoices.push({
+            id,
+            number: stringField(item, 'number'),
+            date: new Date(parsedDate).toISOString(),
+            totalAmount,
+            currency,
+            status,
+            pdfUrl: safeAirwallexDocumentUrl(item.pdf_url),
+            hostedUrl: safeAirwallexDocumentUrl(item.hosted_url),
+        });
+    }
+    return invoices.sort((left, right) => right.date.localeCompare(left.date)).slice(0, MAX_INVOICES);
+}
+
+/** Card on file for the customer; the customer id must come from the signed-in user's own billing account. */
+export async function fetchAirwallexCardSummary(customerId: string): Promise<QaapAirwallexCardSummary | undefined> {
+    const id = assertAirwallexId(customerId);
+    const query = new URLSearchParams({ customer_id: id, type: 'card', status: 'CREATED', page_size: '10' });
+    return mapAirwallexCardSummary(await airwallexRequest('GET', `/api/v1/pa/payment_methods?${query}`, undefined), id);
+}
+
+/** Invoices of the owner (`GET /api/v1/billing/invoices`, API key permission BillingInvoicesRead). */
+export async function fetchAirwallexInvoices(owner: QaapAirwallexInvoiceOwner): Promise<QaapAirwallexInvoiceSummary[]> {
+    const query = new URLSearchParams({ page_size: String(MAX_INVOICES) });
+    if (owner.subscriptionId) {
+        query.set('subscription_id', assertAirwallexId(owner.subscriptionId));
+    }
+    if (owner.customerId) {
+        query.set('billing_customer_id', assertAirwallexId(owner.customerId));
+    }
+    if (!query.has('subscription_id') && !query.has('billing_customer_id')) {
+        return [];
+    }
+    return mapAirwallexInvoices(await airwallexRequest('GET', `/api/v1/billing/invoices?${query}`, undefined), owner);
 }
 
 // ---------------------------------------------------------------------------------------------
