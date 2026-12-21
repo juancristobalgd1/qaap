@@ -401,6 +401,7 @@ export class QaapWorkHubChatViewWidget extends ChatViewWidget {
                 (): MobileWorkHubProjectsSource | undefined => this.workHubPanel
                     ? new MobileWorkHubPanelProjectsSource(() => this.workHubPanel, environment.electron.is())
                     : undefined,
+                this.cloudHandoff ? { refresh: async () => (this.cloudHandoff!.areDevicesAvailable() || (await this.cloudHandoff!.refreshDevices(), this.cloudHandoff!.areDevicesAvailable()) ? this.cloudHandoff!.listDevices() : undefined), unlink: id => this.cloudHandoff!.unlinkDevice(id) } : undefined,
             );
             document.body.appendChild(this.preferencesSheet.node);
             this.toDispose.push(Disposable.create(() => {

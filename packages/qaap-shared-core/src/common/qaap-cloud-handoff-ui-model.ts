@@ -4,7 +4,8 @@
 // *****************************************************************************
 
 import { nls } from '@theia/core/lib/common/nls';
-import type { QaapConversationHandoffLocation, QaapHandoffAutoMarker } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
+import type { QaapHandoffDeviceSummary } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
+import type { QaapConversationHandoffLocation, QaapConversationHandoffState, QaapHandoffAutoMarker } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
 
 /**
  * Desktop ↔ cloud handoff UI state (`doc/qaap-cloud-handoff.md`, step 4): what the Work Hub shows for one conversation,
@@ -22,6 +23,8 @@ export interface QaapCloudHandoffUiState {
      * is read-only until the desktop moves it back to the cloud.
      */
     readonly returnedToDesktop?: boolean;
+    /** Web/phone only: a "Move to <device>" waits for its desktop; the conversation is still in the cloud (read-only meanwhile). */
+    readonly movingToDevice?: { readonly deviceId: string; readonly deviceName?: string };
     /** The conversation moved on its own (the computer slept, `doc/qaap-auto-cloud-handoff.md`): it comes back by itself. */
     readonly auto?: QaapHandoffAutoMarker;
 }
@@ -30,12 +33,24 @@ export interface QaapCloudHandoffUiState {
 export interface QaapCloudHandoffLeaseView {
     readonly state: QaapConversationHandoffLocation;
     readonly auto?: QaapHandoffAutoMarker;
+    /** Cloud copy: a move to a desktop was requested and waits for it (`doc/qaap-move-to-device-handoff.md`). */
+    readonly pendingDevice?: Pick<NonNullable<QaapConversationHandoffState['pendingDevice']>, 'deviceId' | 'requestedAt'>;
+    readonly deviceFailure?: NonNullable<QaapConversationHandoffState['deviceFailure']>;
+    readonly movedToDevice?: NonNullable<QaapConversationHandoffState['movedToDevice']>;
+    /** Desktop copy: it arrived from the cloud at the user's request. */
+    readonly movedHereAt?: number;
+    /** Desktop copy: pulled from the cloud, waiting for the cloud's confirmation (read-only). */
+    readonly arriving?: { readonly requestId: string; readonly since: number };
 }
 
 export function resolveQaapCloudHandoffUiState(handoff: QaapCloudHandoffLeaseView | undefined,
     inFlight: 'moving' | 'returning' | undefined): QaapCloudHandoffUiState {
     if (inFlight) {
         return { phase: inFlight, inFlight: true };
+    }
+    if (handoff?.arriving) {
+        // Arriving from the cloud: read-only until the cloud confirms.
+        return { phase: 'returning', inFlight: true };
     }
     return { phase: handoff?.state ?? 'local', inFlight: false, ...(handoff?.auto ? { auto: handoff.auto } : {}) };
 }
@@ -64,7 +79,13 @@ export function describeQaapAutoHandoff(state: QaapCloudHandoffUiState | undefin
  * Web/mobile side of a handoff lease: when the cloud copy has `handoff.state === 'local'`, the desktop
  * app brought it back and the cloud copy is read-only until moved back to the cloud.
  */
-export function resolveQaapCloudWebHandoffUiState(handoff: QaapCloudHandoffLeaseView | undefined): QaapCloudHandoffUiState | undefined {
+export function resolveQaapCloudWebHandoffUiState(handoff: QaapCloudHandoffLeaseView | undefined,
+    devices?: readonly Pick<QaapMoveToDeviceTarget, 'id' | 'deviceName'>[]): QaapCloudHandoffUiState | undefined {
+    if (handoff?.pendingDevice) {
+        // The phone asked for it to move to a desktop: read-only until the desktop answers (it is still in the cloud).
+        const deviceName = devices?.find(device => device.id === handoff.pendingDevice!.deviceId)?.deviceName;
+        return { phase: 'returning', inFlight: true, movingToDevice: { deviceId: handoff.pendingDevice.deviceId, ...(deviceName ? { deviceName } : {}) } };
+    }
     if (handoff?.state === 'local') {
         return { phase: 'local', inFlight: false, returnedToDesktop: true };
     }
@@ -300,4 +321,61 @@ export function resolveQaapCloudOpenUrl(cloudUrl: string, conversationId?: strin
     const base = `${cloudUrl.replace(/\/+$/, '')}/`;
     const trimmedId = conversationId?.trim();
     return trimmedId ? `${base}?qaap_conversation=${encodeURIComponent(trimmedId)}` : base;
+}
+
+/**
+ * The freshest of several copies of one conversation's lease (live update, open document, open summary, mounted copy):
+ * the highest `epoch` wins, so a stale copy that still carries `pendingDevice` never overrides the finished move. Equal
+ * epochs keep the given order (newest first).
+ */
+export function pickFreshestQaapHandoffLease<T extends QaapCloudHandoffLeaseView & { readonly epoch?: number }>(
+    candidates: readonly (T | undefined)[]): T | undefined {
+    const progress = (lease: T): number => Math.max(lease.pendingDevice?.requestedAt ?? 0, lease.deviceFailure?.at ?? 0, lease.movedToDevice?.at ?? 0);
+    let best: T | undefined;
+    for (const candidate of candidates) {
+        if (!candidate) {
+            continue;
+        }
+        const newer = !best || (candidate.epoch ?? 0) > (best.epoch ?? 0)
+            // Same epoch (the request, its timeout and its outcome do not move it): the later event wins.
+            || ((candidate.epoch ?? 0) === (best.epoch ?? 0) && progress(candidate) > progress(best));
+        if (newer) {
+            best = candidate;
+        }
+    }
+    return best;
+}
+
+/** A linked desktop the phone can move a conversation to. */
+export type QaapMoveToDeviceTarget = Pick<QaapHandoffDeviceSummary, 'id' | 'deviceName' | 'online' | 'lastSeenAt'>;
+
+/** The phone's "Move to <device>" pill (`doc/qaap-move-to-device-handoff.md`). */
+export interface QaapMoveToDevicePillView {
+    /** The most recently seen online desktop. */
+    readonly primary: QaapMoveToDeviceTarget;
+    /** The other online desktops, for the menu. */
+    readonly others: readonly QaapMoveToDeviceTarget[];
+    /** A move is waiting for its desktop: the pill reads "Moving to <name>…" and is not clickable. */
+    readonly busy: boolean;
+}
+
+/**
+ * Whether the phone offers "Move to <device>": the conversation runs in the cloud (born there, or moved there earlier;
+ * not returned to a desktop, not in transit) and at least one linked desktop is online. A running turn does not hide it
+ * (it is stopped in the cloud and continued on the desktop). Nothing is queued for an offline desktop, so none, no pill.
+ */
+export function resolveQaapMoveToDevicePill(handoff: QaapCloudHandoffLeaseView | undefined, devices: readonly QaapMoveToDeviceTarget[] | undefined): QaapMoveToDevicePillView | undefined {
+    if (handoff && handoff.state !== 'cloud') {
+        return undefined;
+    }
+    const online = [...(devices ?? [])].filter(device => device.online).sort((a, b) => (b.lastSeenAt ?? 0) - (a.lastSeenAt ?? 0));
+    if (online.length === 0) {
+        return undefined;
+    }
+    const pending = handoff?.pendingDevice;
+    if (pending) {
+        const target = online.find(device => device.id === pending.deviceId) ?? online[0];
+        return { primary: target, others: [], busy: true };
+    }
+    return { primary: online[0], others: online.slice(1), busy: false };
 }

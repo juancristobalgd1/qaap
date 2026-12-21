@@ -235,6 +235,8 @@ export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobilePro
         // In Qaaq cloud the send is refused BEFORE the composer empties its input, so the typed text stays as a draft.
         isSubmitBlocked: () => qaapStopAck.isSendBlocked(ctx.host.transcriptLastConv?.id ?? summary.id)
             || isTranscriptComposerHandoffLockedExtracted(ctx, summary),
+        // Only an unacknowledged Stop reads "Stopping…": a conversation that moved to the other side is read-only, not stopping.
+        isStopPending: () => qaapStopAck.isSendBlocked(ctx.host.transcriptLastConv?.id ?? summary.id),
         hasPendingAttachments: () => hasPendingComposerContextEntries(ctx.host.transcriptComposerContext),
         onSubmitBlocked: () => {
             if (isTranscriptComposerHandoffLockedExtracted(ctx, summary)) {

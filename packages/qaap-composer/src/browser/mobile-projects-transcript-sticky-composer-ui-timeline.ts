@@ -20,9 +20,12 @@ import {
     resolveQaapCloudWebHandoffUiState,
     type QaapCloudHandoffUiState,
     resolveQaapMoveToCloudChip,
+    pickFreshestQaapHandoffLease,
+    resolveQaapMoveToDevicePill,
 } from '@theia/qaap-shared-core/lib/common/qaap-cloud-handoff-ui-model';
 import { nls } from '@theia/core/lib/common/nls';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
+import { qaapStopAck } from '@theia/qaap-shared-core/lib/browser/qaap-stop-ack';
 import type { QaapGitCommitActionFacts } from '@theia/qaap-shared-core/lib/common/qaap-git-commit-action-record';
 import { createComposerGitActionDisplayMarker } from '@theia/qaap-shared-core/lib/common/qaap-composer-git-action-display';
 import { requestTaskComposerFocusOnOpen } from './qaap-task-open-composer-focus';
@@ -302,6 +305,34 @@ export function syncTranscriptTaskPrConsentBannerExtracted(ctx: MobileProjectsTr
     }
 }
 
+/** What the "Move to <device>" pill showed at the last handoff sync, per composer context. */
+const lastDeviceMovePillKeyByContext = new WeakMap<object, string>();
+
+/** The newest lease a live update delivered per transcript host (see {@link resolveTranscriptHandoffLease}). */
+const latestLeaseByHost = new WeakMap<object, { readonly id: string; readonly handoff: QaapAgentConversationSummaryDTO['handoff'] }>();
+
+/**
+ * The lease of the mounted conversation from every copy the transcript holds (live update, open document, open summary,
+ * mounted copy): the freshest by epoch, so a finished move to a device never shows as "Moving…" from a stale copy.
+ */
+function resolveTranscriptHandoffLease(ctx: MobileProjectsTranscriptStickyComposerUiContext, mounted: { readonly id: string; readonly handoff?: QaapAgentConversationSummaryDTO['handoff'] },
+    latest?: Pick<QaapAgentConversationDTO, 'id' | 'handoff'>): QaapAgentConversationSummaryDTO['handoff'] {
+    const host = ctx.host;
+    if (latest?.id === mounted.id) {
+        // A live update is the newest word there is; it is remembered, because the Move-to-device pill is built from the
+        // same lease later, without it, and must not fall back to a stale copy that still says "moving".
+        latestLeaseByHost.set(host, { id: latest.id, handoff: latest.handoff });
+        return latest.handoff;
+    }
+    const remembered = latestLeaseByHost.get(host);
+    return pickFreshestQaapHandoffLease<NonNullable<QaapAgentConversationSummaryDTO['handoff']>>([
+        remembered?.id === mounted.id ? remembered.handoff : undefined,
+        host.transcriptLastConv?.id === mounted.id ? host.transcriptLastConv.handoff : undefined,
+        host.transcriptOpenSummary?.id === mounted.id ? host.transcriptOpenSummary.handoff : undefined,
+        mounted.handoff,
+    ]);
+}
+
 /**
  * Desktop ↔ cloud handoff state of the conversation the composer shows (`doc/qaap-cloud-handoff.md`): `undefined` when
  * the handoff UI is unavailable (not the desktop app, flag off) or the composer starts a new task.
@@ -314,16 +345,17 @@ export function resolveTranscriptCloudHandoffStateExtracted(ctx: MobileProjectsT
         return undefined;
     }
     // Newest first: a live update, the open document, the open summary, the copy the composer was mounted with.
-    const handoff = latest?.id === mounted.id ? latest.handoff
-        : ctx.host.transcriptLastConv?.id === mounted.id ? ctx.host.transcriptLastConv.handoff
-            : ctx.host.transcriptOpenSummary?.id === mounted.id ? ctx.host.transcriptOpenSummary.handoff
-                : mounted.handoff;
+    const handoff = resolveTranscriptHandoffLease(ctx, mounted, latest);
     if (service?.isAvailable()) {
         return service.stateOf({ id: mounted.id, handoff });
     }
     // Web/mobile side on qaaq.dev: "Back on your computer" when the desktop took the lease back. The desktop app
     // with the handoff flag off renders nothing (a returned conversation is local there).
-    return service?.isCloudSide() ? resolveQaapCloudWebHandoffUiState(handoff) : undefined;
+    if (service?.isCloudSide()) {
+        service.noteConversation?.({ id: mounted.id, handoff });
+        return resolveQaapCloudWebHandoffUiState(handoff, service.listDevices?.());
+    }
+    return undefined;
 }
 
 /**
@@ -334,6 +366,9 @@ export function resolveTranscriptComposerCloudMoveExtracted(ctx: MobileProjectsT
     agentWorking: boolean,): StickyComposerCloudMoveAction | undefined {
     const service = ctx.host.cloudHandoff;
     const mounted = ctx.host.transcriptComposerSummary;
+    if (service?.isCloudSide() && mounted && mounted.source !== 'theia-chat') {
+        return resolveTranscriptComposerDeviceMoveExtracted(ctx);
+    }
     if (!service?.isAvailable() || !mounted || mounted.source === 'theia-chat') {
         return undefined;
     }
@@ -356,6 +391,43 @@ export function resolveTranscriptComposerCloudMoveExtracted(ctx: MobileProjectsT
             service.moveToCloud({ conversationId: mounted.id, projectKey: mounted.parallelBaseCwd ?? mounted.cwd, cwd: mounted.cwd })
                 .catch(error => console.error('[qaap-cloud-handoff] Move to cloud failed unexpectedly', error));
         },
+    };
+}
+
+/**
+ * The phone's "Move to <device>" chip (`doc/qaap-move-to-device-handoff.md`): shown only while a linked desktop is online
+ * and the conversation runs in the cloud. One online desktop: the chip moves there; several: the chip names the one seen
+ * last and its click offers every online desktop.
+ */
+export function resolveTranscriptComposerDeviceMoveExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext): StickyComposerCloudMoveAction | undefined {
+    const service = ctx.host.cloudHandoff;
+    const mounted = ctx.host.transcriptComposerSummary;
+    if (!service || !mounted || isAgentsHubIdleConversationSummary(mounted)) {
+        return undefined;
+    }
+    const handoff = resolveTranscriptHandoffLease(ctx, mounted);
+    const pill = resolveQaapMoveToDevicePill(handoff, service.listDevices());
+    if (!pill) {
+        return undefined;
+    }
+    const move = (deviceId: string): void => {
+        service.moveToDevice(mounted.id, deviceId).catch(error => console.error('[qaap-cloud-handoff] Move to device failed unexpectedly', error));
+    };
+    const choices = [pill.primary, ...pill.others];
+    return {
+        disabled: pill.busy,
+        busy: pill.busy,
+        iconClass: 'codicon-device-desktop',
+        label: pill.busy
+            ? nls.localize('qaap/handoff/device/pillMoving', 'Moving to {0}…', pill.primary.deviceName)
+            : nls.localize('qaap/handoff/device/pill', 'Move to {0}', pill.primary.deviceName),
+        title: pill.busy
+            ? nls.localize('qaap/handoff/device/pillMovingTitle', 'Waiting for {0} to take this task…', pill.primary.deviceName)
+            : nls.localize('qaap/handoff/device/pillTitle', 'Continue this task on {0}. A turn that is running stops here and continues there.', pill.primary.deviceName),
+        onMove: () => move(pill.primary.id),
+        ...(choices.length > 1 ? { menu: choices.map(device => ({
+            label: nls.localize('qaap/handoff/device/menuItem', 'Move to {0}', device.deviceName), onSelect: () => move(device.id),
+        })) } : {}),
     };
 }
 
@@ -401,6 +473,22 @@ export function syncTranscriptCloudHandoffExtracted(ctx: MobileProjectsTranscrip
     }
     if (column) {
         applyQaapCloudHandoffComposerReadOnly(column, state);
+    }
+    // The "Move to <device>" pill lives in the composer's activity stack, which rebuilds on its own cadence: when the lease
+    // this sync saw changes what the pill shows ("Moving to…" → gone), rebuild it now, together with the banner.
+    if (mounted && service?.isCloudSide()) {
+        const move = resolveTranscriptComposerDeviceMoveExtracted(ctx);
+        const pillKey = `${mounted.id}#${move ? `${move.busy ? 'busy' : 'idle'}:${move.label ?? ''}` : ''}`;
+        const previousPillKey = lastDeviceMovePillKeyByContext.get(ctx);
+        lastDeviceMovePillKeyByContext.set(ctx, pillKey);
+        if (previousPillKey !== undefined && previousPillKey !== pillKey) {
+            ctx.refreshComposerActivityStack();
+        }
+    }
+    // A conversation that left (or is leaving) this side cannot be stopped from here any more: a Stop still waiting for
+    // its acknowledgement would keep the control on "Stopping…" for good, so the block is released.
+    if (mounted && state && isQaapCloudHandoffComposerReadOnly(state) && qaapStopAck.reportServerIdle(mounted.id)) {
+        ctx.host.transcriptComposerSendRefresh?.();
     }
 }
 

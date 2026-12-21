@@ -9,6 +9,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
+    QAAP_HANDOFF_DEVICE_REQUESTS_PATH,
     QAAP_HANDOFF_IMPORT_PATH,
     qaapHandoffLeasePath,
     type QaapCloudHandoffBridgeMessage,
@@ -98,6 +99,20 @@ describe('Desktop handoff transfers through Electron main', () => {
         env.QAAP_CLOUD_HANDOFF = '0';
         expect(await service.sendTransfer({ method: 'GET', path: qaapHandoffLeasePath('c') })).to.deep.equal({ status: 0, error: 'not_linked' });
         expect(calls).to.deep.equal([]);
+    });
+
+    it('lets the device long poll carry its wait (and only that query), with the link token', async () => {
+        link();
+        const ok = await service.sendTransfer({ method: 'GET', path: `${QAAP_HANDOFF_DEVICE_REQUESTS_PATH}?wait=25`, timeoutMs: 40_000 });
+        expect(ok.status).to.equal(201);
+        expect(calls[0].url).to.equal(`${CLOUD}${QAAP_HANDOFF_DEVICE_REQUESTS_PATH}?wait=25`);
+        expect((calls[0].init?.headers as Record<string, string>).authorization).to.equal('Bearer qaap_lnk_secret');
+        for (const path of [`${QAAP_HANDOFF_DEVICE_REQUESTS_PATH}?wait=abc`, `${QAAP_HANDOFF_DEVICE_REQUESTS_PATH}?wait=25&x=1`, `${QAAP_HANDOFF_DEVICE_REQUESTS_PATH}?other=1`,
+            `${QAAP_HANDOFF_DEVICE_REQUESTS_PATH}/extra?wait=25`, `${qaapHandoffLeasePath('c')}?wait=25`]) {
+            expect(await service.sendTransfer({ method: 'GET', path }), path).to.deep.equal({ status: 0, error: 'bad_request' });
+        }
+        expect(await service.sendTransfer({ method: 'POST', path: `${QAAP_HANDOFF_DEVICE_REQUESTS_PATH}?wait=25` })).to.deep.equal({ status: 0, error: 'bad_request' });
+        expect(calls).to.have.length(1);
     });
 
     it('stops reading a response that grows past the cap, whatever its Content-Length says', async () => {

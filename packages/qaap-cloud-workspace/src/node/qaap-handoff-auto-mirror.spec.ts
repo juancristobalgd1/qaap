@@ -75,20 +75,20 @@ describe('Automatic cloud handoff: mirror, heartbeat, activate and sweep (cloud 
 
     afterEach(() => repos.cleanup());
 
-    async function mirrorHeader(id = 'conv-123', epoch = 0, clientRequestId = 'mirror-0001'): Promise<{ header: QaapHandoffMirrorHeader; bundle: Buffer }> {
+    async function mirrorHeader(id = 'conv-123', epoch = 0, clientRequestId = 'mirror-0001', extra: { parentConversationId?: string; running?: boolean } = {}): Promise<{ header: QaapHandoffMirrorHeader; bundle: Buffer }> {
         const conv = sampleConversation(repos.local, { id });
         const { manifest, bundle } = await createQaapHandoffSnapshot(qaapLocalHandoffGit, repos.local, id);
         return {
             header: {
                 clientRequestId, epoch, manifest, localPath: repos.local,
-                conversation: { id, title: conv.title, agentId: conv.agentId, createdAt: conv.createdAt, messages: conv.messages as never },
+                conversation: { id, title: conv.title, agentId: conv.agentId, createdAt: conv.createdAt, messages: conv.messages as never, ...extra },
             },
             bundle,
         };
     }
 
-    async function mirror(id = 'conv-123', epoch = 0, clientRequestId = 'mirror-0001'): Promise<{ header: QaapHandoffMirrorHeader; bundle: Buffer }> {
-        const sent = await mirrorHeader(id, epoch, clientRequestId);
+    async function mirror(id = 'conv-123', epoch = 0, clientRequestId = 'mirror-0001', extra: { parentConversationId?: string; running?: boolean } = {}): Promise<{ header: QaapHandoffMirrorHeader; bundle: Buffer }> {
+        const sent = await mirrorHeader(id, epoch, clientRequestId, extra);
         await service.mirrorConversation(ALICE, sent.header, sent.bundle);
         return sent;
     }
@@ -358,6 +358,69 @@ describe('Automatic cloud handoff: mirror, heartbeat, activate and sweep (cloud 
             expect(failed).to.equal(true);
             expect(isQaapHandoffMirror(store.get('conv-123')!.handoff)).to.equal(true);
             expect(store.posted).to.deep.equal([]);
+        });
+    });
+
+    describe('task families', () => {
+        async function family(): Promise<void> {
+            await mirror('fam-root', 0, 'mirror-r001', { running: true });
+            await mirror('fam-done', 0, 'mirror-d001', { parentConversationId: 'fam-root', running: false });
+            await mirror('fam-run', 0, 'mirror-n001', { parentConversationId: 'fam-root', running: true });
+            await mirror('fam-other', 0, 'mirror-o001', { running: true });
+            for (const id of ['fam-root', 'fam-done', 'fam-run', 'fam-other']) {
+                service.heartbeat(ALICE, id, { epoch: 0, armed: true, ttlMs: 60_000 });
+            }
+        }
+
+        it('promotes the whole family on one activate: all members move, only the ones with a running turn continue, one push', async () => {
+            await family();
+            const result = await service.activate(ALICE, 'fam-done', { clientRequestId: 'activate-0001', epoch: 0 });
+            expect(result.lease).to.include({ state: 'cloud', epoch: 1 });
+            for (const id of ['fam-root', 'fam-done', 'fam-run']) {
+                expect(store.get(id)!.handoff, id).to.include({ state: 'cloud', epoch: 1 });
+                expect(store.get(id)!.cwd, id).to.not.equal(repos.cloud);
+            }
+            expect(store.get('fam-run')!.parentConversationId).to.equal('fam-root');
+            expect(store.posted.map(post => post.id).sort()).to.deep.equal(['fam-root', 'fam-run']);
+            expect(pushes).to.deep.equal(['fam-root']);
+            // Another family stays a mirror.
+            expect(isQaapHandoffMirror(store.get('fam-other')!.handoff)).to.equal(true);
+            // Any member's late activate is a replay.
+            expect((await service.activate(ALICE, 'fam-root', { clientRequestId: 'activate-0002', epoch: 0 })).replayed).to.equal(true);
+            expect(store.posted).to.have.length(2);
+        });
+
+        it('promotes the family when any member\'s lease expired', async () => {
+            await family();
+            service.heartbeat(ALICE, 'fam-done', { epoch: 0, armed: true, ttlMs: 120_000 });
+            clock = T0 + 61_000;
+            const promoted = await service.sweepArmedMirrors(clock);
+            expect(promoted.sort()).to.deep.equal(['fam-done', 'fam-other', 'fam-root', 'fam-run']);
+            for (const id of ['fam-root', 'fam-done', 'fam-run']) {
+                expect(store.get(id)!.handoff!.auto, id).to.deep.include({ reason: 'heartbeat_lost' });
+            }
+        });
+
+        it('is all or nothing: a member whose snapshot is gone stops the promotion, no worktree is left and no turn started', async () => {
+            await family();
+            // Its snapshot commit does not exist (the last member to prepare fails, after the others got their worktrees).
+            store.updateHandoffConversation('fam-run', conv => ({ ...conv, handoff: { ...conv.handoff!, mirrorSha: '0'.repeat(40) } }));
+            await expectCode(service.activate(ALICE, 'fam-root', { clientRequestId: 'activate-0003', epoch: 0 }), 'not_found');
+            for (const id of ['fam-root', 'fam-done', 'fam-run']) {
+                expect(isQaapHandoffMirror(store.get(id)!.handoff), id).to.equal(true);
+            }
+            expect(store.posted).to.deep.equal([]);
+            expect(pushes).to.deep.equal([]);
+            expect(fs.readdirSync(repos.root).filter(name => name.includes('-wt'))).to.deep.equal([]);
+            expect(git(repos.cloud, 'branch', '--list', 'qaap/handoff/*')).to.equal('');
+        });
+
+        it('leaves a member the desktop explicitly disarmed with the desktop', async () => {
+            await family();
+            service.heartbeat(ALICE, 'fam-done', { epoch: 0, armed: false });
+            await service.activate(ALICE, 'fam-root', { clientRequestId: 'activate-0004', epoch: 0 });
+            expect(store.get('fam-root')!.handoff).to.include({ state: 'cloud' });
+            expect(isQaapHandoffMirror(store.get('fam-done')!.handoff)).to.equal(true);
         });
     });
 

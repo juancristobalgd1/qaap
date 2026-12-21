@@ -6,7 +6,9 @@ conversation and its working tree** ([Moving a conversation](#moving-a-conversat
 Hub UI** ([Using it](#using-it-step-4)).
 
 On top of it, the opt-in **automatic handoff on sleep / wake** (a running task keeps going in the cloud when the laptop
-sleeps and comes back when it wakes) is described in [`qaap-auto-cloud-handoff.md`](qaap-auto-cloud-handoff.md).
+sleeps and comes back when it wakes) is described in [`qaap-auto-cloud-handoff.md`](qaap-auto-cloud-handoff.md). Moving a cloud conversation to a linked desktop from the phone, and moving
+task families (a root plus its fanned-out children) as one unit, is described in
+[`qaap-move-to-device-handoff.md`](qaap-move-to-device-handoff.md).
 
 Everything is behind the flag `QAAP_CLOUD_HANDOFF=1`. Since 2026-12-08 it is on in production (qaaq.dev `.env`, forwarded
 by `docker-compose.yml`) and on by default in the desktop app (installed builds and `start:electron`; `QAAP_CLOUD_HANDOFF=0`

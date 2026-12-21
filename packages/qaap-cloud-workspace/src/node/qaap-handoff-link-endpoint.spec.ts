@@ -273,6 +273,39 @@ describe('QaapHandoffLinkEndpoint (desktop link, cloud side)', function (): void
         expect(call(endpoint['handleWhoami'], { url: '/qaap/api/handoff/whoami', headers: { authorization: `Bearer ${token}` } }).status).to.equal(401);
     });
 
+    it('drops what is queued for a device (and its waiting poll) when it is unlinked, whoever unlinks it', () => {
+        const dropped: string[] = [];
+        Object.assign(endpoint, { broker: {
+            forget: (login: string, id: string) => dropped.push(`forget:${login}:${id}`),
+            forgetAll: (login: string) => dropped.push(`forgetAll:${login}`),
+        } });
+        const link = (name: string): string => {
+            const started = start(name).body as { userCode: string; deviceCode: string };
+            decide('approve', started.userCode, sameOrigin(aliceSession));
+            return (poll(started.deviceCode).body as { accessToken: string }).accessToken;
+        };
+        const first = link('First Mac');
+        link('Second Mac');
+        link('Third Mac');
+        const firstId = store.resolveToken(first)!.id;
+        // The desktop unlinks itself.
+        expect(call(endpoint['handleUnlink'], { method: 'DELETE', url: '/qaap/api/handoff/link', headers: { authorization: `Bearer ${first}` } }).status).to.equal(204);
+        expect(dropped).to.deep.equal([`forget:alice:${firstId}`]);
+        // The owner unlinks one from the web (API and page).
+        const [second, third] = store.list('alice');
+        expect(call(endpoint['handleRevokeDevice'], {
+            method: 'DELETE', url: `/qaap/api/handoff/devices/${second.id}`, headers: { ...cookie(aliceSession), 'sec-fetch-site': 'same-origin' }, params: { id: second.id },
+        }).status).to.equal(204);
+        expect(call(endpoint['handlePageRevoke'], {
+            method: 'POST', url: `/qaap/handoff/link/devices/${third.id}/revoke`, headers: sameOrigin(aliceSession), params: { id: third.id },
+        }).status).to.equal(200);
+        expect(dropped.slice(1)).to.deep.equal([`forget:alice:${second.id}`, `forget:alice:${third.id}`]);
+        // Unlink all.
+        link('Fourth Mac');
+        call(endpoint['handlePageRevokeAll'], { method: 'POST', url: '/qaap/handoff/link/devices/revoke-all', headers: sameOrigin(aliceSession) });
+        expect(dropped.at(-1)).to.equal('forgetAll:alice');
+    });
+
     it('warns prominently when the flow was started from another address than the approving browser', () => {
         const started = start('Laptop', '198.51.100.9').body as { userCode: string };
         const confirmed = confirm(started.userCode, sameOrigin(aliceSession), '203.0.113.7');

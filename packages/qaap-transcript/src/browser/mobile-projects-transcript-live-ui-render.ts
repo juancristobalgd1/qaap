@@ -497,7 +497,9 @@ export function bindOpenTranscriptThreadStoreExtracted(ctx: MobileProjectsTransc
                     const previousVisualPending = ctx.host.transcriptOpenSummary.visualVerificationPending ?? false;
                     const nextVisualPending = summary.visualVerificationPending ?? false;
                     const handoffChanged = ctx.host.transcriptOpenSummary.handoff?.state !== summary.handoff?.state
-                        || ctx.host.transcriptOpenSummary.handoff?.epoch !== summary.handoff?.epoch;
+                        || ctx.host.transcriptOpenSummary.handoff?.epoch !== summary.handoff?.epoch
+                        || JSON.stringify(ctx.host.transcriptOpenSummary.handoff?.pendingDevice) !== JSON.stringify(summary.handoff?.pendingDevice)
+                        || JSON.stringify(ctx.host.transcriptOpenSummary.handoff?.movedToDevice) !== JSON.stringify(summary.handoff?.movedToDevice);
                     const liveTurnFieldsChanged = JSON.stringify(ctx.host.transcriptOpenSummary.turnPhase) !== JSON.stringify(summary.turnPhase)
                         || ctx.host.transcriptOpenSummary.discardCheckpointId !== summary.discardCheckpointId
                         || handoffChanged;

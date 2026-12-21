@@ -320,3 +320,67 @@
 .lm-Widget.dialogOverlay.qaap-cloud-handoff-dialog-overlay {
   z-index: 2147483015 !important;
 }
+
+/* "Move to <device>" on the phone: the list of online desktops under the chip when there are several. */
+.theia-mobile-sticky-composer-device-menu {
+  display: flex;
+  flex-direction: column;
+  gap: var(--q-space-2, 4px);
+  margin-top: var(--q-space-2, 4px);
+  padding: var(--q-space-2, 4px);
+  border: 1px solid var(--theia-menu-border, var(--theia-widget-border));
+  border-radius: var(--q-radius-m, 8px);
+  background: var(--theia-menu-background, var(--theia-editorWidget-background));
+  color: var(--theia-menu-foreground, var(--theia-foreground));
+}
+
+.theia-mobile-sticky-composer-device-menu-item {
+  min-height: 40px;
+  padding: var(--q-space-2, 4px) var(--q-space-4, 8px);
+  border: 0;
+  border-radius: var(--q-radius-s, 6px);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+
+.theia-mobile-sticky-composer-device-menu-item:hover,
+.theia-mobile-sticky-composer-device-menu-item:focus-visible {
+  background: var(--theia-menu-selectionBackground, var(--theia-list-hoverBackground));
+  color: var(--theia-menu-selectionForeground, var(--theia-foreground));
+}
+
+/* Settings → Cloud & devices on the web: the list of linked desktops. */
+.qaap-linked-devices-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--q-space-4, 8px);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.qaap-linked-device {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--q-space-4, 8px);
+  min-width: 0;
+}
+
+.qaap-linked-device-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.qaap-linked-device-state {
+  color: var(--theia-descriptionForeground);
+  font-size: var(--q-text-small, 12px);
+}
+
+.qaap-linked-device-state.qaap-mod-online {
+  color: var(--theia-testing-iconPassed, var(--theia-foreground));
+}

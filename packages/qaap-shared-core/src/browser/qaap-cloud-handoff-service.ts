@@ -14,14 +14,19 @@ import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snac
 import {
     QaapCloudLinkService,
     QAAP_CLOUD_DEFAULT_URL,
+    QAAP_HANDOFF_DEVICES_PATH,
     type QaapCloudLinkStatus,
+    type QaapHandoffDeviceListResponse,
+    type QaapHandoffDeviceSummary,
 } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
 import {
     QAAP_LOCAL_AUTO_HANDOFF_SETTINGS_PATH,
     qaapLocalHandoffBringBackPath,
     qaapLocalHandoffMovePath,
+    qaapHandoffSendToDevicePath,
     qaapLocalHandoffPreviewPath,
     type QaapAutoHandoffSettings,
+    type QaapHandoffSendToDeviceResponse,
     type QaapLocalHandoffPreview,
     type QaapLocalHandoffResult,
 } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
@@ -141,7 +146,106 @@ export class QaapCloudHandoffService {
     protected init(): void {
         if (this.isDesktop() && this.linkService) {
             void this.refreshStatus();
+        } else if (!this.isDesktop()) {
+            this.startDevicePolling();
         }
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // Move to a device (`doc/qaap-move-to-device-handoff.md`): the linked desktops, as the web / phone sees them
+    // -----------------------------------------------------------------------------------------------------------
+
+    protected devices: readonly QaapHandoffDeviceSummary[] = [];
+    /** The cloud answered the device list (the handoff is on there); `false` after a refusal: nothing to poll. */
+    protected devicesAvailable: boolean | undefined;
+    protected devicePollTimer: ReturnType<typeof setInterval> | undefined;
+    protected readonly seenDeviceOutcomes = new Set<string>();
+
+    /** How often the web refreshes who is online (a desktop counts as online for 60 s after its last poll). */
+    protected readonly devicePollIntervalMs: number = 20_000;
+
+    /** Starts refreshing the device list while this page is the cloud web app. Overridable (specs do not poll). */
+    protected startDevicePolling(): void {
+        void this.refreshDevices();
+        if (typeof setInterval === 'function') {
+            this.devicePollTimer = setInterval(() => {
+                if (this.devicesAvailable !== false) {
+                    void this.refreshDevices();
+                }
+            }, this.devicePollIntervalMs);
+            (this.devicePollTimer as { unref?: () => void } | undefined)?.unref?.();
+        }
+    }
+
+    /** The owner's linked desktops with their online state (empty when the handoff is not available on this cloud). */
+    listDevices(): readonly QaapHandoffDeviceSummary[] {
+        return this.devices;
+    }
+
+    /** Whether the cloud answered the device list: Settings → Cloud & devices is offered on the web only then. */
+    areDevicesAvailable(): boolean {
+        return this.devicesAvailable === true;
+    }
+
+    /** Linked desktops that polled recently, most recently seen first. */
+    onlineDevices(): readonly QaapHandoffDeviceSummary[] {
+        return [...this.devices].filter(device => device.online).sort((a, b) => (b.lastSeenAt ?? 0) - (a.lastSeenAt ?? 0));
+    }
+
+    async refreshDevices(): Promise<readonly QaapHandoffDeviceSummary[]> {
+        let response: Response;
+        try {
+            response = await fetch(QAAP_HANDOFF_DEVICES_PATH, { credentials: 'include', headers: { accept: 'application/json' } });
+        } catch {
+            return this.devices;
+        }
+        const before = JSON.stringify(this.devices.map(device => [device.id, device.online]));
+        if (!response.ok) {
+            this.devicesAvailable = false;
+            this.devices = [];
+        } else {
+            const payload = await response.json().catch(() => undefined) as Partial<QaapHandoffDeviceListResponse> | undefined;
+            this.devicesAvailable = Array.isArray(payload?.devices);
+            this.devices = Array.isArray(payload?.devices) ? payload!.devices : [];
+        }
+        if (before !== JSON.stringify(this.devices.map(device => [device.id, device.online]))) {
+            this.onDidChangeEmitter.fire(undefined);
+        }
+        return this.devices;
+    }
+
+    /** Unlinks one of the owner's desktops from the web. */
+    async unlinkDevice(deviceId: string): Promise<boolean> {
+        try {
+            const response = await fetch(`${QAAP_HANDOFF_DEVICES_PATH}/${encodeURIComponent(deviceId)}`, { method: 'DELETE', credentials: 'include' });
+            if (response.ok) {
+                await this.refreshDevices();
+            }
+            return response.ok;
+        } catch {
+            return false;
+        }
+    }
+
+    /**
+     * "Move to <device>": asks the cloud to hand the conversation (and its task family) to that desktop, which takes it the
+     * next time it polls. The conversation turns read-only here until the desktop answers; the toast and the banner say so.
+     */
+    async moveToDevice(conversationId: string, deviceId: string): Promise<'requested' | 'failed'> {
+        const device = this.devices.find(candidate => candidate.id === deviceId);
+        try {
+            await this.post<QaapHandoffSendToDeviceResponse>(qaapHandoffSendToDevicePath(conversationId), { deviceId });
+        } catch (error) {
+            MobileSnackbar.show(error instanceof QaapCloudHandoffRequestError && error.message && error.message !== error.code
+                ? error.message
+                : nls.localize('qaap/handoff/device/moveFailed', 'Could not move this task to your computer. Try again.'), { kind: 'warning', duration: 8000 });
+            void this.refreshDevices();
+            return 'failed';
+        }
+        MobileSnackbar.show(nls.localize('qaap/handoff/device/moving', 'Moving to {0}…', device?.deviceName ?? nls.localize('qaap/handoff/device/yourComputer', 'your computer')),
+            { kind: 'loading', duration: 5000 });
+        this.onDidChangeEmitter.fire(conversationId);
+        return 'requested';
     }
 
     /** Running in the Electron desktop app (overridable for specs). */
@@ -207,6 +311,14 @@ export class QaapCloudHandoffService {
         return resolveQaapCloudHandoffUiState(conversation.handoff, this.inFlight.get(conversation.id));
     }
 
+    /**
+     * Records what a view saw of a conversation's lease so the quiet toasts (a return from an automatic handoff, a move to a
+     * device) fire once. {@link stateOf} does this for the desktop; the web view, which has no `stateOf`, calls it directly.
+     */
+    noteConversation(conversation: { readonly id: string; readonly handoff?: QaapCloudHandoffLeaseView }): void {
+        this.noteAutoReturn(conversation);
+    }
+
     /** Conversations last seen mid automatic handoff (they came back by themselves when this stops being true). */
     protected readonly seenAutoHandoff = new Set<string>();
 
@@ -216,11 +328,46 @@ export class QaapCloudHandoffService {
      */
     protected noteAutoReturn(conversation: { readonly id: string; readonly handoff?: QaapCloudHandoffLeaseView }): void {
         const handoff = conversation.handoff;
+        this.noteDeviceOutcome(conversation);
         if (handoff?.auto) {
             this.seenAutoHandoff.add(conversation.id);
         } else if (this.seenAutoHandoff.delete(conversation.id) && (!handoff || handoff.state === 'local') && this.isAvailable()) {
             MobileSnackbar.show(nls.localize('qaap/handoff/auto/returned', 'Updated from Qaaq cloud'), { kind: 'success', duration: 4000 });
         }
+    }
+
+    /**
+     * Quiet toasts for a move to a device, once each: on the desktop "Moved here from the cloud" (the conversation just
+     * arrived); on the phone "Moved to <device>" or that the desktop did not take it in time.
+     */
+    protected noteDeviceOutcome(conversation: { readonly id: string; readonly handoff?: QaapCloudHandoffLeaseView }): void {
+        const handoff = conversation.handoff;
+        if (!handoff) {
+            return;
+        }
+        if (handoff.movedHereAt && this.isDesktop() && Date.now() - handoff.movedHereAt < 2 * 60_000 && this.markOutcomeSeen(`${conversation.id}:here:${handoff.movedHereAt}`)) {
+            MobileSnackbar.show(nls.localize('qaap/handoff/device/movedHere', 'Moved here from the cloud'), { kind: 'success', duration: 4000 });
+        }
+        if (!this.isDesktop() && handoff.movedToDevice && Date.now() - handoff.movedToDevice.at < 2 * 60_000
+            && this.markOutcomeSeen(`${conversation.id}:to:${handoff.movedToDevice.at}`)) {
+            const name = this.devices.find(device => device.id === handoff.movedToDevice!.deviceId)?.deviceName;
+            MobileSnackbar.show(name
+                ? nls.localize('qaap/handoff/device/movedTo', 'Moved to {0}', name)
+                : nls.localize('qaap/handoff/device/movedToComputer', 'Moved to your computer'), { kind: 'success', duration: 5000 });
+        }
+        if (!this.isDesktop() && handoff.deviceFailure && Date.now() - handoff.deviceFailure.at < 5 * 60_000
+            && this.markOutcomeSeen(`${conversation.id}:failed:${handoff.deviceFailure.at}`)) {
+            MobileSnackbar.show(nls.localize('qaap/handoff/device/notTaken',
+                'Your computer did not take this task, so it stayed in the cloud. The turn that was running was stopped.'), { kind: 'warning', duration: 10_000 });
+        }
+    }
+
+    protected markOutcomeSeen(key: string): boolean {
+        if (this.seenDeviceOutcomes.has(key)) {
+            return false;
+        }
+        this.seenDeviceOutcomes.add(key);
+        return true;
     }
 
     /** The opt-in for moving running tasks to the cloud when this computer sleeps (`doc/qaap-auto-cloud-handoff.md`). */

@@ -24,6 +24,8 @@ import { QaapAutoCloudHandoffSettingsStore } from './qaap-auto-cloud-handoff-set
 import { QaapCloudHandoffDesktopClient } from './qaap-cloud-handoff-desktop-client';
 import { QaapCloudHandoffTransport } from './qaap-cloud-handoff-transport';
 import { appendHandoffNotice } from './qaap-handoff-conversation-service';
+import { collectQaapFamilyIds } from './qaap-handoff-family';
+import { QaapHandoffFamilyContinuation } from './qaap-handoff-family-continuation';
 
 /** Housekeeping tick: arms new running conversations, heartbeats, re-mirrors, starts reconcilers. */
 export const QAAP_AUTO_HANDOFF_TICK_MS = 5_000;
@@ -403,7 +405,24 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
     // Arming: mirror, then heartbeat
     // -----------------------------------------------------------------------------------------------------------
 
-    protected async considerArming(id: string): Promise<void> {
+    /** The members of `id`'s task family that exist, root first. */
+    protected familyMembers(id: string): QaapAgentConversation[] {
+        return collectQaapFamilyIds([...this.store.conversations.values()], id)
+            .map(memberId => this.store.get(memberId))
+            .filter((member): member is QaapAgentConversation => !!member);
+    }
+
+    /** A turn runs in some member of the family: the family stays armed as a whole while it does. */
+    protected familyRunning(id: string): boolean {
+        return this.familyMembers(id).some(member => this.isTurnRunning(member));
+    }
+
+    /**
+     * Arms the family of `id` (`doc/qaap-move-to-device-handoff.md`): a task that fanned out children travels with all of
+     * them, so every member is mirrored and armed, or none stays armed. `force` arms for a member that is not itself
+     * streaming (a child that appeared while the family is armed).
+     */
+    protected async considerArming(id: string, force = false): Promise<void> {
         const now = this.now();
         if (this.armed.has(id) || this.arming.has(id)) {
             return;
@@ -423,61 +442,104 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
         if (!conv) {
             return;
         }
-        if (!this.isArmable(conv)) {
+        if (!force && !this.isArmable(conv)) {
             this.logOnChange(`arm:${id}`, `not arming ${id}: ${conv.status !== 'streaming' ? 'idle' : `handoff state ${conv.handoff?.state ?? '-'}${conv.handoff?.auto ? ' (auto)' : ''}`}`);
             return;
         }
-        this.arming.add(id);
+        const members = this.familyMembers(id);
+        const blocked = members.find(member => member.handoff && (member.handoff.state !== 'local' || member.handoff.auto));
+        if (blocked) {
+            this.logOnChange(`arm:${id}`, `not arming ${id}: family member ${blocked.id} is in handoff state ${blocked.handoff!.state}${blocked.handoff!.auto ? ' (auto)' : ''}`);
+            return;
+        }
+        const toArm = members.filter(member => !this.armed.has(member.id) && !this.arming.has(member.id));
+        for (const member of toArm) {
+            this.arming.add(member.id);
+        }
         const suspendCountAtStart = this.suspendCount;
         this.busy(1);
         // Set first: update events arrive many times a second, and each pass costs a git call.
         this.nextArmAttemptAt.set(id, now + ARM_RETRY_MS);
+        const armedNow: ArmedConversation[] = [];
         try {
             if (!await this.isLinked()) {
                 this.nextArmAttemptAt.set(id, now + LINK_STATUS_TTL_MS);
                 this.logOnChange(`arm:${id}`, `not arming ${id}: not_linked (this computer is not linked to the configured Qaaq cloud)`);
                 return;
             }
-            const head = await this.headOf(conv.cwd);
-            const key = `${conv.cwd}\u0000${head ?? ''}`;
-            if (this.ineligible.has(key)) {
-                this.logOnChange(`arm:${id}`, `not arming ${id}: ineligible (${this.ineligible.get(key)})`);
-                return;
+            const keys = new Map<string, string>();
+            for (const member of toArm) {
+                const head = await this.headOf(member.cwd);
+                const key = `${member.cwd}\u0000${head ?? ''}`;
+                keys.set(member.id, key);
+                if (this.ineligible.has(key)) {
+                    this.logOnChange(`arm:${id}`, `not arming ${id}: ineligible (${this.ineligible.get(key)})${members.length > 1 ? ` for family member ${member.id}` : ''}`);
+                    await this.disarmExistingFamily(members, toArm);
+                    return;
+                }
             }
-            let result: Awaited<ReturnType<QaapCloudHandoffDesktopClient['mirror']>>;
-            try {
-                result = await this.client.mirror(id);
-                await this.client.heartbeat(id, { epoch: result.epoch, armed: true, ttlMs: QAAP_AUTO_HANDOFF_TTL_MS });
-            } catch (error) {
-                this.logOnChange(`arm:${id}`, `arm failed ${id}: ${this.describeError(error)}`);
-                this.onArmFailure(conv, key, error);
-                return;
+            for (const member of toArm) {
+                try {
+                    const result = await this.client.mirror(member.id);
+                    await this.client.heartbeat(member.id, { epoch: result.epoch, armed: true, ttlMs: QAAP_AUTO_HANDOFF_TTL_MS });
+                    const at = this.now();
+                    armedNow.push({
+                        id: member.id, epoch: result.epoch, lastHeartbeatOkAt: at, lastHeartbeatAt: at, lastMirrorAt: at,
+                        lastSnapshotSha: result.snapshotSha, lastMessageCount: result.messageCount,
+                        heartbeating: false, mirroring: false, disarming: false,
+                    });
+                    this.log(`mirror ok ${member.id}: epoch=${result.epoch} sha=${this.short(result.snapshotSha)} bytes=${result.bytes} messages=${result.messageCount}; armed (ttl ${QAAP_AUTO_HANDOFF_TTL_MS / 1000}s)`);
+                } catch (error) {
+                    this.logOnChange(`arm:${id}`, `arm failed ${member.id}: ${this.describeError(error)}`);
+                    // All or nothing: the members already armed in this pass are disarmed again.
+                    for (const entry of armedNow) {
+                        await this.client.heartbeat(entry.id, { epoch: entry.epoch, armed: false }).catch(() => undefined);
+                    }
+                    armedNow.length = 0;
+                    this.onArmFailure(member, keys.get(member.id) ?? '', error);
+                    await this.disarmExistingFamily(members, toArm);
+                    if (members.length > 1) {
+                        this.log(`family of ${id} is not armed: ${member.id} could not be mirrored`);
+                    }
+                    return;
+                }
             }
-            this.log(`mirror ok ${id}: epoch=${result.epoch} sha=${this.short(result.snapshotSha)} bytes=${result.bytes} messages=${result.messageCount}; armed (ttl ${QAAP_AUTO_HANDOFF_TTL_MS / 1000}s)`);
             this.lastLogged.delete(`arm:${id}`);
-            this.armFailures.delete(id);
-            this.nextArmAttemptAt.delete(id);
-            const at = this.now();
-            if (!this.store.get(id)) {
+            for (const member of toArm) {
+                this.armFailures.delete(member.id);
+                this.nextArmAttemptAt.delete(member.id);
+            }
+            if (!toArm.every(member => this.store.get(member.id))) {
                 return;
             }
-            const armedNow: ArmedConversation = {
-                id, epoch: result.epoch, lastHeartbeatOkAt: at, lastHeartbeatAt: at, lastMirrorAt: at,
-                lastSnapshotSha: result.snapshotSha, lastMessageCount: result.messageCount,
-                heartbeating: false, mirroring: false, disarming: false,
-            };
             if (this.suspended || this.suspendCount !== suspendCountAtStart) {
-                // The computer slept while the mirror uploaded: the cloud is armed now, so it goes through the suspend path
-                // (turn cancelled, lease moving, activate, snapshot) and the wake reconciles it.
-                this.log(`suspend arrived while arming ${id}: moving it`);
-                this.suspendArmed(armedNow);
+                // The computer slept while the mirrors uploaded: the cloud is armed now, so it goes through the suspend path
+                // (turns cancelled, leases moving, activate, snapshot) and the wake reconciles it.
+                this.log(`suspend arrived while arming ${id}: moving ${armedNow.map(entry => entry.id).join(', ')}`);
+                for (const entry of armedNow) {
+                    this.suspendArmed(entry);
+                }
                 return;
             }
-            this.armed.set(id, armedNow);
+            for (const entry of armedNow) {
+                this.armed.set(entry.id, entry);
+            }
         } finally {
-            this.arming.delete(id);
+            for (const member of toArm) {
+                this.arming.delete(member.id);
+            }
             this.busy(-1);
         }
+    }
+
+    /**
+     * All or nothing also for a child that joins an already armed family: when it cannot be armed, the members armed
+     * earlier are disarmed too, so the cloud never promotes the family without it (the desktop would fence the child).
+     */
+    protected async disarmExistingFamily(members: QaapAgentConversation[], toArm: QaapAgentConversation[]): Promise<void> {
+        const joining = new Set(toArm.map(member => member.id));
+        const existing = members.filter(member => !joining.has(member.id)).map(member => this.armed.get(member.id)).filter((entry): entry is ArmedConversation => !!entry);
+        await Promise.all(existing.map(entry => this.disarm(entry)));
     }
 
     protected onArmFailure(conv: QaapAgentConversation, key: string, error: unknown): void {
@@ -520,10 +582,11 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
             this.armed.delete(armed.id);
             return;
         }
-        if (!this.isTurnRunning(conv)) {
+        if (!this.familyRunning(conv.id)) {
             await this.disarm(armed);
             return;
         }
+        this.armMissingFamilyMembers(armed.id);
         if (now - armed.lastHeartbeatOkAt >= this.fenceAfterMs()) {
             this.fence(armed, 'heartbeat_lost');
             return;
@@ -536,6 +599,16 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
             ops.push(this.remirror(armed));
         }
         await Promise.all(ops);
+    }
+
+    /** A child that appeared after the family was armed joins it (or, if it cannot, the family is disarmed as a whole). */
+    protected armMissingFamilyMembers(id: string): void {
+        for (const member of this.familyMembers(id)) {
+            if (!this.armed.has(member.id) && !this.arming.has(member.id) && (!member.handoff || (member.handoff.state === 'local' && !member.handoff.auto))) {
+                void this.considerArming(member.id, true);
+                return;
+            }
+        }
     }
 
     protected async heartbeat(armed: ArmedConversation): Promise<void> {
@@ -615,7 +688,29 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
      * Self-fencing and suspend share this: stop the local turn so nothing changes the tree afterwards, and park the
      * conversation as moving automatically (the composer is read-only) until {@link reconcile} knows who owns it.
      */
-    protected fence(armed: ArmedConversation, reason: QaapHandoffAutoMarker['reason']): void {
+    protected fence(armed: ArmedConversation, reason: QaapHandoffAutoMarker['reason'], expand = true): void {
+        if (expand && this.armed.get(armed.id) !== armed) {
+            // Already stopped with its family (several members hear "stale" at the same time).
+            return;
+        }
+        if (expand) {
+            // The family stops as a whole: its other armed members, and any member still running here that was never armed.
+            for (const member of this.familyMembers(armed.id)) {
+                if (member.id === armed.id) {
+                    continue;
+                }
+                const sibling = this.armed.get(member.id);
+                if (sibling) {
+                    this.fenceOne(sibling, reason);
+                } else {
+                    this.fenceLoose(member, reason);
+                }
+            }
+        }
+        this.fenceOne(armed, reason);
+    }
+
+    protected fenceOne(armed: ArmedConversation, reason: QaapHandoffAutoMarker['reason']): void {
         this.log(`fencing ${armed.id}: reason=${reason} epoch=${armed.epoch} (local turn cancelled, lease parked as moving)`);
         this.armed.delete(armed.id);
         const conv = this.store.get(armed.id);
@@ -631,6 +726,24 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
         this.store.updateHandoffConversation(armed.id, current => ({
             ...current,
             handoff: { ...(current.handoff ?? {}), state: 'moving', epoch: armed.epoch, auto: { reason, at }, transitStartedAt: at },
+        }));
+    }
+
+    /** A family member that was never armed but runs here: it stops with its family and is parked the same way. */
+    protected fenceLoose(member: QaapAgentConversation, reason: QaapHandoffAutoMarker['reason']): void {
+        if (this.armed.has(member.id) || !this.isTurnRunning(member) || (member.handoff && member.handoff.state !== 'local')) {
+            return;
+        }
+        this.log(`fencing ${member.id}: reason=${reason} (family member that was not mirrored; local turn cancelled)`);
+        try {
+            this.store.cancel(member.id);
+        } catch (error) {
+            console.warn('[qaap-auto-handoff] could not cancel the local turn', error instanceof Error ? error.message : String(error));
+        }
+        const at = this.now();
+        this.store.updateHandoffConversation(member.id, current => ({
+            ...current,
+            handoff: { ...(current.handoff ?? {}), state: 'moving', epoch: current.handoff?.epoch ?? 0, auto: { reason, at }, transitStartedAt: at },
         }));
     }
 
@@ -663,14 +776,27 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
         }
         this.reconcilers.clear();
         this.suspendCount++;
-        for (const armed of [...this.armed.values()]) {
+        const armedList = [...this.armed.values()];
+        const familyIds = new Set<string>();
+        for (const armed of armedList) {
+            for (const member of this.familyMembers(armed.id)) {
+                familyIds.add(member.id);
+            }
+        }
+        for (const armed of armedList) {
             this.suspendArmed(armed);
+        }
+        for (const id of familyIds) {
+            const member = this.store.get(id);
+            if (member && !armedList.some(armed => armed.id === id)) {
+                this.fenceLoose(member, 'suspend');
+            }
         }
     }
 
     /** Fences an armed conversation for the sleep and tells the cloud to promote its mirror (no waiting for the answer). */
     protected suspendArmed(armed: ArmedConversation): void {
-        this.fence(armed, 'suspend');
+        this.fence(armed, 'suspend', false);
         this.log(`activate sent ${armed.id}: epoch=${armed.epoch}`);
         this.client.activate(armed.id, armed.epoch).then(
             result => this.log(`activate ok ${armed.id}: cloud epoch=${result.lease?.epoch}${result.replayed ? ' (replayed)' : ''}`),
@@ -827,6 +953,16 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
                 this.scheduleReconcile(reconciler, QAAP_AUTO_HANDOFF_BUSY_POLL_MS);
                 return;
             }
+            if (!this.isReconcileRoot(conv)) {
+                // The family root brings every member back in one go (all or nothing).
+                this.scheduleReconcile(reconciler, QAAP_AUTO_HANDOFF_BUSY_POLL_MS);
+                return;
+            }
+            if (!await this.familyReadyToReturn(conv)) {
+                this.log(`reconcile ${conv.id}: a family member is still working in the cloud, polling every ${QAAP_AUTO_HANDOFF_BUSY_POLL_MS / 1000}s`);
+                this.scheduleReconcile(reconciler, QAAP_AUTO_HANDOFF_BUSY_POLL_MS);
+                return;
+            }
             await this.bringBack(reconciler, conv.id);
             return;
         }
@@ -858,6 +994,39 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
         this.resumeLocally(reconciler, conv.id, handoff);
     }
 
+    /** No ancestor of this conversation is itself waiting to come back: it is the one that brings its family back. */
+    protected isReconcileRoot(conv: QaapAgentConversation): boolean {
+        const parent = conv.parentConversationId ? this.store.get(conv.parentConversationId) : undefined;
+        return !parent || !this.needsReconcile(parent);
+    }
+
+    /** Every other member of the family that moved is adopted and idle in the cloud (the sleeping computer's family returns as one). */
+    protected async familyReadyToReturn(root: QaapAgentConversation): Promise<boolean> {
+        for (const member of this.familyMembers(root.id)) {
+            if (member.id === root.id || !this.needsReconcile(member)) {
+                continue;
+            }
+            const lease = await this.client.lease(member.id).catch(error => {
+                if (error instanceof QaapHandoffError && error.code === 'not_found') {
+                    return undefined;
+                }
+                throw error;
+            });
+            if (!lease || lease.state !== 'cloud') {
+                continue;
+            }
+            if (member.handoff?.state === 'moving') {
+                await this.client.adoptAutoCloudLease(member.id, lease, {
+                    ...(lease.auto ?? member.handoff.auto!), ...(member.handoff.auto?.suspendedSha ? { suspendedSha: member.handoff.auto.suspendedSha } : {}),
+                });
+            }
+            if (lease.busy) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /** The cloud confirmed it never took the conversation: the lease is the desktop's again and the turn picks up. */
     protected resumeLocally(reconciler: Reconciler, conversationId: string, moving: QaapConversationHandoffState): void {
         this.log(`resuming ${conversationId} locally (lease back on this computer, epoch ${moving.epoch})`);
@@ -867,7 +1036,9 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
         });
         this.finishReconcile(reconciler);
         try {
-            this.store.postUserMessage(conversationId, LOCAL_RESUME_MESSAGE);
+            // A parent that delegated is reminded that its subtasks are still its own: it consults them, it does not delegate again.
+            this.store.postUserMessage(conversationId, QaapHandoffFamilyContinuation.messageFor(
+                LOCAL_RESUME_MESSAGE, QaapHandoffFamilyContinuation.childrenOf(this.familyMembers(conversationId), conversationId)));
         } catch (error) {
             console.warn('[qaap-auto-handoff] could not resume the turn locally', error instanceof Error ? error.message : String(error));
         }
