@@ -1,5 +1,36 @@
 # Handoff
 
+## 2026-12-21 — «Keep master up to date» y sincronización segura de la rama por defecto (PR #828, rama `feat/keep-default-branch-updated`)
+
+- **Qué hace:** mantiene la rama por defecto local de cada proyecto (`master`/`main`) adelantada a `origin/<default>`, solo con fast-forward.
+  - **Backend:** `qaap-cloud-workspace` (`qaap-default-branch-sync-{service,decision,endpoint,preference-store}.ts`, API `/qaap/api/default-branch-sync/*`). El contrato está en `qaap-shared-core/src/common/qaap-default-branch-sync.ts`.
+  - **Frontend:** `qaap-work-hub` (aviso flotante, contribución y sección Settings › Git sync).
+- **Reglas de sincronización:**
+  - **Si la rama está en checkout:** `merge --ff-only`, solo con el árbol limpio, sin tarea de agente corriendo y con HEAD aún en esa rama.
+  - **Si no lo está:** `update-ref` compare-and-swap, tras comprobar que el commit local es ancestro del remoto y que la rama no ha entrado en checkout entretanto.
+  - **Nunca:** con cambios sin commitear, commits solo locales o un agente en marcha. Tampoco hace reset, checkout ni stash.
+  - **Rutas con aislamiento Docker:** las de `worktree list` se traducen de vuelta desde el worker (`resolveTenantWorkerMountPairs`, inversa de `toContainerPath`). Una ruta sin traducción no se toca.
+- **Preferencias:** global por usuario «Keep all projects up to date», **activada por defecto**. Cada proyecto puede desviarse de ella o volver a seguirla («Use default»).
+  - Se guardan en `~/.qaap/default-branch-sync.sqlite`, por identidad canónica del clon. La global va con la clave `__all__`.
+  - El aviso «Keep master up to date?» solo sale con el efectivo apagado y el proyecto sin decidir. «Not now» lo aplaza 24 h en el servidor.
+- **Por qué importa:** `countCommitsAhead` (`qaap-diff-review/src/node/qaap-git-review-endpoint.ts:367-370`) compara primero contra la rama **local**, así que un `master` viejo infla la cuenta de commits «por delante» de la PR. Task→PR, la base de worktrees y el handoff ya usan `refs/remotes/origin/*`.
+- **Verificado:**
+  - `qaap-work-hub`: 1808 tests en verde.
+  - Specs de sincronización del backend: 33, con repos git temporales.
+  - En la app local, el aviso con datos reales: un repo de prueba 12 commits por detrás que se adelantó con fast-forward.
+  - En escritorio, Settings › Git sync: global, filas, «Use default» y el proyecto actual listado.
+  - La revisión de Codex (P1 rutas de tenant, P2 descarte) está resuelta en `36abbbc10`.
+- **Pendiente al escribir esto:**
+  1. Fusionar #828 con el CI en verde.
+  2. Vigilar el despliegue automático a producción y confirmar `build` en `/qaap/api/auth/config`.
+  3. Desplegar en staging la misma imagen (`qaap-staging-deploy.yml` action=deploy).
+  4. Etiquetar `desktop-v0.1.86`, compilar arm64 en este Mac y verificar la firma del DMG.
+  5. Instalarla en el Mac del usuario (preguntar antes de cerrar Qaap si está abierta).
+- **Sin verificar:**
+  - El fetch alojado (`fetchHostedTaskBase`) de punta a punta en staging.
+  - «Ocupado» solo cubre tareas del runner, no otros tipos de turno.
+  - En el escritorio aislado no se pudo añadir un repo local como proyecto. El aviso se mostró invocando `offer()` con el estado real.
+
 ## 2026-12-19 — Dispositivos Dive: device_flow/device_find + plugin integrado «Qaaq Devices» (rama `t3/qaap-devices-plugin-dive`)
 
 - Informe: `~/Documents/Qaap-pruebas-48fc3d8dc-Qrog30/dispositivos-dive/informe.md` (diseño, medidas antes/después, E2E, revisión).

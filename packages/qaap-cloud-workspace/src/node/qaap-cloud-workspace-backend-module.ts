@@ -163,6 +163,9 @@ import { QaapSelfRepairOutbox } from './qaap-self-repair-outbox';
 import { QaapSelfRepairOutboxEndpoint } from './qaap-self-repair-outbox-endpoint';
 import { QaapSelfRepairReporter } from './qaap-self-repair-reporter';
 import { QaapSelfRepairDrainer } from './qaap-self-repair-drainer';
+import { QaapDefaultBranchSyncEndpoint } from './qaap-default-branch-sync-endpoint';
+import { QaapDefaultBranchSyncPreferenceStore } from './qaap-default-branch-sync-preference-store';
+import { QaapDefaultBranchSyncService } from './qaap-default-branch-sync-service';
 import { QaapWorkHubRoutineEndpoint } from './qaap-work-hub-routine-endpoint';
 import { QaapAgentAutomationsEndpoint } from './qaap-agent-automations-endpoint';
 import { QaapWorkHubRoutineRunner } from './qaap-work-hub-routine-runner';
@@ -668,6 +671,10 @@ export default new ContainerModule((bind, _unbind, isBound, rebind, _unbindAsync
     // Eagerly instantiated (via the BackendApplicationContribution provider): its @postConstruct starts the minute
     // tick that fires due routines. Nothing else injects it, so without this scheduled automations never ran.
     bind(BackendApplicationContribution).toService(QaapWorkHubRoutineScheduler);
+    bind(QaapDefaultBranchSyncPreferenceStore).toSelf().inSingletonScope();
+    bind(QaapDefaultBranchSyncService).toSelf().inSingletonScope();
+    bind(QaapDefaultBranchSyncEndpoint).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapDefaultBranchSyncEndpoint);
     bind(QaapWorkHubRoutineEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapWorkHubRoutineEndpoint);
     bind(QaapAgentAutomationsEndpoint).toSelf().inSingletonScope();

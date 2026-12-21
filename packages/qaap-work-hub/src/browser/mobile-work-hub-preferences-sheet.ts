@@ -63,6 +63,8 @@ import { MobileWorkHubUserMcpSection } from './mobile-work-hub-user-mcp-section'
 import { MobileWorkHubCodeThemeCard } from './mobile-work-hub-code-theme-card';
 import { MobileWorkHubBillingSection } from './mobile-work-hub-billing-section';
 import { MobileWorkHubEnvVarsSection, toMobileWorkHubEnvVarsProjects } from './mobile-work-hub-env-vars-section';
+import { MobileWorkHubDefaultBranchSection } from './mobile-work-hub-default-branch-section';
+import { QaapDefaultBranchSyncClient } from './qaap-default-branch-sync-client';
 import { MobileWorkHubProjectsSection, type MobileWorkHubProjectsSource } from './mobile-work-hub-projects-section';
 import { QaapEnvVarsClient } from '@theia/qaap-shared-core/lib/common/qaap-environment-variables-client';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
@@ -106,6 +108,7 @@ const CUSTOM_SETTINGS_SECTIONS = new Set([
     'mcp',
     'projects',
     'environment-variables',
+    'git-sync',
     'skills',
     'servers',
     'keybindings',
@@ -116,6 +119,9 @@ const PROJECTS_SECTION_ID = 'projects';
 
 /** Settings → Environment variables (own section component, not an embedded widget). */
 const ENV_VARS_SECTION_ID = 'environment-variables';
+
+/** Settings → Git sync (keep the local default branch fast-forwarded; own section component). */
+const DEFAULT_BRANCH_SECTION_ID = 'git-sync';
 /** The section that exists only in the desktop app with the cloud handoff available (`QAAP_CLOUD_HANDOFF`). */
 export const CLOUD_DEVICES_SECTION_ID = 'cloud-devices';
 
@@ -170,6 +176,7 @@ const WORK_HUB_SETTINGS_SECTIONS: readonly WorkHubSettingsSection[] = [
         id: ENV_VARS_SECTION_ID, label: nls.localize('qaap/workHubSettings/environmentVariables', 'Environment variables'),
         icon: 'symbol-variable', query: '',
     },
+    { id: DEFAULT_BRANCH_SECTION_ID, label: nls.localize('qaap/workHubSettings/gitSync', 'Git sync'), icon: 'git-branch', query: '' },
     { id: 'skills', label: nls.localize('qaap/workHubSettings/skills', 'Skills'), icon: 'lightbulb', query: 'Skills' },
     // Only offered while the server answers for QAAP_REMOTE_SSH (see `remoteServersAvailable`).
     { id: 'servers', label: nls.localize('qaap/workHubSettings/servers', 'Servers'), icon: 'remote', query: '' },
@@ -278,6 +285,7 @@ export class MobileWorkHubPreferencesSheet {
     protected embeddedSettingsWidget: Widget | undefined;
     protected userMcpSection: MobileWorkHubUserMcpSection | undefined;
     protected envVarsSection: MobileWorkHubEnvVarsSection | undefined;
+    protected defaultBranchSection: MobileWorkHubDefaultBranchSection | undefined;
     protected projectsSection: MobileWorkHubProjectsSection | undefined;
     protected remoteServersSection: MobileWorkHubRemoteServersSection | undefined;
     /** `true` once the server said it serves remote SSH servers to this user (feature flag `QAAP_REMOTE_SSH`). */
@@ -393,6 +401,8 @@ export class MobileWorkHubPreferencesSheet {
         protected readonly desktopSettings?: QaapDesktopSettingsService,
         /** Transcript-overlay code theme service (Settings → Appearance "Code theme"); unbound outside the Work Hub DI graph. */
         protected readonly codeThemeService?: QaapCodeThemeService,
+        /** Folder of the project the Work Hub header shows (Settings → Git sync lists it even without a card cwd). */
+        protected readonly currentProjectCwd?: () => string | undefined,
     ) {
         this.resolveWorkHubHost = resolveWorkHubHost;
         this.resolveSettingsSidebar = resolveSettingsSidebar;
@@ -665,6 +675,8 @@ export class MobileWorkHubPreferencesSheet {
         this.userMcpSection = undefined;
         this.envVarsSection?.dispose();
         this.envVarsSection = undefined;
+        this.defaultBranchSection?.dispose();
+        this.defaultBranchSection = undefined;
         this.billingSection?.dispose();
         this.billingSection = undefined;
         this.projectsSection?.dispose();
@@ -1129,6 +1141,9 @@ export class MobileWorkHubPreferencesSheet {
             case ENV_VARS_SECTION_ID:
                 this.renderEnvVarsSection();
                 break;
+            case DEFAULT_BRANCH_SECTION_ID:
+                this.renderDefaultBranchSection();
+                break;
             case 'keybindings':
                 this.renderKeybindingsSection();
                 break;
@@ -1194,6 +1209,19 @@ export class MobileWorkHubPreferencesSheet {
         panel.append(this.envVarsSection.node);
         this.customContentHost.replaceChildren(panel);
         void this.envVarsSection.show();
+    }
+
+    protected renderDefaultBranchSection(): void {
+        const panel = this.createCustomPanel();
+        this.defaultBranchSection?.dispose();
+        this.defaultBranchSection = new MobileWorkHubDefaultBranchSection({
+            client: new QaapDefaultBranchSyncClient(),
+            loadProjects: async () => this.loadProjects ? await this.loadProjects() : [],
+            currentProjectCwd: this.currentProjectCwd,
+        });
+        panel.append(this.defaultBranchSection.node);
+        this.customContentHost.replaceChildren(panel);
+        void this.defaultBranchSection.show();
     }
 
     protected renderRemoteServersSection(): void {

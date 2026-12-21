@@ -1887,6 +1887,19 @@ export class QaapTenantSpawnService {
     }
 
     /**
+     * Host root → worker mount pairs for the tenant that owns `cwd`, or `undefined` when git runs on the host
+     * (no container isolation): paths git prints inside the worker (`worktree list`) must be mapped back through
+     * them before the backend uses them.
+     */
+    resolveTenantWorkerMountPairs(cwd: string): Array<{ root: string; mount: string }> | undefined {
+        if (!this.isContainerIsolationEnabled() || !this.dockerOrchestrator) {
+            return undefined;
+        }
+        const tenantRoot = this.resolveTenantRoot(cwd);
+        return tenantRoot ? this.dockerOrchestrator.tenantWorkerMountPairs(tenantRoot) : undefined;
+    }
+
+    /**
      * Read-only git children ignore the system config (`GIT_CONFIG_NOSYSTEM`), including the image's
      * `safe.directory`, so git dropped to the agent uid refuses a repo the root backend cloned
      * ("detected dubious ownership"). Trust it on the command line only for that dropped uid: it
