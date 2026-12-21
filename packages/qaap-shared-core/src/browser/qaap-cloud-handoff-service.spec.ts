@@ -79,6 +79,7 @@ class TestHandoffService extends QaapCloudHandoffService {
     stored = new Map<string, unknown>();
     statusError: Error | undefined;
     statusHangs = false;
+    statusExtra: Partial<QaapCloudLinkStatus> = {};
 
     constructor(status: Partial<QaapCloudLinkStatus> | undefined) {
         super();
@@ -91,7 +92,7 @@ class TestHandoffService extends QaapCloudHandoffService {
                 if (this.statusHangs) {
                     return new Promise(() => undefined);
                 }
-                return { enabled: true, storageAvailable: true, cloudUrl: 'https://qaaq.dev', ...status };
+                return { enabled: true, storageAvailable: true, cloudUrl: 'https://qaaq.dev', ...status, ...this.statusExtra };
             },
         };
         fields.storage = {
@@ -937,6 +938,65 @@ describe('QaapCloudHandoffService', () => {
             expect(resolveQaapCloudWebHandoffUiState({ state: 'cloud', pendingDevice: { deviceId: mac.id, requestedAt: 1 } }, [mac]))
                 .to.deep.equal({ phase: 'returning', inFlight: true, movingToDevice: { deviceId: mac.id, deviceName: mac.deviceName } });
             expect(resolveQaapCloudWebHandoffUiState({ state: 'cloud' })).to.equal(undefined);
+        });
+    });
+
+    describe('notice state (sidebar notices)', () => {
+        const linked = { linked: { login: 'octo', deviceName: 'My Mac', linkedAt: 1 } } as Partial<QaapCloudLinkStatus>;
+
+        it('is empty off the desktop app and while everything works', async () => {
+            const service = await ready(new TestHandoffService(linked));
+            expect(service.getNoticeState()).to.deep.equal({ cloudUnreachable: false, linkRevoked: false });
+            service.desktop = false;
+            expect(service.getNoticeState()).to.deep.equal({ cloudUnreachable: false, linkRevoked: false });
+        });
+
+        it('says the cloud is unreachable only for a computer that was linked, and recovers with the next answer', async () => {
+            const service = await ready(new TestHandoffService(linked));
+            service.statusError = new Error('offline');
+            let changes = 0;
+            service.onDidChange(() => { changes++; });
+            await service.refreshStatus();
+            expect(service.getNoticeState().cloudUnreachable).to.equal(true);
+            expect(changes).to.equal(1);
+            service.statusError = undefined;
+            await service.refreshStatus();
+            expect(service.getNoticeState().cloudUnreachable).to.equal(false);
+            expect(changes).to.equal(2);
+        });
+
+        it('says the cloud is unreachable when the main process answers with its cached link and reachable: false', async () => {
+            const service = await ready(new TestHandoffService(linked));
+            let changes = 0;
+            service.onDidChange(() => { changes++; });
+            service.statusExtra = { reachable: false };
+            await service.refreshStatus();
+            expect(service.getNoticeState().cloudUnreachable).to.equal(true);
+            expect(service.isLinked()).to.equal(true);
+            expect(changes).to.equal(1);
+            service.statusExtra = {};
+            await service.refreshStatus();
+            expect(service.getNoticeState().cloudUnreachable).to.equal(false);
+        });
+
+        it('stays quiet when a computer that never linked cannot reach the cloud', async () => {
+            const service = new TestHandoffService({});
+            service.statusError = new Error('offline');
+            await service.refreshStatus();
+            expect(service.getNoticeState().cloudUnreachable).to.equal(false);
+        });
+
+        it('reports a link the cloud revoked', async () => {
+            const service = await ready(new TestHandoffService({ revokedRemotely: true }));
+            expect(service.getNoticeState().linkRevoked).to.equal(true);
+        });
+
+        it('keeps the last failure until a move succeeds', async () => {
+            const service = await ready(new TestHandoffService(linked));
+            (service as unknown as { setLastFailure(failure: { message: string }): void }).setLastFailure({ message: 'The branch is not on GitHub' });
+            expect(service.getNoticeState().lastFailure?.message).to.equal('The branch is not on GitHub');
+            expect(await service.moveToCloud(MOVE)).to.equal('moved');
+            expect(service.getNoticeState().lastFailure).to.equal(undefined);
         });
     });
 });

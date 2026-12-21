@@ -86,7 +86,7 @@ export class QaapCloudLinkMainService implements QaapCloudLinkService {
             return { enabled, storageAvailable, cloudUrl, linked: { login: account.login, deviceName: account.deviceName || stored.deviceName } };
         } catch {
             // Offline: still linked as far as this machine knows.
-            return { enabled, storageAvailable, cloudUrl, linked: { login: stored.login, deviceName: stored.deviceName } };
+            return { enabled, storageAvailable, cloudUrl, linked: { login: stored.login, deviceName: stored.deviceName }, reachable: false };
         }
     }
 

@@ -24,6 +24,8 @@ import { TASK_TITLE_OVERFLOW_CLASS } from './mobile-projects-task-title-marquee'
 import { QAAP_NEW_TASK_ICON_CLASS } from './qaap-new-task-icon';
 import { createLucideCalendarClockIcon } from '@theia/qaap-adapters/lib/browser/qaap-lucide-icons';
 import { UsageDialog } from './usage-dialog';
+import type { QaapSidebarNoticeService } from '@theia/qaap-shared-core/lib/browser/qaap-sidebar-notice-service';
+import { QaapSidebarNoticeButton } from './qaap-sidebar-notice-button';
 import { isQaapPluginsMarketplaceEnabled } from '@theia/qaap-composer/lib/common/qaap-plugins-marketplace-entry';
 
 export const QAAP_MOBILE_SESSIONS_SIDEBAR_BODY_CLASS = 'theia-mobile-mod-sessions-sidebar-open';
@@ -103,6 +105,8 @@ export interface MobileWorkHubSessionsSidebarDelegate {
     /** Closes GitHub Issues and returns to the app (footer Back button). */
     onIssuesBack?: () => void;
     onStartNewProject?: () => void;
+    /** Without it the footer has no notices button. */
+    sidebarNotices?: QaapSidebarNoticeService;
     isEmbedded?: () => boolean;
     /** Skip DOM rebuild when live ticks did not change visible sidebar rows. */
     shouldSkipSessionListRefresh?(): boolean;
@@ -167,6 +171,8 @@ export class MobileWorkHubSessionsSidebar {
     protected readonly issuesBtn: HTMLButtonElement;
     protected readonly pullRequestsBtn: HTMLButtonElement;
     protected readonly usageBtn: HTMLButtonElement;
+    /** Footer warning icon with the active notices (disk space, update ready, signed-out agents...). */
+    protected readonly noticeButton: QaapSidebarNoticeButton | undefined;
     protected readonly settingsBtn: HTMLButtonElement;
     /** Built lazily on first open; the sidebar only owns the entry point. */
     protected readonly usageDialog = new UsageDialog();
@@ -257,9 +263,11 @@ export class MobileWorkHubSessionsSidebar {
         // In Settings mode the preferences page is the content behind the drawer, so a click on it
         // collapses the drawer (hide() routes to the sheet's onClose) — except the control that opened it.
         const keepOpenSelector = settings
-            ? '.theia-qaap-account-menu, .theia-mobile-work-hub-settings-sidebar-toggle-open'
+            ? '.theia-qaap-account-menu, .theia-mobile-work-hub-settings-sidebar-toggle-open, .qaap-sidebar-notices'
             : [
                 '.theia-qaap-account-menu',
+                // The notices layer lives on document.body (outside this root) and handles its own dismissal.
+                '.qaap-sidebar-notices',
                 '.theia-mobile-work-hub-preferences',
                 '.theia-mobile-projects-sessions-menu',
                 '.theia-mobile-work-hub-pull-request-header-sidebar-toggle',
@@ -484,7 +492,12 @@ export class MobileWorkHubSessionsSidebar {
                 this.showSessions();
             }
         });
-        footer.append(this.footBackBtn, this.accountBtn, this.updateChip, this.issuesBtn, this.pullRequestsBtn, this.usageBtn, this.settingsBtn);
+        this.noticeButton = this.delegate.sidebarNotices ? new QaapSidebarNoticeButton(this.delegate.sidebarNotices) : undefined;
+        footer.append(this.footBackBtn, this.accountBtn, this.updateChip);
+        if (this.noticeButton) {
+            footer.append(this.noticeButton.button);
+        }
+        footer.append(this.issuesBtn, this.pullRequestsBtn, this.usageBtn, this.settingsBtn);
         this.updateAccountAvatar();
         this.loadDeployedBuildSha();
 
@@ -624,6 +637,7 @@ export class MobileWorkHubSessionsSidebar {
     }
 
     show(): void {
+        this.noticeButton?.refresh();
         if (this.visible) {
             this.shownAt = performance.now();
             this.root.hidden = false;
@@ -867,6 +881,7 @@ export class MobileWorkHubSessionsSidebar {
             return;
         }
         const isSettings = this.sidebarMode === 'settings';
+        this.noticeButton?.closePopover();
         dismissQaapAccountMenu();
         this.delegate.onPullRequestSearchClose?.();
         this.scrollTouchDispose.dispose();
@@ -1304,6 +1319,11 @@ export class MobileWorkHubSessionsSidebar {
 
     protected onKeyDown(event: KeyboardEvent): void {
         if (event.key !== 'Escape') {
+            return;
+        }
+        if (this.noticeButton?.isOpen) {
+            // The notices layer is on top: its own capture listener (registered later, on the same document) closes
+            // just the layer. Reading the button's state is exact; sniffing the DOM could match a stale layer.
             return;
         }
         if (isDesktopSessionsSidebarLayout()) {

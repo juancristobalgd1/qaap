@@ -241,7 +241,12 @@ describe('Desktop cloud link (Electron main)', () => {
 
             new QaapCloudLinkTokenVault(safeStorage, tokenFilePath).store({ token: 'qaap_lnk_abc', login: 'alice', deviceName: 'X', cloudUrl: CLOUD, linkedAt: 1 });
             cloud.whoamiStatus = 503;
-            expect((await service.getStatus()).linked).to.deep.equal({ login: 'alice', deviceName: 'X' });
+            const offline = await service.getStatus();
+            expect(offline.linked).to.deep.equal({ login: 'alice', deviceName: 'X' });
+            // The cached link is kept, but the status says the check itself failed.
+            expect(offline.reachable).to.equal(false);
+            cloud.whoamiStatus = 200;
+            expect((await service.getStatus()).reachable).to.equal(undefined);
         });
 
         it('never sends a token to another cloud than the one it was issued by', async () => {

@@ -190,6 +190,7 @@ export const MOBILE_VERTICAL_SCROLL_SELECTORS = [
     '.theia-mobile-projects-scroll',
     '.theia-mobile-aux-menu-plugins-list',
     '.theia-qaap-usage-body',
+    '.qaap-sidebar-notices-body',
     '.theia-mobile-work-hub-sessions-sidebar-scroll',
     '.theia-mobile-work-hub-sessions-sidebar-head-popover',
     '.theia-mobile-work-hub-sessions-sidebar-status-legend-list',

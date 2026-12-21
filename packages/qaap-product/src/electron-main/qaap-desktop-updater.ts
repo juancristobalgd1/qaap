@@ -6,11 +6,13 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { app, Notification, shell } from 'electron';
+import type { QaapDesktopUpdateStatus } from '@theia/qaap-adapters/lib/common/qaap-desktop-settings-protocol';
 import { inject, injectable } from '@theia/core/shared/inversify';
 import { ElectronMainApplicationContribution } from '@theia/core/lib/electron-main/electron-main-application';
 import {
     decideQaapDesktopUpdateMode,
     decideQaapUpdateRestart,
+    describeQaapDesktopUpdateStatus,
     pickLatestDesktopReleaseTag,
     QAAP_DESKTOP_RELEASE_DOWNLOAD_BASE_URL,
     QAAP_DESKTOP_RELEASES_API_URL,
@@ -104,6 +106,27 @@ export class QaapDesktopUpdater implements ElectronMainApplicationContribution {
     /** Whether this build installs updates in place (Settings → General dims "Restart automatically on update" otherwise). */
     canInstallUpdatesInPlace(): boolean {
         return this.decision?.mode === 'auto-install';
+    }
+
+    /** For the sidebar notice "Update ready to install". */
+    getUpdateStatus(): QaapDesktopUpdateStatus {
+        return describeQaapDesktopUpdateStatus({
+            downloadedVersion: this.downloadedVersion,
+            canAutoInstall: this.canInstallUpdatesInPlace(),
+            restartAutomatically: this.settings.get().restartAutomaticallyOnUpdate,
+            runningTurns: this.bridge.getAgentTurns()
+        });
+    }
+
+    /** "Restart now": installs the downloaded update, whatever the automatic-restart option says. */
+    installDownloadedUpdateNow(): boolean {
+        if (!this.updater || !this.downloadedVersion || this.restarting) {
+            return false;
+        }
+        console.info(`[qaap-updater] installing ${this.downloadedVersion} and restarting: requested by the user`);
+        this.restarting = true;
+        this.updater.quitAndInstall();
+        return true;
     }
 
     /** `qaapDesktopSigned` is written into the packaged app's package.json by the release build once it is signed. */

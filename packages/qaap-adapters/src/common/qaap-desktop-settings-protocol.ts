@@ -27,7 +27,33 @@ export interface QaapDesktopSettingsSnapshot extends QaapDesktopSettings {
     readonly canInstallUpdatesInPlace: boolean;
 }
 
+/** State of the desktop auto-updater, for the sidebar notice "Update ready to install". */
+export interface QaapDesktopUpdateStatus {
+    /** An update was downloaded and waits to be installed (auto-install builds only). */
+    readonly downloaded: boolean;
+    readonly version?: string;
+    /** "Restart automatically on update" is on and a local agent turn still runs: it installs when the turns end. */
+    readonly waitingForAgents: boolean;
+    /** This build installs updates in place; without it "Restart now" has nothing to install. */
+    readonly canAutoInstall: boolean;
+}
+
+/** State of "Caffeinate while agents are running", for the sidebar notice "Caffeinate paused". */
+export interface QaapDesktopPowerStatus {
+    readonly caffeinateEnabled: boolean;
+    /** Local agent turns running now. */
+    readonly agentTurns: number;
+    /** Last battery reading in percent (`undefined` when unknown or never read). */
+    readonly batteryPercent?: number;
+    /** The option is on and turns run, but the wake lock was let go because the battery is below the minimum. */
+    readonly releasedForLowBattery: boolean;
+}
+
 export interface QaapDesktopSettingsService {
     get(): Promise<QaapDesktopSettingsSnapshot>;
     set(patch: Partial<QaapDesktopSettings>): Promise<QaapDesktopSettingsSnapshot>;
+    getUpdateStatus(): Promise<QaapDesktopUpdateStatus>;
+    /** Quits and installs the downloaded update ("Restart now"); a no-op while none is downloaded. */
+    installUpdateNow(): Promise<void>;
+    getPowerStatus(): Promise<QaapDesktopPowerStatus>;
 }

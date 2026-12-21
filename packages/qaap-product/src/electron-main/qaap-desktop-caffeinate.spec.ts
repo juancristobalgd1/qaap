@@ -137,6 +137,23 @@ describe('QaapDesktopCaffeinate', () => {
         expect(source.powerListeners.size).to.equal(0);
     });
 
+    it('reports the power status, including the release for a low battery', async () => {
+        create(true);
+        expect(caffeinate.getPowerStatus()).to.deep.equal({ caffeinateEnabled: true, agentTurns: 0, releasedForLowBattery: false });
+        source.battery = { percent: 9, onBattery: true };
+        reportTurns(2);
+        await settle();
+        expect(caffeinate.getPowerStatus()).to.deep.equal({ caffeinateEnabled: true, agentTurns: 2, batteryPercent: 9, releasedForLowBattery: true });
+        source.battery = { percent: 40, onBattery: true };
+        source.sourceChange?.();
+        await settle();
+        expect(caffeinate.getPowerStatus()).to.deep.equal({ caffeinateEnabled: true, agentTurns: 2, batteryPercent: 40, releasedForLowBattery: false });
+        reportTurns(0);
+        await settle();
+        expect(caffeinate.getPowerStatus().releasedForLowBattery).to.equal(false);
+        expect(caffeinate.getPowerStatus().batteryPercent).to.equal(undefined);
+    });
+
     it('keeps its blocker independent of the handoff transfer blocker', async () => {
         create(true);
         // The handoff power monitor shares the same Electron: its blocker ids come from the same counter.

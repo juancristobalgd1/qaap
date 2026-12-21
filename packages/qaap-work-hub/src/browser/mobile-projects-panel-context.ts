@@ -218,6 +218,7 @@ export type MobileProjectsPanelInitAssignedMember =
     | 'chatAgentService'
     | 'chatService'
     | 'cloudHandoff'
+    | 'sidebarNotices'
     | 'commitMessageAi'
     | 'composerEditorContextService'
     | 'composerPromptImprover'

@@ -160,6 +160,8 @@ export interface MobileProjectsPanelOptions {
     commitMessageAi?: import('@theia/qaap-diff-review/lib/browser/qaap-commit-message-ai').QaapCommitMessageAi;
     /** Desktop ↔ cloud handoff (Move to cloud / Bring back); renders nothing off the desktop app or with the flag off. */
     cloudHandoff?: import('@theia/qaap-shared-core/lib/browser/qaap-cloud-handoff-service').QaapCloudHandoffService;
+    /** Notices of the sidebar footer warning icon (disk space, update ready, signed-out agents...). */
+    sidebarNotices?: import('@theia/qaap-shared-core/lib/browser/qaap-sidebar-notice-service').QaapSidebarNoticeService;
     /** Rewrites composer drafts via the selected language model. */
     composerPromptImprover?: import('@theia/qaap-composer/lib/browser/qaap-composer-prompt-improver').QaapComposerPromptImprover;
     /** Opens AI / Settings preferences inside the Work Hub instead of the IDE main area. */

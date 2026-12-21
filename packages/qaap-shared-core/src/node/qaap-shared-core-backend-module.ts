@@ -11,6 +11,7 @@ import { QaapBackendLifecycle } from './qaap-backend-lifecycle';
 import { QaapBackgroundWorkGate } from './qaap-background-work-gate';
 import { QaapConnectionCloseContribution } from './qaap-connection-close-contribution';
 import { QaapClientErrorEndpoint } from './qaap-client-error-endpoint';
+import { QaapDiskSpaceEndpoint } from './qaap-disk-space-endpoint';
 import { QaapFrameCheckEndpoint } from './qaap-frame-check-endpoint';
 import { QaapApiRateLimitContribution } from './qaap-api-rate-limit';
 import { QaapDevPreviewEndpoint } from './qaap-dev-preview-endpoint';
@@ -92,6 +93,8 @@ export default new ContainerModule((bind, unbind, isBound, rebind) => {
     bind(BackendApplicationContribution).toService(QaapDevPreviewEndpoint);
     bind(QaapFrameCheckEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapFrameCheckEndpoint);
+    bind(QaapDiskSpaceEndpoint).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapDiskSpaceEndpoint);
     bind(QaapApiRateLimitContribution).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapApiRateLimitContribution);
     bind(QaapClientErrorEndpoint).toSelf().inSingletonScope();
