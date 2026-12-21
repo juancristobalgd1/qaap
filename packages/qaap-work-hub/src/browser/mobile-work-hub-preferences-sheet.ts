@@ -8,7 +8,7 @@ import { QAAP_DESKTOP_SETTINGS_DEFAULTS, type QaapDesktopSettingsService } from 
 import type { QaapCodeThemeService } from '@theia/qaap-transcript-overlay/lib/browser/qaap-code-theme-service';
 import { QAAP_COMPOSER_AUTO_CONVERT_LONG_PASTE_PREF, QAAP_COMPOSER_LONG_PASTE_THRESHOLD } from '@theia/qaap-shared-core/lib/common/qaap-composer-paste-attachment';
 import { resolveWorkHubDesktopGeneralRows } from './mobile-work-hub-general-options';
-import { PreferenceService } from '@theia/core/lib/common/preferences';
+import { PreferenceScope, PreferenceService } from '@theia/core/lib/common/preferences';
 import { animationFrame, UnsafeWidgetUtilities, Widget, WidgetManager } from '@theia/core/lib/browser';
 import { ThemeService } from '@theia/core/lib/browser/theming';
 import { PREFERENCE_NAME_DEFAULT_NOTIFICATION_TYPE } from '@theia/ai-core/lib/common/ai-core-preferences';
@@ -710,6 +710,18 @@ export class MobileWorkHubPreferencesSheet {
         }));
     }
 
+    /** Deletes one server from `ai-features.mcp.mcpServers`, the same write the upstream widget's Delete button does. */
+    protected async removeLocalMcpServer(name: string): Promise<void> {
+        const preferenceService = this.preferenceService;
+        if (!preferenceService) {
+            return;
+        }
+        const current = preferenceService.get<Record<string, object>>('ai-features.mcp.mcpServers', {}) ?? {};
+        const next = { ...current };
+        delete next[name];
+        await preferenceService.set('ai-features.mcp.mcpServers', next, PreferenceScope.User);
+    }
+
     protected getMcpServerSummary(): MobileWorkHubMcpServerSummary | undefined {
         if (!this.mcpServerSummary && this.preferenceService) {
             this.mcpServerSummary = new MobileWorkHubMcpServerSummary({
@@ -1044,6 +1056,7 @@ export class MobileWorkHubPreferencesSheet {
                 connectFlow: new QaapUserMcpConnectFlow(QaapUserMcpService.shared.client),
                 egress: new QaapTenantEgressClient(),
                 localServers: () => this.localMcpServers(),
+                removeLocalServer: name => this.removeLocalMcpServer(name),
             });
             panel.append(this.userMcpSection.node);
             void this.userMcpSection.show();

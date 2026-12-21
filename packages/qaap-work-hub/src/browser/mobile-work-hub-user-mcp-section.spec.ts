@@ -57,7 +57,7 @@ describe('MobileWorkHubUserMcpSection', () => {
         buttonsOf(row?: Element): string[];
     }
 
-    function createHarness(initial: QaapUserMcpServerView[] = [], options: { loadFailed?: boolean; loaded?: boolean; blockPopups?: boolean; localServers?: boolean } = {}): Harness {
+    function createHarness(initial: QaapUserMcpServerView[] = [], options: { loadFailed?: boolean; loaded?: boolean; blockPopups?: boolean; localServers?: boolean; local?: Array<{ name: string; url?: string }>; removeDrops?: boolean } = {}): Harness {
         let views = initial;
         const log: string[] = [];
         const opened: Harness['opened'] = [];
@@ -86,7 +86,13 @@ describe('MobileWorkHubUserMcpSection', () => {
                 log.push(`disconnect:${id}:${disconnectOptions?.signOut === true}`);
                 return { id, state: 'disconnected', updatedAt: 3 };
             },
-            remove: async (id: string): Promise<boolean> => { log.push(`remove:${id}`); return true; },
+            remove: async (id: string): Promise<boolean> => {
+                log.push(`remove:${id}`);
+                if (options.removeDrops) {
+                    views = views.filter(item => item.server.id !== id);
+                }
+                return true;
+            },
             update: async (id: string, patch: unknown): Promise<never> => { log.push(`update:${id}:${JSON.stringify(patch)}`); return {} as never; },
             create: async (request: unknown): Promise<{ id: string }> => { log.push(`create:${JSON.stringify(request)}`); return { id: ID }; },
             probe: async (url: string): Promise<QaapUserMcpProbeResult> => {
@@ -108,6 +114,11 @@ describe('MobileWorkHubUserMcpSection', () => {
         const sectionOptions: MobileWorkHubUserMcpSectionOptions = {
             service,
             connectFlow: new QaapUserMcpConnectFlow(client, win),
+            localServers: options.local ? () => options.local! : undefined,
+            removeLocalServer: options.local ? async (name: string) => {
+                log.push(`removeLocal:${name}`);
+                options.local!.splice(0, options.local!.length, ...options.local!.filter(item => item.name !== name));
+            } : undefined,
             egress: { add: async (host: string, source?: string) => { log.push(`egress:${host}:${source}`); return {} as never; } },
         };
         const section = new MobileWorkHubUserMcpSection(sectionOptions);
@@ -520,7 +531,9 @@ describe('MobileWorkHubUserMcpSection', () => {
 
     describe('tabs and recommended', () => {
         const q = <T extends Element>(harness: Harness, selector: string): T => harness.section.node.querySelector<T>(selector)!;
-        const card = (harness: Harness, id: string): HTMLButtonElement => q<HTMLButtonElement>(harness, `.qaap-user-mcp-reco-card[data-entry-id="${id}"]`);
+        const card = (harness: Harness, id: string): HTMLElement => q<HTMLElement>(harness, `.qaap-user-mcp-reco-card[data-entry-id="${id}"]`);
+        const cardButton = (harness: Harness, id: string, action: string): HTMLButtonElement => card(harness, id).querySelector<HTMLButtonElement>(`button[data-action="${action}"]`)!;
+        const notionView = (): QaapUserMcpServerView => ({ ...view('connected'), server: { ...view('connected').server, name: 'Notion', target: 'https://mcp.notion.com/mcp/' } });
         const openRecommended = (harness: Harness): void => q<HTMLButtonElement>(harness, '.qaap-user-mcp-tab[data-tab="recommended"]').click();
         const submitForm = async (harness: Harness): Promise<void> => {
             q<HTMLFormElement>(harness, '.qaap-user-mcp-form').dispatchEvent(new window.Event('submit', { cancelable: true }));
@@ -571,7 +584,7 @@ describe('MobileWorkHubUserMcpSection', () => {
         it('opens the form pre-filled for an OAuth server and adds it with OAuth, returning to Installed', async () => {
             const harness = createHarness([]);
             openRecommended(harness);
-            card(harness, 'notion').click();
+            cardButton(harness, 'notion', 'add').click();
             expect(q<HTMLFormElement>(harness, '.qaap-user-mcp-form').hidden).to.equal(false);
             expect(q<HTMLInputElement>(harness, '.qaap-user-mcp-name-input').value).to.equal('Notion');
             expect(q<HTMLInputElement>(harness, '.qaap-user-mcp-url-input').value).to.equal('https://mcp.notion.com/mcp');
@@ -584,7 +597,7 @@ describe('MobileWorkHubUserMcpSection', () => {
         it('pre-fills Authorization / Bearer <token> for a server that takes a token, and adds without a header when left empty', async () => {
             const harness = createHarness([]);
             openRecommended(harness);
-            card(harness, 'linear').click();
+            cardButton(harness, 'linear', 'add').click();
             expect(q<HTMLInputElement>(harness, '.qaap-user-mcp-header-name-input').value).to.equal('Authorization');
             expect(q<HTMLInputElement>(harness, '.qaap-user-mcp-header-value-input').placeholder).to.equal('Bearer <token>');
             expect(q<HTMLDetailsElement>(harness, '.qaap-user-mcp-advanced').open).to.equal(true);
@@ -596,7 +609,7 @@ describe('MobileWorkHubUserMcpSection', () => {
         it('sends the token header when a token was pasted', async () => {
             const harness = createHarness([]);
             openRecommended(harness);
-            card(harness, 'linear').click();
+            cardButton(harness, 'linear', 'add').click();
             q<HTMLInputElement>(harness, '.qaap-user-mcp-header-value-input').value = 'Bearer lin_abc';
             await submitForm(harness);
             const create = harness.log.find(entry => entry.startsWith('create:'))!;
@@ -608,7 +621,7 @@ describe('MobileWorkHubUserMcpSection', () => {
         it('shows a region selector for regional servers and follows it in the address', async () => {
             const harness = createHarness([]);
             openRecommended(harness);
-            card(harness, 'datadog').click();
+            cardButton(harness, 'datadog', 'add').click();
             const region = q<HTMLSelectElement>(harness, '.qaap-user-mcp-region-select');
             expect(q<HTMLElement>(harness, '.qaap-user-mcp-region').hidden).to.equal(false);
             expect(Array.from(region.options).map(option => option.value)).to.deep.equal(['us1', 'eu1', 'us3', 'us5', 'ap1']);
@@ -621,11 +634,110 @@ describe('MobileWorkHubUserMcpSection', () => {
         it('hides the region selector for a server without regions and after the form is closed', () => {
             const harness = createHarness([]);
             openRecommended(harness);
-            card(harness, 'datadog').click();
+            cardButton(harness, 'datadog', 'add').click();
             q<HTMLButtonElement>(harness, '.qaap-user-mcp-form-actions button[type="button"]').click();
             expect(q<HTMLElement>(harness, '.qaap-user-mcp-region').hidden).to.equal(true);
-            card(harness, 'notion').click();
+            cardButton(harness, 'notion', 'add').click();
             expect(q<HTMLElement>(harness, '.qaap-user-mcp-region').hidden).to.equal(true);
+        });
+
+        it('an installed card shows the badge and Manage / Uninstall, never Add, and Add is what an uninstalled card offers', () => {
+            const harness = createHarness([notionView()]);
+            openRecommended(harness);
+            const buttons = (id: string): string[] => Array.from(card(harness, id).querySelectorAll<HTMLButtonElement>('button[data-action]')).map(button => button.dataset.action!);
+            expect(buttons('notion')).to.deep.equal(['manage', 'uninstall']);
+            expect(card(harness, 'notion').querySelector('.qaap-user-mcp-reco-installed')!.textContent).to.equal('Installed');
+            expect(buttons('linear')).to.deep.equal(['add']);
+            expect(card(harness, 'linear').querySelector('.qaap-user-mcp-reco-installed')).to.equal(null);
+            expect(card(harness, 'notion').tagName).to.equal('ARTICLE');
+        });
+
+        it('does not reopen the Add form for an installed card; Manage jumps to Installed with the row highlighted', () => {
+            const harness = createHarness([notionView()]);
+            openRecommended(harness);
+            cardButton(harness, 'notion', 'manage').click();
+            expect(q<HTMLFormElement>(harness, '.qaap-user-mcp-form').hidden).to.equal(true);
+            expect(harness.section.tab).to.equal('installed');
+            expect(q(harness, '.qaap-user-mcp-row').classList.contains('theia-mod-highlight')).to.equal(true);
+        });
+
+        it('uninstalls after confirming, then the card is a recommendation again and the change is announced', async () => {
+            const harness = createHarness([notionView()], { removeDrops: true });
+            openRecommended(harness);
+            cardButton(harness, 'notion', 'uninstall').click();
+            expect(card(harness, 'notion').querySelector('.qaap-user-mcp-prompt-text')!.textContent).to.equal('Uninstall Notion? Its sign-in is deleted too.');
+            expect(harness.log.some(entry => entry.startsWith('remove:'))).to.equal(false);
+            cardButton(harness, 'notion', 'confirm').click();
+            await flush();
+            expect(harness.log).to.include(`remove:${ID}`);
+            expect(card(harness, 'notion').dataset.installed).to.equal('false');
+            expect(cardButton(harness, 'notion', 'add')).to.not.equal(null);
+            expect(q(harness, '.qaap-user-mcp-live').textContent).to.equal('Notion uninstalled.');
+        });
+
+        it('cancelling the uninstall keeps the server', async () => {
+            const harness = createHarness([notionView()], { removeDrops: true });
+            openRecommended(harness);
+            cardButton(harness, 'notion', 'uninstall').click();
+            cardButton(harness, 'notion', 'cancel').click();
+            await flush();
+            expect(harness.log.some(entry => entry.startsWith('remove:'))).to.equal(false);
+            expect(card(harness, 'notion').dataset.installed).to.equal('true');
+        });
+
+        it('uninstalling a card matched by a local server removes the local entry', async () => {
+            const local = [{ name: 'linear', url: 'https://mcp.linear.app/mcp' }];
+            const harness = createHarness([], { local });
+            openRecommended(harness);
+            expect(card(harness, 'linear').dataset.installed).to.equal('true');
+            cardButton(harness, 'linear', 'uninstall').click();
+            cardButton(harness, 'linear', 'confirm').click();
+            await flush();
+            expect(harness.log).to.include('removeLocal:linear');
+            expect(card(harness, 'linear').dataset.installed).to.equal('false');
+        });
+
+        it('offers only Manage for a local server it cannot remove', () => {
+            const harness = createHarness([], { local: [{ name: 'linear' }] });
+            const options = (harness.section as unknown as { options: { removeLocalServer?: unknown } }).options;
+            options.removeLocalServer = undefined;
+            openRecommended(harness);
+            harness.section.render();
+            const actions = Array.from(card(harness, 'linear').querySelectorAll<HTMLButtonElement>('button[data-action]')).map(button => button.dataset.action);
+            expect(actions).to.deep.equal(['manage']);
+        });
+
+        it('refuses a duplicate: adding an installed recommended server shows Installed with a message, and creates nothing', async () => {
+            const harness = createHarness([notionView()]);
+            openRecommended(harness);
+            (harness.section as unknown as { openRecommended(entry: unknown): void }).openRecommended(QAAP_RECOMMENDED_MCP_CATALOG.find(entry => entry.id === 'notion'));
+            await submitForm(harness);
+            expect(harness.log.some(entry => entry.startsWith('create:') || entry.startsWith('probe:'))).to.equal(false);
+            expect(harness.section.tab).to.equal('installed');
+            expect(q(harness, '.qaap-user-mcp-notice').textContent).to.equal('Notion is already installed.');
+            expect(q(harness, '.qaap-user-mcp-live').textContent).to.equal('Notion is already installed.');
+            expect(q<HTMLFormElement>(harness, '.qaap-user-mcp-form').hidden).to.equal(true);
+        });
+
+        it('installed rows carry the server icon: brand mark when known, monogram otherwise', () => {
+            const harness = createHarness([notionView()]);
+            expect(q(harness, '.qaap-user-mcp-row .qaap-user-mcp-mark').classList.contains('theia-mod-branded')).to.equal(true);
+            harness.setViews([view('connected')]);
+            const mark = q(harness, '.qaap-user-mcp-row .qaap-user-mcp-mark');
+            expect(mark.classList.contains('theia-mod-branded')).to.equal(false);
+            expect(mark.textContent).to.equal('F');
+        });
+
+        it('recommended cards show the brand mark for known vendors and the monogram for the rest', () => {
+            const harness = createHarness([]);
+            openRecommended(harness);
+            for (const id of ['notion', 'linear', 'datadog', 'sentry', 'stripe']) {
+                expect(card(harness, id).querySelector('.qaap-user-mcp-mark')!.classList.contains('theia-mod-branded'), id).to.equal(true);
+            }
+            for (const id of ['granola', 'exa', 'context7']) {
+                expect(card(harness, id).querySelector('.qaap-user-mcp-mark')!.classList.contains('theia-mod-branded'), id).to.equal(false);
+                expect(card(harness, id).querySelector('.qaap-user-mcp-mark svg')).to.not.equal(null);
+            }
         });
     });
 });
