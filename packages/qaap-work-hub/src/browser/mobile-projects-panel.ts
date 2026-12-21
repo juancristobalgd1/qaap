@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { Event as TheiaEvent } from '@theia/core/lib/common/event';
+import { Emitter, Event as TheiaEvent } from '@theia/core/lib/common/event';
 import { CommandRegistry } from '@theia/core/lib/common/command';
 import { Disposable } from '@theia/core/lib/common/disposable';
 import { MessageService } from '@theia/core/lib/common/message-service';
@@ -1210,6 +1210,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     }
 
     dispose(): void {
+        this.selectedProjectCwdEmitter.dispose();
         window.removeEventListener('hashchange', this.onUrlWorkspaceHashChange);
         this.automationsPage?.dispose();
         this.automationsPage = undefined;
@@ -1290,6 +1291,33 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
         this.hubHeaderUi.renderHeader();
         this.syncHeaderIdeViewPicker();
         this.panelChromeUi.syncHeaderIdeAgentsSwitch();
+        this.notifySelectedProjectCwdChange();
+    }
+
+    protected readonly selectedProjectCwdEmitter = new Emitter<string | undefined>();
+    protected lastSelectedProjectCwd: string | undefined;
+
+    /** Fires with the new {@link resolveSelectedProjectCwd} whenever the project the hub header names changes. */
+    readonly onDidChangeSelectedProjectCwd: TheiaEvent<string | undefined> = this.selectedProjectCwdEmitter.event;
+
+    /**
+     * Local folder of the project the hub header / composer chip currently names (the same project the composer
+     * sends agent turns to from the landing). `undefined` while the project list has not loaded or no clone exists.
+     */
+    resolveSelectedProjectCwd(): string | undefined {
+        const project = this.hubHeaderUi.resolveHeaderProject();
+        if (!project) {
+            return undefined;
+        }
+        return this.projectsService.getProjectCwd(project) ?? this.preparedCwdByProjectId.get(project.id) ?? undefined;
+    }
+
+    protected notifySelectedProjectCwdChange(): void {
+        const cwd = this.resolveSelectedProjectCwd();
+        if (cwd !== this.lastSelectedProjectCwd) {
+            this.lastSelectedProjectCwd = cwd;
+            this.selectedProjectCwdEmitter.fire(cwd);
+        }
     }
 
     /** Agents hub: account lives in the sessions sidebar Settings control, not the header. */

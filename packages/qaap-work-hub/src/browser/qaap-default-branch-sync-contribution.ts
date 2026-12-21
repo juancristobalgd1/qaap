@@ -16,6 +16,7 @@ import {
     shouldOfferDefaultBranchSyncNotice,
     type QaapDefaultBranchSyncStatus,
 } from '@theia/qaap-shared-core/lib/common/qaap-default-branch-sync';
+import { QaapWorkHubComposerPromptService } from './qaap-work-hub-composer-prompt-service';
 import { QaapDefaultBranchSyncClient } from './qaap-default-branch-sync-client';
 import {
     showDefaultBranchSyncNotice,
@@ -64,6 +65,9 @@ export class QaapDefaultBranchSyncContribution implements FrontendApplicationCon
     @inject(QaapProjectBootstrapService) @optional()
     protected readonly bootstrap: QaapProjectBootstrapService | undefined;
 
+    @inject(QaapWorkHubComposerPromptService) @optional()
+    protected readonly hubPanels: QaapWorkHubComposerPromptService | undefined;
+
     @inject(WorkspaceService) @optional()
     protected readonly workspace: WorkspaceService | undefined;
 
@@ -100,6 +104,9 @@ export class QaapDefaultBranchSyncContribution implements FrontendApplicationCon
         const scheduleCheck = (): void => this.scheduleProjectCheck();
         if (this.bootstrap) {
             this.toDispose.push(this.bootstrap.onDidChangeHubProjectRoot(scheduleCheck));
+        }
+        if (this.hubPanels) {
+            this.toDispose.push(this.hubPanels.onDidChangeSelectedProjectCwd(scheduleCheck));
         }
         if (this.workspace) {
             this.toDispose.push(this.workspace.onWorkspaceChanged(scheduleCheck));
@@ -140,11 +147,16 @@ export class QaapDefaultBranchSyncContribution implements FrontendApplicationCon
     }
 
     /**
-     * The project the Work Hub shows: the root it pinned (`hubPinnedWorkspaceRoot`, set when a project card is
+     * The project the Work Hub shows: the one its header / composer chip names (the cwd agent turns from the landing
+     * run in), else the root it pinned (`hubPinnedWorkspaceRoot`, set when a project card is
      * opened, task worktrees included: the backend resolves those to the source repository), else the bootstrap
      * service's active root, else the first root of the open workspace. `undefined` while no project is open.
      */
     protected resolveProjectCwd(): string | undefined {
+        const selected = this.hubPanels?.resolveSelectedProjectCwd();
+        if (selected) {
+            return selected;
+        }
         const root = this.bootstrap?.hubPinnedWorkspaceRoot
             ?? this.bootstrap?.activeWorkspaceRoot
             ?? this.workspace?.tryGetRoots()[0]?.resource;

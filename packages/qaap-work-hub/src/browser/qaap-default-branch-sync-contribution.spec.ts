@@ -160,3 +160,36 @@ describe('QaapDefaultBranchSyncContribution', () => {
         expect(document.querySelector('.qaap-default-branch-sync-notice')).to.equal(null);
     });
 });
+
+describe('QaapDefaultBranchSyncContribution.resolveProjectCwd', () => {
+
+    class Exposed extends QaapDefaultBranchSyncContribution {
+        resolve(): string | undefined {
+            return this.resolveProjectCwd();
+        }
+    }
+
+    function build(deps: Record<string, unknown>): Exposed {
+        const contribution = new Exposed();
+        Object.assign(contribution, deps);
+        return contribution;
+    }
+
+    const root = (path: string) => ({ path: { toString: () => path } });
+
+    it('prefers the project the Work Hub header names over the bootstrap and workspace roots', () => {
+        const contribution = build({
+            hubPanels: { resolveSelectedProjectCwd: () => '/clones/dominiq' },
+            bootstrap: { hubPinnedWorkspaceRoot: root('/pinned') },
+        });
+        expect(contribution.resolve()).to.equal('/clones/dominiq');
+    });
+
+    it('falls back to the pinned root, then the active root, then the workspace root', () => {
+        const hubPanels = { resolveSelectedProjectCwd: () => undefined };
+        expect(build({ hubPanels, bootstrap: { hubPinnedWorkspaceRoot: root('/pinned'), activeWorkspaceRoot: root('/active') } }).resolve()).to.equal('/pinned');
+        expect(build({ hubPanels, bootstrap: { activeWorkspaceRoot: root('/active') } }).resolve()).to.equal('/active');
+        expect(build({ hubPanels, bootstrap: {}, workspace: { tryGetRoots: () => [{ resource: root('/ws') }] } }).resolve()).to.equal('/ws');
+        expect(build({ hubPanels, bootstrap: {}, workspace: { tryGetRoots: () => [] } }).resolve()).to.equal(undefined);
+    });
+});

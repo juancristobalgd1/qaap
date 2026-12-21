@@ -5,6 +5,7 @@
 
 import { inject, injectable } from '@theia/core/shared/inversify';
 import { Disposable } from '@theia/core/lib/common/disposable';
+import { Emitter, Event } from '@theia/core/lib/common/event';
 import { MessageService } from '@theia/core/lib/common/message-service';
 import { nls } from '@theia/core/lib/common/nls';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
@@ -50,11 +51,34 @@ export class QaapWorkHubComposerPromptService {
     @inject(MessageService)
     protected readonly messages: MessageService;
 
+    protected readonly selectedProjectCwdEmitter = new Emitter<string | undefined>();
+
+    /** Fires when the project a tracked Work Hub panel names (header label / composer chip) changes. */
+    readonly onDidChangeSelectedProjectCwd: Event<string | undefined> = this.selectedProjectCwdEmitter.event;
+
     trackPanel(panel: MobileProjectsPanel): Disposable {
         this.panels.add(panel);
+        const subscription = panel.onDidChangeSelectedProjectCwd(cwd => this.selectedProjectCwdEmitter.fire(cwd));
+        // A panel tracked after its first render still announces the project it already shows.
+        this.selectedProjectCwdEmitter.fire(panel.resolveSelectedProjectCwd());
         return Disposable.create(() => {
+            subscription.dispose();
             this.panels.delete(panel);
         });
+    }
+
+    /**
+     * Local folder of the project the on-screen Work Hub names right now (the one agent turns from the landing
+     * composer run in), or `undefined` when no panel is tracked or none has a resolvable project.
+     */
+    resolveSelectedProjectCwd(): string | undefined {
+        for (const panel of this.panelsByDisplayPriority()) {
+            const cwd = panel.resolveSelectedProjectCwd();
+            if (cwd) {
+                return cwd;
+            }
+        }
+        return undefined;
     }
 
     /**
