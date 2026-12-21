@@ -39,6 +39,11 @@ export const QAAP_BILLING_CHECKOUT_API_PATH = '/qaap/api/billing/checkout';
 export const QAAP_BILLING_CONFIRM_CHECKOUT_API_PATH = '/qaap/api/billing/confirm-checkout';
 /** Cancel the signed-in account's Airwallex subscription. */
 export const QAAP_BILLING_CANCEL_API_PATH = '/qaap/api/billing/cancel';
+/**
+ * Read-only billing details of the signed-in user (renewal date, card on file, invoices), read from Airwallex
+ * for the account's own customer / subscription. A part the provider cannot supply is absent from the response.
+ */
+export const QAAP_BILLING_DETAILS_API_PATH = '/qaap/api/billing/details';
 /** Airwallex webhook (raw body, verified with x-timestamp / x-signature) for subscription lifecycle. */
 export const QAAP_BILLING_WEBHOOK_API_PATH = '/qaap/api/billing/webhook';
 /** Dev-only plan activate when Airwallex billing is not configured. */
