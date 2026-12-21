@@ -1233,14 +1233,16 @@ export class MobileWorkHubUserMcpSection implements Disposable {
      * added twice: the form closes and the Installed tab shows the existing one. Returns whether it was a duplicate.
      */
     protected reportDuplicate(name: string, url: string): boolean {
-        const entry = this.prefilledEntry;
-        const address = QaapRecommendedMcp.normalizeUrl(url);
-        const sameAddress = (target: string | undefined): boolean => !!address && !!target && QaapRecommendedMcp.normalizeUrl(target) === address;
+        // The catalog entry only counts while the person is adding from its card, with one of its own addresses.
+        const entry = this.prefilledEntry && QaapRecommendedMcp.addressesOf(this.prefilledEntry).includes(QaapRecommendedMcp.normalizeUrl(url) ?? '')
+            ? this.prefilledEntry : undefined;
+        const address = this.endpointKey(url);
+        const sameEndpoint = (target: string | undefined): boolean => !!address && !!target && this.endpointKey(target) === address;
         const existing = (entry ? this.remoteMatches(entry) : []).concat(
-            this.options.service.getViews().filter(view => sameAddress(view.server.target)));
+            this.options.service.getViews().filter(view => sameEndpoint(view.server.target)));
         const first = existing[0];
         const localDuplicate = (entry ? this.localMatches(entry).length > 0 : false)
-            || (this.options.localServers?.() ?? []).some(server => sameAddress(server.url));
+            || (this.options.localServers?.() ?? []).some(server => sameEndpoint(server.url));
         if (!first && !localDuplicate) {
             return false;
         }
@@ -1252,6 +1254,21 @@ export class MobileWorkHubUserMcpSection implements Disposable {
         this.showInstalled(first?.server.id);
         this.announce(text);
         return true;
+    }
+
+    /**
+     * The identity of an endpoint for the duplicate guard: scheme, host (lower case), port (the default one omitted), the
+     * exact path (only one trailing slash trimmed) and the full query. Only the fragment is ignored. Stricter than
+     * `QaapRecommendedMcp.normalizeUrl`, which is meant for loosely matching the catalog.
+     */
+    protected endpointKey(raw: string): string | undefined {
+        try {
+            const url = new URL(raw.trim());
+            const path = url.pathname.length > 1 && url.pathname.endsWith('/') ? url.pathname.slice(0, -1) : url.pathname === '/' ? '' : url.pathname;
+            return `${url.protocol}//${url.host}${path}${url.search}`;
+        } catch {
+            return undefined;
+        }
     }
 
     /** Asks "Allow your workspace to reach <host>?" inside the form; resolves with the answer (and widens the allowlist on yes). */

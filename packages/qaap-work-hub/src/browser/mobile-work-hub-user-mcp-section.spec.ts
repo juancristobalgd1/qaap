@@ -800,6 +800,36 @@ describe('MobileWorkHubUserMcpSection', () => {
             expect(q<HTMLFormElement>(harness, '.qaap-user-mcp-form').hidden).to.equal(true);
         });
 
+        describe('duplicate guard on manual adds', () => {
+            const existing = (target: string): QaapUserMcpServerView => ({ ...view('connected'), server: { ...view('connected').server, name: 'Tools', target } });
+            const addManually = async (harness: Harness, url: string): Promise<void> => {
+                harness.section.node.querySelector<HTMLButtonElement>('.qaap-user-mcp-add')!.click();
+                q<HTMLInputElement>(harness, '.qaap-user-mcp-name-input').value = 'Other';
+                q<HTMLInputElement>(harness, '.qaap-user-mcp-url-input').value = url;
+                await submitForm(harness);
+            };
+            const created = (harness: Harness): boolean => harness.log.some(entry => entry.startsWith('create:'));
+
+            for (const [label, url] of [
+                ['a different query', 'https://tools.example.com/mcp?project=two'],
+                ['a different port', 'https://tools.example.com:8443/mcp?project=one'],
+                ['a different path case', 'https://tools.example.com/MCP?project=one'],
+            ] as const) {
+                it(`allows ${label}`, async () => {
+                    const harness = createHarness([existing('https://tools.example.com/mcp?project=one')]);
+                    await addManually(harness, url);
+                    expect(created(harness)).to.equal(true);
+                });
+            }
+
+            it('blocks the same endpoint modulo host case, default port, a trailing slash and the fragment', async () => {
+                const harness = createHarness([existing('https://tools.example.com/mcp?project=one')]);
+                await addManually(harness, 'https://TOOLS.example.com:443/mcp/?project=one#section');
+                expect(created(harness)).to.equal(false);
+                expect(q(harness, '.qaap-user-mcp-live').textContent).to.equal('Tools is already installed.');
+            });
+        });
+
         it('installed rows carry the server icon: brand mark when known, monogram otherwise', () => {
             const harness = createHarness([notionView()]);
             expect(q(harness, '.qaap-user-mcp-row .qaap-user-mcp-mark').classList.contains('theia-mod-branded')).to.equal(true);
