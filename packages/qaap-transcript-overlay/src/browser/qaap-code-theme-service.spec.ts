@@ -12,7 +12,9 @@ describe('QaapCodeThemeService', () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let QaapCodeThemeService: any;
 
-    before(async () => {
+    before(async function (): Promise<void> {
+        // The first import pulls in Monaco; on Windows runners that alone can exceed Mocha's 2 s default.
+        this.timeout(60_000);
         disableJSDOM = enableJSDOM();
         ({ QaapCodeThemeService } = await import('./qaap-code-theme-service'));
     });
