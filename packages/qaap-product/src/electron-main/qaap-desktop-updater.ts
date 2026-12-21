@@ -6,10 +6,11 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { app, Notification, shell } from 'electron';
-import { injectable } from '@theia/core/shared/inversify';
+import { inject, injectable } from '@theia/core/shared/inversify';
 import { ElectronMainApplicationContribution } from '@theia/core/lib/electron-main/electron-main-application';
 import {
     decideQaapDesktopUpdateMode,
+    decideQaapUpdateRestart,
     pickLatestDesktopReleaseTag,
     QAAP_DESKTOP_RELEASE_DOWNLOAD_BASE_URL,
     QAAP_DESKTOP_RELEASES_API_URL,
@@ -18,6 +19,8 @@ import {
     QAAP_DESKTOP_UPDATE_INTERVAL_MS,
     QaapDesktopUpdateDecision
 } from './qaap-desktop-update-policy';
+import { QaapCloudHandoffMainBridge } from './qaap-cloud-handoff-main-bridge';
+import { QaapDesktopSettingsStore } from './qaap-desktop-settings-store';
 
 /** The part of `electron-updater`'s `AppUpdater` this class uses (the module is loaded lazily, only in an installed build). */
 interface QaapAppUpdater {
@@ -38,7 +41,9 @@ interface QaapAppUpdater {
  * What it does depends on the platform, see {@link decideQaapDesktopUpdateMode}:
  * - auto-install (Windows, Linux AppImage, signed macOS): checks at start and every 6 hours, downloads in the
  *   background and shows a quiet system notification "Restart to update". Clicking it restarts into the new
- *   version; ignoring it still installs the update the next time the app quits.
+ *   version; ignoring it still installs the update the next time the app quits. With "Restart automatically on
+ *   update" on (the default, Settings → General) no notification is needed: the update installs and the app restarts
+ *   as soon as no local agent turn is running (it waits while one is).
  * - notify-only (unsigned macOS, Linux deb): checks the same way but downloads nothing; the notification
  *   "Update available — download" opens the releases page in the browser.
  * - disabled in a development run (app not packaged).
@@ -47,7 +52,16 @@ interface QaapAppUpdater {
 @injectable()
 export class QaapDesktopUpdater implements ElectronMainApplicationContribution {
 
+    @inject(QaapCloudHandoffMainBridge)
+    protected readonly bridge: QaapCloudHandoffMainBridge;
+
+    @inject(QaapDesktopSettingsStore)
+    protected readonly settings: QaapDesktopSettingsStore;
+
     protected decision: QaapDesktopUpdateDecision | undefined;
+    /** Version of an update that is downloaded and waits to be installed (auto-install mode). */
+    protected downloadedVersion: string | undefined;
+    protected restarting = false;
     protected updater: QaapAppUpdater | undefined;
     protected firstCheckTimer: NodeJS.Timeout | undefined;
     protected intervalTimer: NodeJS.Timeout | undefined;
@@ -68,6 +82,9 @@ export class QaapDesktopUpdater implements ElectronMainApplicationContribution {
             return;
         }
         console.info(`[qaap-updater] ${decision.mode}: ${decision.reason}`);
+        // A downloaded update waits for the agents to finish, or for the option to change.
+        this.bridge.onDidChangeAgentTurns(() => this.applyDownloadedUpdate());
+        this.settings.onDidChange(() => this.applyDownloadedUpdate());
         this.firstCheckTimer = setTimeout(() => { this.check(); }, QAAP_DESKTOP_UPDATE_FIRST_CHECK_DELAY_MS);
         this.intervalTimer = setInterval(() => { this.check(); }, QAAP_DESKTOP_UPDATE_INTERVAL_MS);
         // Neither timer may keep the process alive on its own.
@@ -82,6 +99,11 @@ export class QaapDesktopUpdater implements ElectronMainApplicationContribution {
         if (this.intervalTimer) {
             clearInterval(this.intervalTimer);
         }
+    }
+
+    /** Whether this build installs updates in place (Settings → General dims "Restart automatically on update" otherwise). */
+    canInstallUpdatesInPlace(): boolean {
+        return this.decision?.mode === 'auto-install';
     }
 
     /** `qaapDesktopSigned` is written into the packaged app's package.json by the release build once it is signed. */
@@ -132,12 +154,37 @@ export class QaapDesktopUpdater implements ElectronMainApplicationContribution {
         autoUpdater.autoInstallOnAppQuit = autoInstall;
         autoUpdater.on('error', error => this.logFailure(error));
         if (autoInstall) {
-            autoUpdater.on('update-downloaded', info => this.offerRestart(autoUpdater, info.version));
+            autoUpdater.on('update-downloaded', info => {
+                this.downloadedVersion = info.version;
+                this.applyDownloadedUpdate();
+            });
         } else {
             autoUpdater.on('update-available', info => this.offerDownload(info.version));
         }
         this.updater = autoUpdater;
         return autoUpdater;
+    }
+
+    /** Acts on a downloaded update: restart now, wait for the running agents, or leave the "Restart to update" notice. */
+    protected applyDownloadedUpdate(): void {
+        const updater = this.updater;
+        const version = this.downloadedVersion;
+        if (!updater || !version || this.restarting) {
+            return;
+        }
+        const action = decideQaapUpdateRestart({
+            restartAutomatically: this.settings.get().restartAutomaticallyOnUpdate,
+            runningTurns: this.bridge.getAgentTurns()
+        });
+        if (action === 'restart-now') {
+            console.info(`[qaap-updater] installing ${version} and restarting: no agent is running`);
+            this.restarting = true;
+            updater.quitAndInstall();
+        } else if (action === 'wait-for-agents') {
+            console.info(`[qaap-updater] ${version} is downloaded; waiting for ${this.bridge.getAgentTurns()} running agent turn(s) to finish`);
+        } else {
+            this.offerRestart(updater, version);
+        }
     }
 
     protected offerRestart(updater: QaapAppUpdater, version: string): void {

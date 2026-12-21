@@ -13865,6 +13865,12 @@ body.theia-mod-work-hub-settings-resizing * {
   display: none;
 }
 
+/* A switch that has no effect in this build (e.g. restart on update on an unsigned macOS app). */
+.theia-mobile-work-hub-settings-row.theia-mod-disabled .theia-mobile-work-hub-settings-toggle {
+  opacity: var(--theia-mod-disabled-opacity, 0.45);
+  pointer-events: none;
+}
+
 .theia-mobile-work-hub-settings-row-copy {
   display: flex;
   flex: 1 1 auto;

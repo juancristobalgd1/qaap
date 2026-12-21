@@ -4,6 +4,10 @@
 // *****************************************************************************
 
 import { nls } from '@theia/core/lib/common/nls';
+import { QAAP_DESKTOP_SETTINGS_DEFAULTS, type QaapDesktopSettingsService } from '@theia/qaap-adapters/lib/common/qaap-desktop-settings-protocol';
+import type { QaapCodeThemeService } from '@theia/qaap-transcript-overlay/lib/browser/qaap-code-theme-service';
+import { QAAP_COMPOSER_AUTO_CONVERT_LONG_PASTE_PREF, QAAP_COMPOSER_LONG_PASTE_THRESHOLD } from '@theia/qaap-shared-core/lib/common/qaap-composer-paste-attachment';
+import { resolveWorkHubDesktopGeneralRows } from './mobile-work-hub-general-options';
 import { PreferenceService } from '@theia/core/lib/common/preferences';
 import { animationFrame, UnsafeWidgetUtilities, Widget, WidgetManager } from '@theia/core/lib/browser';
 import { ThemeService } from '@theia/core/lib/browser/theming';
@@ -53,6 +57,7 @@ import { MobileWorkHubRemoteServersSection } from './mobile-work-hub-remote-serv
 import { MobileWorkHubCloudLinkSection, type MobileWorkHubCloudLinkSectionOptions } from './mobile-work-hub-cloud-link-section';
 import { MobileWorkHubLinkedDevicesSection, type MobileWorkHubLinkedDevicesSource } from './mobile-work-hub-linked-devices-section';
 import { MobileWorkHubUserMcpSection } from './mobile-work-hub-user-mcp-section';
+import { MobileWorkHubCodeThemeCard } from './mobile-work-hub-code-theme-card';
 import { MobileWorkHubEnvVarsSection, toMobileWorkHubEnvVarsProjects } from './mobile-work-hub-env-vars-section';
 import { MobileWorkHubDefaultBranchSection } from './mobile-work-hub-default-branch-section';
 import { QaapDefaultBranchSyncClient } from './qaap-default-branch-sync-client';
@@ -388,6 +393,10 @@ export class MobileWorkHubPreferencesSheet {
         protected readonly projectsSource?: () => MobileWorkHubProjectsSource | undefined,
         /** Web / phone: the linked desktops (`QaapCloudHandoffService`), for Cloud & devices. */
         protected readonly linkedDevices?: MobileWorkHubLinkedDevicesSource,
+        /** Electron main's desktop options (caffeinate, restart on update); unbound in the browser. */
+        protected readonly desktopSettings?: QaapDesktopSettingsService,
+        /** Transcript-overlay code theme service (Settings → Appearance "Code theme"); unbound outside the Work Hub DI graph. */
+        protected readonly codeThemeService?: QaapCodeThemeService,
         /** Folder of the project the Work Hub header shows (Settings → Git sync lists it even without a card cwd). */
         protected readonly currentProjectCwd?: () => string | undefined,
     ) {
@@ -699,6 +708,18 @@ export class MobileWorkHubPreferencesSheet {
         this.auxPanelToggleButton.title = label;
         this.auxPanelToggleButton.setAttribute('aria-label', label);
         this.auxPanelToggleButton.setAttribute('aria-expanded', String(panel.isOpen));
+    }
+
+    /** The servers of the `ai-features.mcp.mcpServers` preference (name and address), so Recommended can mark them installed. */
+    protected localMcpServers(): Array<{ name: string; url?: string }> {
+        const value = this.preferenceService?.get<Record<string, { serverUrl?: unknown } | undefined>>('ai-features.mcp.mcpServers');
+        if (!value || typeof value !== 'object') {
+            return [];
+        }
+        return Object.entries(value).map(([name, server]) => ({
+            name,
+            ...(typeof server?.serverUrl === 'string' ? { url: server.serverUrl } : {}),
+        }));
     }
 
     protected getMcpServerSummary(): MobileWorkHubMcpServerSummary | undefined {
@@ -1034,6 +1055,7 @@ export class MobileWorkHubPreferencesSheet {
                 service: QaapUserMcpService.shared,
                 connectFlow: new QaapUserMcpConnectFlow(QaapUserMcpService.shared.client),
                 egress: new QaapTenantEgressClient(),
+                localServers: () => this.localMcpServers(),
             });
             panel.append(this.userMcpSection.node);
             void this.userMcpSection.show();
@@ -1256,7 +1278,86 @@ export class MobileWorkHubPreferencesSheet {
             }),
         ));
         panel.append(notificationsCard);
+        panel.append(this.createCustomHeading(nls.localize('qaap/workHubSettings/general/behavior', 'Behavior')));
+        const behaviorCard = this.createSettingsCard();
+        behaviorCard.append(this.createSettingsRow(
+            nls.localize('qaap/workHubSettings/general/autoConvertLongText', 'Auto-convert long text'),
+            nls.localize(
+                'qaap/workHubSettings/general/autoConvertLongTextDescription',
+                'Convert pasted text over {0} characters into text attachments',
+                QAAP_COMPOSER_LONG_PASTE_THRESHOLD,
+            ),
+            this.createToggle(this.preferenceService?.get<boolean>(QAAP_COMPOSER_AUTO_CONVERT_LONG_PASTE_PREF, true) !== false, nls.localize(
+                'qaap/workHubSettings/general/autoConvertLongTextLabel',
+                'Auto-convert long text',
+            ), checked => {
+                void this.preferenceService?.set(QAAP_COMPOSER_AUTO_CONVERT_LONG_PASTE_PREF, checked);
+            }),
+        ));
+        panel.append(behaviorCard);
         this.customContentHost.append(panel);
+        void this.appendDesktopGeneralRows(behaviorCard);
+    }
+
+    /** Desktop only: the options Electron main owns. Hidden in the web build, where the service is not bound. */
+    protected async appendDesktopGeneralRows(card: HTMLElement): Promise<void> {
+        if (!this.desktopSettings || !this.isDesktopSettingsRuntime()) {
+            return;
+        }
+        const service = this.desktopSettings;
+        let snapshot;
+        try {
+            snapshot = await service.get();
+        } catch {
+            return;
+        }
+        const rows = resolveWorkHubDesktopGeneralRows(true, snapshot);
+        if (!rows || !card.isConnected) {
+            return;
+        }
+        card.append(this.createSettingsRow(
+            nls.localize('qaap/workHubSettings/general/caffeinate', 'Caffeinate while agents are running'),
+            nls.localize(
+                'qaap/workHubSettings/general/caffeinateDescription',
+                'Prevent your Mac from sleeping while an agent is actively working. Shuts off below 10% battery.',
+            ),
+            this.createToggle(rows.caffeinate.checked, nls.localize(
+                'qaap/workHubSettings/general/caffeinateLabel',
+                'Caffeinate while agents are running',
+            ), checked => {
+                void service.set({ caffeinateWhileAgentsRunning: checked }).catch(() => undefined);
+            }),
+        ));
+        const restartToggle = this.createToggle(rows.restartOnUpdate.checked, nls.localize(
+            'qaap/workHubSettings/general/restartOnUpdateLabel',
+            'Restart automatically on update',
+        ), checked => {
+            void service.set({ restartAutomaticallyOnUpdate: checked }).catch(() => undefined);
+        });
+        const restartRow = this.createSettingsRow(
+            nls.localize('qaap/workHubSettings/general/restartOnUpdate', 'Restart automatically on update'),
+            nls.localize(
+                'qaap/workHubSettings/general/restartOnUpdateDescription',
+                'Install downloaded updates and restart when no agent is running.',
+            ),
+            restartToggle,
+        );
+        if (rows.restartOnUpdate.disabled) {
+            // Unsigned macOS (and a Linux .deb) cannot install in place: say why instead of offering a switch that does nothing.
+            const input = restartToggle.querySelector('input');
+            if (input) {
+                input.disabled = true;
+            }
+            restartRow.classList.add('theia-mod-disabled');
+            const note = document.createElement('p');
+            note.className = 'theia-mobile-work-hub-settings-note';
+            note.textContent = nls.localize(
+                'qaap/workHubSettings/general/restartOnUpdateUnavailable',
+                'This build cannot install updates by itself. Download the new version from the releases page.',
+            );
+            restartRow.querySelector('.theia-mobile-work-hub-settings-row-copy')?.append(note);
+        }
+        card.append(restartRow);
     }
 
     /** Turns OS notifications on or off, keeps the IDE chat preference in step, and asks for permission on enable. */
@@ -1279,6 +1380,8 @@ export class MobileWorkHubPreferencesSheet {
         this.notificationSettings.setSystemNotifications(true);
         this.notificationSettings.setCompletionSound(false);
         void this.preferenceService?.set(PREFERENCE_NAME_DEFAULT_NOTIFICATION_TYPE, NOTIFICATION_TYPE_OS_NOTIFICATION);
+        void this.preferenceService?.set(QAAP_COMPOSER_AUTO_CONVERT_LONG_PASTE_PREF, true);
+        void this.desktopSettings?.set({ ...QAAP_DESKTOP_SETTINGS_DEFAULTS }).catch(() => undefined);
         this.renderCustomSettingsSection('general');
     }
 
@@ -1535,6 +1638,13 @@ export class MobileWorkHubPreferencesSheet {
         });
         themeCard.append(themeLabel, themeSelect);
         panel.append(themeCard);
+        const codeThemeCard = new MobileWorkHubCodeThemeCard(this.codeThemeService).createCard(
+            className => this.createSettingsCard(className),
+            (title, description, control) => this.createSettingsRow(title, description, control),
+        );
+        if (codeThemeCard) {
+            panel.append(codeThemeCard);
+        }
         this.customContentHost.append(panel);
     }
 

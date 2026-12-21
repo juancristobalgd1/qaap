@@ -4,7 +4,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import { decideQaapDesktopUpdateMode, pickLatestDesktopReleaseTag, QaapDesktopUpdateContext } from './qaap-desktop-update-policy';
+import { decideQaapDesktopUpdateMode, decideQaapUpdateRestart, pickLatestDesktopReleaseTag, QaapDesktopUpdateContext } from './qaap-desktop-update-policy';
 
 function decide(overrides: Partial<QaapDesktopUpdateContext>): string {
     return decideQaapDesktopUpdateMode({ isPackaged: true, platform: 'win32', env: {}, ...overrides }).mode;
@@ -70,5 +70,23 @@ describe('pickLatestDesktopReleaseTag', () => {
     it('returns undefined when there is no desktop release', () => {
         expect(pickLatestDesktopReleaseTag([])).to.equal(undefined);
         expect(pickLatestDesktopReleaseTag([{ tag_name: 'v1.0.0' }, { tag_name: 42 }])).to.equal(undefined);
+    });
+});
+
+describe('decideQaapUpdateRestart', () => {
+
+    it('restarts at once when the option is on and no agent turn runs', () => {
+        expect(decideQaapUpdateRestart({ restartAutomatically: true, runningTurns: 0 })).to.equal('restart-now');
+    });
+
+    it('waits while any agent turn runs, then restarts when the count reaches 0', () => {
+        expect(decideQaapUpdateRestart({ restartAutomatically: true, runningTurns: 1 })).to.equal('wait-for-agents');
+        expect(decideQaapUpdateRestart({ restartAutomatically: true, runningTurns: 4 })).to.equal('wait-for-agents');
+        expect(decideQaapUpdateRestart({ restartAutomatically: true, runningTurns: 0 })).to.equal('restart-now');
+    });
+
+    it('keeps the "Restart to update" notification when the option is off, whatever runs', () => {
+        expect(decideQaapUpdateRestart({ restartAutomatically: false, runningTurns: 0 })).to.equal('offer-restart');
+        expect(decideQaapUpdateRestart({ restartAutomatically: false, runningTurns: 2 })).to.equal('offer-restart');
     });
 });

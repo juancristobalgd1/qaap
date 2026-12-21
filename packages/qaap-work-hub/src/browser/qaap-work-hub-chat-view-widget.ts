@@ -15,6 +15,8 @@ import { ChatViewWidget } from '@theia/ai-chat-ui/lib/browser/chat-view-widget';
 import { AI_CHAT_SHOW_CHATS_COMMAND, ChatCommands } from '@theia/ai-chat-ui/lib/browser/chat-view-commands';
 import { MCPFrontendService } from '@theia/ai-mcp/lib/common/mcp-server-manager';
 import { QaapCloudLinkService } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
+import { QaapDesktopSettingsService } from '@theia/qaap-adapters/lib/common/qaap-desktop-settings-protocol';
+import { QaapCodeThemeService } from '@theia/qaap-transcript-overlay/lib/browser/qaap-code-theme-service';
 import { QaapCloudHandoffService } from '@theia/qaap-shared-core/lib/browser/qaap-cloud-handoff-service';
 import { ClipboardService } from '@theia/core/lib/browser/clipboard-service';
 import { ApplicationShell, LabelProvider, PanelLayout } from '@theia/core/lib/browser';
@@ -147,6 +149,13 @@ export class QaapWorkHubChatViewWidget extends ChatViewWidget {
     /** Desktop only: the automatic-handoff opt-in shown in the same card. */
     @inject(QaapCloudHandoffService) @optional()
     protected readonly cloudHandoff?: QaapCloudHandoffService;
+
+    /** Desktop only (Electron renderer module): Settings → General "Caffeinate" and "Restart on update". */
+    @inject(QaapDesktopSettingsService) @optional()
+    protected readonly desktopSettings?: QaapDesktopSettingsService;
+    /** Settings → Appearance "Code theme"; unbound where the transcript overlay is not loaded. */
+    @inject(QaapCodeThemeService) @optional()
+    protected readonly codeThemeService?: QaapCodeThemeService;
     @inject(FrontendLanguageModelRegistry) @optional()
     protected readonly workHubLanguageModelRegistry?: FrontendLanguageModelRegistry;
     @inject(QaapCommitMessageAi) @optional()
@@ -402,6 +411,8 @@ export class QaapWorkHubChatViewWidget extends ChatViewWidget {
                     ? new MobileWorkHubPanelProjectsSource(() => this.workHubPanel, environment.electron.is())
                     : undefined,
                 this.cloudHandoff ? { refresh: async () => (this.cloudHandoff!.areDevicesAvailable() || (await this.cloudHandoff!.refreshDevices(), this.cloudHandoff!.areDevicesAvailable()) ? this.cloudHandoff!.listDevices() : undefined), unlink: id => this.cloudHandoff!.unlinkDevice(id) } : undefined,
+                this.desktopSettings,
+                this.codeThemeService,
                 () => this.composerPromptService.resolveSelectedProjectCwd(),
             );
             document.body.appendChild(this.preferencesSheet.node);

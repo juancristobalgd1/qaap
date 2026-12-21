@@ -36,6 +36,16 @@ describe('qaap-transcript-code-view', () => {
         expect(keyed.textContent).to.equal('      "dev": true,');
     });
 
+    it('marks type-like script identifiers without changing their base token class', () => {
+        const host = document.createElement('span');
+        highlightTranscriptCodeInto(host, 'async function getUser(id: number): Promise<User> {', 'typescript');
+        const typed = Array.from(host.querySelectorAll('.theia-mod-type')).map(el => el.textContent);
+        expect(typed).to.deep.equal(['number', 'Promise', 'User']);
+        // `number` sits inside the parameter list: it keeps its parameter styling when no code theme is active.
+        expect(host.querySelector('.theia-mod-type.theia-mod-parameter')?.textContent).to.equal('number');
+        expect(host.textContent).to.equal('async function getUser(id: number): Promise<User> {');
+    });
+
     it('resolves json from file extension', () => {
         expect(resolveTranscriptCodeLanguage('package.json')).to.equal('json');
     });

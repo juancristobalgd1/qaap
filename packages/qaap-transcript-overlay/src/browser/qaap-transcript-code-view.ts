@@ -306,12 +306,14 @@ function appendHighlightedLine(host: HTMLElement, line: string, language: Transc
     }
 }
 
-function appendSpan(host: HTMLElement, text: string, tokenClass: string): void {
+function appendSpan(host: HTMLElement, text: string, tokenClass: string, extraTokenClass?: string): void {
     if (!text) {
         return;
     }
     const span = document.createElement('span');
-    span.className = `theia-mobile-agent-token theia-mod-${tokenClass}`;
+    // `extraTokenClass` (e.g. `type`) layers a second semantic on a token without changing its default color:
+    // the base class keeps today's styling, the extra one is only recolored by a non-default code theme.
+    span.className = `theia-mobile-agent-token theia-mod-${tokenClass}${extraTokenClass ? ` theia-mod-${extraTokenClass}` : ''}`;
     span.textContent = text;
     host.append(span);
 }
@@ -432,6 +434,13 @@ const SCRIPT_KEYWORDS = new Set([
     'while',
 ]);
 
+const SCRIPT_PRIMITIVE_TYPES = new Set(['any', 'bigint', 'boolean', 'never', 'number', 'object', 'string', 'symbol', 'unknown', 'void']);
+
+/** Type-like identifiers: TypeScript primitives and PascalCase names (`User`, `Promise`). */
+function isScriptTypeName(identifier: string): boolean {
+    return SCRIPT_PRIMITIVE_TYPES.has(identifier) || /^[A-Z][A-Za-z0-9]*[a-z][A-Za-z0-9]*$/.test(identifier);
+}
+
 function appendScriptTail(host: HTMLElement, line: string): void {
     if (!line) {
         host.textContent = ' ';
@@ -470,9 +479,9 @@ function appendScriptTail(host: HTMLElement, line: string): void {
             } else if (/^\s*\(/.test(after)) {
                 appendSpan(host, identifier, 'function');
             } else if (isInsideCallArgument(line, index)) {
-                appendSpan(host, identifier, 'parameter');
+                appendSpan(host, identifier, 'parameter', isScriptTypeName(identifier) ? 'type' : undefined);
             } else {
-                appendSpan(host, identifier, 'plain');
+                appendSpan(host, identifier, 'plain', isScriptTypeName(identifier) ? 'type' : undefined);
             }
             index += identifier.length;
             continue;

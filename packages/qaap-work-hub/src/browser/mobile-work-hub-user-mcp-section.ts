@@ -15,6 +15,8 @@ import {
     QaapUserMcpServerView,
 } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
 import { QaapUserMcpRowAction, QaapUserMcpView } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-view';
+import { QaapRecommendedMcp, QaapRecommendedMcpEntry } from '../common/qaap-recommended-mcp-catalog';
+import { createQaapRecommendedMcpLogo } from './qaap-recommended-mcp-logos';
 
 export interface MobileWorkHubUserMcpSectionOptions {
     readonly service: Pick<QaapUserMcpService, 'getViews' | 'ensureReady' | 'refresh' | 'retainLive' | 'onDidChange' | 'hasLoadFailed' | 'isLoaded' | 'supportsLocalServers'> & {
@@ -22,7 +24,12 @@ export interface MobileWorkHubUserMcpSectionOptions {
     };
     readonly connectFlow: Pick<QaapUserMcpConnectFlow, 'start'>;
     readonly egress: Pick<QaapTenantEgressClient, 'add'>;
+    /** Servers configured locally (the `ai-features.mcp.mcpServers` preference), so "Recommended" can mark them installed too. */
+    readonly localServers?: () => ReadonlyArray<{ readonly name?: string; readonly url?: string }>;
 }
+
+/** The two tabs of Settings → MCP. */
+export type MobileWorkHubUserMcpTab = 'installed' | 'recommended';
 
 /** Why the Add form refused or could not finish; shown under the form as plain text. */
 type AddProblem = string;
@@ -54,6 +61,19 @@ export class MobileWorkHubUserMcpSection implements Disposable {
     readonly node: HTMLElement;
 
     protected readonly list: HTMLElement;
+    protected readonly tabButtons = new Map<MobileWorkHubUserMcpTab, HTMLButtonElement>();
+    protected readonly installedPane: HTMLElement;
+    protected readonly recommendedPane: HTMLElement;
+    protected readonly recommendedGrid: HTMLElement;
+    protected readonly searchInput: HTMLInputElement;
+    protected readonly formHint: HTMLElement;
+    protected readonly regionField: HTMLElement;
+    protected readonly regionSelect: HTMLSelectElement;
+    protected readonly advanced: HTMLDetailsElement;
+    protected activeTab: MobileWorkHubUserMcpTab = 'installed';
+    /** The header name a recommended entry offered; left empty (with no value) it is ignored instead of refused. */
+    protected prefilledHeaderName: string | undefined;
+    protected prefilledEntry: QaapRecommendedMcpEntry | undefined;
     protected readonly form: HTMLFormElement;
     protected readonly formStatus: HTMLElement;
     protected readonly nameInput: HTMLInputElement;
@@ -79,16 +99,40 @@ export class MobileWorkHubUserMcpSection implements Disposable {
         header.className = 'qaap-user-mcp-header';
         const title = document.createElement('h3');
         title.className = 'qaap-user-mcp-title';
-        title.textContent = nls.localize('qaap/userMcp/title', 'Remote servers');
+        title.textContent = nls.localize('qaap/userMcp/title/mcp', 'MCP');
         this.addButton = document.createElement('button');
         this.addButton.type = 'button';
         this.addButton.className = 'theia-button secondary qaap-user-mcp-add';
-        this.addButton.textContent = nls.localize('qaap/userMcp/addServer', 'Add server');
+        this.addButton.textContent = nls.localize('qaap/userMcp/addMcpServer', '+ Add MCP server');
         this.addButton.addEventListener('click', () => this.toggleForm(this.form.hidden));
         header.append(title, this.addButton);
 
+        const tabs = this.createTabs();
+
         this.list = document.createElement('div');
         this.list.className = 'qaap-user-mcp-list';
+        this.installedPane = this.createPane('installed');
+        this.installedPane.append(this.list);
+
+        this.searchInput = document.createElement('input');
+        this.searchInput.type = 'search';
+        this.searchInput.className = 'theia-input qaap-user-mcp-reco-search-input';
+        this.searchInput.autocomplete = 'off';
+        const searchLabel = nls.localize('qaap/userMcp/recommended/search', 'Search recommended MCPs');
+        this.searchInput.placeholder = searchLabel;
+        this.searchInput.setAttribute('aria-label', searchLabel);
+        this.searchInput.addEventListener('input', () => this.renderRecommended());
+        const search = document.createElement('div');
+        search.className = 'qaap-user-mcp-reco-search';
+        const searchIcon = document.createElement('span');
+        searchIcon.className = 'codicon codicon-search qaap-user-mcp-reco-search-icon';
+        searchIcon.setAttribute('aria-hidden', 'true');
+        search.append(searchIcon, this.searchInput);
+        this.recommendedGrid = document.createElement('div');
+        this.recommendedGrid.className = 'qaap-user-mcp-reco-grid';
+        this.recommendedPane = this.createPane('recommended');
+        this.recommendedPane.hidden = true;
+        this.recommendedPane.append(search, this.recommendedGrid);
 
         this.form = document.createElement('form');
         this.form.className = 'qaap-user-mcp-form';
@@ -102,6 +146,7 @@ export class MobileWorkHubUserMcpSection implements Disposable {
         this.urlInput.autocomplete = 'off';
         this.urlInput.inputMode = 'url';
         const advanced = document.createElement('details');
+        this.advanced = advanced;
         advanced.className = 'qaap-user-mcp-advanced';
         const summary = document.createElement('summary');
         summary.textContent = nls.localize('qaap/userMcp/form/advanced', 'API key instead of sign-in');
@@ -127,14 +172,152 @@ export class MobileWorkHubUserMcpSection implements Disposable {
         cancel.textContent = nls.localizeByDefault('Cancel');
         cancel.addEventListener('click', () => this.toggleForm(false));
         actions.append(this.submitButton, cancel);
-        this.form.append(this.fieldOf(this.nameInput), this.fieldOf(this.urlInput), advanced, this.formStatus, actions);
+        this.formHint = document.createElement('p');
+        this.formHint.className = 'qaap-user-mcp-form-hint';
+        this.formHint.hidden = true;
+        this.regionSelect = document.createElement('select');
+        this.regionSelect.className = 'theia-select qaap-user-mcp-region-select';
+        this.regionSelect.setAttribute('aria-label', nls.localize('qaap/userMcp/form/region', 'Region'));
+        this.regionSelect.addEventListener('change', () => {
+            if (this.prefilledEntry) {
+                this.urlInput.value = QaapRecommendedMcp.urlFor(this.prefilledEntry, this.regionSelect.value);
+            }
+        });
+        this.regionField = document.createElement('label');
+        this.regionField.className = 'qaap-user-mcp-field qaap-user-mcp-region';
+        this.regionField.hidden = true;
+        const regionLabel = document.createElement('span');
+        regionLabel.className = 'qaap-user-mcp-field-label';
+        regionLabel.textContent = nls.localize('qaap/userMcp/form/region', 'Region');
+        this.regionField.append(regionLabel, this.regionSelect);
+        this.form.append(this.formHint, this.fieldOf(this.nameInput), this.regionField, this.fieldOf(this.urlInput), advanced, this.formStatus, actions);
         this.form.addEventListener('submit', ev => {
             ev.preventDefault();
             void this.submitAdd();
         });
 
-        this.node.append(header, this.list, this.form);
+        this.node.append(header, tabs, this.form, this.installedPane, this.recommendedPane);
         this.toDispose.push(options.service.onDidChange(() => this.render()));
+    }
+
+    // ---- tabs and recommended --------------------------------------------------------------------------------
+
+    /** The tab that is showing. */
+    get tab(): MobileWorkHubUserMcpTab {
+        return this.activeTab;
+    }
+
+    setTab(tab: MobileWorkHubUserMcpTab): void {
+        this.activeTab = tab;
+        for (const [id, button] of this.tabButtons) {
+            const active = id === tab;
+            button.setAttribute('aria-selected', String(active));
+            button.tabIndex = active ? 0 : -1;
+            button.classList.toggle('theia-mod-active', active);
+        }
+        this.installedPane.hidden = tab !== 'installed';
+        this.recommendedPane.hidden = tab !== 'recommended';
+        // What the panel holds next to this section (the summary and the upstream widget) belongs to Installed.
+        this.node.parentElement?.classList.toggle('theia-mod-mcp-recommended', tab === 'recommended');
+        if (tab === 'recommended') {
+            this.renderRecommended();
+        }
+    }
+
+    protected createTabs(): HTMLElement {
+        const tablist = document.createElement('div');
+        tablist.className = 'qaap-user-mcp-tabs';
+        tablist.setAttribute('role', 'tablist');
+        tablist.setAttribute('aria-label', nls.localize('qaap/userMcp/tabs/label', 'MCP servers'));
+        const tabs: ReadonlyArray<readonly [MobileWorkHubUserMcpTab, string]> = [
+            ['installed', nls.localize('qaap/userMcp/tabs/installed', 'Installed')],
+            ['recommended', nls.localize('qaap/userMcp/tabs/recommended', 'Recommended')],
+        ];
+        for (const [id, label] of tabs) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'qaap-user-mcp-tab';
+            button.id = `qaap-user-mcp-tab-${id}`;
+            button.dataset.tab = id;
+            button.setAttribute('role', 'tab');
+            button.setAttribute('aria-controls', `qaap-user-mcp-panel-${id}`);
+            button.setAttribute('aria-selected', String(id === this.activeTab));
+            button.tabIndex = id === this.activeTab ? 0 : -1;
+            button.classList.toggle('theia-mod-active', id === this.activeTab);
+            button.textContent = label;
+            button.addEventListener('click', () => this.setTab(id));
+            button.addEventListener('keydown', event => {
+                if (event.key === 'ArrowRight' || event.key === 'ArrowLeft' || event.key === 'Home' || event.key === 'End') {
+                    event.preventDefault();
+                    const next: MobileWorkHubUserMcpTab = event.key === 'ArrowLeft' || event.key === 'Home' ? 'installed' : 'recommended';
+                    this.setTab(next);
+                    this.tabButtons.get(next)?.focus();
+                }
+            });
+            this.tabButtons.set(id, button);
+            tablist.append(button);
+        }
+        return tablist;
+    }
+
+    protected createPane(tab: MobileWorkHubUserMcpTab): HTMLElement {
+        const pane = document.createElement('div');
+        pane.className = `qaap-user-mcp-pane qaap-user-mcp-pane-${tab}`;
+        pane.id = `qaap-user-mcp-panel-${tab}`;
+        pane.setAttribute('role', 'tabpanel');
+        pane.setAttribute('aria-labelledby', `qaap-user-mcp-tab-${tab}`);
+        return pane;
+    }
+
+    /** What is already installed: the gateway's servers (by address) and the local ones. */
+    protected installedServers(): Array<{ name?: string; url?: string }> {
+        const remote = this.options.service.getViews().map(view => ({ name: view.server.name, url: view.server.target }));
+        return [...remote, ...(this.options.localServers?.() ?? [])];
+    }
+
+    /** Rebuilds the cards (filtered by the search box); the search box itself is left alone so it keeps focus. */
+    protected renderRecommended(): void {
+        this.recommendedGrid.replaceChildren();
+        const installed = this.installedServers();
+        const entries = QaapRecommendedMcp.search(this.searchInput.value);
+        if (entries.length === 0) {
+            const empty = document.createElement('div');
+            empty.className = 'q-empty qaap-user-mcp-reco-empty';
+            empty.textContent = nls.localize('qaap/userMcp/recommended/none', 'No recommended MCPs match your search.');
+            this.recommendedGrid.append(empty);
+            return;
+        }
+        for (const entry of entries) {
+            this.recommendedGrid.append(this.createCard(entry, QaapRecommendedMcp.isInstalled(entry, installed)));
+        }
+    }
+
+    protected createCard(entry: QaapRecommendedMcpEntry, installed: boolean): HTMLElement {
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = 'qaap-user-mcp-reco-card';
+        card.dataset.entryId = entry.id;
+        card.dataset.installed = String(installed);
+        const logo = document.createElement('span');
+        logo.className = 'qaap-user-mcp-reco-logo';
+        logo.append(createQaapRecommendedMcpLogo(entry.id));
+        const name = document.createElement('span');
+        name.className = 'qaap-user-mcp-reco-name';
+        name.textContent = entry.name;
+        card.append(logo, name);
+        if (installed) {
+            const badge = document.createElement('span');
+            badge.className = 'qaap-user-mcp-badge theia-mod-ok qaap-user-mcp-reco-installed';
+            badge.textContent = nls.localize('qaap/userMcp/tabs/installed', 'Installed');
+            card.append(badge);
+        }
+        card.addEventListener('click', () => this.openRecommended(entry));
+        return card;
+    }
+
+    /** Opens the Add form already filled with a recommended server. */
+    openRecommended(entry: QaapRecommendedMcpEntry): void {
+        this.openForm(entry);
     }
 
     /** Loads the list (importing the old preference once) and keeps the statuses live while the section is shown. */
@@ -159,6 +342,10 @@ export class MobileWorkHubUserMcpSection implements Disposable {
         // Where only remote servers work, the upstream widget's "Add MCP Server" (command) and registry buttons would
         // mislead: the panel's class lets the stylesheet hide them (see qaap-user-mcp.css).
         this.node.parentElement?.classList.toggle('theia-mod-no-local-mcp', service.isLoaded() && !service.supportsLocalServers());
+        this.node.parentElement?.classList.toggle('theia-mod-mcp-recommended', this.activeTab === 'recommended');
+        if (this.activeTab === 'recommended') {
+            this.renderRecommended();
+        }
         const views = service.getViews();
         if (!service.isLoaded()) {
             const skeleton = document.createElement('div');
@@ -527,6 +714,9 @@ export class MobileWorkHubUserMcpSection implements Disposable {
     // ---- add form --------------------------------------------------------------------------------------------
 
     protected toggleForm(open: boolean): void {
+        if (open) {
+            this.resetForm();
+        }
         this.form.hidden = !open;
         this.addButton.setAttribute('aria-expanded', String(open));
         if (open) {
@@ -536,8 +726,50 @@ export class MobileWorkHubUserMcpSection implements Disposable {
         }
     }
 
+    /** Opens the form filled with a recommended server: name, address, region choice and the token header it takes. */
+    protected openForm(entry: QaapRecommendedMcpEntry): void {
+        this.toggleForm(true);
+        const prefill = QaapRecommendedMcp.prefillOf(entry);
+        this.prefilledEntry = entry;
+        this.nameInput.value = prefill.name;
+        this.urlInput.value = prefill.url;
+        if (prefill.regions.length > 0) {
+            this.regionSelect.replaceChildren(...prefill.regions.map(region => {
+                const option = document.createElement('option');
+                option.value = region.id;
+                option.textContent = region.label;
+                option.selected = region.id === prefill.regionId;
+                return option;
+            }));
+            this.regionField.hidden = false;
+        }
+        if (prefill.tokenHeader) {
+            this.prefilledHeaderName = prefill.tokenHeader.name;
+            this.headerNameInput.value = prefill.tokenHeader.name;
+            this.headerValueInput.placeholder = prefill.tokenHeader.placeholder;
+            this.advanced.open = true;
+        }
+        this.formHint.textContent = prefill.auth === 'oauth'
+            ? nls.localize('qaap/userMcp/hint/oauth', 'Signs in with OAuth: after adding it, press Connect.')
+            : prefill.auth === 'none'
+                ? nls.localize('qaap/userMcp/hint/none', 'No sign-in needed. An API key is optional.')
+                : prefill.auth === 'token'
+                    ? nls.localize('qaap/userMcp/hint/token', 'Paste an API token below, or leave it empty to try without one.')
+                    : nls.localize('qaap/userMcp/hint/oauthOrToken', 'Sign in with OAuth after adding it, or paste a token below instead.');
+        this.formHint.hidden = false;
+        this.nameInput.focus();
+    }
+
     protected resetForm(): void {
         this.form.reset();
+        this.prefilledEntry = undefined;
+        this.prefilledHeaderName = undefined;
+        this.formHint.hidden = true;
+        this.formHint.textContent = '';
+        this.regionField.hidden = true;
+        this.regionSelect.replaceChildren();
+        this.headerValueInput.placeholder = 'Bearer …';
+        this.advanced.open = false;
         this.formStatus.replaceChildren();
         this.pendingAllow = undefined;
         this.setAdding(false);
@@ -565,6 +797,7 @@ export class MobileWorkHubUserMcpSection implements Disposable {
         const name = this.nameInput.value.trim();
         const url = new URL(this.urlInput.value.trim()).href;
         const headers = this.readHeaders();
+        const fromRecommended = this.prefilledEntry !== undefined;
         this.setAdding(true);
         this.showFormStatus(nls.localize('qaap/userMcp/form/checking', 'Checking the server…'), false);
         try {
@@ -588,6 +821,9 @@ export class MobileWorkHubUserMcpSection implements Disposable {
             const created = await this.options.service.client.create({ name, url, ...(headers && { headers }), ...(oauth && { oauth: true }), policy: 'ask' });
             await this.options.service.refresh();
             this.toggleForm(false);
+            if (fromRecommended) {
+                this.setTab('installed');
+            }
             this.notices.set(created.id, {
                 text: oauth
                     ? nls.localize('qaap/userMcp/addedSignIn', 'Added. Connect to sign in.')
@@ -688,7 +924,7 @@ export class MobileWorkHubUserMcpSection implements Disposable {
         if (url.username || url.password) {
             return nls.localize('qaap/userMcp/form/noCredentials', 'Remove the username and password from the URL; use the header fields instead.');
         }
-        const headerName = this.headerNameInput.value.trim();
+        const headerName = this.effectiveHeaderName();
         const headerValue = this.headerValueInput.value;
         if ((headerName && !headerValue) || (!headerName && headerValue)) {
             return nls.localize('qaap/userMcp/form/headerPair', 'Enter both the header name and its value, or neither.');
@@ -700,8 +936,14 @@ export class MobileWorkHubUserMcpSection implements Disposable {
     }
 
     protected readHeaders(): Record<string, string> | undefined {
-        const name = this.headerNameInput.value.trim();
+        const name = this.effectiveHeaderName();
         return name ? { [name]: this.headerValueInput.value } : undefined;
+    }
+
+    /** The header name to send; a name that a recommended server offered but whose value was left empty means "no header". */
+    protected effectiveHeaderName(): string {
+        const name = this.headerNameInput.value.trim();
+        return name && name === this.prefilledHeaderName && !this.headerValueInput.value ? '' : name;
     }
 
     protected showFormStatus(text: string, isError: boolean): void {

@@ -52,6 +52,7 @@ import '../../src/browser/style/qaap-default-branch-sync-notice.css';
 import '../../src/browser/style/qaap-default-branch-sync-settings.css';
 import '../../src/browser/style/qaap-projects-settings.css';
 import '../../src/browser/style/qaap-cloud-handoff.css';
+import '../../src/browser/style/qaap-code-theme.css';
 import '@theia/qaap-transcript/src/browser/style/qaap-transcript-lobehub.css';
 import '@theia/qaap-agents-ui/src/browser/style/qaap-agent-setup-animations.css';
 import '@theia/ai-claude-code/src/browser/style/claude-code-tool-renderers.css';
@@ -72,6 +73,7 @@ import { QaapWidgetStylesheetContribution } from '@theia/qaap-product-theme/lib/
 import { QaapLazySurfaceStylesheetsPreload } from './qaap-lazy-surface-stylesheets-preload';
 import { PreferenceContribution } from '@theia/core/lib/common/preferences/preference-schema';
 import { QaapChatPreferencesContribution } from '@theia/qaap-shared-core/lib/browser/qaap-chat-preferences-contribution';
+import { QaapComposerPastePreferenceContribution } from '@theia/qaap-shared-core/lib/browser/qaap-composer-paste-preferences';
 import { WidgetFactory } from '@theia/core/lib/browser/widget-manager';
 import { SCM_WIDGET_FACTORY_ID } from '@theia/scm/lib/browser/scm-contribution';
 import { ScmContribution } from '@theia/scm/lib/browser/scm-contribution';
@@ -97,6 +99,7 @@ import { MenuContribution } from '@theia/core/lib/common/menu';
 import { ShellLayoutRestorer, ShellLayoutTransformer } from '@theia/core/lib/browser/shell/shell-layout-restorer';
 import { QaapKeybindingRegistry } from '@theia/qaap-shared-core/lib/browser/qaap-keybinding-registry';
 import { bindQaapWorkspaceService } from '@theia/qaap-shared-core/lib/browser/qaap-workspace-service';
+import { bindQaapCodeTheme } from '@theia/qaap-transcript-overlay/lib/browser/qaap-code-theme-bindings';
 import { bindQaapWorkspacePreferenceProvider } from '@theia/qaap-shared-core/lib/browser/qaap-workspace-preference-provider';
 import { QaapQuickCommandService } from './qaap-quick-command-service';
 import { QaapBuildFreshnessContribution } from '@theia/qaap-shared-core/lib/browser/qaap-build-freshness-contribution';
@@ -239,6 +242,8 @@ export default new ContainerModule((bind, _unbind, isBound, rebind, _unbindAsync
     // The desktop Work Hub (no workspace) opens the IDE on a project without reloading the page.
     bindQaapWorkspaceService(bind, rebind, isBound);
     bindQaapWorkspacePreferenceProvider(bind, onActivation);
+    // Settings -> Appearance -> Code theme (transcript highlighter colors + derived Monaco theme).
+    bindQaapCodeTheme(bind, rebind, isBound);
     // Work Hub command palette shows hub-relevant commands only; IDE keeps the full list.
     rebind(QuickCommandService).to(QaapQuickCommandService).inSingletonScope();
     // AI Features Settings: prioritize Qaap BYOK providers; omit Theia leftover groups.
@@ -392,6 +397,8 @@ export default new ContainerModule((bind, _unbind, isBound, rebind, _unbindAsync
     bind(FrontendApplicationContribution).toService(QaapChatInputProductContribution);
     bind(QaapChatPreferencesContribution).toSelf().inSingletonScope();
     bind(PreferenceContribution).toService(QaapChatPreferencesContribution);
+    bind(QaapComposerPastePreferenceContribution).toSelf().inSingletonScope();
+    bind(PreferenceContribution).toService(QaapComposerPastePreferenceContribution);
     // A backend restart (deploy) shows "Updating…" instead of "Offline"; a real network loss keeps upstream behaviour.
     bind(QaapBackendReachabilityService).toSelf().inSingletonScope();
     bind(QaapBackendRestartBanner).toSelf().inSingletonScope();

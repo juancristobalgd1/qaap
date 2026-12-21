@@ -199,4 +199,30 @@ describe('Desktop handoff transfers through Electron main', () => {
         expect(upstream).to.have.length(1);
         expect(child.listenerCount('message')).to.equal(2 + 0 + 0);
     });
+    it('tracks the running agent turns the backend reports, hides that message from later listeners, and resets on exit', () => {
+        const bridge = new QaapCloudHandoffMainBridge();
+        const child = Object.assign(new EventEmitter(), { connected: true, send: (): boolean => true });
+        const seen: number[] = [];
+        bridge.onDidChangeAgentTurns(running => seen.push(running));
+        bridge.attachToBackendProcess(child as never);
+        const upstream: unknown[] = [];
+        child.on('message', message => upstream.push(message));
+
+        child.emit('message', { qaapCloudHandoff: 'agent-turns', id: 't1', running: 2 });
+        child.emit('message', { qaapCloudHandoff: 'agent-turns', id: 't2', running: 2 });
+        child.emit('message', { qaapCloudHandoff: 'agent-turns', id: 't3', running: 'many' });
+        child.emit('message', { qaapCloudHandoff: 'agent-turns', id: 't4', running: 1 });
+        child.emit('exit', 1);
+        expect(seen).to.deep.equal([2, 0, 1, 0]);
+        expect(bridge.getAgentTurns()).to.equal(0);
+        expect(upstream).to.deep.equal([]);
+    });
+
+    it('lets an in-process backend (--no-cluster) report the running agent turns', () => {
+        const bridge = new QaapCloudHandoffMainBridge();
+        const target: Record<string, unknown> = {};
+        bridge.installInProcess(target);
+        (target.__qaapCloudHandoffControl as { setAgentTurns(running: number): void }).setAgentTurns(3);
+        expect(bridge.getAgentTurns()).to.equal(3);
+    });
 });
