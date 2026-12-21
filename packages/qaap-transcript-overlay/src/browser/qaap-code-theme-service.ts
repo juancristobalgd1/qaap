@@ -270,9 +270,18 @@ export class QaapCodeThemeService {
         this.applyCssProperties(colors);
         this.onDidChangeEmitter.fire();
         const selected = this.getSelectedThemeId();
-        if (selected !== QAAP_CODE_THEME_DEFAULT && !colors) {
+        if ((selected !== QAAP_CODE_THEME_DEFAULT && !colors) || this.hasPendingLegacySelection()) {
             this.scheduleRetry();
         }
+    }
+
+    /** The legacy key names a theme that is not registered yet (plugin themes load late), so its mode is still unknown. */
+    protected hasPendingLegacySelection(): boolean {
+        if (this.isExplicitlySet(this.preferenceName(this.getCurrentSlot()))) {
+            return false;
+        }
+        const legacy = this.preferences.get<string>(QAAP_CODE_THEME_PREFERENCE, QAAP_CODE_THEME_DEFAULT) || QAAP_CODE_THEME_DEFAULT;
+        return legacy !== QAAP_CODE_THEME_DEFAULT && !this.findTheme(legacy);
     }
 
     /** Plugin themes register asynchronously after startup: keep looking for a saved selection for a while. */

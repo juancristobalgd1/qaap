@@ -188,4 +188,30 @@ describe('QaapCodeThemeService', () => {
         expect(service.getPreviewProperties('light', QAAP_CODE_THEME_DEFAULT)['--qaap-code-preview-background']).to.equal('#fafafa');
         expect(document.body.style.getPropertyValue('--qaap-code-preview-background')).to.equal('');
     });
+
+    it('a legacy-only plugin theme registered after some retries is applied to its slot', () => {
+        const { service } = createService({ legacy: 'late-dark' }, [], 'dark');
+        const timers: Array<() => void> = [];
+        const realSetTimeout = global.setTimeout;
+        (global as any).setTimeout = (fn: () => void) => { timers.push(fn); return 1; }; // eslint-disable-line @typescript-eslint/no-explicit-any
+        try {
+            service.apply();
+            expect(timers).to.have.length(1);
+            expect(document.body.classList.contains('qaap-code-theme-custom')).to.equal(false);
+            // Still unregistered: another retry is scheduled.
+            timers.shift()!();
+            expect(timers).to.have.length(1);
+            // The plugin theme registers; the next retry resolves it into the dark slot.
+            const base = service.themeService.getThemes;
+            service.themeService.getThemes = () => [...base(), { id: 'late-dark', label: 'late', type: 'dark', editorTheme: 'late-dark' }];
+            const baseData = service.monacoThemeRegistry.getThemeData;
+            service.monacoThemeRegistry.getThemeData = (name: string) => name === 'late-dark'
+                ? { base: 'vs-dark', colors: {}, settings: [{ scope: 'keyword', settings: { foreground: '#abcdef' } }] } : baseData(name);
+            timers.shift()!();
+            expect(document.body.classList.contains('qaap-code-theme-custom')).to.equal(true);
+            expect(document.body.style.getPropertyValue('--qaap-code-theme-keyword')).to.equal('#abcdef');
+        } finally {
+            global.setTimeout = realSetTimeout;
+        }
+    });
 });

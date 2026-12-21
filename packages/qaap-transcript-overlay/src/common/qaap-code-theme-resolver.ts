@@ -178,8 +178,14 @@ export class QaapCodeThemeResolver {
             }
             return fallback[key];
         };
+        const foreground = pick('foreground', 'editor.foreground');
+        // Every token property is set locally (unresolved ones to the foreground) so none inherits the body's active code theme.
+        const tokens: Record<string, string> = {};
+        for (const tokenClass of this.tokenClasses) {
+            tokens[this.cssVariableName(tokenClass)] = colors[tokenClass] ?? foreground;
+        }
         return {
-            ...this.toCssProperties(colors),
+            ...tokens,
             [this.previewPropertyName('background')]: pick('background', 'editor.background'),
             [this.previewPropertyName('foreground')]: pick('foreground', 'editor.foreground'),
             [this.previewPropertyName('lineNumber')]: pick('lineNumber', 'editorLineNumber.foreground'),

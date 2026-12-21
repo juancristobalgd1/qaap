@@ -89,6 +89,15 @@ describe('QaapCodeThemeResolver', () => {
             expect(props['--qaap-code-preview-added-background']).to.equal('#aaffaa40');
         });
 
+        it('sets every token property, unresolved ones to the foreground', () => {
+            const props = resolver.toPreviewProperties({ keyword: '#0000ff' }, { 'editor.foreground': '#111111' }, 'light');
+            for (const tokenClass of resolver.tokenClasses) {
+                expect(props[resolver.cssVariableName(tokenClass)]).to.be.a('string');
+            }
+            expect(props['--qaap-code-theme-keyword']).to.equal('#0000ff');
+            expect(props['--qaap-code-theme-comment']).to.equal('#111111');
+        });
+
         it('falls back to the mode defaults for missing or invalid colors', () => {
             const light = resolver.toPreviewProperties({}, { 'editor.background': 'not-a-color' }, 'light');
             const dark = resolver.toPreviewProperties({}, {}, 'dark');
