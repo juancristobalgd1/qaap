@@ -19,6 +19,7 @@ import { attachStickyComposerSyntaxHighlight } from '../common/qaap-sticky-compo
 import { formatQaiqModelSelectionLabel } from '@theia/qaap-shared-core/lib/common/qaap-qaiq-model-catalog';
 import { populateAgentToolbarButton } from '@theia/qaap-agents-ui/lib/browser/qaap-agent-ui';
 import { QaapAgentEffort } from '@theia/qaap-shared-core/lib/common/qaap-agent-effort';
+import { createPastedTextFile, shouldConvertPastedTextToAttachment } from '@theia/qaap-shared-core/lib/common/qaap-composer-paste-attachment';
 import { QaapElementBoundDisposables } from '@theia/qaap-shared-core/lib/common/qaap-element-bound-disposables';
 import { resolveComposerEffortLevel } from '../common/qaap-composer-effort';
 import { formatQaiqModelIdShortLabel } from '@theia/qaap-shared-core/lib/common/qaap-qaiq-model-catalog';
@@ -132,6 +133,8 @@ export class MobileProjectsStickyComposerColumnUi {
         onAttach: (anchor: HTMLElement) => void;
         /** Drag-and-drop files onto the composer — attaches them with optimistic chips. */
         onDropFiles?: (files: File[], uploadTargetDir?: import('@theia/core').URI) => void;
+        /** Settings → General "Auto-convert long text": read at paste time so a toggle applies at once. */
+        isAutoConvertLongPasteEnabled?: () => boolean;
         onOpenAgentSheet: (anchor: HTMLButtonElement) => void;
         /** Opens the harness install / sign-in dialog from the composer's inline status hint. */
         onConnectAgent?: (agentId: string) => void;
@@ -703,7 +706,7 @@ export class MobileProjectsStickyComposerColumnUi {
         this.installTextareaAutoGrow(input, inputPanel, expandBtn, expandIcon, expandLabel, () => composerEdgeFades.update());
         if (options.onDropFiles) {
             this.installComposerDropZone(card, inputPanel, input, options.onDropFiles);
-            this.installComposerPasteHandler(inputPanel, input, options.onDropFiles);
+            this.installComposerPasteHandler(inputPanel, input, options.onDropFiles, options.isAutoConvertLongPasteEnabled);
         }
         wrap.append(card);
         if (agentNotInstalled || agentDisconnected) {
@@ -1118,6 +1121,7 @@ export class MobileProjectsStickyComposerColumnUi {
         inputPanel: HTMLElement,
         input: HTMLTextAreaElement,
         onDropFiles: (files: File[], uploadTargetDir?: import('@theia/core').URI) => void,
+        isAutoConvertLongPasteEnabled?: () => boolean,
     ): void {
         input.addEventListener('paste', ev => {
             const clipboard = ev.clipboardData;
@@ -1135,7 +1139,12 @@ export class MobileProjectsStickyComposerColumnUi {
                 }
             }
             if (files.length === 0) {
-                return;
+                // Plain text only: a long paste becomes a text attachment (when the option is on), a short one is typed in.
+                const text = clipboard.getData('text/plain');
+                if (!shouldConvertPastedTextToAttachment(text, isAutoConvertLongPasteEnabled?.() ?? false)) {
+                    return;
+                }
+                files.push(createPastedTextFile(text));
             }
             // Prevent the textarea from inserting the file name or image as text.
             ev.preventDefault();

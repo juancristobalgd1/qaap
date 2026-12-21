@@ -51,6 +51,26 @@ Comprueba a los 15 s de arrancar y cada 6 h la release `desktop-vX.Y.Z` más alt
 - macOS sin firma y Linux `.deb`: solo avisa ("Update available — download") y abre la página de releases.
 - App sin empaquetar (desarrollo): desactivado. `QAAP_DESKTOP_AUTO_UPDATE=0` lo apaga también en instalado.
 
+### Opciones de Settings → General (solo escritorio)
+
+Guardadas por el proceso main de Electron en `<userData>/qaap-desktop-settings.json` (valen antes de que cargue ningún frontend);
+el renderer las lee/escribe por RPC (`QaapDesktopSettingsService`, `qaap-desktop-settings-main-service.ts`).
+
+- **Restart automatically on update** (por defecto ON): en modo auto-install, al terminar la descarga se hace
+  `quitAndInstall()` en cuanto no haya turnos de agente locales en marcha; con alguno, espera y reintenta cuando el contador
+  llega a 0 (`decideQaapUpdateRestart`). OFF: se mantiene el aviso "Restart to update". En macOS sin firmar (notify-only)
+  no se puede instalar en sitio: la fila sale atenuada con una nota.
+- **Caffeinate while agents are running** (por defecto OFF): `QaapDesktopCaffeinate` mantiene un `powerSaveBlocker`
+  `prevent-app-suspension` mientras haya ≥1 turno local y la batería no baje de 10 % (sin batería o enchufado no se suelta).
+  Electron 42 no tiene API de nivel de batería: en macOS se lee `pmset -g batt` (cada 60 s y en `on-battery`/`on-ac`); en otras
+  plataformas solo se conoce `isOnBatteryPower()` y el nivel queda desconocido (no bloquea).
+- El número de turnos locales lo envía el backend (`QaapAgentTurnsReporter`, mensaje `agent-turns` del puente IPC) aunque
+  `QAAP_CLOUD_HANDOFF` esté apagado; el puente se engancha siempre al backend hijo. Un mensaje nuevo del puente DEBE estar en
+  `BRIDGE_MESSAGE_KINDS` para que `hideBridgeMessagesFromLaterListeners` no lo deje llegar al handshake de puerto de Theia.
+- **Independencia del handoff**: el blocker de caffeinate y el de `QaapCloudHandoffPowerMonitor` (transferencia en curso) son
+  ids distintos y ninguno libera al otro. `prevent-app-suspension` evita el sueño por inactividad pero NO el cierre de tapa en
+  macOS: el evento `suspend` sigue llegando y el handoff automático a la nube (`doc/qaap-auto-cloud-handoff.md`) funciona igual.
+
 ## Qué lleva el paquete
 
 - Bundle de producción de `examples/electron` (`npm run build:production`) más, de `node_modules`, solo los `@theia/qaap-*`

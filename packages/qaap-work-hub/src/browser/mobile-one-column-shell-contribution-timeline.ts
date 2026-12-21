@@ -469,6 +469,8 @@ export async function openWorkHubPreferencesSheetExtracted(ctx: MobileOneColumnS
                 ? new MobileWorkHubPanelProjectsSource(() => ctx.projectsPanel, environment.electron.is())
                 : undefined,
             ctx.cloudHandoff ? { refresh: async () => (ctx.cloudHandoff!.areDevicesAvailable() || (await ctx.cloudHandoff!.refreshDevices(), ctx.cloudHandoff!.areDevicesAvailable()) ? ctx.cloudHandoff!.listDevices() : undefined), unlink: id => ctx.cloudHandoff!.unlinkDevice(id) } : undefined,
+            ctx.desktopSettings,
+            ctx.codeThemeService,
         );
         ctx.toDispose.push(Disposable.create(() => {
             ctx.workHubPreferencesSheet?.dispose();

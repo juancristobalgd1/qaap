@@ -15,9 +15,13 @@ import {
     type QaapNativeBrowserClient,
 } from '@theia/qaap-adapters/lib/common/qaap-native-browser-protocol';
 import { QAAP_CLOUD_LINK_SERVICE_PATH } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
+import { QAAP_DESKTOP_SETTINGS_SERVICE_PATH } from '@theia/qaap-adapters/lib/common/qaap-desktop-settings-protocol';
 import { QaapCloudLinkEnvironment, QaapCloudLinkMainService } from './qaap-cloud-link-main-service';
 import { QaapCloudHandoffMainBridge } from './qaap-cloud-handoff-main-bridge';
 import { QaapCloudHandoffPowerMonitor } from './qaap-cloud-handoff-power-monitor';
+import { QaapDesktopCaffeinate } from './qaap-desktop-caffeinate';
+import { QaapDesktopSettingsMainService } from './qaap-desktop-settings-main-service';
+import { QaapDesktopSettingsFile, QaapDesktopSettingsStore } from './qaap-desktop-settings-store';
 import { QaapElectronMainApplication } from './qaap-electron-main-application';
 import { QaapDesktopUpdater } from './qaap-desktop-updater';
 import { QaapNativeBrowserMainService } from './qaap-native-browser-main-service';
@@ -55,6 +59,17 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind) => {
     // Automatic handoff: forwards sleep / wake to the backend (QAAP_CLOUD_HANDOFF) and keeps the app awake during a transfer.
     bind(QaapCloudHandoffPowerMonitor).toSelf().inSingletonScope();
     bind(ElectronMainApplicationContribution).toService(QaapCloudHandoffPowerMonitor);
+    // Desktop options of Settings → General (caffeinate while agents run, restart on update), kept in userData.
+    bind(QaapDesktopSettingsFile).toDynamicValue((): QaapDesktopSettingsFile => ({
+        filePath: path.join(app.getPath('userData'), 'qaap-desktop-settings.json'),
+    })).inSingletonScope();
+    bind(QaapDesktopSettingsStore).toSelf().inSingletonScope();
+    bind(QaapDesktopSettingsMainService).toSelf().inSingletonScope();
+    bind(QaapDesktopCaffeinate).toSelf().inSingletonScope();
+    bind(ElectronMainApplicationContribution).toService(QaapDesktopCaffeinate);
+    bind(ElectronConnectionHandler).toDynamicValue(context =>
+        new RpcConnectionHandler(QAAP_DESKTOP_SETTINGS_SERVICE_PATH, () => context.container.get(QaapDesktopSettingsMainService))
+    ).inSingletonScope();
     bind(ElectronConnectionHandler).toDynamicValue(context =>
         new RpcConnectionHandler(QAAP_CLOUD_LINK_SERVICE_PATH, () => context.container.get(QaapCloudLinkMainService))
     ).inSingletonScope();

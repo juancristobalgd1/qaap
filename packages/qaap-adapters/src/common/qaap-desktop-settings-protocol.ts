@@ -1,0 +1,33 @@
+// *****************************************************************************
+// Copyright (C) 2026 Theia contributors and Qaap product fork.
+// SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+// *****************************************************************************
+
+/**
+ * Desktop-only options of Settings → General, owned by the Electron main process (it has to honour them before any
+ * window exists, and the web build has neither): the renderer reads and writes them over this RPC service.
+ */
+export const QAAP_DESKTOP_SETTINGS_SERVICE_PATH = '/services/qaap-desktop-settings';
+export const QaapDesktopSettingsService = Symbol('QaapDesktopSettingsService');
+
+export interface QaapDesktopSettings {
+    /** Keep the Mac awake (`prevent-app-suspension`) while a local agent turn runs. Default off. */
+    readonly caffeinateWhileAgentsRunning: boolean;
+    /** Install a downloaded update and restart as soon as no agent turn runs. Default on. */
+    readonly restartAutomaticallyOnUpdate: boolean;
+}
+
+export const QAAP_DESKTOP_SETTINGS_DEFAULTS: QaapDesktopSettings = {
+    caffeinateWhileAgentsRunning: false,
+    restartAutomaticallyOnUpdate: true,
+};
+
+export interface QaapDesktopSettingsSnapshot extends QaapDesktopSettings {
+    /** This build installs updates in place (Windows, signed macOS, Linux AppImage). Otherwise "restart on update" has no effect. */
+    readonly canInstallUpdatesInPlace: boolean;
+}
+
+export interface QaapDesktopSettingsService {
+    get(): Promise<QaapDesktopSettingsSnapshot>;
+    set(patch: Partial<QaapDesktopSettings>): Promise<QaapDesktopSettingsSnapshot>;
+}

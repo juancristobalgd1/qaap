@@ -59,6 +59,7 @@ import { QaapHandoffConversationEndpoint } from './qaap-handoff-conversation-end
 import { QaapHandoffConversationService } from './qaap-handoff-conversation-service';
 import { QaapHandoffDeviceBroker } from './qaap-handoff-device-broker';
 import { QaapCloudHandoffBridgeTransport, QaapCloudHandoffTransport } from './qaap-cloud-handoff-transport';
+import { QaapAgentTurnsReporter } from './qaap-agent-turns-reporter';
 import { QaapCloudHandoffDesktopClient } from './qaap-cloud-handoff-desktop-client';
 import { QaapLocalHandoffEndpoint } from './qaap-local-handoff-endpoint';
 import { QaapAutoCloudHandoffService } from './qaap-auto-cloud-handoff-service';
@@ -628,6 +629,9 @@ export default new ContainerModule((bind, _unbind, isBound, rebind, _unbindAsync
     bind(QaapDeviceHandoffService).toSelf().inSingletonScope();
     bind(QaapDeviceRequestPoller).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapDeviceRequestPoller);
+    // Desktop runtime only: the number of running local agent turns, for caffeinate and restart-on-update (no handoff flag needed).
+    bind(QaapAgentTurnsReporter).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapAgentTurnsReporter);
     bind(QaapAutoCloudHandoffSettingsStore).toSelf().inSingletonScope();
     bind(QaapAutoCloudHandoffService).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapAutoCloudHandoffService);

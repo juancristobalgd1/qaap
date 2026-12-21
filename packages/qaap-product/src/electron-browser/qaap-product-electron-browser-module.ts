@@ -15,6 +15,10 @@ import {
     QAAP_CLOUD_LINK_SERVICE_PATH,
     QaapCloudLinkService,
 } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
+import {
+    QAAP_DESKTOP_SETTINGS_SERVICE_PATH,
+    QaapDesktopSettingsService,
+} from '@theia/qaap-adapters/lib/common/qaap-desktop-settings-protocol';
 import { QaapWorkHubElectronMainMenuFactory } from './qaap-work-hub-electron-main-menu-factory';
 import { QaapWorkHubNativeMenuContribution } from './qaap-work-hub-native-menu-contribution';
 import {
@@ -42,6 +46,10 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind) => {
     // Desktop ↔ cloud handoff: the Work Hub Profile drives the link flow; the Electron main process owns the token.
     bind(QaapCloudLinkService).toDynamicValue(context =>
         ElectronIpcConnectionProvider.createProxy<QaapCloudLinkService>(context.container, QAAP_CLOUD_LINK_SERVICE_PATH)
+    ).inSingletonScope();
+    // Desktop options of Settings → General (caffeinate, restart on update): owned by Electron main.
+    bind(QaapDesktopSettingsService).toDynamicValue(context =>
+        ElectronIpcConnectionProvider.createProxy<QaapDesktopSettingsService>(context.container, QAAP_DESKTOP_SETTINGS_SERVICE_PATH)
     ).inSingletonScope();
     bind(QaapNativeBrowserFrontendContribution).toSelf().inSingletonScope();
     bind(FrontendApplicationContribution).toService(QaapNativeBrowserFrontendContribution);

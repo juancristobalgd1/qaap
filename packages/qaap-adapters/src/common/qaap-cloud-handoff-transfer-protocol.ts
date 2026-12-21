@@ -529,18 +529,21 @@ export interface QaapCloudHandoffBridgeStatus {
  * - `power`: main → backend notification (`event`).
  * - `status` / `status-response`: the backend asks whether this desktop is linked (`id` correlates).
  * - `busy`: backend → main, a mirror or bring-back transfer started (`busy: true`) or ended; main keeps the system awake meanwhile.
+ * - `agent-turns`: backend → main, how many local agent turns are running now (`running`). Independent of the cloud
+ *   handoff flag: it feeds "Caffeinate while agents are running" and "Restart automatically on update".
  */
 export interface QaapCloudHandoffBridgeMessage {
-    readonly qaapCloudHandoff: 'request' | 'response' | 'power' | 'status' | 'status-response' | 'busy';
+    readonly qaapCloudHandoff: 'request' | 'response' | 'power' | 'status' | 'status-response' | 'busy' | 'agent-turns';
     readonly id: string;
     readonly request?: QaapCloudHandoffBridgeRequest;
     readonly response?: QaapCloudHandoffBridgeResponse;
     readonly event?: QaapCloudHandoffPowerEvent;
     readonly status?: QaapCloudHandoffBridgeStatus;
     readonly busy?: boolean;
+    readonly running?: number;
 }
 
-const BRIDGE_MESSAGE_KINDS: readonly string[] = ['request', 'response', 'power', 'status', 'status-response', 'busy'];
+const BRIDGE_MESSAGE_KINDS: readonly string[] = ['request', 'response', 'power', 'status', 'status-response', 'busy', 'agent-turns'];
 
 export function isQaapCloudHandoffBridgeMessage(value: unknown): value is QaapCloudHandoffBridgeMessage {
     const message = value as Partial<QaapCloudHandoffBridgeMessage> | undefined;
@@ -559,6 +562,7 @@ export interface QaapCloudHandoffInProcessControl {
     readonly powerListeners: Set<(event: QaapCloudHandoffPowerEvent) => void>;
     status?: () => QaapCloudHandoffBridgeStatus;
     setBusy?: (busy: boolean) => void;
+    setAgentTurns?: (running: number) => void;
 }
 
 /** The shared control object (created on first use). */
