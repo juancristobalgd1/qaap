@@ -664,7 +664,7 @@ export class MobileWorkHubUserMcpSection implements Disposable {
         name.className = 'qaap-user-mcp-name';
         name.textContent = label;
         const source = document.createElement('span');
-        source.className = 'qaap-user-mcp-host';
+        source.className = 'qaap-user-mcp-caption';
         source.textContent = server.plugin ? nls.localize('qaap/userMcp/source/plugin', 'Plugin') : nls.localize('qaap/userMcp/source/local', 'Local');
         identity.append(name, source);
         const heading = document.createElement('div');
@@ -674,6 +674,7 @@ export class MobileWorkHubUserMcpSection implements Disposable {
         row.append(top);
         const remove = this.options.removeLocalServer;
         if (remove) {
+            // One line: the mark, the name and caption, and Uninstall at the right edge (the question, when asked, goes below).
             if (this.prompts.has(key)) {
                 const box = document.createElement('div');
                 box.className = 'qaap-user-mcp-prompt';
@@ -697,13 +698,13 @@ export class MobileWorkHubUserMcpSection implements Disposable {
                 row.append(box);
             } else {
                 const actions = document.createElement('div');
-                actions.className = 'qaap-user-mcp-actions';
+                actions.className = 'qaap-user-mcp-actions qaap-user-mcp-row-end';
                 actions.append(this.createCardButton('uninstall-local', nls.localize('qaap/userMcp/recommended/uninstall', 'Uninstall'),
                     nls.localize('qaap/userMcp/recommended/uninstallLabel', 'Uninstall {0}', label), this.busy.has(key), () => {
                         this.prompts.set(key, { kind: 'remove' });
                         this.render();
                     }, 'secondary qaap-user-mcp-danger'));
-                row.append(actions);
+                top.append(actions);
             }
         }
         const problem = this.notices.get(key);

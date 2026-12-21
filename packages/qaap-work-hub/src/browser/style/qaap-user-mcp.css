@@ -43,8 +43,10 @@
   overflow: visible;
 }
 
-/* qaaq.dev runs remote servers only: the upstream "Add MCP Server" (a command) and "Browse AI registry" buttons
-   would offer what cannot work there. Set by MobileWorkHubUserMcpSection from the gateway's `localServers`. */
+/* Settings → MCP has its own "Add MCP server" in the header and its own Installed list: the upstream widget's
+   "+ Add MCP Server" and "Browse AI registry" buttons would only duplicate it (and where only remote servers work,
+   qaaq.dev, they would offer what cannot work). Scoped to this panel: the widget is untouched elsewhere. */
+.theia-mobile-work-hub-settings-embedded-panel.theia-mod-mcp .mcp-header-actions,
 .theia-mobile-work-hub-settings-embedded-panel.theia-mod-no-local-mcp .mcp-header-actions {
   display: none;
 }
@@ -838,5 +840,40 @@
 
   .qaap-user-mcp-reco-card {
     min-height: 64px;
+  }
+}
+
+/* Installed rows added from local servers: one line, 64px, Uninstall at the right edge and vertically centred. */
+.qaap-user-mcp-row.theia-mod-local {
+  justify-content: center;
+  min-height: 64px;
+  box-sizing: border-box;
+}
+
+.qaap-user-mcp-row.theia-mod-local .qaap-user-mcp-row-top {
+  align-items: center;
+}
+
+.qaap-user-mcp-row.theia-mod-local .qaap-user-mcp-row-id {
+  flex: 1 1 auto;
+}
+
+.qaap-user-mcp-row-end {
+  flex: 0 0 auto;
+  align-items: center;
+}
+
+/* The source caption ("Local" / "Plugin") in the normal UI font, small and muted like the other captions. */
+.qaap-user-mcp-caption {
+  font-family: var(--theia-ui-font-family, inherit);
+  font-size: var(--q-text-overline, 11px);
+  color: var(--theia-descriptionForeground);
+}
+
+@media (max-width: 480px) {
+  .qaap-user-mcp-row.theia-mod-local .qaap-user-mcp-row-end .theia-button {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 var(--q-space-5, 10px);
   }
 }

@@ -751,12 +751,13 @@ describe('MobileWorkHubUserMcpSection', () => {
             expect(harness.section.node.querySelector('.qaap-user-mcp-empty-state')).to.equal(null);
             const rows = Array.from(harness.section.node.querySelectorAll<HTMLElement>('.qaap-user-mcp-list .qaap-user-mcp-row'));
             expect(rows.map(row => row.dataset.localName)).to.deep.equal(['linear', 'slack']);
-            expect(rows[0].querySelector('.qaap-user-mcp-host')!.textContent).to.equal('Local');
+            expect(rows[0].querySelector('.qaap-user-mcp-caption')!.textContent).to.equal('Local');
             expect(rows[1].querySelector('.qaap-user-mcp-name')!.textContent).to.equal('Slack');
-            expect(rows[1].querySelector('.qaap-user-mcp-host')!.textContent).to.equal('Plugin');
+            expect(rows[1].querySelector('.qaap-user-mcp-caption')!.textContent).to.equal('Plugin');
             for (const row of rows) {
                 expect(row.querySelector('.qaap-user-mcp-mark')).to.not.equal(null);
-                expect(row.querySelector('button[data-action="uninstall-local"]')).to.not.equal(null);
+                // One line: the button sits in the same top line as the mark and the name, not in a row of its own.
+                expect(row.querySelector('.qaap-user-mcp-row-top button[data-action="uninstall-local"]')).to.not.equal(null);
             }
         });
 
