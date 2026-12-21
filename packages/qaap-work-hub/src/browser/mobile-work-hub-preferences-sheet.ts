@@ -1612,7 +1612,6 @@ export class MobileWorkHubPreferencesSheet {
         panel.append(themeCard);
         const codeThemeCard = new MobileWorkHubCodeThemeCard(this.codeThemeService).createCard(
             className => this.createSettingsCard(className),
-            (title, description, control) => this.createSettingsRow(title, description, control),
         );
         if (codeThemeCard) {
             panel.append(codeThemeCard);

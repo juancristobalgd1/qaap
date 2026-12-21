@@ -7,19 +7,27 @@ import { nls } from '@theia/core/lib/common/nls';
 import type { QaapCodeThemeService } from '@theia/qaap-transcript-overlay/lib/browser/qaap-code-theme-service';
 import { highlightTranscriptCodeInto } from '@theia/qaap-transcript-overlay/lib/browser/qaap-transcript-code-view';
 
-/** Sample shown in the Settings -> Appearance "Code theme" preview. */
-export const QAAP_CODE_THEME_PREVIEW_SAMPLE = [
-    '// Fetch user data',
-    'async function getUser(id: number): Promise<User> {',
-    '    const response = await fetch(`/api/users/${id}`);',
-    '    const data = response.json();',
-    '    return { name: data.name, active: true };',
-    '}',
-].join('\n');
+/** One line of the live preview: a context line, a removed line or an added line of a tiny diff. */
+export interface QaapCodeThemePreviewLine {
+    readonly kind: 'context' | 'removed' | 'added';
+    readonly number: number;
+    readonly text: string;
+}
+
+/** Sample shown in the Settings -> Appearance "Code" previews. */
+export const QAAP_CODE_THEME_PREVIEW_LINES: readonly QaapCodeThemePreviewLine[] = [
+    { kind: 'context', number: 1, text: 'function greet(name: string) {' },
+    { kind: 'removed', number: 2, text: '  return "Hello, " + name;' },
+    { kind: 'added', number: 2, text: '  return `Hello, ${name}!`;' },
+    { kind: 'context', number: 3, text: '}' },
+];
+
+type CodeThemeSlot = 'light' | 'dark';
 
 /**
- * Settings -> Appearance "Code theme" card: a selector (Default + the color themes registered in the app) and a
- * live preview rendered by the transcript highlighter, so it is recolored by the exact mechanism the transcript uses.
+ * Settings -> Appearance "Code" card: two selectors side by side (light mode / dark mode), each with a live preview
+ * rendered in the colors of its own selected theme (custom properties on the preview element only, so a light
+ * preview looks light inside a dark app). Token coloring goes through the transcript highlighter's classes.
  * Returns `undefined` when the code theme service is not available.
  */
 export class MobileWorkHubCodeThemeCard {
@@ -29,45 +37,92 @@ export class MobileWorkHubCodeThemeCard {
         protected readonly codeThemeService?: QaapCodeThemeService,
     ) { }
 
-    createCard(createCard: (className: string) => HTMLElement, createRow: (title: string, description: string, control: HTMLElement) => HTMLElement): HTMLElement | undefined {
+    createCard(createCard: (className: string) => HTMLElement): HTMLElement | undefined {
         const service = this.codeThemeService;
         if (!service) {
             return undefined;
         }
-        const title = nls.localize('qaap/workHubSettings/appearance/codeTheme', 'Code theme');
+        const card = createCard('theia-mobile-work-hub-settings-code-theme-card');
+        const heading = document.createElement('h3');
+        heading.textContent = nls.localize('qaap/workHubSettings/appearance/code', 'Code');
+        const description = document.createElement('p');
+        description.className = 'theia-mobile-work-hub-settings-code-theme-description';
+        description.textContent = nls.localize(
+            'qaap/workHubSettings/appearance/codeThemeDescription2',
+            'Syntax highlighting colors for code blocks and editors, one theme per color mode.'
+        );
+        const grid = document.createElement('div');
+        grid.className = 'theia-mobile-work-hub-settings-code-theme-grid';
+        grid.append(this.createColumn(service, 'light'), this.createColumn(service, 'dark'));
+        card.append(heading, description, grid);
+        return card;
+    }
+
+    protected createColumn(service: QaapCodeThemeService, slot: CodeThemeSlot): HTMLElement {
+        const column = document.createElement('div');
+        column.className = `theia-mobile-work-hub-settings-code-theme-column theia-mod-${slot}`;
+        const label = slot === 'light'
+            ? nls.localize('qaap/workHubSettings/appearance/codeThemeLight', 'Light mode code theme')
+            : nls.localize('qaap/workHubSettings/appearance/codeThemeDark', 'Dark mode code theme');
         const select = document.createElement('select');
         select.className = 'theia-mobile-work-hub-settings-select theia-mobile-work-hub-settings-code-theme-select';
-        select.setAttribute('aria-label', title);
-        const selected = service.getSelectedThemeId();
-        const options = service.getAvailableThemes();
-        for (const theme of options) {
-            const option = document.createElement('option');
-            option.value = theme.id;
-            option.textContent = theme.label;
-            option.selected = theme.id === selected;
-            select.append(option);
-        }
-        select.addEventListener('change', () => { void service.setSelectedThemeId(select.value); });
+        select.setAttribute('aria-label', label);
+        const preview = this.createPreview();
+        const appliedProperties: string[] = [];
 
-        const card = createCard('theia-mobile-work-hub-settings-code-theme-card');
-        card.append(createRow(
-            title,
-            nls.localize('qaap/workHubSettings/appearance/codeThemeDescription', 'Syntax highlighting colors for code blocks and editors.'),
-            select,
-        ));
-        card.append(this.createPreview());
-        return card;
+        const renderPreview = (themeId: string): void => {
+            for (const name of appliedProperties.splice(0)) {
+                preview.style.removeProperty(name);
+            }
+            for (const [name, value] of Object.entries(service.getPreviewProperties(slot, themeId))) {
+                preview.style.setProperty(name, value);
+                appliedProperties.push(name);
+            }
+        };
+        const populate = (): void => {
+            const selected = service.getSelectedThemeId(slot);
+            select.replaceChildren();
+            for (const theme of service.getAvailableThemes(slot)) {
+                const option = document.createElement('option');
+                option.value = theme.id;
+                option.textContent = theme.label;
+                option.selected = theme.id === selected;
+                select.append(option);
+            }
+            renderPreview(select.value || selected);
+        };
+        // Plugin themes register after startup: refresh the list when the user opens it.
+        select.addEventListener('focus', () => {
+            const current = select.value;
+            populate();
+            select.value = current;
+        });
+        select.addEventListener('change', () => {
+            void service.setSelectedThemeId(select.value, slot);
+            renderPreview(select.value);
+        });
+        populate();
+        column.append(select, preview);
+        return column;
     }
 
     protected createPreview(): HTMLElement {
         const preview = document.createElement('div');
-        preview.className = 'theia-mobile-work-hub-settings-code-theme-preview';
+        preview.className = 'qaap-code-theme-preview theia-mobile-work-hub-settings-code-theme-preview';
         preview.setAttribute('role', 'img');
         preview.setAttribute('aria-label', nls.localize('qaap/workHubSettings/appearance/codeThemePreview', 'Code theme preview'));
-        for (const line of QAAP_CODE_THEME_PREVIEW_SAMPLE.split('\n')) {
+        for (const line of QAAP_CODE_THEME_PREVIEW_LINES) {
             const row = document.createElement('div');
-            row.className = 'theia-mobile-work-hub-settings-code-theme-line theia-mobile-agent-code-text';
-            highlightTranscriptCodeInto(row, line, 'typescript');
+            row.className = `theia-mobile-work-hub-settings-code-theme-line theia-mod-${line.kind}`;
+            const marker = document.createElement('span');
+            marker.className = 'theia-mobile-work-hub-settings-code-theme-marker';
+            const number = document.createElement('span');
+            number.className = 'theia-mobile-work-hub-settings-code-theme-number';
+            number.textContent = String(line.number);
+            const code = document.createElement('span');
+            code.className = 'theia-mobile-work-hub-settings-code-theme-code theia-mobile-agent-code-text';
+            highlightTranscriptCodeInto(code, line.text, 'typescript');
+            row.append(marker, number, code);
             preview.append(row);
         }
         return preview;

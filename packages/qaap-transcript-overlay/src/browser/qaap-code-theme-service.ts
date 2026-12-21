@@ -6,13 +6,17 @@
 import { nls } from '@theia/core/lib/common/nls';
 import { Emitter, Event } from '@theia/core/lib/common/event';
 import { PreferenceContribution, PreferenceSchema, PreferenceScope, PreferenceService } from '@theia/core/lib/common/preferences';
+import { Theme, getThemeMode } from '@theia/core/lib/common/theme';
 import { ThemeService } from '@theia/core/lib/browser/theming';
 import { inject, injectable, postConstruct } from '@theia/core/shared/inversify';
 import { MonacoThemeRegistry } from '@theia/monaco/lib/browser/textmate/monaco-theme-registry';
 import {
+    QAAP_CODE_THEME_DARK_PREFERENCE,
     QAAP_CODE_THEME_DEFAULT,
+    QAAP_CODE_THEME_LIGHT_PREFERENCE,
     QAAP_CODE_THEME_PREFERENCE,
     QaapCodeThemeResolver,
+    QaapCodeThemeSlot,
     QaapCodeThemeTokenColors,
     QaapCodeThemeTokenSetting
 } from '../common/qaap-code-theme-resolver';
@@ -27,12 +31,28 @@ export interface QaapCodeThemeOption {
 export class QaapCodeThemePreferenceContribution implements PreferenceContribution {
     readonly schema: PreferenceSchema = {
         properties: {
+            [QAAP_CODE_THEME_LIGHT_PREFERENCE]: {
+                type: 'string',
+                default: QAAP_CODE_THEME_DEFAULT,
+                description: nls.localize(
+                    'qaap/preferences/codeThemeLight',
+                    'Color theme used for syntax highlighting while a light workbench theme is active. "default" follows the current color theme.'
+                ),
+            },
+            [QAAP_CODE_THEME_DARK_PREFERENCE]: {
+                type: 'string',
+                default: QAAP_CODE_THEME_DEFAULT,
+                description: nls.localize(
+                    'qaap/preferences/codeThemeDark',
+                    'Color theme used for syntax highlighting while a dark workbench theme is active. "default" follows the current color theme.'
+                ),
+            },
             [QAAP_CODE_THEME_PREFERENCE]: {
                 type: 'string',
                 default: QAAP_CODE_THEME_DEFAULT,
                 description: nls.localize(
                     'qaap/preferences/codeTheme',
-                    'Color theme used for syntax highlighting in code blocks and editors. "default" follows the current color theme.'
+                    'Deprecated: use the light and dark code theme settings. Still read as a fallback for the mode that matches the theme.'
                 ),
             },
         },
@@ -40,11 +60,17 @@ export class QaapCodeThemePreferenceContribution implements PreferenceContributi
 }
 
 /**
- * Resolves the "Code theme" setting. With `default` nothing is touched. With another registered color theme:
+ * Resolves the "Code theme" settings: one theme for light workbench themes and one for dark ones. The effective code
+ * theme is the slot matching the current workbench theme. With `default` nothing is touched. With another registered
+ * color theme:
  *  - the transcript highlighter's token classes are recolored through `--qaap-code-theme-*` custom properties
  *    on `<body>` (set at runtime because the colors come from theme data, not from the stylesheet), and
  *  - a derived Monaco theme (workbench colors + the code theme's token rules) is produced for the editors;
  *    `QaapMonacoTextmateService` applies it.
+ *
+ * Theme data: Theia registers a color theme in the `ThemeService` and its token data in the `MonacoThemeRegistry` in
+ * the same step (`MonacoThemingService.registerParsedTheme`, or `setTheme` when restored from IndexedDB), so a theme
+ * that is listed always has data even if it was never activated. A theme without token data is not listed.
  */
 @injectable()
 export class QaapCodeThemeService {
@@ -62,7 +88,7 @@ export class QaapCodeThemeService {
     @inject(QaapCodeThemeResolver) protected readonly resolver: QaapCodeThemeResolver;
 
     protected readonly onDidChangeEmitter = new Emitter<void>();
-    /** Fires when the effective code theme changes (selection, or a selected plugin theme becoming available). */
+    /** Fires when the effective code theme changes (selection, workbench mode, or a selected plugin theme becoming available). */
     readonly onDidChange: Event<void> = this.onDidChangeEmitter.event;
 
     protected appliedProperties: string[] = [];
@@ -72,29 +98,52 @@ export class QaapCodeThemeService {
     @postConstruct()
     protected init(): void {
         this.preferences.onPreferenceChanged(event => {
-            if (event.preferenceName === QAAP_CODE_THEME_PREFERENCE) {
+            if (this.isCodeThemePreference(event.preferenceName)) {
                 this.resolveRetries = 0;
                 this.apply();
             }
         });
+        this.themeService.onDidColorThemeChange?.(() => {
+            this.resolveRetries = 0;
+            this.apply();
+        });
         this.preferences.ready.then(() => this.apply(), () => undefined);
     }
 
-    /** `default` plus every color theme registered right now that carries token rules (built-in and plugin themes). */
-    getAvailableThemes(): QaapCodeThemeOption[] {
+    /** Slot of the current workbench theme: light and high-contrast light use the light slot, dark and high-contrast the dark one. */
+    getCurrentSlot(): QaapCodeThemeSlot {
+        return getThemeMode(this.themeService.getCurrentTheme().type);
+    }
+
+    /** `default` plus every color theme of the slot's mode that is registered right now and carries token rules. */
+    getAvailableThemes(slot: QaapCodeThemeSlot = this.getCurrentSlot()): QaapCodeThemeOption[] {
         const options = this.themeService.getThemes()
-            .filter(theme => this.getTokenSettings(theme.id).length > 0)
+            .filter(theme => getThemeMode(theme.type) === slot && this.getTokenSettings(theme.id).length > 0)
             .map(theme => ({ id: theme.id, label: theme.label }))
             .sort((a, b) => a.label.localeCompare(b.label));
         return [{ id: QAAP_CODE_THEME_DEFAULT, label: nls.localize('qaap/codeTheme/default', 'Default') }, ...options];
     }
 
-    getSelectedThemeId(): string {
-        return this.preferences.get<string>(QAAP_CODE_THEME_PREFERENCE, QAAP_CODE_THEME_DEFAULT) || QAAP_CODE_THEME_DEFAULT;
+    /**
+     * Selected theme id of a slot (default: the current one). An explicitly stored value of the slot wins; otherwise
+     * the legacy single-slot preference applies when it names a theme of this slot's mode.
+     */
+    getSelectedThemeId(slot: QaapCodeThemeSlot = this.getCurrentSlot()): string {
+        const name = this.preferenceName(slot);
+        const stored = this.preferences.get<string>(name, QAAP_CODE_THEME_DEFAULT) || QAAP_CODE_THEME_DEFAULT;
+        if (this.isExplicitlySet(name)) {
+            return stored;
+        }
+        const legacy = this.preferences.get<string>(QAAP_CODE_THEME_PREFERENCE, QAAP_CODE_THEME_DEFAULT) || QAAP_CODE_THEME_DEFAULT;
+        if (legacy !== QAAP_CODE_THEME_DEFAULT && this.findTheme(legacy) && this.slotOfTheme(legacy) === slot) {
+            return legacy;
+        }
+        return stored;
     }
 
-    async setSelectedThemeId(id: string): Promise<void> {
-        await this.preferences.set(QAAP_CODE_THEME_PREFERENCE, id, PreferenceScope.User);
+    /** Stores the selection for a slot (default: the current one). Only the per-slot keys are written. */
+    async setSelectedThemeId(id: string, slot: QaapCodeThemeSlot = this.getCurrentSlot()): Promise<void> {
+        await this.preferences.set(this.preferenceName(slot), id, PreferenceScope.User);
     }
 
     /** Token colors of the active code theme, or `undefined` for `default` / an unavailable theme. */
@@ -109,6 +158,17 @@ export class QaapCodeThemeService {
         }
         const colors = this.resolver.resolveTokenColors(settings);
         return Object.keys(colors).length ? colors : undefined;
+    }
+
+    /**
+     * Custom properties that paint a preview with the colors of `themeId` (default: the slot's selection), whatever
+     * the current workbench theme is. `default` previews the current workbench theme when it matches the slot's mode,
+     * otherwise Theia's built-in light/dark theme. Set them on the preview element, never on `<body>`.
+     */
+    getPreviewProperties(slot: QaapCodeThemeSlot, themeId: string = this.getSelectedThemeId(slot)): Record<string, string> {
+        const data = this.getPreviewThemeData(slot, themeId);
+        const colors = this.resolver.resolveTokenColors(this.tokenSettingsOf(data));
+        return this.resolver.toPreviewProperties(colors, data?.colors ?? {}, slot);
     }
 
     /**
@@ -136,12 +196,52 @@ export class QaapCodeThemeService {
         return QaapCodeThemeService.DERIVED_MONACO_THEME;
     }
 
+    protected preferenceName(slot: QaapCodeThemeSlot): string {
+        return slot === 'light' ? QAAP_CODE_THEME_LIGHT_PREFERENCE : QAAP_CODE_THEME_DARK_PREFERENCE;
+    }
+
+    protected isCodeThemePreference(name: string): boolean {
+        return name === QAAP_CODE_THEME_LIGHT_PREFERENCE || name === QAAP_CODE_THEME_DARK_PREFERENCE || name === QAAP_CODE_THEME_PREFERENCE;
+    }
+
+    protected isExplicitlySet(name: string): boolean {
+        const inspection = this.preferences.inspect?.<string>(name);
+        return !!inspection && (inspection.globalValue !== undefined || inspection.workspaceValue !== undefined || inspection.workspaceFolderValue !== undefined);
+    }
+
+    protected findTheme(themeId: string): Theme | undefined {
+        return this.themeService.getThemes().find(candidate => candidate.id === themeId);
+    }
+
+    protected slotOfTheme(themeId: string): QaapCodeThemeSlot | undefined {
+        const theme = this.findTheme(themeId);
+        return theme ? getThemeMode(theme.type) : undefined;
+    }
+
+    protected getPreviewThemeData(slot: QaapCodeThemeSlot, themeId: string): ReturnType<MonacoThemeRegistry['getThemeData']> | undefined {
+        const theme = themeId === QAAP_CODE_THEME_DEFAULT ? undefined : this.findTheme(themeId);
+        if (theme?.editorTheme) {
+            const data = this.monacoThemeRegistry.getThemeData(theme.editorTheme);
+            if (data) {
+                return data;
+            }
+        }
+        const current = this.themeService.getCurrentTheme();
+        const base = getThemeMode(current.type) === slot && current.editorTheme
+            ? current.editorTheme
+            : slot === 'light' ? MonacoThemeRegistry.LIGHT_DEFAULT_THEME : MonacoThemeRegistry.DARK_DEFAULT_THEME;
+        return this.monacoThemeRegistry.getThemeData(base);
+    }
+
     protected getTokenSettings(themeId: string): QaapCodeThemeTokenSetting[] {
-        const theme = this.themeService.getThemes().find(candidate => candidate.id === themeId);
+        const theme = this.findTheme(themeId);
         if (!theme?.editorTheme) {
             return [];
         }
-        const data = this.monacoThemeRegistry.getThemeData(theme.editorTheme);
+        return this.tokenSettingsOf(this.monacoThemeRegistry.getThemeData(theme.editorTheme));
+    }
+
+    protected tokenSettingsOf(data: { settings?: readonly QaapCodeThemeTokenSetting[] } | undefined): QaapCodeThemeTokenSetting[] {
         // The scope-less first entry is the theme's default foreground/background, not a token rule.
         return (data?.settings ?? []).filter(setting => setting.scope !== undefined && !!setting.settings?.foreground);
     }

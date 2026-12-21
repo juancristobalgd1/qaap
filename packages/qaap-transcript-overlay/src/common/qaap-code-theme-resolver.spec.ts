@@ -71,4 +71,31 @@ describe('QaapCodeThemeResolver', () => {
             '--qaap-code-theme-comment': '#6a9955'
         });
     });
+
+    describe('toPreviewProperties', () => {
+        it('uses the theme colors and its diff colors when present', () => {
+            const props = resolver.toPreviewProperties({ keyword: '#0000ff' }, {
+                'editor.background': '#fafafa',
+                'editor.foreground': '#111111',
+                'editorLineNumber.foreground': '#999999',
+                'diffEditor.removedLineBackground': '#ffaaaa40',
+                'diffEditor.insertedLineBackground': '#aaffaa40'
+            }, 'light');
+            expect(props['--qaap-code-theme-keyword']).to.equal('#0000ff');
+            expect(props['--qaap-code-preview-background']).to.equal('#fafafa');
+            expect(props['--qaap-code-preview-foreground']).to.equal('#111111');
+            expect(props['--qaap-code-preview-line-number']).to.equal('#999999');
+            expect(props['--qaap-code-preview-removed-background']).to.equal('#ffaaaa40');
+            expect(props['--qaap-code-preview-added-background']).to.equal('#aaffaa40');
+        });
+
+        it('falls back to the mode defaults for missing or invalid colors', () => {
+            const light = resolver.toPreviewProperties({}, { 'editor.background': 'not-a-color' }, 'light');
+            const dark = resolver.toPreviewProperties({}, {}, 'dark');
+            expect(light['--qaap-code-preview-background']).to.equal('#ffffff');
+            expect(dark['--qaap-code-preview-background']).to.equal('#1e1e1e');
+            expect(dark['--qaap-code-preview-removed-background']).to.match(/^#/);
+            expect(dark['--qaap-code-preview-added-marker']).to.match(/^#/);
+        });
+    });
 });

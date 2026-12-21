@@ -64,39 +64,148 @@ html body.qaap-code-theme-custom.qaap-code-theme-custom.qaap-code-theme-custom .
   color: var(--qaap-code-theme-type);
 }
 
-/* Settings -> Appearance: selector on the right of the row, live preview of the selected code theme below. */
-.theia-mobile-work-hub-settings-code-theme-card > .theia-mobile-work-hub-settings-row {
-  border-bottom: 0;
+/*
+ * Settings -> Appearance "Code": a light-mode and a dark-mode selector side by side, each with a live preview painted in
+ * its own theme. The preview colors are runtime custom properties set on the preview element itself
+ * (`--qaap-code-preview-*` for the editor and diff colors, `--qaap-code-theme-*` for tokens), so a light preview looks
+ * light inside a dark app and nothing leaks to <body>.
+ */
+.theia-mobile-work-hub-settings-code-theme-description {
+  margin: 4px 0 0;
+  padding: 0 18px;
+  color: var(--theia-descriptionForeground);
+}
+
+.theia-mobile-work-hub-settings-code-theme-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  padding: 16px 18px 18px;
+}
+
+.theia-mobile-work-hub-settings-code-theme-column {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
 }
 
 .theia-mobile-work-hub-settings-code-theme-select {
-  flex: 0 0 auto;
-  width: auto;
-  min-width: 160px;
-  max-width: 50%;
+  width: 100%;
+  min-width: 0;
 }
 
 .theia-mobile-work-hub-settings-code-theme-preview {
-  margin: 0 20px 18px;
-  padding: 14px 16px;
   overflow-x: auto;
   border: 1px solid var(--theia-editorWidget-border, var(--theia-panel-border));
   border-radius: 12px;
-  background: var(--theia-editor-background);
-  color: var(--theia-editor-foreground);
+  background: var(--qaap-code-preview-background);
+  color: var(--qaap-code-preview-foreground);
   font-family: var(--theia-code-font-family, var(--theia-editor-font-family, monospace));
   font-size: 12.5px;
-  line-height: 1.6;
+  line-height: 1.7;
 }
 
 .theia-mobile-work-hub-settings-code-theme-line {
-  display: block;
-  min-height: 1.6em;
+  display: flex;
+  align-items: stretch;
+  min-width: max-content;
   white-space: pre;
 }
 
+.theia-mobile-work-hub-settings-code-theme-line.theia-mod-removed {
+  background: var(--qaap-code-preview-removed-background);
+}
+
+.theia-mobile-work-hub-settings-code-theme-line.theia-mod-added {
+  background: var(--qaap-code-preview-added-background);
+}
+
+.theia-mobile-work-hub-settings-code-theme-marker {
+  flex: 0 0 4px;
+}
+
+.theia-mobile-work-hub-settings-code-theme-line.theia-mod-removed .theia-mobile-work-hub-settings-code-theme-marker {
+  background: var(--qaap-code-preview-removed-marker);
+}
+
+.theia-mobile-work-hub-settings-code-theme-line.theia-mod-added .theia-mobile-work-hub-settings-code-theme-marker {
+  background: var(--qaap-code-preview-added-marker);
+}
+
+.theia-mobile-work-hub-settings-code-theme-number {
+  flex: 0 0 auto;
+  min-width: 2.6em;
+  padding: 0 10px 0 8px;
+  color: var(--qaap-code-preview-line-number);
+  text-align: right;
+  user-select: none;
+}
+
+.theia-mobile-work-hub-settings-code-theme-code {
+  flex: 1 0 auto;
+  padding-right: 16px;
+  white-space: pre;
+}
+
+/* Preview tokens always use the preview's own palette; the repeated class beats the per-surface token rules. */
+html body .qaap-code-theme-preview.qaap-code-theme-preview.qaap-code-theme-preview .theia-mobile-agent-token.theia-mod-sep {
+  color: var(--qaap-code-theme-sep, var(--qaap-code-preview-foreground));
+  opacity: 1;
+}
+
+html body .qaap-code-theme-preview.qaap-code-theme-preview.qaap-code-theme-preview .theia-mobile-agent-token.theia-mod-operator {
+  color: var(--qaap-code-theme-operator, var(--qaap-code-preview-foreground));
+  opacity: 1;
+}
+
+html body .qaap-code-theme-preview.qaap-code-theme-preview.qaap-code-theme-preview .theia-mobile-agent-token.theia-mod-key {
+  color: var(--qaap-code-theme-key, var(--qaap-code-preview-foreground));
+  opacity: 1;
+}
+
+html body .qaap-code-theme-preview.qaap-code-theme-preview.qaap-code-theme-preview .theia-mobile-agent-token.theia-mod-parameter {
+  color: var(--qaap-code-theme-parameter, var(--qaap-code-preview-foreground));
+  opacity: 1;
+}
+
+html body .qaap-code-theme-preview.qaap-code-theme-preview.qaap-code-theme-preview .theia-mobile-agent-token.theia-mod-keyword {
+  color: var(--qaap-code-theme-keyword, var(--qaap-code-preview-foreground));
+  opacity: 1;
+}
+
+html body .qaap-code-theme-preview.qaap-code-theme-preview.qaap-code-theme-preview .theia-mobile-agent-token.theia-mod-function {
+  color: var(--qaap-code-theme-function, var(--qaap-code-preview-foreground));
+  opacity: 1;
+}
+
+html body .qaap-code-theme-preview.qaap-code-theme-preview.qaap-code-theme-preview .theia-mobile-agent-token.theia-mod-number {
+  color: var(--qaap-code-theme-number, var(--qaap-code-preview-foreground));
+  opacity: 1;
+}
+
+html body .qaap-code-theme-preview.qaap-code-theme-preview.qaap-code-theme-preview .theia-mobile-agent-token.theia-mod-string {
+  color: var(--qaap-code-theme-string, var(--qaap-code-preview-foreground));
+  opacity: 1;
+}
+
+html body .qaap-code-theme-preview.qaap-code-theme-preview.qaap-code-theme-preview .theia-mobile-agent-token.theia-mod-comment {
+  color: var(--qaap-code-theme-comment, var(--qaap-code-preview-foreground));
+  opacity: 1;
+}
+
+html body .qaap-code-theme-preview.qaap-code-theme-preview.qaap-code-theme-preview .theia-mobile-agent-token.theia-mod-type {
+  color: var(--qaap-code-theme-type, var(--qaap-code-preview-foreground));
+  opacity: 1;
+}
+
 @media (max-width: 767px) {
-  .theia-mobile-work-hub-settings-code-theme-preview {
-    margin: 0 16px 16px;
+  .theia-mobile-work-hub-settings-code-theme-grid {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 14px 16px 16px;
+  }
+
+  .theia-mobile-work-hub-settings-code-theme-description {
+    padding: 0 16px;
   }
 }
