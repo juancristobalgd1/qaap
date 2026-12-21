@@ -16,7 +16,9 @@ class FakeSource implements QaapDesktopCaffeinateSource {
     readonly log: string[] = [];
     battery: QaapBatteryReading | undefined = { percent: 80, onBattery: true };
     nextId: number;
-    sourceChange: (() => void) | undefined;
+    /** Currently registered power-source listeners, as `powerMonitor` would track them. */
+    readonly powerListeners = new Set<() => void>();
+    sourceChange: (() => void) | undefined = () => this.powerListeners.forEach(listener => listener());
     constructor(firstId: number) {
         this.nextId = firstId;
     }
@@ -33,8 +35,9 @@ class FakeSource implements QaapDesktopCaffeinateSource {
     async readBattery(): Promise<QaapBatteryReading | undefined> {
         return this.battery;
     }
-    onPowerSourceChange(listener: () => void): void {
-        this.sourceChange = listener;
+    onPowerSourceChange(listener: () => void): () => void {
+        this.powerListeners.add(listener);
+        return () => { this.powerListeners.delete(listener); };
     }
 }
 
@@ -114,6 +117,24 @@ describe('QaapDesktopCaffeinate', () => {
         source.sourceChange?.();
         await settle();
         expect(source.held.size).to.equal(0);
+    });
+
+    it('registers a single power-source subscription across turn cycles and removes it when the turns end', async () => {
+        create(true);
+        for (let cycle = 0; cycle < 3; cycle++) {
+            reportTurns(1);
+            await settle();
+            reportTurns(2);
+            await settle();
+            expect(source.powerListeners.size).to.equal(1);
+            reportTurns(0);
+            await settle();
+            expect(source.powerListeners.size).to.equal(0);
+        }
+        reportTurns(1);
+        await settle();
+        caffeinate.onStop();
+        expect(source.powerListeners.size).to.equal(0);
     });
 
     it('keeps its blocker independent of the handoff transfer blocker', async () => {

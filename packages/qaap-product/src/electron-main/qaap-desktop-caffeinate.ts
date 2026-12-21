@@ -17,8 +17,8 @@ export interface QaapDesktopCaffeinateSource {
     stopBlocker(id: number): void;
     /** `undefined`: no reliable reading on this platform. */
     readBattery(): Promise<QaapBatteryReading | undefined>;
-    /** Calls `listener` when the computer switches between battery and AC. */
-    onPowerSourceChange(listener: () => void): void;
+    /** Calls `listener` when the computer switches between battery and AC. Returns the function that removes it. */
+    onPowerSourceChange(listener: () => void): () => void;
 }
 
 /**
@@ -43,9 +43,16 @@ export function createElectronQaapDesktopCaffeinateSource(): QaapDesktopCaffeina
             });
         }),
         onPowerSourceChange: listener => {
-            const monitor = electron().powerMonitor as unknown as { on(name: string, handler: () => void): void };
+            const monitor = electron().powerMonitor as unknown as {
+                on(name: string, handler: () => void): void;
+                removeListener(name: string, handler: () => void): void;
+            };
             monitor.on('on-battery', listener);
             monitor.on('on-ac', listener);
+            return () => {
+                monitor.removeListener('on-battery', listener);
+                monitor.removeListener('on-ac', listener);
+            };
         },
     };
 }
@@ -78,6 +85,8 @@ export class QaapDesktopCaffeinate implements ElectronMainApplicationContributio
     protected source: QaapDesktopCaffeinateSource | undefined;
     protected blockerId: number | undefined;
     protected pollTimer: NodeJS.Timeout | undefined;
+    /** Removes the powerMonitor listeners registered while polling; they live exactly as long as the poll timer. */
+    protected unsubscribePowerSource: (() => void) | undefined;
     protected evaluations = 0;
     protected started = false;
 
@@ -113,7 +122,7 @@ export class QaapDesktopCaffeinate implements ElectronMainApplicationContributio
         }
         const source = this.getSource();
         if (!this.pollTimer) {
-            source.onPowerSourceChange(() => { void this.evaluate(); });
+            this.unsubscribePowerSource = source.onPowerSourceChange(() => { void this.evaluate(); });
             this.pollTimer = setInterval(() => { void this.evaluate(); }, QAAP_CAFFEINATE_BATTERY_POLL_MS);
             this.pollTimer.unref();
         }
@@ -158,5 +167,7 @@ export class QaapDesktopCaffeinate implements ElectronMainApplicationContributio
             clearInterval(this.pollTimer);
             this.pollTimer = undefined;
         }
+        this.unsubscribePowerSource?.();
+        this.unsubscribePowerSource = undefined;
     }
 }
