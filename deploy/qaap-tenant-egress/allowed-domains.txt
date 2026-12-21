@@ -97,3 +97,29 @@ antigravity.google
 # Fo (Wajo) MCP server: user MCP gateway, OAuth resource + authorization server live on this host.
 # Exact host on purpose (no leading dot): subdomains of wajo.ai are not allowed.
 mcp.api.wajo.ai
+# Settings -> MCP -> Recommended (#825): remote MCP endpoints verified in each provider's docs. Exact hosts on purpose
+# (no leading dot). Already covered by entries above: mcp.stripe.com, mcp.posthog.com, mcp.supabase.com, mcp.neon.tech.
+mcp.granola.ai
+mcp.notion.com
+mcp.airtable.com
+mcp.linear.app
+mcp.asana.com
+mcp.amplitude.com
+mcp.eu.amplitude.com
+app.hex.tech
+eu.hex.tech
+mcp.sentry.dev
+mcp.datadoghq.com
+mcp.datadoghq.eu
+mcp.us3.datadoghq.com
+mcp.us5.datadoghq.com
+mcp.ap1.datadoghq.com
+mcp.vercel.com
+mcp.cloudflare.com
+mcp.pscale.dev
+mcp.atlassian.com
+mcp.honeycomb.io
+mcp.eu1.honeycomb.io
+mcp.context7.com
+mcp.firecrawl.dev
+mcp.exa.ai
