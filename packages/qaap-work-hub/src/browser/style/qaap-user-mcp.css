@@ -43,8 +43,10 @@
   overflow: visible;
 }
 
-/* qaaq.dev runs remote servers only: the upstream "Add MCP Server" (a command) and "Browse AI registry" buttons
-   would offer what cannot work there. Set by MobileWorkHubUserMcpSection from the gateway's `localServers`. */
+/* Settings → MCP has its own "Add MCP server" in the header and its own Installed list: the upstream widget's
+   "+ Add MCP Server" and "Browse AI registry" buttons would only duplicate it (and where only remote servers work,
+   qaaq.dev, they would offer what cannot work). Scoped to this panel: the widget is untouched elsewhere. */
+.theia-mobile-work-hub-settings-embedded-panel.theia-mod-mcp .mcp-header-actions,
 .theia-mobile-work-hub-settings-embedded-panel.theia-mod-no-local-mcp .mcp-header-actions {
   display: none;
 }
@@ -73,8 +75,9 @@
 
 .qaap-user-mcp-title {
   margin: 0;
-  font-size: var(--q-text-strong, 15px);
-  font-weight: 600;
+  font-size: var(--q-text-display, 26px);
+  font-weight: 500;
+  line-height: 1.2;
   color: var(--theia-foreground);
 }
 
@@ -82,6 +85,79 @@
 .qaap-user-mcp .theia-button {
   min-height: 36px;
   touch-action: manipulation;
+}
+
+/* "Add MCP server" (header) and "Browse" (empty state): the light, fully opaque primary buttons. They are plain
+   `.theia-button`s without the `secondary` class, and every state is spelled out at a specificity above the core
+   `.theia-button.secondary:hover/:active/[disabled]` rules, so they can never read as dimmed or disabled. */
+.qaap-user-mcp .theia-button.qaap-user-mcp-light-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--q-space-4, 8px);
+  min-height: 36px;
+  padding: 0 var(--q-space-7, 14px);
+  border: none;
+  border-radius: var(--q-radius-icon, 10px);
+  background-color: var(--theia-foreground);
+  color: var(--theia-editor-background);
+  font-weight: 500;
+  white-space: nowrap;
+  opacity: 1;
+  filter: none;
+  cursor: pointer;
+}
+
+.qaap-user-mcp .theia-button.qaap-user-mcp-light-button:hover,
+.qaap-user-mcp .theia-button.qaap-user-mcp-light-button:focus-visible {
+  background-color: color-mix(in srgb, var(--theia-foreground) 82%, var(--theia-editor-background));
+  color: var(--theia-editor-background);
+  opacity: 1;
+}
+
+.qaap-user-mcp .theia-button.qaap-user-mcp-light-button:active {
+  background-color: color-mix(in srgb, var(--theia-foreground) 70%, var(--theia-editor-background));
+  color: var(--theia-editor-background);
+}
+
+.qaap-user-mcp .theia-button.qaap-user-mcp-light-button:focus-visible {
+  outline: 1px solid var(--theia-focusBorder);
+  outline-offset: 2px;
+}
+
+/* Nothing installed: a dashed box, a muted round tile with the extensions icon, a title and "Browse". */
+.qaap-user-mcp-list.theia-mod-empty {
+  border: none;
+  overflow: visible;
+}
+
+.qaap-user-mcp-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--q-space-7, 14px);
+  padding: var(--q-space-12, 40px) var(--q-space-8, 16px);
+  border: 1px dashed var(--q-line, color-mix(in srgb, var(--theia-foreground) 18%, transparent));
+  border-radius: var(--q-radius-card, 14px);
+  text-align: center;
+}
+
+.qaap-user-mcp-empty-state-icon.codicon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--theia-foreground) 8%, transparent);
+  color: var(--theia-descriptionForeground);
+  font-size: 22px;
+}
+
+.qaap-user-mcp-empty-state-title {
+  margin: 0;
+  font-size: var(--q-text-strong, 15px);
+  color: var(--theia-foreground);
 }
 
 .qaap-user-mcp-list {
@@ -549,8 +625,14 @@
 
 .qaap-user-mcp-reco-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  /* 3 columns on a wide panel, 2 on a medium one, 1 on a narrow one. */
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));
   gap: var(--q-space-5, 10px);
+  min-width: 0;
+}
+
+.qaap-user-mcp-reco-item {
+  position: relative;
   min-width: 0;
 }
 
@@ -562,25 +644,26 @@
 }
 
 .qaap-user-mcp-reco-card {
-  position: relative;
   display: flex;
   align-items: center;
-  gap: var(--q-space-5, 10px);
+  gap: var(--q-space-6, 12px);
   box-sizing: border-box;
+  width: 100%;
   min-width: 0;
-  min-height: 56px;
-  padding: var(--q-space-5, 10px) var(--q-space-6, 12px);
-  border: 1px solid var(--q-line, color-mix(in srgb, var(--theia-foreground) 9%, transparent));
+  min-height: 64px;
+  padding: 0 var(--q-space-7, 14px);
+  border: 1px solid var(--q-line, color-mix(in srgb, var(--theia-foreground) 14%, transparent));
   border-radius: var(--q-radius-card, 14px);
   background: transparent;
   color: var(--theia-foreground);
+  font: inherit;
   text-align: left;
   cursor: pointer;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
 
-.qaap-user-mcp-reco-card:hover {
+.qaap-user-mcp-reco-card:hover:not(:disabled) {
   background: color-mix(in srgb, var(--theia-foreground) 5%, transparent);
 }
 
@@ -589,20 +672,138 @@
   outline-offset: 2px;
 }
 
-.qaap-user-mcp-reco-logo {
+.qaap-user-mcp-reco-card:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+/* Installed cards read differently at a glance: a green edge, plus the check at the right edge. */
+.qaap-user-mcp-reco-card[data-installed="true"] {
+  border-color: color-mix(in srgb, var(--q-success, var(--theia-successForeground)) 45%, transparent);
+}
+
+.qaap-user-mcp-reco-installed.codicon {
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
-  border-radius: var(--q-radius-icon, 10px);
-  background: color-mix(in srgb, var(--theia-foreground) 7%, transparent);
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--q-success, var(--theia-successForeground)) 16%, transparent);
+  color: var(--q-success, var(--theia-successForeground));
+  font-size: 13px;
 }
 
+/* The menu of an installed card (Manage / Uninstall) and its uninstall question, anchored under the card. */
+.qaap-user-mcp-reco-menu {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + var(--q-space-2, 4px));
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--q-space-2, 4px);
+  padding: var(--q-space-3, 6px);
+  border: 1px solid var(--q-line, color-mix(in srgb, var(--theia-foreground) 14%, transparent));
+  border-radius: var(--q-radius-row, 12px);
+  background: var(--theia-menu-background, var(--theia-editor-background));
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--theia-foreground) 18%, transparent);
+}
+
+.qaap-user-mcp-reco-menu .qaap-user-mcp-reco-button {
+  justify-content: flex-start;
+  width: 100%;
+  border: none;
+  background: transparent;
+  text-align: left;
+}
+
+.qaap-user-mcp-reco-menu .qaap-user-mcp-reco-button:hover,
+.qaap-user-mcp-reco-menu .qaap-user-mcp-reco-button:focus-visible {
+  background: color-mix(in srgb, var(--theia-foreground) 8%, transparent);
+}
+
+.qaap-user-mcp-reco-menu .qaap-user-mcp-actions {
+  flex-wrap: wrap;
+}
+
+.qaap-user-mcp-reco-button {
+  min-height: 36px;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* The tile holding a server's mark (Recommended cards and Installed rows): a subtle dark surface. Brand marks keep
+   their colour; monochrome ones use currentColor, so they come out light on a dark theme and dark on a light one. */
+.qaap-user-mcp-mark {
+  display: inline-flex;
+  flex: 0 0 40px;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  padding: 8px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--theia-foreground) 7%, var(--theia-editor-background));
+  color: var(--theia-foreground);
+}
+
+/* Brand marks and monograms share the tile and the same inner size, so every leading icon lines up. */
+.qaap-user-mcp-mark > svg,
+.qaap-user-mcp-mark-svg,
 .qaap-user-mcp-reco-logo-svg {
-  width: 22px;
-  height: 22px;
+  display: block;
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+}
+
+.qaap-user-mcp-row-id {
+  display: flex;
+  align-items: center;
+  gap: var(--q-space-5, 10px);
+  min-width: 0;
+}
+
+.qaap-user-mcp-row.theia-mod-highlight {
+  border-radius: var(--q-radius-card, 14px);
+  outline: 1px solid var(--theia-focusBorder);
+  outline-offset: -1px;
+  animation: qaap-user-mcp-highlight 2.4s ease-out;
+}
+
+.qaap-user-mcp-row:focus-visible {
+  outline: 1px solid var(--theia-focusBorder);
+  outline-offset: -1px;
+}
+
+@keyframes qaap-user-mcp-highlight {
+  from {
+    background: color-mix(in srgb, var(--theia-focusBorder) 22%, transparent);
+  }
+  to {
+    background: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qaap-user-mcp-row.theia-mod-highlight {
+    animation: none;
+  }
+}
+
+/* Announcements for screen readers only. */
+.qaap-user-mcp-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .qaap-user-mcp-reco-name {
@@ -613,10 +814,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.qaap-user-mcp-reco-installed {
-  flex-shrink: 0;
 }
 
 .qaap-user-mcp-form-hint {
@@ -635,14 +832,48 @@
   font-size: 16px;
 }
 
-@media (max-width: 1100px) {
-  .qaap-user-mcp-reco-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+@media (max-width: 767px) {
+  .qaap-user-mcp-reco-button,
+  .qaap-user-mcp-reco-card {
+    min-height: 44px;
+  }
+
+  .qaap-user-mcp-reco-card {
+    min-height: 64px;
   }
 }
 
-@media (max-width: 767px) {
-  .qaap-user-mcp-reco-grid {
-    grid-template-columns: minmax(0, 1fr);
+/* Installed rows added from local servers: one line, 64px, Uninstall at the right edge and vertically centred. */
+.qaap-user-mcp-row.theia-mod-local {
+  justify-content: center;
+  min-height: 64px;
+  box-sizing: border-box;
+}
+
+.qaap-user-mcp-row.theia-mod-local .qaap-user-mcp-row-top {
+  align-items: center;
+}
+
+.qaap-user-mcp-row.theia-mod-local .qaap-user-mcp-row-id {
+  flex: 1 1 auto;
+}
+
+.qaap-user-mcp-row-end {
+  flex: 0 0 auto;
+  align-items: center;
+}
+
+/* The source caption ("Local" / "Plugin") in the normal UI font, small and muted like the other captions. */
+.qaap-user-mcp-caption {
+  font-family: var(--theia-ui-font-family, inherit);
+  font-size: var(--q-text-overline, 11px);
+  color: var(--theia-descriptionForeground);
+}
+
+@media (max-width: 480px) {
+  .qaap-user-mcp-row.theia-mod-local .qaap-user-mcp-row-end .theia-button {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 var(--q-space-5, 10px);
   }
 }

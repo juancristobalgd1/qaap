@@ -3,10 +3,16 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { MCP_PLUGIN_ICON_SVGS } from '@theia/qaap-composer/lib/common/qaap-mcp-plugin-icon-assets';
+import { resolveMcpPluginIconAssetKey } from '@theia/qaap-composer/lib/common/qaap-mcp-plugin-icons';
+import { QAAP_RECOMMENDED_MCP_CATALOG, QaapRecommendedMcp } from '../common/qaap-recommended-mcp-catalog';
+
 /**
- * Marks of the Settings → MCP → Recommended cards: our own simple monograms (a coloured shape with the initial),
- * drawn in the vendor's brand colour. They are not the vendors' logos, are bundled here and never fetched, and are
- * built with `createElementNS` from the constants below, so no markup string is ever parsed.
+ * Marks of the Settings → MCP cards and rows. Where the vendor has a bundled brand mark (the composer's MCP plugin
+ * icons, see `qaap-composer/resources/mcp-plugins/README.md`) that mark is shown in its brand colour; every other
+ * server gets our own simple monogram (a coloured shape with the initial). Everything is bundled and never fetched.
+ * Monograms are built with `createElementNS` from the constants below; brand marks come from the bundled constants of
+ * the composer package, so no markup string from a server is ever parsed.
  */
 
 type QaapRecommendedMcpLogoShape = 'circle' | 'square' | 'diamond' | 'hexagon';
@@ -52,9 +58,45 @@ const SHAPE_ATTRIBUTES: Readonly<Record<QaapRecommendedMcpLogoShape, readonly [s
     hexagon: ['polygon', { points: '12,1 21.5,6.5 21.5,17.5 12,23 2.5,17.5 2.5,6.5' }],
 };
 
-/** The decorative mark of one catalog entry (`viewBox 0 0 24 24`); the card's text carries the name. */
-export function createQaapRecommendedMcpLogo(id: string): SVGSVGElement {
-    const spec = LOGOS[id] ?? FALLBACK;
+/** The bundled brand mark (an `<svg>` string) of an MCP server id or slug, when there is one. */
+export function findQaapMcpBrandSvg(id: string): string | undefined {
+    return MCP_PLUGIN_ICON_SVGS[resolveMcpPluginIconAssetKey(id.trim().toLowerCase())];
+}
+
+/**
+ * The icon id of a server: the catalog entry its address or name matches, otherwise its name lower-cased
+ * (so a server added by hand called "linear" or "Slack" still gets the brand mark).
+ */
+export function resolveQaapMcpIconId(server: { readonly name?: string; readonly url?: string }): string {
+    const entry = QAAP_RECOMMENDED_MCP_CATALOG.find(candidate => QaapRecommendedMcp.isInstalled(candidate, [server]));
+    return entry?.id ?? (server.name ?? '').trim().toLowerCase();
+}
+
+/**
+ * The decorative mark of one server (a 36px tile), brand mark when available and monogram otherwise. The text next to
+ * it carries the name; `label` only picks the monogram's initial for servers outside the catalog.
+ */
+export function createQaapMcpMark(id: string, label?: string): HTMLElement {
+    const tile = document.createElement('span');
+    tile.className = 'qaap-user-mcp-mark';
+    tile.setAttribute('aria-hidden', 'true');
+    const brand = findQaapMcpBrandSvg(id);
+    if (brand) {
+        tile.classList.add('theia-mod-branded');
+        // Constant markup bundled with the composer (never server-provided), generated from reviewed single-path SVGs.
+        tile.innerHTML = brand;
+        tile.querySelector('svg')?.classList.add('qaap-user-mcp-mark-svg');
+    } else {
+        tile.append(createQaapRecommendedMcpLogo(id, label));
+    }
+    return tile;
+}
+
+/** The decorative monogram of one catalog entry (`viewBox 0 0 24 24`). */
+export function createQaapRecommendedMcpLogo(id: string, label?: string): SVGSVGElement {
+    const known = LOGOS[id];
+    const initial = label?.trim().charAt(0).toUpperCase();
+    const spec = known ?? (initial ? { ...FALLBACK, letter: initial } : FALLBACK);
     const svg = document.createElementNS(SVG_NS, 'svg');
     svg.setAttribute('viewBox', '0 0 24 24');
     svg.setAttribute('aria-hidden', 'true');

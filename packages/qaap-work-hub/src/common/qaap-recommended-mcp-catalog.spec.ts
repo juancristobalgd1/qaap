@@ -31,8 +31,10 @@ describe('QAAP_RECOMMENDED_MCP_CATALOG', () => {
 
     it('does not offer servers whose address is generated per user or per account', () => {
         const ids = QAAP_RECOMMENDED_MCP_CATALOG.map(entry => entry.id);
-        expect(ids).to.not.include('composio');
         expect(ids).to.not.include('snowflake');
+        // Composio is offered only through its shared Composio Connect address, never a per-session endpoint.
+        expect(byId('composio').url).to.equal('https://connect.composio.dev/mcp');
+        expect(byId('composio').auth).to.equal('oauth');
     });
 
     it('starts each regional entry on its own default address, with unique region ids', () => {

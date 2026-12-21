@@ -8,7 +8,7 @@ import { QAAP_DESKTOP_SETTINGS_DEFAULTS, type QaapDesktopSettingsService } from 
 import type { QaapCodeThemeService } from '@theia/qaap-transcript-overlay/lib/browser/qaap-code-theme-service';
 import { QAAP_COMPOSER_AUTO_CONVERT_LONG_PASTE_PREF, QAAP_COMPOSER_LONG_PASTE_THRESHOLD } from '@theia/qaap-shared-core/lib/common/qaap-composer-paste-attachment';
 import { resolveWorkHubDesktopGeneralRows } from './mobile-work-hub-general-options';
-import { PreferenceService } from '@theia/core/lib/common/preferences';
+import { PreferenceScope, PreferenceService } from '@theia/core/lib/common/preferences';
 import { animationFrame, ConfirmDialog, UnsafeWidgetUtilities, Widget, WidgetManager } from '@theia/core/lib/browser';
 import { ThemeService } from '@theia/core/lib/browser/theming';
 import { PREFERENCE_NAME_DEFAULT_NOTIFICATION_TYPE } from '@theia/ai-core/lib/common/ai-core-preferences';
@@ -54,7 +54,8 @@ import type {
     MobileWorkHubSessionsSidebar,
     MobileWorkHubSettingsSidebarOptions,
 } from './mobile-work-hub-sessions-sidebar';
-import { MobileWorkHubMcpServerSummary } from './mobile-work-hub-mcp-server-summary';
+import { QAAP_MCP_MARKETPLACE_PLUGINS } from '@theia/qaap-composer/lib/common/qaap-mcp-plugin-marketplace-catalog';
+import { resolveMcpMarketplacePlugin } from '@theia/qaap-composer/lib/common/qaap-mcp-plugin-install';
 import { MobileWorkHubRemoteServersSection } from './mobile-work-hub-remote-servers-section';
 import { MobileWorkHubCloudLinkSection, type MobileWorkHubCloudLinkSectionOptions } from './mobile-work-hub-cloud-link-section';
 import { MobileWorkHubLinkedDevicesSection, type MobileWorkHubLinkedDevicesSource } from './mobile-work-hub-linked-devices-section';
@@ -275,7 +276,6 @@ export class MobileWorkHubPreferencesSheet {
     protected profileActivityRenderToken = 0;
     protected embeddedSettingsRenderToken = 0;
     protected embeddedSettingsWidget: Widget | undefined;
-    protected mcpServerSummary: MobileWorkHubMcpServerSummary | undefined;
     protected userMcpSection: MobileWorkHubUserMcpSection | undefined;
     protected envVarsSection: MobileWorkHubEnvVarsSection | undefined;
     protected projectsSection: MobileWorkHubProjectsSection | undefined;
@@ -661,8 +661,6 @@ export class MobileWorkHubPreferencesSheet {
     dispose(): void {
         this.unobserveWidgetHostResize();
         this.auxPanelSubscription.dispose();
-        this.mcpServerSummary?.dispose();
-        this.mcpServerSummary = undefined;
         this.userMcpSection?.dispose();
         this.userMcpSection = undefined;
         this.envVarsSection?.dispose();
@@ -705,26 +703,29 @@ export class MobileWorkHubPreferencesSheet {
     }
 
     /** The servers of the `ai-features.mcp.mcpServers` preference (name and address), so Recommended can mark them installed. */
-    protected localMcpServers(): Array<{ name: string; url?: string }> {
+    protected localMcpServers(): Array<{ name: string; url?: string; label: string; plugin: boolean }> {
         const value = this.preferenceService?.get<Record<string, { serverUrl?: unknown } | undefined>>('ai-features.mcp.mcpServers');
         if (!value || typeof value !== 'object') {
             return [];
         }
         return Object.entries(value).map(([name, server]) => ({
             name,
+            label: resolveMcpMarketplacePlugin(name)?.name ?? name,
+            plugin: !!resolveMcpMarketplacePlugin(name) || QAAP_MCP_MARKETPLACE_PLUGINS.some(plugin => plugin.slug === name),
             ...(typeof server?.serverUrl === 'string' ? { url: server.serverUrl } : {}),
         }));
     }
 
-    protected getMcpServerSummary(): MobileWorkHubMcpServerSummary | undefined {
-        if (!this.mcpServerSummary && this.preferenceService) {
-            this.mcpServerSummary = new MobileWorkHubMcpServerSummary({
-                preferenceService: this.preferenceService,
-                mcpFrontendService: this.mcpFrontendService,
-                findUpstreamCard: slug => this.findUpstreamMcpServerCard(slug),
-            });
+    /** Deletes one server from `ai-features.mcp.mcpServers`, the same write the upstream widget's Delete button does. */
+    protected async removeLocalMcpServer(name: string): Promise<void> {
+        const preferenceService = this.preferenceService;
+        if (!preferenceService) {
+            return;
         }
-        return this.mcpServerSummary;
+        const current = preferenceService.get<Record<string, object>>('ai-features.mcp.mcpServers', {}) ?? {};
+        const next = { ...current };
+        delete next[name];
+        await preferenceService.set('ai-features.mcp.mcpServers', next, PreferenceScope.User);
     }
 
     /** The upstream MCP card of one server in the embedded settings widget, matched by its name. */
@@ -1051,15 +1052,15 @@ export class MobileWorkHubPreferencesSheet {
                 connectFlow: new QaapUserMcpConnectFlow(QaapUserMcpService.shared.client),
                 egress: new QaapTenantEgressClient(),
                 localServers: () => this.localMcpServers(),
+                removeLocalServer: name => this.removeLocalMcpServer(name),
+                onDidChangeLocalServers: listener => this.preferenceService?.onPreferenceChanged(event => {
+                    if (event.preferenceName === 'ai-features.mcp.mcpServers') {
+                        listener();
+                    }
+                }) ?? Disposable.NULL,
             });
             panel.append(this.userMcpSection.node);
             void this.userMcpSection.show();
-            // Same server list as the composer "+" MCP view, above the upstream widget (add/edit/delete).
-            const summary = this.getMcpServerSummary();
-            if (summary) {
-                panel.append(summary.node);
-                void summary.refresh();
-            }
         }
         try {
             const widget = await this.widgetManager.getOrCreateWidget<Widget>(widgetId, {
