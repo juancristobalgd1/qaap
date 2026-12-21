@@ -48,6 +48,7 @@ import '../../src/browser/style/qaap-work-hub-keybindings.css';
 import '../../src/browser/style/qaap-work-hub-automations.css';
 import '../../src/browser/style/qaap-work-hub-issues.css';
 import '../../src/browser/style/qaap-user-mcp.css';
+import '../../src/browser/style/qaap-billing-settings.css';
 import '../../src/browser/style/qaap-env-vars.css';
 import '../../src/browser/style/qaap-default-branch-sync-notice.css';
 import '../../src/browser/style/qaap-default-branch-sync-settings.css';

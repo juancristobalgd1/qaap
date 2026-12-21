@@ -64,6 +64,9 @@ describe('Settings → Cloud & devices section', () => {
         sections(): string[] {
             return this.getVisibleSettingsSections().map(section => section.id);
         }
+        sectionFor(id: string): string {
+            return this.getSettingsSection(id).id;
+        }
         nav(): HTMLElement {
             return this.settingsNav;
         }
@@ -139,6 +142,20 @@ describe('Settings → Cloud & devices section', () => {
             await sheet.probe();
             expect(sheet.sections(), `call site ${site}`).to.include(CLOUD_DEVICES_SECTION_ID);
         }
+    });
+
+    it('lists the Account group first, then App, then Agents, and still opens on General', () => {
+        const sheet = create(true, false);
+        const ids = sheet.sections();
+        expect(ids.slice(0, 2)).to.deep.equal(['profile', 'plan-usage']);
+        expect(ids.indexOf('plan-usage')).to.be.lessThan(ids.indexOf('general'));
+        expect(ids.indexOf('general')).to.be.lessThan(ids.indexOf('agents'));
+        const groups = Array.from(sheet.nav().querySelectorAll('.theia-mobile-work-hub-settings-group-label')).map(node => node.textContent);
+        expect(groups).to.deep.equal(['Account', 'App', 'Agents']);
+        expect(sheet.nav().firstElementChild?.classList.contains('theia-mobile-work-hub-settings-group-label')).to.equal(true);
+        // An unknown section id falls back to General, not to whatever is listed first.
+        expect(sheet.sectionFor('does-not-exist')).to.equal('general');
+        expect(sheet.nav().querySelector('[data-qaap-settings-section="plan-usage"]')?.textContent).to.contain('Billing');
     });
 
     it('reaches the sidebar menu when the probe answers after Settings opened', async () => {

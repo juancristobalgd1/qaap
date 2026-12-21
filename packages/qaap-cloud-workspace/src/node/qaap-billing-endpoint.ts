@@ -15,6 +15,7 @@ import {
     QAAP_BILLING_CANCEL_API_PATH,
     QAAP_BILLING_CHECKOUT_API_PATH,
     QAAP_BILLING_CONFIRM_CHECKOUT_API_PATH,
+    QAAP_BILLING_DETAILS_API_PATH,
     QAAP_BILLING_DEV_ACTIVATE_API_PATH,
     QAAP_BILLING_WEBHOOK_API_PATH,
 } from '../common/qaap-cloud-api-types';
@@ -31,12 +32,16 @@ import {
     airwallexSubscriptionIdFromEvent,
     cancelAirwallexSubscription,
     createAirwallexSubscriptionCheckout,
+    fetchAirwallexCardSummary,
     fetchAirwallexCheckout,
+    fetchAirwallexInvoices,
     fetchAirwallexSubscription,
     isAirwallexBillingConfigured,
     isBillingDevActivateEnabled,
     resolveBillingPublicOrigin,
     verifyAirwallexWebhook,
+    type QaapAirwallexCardSummary,
+    type QaapAirwallexInvoiceSummary,
     type QaapAirwallexSubscriptionState,
     type QaapAirwallexWebhookEvent,
 } from './qaap-airwallex-billing';
@@ -77,6 +82,7 @@ export class QaapBillingEndpoint implements BackendApplicationContribution {
         QaapExpressRouteOrder.moveLastRouteFirst(app, 'qaap-billing-webhook');
         app.use(json());
         app.get(QAAP_BILLING_API_PATH, QaapAsyncRoute.wrap('qaap-billing', (req, res) => this.handleGet(req, res)));
+        app.get(QAAP_BILLING_DETAILS_API_PATH, QaapAsyncRoute.wrap('qaap-billing', (req, res) => this.handleDetails(req, res)));
         app.post(QAAP_BILLING_CHECKOUT_API_PATH, QaapAsyncRoute.wrap('qaap-billing', (req, res) => this.handleCheckout(req, res)));
         app.post(QAAP_BILLING_CONFIRM_CHECKOUT_API_PATH, QaapAsyncRoute.wrap('qaap-billing', (req, res) => this.handleConfirmCheckout(req, res)));
         app.post(QAAP_BILLING_CANCEL_API_PATH, QaapAsyncRoute.wrap('qaap-billing', (req, res) => this.handleCancel(req, res)));
@@ -106,6 +112,50 @@ export class QaapBillingEndpoint implements BackendApplicationContribution {
         }
         const account = await this.store.getOrCreateAccount(login);
         res.json(this.billingSnapshot(login, account));
+    }
+
+    /**
+     * Renewal date, card on file and invoices for the signed-in user. Every id sent to Airwallex comes from the
+     * user's own stored account, never from the request. Each part is read on its own: one the provider refuses
+     * (for example an API key without the permission) is left out instead of failing the whole response.
+     */
+    protected async handleDetails(req: Request, res: Response): Promise<void> {
+        const login = this.requireLogin(req, res);
+        if (!login) {
+            return;
+        }
+        const account = await this.store.getOrCreateAccount(login);
+        const details: { renewsAt?: string; paymentMethod?: QaapAirwallexCardSummary; invoices?: QaapAirwallexInvoiceSummary[] } = {};
+        if (isAirwallexBillingConfigured()) {
+            const [subscription, card, invoices] = await Promise.all([
+                account.subscriptionId ? this.readOptional('subscription', () => fetchAirwallexSubscription(account.subscriptionId!)) : undefined,
+                account.customerId ? this.readOptional('payment method', () => fetchAirwallexCardSummary(account.customerId!)) : undefined,
+                account.subscriptionId || account.customerId
+                    ? this.readOptional('invoices', () => fetchAirwallexInvoices({ subscriptionId: account.subscriptionId, customerId: account.customerId }))
+                    : undefined,
+            ]);
+            const periodEnd = subscription?.currentPeriodEnd ? Date.parse(subscription.currentPeriodEnd.replace(/([+-]\d{2})(\d{2})$/, '$1:$2')) : NaN;
+            if (Number.isFinite(periodEnd)) {
+                details.renewsAt = new Date(periodEnd).toISOString();
+            }
+            if (card) {
+                details.paymentMethod = card;
+            }
+            if (invoices) {
+                details.invoices = invoices;
+            }
+        }
+        res.json(details);
+    }
+
+    /** Runs a read-only provider call; a failure is logged (message only) and answered with `undefined`. */
+    protected async readOptional<T>(what: string, read: () => Promise<T>): Promise<T | undefined> {
+        try {
+            return await read();
+        } catch (error) {
+            console.warn(`[qaap-billing] could not read ${what}: ${error instanceof Error ? error.message : 'failed'}`);
+            return undefined;
+        }
     }
 
     protected async handleCheckout(req: Request, res: Response): Promise<void> {
