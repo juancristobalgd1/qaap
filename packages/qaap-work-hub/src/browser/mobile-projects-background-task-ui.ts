@@ -6,7 +6,7 @@ import type { QaapAgentEffortLevel } from '@theia/qaap-shared-core/lib/common/qa
 // *****************************************************************************
 
 import { nls } from '@theia/core/lib/common/nls';
-import { QAAP_HANDOFF_START_MESSAGE_MAX_CHARS } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
+import { QAAP_HANDOFF_SEND_TO_DEVICE_MAX_BODY_BYTES, qaapHandoffSendToDeviceBodyBytes } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
 import type { QaapProjectChatSessionCreated } from '@theia/qaap-transcript/lib/browser/qaap-transcript-host-contracts';
 import { MessageService } from '@theia/core/lib/common/message-service';
 import { AIChatInputWidget } from '@theia/ai-chat-ui/lib/browser/chat-input-widget';
@@ -671,10 +671,11 @@ export class MobileProjectsBackgroundTaskUi {
         const userMcpServerIds = QaapUserMcpAttachmentStore.shared.idsFor(QaapUserMcpAttachmentStore.projectScope(project.id));
         // Uploaded attachments of the first message go by id; their paths never enter the prompt text.
         const attachments = composerAttachmentBodyRefs(options.variables);
-        if (options.runOnDeviceId && outbound.length > QAAP_HANDOFF_START_MESSAGE_MAX_CHARS) {
+        // The limit is the UTF-8 size of the whole request body (the backend's JSON parser stops at 100 KB), not characters.
+        if (options.runOnDeviceId && qaapHandoffSendToDeviceBodyBytes(options.runOnDeviceId, outbound) > QAAP_HANDOFF_SEND_TO_DEVICE_MAX_BODY_BYTES) {
             throw new Error(nls.localize('qaap/handoff/device/messageTooLong',
-                'This message is too long to start on your computer ({0} characters; at most {1}). Shorten it or run the task here.',
-                String(outbound.length), String(QAAP_HANDOFF_START_MESSAGE_MAX_CHARS)));
+                'This message is too long to start on your computer ({0} bytes; at most {1}). Shorten it or run the task here.',
+                String(qaapHandoffSendToDeviceBodyBytes(options.runOnDeviceId, outbound)), String(QAAP_HANDOFF_SEND_TO_DEVICE_MAX_BODY_BYTES)));
         }
         if (options.runOnDeviceId && options.untilDone) {
             throw new Error(nls.localize('qaap/handoff/device/untilDoneNotOnComputer',

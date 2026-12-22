@@ -11,7 +11,6 @@ const disableImportJSDOM = enableJSDOM();
 
 import { expect } from 'chai';
 import { writeStoredAgentModel } from '@theia/qaap-shared-core/lib/common/qaap-agent-model-selection';
-import { QAAP_HANDOFF_START_MESSAGE_MAX_CHARS } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
 import { QaapUserMcpAttachmentStore } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-attachment-store';
 import { MobileProjectsBackgroundTaskUi } from './mobile-projects-background-task-ui';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
@@ -430,8 +429,9 @@ describe('MobileProjectsBackgroundTaskUi', () => {
             expect(shown).to.include('That computer is not online right now.');
         });
 
-        it('refuses a message longer than the protocol maximum before anything is created', async () => {
-            const { error, requests, starts } = await createForDevice({ draft: 'x'.repeat(QAAP_HANDOFF_START_MESSAGE_MAX_CHARS + 1) });
+        it('refuses a message whose UTF-8 request body is over the protocol maximum before anything is created', async () => {
+            // 31,000 CJK characters are 93,000 bytes: fewer characters than the old limit, but over the byte limit.
+            const { error, requests, starts } = await createForDevice({ draft: '中'.repeat(31_000) });
             expect(error?.message).to.contain('too long to start on your computer');
             expect(requests).to.deep.equal([]);
             expect(starts).to.deep.equal([]);

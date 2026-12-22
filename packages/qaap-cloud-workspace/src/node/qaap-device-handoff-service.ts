@@ -124,7 +124,10 @@ export class QaapDeviceHandoffService {
             for (let index = 0; index < pulled.length; index++) {
                 try {
                     await this.acknowledge(pulled[index].request, { ok: true });
-                    this.client.finalizeArrival(pulled[index].pulled.conversationId);
+                    // A new task keeps its arrival marker until its first turn is posted (see startFirstTurn).
+                    if (!pulled[index].request.firstTurn) {
+                        this.client.finalizeArrival(pulled[index].pulled.conversationId);
+                    }
                 } catch (error) {
                     this.log(`acknowledging ${pulled[index].request.conversationId} failed (${error instanceof Error ? error.message : String(error)}); rolling back`);
                     await this.rollBackAfterAckFailure(family, pulled, returned, index, error);
@@ -140,7 +143,7 @@ export class QaapDeviceHandoffService {
             const members = family.map(request => this.store.get(request.conversationId)).filter((member): member is NonNullable<typeof member> => !!member);
             for (const request of QaapHandoffFamilyContinuation.helpersFirst(family, id => this.store.get(id)?.parentConversationId)) {
                 if (request.firstTurn) {
-                    this.startFirstTurn(request, pulled);
+                    this.startFirstTurn(request.conversationId);
                 } else if (request.continuation) {
                     try {
                         this.store.postUserMessage(request.conversationId, QaapHandoffFamilyContinuation.messageFor(
@@ -158,23 +161,34 @@ export class QaapDeviceHandoffService {
     }
 
     /**
-     * A new task started on another device: its own first message runs as the first turn, posted once (it was taken off the
-     * pulled copy). The turn uses the conversation's stored model, agent, effort and approval settings, the same ones the
-     * phone chose and the cloud holds, so nothing becomes more permissive here. A failed start puts the message back.
+     * A new task started on another device: its own first message runs as the first turn, posted once. The message is taken
+     * off the copy and the arrival marker cleared in the same write that the turn is posted in, so a restart finds either
+     * the marker (and starts the turn again, not yet posted) or the posted turn, never both. The turn uses the conversation's
+     * stored model, agent, effort and approval settings, the same ones the phone chose and the cloud holds, so nothing
+     * becomes more permissive here. A failed start keeps the message in the conversation as an unanswered message the user
+     * can resend, and the conversation is writable.
      */
-    protected startFirstTurn(request: QaapHandoffDeviceRequest, pulled: ReadonlyArray<{ readonly request: QaapHandoffDeviceRequest; readonly pulled: QaapPulledConversation }>): void {
-        const message = pulled.find(entry => entry.request.requestId === request.requestId)?.pulled.firstMessage;
-        if (message === undefined) {
-            this.log(`could not start ${request.conversationId}: the cloud sent no first message`);
+    protected startFirstTurn(conversationId: string): void {
+        const conv = this.store.get(conversationId);
+        const marker = conv?.handoff?.arriving?.firstTurn;
+        const first = marker ? conv?.messages.find(message => message.id === marker.messageId) : undefined;
+        if (!conv || !first || typeof first.content !== 'string') {
+            this.log(`could not start ${conversationId}: the cloud sent no first message`);
+            this.client.finalizeArrival(conversationId);
             return;
         }
+        const content = first.content;
+        this.store.updateHandoffConversation(conversationId, current => {
+            const { arriving: _arriving, ...handoff } = current.handoff!;
+            return { ...current, messages: current.messages.filter(message => message.id !== first.id), handoff };
+        });
         try {
-            this.store.postUserMessage(request.conversationId, message);
-            this.log(`started ${request.conversationId} with its first message`);
+            this.store.postUserMessage(conversationId, content);
+            this.log(`started ${conversationId} with its first message`);
         } catch (error) {
-            this.log(`could not start ${request.conversationId}: ${error instanceof Error ? error.message : String(error)}`);
-            this.store.updateHandoffConversation(request.conversationId, conv => ({
-                ...conv, messages: [...conv.messages, { id: randomUUID(), role: 'user', content: message, createdAt: Date.now() }],
+            this.log(`could not start ${conversationId}: ${error instanceof Error ? error.message : String(error)}`);
+            this.store.updateHandoffConversation(conversationId, current => ({
+                ...current, messages: [...current.messages, { id: randomUUID(), role: 'user', content, createdAt: Date.now() }],
             }));
         }
     }
@@ -293,8 +307,14 @@ export class QaapDeviceHandoffService {
             try {
                 const lease = await this.client.lease(conv.id);
                 if (lease.state === 'local' && lease.epoch === conv.handoff!.epoch) {
-                    this.client.finalizeArrival(conv.id);
-                    this.log(`finished an arrival the cloud had confirmed: ${conv.id}`);
+                    if (arriving.firstTurn) {
+                        // The cloud confirmed a new task whose turn never started: the turn starts now, once.
+                        this.startFirstTurn(conv.id);
+                        this.log(`started an arrival the cloud had confirmed: ${conv.id}`);
+                    } else {
+                        this.client.finalizeArrival(conv.id);
+                        this.log(`finished an arrival the cloud had confirmed: ${conv.id}`);
+                    }
                     continue;
                 }
             } catch (error) {

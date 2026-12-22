@@ -767,6 +767,19 @@ describe('QaapCloudHandoffService', () => {
             });
         });
 
+        it('keeps "Accept tasks from my other devices" when reading and writing it, so a switched-off value stays off', async () => {
+            const service = await ready(new TestHandoffService({ linked: { login: 'octo', deviceName: 'Mac' } }));
+            await withFetch(() => new Response(JSON.stringify({ enabled: true, acceptRemoteTasks: false }), { status: 200 }), async calls => {
+                expect(await service.getAutoSettings()).to.deep.equal({ enabled: true, acceptRemoteTasks: false });
+                expect(await service.setAcceptRemoteTasks(false)).to.deep.equal({ enabled: true, acceptRemoteTasks: false });
+                expect(calls[1].init?.method).to.equal('PUT');
+                expect(calls[1].init?.body).to.equal('{"acceptRemoteTasks":false}');
+            });
+            await withFetch(() => new Response(JSON.stringify({ enabled: false }), { status: 200 }), async () => {
+                expect(await service.getAutoSettings()).to.deep.equal({ enabled: false });
+            });
+        });
+
         it('raises a request error when the backend refuses or is unreachable', async () => {
             const service = await ready(new TestHandoffService({ linked: { login: 'octo', deviceName: 'Mac' } }));
             await withFetch(() => new Response(JSON.stringify({ error: 'Forbidden' }), { status: 403 }), async () => {

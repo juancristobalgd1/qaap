@@ -300,8 +300,12 @@ export class MobileWorkHubGitSection implements Disposable {
     }
 
     protected async changeRetention(select: HTMLSelectElement): Promise<void> {
-        const days = Number(select.value) as QaapGitWorktreeRetentionDays;
-        const message = await this.save({ worktreeRetentionDays: days }, this.preferences);
+        const days = Number(select.value);
+        // The server default (QAAP_WORKTREE_GC_DAYS, possibly not a standard option) is the unset preference: clear it, so the
+        // server keeps the value it chooses and never receives a number it would refuse.
+        const serverDefault = this.capabilities?.worktreeRetentionDays;
+        const patch = days === serverDefault ? null : days as QaapGitWorktreeRetentionDays;
+        const message = await this.save({ worktreeRetentionDays: patch }, this.preferences);
         this.setStatus(message);
     }
 

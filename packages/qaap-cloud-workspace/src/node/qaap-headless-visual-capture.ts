@@ -50,7 +50,9 @@ import {
     materializeQaapPreviewLaunchPlan,
     parseQaapPreviewLaunchConfigJson,
 } from '@theia/qaap-shared-core/lib/common/qaap-preview-launch-plan';
+import { isQaapConversationHandoffWritableHere } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
 import { conversationNeedsVisualVerificationEvidence, type QaapAgentConversation } from '../common/qaap-agent-conversation';
+import { resolveQaapHandoffSide } from './qaap-handoff-conversation-guard';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { QaapBrowserDriverRegistry } from './qaap-browser-driver';
 import { QaapPreviewSupervisor } from './qaap-preview-supervisor';
@@ -913,7 +915,8 @@ export class QaapHeadlessVisualCaptureService {
 
     protected async captureConversation(conversationId: string): Promise<void> {
         const conv = this.store.get(conversationId);
-        if (!conv || !conversationNeedsVisualVerificationEvidence(conv)) {
+        // A task that lives on the other side (it moved) is not captured here: its evidence is written where it lives.
+        if (!conv || !isQaapConversationHandoffWritableHere(conv.handoff, resolveQaapHandoffSide()) || !conversationNeedsVisualVerificationEvidence(conv)) {
             return;
         }
         const target = [...conv.messages].reverse().find(message => message.role === 'agent');

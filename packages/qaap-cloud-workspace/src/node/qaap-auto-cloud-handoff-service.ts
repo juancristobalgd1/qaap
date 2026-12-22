@@ -331,11 +331,6 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
         return saved;
     }
 
-    /** Whether this computer takes the tasks the user starts on another device (see {@link QaapAutoHandoffSettings}). */
-    acceptsRemoteTasks(): boolean {
-        return this.settingsStore.get().acceptRemoteTasks !== false;
-    }
-
     protected isEnabled(): boolean {
         return this.isServed() && this.getSettings().enabled;
     }

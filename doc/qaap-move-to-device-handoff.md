@@ -40,7 +40,7 @@ A new chat on the web / phone can run on one of the user's linked computers, not
 
 Protocol (`qaap-cloud-handoff-transfer-protocol.ts`), all optional so older peers keep working:
 
-- `QaapHandoffSendToDeviceRequest.start?: { message }`: the first message of the new task (at most `QAAP_HANDOFF_START_MESSAGE_MAX_CHARS` = 64,000 characters, the composed outbound text with its context). The send-to-device body (control plane and tenant) is read with a `QAAP_HANDOFF_SEND_TO_DEVICE_MAX_BODY_BYTES` = 512 KiB limit, which covers every character escaped in JSON. A longer message is refused on the phone before anything is created, and by the tenant with `bad_request`.
+- `QaapHandoffSendToDeviceRequest.start?: { message }`: the first message of the new task, with the composed outbound text and its context. The whole send-to-device JSON body (`deviceId` included) is at most `QAAP_HANDOFF_SEND_TO_DEVICE_MAX_BODY_BYTES` = 90,000 UTF-8 bytes, under the 100 KB global JSON parser of the backends. Checked on the phone before anything is created (`qaapHandoffSendToDeviceBodyBytes`), and by the tenant with `bad_request`. A longer message is refused on the phone with a clear message.
 - `QaapHandoffDeviceRequest.firstTurn?` and `QaapHandoffPendingDevice.firstTurn?`: the desktop runs the conversation's own first message. An older desktop ignores the flag and just continues.
 - `QaapHandoffPendingDevice.deviceFailure.reason` may be `'declined'`.
 

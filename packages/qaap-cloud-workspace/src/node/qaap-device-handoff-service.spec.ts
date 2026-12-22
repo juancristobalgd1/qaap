@@ -68,6 +68,7 @@ describe('Move to a device: the desktop side (pull, families, rollback)', functi
     let failImportFor: string | undefined;
     let failExportFor: string | undefined;
     let failAckFor: string | undefined;
+    let lostAckFor: string | undefined;
     let beforeAck: (() => void) | undefined;
     let cloudClock: number;
     let transferred: string[];
@@ -97,6 +98,7 @@ describe('Move to a device: the desktop side (pull, families, rollback)', functi
         failImportFor = undefined;
         failExportFor = undefined;
         failAckFor = undefined;
+        lostAckFor = undefined;
         beforeAck = undefined;
         cloudClock = Date.now();
         const cloudRaw = new QaapHandoffConversationService() as unknown as Record<string, unknown>;
@@ -144,6 +146,11 @@ describe('Move to a device: the desktop side (pull, families, rollback)', functi
                     return reply(200, cloud.claimDeviceRequest(ALICE, match[1], json(), DEVICE));
                 }
                 beforeAck?.();
+                if (lostAckFor === match[1] && json().ok === true) {
+                    // The cloud took the acknowledgement, but its answer never reached the desktop.
+                    cloud.deviceAck(ALICE, match[1], json(), DEVICE);
+                    throw new QaapHandoffError('cloud_unreachable', 'the answer was lost');
+                }
                 if (failAckFor === match[1] && json().ok === true) {
                     throw new QaapHandoffError('cloud_unreachable', 'the cloud did not answer');
                 }
@@ -436,6 +443,64 @@ describe('Move to a device: the desktop side (pull, families, rollback)', functi
             await client.pullFromCloud(recentReq);
             await device.discardStaleArrivals(Date.now());
             expect(localStore.get('recent')).to.not.equal(undefined);
+        });
+
+        it('keeps a first message on this computer until its turn starts: a restart after the cloud confirmed starts it once', async () => {
+            cloudBorn('root', { messages: [] });
+            const { requests: [req] } = await cloud.sendToDevice(ALICE, 'root', { deviceId: DEVICE, start: { message: 'Build the login page' } });
+            await client.pullFromCloud(req);
+            // The message stays in the copy, marked with the arrival (persisted), so a restart still finds it.
+            expect(localStore.get('root')!.messages.filter(message => message.content === 'Build the login page')).to.have.length(1);
+            expect(localStore.get('root')!.handoff!.arriving).to.include({ requestId: req.requestId });
+            expect(localStore.get('root')!.handoff!.arriving!.firstTurn).to.not.equal(undefined);
+            await client.acknowledgeDeviceRequest(req, { ok: true });
+            // The app stops here: the cloud confirmed, the turn never started. The restart starts it once.
+            await device.discardStaleArrivals(Date.now() + 11 * 60_000);
+            expect(localStore.posted.map(post => post.content)).to.deep.equal(['Build the login page']);
+            expect(localStore.get('root')!.messages.some(message => message.content === 'Build the login page')).to.equal(false);
+            expect(localStore.get('root')!.handoff).to.not.have.property('arriving');
+            await device.discardStaleArrivals(Date.now() + 22 * 60_000);
+            expect(localStore.posted).to.have.length(1);
+        });
+
+        it('keeps the first message when the cloud has not confirmed the arrival: it is discarded here and the cloud still holds it', async () => {
+            cloudBorn('root', { messages: [] });
+            const { requests: [req] } = await cloud.sendToDevice(ALICE, 'root', { deviceId: DEVICE, start: { message: 'Build the login page' } });
+            await client.pullFromCloud(req);
+            cloudClock += QAAP_HANDOFF_DEVICE_REQUEST_TTL_MS + 1;
+            cloud.sweepPendingDevices(cloudClock);
+            await device.discardStaleArrivals(Date.now() + 11 * 60_000);
+            expect(localStore.get('root')).to.equal(undefined);
+            expect(localStore.posted).to.deep.equal([]);
+            expect(cloudStore.get('root')!.messages.filter(message => message.content === 'Build the login page')).to.have.length(1);
+        });
+
+        it('a lost answer to the acknowledgement sends the arrival back with its first message, so the cloud keeps it', async () => {
+            cloudBorn('root', { messages: [] });
+            const { requests } = await cloud.sendToDevice(ALICE, 'root', { deviceId: DEVICE, start: { message: 'Build the login page' } });
+            // Record what the desktop holds at the moment it sends the arrival back: the message must still be in it.
+            const sentBack: string[][] = [];
+            const moveToCloud = client.moveToCloud.bind(client);
+            client.moveToCloud = async (conversationId, options) => {
+                sentBack.push((localStore.get(conversationId)?.messages ?? []).map(message => message.content));
+                return moveToCloud(conversationId, options);
+            };
+            lostAckFor = 'root';
+            await device.handleRequests([...requests]);
+            lostAckFor = undefined;
+            expect(sentBack).to.have.length.greaterThan(0);
+            expect(sentBack.every(messages => messages.includes('Build the login page'))).to.equal(true);
+            expect(cloudStore.get('root')!.messages.filter(message => message.content === 'Build the login page')).to.have.length(1);
+        });
+
+        it('a first message whose turn cannot start stays in the conversation as an unanswered message, once', async () => {
+            cloudBorn('root', { messages: [] });
+            const { requests } = await cloud.sendToDevice(ALICE, 'root', { deviceId: DEVICE, start: { message: 'Build the login page' } });
+            localStore.postUserMessage = () => { throw new Error('the store refused the turn'); };
+            await device.handleRequests([...requests]);
+            const local = localStore.get('root')!;
+            expect(local.messages.filter(message => message.content === 'Build the login page')).to.have.length(1);
+            expect(local.handoff).to.not.have.property('arriving');
         });
 
         it('never discards a pulled copy somebody already wrote to or that is running', async () => {

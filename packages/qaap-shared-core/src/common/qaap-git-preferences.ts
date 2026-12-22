@@ -10,6 +10,8 @@
  * The server validates every update with {@link parseQaapGitPreferencesUpdate}; the browser shows what it returns.
  */
 
+import { nls } from '@theia/core/lib/common/nls';
+
 export const QAAP_GIT_PREFERENCES_API_PATH = '/qaap/api/git-preferences';
 
 /** `auto`: ready for review, a draft only while verification is red. `draft`: always a draft (red stays a draft). */
@@ -75,25 +77,25 @@ type FieldResult = { readonly value: string } | { readonly error: string };
 
 function parseAuthorName(value: unknown): FieldResult {
     if (typeof value !== 'string') {
-        return { error: 'The author name must be text.' };
+        return { error: nls.localize('theia/qaap/gitPreferences/authorNameText', 'The author name must be text.') };
     }
     const name = value.trim();
     if (!name || name.length > QAAP_GIT_COMMIT_AUTHOR_NAME_MAX_LENGTH) {
-        return { error: `The author name must be 1 to ${QAAP_GIT_COMMIT_AUTHOR_NAME_MAX_LENGTH} characters.` };
+        return { error: nls.localize('theia/qaap/gitPreferences/authorNameLength', 'The author name must be 1 to {0} characters.', String(QAAP_GIT_COMMIT_AUTHOR_NAME_MAX_LENGTH)) };
     }
     if (CONTROL_CHARACTERS.test(name) || FORBIDDEN_NAME_CHARACTERS.test(name)) {
-        return { error: 'The author name cannot contain line breaks, control characters, < or >.' };
+        return { error: nls.localize('theia/qaap/gitPreferences/authorNameCharacters', 'The author name cannot contain line breaks, control characters, < or >.') };
     }
     return { value: name };
 }
 
 function parseAuthorEmail(value: unknown): FieldResult {
     if (typeof value !== 'string') {
-        return { error: 'The author email must be text.' };
+        return { error: nls.localize('theia/qaap/gitPreferences/authorEmailText', 'The author email must be text.') };
     }
     const email = value.trim();
     if (!email || email.length > QAAP_GIT_COMMIT_AUTHOR_EMAIL_MAX_LENGTH || CONTROL_CHARACTERS.test(email) || !EMAIL_PATTERN.test(email)) {
-        return { error: `Enter a valid author email (up to ${QAAP_GIT_COMMIT_AUTHOR_EMAIL_MAX_LENGTH} characters).` };
+        return { error: nls.localize('theia/qaap/gitPreferences/authorEmailInvalid', 'Enter a valid author email (up to {0} characters).', String(QAAP_GIT_COMMIT_AUTHOR_EMAIL_MAX_LENGTH)) };
     }
     return { value: email };
 }
@@ -104,29 +106,29 @@ function parseAuthorEmail(value: unknown): FieldResult {
  */
 export function parseQaapGitPreferencesUpdate(body: unknown): QaapGitPreferencesParseResult {
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
-        return { ok: false, error: 'The body must be a JSON object.' };
+        return { ok: false, error: nls.localize('theia/qaap/gitPreferences/bodyObject', 'The body must be a JSON object.') };
     }
     const raw = body as Record<string, unknown>;
     if (Object.keys(raw).some(key => !(QAAP_GIT_PREFERENCE_FIELDS as readonly string[]).includes(key))) {
-        return { ok: false, error: 'Unknown Git preference.' };
+        return { ok: false, error: nls.localize('theia/qaap/gitPreferences/unknownField', 'Unknown Git preference.') };
     }
     const patch: Record<string, unknown> = {};
     if (raw.pullRequestMode !== undefined) {
         if (raw.pullRequestMode !== null && raw.pullRequestMode !== 'auto' && raw.pullRequestMode !== 'draft') {
-            return { ok: false, error: '"pullRequestMode" must be "auto" or "draft".' };
+            return { ok: false, error: nls.localize('theia/qaap/gitPreferences/pullRequestMode', '"pullRequestMode" must be "auto" or "draft".') };
         }
         patch.pullRequestMode = raw.pullRequestMode;
     }
     if (raw.autofixByDefault !== undefined) {
         if (raw.autofixByDefault !== null && typeof raw.autofixByDefault !== 'boolean') {
-            return { ok: false, error: '"autofixByDefault" must be true or false.' };
+            return { ok: false, error: nls.localize('theia/qaap/gitPreferences/autofixByDefault', '"autofixByDefault" must be true or false.') };
         }
         patch.autofixByDefault = raw.autofixByDefault;
     }
     if (raw.worktreeRetentionDays !== undefined) {
         if (raw.worktreeRetentionDays !== null
             && !(QAAP_GIT_WORKTREE_RETENTION_VALUES as readonly unknown[]).includes(raw.worktreeRetentionDays)) {
-            return { ok: false, error: '"worktreeRetentionDays" must be 7, 14, 30 or 0 (never).' };
+            return { ok: false, error: nls.localize('theia/qaap/gitPreferences/worktreeRetentionDays', '"worktreeRetentionDays" must be 7, 14, 30 or 0 (never).') };
         }
         patch.worktreeRetentionDays = raw.worktreeRetentionDays;
     }
@@ -135,7 +137,7 @@ export function parseQaapGitPreferencesUpdate(body: unknown): QaapGitPreferences
         const bothCleared = raw.commitAuthorName === null && raw.commitAuthorEmail === null;
         const bothSet = typeof raw.commitAuthorName === 'string' && typeof raw.commitAuthorEmail === 'string';
         if (!bothPresent || !(bothCleared || bothSet)) {
-            return { ok: false, error: 'Enter both an author name and an email, or clear both.' };
+            return { ok: false, error: nls.localize('theia/qaap/gitPreferences/authorPair', 'Enter both an author name and an email, or clear both.') };
         }
         if (bothCleared) {
             patch.commitAuthorName = null;

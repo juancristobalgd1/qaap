@@ -48,7 +48,7 @@ const DEVICE_HEADER = 'x-qaap-handoff-device-id';
 
 /** Imports and exports running at once per login (each holds up to ~116 MB in memory). */
 const MAX_CONCURRENT_TRANSFERS = 2;
-/** The "Run in <computer>" body: a device id plus a first message of at most QAAP_HANDOFF_START_MESSAGE_MAX_CHARS. */
+/** The "Run in <computer>" body: a device id plus a first message; the whole JSON body is at most QAAP_HANDOFF_SEND_TO_DEVICE_MAX_BODY_BYTES. */
 const SEND_TO_DEVICE_BODY_BYTES = QAAP_HANDOFF_SEND_TO_DEVICE_MAX_BODY_BYTES;
 
 /**

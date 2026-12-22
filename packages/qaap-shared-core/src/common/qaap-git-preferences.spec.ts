@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import { nls } from '@theia/core/lib/common/nls';
 import {
     applyQaapGitPreferencesPatch,
     isQaapGitDraftPullRequest,
@@ -20,6 +21,27 @@ describe('Git preferences contract', () => {
             const result = parseQaapGitPreferencesUpdate(body);
             return result.ok ? undefined : result.error;
         };
+
+        it('localizes every validation message through nls.localize', () => {
+            const keys: string[] = [];
+            const localize = nls.localize;
+            (nls as unknown as { localize: typeof nls.localize }).localize = (key, defaultValue, ...args) => {
+                keys.push(key);
+                return localize(key, defaultValue, ...args);
+            };
+            try {
+                errorOf([]);
+                errorOf({ unknownField: 1 });
+                errorOf({ pullRequestMode: 'x' });
+                errorOf({ commitAuthorName: 'Ada' });
+                errorOf({ commitAuthorName: 'Ada', commitAuthorEmail: 'not-an-email' });
+                errorOf({ commitAuthorName: '<Ada>', commitAuthorEmail: 'ada@example.com' });
+            } finally {
+                (nls as unknown as { localize: typeof nls.localize }).localize = localize;
+            }
+            expect(keys).to.have.length(6);
+            expect(keys.every(key => key.startsWith('theia/qaap/gitPreferences/'))).to.equal(true);
+        });
 
         it('accepts an empty patch and every valid field', () => {
             expect(parseQaapGitPreferencesUpdate({})).to.deep.equal({ ok: true, patch: {} });

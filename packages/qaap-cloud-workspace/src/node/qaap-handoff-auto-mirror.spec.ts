@@ -170,6 +170,21 @@ describe('Automatic cloud handoff: mirror, heartbeat, activate and sweep (cloud 
         });
     });
 
+    describe('mirror of a task moved to the computer from the phone', () => {
+        it('keeps movedToDevice through a mirror, so the phone keeps showing the task it started on the computer', async () => {
+            await mirror('conv-moved', 0, 'mirror-m001');
+            // The desktop acknowledged the move: the cloud copy holds the marker, its mirror fields gone (see deviceAck).
+            store.updateHandoffConversation('conv-moved', conv => ({
+                ...conv, handoff: { state: 'local', epoch: 1, sweptAt: T0, lastSyncAt: T0, returnedAt: T0, movedToDevice: { deviceId: 'dev-1', at: T0 } },
+            }));
+            await mirror('conv-moved', 1, 'mirror-m002');
+            const handoff = store.get('conv-moved')!.handoff!;
+            expect(handoff.movedToDevice).to.deep.equal({ deviceId: 'dev-1', at: T0 });
+            expect(isQaapHandoffMirror(handoff)).to.equal(true);
+            expect(handoff.mirrorAt).to.be.a('number');
+        });
+    });
+
     describe('mirror racing a heartbeat', () => {
         it('keeps a disarm or heartbeat that landed while the mirror was being stored, and aborts if the lease moved', async () => {
             await mirror();
@@ -425,6 +440,20 @@ describe('Automatic cloud handoff: mirror, heartbeat, activate and sweep (cloud 
     });
 
     describe('stale mirrors', () => {
+        it('keeps a stale mirror of a task moved to the computer: the record stays and only its mirror fields go', async () => {
+            const day = 24 * 60 * 60 * 1000;
+            await mirror('conv-moved', 0, 'mirror-m001');
+            store.updateHandoffConversation('conv-moved', conv => ({ ...conv, handoff: { ...conv.handoff!, movedToDevice: { deviceId: 'dev-1', at: T0 } } }));
+            clock = T0 + 8 * day;
+            expect(await service.sweepStaleMirrors(clock)).to.deep.equal([]);
+            const kept = store.get('conv-moved');
+            expect(kept).to.not.equal(undefined);
+            expect(kept!.handoff!.movedToDevice).to.deep.equal({ deviceId: 'dev-1', at: T0 });
+            expect(kept!.handoff!.mirrorAt).to.equal(undefined);
+            expect(kept!.handoff!.mirrorSha).to.equal(undefined);
+            expect(isQaapHandoffMirror(kept!.handoff)).to.equal(false);
+        });
+
         it('drops unarmed mirrors with no heartbeat or snapshot for 7 days, and never an armed or fresh one', async () => {
             const day = 24 * 60 * 60 * 1000;
             await mirror('conv-old', 0, 'mirror-o001');
@@ -557,6 +586,14 @@ describe('Mirror conversations in the real store', () => {
             sseBatcher: { enqueue: (event: QaapAgentConversationEvent) => events.push(event) },
             flushPersist: () => undefined,
         });
+    });
+
+    it('shows a mirror that carries movedToDevice (a task moved to the computer from the phone) and hides a mirror without it', () => {
+        store.upsertHandoffConversation(conversation('moved', '/repo', { state: 'local', epoch: 2, movedToDevice: { deviceId: 'dev-1', at: 4 }, mirrorAt: 5, mirrorSha: 'a'.repeat(40) }));
+        store.upsertHandoffConversation(conversation('hidden', '/repo', { state: 'local', epoch: 0, mirrorAt: 5, mirrorSha: 'b'.repeat(40) }));
+        expect(store.list('/repo').map(summary => summary.id)).to.deep.equal(['moved']);
+        expect(store.list(undefined).map(summary => summary.id)).to.deep.equal(['moved']);
+        expect(store.listAllGroupedByCwd().flatMap(group => group.conversations.map(summary => summary.id))).to.deep.equal(['moved']);
     });
 
     it('hides a mirror from the lists and from events until it is promoted, then announces it as new', () => {

@@ -11,7 +11,8 @@ import { isQaapCloudHandoffEnabled } from '@theia/qaap-adapters/lib/common/qaap-
 import { randomUUID } from 'crypto';
 import {
     isQaapHandoffMirror,
-    QAAP_HANDOFF_START_MESSAGE_MAX_CHARS,
+    QAAP_HANDOFF_SEND_TO_DEVICE_MAX_BODY_BYTES,
+    qaapHandoffSendToDeviceBodyBytes,
     QAAP_HANDOFF_CONVERSATION_ID_PATTERN,
     QAAP_HANDOFF_DEFAULT_ARMED_TTL_MS,
     QAAP_HANDOFF_MAX_ARMED_TTL_MS,
@@ -80,16 +81,19 @@ const MAX_PENDING = 100;
 const CLIENT_REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{8,160}$/;
 const SHA_PATTERN = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 
-/** The `start` of a send-to-device body: the first message of a new task on the computer, or `undefined` when there is none. */
-function parseDeviceStartMessage(value: unknown): string | undefined {
+/**
+ * The `start` of a send-to-device body: the first message of a new task on the computer, or `undefined` when there is none.
+ * The limit is on the UTF-8 size of the whole JSON body (`deviceId` included), not on characters.
+ */
+function parseDeviceStartMessage(value: unknown, deviceId: string): string | undefined {
     if (value === undefined || value === null) {
         return undefined;
     }
     const raw = typeof value === 'object' ? (value as { message?: unknown }).message : undefined;
     const message = typeof raw === 'string' ? raw.trim() : '';
-    if (!message || message.length > QAAP_HANDOFF_START_MESSAGE_MAX_CHARS) {
+    if (!message || qaapHandoffSendToDeviceBodyBytes(deviceId, message) > QAAP_HANDOFF_SEND_TO_DEVICE_MAX_BODY_BYTES) {
         throw new QaapHandoffError('bad_request', nls.localize('theia/qaap/handoff/startMessageInvalid',
-            'The first message must be text of at most {0} characters.', String(QAAP_HANDOFF_START_MESSAGE_MAX_CHARS)));
+            'The first message must be text whose request body is at most {0} bytes in UTF-8.', String(QAAP_HANDOFF_SEND_TO_DEVICE_MAX_BODY_BYTES)));
     }
     return message;
 }
@@ -472,7 +476,7 @@ export class QaapHandoffConversationService {
         /** The linked desktop that sent it (moving it to ANOTHER desktop is a pull, not a return). */
         readonly originDeviceId?: string;
         /** A mirror: the desktop keeps the lease, so the copy is `state: 'local'`, has no worktree yet and no notice row. */
-        readonly mirror?: Pick<QaapConversationHandoffState, 'armedUntil' | 'heartbeatAt' | 'disarmedAt' | 'mirrorRunning'>;
+        readonly mirror?: Pick<QaapConversationHandoffState, 'armedUntil' | 'heartbeatAt' | 'disarmedAt' | 'mirrorRunning' | 'movedToDevice'>;
     }): QaapAgentConversation {
         const { doc, manifest } = input;
         const now = this.now();
@@ -499,6 +503,7 @@ export class QaapHandoffConversationService {
                 ...(input.mirror.heartbeatAt ? { heartbeatAt: input.mirror.heartbeatAt } : {}),
                 ...(input.mirror.disarmedAt ? { disarmedAt: input.mirror.disarmedAt } : {}),
                 ...(input.mirror.mirrorRunning !== undefined ? { mirrorRunning: input.mirror.mirrorRunning } : {}),
+                ...(input.mirror.movedToDevice ? { movedToDevice: input.mirror.movedToDevice } : {}),
             }
             : {
                 state: 'cloud',
@@ -607,7 +612,11 @@ export class QaapHandoffConversationService {
                 doc, login, repoRoot, worktreePath: repoRoot, manifest, epoch, clientRequestId,
                 localPath: typeof header.localPath === 'string' ? header.localPath.slice(0, 1024) : undefined,
                 originDeviceId: deviceId ?? previous?.originDeviceId,
-                mirror: { armedUntil: previous?.armedUntil, heartbeatAt: previous?.heartbeatAt, disarmedAt: previous?.disarmedAt, mirrorRunning: doc.running },
+                mirror: {
+                    armedUntil: previous?.armedUntil, heartbeatAt: previous?.heartbeatAt, disarmedAt: previous?.disarmedAt, mirrorRunning: doc.running,
+                    // The task was moved to the computer from the phone: the mirror keeps that, so the phone still shows it.
+                    movedToDevice: latest?.handoff?.movedToDevice,
+                },
             });
             const stored = this.store.upsertHandoffConversation(conversation);
             this.auth.logSecurityEvent('handoff_mirrored', { userLogin: login, conversationId: doc.id, epoch, bytes: bundle.length });
@@ -709,8 +718,17 @@ export class QaapHandoffConversationService {
                 // A mirror may have been re-armed or replaced while git ran.
                 const again = this.store.get(conv.id)?.handoff;
                 if (again && isQaapHandoffMirror(again) && typeof again.armedUntil !== 'number' && again.mirrorAt === handoff.mirrorAt) {
-                    this.store.delete(conv.id);
-                    dropped.push(conv.id);
+                    if (again.movedToDevice) {
+                        // A task the phone started on the computer stays visible: only the mirror's own fields go.
+                        this.store.updateHandoffConversation(conv.id, current => {
+                            const { mirrorAt: _mirrorAt, mirrorSha: _mirrorSha, mirrorRunning: _mirrorRunning, armedUntil: _armedUntil,
+                                heartbeatAt: _heartbeatAt, disarmedAt: _disarmedAt, ...rest } = current.handoff!;
+                            return { ...current, handoff: rest };
+                        });
+                    } else {
+                        this.store.delete(conv.id);
+                        dropped.push(conv.id);
+                    }
                 }
             } catch (error) {
                 console.warn('[qaap-handoff] could not drop a stale mirror', conv.id, error instanceof Error ? error.message : String(error));
@@ -929,7 +947,7 @@ export class QaapHandoffConversationService {
         if (!deviceId) {
             throw new QaapHandoffError('bad_request', nls.localize('theia/qaap/handoff/deviceIdRequired', 'deviceId is required.'));
         }
-        const startMessage = parseDeviceStartMessage(body.start);
+        const startMessage = parseDeviceStartMessage(body.start, deviceId);
         if (!QAAP_HANDOFF_CONVERSATION_ID_PATTERN.test(conversationId)) {
             throw new QaapHandoffError('not_found', nls.localize('theia/qaap/handoff/unknownConversation', 'Unknown conversation.'));
         }

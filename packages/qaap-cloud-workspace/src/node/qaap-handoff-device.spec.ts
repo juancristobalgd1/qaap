@@ -7,7 +7,6 @@ import { expect } from 'chai';
 import * as path from 'path';
 import {
     QAAP_HANDOFF_DEVICE_REQUEST_TTL_MS,
-    QAAP_HANDOFF_START_MESSAGE_MAX_CHARS,
     type QaapHandoffDeviceRequest,
     type QaapHandoffImportHeader,
 } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
@@ -354,11 +353,19 @@ describe('Move to a device: the cloud side (families, pull, acknowledgement, tim
                 }
             });
 
-            it('is refused as a bad request, changing nothing, when it is longer than the protocol maximum', async () => {
+            it('is refused as a bad request, changing nothing, when its UTF-8 request body is over the protocol maximum', async () => {
                 bornInCloud('root', { messages: [] });
-                const message = 'x'.repeat(QAAP_HANDOFF_START_MESSAGE_MAX_CHARS + 1);
+                // 31,000 CJK characters are 93,000 bytes of JSON: under the old character count, over the byte limit.
+                const message = '中'.repeat(31_000);
                 await expectCode(service.sendToDevice(ALICE, 'root', { deviceId: DEVICE, start: { message } }), 'bad_request');
                 expectUntouched('root', []);
+            });
+
+            it('accepts a multi-byte message whose request body is within the protocol maximum', async () => {
+                bornInCloud('root', { messages: [] });
+                // 29,000 CJK characters are 87,000 bytes; with the device id the body stays under 90,000 bytes.
+                const result = await service.sendToDevice(ALICE, 'root', { deviceId: DEVICE, start: { message: '中'.repeat(29_000) } });
+                expect(result.requests.length).to.be.greaterThan(0);
             });
 
             it('without a start, the requests carry no first-turn flag at all', async () => {

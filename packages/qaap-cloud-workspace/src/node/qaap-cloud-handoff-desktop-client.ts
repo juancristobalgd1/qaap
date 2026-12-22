@@ -80,13 +80,14 @@ const TRANSIT_SETTLE_MS = 30 * 60_000;
 /** Snapshot commits of a mirror carry this fixed date, so an unchanged tree gives the same snapshot commit every time. */
 const MIRROR_SNAPSHOT_TIME_MS = 1_000_000_000_000;
 /**
- * Removes the last user message of a conversation document and returns it (the document's messages are not changed in
- * place). Used for the first message of a task started on another device.
+ * The last user message of a conversation document: its id and text. Used for the first message of a task started on
+ * another device, which stays in the arriving copy until its turn is really posted.
  */
-function takeLastUserMessage(messages: readonly { readonly role?: unknown; readonly content?: unknown }[]): { readonly index: number; readonly content: string } | undefined {
+function lastUserMessage(messages: readonly { readonly id?: unknown; readonly role?: unknown; readonly content?: unknown }[]): { readonly id: string; readonly content: string } | undefined {
     for (let index = messages.length - 1; index >= 0; index--) {
-        if (messages[index].role === 'user') {
-            return { index, content: typeof messages[index].content === 'string' ? messages[index].content as string : '' };
+        const message = messages[index];
+        if (message.role === 'user' && typeof message.id === 'string') {
+            return { id: message.id, content: typeof message.content === 'string' ? message.content : '' };
         }
     }
     return undefined;
@@ -102,11 +103,6 @@ export interface QaapPulledConversation {
     readonly messageCount: number;
     /** The request that brought it (the confirmation and the claims name it). */
     readonly requestId: string;
-    /**
-     * A new task started on another device (`firstTurn`): its first message, taken off the local copy so the turn can post
-     * it once with `postUserMessage`. Absent otherwise.
-     */
-    readonly firstMessage?: string;
 }
 /** What a mirror upload reports back: which snapshot and conversation state the cloud now holds. */
 export interface QaapAutoMirrorResult {
@@ -660,11 +656,10 @@ export class QaapCloudHandoffDesktopClient {
             });
             const now = this.now();
             const agentId = this.store.isKnownAgentId(doc.agentId) ? doc.agentId : this.store.taskRunner.defaultAgent(login);
-            // "Run in <computer>": the first message is the conversation's only message; it is posted again when the family is
-            // confirmed, so it is taken off the copy here (the turn then shows it once, not twice).
-            const taken = request.firstTurn ? takeLastUserMessage(doc.messages) : undefined;
-            const kept = taken ? doc.messages.filter((_message, index) => index !== taken.index) : doc.messages;
-            const messages = kept.filter(message => !isQaapHandoffPlaceholderMessage(message)).map(message => toStoredMessage(message, 'cloud'));
+            // "Run in <computer>": the first message stays in the copy, marked on the arrival, until its turn is really posted
+            // (then it is taken off and posted once, so the turn shows it once). A restart before that finds the marker.
+            const first = request.firstTurn ? lastUserMessage(doc.messages) : undefined;
+            const messages = doc.messages.filter(message => !isQaapHandoffPlaceholderMessage(message)).map(message => toStoredMessage(message, 'cloud'));
             const arrived = nls.localize('theia/qaap/handoff/movedHereNotice', 'Moved here from the cloud');
             const compaction = doc.contextCompaction as QaapAgentConversation['contextCompaction'] | undefined;
             const effort = QaapAgentEffort.parse(doc.effort);
@@ -689,7 +684,7 @@ export class QaapCloudHandoffDesktopClient {
                 // both sides.
                 handoff: {
                     state: 'local', epoch: header.epoch + 1, uploadedSha: manifest.snapshotSha, lastSyncAt: now, movedHereAt: now,
-                    arriving: { requestId: request.requestId, since: now },
+                    arriving: { requestId: request.requestId, since: now, ...(first ? { firstTurn: { messageId: first.id } } : {}) },
                 },
             };
             this.store.upsertHandoffConversation(conversation);
@@ -697,7 +692,6 @@ export class QaapCloudHandoffDesktopClient {
             return {
                 conversationId: id, repoRoot, worktreePath: worktree.worktreePath, ...(worktree.branch ? { branch: worktree.branch } : {}),
                 messageCount: conversation.messages.length, requestId: request.requestId,
-                ...(taken?.content ? { firstMessage: taken.content } : {}),
             };
         });
     }

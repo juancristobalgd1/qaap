@@ -52,6 +52,8 @@ import {
     type QaapTaskPullRequestBodyInput,
     type QaapTaskPullRequestScreenshot,
 } from '../common/qaap-task-pull-request-body';
+import { isQaapConversationHandoffWritableHere } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
+import { resolveQaapHandoffSide } from './qaap-handoff-conversation-guard';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { isTaskPullRequestEnvEnabled } from './qaap-task-pull-request-flow';
 import { VISUAL_EVIDENCE_DIR } from './qaap-agent-conversation-store-constants';
@@ -410,6 +412,10 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
     protected async syncNow(conversationId: string): Promise<void> {
         const conv = this.store.get(conversationId);
         if (!conv || conv.archived || conv.taskPullRequestEnabled === false || this.alreadyPublished(conv) || !this.isQuiescent(conv)) {
+            return;
+        }
+        // Only the side that holds the conversation opens its pull request: a copy that moved away must not open a second one.
+        if (!isQaapConversationHandoffWritableHere(conv.handoff, resolveQaapHandoffSide())) {
             return;
         }
         const state = conv.taskPullRequest;

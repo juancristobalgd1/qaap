@@ -591,6 +591,16 @@ describe('QaapTaskPullRequestService', function (): void {
         expect(github.calls).to.deep.equal([]);
     });
 
+    it('opens no pull request for a conversation whose lease is held by the other side (it moved to the cloud)', async () => {
+        turn('u1', 't1', () => fs.writeFileSync(path.join(repo, 'feature.ts'), 'export const x = 1;\n'));
+        fake.tasks = [task('t1')];
+        // The local side must not open a PR from a stale copy: the cloud now holds the conversation.
+        fake.conv = { ...fake.conv, handoff: { state: 'cloud', epoch: 2 } };
+        await service.sync('c1');
+        expect(github.calls).to.deep.equal([]);
+        expect(fake.conv.taskPullRequest).to.equal(undefined);
+    });
+
     it('records a failure on the conversation instead of swallowing it', async () => {
         turn('u1', 't1', () => fs.writeFileSync(path.join(repo, 'feature.ts'), 'export const x = 1;\n'));
         fake.tasks = [task('t1')];

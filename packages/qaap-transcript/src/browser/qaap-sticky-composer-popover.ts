@@ -135,6 +135,9 @@ export function resolveStickyComposerButtonRow(anchor: HTMLElement): HTMLElement
 /** Gap between a popover that opens above a composer button row and the row's top edge. */
 export const STICKY_COMPOSER_ROW_GAP = 6;
 
+/** Gap of a popover over a pill with no "+" button beside it (side chat, automations). */
+export const STICKY_COMPOSER_PILL_GAP = 8;
+
 /** Viewport margin of a popover that opens above a composer button row. */
 export const STICKY_COMPOSER_ROW_MARGIN = 8;
 
@@ -148,9 +151,10 @@ export function resolveStickyComposerRowAbovePlacement(
     popoverWidth: number,
     popoverHeight: number,
     viewport: StickyComposerViewportBounds,
+    gap: number = STICKY_COMPOSER_ROW_GAP,
 ): { readonly top: number; readonly left: number } {
     const margin = STICKY_COMPOSER_ROW_MARGIN;
-    const top = Math.max(viewport.top + margin, rowRect.top - STICKY_COMPOSER_ROW_GAP - popoverHeight);
+    const top = Math.max(viewport.top + margin, rowRect.top - gap - popoverHeight);
     const left = Math.max(viewport.left + margin, Math.min(rowRect.left, viewport.right - popoverWidth - margin));
     return { top, left };
 }
@@ -193,7 +197,8 @@ export function positionStickyComposerPopover(
             popover.style.removeProperty('--qaap-popover-box-width');
         }
         // offsetHeight (layout, not the open animation's transform) as every other placement here.
-        const placed = resolveStickyComposerRowAbovePlacement(rowRect, width, popoverHeight, viewport);
+        const placed = resolveStickyComposerRowAbovePlacement(rowRect, width, popoverHeight, viewport,
+            row === anchor && !anchor.classList.contains('theia-mobile-projects-sticky-composer-attach') ? STICKY_COMPOSER_PILL_GAP : STICKY_COMPOSER_ROW_GAP);
         popover.style.top = `${placed.top}px`;
         popover.style.left = `${placed.left}px`;
         return;

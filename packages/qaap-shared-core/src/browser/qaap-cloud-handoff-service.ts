@@ -487,12 +487,15 @@ export class QaapCloudHandoffService {
         } catch (error) {
             throw new QaapCloudHandoffRequestError('local_backend_unreachable', error instanceof Error ? error.message : undefined, 0);
         }
-        const payload = await response.json().catch(() => ({})) as { enabled?: unknown; error?: unknown; message?: unknown };
+        const payload = await response.json().catch(() => ({})) as { enabled?: unknown; acceptRemoteTasks?: unknown; error?: unknown; message?: unknown };
         if (!response.ok || typeof payload.enabled !== 'boolean') {
             throw new QaapCloudHandoffRequestError(typeof payload.error === 'string' ? payload.error : `http_${response.status}`,
                 typeof payload.message === 'string' ? payload.message : undefined, response.status);
         }
-        return { enabled: payload.enabled };
+        // Both switches come back: the screen must show what the desktop stored, not a default.
+        return typeof payload.acceptRemoteTasks === 'boolean'
+            ? { enabled: payload.enabled, acceptRemoteTasks: payload.acceptRemoteTasks }
+            : { enabled: payload.enabled };
     }
 
     /** Opens Settings → Profile → Qaaq cloud account; set by the Work Hub that owns the settings sheet. */

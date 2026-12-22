@@ -63,7 +63,8 @@ function create(answer: QaapGitPreferencesResponse | Error, refuse?: string): Ha
                 throw new Error(refuse);
             }
             stored = applyQaapGitPreferencesPatch(stored, patch);
-            return response(stored);
+            // The server keeps its own capabilities (its retention default does not change on a save).
+            return { preferences: stored, capabilities: answer instanceof Error ? ALL_ON : answer.capabilities };
         },
     };
     const section = new MobileWorkHubGitSection({ client, sync: { client: syncApi } });
@@ -198,6 +199,30 @@ describe('MobileWorkHubGitSection', () => {
         retention.dispatchEvent(eventOf('change'));
         await flush();
         expect(updates).to.deep.equal([{ worktreeRetentionDays: 0 }]);
+        section.dispose();
+    });
+
+    it('shows a nonstandard server retention (QAAP_WORKTREE_GC_DAYS=10) selected when nothing is set', async () => {
+        const { section } = create(response({}, { worktreeRetentionDays: 10 }));
+        await section.show();
+        expect(select(section, 'qaap-git-settings-retention').value).to.equal('10');
+        const values = Array.from(select(section, 'qaap-git-settings-retention').options).map(option => option.value);
+        expect(values).to.deep.equal(['10', '14', '30', '0']);
+        section.dispose();
+    });
+
+    it('choosing the server default clears the preference instead of sending a value the server refuses', async () => {
+        const { section, updates } = create(response({}, { worktreeRetentionDays: 10 }));
+        await section.show();
+        const retention = select(section, 'qaap-git-settings-retention');
+        retention.value = '14';
+        retention.dispatchEvent(eventOf('change'));
+        await flush();
+        retention.value = '10';
+        retention.dispatchEvent(eventOf('change'));
+        await flush();
+        expect(updates).to.deep.equal([{ worktreeRetentionDays: 14 }, { worktreeRetentionDays: null }]);
+        expect(retention.value).to.equal('10');
         section.dispose();
     });
 
