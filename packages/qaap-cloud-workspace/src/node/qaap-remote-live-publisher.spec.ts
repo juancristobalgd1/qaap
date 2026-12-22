@@ -403,7 +403,12 @@ describe('QaapRemoteLivePublisher with a long transcript (real clock)', function
             // A change while the conversion is in progress: the push that is building restarts with it, nothing is sent twice.
             fake.emit(conversation([...messages, message('late', 'change')]));
             await pushing;
-            await new Promise(resolve => setTimeout(resolve, 100));
+            // The restarted push goes out on its own; how soon depends on the machine, so wait for it and not for a fixed time.
+            const carriesLate = (): boolean => fake.requests.some(request => header(request).order.some(([id]) => id === 'late'));
+            for (const deadline = Date.now() + 15_000; !carriesLate() && Date.now() < deadline;) {
+                await new Promise(resolve => setTimeout(resolve, 20));
+            }
+            expect(carriesLate(), 'a push with the change made meanwhile').to.equal(true);
         } finally {
             yields.restore();
             fake.publisher.stop();
