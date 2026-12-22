@@ -73,6 +73,9 @@ describe('QaapDefaultBranchSyncContribution', () => {
     useSuiteJSDOM();
 
     class TestContribution extends QaapDefaultBranchSyncContribution {
+        public override start(): void {
+            super.start();
+        }
         cwd: string | undefined = '/work/repo';
         clock = NOW;
         protected override now(): number {
@@ -140,13 +143,17 @@ describe('QaapDefaultBranchSyncContribution', () => {
     describe('toast after an automatic sync', () => {
 
         let show: sinon.SinonStub;
+        let visibility: DocumentVisibilityState;
+        const sandbox = sinon.createSandbox();
 
         beforeEach(() => {
-            show = sinon.stub(MobileSnackbar, 'show');
+            visibility = 'visible';
+            sandbox.stub(document, 'visibilityState').get(() => visibility);
+            show = sandbox.stub(MobileSnackbar, 'show');
         });
 
         afterEach(() => {
-            show.restore();
+            sandbox.restore();
         });
 
         const syncWith = async (result: Partial<QaapDefaultBranchSyncStatus>, cwd = '/work/repo'): Promise<string[]> => {
@@ -158,6 +165,43 @@ describe('QaapDefaultBranchSyncContribution', () => {
 
         it('names the project and the number of commits', async () => {
             expect(await syncWith({ synced: true, syncedCommits: 499 })).to.deep.equal(['repo updated: 499 new commits.']);
+        });
+
+        it('shows the toast for eight seconds when visible', async () => {
+            await syncWith({ synced: true, syncedCommits: 1 });
+            expect(show.firstCall.args[1].duration).to.equal(8_000);
+        });
+
+        const syncWhileHidden = async (): Promise<TestContribution> => {
+            visibility = 'hidden';
+            const { contribution } = createHarness(status({ autoSyncAll: true }), status({ synced: true, syncedCommits: 2 }));
+            const check = sandbox.spy(contribution, 'check');
+            contribution.start();
+            await check.firstCall.returnValue;
+            return contribution;
+        };
+
+        it('shows a background update once on return, even before the next status check is due', async () => {
+            const contribution = await syncWhileHidden();
+            try {
+                document.dispatchEvent(new window.Event('visibilitychange'));
+                expect(show.callCount).to.equal(0);
+                visibility = 'visible';
+                document.dispatchEvent(new window.Event('visibilitychange'));
+                document.dispatchEvent(new window.Event('visibilitychange'));
+                expect(show.callCount).to.equal(1);
+                expect(show.firstCall.args).to.deep.equal(['repo updated: 2 new commits.', { kind: 'success', duration: 8_000 }]);
+            } finally {
+                contribution.onStop();
+            }
+        });
+
+        it('drops a pending toast on stop', async () => {
+            const contribution = await syncWhileHidden();
+            contribution.onStop();
+            visibility = 'visible';
+            document.dispatchEvent(new window.Event('visibilitychange'));
+            expect(show.callCount).to.equal(0);
         });
 
         it('uses the singular for one commit', async () => {
