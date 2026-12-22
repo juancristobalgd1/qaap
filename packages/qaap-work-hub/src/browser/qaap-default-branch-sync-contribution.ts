@@ -29,7 +29,7 @@ import {
 /** Coalesces the burst of project/workspace events that one project switch fires. */
 const PROJECT_CHANGE_DEBOUNCE_MS = 1_500;
 /** Long enough to read a project name and a count. */
-const SYNCED_TOAST_MS = 4_000;
+const SYNCED_TOAST_MS = 8_000;
 
 /** What a status result asks the frontend to do. */
 export type QaapDefaultBranchSyncDecision = 'sync' | 'offer' | 'none';
@@ -81,6 +81,7 @@ export class QaapDefaultBranchSyncContribution implements FrontendApplicationCon
     protected readonly messages: MessageService | undefined;
 
     protected readonly toDispose = new DisposableCollection();
+    protected pendingSyncMessage: string | undefined;
     protected notice: QaapDefaultBranchSyncNoticeController | undefined;
     /** Project the card on screen belongs to. */
     protected noticeCwd: string | undefined;
@@ -108,6 +109,7 @@ export class QaapDefaultBranchSyncContribution implements FrontendApplicationCon
     onStop(): void {
         this.disposed = true;
         this.toDispose.dispose();
+        this.pendingSyncMessage = undefined;
         this.hideNotice();
     }
 
@@ -130,7 +132,11 @@ export class QaapDefaultBranchSyncContribution implements FrontendApplicationCon
         }, QAAP_DEFAULT_BRANCH_SYNC_INTERVAL_MS);
         this.toDispose.push(Disposable.create(() => window.clearInterval(interval)));
         const onVisible = (): void => {
-            if (window.document.visibilityState === 'visible' && Date.now() - this.lastCheckAt >= QAAP_DEFAULT_BRANCH_SYNC_INTERVAL_MS) {
+            if (window.document.visibilityState !== 'visible') {
+                return;
+            }
+            this.showPendingSyncMessage();
+            if (Date.now() - this.lastCheckAt >= QAAP_DEFAULT_BRANCH_SYNC_INTERVAL_MS) {
                 void this.check();
             }
         };
@@ -281,10 +287,19 @@ export class QaapDefaultBranchSyncContribution implements FrontendApplicationCon
         // The backend names the source project: `cwd` or the checkout of the branch may be a linked worktree.
         const root = (result.projectLabel ?? cwd).replace(/\\/g, '/').replace(/\/+$/, '');
         const project = root.slice(root.lastIndexOf('/') + 1) || root;
-        MobileSnackbar.show(commits === 1
+        this.pendingSyncMessage = commits === 1
             ? nls.localize('theia/qaap-work-hub/defaultBranchSync/autoSyncedOne', '{0} updated: 1 new commit.', project)
-            : nls.localize('theia/qaap-work-hub/defaultBranchSync/autoSyncedMany', '{0} updated: {1} new commits.', project, commits),
-            { kind: 'success', duration: SYNCED_TOAST_MS });
+            : nls.localize('theia/qaap-work-hub/defaultBranchSync/autoSyncedMany', '{0} updated: {1} new commits.', project, commits);
+        if (window.document.visibilityState === 'visible') {
+            this.showPendingSyncMessage();
+        }
+    }
+
+    protected showPendingSyncMessage(): void {
+        if (this.pendingSyncMessage) {
+            MobileSnackbar.show(this.pendingSyncMessage, { kind: 'success', duration: SYNCED_TOAST_MS });
+            this.pendingSyncMessage = undefined;
+        }
     }
 
     protected report(branch: string, result: QaapDefaultBranchSyncStatus): void {
