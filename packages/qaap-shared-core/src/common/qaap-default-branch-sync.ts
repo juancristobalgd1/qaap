@@ -70,6 +70,8 @@ export interface QaapDefaultBranchSyncStatus {
     readonly ahead: number;
     /** Worktree path where the default branch is checked out, if any (may differ from cwd). */
     readonly checkedOutIn?: string;
+    /** Folder name of the source project (its main worktree), whatever worktree `cwd` or the default branch is in. */
+    readonly projectLabel?: string;
     /** True when the last call fast-forwarded the branch. */
     readonly synced?: boolean;
     /** Commits applied by that fast-forward. */

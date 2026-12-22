@@ -9,8 +9,10 @@ import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 const disableImportJSDOM = enableJSDOM();
 
 import { expect } from 'chai';
+import * as sinon from 'sinon';
 // Entering the shared-core <-> adapters import cycle from the adapters side (the order the app loads it in).
 import '@theia/qaap-adapters/lib/browser/qaap-mini-browser-content';
+import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
 import type {
     QaapDefaultBranchSyncPreferenceUpdate,
@@ -133,6 +135,45 @@ describe('QaapDefaultBranchSyncContribution', () => {
         await contribution.check();
         expect(calls).to.deep.equal(['status /work/repo', 'sync /work/repo']);
         expect(document.querySelector('.qaap-default-branch-sync-notice')).to.equal(null);
+    });
+
+    describe('toast after an automatic sync', () => {
+
+        let show: sinon.SinonStub;
+
+        beforeEach(() => {
+            show = sinon.stub(MobileSnackbar, 'show');
+        });
+
+        afterEach(() => {
+            show.restore();
+        });
+
+        const syncWith = async (result: Partial<QaapDefaultBranchSyncStatus>, cwd = '/work/repo'): Promise<string[]> => {
+            const { contribution } = createHarness(status({ autoSyncAll: true }), status({ autoSyncAll: true, state: 'up-to-date', behind: 0, ...result }));
+            contribution.cwd = cwd;
+            await contribution.check();
+            return show.getCalls().map(call => String(call.args[0]));
+        };
+
+        it('names the project and the number of commits', async () => {
+            expect(await syncWith({ synced: true, syncedCommits: 499 })).to.deep.equal(['repo updated: 499 new commits.']);
+        });
+
+        it('uses the singular for one commit', async () => {
+            expect(await syncWith({ synced: true, syncedCommits: 1 })).to.deep.equal(['repo updated: 1 new commit.']);
+        });
+
+        it('names the source project, not the worktree that is open or that has the branch', async () => {
+            expect(await syncWith({ synced: true, syncedCommits: 2, projectLabel: 'shop', checkedOutIn: '/tmp/linked' }, '/tmp/worktrees/a1b2'))
+                .to.deep.equal(['shop updated: 2 new commits.']);
+        });
+
+        it('stays silent when nothing was brought', async () => {
+            expect(await syncWith({})).to.deep.equal([]);
+            expect(await syncWith({ state: 'busy', behind: 3 })).to.deep.equal([]);
+            expect(await syncWith({ synced: true, syncedCommits: 0 })).to.deep.equal([]);
+        });
     });
 
     it('shows nothing when snoozed', async () => {
