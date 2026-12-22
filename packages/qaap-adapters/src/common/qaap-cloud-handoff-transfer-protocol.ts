@@ -570,9 +570,15 @@ export type QaapCloudHandoffPowerEvent = 'suspend' | 'resume' | 'unlock-screen';
 
 export const QAAP_CLOUD_HANDOFF_POWER_EVENTS: readonly QaapCloudHandoffPowerEvent[] = ['suspend', 'resume', 'unlock-screen'];
 
-/** What the cheap `status` request answers: read from the token vault, no network. */
+/**
+ * What the cheap `status` request answers: read from the token vault, no network. `unknown: true` means there is no
+ * definite answer (the main process did not answer in time, its channel failed, or the token could not be read right now,
+ * e.g. while macOS asks for keychain permission): not usable now, but not known to be unlinked either. `linked` is `false`
+ * then, so callers that need a link do not transfer.
+ */
 export interface QaapCloudHandoffBridgeStatus {
     readonly linked: boolean;
+    readonly unknown?: true;
 }
 
 /**

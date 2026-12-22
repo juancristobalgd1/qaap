@@ -169,12 +169,13 @@ class FakeClient {
 
 class FakeTransport {
     linked = true;
+    unknown = false;
     statusCalls = 0;
     readonly busy: boolean[] = [];
     listener: ((event: QaapCloudHandoffPowerEvent) => void) | undefined;
-    async status(): Promise<{ linked: boolean }> {
+    async status(): Promise<{ linked: boolean; unknown?: true }> {
         this.statusCalls++;
-        return { linked: this.linked };
+        return this.unknown ? { linked: false, unknown: true } : { linked: this.linked };
     }
     reportBusy(busy: boolean): void {
         this.busy.push(busy);
@@ -321,6 +322,19 @@ describe('QaapAutoCloudHandoffService (desktop side of the automatic handoff)', 
             await armIt();
             expect(client.calls).to.deep.equal([]);
             expect(transport.statusCalls).to.equal(1);
+        });
+
+        it('does not cache an unknown link answer: it asks again at the arm retry, and arms once the link can be read', async () => {
+            transport.unknown = true;
+            await armIt();
+            expect(client.calls).to.deep.equal([]);
+            expect(transport.statusCalls).to.equal(1);
+            // Well inside the 30 s link cache, but an unknown answer is not cached: the retry comes at the arm interval.
+            service.clock += 15_000;
+            transport.unknown = false;
+            await armIt();
+            expect(transport.statusCalls).to.equal(2);
+            expect(client.calls).to.include('mirror:conv-1');
         });
 
         it('leaves idle conversations and conversations that already moved alone', async () => {

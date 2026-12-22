@@ -112,6 +112,55 @@ describe('QaapCloudHandoffBridgeTransport (desktop backend → Electron main)', 
             expect(await transportWith(new EventEmitter()).status()).to.deep.equal({ linked: false });
         });
 
+        it('says unknown, not unlinked, when the main process has a channel but does not answer in time', async () => {
+            const fakeProcess = new EventEmitter() as EventEmitter & { send?: (message: unknown) => boolean };
+            const sent: QaapCloudHandoffBridgeMessage[] = [];
+            fakeProcess.send = (message: unknown) => { sent.push(message as QaapCloudHandoffBridgeMessage); return true; };
+            const transport = transportWith(fakeProcess);
+            const realSetTimeout = globalThis.setTimeout;
+            globalThis.setTimeout = ((callback: () => void, ms?: number) => realSetTimeout(callback, ms === 5_000 ? 0 : ms)) as typeof setTimeout;
+            try {
+                expect(await transport.status()).to.deep.equal({ linked: false, unknown: true });
+            } finally {
+                globalThis.setTimeout = realSetTimeout;
+            }
+            // A late answer for the timed-out question is ignored and does not settle the next one.
+            fakeProcess.emit('message', { qaapCloudHandoff: 'status-response', id: sent[0].id, status: { linked: true } });
+            const next = transport.status();
+            fakeProcess.emit('message', { qaapCloudHandoff: 'status-response', id: sent[1].id, status: { linked: false } });
+            expect(await next).to.deep.equal({ linked: false });
+        });
+
+        it('says unknown when the channel existed and then fails, but a backend that never had one stays unlinked', async () => {
+            const fakeProcess = new EventEmitter() as EventEmitter & { send?: (message: unknown) => boolean };
+            fakeProcess.send = (message: unknown) => {
+                const { id } = message as QaapCloudHandoffBridgeMessage;
+                fakeProcess.emit('message', { qaapCloudHandoff: 'status-response', id, status: { linked: true } });
+                return true;
+            };
+            const transport = transportWith(fakeProcess);
+            expect(await transport.status()).to.deep.equal({ linked: true });
+            // The channel is gone (no send function any more): not "never linked", so unknown.
+            delete fakeProcess.send;
+            expect(await transport.status()).to.deep.equal({ linked: false, unknown: true });
+            // A send that throws is unknown too.
+            fakeProcess.send = (): boolean => {
+                throw new Error('channel closed');
+            };
+            expect(await transport.status()).to.deep.equal({ linked: false, unknown: true });
+            expect(await transportWith(new EventEmitter()).status()).to.deep.equal({ linked: false });
+        });
+
+        it('passes the main process\'s unknown answer through unchanged', async () => {
+            const fakeProcess = new EventEmitter() as EventEmitter & { send?: (message: unknown) => boolean };
+            fakeProcess.send = (message: unknown) => {
+                const { id } = message as QaapCloudHandoffBridgeMessage;
+                fakeProcess.emit('message', { qaapCloudHandoff: 'status-response', id, status: { linked: false, unknown: true } });
+                return true;
+            };
+            expect(await transportWith(fakeProcess).status()).to.deep.equal({ linked: false, unknown: true });
+        });
+
         it('reports a transfer in progress to main, and uses the in-process hooks under --no-cluster', () => {
             const sent: QaapCloudHandoffBridgeMessage[] = [];
             const fakeProcess = new EventEmitter() as EventEmitter & { send?: (message: unknown) => boolean };

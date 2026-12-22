@@ -62,6 +62,8 @@ export class QaapCloudHandoffBridgeTransport implements QaapCloudHandoffTranspor
     protected readonly pendingStatus = new Map<string, (status: QaapCloudHandoffBridgeStatus) => void>();
     protected readonly powerListeners = new Set<(event: QaapCloudHandoffPowerEvent) => void>();
     protected listening = false;
+    /** Whether this backend ever had the main process's channel: a channel that later disappears is not "never linked". */
+    protected bridgeSeen = false;
 
     protected bridgeProcess(): BridgeProcess {
         return process;
@@ -99,14 +101,17 @@ export class QaapCloudHandoffBridgeTransport implements QaapCloudHandoffTranspor
         }
         const target = this.bridgeProcess();
         if (typeof target.send !== 'function') {
-            return { linked: false };
+            // A plain browser backend has no main process and is never linked; a channel that existed and is gone is unknown.
+            return this.bridgeSeen ? { linked: false, unknown: true } : { linked: false };
         }
         this.listen(target);
         const id = randomUUID();
         return new Promise(resolve => {
+            // No answer in time (the main process may be blocked, e.g. by a keychain prompt): unknown, not unlinked.
+            // A late answer finds no pending entry and is ignored.
             const timer = setTimeout(() => {
                 this.pendingStatus.delete(id);
-                resolve({ linked: false });
+                resolve({ linked: false, unknown: true });
             }, 5_000);
             this.pendingStatus.set(id, status => {
                 clearTimeout(timer);
@@ -117,7 +122,7 @@ export class QaapCloudHandoffBridgeTransport implements QaapCloudHandoffTranspor
             } catch {
                 clearTimeout(timer);
                 this.pendingStatus.delete(id);
-                resolve({ linked: false });
+                resolve({ linked: false, unknown: true });
             }
         });
     }
@@ -194,6 +199,7 @@ export class QaapCloudHandoffBridgeTransport implements QaapCloudHandoffTranspor
     }
 
     protected listen(target: BridgeProcess): void {
+        this.bridgeSeen = true;
         if (this.listening) {
             return;
         }
