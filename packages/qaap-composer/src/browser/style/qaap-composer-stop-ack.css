@@ -10,3 +10,20 @@
 .theia-mobile-projects-sticky-composer-send.theia-mod-stopping:disabled {
     pointer-events: none;
 }
+
+/* Send while a follow-up waits for the computer's answer: the codicon spinner stands in for the arrow. Colours come from
+   the VS Code theme tokens only; reduced motion keeps the spinner still. */
+.theia-mobile-projects-sticky-composer-send.theia-mod-sending {
+    cursor: progress;
+    color: var(--theia-foreground);
+}
+
+.theia-mobile-projects-sticky-composer-send-spinner {
+    font-size: 16px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .theia-mobile-projects-sticky-composer-send-spinner.codicon-modifier-spin {
+        animation: none;
+    }
+}

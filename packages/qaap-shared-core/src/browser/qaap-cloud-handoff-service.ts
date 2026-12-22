@@ -199,6 +199,8 @@ export class QaapCloudHandoffService {
     // Move to a device (`doc/qaap-move-to-device-handoff.md`): the linked desktops, as the web / phone sees them
     // -----------------------------------------------------------------------------------------------------------
 
+    /** Conversations with a Stop to their computer in flight (see {@link isRemoteStopPending}). */
+    protected readonly remoteStopsInFlight = new Set<string>();
     protected devices: readonly QaapHandoffDeviceSummary[] = [];
     /** The cloud answered the device list (the handoff is on there); `false` after a refusal: nothing to poll. */
     protected devicesAvailable: boolean | undefined;
@@ -402,6 +404,20 @@ export class QaapCloudHandoffService {
      * only when the computer confirmed the stop.
      */
     async stopRemoteAndReport(conversationId: string, commandId: string = newQaapRemoteCommandId()): Promise<boolean> {
+        this.remoteStopsInFlight.add(conversationId);
+        try {
+            return await this.reportRemoteStop(conversationId, commandId);
+        } finally {
+            this.remoteStopsInFlight.delete(conversationId);
+        }
+    }
+
+    /** True while a Stop sent to this conversation's computer has no answer yet: the composer reads "Stopping…". */
+    isRemoteStopPending(conversationId: string): boolean {
+        return this.remoteStopsInFlight.has(conversationId);
+    }
+
+    protected async reportRemoteStop(conversationId: string, commandId: string): Promise<boolean> {
         try {
             const outcome = await this.stopRemote(conversationId, commandId);
             if (outcome.outcome === 'refused') {

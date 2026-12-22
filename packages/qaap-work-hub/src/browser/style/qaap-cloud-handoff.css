@@ -466,3 +466,26 @@
     min-height: 44px;
   }
 }
+
+/* Remote live control (doc/qaap-remote-live-control.md §5): the status line of a task on a linked computer keeps a normal
+ * gap to the first message below it. A running task shows a small spinner after its text; reduced motion stills it. */
+.qaap-cloud-handoff-banner.qaap-mod-remote {
+  margin-bottom: var(--q-space-6, 12px);
+}
+
+/* The status line is short: the text takes its own width so the spinner sits right after it, not at the far edge. */
+.qaap-cloud-handoff-banner.qaap-mod-remote .qaap-cloud-handoff-banner-text {
+  flex: 0 1 auto;
+}
+
+.qaap-cloud-handoff-banner .qaap-cloud-handoff-banner-activity {
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: var(--theia-textLink-foreground);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qaap-cloud-handoff-banner .qaap-cloud-handoff-banner-activity.codicon-modifier-spin {
+    animation: none;
+  }
+}

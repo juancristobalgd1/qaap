@@ -445,7 +445,10 @@ export class MobileProjectsConversationActionsUi {
         const remoteService = this.host.cloudHandoff;
         if (remoteService?.remoteControlOf({ handoff: summary.handoff })?.mode === 'live') {
             // The task runs on a linked computer: the Stop goes there, and the computer's answer decides what the phone shows.
-            void remoteService.stopRemoteAndReport(summary.id).then(() => this.host.transcriptComposerSendRefresh?.());
+            // The composer reads "Stopping…" from the moment of the click until the computer answers.
+            const answered = remoteService.stopRemoteAndReport(summary.id);
+            this.host.transcriptComposerSendRefresh?.();
+            void answered.then(() => this.host.transcriptComposerSendRefresh?.());
             return;
         }
 

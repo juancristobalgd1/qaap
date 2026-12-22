@@ -111,6 +111,8 @@ export class MobileProjectsStickyComposerColumnUi {
         canSubmit: boolean;
         /** True while Send must not submit (a Stop is unacknowledged, or the conversation is read-only here). */
         isSubmitBlocked?: () => boolean;
+        /** True while a follow-up waits for the answer of the computer that runs the task: Send shows a spinner. */
+        isSendInFlight?: () => boolean;
         /**
          * True while a Stop for this conversation is unacknowledged: the blocked Send reads "Stopping…". Defaults to
          * {@link isSubmitBlocked}; a block for another reason (a conversation that moved to the other side) must not read
@@ -375,7 +377,7 @@ export class MobileProjectsStickyComposerColumnUi {
 
         const agentNotInstalled = !options.agentLocked && this.host.stickyComposerAgentsUi.isAgentNotInstalled?.(agentId) === true;
         const agentDisconnected = !options.agentLocked && !agentNotInstalled && this.host.stickyComposerAgentsUi.isAgentDisconnected?.(agentId) === true;
-        let lastSendIcon: 'send' | 'stop' | undefined;
+        let lastSendIcon: 'send' | 'stop' | 'sending' | undefined;
         let promptSuggestion: QaapComposerPromptSuggestionController | undefined;
         const stopClickGuard = new QaapComposerStopClickGuard();
         // Text or attachments: while a turn runs the button sends (queues); only an empty composer stops.
@@ -399,7 +401,11 @@ export class MobileProjectsStickyComposerColumnUi {
             sendBtn.classList.toggle('theia-mod-stop', showStop);
             sendBtn.classList.toggle('theia-mod-ready', !showStop && has && options.canSubmit && !submitBlocked);
             sendBtn.classList.toggle('theia-mod-stopping', stopPending && !stopRetryable);
-            const nextIcon: 'send' | 'stop' = showStop ? 'stop' : 'send';
+            // A follow-up on the computer shows a spinner on Send until the computer answers (never while a Stop shows).
+            const sendInFlight = !showStop && (options.isSendInFlight?.() ?? false);
+            sendBtn.classList.toggle('theia-mod-sending', sendInFlight);
+            sendBtn.toggleAttribute('aria-busy', sendInFlight);
+            const nextIcon: 'send' | 'stop' | 'sending' = showStop ? 'stop' : sendInFlight ? 'sending' : 'send';
             const pendingAttachments = options.hasPendingAttachments?.() ?? false;
             const showSteer = working && has && options.canSubmit && !submitBlocked && !pendingAttachments && !!options.onSubmitInterrupt;
             steerBtn.hidden = !showSteer;
@@ -416,12 +422,15 @@ export class MobileProjectsStickyComposerColumnUi {
                 const stoppingLabel = nls.localize('qaap/mobileProjects/stopAckPending', 'Stopping…');
                 const queueLabel = nls.localize('qaap/mobileProjects/queueFollowUp', 'Queue follow-up (Enter)');
                 const disabled = !has || !options.canSubmit || submitBlocked;
+                const sendingLabel = nls.localize('qaap/mobileProjects/sendingToComputer', 'Sending to your computer…');
                 const accessibleLabel = stopPending && !stopRetryable
                     ? stoppingLabel
-                    : (working && has ? queueLabel : sendLabel);
+                    : sendInFlight ? sendingLabel : (working && has ? queueLabel : sendLabel);
                 let tooltipLabel = accessibleLabel;
                 if (stopPending && !stopRetryable) {
                     tooltipLabel = stoppingLabel;
+                } else if (sendInFlight) {
+                    tooltipLabel = sendingLabel;
                 } else if (!options.canSubmit) {
                     tooltipLabel = nls.localize('qaap/composer/sendDisabledNoProject', 'Open or clone a project to send');
                 } else if (!has && agentNotInstalled) {
@@ -440,7 +449,7 @@ export class MobileProjectsStickyComposerColumnUi {
                     sendBtn.removeAttribute('aria-description');
                 }
                 if (lastSendIcon !== nextIcon) {
-                    sendBtn.replaceChildren(createStickyComposerSendIcon());
+                    sendBtn.replaceChildren(sendInFlight ? createSendInFlightSpinner(sendBtn.ownerDocument) : createStickyComposerSendIcon());
                     lastSendIcon = nextIcon;
                 }
             }
@@ -1233,6 +1242,14 @@ export class MobileProjectsStickyComposerColumnUi {
 }
 
 /** Lucide `pencil-sparkles` — improve-prompt glyph (`currentColor`). */
+/** The Send glyph while a follow-up waits for the computer: the codicon spinner (stilled under reduced motion in CSS). */
+function createSendInFlightSpinner(doc: Document): HTMLElement {
+    const host = doc.createElement('span');
+    host.className = 'theia-mobile-projects-sticky-composer-send-spinner codicon codicon-loading codicon-modifier-spin';
+    host.setAttribute('aria-hidden', 'true');
+    return host;
+}
+
 function createStickyComposerImproveIcon(): HTMLElement {
     const host = document.createElement('span');
     host.className = 'theia-mobile-projects-sticky-composer-improve-icon';

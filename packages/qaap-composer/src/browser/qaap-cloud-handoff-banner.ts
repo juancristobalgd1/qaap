@@ -127,6 +127,7 @@ export function syncQaapCloudHandoffBanner(options: QaapCloudHandoffBannerOption
     icon.setAttribute('aria-hidden', 'true');
     const text = doc.createElement('span');
     text.className = 'qaap-cloud-handoff-banner-text';
+    let activity: HTMLElement | undefined;
     const actions = doc.createElement('div');
     actions.className = 'qaap-cloud-handoff-banner-actions';
 
@@ -165,9 +166,16 @@ export function syncQaapCloudHandoffBanner(options: QaapCloudHandoffBannerOption
     };
 
     if (options.remote) {
-        // One discreet status line: no actions, the composer says the rest.
+        // One discreet status line: no actions, the composer says the rest. A running task adds a small spinner (stilled
+        // under reduced motion in CSS), so the line reads as live without a second control.
         icon.className = 'codicon codicon-device-desktop';
         text.textContent = remoteText;
+        if (options.remote.control.mode === 'live' && options.remote.running && !options.remote.control.waiting) {
+            banner.classList.add('qaap-mod-running');
+            activity = doc.createElement('span');
+            activity.className = 'codicon codicon-loading codicon-modifier-spin qaap-cloud-handoff-banner-activity';
+            activity.setAttribute('aria-hidden', 'true');
+        }
     } else if (state.returnedToDesktop) {
         icon.className = 'codicon codicon-device-desktop';
         text.textContent = nls.localize(
@@ -216,6 +224,9 @@ export function syncQaapCloudHandoffBanner(options: QaapCloudHandoffBannerOption
         }
     }
     banner.append(icon, text);
+    if (activity) {
+        banner.append(activity);
+    }
     if (actions.childElementCount > 0) {
         banner.append(actions);
     }

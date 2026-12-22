@@ -43,6 +43,7 @@ import { isAgentsHubIdleConversationSummary } from '@theia/qaap-shared-core/lib/
 import { readProjectComposerDraft } from '../common/qaap-project-composer-draft';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
+import { resolveQaapTranscriptRemoteStatus } from './mobile-projects-transcript-sticky-composer-ui-remote';
 
 export async function startPeerRunOrQueueExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, project: MobileProjectEntry,
     summary: QaapAgentConversationSummaryDTO,
@@ -259,6 +260,13 @@ export function isTranscriptStickyComposerAgentWorkingExtracted(ctx: MobileProje
         ? ctx.host.transcriptLastConv
         : undefined;
     if (isTranscriptSummaryAgentWorking(summary, conv)) {
+        return true;
+    }
+    // A task running on a linked computer is busy there: the cloud copy may still read idle, so the live state decides
+    // (the composer then shows Stop exactly as for a local turn).
+    const remoteHandoff = (conv ?? summary).handoff;
+    const remoteStatus = resolveQaapTranscriptRemoteStatus(ctx.host.cloudHandoff, remoteHandoff);
+    if (remoteStatus?.control.mode === 'live' && remoteStatus.running) {
         return true;
     }
     if (summary.source === 'theia-chat' && ctx.host.chatService) {

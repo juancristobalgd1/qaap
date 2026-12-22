@@ -361,4 +361,81 @@ describe('QaapCloudHandoffService remote control', () => {
             expect(show.callCount).to.equal(0);
         });
     });
+
+    describe('stopRemoteAndReport', () => {
+        const settle = async (): Promise<void> => {
+            for (let i = 0; i < 5; i++) {
+                await new Promise(resolve => setTimeout(resolve, 0));
+            }
+        };
+
+        it('sends one stop with one command id, and reports Stopping until the computer answers', async () => {
+            let release: (() => void) | undefined;
+            sent = stubFetch(() => new Promise<Response>(resolve => { release = () => resolve(json(200, { outcome: 'stopped' })); }));
+            const done = service.stopRemoteAndReport('conv-1', COMMAND_ID);
+            expect(service.isRemoteStopPending('conv-1')).to.equal(true);
+            await settle();
+            expect(sent).to.have.length(1);
+            release!();
+            expect(await done).to.equal(true);
+            expect(service.isRemoteStopPending('conv-1')).to.equal(false);
+            expect(sent).to.have.length(1);
+            expect(sent[0].body).to.deep.equal({ commandId: COMMAND_ID, kind: 'stop' });
+        });
+
+        it('a confirmed stop shows nothing', async () => {
+            const show = sinon.stub(MobileSnackbar, 'show');
+            sent = stubFetch(() => json(200, { outcome: 'stopped' }));
+            expect(await service.stopRemoteAndReport('conv-1', COMMAND_ID)).to.equal(true);
+            expect(show.callCount).to.equal(0);
+        });
+
+        it('a refusal ends Stopping, returns false and shows the reason once', async () => {
+            const show = sinon.stub(MobileSnackbar, 'show');
+            sent = stubFetch(() => json(200, { outcome: 'refused', reason: 'declined' }));
+            expect(await service.stopRemoteAndReport('conv-1', COMMAND_ID)).to.equal(false);
+            expect(service.isRemoteStopPending('conv-1')).to.equal(false);
+            expect(show.callCount).to.equal(1);
+            expect(show.firstCall.args[1]).to.include({ kind: 'warning' });
+            expect(show.firstCall.args[1]).to.not.have.property('actionLabel');
+        });
+
+        it('an unconfirmed stop returns false and asks the person to check the transcript', async () => {
+            const show = sinon.stub(MobileSnackbar, 'show');
+            sent = stubFetch(() => json(202, { outcome: 'unconfirmed' }));
+            expect(await service.stopRemoteAndReport('conv-1', COMMAND_ID)).to.equal(false);
+            expect(show.callCount).to.equal(1);
+            expect(show.firstCall.args[1]).to.include({ kind: 'warning' });
+        });
+
+        it('a rejected answer with an error code ends Stopping and shows no retry', async () => {
+            const show = sinon.stub(MobileSnackbar, 'show');
+            sent = stubFetch(() => json(409, { error: 'device_offline', message: 'offline' }));
+            expect(await service.stopRemoteAndReport('conv-1', COMMAND_ID)).to.equal(false);
+            expect(service.isRemoteStopPending('conv-1')).to.equal(false);
+            expect(show.callCount).to.equal(1);
+            expect(show.firstCall.args[1]).to.not.have.property('actionLabel');
+        });
+
+        it('an unknown answer ends Stopping and offers "Try again", which sends the same command id again', async () => {
+            const show = sinon.stub(MobileSnackbar, 'show');
+            let calls = 0;
+            sent = stubFetch(() => {
+                calls++;
+                if (calls === 1) {
+                    throw new TypeError('Failed to fetch');
+                }
+                return json(200, { outcome: 'stopped' });
+            });
+            expect(await service.stopRemoteAndReport('conv-1', COMMAND_ID)).to.equal(false);
+            expect(service.isRemoteStopPending('conv-1')).to.equal(false);
+            expect(show.callCount).to.equal(1);
+            const options = show.firstCall.args[1] as { actionLabel?: string; onAction?: () => void };
+            expect(options.actionLabel).to.be.a('string');
+            options.onAction!();
+            await settle();
+            expect(sent.map(entry => entry.body?.commandId)).to.deep.equal([COMMAND_ID, COMMAND_ID]);
+            expect(sent.every(entry => entry.body?.kind === 'stop')).to.equal(true);
+        });
+    });
 });
