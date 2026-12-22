@@ -504,6 +504,22 @@ body.theia-mobile-mod-workhub-no-bottom-chrome #theia-app-shell.theia-mod-mobile
   padding-bottom: 0;
 }
 
+/* iOS: neither `dvh` nor the layout viewport shrinks with the keyboard, and a full height wins over `bottom` above, so the
+   composer stayed behind the keyboard (iOS then scrolled the whole page up, header included). Android resizes by itself. */
+@supports (-webkit-touch-callout: none) {
+  body.theia-mobile-mod-workhub-composer-header #theia-app-shell.theia-mod-mobile-one-column .theia-mobile-projects.theia-mod-visible,
+  body.theia-mobile-mod-workhub-no-bottom-chrome #theia-app-shell.theia-mod-mobile-one-column .theia-mobile-projects.theia-mod-visible {
+    height: calc(100dvh - var(--theia-mobile-keyboard-inset, 0px)) !important;
+    max-height: calc(100dvh - var(--theia-mobile-keyboard-inset, 0px)) !important;
+  }
+
+  /* The keyboard covers the home indicator and the bottom chrome: no room is kept for them meanwhile. */
+  body.theia-mobile-mod-keyboard-open.theia-mobile-mod-workhub-composer-header .theia-mobile-projects .theia-mobile-projects-sticky-composer,
+  body.theia-mobile-mod-keyboard-open.theia-mobile-mod-workhub-no-bottom-chrome .theia-mobile-projects .theia-mobile-projects-sticky-composer {
+    padding-bottom: 0 !important;
+  }
+}
+
 body.theia-mobile-mod-workhub-composer-header .theia-mobile-projects.theia-mod-sticky-composer,
 body.theia-mobile-mod-workhub-no-bottom-chrome .theia-mobile-projects.theia-mod-sticky-composer {
   display: flex;

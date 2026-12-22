@@ -55,6 +55,8 @@ export class MobileKeyboardHelper implements Disposable {
     /** iOS: at most this many scroll resets per {@link IOS_SCROLL_RESET_WINDOW_MS}, so a page that cannot stay at the top never loops. */
     protected static readonly IOS_SCROLL_RESET_MAX = 6;
     protected static readonly IOS_SCROLL_RESET_WINDOW_MS = 1000;
+    /** iOS: one more look once its scroll animation is over (it can end without a viewport event). */
+    protected static readonly IOS_SCROLL_SETTLE_MS = 400;
 
     /**
      * Overlays with text fields: do not run heavy viewport nudges — resizing the panel when
@@ -101,6 +103,7 @@ export class MobileKeyboardHelper implements Disposable {
     /** WebKit on iPhone or iPad. The user agent does not tell: its OS version is frozen, and an installed app has no `Version/`. */
     protected readonly iosTouchWebKit: boolean;
     protected scrollResetTimes: number[] = [];
+    protected scrollSettleHandle: number | undefined;
 
     protected accessory: HTMLElement | undefined;
     protected lastEditorTarget: HTMLTextAreaElement | undefined;
@@ -137,6 +140,8 @@ export class MobileKeyboardHelper implements Disposable {
             window.clearTimeout(h);
         }
         this.focusNudgeHandles.length = 0;
+        window.clearTimeout(this.scrollSettleHandle);
+        this.scrollSettleHandle = undefined;
         if (this.viewportRaf) {
             cancelAnimationFrame(this.viewportRaf);
             this.viewportRaf = 0;
@@ -276,6 +281,7 @@ export class MobileKeyboardHelper implements Disposable {
         if (insetPx > 0) {
             document.documentElement.style.setProperty('--theia-mobile-keyboard-inset', `${insetPx}px`);
             this.resetIosPageScroll();
+            this.scheduleIosScrollSettle();
         } else {
             document.documentElement.style.removeProperty('--theia-mobile-keyboard-inset');
         }
@@ -297,6 +303,21 @@ export class MobileKeyboardHelper implements Disposable {
         }
         this.scrollResetTimes.push(now);
         window.scrollTo(0, 0);
+    }
+
+    protected scheduleIosScrollSettle(): void {
+        if (!this.iosTouchWebKit) {
+            return;
+        }
+        window.clearTimeout(this.scrollSettleHandle);
+        this.scrollSettleHandle = window.setTimeout(() => {
+            this.scrollSettleHandle = undefined;
+            if (this.lastInsetPx > 0) {
+                // The animation is over: this reset is not one of a burst.
+                this.scrollResetTimes = [];
+                this.resetIosPageScroll();
+            }
+        }, MobileKeyboardHelper.IOS_SCROLL_SETTLE_MS);
     }
 
     protected dispatchViewportInsetChange(inset: number): void {

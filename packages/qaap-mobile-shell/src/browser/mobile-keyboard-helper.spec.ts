@@ -199,6 +199,19 @@ describe('mobile-keyboard-helper', () => {
             helper.dispose();
         });
 
+        it('looks once more when the scroll animation of iOS ends without a viewport event', async function (): Promise<void> {
+            this.timeout(4000);
+            const helper = start();
+            textarea.focus();
+            report(409, 549, 263);
+            setScroll(31);
+            for (const deadline = Date.now() + 3000; window.scrollY !== 0 && Date.now() < deadline;) {
+                await new Promise(resolve => setTimeout(resolve, 20));
+            }
+            expect(window.scrollY).to.equal(0);
+            helper.dispose();
+        });
+
         it('does not change other platforms: there the page offset still counts', () => {
             const helper = start(false);
             textarea.focus();
