@@ -837,7 +837,7 @@ describe('QaapUserMcpGateway', function (): void {
 
     describe('concurrent starts and disconnects (Codex review of #635)', () => {
         interface GatewayInternals {
-            entries: Map<string, { connection?: unknown; generation?: number }>;
+            entries: Map<string, { connection?: unknown; generation?: number; starting?: Promise<void> }>;
             startConnection: (...args: unknown[]) => unknown;
         }
         const internals = (gateway: QaapUserMcpGateway): GatewayInternals => gateway as unknown as GatewayInternals;
@@ -893,6 +893,8 @@ describe('QaapUserMcpGateway', function (): void {
             const server = addServer();
             const gateway = gatewayWith();
             await signIn(gateway, 'alice', server.id);
+            // Connected is visible before the initial tool discovery finishes. Let that start settle before stopping it.
+            await internals(gateway).entries.get(`alice\n${server.id}`)?.starting;
             // A stopped connection that takes a while to close, so the Connect is queued behind it.
             const stale = liveConnection(gateway, 'alice', server.id) as { stop(): Promise<void> };
             await stale.stop();
