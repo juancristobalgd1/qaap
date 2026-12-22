@@ -29,6 +29,14 @@ import {
     type QaapWorktreeListEntry,
 } from './qaap-default-branch-sync-decision';
 import { QaapDefaultBranchSyncPreferenceStore } from './qaap-default-branch-sync-preference-store';
+import { parseWorkspaceChanges, QaapDirtyWorkspace } from './qaap-task-workspace-dirty';
+
+interface ChatBranch {
+    offline: boolean;
+    base?: string;
+    startedFrom?: string;
+    dirty?: QaapDirtyWorkspace;
+}
 
 const FETCH_TIMEOUT_MS = 30_000;
 const MERGE_TIMEOUT_MS = 60_000;
@@ -73,80 +81,134 @@ export class QaapDefaultBranchSyncService extends QaapConversationWorktreeServic
         return repo ? fetchGithubPullRequestsForHead(token, repo.owner, repo.name, name, 'all') : [];
     }
 
-    /** Only the first submit may move the checkout. An isolated retry resolves a pinned commit instead. */
+    /** Bound reads and remote queries together. Never race a checkout against a timer:
+     * a late switch must not run after the agent has started writing. */
     async prepareChatBranch(cwd: string, login: string | undefined, token: string | undefined, isolated: boolean,
-        busy: () => boolean): Promise<{ offline: boolean; base?: string } | undefined> {
-        const read = async (...args: string[]): Promise<string> => (await this.git(cwd, args, true)).trim();
+        busy: () => boolean, options: { editing?: boolean; newProject?: () => Promise<boolean> } = {}): Promise<ChatBranch | undefined> {
+        const deadline = Date.now() + 8000;
+        const expired = new Error('Chat branch preparation timed out');
+        const remaining = (): number => {
+            const ms = deadline - Date.now();
+            if (ms <= 0) {
+                throw expired;
+            }
+            return ms;
+        };
+        const bounded = async <T>(work: Promise<T>): Promise<T> => {
+            let timer: NodeJS.Timeout | undefined;
+            try {
+                return await Promise.race([work, new Promise<never>((_, reject) => {
+                    timer = setTimeout(() => reject(expired), remaining());
+                })]);
+            } finally {
+                clearTimeout(timer);
+            }
+        };
+        let local: string | undefined;
+        let startedFrom: string | undefined;
+        const read = async (...args: string[]): Promise<string> => (await bounded(this.git(cwd, args, true))).trim();
         const resolve = (ref: string): Promise<string> => read('rev-parse', '--verify', '--end-of-options', ref);
         const current = (): Promise<string> => read('symbolic-ref', '--quiet', 'HEAD');
-        const safe = async (): Promise<boolean> => {
-            const entries = await this.listWorktrees(cwd);
-            return !busy() && !this.isBusy(cwd, entries)
-                && !await read('--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all',
-                    '--ignore-submodules=none', '--', '.', ':(exclude,top).qaap/**');
+        let entries: QaapWorktreeListEntry[] = [];
+        const active = async (): Promise<boolean> => {
+            entries = await bounded(this.listWorktrees(cwd));
+            return busy() || this.isBusy(cwd, entries);
         };
-        if (!isolated && !await safe()) {
-            return undefined;
-        }
-        const original = isolated ? '' : await current();
-        const head = await resolve('HEAD');
-        const remotes = (await read('remote')).split(/\s+/).filter(Boolean);
-        const remote = remotes.includes('origin') ? 'origin' : remotes.length === 1 ? remotes[0] : undefined;
-        let branch = remote && await this.resolveDefaultBranch(cwd, remote);
-        if (!branch) {
-            const candidates = (await read('for-each-ref', '--format=%(refname:short)', 'refs/heads/main', 'refs/heads/master'))
-                .split(/\s+/).filter(name => name === 'main' || name === 'master');
-            if (candidates.length !== 1) {
-                return undefined;
+        const changes = async (): Promise<QaapDirtyWorkspace> => parseWorkspaceChanges(await bounded(this.git(cwd,
+            ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none'], true)), true);
+        try {
+            isolated ||= await active();
+            if (!isolated && options.newProject && await bounded(options.newProject())) {
+                return { offline: false };
             }
-            branch = candidates[0];
-        }
-        const localRef = `refs/heads/${branch}`;
-        const online = remote && await this.fetchDefaultBranch(cwd, login, token, remote, branch, true);
-        const upstream = online ? await resolve(`refs/remotes/${remote}/${branch}`) : undefined;
-        const local = await this.refExists(cwd, localRef) ? await resolve(localRef) : undefined;
-        // A divergent default branch also contains local commits. Never replace or merge them.
-        const contains = async (tip: string, commit: string): Promise<boolean> =>
-            tip === commit || await read('rev-list', '--max-count=1', `${tip}..${commit}`) === '';
-        const base = upstream && (!local || await contains(upstream, local)) ? upstream : local;
-        if (!base) {
-            return undefined;
-        }
-        if (isolated) {
-            return { base, offline: !online };
-        }
-        if (original !== localRef) {
-            const name = original.slice('refs/heads/'.length);
-            const remoteDefault = upstream ?? (remote && await this.refExists(cwd, `refs/remotes/${remote}/${branch}`)
-                ? await resolve(`refs/remotes/${remote}/${branch}`) : undefined);
-            let published = !!remoteDefault && await contains(remoteDefault, head);
-            if (!published && remote) {
-                const tracking = `refs/remotes/${remote}/${name}`;
-                const available = online ? await this.runFetch(cwd, login, token, remote, name) : await this.refExists(cwd, tracking);
-                published = available && await contains(await resolve(tracking), head);
-                if (!published && online && token) {
-                    const pulls = await this.chatBranchPulls(cwd, remote, name, token);
-                    published = pulls.some(pr => pr.merged_at && pr.head?.sha === head && pr.base?.ref === branch);
+            const original = isolated ? '' : await current();
+            const head = await resolve('HEAD');
+            const remotes = (await read('remote')).split(/\s+/).filter(Boolean);
+            const remote = remotes.includes('origin') ? 'origin' : remotes.length === 1 ? remotes[0] : undefined;
+            let branch = remote && await bounded(this.resolveDefaultBranch(cwd, remote));
+            if (!branch) {
+                const candidates = (await read('for-each-ref', '--format=%(refname:short)', 'refs/heads/main', 'refs/heads/master'))
+                    .split(/\s+/).filter(name => name === 'main' || name === 'master');
+                if (candidates.length !== 1) {
+                    return undefined;
+                }
+                branch = candidates[0];
+            }
+            const localRef = `refs/heads/${branch}`;
+            const switching = original !== localRef;
+            const checkChanges = async (): Promise<ChatBranch | undefined> => {
+                const dirty = await changes();
+                return dirty.total || options.editing ? { offline: false, dirty } : undefined;
+            };
+            if (!isolated) {
+                const pending = await checkChanges();
+                isolated = await active();
+                if (pending && !isolated) {
+                    return switching ? undefined : pending;
                 }
             }
-            if (!published) {
+            local = await bounded(this.refExists(cwd, localRef)) ? await resolve(localRef) : undefined;
+            const online = remote && await bounded(this.fetchDefaultBranch(cwd, login, token, remote, branch, false));
+            const upstream = online ? await resolve(`refs/remotes/${remote}/${branch}`) : undefined;
+            // A divergent default branch also contains local commits. Never replace or merge them.
+            const contains = async (tip: string, commit: string): Promise<boolean> =>
+                tip === commit || await read('rev-list', '--max-count=1', `${tip}..${commit}`) === '';
+            const base = upstream && (!local || await contains(upstream, local)) ? upstream : local;
+            if (!base) {
                 return undefined;
             }
-        }
-        // Network requests can take seconds. Recheck the checkout and task reservation after them.
-        if (await current() !== original || await resolve('HEAD') !== head || !await safe() || busy()) {
-            return undefined;
-        }
-        if (original !== localRef) {
-            await this.mutatingGit(cwd, ['switch', '--no-overwrite-ignore', ...(local ? ['--', branch] : ['-c', branch, base])], true);
-        }
-        if (local && base !== local) {
-            if (await current() !== localRef || await resolve('HEAD') !== local || busy()) {
+            if (isolated || await active()) {
+                return { base, offline: !online };
+            }
+            if (switching) {
+                const name = original.slice('refs/heads/'.length);
+                const remoteDefault = upstream ?? (remote && await bounded(this.refExists(cwd, `refs/remotes/${remote}/${branch}`))
+                    ? await resolve(`refs/remotes/${remote}/${branch}`) : undefined);
+                let published = !!remoteDefault && await contains(remoteDefault, head);
+                if (!published && remote) {
+                    const tracking = `refs/remotes/${remote}/${name}`;
+                    const available = online ? await bounded(this.fetchDefaultBranch(cwd, login, token, remote, name, false))
+                        : await bounded(this.refExists(cwd, tracking));
+                    published = available && await contains(await resolve(tracking), head);
+                    if (!published && online && token) {
+                        const pulls = await bounded(this.chatBranchPulls(cwd, remote, name, token));
+                        published = pulls.some(pr => pr.merged_at && pr.head?.sha === head && pr.base?.ref === branch);
+                    }
+                }
+                if (!published) {
+                    return await active() ? { base, offline: !online } : undefined;
+                }
+            }
+            if (await current() !== original || await resolve('HEAD') !== head) {
                 return undefined;
             }
-            await this.mutatingGit(cwd, ['merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', '--no-edit', base], true, MERGE_TIMEOUT_MS);
+            const pending = await checkChanges();
+            if (await active()) {
+                return { base, offline: !online };
+            }
+            if (pending) {
+                return switching ? undefined : pending;
+            }
+            if (switching) {
+                await this.mutatingGit(cwd, ['switch', '--no-overwrite-ignore', ...(local ? ['--', branch] : ['-c', branch, base])], true, remaining());
+                startedFrom = branch;
+            }
+            if (local && base !== local) {
+                if (await current() !== localRef || await resolve('HEAD') !== local || await active()) {
+                    return { base, offline: !online, startedFrom };
+                }
+                await this.mutatingGit(cwd, ['merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', '--no-edit', base], true, remaining());
+            }
+            return { offline: !online, startedFrom };
+        } catch (error) {
+            if (error !== expired && !(error as { killed?: boolean })?.killed) {
+                throw error;
+            }
+            if (isolated || busy() || this.isBusy(cwd, entries)) {
+                return local ? { base: local, offline: true } : undefined;
+            }
+            return { offline: true, startedFrom };
         }
-        return { offline: !online };
     }
 
     /** Fetches (throttled) and reports how far the local default branch lags. */
@@ -299,7 +361,7 @@ export class QaapDefaultBranchSyncService extends QaapConversationWorktreeServic
     /** Returns whether the remote ref is as fresh as the throttle allows (`false`: the last fetch failed). */
     protected async fetchDefaultBranch(mainCwd: string, login: string | undefined, token: string | undefined, remote: string,
         defaultBranch: string, force: boolean): Promise<boolean> {
-        const key = this.pathKey(mainCwd);
+        const key = JSON.stringify([this.pathKey(mainCwd), remote, defaultBranch]);
         const pending = this.pendingFetches.get(key);
         if (pending) {
             return pending;

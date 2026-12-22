@@ -33,6 +33,12 @@ describe('QaapDirtyWorkspaceDialog', () => {
         expect(dialog.value).to.equal('startClean');
     });
 
+    it('describes editor-only changes without reporting zero changed files', () => {
+        const dialog = new QaapDirtyWorkspaceDialog([], 0);
+        const content = (dialog as unknown as { contentNode: HTMLElement }).contentNode;
+        expect(content.textContent).to.contain('unsaved changes');
+    });
+
     it('lists the changed files it was given', () => {
         const dialog = new QaapDirtyWorkspaceDialog(['README.md', 'hello.txt'], 2);
         const content = (dialog as unknown as { contentNode: HTMLElement }).contentNode;

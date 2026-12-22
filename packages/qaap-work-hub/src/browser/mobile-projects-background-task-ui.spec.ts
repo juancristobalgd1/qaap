@@ -10,6 +10,7 @@ import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 const disableImportJSDOM = enableJSDOM();
 
 import { expect } from 'chai';
+import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import { writeStoredAgentModel } from '@theia/qaap-shared-core/lib/common/qaap-agent-model-selection';
 import { QaapUserMcpAttachmentStore } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-attachment-store';
 import { MobileProjectsBackgroundTaskUi } from './mobile-projects-background-task-ui';
@@ -566,6 +567,30 @@ describe('MobileProjectsBackgroundTaskUi', () => {
                 globalThis.fetch = originalFetch;
             }
         }
+
+        it('announces the switched branch briefly without losing the offline warning', async () => {
+            const ui = withAgentSnapshot({ agents: [], agentConfigured: false, qaiqInstalled: false, qaiqModels: [] });
+            const originalFetch = globalThis.fetch;
+            const show = MobileSnackbar.show;
+            const notices: string[] = [];
+            const record: typeof show = (message, options) => {
+                notices.push(message);
+                expect(options?.duration).to.equal(notices.length === 1 ? 2200 : 8000);
+            };
+            Object.assign(MobileSnackbar, { show: record });
+            try {
+                for (const branchOffline of [false, true]) {
+                    const conversation = { id: 'conv-1', cwd: '/repo', messages: [], startedFrom: 'main', branchOffline };
+                    globalThis.fetch = (async () => ({ ok: true, status: 201, json: async () => conversation })) as unknown as typeof globalThis.fetch;
+                    const created = await ui.createWithDirtyWorkspaceDecision({ id: 'p', name: 'repo' } as MobileProjectEntry, '/repo', 'fix it', { selectedAgentId: '@shell' });
+                    expect(created?.branchNotice).to.equal(true);
+                }
+                expect(notices).to.deep.equal(['Started from main', 'Started from main Could not refresh the remote. Using the local branch.']);
+            } finally {
+                Object.assign(MobileSnackbar, { show });
+                globalThis.fetch = originalFetch;
+            }
+        });
 
         it('reports editor state only for automatic branches', async () => {
             for (const branch of ['clean', 'editing', 'manual'] as const) {

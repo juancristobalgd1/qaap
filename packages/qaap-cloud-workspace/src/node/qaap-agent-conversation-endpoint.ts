@@ -992,35 +992,36 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             const isolatedRetry = isolation === 'worktree' && body.autoBranch === 'isolated';
             const automatic = isolation === 'auto' && (body.autoBranch === 'editing' || body.autoBranch === 'clean');
             let branchOffline = false;
+            let startedFrom: string | undefined;
             let isolatedBase: string | undefined;
             if (!baseRef && (automatic || isolatedRetry) && cwdIsGitRepository(cwd)) {
-                const ask = (): void => {
-                    res.status(409).json({ code: 'dirty_workspace', branchChoice: true, files: [], total: 0 });
-                };
-                if (automatic) {
-                    if (body.autoBranch === 'editing' || this.repoHasActiveThread(repoKey, ownerLogin)) {
-                        return ask();
-                    }
+                const isolate = isolatedRetry || this.repoHasActiveThread(repoKey, ownerLogin);
+                if (!isolate) {
                     // Reserve before the first Git await so simultaneous submits cannot both switch.
                     claimedRepo = repoKey;
                     this.repoClaims.set(repoKey, 1);
                 }
-                // An isolated checkout of a new project's empty initial tree would omit all its files.
-                const newProject = automatic && await headHasNoFiles(cwd, (gitCwd, args) => this.store.readGit(gitCwd, args));
-                const result = newProject ? { offline: false, base: undefined } : await this.branchSync.prepareChatBranch(cwd, ownerLogin,
-                    ctx.kind === 'authenticated' ? ctx.session?.accessToken : undefined, isolatedRetry,
-                    () => this.repoHasActiveThread(repoKey, ownerLogin, true)).catch(() => undefined);
+                const result = await this.branchSync.prepareChatBranch(cwd, ownerLogin,
+                    ctx.kind === 'authenticated' ? ctx.session?.accessToken : undefined, isolate,
+                    () => this.repoHasActiveThread(repoKey, ownerLogin, !!claimedRepo), {
+                        editing: body.autoBranch === 'editing',
+                        newProject: () => headHasNoFiles(cwd, (gitCwd, args) => this.store.readGit(gitCwd, args)),
+                    }).catch(() => undefined);
                 if (!result) {
-                    if (isolatedRetry) {
+                    if (isolate) {
                         throw new Error(nls.localize('qaap/chatBranch/unavailable', 'Could not resolve the default branch for an isolated workspace.'));
                     }
-                    return ask();
+                    res.status(409).json({ code: 'dirty_workspace', branchChoice: true, files: [], total: 0 });
+                    return;
+                }
+                if (result.dirty && body.acceptDirty !== true) {
+                    res.status(409).json({ code: 'dirty_workspace', ...result.dirty });
+                    return;
                 }
                 isolatedBase = result.base;
                 branchOffline = result.offline;
-                if (automatic) {
-                    isolation = 'none';
-                }
+                startedFrom = result.startedFrom;
+                isolation = isolatedBase ? 'worktree' : 'none';
             }
             // A task that would share the working tree must not silently mix into uncommitted changes
             // the user made outside it: ask first (409 `dirty_workspace`), unless the client accepts the
@@ -1112,7 +1113,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 this.rememberClientRequest(dedupKey, conv.id);
             }
             settleText?.(conv);
-            res.status(201).json(branchOffline ? { ...conv, branchOffline } : conv);
+            res.status(201).json(branchOffline || startedFrom ? { ...conv, branchOffline, startedFrom } : conv);
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             console.warn(`[qaap-agent-conversation] create failed owner=${ownerLogin ?? '_'} cwd=${resolvedCwd.cwd}: ${message}`);

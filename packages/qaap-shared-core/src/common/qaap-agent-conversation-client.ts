@@ -339,6 +339,8 @@ export interface QaapConversationCheckpointDTO {
 export interface QaapAgentConversationDTO {
     /** Transient create response when the remote could not be refreshed. */
     readonly branchOffline?: boolean;
+    /** Transient create response only when the shared checkout switched branches. */
+    readonly startedFrom?: string;
     readonly id: string;
     /** Live-feed cursor of the GET that produced this document (`GET /:id`); absent on older backends. */
     readonly epoch?: string;

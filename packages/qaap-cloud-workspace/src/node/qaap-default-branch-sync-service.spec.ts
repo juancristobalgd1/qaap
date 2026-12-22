@@ -113,7 +113,7 @@ describe('QaapDefaultBranchSyncService', function (): void {
             fs.mkdirSync(path.join(clone, '.qaap'));
             fs.writeFileSync(path.join(clone, '.qaap', 'preview.json'), '{}');
             pushUpstream(1);
-            expect(await prepare()).to.deep.equal({ offline: false });
+            expect(await prepare()).to.deep.equal({ offline: false, startedFrom: 'master' });
             expect(branch()).to.equal('master');
             expect(git(clone, 'rev-parse', 'HEAD')).to.equal(git(other, 'rev-parse', 'HEAD'));
             expect(fs.readFileSync(path.join(clone, '.qaap', 'preview.json'), 'utf8')).to.equal('{}');
@@ -148,7 +148,7 @@ describe('QaapDefaultBranchSyncService', function (): void {
             git(other, 'push', '-q', 'origin', 'master');
             git(clone, 'remote', 'remove', 'origin');
             git(clone, 'remote', 'add', 'origin', origin);
-            expect(await prepare()).to.deep.equal({ offline: false });
+            expect(await prepare()).to.deep.equal({ offline: false, startedFrom: 'master' });
             expect(branch()).to.equal('master');
         });
 
@@ -160,7 +160,7 @@ describe('QaapDefaultBranchSyncService', function (): void {
                 runFetch: async (_cwd: string, _login: string, _token: string, _remote: string, name: string) => name === 'master',
             });
             const start = () => service.prepareChatBranch(clone, 'u', 'test', false, () => false);
-            expect(await start()).to.deep.equal({ offline: false });
+            expect(await start()).to.deep.equal({ offline: false, startedFrom: 'master' });
             expect(branch()).to.equal('master');
             git(clone, 'switch', '-q', 'previous');
             commit(clone, 'after-merge');
@@ -187,17 +187,55 @@ describe('QaapDefaultBranchSyncService', function (): void {
 
         it('uses the local default and reports an unreachable remote', async () => {
             git(clone, 'remote', 'set-url', 'origin', path.join(scratch, 'missing'));
-            expect(await prepare()).to.deep.equal({ offline: true });
+            expect(await prepare()).to.deep.equal({ offline: true, startedFrom: 'master' });
             expect(branch()).to.equal('master');
         });
 
-        it('asks when a task is running or starts during the fetch', async () => {
+        it('isolates from the updated default when a task is running or starts during preparation', async () => {
+            pushUpstream(1);
+            const base = git(other, 'rev-parse', 'HEAD');
             runningCwds = [clone];
-            expect(await prepare()).to.equal(undefined);
+            expect(await prepare()).to.deep.equal({ base, offline: false });
             runningCwds = [];
             let checks = 0;
-            expect(await prepare(false, () => ++checks > 1)).to.equal(undefined);
+            expect(await prepare(false, () => ++checks > 2)).to.deep.equal({ base, offline: false });
             expect(branch()).to.equal('previous');
+        });
+
+        it('reuses a recent status fetch and refreshes it after the TTL', async () => {
+            const service = buildService();
+            Object.assign(service, { fetchTtlMs: 60_000 });
+            await service.status(clone, 'u');
+            const local = git(clone, 'rev-parse', 'master');
+            pushUpstream(1);
+            const start = () => service.prepareChatBranch(clone, 'u', undefined, true, () => false);
+            expect((await start())?.base).to.equal(local);
+            Object.assign(service, { fetchTtlMs: 0 });
+            expect((await start())?.base).to.equal(git(other, 'rev-parse', 'HEAD'));
+        });
+
+        it('times out a pending fetch without allowing a late switch', async () => {
+            const service = buildService();
+            let finish: ((ok: boolean) => void) | undefined;
+            Object.assign(service, { runFetch: () => new Promise<boolean>(resolve => { finish = resolve; }) });
+            const start = Date.now();
+            const result = await service.prepareChatBranch(clone, 'u', undefined, false, () => false);
+            expect(Date.now() - start).to.be.within(7500, 10_000);
+            expect(result?.offline).to.equal(true);
+            expect(finish).to.be.a('function');
+            finish!(true);
+            await new Promise(resolve => setImmediate(resolve));
+            expect(branch()).to.equal('previous');
+        });
+
+        it('ignores untracked Node compile caches but protects other files in the same directory', async () => {
+            const cache = path.join(clone, 'packages', 'app', 'node-compile-cache', 'v22.23.3-x64-9de703df-1001');
+            fs.mkdirSync(cache, { recursive: true });
+            fs.writeFileSync(path.join(cache, '00bf0630'), 'cache');
+            expect((await prepare())?.startedFrom).to.equal('master');
+            expect((await prepare())?.startedFrom).to.equal(undefined);
+            fs.writeFileSync(path.join(cache, 'notes.txt'), 'user');
+            expect((await prepare())?.dirty?.total).to.equal(1);
         });
 
         it('pins the updated default for an isolated retry without touching the dirty tree', async () => {

@@ -67,11 +67,11 @@ describe('QaapAgentConversationEndpoint create on a dirty shared workspace', fun
                 },
             },
             worktrees: {
-                create: async (cwd: string) => {
+                create: async (cwd: string, _login: string, base?: { ref?: string }) => {
                     worktreeCreates += 1;
                     const worktreePath = path.join(worktreeRoot, `wt-${worktreeCreates}`);
                     const branch = `qaap/worktree/${worktreeCreates}`;
-                    git(['worktree', 'add', '-q', '-b', branch, worktreePath], cwd);
+                    git(['worktree', 'add', '-q', '-b', branch, worktreePath, base?.ref ?? 'HEAD'], cwd);
                     return { worktreePath, branch };
                 },
             },
@@ -84,6 +84,14 @@ describe('QaapAgentConversationEndpoint create on a dirty shared workspace', fun
             },
             requireAuth: () => ({ kind: 'authenticated', userLogin: 'alice' }),
         });
+        const branchSync = new QaapDefaultBranchSyncService();
+        Object.assign(branchSync, {
+            tenantSpawn: {
+                wrapGitForTenant: (cwd: string, args: readonly string[]) => ({ file: 'git', args: ['-C', cwd, ...args] }),
+                prepareTenantIsolation: () => undefined,
+            },
+        });
+        Object.assign(endpoint, { branchSync });
         return endpoint;
     }
 
@@ -142,21 +150,50 @@ describe('QaapAgentConversationEndpoint create on a dirty shared workspace', fun
         git(['switch', '-qc', 'previous']);
         git(['push', '-qu', 'origin', 'previous']);
         const endpoint = build();
-        const branchSync = new QaapDefaultBranchSyncService();
-        Object.assign(branchSync, {
-            tenantSpawn: {
-                wrapGitForTenant: (cwd: string, args: readonly string[]) => ({ file: 'git', args: ['-C', cwd, ...args] }),
-                prepareTenantIsolation: () => undefined,
-            },
-        });
-        Object.assign(endpoint, { branchSync });
         expect((await create(endpoint, { isolation: 'auto' })).statusCode).to.equal(201);
         expect(git(['branch', '--show-current'])).to.equal('previous');
         const res = await create(endpoint, { isolation: 'auto', autoBranch: 'clean' });
         expect(res.statusCode).to.equal(201);
-        expect(res.body).to.deep.include({ cwd: repo });
+        expect(res.body).to.deep.include({ cwd: repo, startedFrom: 'main' });
         expect(git(['branch', '--show-current'])).to.equal('main');
         expect(worktreeCreates).to.equal(0);
+    });
+
+    it('uses the rememberable file dialog on main and accepts the shared retry', async () => {
+        git(['branch', '-m', 'main']);
+        const endpoint = build();
+        fs.writeFileSync(path.join(repo, 'README.md'), 'pending');
+        for (const autoBranch of ['clean', 'editing']) {
+            const res = await create(endpoint, { isolation: 'auto', autoBranch });
+            expect(res.statusCode).to.equal(409);
+            expect(res.body).to.deep.equal({ code: 'dirty_workspace', files: ['README.md'], total: 1 });
+        }
+        const accepted = await create(endpoint, { isolation: 'auto', acceptDirty: true });
+        expect(accepted.statusCode).to.equal(201);
+        expect(accepted.body).not.to.have.property('startedFrom');
+        expect(fs.readFileSync(path.join(repo, 'README.md'), 'utf8')).to.equal('pending');
+    });
+
+    it('isolates an active project from refreshed main without prompting about pending edits', async () => {
+        git(['branch', '-m', 'main']);
+        const remote = path.join(worktreeRoot, 'origin.git');
+        git(['init', '-q', '--bare', '-b', 'main', remote]);
+        git(['remote', 'add', 'origin', remote]);
+        git(['push', '-q', 'origin', 'main']);
+        git(['switch', '-qc', 'previous']);
+        git(['commit', '-qm', 'upstream', '--allow-empty']);
+        const updated = git(['rev-parse', 'HEAD']);
+        git(['push', '-q', 'origin', 'HEAD:main']);
+        git(['commit', '-qm', 'private', '--allow-empty']);
+        fs.writeFileSync(path.join(repo, 'README.md'), 'pending');
+        const endpoint = build();
+        Object.assign(endpoint, { repoHasActiveThread: () => true });
+        const res = await create(endpoint, { isolation: 'auto', autoBranch: 'editing' });
+        expect(res.statusCode).to.equal(201);
+        expect(worktreeCreates).to.equal(1);
+        expect(git(['rev-parse', 'HEAD'], path.join(worktreeRoot, 'wt-1'))).to.equal(updated);
+        expect(git(['branch', '--show-current'])).to.equal('previous');
+        expect(fs.readFileSync(path.join(repo, 'README.md'), 'utf8')).to.equal('pending');
     });
 
     it('asks on unsaved editor edits even with clean files and honors Continue here', async () => {
