@@ -3,7 +3,12 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { fetchQaapAuthConfig, startGithubOAuth } from '@theia/qaap-adapters/lib/browser/qaap-github-auth-client';
+import {
+    fetchQaapAuthConfig,
+    invalidateQaapAuthSessionCache,
+    startGithubOAuth,
+    syncQaapAuthSessionFromServer,
+} from '@theia/qaap-adapters/lib/browser/qaap-github-auth-client';
 import { nls } from '@theia/core/lib/common/nls';
 import { placeholderQaapAuthUser, writeQaapAuthSession } from '@theia/qaap-adapters/lib/browser/qaap-auth-session';
 import { QAAP_LOGIN_GITHUB_SVG } from './qaap-login-icons';
@@ -11,6 +16,8 @@ import { readQaapSignedIn } from './qaap-login-storage';
 
 const BODY_CLASS = 'qaap-login-active';
 const HOST_ID = 'qaap-login-host';
+/** Restores the GitHub button when the page shows no return event (an iOS in-app sign-in sheet may fire none). */
+export const QAAP_GITHUB_SIGN_IN_FALLBACK_MS = 8000;
 
 let activeHost: HTMLElement | undefined;
 let previousActiveElement: HTMLElement | undefined;
@@ -21,6 +28,7 @@ export function isQaapLoginGateMounted(): boolean {
 
 export function dismissQaapLoginGate(): void {
     const host = activeHost ?? document.getElementById(HOST_ID);
+    clearGithubSignInWatch();
     host?.remove();
     activeHost = undefined;
     document.body.classList.remove(BODY_CLASS);
@@ -168,19 +176,121 @@ function authorize(button: HTMLButtonElement): void {
         return;
     }
     loginNotice = undefined;
+    clearGithubSignInWatch();
     button.disabled = true;
     button.setAttribute('aria-busy', 'true');
     const label = button.querySelector('.qaap-login-btn-label');
     if (label) {
-        label.textContent = 'Authorizing…';
+        label.textContent = nls.localize('qaap/auth/authorizing', 'Authorizing…');
     }
     const status = button.closest<HTMLElement>('#qaap-login-host')?.querySelector<HTMLElement>('#qaap-login-status');
     if (status) {
-        status.textContent = 'Opening GitHub sign-in…';
+        status.textContent = nls.localize('qaap/auth/openingGithubSignIn', 'Opening GitHub sign-in…');
     }
     // Full-page redirect to GitHub OAuth; the session lands after the callback and is picked up on
-    // reload (presentQaapLoginGate early-returns when already signed in).
+    // reload (presentQaapLoginGate early-returns when already signed in). An installed iOS web app may
+    // show GitHub in an in-app sheet over this page instead, so the page can stay alive after it closes.
+    startGithubSignInWatch(button);
     startGithubOAuth();
+}
+
+/** Return events this soon after the start are not a return: a focus then comes before the sheet covers the page. */
+const QAAP_GITHUB_SIGN_IN_RETURN_GRACE_MS = 1000;
+
+interface GithubSignInWatch {
+    readonly button: HTMLButtonElement;
+    readonly startedAt: number;
+    readonly timer: ReturnType<typeof setTimeout>;
+}
+
+let githubSignInWatch: GithubSignInWatch | undefined;
+
+const onGithubSignInReturn = (event: Event): void => {
+    if (event.type === 'visibilitychange' && document.visibilityState !== 'visible') {
+        return;
+    }
+    const watch = githubSignInWatch;
+    if (!watch || Date.now() - watch.startedAt < QAAP_GITHUB_SIGN_IN_RETURN_GRACE_MS) {
+        return;
+    }
+    void checkGithubSignInReturn(watch, true);
+};
+
+/** Watches for the page coming back after a sign-in start; the fallback timer covers a sheet that fires no event. */
+function startGithubSignInWatch(button: HTMLButtonElement): void {
+    clearGithubSignInWatch();
+    const watch: GithubSignInWatch = {
+        button,
+        startedAt: Date.now(),
+        timer: setTimeout(() => void checkGithubSignInReturn(watch, false), QAAP_GITHUB_SIGN_IN_FALLBACK_MS),
+    };
+    githubSignInWatch = watch;
+    window.addEventListener('pageshow', onGithubSignInReturn);
+    window.addEventListener('focus', onGithubSignInReturn);
+    document.addEventListener('visibilitychange', onGithubSignInReturn);
+}
+
+function clearGithubSignInWatch(): void {
+    const watch = githubSignInWatch;
+    if (!watch) {
+        return;
+    }
+    githubSignInWatch = undefined;
+    clearTimeout(watch.timer);
+    window.removeEventListener('pageshow', onGithubSignInReturn);
+    window.removeEventListener('focus', onGithubSignInReturn);
+    document.removeEventListener('visibilitychange', onGithubSignInReturn);
+}
+
+/**
+ * Checks the server session on return, not only local storage: the sign-in sheet may have stored the
+ * session cookie without this page's storage saying so. A signed-in session continues like the OAuth
+ * callback (the session-changed event makes the login contribution re-sync and dismiss the gate).
+ * Otherwise the button is enabled again, so a further press starts a new sign-in (each start issues a
+ * fresh state cookie). Stopping the watch first keeps one check at a time.
+ */
+async function checkGithubSignInReturn(watch: GithubSignInWatch, returned: boolean): Promise<void> {
+    if (githubSignInWatch !== watch) {
+        return;
+    }
+    if (returned || !watch.button.isConnected) {
+        // One check per return: later events find no watch to act on.
+        clearGithubSignInWatch();
+    }
+    if (!watch.button.isConnected) {
+        return;
+    }
+    // A session answer shared from before the sign-in would still say "signed out".
+    invalidateQaapAuthSessionCache();
+    const signedIn = await syncQaapAuthSessionFromServer().catch(() => false);
+    if (!watch.button.isConnected) {
+        return;
+    }
+    if (signedIn) {
+        clearGithubSignInWatch();
+        window.dispatchEvent(new window.CustomEvent('qaap-auth-session-changed'));
+        return;
+    }
+    // Without a return the button is only freed: signing in (two-factor included) can take longer than the fallback, so
+    // that watch goes on. A newer start owns the button by now when the watch changed.
+    if (returned ? githubSignInWatch === undefined : githubSignInWatch === watch) {
+        restoreGithubButton(watch.button, returned
+            ? nls.localize('qaap/auth/signInNotCompleted', 'Sign-in was not completed. Try again.')
+            : '');
+    }
+}
+
+function restoreGithubButton(button: HTMLButtonElement, message: string): void {
+    button.disabled = false;
+    button.removeAttribute('aria-busy');
+    const label = button.querySelector('.qaap-login-btn-label');
+    if (label) {
+        label.textContent = nls.localize('qaap/auth/continueWithGithub', 'Continue with GitHub');
+    }
+    const status = button.closest<HTMLElement>('#qaap-login-host')?.querySelector<HTMLElement>('#qaap-login-status');
+    if (status) {
+        status.textContent = message;
+    }
 }
 
 /**
