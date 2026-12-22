@@ -455,6 +455,15 @@ export function isTranscriptComposerHandoffReadOnlyExtracted(ctx: MobileProjects
 }
 
 /**
+ * True while the open task runs on a linked computer (or its device list is still pending): the cloud harness is not the one
+ * that runs it, so the composer shows no harness status. Read at build time and re-checked on every handoff sync.
+ */
+export function isTranscriptComposerRemoteControlledExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext): boolean {
+    const remote = resolveTranscriptRemoteComposerExtracted(ctx);
+    return remote.status !== undefined || remote.pending;
+}
+
+/**
  * The remote state of the open conversation: the computer's view (`status`), or `pending` while the device list is not in
  * yet. Both are `undefined`/`false` for an ordinary conversation.
  */
@@ -501,6 +510,11 @@ export function syncTranscriptCloudHandoffExtracted(ctx: MobileProjectsTranscrip
     }
     if (column) {
         applyQaapCloudHandoffComposerReadOnly(column, state, remote.status, remote.pending);
+        // The harness hint and the agent badge are built with the composer: a move to or from a computer rebuilds it.
+        const remoteControlled = remote.status !== undefined || remote.pending;
+        if ((column.dataset.qaapRemoteControlled === 'true') !== remoteControlled) {
+            ctx.remountTranscriptStickyComposer();
+        }
     }
     // The "Move to <device>" pill lives in the composer's activity stack, which rebuilds on its own cadence: when the lease
     // this sync saw changes what the pill shows ("Moving to…" → gone), rebuild it now, together with the banner.

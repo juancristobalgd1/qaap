@@ -125,6 +125,11 @@ export class MobileProjectsStickyComposerColumnUi {
         isStopRetryable?: () => boolean;
         isAgentWorking?: () => boolean;
         /**
+         * True while the task runs on a linked computer: the harness of this side is not the one that runs it, so the composer
+         * shows no harness hint or Connect badge and offers no Steer. Read when the composer is built.
+         */
+        isRemoteControlled?: () => boolean;
+        /**
          * Read-only "permissions in effect" line (e.g. `Build · Request approval`) shown while the
          * agent works, when the Mode / Approval / Until done controls are not available.
          */
@@ -173,6 +178,8 @@ export class MobileProjectsStickyComposerColumnUi {
     }): HTMLElement {
         const column = document.createElement('div');
         column.className = 'theia-mobile-projects-sticky-composer-column';
+        // The handoff sync compares this with the lease to remount the composer when a task moves to or from a computer.
+        column.dataset.qaapRemoteControlled = options.isRemoteControlled?.() === true ? 'true' : 'false';
         const contextItems = options.getContext();
         if (contextItems.length > 0) {
             column.classList.add('theia-mod-has-context');
@@ -202,6 +209,8 @@ export class MobileProjectsStickyComposerColumnUi {
             options.onAttach(attachBtn);
         });
 
+        // A task on a linked computer: the cloud harness is not the one that runs it, so no harness status is shown for it.
+        const remoteControlled = column.dataset.qaapRemoteControlled === 'true';
         const agentBtn = document.createElement('button');
         agentBtn.type = 'button';
         agentBtn.className = 'theia-mobile-projects-sticky-composer-agent';
@@ -241,7 +250,7 @@ export class MobileProjectsStickyComposerColumnUi {
                 agentModel: agentModel
                     ? { ...agentModel, label: catalogLabel ?? formatQaiqModelIdShortLabel(agentModel.modelId) }
                     : undefined,
-                connectionState: this.host.stickyComposerAgentsUi.isAgentDisconnected(agentId) ? 'disconnected' : undefined,
+                connectionState: !remoteControlled && this.host.stickyComposerAgentsUi.isAgentDisconnected(agentId) ? 'disconnected' : undefined,
             });
             const effortLevel = resolveComposerEffortLevel(options.composerCwd, agentId, agentModel?.modelId);
             if (effortLevel) {
@@ -375,8 +384,8 @@ export class MobileProjectsStickyComposerColumnUi {
         steerText.textContent = nls.localize('qaap/mobileProjects/steerNowLabel', 'Steer');
         steerBtn.append(steerIcon, steerText);
 
-        const agentNotInstalled = !options.agentLocked && this.host.stickyComposerAgentsUi.isAgentNotInstalled?.(agentId) === true;
-        const agentDisconnected = !options.agentLocked && !agentNotInstalled && this.host.stickyComposerAgentsUi.isAgentDisconnected?.(agentId) === true;
+        const agentNotInstalled = !options.agentLocked && !remoteControlled && this.host.stickyComposerAgentsUi.isAgentNotInstalled?.(agentId) === true;
+        const agentDisconnected = !options.agentLocked && !remoteControlled && !agentNotInstalled && this.host.stickyComposerAgentsUi.isAgentDisconnected?.(agentId) === true;
         let lastSendIcon: 'send' | 'stop' | 'sending' | undefined;
         let promptSuggestion: QaapComposerPromptSuggestionController | undefined;
         const stopClickGuard = new QaapComposerStopClickGuard();
@@ -407,7 +416,8 @@ export class MobileProjectsStickyComposerColumnUi {
             sendBtn.toggleAttribute('aria-busy', sendInFlight);
             const nextIcon: 'send' | 'stop' | 'sending' = showStop ? 'stop' : sendInFlight ? 'sending' : 'send';
             const pendingAttachments = options.hasPendingAttachments?.() ?? false;
-            const showSteer = working && has && options.canSubmit && !submitBlocked && !pendingAttachments && !!options.onSubmitInterrupt;
+            // A computer runs the task's turns: Steer is not offered there, only Stop (empty draft) or Send.
+            const showSteer = working && has && options.canSubmit && !submitBlocked && !pendingAttachments && !!options.onSubmitInterrupt && !remoteControlled;
             steerBtn.hidden = !showSteer;
             steerBtn.disabled = !showSteer;
             if (showStop) {
@@ -425,7 +435,7 @@ export class MobileProjectsStickyComposerColumnUi {
                 const sendingLabel = nls.localize('qaap/mobileProjects/sendingToComputer', 'Sending to your computer…');
                 const accessibleLabel = stopPending && !stopRetryable
                     ? stoppingLabel
-                    : sendInFlight ? sendingLabel : (working && has ? queueLabel : sendLabel);
+                    : sendInFlight ? sendingLabel : (working && has && !remoteControlled ? queueLabel : sendLabel);
                 let tooltipLabel = accessibleLabel;
                 if (stopPending && !stopRetryable) {
                     tooltipLabel = stoppingLabel;
@@ -1245,7 +1255,7 @@ export class MobileProjectsStickyComposerColumnUi {
 /** The Send glyph while a follow-up waits for the computer: the codicon spinner (stilled under reduced motion in CSS). */
 function createSendInFlightSpinner(doc: Document): HTMLElement {
     const host = doc.createElement('span');
-    host.className = 'theia-mobile-projects-sticky-composer-send-spinner codicon codicon-loading codicon-modifier-spin';
+    host.className = 'theia-mobile-projects-sticky-composer-send-icon-spinner codicon codicon-loading codicon-modifier-spin';
     host.setAttribute('aria-hidden', 'true');
     return host;
 }

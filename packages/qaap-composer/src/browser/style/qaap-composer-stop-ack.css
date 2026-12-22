@@ -15,15 +15,15 @@
    the VS Code theme tokens only; reduced motion keeps the spinner still. */
 .theia-mobile-projects-sticky-composer-send.theia-mod-sending {
     cursor: progress;
+}
+
+.theia-mobile-projects-sticky-composer-send-icon-spinner {
+    font-size: 16px;
     color: var(--theia-foreground);
 }
 
-.theia-mobile-projects-sticky-composer-send-spinner {
-    font-size: 16px;
-}
-
 @media (prefers-reduced-motion: reduce) {
-    .theia-mobile-projects-sticky-composer-send-spinner.codicon-modifier-spin {
+    .theia-mobile-projects-sticky-composer-send-icon-spinner.codicon-modifier-spin {
         animation: none;
     }
 }

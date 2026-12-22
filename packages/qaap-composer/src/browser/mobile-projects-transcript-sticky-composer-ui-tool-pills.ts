@@ -50,7 +50,7 @@ import {
     parkWorkingControlFromAncestor,
 } from './qaap-sticky-composer-working-agents-popover';
 import { restoreStickyComposerTypingState, stashStickyComposerTypingState } from './qaap-sticky-composer-typing-state';
-import { isTranscriptComposerHandoffLockedExtracted, syncTranscriptCloudHandoffExtracted, syncTranscriptTaskPrConsentBannerExtracted } from './mobile-projects-transcript-sticky-composer-ui-timeline';
+import { isTranscriptComposerHandoffLockedExtracted, isTranscriptComposerRemoteControlledExtracted, syncTranscriptCloudHandoffExtracted, syncTranscriptTaskPrConsentBannerExtracted } from './mobile-projects-transcript-sticky-composer-ui-timeline';
 import { isQaapRemoteFollowUpInFlight, resolveQaapTranscriptRemoteStatus } from './mobile-projects-transcript-sticky-composer-ui-remote';
 import { describeQaapRemoteStatus } from './qaap-cloud-handoff-banner';
 
@@ -247,6 +247,8 @@ export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobilePro
             || (ctx.host.cloudHandoff?.isRemoteStopPending(summary.id) ?? false),
         // A follow-up on the computer waits for its answer (up to 20 s): Send shows a spinner.
         isSendInFlight: () => isQaapRemoteFollowUpInFlight(summary.id),
+        // A task on a computer: no harness hint, no Connect badge (the cloud harness is not the one that runs it).
+        isRemoteControlled: () => isTranscriptComposerRemoteControlledExtracted(ctx),
         hasPendingAttachments: () => hasPendingComposerContextEntries(ctx.host.transcriptComposerContext),
         onSubmitBlocked: () => {
             if (isTranscriptComposerHandoffLockedExtracted(ctx, summary)) {
