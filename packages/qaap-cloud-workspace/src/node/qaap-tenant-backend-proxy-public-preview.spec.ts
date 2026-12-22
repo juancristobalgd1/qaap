@@ -199,8 +199,37 @@ describe('QaapTenantBackendProxyContribution public preview routing', () => {
         for (const entry of seen) {
             expect(entry.headers[QAAP_TENANT_BACKEND_ASSERTION_HEADER]).to.equal(undefined);
         }
-        expect(seen[0].headers.cookie).to.equal('app=1');
+        expect(seen[0].headers.cookie).to.equal(undefined);
         expect(originalHits).to.deep.equal([]);
+    });
+
+    it('inserts the storage shim into a share document served by the owner backend', async () => {
+        routes.record({ kind: 'share', id: SHARE }, 'alice');
+        backends.get('alice')!.removeAllListeners('request');
+        backends.get('alice')!.on('request', (req, res: http.ServerResponse) => {
+            seen.push({ tenant: 'alice', url: req.url, headers: req.headers });
+            res.writeHead(200, { 'content-type': 'text/html' });
+            res.end('<!doctype html><html><head></head><body>app</body></html>');
+        });
+        const page = await request(`/qaap-dev/public/${SHARE}/`, { accept: 'text/html', 'accept-encoding': 'gzip' });
+        expect(page.body).to.include('<head><script data-qaap-share-shim>');
+        expect(seen[seen.length - 1].headers['accept-encoding']).to.equal(undefined);
+    });
+
+    it('gives a share no Set-Cookie, adds the sandbox policy and refuses a service worker on the owner path', async () => {
+        routes.record({ kind: 'share', id: SHARE }, 'alice');
+        backends.get('alice')!.removeAllListeners('request');
+        backends.get('alice')!.on('request', (_req, res: http.ServerResponse) => {
+            res.setHeader('Set-Cookie', 'planted=1; Path=/');
+            res.end('ok');
+        });
+        const page = await request(`/qaap-dev/public/${SHARE}/`);
+        expect(page.headers['set-cookie']).to.equal(undefined);
+        expect(String(page.headers['content-security-policy'])).to.include('sandbox');
+        expect(page.headers['access-control-allow-origin']).to.equal('*');
+        const worker = await request(`/qaap-dev/public/${SHARE}/sw.js`, { 'service-worker': 'script' });
+        expect(worker.status).to.equal(403);
+        expect(seen.filter(entry => entry.url?.endsWith('/sw.js'))).to.deep.equal([]);
     });
 
     describe('while the backend is draining', () => {
@@ -320,6 +349,13 @@ describe('QaapTenantBackendProxyContribution public preview routing', () => {
             req.end();
         });
     }
+
+    it('completes the WebSocket handshake of a share and relays its data', async () => {
+        routes.record({ kind: 'share', id: SHARE }, 'alice');
+        const reply = await upgrade(`/qaap-dev/public/${SHARE}/hmr`);
+        expect(reply).to.deep.equal({ status: 101, upgraded: true });
+        expect(seen.map(entry => entry.tenant)).to.deep.equal(['alice']);
+    });
 
     it('refuses an anonymous Theia Socket.IO upgrade instead of handing it to the control plane', async () => {
         const reply = await upgrade('/socket.io/?EIO=4&transport=websocket');

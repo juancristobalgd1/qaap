@@ -33,6 +33,16 @@ import { QaapDockerOrchestrator, type QaapTenantBackendTarget } from './qaap-doc
 import { QaapTenantActivityTracker } from './qaap-tenant-activity-tracker';
 import { QaapFrontendStaticManifest } from './qaap-frontend-static-manifest';
 import { QaapControlPlaneRpcGuard } from './qaap-control-plane-rpc-guard';
+import {
+    applyQaapPreviewShareBaseHeaders,
+    answerQaapPreviewSharePreflight,
+    buildQaapPreviewShareRequestHeaders,
+    buildQaapPreviewShareUpgradeResponseHeaders,
+    isQaapServiceWorkerScriptRequest,
+    isQaapShareDocumentRequest,
+    refuseQaapServiceWorkerRequest,
+    writeQaapPreviewShareResponse,
+} from './qaap-preview-share-headers';
 
 const HOP_BY_HOP_HEADERS = new Set([
     'connection',
@@ -389,6 +399,17 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
             dispatchOriginal(request, response);
             return;
         }
+        if (route.kind === 'share') {
+            applyQaapPreviewShareBaseHeaders(response);
+            if (isQaapServiceWorkerScriptRequest(request.headers)) {
+                refuseQaapServiceWorkerRequest(response);
+                return;
+            }
+            if (request.method === 'OPTIONS' && request.headers['access-control-request-method'] !== undefined) {
+                answerQaapPreviewSharePreflight(request, response);
+                return;
+            }
+        }
         this.activity.touch(tenantLogin, 'preview');
         const deadline = Date.now() + this.getTenantProxyIdleTimeoutMs();
         try {
@@ -410,6 +431,9 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
         target: QaapTenantBackendTarget,
         route: QaapPreviewRoute,
     ): Record<string, string | string[]> {
+        if (route.kind === 'share') {
+            return buildQaapPreviewShareRequestHeaders(incoming, `${target.host}:${target.port}`);
+        }
         const headers: Record<string, string | string[]> = {};
         for (const [key, value] of Object.entries(incoming)) {
             const lowerKey = key.toLowerCase();
@@ -430,10 +454,10 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
         return headers;
     }
 
-    /** Share links are on the main origin: drop every Qaap cookie. Preview hosts keep their capability. */
+    /** A share is served on the main origin to any visitor: no cookie of the visitor, Qaap's or the app's, crosses. Preview hosts keep their capability. */
     protected publicPreviewCookie(raw: string | string[] | undefined, route: QaapPreviewRoute): string | undefined {
         if (route.kind === 'share') {
-            return stripQaapReservedCookies(raw);
+            return undefined;
         }
         const capability = this.cookiePairs(raw).filter(pair => pair.startsWith(`${QAAP_PREVIEW_ACCESS_COOKIE_NAME}=`));
         // Isolated preview host: the app's own `theia-connection-token` is not Qaap's and must reach it.
@@ -661,7 +685,8 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
                 this.getTenantWebSocketConnectTimeoutMs());
             upstream.once('upgrade', (response, upstreamSocket, upstreamHead) => {
                 clearTimeout(connectTimer);
-                const lines = Object.entries(response.headers).flatMap(([key, value]) =>
+                const responseHeaders = route.kind === 'share' ? buildQaapPreviewShareUpgradeResponseHeaders(response.headers) : response.headers;
+                const lines = Object.entries(responseHeaders).flatMap(([key, value]) =>
                     (Array.isArray(value) ? value : [value]).filter((entry): entry is string => typeof entry === 'string').map(entry => `${key}: ${entry}\r\n`));
                 socket.write(`HTTP/1.1 ${response.statusCode ?? 101} ${response.statusMessage ?? 'Switching Protocols'}\r\n${lines.join('')}\r\n`);
                 if (upstreamHead.length > 0) {
@@ -833,6 +858,10 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
         const headers = publicRoute
             ? this.publicPreviewHeaders(req.headers, target, publicRoute)
             : { ...this.forwardHeaders(req.headers, target, assertion ?? ''), ...extraHeaders };
+        if (publicRoute?.kind === 'share' && isQaapShareDocumentRequest(req.method, req.headers)) {
+            // Identity encoding, so the page can be read and the storage shim inserted.
+            delete headers['accept-encoding'];
+        }
         const previewTraffic = !publicRoute && this.isPreviewPath(req.url);
         if (previewTraffic) {
             // Previewed apps keep their own cookies (sessions, CSRF); Qaap-owned ones never cross.
@@ -874,6 +903,12 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
                 }
             }
             delete responseHeaders[QAAP_PREVIEW_ROUTE_HEADER];
+            if (publicRoute?.kind === 'share') {
+                // A share is another user's page on an opaque origin: no cookie of any kind, the sandbox policy
+                // next to the app's own CSP, CORS for this share path only, and the storage shim in documents.
+                writeQaapPreviewShareResponse(response, res as http.ServerResponse, req.method, req.headers);
+                return;
+            }
             if (!publicRoute && assertion && tenantLogin) {
                 // Only the tenant's own backend answering the tenant's own authenticated request
                 // can register routes, and only to that tenant.

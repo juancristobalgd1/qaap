@@ -21,6 +21,16 @@ import { QaapPreviewShareStore, type QaapPreviewShareEntry } from './qaap-previe
 import { QaapPreviewSupervisor } from './qaap-preview-supervisor';
 import { QaapCloudWorkspaceStore } from './qaap-cloud-workspace-store';
 import { QaapAsyncRoute } from '@theia/qaap-shared-core/lib/node/qaap-async-route';
+import {
+    applyQaapPreviewShareBaseHeaders,
+    answerQaapPreviewSharePreflight,
+    buildQaapPreviewShareRequestHeaders,
+    buildQaapPreviewShareUpgradeResponseHeaders,
+    isQaapServiceWorkerScriptRequest,
+    isQaapShareDocumentRequest,
+    refuseQaapServiceWorkerRequest,
+    writeQaapPreviewShareResponse,
+} from './qaap-preview-share-headers';
 
 @injectable()
 export class QaapPreviewShareProxyContribution implements BackendApplicationContribution {
@@ -67,6 +77,11 @@ export class QaapPreviewShareProxyContribution implements BackendApplicationCont
     }
 
     protected async handleProxy(req: Request, res: Response): Promise<void> {
+        applyQaapPreviewShareBaseHeaders(res);
+        if (isQaapServiceWorkerScriptRequest(req.headers)) {
+            refuseQaapServiceWorkerRequest(res);
+            return;
+        }
         const token = typeof req.params.token === 'string' ? req.params.token : '';
         const entry = await this.shares.resolve(token);
         if (!entry) {
@@ -81,6 +96,10 @@ export class QaapPreviewShareProxyContribution implements BackendApplicationCont
         if (this.portReassignedToAnotherTenant(entry, port)) {
             await this.shares.revoke(token);
             res.status(404).type('text/plain').send('Preview share link expired or unknown.');
+            return;
+        }
+        if (req.method === 'OPTIONS' && req.headers['access-control-request-method'] !== undefined) {
+            answerQaapPreviewSharePreflight(req, res);
             return;
         }
         await this.forwardHttp(req, res, port, req.url || '/', entry);
@@ -151,7 +170,9 @@ export class QaapPreviewShareProxyContribution implements BackendApplicationCont
             return;
         }
         // `localhost` keeps dev-server host checks happy regardless of loopback family.
-        const headers = { ...req.headers, host: `localhost:${port}` };
+        const headers = buildQaapPreviewShareRequestHeaders(req.headers, `localhost:${port}`);
+        headers.connection = 'Upgrade';
+        headers.upgrade = typeof req.headers.upgrade === 'string' ? req.headers.upgrade : 'websocket';
         const proxyReq = http.request({
             hostname: targetHost,
             port,
@@ -160,8 +181,7 @@ export class QaapPreviewShareProxyContribution implements BackendApplicationCont
             headers,
         });
         proxyReq.on('upgrade', (proxyRes, proxySocket, proxyHead) => {
-            const headerLines = Object.entries(proxyRes.headers)
-                .filter(([, value]) => value !== undefined)
+            const headerLines = Object.entries(buildQaapPreviewShareUpgradeResponseHeaders(proxyRes.headers))
                 .map(([key, value]) => `${key}: ${Array.isArray(value) ? value.join(', ') : value}`);
             socket.write(
                 `HTTP/1.1 ${proxyRes.statusCode ?? 101} ${proxyRes.statusMessage ?? 'Switching Protocols'}\r\n`
@@ -186,9 +206,11 @@ export class QaapPreviewShareProxyContribution implements BackendApplicationCont
             await this.sendFailurePage(outgoing, targetPort, entry);
             return;
         }
-        const headers: http.OutgoingHttpHeaders = { ...incoming.headers };
-        headers.host = `localhost:${targetPort}`;
-        delete headers.connection;
+        const headers = buildQaapPreviewShareRequestHeaders(incoming.headers, `localhost:${targetPort}`);
+        if (isQaapShareDocumentRequest(incoming.method, incoming.headers)) {
+            // Identity encoding, so the page can be read and the storage shim inserted.
+            delete headers['accept-encoding'];
+        }
         const proxyReq = http.request({
             hostname: targetHost,
             port: targetPort,
@@ -196,8 +218,7 @@ export class QaapPreviewShareProxyContribution implements BackendApplicationCont
             method: incoming.method,
             headers,
         }, proxyRes => {
-            outgoing.writeHead(proxyRes.statusCode ?? 502, proxyRes.headers);
-            proxyRes.pipe(outgoing);
+            writeQaapPreviewShareResponse(proxyRes, outgoing, incoming.method, incoming.headers);
         });
         proxyReq.on('error', () => {
             void this.sendFailurePage(outgoing, targetPort, entry);
