@@ -15,6 +15,7 @@ import { QAAP_LOCAL_AUTO_HANDOFF_SETTINGS_PATH, QAAP_LOCAL_HANDOFF_API_PATH, typ
 import { QaapGithubAuthGuard } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
 import { QaapHandoffError, normalizeQaapHandoffOmitPaths } from '@theia/qaap-shared-core/lib/node/qaap-handoff-snapshot';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
+import { collectQaapFamilyIds } from './qaap-handoff-family';
 import { withoutRemoteControl } from './qaap-remote-control-service';
 import { QaapAutoCloudHandoffService } from './qaap-auto-cloud-handoff-service';
 import { QaapCloudHandoffDesktopClient } from './qaap-cloud-handoff-desktop-client';
@@ -151,9 +152,11 @@ export class QaapLocalHandoffEndpoint implements BackendApplicationContribution 
         return fetchSite === undefined || fetchSite === 'same-origin';
     }
 
-    /** A manual bring-back or move ends the phone's remote control of the conversation (the automatic handoff keeps it). */
+    /** A manual bring-back or move ends the phone's remote control of the whole task family, which moves as one (the automatic handoff keeps it). */
     protected endRemoteControl(id: string): void {
-        this.store.updateHandoffConversation(id, withoutRemoteControl);
+        for (const memberId of collectQaapFamilyIds([...this.store.conversations.values()], id)) {
+            this.store.updateHandoffConversation(memberId, withoutRemoteControl);
+        }
     }
 
     protected async handle(req: Request, res: Response, route: QaapLocalHandoffRoute): Promise<void> {

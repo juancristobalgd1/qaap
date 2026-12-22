@@ -67,10 +67,13 @@ const SECRET_NAME_PREFIXES: readonly string[] = [
 ];
 
 /**
- * `NAME=value` at the start of a line (optionally after `export`). Only upper-case names: ordinary code such as `token=load()` is
- * not an environment line and is left alone.
+ * `NAME=value` at the start of a line, optionally after `export`, a diff sign, a file name and a line number (what reading or
+ * searching a `.env` file prints). Only upper-case names: ordinary code such as `token=load()` is not an environment line and is
+ * left alone.
  */
-const ENV_LINE = /^([ \t]*(?:export[ \t]+)?)([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*)=("[^"\n]*"|'[^'\n]*'|[^\s"'=]\S*)/gm;
+const ENV_LINE = /^([+-]?(?:[^\s:=]{1,200}:)?(?:[ \t]*\d+[\t\u2192:|-])?[ \t]*(?:export[ \t]+)?)([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*)=("[^"\n]*"|'[^'\n]*'|[^\s"'=]\S*)/gm;
+/** The same inside JSON (the arguments of a tool that writes a `.env` file): lines are separated by an escaped `\n`. */
+const ESCAPED_ENV_LINE = /((?:\\n|")[ \t]*(?:export[ \t]+)?)([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*)=(\\"(?:(?!\\")[^\n])*\\"|(?:(?!\\[nr"])[^\s"])+)/g;
 /** A private key whose END line is missing (a cut can remove it): redacted to the end of the text. */
 const UNFINISHED_PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*$/;
 const REDACTED = '[REDACTED]';
@@ -86,7 +89,8 @@ function isSecretEnvName(name: string): boolean {
  */
 export function redactQaapRemoteLiveText(text: string): string {
     const known = redactQaapSecrets(text).replace(UNFINISHED_PRIVATE_KEY, REDACTED);
-    return known.replace(ENV_LINE, (line: string, prefix: string, name: string): string => isSecretEnvName(name) ? `${prefix}${name}=${REDACTED}` : line);
+    const redactLine = (line: string, prefix: string, name: string): string => isSecretEnvName(name) ? `${prefix}${name}=${REDACTED}` : line;
+    return known.replace(ENV_LINE, redactLine).replace(ESCAPED_ENV_LINE, redactLine);
 }
 
 /** The first `maxBytes` of a buffer as text, without a multi-byte character cut in half. */

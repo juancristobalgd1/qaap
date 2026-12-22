@@ -685,6 +685,13 @@ describe('QaapHandoffConversationEndpoint (move to a device, control plane)', ()
             expect(await broker.take('alice', 'device-aaaa-1111', 0, { remote: true })).to.deep.include({ commands: [] });
         });
 
+        it('stops reading a tenant answer that never ends: the control plane\'s memory is shared by every user', async () => {
+            tenantReply = { status: 200, body: { deviceId: 'device-aaaa-1111', epoch: 3, junk: 'x'.repeat(3 * 1024 * 1024) } };
+            const answer = await command(follow);
+            expect(answer.status).to.equal(502);
+            expect((await answer.json() as { error: string }).error).to.equal('cloud_unreachable');
+        });
+
         it('answers 202 unconfirmed when the computer took the command and did not answer in time, and keeps the command', async () => {
             grant();
             // The hold is twenty seconds in production: a short one here, through the broker's timer.

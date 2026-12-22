@@ -282,6 +282,49 @@ describe('QaapRemoteLivePublisher (the computer publishes the phone\'s tasks, an
         expect(ids.slice(-4)).to.deep.equal([['m1'], ['m2'], ['m3'], []]);
     });
 
+    it('a small batch refused at the smallest size goes message by message, so only the refused one is skipped', async () => {
+        fake.conversations.set(ID, conversation([message('m1', 'one'), message('m2', 'x'.repeat(3_000)), message('m3', 'three')]));
+        fake.limits.refuseAbove = 2_000;
+        fake.publisher.noteCloudAnswer(true, []);
+        fake.publisher.start();
+        await clock.tickAsync(60_000);
+        const ids = fake.requests.map(request => texts(request));
+        expect(ids).to.deep.include(['m1']);
+        expect(ids[ids.length - 1]).to.deep.equal(['m3']);
+        expect(fake.requests.length).to.be.lessThan(20);
+    });
+
+    it('backs off when the state itself is refused, with no message left to skip: it never loops', async () => {
+        fake.conversations.set(ID, conversation([]));
+        fake.limits.refuseAbove = 1;
+        fake.publisher.noteCloudAnswer(true, [{ conversationId: ID, epoch: 3, ttlMs: 75_000 }]);
+        fake.publisher.start();
+        await clock.tickAsync(30_000);
+        expect(fake.requests.length).to.be.within(2, 4);
+    });
+
+    it('stops asking after three rounds when the cloud keeps missing a message it was just sent', async () => {
+        fake.conversations.set(ID, conversation([message('m1', 'one')]));
+        for (let index = 0; index < 50; index++) {
+            fake.answers.push({ status: 200, body: { ok: true, missing: ['m1'] } });
+        }
+        fake.publisher.noteCloudAnswer(true, []);
+        fake.publisher.start();
+        await clock.tickAsync(1_000);
+        expect(fake.requests).to.have.length(4);
+    });
+
+    it('a 404 without a code (an older tenant during a deploy) is tried again; not_found stops', async () => {
+        fake.conversations.set(ID, conversation([message('m1', 'one')]));
+        fake.answers.push({ status: 404 }, { status: 404, body: { error: 'not_found' } });
+        fake.publisher.noteCloudAnswer(true, []);
+        fake.publisher.start();
+        await clock.tickAsync(6_000);
+        expect(fake.requests).to.have.length(2);
+        await clock.tickAsync(120_000);
+        expect(fake.requests).to.have.length(2);
+    });
+
     it('backs off after a failure: 5 s, then 10 s, and tries again until it succeeds', async () => {
         fake.conversations.set(ID, conversation([message('m1', 'one')]));
         fake.answers.push({ status: 500 }, { status: 500 }, { status: 200, body: { ok: true, missing: [] } });

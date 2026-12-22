@@ -89,6 +89,9 @@ const SEND_TO_DEVICE_BODY_BYTES = QAAP_HANDOFF_SEND_TO_DEVICE_MAX_BODY_BYTES;
  */
 const ARMED_TENANT_GRACE_MS = 60_000;
 
+/** Largest JSON answer the control plane reads from a tenant for one of its own calls (a family's requests, an authorization). */
+const MAX_TENANT_ANSWER_BYTES = 1024 * 1024;
+
 /** Upper bound for one transfer (a cold tenant start, a clone and a 100 MB bundle on a slow link). */
 const TRANSFER_TIMEOUT_MS = 10 * 60_000;
 
@@ -713,7 +716,17 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
                 },
             }, response => {
                 const chunks: Buffer[] = [];
-                response.on('data', chunk => chunks.push(chunk));
+                let size = 0;
+                response.on('data', (chunk: Buffer) => {
+                    size += chunk.length;
+                    if (size > MAX_TENANT_ANSWER_BYTES) {
+                        // Tenant code answers this: it must not fill the memory of the control plane every user shares.
+                        upstream.destroy(new Error('Tenant answer too large.'));
+                        reject(new QaapHandoffError('cloud_unreachable', nls.localize('theia/qaap/handoff/tenantUnreachable', 'Your cloud workspace did not answer. Try again.')));
+                        return;
+                    }
+                    chunks.push(chunk);
+                });
                 response.on('end', () => {
                     try {
                         resolve({ status: response.statusCode ?? 502, json: JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') });
@@ -724,8 +737,12 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
                 response.once('error', reject);
             });
             const timer = setTimeout(() => upstream.destroy(new Error('Tenant backend did not answer in time.')), 2 * 60_000);
-            upstream.once('close', () => clearTimeout(timer));
-            upstream.once('error', reject);
+            upstream.once('close', () => {
+                clearTimeout(timer);
+                // Closed with neither an answer nor an error (an upgrade reply): never leave the phone's request hanging.
+                reject(new Error('Tenant backend closed the connection.'));
+            });
+            upstream.on('error', reject);
             upstream.end(payload);
         });
     }

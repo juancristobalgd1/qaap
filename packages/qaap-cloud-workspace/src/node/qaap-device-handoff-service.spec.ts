@@ -461,6 +461,8 @@ describe('Move to a device: the desktop side (pull, families, rollback)', functi
             // The app stops here: the cloud confirmed, the turn never started. The restart starts it once.
             await device.discardStaleArrivals(Date.now() + 11 * 60_000);
             expect(localStore.posted.map(post => post.content)).to.deep.equal(['Build the login page']);
+            // The phone sent it here, so it can control it after the restart too.
+            expect(localStore.get('root')!.remoteControl).to.include({ requestId: req.requestId });
             expect(localStore.get('root')!.messages.some(message => message.content === 'Build the login page')).to.equal(false);
             expect(localStore.get('root')!.handoff).to.not.have.property('arriving');
             await device.discardStaleArrivals(Date.now() + 22 * 60_000);
@@ -767,6 +769,7 @@ describe('QaapDeviceRequestPoller (presence and mailbox on the desktop)', () => 
     let handled: QaapHandoffDeviceRequest[][];
     let poller: TestPoller;
     let linked: boolean;
+    let unlinkedCalls: number;
     let commandCalls: Array<{ commands: unknown[]; startedAt: number }>;
     let supportCalls: Array<{ supported: boolean; watches: unknown[] }>;
 
@@ -790,9 +793,10 @@ describe('QaapDeviceRequestPoller (presence and mailbox on the desktop)', () => 
         };
         raw.device = { handleRequests: async (requests: QaapHandoffDeviceRequest[]) => { handled.push(requests); } };
         commandCalls = [];
+        unlinkedCalls = 0;
         supportCalls = [];
         raw.control = { handleCommands: (commands: unknown[], startedAt: number) => { commandCalls.push({ commands, startedAt }); } };
-        raw.publisher = { noteCloudAnswer: (supported: boolean, watches: unknown[]) => { supportCalls.push({ supported, watches }); } };
+        raw.publisher = { noteCloudAnswer: (supported: boolean, watches: unknown[]) => { supportCalls.push({ supported, watches }); }, noteUnlinked: () => { unlinkedCalls++; } };
         poller = raw as unknown as TestPoller;
     });
 
@@ -843,6 +847,7 @@ describe('QaapDeviceRequestPoller (presence and mailbox on the desktop)', () => 
     it('treats a refusal or a dropped connection as a failure to back off from, not as an empty answer', async () => {
         answers.push(body({ error: 'not_linked' }, 401));
         await poller.pollOnce().then(() => expect.fail('expected a refusal'), error => expect((error as QaapHandoffError).code).to.equal('not_linked'));
+        expect(unlinkedCalls, 'the phone loses control of what it sent here').to.equal(1);
         answers.push(body({}, 502));
         await poller.pollOnce().then(() => expect.fail('expected a failure'), error => expect((error as QaapHandoffError).code).to.equal('cloud_unreachable'));
         answers.push(new Error('socket hang up'));
@@ -881,6 +886,7 @@ describe('QaapDeviceRequestPoller (presence and mailbox on the desktop)', () => 
         await poller.loopOnce();
         // not linked → 60 s; two failures → 5 s, 10 s; asleep → polls nothing, wakes after resume.
         expect(slept.slice(0, 4)).to.deep.equal([60_000, 5_000, 10_000, 1_000]);
+        expect(unlinkedCalls, 'an unlink on this computer, not a failed poll').to.equal(1);
         expect(sent).to.have.length(3);
         expect(poller.pausedFlag()).to.equal(false);
     });

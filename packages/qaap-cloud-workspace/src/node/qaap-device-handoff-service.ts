@@ -140,7 +140,7 @@ export class QaapDeviceHandoffService {
             }
             // The whole family is here and confirmed: the tasks the phone sent to this computer may now be controlled from the phone.
             for (const request of family) {
-                this.markRemoteControl(request);
+                this.markRemoteControl(request.conversationId, request.requestId);
             }
             // Every member with unfinished work continues here (not only the root), helpers before the conversation that
             // delegated to them; that one is told its subtasks came along, so it does not delegate them again.
@@ -202,9 +202,8 @@ export class QaapDeviceHandoffService {
      * top-level field: the handoff state is rebuilt by the moves and must not drop it. The live publisher and the remote commands
      * act only on conversations with this marker.
      */
-    protected markRemoteControl(request: QaapHandoffDeviceRequest): void {
-        const requestId = request.requestId;
-        this.store.updateHandoffConversation(request.conversationId, current => ({
+    protected markRemoteControl(conversationId: string, requestId: string): void {
+        this.store.updateHandoffConversation(conversationId, current => ({
             ...current,
             remoteControl: { requestId, since: Date.now() },
         }));
@@ -324,6 +323,8 @@ export class QaapDeviceHandoffService {
             try {
                 const lease = await this.client.lease(conv.id);
                 if (lease.state === 'local' && lease.epoch === conv.handoff!.epoch) {
+                    // Confirmed by the cloud, so the phone sent it here: it may control it, as after an arrival without a restart.
+                    this.markRemoteControl(conv.id, arriving.requestId);
                     if (arriving.firstTurn) {
                         // The cloud confirmed a new task whose turn never started: the turn starts now, once.
                         this.startFirstTurn(conv.id);

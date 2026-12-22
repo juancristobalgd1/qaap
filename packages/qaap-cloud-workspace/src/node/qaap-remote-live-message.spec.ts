@@ -69,6 +69,24 @@ describe('qaap-remote-live-message', () => {
             expect(redacted).to.not.include('abc def');
         });
 
+        it('redacts an environment file as tools print it: line numbers, search results, diffs and JSON arguments', () => {
+            const printed = '     1\tAPI_KEY=hunter2\n     2\u2192DB_PASSWORD=hunter2\n.env:3:STRIPE_KEY=hunter2\n.env:AWS_ID=hunter2\n+GH_TOKEN=hunter2\n     4\tPORT=3000';
+            const redacted = redactQaapRemoteLiveText(printed);
+            expect(redacted).to.not.include('hunter2');
+            expect(redacted).to.include('PORT=3000');
+            const args = JSON.stringify({ file_path: '/w/.env', content: 'STRIPE_ID=hunter2\nPORT=3000\nDB_PASSWORD="hunter2 x"\nexport GH_TOKEN=hunter2' });
+            const cleaned = redactQaapRemoteLiveText(args);
+            expect(cleaned).to.not.include('hunter2');
+            expect(JSON.parse(cleaned).content).to.include('PORT=3000');
+        });
+
+        it('stays fast on long lines of white space', () => {
+            const started = Date.now();
+            redactQaapRemoteLiveText(' '.repeat(128 * 1024));
+            redactQaapRemoteLiveText('"'.repeat(1024) + ' '.repeat(64 * 1024));
+            expect(Date.now() - started).to.be.lessThan(1_000);
+        });
+
         it('leaves ordinary code alone: lower-case assignments and comparisons are not environment lines', () => {
             const code = 'const token = getToken();\ntoken=loadToken();\nif (KEY === 1) { run(); }\nlet keyCount = 3;\nKEYBOARD_LAYOUT=us';
             expect(redactQaapRemoteLiveText(code)).to.equal(code);

@@ -161,6 +161,10 @@ export function forkExtracted(ctx: QaapAgentConversationStoreContext, id: string
             // of a parent does not inherit its delegation bookkeeping.
             delegation: undefined,
             delegationParent: undefined,
+            // The desktop ↔ cloud lease and the phone's control belong to the conversation that moved: a fork made here is a
+            // new one, so it is never published to the phone nor shown there as a task running on the computer.
+            handoff: undefined,
+            remoteControl: undefined,
             ...(conv.delegation ? { parentConversationId: undefined, parallelBaseCwd: conv.parallelBaseCwd } : {}),
             messages: conv.messages.map(message => ({
                 ...message,

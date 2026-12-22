@@ -581,4 +581,24 @@ describe('QaapAgentGoalLoopRunner', () => {
         expect(loop().phase).to.equal('blocked');
         expect(loop().stopReason).to.match(/without reporting an outcome/);
     });
+
+    it('leaves a copy whose lease the other side holds alone: no sweep, no boot settlement, no start, until the lease is back', () => {
+        runner.start(CONVERSATION_ID, { goal: 'Ship it', budget: { maxDurationMs: 10_000 } });
+        const view = { state: 'cloud', epoch: 2 } as unknown as QaapAgentConversation['handoff'];
+        const late = loop().startedAt + QAAP_AGENT_GOAL_LOOP_STALE_EXECUTING_MS * 10;
+        store.conversations.set(CONVERSATION_ID, { ...store.get(CONVERSATION_ID)!, status: 'idle', handoff: view });
+        runner.sweep(late);
+        expect(loop().phase).to.equal('executing');
+        store.conversations.set(CONVERSATION_ID, { ...store.get(CONVERSATION_ID)!, goalLoop: { ...loop(), phase: 'verifying' } });
+        (runner as unknown as { reconcileOnBoot(): void }).reconcileOnBoot();
+        expect(loop().phase).to.equal('verifying');
+        expect(terminal, 'no "Goal loop stopped" push for a view').to.deep.equal([]);
+        const posted = store.posted.length;
+        expect(() => runner.start(CONVERSATION_ID, { goal: 'Again' })).to.throw(QaapAgentGoalLoopError, /another computer/);
+        expect(store.posted).to.have.length(posted);
+
+        store.conversations.set(CONVERSATION_ID, { ...store.get(CONVERSATION_ID)!, handoff: { state: 'local', epoch: 3 } as unknown as QaapAgentConversation['handoff'] });
+        runner.sweep(late);
+        expect(loop().phase).to.equal('blocked');
+    });
 });

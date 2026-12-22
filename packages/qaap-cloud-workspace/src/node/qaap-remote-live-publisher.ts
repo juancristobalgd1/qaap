@@ -41,7 +41,7 @@ const LIVE_TIMEOUT_MS = 20_000;
 const MAX_RESEND_ROUNDS = 3;
 /** A conversion step runs at most this long before it yields to the event loop (a 5000-message transcript takes longer). */
 const BUILD_SLICE_MS = 10;
-/** The smallest batch a refused push shrinks to; below it, a refused message is skipped instead. */
+/** The smallest batch a refused push shrinks to; refused again, messages go one by one and a refused one is skipped. */
 const MIN_BATCH_BYTES = 64 * 1024;
 
 /** The state the cloud was last told: what decides whether a change is worth a push while nothing is watched. */
@@ -514,7 +514,6 @@ export class QaapRemoteLivePublisher implements BackendApplicationContribution {
             for (const [id, revision] of built.sent) {
                 track.acked.set(id, revision);
                 track.resend.delete(id);
-                track.missingRounds.delete(id);
             }
             while (track.acked.size > QAAP_REMOTE_LIVE_ACKED_MAX) {
                 const { value } = track.acked.keys().next();
@@ -527,6 +526,11 @@ export class QaapRemoteLivePublisher implements BackendApplicationContribution {
                 ? (parseJson(response.body).missing as unknown[]).filter((id): id is string => typeof id === 'string')
                 : [];
             let resend = false;
+            for (const [id] of built.sent) {
+                if (!missing.includes(id)) {
+                    track.missingRounds.delete(id);
+                }
+            }
             for (const id of missing) {
                 track.acked.delete(id);
                 const rounds = (track.missingRounds.get(id) ?? 0) + 1;
@@ -558,10 +562,16 @@ export class QaapRemoteLivePublisher implements BackendApplicationContribution {
         }
         const code = parseJson(response.body).error;
         if (response.status === 400 && code === 'bad_request') {
-            // The cloud refused this content (too large): the same content is never sent again. The batch shrinks; a single
-            // refused message is marked as sent so the rest goes on without it.
+            // The cloud refused this content (too large): the same content is never sent again. The batch shrinks, at last to one
+            // message; a single refused message is marked as sent so the rest goes on without it.
+            if (built.sent.length === 0) {
+                // Not a message: the state or the order itself is refused. Sending it again at once would never end.
+                this.failed(conversationId, track, 'bad_request');
+                return;
+            }
             if (built.sent.length > 1) {
-                track.batchBytes = Math.max(MIN_BATCH_BYTES, Math.floor((track.batchBytes ?? QAAP_REMOTE_LIVE_BATCH_BYTES) / 2));
+                const batchBytes = track.batchBytes ?? QAAP_REMOTE_LIVE_BATCH_BYTES;
+                track.batchBytes = batchBytes <= MIN_BATCH_BYTES ? 1 : Math.max(MIN_BATCH_BYTES, Math.floor(batchBytes / 2));
             } else if (built.sent.length === 1) {
                 const [id, revision] = built.sent[0];
                 track.acked.set(id, revision);
@@ -572,8 +582,9 @@ export class QaapRemoteLivePublisher implements BackendApplicationContribution {
             track.dirty = true;
             return;
         }
-        if (response.status === 404 || code === 'stale_epoch') {
-            // The cloud holds this conversation elsewhere (or not at all): nothing more until its handoff changes.
+        if (code === 'not_found' || code === 'stale_epoch') {
+            // The cloud holds this conversation elsewhere (or not at all): nothing more until its handoff changes. A 404 without
+            // the code is a cloud that does not serve the route now (an older tenant during a deploy): that one is tried again.
             track.stopKey = key;
             track.dirty = false;
             this.log(`stopped publishing ${conversationId}: the cloud does not hold it here`);
@@ -587,6 +598,16 @@ export class QaapRemoteLivePublisher implements BackendApplicationContribution {
         track.retryAt = Date.now() + BACKOFF_MS[Math.min(track.failures - 1, BACKOFF_MS.length - 1)];
         track.dirty = true;
         this.log(`could not publish ${conversationId} (${reason}); trying again`);
+    }
+
+    /**
+     * This computer was unlinked (the poll said so). The markers go, so linking again, maybe to another account, neither
+     * publishes these conversations there nor lets that account control them.
+     */
+    noteUnlinked(): void {
+        this.unlinked = true;
+        this.watches = new Map();
+        this.releaseRemoteControl();
     }
 
     /** The computer is no longer linked: no conversation stays handed to the phone, so no later command can reach it. */

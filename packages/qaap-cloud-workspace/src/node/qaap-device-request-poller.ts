@@ -142,6 +142,10 @@ export class QaapDeviceRequestPoller implements BackendApplicationContribution {
             try {
                 if (this.transport.status && !(await this.transport.status()).linked) {
                     this.logOnChange('not polling: this computer is not linked to the configured Qaaq cloud');
+                    // Asked twice: a main process that is slow to answer also reads as "not linked".
+                    if (!(await this.transport.status()).linked) {
+                        this.publisher.noteUnlinked();
+                    }
                     await this.sleep(NOT_LINKED_RETRY_MS);
                     continue;
                 }
@@ -173,6 +177,7 @@ export class QaapDeviceRequestPoller implements BackendApplicationContribution {
             timeoutMs: (QAAP_HANDOFF_DEVICE_POLL_MAX_WAIT_SECONDS + 15) * 1000,
         });
         if (response.status === 401) {
+            this.publisher.noteUnlinked();
             throw new QaapHandoffError('not_linked', 'Not linked.');
         }
         if (response.status !== 200) {

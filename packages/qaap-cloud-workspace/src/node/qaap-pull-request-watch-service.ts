@@ -548,7 +548,7 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
             const watch = conv.pullRequestWatch;
             const autofix = watch?.autofix;
             if (conv.archived || !watch || watch.state !== 'watching' || watch.mode !== 'autofix' || !autofix
-                || autofix.state !== 'active' || watch.pausedForToken) {
+                || autofix.state !== 'active' || watch.pausedForToken || !isQaapConversationWritableHere(conv)) {
                 continue;
             }
             if (now - (autofix.headSeenAt ?? watch.startedAt) > QAAP_PR_AUTOFIX_BUSY_CEILING_MS || !this.resolveToken(conv)) {
@@ -597,6 +597,10 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
         const conv = this.store.get(conversationId);
         const watch = conv?.pullRequestWatch;
         if (!conv || conv.archived || !watch || watch.state !== 'watching') {
+            return;
+        }
+        // A copy whose lease the other side holds is only displayed here: its polls could not wake the agent and would use up attempts.
+        if (!isQaapConversationWritableHere(conv)) {
             return;
         }
         if (watch.mode === 'autofix' && !this.isAutofixAvailable()) {

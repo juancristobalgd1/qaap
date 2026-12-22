@@ -458,6 +458,21 @@ describe('QaapPullRequestWatchService', () => {
         expect(h.conversations.get('conv-1')?.pullRequestWatch).to.equal(undefined);
     });
 
+    it('does not poll for a copy whose lease the other side holds, and polls again once it is back', async () => {
+        const h = createHarness();
+        await h.service.startWatch('conv-1');
+        await new Promise(resolve => setTimeout(resolve, 10));
+        const conv = h.conversations.get('conv-1')!;
+        const polledAt = conv.pullRequestWatch!.lastPolledAt;
+        h.clock += 60 * 60_000;
+        h.conversations.set('conv-1', { ...conv, handoff: { state: 'cloud', epoch: 2 } as QaapAgentConversation['handoff'] });
+        await h.service.sweep(h.clock);
+        expect(h.conversations.get('conv-1')!.pullRequestWatch!.lastPolledAt).to.equal(polledAt);
+        h.conversations.set('conv-1', { ...conv, handoff: { state: 'local', epoch: 3 } as QaapAgentConversation['handoff'] });
+        await h.service.sweep(h.clock);
+        expect(h.conversations.get('conv-1')!.pullRequestWatch!.lastPolledAt).to.not.equal(polledAt);
+    });
+
     it('never passes reviews and comments from people without write access, bots, Qaap itself or the owner\'s chatter', async () => {
         const h = createHarness();
         await h.service.startWatch('conv-1');
