@@ -67,6 +67,7 @@ const STATUS_BY_CODE: Readonly<Record<QaapHandoffErrorCode, number>> = {
     not_owner: 404,
     stale_epoch: 409,
     busy: 409,
+    device_outdated: 409,
     already_in_cloud: 409,
     conflict: 409,
     cloud_sign_in_required: 409,
