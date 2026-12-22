@@ -186,7 +186,8 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
      */
     *heads(): IterableIterator<QaapAgentConversationHead> {
         if (this.coldIds.size === 0) {
-            yield* super.values();
+            // A snapshot: get() on a hot row moves it to the end of the map, so a live iterator would meet it again forever.
+            yield* [...super.values()];
             return;
         }
         for (const id of [...this.allIds]) {

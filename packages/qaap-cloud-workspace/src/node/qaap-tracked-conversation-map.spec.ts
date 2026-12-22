@@ -177,6 +177,23 @@ describe('QaapTrackedConversationMap heads()', () => {
         expect([...map.heads()].find(head => head.id === 'c2')).to.equal(map.peek('c2'));
     });
 
+    it('visits each row once when the caller reads hot rows while iterating', () => {
+        const map = new QaapTrackedConversationMap();
+        map.set('h1', makeConv('h1'));
+        map.set('h2', makeConv('h2'));
+        map.attachColdStorage({ maxHotEntries: 10, loadRow: () => undefined });
+        expect(map.coldSize).to.equal(0);
+        const seen: string[] = [];
+        for (const head of map.heads()) {
+            seen.push(head.id);
+            if (seen.length > 5) {
+                break;
+            }
+            map.get(head.id);
+        }
+        expect(seen).to.deep.equal(['h1', 'h2']);
+    });
+
     it('yields nothing after clear', () => {
         const { map } = fixtureMap();
         map.clear();
