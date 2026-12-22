@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import * as sinon from 'sinon';
 import { withGlobal, type InstalledClock } from '@sinonjs/fake-timers';
 import { runLoginGate, stubMobileViewport, type LoginGateOptions, type LoginGateResponder, type LoginGateRun } from './test/qaap-login-gate-harness';
 
@@ -1528,5 +1529,296 @@ describe('Qaap login gate', () => {
                 expect(run.consoleInfos.some(line => line.startsWith('[qaap-boot]'))).to.equal(true);
             });
         });
+    });
+});
+
+describe('Qaap login gate GitHub sign-in return', () => {
+    const NOT_COMPLETED = 'Sign-in was not completed. Try again.';
+    const OPENING = 'Opening GitHub sign-in…';
+    const RETURN_EVENTS = ['pageshow', 'focus', 'visibilitychange'];
+    const runs: LoginGateRun[] = [];
+    let clock: InstalledClock | undefined;
+    let spies: sinon.SinonSpy[] = [];
+    let signedIn = false;
+
+    afterEach(() => {
+        clock?.uninstall();
+        clock = undefined;
+        sinon.restore();
+        const closed = runs.splice(0);
+        closed.forEach(run => run.dom.window.close());
+        // Navigation notices are the expected click (see navigations()); any other gate exception fails.
+        expect(closed.flatMap(run => run.pageErrors.filter(error => !/navigation/i.test(error)))).to.deep.equal([]);
+    });
+
+    function beforeRun(window: Window & typeof globalThis): void {
+        clock = withGlobal(window).install({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+        // Spied on the prototype: sinon cannot wrap the method on the jsdom window instance itself.
+        spies = [
+            sinon.spy(window.EventTarget.prototype, 'addEventListener'),
+            sinon.spy(window.EventTarget.prototype, 'removeEventListener'),
+        ];
+    }
+
+    /** Return-event listeners on window/document that were added and not removed again, as `target:type`. */
+    function openReturnListeners(run: LoginGateRun): string[] {
+        const open = new Map<string, number>();
+        spies.forEach((spy, index) => {
+            for (const call of spy.getCalls()) {
+                const type = call.args[0] as string;
+                const owner = call.thisValue === run.window ? 'window' : call.thisValue === run.document ? 'document' : undefined;
+                if (!owner || !RETURN_EVENTS.includes(type)) {
+                    continue;
+                }
+                const key = `${owner}:${type}`;
+                open.set(key, (open.get(key) ?? 0) + (index === 0 ? 1 : -1));
+            }
+        });
+        return [...open].filter(([, count]) => count !== 0).map(([key]) => key);
+    }
+
+    async function openGate(): Promise<LoginGateRun> {
+        signedIn = false;
+        const run = runLoginGate(pathname => {
+            if (pathname === CONFIG) {
+                return { ok: true, body: { skipAuth: false, githubOAuth: true } };
+            }
+            if (pathname === SESSION) {
+                return signedIn ? { ok: true, body: { signedIn: true, user: SIGNED_IN_USER } } : { ok: false };
+            }
+            return undefined;
+        }, 'http://localhost:3000/', { beforeRun });
+        runs.push(run);
+        await run.waitFor(() => run.document.getElementById('qaap-login-github') !== null, 'GitHub sign-in button');
+        return run;
+    }
+
+    const github = (run: LoginGateRun): HTMLButtonElement => run.document.getElementById('qaap-login-github') as HTMLButtonElement;
+    const status = (run: LoginGateRun): string => run.document.getElementById('qaap-login-status')?.textContent ?? '';
+    const sessionReads = (run: LoginGateRun): number => run.requests.filter(pathname => pathname === SESSION).length;
+    const tick = (ms: number): void => {
+        clock?.tick(ms);
+    };
+
+    /** The gate's `location.href` assignment is a jsdom "not implemented" navigation: counted here, not a failure. */
+    function navigations(run: LoginGateRun): number {
+        const notices = run.pageErrors.filter(error => /navigation/i.test(error));
+        notices.forEach(notice => run.pageErrors.splice(run.pageErrors.indexOf(notice), 1));
+        return notices.length;
+    }
+
+    /** Lets the session read started by a return event (fetch stub, then promise chain) finish. */
+    async function settle(): Promise<void> {
+        for (let i = 0; i < 5; i++) {
+            await new Promise(resolve => setImmediate(resolve));
+        }
+    }
+
+    function press(run: LoginGateRun): void {
+        github(run).click();
+    }
+
+    function returnEvent(run: LoginGateRun, type: 'pageshow' | 'focus'): void {
+        run.window.dispatchEvent(new run.window.Event(type));
+    }
+
+    function setVisibility(run: LoginGateRun, state: 'visible' | 'hidden'): void {
+        Object.defineProperty(run.document, 'visibilityState', { configurable: true, get: () => state });
+        run.document.dispatchEvent(new run.window.Event('visibilitychange'));
+    }
+
+    /** Page still on the gate after a return that did not complete the sign-in. */
+    function expectRestored(run: LoginGateRun, message: string): void {
+        expect(github(run).disabled).to.equal(false);
+        expect(github(run).hasAttribute('aria-busy')).to.equal(false);
+        expect(github(run).querySelector('.qaap-login-btn-label')?.textContent).to.equal('Continue with GitHub');
+        expect(status(run)).to.equal(message);
+    }
+
+    it('restores the button on pageshow when the sign-in did not complete', async () => {
+        const run = await openGate();
+        press(run);
+        tick(1000);
+        returnEvent(run, 'pageshow');
+        await settle();
+        expectRestored(run, NOT_COMPLETED);
+        expect(navigations(run)).to.equal(1);
+    });
+
+    it('restores the button on a bfcache pageshow (persisted) the same way', async () => {
+        const run = await openGate();
+        press(run);
+        tick(1000);
+        const event = new run.window.Event('pageshow');
+        Object.defineProperty(event, 'persisted', { value: true });
+        run.window.dispatchEvent(event);
+        await settle();
+        expectRestored(run, NOT_COMPLETED);
+        navigations(run);
+    });
+
+    it('restores the button when the page becomes visible again', async () => {
+        const run = await openGate();
+        press(run);
+        tick(1000);
+        setVisibility(run, 'visible');
+        await settle();
+        expectRestored(run, NOT_COMPLETED);
+        navigations(run);
+    });
+
+    it('ignores a visibilitychange to hidden and keeps the sign-in in progress', async () => {
+        const run = await openGate();
+        press(run);
+        tick(1000);
+        setVisibility(run, 'hidden');
+        await settle();
+        expect(github(run).disabled).to.equal(true);
+        expect(status(run)).to.equal(OPENING);
+        navigations(run);
+    });
+
+    it('restores the button on window focus after the start', async () => {
+        const run = await openGate();
+        press(run);
+        tick(1000);
+        returnEvent(run, 'focus');
+        await settle();
+        expectRestored(run, NOT_COMPLETED);
+        navigations(run);
+    });
+
+    it('ignores return events in the first second so a focus at the start does not flash the message', async () => {
+        const run = await openGate();
+        const readsBefore = sessionReads(run);
+        press(run);
+        returnEvent(run, 'focus');
+        tick(999);
+        returnEvent(run, 'pageshow');
+        await settle();
+        expect(github(run).disabled).to.equal(true);
+        expect(status(run)).to.equal(OPENING);
+        expect(sessionReads(run)).to.equal(readsBefore);
+        tick(1);
+        returnEvent(run, 'focus');
+        await settle();
+        expectRestored(run, NOT_COMPLETED);
+        navigations(run);
+    });
+
+    it('continues like a signed-in load when the server session exists, though local storage says nothing', async () => {
+        const run = await openGate();
+        signedIn = true;
+        press(run);
+        tick(1000);
+        returnEvent(run, 'pageshow');
+        await settle();
+        expect(run.document.getElementById('qaap-login-host')).to.equal(null);
+        expect(run.document.body.classList.contains('qaap-login-active')).to.equal(false);
+        expect(new URL((await run.bundleAppended).script.src).pathname).to.equal('/bundle.js');
+        // A reload would be a second navigation notice: the return continues in place, once.
+        expect(navigations(run)).to.equal(1);
+        expect(openReturnListeners(run)).to.deep.equal([]);
+    });
+
+    it('fallback restores the button 8 s after the start with no message', async () => {
+        const run = await openGate();
+        press(run);
+        tick(7999);
+        await settle();
+        expect(github(run).disabled).to.equal(true);
+        tick(1);
+        await settle();
+        expectRestored(run, '');
+        navigations(run);
+    });
+
+    it('fallback continues like a signed-in load when the session exists', async () => {
+        const run = await openGate();
+        signedIn = true;
+        press(run);
+        tick(8000);
+        await settle();
+        expect(run.document.getElementById('qaap-login-host')).to.equal(null);
+        navigations(run);
+    });
+
+    it('still notices a sign-in that finishes after the fallback freed the button', async () => {
+        const run = await openGate();
+        press(run);
+        tick(8000);
+        await settle();
+        expectRestored(run, '');
+        // Two-factor took a while; the sheet closes now, with the session in place.
+        signedIn = true;
+        tick(60_000);
+        returnEvent(run, 'focus');
+        await settle();
+        expect(run.document.getElementById('qaap-login-host')).to.equal(null);
+        expect(openReturnListeners(run)).to.deep.equal([]);
+        navigations(run);
+    });
+
+    it('checks the session once when several return events arrive together', async () => {
+        const run = await openGate();
+        press(run);
+        tick(1000);
+        const readsBefore = sessionReads(run);
+        returnEvent(run, 'pageshow');
+        returnEvent(run, 'focus');
+        setVisibility(run, 'visible');
+        await settle();
+        expect(sessionReads(run)).to.equal(readsBefore + 1);
+        expectRestored(run, NOT_COMPLETED);
+        navigations(run);
+    });
+
+    it('a second press after a restore starts a new sign-in and its own fallback', async () => {
+        const run = await openGate();
+        press(run);
+        tick(1000);
+        returnEvent(run, 'pageshow');
+        await settle();
+        press(run);
+        expect(github(run).disabled).to.equal(true);
+        // The first watch's fallback would have fired at 8 s; the second fires 8 s after its own start (at 1 s).
+        tick(7999);
+        await settle();
+        expect(github(run).disabled).to.equal(true);
+        tick(1);
+        await settle();
+        expectRestored(run, '');
+        expect(navigations(run)).to.equal(2);
+    });
+
+    it('ignores a press while a sign-in is already in progress', async () => {
+        const run = await openGate();
+        press(run);
+        press(run);
+        expect(navigations(run)).to.equal(1);
+    });
+
+    it('leaves no listener behind after a restore and runs no fallback afterwards', async () => {
+        const run = await openGate();
+        press(run);
+        tick(1000);
+        returnEvent(run, 'pageshow');
+        await settle();
+        expect(openReturnListeners(run)).to.deep.equal([]);
+        const readsAfterRestore = sessionReads(run);
+        tick(8000);
+        await settle();
+        expect(sessionReads(run)).to.equal(readsAfterRestore);
+        navigations(run);
+    });
+
+    it('leaves nothing behind when the gate is gone before the fallback', async () => {
+        const run = await openGate();
+        press(run);
+        run.document.getElementById('qaap-login-host')?.remove();
+        tick(8000);
+        await settle();
+        expect(openReturnListeners(run)).to.deep.equal([]);
+        navigations(run);
     });
 });

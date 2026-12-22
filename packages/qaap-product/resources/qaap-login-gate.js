@@ -1515,7 +1515,96 @@
         } catch (e) { /* the frontend attaches them itself (QaapLazyStylesheets) */ }
     }
 
+    // Return from a GitHub sign-in started on this gate. An installed iOS web app can show GitHub in an
+    // in-app sheet over this page instead of navigating it, so the page may come back with no navigation:
+    // check the session, then continue like a signed-in load or restore the button. One watch at a time.
+    var SIGN_IN_RETURN_GRACE_MS = 1000;
+    var SIGN_IN_FALLBACK_MS = 8000;
+    var SIGN_IN_NOT_COMPLETED = 'Sign-in was not completed. Try again.';
+    var signInWatch = null;
+
+    function startSignInWatch(button) {
+        clearSignInWatch();
+        var watch = { button: button, startedAt: Date.now(), timer: 0, onEvent: null };
+        watch.onEvent = function (event) {
+            if (event.type === 'visibilitychange' && document.visibilityState !== 'visible') {
+                return;
+            }
+            // A focus or pageshow right at the start, before the sheet covers the page, is not a return.
+            if (Date.now() - watch.startedAt < SIGN_IN_RETURN_GRACE_MS) {
+                return;
+            }
+            checkSignInReturn(watch, true);
+        };
+        watch.timer = window.setTimeout(function () {
+            checkSignInReturn(watch, false);
+        }, SIGN_IN_FALLBACK_MS);
+        window.addEventListener('pageshow', watch.onEvent);
+        window.addEventListener('focus', watch.onEvent);
+        document.addEventListener('visibilitychange', watch.onEvent);
+        signInWatch = watch;
+    }
+
+    function clearSignInWatch() {
+        var watch = signInWatch;
+        if (!watch) {
+            return;
+        }
+        signInWatch = null;
+        window.clearTimeout(watch.timer);
+        window.removeEventListener('pageshow', watch.onEvent);
+        window.removeEventListener('focus', watch.onEvent);
+        document.removeEventListener('visibilitychange', watch.onEvent);
+    }
+
+    function checkSignInReturn(watch, returned) {
+        if (signInWatch !== watch) {
+            return;
+        }
+        if (returned || !watch.button.isConnected) {
+            // One check per return: later events find no watch to act on.
+            clearSignInWatch();
+        }
+        if (!watch.button.isConnected) {
+            return;
+        }
+        var restore = function () {
+            // Without a return the button is only freed: signing in (two-factor included) can take longer than the
+            // fallback, so that watch goes on. A newer start owns the button by now when the watch changed.
+            if (watch.button.isConnected && (returned ? signInWatch === null : signInWatch === watch)) {
+                restoreGithubButton(watch.button, returned ? SIGN_IN_NOT_COMPLETED : '');
+            }
+        };
+        fetchSessionProbe().then(function (data) {
+            if (data && data.signedIn && data.user && data.user.provider) {
+                if (!watch.button.isConnected) {
+                    return;
+                }
+                writeSignedIn(data.user.provider, data.user);
+                dismissLoginGate();
+                loadBundleForVerifiedSession();
+                return;
+            }
+            restore();
+        }, restore);
+    }
+
+    function restoreGithubButton(button, message) {
+        button.disabled = false;
+        button.removeAttribute('aria-busy');
+        var label = button.querySelector('.qaap-login-btn-label');
+        if (label) {
+            label.textContent = 'Continue with GitHub';
+        }
+        var host = document.getElementById('qaap-login-host');
+        var status = host ? host.querySelector('#qaap-login-status') : null;
+        if (status) {
+            status.textContent = message;
+        }
+    }
+
     function dismissLoginGate() {
+        clearSignInWatch();
         var host = document.getElementById('qaap-login-host');
         if (host) {
             host.remove();
@@ -1677,7 +1766,9 @@
             if (status) {
                 status.textContent = 'Opening GitHub sign-in…';
             }
-            // Full-page redirect to GitHub OAuth; the session lands after the callback.
+            // Full-page redirect to GitHub OAuth; the session lands after the callback. The page may
+            // instead come back alive (iOS in-app sheet), so watch for that return before navigating.
+            startSignInWatch(button);
             try {
                 window.history.replaceState({}, '', window.location.pathname + window.location.search);
             } catch (e) { /* ignore */ }
