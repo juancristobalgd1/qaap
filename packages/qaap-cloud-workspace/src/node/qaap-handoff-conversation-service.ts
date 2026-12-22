@@ -70,6 +70,13 @@ import { resolveQaapHandoffSide } from './qaap-handoff-conversation-guard';
 import { QaapWebPushService } from './qaap-web-push-service';
 import { collectQaapFamilyIds, isQaapFamilyTooLarge, QAAP_HANDOFF_MAX_FAMILY_SIZE } from './qaap-handoff-family';
 import { QaapHandoffFamilyContinuation } from './qaap-handoff-family-continuation';
+import {
+    isQaapRemoteLiveHeader,
+    type QaapRemoteAuthorizeResponse,
+    type QaapRemoteLiveResponse,
+    type QaapRemoteLiveView,
+} from '@theia/qaap-adapters/lib/common/qaap-remote-control-protocol';
+import { mergeQaapRemoteLive, nextQaapRemoteLiveRevisions, sanitizeQaapRemoteLiveState } from './qaap-handoff-remote-live';
 
 /**
  * Fields a moved message may never bring: they point at the other side's processes. `attachments` are refs into the
@@ -153,6 +160,8 @@ export class QaapHandoffConversationService {
     protected readonly promotionRetryAt = new Map<string, number>();
     protected armedSweepTimer: ReturnType<typeof setInterval> | undefined;
     protected armedSweepRunning = false;
+    /** Cloud only: the revision the cloud holds of each live message, by conversation (in memory: a restart asks for the gaps). */
+    protected readonly liveRevisions = new Map<string, Map<string, string>>();
 
     @postConstruct()
     protected init(): void {
@@ -476,7 +485,7 @@ export class QaapHandoffConversationService {
         /** The linked desktop that sent it (moving it to ANOTHER desktop is a pull, not a return). */
         readonly originDeviceId?: string;
         /** A mirror: the desktop keeps the lease, so the copy is `state: 'local'`, has no worktree yet and no notice row. */
-        readonly mirror?: Pick<QaapConversationHandoffState, 'armedUntil' | 'heartbeatAt' | 'disarmedAt' | 'mirrorRunning' | 'movedToDevice'>;
+        readonly mirror?: Pick<QaapConversationHandoffState, 'armedUntil' | 'heartbeatAt' | 'disarmedAt' | 'mirrorRunning' | 'movedToDevice' | 'live'>;
     }): QaapAgentConversation {
         const { doc, manifest } = input;
         const now = this.now();
@@ -504,6 +513,8 @@ export class QaapHandoffConversationService {
                 ...(input.mirror.disarmedAt ? { disarmedAt: input.mirror.disarmedAt } : {}),
                 ...(input.mirror.mirrorRunning !== undefined ? { mirrorRunning: input.mirror.mirrorRunning } : {}),
                 ...(input.mirror.movedToDevice ? { movedToDevice: input.mirror.movedToDevice } : {}),
+                // The live view of a task on the computer stays with the task (it is only ever set together with movedToDevice).
+                ...(input.mirror.movedToDevice && input.mirror.live ? { live: input.mirror.live } : {}),
             }
             : {
                 state: 'cloud',
@@ -616,9 +627,13 @@ export class QaapHandoffConversationService {
                     armedUntil: previous?.armedUntil, heartbeatAt: previous?.heartbeatAt, disarmedAt: previous?.disarmedAt, mirrorRunning: doc.running,
                     // The task was moved to the computer from the phone: the mirror keeps that, so the phone still shows it.
                     movedToDevice: latest?.handoff?.movedToDevice,
+                    live: latest?.handoff?.live,
                 },
             });
             const stored = this.store.upsertHandoffConversation(conversation);
+            // The messages were replaced by the mirror's: every live message the cloud holds is unknown again, so the next
+            // live push asks for the last ones (a late mirror cannot leave an old last message in place).
+            this.liveRevisions.delete(doc.id);
             this.auth.logSecurityEvent('handoff_mirrored', { userLogin: login, conversationId: doc.id, epoch, bytes: bundle.length });
             return { conversationId: doc.id, lease: this.leaseOf(stored) };
         } finally {
@@ -905,7 +920,10 @@ export class QaapHandoffConversationService {
                 importedMessageCount: messages.length,
                 auto: { reason, at: now },
                 ...(handoff.originDeviceId ? { originDeviceId: handoff.originDeviceId } : {}),
+                // A task the phone started on the computer keeps that fact (its control resumes after a return); its live view ends here.
+                ...(fresh.handoff?.movedToDevice ? { movedToDevice: fresh.handoff.movedToDevice } : {}),
             };
+            this.liveRevisions.delete(id);
             const promoted = this.store.upsertHandoffConversation({
                 ...fresh,
                 cwd: worktree.worktreePath,
@@ -1307,6 +1325,52 @@ export class QaapHandoffConversationService {
             }
         }
         return this.leaseOf(this.setHandoff(conversationId, next) ?? conv);
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // Remote control of a task the phone started on the computer (`qaap-remote-control-protocol.ts`)
+    // -----------------------------------------------------------------------------------------------------------
+
+    /**
+     * The phone asks whether its login may control this conversation: answers the computer that holds the lease and the
+     * epoch it holds it at. Only the owner, and only while the computer holds the lease. It never supplies a command.
+     */
+    authorizeRemote(caller: QaapHandoffCaller, conversationId: string): QaapRemoteAuthorizeResponse {
+        const conv = this.requireOwned(caller, conversationId);
+        const handoff = conv.handoff;
+        const movedTo = handoff.movedToDevice;
+        if (handoff.state !== 'local' || handoff.pendingDevice || !movedTo) {
+            throw new QaapHandoffError('stale_epoch', nls.localize('theia/qaap/handoff/theLeaseMovedOnRefresh', 'The lease moved on; refresh it first.'));
+        }
+        return { deviceId: movedTo.deviceId, epoch: handoff.epoch };
+    }
+
+    /**
+     * The computer publishes the changed messages and the state of a task the phone started on it. Accepted only from the
+     * computer that holds the lease, at its epoch, with a `seq` newer than the last accepted one; anything else is
+     * `stale_epoch`. The status stays as it is: the cloud copy never runs the turn. Answers the ids the cloud still needs.
+     */
+    receiveLive(caller: QaapHandoffCaller, conversationId: string, rawHeader: unknown, deviceId: string | undefined): QaapRemoteLiveResponse {
+        const conv = this.requireOwned(caller, conversationId);
+        if (!isQaapRemoteLiveHeader(rawHeader)) {
+            throw new QaapHandoffError('bad_request', nls.localize('theia/qaap/handoff/remoteLiveInvalid', 'Invalid live update.'));
+        }
+        const header = rawHeader;
+        const handoff = conv.handoff;
+        const movedTo = handoff.movedToDevice;
+        if (handoff.state !== 'local' || handoff.pendingDevice || !deviceId || !movedTo || movedTo.deviceId !== deviceId
+            || header.epoch !== handoff.epoch || header.seq <= (handoff.live?.seq ?? -1)) {
+            throw new QaapHandoffError('stale_epoch', nls.localize('theia/qaap/handoff/theLeaseMovedOnRefresh', 'The lease moved on; refresh it first.'));
+        }
+        const held = this.liveRevisions.get(conversationId) ?? new Map<string, string>();
+        const merged = mergeQaapRemoteLive(conv.messages, held, header);
+        const live: QaapRemoteLiveView = { ...sanitizeQaapRemoteLiveState(header.state), seq: header.seq, at: this.now() };
+        const next: QaapAgentConversation = { ...conv, messages: merged.messages, handoff: { ...handoff, live } };
+        if (!this.store.applyRemoteLive(conversationId, next, merged.changed)) {
+            throw new QaapHandoffError('not_found', nls.localize('theia/qaap/handoff/unknownConversation', 'Unknown conversation.'));
+        }
+        this.liveRevisions.set(conversationId, nextQaapRemoteLiveRevisions(header, held, merged.messages));
+        return { ok: true, missing: merged.missing };
     }
 
     protected requireOwned(caller: QaapHandoffCaller, conversationId: string): QaapAgentConversation & { handoff: QaapConversationHandoffState } {

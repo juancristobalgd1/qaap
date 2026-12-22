@@ -332,7 +332,8 @@ export function isQaapRemoteCommandRequest(value: unknown): value is QaapRemoteC
 }
 
 const RESULT_OUTCOMES: readonly unknown[] = ['accepted', 'stopped', 'refused'];
-const REFUSAL_REASONS: readonly unknown[] = ['declined', 'not_here', 'stale_epoch', 'moving', 'expired', 'not_controllable', 'rate_limited', 'failed'];
+/** Every refusal reason of {@link QaapRemoteRefusalReason}, for validators that read a reason of unknown type. */
+export const REFUSAL_REASONS: readonly unknown[] = ['declined', 'not_here', 'stale_epoch', 'moving', 'expired', 'not_controllable', 'rate_limited', 'failed'];
 
 /** The computer's `device-results` body: 1 to {@link QAAP_REMOTE_RESULTS_MAX} results with known outcomes and reasons. */
 export function isQaapRemoteDeviceResultsRequest(value: unknown): value is QaapRemoteDeviceResultsRequest {

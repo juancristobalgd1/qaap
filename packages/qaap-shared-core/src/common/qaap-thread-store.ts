@@ -20,6 +20,7 @@ import {
 } from './qaap-conversation-change';
 import type { QaapAgUiTraceReducerState } from './qaap-ag-ui-transcript-adapter';
 import { applyConversationMessageDelta } from '@theia/qaap-transcript-overlay/lib/common/qaap-transcript-sse-delta';
+import { applyQaapRemoteLiveStatus } from '@theia/qaap-adapters/lib/common/qaap-remote-control-protocol';
 
 function normalizeCwd(cwd: string): string {
     let normalized = cwd.replace(/\\/g, '/');
@@ -81,7 +82,9 @@ export class QaapThreadStore {
         }
     }
 
-    upsertSummary(summary: QaapAgentConversationSummaryDTO): QaapThreadStoreUpsertResult {
+    upsertSummary(incoming: QaapAgentConversationSummaryDTO): QaapThreadStoreUpsertResult {
+        // A task running on a linked computer shows as streaming while its live state says so (see applyQaapRemoteLiveStatus).
+        const summary = applyQaapRemoteLiveStatus(incoming);
         const previous = this.summariesById.get(summary.id);
         // WebSocket and HTTP terminal updates can share a millisecond with the last streaming
         // delta. Keep the server's terminal state instead of leaving this store (and the Work Hub)

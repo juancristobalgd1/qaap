@@ -38,10 +38,42 @@ import { decodeQaapHandoffFrame, encodeQaapHandoffFrame, readQaapHandoffBody } f
 import { QaapDockerOrchestrator } from './qaap-docker-orchestrator';
 import { QaapTenantActivityTracker } from './qaap-tenant-activity-tracker';
 import { QaapHandoffConversationService, type QaapHandoffCaller } from './qaap-handoff-conversation-service';
-import { QaapHandoffDeviceBroker } from './qaap-handoff-device-broker';
+import { QaapHandoffDeviceBroker, type QaapRemoteSubmission, type QaapRemoteSubmitResult } from './qaap-handoff-device-broker';
 import { QaapHandoffLinkStore } from '@theia/qaap-shared-core/lib/node/qaap-handoff-link-store';
+import { resolveQaapPublicOrigin } from '@theia/qaap-shared-core/lib/node/qaap-github-oauth-config';
+import {
+    isQaapRemoteCommandRequest,
+    isQaapRemoteControlEnabled,
+    isQaapRemoteDeviceResultsRequest,
+    QAAP_HANDOFF_DEVICE_RESULTS_PATH,
+    QAAP_REMOTE_COMMAND_RATE_PER_MINUTE,
+    QAAP_REMOTE_LIVE_MAX_BYTES,
+    QAAP_REMOTE_LIVE_RATE_BURST,
+    QAAP_REMOTE_LIVE_RATE_PER_SECOND,
+    QAAP_REMOTE_MESSAGE_MAX_BODY_BYTES,
+    QAAP_REMOTE_WATCH_RATE_PER_MINUTE,
+    qaapRemoteAuthorizePath,
+    qaapRemoteCommandBodyBytes,
+    type QaapRemoteAuthorizeResponse,
+    type QaapRemoteLiveResponse,
+} from '@theia/qaap-adapters/lib/common/qaap-remote-control-protocol';
 
-type QaapHandoffRoute = 'import' | 'export' | 'lease' | 'heartbeat' | 'mirror' | 'activate' | 'deviceRequests' | 'sendToDevice' | 'pull' | 'deviceAck' | 'deviceClaim';
+type QaapHandoffRoute = 'import' | 'export' | 'lease' | 'heartbeat' | 'mirror' | 'activate' | 'deviceRequests' | 'sendToDevice' | 'pull' | 'deviceAck' | 'deviceClaim'
+    | 'remoteCommand' | 'remoteAuthorize' | 'deviceLive' | 'deviceResults';
+
+/**
+ * The tenant's remote-control methods of the conversation service (`doc/qaap-remote-live-control.md` §1.4, §2.1). The control
+ * plane reaches them through this port until the service declares them.
+ */
+export interface QaapRemoteConversationPort {
+    authorizeRemote(caller: QaapHandoffCaller, id: string): QaapRemoteAuthorizeResponse;
+    receiveLive(caller: QaapHandoffCaller, id: string, header: unknown, deviceId: string | undefined): QaapRemoteLiveResponse;
+}
+
+/** A conversation id as a handoff route may carry it (same pattern as the protocol's). */
+const CONVERSATION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** Set by the control plane (never copied from a request) on what it forwards for a linked desktop: which device asks. */
 const DEVICE_HEADER = 'x-qaap-handoff-device-id';
@@ -134,6 +166,12 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
     protected readonly pollLimiter = new QaapFrameCheckRateLimiter(30, 1, 10_000);
     /** "Move to device" taps per login. */
     protected readonly sendLimiter = new QaapFrameCheckRateLimiter(10, 10 / 60, 10_000);
+    /** Follow-up messages and stops per login (remote control). */
+    protected readonly commandLimiter = new QaapFrameCheckRateLimiter(QAAP_REMOTE_COMMAND_RATE_PER_MINUTE, QAAP_REMOTE_COMMAND_RATE_PER_MINUTE / 60, 10_000);
+    /** Watches per login (remote control). */
+    protected readonly watchLimiter = new QaapFrameCheckRateLimiter(QAAP_REMOTE_WATCH_RATE_PER_MINUTE, QAAP_REMOTE_WATCH_RATE_PER_MINUTE / 60, 10_000);
+    /** Live pushes per login (remote control): a burst, then a steady rate. */
+    protected readonly liveLimiter = new QaapFrameCheckRateLimiter(QAAP_REMOTE_LIVE_RATE_BURST, QAAP_REMOTE_LIVE_RATE_PER_SECOND, 10_000);
     /** Imports and exports running now, per login (a tenant backend serves one login). */
     protected readonly activeTransfers = new Map<string, number>();
 
@@ -149,11 +187,21 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
         app.post(`${QAAP_HANDOFF_CONVERSATIONS_PATH}/:id/pull`, (req, res) => this.handle(req, res, 'pull'));
         app.post(`${QAAP_HANDOFF_CONVERSATIONS_PATH}/:id/device-ack`, (req, res) => this.handle(req, res, 'deviceAck'));
         app.post(`${QAAP_HANDOFF_CONVERSATIONS_PATH}/:id/device-claim`, (req, res) => this.handle(req, res, 'deviceClaim'));
+        app.post(`${QAAP_HANDOFF_CONVERSATIONS_PATH}/:id/remote-command`, (req, res) => this.handle(req, res, 'remoteCommand'));
+        app.post(`${QAAP_HANDOFF_CONVERSATIONS_PATH}/:id/remote-authorize`, (req, res) => this.handle(req, res, 'remoteAuthorize'));
+        app.post(`${QAAP_HANDOFF_CONVERSATIONS_PATH}/:id/device-live`, (req, res) => this.handle(req, res, 'deviceLive'));
+        app.post(QAAP_HANDOFF_DEVICE_RESULTS_PATH, (req, res) => this.handle(req, res, 'deviceResults'));
     }
 
-    /** The backend is shutting down: the sweeps stop with it. */
+    /** The backend is shutting down: the sweeps stop with it, and the held remote commands and polls are answered. */
     onStop(): void {
         this.service.stop();
+        this.broker?.stop();
+    }
+
+    /** The tenant's remote-control methods, reached through the port until the service declares them. */
+    protected get remoteService(): QaapRemoteConversationPort {
+        return this.service as unknown as QaapRemoteConversationPort;
     }
 
     protected isEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -172,6 +220,35 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
             return;
         }
         try {
+            if (route === 'remoteCommand' || route === 'deviceResults') {
+                // The control plane answers these itself (the phone's request, the computer's link token); a tenant never does.
+                if (isQaapTenantBackendMode() || !isQaapRemoteControlEnabled()) {
+                    res.status(404).end();
+                    return;
+                }
+                if (route === 'remoteCommand') {
+                    await this.handleRemoteCommand(req, res);
+                } else {
+                    await this.handleDeviceResults(req, res);
+                }
+                return;
+            }
+            if (route === 'remoteAuthorize' && !isQaapTenantBackendMode()) {
+                // Only a tenant answers it, to the control plane's assertion: never reachable from outside.
+                res.status(404).end();
+                return;
+            }
+            if (route === 'deviceLive') {
+                if (!isQaapRemoteControlEnabled()) {
+                    res.status(404).end();
+                    return;
+                }
+                const record = isQaapTenantBackendMode() ? undefined : this.auth.resolveHandoffLinkToken(req);
+                if (record && !this.liveLimiter.tryTake(record.login.toLowerCase())) {
+                    res.set('Retry-After', '1').status(429).json({ error: 'busy', message: nls.localize('theia/qaap/handoff/tooMany', 'Too many transfers; wait a few seconds.') });
+                    return;
+                }
+            }
             if (route === 'deviceRequests') {
                 // Answered by the control plane itself (presence, no tenant): nothing in a tenant serves it.
                 if (isQaapTenantBackendMode()) {
@@ -238,7 +315,7 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
 
     protected async serve(req: Request, res: Response, route: QaapHandoffRoute, caller: QaapHandoffCaller, deviceId?: string): Promise<void> {
         const id = req.params.id ?? '';
-        if ((route === 'export' || route === 'heartbeat' || route === 'activate' || route === 'pull' || route === 'deviceAck' || route === 'deviceClaim' || route === 'sendToDevice')
+        if ((route === 'export' || route === 'heartbeat' || route === 'activate' || route === 'pull' || route === 'deviceAck' || route === 'deviceClaim' || route === 'sendToDevice' || route === 'remoteAuthorize')
             && !req.is('application/json')) {
             res.status(415).json({ error: 'bad_request', message: nls.localize('theia/qaap/handoff/jsonOnly', 'Send this request as JSON.') });
             return;
@@ -307,6 +384,22 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
             // Served in a tenant (or a shared backend) for the control plane, which already checked the device.
             const result = await this.service.sendToDevice(caller, id, await this.readJsonBody(req, SEND_TO_DEVICE_BODY_BYTES));
             res.json(result);
+            return;
+        }
+        if (route === 'deviceLive') {
+            // A live push: a framed header with no bundle, read with its own (larger) limit. The tenant checks it, not this.
+            if (!req.is(QAAP_HANDOFF_FRAMING_CONTENT_TYPE)) {
+                throw new QaapHandoffError('bad_request', nls.localize('theia/qaap/handoff/badContentType', 'Unexpected request format.'));
+            }
+            const frame = decodeQaapHandoffFrame(await readQaapHandoffBody(req, QAAP_REMOTE_LIVE_MAX_BYTES));
+            if (frame.bundle.length > 0) {
+                throw new QaapHandoffError('bad_request', nls.localize('theia/qaap/handoff/badContentType', 'Unexpected request format.'));
+            }
+            res.json(this.remoteService.receiveLive(caller, id, frame.header, deviceId));
+            return;
+        }
+        if (route === 'remoteAuthorize') {
+            res.json(this.remoteService.authorizeRemote(caller, id));
             return;
         }
         if (route === 'pull') {
@@ -399,8 +492,10 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
         }
         const ctx: QaapGithubAuthContext = { kind: 'authenticated', userLogin: login, session, sessionId: `handoff-link:${record.id}` };
         const root = this.auth.userWorkspaceRoot(ctx) ?? resolveUserReposRoot(resolveQaapReposRoot(), login);
+        // A live push has its own, smaller limit; everything else is a transfer.
+        const limit = route === 'deviceLive' ? QAAP_REMOTE_LIVE_MAX_BYTES : QAAP_HANDOFF_MAX_BODY_BYTES;
         const declared = Number(req.headers['content-length']);
-        if (Number.isFinite(declared) && declared > QAAP_HANDOFF_MAX_BODY_BYTES) {
+        if (Number.isFinite(declared) && declared > limit) {
             throw new QaapHandoffError('bundle_too_large', nls.localize('theia/qaap/handoff/tooLarge', 'The transfer is larger than the limit.'));
         }
         const endTransfer = this.admitTransfer(res, login, route);
@@ -409,9 +504,12 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
         }
         res.once('close', endTransfer);
         const docker = this.docker!;
-        this.activity?.touch(login, 'user');
-        const release = this.activity?.beginOperation(login, `handoff:${route}:${Date.now()}`, 'user');
-        res.once('close', () => release?.());
+        if (route !== 'deviceLive') {
+            // A live push does not keep the tenant awake: it only mirrors a turn that runs on the computer.
+            this.activity?.touch(login, 'user');
+            const release = this.activity?.beginOperation(login, `handoff:${route}:${Date.now()}`, 'user');
+            res.once('close', () => release?.());
+        }
         this.protectArmedTenant(login, route, req);
         const target = await docker.ensureTenantBackend(login, root);
         const assertion = createQaapTenantBackendAssertion({
@@ -483,7 +581,7 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
             } else if (req.method === 'GET') {
                 upstream.end();
             } else {
-                req.pipe(this.byteLimit()).on('error', () => upstream.destroy(new Error('Request body too large.'))).pipe(upstream);
+                req.pipe(this.byteLimit(limit)).on('error', () => upstream.destroy(new Error('Request body too large.'))).pipe(upstream);
             }
         });
     }
@@ -512,14 +610,23 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
         }
         this.links.touchSeen(record.login, record.id);
         const wait = Math.min(Number(req.query.wait) || 0, QAAP_HANDOFF_DEVICE_POLL_MAX_WAIT_SECONDS);
-        const requests = await this.broker.take(record.login, record.id, wait);
+        // Remote control is negotiated per poll: the computer asks with `remote=1`, the control plane answers `remote: 1` only when it is on.
+        const remote = req.query.remote === '1' && isQaapRemoteControlEnabled();
+        this.broker.setCapable(record.login, record.id, remote);
+        const controller = new AbortController();
+        res.once('close', () => {
+            if (!res.writableEnded) {
+                controller.abort();
+            }
+        });
+        const poll = await this.broker.take(record.login, record.id, wait, { remote, signal: controller.signal });
         this.links.touchSeen(record.login, record.id);
         if (res.destroyed || res.writableEnded) {
             // The desktop hung up while it waited: what was just handed over goes back for its next poll.
-            this.broker.enqueue(record.login, record.id, requests);
+            this.broker.enqueue(record.login, record.id, poll.requests);
             return;
         }
-        res.json({ requests });
+        res.json(remote ? { requests: poll.requests, remote: 1, commands: poll.commands, watch: poll.watch } : { requests: poll.requests });
     }
 
     /**
@@ -624,6 +731,164 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
     }
 
     /**
+     * "Send a follow-up" or "Stop" from the phone, or a watch (`doc/qaap-remote-live-control.md` §2.1, §3.2). The owner's browser
+     * session only, same origin, JSON. The tenant answers only which computer may be controlled and at which epoch; the command is
+     * built here from the browser's body, so nothing the tenant returns can change it. A command is held up to 20 s for the
+     * computer's answer.
+     */
+    protected async handleRemoteCommand(req: Request, res: Response): Promise<void> {
+        if (this.auth.hasAnyBearerToken(req)) {
+            res.status(403).json({ error: 'not_linked', message: nls.localize('theia/qaap/handoff/sessionOnly', 'Only your signed-in browser can do this.') });
+            return;
+        }
+        if (!this.isSameOriginRequest(req)) {
+            res.status(403).json({ error: 'not_linked', message: nls.localize('theia/qaap/handoff/sameSiteOnly', 'Cross-site request refused.') });
+            return;
+        }
+        if (!req.is('application/json')) {
+            res.status(415).json({ error: 'bad_request', message: nls.localize('theia/qaap/handoff/jsonOnly', 'Send this request as JSON.') });
+            return;
+        }
+        const session = this.auth.resolveGithubSession(req);
+        if (!session) {
+            res.status(401).json({ error: 'not_linked', message: nls.localize('theia/qaap/handoff/signInFirst', 'Sign in first.') });
+            return;
+        }
+        const login = session.stored.user.login;
+        if (!this.links || !this.broker) {
+            res.status(404).end();
+            return;
+        }
+        const id = req.params.id ?? '';
+        const body = await this.readJsonBody(req, QAAP_REMOTE_MESSAGE_MAX_BODY_BYTES);
+        const limiter = isRecord(body) && body.kind === 'watch' ? this.watchLimiter : this.commandLimiter;
+        if (!limiter.tryTake(login.toLowerCase())) {
+            res.set('Retry-After', '3').status(429).json({ error: 'busy', message: nls.localize('theia/qaap/handoff/tooMany', 'Too many transfers; wait a few seconds.') });
+            return;
+        }
+        if (!CONVERSATION_ID.test(id) || !isQaapRemoteCommandRequest(body)) {
+            res.status(400).json({ error: 'bad_request', message: nls.localize('theia/qaap/handoff/remoteBadRequest', 'That message cannot be sent.') });
+            return;
+        }
+        if (body.kind === 'message' && qaapRemoteCommandBodyBytes(body.commandId, body.message ?? '') > QAAP_REMOTE_MESSAGE_MAX_BODY_BYTES) {
+            res.status(413).json({ error: 'bad_request', message: nls.localize('theia/qaap/handoff/remoteTooLong', 'That message is too long to send to a computer.') });
+            return;
+        }
+        // The tenant's answer is read for two fields only; the command below never takes anything from it.
+        let granted: { deviceId: string; epoch: number };
+        if (this.isForwardingControlPlane()) {
+            const root = this.auth.userWorkspaceRoot({ kind: 'authenticated', userLogin: login, session: session.stored, sessionId: session.sessionId }) ?? resolveUserReposRoot(resolveQaapReposRoot(), login);
+            const answer = await this.callTenant(login, session.stored, root, qaapRemoteAuthorizePath(id), {});
+            if (answer.status !== 200) {
+                res.status(answer.status).json(answer.json);
+                return;
+            }
+            const granted0 = answer.json;
+            if (!isRecord(granted0) || typeof granted0.deviceId !== 'string' || !Number.isSafeInteger(granted0.epoch)) {
+                throw new QaapHandoffError('cloud_unreachable', nls.localize('theia/qaap/handoff/tenantUnreachable', 'Your cloud workspace did not answer. Try again.'));
+            }
+            granted = { deviceId: granted0.deviceId, epoch: granted0.epoch as number };
+        } else {
+            const caller: QaapHandoffCaller = { kind: 'authenticated', userLogin: login, session: session.stored, sessionId: session.sessionId };
+            granted = this.remoteService.authorizeRemote(caller, id);
+        }
+        const { deviceId, epoch } = granted;
+        // Someone else's device reads the same as a missing one.
+        const owned = this.links.list(login).find(device => device.id === deviceId);
+        if (!owned) {
+            throw new QaapHandoffError('device_not_found', nls.localize('theia/qaap/handoff/deviceNotFound', 'That computer is not linked to your account.'));
+        }
+        if (!owned.online) {
+            throw new QaapHandoffError('device_offline', nls.localize('theia/qaap/handoff/deviceOffline', '{0} is not online right now.', owned.deviceName));
+        }
+        if (!this.broker.isCapable(login, deviceId)) {
+            throw new QaapHandoffError('device_outdated', nls.localize('theia/qaap/handoff/remoteOutdated', '{0} runs an older Qaaq and cannot take remote messages. Update Qaaq there.', owned.deviceName));
+        }
+        if (body.kind === 'watch') {
+            this.broker.setWatch(login, deviceId, { conversationId: id, epoch });
+            res.status(204).end();
+            return;
+        }
+        this.auth.logSecurityEvent('handoff_remote_command', { userLogin: login, deviceId, conversationId: id, kind: body.kind, commandId: body.commandId });
+        // A phone that hangs up leaves the command: withdrawn if the computer has not taken it, kept if it has.
+        const controller = new AbortController();
+        res.once('close', () => {
+            if (!res.writableEnded) {
+                controller.abort();
+            }
+        });
+        const command: QaapRemoteSubmission = body.kind === 'message'
+            ? { id: body.commandId, conversationId: id, epoch, kind: 'message', message: body.message }
+            : { id: body.commandId, conversationId: id, epoch, kind: 'stop' };
+        try {
+            this.sendRemoteOutcome(res, await this.broker.submit(login, deviceId, command, controller.signal));
+        } catch (error) {
+            if (error instanceof QaapHandoffError && error.code === 'busy') {
+                res.set('Retry-After', '3').status(429).json({ error: 'busy', message: error.message });
+                return;
+            }
+            throw error;
+        }
+    }
+
+    /** The answer to the phone: settled (200), refused with its reason (200), held without an answer (202), never delivered (409). */
+    protected sendRemoteOutcome(res: Response, result: QaapRemoteSubmitResult): void {
+        if (res.destroyed) {
+            // The phone hung up while the command was held: nobody is left to answer.
+            return;
+        }
+        if (result === 'undelivered') {
+            res.status(409).json({ error: 'device_offline', message: nls.localize('theia/qaap/handoff/remoteNotDelivered', 'The computer did not take it. Your text is still here.') });
+        } else if (result === 'unconfirmed') {
+            res.status(202).json({ outcome: 'unconfirmed' });
+        } else if (result.outcome === 'refused') {
+            res.status(200).json({ outcome: 'refused', reason: result.reason });
+        } else {
+            res.status(200).json({ outcome: result.outcome });
+        }
+    }
+
+    /**
+     * The computer's answers to the commands it took (`doc/qaap-remote-live-control.md` §2.2). Served by the control plane itself,
+     * never forwarded: only the link token's own device can settle its commands.
+     */
+    protected async handleDeviceResults(req: Request, res: Response): Promise<void> {
+        const record = this.auth.resolveHandoffLinkToken(req);
+        if (!record) {
+            res.status(401).json({ error: 'not_linked', message: nls.localize('theia/qaap/handoff/linkRequired', 'Link this desktop app to Qaaq cloud first.') });
+            return;
+        }
+        if (!this.broker) {
+            res.status(404).end();
+            return;
+        }
+        if (!req.is('application/json')) {
+            res.status(415).json({ error: 'bad_request', message: nls.localize('theia/qaap/handoff/jsonOnly', 'Send this request as JSON.') });
+            return;
+        }
+        const body = await this.readJsonBody(req);
+        if (!isQaapRemoteDeviceResultsRequest(body)) {
+            res.status(400).json({ error: 'bad_request', message: nls.localize('theia/qaap/handoff/badJson', 'Unexpected request format.') });
+            return;
+        }
+        this.broker.settle(record.login, record.id, body.results);
+        res.status(204).end();
+    }
+
+    /**
+     * Same origin as the browser's page: `Sec-Fetch-Site: same-origin`, or, without that header, an `Origin` equal to this
+     * instance's public origin. Neither is refused, and so is any other site.
+     */
+    protected isSameOriginRequest(req: Request): boolean {
+        const fetchSite = req.headers['sec-fetch-site'];
+        if (typeof fetchSite === 'string') {
+            return fetchSite === 'same-origin';
+        }
+        const origin = req.headers.origin;
+        return typeof origin === 'string' && origin === resolveQaapPublicOrigin(req);
+    }
+
+    /**
      * An armed heartbeat tells the cloud it may take over once `ttlMs` lapses: the tenant has to be running then, so the
      * control plane keeps it awake until `armedUntil` plus {@link ARMED_TENANT_GRACE_MS} (the tenant is idle once the
      * laptop sleeps, and nothing else would hold it).
@@ -637,12 +902,12 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
     }
 
     /** A pass-through that fails once more than {@link QAAP_HANDOFF_MAX_BODY_BYTES} went through. */
-    protected byteLimit(): Transform {
+    protected byteLimit(limit = QAAP_HANDOFF_MAX_BODY_BYTES): Transform {
         let seen = 0;
         return new Transform({
             transform(chunk: Buffer, _encoding, callback): void {
                 seen += chunk.length;
-                if (seen > QAAP_HANDOFF_MAX_BODY_BYTES) {
+                if (seen > limit) {
                     callback(new Error('Handoff body too large.'));
                     return;
                 }

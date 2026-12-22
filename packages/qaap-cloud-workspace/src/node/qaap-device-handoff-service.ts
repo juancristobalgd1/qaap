@@ -138,6 +138,10 @@ export class QaapDeviceHandoffService {
                 // Already final in the cloud (the export finished it): the answer only closes the request.
                 await this.acknowledge(request, { ok: true }).catch(() => undefined);
             }
+            // The whole family is here and confirmed: the tasks the phone sent to this computer may now be controlled from the phone.
+            for (const request of family) {
+                this.markRemoteControl(request);
+            }
             // Every member with unfinished work continues here (not only the root), helpers before the conversation that
             // delegated to them; that one is told its subtasks came along, so it does not delegate them again.
             const members = family.map(request => this.store.get(request.conversationId)).filter((member): member is NonNullable<typeof member> => !!member);
@@ -191,6 +195,19 @@ export class QaapDeviceHandoffService {
                 ...current, messages: [...current.messages, { id: randomUUID(), role: 'user', content, createdAt: Date.now() }],
             }));
         }
+    }
+
+    /**
+     * Marks a task the phone sent to this computer (a request of the cloud, which only the phone's "Move to" makes). The marker is a
+     * top-level field: the handoff state is rebuilt by the moves and must not drop it. The live publisher and the remote commands
+     * act only on conversations with this marker.
+     */
+    protected markRemoteControl(request: QaapHandoffDeviceRequest): void {
+        const requestId = request.requestId;
+        this.store.updateHandoffConversation(request.conversationId, current => ({
+            ...current,
+            remoteControl: { requestId, since: Date.now() },
+        }));
     }
 
     /** Everything that can refuse refuses before anything moves: a member that came from here must still be here and idle. */

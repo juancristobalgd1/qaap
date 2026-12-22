@@ -55,6 +55,14 @@ interface PendingLink {
  * the user code and the verification page, never the device code nor the token. The token is kept encrypted with
  * `safeStorage` ({@link QaapCloudLinkTokenVault}); without it the flow does not even start.
  */
+/**
+ * The query a transfer may carry: none, or the long poll's `wait=<seconds>` with `&remote=1` on the poll path only. Any other query
+ * (on any route) is refused before the request leaves this computer.
+ */
+export function isQaapHandoffTransferQueryAllowed(pathOnly: string, query: string | undefined): boolean {
+    return query === undefined || (pathOnly === QAAP_HANDOFF_DEVICE_REQUESTS_PATH && /^wait=\d{1,2}(?:&remote=1)?$/.test(query));
+}
+
 @injectable()
 export class QaapCloudLinkMainService implements QaapCloudLinkService {
 
@@ -220,9 +228,10 @@ export class QaapCloudLinkMainService implements QaapCloudLinkService {
         }
         const method = request?.method;
         const requestPath = typeof request?.path === 'string' ? request.path : '';
-        // The only query a transfer carries is the long poll's `?wait=<seconds>` (`doc/qaap-move-to-device-handoff.md`).
+        // The only query a transfer carries is the long poll's `?wait=<seconds>`, with `&remote=1` once the desktop asks for remote
+        // control (`doc/qaap-move-to-device-handoff.md`, `doc/qaap-remote-live-control`).
         const [pathOnly, query] = requestPath.split('?', 2);
-        const queryAllowed = query === undefined || (pathOnly === QAAP_HANDOFF_DEVICE_REQUESTS_PATH && /^wait=\d{1,2}$/.test(query));
+        const queryAllowed = isQaapHandoffTransferQueryAllowed(pathOnly, query);
         if ((method !== 'GET' && method !== 'POST') || !queryAllowed || !isQaapHandoffTransferRoute(method, pathOnly)) {
             return { status: 0, error: 'bad_request' };
         }

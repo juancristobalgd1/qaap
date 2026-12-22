@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { inject, injectable, optional, postConstruct } from '@theia/core/shared/inversify';
+import { inject, injectable, optional, postConstruct, preDestroy } from '@theia/core/shared/inversify';
 import { Emitter, type Event } from '@theia/core/lib/common/event';
 import { environment } from '@theia/core/lib/common';
 import { nls } from '@theia/core/lib/common/nls';
@@ -30,7 +30,26 @@ import {
     type QaapLocalHandoffPreview,
     type QaapLocalHandoffResult,
 } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
+import {
+    QAAP_REMOTE_MESSAGE_MAX_BODY_BYTES,
+    QAAP_REMOTE_MESSAGE_MAX_CHARS,
+    QAAP_REMOTE_WATCH_RENEW_MS,
+    REFUSAL_REASONS,
+    qaapRemoteCommandBodyBytes,
+    qaapRemoteCommandPath,
+    type QaapRemoteCommandOutcome,
+    type QaapRemoteCommandRequest,
+    type QaapRemoteRefusalReason,
+} from '@theia/qaap-adapters/lib/common/qaap-remote-control-protocol';
 import { QAAP_GIT_PUSH_BRANCH_API_PATH } from '../common/qaap-git-review';
+import {
+    QAAP_REMOTE_CLIENT_TIMEOUT_MS,
+    newQaapRemoteCommandId,
+    resolveQaapRemoteControlUiState,
+    type QaapRemoteControlHandoffView,
+    type QaapRemoteControlMarkerView,
+    type QaapRemoteControlUiState,
+} from '../common/qaap-remote-control-ui-model';
 import {
     buildQaapCloudHandoffRemoveLargeFilesPrompt,
     isQaapCloudHandoffLargeFilesFailure,
@@ -60,6 +79,15 @@ export class QaapCloudHandoffRequestError extends Error implements QaapCloudHand
         this.name = 'QaapCloudHandoffRequestError';
     }
 }
+
+/** A linked computer went online or offline, as the phone's device poll saw it (see {@link QaapCloudHandoffService.onDidChangeDevicePresence}). */
+export interface QaapDevicePresenceChange {
+    readonly deviceId: string;
+    readonly online: boolean;
+}
+
+/** Thrown for a remote command the cloud answered with an error code (`device_offline`, `stale_epoch`, `busy`, …). */
+export const QAAP_REMOTE_UNKNOWN_CODE = 'remote_unknown';
 
 /** What {@link QaapCloudHandoffService.getNoticeState} reports to the sidebar notices. */
 export interface QaapCloudHandoffNoticeState {
@@ -219,7 +247,8 @@ export class QaapCloudHandoffService {
         } catch {
             return this.devices;
         }
-        const before = JSON.stringify(this.devices.map(device => [device.id, device.online]));
+        const before = this.deviceStateKey();
+        const previousOnline = new Map(this.devices.map(device => [device.id, device.online] as const));
         if (response.status === 404 || response.status === 501) {
             this.devicesAvailable = false;
             this.devices = [];
@@ -233,10 +262,28 @@ export class QaapCloudHandoffService {
         } else {
             return this.devices;
         }
-        if (before !== JSON.stringify(this.devices.map(device => [device.id, device.online]))) {
+        if (before !== this.deviceStateKey()) {
             this.onDidChangeEmitter.fire(undefined);
         }
+        this.notifyDevicePresence(previousOnline);
+        this.refreshWatch();
         return this.devices;
+    }
+
+    /** What a device list change compares: who is linked, online, and whether it accepts remote control. */
+    protected deviceStateKey(): string {
+        return JSON.stringify(this.devices.map(device => [device.id, device.online, device.remoteControl]));
+    }
+
+    /** Tells the listeners about every computer whose online state moved since the last list (offline = its live state stops). */
+    protected notifyDevicePresence(previousOnline: ReadonlyMap<string, boolean>): void {
+        const nowOnline = new Map(this.devices.map(device => [device.id, device.online] as const));
+        for (const [deviceId, wasOnline] of previousOnline) {
+            const online = nowOnline.get(deviceId) ?? false;
+            if (online !== wasOnline) {
+                this.onDidChangeDevicePresenceEmitter.fire({ deviceId, online });
+            }
+        }
     }
 
     /** Unlinks one of the owner's desktops from the web. */
@@ -287,6 +334,200 @@ export class QaapCloudHandoffService {
             { kind: 'loading', duration: 5000 });
         this.onDidChangeEmitter.fire(conversationId);
         return 'requested';
+    }
+
+    // -----------------------------------------------------------------------------------------------------------
+    // Remote live control, the phone's side (`doc/qaap-remote-live-control.md`): follow-up messages, stop, and the watch
+    // -----------------------------------------------------------------------------------------------------------
+
+    protected readonly onDidChangeDevicePresenceEmitter = new Emitter<QaapDevicePresenceChange>();
+    /** A linked computer went online or offline: the open conversations on it stop showing a running task while it is offline. */
+    readonly onDidChangeDevicePresence: Event<QaapDevicePresenceChange> = this.onDidChangeDevicePresenceEmitter.event;
+
+    protected remoteHandoffSource: ((conversationId: string) => QaapRemoteControlHandoffView | undefined) | undefined;
+    protected watchedConversationId: string | undefined;
+    protected watchTimer: ReturnType<typeof setInterval> | undefined;
+    /** The conversation the running watch timer renews; the timer is only ever for one conversation. */
+    protected watchTimerFor: string | undefined;
+
+    /**
+     * Gives the watch the handoff lease of a conversation by its id (the conversations service knows them all). The last
+     * source attached wins; without one, nothing is ever watched.
+     */
+    attachRemoteControlSource(source: (conversationId: string) => QaapRemoteControlHandoffView | undefined): void {
+        this.remoteHandoffSource = source;
+    }
+
+    /**
+     * The remote control state of a conversation, or `undefined` when it is not one this phone controls remotely, or the
+     * cloud has not answered the device list yet (nothing is decided then).
+     */
+    remoteControlOf(conversation: { readonly handoff?: QaapRemoteControlHandoffView }): QaapRemoteControlUiState | undefined {
+        return this.devicesAvailable === true ? resolveQaapRemoteControlUiState(conversation.handoff, this.devices) : undefined;
+    }
+
+    /**
+     * Sends a follow-up message to the task on its computer and resolves with the computer's answer: `accepted`, `refused`
+     * (with the reason) or `unconfirmed` (delivered, no answer in time). The message is trimmed here, once.
+     *
+     * Throws a {@link QaapCloudHandoffRequestError} for: an empty or too large message (nothing is sent); an error answer of
+     * the cloud (`device_offline`, `device_outdated`, `stale_epoch`, `not_found`, `busy`, …); and {@link QAAP_REMOTE_UNKNOWN_CODE}
+     * when the answer is unknown (timeout, network, gateway error, unreadable answer), where the message may or may not have
+     * run. The caller keeps the text and the `commandId`. This method never retries and never makes a new id: a retry passes
+     * the same `commandId` again.
+     */
+    async sendRemoteMessage(conversationId: string, text: string, commandId: string): Promise<QaapRemoteCommandOutcome> {
+        const message = text.trim();
+        if (message.length === 0) {
+            throw new QaapCloudHandoffRequestError('remote_message_empty', nls.localize('qaap/handoff/remote/empty', 'Write a message first.'), 0);
+        }
+        if (message.length > QAAP_REMOTE_MESSAGE_MAX_CHARS || qaapRemoteCommandBodyBytes(commandId, message) > QAAP_REMOTE_MESSAGE_MAX_BODY_BYTES) {
+            throw new QaapCloudHandoffRequestError('remote_message_too_large',
+                nls.localize('qaap/handoff/remote/tooLarge', 'This message is too long to send to a computer. Shorten it or split it.'), 0);
+        }
+        return this.postRemoteCommand(conversationId, { commandId, kind: 'message', message });
+    }
+
+    /**
+     * Stops whatever the task on its computer runs now (it is a no-op there when nothing runs). Same answers and errors as
+     * {@link sendRemoteMessage}. Pass the same `commandId` to retry an unknown answer; the default makes a new one.
+     */
+    async stopRemote(conversationId: string, commandId: string = newQaapRemoteCommandId()): Promise<QaapRemoteCommandOutcome> {
+        return this.postRemoteCommand(conversationId, { commandId, kind: 'stop' });
+    }
+
+    /**
+     * One `remote-command` request. The control plane holds it until the computer answers; the phone gives up after
+     * {@link QAAP_REMOTE_CLIENT_TIMEOUT_MS}. Every answer that is not a verdict of the computer is thrown as
+     * {@link QAAP_REMOTE_UNKNOWN_CODE}, so a refusal and an unknown outcome are never confused.
+     */
+    protected async postRemoteCommand(conversationId: string, body: QaapRemoteCommandRequest): Promise<QaapRemoteCommandOutcome> {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), QAAP_REMOTE_CLIENT_TIMEOUT_MS);
+        try {
+            const response = await fetch(qaapRemoteCommandPath(conversationId), {
+                method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: controller.signal,
+            });
+            if (response.status === 202) {
+                return { outcome: 'unconfirmed' };
+            }
+            if (response.status >= 500) {
+                throw new QaapCloudHandoffRequestError(QAAP_REMOTE_UNKNOWN_CODE, undefined, response.status);
+            }
+            const payload = await response.json().catch(() => undefined) as Record<string, unknown> | undefined;
+            if (response.ok) {
+                const outcome = this.readRemoteOutcome(payload);
+                if (!outcome) {
+                    throw new QaapCloudHandoffRequestError(QAAP_REMOTE_UNKNOWN_CODE, undefined, response.status);
+                }
+                return outcome;
+            }
+            throw new QaapCloudHandoffRequestError(typeof payload?.error === 'string' ? payload.error : `http_${response.status}`,
+                typeof payload?.message === 'string' ? payload.message : undefined, response.status);
+        } catch (error) {
+            if (error instanceof QaapCloudHandoffRequestError) {
+                throw error;
+            }
+            // Network failure, timeout (the abort) or a body that did not arrive: the computer may have run it.
+            throw new QaapCloudHandoffRequestError(QAAP_REMOTE_UNKNOWN_CODE, undefined, 0);
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    /** The `accepted` / `stopped` / `refused` verdict of a 200 answer, or `undefined` for anything else. */
+    protected readRemoteOutcome(payload: Record<string, unknown> | undefined): QaapRemoteCommandOutcome | undefined {
+        if (payload?.outcome === 'accepted' || payload?.outcome === 'stopped') {
+            return { outcome: payload.outcome };
+        }
+        if (payload?.outcome === 'refused' && REFUSAL_REASONS.includes(payload.reason)) {
+            return { outcome: 'refused', reason: payload.reason as QaapRemoteRefusalReason };
+        }
+        return undefined;
+    }
+
+    /**
+     * The conversation the phone's transcript shows, or `undefined` when it closes. While it is a task on a computer that
+     * accepts remote control, the page is visible and the computer is online, the phone renews a watch every
+     * {@link QAAP_REMOTE_WATCH_RENEW_MS}, so the computer publishes the task's changes at once. Otherwise nothing is sent
+     * and no timer or listener is left behind.
+     */
+    setWatchedConversation(conversationId: string | undefined): void {
+        this.watchedConversationId = conversationId;
+        if (conversationId === undefined) {
+            this.removeWatchListener();
+        } else if (typeof document !== 'undefined') {
+            // Kept while a conversation is open, so a page that becomes visible again starts the watch again.
+            document.addEventListener('visibilitychange', this.onWatchVisibilityChanged);
+        }
+        this.refreshWatch();
+    }
+
+    /** Starts, keeps or stops the watch so that it matches what the page shows right now. */
+    protected refreshWatch(): void {
+        const id = this.watchedConversationId;
+        const wanted = id !== undefined && this.isWatchWanted(id);
+        if (this.watchTimer !== undefined && (!wanted || this.watchTimerFor !== id)) {
+            this.stopWatch();
+        }
+        if (id !== undefined && wanted && this.watchTimer === undefined) {
+            this.startWatch(id);
+        }
+    }
+
+    protected isWatchWanted(conversationId: string): boolean {
+        if (typeof document === 'undefined' || document.visibilityState !== 'visible') {
+            return false;
+        }
+        const handoff = this.remoteHandoffSource?.(conversationId);
+        return !!handoff && this.remoteControlOf({ handoff })?.mode === 'live';
+    }
+
+    protected startWatch(conversationId: string): void {
+        this.watchTimerFor = conversationId;
+        this.watchTimer = setInterval(() => this.onWatchTick(), QAAP_REMOTE_WATCH_RENEW_MS);
+        this.sendWatch(conversationId);
+    }
+
+    /** Clears the renewal timer only; the visibility listener stays while a conversation is open (see setWatchedConversation). */
+    protected stopWatch(): void {
+        if (this.watchTimer !== undefined) {
+            clearInterval(this.watchTimer);
+        }
+        this.watchTimer = undefined;
+        this.watchTimerFor = undefined;
+    }
+
+    protected removeWatchListener(): void {
+        if (typeof document !== 'undefined') {
+            document.removeEventListener('visibilitychange', this.onWatchVisibilityChanged);
+        }
+    }
+
+    protected readonly onWatchVisibilityChanged = (): void => this.refreshWatch();
+
+    /** Each renewal re-checks the conditions first: a watch never renews for a page or a task that no longer needs it. */
+    protected onWatchTick(): void {
+        this.refreshWatch();
+        if (this.watchTimer !== undefined && this.watchTimerFor !== undefined) {
+            this.sendWatch(this.watchTimerFor);
+        }
+    }
+
+    /** A watch that fails is not shown to the person: the next renewal tries again, and the checks above stop it. */
+    protected sendWatch(conversationId: string): void {
+        this.postRemoteCommand(conversationId, { commandId: newQaapRemoteCommandId(), kind: 'watch' }).catch(() => undefined);
+    }
+
+    @preDestroy()
+    protected disposeRemoteControl(): void {
+        this.watchedConversationId = undefined;
+        this.stopWatch();
+        this.removeWatchListener();
+        if (this.devicePollTimer !== undefined) {
+            clearInterval(this.devicePollTimer);
+            this.devicePollTimer = undefined;
+        }
     }
 
     /** Running in the Electron desktop app (overridable for specs). */
@@ -392,7 +633,7 @@ export class QaapCloudHandoffService {
     }
 
     /** What the views show for a conversation: its lease, or the transfer this window has in flight. */
-    stateOf(conversation: { readonly id: string; readonly handoff?: QaapCloudHandoffLeaseView }): QaapCloudHandoffUiState {
+    stateOf(conversation: { readonly id: string; readonly handoff?: QaapCloudHandoffLeaseView; readonly remoteControl?: QaapRemoteControlMarkerView }): QaapCloudHandoffUiState {
         this.noteAutoReturn(conversation);
         return resolveQaapCloudHandoffUiState(conversation.handoff, this.inFlight.get(conversation.id));
     }
@@ -412,7 +653,7 @@ export class QaapCloudHandoffService {
      * Every view that draws a conversation asks {@link stateOf}, so this is where a return from an automatic handoff is
      * noticed: the conversation was in the middle of one and now lives on this computer again. A quiet toast says so.
      */
-    protected noteAutoReturn(conversation: { readonly id: string; readonly handoff?: QaapCloudHandoffLeaseView }): void {
+    protected noteAutoReturn(conversation: { readonly id: string; readonly handoff?: QaapCloudHandoffLeaseView; readonly remoteControl?: QaapRemoteControlMarkerView }): void {
         const handoff = conversation.handoff;
         this.noteDeviceOutcome(conversation);
         if (handoff?.auto) {
@@ -426,7 +667,13 @@ export class QaapCloudHandoffService {
      * Quiet toasts for a move to a device, once each: on the desktop "Moved here from the cloud" (the conversation just
      * arrived); on the phone "Moved to <device>" or that the desktop did not take it in time.
      */
-    protected noteDeviceOutcome(conversation: { readonly id: string; readonly handoff?: QaapCloudHandoffLeaseView }): void {
+    protected noteDeviceOutcome(conversation: { readonly id: string; readonly handoff?: QaapCloudHandoffLeaseView; readonly remoteControl?: QaapRemoteControlMarkerView }): void {
+        // On the computer: a follow-up the phone sent arrived. The marker keeps the last one, so each message toasts once.
+        const lastMessageAt = conversation.remoteControl?.lastMessageAt;
+        if (this.isDesktop() && lastMessageAt !== undefined && Date.now() - lastMessageAt < 2 * 60_000
+            && this.markOutcomeSeen(`${conversation.id}:remote:${lastMessageAt}`)) {
+            MobileSnackbar.show(nls.localize('qaap/handoff/remote/fromOtherDevice', 'Message from your other device'), { kind: 'success', duration: 5000 });
+        }
         const handoff = conversation.handoff;
         if (!handoff) {
             return;

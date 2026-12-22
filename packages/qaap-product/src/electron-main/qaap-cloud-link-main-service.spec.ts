@@ -7,7 +7,7 @@ import { expect } from 'chai';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { QaapCloudLinkEnvironment, QaapCloudLinkMainService } from './qaap-cloud-link-main-service';
+import { isQaapHandoffTransferQueryAllowed, QaapCloudLinkEnvironment, QaapCloudLinkMainService } from './qaap-cloud-link-main-service';
 import { QaapCloudLinkTokenVault, type QaapSafeStorageLike } from './qaap-cloud-link-token-vault';
 
 /** Reversible "encryption" that is visibly not plain text, so a test can tell the file never holds the token. */
@@ -28,6 +28,25 @@ class FakeSafeStorage implements QaapSafeStorageLike {
 }
 
 const CLOUD = 'https://cloud.test';
+
+describe('Desktop cloud link transfer query (Electron main)', () => {
+    const POLL = '/qaap/api/handoff/device-requests';
+
+    it('allows no query, and the long poll with wait and remote=1', () => {
+        expect(isQaapHandoffTransferQueryAllowed('/qaap/api/handoff/conversations/c1/pull', undefined)).to.equal(true);
+        expect(isQaapHandoffTransferQueryAllowed(POLL, 'wait=25')).to.equal(true);
+        expect(isQaapHandoffTransferQueryAllowed(POLL, 'wait=25&remote=1')).to.equal(true);
+    });
+
+    it('refuses any other query, on the poll and on every other route', () => {
+        expect(isQaapHandoffTransferQueryAllowed(POLL, 'wait=25&remote=0')).to.equal(false);
+        expect(isQaapHandoffTransferQueryAllowed(POLL, 'remote=1')).to.equal(false);
+        expect(isQaapHandoffTransferQueryAllowed(POLL, 'wait=25&remote=1&x=1')).to.equal(false);
+        expect(isQaapHandoffTransferQueryAllowed(POLL, 'wait=100')).to.equal(false);
+        expect(isQaapHandoffTransferQueryAllowed('/qaap/api/handoff/conversations/c1/remote-command', 'wait=25&remote=1')).to.equal(false);
+        expect(isQaapHandoffTransferQueryAllowed('/qaap/api/handoff/device-results', 'wait=25&remote=1')).to.equal(false);
+    });
+});
 
 describe('Desktop cloud link (Electron main)', () => {
     let dir: string;

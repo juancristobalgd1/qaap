@@ -14,9 +14,15 @@ import {
     type QaapCloudHandoffPowerEvent,
     type QaapHandoffDeviceRequest,
 } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
+import {
+    isQaapRemoteCommand,
+    type QaapRemoteWatch,
+} from '@theia/qaap-adapters/lib/common/qaap-remote-control-protocol';
 import { QaapHandoffError } from '@theia/qaap-shared-core/lib/node/qaap-handoff-snapshot';
 import { QaapCloudHandoffTransport } from './qaap-cloud-handoff-transport';
 import { QaapDeviceHandoffService } from './qaap-device-handoff-service';
+import { QaapRemoteControlService } from './qaap-remote-control-service';
+import { QaapRemoteLivePublisher } from './qaap-remote-live-publisher';
 
 const NOT_LINKED_RETRY_MS = 60_000;
 const BACKOFF_MS: readonly number[] = [5_000, 10_000, 20_000, 40_000, 60_000];
@@ -37,7 +43,15 @@ export class QaapDeviceRequestPoller implements BackendApplicationContribution {
     @inject(QaapDeviceHandoffService)
     protected readonly device: QaapDeviceHandoffService;
 
+    @inject(QaapRemoteControlService)
+    protected readonly control: QaapRemoteControlService;
+
+    @inject(QaapRemoteLivePublisher)
+    protected readonly publisher: QaapRemoteLivePublisher;
+
     protected running = false;
+    /** The cloud answered `remote=1` on the last poll: it takes remote commands and live pushes. */
+    protected remoteSupported = false;
     protected paused = false;
     protected failures = 0;
     protected wake: (() => void) | undefined;
@@ -142,13 +156,20 @@ export class QaapDeviceRequestPoller implements BackendApplicationContribution {
         }
     }
 
+    /** Whether the cloud answered `remote=1` on the last poll. */
+    cloudSupportsRemote(): boolean {
+        return this.remoteSupported;
+    }
+
     /**
      * One long poll. Returns the requests it brought; they are taken in the background. A refusal (not linked, rate limit) or a
-     * dropped connection throws, and the loop backs off.
+     * dropped connection throws, and the loop backs off. The remote part (commands, watches) is handed on in the background too, so
+     * the next poll is never held up.
      */
     async pollOnce(): Promise<readonly QaapHandoffDeviceRequest[]> {
+        const pollStartedAt = Date.now();
         const response = await this.transport.send({
-            method: 'GET', path: `${QAAP_HANDOFF_DEVICE_REQUESTS_PATH}?wait=${QAAP_HANDOFF_DEVICE_POLL_MAX_WAIT_SECONDS}`,
+            method: 'GET', path: `${QAAP_HANDOFF_DEVICE_REQUESTS_PATH}?wait=${QAAP_HANDOFF_DEVICE_POLL_MAX_WAIT_SECONDS}&remote=1`,
             timeoutMs: (QAAP_HANDOFF_DEVICE_POLL_MAX_WAIT_SECONDS + 15) * 1000,
         });
         if (response.status === 401) {
@@ -159,18 +180,43 @@ export class QaapDeviceRequestPoller implements BackendApplicationContribution {
         }
         this.logOnChange('online: polling the cloud for conversations to take');
         let requests: QaapHandoffDeviceRequest[] = [];
+        let parsed: { requests?: unknown; remote?: unknown; commands?: unknown; watch?: unknown } = {};
         try {
-            const parsed = JSON.parse(response.body.toString('utf8')) as { requests?: unknown };
+            parsed = JSON.parse(response.body.toString('utf8')) as typeof parsed;
             requests = Array.isArray(parsed.requests) ? parsed.requests.filter(isDeviceRequest).map(withFirstTurnFlag) : [];
         } catch {
             requests = [];
         }
+        this.handleRemote(parsed, pollStartedAt);
         if (requests.length > 0) {
             this.log(`received ${requests.length} request(s): ${requests.map(request => `${request.conversationId}(${request.kind})`).join(', ')}`);
             void this.device.handleRequests(requests).catch(error => this.log(`could not take the requests: ${error instanceof Error ? error.message : String(error)}`));
         }
         return requests;
     }
+
+    /**
+     * The remote part of an answer. Only with `remote: 1` does the cloud send commands and watches; an older cloud has neither, and
+     * the publisher then stays silent. Every command is still checked by the control service before it runs.
+     */
+    protected handleRemote(parsed: { remote?: unknown; commands?: unknown; watch?: unknown }, pollStartedAt: number): void {
+        this.remoteSupported = parsed.remote === 1;
+        const watches = this.remoteSupported && Array.isArray(parsed.watch) ? parsed.watch.filter(isWatch) : [];
+        this.publisher.noteCloudAnswer(this.remoteSupported, watches);
+        if (!this.remoteSupported || !Array.isArray(parsed.commands)) {
+            return;
+        }
+        const commands = parsed.commands.filter(isQaapRemoteCommand);
+        if (commands.length > 0) {
+            this.control.handleCommands(commands, pollStartedAt);
+        }
+    }
+}
+
+function isWatch(value: unknown): value is QaapRemoteWatch {
+    const watch = value as Partial<QaapRemoteWatch> | undefined;
+    return !!watch && typeof watch.conversationId === 'string' && Number.isSafeInteger(watch.epoch)
+        && typeof watch.ttlMs === 'number' && Number.isFinite(watch.ttlMs) && watch.ttlMs > 0;
 }
 
 /** Keeps `firstTurn` as a boolean (an answer from an older cloud has no such field: an ordinary request). */

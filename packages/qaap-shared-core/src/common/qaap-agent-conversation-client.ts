@@ -7,6 +7,8 @@ import { sideChatVisibleTitle } from './qaap-agent-conversation-side-chat';
 import { QaapUserFacingErrors } from '@theia/qaap-adapters/lib/common/qaap-user-facing-error';
 import type { QaapLinkedPullRequest } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import type { QaapConversationHandoffState } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
+import { applyQaapRemoteLiveStatus } from '@theia/qaap-adapters/lib/common/qaap-remote-control-protocol';
+import type { QaapRemoteControlMarkerView } from './qaap-remote-control-ui-model';
 import type { QaapTaskPullRequest } from './qaap-task-pull-request';
 import {
     summarizePullRequestWatch,
@@ -201,7 +203,9 @@ export interface QaapAgentConversationSummaryDTO {
     /** Pre-turn checkpoint of the last cancelled turn, published once its agent process exited. */
     readonly discardCheckpointId?: string;
     /** Desktop ↔ cloud handoff lease (`doc/qaap-cloud-handoff.md`); absent for conversations that never moved. */
-    readonly handoff?: Pick<QaapConversationHandoffState, 'state' | 'epoch' | 'lastSyncAt' | 'auto' | 'mirrorAt' | 'pendingDevice' | 'deviceFailure' | 'movedToDevice' | 'movedHereAt' | 'arriving'>;
+    readonly handoff?: Pick<QaapConversationHandoffState, 'state' | 'epoch' | 'lastSyncAt' | 'auto' | 'mirrorAt' | 'pendingDevice' | 'deviceFailure' | 'movedToDevice' | 'movedHereAt' | 'arriving' | 'live'>;
+    /** Computer side only: the remote control marker of a task the phone started here (`doc/qaap-move-to-device-handoff.md`). */
+    readonly remoteControl?: QaapRemoteControlMarkerView;
     /** The harness's predicted next prompt; present only while its turn is the latest and nothing runs. */
     readonly promptSuggestion?: QaapPromptSuggestion;
 }
@@ -409,6 +413,8 @@ export interface QaapAgentConversationDTO {
     readonly discardCheckpointId?: string;
     /** Desktop ↔ cloud handoff lease (`doc/qaap-cloud-handoff.md`); absent for conversations that never moved. */
     readonly handoff?: QaapConversationHandoffState;
+    /** Computer side only: the remote control marker of a task the phone started here. */
+    readonly remoteControl?: QaapRemoteControlMarkerView;
     /** As received from the harness (see `QaapAgentConversation.promptSuggestion`); summaries filter it. */
     readonly promptSuggestion?: QaapPromptSuggestion;
     /** Transient, merged from the summary (see {@link QaapAgentConversationSummaryDTO.secretRequestPending}). */
@@ -768,7 +774,9 @@ export function conversationToSummary(conv: QaapAgentConversationDTO): QaapAgent
             ...(conv.handoff.deviceFailure ? { deviceFailure: conv.handoff.deviceFailure } : {}),
             ...(conv.handoff.movedToDevice ? { movedToDevice: conv.handoff.movedToDevice } : {}),
             ...(conv.handoff.movedHereAt ? { movedHereAt: conv.handoff.movedHereAt } : {}),
-            ...(conv.handoff.arriving ? { arriving: conv.handoff.arriving } : {}) } } : {}),
+            ...(conv.handoff.arriving ? { arriving: conv.handoff.arriving } : {}),
+            ...(conv.handoff.live ? { live: conv.handoff.live } : {}) } } : {}),
+        ...(conv.remoteControl ? { remoteControl: conv.remoteControl } : {}),
         ...(conv.promptSuggestion ? promptSuggestionSummaryField({ ...conv, status }) : {}),
     };
 }
@@ -952,9 +960,9 @@ async function requestConversation(
         if (epochHeader && Number.isFinite(parsedSeq)) {
             const refreshed = { ...cached.dto, epoch: epochHeader, seq: parsedSeq };
             rememberConversationEtag(cacheKey, cached.etag, refreshed);
-            return refreshed;
+            return applyQaapRemoteLiveStatus(refreshed);
         }
-        return cached.dto;
+        return applyQaapRemoteLiveStatus(cached.dto);
     }
     if (!response.ok) {
         throw await QaapUserFacingErrors.fromResponse(response);
@@ -964,7 +972,8 @@ async function requestConversation(
     if (etag) {
         rememberConversationEtag(cacheKey, etag, dto);
     }
-    return dto;
+    // A task running on a linked computer shows as streaming while its live state says so (see applyQaapRemoteLiveStatus).
+    return applyQaapRemoteLiveStatus(dto);
 }
 
 /** Fetches the next older chunk of messages strictly before `beforeMessageId` / `beforeIndex`. */

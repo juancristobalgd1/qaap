@@ -66,6 +66,10 @@ describe('task families', () => {
     });
 });
 
+/** The requests the desktop gets from its poll (the remote-control fields are checked in their own specs). */
+const takeRequests = async (broker: QaapHandoffDeviceBroker, login: string, deviceId: string, wait: number): Promise<QaapHandoffDeviceRequest[]> =>
+    (await broker.take(login, deviceId, wait)).requests;
+
 describe('QaapHandoffDeviceBroker (the desktop\'s long poll)', () => {
     class TestBroker extends QaapHandoffDeviceBroker {
         clock = T0;
@@ -89,23 +93,23 @@ describe('QaapHandoffDeviceBroker (the desktop\'s long poll)', () => {
         const broker = new TestBroker();
         broker.enqueue('alice', DEVICE, [request('c1'), request('c2')]);
         broker.enqueue('alice', 'device-other-2222', [request('c3')]);
-        expect((await broker.take('alice', DEVICE, 25)).map(item => item.conversationId)).to.deep.equal(['c1', 'c2']);
-        expect(await broker.take('alice', DEVICE, 0)).to.deep.equal([]);
-        expect((await broker.take('alice', 'device-other-2222', 0)).map(item => item.conversationId)).to.deep.equal(['c3']);
+        expect((await takeRequests(broker, 'alice', DEVICE, 25)).map(item => item.conversationId)).to.deep.equal(['c1', 'c2']);
+        expect(await takeRequests(broker, 'alice', DEVICE, 0)).to.deep.equal([]);
+        expect((await takeRequests(broker, 'alice', 'device-other-2222', 0)).map(item => item.conversationId)).to.deep.equal(['c3']);
         // Another login's mailbox with the same device id is a different mailbox.
         broker.enqueue('alice', DEVICE, [request('c4')]);
-        expect(await broker.take('bob', DEVICE, 0)).to.deep.equal([]);
+        expect(await takeRequests(broker, 'bob', DEVICE, 0)).to.deep.equal([]);
     });
 
     it('holds the poll until something arrives (delivery), or for at most 25 s (timeout)', async () => {
         const broker = new TestBroker();
-        const waiting = broker.take('alice', DEVICE, 25);
+        const waiting = takeRequests(broker, 'alice', DEVICE, 25);
         expect(broker.timers[0].ms).to.equal(25_000);
         broker.enqueue('alice', DEVICE, [request('c1')]);
         expect((await waiting).map(item => item.conversationId)).to.deep.equal(['c1']);
         expect(broker.timers[0].cancelled).to.equal(true);
 
-        const idle = broker.take('alice', DEVICE, 1000);
+        const idle = takeRequests(broker, 'alice', DEVICE, 1000);
         expect(broker.timers[1].ms, 'never longer than 25 s').to.equal(25_000);
         broker.timers[1].job();
         expect(await idle).to.deep.equal([]);
@@ -113,14 +117,14 @@ describe('QaapHandoffDeviceBroker (the desktop\'s long poll)', () => {
 
     it('lets a newer poll replace the older one, and drops requests nobody collected in 2 minutes', async () => {
         const broker = new TestBroker();
-        const older = broker.take('alice', DEVICE, 25);
-        const newer = broker.take('alice', DEVICE, 25);
+        const older = takeRequests(broker, 'alice', DEVICE, 25);
+        const newer = takeRequests(broker, 'alice', DEVICE, 25);
         expect(await older).to.deep.equal([]);
         broker.enqueue('alice', DEVICE, [request('c1')]);
         expect((await newer).map(item => item.conversationId)).to.deep.equal(['c1']);
         broker.enqueue('alice', DEVICE, [request('stale', T0)]);
         broker.clock = T0 + QAAP_HANDOFF_DEVICE_REQUEST_TTL_MS + 1;
-        expect(await broker.take('alice', DEVICE, 0)).to.deep.equal([]);
+        expect(await takeRequests(broker, 'alice', DEVICE, 0)).to.deep.equal([]);
     });
 
     it('purges what expired in every mailbox when something is queued, so a device that never polls again holds nothing forever', async () => {
@@ -136,7 +140,7 @@ describe('QaapHandoffDeviceBroker (the desktop\'s long poll)', () => {
         broker.clock = T0 + QAAP_HANDOFF_DEVICE_REQUEST_TTL_MS + 1;
         broker.enqueue('bob', 'device-cccc-3333', [request('new', broker.clock)]);
         expect(broker.queued).to.equal(1);
-        expect(await broker.take('alice', 'device-aaaa-1111', 0)).to.deep.equal([]);
+        expect(await takeRequests(broker, 'alice', 'device-aaaa-1111', 0)).to.deep.equal([]);
     });
 
     it('forgets every device of a login at once', async () => {
@@ -144,19 +148,19 @@ describe('QaapHandoffDeviceBroker (the desktop\'s long poll)', () => {
         broker.enqueue('alice', 'device-aaaa-1111', [request('c1')]);
         broker.enqueue('alice', 'device-bbbb-2222', [request('c2')]);
         broker.enqueue('bob', 'device-cccc-3333', [request('c3')]);
-        const waiting = broker.take('alice', 'device-dddd-4444', 25);
+        const waiting = takeRequests(broker, 'alice', 'device-dddd-4444', 25);
         broker.forgetAll('alice');
         expect(await waiting).to.deep.equal([]);
-        expect(await broker.take('alice', 'device-aaaa-1111', 0)).to.deep.equal([]);
-        expect((await broker.take('bob', 'device-cccc-3333', 0)).map(item => item.conversationId)).to.deep.equal(['c3']);
+        expect(await takeRequests(broker, 'alice', 'device-aaaa-1111', 0)).to.deep.equal([]);
+        expect((await takeRequests(broker, 'bob', 'device-cccc-3333', 0)).map(item => item.conversationId)).to.deep.equal(['c3']);
     });
 
     it('forgets an unlinked device\'s queue and poll', async () => {
         const broker = new TestBroker();
         broker.enqueue('alice', DEVICE, [request('c1')]);
         broker.forget('alice', DEVICE);
-        expect(await broker.take('alice', DEVICE, 0)).to.deep.equal([]);
-        const waiting = broker.take('alice', DEVICE, 25);
+        expect(await takeRequests(broker, 'alice', DEVICE, 0)).to.deep.equal([]);
+        const waiting = takeRequests(broker, 'alice', DEVICE, 25);
         broker.forget('alice', DEVICE);
         expect(await waiting).to.deep.equal([]);
     });

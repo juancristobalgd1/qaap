@@ -43,6 +43,7 @@ import type { QaapTurnLatencyMark } from '@theia/qaap-shared-core/lib/common/qaa
 import type { QaapAgentGoalLoopPhase, QaapAgentGoalLoopState } from './qaap-agent-goal-loop';
 import type { QaapAgentEffortLevel } from '@theia/qaap-shared-core/lib/common/qaap-agent-effort';
 import type { QaapConversationHandoffState } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
+import type { QaapRemoteLiveView } from '@theia/qaap-adapters/lib/common/qaap-remote-control-protocol';
 import { promptSuggestionSummaryField, type QaapPromptSuggestion } from '@theia/qaap-shared-core/lib/common/qaap-prompt-suggestion';
 
 /** Where a conversation came from when it is not a plain thread: only a side chat today. */
@@ -515,6 +516,16 @@ export interface QaapAgentConversation {
      */
     readonly handoff?: QaapConversationHandoffState;
     /**
+     * Set on a task the phone started on this computer: the computer's marker that its remote control and live publishing
+     * apply to this conversation. Never set in the cloud.
+     */
+    readonly remoteControl?: {
+        readonly requestId: string;
+        readonly since: number;
+        readonly lastMessageAt?: number;
+        readonly lastPushedAt?: number;
+    };
+    /**
      * Next prompt the harness predicted after a turn (Claude Code `--prompt-suggestions`), tied to that turn's task.
      * Kept as received; summaries offer it only while that turn is still the latest (`currentQaapPromptSuggestion`).
      */
@@ -532,7 +543,9 @@ export interface QaapAgentConversationSummary {
      */
     readonly secretRequestPending?: boolean;
     /** Desktop ↔ cloud handoff lease, see {@link QaapAgentConversation.handoff}. */
-    readonly handoff?: Pick<QaapConversationHandoffState, 'state' | 'epoch' | 'lastSyncAt' | 'auto' | 'mirrorAt' | 'pendingDevice' | 'deviceFailure' | 'movedToDevice' | 'movedHereAt' | 'arriving'>;
+    readonly handoff?: Pick<QaapConversationHandoffState, 'state' | 'epoch' | 'lastSyncAt' | 'auto' | 'mirrorAt' | 'pendingDevice' | 'deviceFailure' | 'movedToDevice' | 'movedHereAt' | 'arriving' | 'live'>;
+    /** The computer's remote-control marker, see {@link QaapAgentConversation.remoteControl}. */
+    readonly remoteControl?: QaapAgentConversation['remoteControl'];
     readonly agentId: string;
     readonly title: string;
     readonly status: QaapAgentConversationStatus;
@@ -885,7 +898,22 @@ export type QaapAgentConversationEvent =
      * The live secret-request flag of a conversation changed (a request was parked or ended). Carries no summary: it is
      * not a conversation change, so listeners that switch on `updated` never see it.
      */
-    | { readonly type: 'secret_pending'; readonly conversationId: string; readonly cwd: string; readonly secretRequestPending: boolean };
+    | { readonly type: 'secret_pending'; readonly conversationId: string; readonly cwd: string; readonly secretRequestPending: boolean }
+    /**
+     * The live view of a task the phone started on the computer changed (`device-live` was accepted). Carries no summary and
+     * no `updated` is fired with it: the messages that changed travel as `message` events.
+     */
+    | {
+        readonly type: 'remote_live';
+        readonly conversationId: string;
+        readonly cwd: string;
+        readonly live: QaapRemoteLiveView;
+        readonly title: string;
+        readonly updatedAt: number;
+        readonly messageCount: number;
+        readonly lastMessagePreview?: string;
+        readonly lastMessageRole?: QaapAgentMessageRole;
+    };
 
 /**
  * True when the latest turn (the last user message and everything after it) carries an error.
@@ -1027,6 +1055,11 @@ function buildConversationSummaryStamp(conv: QaapAgentConversation): string {
         conv.handoff?.pendingDevice?.requestId ?? '',
         conv.handoff?.deviceFailure?.at ?? '',
         conv.handoff?.movedToDevice?.at ?? '',
+        conv.handoff?.live?.seq ?? '',
+        conv.remoteControl?.requestId ?? '',
+        conv.remoteControl?.since ?? '',
+        conv.remoteControl?.lastMessageAt ?? '',
+        conv.remoteControl?.lastPushedAt ?? '',
         conv.externalTask?.deliveryId ?? '',
         conv.taskPlan?.updatedAt ?? '',
         conv.contextUsage?.inputTokens ?? '',
@@ -1119,7 +1152,9 @@ export function toConversationSummary(conv: QaapAgentConversation): QaapAgentCon
             ...(conv.handoff.deviceFailure ? { deviceFailure: conv.handoff.deviceFailure } : {}),
             ...(conv.handoff.movedToDevice ? { movedToDevice: conv.handoff.movedToDevice } : {}),
             ...(conv.handoff.movedHereAt ? { movedHereAt: conv.handoff.movedHereAt } : {}),
-            ...(conv.handoff.arriving ? { arriving: conv.handoff.arriving } : {}) } } : {}),
+            ...(conv.handoff.arriving ? { arriving: conv.handoff.arriving } : {}),
+            ...(conv.handoff.live ? { live: conv.handoff.live } : {}) } } : {}),
+        ...(conv.remoteControl ? { remoteControl: conv.remoteControl } : {}),
         ...(conv.promptSuggestion ? promptSuggestionSummaryField({ ...conv, status }) : {}),
         contextCompaction: conv.contextCompaction,
         pendingUserMessageCount: conv.pendingUserMessages?.length || undefined,

@@ -763,6 +763,8 @@ describe('QaapDeviceRequestPoller (presence and mailbox on the desktop)', () => 
     let handled: QaapHandoffDeviceRequest[][];
     let poller: TestPoller;
     let linked: boolean;
+    let commandCalls: Array<{ commands: unknown[]; startedAt: number }>;
+    let supportCalls: Array<{ supported: boolean; watches: unknown[] }>;
 
     beforeEach(() => {
         sent = [];
@@ -783,6 +785,10 @@ describe('QaapDeviceRequestPoller (presence and mailbox on the desktop)', () => 
             onPower: () => () => undefined,
         };
         raw.device = { handleRequests: async (requests: QaapHandoffDeviceRequest[]) => { handled.push(requests); } };
+        commandCalls = [];
+        supportCalls = [];
+        raw.control = { handleCommands: (commands: unknown[], startedAt: number) => { commandCalls.push({ commands, startedAt }); } };
+        raw.publisher = { noteCloudAnswer: (supported: boolean, watches: unknown[]) => { supportCalls.push({ supported, watches }); } };
         poller = raw as unknown as TestPoller;
     });
 
@@ -799,7 +805,7 @@ describe('QaapDeviceRequestPoller (presence and mailbox on the desktop)', () => 
         answers.push(body({ requests: [request('c1'), { nonsense: true }, request('c2')] }));
         const requests = await poller.pollOnce();
         expect(requests.map(item => item.conversationId)).to.deep.equal(['c1', 'c2']);
-        expect(sent[0]).to.include({ method: 'GET', path: `${QAAP_HANDOFF_DEVICE_REQUESTS_PATH}?wait=25` });
+        expect(sent[0]).to.include({ method: 'GET', path: `${QAAP_HANDOFF_DEVICE_REQUESTS_PATH}?wait=25&remote=1` });
         expect(sent[0].timeoutMs).to.be.greaterThan(25_000);
         await new Promise(resolve => setImmediate(resolve));
         expect(handled).to.have.length(1);
@@ -808,6 +814,26 @@ describe('QaapDeviceRequestPoller (presence and mailbox on the desktop)', () => 
         answers.push(body({ requests: [] }));
         expect(await poller.pollOnce()).to.deep.equal([]);
         expect(handled).to.have.length(1);
+    });
+
+    it('takes remote commands and watches only from a cloud that answers remote=1, with the poll start time', async () => {
+        const command = { id: 'cmd-1', seq: 1, conversationId: 'c1', epoch: 3, kind: 'message', message: 'go on', expiresInMs: 30_000 };
+        answers.push(body({ requests: [], remote: 1, commands: [command, { id: 'bad', kind: 'message' }], watch: [{ conversationId: 'c1', epoch: 3, ttlMs: 75_000 }, { nonsense: true }] }));
+        const before = Date.now();
+        await poller.pollOnce();
+        expect(commandCalls).to.have.length(1);
+        expect(commandCalls[0].commands).to.deep.equal([command]);
+        expect(commandCalls[0].startedAt).to.be.within(before, Date.now());
+        expect(supportCalls).to.deep.equal([{ supported: true, watches: [{ conversationId: 'c1', epoch: 3, ttlMs: 75_000 }] }]);
+        expect(poller.cloudSupportsRemote()).to.equal(true);
+    });
+
+    it('an older cloud without remote=1 gives no commands: the publisher is told it is not supported', async () => {
+        answers.push(body({ requests: [], commands: [{ id: 'cmd-1', seq: 1, conversationId: 'c1', epoch: 3, kind: 'stop', expiresInMs: 1000 }] }));
+        await poller.pollOnce();
+        expect(commandCalls).to.be.empty;
+        expect(supportCalls).to.deep.equal([{ supported: false, watches: [] }]);
+        expect(poller.cloudSupportsRemote()).to.equal(false);
     });
 
     it('treats a refusal or a dropped connection as a failure to back off from, not as an empty answer', async () => {
