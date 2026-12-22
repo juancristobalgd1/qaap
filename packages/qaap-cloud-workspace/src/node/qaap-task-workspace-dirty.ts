@@ -104,14 +104,14 @@ export async function readDirtyWorkspace(cwd: string, gitRead: QaapGitRead): Pro
  * answer or a thrown error counts as having files, so an unanswered question keeps the workspace
  * protected as dirty.
  */
-async function headHasNoFiles(cwd: string, gitRead: QaapGitRead): Promise<boolean> {
+export async function headHasNoFiles(cwd: string, gitRead: QaapGitRead): Promise<boolean> {
     try {
         const head = await gitRead(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD']);
         if (head.timedOut === true) {
             return false;
         }
         if (head.status !== 0) {
-            return true;
+            return head.status === 1;
         }
         // Top level only: one entry is enough to know the tree is not empty.
         const tree = await gitRead(cwd, ['-c', 'core.fsmonitor=false', '--no-optional-locks', 'ls-tree', '--name-only', 'HEAD']);

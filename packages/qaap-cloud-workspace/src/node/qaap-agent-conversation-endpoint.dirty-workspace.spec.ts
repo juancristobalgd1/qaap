@@ -121,6 +121,19 @@ describe('QaapAgentConversationEndpoint create on a dirty shared workspace', fun
         fs.rmSync(worktreeRoot, { recursive: true, force: true });
     });
 
+    it('keeps untracked project files in place when the initial commit is empty', async () => {
+        git(['init', '-q', '-b', 'main'], worktreeRoot);
+        git(['-c', 'user.email=spec@qaap.test', '-c', 'user.name=spec', 'commit', '-q', '--allow-empty', '-m', 'Initial commit'], worktreeRoot);
+        const file = path.join(worktreeRoot, 'app.txt');
+        fs.writeFileSync(file, 'local project');
+        const res = await create(build(), { cwd: worktreeRoot, isolation: 'auto', autoBranch: 'clean' });
+        expect(res.statusCode).to.equal(201);
+        expect(res.body).to.deep.include({ cwd: worktreeRoot });
+        expect(worktreeCreates).to.equal(0);
+        expect(fs.readFileSync(file, 'utf8')).to.equal('local project');
+        expect(git(['status', '--porcelain'], worktreeRoot)).to.equal('?? app.txt');
+    });
+
     it('starts on main in the same folder only for an automatic first submit', async () => {
         git(['branch', '-m', 'main']);
         git(['init', '-q', '--bare', '-b', 'main', worktreeRoot]);

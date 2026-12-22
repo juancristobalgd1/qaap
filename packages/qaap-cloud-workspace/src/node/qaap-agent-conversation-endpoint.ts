@@ -72,7 +72,7 @@ import { QaapConversationWorktreeService } from './qaap-conversation-worktree';
 import { computeTreeDiff } from '@theia/qaap-shared-core/lib/node/qaap-git-tree-diff';
 import { summarizeTurnFiles } from '@theia/qaap-shared-core/lib/common/qaap-turn-diff-stats';
 import { findPreTurnCheckpoint } from './qaap-agent-conversation-store-pre-turn-checkpoint';
-import { readDirtyWorkspace, resolveTaskIsolationMode } from './qaap-task-workspace-dirty';
+import { headHasNoFiles, readDirtyWorkspace, resolveTaskIsolationMode } from './qaap-task-workspace-dirty';
 import { QaapAgentGoalLoopError, QaapAgentGoalLoopRunner } from './qaap-agent-goal-loop-runner';
 import type { QaapAgentGoalLoopResponse, QaapStartAgentGoalLoopRequest } from '../common/qaap-agent-goal-loop';
 import {
@@ -1005,7 +1005,9 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                     claimedRepo = repoKey;
                     this.repoClaims.set(repoKey, 1);
                 }
-                const result = await this.branchSync.prepareChatBranch(cwd, ownerLogin,
+                // An isolated checkout of a new project's empty initial tree would omit all its files.
+                const newProject = automatic && await headHasNoFiles(cwd, (gitCwd, args) => this.store.readGit(gitCwd, args));
+                const result = newProject ? { offline: false, base: undefined } : await this.branchSync.prepareChatBranch(cwd, ownerLogin,
                     ctx.kind === 'authenticated' ? ctx.session?.accessToken : undefined, isolatedRetry,
                     () => this.repoHasActiveThread(repoKey, ownerLogin, true)).catch(() => undefined);
                 if (!result) {
