@@ -58,7 +58,8 @@ describe('Qaap agent GET APIs recover from transient gateway errors', () => {
         expect(await approvals).to.deep.equal([]);
 
         const conversations = own.run(true, () => listAllConversationGroups());
-        // A stray request of the same path, as a late timer of another spec makes it.
+        // A stray request of the same path between the first attempt and its retry, as a late timer of another spec makes it.
+        await clock.tickAsync(0);
         await globalThis.fetch('/qaap/api/agent-conversations/all');
         await clock.tickAsync(700);
         expect(await conversations).to.deep.equal([]);
