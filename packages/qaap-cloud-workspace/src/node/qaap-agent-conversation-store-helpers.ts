@@ -742,7 +742,7 @@ export function prepareContextCompactionForTurn(
 
 export interface SweepZombieStreamingTurnsDeps {
     conversations: Map<string, QaapAgentConversation>;
-    turnHasPendingApproval(conv: QaapAgentConversation): boolean;
+    pendingApprovalSince(conv: QaapAgentConversation, turnStartMs: number): number | undefined;
     forceStopZombieTurn(turn: QaapExpiredStreamingTurn, limits: QaapTurnWatchdogLimits): boolean;
     getActiveTaskIdsForConversation(conversationId: string): readonly string[];
     interruptStreamingTurnForRestart(conversationId: string, nowMs: number): boolean;
@@ -773,7 +773,6 @@ export function sweepZombieStreamingTurns(
         // so a stale post-restart turn (runner empty) is still reset/finalized normally. (REL-5)
         // It is still capped (QAAP_APPROVAL_WAIT_MAX_MINUTES) so an abandoned approval cannot hold
         // a run and its slot forever.
-        const awaitingApproval = deps.turnHasPendingApproval(conv);
         const streamingSinceMs = resolveStreamingSinceMs(conv);
         if (streamingSinceMs !== undefined) {
             streaming.push({
@@ -781,7 +780,7 @@ export function sweepZombieStreamingTurns(
                 streamingSinceMs,
                 lastActivityMs: resolveLastTurnActivityMs(conv),
                 hasLiveTask: deps.getActiveTaskIdsForConversation(conv.id).length > 0,
-                ...(awaitingApproval ? { awaitingApproval } : {}),
+                approvalSinceMs: deps.pendingApprovalSince(conv, streamingSinceMs),
             });
         }
     }

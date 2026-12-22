@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import { enqueueApproval } from './qaap-agent-approval-wait';
 import type { QaapAgentConversation } from '../common/qaap-agent-conversation';
 import { QAAP_MAX_TURN_MINUTES_ENV, QAAP_TURN_IDLE_MINUTES_ENV } from '../common/qaap-agent-turn-watchdog';
 import { QaapAgentConversationSseBatcher } from '../common/qaap-agent-conversation-sse-batcher';
@@ -222,6 +223,23 @@ describe('QaapAgentConversationStore turn watchdog', () => {
         expect(settled.status).to.equal('failed');
         expect(settled.messages.find(m => m.role === 'agent')!.error)
             .to.equal('Timed out after 15 minutes without output. Continue picks it up again.');
+    });
+
+    it('counts the approval deadline from the oldest pending request, excluding prior work', () => {
+        const runner = new TestTaskRunner();
+        const store = new TestConversationStore();
+        store.configureForTest(runner);
+        const now = Date.now();
+        store.seed(streamingConversation('late', now - 25 * 60 * MINUTE));
+        const pending: { requestId: string }[] = [];
+        enqueueApproval(pending, { requestId: 'first' }, now - 23 * 60 * MINUTE);
+        enqueueApproval(pending, { requestId: 'second' }, now);
+        runner.pendingQaiqControlRequests.set('late-task', pending);
+
+        expect(store.sweep(now)).to.be.false;
+        expect(runner.cancelledIds).to.deep.equal([]);
+        expect(store.sweep(now + 60 * MINUTE)).to.be.true;
+        expect(runner.cancelledIds).to.deep.equal(['late-task']);
     });
 
     it('still pauses a turn left waiting on an approval for more than 24 hours', () => {

@@ -86,8 +86,8 @@ export interface QaapStreamingTurnSnapshot {
      * the absolute cap; the inactivity rule here catches turns whose process is gone.
      */
     readonly hasLiveTask?: boolean;
-    /** The turn is paused on a pending approval: only the approval-wait cap applies. */
-    readonly awaitingApproval?: boolean;
+    /** When the oldest pending approval was asked. Set while the turn waits on one: only the approval-wait cap applies, counted from here. */
+    readonly approvalSinceMs?: number;
 }
 
 /** A turn the watchdog must pause, and why. */
@@ -121,8 +121,8 @@ export function findExpiredStreamingTurns(
         const elapsedMs = nowMs - turn.streamingSinceMs;
         const idleMs = nowMs - Math.max(turn.streamingSinceMs, turn.lastActivityMs ?? turn.streamingSinceMs);
         const base = { conversationId: turn.conversationId, elapsedMs, idleMs };
-        if (turn.awaitingApproval) {
-            if (elapsedMs >= approvalWaitMinutes * 60 * 1000) {
+        if (turn.approvalSinceMs !== undefined) {
+            if (nowMs - turn.approvalSinceMs >= approvalWaitMinutes * 60 * 1000) {
                 expired.push({ ...base, cause: 'approval_wait', limitMinutes: approvalWaitMinutes });
             }
         } else if (elapsedMs >= maxMs) {

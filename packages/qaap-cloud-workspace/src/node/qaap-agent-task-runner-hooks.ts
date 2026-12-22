@@ -6,6 +6,7 @@
 // Glue between QaapAgentTaskRunner and QaapAgentHookService (SessionStart / UserPromptSubmit /
 // PreToolUse / Stop). Kept out of the runner cluster files so the wiring there stays a few lines.
 
+import { enqueueApproval } from './qaap-agent-approval-wait';
 import * as fs from 'fs';
 import * as path from 'path';
 import type { QaapAgentTask, QaapAgentTaskState } from '../common/qaap-agent-task';
@@ -146,7 +147,7 @@ export function createQaiqPreToolUseHookGate(
                 if (result.decision === 'ask') {
                     record(request, 'queue');
                     const pending = ctx.pendingQaiqControlRequests.get(task.id) ?? [];
-                    pending.push(request);
+                    enqueueApproval(pending, request);
                     ctx.pendingQaiqControlRequests.set(task.id, pending);
                     if (task.autoApprove !== false) {
                         ctx.scheduleQueuedApprovalTimeout(task.id, request, logStream);

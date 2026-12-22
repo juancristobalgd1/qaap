@@ -68,6 +68,7 @@ import {
 } from '@theia/qaap-shared-core/lib/common/qaap-ag-ui-transcript-adapter';
 import { type QaapPreviewVisualValidationResult } from '@theia/qaap-shared-core/lib/common/qaap-visual-verification';
 import { type ComposerGitActionDisplayMetadata, } from '@theia/qaap-shared-core/lib/common/qaap-composer-git-action-display';
+import { oldestApprovalSince } from './qaap-agent-approval-wait';
 import type { QaapExpiredStreamingTurn, QaapTurnWatchdogLimits } from '../common/qaap-agent-turn-watchdog';
 import {
     visualEvidenceDirectory as visualEvidenceDirectoryHelper,
@@ -1202,11 +1203,11 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
      * 'idle' (used only at startup: after a restart the live task handle is gone either way, so a
      * turn under budget can never complete normally — same fallback the store always applied).
      */
-    /** True when the conversation's current turn is paused waiting on a user approval (REL-5). */
+    /** Start of the oldest outstanding approval for the current turn. */
     /** @internal Used by the extracted qaap-agent-conversation-store-* modules. */
-    public turnHasPendingApproval(conv: QaapAgentConversation): boolean {
+    public pendingApprovalSince(conv: QaapAgentConversation, turnStartMs: number): number | undefined {
         const lastUser = [...conv.messages].reverse().find(message => message.role === 'user' && message.taskId);
-        return !!lastUser?.taskId && this.taskRunner.listPendingQaiqControlRequests(lastUser.taskId).length > 0;
+        return lastUser?.taskId ? oldestApprovalSince(this.taskRunner.listPendingQaiqControlRequests(lastUser.taskId), turnStartMs) : undefined;
     }
 
     /** @internal Used by the extracted qaap-agent-conversation-store-* modules. */

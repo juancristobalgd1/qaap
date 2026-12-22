@@ -1,4 +1,5 @@
 import { QaapTaskWorktreeContainment } from './qaap-task-worktree-containment';
+import { enqueueApproval } from './qaap-agent-approval-wait';
 import { QaapDesktopTaskSandbox } from './qaap-desktop-task-sandbox';
 import { formatTaskStartLog } from './qaap-agent-conversation-persist-policy';
 import { lazyPreferenceReader } from './qaap-agent-task-runner-utils2';
@@ -492,7 +493,7 @@ export function queueAgentQuestionRequest(ctx: QaapAgentTaskRunnerContext, taskI
             }
             return false;
         }
-        pending.push(request);
+        enqueueApproval(pending, request);
         ctx.pendingQaiqControlRequests.set(taskId, pending);
         logStream.write('\n[qaap] the agent asked the user a question; waiting for an answer.\n');
         scheduleAgentQuestionTimeout(ctx, taskId, request, logStream);
@@ -1581,7 +1582,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                         continue;
                     }
                     const pending = ctx.pendingQaiqControlRequests.get(task.id) ?? [];
-                    pending.push(event.request);
+                    enqueueApproval(pending, event.request);
                     ctx.pendingQaiqControlRequests.set(task.id, pending);
                     // "Request approval" runs wait indefinitely; auto-approve runs get a
                     // grace window so an unattended turn still finishes.
