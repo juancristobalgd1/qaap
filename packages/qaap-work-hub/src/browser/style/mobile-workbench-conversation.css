@@ -4051,15 +4051,16 @@ body>.theia-mobile-transcript-files-menu {
 .theia-mobile-projects-sticky-composer>.theia-mobile-agent-transcript-empty-actions {
   display: none;
   --qaap-empty-actions-edge-inset: 0;
-  padding: 0 0 10px;
+  padding: 0 0 4px;
   padding-inline-start: 0;
   scroll-padding-inline-start: 0;
   scroll-padding-inline-end: 0;
 }
 
 @media (max-width: 767px), (pointer: coarse) {
+  /* The phone composer card overlaps the chip row by 6px: 10px of padding leaves a 4px visible gap. */
   .theia-mobile-projects-sticky-composer>.theia-mobile-agent-transcript-empty-actions {
-    padding-bottom: 14px;
+    padding-bottom: 10px;
   }
 }
 
