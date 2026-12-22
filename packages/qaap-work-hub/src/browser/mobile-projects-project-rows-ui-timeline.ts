@@ -1,7 +1,7 @@
 import type { MobileProjectsProjectRowsUiContext } from './mobile-projects-project-rows-ui-context';
 // Extracted from mobile-projects-project-rows-ui.ts
 
-import { createCloudHandoffRowBadge } from './mobile-projects-cloud-handoff-menu';
+import { createCloudHandoffRowBadge, createComputerRowBadge } from './mobile-projects-cloud-handoff-menu';
 import { nls } from '@theia/core/lib/common/nls';
 import { conversationTurnProgressRatio } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-list-metrics';
 import {
@@ -212,7 +212,10 @@ export function createTaskItemExtracted(ctx: MobileProjectsProjectRowsUiContext,
     item.className = 'theia-mobile-projects-task-item';
     const isUnread = summary ? ctx.host.conversationIndexUi.isConversationUnread(summary) : false;
     const visualStatus = resolveQaapAgentTaskVisualStatus(task, summary, isUnread);
-    const isRunning = visualStatus.id === 'running';
+    // A task on a linked computer runs there: the live flag counts while the computer is online (the control state says so).
+    const computerControl = summary ? ctx.host.cloudHandoff?.remoteControlOf({ handoff: summary.handoff }) : undefined;
+    const computerRunning = computerControl?.mode === 'live' && summary?.handoff?.live?.running === true;
+    const isRunning = visualStatus.id === 'running' || computerRunning;
     const needsInput = visualStatus.id === 'needs-you';
     const isDone = visualStatus.id === 'verified' || visualStatus.id === 'pr-merged';
     const isFailed = visualStatus.id === 'failed';
@@ -324,6 +327,10 @@ export function createTaskItemExtracted(ctx: MobileProjectsProjectRowsUiContext,
     const handoffBadge = createCloudHandoffRowBadge(ctx.host.cloudHandoff, summary);
     if (handoffBadge) {
         taskTitleRow.append(handoffBadge);
+    }
+    const computerBadge = createComputerRowBadge(ctx.host.cloudHandoff, summary);
+    if (computerBadge) {
+        taskTitleRow.append(computerBadge);
     }
     if (compact) {
         // One line: the time sits at the row's right edge; the reason and model are in the tooltip.

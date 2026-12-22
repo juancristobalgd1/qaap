@@ -27,6 +27,7 @@ import type { QaapAgentConversation } from '../common/qaap-agent-conversation';
 import type { QaapAgentTask, QaapCreateAgentTaskRequest } from '../common/qaap-agent-task';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { QaapAgentTaskRunner } from './qaap-agent-task-runner';
+import { QaapAutoCloudHandoffService } from './qaap-auto-cloud-handoff-service';
 import { QaapCloudHandoffDesktopClient } from './qaap-cloud-handoff-desktop-client';
 import type { QaapCloudHandoffTransport, QaapCloudHandoffTransportRequest, QaapCloudHandoffTransportResponse } from './qaap-cloud-handoff-transport';
 import { QaapDeviceHandoffService } from './qaap-device-handoff-service';
@@ -147,6 +148,25 @@ class SpecDesktopClient extends QaapCloudHandoffDesktopClient {
     }
 }
 
+/** The real automatic handoff; the spec runs its passes by hand and moves its clock (the cloud keeps the real one). */
+class SpecAutoHandoff extends QaapAutoCloudHandoffService {
+    aheadMs = 0;
+    protected override now(): number {
+        return Date.now() + this.aheadMs;
+    }
+    protected override scheduleInterval(): unknown {
+        return {};
+    }
+    protected override cancelInterval(): void { /* no timer */ }
+    protected override isServed(): boolean {
+        return true;
+    }
+    protected override log(): void { /* quiet */ }
+    isArmed(id: string): boolean {
+        return this.armed.has(id);
+    }
+}
+
 function listen(server: http.Server): Promise<number> {
     return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve((server.address() as AddressInfo).port)));
 }
@@ -195,6 +215,9 @@ describe('Remote control end to end (phone, control plane, tenant, computer)', f
     let token: string;
     let deviceId: string;
     let accepting: boolean;
+    let auto: SpecAutoHandoff;
+    /** The computer's requests for the automatic handoff do not get through. */
+    let leaseRequestsFail: boolean;
     let livePushes: Array<{ readonly path: string; readonly status: number; readonly body: string }>;
 
     /** Both roles live in one process and read the environment, always before their first await: the tenant's is set only for that. */
@@ -245,6 +268,7 @@ describe('Remote control end to end (phone, control plane, tenant, computer)', f
         fs.mkdirSync(path.join(repos.root, 'auth'), { recursive: true });
         accepting = true;
         livePushes = [];
+        leaseRequestsFail = false;
 
         // The tenant: its own guard (no sessions, no link tokens), store and service.
         cloudAgent = new FakeAgentRunner('cloud');
@@ -292,6 +316,9 @@ describe('Remote control end to end (phone, control plane, tenant, computer)', f
             status: async () => ({ linked: true }),
             send: async (request: QaapCloudHandoffTransportRequest): Promise<QaapCloudHandoffTransportResponse> => {
                 expect(isQaapHandoffTransferRoute(request.method, request.path), request.path).to.equal(true);
+                if (leaseRequestsFail && /\/(heartbeat|lease|mirror)$/.test(request.path)) {
+                    throw new Error('fetch failed');
+                }
                 const response = await fetch(`${url}${request.path}`, {
                     method: request.method,
                     headers: { authorization: `Bearer ${token}`, ...(request.contentType ? { 'content-type': request.contentType } : {}) },
@@ -318,6 +345,8 @@ describe('Remote control end to end (phone, control plane, tenant, computer)', f
         Object.assign(publisher, { store: pcStore, control, transport, taskRunner: pcAgent, askBroker: { count: () => 0 } });
         poller = new QaapDeviceRequestPoller();
         Object.assign(poller, { transport, device, control, publisher });
+        auto = new SpecAutoHandoff();
+        Object.assign(auto, { store: pcStore, client, transport, settingsStore: { get: () => ({ enabled: true, acceptRemoteTasks: accepting }) } });
         publisher.start();
         poller.start();
         await until('the computer is online and says it takes commands', () => broker.isCapable('alice', deviceId));
@@ -334,6 +363,7 @@ describe('Remote control end to end (phone, control plane, tenant, computer)', f
     });
 
     afterEach(async () => {
+        auto.stop();
         poller.stop();
         publisher.stop();
         broker.stop();
@@ -402,6 +432,63 @@ describe('Remote control end to end (phone, control plane, tenant, computer)', f
         expect(cloudAgent.started).to.deep.equal([]);
         expect(() => asTenant(() => cloudStore.postUserMessage(ID, 'run here'))).to.throw();
         expect(cloudAgent.started).to.deep.equal([]);
+    });
+
+    describe('with the automatic handoff on', () => {
+        const PC_TURNS = (): Array<string | undefined> => pcAgent.started.map(entry => entry.request.prompt);
+
+        beforeEach(async () => {
+            Object.assign(cloudService, { resolveRepository: async () => repos.cloud, fetchBase: async () => undefined });
+            expect((await phone({ commandId: newCommandId(), kind: 'watch' })).status).to.equal(204);
+            await auto.tick();
+            expect(auto.isArmed(ID)).to.equal(true);
+            expect(cloudCopy().handoff).to.include({ state: 'local', epoch: 1 });
+            expect(cloudCopy().handoff!.armedUntil).to.be.a('number');
+        });
+
+        it('a minute without heartbeats does not stop the turn: no cancel, no message, and the phone sees the answer', async () => {
+            leaseRequestsFail = true;
+            for (let seconds = 16; seconds <= 66; seconds += 5) {
+                auto.aheadMs = seconds * 1_000;
+                await auto.tick();
+            }
+            leaseRequestsFail = false;
+            auto.aheadMs = 71_000;
+            await auto.tick();
+            expect(pcAgent.stopped).to.deep.equal([]);
+            pcAgent.print(0, 'PONG');
+            await until('the answer reaches the tenant copy while the turn runs', () => cloudText().includes('PONG') && cloudCopy().handoff!.live!.running);
+            await finishFirstTurn();
+            await auto.tick();
+            expect(auto.isArmed(ID)).to.equal(false);
+            expect(PC_TURNS()).to.deep.equal(['count to 3']);
+            expect(cloudText()).to.not.include('run_cancelled');
+            expect(cloudAgent.started).to.deep.equal([]);
+        });
+
+        it('timers ten minutes late do not stop the turn while the cloud still says the lease is the computer\'s', async () => {
+            auto.aheadMs = 10 * 60_000;
+            await auto.tick();
+            expect(pcAgent.stopped).to.deep.equal([]);
+            expect(pcCopy().status).to.equal('streaming');
+            expect(auto.isArmed(ID)).to.equal(true);
+        });
+
+        it('a lease that really ran out stops the turn; it goes on here with a message that claims no sleep, and the phone follows it', async () => {
+            leaseRequestsFail = true;
+            auto.aheadMs = 170_000;
+            await auto.tick();
+            expect(pcAgent.stopped).to.have.length(1);
+            expect(pcCopy().handoff).to.include({ state: 'moving' });
+            leaseRequestsFail = false;
+            await auto.tick();
+            await until('the turn goes on here', () => pcAgent.started.length === 2);
+            expect(PC_TURNS()[1]).to.match(/lost contact with Qaaq cloud/).and.not.match(/sleep/);
+            expect(pcCopy().remoteControl, 'the phone still controls it').to.not.equal(undefined);
+            pcAgent.print(1, 'going on');
+            await until('the phone follows the new turn', () => cloudText().includes('going on'));
+            expect(cloudAgent.started).to.deep.equal([]);
+        });
     });
 
     it('refuses another user, a link token, another site and a direct authorization, and runs nothing', async () => {

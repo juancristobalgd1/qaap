@@ -467,10 +467,12 @@ describe('MobileProjectsStickyComposerWorkspaceUi', () => {
             devices = [computer('device-aaaa-1111', 'MacBook', true), computer('device-bbbb-2222', 'Desk', false)];
             cloudAnswered = true;
             window.localStorage.removeItem('qaap.handoff.runNewTasksOn');
+            window.localStorage.removeItem('qaap.handoff.runInByProject');
         });
 
         afterEach(() => {
             window.localStorage.removeItem('qaap.handoff.runNewTasksOn');
+            window.localStorage.removeItem('qaap.handoff.runInByProject');
         });
 
         it('lists Cloud (selected by default) and one row per computer, offline ones visible but disabled', () => {
@@ -527,6 +529,29 @@ describe('MobileProjectsStickyComposerWorkspaceUi', () => {
             Array.from(document.body.querySelectorAll<HTMLButtonElement>('.theia-mobile-sticky-composer-sheet-option'))[0].click();
             expect(ui.resolveComposerWorkspaceDestinationLabel(projects[0])).to.equal('Cloud');
             expect(ui.takeComposerWorkspaceDeviceForSubmit(projects[0])).to.equal(undefined);
+        });
+
+        it('keeps the computer picked for a project when the app is reopened', () => {
+            const projects = [project('p1', 'Current', true)];
+            const ui = new MobileProjectsStickyComposerWorkspaceUi(webHost(projects));
+            ui.openComposerWorkspaceDestinationSheet(projects[0]);
+            Array.from(document.body.querySelectorAll<HTMLButtonElement>('.theia-mobile-sticky-composer-sheet-option'))[1].click();
+            expect(ui.resolveComposerWorkspaceDestinationLabel(projects[0])).to.equal('MacBook');
+
+            const reopened = new MobileProjectsStickyComposerWorkspaceUi(webHost(projects));
+            expect(reopened.resolveComposerWorkspaceDestinationLabel(projects[0])).to.equal('MacBook');
+            expect(reopened.takeComposerWorkspaceDeviceForSubmit(projects[0])).to.equal('device-aaaa-1111');
+        });
+
+        it('an offline computer reads as Cloud after reopening, without a message, and is kept for when it is back', () => {
+            window.localStorage.setItem('qaap.handoff.runInByProject', JSON.stringify({ p1: 'device-aaaa-1111' }));
+            devices[0] = computer('device-aaaa-1111', 'MacBook', false);
+            const projects = [project('p1', 'Current', true)];
+            const ui = new MobileProjectsStickyComposerWorkspaceUi(webHost(projects));
+            expect(ui.resolveComposerWorkspaceDestinationLabel(projects[0])).to.equal('Cloud');
+            // The message comes at submit, when the lost computer is reported: the saved choice is still there.
+            expect(ui.takeComposerWorkspaceDeviceForSubmit(projects[0])).to.equal('lost');
+            expect(window.localStorage.getItem('qaap.handoff.runInByProject')).to.contain('device-aaaa-1111');
         });
     });
 

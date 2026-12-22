@@ -251,6 +251,19 @@ export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobilePro
         isRemoteControlled: () => isTranscriptComposerRemoteControlledExtracted(ctx),
         hasPendingAttachments: () => hasPendingComposerContextEntries(ctx.host.transcriptComposerContext),
         onSubmitBlocked: () => {
+            // A follow-up or a Stop waiting on the computer blocks Send on purpose: say why, instead of a tap that does nothing.
+            if (isQaapRemoteFollowUpInFlight(summary.id)) {
+                MobileSnackbar.show(nls.localize('qaap/handoff/remote/stillAnswering',
+                    'Your last message is still waiting for your computer. Send this one when it answers.'),
+                { kind: 'warning', duration: 4000 });
+                return;
+            }
+            if (ctx.host.cloudHandoff?.isRemoteStopPending(summary.id)) {
+                MobileSnackbar.show(nls.localize('qaap/handoff/remote/stillStopping',
+                    'Stopping the task on your computer. Send your message when it has stopped.'),
+                { kind: 'warning', duration: 4000 });
+                return;
+            }
             if (isTranscriptComposerHandoffLockedExtracted(ctx, summary)) {
                 // The lock may not have rendered yet (the lease changed while the user typed): render it now, with the
                 // banner's "Copy your draft".

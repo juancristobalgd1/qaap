@@ -123,7 +123,7 @@ export class QaapHandoffDeviceBroker {
     protected readonly waiters = new Map<string, Waiter>();
     protected readonly pending = new Map<string, Pending>();
     protected readonly answered = new Map<string, Answered>();
-    protected readonly watches = new Map<string, Map<string, { epoch: number; expiresAt: number }>>();
+    protected readonly watches = new Map<string, Map<string, { epoch: number; expiresAt: number; delivered: boolean }>>();
     protected readonly capable = new Map<string, boolean>();
     protected readonly lastSeq = new Map<string, number>();
 
@@ -326,7 +326,7 @@ export class QaapHandoffDeviceBroker {
 
     /**
      * The phone is looking at a conversation of this device. Only a conversation that was not watched (or has a new epoch)
-     * wakes the waiting poll; a renewal rides on the next answer.
+     * wakes the waiting poll, or ends the next one at once when none is waiting now; a renewal rides on the next answer.
      */
     setWatch(login: string, deviceId: string, watch: { readonly conversationId: string; readonly epoch: number }): void {
         const key = this.key(login, deviceId);
@@ -338,7 +338,7 @@ export class QaapHandoffDeviceBroker {
         }
         const current = map.get(watch.conversationId);
         const alreadyWatched = current !== undefined && current.expiresAt > now && current.epoch === watch.epoch;
-        map.set(watch.conversationId, { epoch: watch.epoch, expiresAt: now + QAAP_REMOTE_WATCH_TTL_MS });
+        map.set(watch.conversationId, { epoch: watch.epoch, expiresAt: now + QAAP_REMOTE_WATCH_TTL_MS, delivered: alreadyWatched && current.delivered });
         if (!alreadyWatched) {
             const waiter = this.waiters.get(key);
             if (waiter?.remote) {
@@ -380,7 +380,13 @@ export class QaapHandoffDeviceBroker {
     }
 
     protected isReady(login: string, deviceId: string, remote: boolean): boolean {
-        return this.fresh(this.queues.get(this.key(login, deviceId))).length > 0 || (remote && this.dueEntries(login, deviceId).length > 0);
+        return this.fresh(this.queues.get(this.key(login, deviceId))).length > 0 || (remote && (this.dueEntries(login, deviceId).length > 0 || this.hasNewWatch(login, deviceId)));
+    }
+
+    /** A watch the computer has not been told about yet (it started between two polls). */
+    protected hasNewWatch(login: string, deviceId: string): boolean {
+        const now = this.now();
+        return [...this.watches.get(this.key(login, deviceId))?.values() ?? []].some(watch => !watch.delivered && watch.expiresAt > now);
     }
 
     /** Commands a poll must hand over now: never taken, or taken more than 5 s ago without an answer. In `seq` order. */
@@ -420,6 +426,7 @@ export class QaapHandoffDeviceBroker {
             if (watch.expiresAt <= now) {
                 map.delete(conversationId);
             } else {
+                watch.delivered = true;
                 active.push({ conversationId, epoch: watch.epoch, ttlMs: watch.expiresAt - now });
             }
         }

@@ -100,6 +100,7 @@ import { QAAP_OFFICE_MARKETPLACE, QAAP_OFFICE_VIEWER_ID } from '@theia/qaap-plug
 import { clearQaapPreviewDismissedByUser, qaapProjectPreviewDirectory } from '@theia/qaap-shared-core/lib/browser/qaap-preview-user-dismissal';
 import { type MobileProjectsTranscriptOverlayHost } from './mobile-projects-transcript-overlay-host';
 import { TranscriptOverlayController } from './mobile-projects-transcript-overlay-controller';
+import { MobileProjectsOpenTranscriptWatch } from './mobile-projects-open-transcript-watch';
 import { bindTranscriptOverlayStateAccessors } from '@theia/qaap-transcript-overlay/lib/browser/mobile-projects-transcript-overlay-state';
 import type { WorkHubTranscriptBridge, WorkHubTranscriptPullRequestRef } from '@theia/qaap-transcript-overlay/lib/browser/work-hub-transcript-bridge';
 import type { MobileBottomButtonId } from '@theia/qaap-mobile-shell/lib/browser/mobile-shell-bottom-bar-widget';
@@ -505,6 +506,8 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     /** Transcript overlay controller — state bag + `MobileProjectsTranscript*Ui` modules (Phase 3). */
     /** @internal Used by the extracted mobile-projects-panel-* modules. */
     public transcriptController!: TranscriptOverlayController;
+    /** The one place the open transcript reaches the computer watch (see MobileProjectsOpenTranscriptWatch). */
+    public readonly openTranscriptWatch = new MobileProjectsOpenTranscriptWatch(() => this.cloudHandoff);
 
     /** Single cast surface for all `MobileProjectsTranscript*Ui` host contracts. */
     protected get transcriptOverlayHost(): MobileProjectsTranscriptOverlayHost {
@@ -895,6 +898,8 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
             this,
         );
         bindTranscriptOverlayStateAccessors(this, this.transcriptController.state);
+        // After the state accessors: this one also reports every write to the open transcript to the computer watch.
+        this.openTranscriptWatch.install(this, this.transcriptController.state);
         applyPanelOptions(this, options);
         wireTranscriptFileOpeners(this, options);
         createPanelRoot(this);
@@ -1209,6 +1214,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     }
 
     dispose(): void {
+        this.openTranscriptWatch.dispose();
         this.selectedProjectCwdEmitter.dispose();
         window.removeEventListener('hashchange', this.onUrlWorkspaceHashChange);
         this.automationsPage?.dispose();
@@ -1226,6 +1232,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     }
 
     async show(options?: { preferredHubView?: MobileProjectsHubView }): Promise<void> {
+        this.openTranscriptWatch.setVisible(true);
         await this.panelLifecycleUi.show(options);
         this.subscribeToDisabledHarnessChanges();
         this.composerEditorContextService?.registerPanelDelegate(this.createComposerEditorContextPanelDelegate());
@@ -1250,6 +1257,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     protected disabledHarnessesSubscription: { dispose(): void } | undefined;
 
     hide(): void {
+        this.openTranscriptWatch.setVisible(false);
         hideExtracted(this);
     }
 

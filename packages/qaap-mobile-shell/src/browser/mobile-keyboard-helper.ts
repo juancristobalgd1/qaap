@@ -50,6 +50,13 @@ export class MobileKeyboardHelper implements Disposable {
     protected static readonly KEYBOARD_INSET_OPEN_THRESHOLD_PX = 80;
     /** Close only below this (px) so inset does not flap during keyboard animation. */
     protected static readonly KEYBOARD_INSET_CLOSE_THRESHOLD_PX = 48;
+    /** iOS: a focused field with at least this much covered (iOS 26 shows its floating bar alone with a hardware keyboard: 68px). */
+    protected static readonly IOS_COVERED_THRESHOLD_PX = 40;
+    /** iOS: at most this many scroll resets per {@link IOS_SCROLL_RESET_WINDOW_MS}, so a page that cannot stay at the top never loops. */
+    protected static readonly IOS_SCROLL_RESET_MAX = 6;
+    protected static readonly IOS_SCROLL_RESET_WINDOW_MS = 1000;
+    /** iOS: one more look once its scroll animation is over (it can end without a viewport event). */
+    protected static readonly IOS_SCROLL_SETTLE_MS = 400;
 
     /**
      * Overlays with text fields: do not run heavy viewport nudges — resizing the panel when
@@ -93,6 +100,10 @@ export class MobileKeyboardHelper implements Disposable {
 
     protected readonly toDispose = new DisposableCollection();
     protected readonly shellNode: HTMLElement;
+    /** WebKit on iPhone or iPad. The user agent does not tell: its OS version is frozen, and an installed app has no `Version/`. */
+    protected readonly iosTouchWebKit: boolean;
+    protected scrollResetTimes: number[] = [];
+    protected scrollSettleHandle: number | undefined;
 
     protected accessory: HTMLElement | undefined;
     protected lastEditorTarget: HTMLTextAreaElement | undefined;
@@ -112,6 +123,7 @@ export class MobileKeyboardHelper implements Disposable {
 
     constructor(shellNode: HTMLElement) {
         this.shellNode = shellNode;
+        this.iosTouchWebKit = typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('-webkit-touch-callout', 'none');
     }
 
     install(): void {
@@ -128,6 +140,8 @@ export class MobileKeyboardHelper implements Disposable {
             window.clearTimeout(h);
         }
         this.focusNudgeHandles.length = 0;
+        window.clearTimeout(this.scrollSettleHandle);
+        this.scrollSettleHandle = undefined;
         if (this.viewportRaf) {
             cancelAnimationFrame(this.viewportRaf);
             this.viewportRaf = 0;
@@ -217,20 +231,27 @@ export class MobileKeyboardHelper implements Disposable {
             }
         }
 
-        const inset = this.resolveKeyboardInsetPx(occluded);
+        if (this.iosTouchWebKit) {
+            occluded = this.resolveIosCoveredPx(vv);
+        }
+
+        const inset = this.iosTouchWebKit ? occluded : this.resolveKeyboardInsetPx(occluded);
+        if (this.iosTouchWebKit) {
+            this.keyboardInsetConsideredOpen = inset > 0;
+        }
         document.documentElement.style.setProperty('--theia-mobile-visual-viewport-height', `${Math.round(vv.height)}px`);
         if (inset === this.lastInsetPx) {
+            this.applyKeyboardInsetVariable(inset);
             this.updateAccessoryPosition();
             this.updateTerminalScrollPadding();
             this.dispatchViewportInsetChange(inset);
             return;
         }
         this.lastInsetPx = inset;
+        this.applyKeyboardInsetVariable(inset);
         if (inset > 0) {
-            document.documentElement.style.setProperty('--theia-mobile-keyboard-inset', `${inset}px`);
             this.setKeyboardOpenChrome(true);
         } else {
-            document.documentElement.style.removeProperty('--theia-mobile-keyboard-inset');
             this.setKeyboardOpenChrome(false);
             if (this.editableFocusCount <= 0 && !this.hasActiveMobileTextEntryOverlay()) {
                 this.stableLayoutViewportHeight = Math.round(Math.max(innerH, vvExtent));
@@ -240,6 +261,63 @@ export class MobileKeyboardHelper implements Disposable {
         this.updateAccessoryVisibility();
         this.updateTerminalScrollPadding();
         this.dispatchViewportInsetChange(inset);
+    }
+
+    /**
+     * iOS: how much of the page's bottom the keyboard and its floating bar cover. Fixed and full-height elements are laid out in
+     * `clientHeight`, which does not change; `visualViewport.height` leaves out the keyboard and the bar. `innerHeight` cannot be
+     * used: it shrinks too, partly and late. Focusing a field also scrolls the page up by the covered height, so the offset must
+     * not be subtracted either: the page goes back to the top instead (see {@link resetIosPageScroll}).
+     */
+    protected resolveIosCoveredPx(vv: VisualViewport): number {
+        if (!this.hasEditableFocus() || (vv.scale ?? 1) > 1.01) {
+            return 0;
+        }
+        const covered = Math.round(document.documentElement.clientHeight - vv.height);
+        return covered >= MobileKeyboardHelper.IOS_COVERED_THRESHOLD_PX ? covered : 0;
+    }
+
+    protected applyKeyboardInsetVariable(insetPx: number): void {
+        if (insetPx > 0) {
+            document.documentElement.style.setProperty('--theia-mobile-keyboard-inset', `${insetPx}px`);
+            this.resetIosPageScroll();
+            this.scheduleIosScrollSettle();
+        } else {
+            document.documentElement.style.removeProperty('--theia-mobile-keyboard-inset');
+        }
+    }
+
+    /**
+     * iOS scrolls the whole page up to show a focused field, which pushes the header out. The layout already keeps the field above
+     * the keyboard, so the page goes back to the top. Only for pages that do not scroll by themselves.
+     */
+    protected resetIosPageScroll(): void {
+        const root = document.documentElement;
+        if (!this.iosTouchWebKit || (window.scrollY === 0 && window.scrollX === 0) || root.scrollHeight > root.clientHeight + 1) {
+            return;
+        }
+        const now = Date.now();
+        this.scrollResetTimes = this.scrollResetTimes.filter(time => now - time < MobileKeyboardHelper.IOS_SCROLL_RESET_WINDOW_MS);
+        if (this.scrollResetTimes.length >= MobileKeyboardHelper.IOS_SCROLL_RESET_MAX) {
+            return;
+        }
+        this.scrollResetTimes.push(now);
+        window.scrollTo(0, 0);
+    }
+
+    protected scheduleIosScrollSettle(): void {
+        if (!this.iosTouchWebKit) {
+            return;
+        }
+        window.clearTimeout(this.scrollSettleHandle);
+        this.scrollSettleHandle = window.setTimeout(() => {
+            this.scrollSettleHandle = undefined;
+            if (this.lastInsetPx > 0) {
+                // The animation is over: this reset is not one of a burst.
+                this.scrollResetTimes = [];
+                this.resetIosPageScroll();
+            }
+        }, MobileKeyboardHelper.IOS_SCROLL_SETTLE_MS);
     }
 
     protected dispatchViewportInsetChange(inset: number): void {

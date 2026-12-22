@@ -668,7 +668,8 @@ export class QaapCloudHandoffDesktopClient {
                 ...(doc.agentModel ? { agentModel: doc.agentModel as QaapAgentConversation['agentModel'], qaiqModel: doc.agentModel as QaapAgentConversation['agentModel'] } : {}),
                 title: doc.title || nls.localize('theia/qaap/handoff/untitled', 'Moved conversation'),
                 status: 'idle', createdAt: doc.createdAt, updatedAt: now,
-                messages: messages.length > 0 ? appendHandoffNotice(messages, arrived, now, 'back') : messages,
+                // A new task started for this computer ("Run in") was not moved from anywhere: no notice row and no toast.
+                messages: messages.length > 0 && !request.firstTurn ? appendHandoffNotice(messages, arrived, now, 'back') : messages,
                 ownerLogin: login, parallelBaseCwd: repoRoot,
                 ...(worktree.branch ? { worktreeBranch: worktree.branch } : {}),
                 ...(doc.parentConversationId ? { parentConversationId: doc.parentConversationId } : {}),
@@ -683,7 +684,7 @@ export class QaapCloudHandoffDesktopClient {
                 // Read-only until the cloud confirms: an acknowledgement that is late or fails must never leave it writable on
                 // both sides.
                 handoff: {
-                    state: 'local', epoch: header.epoch + 1, uploadedSha: manifest.snapshotSha, lastSyncAt: now, movedHereAt: now,
+                    state: 'local', epoch: header.epoch + 1, uploadedSha: manifest.snapshotSha, lastSyncAt: now, ...(request.firstTurn ? {} : { movedHereAt: now }),
                     arriving: { requestId: request.requestId, since: now, ...(first ? { firstTurn: { messageId: first.id } } : {}) },
                 },
             };
