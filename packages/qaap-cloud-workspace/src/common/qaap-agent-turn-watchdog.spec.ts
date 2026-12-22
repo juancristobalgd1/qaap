@@ -86,8 +86,8 @@ describe('findExpiredStreamingTurns', () => {
 
     it('spares a turn waiting on an approval up to the 24-hour approval cap, then pauses it', () => {
         const expired = findExpiredStreamingTurns([
-            { conversationId: 'deciding', streamingSinceMs: now - 200 * MINUTE, awaitingApproval: true },
-            { conversationId: 'abandoned', streamingSinceMs: now - 24 * 60 * MINUTE, awaitingApproval: true },
+            { conversationId: 'deciding', streamingSinceMs: now - 200 * MINUTE, approvalSinceMs: now - 100 * MINUTE },
+            { conversationId: 'abandoned', streamingSinceMs: now - 24 * 60 * MINUTE, approvalSinceMs: now - 24 * 60 * MINUTE },
         ], now, limits);
         expect(expired.map(turn => [turn.conversationId, turn.cause, turn.limitMinutes])).to.deep.equal([['abandoned', 'approval_wait', 24 * 60]]);
     });

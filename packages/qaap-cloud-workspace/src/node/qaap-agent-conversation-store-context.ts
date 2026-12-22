@@ -407,7 +407,7 @@ export interface QaapAgentConversationStoreContext {
     isDirectory(target: string): boolean;
 
     // ─── Watchdog / restart-resume (ADR-002 turn graph) ─────────────────────
-    turnHasPendingApproval(conv: QaapAgentConversation): boolean;
+    pendingApprovalSince(conv: QaapAgentConversation, turnStartMs: number): number | undefined;
     sweepZombieStreamingTurns(nowMs: number, options?: { readonly resetSurvivorsToIdle?: boolean }): boolean;
     forceStopZombieTurn(turn: QaapExpiredStreamingTurn, limits: QaapTurnWatchdogLimits): boolean;
     maybeAutoResumeInterruptedTurn(conversationId: string, nowMs: number): Promise<boolean>;

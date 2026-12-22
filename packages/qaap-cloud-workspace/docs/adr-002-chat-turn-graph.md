@@ -249,7 +249,7 @@ spec runs, not from mirror runs in production.
    sweep keeps its existing live-task guard, and governed turns are **exempt from
    `sweepZombieStreamingTurns`** from this piece on (a turn cannot have two executioners);
    `sweepDeadlines` covers them via `maxNodeMs`, extended with the REL-5 pending-approval pardon
-   (adapter exposes `turnHasPendingApproval` before a timeout report).
+   (adapter exposes `pendingApprovalSince` before a timeout report).
    **Equivalence: the five contracts of `qaap-agent-conversation-store-restart-resume.spec.ts`
    pass unedited** (dual-mode describe), reading identical observables: runner-create calls,
    projected `restartResumeCount`, interaction-guard veto, pre-spawn persistence with degradation,

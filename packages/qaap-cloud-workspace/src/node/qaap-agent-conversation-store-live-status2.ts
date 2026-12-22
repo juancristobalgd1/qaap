@@ -480,7 +480,7 @@ export function startTurnWatchdogExtracted(ctx: QaapAgentConversationStoreContex
 export function sweepZombieStreamingTurnsExtracted(ctx: QaapAgentConversationStoreContext, nowMs: number, options?: { readonly resetSurvivorsToIdle?: boolean }): boolean {
     return sweepZombieStreamingTurnsHelper(nowMs, options, {
         conversations: ctx.conversations,
-        turnHasPendingApproval: c => ctx.turnHasPendingApproval(c),
+        pendingApprovalSince: (c, start) => ctx.pendingApprovalSince(c, start),
         forceStopZombieTurn: (turn, limits) => ctx.forceStopZombieTurn(turn, limits),
         getActiveTaskIdsForConversation: id => ctx.getActiveTaskIdsForConversation(id),
         interruptStreamingTurnForRestart: (id, t) => ctx.interruptStreamingTurnForRestart(id, t),
