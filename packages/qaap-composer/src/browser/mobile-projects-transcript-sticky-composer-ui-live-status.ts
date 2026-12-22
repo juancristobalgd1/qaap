@@ -348,6 +348,8 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
             // prompt recoverable instead of treating that failure as a successful send.
             if (started) {
                 commitComposerSubmission();
+                // A task sent to a computer is watched at once: the open transcript's handoff is known from now on.
+                ctx.host.cloudHandoff?.refreshWatch();
             } else {
                 restoreComposerSubmission();
             }

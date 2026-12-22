@@ -2424,3 +2424,19 @@ body.theia-mobile-mod-desktop-ide #theia-app-shell.theia-mod-mobile-one-column #
     text-overflow: ellipsis;
   }
 }
+
+/*-----------------------------------------------------------------------------
+| iOS zooms the page when a focused editable has a font under 16px, and keeps the zoom after blur. The composer
+| (13px) and several settings fields are smaller than that, so this covers every editable element on a coarse
+| pointer under the iOS WebKit query instead of a list of class names. Only fields smaller than 16px change.
+|-----------------------------------------------------------------------------*/
+@media (pointer: coarse) {
+  @supports (-webkit-touch-callout: none) {
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="button"]):not([type="submit"]):not([type="color"]),
+    textarea,
+    select,
+    [contenteditable="true"] {
+      font-size: 16px !important;
+    }
+  }
+}

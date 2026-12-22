@@ -94,4 +94,16 @@ describe('mobile-keyboard-helper', () => {
         expect(document.documentElement.style.getPropertyValue('--theia-mobile-keyboard-inset')).to.equal('');
     });
 
+    it('recognises iOS 26 WebKit (iPhone, and iPad reporting as Mac with touch) and nothing else', () => {
+        const iphone26 = 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148';
+        expect(MobileKeyboardHelper.isIosInputAccessoryBarPlatform(iphone26, 5)).to.equal(true);
+        const iphone18 = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148';
+        expect(MobileKeyboardHelper.isIosInputAccessoryBarPlatform(iphone18, 5)).to.equal(false);
+        const ipadOs26 = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15';
+        expect(MobileKeyboardHelper.isIosInputAccessoryBarPlatform(ipadOs26, 5)).to.equal(true);
+        expect(MobileKeyboardHelper.isIosInputAccessoryBarPlatform(ipadOs26, 0)).to.equal(false);
+        const android = 'Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Mobile Safari/537.36';
+        expect(MobileKeyboardHelper.isIosInputAccessoryBarPlatform(android, 5)).to.equal(false);
+    });
+
 });

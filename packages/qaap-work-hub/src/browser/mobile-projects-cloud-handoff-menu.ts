@@ -83,6 +83,31 @@ export function buildCloudHandoffMenuItem(service: QaapCloudHandoffService | und
 
 /** Small badge on a conversation row (sessions sidebar, Work Hub list). */
 export const QAAP_CLOUD_HANDOFF_ROW_BADGE_CLASS = 'qaap-cloud-handoff-row-badge';
+/** The computer-name badge of a task that runs on a linked computer (the phone and the web). */
+export const QAAP_COMPUTER_ROW_BADGE_CLASS = 'theia-mobile-projects-task-computer';
+
+/**
+ * A task running on a linked computer that the phone controls: a computer icon titled "On <name>". `undefined` for an
+ * ordinary conversation, or when the cloud has not answered the device list yet.
+ */
+export function createComputerRowBadge(service: QaapCloudHandoffService | undefined,
+    summary: Pick<QaapAgentConversationSummaryDTO, 'id' | 'handoff'> | undefined, doc: Document = document): HTMLElement | undefined {
+    if (!service || !summary) {
+        return undefined;
+    }
+    const control = service.remoteControlOf({ handoff: summary.handoff });
+    if (!control || control.mode === 'unlinked') {
+        return undefined;
+    }
+    const name = control.deviceName ?? nls.localize('qaap/handoff/device/yourComputer', 'your computer');
+    const label = nls.localize('qaap/handoff/rowBadge/onComputer', 'On {0}', name);
+    const badge = doc.createElement('span');
+    badge.className = `codicon codicon-device-desktop ${QAAP_COMPUTER_ROW_BADGE_CLASS}`;
+    badge.title = label;
+    badge.setAttribute('role', 'img');
+    badge.setAttribute('aria-label', label);
+    return badge;
+}
 
 /**
  * The cloud badge of a conversation row while it lives in Qaaq cloud (or travels): it never changes how rows are

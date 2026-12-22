@@ -30,8 +30,8 @@ Preconditions: toggle on, desktop is linked, handoff feature available, conversa
 
 1. **Mirror.** The desktop uploads a snapshot to `POST /qaap/api/handoff/conversations/mirror` (same framed format and limits as `import`, same secret deny-list). The cloud stores it **without taking the lease**: the cloud copy has `handoff.state = 'local'`, is read-only on the cloud, and records `mirrorSha`, `mirrorAt`.
 2. **Re-mirror** at most every 20 s while the turn runs, only when the snapshot SHA or message count changed, and once more when a tool round settles.
-3. **Heartbeat** every 15 s: `POST …/:id/heartbeat { epoch, armed: true, ttlMs: 60000 }`. The cloud stores `armedUntil = now + ttl` (clamped 30 s – 180 s).
-4. **Self-fencing.** If the desktop has not had a successful heartbeat for `ttl − 15 s` while awake, it cancels the local turn and marks the conversation as auto-handed-off pending reconcile (composer read-only). Timers freeze during sleep, so this check also runs immediately on wake using wall-clock time.
+3. **Heartbeat** every 15 s: `POST …/:id/heartbeat { epoch, armed: true, ttlMs: 180000 }`. The cloud stores `armedUntil = now + ttl` (clamped 30 s – 180 s).
+4. **Self-fencing.** A failed heartbeat is sent again on the next tick (5 s). If no heartbeat sent in the last `ttl − 20 s` was answered while awake, the desktop asks the cloud one last time (10 s deadline). An OK keeps the turn: a late timer or a short network failure alone never stops it. Without an OK, or when the cloud says it took the lease, it cancels the local turn and marks the conversation as auto-handed-off pending reconcile (composer read-only). Timers freeze during sleep, so on `resume` the turn is stopped by wall-clock time without the question.
 5. When the turn settles normally, the desktop disarms (`armed: false`). The mirror stays (cheap) but can never be promoted.
 
 ### Lid closes (`suspend`)
@@ -62,7 +62,7 @@ For every conversation with an `auto` marker, the desktop polls `GET …/:id/lea
 |---|---|
 | `cloud`, epoch > local, `busy: false` | Adopt the cloud lease, then `bringBack` (fast-forward, or the existing conflict worktree if the local tree changed). Toast "Updated from Qaaq cloud". |
 | `cloud`, `busy: true` | Adopt the lease; banner "Finishing in the cloud — comes back automatically". Poll every 8 s; `bringBack` when `busy` turns false. "Bring back now" stays available. |
-| `local` mirror, never promoted | Disarm, restore the local lease to `local`, and resume the turn locally with the same continuation message. The local resume only happens after the cloud confirmed it did not promote (no split brain). |
+| `local` mirror, never promoted | Disarm, restore the local lease to `local`, and resume the turn locally with a continuation message that says what happened (a sleep, or lost contact with the cloud). The local resume only happens after the cloud confirmed it did not promote (no split brain). |
 
 A cooldown after wake ignores duplicate OS events. A failed bring-back is not retried in a tight loop (backoff, surfaced once).
 

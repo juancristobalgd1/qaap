@@ -698,6 +698,9 @@ describe('Move to a device: the desktop side (pull, families, rollback)', functi
             expect(local.messages.filter(message => message.content === 'Build the login page')).to.have.length(1);
             expect(localStore.posted.map(post => post.content)).to.deep.equal(['Build the login page']);
             expect(localStore.posted.some(post => /moved from the cloud/.test(post.content))).to.equal(false);
+            // Nothing was moved: neither the row in the transcript nor the mark behind the "Moved here from the cloud" toast.
+            expect(JSON.stringify(local.messages)).to.not.include('Moved here from the cloud');
+            expect(local.handoff!.movedHereAt).to.equal(undefined);
         });
 
         it('a continuation without a first turn still posts the continuation message', async () => {

@@ -367,6 +367,8 @@ export class MobileProjectsPanelLifecycleUi {
                     // Before any row repaint: a tick for the conversation on screen is already read.
                     this.host.unreadTrackerUi?.syncOpenConversationRead(change.conversationId);
                     this.host.markTasksFirstLoadComplete(false);
+                    // A handoff change (a task moving to a computer) starts or stops the open transcript's watch at once.
+                    this.host.cloudHandoff?.refreshWatch();
                     // The sessions sidebar lists every task whatever the hub surface below shows
                     // (a task finishing in the background must repaint its status and dot now).
                     if (this.host.sessionsSidebar?.isVisible()) {

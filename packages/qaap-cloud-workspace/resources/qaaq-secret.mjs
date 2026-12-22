@@ -460,8 +460,10 @@ async function awaitSecretRequest(creds, fetchImpl, requestId, maxWaitSec) {
         // A backend that answers "pending" at once must not turn this loop into a busy one.
         const elapsed = Date.now() - startedAt;
         if (elapsed < 1000) {
-            await new Promise(resolve => setTimeout(resolve, Math.min(1000 - elapsed, deadline - Date.now())));
-            if (Date.now() >= deadline) {
+            const untilDeadline = deadline - Date.now();
+            await new Promise(resolve => setTimeout(resolve, Math.min(1000 - elapsed, untilDeadline)));
+            // Decided before the pause: a timer may fire a millisecond early, and the clock would then allow one more wait.
+            if (untilDeadline <= 1000 - elapsed) {
                 return undefined;
             }
         }

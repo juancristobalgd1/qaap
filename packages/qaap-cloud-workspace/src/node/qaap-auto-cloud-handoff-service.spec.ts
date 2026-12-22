@@ -82,6 +82,8 @@ class FakeClient {
     mirrorError: Error | undefined;
     heartbeatError: Error | undefined;
     disarmError: Error | undefined;
+    heartbeatNeverAnswers = false;
+    heartbeatGate: Promise<void> | undefined;
     activateNeverAnswers = false;
     leaseResult: QaapHandoffLease | Error = { conversationId: 'conv-1', state: 'local', epoch: 0, busy: false, mirror: true };
     bringBackError: Error | undefined;
@@ -109,6 +111,12 @@ class FakeClient {
         this.log.push(`heartbeat:${id}:${request.armed}`);
         this.heartbeats.push({ id, request });
         const error = request.armed === false ? this.disarmError : this.heartbeatError;
+        if (request.armed !== false && this.heartbeatNeverAnswers) {
+            await new Promise(() => undefined);
+        }
+        if (request.armed !== false) {
+            await this.heartbeatGate;
+        }
         if (error) {
             throw error;
         }
@@ -293,10 +301,10 @@ describe('QaapAutoCloudHandoffService (desktop side of the automatic handoff)', 
     }
 
     describe('arming', () => {
-        it('mirrors a running conversation and arms the cloud with a 60 s heartbeat', async () => {
+        it('mirrors a running conversation and arms the cloud with the longest lease (3 minutes)', async () => {
             await armIt();
             expect(client.calls).to.deep.equal(['mirror:conv-1', 'heartbeat:conv-1:true']);
-            expect(client.heartbeats[0].request).to.deep.equal({ epoch: 0, armed: true, ttlMs: 60_000 });
+            expect(client.heartbeats[0].request).to.deep.equal({ epoch: 0, armed: true, ttlMs: 180_000 });
         });
 
         it('does nothing while the opt-in is off, the runtime is not the desktop, or the desktop is not linked', async () => {
@@ -432,19 +440,98 @@ describe('QaapAutoCloudHandoffService (desktop side of the automatic handoff)', 
             expect(service.getSettings()).to.deep.equal({ enabled: false, acceptRemoteTasks: true });
         });
 
-        it('stops its own turn before the cloud can take the lease (no heartbeat OK for ttl - 15 s)', async () => {
+        it('stops its own turn before the cloud can take the lease (no heartbeat OK for ttl - 20 s, and a last question unanswered)', async () => {
             client.heartbeatError = fail('cloud_unreachable');
-            for (const seconds of [16, 32, 44]) {
+            for (const seconds of [16, 32, 46, 90, 159]) {
                 service.clock = T0 + seconds * 1_000;
                 await armIt();
                 expect(store.cancelled, `${seconds} s`).to.deep.equal([]);
             }
-            service.clock = T0 + 46_000;
+            service.clock = T0 + 161_000;
             await armIt();
             expect(store.cancelled).to.deep.equal(['conv-1']);
             const handoff = store.get('conv-1')!.handoff!;
             expect(handoff).to.include({ state: 'moving', epoch: 0 });
-            expect(handoff.auto).to.deep.equal({ reason: 'heartbeat_lost', at: T0 + 46_000 });
+            expect(handoff.auto).to.deep.equal({ reason: 'heartbeat_lost', at: T0 + 161_000 });
+            expect(service['armed'].size).to.equal(0);
+        });
+
+        it('keeps the turn through an outage of a minute, and asks again every tick after a failure', async () => {
+            client.heartbeatError = fail('cloud_unreachable');
+            for (let seconds = 16; seconds <= 66; seconds += 5) {
+                service.clock = T0 + seconds * 1_000;
+                await armIt();
+            }
+            expect(client.heartbeats.length, 'a failed heartbeat does not wait 15 s for the next one').to.be.greaterThan(8);
+            client.heartbeatError = undefined;
+            service.clock = T0 + 71_000;
+            await armIt();
+            expect(store.cancelled).to.deep.equal([]);
+            expect(service['armed'].get('conv-1')!.lastHeartbeatOkAt).to.equal(T0 + 71_000);
+        });
+
+        it('a late timer alone never stops the turn: the cloud is asked first, and its OK keeps the lease', async () => {
+            service.clock += 10 * 60_000;
+            await armIt();
+            expect(store.cancelled).to.deep.equal([]);
+            expect(store.get('conv-1')!.handoff).to.equal(undefined);
+            expect(service['armed'].has('conv-1')).to.equal(true);
+        });
+
+        it('a late timer after the cloud took the lease stops the turn', async () => {
+            client.heartbeatError = fail('stale_epoch');
+            service.clock += 10 * 60_000;
+            await armIt();
+            expect(store.cancelled).to.deep.equal(['conv-1']);
+        });
+
+        it('the last question has a deadline of its own: a cloud that never answers cannot keep the turn past the lease', async () => {
+            client.heartbeatNeverAnswers = true;
+            service.clock = T0 + 161_000;
+            void service.tick();
+            await settle();
+            expect(store.cancelled).to.deep.equal([]);
+            await service.fireNext();
+            expect(store.cancelled).to.deep.equal(['conv-1']);
+        });
+
+        it('a turn that ends while the last question is open is disarmed, not stopped and started again', async () => {
+            client.heartbeatNeverAnswers = true;
+            service.clock = T0 + 161_000;
+            void service.tick();
+            await settle();
+            store.updateHandoffConversation('conv-1', conv => ({ ...conv, status: 'idle' }));
+            await service.fireNext();
+            expect(store.cancelled).to.deep.equal([]);
+            expect(store.get('conv-1')!.handoff).to.equal(undefined);
+        });
+
+        it('counts the lease from when the heartbeat was sent, not from a late answer', async () => {
+            let answer: () => void = () => undefined;
+            client.heartbeatGate = new Promise(resolve => { answer = resolve; });
+            service.clock = T0 + 16_000;
+            void service.tick();
+            await settle();
+            service.clock = T0 + 34_000;
+            answer();
+            await settle();
+            expect(service['armed'].get('conv-1')!.lastHeartbeatOkAt).to.equal(T0 + 16_000);
+        });
+
+        it('does not disarm while an arming heartbeat is on its way (it could land after the disarm and arm the cloud again)', async () => {
+            let answer: () => void = () => undefined;
+            client.heartbeatGate = new Promise(resolve => { answer = resolve; });
+            service.clock = T0 + 16_000;
+            void service.tick();
+            await settle();
+            store.updateHandoffConversation('conv-1', conv => ({ ...conv, status: 'idle' }));
+            void service.tick();
+            await settle();
+            expect(client.heartbeats.at(-1)!.request.armed).to.equal(true);
+            answer();
+            await settle();
+            await armIt();
+            expect(client.heartbeats.at(-1)!.request).to.deep.equal({ epoch: 0, armed: false });
             expect(service['armed'].size).to.equal(0);
         });
 
@@ -454,6 +541,14 @@ describe('QaapAutoCloudHandoffService (desktop side of the automatic handoff)', 
             await armIt();
             expect(store.cancelled).to.deep.equal(['conv-1']);
             expect(store.get('conv-1')!.handoff).to.include({ state: 'moving' });
+        });
+
+        it('unlocking the screen without a sleep does not stop a turn whose timers ran late', async () => {
+            service.clock += 10 * 60_000;
+            power('unlock-screen');
+            await settle();
+            expect(store.cancelled).to.deep.equal([]);
+            expect(service['armed'].has('conv-1')).to.equal(true);
         });
 
         it('judges the heartbeats by the wall clock when the computer wakes (timers froze while asleep)', async () => {
@@ -770,7 +865,8 @@ describe('QaapAutoCloudHandoffService (desktop side of the automatic handoff)', 
             expect(handoff).to.include({ state: 'local', epoch: 0 });
             expect(handoff).to.not.have.property('auto');
             expect(store.posted).to.have.length(1);
-            expect(store.posted[0].content).to.match(/went to sleep/);
+            // No sleep happened: the message does not claim one.
+            expect(store.posted[0].content).to.match(/lost contact with Qaaq cloud/).and.not.match(/sleep/);
             expect(service['reconcilers'].size).to.equal(0);
         });
 
@@ -795,6 +891,7 @@ describe('QaapAutoCloudHandoffService (desktop side of the automatic handoff)', 
             await service.fireNext();
             expect(store.get('conv-1')!.handoff).to.include({ state: 'local' });
             expect(store.posted).to.have.length(1);
+            expect(store.posted[0].content, 'a real sleep').to.match(/went to sleep/);
             expect(client.heartbeats).to.deep.equal([]);
         });
 
@@ -914,7 +1011,7 @@ describe('QaapAutoCloudHandoffService (desktop side of the automatic handoff)', 
             expect(text).to.contain('not arming conv-1: not_linked');
             expect(text.match(/not_linked/g)).to.have.length(1);
             expect(text).to.contain('arm failed conv-1: not_github_remote');
-            expect(text).to.match(/mirror ok conv-1: epoch=0 sha=aaaaaaaa bytes=\d+ messages=\d+; armed \(ttl 60s\)/);
+            expect(text).to.match(/mirror ok conv-1: epoch=0 sha=aaaaaaaa bytes=\d+ messages=\d+; armed \(ttl 180s\)/);
             expect(text).to.not.contain('/work/');
         });
 

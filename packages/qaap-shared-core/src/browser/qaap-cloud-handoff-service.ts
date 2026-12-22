@@ -562,8 +562,11 @@ export class QaapCloudHandoffService {
         this.refreshWatch();
     }
 
-    /** Starts, keeps or stops the watch so that it matches what the page shows right now. */
-    protected refreshWatch(): void {
+    /**
+     * Starts, keeps or stops the watch so that it matches what the page shows right now. Called when the open conversation's
+     * handoff changes and after a task is sent to a computer, so the watch does not wait for the next renewal.
+     */
+    refreshWatch(): void {
         const id = this.watchedConversationId;
         const wanted = id !== undefined && this.isWatchWanted(id);
         if (this.watchTimer !== undefined && (!wanted || this.watchTimerFor !== id)) {

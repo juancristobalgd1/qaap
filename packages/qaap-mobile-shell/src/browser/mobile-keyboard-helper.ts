@@ -50,6 +50,11 @@ export class MobileKeyboardHelper implements Disposable {
     protected static readonly KEYBOARD_INSET_OPEN_THRESHOLD_PX = 80;
     /** Close only below this (px) so inset does not flap during keyboard animation. */
     protected static readonly KEYBOARD_INSET_CLOSE_THRESHOLD_PX = 48;
+    /**
+     * Height (px) of iOS 26's floating input accessory bar (previous, next, done) plus its gap above the keyboard,
+     * measured on a 402 pt wide screen: about 46 pt of bar and 14 pt of gap. The bar is not part of `visualViewport`.
+     */
+    protected static readonly IOS_INPUT_ACCESSORY_BAR_LIFT_PX = 60;
 
     /**
      * Overlays with text fields: do not run heavy viewport nudges — resizing the panel when
@@ -93,6 +98,8 @@ export class MobileKeyboardHelper implements Disposable {
 
     protected readonly toDispose = new DisposableCollection();
     protected readonly shellNode: HTMLElement;
+    /** iOS 26+: the input accessory bar floats above the keyboard (or alone with a hardware keyboard). */
+    protected readonly iosInputAccessoryBar: boolean;
 
     protected accessory: HTMLElement | undefined;
     protected lastEditorTarget: HTMLTextAreaElement | undefined;
@@ -112,6 +119,22 @@ export class MobileKeyboardHelper implements Disposable {
 
     constructor(shellNode: HTMLElement) {
         this.shellNode = shellNode;
+        this.iosInputAccessoryBar = typeof navigator === 'undefined'
+            ? false
+            : MobileKeyboardHelper.isIosInputAccessoryBarPlatform(navigator.userAgent, navigator.maxTouchPoints);
+    }
+
+    /**
+     * True on iOS 26 and later: iPhone, iPod and iPad, and iPadOS, which reports itself as a Mac with touch points. The
+     * WebKit input accessory bar floats above the keyboard there, outside `visualViewport`.
+     */
+    static isIosInputAccessoryBarPlatform(userAgent: string, maxTouchPoints: number): boolean {
+        const iosMatch = /\b(?:iPhone|iPad|iPod)\b.*?\bOS (\d+)[_.]/.exec(userAgent);
+        if (iosMatch) {
+            return Number(iosMatch[1]) >= 26;
+        }
+        const ipadOsMatch = /\bMacintosh\b.*\bVersion\/(\d+)/.exec(userAgent);
+        return maxTouchPoints > 1 && !!ipadOsMatch && Number(ipadOsMatch[1]) >= 26;
     }
 
     install(): void {
@@ -220,17 +243,17 @@ export class MobileKeyboardHelper implements Disposable {
         const inset = this.resolveKeyboardInsetPx(occluded);
         document.documentElement.style.setProperty('--theia-mobile-visual-viewport-height', `${Math.round(vv.height)}px`);
         if (inset === this.lastInsetPx) {
+            this.applyKeyboardInsetVariable(inset);
             this.updateAccessoryPosition();
             this.updateTerminalScrollPadding();
             this.dispatchViewportInsetChange(inset);
             return;
         }
         this.lastInsetPx = inset;
+        this.applyKeyboardInsetVariable(inset);
         if (inset > 0) {
-            document.documentElement.style.setProperty('--theia-mobile-keyboard-inset', `${inset}px`);
             this.setKeyboardOpenChrome(true);
         } else {
-            document.documentElement.style.removeProperty('--theia-mobile-keyboard-inset');
             this.setKeyboardOpenChrome(false);
             if (this.editableFocusCount <= 0 && !this.hasActiveMobileTextEntryOverlay()) {
                 this.stableLayoutViewportHeight = Math.round(Math.max(innerH, vvExtent));
@@ -240,6 +263,21 @@ export class MobileKeyboardHelper implements Disposable {
         this.updateAccessoryVisibility();
         this.updateTerminalScrollPadding();
         this.dispatchViewportInsetChange(inset);
+    }
+
+    /** Extra bottom room (px) for the iOS accessory bar while a text field has focus, keyboard open or not. */
+    protected resolveInputAccessoryLiftPx(): number {
+        return this.iosInputAccessoryBar && this.hasEditableFocus() ? MobileKeyboardHelper.IOS_INPUT_ACCESSORY_BAR_LIFT_PX : 0;
+    }
+
+    /** Sets `--theia-mobile-keyboard-inset` to the keyboard inset plus the accessory-bar lift; 0 removes it. */
+    protected applyKeyboardInsetVariable(keyboardInsetPx: number): void {
+        const totalPx = keyboardInsetPx + this.resolveInputAccessoryLiftPx();
+        if (totalPx > 0) {
+            document.documentElement.style.setProperty('--theia-mobile-keyboard-inset', `${totalPx}px`);
+        } else {
+            document.documentElement.style.removeProperty('--theia-mobile-keyboard-inset');
+        }
     }
 
     protected dispatchViewportInsetChange(inset: number): void {

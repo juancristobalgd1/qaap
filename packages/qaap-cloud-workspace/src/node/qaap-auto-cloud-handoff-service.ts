@@ -10,7 +10,7 @@ import { isQaapDesktopRuntime } from '@theia/qaap-adapters/lib/common/qaap-deskt
 import { isQaapTenantBackendMode } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
 import { isQaapCloudHandoffEnabled } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
 import {
-    QAAP_HANDOFF_DEFAULT_ARMED_TTL_MS,
+    QAAP_HANDOFF_MAX_ARMED_TTL_MS,
     type QaapAutoHandoffSettings,
     type QaapCloudHandoffPowerEvent,
     type QaapConversationHandoffState,
@@ -30,11 +30,17 @@ import { QaapHandoffFamilyContinuation } from './qaap-handoff-family-continuatio
 
 /** Housekeeping tick: arms new running conversations, heartbeats, re-mirrors, starts reconcilers. */
 export const QAAP_AUTO_HANDOFF_TICK_MS = 5_000;
-/** The lease the desktop asks for with every armed heartbeat. */
-export const QAAP_AUTO_HANDOFF_TTL_MS = QAAP_HANDOFF_DEFAULT_ARMED_TTL_MS;
+/**
+ * The lease the desktop asks for with every armed heartbeat: the longest the cloud grants. A computer that sleeps tells the
+ * cloud itself (`activate`), so the expiry only matters when that did not get through; a short lease stopped running turns
+ * for one slow request on a loaded computer.
+ */
+export const QAAP_AUTO_HANDOFF_TTL_MS = QAAP_HANDOFF_MAX_ARMED_TTL_MS;
 export const QAAP_AUTO_HANDOFF_HEARTBEAT_MS = 15_000;
-/** The desktop stops its own turn this long before the cloud may take the lease. */
-export const QAAP_AUTO_HANDOFF_FENCE_MARGIN_MS = 15_000;
+/** This long before the cloud may take the lease the desktop asks one last time, and stops its own turn without an OK. */
+export const QAAP_AUTO_HANDOFF_FENCE_MARGIN_MS = 20_000;
+/** The last question's deadline: shorter than the margin, so the turn stops before the lease ends. */
+const LAST_HEARTBEAT_DEADLINE_MS = 10_000;
 /** At most one re-mirror per conversation in this time. */
 export const QAAP_AUTO_HANDOFF_REMIRROR_MS = 20_000;
 /** Duplicate OS wake events (`resume` then `unlock-screen`) inside this window count once. */
@@ -59,6 +65,8 @@ const LINK_STATUS_TTL_MS = 30_000;
 
 /** The message that resumes a turn locally after the cloud confirmed it never promoted (the turn was cancelled at suspend). */
 const LOCAL_RESUME_MESSAGE = 'This computer went to sleep and your turn was interrupted. Check the working tree (git status and git diff), then continue and finish the task you were working on.';
+/** The same when the turn was stopped because the lease could not be renewed: no sleep happened, so none is claimed. */
+const LOCAL_RESUME_AFTER_LOST_CONTACT_MESSAGE = 'This computer lost contact with Qaaq cloud for a while and your turn was interrupted. Check the working tree (git status and git diff), then continue and finish the task you were working on.';
 
 /** Failures that will not go away by waiting: the conversation is left alone until its repository state changes. */
 const INELIGIBLE_CODES: ReadonlySet<QaapHandoffErrorCode> = new Set<QaapHandoffErrorCode>([
@@ -69,9 +77,15 @@ const INELIGIBLE_CODES: ReadonlySet<QaapHandoffErrorCode> = new Set<QaapHandoffE
 interface ArmedConversation {
     readonly id: string;
     readonly epoch: number;
-    /** Wall-clock time of the last heartbeat the cloud answered (also set when armed). */
+    /** When the last heartbeat the cloud answered was SENT: the cloud's lease started no earlier than that. */
     lastHeartbeatOkAt: number;
     lastHeartbeatAt: number;
+    /** The last heartbeat failed: the next tick tries again. */
+    heartbeatFailed?: boolean;
+    /** The heartbeats on their way: a disarm waits for them, or a late one would arm the cloud again. */
+    inFlight?: Promise<unknown>;
+    /** The last question before stopping the turn is open. */
+    confirming?: boolean;
     lastMirrorAt: number;
     lastSnapshotSha: string;
     lastMessageCount: number;
@@ -486,8 +500,8 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
             for (const member of toArm) {
                 try {
                     const result = await this.client.mirror(member.id);
-                    await this.client.heartbeat(member.id, { epoch: result.epoch, armed: true, ttlMs: QAAP_AUTO_HANDOFF_TTL_MS });
                     const at = this.now();
+                    await this.client.heartbeat(member.id, { epoch: result.epoch, armed: true, ttlMs: QAAP_AUTO_HANDOFF_TTL_MS });
                     armedNow.push({
                         id: member.id, epoch: result.epoch, lastHeartbeatOkAt: at, lastHeartbeatAt: at, lastMirrorAt: at,
                         lastSnapshotSha: result.snapshotSha, lastMessageCount: result.messageCount,
@@ -593,11 +607,11 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
         }
         this.armMissingFamilyMembers(armed.id);
         if (now - armed.lastHeartbeatOkAt >= this.fenceAfterMs()) {
-            this.fence(armed, 'heartbeat_lost');
+            await this.confirmLeaseOrFence(armed);
             return;
         }
         const ops: Array<Promise<void>> = [];
-        if (now - armed.lastHeartbeatAt >= QAAP_AUTO_HANDOFF_HEARTBEAT_MS && !armed.heartbeating) {
+        if ((armed.heartbeatFailed || now - armed.lastHeartbeatAt >= QAAP_AUTO_HANDOFF_HEARTBEAT_MS) && !armed.heartbeating) {
             ops.push(this.heartbeat(armed));
         }
         if (now - armed.lastMirrorAt >= QAAP_AUTO_HANDOFF_REMIRROR_MS && !armed.mirroring) {
@@ -616,12 +630,67 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
         }
     }
 
+    /** Sends one armed heartbeat; an OK renews the lease from the moment it was sent. */
+    protected async renewLease(armed: ArmedConversation): Promise<void> {
+        const sentAt = this.now();
+        armed.lastHeartbeatAt = sentAt;
+        const sent = this.client.heartbeat(armed.id, { epoch: armed.epoch, armed: true, ttlMs: QAAP_AUTO_HANDOFF_TTL_MS });
+        const inFlight: Promise<unknown> = Promise.allSettled([armed.inFlight, sent]);
+        armed.inFlight = inFlight;
+        try {
+            await sent;
+            armed.lastHeartbeatOkAt = Math.max(armed.lastHeartbeatOkAt, sentAt);
+            armed.heartbeatFailed = false;
+        } catch (error) {
+            armed.heartbeatFailed = true;
+            throw error;
+        } finally {
+            void inFlight.then(() => {
+                if (armed.inFlight === inFlight) {
+                    armed.inFlight = undefined;
+                }
+            });
+        }
+    }
+
+    /**
+     * No heartbeat was answered for almost a whole lease. That alone does not mean the cloud took it: this computer's timers may
+     * just have run late (memory pressure). The cloud is asked once more, with a deadline that ends before the lease does; the
+     * turn is stopped only without an OK.
+     */
+    protected async confirmLeaseOrFence(armed: ArmedConversation): Promise<void> {
+        if (armed.confirming) {
+            return;
+        }
+        armed.confirming = true;
+        let timer: unknown;
+        try {
+            const deadline = new Promise<false>(resolve => {
+                timer = this.scheduleTimeout(() => resolve(false), LAST_HEARTBEAT_DEADLINE_MS);
+            });
+            const confirmed = await Promise.race([this.renewLease(armed).then(() => true, () => false), deadline]);
+            // Another heartbeat may have been answered meanwhile, or a suspend taken over.
+            if (this.armed.get(armed.id) !== armed || this.suspended) {
+                return;
+            }
+            if (confirmed || this.now() - armed.lastHeartbeatOkAt < this.fenceAfterMs()) {
+                this.log(`lease of ${armed.id} confirmed late; the turn goes on`);
+            } else if (!this.familyRunning(armed.id)) {
+                // The turn ended by itself while the question was open: there is nothing to stop.
+                void this.disarm(armed);
+            } else {
+                this.fence(armed, 'heartbeat_lost');
+            }
+        } finally {
+            this.cancelTimeout(timer);
+            armed.confirming = false;
+        }
+    }
+
     protected async heartbeat(armed: ArmedConversation): Promise<void> {
         armed.heartbeating = true;
-        armed.lastHeartbeatAt = this.now();
         try {
-            await this.client.heartbeat(armed.id, { epoch: armed.epoch, armed: true, ttlMs: QAAP_AUTO_HANDOFF_TTL_MS });
-            armed.lastHeartbeatOkAt = this.now();
+            await this.renewLease(armed);
             if (this.lastLogged.delete(`hb:${armed.id}`)) {
                 this.log(`heartbeat recovered ${armed.id}`);
             }
@@ -672,6 +741,10 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
         armed.disarming = true;
         armed.disarmStartedAt ??= this.now();
         try {
+            await armed.inFlight;
+            if (this.armed.get(armed.id) !== armed) {
+                return;
+            }
             await this.client.heartbeat(armed.id, { epoch: armed.epoch, armed: false });
             this.armed.delete(armed.id);
             this.lastLogged.delete(`arm:${armed.id}`);
@@ -764,7 +837,7 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
         if (event === 'suspend') {
             this.onSuspend();
         } else if (event === 'resume' || event === 'unlock-screen') {
-            this.onWake();
+            this.onWake(event === 'resume');
         }
     }
 
@@ -825,7 +898,8 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
             : current);
     }
 
-    protected onWake(): void {
+    /** `slept`: the system says it slept. Unlocking the screen alone does not mean that: late heartbeats are then checked with the cloud. */
+    protected onWake(slept = true): void {
         const now = this.now();
         // `resume` and `unlock-screen` often arrive together: the second one is a duplicate. A wake after a suspend never is.
         if (!this.suspended && now - this.lastWakeAt < QAAP_AUTO_HANDOFF_WAKE_COOLDOWN_MS) {
@@ -838,7 +912,7 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
         this.suspended = false;
         this.linkedCache = undefined;
         // Timers froze while asleep: judge the heartbeats by the wall clock before anything else.
-        for (const armed of [...this.armed.values()]) {
+        for (const armed of slept ? [...this.armed.values()] : []) {
             if (now - armed.lastHeartbeatOkAt >= this.fenceAfterMs()) {
                 this.fence(armed, 'heartbeat_lost');
             }
@@ -1043,7 +1117,7 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
         try {
             // A parent that delegated is reminded that its subtasks are still its own: it consults them, it does not delegate again.
             this.store.postUserMessage(conversationId, QaapHandoffFamilyContinuation.messageFor(
-                LOCAL_RESUME_MESSAGE, QaapHandoffFamilyContinuation.childrenOf(this.familyMembers(conversationId), conversationId)));
+                moving.auto?.reason === 'suspend' ? LOCAL_RESUME_MESSAGE : LOCAL_RESUME_AFTER_LOST_CONTACT_MESSAGE, QaapHandoffFamilyContinuation.childrenOf(this.familyMembers(conversationId), conversationId)));
         } catch (error) {
             console.warn('[qaap-auto-handoff] could not resume the turn locally', error instanceof Error ? error.message : String(error));
         }

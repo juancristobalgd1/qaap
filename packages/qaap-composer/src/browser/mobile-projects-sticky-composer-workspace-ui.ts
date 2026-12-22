@@ -35,6 +35,7 @@ import type { MobileProjectsTranscriptComposerUi } from './mobile-projects-trans
 import type { MobileProjectsTranscriptStickyComposerUi } from './mobile-projects-transcript-sticky-composer-ui';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import { QaapRunNewTasksOnDefault } from '@theia/qaap-shared-core/lib/browser/qaap-run-new-tasks-on-default';
+import { QaapRunInProjectChoice, type QaapRunInProjectChoiceValue } from '@theia/qaap-shared-core/lib/browser/qaap-run-in-project-choice';
 import {
     closeComposerBranchSheetMenu,
     COMPOSER_BRANCH_SHEET_ROW_SELECTOR,
@@ -95,6 +96,8 @@ export class MobileProjectsStickyComposerWorkspaceUi {
      * for an explicit Cloud. Without a choice the browser's "Run new tasks on" default applies.
      */
     private readonly workspaceDeviceIdByProjectId = new Map<string, string | undefined>();
+    /** The last "Run in" choice per project, kept in this browser (web only) so a reopened app still runs there. */
+    private readonly runInChoice = new QaapRunInProjectChoice();
     /** Prevents duplicate delete requests while an optimistic removal is in flight. */
     private readonly deletingComposerWorkspaceBranches = new Set<string>();
     /** Branches removed in this tab session — filtered out of subsequent sheet loads. */
@@ -151,7 +154,26 @@ export class MobileProjectsStickyComposerWorkspaceUi {
         if (this.workspaceDestinationByProjectId.has(project.id)) {
             return undefined;
         }
+        const saved = this.readSavedRunInChoice(project);
+        if (saved) {
+            this.workspaceDeviceIdByProjectId.set(project.id, saved.deviceId);
+            return saved.deviceId;
+        }
         return QaapRunNewTasksOnDefault.read();
+    }
+
+    /** The project's choice kept in this browser. Only the web keeps it: the desktop never picks a computer for a task. */
+    protected readSavedRunInChoice(project: MobileProjectEntry): QaapRunInProjectChoiceValue | undefined {
+        const handoff = this.host.cloudHandoff;
+        return handoff && !handoff.isAvailable() ? this.runInChoice.read(project.id) : undefined;
+    }
+
+    /** Remembers the "Run in" pick of a project for this session and, on the web, in this browser. */
+    protected rememberRunInDeviceChoice(projectId: string, deviceId: string | undefined): void {
+        this.workspaceDeviceIdByProjectId.set(projectId, deviceId);
+        if (this.host.cloudHandoff && !this.host.cloudHandoff.isAvailable()) {
+            this.runInChoice.write(projectId, deviceId);
+        }
     }
 
     /** The name of the computer the project's next task goes to, when one is chosen and online. */
@@ -178,6 +200,7 @@ export class MobileProjectsStickyComposerWorkspaceUi {
         this.workspaceDeviceIdByProjectId.set(project.id, undefined);
         if (!this.host.cloudHandoff?.listDevices().some(device => device.id === chosen)) {
             QaapRunNewTasksOnDefault.write(undefined);
+            this.runInChoice.forget(project.id);
         }
         return 'lost';
     }
@@ -709,7 +732,7 @@ export class MobileProjectsStickyComposerWorkspaceUi {
                 title: nls.localize('qaap/handoff/target/cloudTitle', 'Run the task in Qaaq cloud: it keeps going when this computer sleeps.'),
                 selected: !chosenDeviceId && webCloud,
                 onSelect: () => {
-                    this.workspaceDeviceIdByProjectId.set(project.id, undefined);
+                    this.rememberRunInDeviceChoice(project.id, undefined);
                     this.workspaceDestinationByProjectId.delete(project.id);
                     this.remountComposerWithWorkspaceBar(project);
                     this.host.syncCloudHandoffNewTaskChip?.();
@@ -728,7 +751,7 @@ export class MobileProjectsStickyComposerWorkspaceUi {
                     selected: chosenDeviceId === device.id,
                     disabled: !device.online,
                     onSelect: () => {
-                        this.workspaceDeviceIdByProjectId.set(project.id, device.id);
+                        this.rememberRunInDeviceChoice(project.id, device.id);
                         this.remountComposerWithWorkspaceBar(project);
                         this.host.syncCloudHandoffNewTaskChip?.();
                     },
@@ -809,6 +832,7 @@ export class MobileProjectsStickyComposerWorkspaceUi {
                 selected: current === destination.id && !this.isWebCloudDefault(project),
                 onSelect: () => {
                     this.workspaceDeviceIdByProjectId.delete(project.id);
+                    this.runInChoice.forget(project.id);
                     this.workspaceDestinationByProjectId.set(project.id, destination.id);
                     if (handoff?.isAvailable() && handoff.newTaskTarget(project.id) === 'cloud') {
                         void handoff.chooseNewTaskTarget(project.id, 'local').then(() => {

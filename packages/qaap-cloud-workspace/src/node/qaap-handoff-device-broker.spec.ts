@@ -249,6 +249,19 @@ describe('QaapHandoffDeviceBroker: remote commands', () => {
         expect((await broker.take('alice', DEVICE, 0, { remote: true })).watch).to.deep.equal([]);
     });
 
+    it('a watch that starts between two polls is handed to the next poll at once, once', async () => {
+        const broker = new TestBroker();
+        broker.setWatch('alice', DEVICE, { conversationId: 'conv-1', epoch: 3 });
+        const poll = track(broker.take('alice', DEVICE, 25, { remote: true }));
+        await flush();
+        expect(poll.value()?.watch).to.deep.equal([{ conversationId: 'conv-1', epoch: 3, ttlMs: 75_000 }]);
+        const next = track(broker.take('alice', DEVICE, 25, { remote: true }));
+        broker.setWatch('alice', DEVICE, { conversationId: 'conv-1', epoch: 3 });
+        await flush();
+        expect(next.done(), 'the computer already knows it').to.equal(false);
+        broker.stop();
+    });
+
     it('shutdown answers every waiting poll with nothing, settles every command in flight, and clears every timer', async () => {
         const broker = new TestBroker();
         const untaken = track(broker.submit('alice', DEVICE, message(commandId(1))));
