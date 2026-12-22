@@ -373,6 +373,63 @@ describe('MobileProjectsBackgroundTaskUi', () => {
             expect(rollbacks).to.equal(0);
         });
 
+        it('a device start that fails shows the reason in the hub snackbar, not the global message service, returns undefined and deletes the empty conversation', async () => {
+            const project = { id: 'p-device', name: 'app', github: { owner: 'o', repo: 'app' } } as unknown as MobileProjectEntry;
+            const globalErrors: string[] = [];
+            const ui = new MobileProjectsBackgroundTaskUi({
+                projects: [],
+                preparedCwdByProjectId: new Map(),
+                justAddedTaskId: undefined,
+                agentsHubShellActive: false,
+                projectsService: { getProjectCwd: () => '/repo/app' } as never,
+                delegate: {},
+                transcriptSheetUi: { openTranscriptSheet: async () => undefined } as never,
+                transcriptLiveUi: {} as never,
+                shouldUseAgentsHubLanding: () => false,
+                renderSubtitle: () => undefined,
+                renderList: () => undefined,
+                seedTranscriptOptimisticSubmit: () => undefined,
+                syncWorkHubProjectSkillRoots: () => undefined,
+                messageService: { error: (message: string) => { globalErrors.push(message); } } as never,
+            });
+            ui['confirmPaidSend'] = async (): Promise<boolean> => true;
+            ui['ensureInlineComposerCwd'] = async (): Promise<string | undefined> => '/repo/app';
+            ui.loadBackendAgentSnapshot = async () => ({
+                agents: [{ id: 'opencode', label: 'OpenCode', available: true }],
+                defaultAgent: 'opencode',
+                agentConfigured: true,
+                qaiqInstalled: false,
+                qaiqModels: [],
+            });
+            (ui as unknown as { host: Record<string, unknown> }).host.cloudHandoff = {
+                startOnDevice: async () => { throw new Error('That computer is not online right now.'); },
+            };
+            const requests: string[] = [];
+            const originalFetch = globalThis.fetch;
+            globalThis.fetch = (async (input: unknown, init?: { method?: string }) => {
+                const method = init?.method ?? 'GET';
+                const url = String(input);
+                requests.push(`${method} ${url}`);
+                if (method === 'POST' && url.endsWith('/qaap/api/agent-conversations')) {
+                    const conversation = { id: 'conv-dev', cwd: '/repo/app', agentId: 'opencode', status: 'idle', messages: [], createdAt: 1, updatedAt: 1 };
+                    return { ok: true, status: 201, json: async () => conversation };
+                }
+                return { ok: true, status: url.includes('client-errors') ? 204 : 200, json: async () => ({}) };
+            }) as unknown as typeof globalThis.fetch;
+            document.querySelectorAll('.theia-mobile-snackbar-message').forEach(node => node.remove());
+            let result: unknown;
+            try {
+                result = await ui.submitBackgroundAgentTask(project, 'fix it', { openConversation: false, selectedAgentId: 'opencode', runOnDeviceId: 'device-aaaa-1111' });
+            } finally {
+                globalThis.fetch = originalFetch;
+            }
+            expect(result).to.equal(undefined);
+            expect(globalErrors).to.deep.equal([]);
+            expect(requests.some(request => request.startsWith('DELETE') && request.includes('conv-dev'))).to.equal(true);
+            const shown = [...document.querySelectorAll('.theia-mobile-snackbar-message')].map(node => node.textContent ?? '');
+            expect(shown).to.include('That computer is not online right now.');
+        });
+
         it('refuses a message longer than the protocol maximum before anything is created', async () => {
             const { error, requests, starts } = await createForDevice({ draft: 'x'.repeat(QAAP_HANDOFF_START_MESSAGE_MAX_CHARS + 1) });
             expect(error?.message).to.contain('too long to start on your computer');

@@ -446,7 +446,7 @@ export class MobileProjectsBackgroundTaskUi {
                 // A task moved to the cloud or to another computer ran no local turn: no optimistic "Starting the agent…" row or stall watchdog.
                 this.host.seedTranscriptOptimisticSubmit(summary, outbound, options.selectedAgentId, options.imagePreviews, options.pluginIds);
             }
-            const wantsDevPreview = !options.runInCloud && messageRequestsDevPreview(draft);
+            const wantsDevPreview = !options.runInCloud && !options.runOnDeviceId && messageRequestsDevPreview(draft);
             if (wantsDevPreview || (options.openConversation ?? true)) {
                 await this.host.transcriptSheetUi.openTranscriptSheet(project, summary);
             }
@@ -459,7 +459,7 @@ export class MobileProjectsBackgroundTaskUi {
             const startedLabel = options.runInCloud
                 ? nls.localize('qaap/handoff/taskStartedInCloud', 'Task started in Qaaq cloud')
                 : options.runOnDeviceId
-                    ? nls.localize('qaap/handoff/device/taskStarted', 'Task started on your computer')
+                    ? nls.localize('qaap/handoff/device/taskSent', 'Task sent to your computer')
                     : nls.localize('qaap/mobileProjects/taskStarted', 'Task started');
             MobileSnackbar.show(startedLabel, { kind: 'success', duration: 1400 });
             return summary;
@@ -470,6 +470,11 @@ export class MobileProjectsBackgroundTaskUi {
             this.host.rollbackTranscriptOptimisticSubmit?.();
             reportQaapClientError('background-task-submit', error);
             const detail = error instanceof Error ? error.message : String(error);
+            if (options.runOnDeviceId) {
+                // The reason (offline, does not accept tasks…) goes where the user is looking: the hub's own toast.
+                MobileSnackbar.show(detail, { kind: 'warning', duration: 8000 });
+                return undefined;
+            }
             this.host.messageService?.error(isQaapAttachmentNotFoundError(error)
                 ? qaapAttachmentNotFoundMessage()
                 : nls.localize(
