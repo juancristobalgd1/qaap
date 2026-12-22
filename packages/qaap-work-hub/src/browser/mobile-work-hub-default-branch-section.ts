@@ -26,6 +26,8 @@ export interface MobileWorkHubDefaultBranchSectionOptions {
     readonly loadProjects?: () => Promise<readonly MobileWorkHubDefaultBranchProject[]>;
     /** Folder of the project the Work Hub header shows; covers a current card that carries no usable cwd. */
     readonly currentProjectCwd?: () => string | undefined;
+    /** Inside the Git section: the section supplies the heading, so this one keeps only its explanation. */
+    readonly embedded?: boolean;
 }
 
 /** Path of a project card's folder as the backend expects it (`uri.path`), if it has one. */
@@ -109,7 +111,7 @@ function backendEntryLabel(entry: QaapDefaultBranchSyncPreferenceEntry, projects
 }
 
 /**
- * Settings → Git sync. Explains what "Keep the default branch up to date" does and lists the user's projects, each with an
+ * The Sync group of Settings → Git. Explains what "Keep the default branch up to date" does and lists the user's projects, each with an
  * accessible switch for automatic sync. Backend text is inserted with `textContent` only.
  */
 export class MobileWorkHubDefaultBranchSection implements Disposable {
@@ -145,7 +147,7 @@ export class MobileWorkHubDefaultBranchSection implements Disposable {
         this.list.className = 'qaap-default-branch-settings-list';
         this.globalRow = document.createElement('div');
         this.globalRow.className = 'qaap-default-branch-settings-global';
-        this.node.append(title, intro, this.globalRow, this.status, this.list);
+        this.node.append(...(options.embedded ? [] : [title]), intro, this.globalRow, this.status, this.list);
         this.renderGlobal();
     }
 

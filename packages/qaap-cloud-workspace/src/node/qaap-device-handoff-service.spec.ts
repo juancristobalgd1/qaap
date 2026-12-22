@@ -63,10 +63,12 @@ describe('Move to a device: the desktop side (pull, families, rollback)', functi
     let reposRoot: string;
     let cloudRepo: string;
     const savedRoot = process.env.QAAP_REPOS_ROOT;
+    let acceptRemoteTasks = true;
     let failPullFor: string | undefined;
     let failImportFor: string | undefined;
     let failExportFor: string | undefined;
     let failAckFor: string | undefined;
+    let lostAckFor: string | undefined;
     let beforeAck: (() => void) | undefined;
     let cloudClock: number;
     let transferred: string[];
@@ -96,6 +98,7 @@ describe('Move to a device: the desktop side (pull, families, rollback)', functi
         failImportFor = undefined;
         failExportFor = undefined;
         failAckFor = undefined;
+        lostAckFor = undefined;
         beforeAck = undefined;
         cloudClock = Date.now();
         const cloudRaw = new QaapHandoffConversationService() as unknown as Record<string, unknown>;
@@ -143,6 +146,11 @@ describe('Move to a device: the desktop side (pull, families, rollback)', functi
                     return reply(200, cloud.claimDeviceRequest(ALICE, match[1], json(), DEVICE));
                 }
                 beforeAck?.();
+                if (lostAckFor === match[1] && json().ok === true) {
+                    // The cloud took the acknowledgement, but its answer never reached the desktop.
+                    cloud.deviceAck(ALICE, match[1], json(), DEVICE);
+                    throw new QaapHandoffError('cloud_unreachable', 'the answer was lost');
+                }
                 if (failAckFor === match[1] && json().ok === true) {
                     throw new QaapHandoffError('cloud_unreachable', 'the cloud did not answer');
                 }
@@ -163,6 +171,8 @@ describe('Move to a device: the desktop side (pull, families, rollback)', functi
         deviceRaw.store = localStore;
         deviceRaw.client = client;
         deviceRaw.sleep = async () => undefined;
+        // "Accept tasks from my other devices" (on by default): the switch the service reads before it takes a request.
+        deviceRaw.settings = { get: () => ({ enabled: false, acceptRemoteTasks: acceptRemoteTasks }) };
         device = deviceRaw as unknown as QaapDeviceHandoffService;
     });
 
@@ -172,6 +182,7 @@ describe('Move to a device: the desktop side (pull, families, rollback)', functi
         } else {
             process.env.QAAP_REPOS_ROOT = savedRoot;
         }
+        acceptRemoteTasks = true;
         repos.cleanup();
     });
 
@@ -434,6 +445,64 @@ describe('Move to a device: the desktop side (pull, families, rollback)', functi
             expect(localStore.get('recent')).to.not.equal(undefined);
         });
 
+        it('keeps a first message on this computer until its turn starts: a restart after the cloud confirmed starts it once', async () => {
+            cloudBorn('root', { messages: [] });
+            const { requests: [req] } = await cloud.sendToDevice(ALICE, 'root', { deviceId: DEVICE, start: { message: 'Build the login page' } });
+            await client.pullFromCloud(req);
+            // The message stays in the copy, marked with the arrival (persisted), so a restart still finds it.
+            expect(localStore.get('root')!.messages.filter(message => message.content === 'Build the login page')).to.have.length(1);
+            expect(localStore.get('root')!.handoff!.arriving).to.include({ requestId: req.requestId });
+            expect(localStore.get('root')!.handoff!.arriving!.firstTurn).to.not.equal(undefined);
+            await client.acknowledgeDeviceRequest(req, { ok: true });
+            // The app stops here: the cloud confirmed, the turn never started. The restart starts it once.
+            await device.discardStaleArrivals(Date.now() + 11 * 60_000);
+            expect(localStore.posted.map(post => post.content)).to.deep.equal(['Build the login page']);
+            expect(localStore.get('root')!.messages.some(message => message.content === 'Build the login page')).to.equal(false);
+            expect(localStore.get('root')!.handoff).to.not.have.property('arriving');
+            await device.discardStaleArrivals(Date.now() + 22 * 60_000);
+            expect(localStore.posted).to.have.length(1);
+        });
+
+        it('keeps the first message when the cloud has not confirmed the arrival: it is discarded here and the cloud still holds it', async () => {
+            cloudBorn('root', { messages: [] });
+            const { requests: [req] } = await cloud.sendToDevice(ALICE, 'root', { deviceId: DEVICE, start: { message: 'Build the login page' } });
+            await client.pullFromCloud(req);
+            cloudClock += QAAP_HANDOFF_DEVICE_REQUEST_TTL_MS + 1;
+            cloud.sweepPendingDevices(cloudClock);
+            await device.discardStaleArrivals(Date.now() + 11 * 60_000);
+            expect(localStore.get('root')).to.equal(undefined);
+            expect(localStore.posted).to.deep.equal([]);
+            expect(cloudStore.get('root')!.messages.filter(message => message.content === 'Build the login page')).to.have.length(1);
+        });
+
+        it('a lost answer to the acknowledgement sends the arrival back with its first message, so the cloud keeps it', async () => {
+            cloudBorn('root', { messages: [] });
+            const { requests } = await cloud.sendToDevice(ALICE, 'root', { deviceId: DEVICE, start: { message: 'Build the login page' } });
+            // Record what the desktop holds at the moment it sends the arrival back: the message must still be in it.
+            const sentBack: string[][] = [];
+            const moveToCloud = client.moveToCloud.bind(client);
+            client.moveToCloud = async (conversationId, options) => {
+                sentBack.push((localStore.get(conversationId)?.messages ?? []).map(message => message.content));
+                return moveToCloud(conversationId, options);
+            };
+            lostAckFor = 'root';
+            await device.handleRequests([...requests]);
+            lostAckFor = undefined;
+            expect(sentBack).to.have.length.greaterThan(0);
+            expect(sentBack.every(messages => messages.includes('Build the login page'))).to.equal(true);
+            expect(cloudStore.get('root')!.messages.filter(message => message.content === 'Build the login page')).to.have.length(1);
+        });
+
+        it('a first message whose turn cannot start stays in the conversation as an unanswered message, once', async () => {
+            cloudBorn('root', { messages: [] });
+            const { requests } = await cloud.sendToDevice(ALICE, 'root', { deviceId: DEVICE, start: { message: 'Build the login page' } });
+            localStore.postUserMessage = () => { throw new Error('the store refused the turn'); };
+            await device.handleRequests([...requests]);
+            const local = localStore.get('root')!;
+            expect(local.messages.filter(message => message.content === 'Build the login page')).to.have.length(1);
+            expect(local.handoff).to.not.have.property('arriving');
+        });
+
         it('never discards a pulled copy somebody already wrote to or that is running', async () => {
             cloudBorn('root');
             const [req] = await request('root');
@@ -605,6 +674,60 @@ describe('Move to a device: the desktop side (pull, families, rollback)', functi
         });
     });
 
+    describe('the first turn and the continuation of a request', () => {
+        it('a new task started on the phone runs its first message here once: the continuation text is not posted', async () => {
+            cloudBorn('root', { messages: [] });
+            const { requests } = await cloud.sendToDevice(ALICE, 'root', { deviceId: DEVICE, start: { message: 'Build the login page' } });
+            expect(requests[0]).to.include({ firstTurn: true, continuation: true });
+            // Call through, but also record the message in the conversation the way the real store does.
+            const original = localStore.postUserMessage.bind(localStore);
+            localStore.postUserMessage = (id: string, content: string) => {
+                localStore.updateHandoffConversation(id, conv => ({
+                    ...conv, messages: [...conv.messages, { id: `posted-${conv.messages.length}`, role: 'user', content, createdAt: 1 }],
+                }));
+                return original(id, content);
+            };
+            await device.handleRequests([...requests]);
+            const local = localStore.get('root')!;
+            expect(local.messages.filter(message => message.content === 'Build the login page')).to.have.length(1);
+            expect(localStore.posted.map(post => post.content)).to.deep.equal(['Build the login page']);
+            expect(localStore.posted.some(post => /moved from the cloud/.test(post.content))).to.equal(false);
+        });
+
+        it('a continuation without a first turn still posts the continuation message', async () => {
+            cloudBorn('root', { status: 'streaming' });
+            cloudStore.activeTasks.set('root', ['t1']);
+            const requests = await request('root');
+            expect(requests[0]).to.not.have.property('firstTurn');
+            expect(requests[0]).to.include({ continuation: true });
+            await device.handleRequests(requests);
+            expect(localStore.posted).to.have.length(1);
+            expect(localStore.posted[0].content).to.match(/moved from the cloud/);
+        });
+
+        it('refuses the requests when this computer does not accept remote tasks: nothing is cloned or created here, the ack says so', async () => {
+            cloudBorn('root');
+            const requests = await request('root');
+            acceptRemoteTasks = false;
+            const outcomes: Array<{ readonly ok: boolean; readonly error?: string; readonly declined?: boolean }> = [];
+            const internals = device as unknown as {
+                acknowledge: (req: QaapHandoffDeviceRequest, outcome: { readonly ok: boolean; readonly error?: string; readonly declined?: boolean }, attempts?: number) => Promise<void>;
+            };
+            const original = internals.acknowledge.bind(device);
+            internals.acknowledge = (req, outcome, attempts) => {
+                outcomes.push(outcome);
+                return original(req, outcome, attempts);
+            };
+            await device.handleRequests(requests);
+            expect(outcomes).to.have.length(1);
+            expect(outcomes[0]).to.include({ ok: false, declined: true });
+            expect(outcomes[0].error).to.match(/does not accept remote tasks/);
+            expect(client.cloneCalls).to.deep.equal([]);
+            expect(localStore.get('root')).to.equal(undefined);
+            expect(localStore.posted).to.deep.equal([]);
+        });
+    });
+
     it('does not take a request that is delivered twice at once', async () => {
         cloudBorn('root');
         const requests = await request('root');
@@ -664,6 +787,13 @@ describe('QaapDeviceRequestPoller (presence and mailbox on the desktop)', () => 
     });
 
     const body = (value: unknown, status = 200): QaapCloudHandoffTransportResponse => ({ status, body: Buffer.from(JSON.stringify(value)) });
+
+    it('keeps firstTurn as a boolean: true for a new task started on another device, false (or absent) otherwise', async () => {
+        answers.push(body({ requests: [{ ...request('first'), firstTurn: true, continuation: true }, { ...request('plain'), firstTurn: 'yes' }, request('old')] }));
+        const brought = await poller.pollOnce();
+        expect(brought.map(item => [item.conversationId, item.firstTurn])).to.deep.equal([['first', true], ['plain', false], ['old', false]]);
+        expect(handled[0].map(item => item.firstTurn)).to.deep.equal([true, false, false]);
+    });
 
     it('long-polls the cloud with a 25 s wait and hands what it brings to the device service', async () => {
         answers.push(body({ requests: [request('c1'), { nonsense: true }, request('c2')] }));

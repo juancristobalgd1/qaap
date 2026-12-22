@@ -60,6 +60,8 @@ export class QaapAppearanceModeService implements FrontendApplicationContributio
         darkThemeId: QAAP_APPEARANCE_DEFAULT_DARK_THEME_ID,
     };
     protected readonly onDidChangeModeEmitter = new Emitter<QaapAppearanceMode>();
+    /** Fires whenever the effective mode changes, from any surface (menu, settings, or the active theme). */
+    readonly onDidChangeMode = this.onDidChangeModeEmitter.event;
     protected readonly toDispose = new DisposableCollection();
     protected mediaListener = Disposable.NULL;
     protected started = false;

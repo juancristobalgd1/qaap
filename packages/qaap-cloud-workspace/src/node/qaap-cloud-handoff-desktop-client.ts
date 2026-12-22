@@ -79,6 +79,20 @@ const TRANSFER_TIMEOUT_MS = 15 * 60_000;
 const TRANSIT_SETTLE_MS = 30 * 60_000;
 /** Snapshot commits of a mirror carry this fixed date, so an unchanged tree gives the same snapshot commit every time. */
 const MIRROR_SNAPSHOT_TIME_MS = 1_000_000_000_000;
+/**
+ * The last user message of a conversation document: its id and text. Used for the first message of a task started on
+ * another device, which stays in the arriving copy until its turn is really posted.
+ */
+function lastUserMessage(messages: readonly { readonly id?: unknown; readonly role?: unknown; readonly content?: unknown }[]): { readonly id: string; readonly content: string } | undefined {
+    for (let index = messages.length - 1; index >= 0; index--) {
+        const message = messages[index];
+        if (message.role === 'user' && typeof message.id === 'string') {
+            return { id: message.id, content: typeof message.content === 'string' ? message.content : '' };
+        }
+    }
+    return undefined;
+}
+
 /** A conversation born in the cloud that now exists on this computer (not yet acknowledged to the cloud). */
 export interface QaapPulledConversation {
     readonly conversationId: string;
@@ -642,6 +656,9 @@ export class QaapCloudHandoffDesktopClient {
             });
             const now = this.now();
             const agentId = this.store.isKnownAgentId(doc.agentId) ? doc.agentId : this.store.taskRunner.defaultAgent(login);
+            // "Run in <computer>": the first message stays in the copy, marked on the arrival, until its turn is really posted
+            // (then it is taken off and posted once, so the turn shows it once). A restart before that finds the marker.
+            const first = request.firstTurn ? lastUserMessage(doc.messages) : undefined;
             const messages = doc.messages.filter(message => !isQaapHandoffPlaceholderMessage(message)).map(message => toStoredMessage(message, 'cloud'));
             const arrived = nls.localize('theia/qaap/handoff/movedHereNotice', 'Moved here from the cloud');
             const compaction = doc.contextCompaction as QaapAgentConversation['contextCompaction'] | undefined;
@@ -667,7 +684,7 @@ export class QaapCloudHandoffDesktopClient {
                 // both sides.
                 handoff: {
                     state: 'local', epoch: header.epoch + 1, uploadedSha: manifest.snapshotSha, lastSyncAt: now, movedHereAt: now,
-                    arriving: { requestId: request.requestId, since: now },
+                    arriving: { requestId: request.requestId, since: now, ...(first ? { firstTurn: { messageId: first.id } } : {}) },
                 },
             };
             this.store.upsertHandoffConversation(conversation);
@@ -731,10 +748,14 @@ export class QaapCloudHandoffDesktopClient {
     }
 
     /** Tells the cloud this device took (or could not take) a request; the cloud finishes or restores the conversation. */
-    async acknowledgeDeviceRequest(request: QaapHandoffDeviceRequest, outcome: { readonly ok: boolean; readonly error?: string }): Promise<void> {
+    async acknowledgeDeviceRequest(request: QaapHandoffDeviceRequest,
+        outcome: { readonly ok: boolean; readonly error?: string; readonly declined?: boolean }): Promise<void> {
         const response = await this.sendTransfer({
             method: 'POST', path: qaapHandoffDeviceAckPath(request.conversationId), contentType: 'application/json',
-            body: Buffer.from(JSON.stringify({ requestId: request.requestId, ok: outcome.ok, ...(outcome.error ? { error: outcome.error.slice(0, 200) } : {}) })), timeoutMs: 30_000,
+            body: Buffer.from(JSON.stringify({
+                requestId: request.requestId, ok: outcome.ok, ...(outcome.error ? { error: outcome.error.slice(0, 200) } : {}),
+                ...(outcome.declined ? { declined: true } : {}),
+            })), timeoutMs: 30_000,
         });
         if (response.status !== 200) {
             throw this.errorFrom(response);

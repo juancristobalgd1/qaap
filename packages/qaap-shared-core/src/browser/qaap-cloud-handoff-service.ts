@@ -208,6 +208,10 @@ export class QaapCloudHandoffService {
         return [...this.devices].filter(device => device.online).sort((a, b) => (b.lastSeenAt ?? 0) - (a.lastSeenAt ?? 0));
     }
 
+    /**
+     * Asks the cloud who is linked. Only a definitive "not available here" (404 while the handoff is off, 501) stops the
+     * polling; a network error, a 5xx or a bad answer keeps the last list and availability, so the next poll asks again.
+     */
     async refreshDevices(): Promise<readonly QaapHandoffDeviceSummary[]> {
         let response: Response;
         try {
@@ -216,13 +220,18 @@ export class QaapCloudHandoffService {
             return this.devices;
         }
         const before = JSON.stringify(this.devices.map(device => [device.id, device.online]));
-        if (!response.ok) {
+        if (response.status === 404 || response.status === 501) {
             this.devicesAvailable = false;
             this.devices = [];
-        } else {
+        } else if (response.ok) {
             const payload = await response.json().catch(() => undefined) as Partial<QaapHandoffDeviceListResponse> | undefined;
-            this.devicesAvailable = Array.isArray(payload?.devices);
-            this.devices = Array.isArray(payload?.devices) ? payload!.devices : [];
+            if (!Array.isArray(payload?.devices)) {
+                return this.devices;
+            }
+            this.devicesAvailable = true;
+            this.devices = payload.devices;
+        } else {
+            return this.devices;
         }
         if (before !== JSON.stringify(this.devices.map(device => [device.id, device.online]))) {
             this.onDidChangeEmitter.fire(undefined);
@@ -241,6 +250,22 @@ export class QaapCloudHandoffService {
         } catch {
             return false;
         }
+    }
+
+    /**
+     * "Run in <computer>" for a new task: the cloud takes the conversation's first message and hands the task to that
+     * computer, which runs it. Throws with the cloud's reason when the computer cannot take it (the caller shows it).
+     */
+    async startOnDevice(conversationId: string, deviceId: string, message: string): Promise<void> {
+        try {
+            await this.post<QaapHandoffSendToDeviceResponse>(qaapHandoffSendToDevicePath(conversationId), { deviceId, start: { message } });
+        } catch (error) {
+            void this.refreshDevices();
+            throw new Error(error instanceof QaapCloudHandoffRequestError && error.message && error.message !== error.code
+                ? error.message
+                : nls.localize('qaap/handoff/device/startFailed', 'Could not start this task on your computer. Try again.'));
+        }
+        void this.refreshDevices();
     }
 
     /**
@@ -418,8 +443,15 @@ export class QaapCloudHandoffService {
         }
         if (!this.isDesktop() && handoff.deviceFailure && Date.now() - handoff.deviceFailure.at < 5 * 60_000
             && this.markOutcomeSeen(`${conversation.id}:failed:${handoff.deviceFailure.at}`)) {
-            MobileSnackbar.show(nls.localize('qaap/handoff/device/notTaken',
-                'Your computer did not take this task, so it stayed in the cloud. The turn that was running was stopped.'), { kind: 'warning', duration: 10_000 });
+            if (handoff.deviceFailure.reason === 'declined') {
+                const name = this.devices.find(device => device.id === handoff.deviceFailure!.deviceId)?.deviceName;
+                MobileSnackbar.show(name
+                    ? nls.localize('qaap/handoff/device/declined', '{0} does not accept remote tasks', name)
+                    : nls.localize('qaap/handoff/device/declinedComputer', 'Your computer does not accept remote tasks'), { kind: 'warning', duration: 10_000 });
+            } else {
+                MobileSnackbar.show(nls.localize('qaap/handoff/device/notTaken',
+                    'Your computer did not take this task, so it stayed in the cloud. The turn that was running was stopped.'), { kind: 'warning', duration: 10_000 });
+            }
         }
     }
 
@@ -440,6 +472,11 @@ export class QaapCloudHandoffService {
         return this.autoSettingsRequest('PUT', { enabled });
     }
 
+    /** "Accept tasks from my other devices" on this computer (`doc/qaap-move-to-device-handoff.md`). */
+    async setAcceptRemoteTasks(acceptRemoteTasks: boolean): Promise<QaapAutoHandoffSettings> {
+        return this.autoSettingsRequest('PUT', { acceptRemoteTasks });
+    }
+
     protected async autoSettingsRequest(method: 'GET' | 'PUT', body?: object): Promise<QaapAutoHandoffSettings> {
         let response: Response;
         try {
@@ -450,12 +487,15 @@ export class QaapCloudHandoffService {
         } catch (error) {
             throw new QaapCloudHandoffRequestError('local_backend_unreachable', error instanceof Error ? error.message : undefined, 0);
         }
-        const payload = await response.json().catch(() => ({})) as { enabled?: unknown; error?: unknown; message?: unknown };
+        const payload = await response.json().catch(() => ({})) as { enabled?: unknown; acceptRemoteTasks?: unknown; error?: unknown; message?: unknown };
         if (!response.ok || typeof payload.enabled !== 'boolean') {
             throw new QaapCloudHandoffRequestError(typeof payload.error === 'string' ? payload.error : `http_${response.status}`,
                 typeof payload.message === 'string' ? payload.message : undefined, response.status);
         }
-        return { enabled: payload.enabled };
+        // Both switches come back: the screen must show what the desktop stored, not a default.
+        return typeof payload.acceptRemoteTasks === 'boolean'
+            ? { enabled: payload.enabled, acceptRemoteTasks: payload.acceptRemoteTasks }
+            : { enabled: payload.enabled };
     }
 
     /** Opens Settings → Profile → Qaaq cloud account; set by the Work Hub that owns the settings sheet. */

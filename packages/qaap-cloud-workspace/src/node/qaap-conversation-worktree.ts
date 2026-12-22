@@ -16,6 +16,8 @@ import * as path from 'path';
 import { resolveQaapConversationWorktreeRoots, resolveQaapWorktreesRoot, safeUserIdSegment } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
 import { QaapTenantSpawnService } from './qaap-tenant-spawn-service';
 import { QaapNeutralGit } from './qaap-neutral-git';
+import { QaapGitPreferencesStore } from './qaap-git-preferences-store';
+import { qaapGitCommitIdentityArgs, resolveQaapGitCommitIdentity, type QaapGitCommitIdentity } from './qaap-git-commit-identity';
 import { qaapMissingCwdError } from './qaap-missing-cwd-error';
 import { QaapHostedWorktreeRegistry } from '@theia/qaap-shared-core/lib/node/qaap-hosted-worktree-registry';
 import type { QaapPreviewVersion } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
@@ -79,6 +81,10 @@ export class QaapConversationWorktreeService {
 
     @inject(QaapGithubOauthEndpoint) @optional()
     protected readonly github: QaapGithubOauthEndpoint | undefined;
+
+    /** The owner's Git preferences: the commit author of the commits that reach the user's branch. */
+    @inject(QaapGitPreferencesStore) @optional()
+    protected readonly gitPreferences: QaapGitPreferencesStore | undefined;
 
     /** Single-flight deduplication for concurrent missing-worktree restores targeting the same path. */
     protected readonly pendingRestores = new Map<string, Promise<'exists' | 'restored' | 'unavailable'>>();
@@ -493,7 +499,7 @@ export class QaapConversationWorktreeService {
         // the base tree. Both must run as the tenant uid over a tenant-owned base repo.
         await this.ensureTenantContainerReady(baseCwd);
         if (this.isDirectory(worktreePath)) {
-            await this.commitWorktree(worktreePath, `qaap: parallel fork ${branch}`);
+            await this.commitWorktree(worktreePath, `qaap: parallel fork ${branch}`, input.ownerLogin);
         } else if (input.action === 'merge') {
             return { ok: false, error: 'The isolated worktree is no longer on disk.' };
         }
@@ -535,7 +541,7 @@ export class QaapConversationWorktreeService {
                 // --no-ff always creates a merge commit; identity must be set explicitly
                 // (Windows CI runners often have no user.name / user.email configured).
                 await this.mutatingGit(integrationPath, [
-                    '-c', 'user.email=qaap@local', '-c', 'user.name=qaap',
+                    ...qaapGitCommitIdentityArgs(this.commitIdentity(ownerLogin)),
                     'merge', '--no-ff', '--no-edit', branch,
                 ], neutral);
             } catch (error) {
@@ -802,16 +808,22 @@ export class QaapConversationWorktreeService {
         }
     }
 
-    protected async commitWorktree(worktreePath: string, message: string): Promise<void> {
+    /** Commits the worktree's changes on its own branch; the branch later lands on the user's branch with its author. */
+    protected async commitWorktree(worktreePath: string, message: string, ownerLogin?: string): Promise<void> {
         const status = await this.git(worktreePath, ['status', '--porcelain']);
         if (!status.trim()) {
             return;
         }
         await this.mutatingGit(worktreePath, ['add', '-A']);
         await this.mutatingGit(worktreePath, [
-            '-c', 'user.email=qaap@local', '-c', 'user.name=qaap',
+            ...qaapGitCommitIdentityArgs(this.commitIdentity(ownerLogin)),
             'commit', '--no-verify', '-m', message,
         ]);
+    }
+
+    /** The user's commit author when set, else Qaap's default identity for these commits. */
+    protected commitIdentity(ownerLogin: string | undefined): QaapGitCommitIdentity {
+        return resolveQaapGitCommitIdentity(this.gitPreferences?.get(ownerLogin), { name: 'qaap', email: 'qaap@local' });
     }
 
     protected async removeWorktree(cwd: string, worktreePath: string, neutral = false): Promise<void> {

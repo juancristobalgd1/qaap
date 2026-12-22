@@ -168,12 +168,21 @@ export interface QaapConversationHandoffState {
     /** Cloud only: a move to a desktop was requested from the phone and waits for it (read-only meanwhile). */
     readonly pendingDevice?: QaapHandoffPendingDevice;
     /** Cloud only: the desktop did not take the conversation in time (the phone shows it once). */
-    readonly deviceFailure?: { readonly at: number; readonly deviceId: string; readonly reason: 'timeout' | 'error' };
+    /** `declined`: the computer answered that it does not accept remote tasks (its switch is off). */
+    readonly deviceFailure?: { readonly at: number; readonly deviceId: string; readonly reason: 'timeout' | 'error' | 'declined' };
     /**
      * Desktop only: the conversation was pulled from the cloud but the cloud has not confirmed it yet. It is read-only until
      * it does (a late or failed acknowledgement must never leave it writable on both sides).
      */
-    readonly arriving?: { readonly requestId: string; readonly since: number };
+    readonly arriving?: {
+        readonly requestId: string;
+        readonly since: number;
+        /**
+         * The arrival starts a new task: its first message stays in the copy, marked here, until the turn is really posted
+         * (then it is taken off and posted once). A restart finds the marker and starts the turn, or shows the message.
+         */
+        readonly firstTurn?: { readonly messageId: string };
+    };
     /** Desktop only: when this conversation arrived from the cloud at the user's request (a toast says so once). */
     readonly movedHereAt?: number;
     /** Cloud only: the conversation moved to this desktop from the phone. */
@@ -197,6 +206,11 @@ export interface QaapHandoffPendingDevice {
     readonly rootConversationId: string;
     /** The desktop said it is still working on the request: the 2 minute window counts from here. */
     readonly claimedAt?: number;
+    /**
+     * "Run in <computer>" for a new task: the conversation's only message is its first turn, which the desktop runs with
+     * that message (instead of the continuation message). An older desktop ignores it and simply continues.
+     */
+    readonly firstTurn?: boolean;
 }
 
 /** Why and when an automatic handoff happened. */
@@ -213,6 +227,14 @@ export interface QaapHandoffAutoMarker {
 /** A cloud copy that is only a mirror of a conversation still owned by the desktop (never writable or listed on the cloud). */
 export function isQaapHandoffMirror(handoff: Pick<QaapConversationHandoffState, 'state' | 'mirrorAt'> | undefined): boolean {
     return handoff?.state === 'local' && typeof handoff.mirrorAt === 'number';
+}
+
+/**
+ * A mirror the phone must not see. A mirror of a task that was moved to the computer from the phone (`movedToDevice`) is
+ * still shown: the phone keeps the task it started there.
+ */
+export function isQaapHandoffHiddenMirror(handoff: Pick<QaapConversationHandoffState, 'state' | 'mirrorAt' | 'movedToDevice'> | undefined): boolean {
+    return isQaapHandoffMirror(handoff) && !handoff?.movedToDevice;
 }
 
 /** Heartbeat TTL bounds (`armed` heartbeats), clamped on the cloud. */
@@ -407,7 +429,20 @@ export interface QaapHandoffLease {
 /** Body of `POST …/:id/send-to-device`. */
 export interface QaapHandoffSendToDeviceRequest {
     readonly deviceId: string;
+    /** A new task started on the computer: its first message, appended to the (empty) conversation without starting a turn. */
+    readonly start?: { readonly message: string };
 }
+
+/**
+ * Largest JSON body of the send-to-device request (control plane and tenant), in UTF-8 bytes. The backends' global JSON
+ * parser stops at 100 KB, so the limit stays under it. It bounds the first message of a task started on a computer
+ * (`start.message` of {@link QaapHandoffSendToDeviceRequest}), which carries the composed outbound text, context included:
+ * the phone checks it before anything is created, and the tenant checks it again.
+ */
+export const QAAP_HANDOFF_SEND_TO_DEVICE_MAX_BODY_BYTES = 90_000;
+/** UTF-8 bytes of the JSON body a send-to-device request carries for this device and first message. */
+export const qaapHandoffSendToDeviceBodyBytes = (deviceId: string, message: string): number =>
+    new TextEncoder().encode(JSON.stringify({ deviceId, start: { message } })).length;
 
 /** One conversation the desktop has to take; the cloud lists them on its long poll. */
 export interface QaapHandoffDeviceRequest {
@@ -418,6 +453,8 @@ export interface QaapHandoffDeviceRequest {
     readonly kind: QaapHandoffPendingDevice['kind'];
     readonly continuation: boolean;
     readonly requestedAt: number;
+    /** The desktop runs the conversation's own first message (see {@link QaapHandoffPendingDevice.firstTurn}). */
+    readonly firstTurn?: boolean;
 }
 
 export interface QaapHandoffDeviceRequestsResponse {
@@ -584,6 +621,11 @@ export const QAAP_LOCAL_AUTO_HANDOFF_SETTINGS_PATH = `${QAAP_LOCAL_HANDOFF_API_P
 /** The desktop's opt-in for moving running tasks to the cloud when the computer sleeps. */
 export interface QaapAutoHandoffSettings {
     readonly enabled: boolean;
+    /**
+     * Whether this computer takes tasks the user starts on another device ("Accept tasks from my other devices", default on).
+     * Optional so an older desktop's answer still reads; absent means on.
+     */
+    readonly acceptRemoteTasks?: boolean;
 }
 
 /** `POST` `{ start?: { message } }` → {@link QaapLocalHandoffResult}. */

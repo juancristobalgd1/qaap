@@ -464,7 +464,7 @@ export async function openWorkHubPreferencesSheetExtracted(ctx: MobileOneColumnS
             ctx.mcpFrontendService,
             ctx.cloudLinkService,
             () => ctx.projectsService.loadProjects(),
-            ctx.cloudHandoff ? { get: () => ctx.cloudHandoff!.getAutoSettings(), set: enabled => ctx.cloudHandoff!.setAutoSettings(enabled) } : undefined,
+            ctx.cloudHandoff ? { get: () => ctx.cloudHandoff!.getAutoSettings(), set: enabled => ctx.cloudHandoff!.setAutoSettings(enabled), setAcceptRemoteTasks: accept => ctx.cloudHandoff!.setAcceptRemoteTasks(accept) } : undefined,
             (): MobileWorkHubProjectsSource | undefined => ctx.projectsPanel
                 ? new MobileWorkHubPanelProjectsSource(() => ctx.projectsPanel, environment.electron.is())
                 : undefined,

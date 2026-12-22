@@ -179,12 +179,14 @@ class FakeTransport {
 
 class FakeSettings {
     enabled = true;
-    get(): { enabled: boolean } {
-        return { enabled: this.enabled };
+    acceptRemoteTasks = true;
+    get(): { enabled: boolean; acceptRemoteTasks: boolean } {
+        return { enabled: this.enabled, acceptRemoteTasks: this.acceptRemoteTasks };
     }
-    set(settings: { enabled: boolean }): { enabled: boolean } {
-        this.enabled = settings.enabled;
-        return { enabled: this.enabled };
+    set(settings: { enabled?: boolean; acceptRemoteTasks?: boolean }): { enabled: boolean; acceptRemoteTasks: boolean } {
+        this.enabled = settings.enabled ?? this.enabled;
+        this.acceptRemoteTasks = settings.acceptRemoteTasks ?? this.acceptRemoteTasks;
+        return { enabled: this.enabled, acceptRemoteTasks: this.acceptRemoteTasks };
     }
 }
 
@@ -427,7 +429,7 @@ describe('QaapAutoCloudHandoffService (desktop side of the automatic handoff)', 
             expect(settings.enabled).to.equal(false);
             expect(client.heartbeats.at(-1)!.request).to.deep.equal({ epoch: 0, armed: false });
             expect(service['armed'].size).to.equal(0);
-            expect(service.getSettings()).to.deep.equal({ enabled: false });
+            expect(service.getSettings()).to.deep.equal({ enabled: false, acceptRemoteTasks: true });
         });
 
         it('stops its own turn before the cloud can take the lease (no heartbeat OK for ttl - 15 s)', async () => {

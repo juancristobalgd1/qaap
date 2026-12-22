@@ -308,6 +308,92 @@ describe('Move to a device: the cloud side (families, pull, acknowledgement, tim
             await service.sendToDevice(ALICE, 'root', { deviceId: DEVICE });
             await expectCode(service.sendToDevice(ALICE, 'root', { deviceId: DEVICE }), 'family_ineligible');
         });
+
+        describe('a first message for a new task on the computer (start)', () => {
+            function expectUntouched(id: string, messagesBefore: readonly string[]): void {
+                expect(store.get(id)!.messages.map(message => message.content), id).to.deep.equal(messagesBefore);
+                expect(store.get(id)!.handoff, id).to.equal(undefined);
+                expect(store.posted).to.deep.equal([]);
+            }
+
+            it('is appended as a user message, starts no turn here, and the request says it is the first turn', async () => {
+                bornInCloud('root', { messages: [] });
+                const result = await service.sendToDevice(ALICE, 'root', { deviceId: DEVICE, start: { message: '  Build the login page  ' } });
+                const conv = store.get('root')!;
+                expect(conv.messages.map(message => [message.role, message.content])).to.deep.equal([['user', 'Build the login page']]);
+                // The desktop runs the turn: nothing is posted or started on the cloud.
+                expect(store.posted).to.deep.equal([]);
+                expect(store.cancelled).to.deep.equal([]);
+                expect(result.requests).to.have.length(1);
+                expect(result.requests[0]).to.include({ conversationId: 'root', firstTurn: true, continuation: true });
+                expect(conv.handoff!.pendingDevice).to.include({ deviceId: DEVICE, firstTurn: true });
+            });
+
+            it('is refused as a bad request, changing nothing, when the conversation already has messages', async () => {
+                bornInCloud('root');
+                const before = store.get('root')!.messages.map(message => message.content);
+                await expectCode(service.sendToDevice(ALICE, 'root', { deviceId: DEVICE, start: { message: 'hello' } }), 'bad_request');
+                expectUntouched('root', before);
+            });
+
+            it('is refused as a bad request, changing nothing, when the family has more than one member', async () => {
+                bornInCloud('root', { messages: [] });
+                bornInCloud('child-a', { parentConversationId: 'root', messages: [], createdAt: 2 });
+                await expectCode(service.sendToDevice(ALICE, 'root', { deviceId: DEVICE, start: { message: 'hello' } }), 'bad_request');
+                expectUntouched('root', []);
+                expect(store.get('child-a')!.messages).to.deep.equal([]);
+                expect(store.get('child-a')!.handoff).to.equal(undefined);
+            });
+
+            it('is refused as a bad request, changing nothing, when the message is empty or only spaces', async () => {
+                bornInCloud('root', { messages: [] });
+                for (const message of ['', '   ']) {
+                    await expectCode(service.sendToDevice(ALICE, 'root', { deviceId: DEVICE, start: { message } }), 'bad_request');
+                    expectUntouched('root', []);
+                }
+            });
+
+            it('is refused as a bad request, changing nothing, when its UTF-8 request body is over the protocol maximum', async () => {
+                bornInCloud('root', { messages: [] });
+                // 31,000 CJK characters are 93,000 bytes of JSON: under the old character count, over the byte limit.
+                const message = '中'.repeat(31_000);
+                await expectCode(service.sendToDevice(ALICE, 'root', { deviceId: DEVICE, start: { message } }), 'bad_request');
+                expectUntouched('root', []);
+            });
+
+            it('accepts a multi-byte message whose request body is within the protocol maximum', async () => {
+                bornInCloud('root', { messages: [] });
+                // 29,000 CJK characters are 87,000 bytes; with the device id the body stays under 90,000 bytes.
+                const result = await service.sendToDevice(ALICE, 'root', { deviceId: DEVICE, start: { message: '中'.repeat(29_000) } });
+                expect(result.requests.length).to.be.greaterThan(0);
+            });
+
+            it('without a start, the requests carry no first-turn flag at all', async () => {
+                bornInCloud('root', { messages: [] });
+                const result = await service.sendToDevice(ALICE, 'root', { deviceId: DEVICE });
+                expect(result.requests[0]).to.not.have.property('firstTurn');
+                expect(store.get('root')!.handoff!.pendingDevice).to.not.have.property('firstTurn');
+            });
+
+            it('removes the appended message again when a later step throws', async () => {
+                bornInCloud('root', { messages: [] });
+                // setHandoff runs after the message is appended, for each member: failing it simulates a later step.
+                const internals = service as unknown as { setHandoff: () => never };
+                const original = internals.setHandoff;
+                internals.setHandoff = () => {
+                    throw new Error('the store refused the write');
+                };
+                try {
+                    await service.sendToDevice(ALICE, 'root', { deviceId: DEVICE, start: { message: 'Build it' } })
+                        .then(() => expect.fail('expected a failure'), (error: Error) => expect(error.message).to.equal('the store refused the write'));
+                } finally {
+                    internals.setHandoff = original;
+                }
+                expect(store.get('root')!.messages).to.deep.equal([]);
+                expect(store.get('root')!.handoff).to.equal(undefined);
+                expect(store.posted).to.deep.equal([]);
+            });
+        });
     });
 
     describe('pull of a conversation born in the cloud', () => {

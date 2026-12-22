@@ -110,13 +110,19 @@ export class QaapLocalHandoffEndpoint implements BackendApplicationContribution 
             res.json(this.autoHandoff.getSettings());
             return;
         }
-        const enabled = (req.body as { enabled?: unknown } | undefined)?.enabled;
-        if (!req.is('application/json') || typeof enabled !== 'boolean') {
+        // Either switch, or both: { "enabled"?: boolean, "acceptRemoteTasks"?: boolean }.
+        const body = (req.body as { enabled?: unknown; acceptRemoteTasks?: unknown } | undefined) ?? {};
+        const enabled = typeof body.enabled === 'boolean' ? body.enabled : undefined;
+        const acceptRemoteTasks = typeof body.acceptRemoteTasks === 'boolean' ? body.acceptRemoteTasks : undefined;
+        if (!req.is('application/json') || (enabled === undefined && acceptRemoteTasks === undefined)) {
             res.status(400).json({ error: 'bad_request', message: nls.localize('theia/qaap/handoff/autoSettingsBody', 'Send { "enabled": true | false } as JSON.') });
             return;
         }
         try {
-            res.json(await this.autoHandoff.setSettings({ enabled }));
+            res.json(await this.autoHandoff.setSettings({
+                ...(enabled !== undefined ? { enabled } : {}),
+                ...(acceptRemoteTasks !== undefined ? { acceptRemoteTasks } : {}),
+            }));
         } catch (error) {
             console.warn('[qaap-auto-handoff] could not save the settings', error instanceof Error ? error.message : String(error));
             res.status(500).json({ error: 'snapshot_failed', message: nls.localize('theia/qaap/handoff/failed', 'The transfer failed. Try again.') });

@@ -11,6 +11,7 @@ const disableImportJSDOM = enableJSDOM();
 
 import { expect } from 'chai';
 import { CommandRegistry } from '@theia/core/lib/common/command';
+import type { QaapAppearanceMode } from '@theia/qaap-shared-core/lib/common/qaap-appearance-mode';
 import {
     buildQaapAccountMenuEntries,
     createQaapViewModeSwitch,
@@ -18,10 +19,26 @@ import {
     openQaapAccountMenu,
     QAAP_WORK_HUB_OVERVIEW_COMMAND,
     QAAP_MOBILE_OPEN_DESKTOP_IDE_COMMAND,
+    type QaapAccountMenuAppearanceOptions,
 } from './qaap-workbench-account-menu';
-import { QAAP_WORK_HUB_GETTING_STARTED } from '@theia/qaap-shared-core/lib/common/mobile-work-hub-catalog';
 
 disableImportJSDOM();
+
+/** Stand-in for QaapAppearanceModeService: records every pick the menu makes. */
+function fakeAppearance(initial: QaapAppearanceMode): { options: QaapAccountMenuAppearanceOptions; picks: QaapAppearanceMode[] } {
+    let mode = initial;
+    const picks: QaapAppearanceMode[] = [];
+    return {
+        picks,
+        options: {
+            getMode: () => mode,
+            setMode: (next: QaapAppearanceMode) => {
+                mode = next;
+                picks.push(next);
+            },
+        },
+    };
+}
 
 describe('buildQaapAccountMenuEntries', () => {
     describe('signed-in menu', () => {
@@ -177,6 +194,56 @@ describe('buildQaapAccountMenuEntries', () => {
     });
 });
 
+describe('account menu theme row entries', () => {
+
+    /** Kinds in menu order: action labels, `separator`, and `appearance` for the theme row. */
+    const layout = (entries: ReturnType<typeof buildQaapAccountMenuEntries>): string[] =>
+        entries.map(entry => entry.kind === 'action' ? entry.label ?? '' : entry.kind);
+
+    it('sits after Settings and before the separator and Sign Out on the Work Hub menu', () => {
+        const { options } = fakeAppearance('system');
+        const hub = buildQaapAccountMenuEntries(true, {
+            workHub: true,
+            openSettings: () => undefined,
+            appearance: options,
+        });
+        expect(layout(hub)).to.deep.equal([
+            'Command Palette…',
+            'separator',
+            'Settings',
+            'appearance',
+            'separator',
+            'Sign Out',
+        ]);
+    });
+
+    it('sits after Settings on the IDE menu', () => {
+        const { options } = fakeAppearance('dark');
+        const ide = buildQaapAccountMenuEntries(true, { appearance: options });
+        const settings = ide.findIndex(entry => entry.kind === 'action' && entry.label === 'Settings');
+        expect(ide[settings + 1].kind).to.equal('appearance');
+        expect(ide[settings + 1].appearance).to.equal(options);
+    });
+
+    it('is offered on the signed-out menu after Settings', () => {
+        const { options } = fakeAppearance('light');
+        const signedOut = buildQaapAccountMenuEntries(false, { appearance: options });
+        expect(layout(signedOut)).to.deep.equal([
+            'Sign in with GitHub',
+            'separator',
+            'Settings',
+            'appearance',
+        ]);
+    });
+
+    it('is absent when the host passes no appearance option', () => {
+        const hub = buildQaapAccountMenuEntries(true, { workHub: true, openSettings: () => undefined });
+        const signedOut = buildQaapAccountMenuEntries(false);
+        expect(hub.some(entry => entry.kind === 'appearance')).to.equal(false);
+        expect(signedOut.some(entry => entry.kind === 'appearance')).to.equal(false);
+    });
+});
+
 describe('account menu controls', () => {
 
     let disableJSDOM: (() => void) | undefined;
@@ -221,44 +288,91 @@ describe('account menu controls', () => {
         document.body.innerHTML = '';
     });
 
-    it('does not duplicate the theme selector in the avatar menu', () => {
+    const testCommands = (): CommandRegistry => ({
+        getCommand: (id: string) => ({ id }),
+        isEnabled: () => true,
+        executeCommand: async () => undefined,
+    } as unknown as CommandRegistry);
+
+    it('renders no theme row when no appearance option is passed', () => {
         const anchor = document.createElement('button');
         document.body.append(anchor);
-        const commands = {
-            getCommand: (id: string) => ({ id }),
-            isEnabled: () => true,
-            executeCommand: async () => undefined,
-        } as unknown as CommandRegistry;
 
-        openQaapAccountMenu(anchor, commands, buildQaapAccountMenuEntries(true));
+        openQaapAccountMenu(anchor, testCommands(), buildQaapAccountMenuEntries(true, { workHub: true, openSettings: () => undefined }));
 
         const menu = document.querySelector('.theia-qaap-account-menu');
-        const switchRoot = menu?.querySelector('.theia-qaap-appearance-mode-switch');
         expect(menu).to.not.equal(null);
-        expect(switchRoot).to.equal(null);
-        expect(document.querySelector('.theia-qaap-account-menu')).to.not.equal(null);
+        expect(menu?.querySelector('.theia-qaap-account-menu-theme')).to.equal(null);
+        expect(menu?.querySelector('[role="radiogroup"]')).to.equal(null);
     });
 
-    it('keeps the account menu flat and renders Harnesses without a description', () => {
+    it('renders the theme row as a radio group with the current mode checked and accessible names', () => {
         const anchor = document.createElement('button');
         document.body.append(anchor);
-        const commands = {
-            getCommand: (id: string) => ({ id }),
-            isEnabled: () => true,
-            executeCommand: async () => undefined,
-        } as unknown as CommandRegistry;
+        const { options } = fakeAppearance('dark');
 
-        openQaapAccountMenu(anchor, commands, buildQaapAccountMenuEntries(true), {
-            section: QAAP_WORK_HUB_GETTING_STARTED,
-            onCatalogAction: () => undefined,
-        });
+        openQaapAccountMenu(anchor, testCommands(), buildQaapAccountMenuEntries(true, { appearance: options }));
 
         const menu = document.querySelector('.theia-qaap-account-menu');
-        const configuration = menu?.querySelector('.theia-qaap-account-menu-catalog-card');
+        const group = menu?.querySelector('.theia-qaap-account-menu-theme-switch');
+        expect(group?.getAttribute('role')).to.equal('radiogroup');
+        const radios = [...(group?.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? [])];
+        expect(radios.map(radio => radio.getAttribute('aria-label'))).to.deep.equal(['System', 'Light', 'Dark']);
+        expect(radios.map(radio => radio.title)).to.deep.equal(['System', 'Light', 'Dark']);
+        expect(radios.map(radio => radio.getAttribute('aria-checked'))).to.deep.equal(['false', 'false', 'true']);
+        expect(radios.map(radio => radio.tabIndex)).to.deep.equal([-1, -1, 0]);
+        expect(radios.every(radio => radio.querySelector('svg') !== null)).to.equal(true);
+        expect(menu?.querySelector('.theia-qaap-account-menu-theme-label')?.textContent).to.equal('Theme');
+    });
+
+    it('applies a pick at once and keeps the menu open', () => {
+        const anchor = document.createElement('button');
+        document.body.append(anchor);
+        const { options, picks } = fakeAppearance('system');
+
+        openQaapAccountMenu(anchor, testCommands(), buildQaapAccountMenuEntries(true, { appearance: options }));
+
+        const radios = [...document.querySelectorAll<HTMLButtonElement>('.theia-qaap-account-menu-theme-option')];
+        radios[1].click();
+
+        expect(picks).to.deep.equal(['light']);
+        expect(document.querySelector('.theia-qaap-account-menu')).to.not.equal(null);
+        expect(radios.map(radio => radio.getAttribute('aria-checked'))).to.deep.equal(['false', 'true', 'false']);
+        expect(radios[1].classList.contains('theia-mod-selected')).to.equal(true);
+    });
+
+    it('moves between options with the arrow keys and applies them, while Escape still closes the menu', () => {
+        const anchor = document.createElement('button');
+        document.body.append(anchor);
+        const { options, picks } = fakeAppearance('system');
+
+        openQaapAccountMenu(anchor, testCommands(), buildQaapAccountMenuEntries(true, { appearance: options }));
+
+        const radios = [...document.querySelectorAll<HTMLButtonElement>('.theia-qaap-account-menu-theme-option')];
+        radios[0].focus();
+        radios[0].dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+        expect(picks).to.deep.equal(['light']);
+        expect(document.activeElement).to.equal(radios[1]);
+
+        radios[1].dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+        radios[0].dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+        expect(picks).to.deep.equal(['light', 'system', 'dark']);
+        expect(document.activeElement).to.equal(radios[2]);
+
+        document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        expect(document.querySelector('.theia-qaap-account-menu')).to.equal(null);
+    });
+
+    it('keeps the account menu flat: no separators, no Harnesses catalog card', () => {
+        const anchor = document.createElement('button');
+        document.body.append(anchor);
+
+        openQaapAccountMenu(anchor, testCommands(), buildQaapAccountMenuEntries(true));
+
+        const menu = document.querySelector('.theia-qaap-account-menu');
         expect(menu?.querySelectorAll('.theia-qaap-account-menu-separator')).to.have.lengthOf(0);
-        expect(configuration?.textContent).to.equal('Harnesses');
-        expect(configuration?.querySelector('.codicon-hubot')).to.not.equal(null);
-        expect(configuration?.querySelector('.theia-qaap-account-menu-catalog-card-subtitle')).to.equal(null);
+        expect(menu?.querySelector('.theia-qaap-account-menu-catalog-card')).to.equal(null);
+        expect(menu?.textContent).to.not.include('Harnesses');
     });
 
     it('renders the shared IDE/Agents switch with icons and text labels while preserving accessible names, tooltips and selection', () => {

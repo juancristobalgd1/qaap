@@ -67,6 +67,71 @@ export function createLucideMessageCircleIcon(): SVGSVGElement {
     ]);
 }
 
+/** lucide-square-terminal — Harness settings (a terminal window). */
+export function createLucideSquareTerminalIcon(): SVGSVGElement {
+    const svg = createLucideSvg([
+        'm7 11 2-2-2-2',
+        'M11 13h4',
+    ]);
+    svg.prepend(svgEl('rect', { x: '3', y: '3', width: '18', height: '18', rx: '2' }));
+    return svg;
+}
+
+/**
+ * The Model Context Protocol mark, monochrome: strokes use `currentColor`, no fill. MCP settings entry.
+ * Its own viewBox (180) and stroke width, so it does not go through {@link createLucideSvg}.
+ */
+export function createModelContextProtocolIcon(): SVGSVGElement {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 180 180');
+    svg.setAttribute('width', '16');
+    svg.setAttribute('height', '16');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '11');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('focusable', 'false');
+    svg.setAttribute('aria-hidden', 'true');
+    for (const d of [
+        'M18 84.8528L85.8822 16.9706C95.2548 7.59798 110.451 7.59798 119.823 16.9706C129.196 26.3431 129.196 41.5391 119.823 50.9117L68.5581 102.177',
+        'M69.2652 101.47L119.823 50.9117C129.196 41.5391 144.392 41.5391 153.765 50.9117L154.118 51.2652C163.491 60.6378 163.491 75.8338 154.118 85.2063L92.7248 146.6C89.6006 149.724 89.6006 154.789 92.7248 157.913L105.331 170.52',
+        'M102.853 33.9411L52.6482 84.1457C43.2756 93.5183 43.2756 108.714 52.6482 118.087C62.0208 127.459 77.2167 127.459 86.5893 118.087L136.794 67.8822',
+    ]) {
+        svg.append(svgEl('path', { d }));
+    }
+    return svg;
+}
+
+/** lucide-monitor — follow the system color mode (appearance switch). */
+export function createLucideMonitorIcon(): SVGSVGElement {
+    return createLucideSvg([
+        'M3 4h18a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z',
+        'M8 21h8',
+        'M12 17v4',
+    ]);
+}
+
+/** lucide-sun — light color mode (appearance switch). */
+export function createLucideSunIcon(): SVGSVGElement {
+    return appendLucideCircles(createLucideSvg([
+        'M12 2v2',
+        'M12 20v2',
+        'm4.93 4.93 1.41 1.41',
+        'm17.66 17.66 1.41 1.41',
+        'M2 12h2',
+        'M20 12h2',
+        'm6.34 17.66-1.41 1.41',
+        'm19.07 4.93-1.41 1.41',
+    ]), [[12, 12, 4]]);
+}
+
+/** lucide-moon — dark color mode (appearance switch). */
+export function createLucideMoonIcon(): SVGSVGElement {
+    return createLucideSvg([
+        'M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z',
+    ]);
+}
+
 /** lucide-command — commands (the ⌘ key). */
 export function createLucideCommandIcon(): SVGSVGElement {
     return createLucideSvg([
@@ -124,16 +189,6 @@ export function createLucideListIcon(): SVGSVGElement {
         'M8 12h13',
         'M8 18h13',
         'M8 6h13',
-    ]);
-}
-
-/** lucide-arrow-up-down — sort / reorder indicator. */
-export function createLucideSortIcon(): SVGSVGElement {
-    return createLucideSvg([
-        'm21 16-4 4-4-4',
-        'M17 20V4',
-        'm3 8 4-4 4 4',
-        'M7 4v16',
     ]);
 }
 

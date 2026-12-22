@@ -39,7 +39,10 @@ import {
 } from './qaap-mobile-mcp-attach-menu';
 import { resolveComposerProjectFileAttachment } from '../common/qaap-mobile-composer-project-file-attach';
 import { QAAP_EDITOR_CONTEXT_VARIABLE_NAME } from '../common/qaap-composer-editor-context-bridge-core';
-import { wireStickyComposerPopoverPosition } from '@theia/qaap-transcript/lib/browser/qaap-sticky-composer-popover';
+import {
+    positionStickyComposerPopover,
+    wireStickyComposerPopoverPosition,
+} from '@theia/qaap-transcript/lib/browser/qaap-sticky-composer-popover';
 import { getComposerImprovePromptAction } from './qaap-composer-improve-prompt-action';
 import {
     getQaapPluginsMarketplaceEntry,
@@ -764,6 +767,12 @@ function showContextAttachMenu(
             }
         };
         let stopPositioning = (): void => undefined;
+        // The "+" button presses down as the menu opens: its rect is still moving then. Place again as it settles.
+        const onAnchorTransitionEnd = (): void => {
+            if (menu.isConnected) {
+                positionStickyComposerPopover(menu, anchor, 'start', 200);
+            }
+        };
 
         const dismiss = (): void => {
             disposed = true;
@@ -775,6 +784,7 @@ function showContextAttachMenu(
             document.removeEventListener('keydown', onKeyDown, true);
             detachImprove();
             stopPositioning();
+            anchor.removeEventListener('transitionend', onAnchorTransitionEnd);
             menu.remove();
             if (activeMenu === menu) {
                 activeMenu = undefined;
@@ -791,10 +801,13 @@ function showContextAttachMenu(
 
         activeDismiss = dismiss;
         renderMainView();
+        // Opens above the "+" button row through the placement shared with the model picker.
+        menu.dataset.placement = 'above-start';
         stopPositioning = wireStickyComposerPopoverPosition(menu, anchor, {
             minimumWidth: 200,
             onAnchorUnavailable: () => finish(undefined),
         });
+        anchor.addEventListener('transitionend', onAnchorTransitionEnd);
         document.addEventListener('pointerdown', onPointerDown, true);
         document.addEventListener('keydown', onKeyDown, true);
     });

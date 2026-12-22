@@ -7,14 +7,16 @@ import { matchesMobileNarrowViewport } from '@theia/core/lib/browser/shell/mobil
 import {
     positionStickyComposerPopover,
     resolveLiveStickyComposerAnchor,
+    resolveStickyComposerButtonRow,
 } from '@theia/qaap-transcript/lib/browser/qaap-sticky-composer-popover';
 import { pickerPopoverHeight } from './qaap-composer-model-picker';
 
 /**
  * The one placement for the picker, used on open, on every repaint (rail, search, effort), on resize and on every
- * visual viewport change (keyboard): the height is set first, then the popover is placed with its bottom edge 8px
- * over the pill (over the composer box on mobile, with its width) and its left edge on the pill, clamped 16px inside
- * the viewport. The list scrolls inside the fixed height.
+ * visual viewport change (keyboard). The picker opens exactly where the "+" menu opens: above the composer button
+ * row with the same gap, left edge on the same left edge, 8px inside the viewport (shared through
+ * `resolveStickyComposerRowAbovePlacement`). On mobile it takes the composer box width from that left edge. The
+ * height is set first; the list scrolls inside the fixed height.
  *
  * The anchor is looked up again every time: a composer that was re-rendered since the tap leaves the original pill
  * detached (empty rect), and the visible pill takes over. With no visible pill nothing is placed, so the popover
@@ -36,13 +38,12 @@ export function placePickerAbove(popover: HTMLElement, anchor: HTMLElement | und
     } else {
         delete popover.dataset.placementBox;
     }
-    const box = mobile ? live.closest('.theia-mobile-projects-sticky-composer-card, .theia-mobile-projects-sticky-composer-column') : undefined;
-    const boxRect = box?.getBoundingClientRect();
-    const referenceTop = boxRect && boxRect.height > 0 ? boxRect.top : live.getBoundingClientRect().top;
-    // Space above the pill is measured inside the visual viewport: with the keyboard up it is the visible part only.
+    const row = resolveStickyComposerButtonRow(live);
+    const rowTop = row.getBoundingClientRect().top;
+    // Space above the row is measured inside the visual viewport: with the keyboard up it is the visible part only.
     const viewport = window.visualViewport;
     const viewportTop = viewport?.offsetTop ?? 0;
     const viewportHeight = viewport?.height ?? window.innerHeight;
-    popover.style.height = `${pickerPopoverHeight(referenceTop - viewportTop, viewportHeight)}px`;
-    positionStickyComposerPopover(popover, live, 'start', Math.min(560, window.innerWidth - 32));
+    popover.style.height = `${pickerPopoverHeight(rowTop - viewportTop, viewportHeight)}px`;
+    positionStickyComposerPopover(popover, row, 'start', Math.min(560, window.innerWidth - 32));
 }

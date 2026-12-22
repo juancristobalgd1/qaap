@@ -318,6 +318,132 @@ describe('MobileProjectsBackgroundTaskUi', () => {
         });
     });
 
+    describe('new task on a linked computer ("Run in <computer>", web)', () => {
+        async function createForDevice(options: { readonly startFails?: string; readonly draft?: string; readonly extra?: Record<string, unknown> }): Promise<{
+            result?: unknown; error?: Error; requests: Array<{ url: string; method: string; body?: Record<string, unknown> }>; starts: unknown[]; rollbacks: number;
+        }> {
+            const ui = withAgentSnapshot({ agents: [], agentConfigured: false, qaiqInstalled: false, qaiqModels: [] });
+            const starts: unknown[] = [];
+            let rollbacks = 0;
+            const host = (ui as unknown as { host: Record<string, unknown> }).host;
+            host.cloudHandoff = {
+                startOnDevice: async (conversationId: string, deviceId: string, message: string) => {
+                    starts.push({ conversationId, deviceId, message });
+                    if (options.startFails) {
+                        throw new Error(options.startFails);
+                    }
+                },
+            };
+            host.rollbackTranscriptOptimisticSubmit = () => { rollbacks++; };
+            const requests: Array<{ url: string; method: string; body?: Record<string, unknown> }> = [];
+            const conversation = { id: 'conv-1', cwd: '/repo', status: 'idle', messages: [], createdAt: 1, updatedAt: 1, title: 'fix it', agentId: '@shell' };
+            const originalFetch = globalThis.fetch;
+            globalThis.fetch = (async (input: unknown, init?: { method?: string; body?: unknown }) => {
+                const method = init?.method ?? 'GET';
+                requests.push({ url: String(input), method, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
+                return { ok: true, status: method === 'POST' ? 201 : 200, json: async () => conversation };
+            }) as unknown as typeof globalThis.fetch;
+            try {
+                const result = await ui.createWithDirtyWorkspaceDecision({ id: 'p', name: 'repo' } as MobileProjectEntry, '/repo', options.draft ?? 'fix it',
+                    { selectedAgentId: '@shell', runOnDeviceId: 'device-aaaa-1111', ...options.extra });
+                return { result, requests, starts, rollbacks };
+            } catch (error) {
+                return { error: error as Error, requests, starts, rollbacks };
+            } finally {
+                globalThis.fetch = originalFetch;
+            }
+        }
+
+        it('creates the conversation here without a message, in a worktree, then starts its first message on the computer', async () => {
+            const { result, requests, starts } = await createForDevice({});
+            const create = requests.find(request => request.method === 'POST')!;
+            expect(create.body).to.not.have.property('message');
+            expect(create.body).to.include({ isolation: 'worktree' });
+            expect(starts).to.deep.equal([{ conversationId: 'conv-1', deviceId: 'device-aaaa-1111', message: 'fix it' }]);
+            expect(requests.some(request => request.method === 'DELETE')).to.equal(false);
+            expect(result).to.not.equal(undefined);
+        });
+
+        it('when the computer refuses, removes the empty conversation, shows the reason and keeps the draft (no result)', async () => {
+            const { result, error, requests, rollbacks } = await createForDevice({ startFails: 'MacBook does not accept remote tasks' });
+            expect(result).to.equal(undefined);
+            expect(error?.message).to.equal('MacBook does not accept remote tasks');
+            expect(requests.some(request => request.method === 'DELETE' && request.url.includes('conv-1'))).to.equal(true);
+            expect(rollbacks).to.equal(0);
+        });
+
+        it('a device start that fails shows the reason in the hub snackbar, not the global message service, returns undefined and deletes the empty conversation', async () => {
+            const project = { id: 'p-device', name: 'app', github: { owner: 'o', repo: 'app' } } as unknown as MobileProjectEntry;
+            const globalErrors: string[] = [];
+            const ui = new MobileProjectsBackgroundTaskUi({
+                projects: [],
+                preparedCwdByProjectId: new Map(),
+                justAddedTaskId: undefined,
+                agentsHubShellActive: false,
+                projectsService: { getProjectCwd: () => '/repo/app' } as never,
+                delegate: {},
+                transcriptSheetUi: { openTranscriptSheet: async () => undefined } as never,
+                transcriptLiveUi: {} as never,
+                shouldUseAgentsHubLanding: () => false,
+                renderSubtitle: () => undefined,
+                renderList: () => undefined,
+                seedTranscriptOptimisticSubmit: () => undefined,
+                syncWorkHubProjectSkillRoots: () => undefined,
+                messageService: { error: (message: string) => { globalErrors.push(message); } } as never,
+            });
+            ui['confirmPaidSend'] = async (): Promise<boolean> => true;
+            ui['ensureInlineComposerCwd'] = async (): Promise<string | undefined> => '/repo/app';
+            ui.loadBackendAgentSnapshot = async () => ({
+                agents: [{ id: 'opencode', label: 'OpenCode', available: true }],
+                defaultAgent: 'opencode',
+                agentConfigured: true,
+                qaiqInstalled: false,
+                qaiqModels: [],
+            });
+            (ui as unknown as { host: Record<string, unknown> }).host.cloudHandoff = {
+                startOnDevice: async () => { throw new Error('That computer is not online right now.'); },
+            };
+            const requests: string[] = [];
+            const originalFetch = globalThis.fetch;
+            globalThis.fetch = (async (input: unknown, init?: { method?: string }) => {
+                const method = init?.method ?? 'GET';
+                const url = String(input);
+                requests.push(`${method} ${url}`);
+                if (method === 'POST' && url.endsWith('/qaap/api/agent-conversations')) {
+                    const conversation = { id: 'conv-dev', cwd: '/repo/app', agentId: 'opencode', status: 'idle', messages: [], createdAt: 1, updatedAt: 1 };
+                    return { ok: true, status: 201, json: async () => conversation };
+                }
+                return { ok: true, status: url.includes('client-errors') ? 204 : 200, json: async () => ({}) };
+            }) as unknown as typeof globalThis.fetch;
+            document.querySelectorAll('.theia-mobile-snackbar-message').forEach(node => node.remove());
+            let result: unknown;
+            try {
+                result = await ui.submitBackgroundAgentTask(project, 'fix it', { openConversation: false, selectedAgentId: 'opencode', runOnDeviceId: 'device-aaaa-1111' });
+            } finally {
+                globalThis.fetch = originalFetch;
+            }
+            expect(result).to.equal(undefined);
+            expect(globalErrors).to.deep.equal([]);
+            expect(requests.some(request => request.startsWith('DELETE') && request.includes('conv-dev'))).to.equal(true);
+            const shown = [...document.querySelectorAll('.theia-mobile-snackbar-message')].map(node => node.textContent ?? '');
+            expect(shown).to.include('That computer is not online right now.');
+        });
+
+        it('refuses a message whose UTF-8 request body is over the protocol maximum before anything is created', async () => {
+            // 31,000 CJK characters are 93,000 bytes: fewer characters than the old limit, but over the byte limit.
+            const { error, requests, starts } = await createForDevice({ draft: '中'.repeat(31_000) });
+            expect(error?.message).to.contain('too long to start on your computer');
+            expect(requests).to.deep.equal([]);
+            expect(starts).to.deep.equal([]);
+        });
+
+        it('refuses "Until done" on a computer, clearly and before anything is created', async () => {
+            const { error, requests } = await createForDevice({ extra: { untilDone: true } });
+            expect(error?.message).to.contain('"Until done" cannot run on another computer');
+            expect(requests).to.deep.equal([]);
+        });
+    });
+
     it('passes the requested isolation through and leaves the default to the server', async () => {
         expect((await createSession('worktree', 'qaap/worktree/a')).body.isolation).to.equal('worktree');
         expect((await createSession('auto', undefined)).body.isolation).to.equal('auto');

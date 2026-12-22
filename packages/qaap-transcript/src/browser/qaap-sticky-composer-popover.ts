@@ -120,6 +120,45 @@ export function resolveLiveStickyComposerAnchor(anchor: HTMLElement | undefined,
         ?? pills.sort((left, right) => right.getBoundingClientRect().top - left.getBoundingClientRect().top)[0];
 }
 
+/**
+ * The composer button row an above-start popover opens over: for the harness and model pill, the "+" button of the
+ * same composer box when it is on screen; any other anchor is its own row. Pure lookup, no placement.
+ */
+export function resolveStickyComposerButtonRow(anchor: HTMLElement): HTMLElement {
+    if (!anchor.classList.contains(STICKY_COMPOSER_AGENT_PILL_CLASS)) {
+        return anchor;
+    }
+    const attach = anchor.closest(STICKY_COMPOSER_BOX_SELECTOR)?.querySelector<HTMLElement>('.theia-mobile-projects-sticky-composer-attach');
+    return attach && hasStickyComposerAnchorBox(attach) ? attach : anchor;
+}
+
+/** Gap between a popover that opens above a composer button row and the row's top edge. */
+export const STICKY_COMPOSER_ROW_GAP = 6;
+
+/** Gap of a popover over a pill with no "+" button beside it (side chat, automations). */
+export const STICKY_COMPOSER_PILL_GAP = 8;
+
+/** Viewport margin of a popover that opens above a composer button row. */
+export const STICKY_COMPOSER_ROW_MARGIN = 8;
+
+/**
+ * Where a popover opening above a composer button row goes: its bottom edge `STICKY_COMPOSER_ROW_GAP` above the row,
+ * its left edge on the row's left edge, both kept `STICKY_COMPOSER_ROW_MARGIN` inside the viewport. The "+" menu and
+ * the model picker both place through this, so they share one top and one left edge. Pure: only rects go in.
+ */
+export function resolveStickyComposerRowAbovePlacement(
+    rowRect: { readonly top: number; readonly left: number },
+    popoverWidth: number,
+    popoverHeight: number,
+    viewport: StickyComposerViewportBounds,
+    gap: number = STICKY_COMPOSER_ROW_GAP,
+): { readonly top: number; readonly left: number } {
+    const margin = STICKY_COMPOSER_ROW_MARGIN;
+    const top = Math.max(viewport.top + margin, rowRect.top - gap - popoverHeight);
+    const left = Math.max(viewport.left + margin, Math.min(rowRect.left, viewport.right - popoverWidth - margin));
+    return { top, left };
+}
+
 export function positionStickyComposerPopover(
     popover: HTMLElement,
     anchor: HTMLElement,
@@ -134,29 +173,34 @@ export function positionStickyComposerPopover(
     const popoverWidth = Math.max(popover.offsetWidth, minimumWidth);
     const popoverHeight = popover.offsetHeight;
     if (popover.dataset.placement === 'above-start') {
+        // Every caller of an above-start popover (the picker's own placement and the sheet's scheduled repositioning)
+        // lands on the "+" button row, so the picker and the "+" menu share one anchor whichever pill was measured.
+        const row = resolveStickyComposerButtonRow(anchor);
+        const rowRect = row.getBoundingClientRect();
         // An anchor that left the page (or has no box yet) reports an empty rect at 0,0: placing against it pins the
         // popover to the top-left corner. Keep the last placement until a live anchor is measured again.
-        if (!hasStickyComposerAnchorBox(anchor)) {
+        if (!hasStickyComposerAnchorBox(row)) {
             return;
         }
-        // Opens upward with its left edge on the anchor's left edge, kept 16px inside the viewport.
-        const edge = 16;
-        // On mobile the picker takes the composer's own box: its width, opening over the box rather than the pill.
+        // On mobile the picker takes the composer's box width, from the row's left edge to the box's right edge,
+        // so it covers the text area without moving its left edge off the row.
         const composerBox = popover.dataset.placementBox === 'composer'
-            ? anchor.closest(STICKY_COMPOSER_BOX_SELECTOR)?.getBoundingClientRect()
+            ? row.closest(STICKY_COMPOSER_BOX_SELECTOR)?.getBoundingClientRect()
             : undefined;
         const box = composerBox && composerBox.width > 0 ? composerBox : undefined;
-        const width = box ? Math.min(box.width, viewport.right - viewport.left - 2 * edge) : popoverWidth;
+        const width = box
+            ? Math.min(box.right - rowRect.left, viewport.right - viewport.left - 2 * STICKY_COMPOSER_ROW_MARGIN)
+            : popoverWidth;
         if (box) {
             popover.style.setProperty('--qaap-popover-box-width', `${width}px`);
         } else {
             popover.style.removeProperty('--qaap-popover-box-width');
         }
-        // Bottom edge 8px above the box (or the pill); the height follows the content, the list scrolls past the cap.
-        const aboveTop = (box ? box.top : anchorRect.top) - 8 - popoverHeight;
-        popover.style.top = `${Math.max(viewport.top + edge, aboveTop)}px`;
-        const maxLeft = viewport.right - width - edge;
-        popover.style.left = `${Math.max(viewport.left + edge, Math.min(box ? box.left : anchorRect.left, maxLeft))}px`;
+        // offsetHeight (layout, not the open animation's transform) as every other placement here.
+        const placed = resolveStickyComposerRowAbovePlacement(rowRect, width, popoverHeight, viewport,
+            row === anchor && !anchor.classList.contains('theia-mobile-projects-sticky-composer-attach') ? STICKY_COMPOSER_PILL_GAP : STICKY_COMPOSER_ROW_GAP);
+        popover.style.top = `${placed.top}px`;
+        popover.style.left = `${placed.left}px`;
         return;
     }
     let top = anchorRect.bottom + gap;

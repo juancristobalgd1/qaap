@@ -80,7 +80,10 @@ describe('sticky composer: dirty-workspace dialog after send', () => {
             messageService: { warn: () => undefined, error: () => undefined },
             projectsService: { getProjectCwd: () => undefined },
             transcriptComposerUi: { resolveTranscriptComposerAgentModel: () => undefined },
-            stickyComposerWorkspaceUi: { resolveComposerWorkspaceDestination: () => 'local' },
+            stickyComposerWorkspaceUi: {
+                resolveComposerWorkspaceDestination: () => 'local',
+                takeComposerWorkspaceDeviceForSubmit: () => undefined,
+            },
             stickyComposerRenderUi: { renderStickyComposer: () => undefined },
         };
     }

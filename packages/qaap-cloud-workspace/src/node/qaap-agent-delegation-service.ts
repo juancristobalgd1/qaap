@@ -64,6 +64,8 @@ import { QaapAgentBackgroundJobService } from './qaap-agent-background-job-servi
 import { QaapAgentTerminalService } from './qaap-agent-terminal-service';
 import { QaapConversationWorktreeService } from './qaap-conversation-worktree';
 import { QaapNeutralGit } from './qaap-neutral-git';
+import { QaapGitPreferencesStore } from './qaap-git-preferences-store';
+import { qaapGitCommitIdentityArgs, resolveQaapGitCommitIdentity } from './qaap-git-commit-identity';
 import { resolveQaapRuntimeHarnessCapabilities } from './harness/acp/qaap-acp-bridge-launch';
 import { sweepStaleQaapDelegationMcpConfigs } from './qaap-agent-delegation-launch';
 
@@ -169,6 +171,10 @@ export class QaapAgentDelegationService {
 
     @inject(QaapConversationWorktreeService) @optional()
     protected readonly worktrees: QaapConversationWorktreeService | undefined;
+
+    /** The parent owner's Git preferences: the commit author of a child's change once it is merged into the parent. */
+    @inject(QaapGitPreferencesStore) @optional()
+    protected readonly gitPreferences: QaapGitPreferencesStore | undefined;
 
     /** Terminals a child's agent opened are closed with the child (stop, discard, retire). */
     @inject(QaapAgentTerminalService) @optional()
@@ -922,7 +928,8 @@ export class QaapAgentDelegationService {
             await this.gitOrThrow(child.cwd, ['add', '-A']);
             // `add -A` turns an untracked nested repository into a gitlink: refuse before it is committed.
             await this.assertNoGitlinks(child.cwd);
-            await this.gitOrThrow(child.cwd, [...GIT_IDENTITY, 'commit', '--no-verify', '-q', '-m', `qaap: delegated child ${child.id}`]);
+            const identity = resolveQaapGitCommitIdentity(this.gitPreferences?.get(parent.ownerLogin), { name: 'Qaap', email: 'qaap@local' });
+            await this.gitOrThrow(child.cwd, [...qaapGitCommitIdentityArgs(identity), 'commit', '--no-verify', '-q', '-m', `qaap: delegated child ${child.id}`]);
         }
         const headSha = (await this.gitOrThrow(child.cwd, ['rev-parse', 'HEAD'])).trim();
         if (!GIT_SHA_PATTERN.test(headSha)) {
@@ -2038,8 +2045,6 @@ interface QaapChildChange {
     readonly baseSha: string;
 }
 
-/** Same identity as the task plan fan-out uses; hooks are disabled by the git runner itself. */
-const GIT_IDENTITY = ['-c', 'user.email=qaap@local', '-c', 'user.name=Qaap'];
 /** Commits and diffs of a delegated child are small; a bound keeps a stuck git from holding the parent's lane. */
 const DELEGATION_GIT_TIMEOUT_MS = 60_000;
 /** Shas come from the store, but are re-checked before they reach a git argument list. */

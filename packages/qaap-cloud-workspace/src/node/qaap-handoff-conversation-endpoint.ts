@@ -25,6 +25,7 @@ import {
     QAAP_HANDOFF_DEVICE_REQUESTS_PATH,
     QAAP_HANDOFF_MAX_ARMED_TTL_MS,
     QAAP_HANDOFF_MAX_BODY_BYTES,
+    QAAP_HANDOFF_SEND_TO_DEVICE_MAX_BODY_BYTES,
     QAAP_HANDOFF_MIRROR_PATH,
     type QaapHandoffErrorCode,
 } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
@@ -47,6 +48,8 @@ const DEVICE_HEADER = 'x-qaap-handoff-device-id';
 
 /** Imports and exports running at once per login (each holds up to ~116 MB in memory). */
 const MAX_CONCURRENT_TRANSFERS = 2;
+/** The "Run in <computer>" body: a device id plus a first message; the whole JSON body is at most QAAP_HANDOFF_SEND_TO_DEVICE_MAX_BODY_BYTES. */
+const SEND_TO_DEVICE_BODY_BYTES = QAAP_HANDOFF_SEND_TO_DEVICE_MAX_BODY_BYTES;
 
 /**
  * How long past an armed heartbeat's `armedUntil` the control plane keeps the tenant awake (the 10 s armed sweep plus a
@@ -301,7 +304,7 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
         }
         if (route === 'sendToDevice') {
             // Served in a tenant (or a shared backend) for the control plane, which already checked the device.
-            const result = await this.service.sendToDevice(caller, id, await this.readJsonBody(req));
+            const result = await this.service.sendToDevice(caller, id, await this.readJsonBody(req, SEND_TO_DEVICE_BODY_BYTES));
             res.json(result);
             return;
         }
@@ -342,11 +345,11 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
     }
 
     /** A small JSON body, already parsed by a global JSON parser or read here (at most 16 KB). */
-    protected async readJsonBody(req: Request): Promise<unknown> {
+    protected async readJsonBody(req: Request, limit = 16 * 1024): Promise<unknown> {
         if ((req as Request & { _body?: boolean })._body) {
             return req.body;
         }
-        const raw = await readQaapHandoffBody(req, 16 * 1024);
+        const raw = await readQaapHandoffBody(req, limit);
         if (raw.length === 0) {
             return {};
         }
@@ -551,8 +554,10 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
             res.set('Retry-After', '6').status(429).json({ error: 'busy', message: nls.localize('theia/qaap/handoff/tooMany', 'Too many transfers; wait a few seconds.') });
             return;
         }
-        const body = await this.readJsonBody(req) as { deviceId?: unknown };
+        const body = await this.readJsonBody(req, SEND_TO_DEVICE_BODY_BYTES) as { deviceId?: unknown; start?: unknown };
         const deviceId = typeof body.deviceId === 'string' ? body.deviceId : '';
+        // The first message of a task started on the computer rides along; the tenant validates it.
+        const start = body.start !== undefined ? { start: body.start } : {};
         const owned = this.links.list(login).find(device => device.id === deviceId);
         if (!owned) {
             // Someone else's device reads the same as a missing one.
@@ -565,7 +570,7 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
         let result: { conversationIds: readonly string[]; requests: Array<import('@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol').QaapHandoffDeviceRequest> };
         if (this.isForwardingControlPlane()) {
             const root = this.auth.userWorkspaceRoot({ kind: 'authenticated', userLogin: login, session: session.stored, sessionId: session.sessionId }) ?? resolveUserReposRoot(resolveQaapReposRoot(), login);
-            const answer = await this.callTenant(login, session.stored, root, `${QAAP_HANDOFF_CONVERSATIONS_PATH}/${encodeURIComponent(id)}/send-to-device`, { deviceId });
+            const answer = await this.callTenant(login, session.stored, root, `${QAAP_HANDOFF_CONVERSATIONS_PATH}/${encodeURIComponent(id)}/send-to-device`, { deviceId, ...start });
             if (answer.status !== 200) {
                 res.status(answer.status).json(answer.json);
                 return;
@@ -573,7 +578,7 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
             result = answer.json as typeof result;
         } else {
             const caller: QaapHandoffCaller = { kind: 'authenticated', userLogin: login, session: session.stored, sessionId: session.sessionId };
-            result = await this.service.sendToDevice(caller, id, { deviceId }) as typeof result;
+            result = await this.service.sendToDevice(caller, id, { deviceId, ...start }) as typeof result;
         }
         this.broker.enqueue(login, deviceId, result.requests);
         this.auth.logSecurityEvent('handoff_send_to_device', { userLogin: login, deviceId, route: 'sendToDevice' });

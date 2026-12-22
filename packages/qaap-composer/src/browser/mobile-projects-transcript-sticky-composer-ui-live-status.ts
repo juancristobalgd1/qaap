@@ -280,12 +280,22 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
         ctx.remountTranscriptStickyComposer();
         return;
     }
+    // "Run in <computer>": a computer that went away is never replaced by another place silently; the draft stays.
+    const takenDevice = isAgentsHubIdleConversationSummary(summary)
+        ? ctx.host.stickyComposerWorkspaceUi.takeComposerWorkspaceDeviceForSubmit(project)
+        : undefined;
+    if (takenDevice === 'lost') {
+        MobileSnackbar.show(nls.localize('qaap/handoff/device/lostAtSubmit',
+            'That computer is no longer online, so the task did not start. Choose where to run it and send again.'), { kind: 'warning', duration: 8000 });
+        return;
+    }
     clearComposerDraft();
     if (isAgentsHubIdleConversationSummary(summary)) {
         // "Run in → Cloud" (desktop + QAAP_CLOUD_HANDOFF): no local turn starts, so no optimistic
         // "Starting the agent…" row or stall watchdog; the move shows its own progress and opens the conversation.
         const destination = ctx.host.stickyComposerWorkspaceUi.resolveComposerWorkspaceDestination(project);
         const runInCloud = destination === 'cloud' || ctx.host.cloudHandoff?.newTaskTarget(project.id) === 'cloud';
+        const runOnDeviceId = takenDevice;
         try {
             const activeChatHost = runInCloud ? undefined : ctx.resolveComposerTranscriptChatHost(chatHost);
             if (activeChatHost) {
@@ -307,7 +317,7 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
                 variables,
                 pluginIds,
                 autoApprove,
-                isolation: !runInCloud && destination === 'worktree' ? 'worktree' : 'auto',
+                isolation: runOnDeviceId || (!runInCloud && destination === 'worktree') ? 'worktree' : 'auto',
                 approvalPolicyId: reconcileAgentApprovalPolicyId(
                     ctx.host.transcriptComposerApprovalPolicyId,
                     summary.cwd,
@@ -320,6 +330,7 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
                 effort: resolveComposerEffortLevel(chipCwd ?? summary.cwd, selectedAgentId, newTaskAgentModel?.modelId),
                 // "Run in → Cloud" (desktop + QAAP_CLOUD_HANDOFF): create here, then move with the first message.
                 ...(runInCloud ? { runInCloud: true } : {}),
+                ...(runOnDeviceId ? { runOnDeviceId } : {}),
             });
             // Background submission reports preflight/create failures as `undefined` after
             // surfacing the actionable error (for example when QAIQ is missing). Keep the

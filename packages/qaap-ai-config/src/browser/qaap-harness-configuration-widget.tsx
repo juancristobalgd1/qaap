@@ -342,7 +342,7 @@ export class QaapHarnessConfigurationWidget extends ReactWidget {
                 data-harness-id={row.id}
                 onClick={this.onSettingsButtonClick}
             >
-                <span className={codicon('settings-gear')} aria-hidden={true} />
+                <span className={codicon('chevron-down')} aria-hidden={true} />
             </button>
         );
     }

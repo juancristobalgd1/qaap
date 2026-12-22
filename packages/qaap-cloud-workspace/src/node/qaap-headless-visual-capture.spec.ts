@@ -130,6 +130,32 @@ describe('QaapHeadlessVisualCaptureService failure presentation', () => {
     });
 });
 
+describe('QaapHeadlessVisualCaptureService handoff lease', () => {
+    it('captures nothing for a conversation whose lease is held by the other side (no browser, no evidence written)', async () => {
+        // Local side (no tenant, no hosted environment): a conversation that moved to the cloud is not ours to capture.
+        const conversation = {
+            id: 'conversation-1',
+            ownerLogin: 'octo',
+            status: 'idle',
+            handoff: { state: 'cloud', epoch: 2 },
+            messages: [{ id: 'agent-1', role: 'agent', content: 'Done. [QAAP capture: /]' }],
+        } as unknown as QaapAgentConversation;
+        const writes: string[] = [];
+        const service = Object.create(QaapHeadlessVisualCaptureService.prototype) as QaapHeadlessVisualCaptureService;
+        Object.assign(service, {
+            store: {
+                get: () => conversation,
+                recordVisualVerificationFailure: async (conversationId: string) => {
+                    writes.push(conversationId);
+                    return undefined;
+                },
+            },
+        });
+        await (service as unknown as { captureConversation(conversationId: string): Promise<void> }).captureConversation(conversation.id);
+        expect(writes).to.deep.equal([]);
+    });
+});
+
 describe('QaapHeadlessVisualCaptureService preview port reservation', () => {
     const owner = 'alice';
     let mainRoot: string;

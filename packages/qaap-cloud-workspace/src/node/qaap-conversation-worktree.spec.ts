@@ -94,6 +94,23 @@ describe('QaapConversationWorktreeService.apply', function (): void {
         expect(worktreeCount()).to.equal(2);
     };
 
+    it('commits the fork with the user\'s commit author and committer when the preference is set', async () => {
+        const service = Object.assign(buildService(), {
+            gitPreferences: { get: () => ({ commitAuthorName: 'Ada Lovelace', commitAuthorEmail: 'ada@example.com' }) },
+        });
+        const result = await service.apply({ worktreePath, branch, baseCwd: baseRepo, action: 'keep-branch', ownerLogin: 'alice' });
+        expect(result).to.deep.equal({ ok: true, branch });
+        expect(git(baseRepo, 'log', '-1', '--format=%an <%ae>|%cn <%ce>', branch).trim())
+            .to.equal('Ada Lovelace <ada@example.com>|Ada Lovelace <ada@example.com>');
+    });
+
+    it('commits the fork as qaap when no commit author is set', async () => {
+        const service = Object.assign(buildService(), { gitPreferences: { get: () => ({}) } });
+        const result = await service.apply({ worktreePath, branch, baseCwd: baseRepo, action: 'keep-branch', ownerLogin: 'alice' });
+        expect(result).to.deep.equal({ ok: true, branch });
+        expect(git(baseRepo, 'log', '-1', '--format=%an <%ae>|%cn <%ce>', branch).trim()).to.equal('qaap <qaap@local>|qaap <qaap@local>');
+    });
+
     it('creates a fresh task at remote HEAD while preserving the source checkout and existing task edits', async () => {
         const remote = path.join(scratch, 'remote.git');
         git(scratch, 'init', '--bare', '-q', '-b', 'release', remote);

@@ -10,6 +10,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { Emitter } from '@theia/core/lib/common/event';
+import type { QaapGitPreferences } from '@theia/qaap-shared-core/lib/common/qaap-git-preferences';
 import type { QaapTaskPullRequest } from '@theia/qaap-shared-core/lib/common/qaap-task-pull-request';
 import { GithubApiError, type QaapGithubPullRequestRecord } from '@theia/qaap-shared-core/lib/node/qaap-github-api';
 import { QaapGithubOwnerTokenCache } from '@theia/qaap-shared-core/lib/node/qaap-github-owner-token-cache';
@@ -149,8 +150,10 @@ class SpecTaskPullRequestService extends QaapTaskPullRequestService {
             consents: this.fakeConsents,
             ownerTokens: this.tokenCache,
             store: {
-                update: (id: string, patch: { taskPullRequestEnabled?: boolean }) => {
-                    fake.conv = { ...fake.conv, taskPullRequestEnabled: patch.taskPullRequestEnabled ? undefined : false };
+                update: (id: string, patch: { taskPullRequestEnabled?: boolean; taskPullRequestAutofix?: boolean }) => {
+                    fake.conv = patch.taskPullRequestAutofix !== undefined
+                        ? { ...fake.conv, taskPullRequestAutofix: patch.taskPullRequestAutofix }
+                        : { ...fake.conv, taskPullRequestEnabled: patch.taskPullRequestEnabled ? undefined : false };
                     return fake.conv;
                 },
                 get: (id: string) => id === fake.conv.id ? fake.conv : undefined,
@@ -588,6 +591,16 @@ describe('QaapTaskPullRequestService', function (): void {
         expect(github.calls).to.deep.equal([]);
     });
 
+    it('opens no pull request for a conversation whose lease is held by the other side (it moved to the cloud)', async () => {
+        turn('u1', 't1', () => fs.writeFileSync(path.join(repo, 'feature.ts'), 'export const x = 1;\n'));
+        fake.tasks = [task('t1')];
+        // The local side must not open a PR from a stale copy: the cloud now holds the conversation.
+        fake.conv = { ...fake.conv, handoff: { state: 'cloud', epoch: 2 } };
+        await service.sync('c1');
+        expect(github.calls).to.deep.equal([]);
+        expect(fake.conv.taskPullRequest).to.equal(undefined);
+    });
+
     it('records a failure on the conversation instead of swallowing it', async () => {
         turn('u1', 't1', () => fs.writeFileSync(path.join(repo, 'feature.ts'), 'export const x = 1;\n'));
         fake.tasks = [task('t1')];
@@ -883,6 +896,193 @@ describe('QaapTaskPullRequestService', function (): void {
         expect(body).not.to.contain('finished u1');
         expect(body).to.contain('Qaap task: Add feature.');
         expect(body).to.contain('feature.ts');
+    });
+
+    /** Replaces the Git preferences the service reads for the owner. */
+    function withGitPreferences(preferences: QaapGitPreferences): void {
+        Object.assign(service, { gitPreferences: { get: (): QaapGitPreferences => preferences } });
+    }
+
+    /** Runs `job` with the given environment variables (`undefined` unsets one), then restores the caller's values. */
+    async function withEnv(values: Record<string, string | undefined>, job: () => Promise<void>): Promise<void> {
+        const saved = Object.keys(values).map(key => [key, process.env[key]] as const);
+        for (const [key, value] of Object.entries(values)) {
+            if (value === undefined) {
+                delete process.env[key];
+            } else {
+                process.env[key] = value;
+            }
+        }
+        try {
+            await job();
+        } finally {
+            for (const [key, value] of saved) {
+                if (value === undefined) {
+                    delete process.env[key];
+                } else {
+                    process.env[key] = value;
+                }
+            }
+        }
+    }
+
+    /** The service's own commits take the identity from the `-c` arguments: GIT_ENV pins the author, so it is dropped here. */
+    function useServiceIdentity(): void {
+        const identityFree: NodeJS.ProcessEnv = { ...GIT_ENV };
+        for (const key of ['GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL']) {
+            delete identityFree[key];
+        }
+        Object.assign(service['store'], {
+            mutatingGit: (cwd: string, args: string[], env?: NodeJS.ProcessEnv, _timeoutMs?: number, input?: string | Buffer) =>
+                runGitAsync('git', args, { cwd, env: { ...identityFree, ...env }, timeoutMs: 30_000, ...(input !== undefined ? { input } : {}) }),
+        });
+    }
+
+    function redTask(id: string): QaapAgentTask {
+        return task(id, {
+            state: 'completed_with_warnings',
+            verification: { status: 'failed', command: 'npm run build', attempts: 2, summary: 'error TS1005' },
+        });
+    }
+
+    it('opens a draft for a green turn in draft pull request mode', async () => {
+        withGitPreferences({ pullRequestMode: 'draft' });
+        turn('u1', 't1', () => fs.writeFileSync(path.join(repo, 'feature.ts'), 'export const x = 1;\n'));
+        fake.tasks = [task('t1')];
+
+        await service.sync('c1');
+
+        expect(github.methods()).to.deep.equal(['createPull']);
+        const input = github.calls[0].args[1] as { draft: boolean; title: string };
+        expect(input).to.include({ draft: true, title: 'Add feature' });
+        expect(fake.records.at(-1)!.pr.state).to.equal('open');
+    });
+
+    it('opens a ready PR for a green turn when the pull request mode is unset', async () => {
+        withGitPreferences({});
+        turn('u1', 't1', () => fs.writeFileSync(path.join(repo, 'feature.ts'), 'export const x = 1;\n'));
+        fake.tasks = [task('t1')];
+
+        await service.sync('c1');
+
+        expect(github.methods()).to.deep.equal(['createPull']);
+        expect((github.calls[0].args[1] as { draft: boolean }).draft).to.equal(false);
+    });
+
+    it('opens a red turn as a labelled draft whatever the pull request mode', async () => {
+        withGitPreferences({ pullRequestMode: 'auto' });
+        turn('u1', 't1', () => fs.writeFileSync(path.join(repo, 'feature.ts'), 'broken(\n'));
+        fake.tasks = [redTask('t1')];
+
+        await service.sync('c1');
+
+        expect(github.methods()).to.deep.equal(['createPull', 'addLabel']);
+        expect((github.calls[0].args[1] as { draft: boolean }).draft).to.equal(true);
+        expect(fake.records.at(-1)!.pr.state).to.equal('draft-needs-attention');
+    });
+
+    it('in draft mode keeps a PR the user marked ready after a green turn, but turns it back into a draft on red', async () => {
+        withGitPreferences({ pullRequestMode: 'draft' });
+        turn('u1', 't1', () => fs.writeFileSync(path.join(repo, 'feature.ts'), 'export const x = 1;\n'));
+        fake.tasks = [task('t1')];
+        await service.sync('c1');
+        expect(github.draft).to.equal(true);
+        // The user clicks "Ready for review" on GitHub.
+        github.draft = false;
+
+        turn('u2', 't2', () => fs.writeFileSync(path.join(repo, 'feature.ts'), 'export const x = 2;\n'));
+        fake.tasks = [task('t1'), task('t2')];
+        await service.sync('c1');
+        expect(github.methods()).to.not.include('setDraft');
+        expect(github.draft).to.equal(false);
+
+        turn('u3', 't3', () => fs.writeFileSync(path.join(repo, 'feature.ts'), 'broken(\n'));
+        fake.tasks = [task('t1'), task('t2'), redTask('t3')];
+        await service.sync('c1');
+        expect(github.calls.filter(call => call.method === 'setDraft').map(call => call.args)).to.deep.equal([['gho_spec', 'PR_node', true]]);
+        expect(github.draft).to.equal(true);
+        expect(fake.records.at(-1)!.pr.state).to.equal('draft-needs-attention');
+    });
+
+    it('freezes the autofix default on open when the user has no preference (true), with QAAP_PR_AUTOFIX on', async () => {
+        await withEnv({ QAAP_PR_AUTOFIX: '1' }, async () => {
+            withGitPreferences({});
+            turn('u1', 't1', () => fs.writeFileSync(path.join(repo, 'feature.ts'), 'export const x = 1;\n'));
+            fake.tasks = [task('t1')];
+            await service.sync('c1');
+        });
+
+        expect(github.methods()).to.deep.equal(['createPull']);
+        expect(fake.conv.taskPullRequestAutofix).to.equal(true);
+    });
+
+    it('freezes the autofix default on open to the user\'s preference (false), with QAAP_PR_AUTOFIX on', async () => {
+        await withEnv({ QAAP_PR_AUTOFIX: '1' }, async () => {
+            withGitPreferences({ autofixByDefault: false });
+            turn('u1', 't1', () => fs.writeFileSync(path.join(repo, 'feature.ts'), 'export const x = 1;\n'));
+            fake.tasks = [task('t1')];
+            await service.sync('c1');
+        });
+
+        expect(fake.conv.taskPullRequestAutofix).to.equal(false);
+    });
+
+    it('leaves an explicit autofix choice on the thread as it is when the pull request opens', async () => {
+        fake.conv = { ...fake.conv, taskPullRequestAutofix: false };
+        await withEnv({ QAAP_PR_AUTOFIX: '1' }, async () => {
+            withGitPreferences({ autofixByDefault: true });
+            turn('u1', 't1', () => fs.writeFileSync(path.join(repo, 'feature.ts'), 'export const x = 1;\n'));
+            fake.tasks = [task('t1')];
+            await service.sync('c1');
+        });
+
+        expect(github.methods()).to.deep.equal(['createPull']);
+        expect(fake.conv.taskPullRequestAutofix).to.equal(false);
+    });
+
+    it('writes no autofix choice when QAAP_PR_AUTOFIX is disabled', async () => {
+        const updates: Record<string, unknown>[] = [];
+        const storeFake = service['store'] as unknown as { update: (id: string, patch: Record<string, unknown>) => unknown };
+        const original = storeFake.update;
+        storeFake.update = (id: string, patch: Record<string, unknown>): unknown => {
+            updates.push(patch);
+            return original(id, patch);
+        };
+        await withEnv({ QAAP_PR_AUTOFIX: undefined }, async () => {
+            withGitPreferences({ autofixByDefault: false });
+            turn('u1', 't1', () => fs.writeFileSync(path.join(repo, 'feature.ts'), 'export const x = 1;\n'));
+            fake.tasks = [task('t1')];
+            await service.sync('c1');
+        });
+
+        expect(github.methods()).to.deep.equal(['createPull']);
+        expect(updates.filter(patch => 'taskPullRequestAutofix' in patch)).to.deep.equal([]);
+        expect(fake.conv.taskPullRequestAutofix).to.equal(undefined);
+    });
+
+    it('commits the task branch with the user\'s commit author and committer when set', async () => {
+        useServiceIdentity();
+        withGitPreferences({ commitAuthorName: 'Ada Lovelace', commitAuthorEmail: 'ada@example.com' });
+        turn('u1', 't1', () => fs.writeFileSync(path.join(repo, 'feature.ts'), 'export const x = 1;\n'));
+        fake.tasks = [task('t1')];
+
+        await service.sync('c1');
+
+        expect(git(remote, ['log', '-1', '--format=%an <%ae>|%cn <%ce>', 'refs/heads/qaap/task/c1']).trim())
+            .to.equal('Ada Lovelace <ada@example.com>|Ada Lovelace <ada@example.com>');
+    });
+
+    it('commits the task branch as Qaap when no commit author is set', async () => {
+        useServiceIdentity();
+        withGitPreferences({});
+        await withEnv({ QAAP_GIT_USER_NAME: undefined, QAAP_GIT_USER_EMAIL: undefined }, async () => {
+            turn('u1', 't1', () => fs.writeFileSync(path.join(repo, 'feature.ts'), 'export const x = 1;\n'));
+            fake.tasks = [task('t1')];
+            await service.sync('c1');
+        });
+
+        expect(git(remote, ['log', '-1', '--format=%an <%ae>|%cn <%ce>', 'refs/heads/qaap/task/c1']).trim())
+            .to.equal('Qaap <qaap@local>|Qaap <qaap@local>');
     });
 
     it('reads the red/green verdict persisted on the turn when the task runner forgot the task', async () => {

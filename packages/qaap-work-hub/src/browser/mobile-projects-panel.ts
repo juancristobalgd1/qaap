@@ -279,10 +279,8 @@ import { MobileWorkHubSessionsSidebar, shouldKeepSessionsSidebarOpenAfterNavigat
 import {
     type QaapComposerSurface,
 } from '@theia/qaap-composer/lib/common/qaap-composer-surface';
-import {
-    QAAP_WORK_HUB_GETTING_STARTED,
-    type WorkHubCatalogAction,
-} from '@theia/qaap-shared-core/lib/common/mobile-work-hub-catalog';
+import type { WorkHubCatalogAction } from '@theia/qaap-shared-core/lib/common/mobile-work-hub-catalog';
+import type { QaapAppearanceModeService } from '@theia/qaap-shared-core/lib/browser/qaap-appearance-mode-service';
 import {
     githubRepoKeysForProjects,
     pullRequestKey,
@@ -793,6 +791,8 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     /** @internal Used by the extracted mobile-projects-panel-* modules. */
     public readonly preferenceService: PreferenceService | undefined;
     /** @internal Used by the extracted mobile-projects-panel-* modules. */
+    public readonly appearanceModeService: QaapAppearanceModeService | undefined;
+    /** @internal Used by the extracted mobile-projects-panel-* modules. */
     public readonly keybindingRegistry: MobileProjectsPanelOptions['keybindingRegistry'];
     /** @internal Used by the extracted mobile-projects-panel-* modules. */
     public readonly getRegisteredLanguageModels: MobileProjectsPanelOptions['getRegisteredLanguageModels'];
@@ -877,11 +877,8 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
                 },
                 openUsage: () => this.sessionsSidebar?.openUsageDialog(),
                 openCommandSearch: () => this.openWorkHubCommandSearch(),
+                appearance: this.appearanceModeService,
             }),
-            {
-                section: QAAP_WORK_HUB_GETTING_STARTED,
-                onCatalogAction: action => { void this.runCatalogAction(action); },
-            },
         );
     };
 

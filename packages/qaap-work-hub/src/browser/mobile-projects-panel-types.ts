@@ -6,6 +6,7 @@ import type { QuickInputService } from '@theia/core/lib/browser/quick-input';
 import type { ClipboardService } from '@theia/core/lib/browser/clipboard-service';
 import type { MessageService } from '@theia/core/lib/common/message-service';
 import type { PreferenceService } from '@theia/core/lib/common/preferences';
+import type { QaapAppearanceModeService } from '@theia/qaap-shared-core/lib/browser/qaap-appearance-mode-service';
 import type { URI } from '@theia/core/lib/common/uri';
 import type { AIVariable, AIVariableResolutionRequest } from '@theia/ai-core';
 import type { ChatService } from '@theia/ai-chat';
@@ -150,6 +151,8 @@ export interface MobileProjectsPanelOptions {
     readPreference?: (key: string) => unknown;
     /** User preferences — MCP plugin install/remove from the composer slash menu. */
     preferenceService?: PreferenceService;
+    /** Light / Dark / System — the theme row in the account menu. */
+    appearanceModeService?: QaapAppearanceModeService;
     /** Keybindings, shown next to each command in the Work Hub search dialog. */
     keybindingRegistry?: KeybindingRegistry;
     /** Registered BYOK language models from AI Configuration (same source as the agents UI). */

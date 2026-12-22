@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Theia contributors and Qaap product fork.
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
-import { isQaapHandoffMirror } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
+import { isQaapHandoffHiddenMirror } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
 import { QaapSelfRepairOutbox } from './qaap-self-repair-outbox';
 import { classifyQaapVisualCaptureFailure } from './qaap-self-repair-report';
 import type { QaapAgentEffortLevel } from '@theia/qaap-shared-core/lib/common/qaap-agent-effort';
@@ -349,13 +349,13 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
     }
 
     list(cwd: string | undefined): QaapAgentConversationSummary[] {
-        return listExtracted(this, cwd).filter(summary => !isQaapHandoffMirror(summary.handoff)).map(summary => this.withSecretRequestPending(this.withLinkedWorktreeSource(summary)));
+        return listExtracted(this, cwd).filter(summary => !isQaapHandoffHiddenMirror(summary.handoff)).map(summary => this.withSecretRequestPending(this.withLinkedWorktreeSource(summary)));
     }
 
     listAllGroupedByCwd(): QaapAgentConversationCwdGroup[] {
         return listAllGroupedByCwdHelper(this.conversations).map(group => ({
             ...group,
-            conversations: group.conversations.filter(summary => !isQaapHandoffMirror(summary.handoff)).map(summary => this.withSecretRequestPending(this.withLinkedWorktreeSource(summary))),
+            conversations: group.conversations.filter(summary => !isQaapHandoffHiddenMirror(summary.handoff)).map(summary => this.withSecretRequestPending(this.withLinkedWorktreeSource(summary))),
         }));
     }
 
@@ -763,7 +763,7 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
         const previous = this.conversations.get(conversation.id);
         // A mirror (`doc/qaap-auto-cloud-handoff.md`) is no cloud task yet: no ordinal, and no event until it is promoted.
         const worktreeOrdinal = conversation.worktreeOrdinal
-            ?? (isQaapHandoffMirror(conversation.handoff) ? undefined
+            ?? (isQaapHandoffHiddenMirror(conversation.handoff) ? undefined
                 : allocateQaapWorktreeOrdinal(this, conversation.cwd, conversation.parallelBaseCwd, conversation.ownerLogin));
         const next: QaapAgentConversation = { ...conversation, ...(worktreeOrdinal ? { worktreeOrdinal } : {}) };
         this.conversations.set(next.id, next);
@@ -787,10 +787,10 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
 
     /** Announces a handoff write: a mirror stays invisible, and the promotion of one is the conversation's first appearance. */
     protected fireHandoffChange(previous: QaapAgentConversation | undefined, next: QaapAgentConversation): void {
-        if (isQaapHandoffMirror(next.handoff)) {
+        if (isQaapHandoffHiddenMirror(next.handoff)) {
             return;
         }
-        const appeared = !previous || isQaapHandoffMirror(previous.handoff);
+        const appeared = !previous || isQaapHandoffHiddenMirror(previous.handoff);
         this.fire({ type: appeared ? 'created' : 'updated', conversation: toConversationSummary(next) });
     }
 

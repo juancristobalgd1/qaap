@@ -1,5 +1,16 @@
 # Handoff
 
+## 2026-12-22 — Pulido de UI, ajustes Git y Remote, «Run in <PC>» (rama `feat/ui-polish-remote-dic22`)
+
+**Hecho:** sin separador sobre «Settled»; menú de cuenta sin Harnesses y con selector de tema; tarjetas MCP simples con menú ⋯; icono de filtro en Projects; chevron en Harness; iconos nuevos de Harness y MCP; Settings → Git (sync, PR en borrador, autofix por defecto, autor de commits, retención de worktrees); Settings → Remote; el selector «Run in» de la web y el móvil lista los ordenadores vinculados y arranca allí la tarea nueva.
+
+**Validación:** suites completas de los seis paquetes tocados, drift y grafo de paquetes, y QA con navegador sin cabeza en local (lista de equipos y envío al PC simulados). `mobile-shell-landing-controller.spec` (boot guard) falla en este Mac también sin estos cambios.
+
+**Pendiente:**
+- E2E real móvil → PC contra staging. El PC necesita una versión de escritorio con estos cambios: una anterior ignora `firstTurn` y manda el mensaje de continuación.
+- Control remoto en vivo (fase 2): transcripción del PC en el móvil, mensajes de seguimiento, parar y aprobaciones. Hoy la copia del móvil queda en solo lectura cuando el PC toma la tarea. Puntos de enganche en `doc/qaap-move-to-device-handoff.md`.
+- Los errores genéricos al crear una tarea usan `messageService`; en el QA no se vio el aviso en el Work Hub. Solo se cambió el caso del PC.
+
 ## 2026-12-21 — «Keep master up to date» y sincronización segura de la rama por defecto (PR #828, rama `feat/keep-default-branch-updated`)
 
 - **Qué hace:** mantiene la rama por defecto local de cada proyecto (`master`/`main`) adelantada a `origin/<default>`, solo con fast-forward.

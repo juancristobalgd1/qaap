@@ -419,6 +419,22 @@ body.qaap-theme-light .qaap-ai-harness-configuration .qaap-harness-toggle::after
     outline-offset: 2px;
 }
 
+/* The chevron points down when the settings panel is closed and turns over when it is open. */
+.qaap-ai-harness-configuration .qaap-harness-settings-button .codicon {
+    display: inline-block;
+    transition: transform 150ms ease;
+}
+
+.qaap-ai-harness-configuration .qaap-harness-settings-button[aria-expanded='true'] .codicon {
+    transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .qaap-ai-harness-configuration .qaap-harness-settings-button .codicon {
+        transition: none;
+    }
+}
+
 /* The disabled-card dimming must not hide the way back into its settings. */
 .qaap-ai-harness-configuration .qaap-harness-card.theia-mod-disabled.qaap-harness-card-expanded {
     opacity: 1;

@@ -353,34 +353,110 @@
   color: var(--theia-menu-selectionForeground, var(--theia-foreground));
 }
 
-/* Settings → Cloud & devices on the web: the list of linked desktops. */
+/* Settings → Remote on the web: the computers linked to the account, in one bordered card (the Git group's look). */
+.qaap-linked-devices-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--theia-widget-border, var(--theia-panel-border));
+  border-radius: var(--q-radius-card, 14px);
+  overflow: hidden;
+}
+
 .qaap-linked-devices-list {
   display: flex;
   flex-direction: column;
-  gap: var(--q-space-4, 8px);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
+/* A computer: its desktop mark, the name over a status line, and the quiet "Unlink" at the right. */
 .qaap-linked-device {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--q-space-4, 8px);
+  gap: var(--q-space-6, 12px);
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 56px;
+  padding: var(--q-space-4, 8px) var(--q-space-7, 14px);
+}
+
+.qaap-linked-device + .qaap-linked-device {
+  border-top: 1px solid var(--theia-widget-border, var(--theia-panel-border));
+}
+
+.qaap-linked-device-icon.codicon {
+  flex: 0 0 auto;
+  font-size: 18px;
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-linked-device-copy {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
   min-width: 0;
 }
 
 .qaap-linked-device-name {
+  font-size: var(--q-text-body, 14px);
   font-weight: 600;
+  line-height: 18px;
   overflow-wrap: anywhere;
 }
 
+/* The status line: a dot, then Online (green) or Offline (muted). */
 .qaap-linked-device-state {
-  color: var(--theia-descriptionForeground);
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: var(--q-text-small, 12px);
+  line-height: 18px;
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-linked-device-state::before {
+  content: '';
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
 }
 
 .qaap-linked-device-state.qaap-mod-online {
-  color: var(--theia-testing-iconPassed, var(--theia-foreground));
+  color: var(--q-success, var(--theia-testing-iconPassed, var(--theia-foreground)));
+}
+
+.qaap-linked-device-unlink {
+  flex: 0 0 auto;
+  min-height: 32px;
+  margin: 0;
+  padding: 0 var(--q-space-6, 12px);
+  touch-action: manipulation;
+}
+
+/* Nothing linked yet: the same card, with the numbered steps to link a computer. */
+.qaap-linked-devices-empty-text {
+  padding: var(--q-space-6, 12px) var(--q-space-7, 14px) 0;
+}
+
+.qaap-linked-devices-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--q-space-3, 6px);
+  margin: 0;
+  padding: var(--q-space-4, 8px) var(--q-space-7, 14px) var(--q-space-6, 12px) calc(var(--q-space-7, 14px) + 20px);
+  font-size: var(--q-text-meta, 13px);
+  line-height: 1.45;
+  color: var(--theia-foreground);
+  list-style: decimal;
+}
+
+@media (max-width: 767px) {
+  .qaap-linked-device-unlink {
+    min-height: 44px;
+  }
 }

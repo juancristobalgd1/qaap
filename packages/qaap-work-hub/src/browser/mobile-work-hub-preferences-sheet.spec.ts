@@ -49,7 +49,7 @@ describe('resolveWorkHubProfileIdentity', () => {
     });
 });
 
-describe('Settings → Cloud & devices section', () => {
+describe('Settings → Remote section', () => {
 
     useSuiteJSDOM();
 
@@ -83,6 +83,9 @@ describe('Settings → Cloud & devices section', () => {
             this.renderCustomSettingsSection(id);
             return this.customContentHost;
         }
+        setRemoteServersAvailable(available: boolean): void {
+            this.remoteServersAvailable = available;
+        }
     }
 
     const service = (enabled: boolean): never => ({
@@ -104,8 +107,19 @@ describe('Settings → Cloud & devices section', () => {
         await sheet.probe();
         expect(sheet.sections()).to.include(CLOUD_DEVICES_SECTION_ID);
         const item = sheet.nav().querySelector(`[data-qaap-settings-section="${CLOUD_DEVICES_SECTION_ID}"]`);
-        expect(item?.textContent).to.contain('Cloud & devices');
-        expect(item?.querySelector('.codicon-cloud')).to.not.equal(null);
+        expect(item?.textContent).to.contain('Remote');
+        expect(item?.textContent).to.not.contain('Cloud & devices');
+        expect(item?.querySelector('.codicon-remote')).to.not.equal(null);
+    });
+
+    it('lists "SSH servers" as a link row to Settings → Servers on the desktop, only while that section is available', async () => {
+        const sheet = create(true);
+        await sheet.probe();
+        expect(sheet.renderSection(CLOUD_DEVICES_SECTION_ID).querySelector('.qaap-remote-servers-link')).to.equal(null);
+        sheet.setRemoteServersAvailable(true);
+        const row = sheet.renderSection(CLOUD_DEVICES_SECTION_ID).querySelector('.qaap-remote-servers-link');
+        expect(row?.textContent).to.contain('SSH servers');
+        expect(row?.querySelector('button')?.textContent).to.equal('Open Servers');
     });
 
     it('is not offered with the handoff off, on the web / hosted mobile app, or without the link service', async () => {

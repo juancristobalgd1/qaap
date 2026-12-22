@@ -8061,6 +8061,12 @@ body.theia-mobile-mod-keyboard-open .theia-mobile-sticky-composer-sheet-panel {
   background: color-mix(in srgb, var(--theia-foreground) 12%, transparent);
 }
 
+/* A computer that is offline: listed, not choosable. */
+.theia-mobile-sticky-composer-sheet-option.theia-mod-disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .theia-mobile-sticky-composer-sheet-option-meta {
   flex: 0 0 auto;
   color: var(--theia-descriptionForeground, rgba(255, 255, 255, 0.58));
@@ -13144,6 +13150,19 @@ body.theia-mod-work-hub-settings-resizing * {
   color: var(--theia-foreground);
 }
 
+/* Inline SVG nav icons (Lucide / MCP mark): same 16px box and colours as the codicon above. */
+.theia-mobile-work-hub-settings-nav-item > svg {
+  display: block;
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  color: var(--theia-descriptionForeground);
+}
+
+.theia-mobile-work-hub-settings-nav-item.theia-mod-selected > svg {
+  color: var(--theia-foreground);
+}
+
 /* Same scale as the Work Hub sidebar nav (14px label, 15px icon); touch only adds height. */
 @media (max-width: 767px), (pointer: coarse) {
   .theia-mobile-work-hub-settings-nav-item {
@@ -13439,10 +13458,6 @@ body.theia-mod-work-hub-settings-resizing * {
 .theia-mobile-work-hub-settings-embedded-widget.qaap-ai-harness-configuration .qaap-harness-card:hover {
   border-color: color-mix(in srgb, var(--theia-foreground) 7%, transparent);
   background: color-mix(in srgb, var(--theia-foreground) 3%, transparent);
-}
-
-.theia-mobile-work-hub-settings-embedded-widget.qaap-ai-harness-configuration .qaap-harness-card.qaap-harness-card-install-unavailable {
-  grid-template-columns: 24px minmax(0, 1fr);
 }
 
 .theia-mobile-work-hub-settings-embedded-widget.qaap-ai-harness-configuration .qaap-harness-card.theia-mod-disabled {

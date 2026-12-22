@@ -24,7 +24,7 @@ const flush = async (): Promise<void> => {
     }
 };
 
-describe('MobileWorkHubLinkedDevicesSection (Cloud & devices on the web)', () => {
+describe('MobileWorkHubLinkedDevicesSection (Remote on the web)', () => {
 
     useSuiteJSDOM();
 
@@ -54,12 +54,37 @@ describe('MobileWorkHubLinkedDevicesSection (Cloud & devices on the web)', () =>
         section.dispose();
     });
 
-    it('says how to link one when there is none', async () => {
+    it('says how to link one when there is none: three steps, through Settings → Remote', async () => {
         const { section } = create([]);
         await section.show();
-        expect(section.node.textContent).to.contain('No computer is linked').and.to.contain('Qaap desktop app');
+        expect(section.node.textContent).to.contain('No computer is linked');
+        const steps = [...section.node.querySelectorAll('ol.qaap-linked-devices-steps > li')].map(item => item.textContent);
+        expect(steps).to.have.length(3);
+        expect(steps[1]).to.contain('Settings → Remote');
+        expect(section.node.querySelector('#qaap-linked-devices-run-on')).to.equal(null);
         expect(section.node.querySelector('.qaap-linked-device')).to.equal(null);
         section.dispose();
+    });
+
+    it('offers "Run new tasks on" with Cloud and every computer, marks the offline ones, and keeps the choice per browser', async () => {
+        window.localStorage.removeItem('qaap.handoff.runNewTasksOn');
+        const { section } = create([device('device-aaaa-1111', 'MacBook', true), device('device-bbbb-2222', 'Desk', false)]);
+        await section.show();
+        const select = section.node.querySelector<HTMLSelectElement>('#qaap-linked-devices-run-on')!;
+        expect([...select.options].map(option => [option.value, option.textContent])).to.deep.equal([
+            ['', 'Cloud'], ['device-aaaa-1111', 'MacBook'], ['device-bbbb-2222', 'Desk (offline)'],
+        ]);
+        expect(select.value).to.equal('');
+        select.value = 'device-aaaa-1111';
+        select.dispatchEvent(new window.Event('change'));
+        expect(window.localStorage.getItem('qaap.handoff.runNewTasksOn')).to.equal('device-aaaa-1111');
+        // A new section in the same browser starts from the saved choice.
+        section.dispose();
+        const again = create([device('device-aaaa-1111', 'MacBook', true)]);
+        await again.section.show();
+        expect(again.section.node.querySelector<HTMLSelectElement>('#qaap-linked-devices-run-on')!.value).to.equal('device-aaaa-1111');
+        again.section.dispose();
+        window.localStorage.removeItem('qaap.handoff.runNewTasksOn');
     });
 
     it('unlinks a computer and shows the list without it; a failure says so and keeps it', async () => {

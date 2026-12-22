@@ -161,7 +161,7 @@ export class QaapDeviceRequestPoller implements BackendApplicationContribution {
         let requests: QaapHandoffDeviceRequest[] = [];
         try {
             const parsed = JSON.parse(response.body.toString('utf8')) as { requests?: unknown };
-            requests = Array.isArray(parsed.requests) ? parsed.requests.filter(isDeviceRequest) : [];
+            requests = Array.isArray(parsed.requests) ? parsed.requests.filter(isDeviceRequest).map(withFirstTurnFlag) : [];
         } catch {
             requests = [];
         }
@@ -171,6 +171,11 @@ export class QaapDeviceRequestPoller implements BackendApplicationContribution {
         }
         return requests;
     }
+}
+
+/** Keeps `firstTurn` as a boolean (an answer from an older cloud has no such field: an ordinary request). */
+function withFirstTurnFlag(request: QaapHandoffDeviceRequest): QaapHandoffDeviceRequest {
+    return { ...request, firstTurn: request.firstTurn === true };
 }
 
 function isDeviceRequest(value: unknown): value is QaapHandoffDeviceRequest {

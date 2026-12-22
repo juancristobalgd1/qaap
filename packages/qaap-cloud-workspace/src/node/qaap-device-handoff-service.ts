@@ -3,12 +3,15 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { randomUUID } from 'crypto';
 import { inject, injectable } from '@theia/core/shared/inversify';
+import { nls } from '@theia/core/lib/common/nls';
 import type { QaapHandoffDeviceRequest } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
 import { QaapHandoffError } from '@theia/qaap-shared-core/lib/node/qaap-handoff-snapshot';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { QaapHandoffFamilyContinuation } from './qaap-handoff-family-continuation';
 import { QaapCloudHandoffDesktopClient, type QaapPulledConversation } from './qaap-cloud-handoff-desktop-client';
+import { QaapAutoCloudHandoffSettingsStore } from './qaap-auto-cloud-handoff-settings-store';
 
 /** The message a conversation continues with when its turn was cancelled in the cloud to move here. */
 const CONTINUATION_MESSAGE = 'This conversation was moved from the cloud to this computer while a turn was running, so that turn was stopped. '
@@ -39,6 +42,9 @@ export class QaapDeviceHandoffService {
     @inject(QaapCloudHandoffDesktopClient)
     protected readonly client: QaapCloudHandoffDesktopClient;
 
+    @inject(QaapAutoCloudHandoffSettingsStore)
+    protected readonly settings: QaapAutoCloudHandoffSettingsStore;
+
     /** Request ids being handled now (the same request delivered twice is not taken twice). */
     protected readonly handling = new Set<string>();
 
@@ -52,6 +58,17 @@ export class QaapDeviceHandoffService {
 
     /** Takes every request of one poll answer, family by family (the answer lists a family root first). */
     async handleRequests(requests: readonly QaapHandoffDeviceRequest[]): Promise<void> {
+        if (!this.settings.get().acceptRemoteTasks) {
+            // Switched off in Settings → Remote: refused before anything is cloned or written; the cloud keeps the tasks.
+            for (const request of requests) {
+                this.log(`refused ${request.conversationId}: this computer does not accept remote tasks`);
+                await this.acknowledge(request, {
+                    ok: false, declined: true,
+                    error: nls.localize('theia/qaap/handoff/deviceDeclinesRemote', 'This computer does not accept remote tasks.'),
+                }, 1).catch(() => undefined);
+            }
+            return;
+        }
         await this.discardStaleArrivals().catch(() => undefined);
         const families = new Map<string, QaapHandoffDeviceRequest[]>();
         for (const request of requests) {
@@ -107,7 +124,10 @@ export class QaapDeviceHandoffService {
             for (let index = 0; index < pulled.length; index++) {
                 try {
                     await this.acknowledge(pulled[index].request, { ok: true });
-                    this.client.finalizeArrival(pulled[index].pulled.conversationId);
+                    // A new task keeps its arrival marker until its first turn is posted (see startFirstTurn).
+                    if (!pulled[index].request.firstTurn) {
+                        this.client.finalizeArrival(pulled[index].pulled.conversationId);
+                    }
                 } catch (error) {
                     this.log(`acknowledging ${pulled[index].request.conversationId} failed (${error instanceof Error ? error.message : String(error)}); rolling back`);
                     await this.rollBackAfterAckFailure(family, pulled, returned, index, error);
@@ -122,7 +142,9 @@ export class QaapDeviceHandoffService {
             // delegated to them; that one is told its subtasks came along, so it does not delegate them again.
             const members = family.map(request => this.store.get(request.conversationId)).filter((member): member is NonNullable<typeof member> => !!member);
             for (const request of QaapHandoffFamilyContinuation.helpersFirst(family, id => this.store.get(id)?.parentConversationId)) {
-                if (request.continuation) {
+                if (request.firstTurn) {
+                    this.startFirstTurn(request.conversationId);
+                } else if (request.continuation) {
                     try {
                         this.store.postUserMessage(request.conversationId, QaapHandoffFamilyContinuation.messageFor(
                             CONTINUATION_MESSAGE, QaapHandoffFamilyContinuation.childrenOf(members, request.conversationId)));
@@ -135,6 +157,39 @@ export class QaapDeviceHandoffService {
             this.log(`family ${family[0].rootConversationId} is here`);
         } finally {
             stopClaims();
+        }
+    }
+
+    /**
+     * A new task started on another device: its own first message runs as the first turn, posted once. The message is taken
+     * off the copy and the arrival marker cleared in the same write that the turn is posted in, so a restart finds either
+     * the marker (and starts the turn again, not yet posted) or the posted turn, never both. The turn uses the conversation's
+     * stored model, agent, effort and approval settings, the same ones the phone chose and the cloud holds, so nothing
+     * becomes more permissive here. A failed start keeps the message in the conversation as an unanswered message the user
+     * can resend, and the conversation is writable.
+     */
+    protected startFirstTurn(conversationId: string): void {
+        const conv = this.store.get(conversationId);
+        const marker = conv?.handoff?.arriving?.firstTurn;
+        const first = marker ? conv?.messages.find(message => message.id === marker.messageId) : undefined;
+        if (!conv || !first || typeof first.content !== 'string') {
+            this.log(`could not start ${conversationId}: the cloud sent no first message`);
+            this.client.finalizeArrival(conversationId);
+            return;
+        }
+        const content = first.content;
+        this.store.updateHandoffConversation(conversationId, current => {
+            const { arriving: _arriving, ...handoff } = current.handoff!;
+            return { ...current, messages: current.messages.filter(message => message.id !== first.id), handoff };
+        });
+        try {
+            this.store.postUserMessage(conversationId, content);
+            this.log(`started ${conversationId} with its first message`);
+        } catch (error) {
+            this.log(`could not start ${conversationId}: ${error instanceof Error ? error.message : String(error)}`);
+            this.store.updateHandoffConversation(conversationId, current => ({
+                ...current, messages: [...current.messages, { id: randomUUID(), role: 'user', content, createdAt: Date.now() }],
+            }));
         }
     }
 
@@ -252,8 +307,14 @@ export class QaapDeviceHandoffService {
             try {
                 const lease = await this.client.lease(conv.id);
                 if (lease.state === 'local' && lease.epoch === conv.handoff!.epoch) {
-                    this.client.finalizeArrival(conv.id);
-                    this.log(`finished an arrival the cloud had confirmed: ${conv.id}`);
+                    if (arriving.firstTurn) {
+                        // The cloud confirmed a new task whose turn never started: the turn starts now, once.
+                        this.startFirstTurn(conv.id);
+                        this.log(`started an arrival the cloud had confirmed: ${conv.id}`);
+                    } else {
+                        this.client.finalizeArrival(conv.id);
+                        this.log(`finished an arrival the cloud had confirmed: ${conv.id}`);
+                    }
                     continue;
                 }
             } catch (error) {
@@ -268,7 +329,8 @@ export class QaapDeviceHandoffService {
     }
 
     /** The answer to the cloud, tried again a couple of times: a lost "ok" would let the cloud's timeout undo the move. */
-    protected async acknowledge(request: QaapHandoffDeviceRequest, outcome: { readonly ok: boolean; readonly error?: string }, attempts = ACK_RETRY_DELAYS_MS.length): Promise<void> {
+    protected async acknowledge(request: QaapHandoffDeviceRequest,
+        outcome: { readonly ok: boolean; readonly error?: string; readonly declined?: boolean }, attempts = ACK_RETRY_DELAYS_MS.length): Promise<void> {
         let lastError: unknown;
         for (let attempt = 0; attempt < attempts; attempt++) {
             await this.sleep(ACK_RETRY_DELAYS_MS[attempt]);
