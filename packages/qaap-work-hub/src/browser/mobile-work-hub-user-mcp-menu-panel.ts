@@ -115,9 +115,10 @@ export class UserMcpMenuPanel implements Disposable {
         };
         const keys = (event: KeyboardEvent): void => {
             if (event.key === 'Escape' || event.key === 'Tab') {
-                // Only this menu closes: the Settings sheet below it must not see the Escape.
+                // Only this menu closes: the Settings sheet listens on the document in capture phase, so this listener
+                // is on the window (which captures first) and stops every later listener, not just the propagation.
                 event.preventDefault();
-                event.stopPropagation();
+                event.stopImmediatePropagation();
                 this.hide(true);
             }
         };
@@ -133,12 +134,12 @@ export class UserMcpMenuPanel implements Disposable {
             }
         };
         document.addEventListener('pointerdown', outside, true);
-        document.addEventListener('keydown', keys, true);
+        window.addEventListener('keydown', keys, true);
         window.addEventListener('scroll', moved, true);
         window.addEventListener('resize', moved);
         this.detach = Disposable.create(() => {
             document.removeEventListener('pointerdown', outside, true);
-            document.removeEventListener('keydown', keys, true);
+            window.removeEventListener('keydown', keys, true);
             window.removeEventListener('scroll', moved, true);
             window.removeEventListener('resize', moved);
         });

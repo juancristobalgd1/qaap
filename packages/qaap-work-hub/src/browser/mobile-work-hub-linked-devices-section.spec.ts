@@ -61,7 +61,7 @@ describe('MobileWorkHubLinkedDevicesSection (Remote on the web)', () => {
         const steps = [...section.node.querySelectorAll('ol.qaap-linked-devices-steps > li')].map(item => item.textContent);
         expect(steps).to.have.length(3);
         expect(steps[1]).to.contain('Settings → Remote');
-        expect(section.node.querySelector('.qaap-linked-devices-default-select')).to.equal(null);
+        expect(section.node.querySelector('#qaap-linked-devices-run-on')).to.equal(null);
         expect(section.node.querySelector('.qaap-linked-device')).to.equal(null);
         section.dispose();
     });
@@ -70,7 +70,7 @@ describe('MobileWorkHubLinkedDevicesSection (Remote on the web)', () => {
         window.localStorage.removeItem('qaap.handoff.runNewTasksOn');
         const { section } = create([device('device-aaaa-1111', 'MacBook', true), device('device-bbbb-2222', 'Desk', false)]);
         await section.show();
-        const select = section.node.querySelector<HTMLSelectElement>('.qaap-linked-devices-default-select')!;
+        const select = section.node.querySelector<HTMLSelectElement>('#qaap-linked-devices-run-on')!;
         expect([...select.options].map(option => [option.value, option.textContent])).to.deep.equal([
             ['', 'Cloud'], ['device-aaaa-1111', 'MacBook'], ['device-bbbb-2222', 'Desk (offline)'],
         ]);
@@ -82,7 +82,7 @@ describe('MobileWorkHubLinkedDevicesSection (Remote on the web)', () => {
         section.dispose();
         const again = create([device('device-aaaa-1111', 'MacBook', true)]);
         await again.section.show();
-        expect(again.section.node.querySelector<HTMLSelectElement>('.qaap-linked-devices-default-select')!.value).to.equal('device-aaaa-1111');
+        expect(again.section.node.querySelector<HTMLSelectElement>('#qaap-linked-devices-run-on')!.value).to.equal('device-aaaa-1111');
         again.section.dispose();
         window.localStorage.removeItem('qaap.handoff.runNewTasksOn');
     });

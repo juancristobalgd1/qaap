@@ -382,11 +382,17 @@ export class MobileWorkHubCloudLinkSection implements Disposable {
         if (notice) {
             this.body.append(this.createText(notice, 'qaap-cloud-link-error'));
         }
+        // The two switches share one bordered card, each row with its label on the left and its switch on the right.
+        const switches = document.createElement('div');
+        switches.className = 'qaap-cloud-link-switches';
         if (this.autoEnabled !== undefined && !busy) {
-            this.body.append(this.createAutoHandoffRow());
+            switches.append(this.createAutoHandoffRow());
         }
         if (this.acceptRemote !== undefined && !busy && this.options.autoHandoff?.setAcceptRemoteTasks) {
-            this.body.append(this.createAcceptRemoteRow());
+            switches.append(this.createAcceptRemoteRow());
+        }
+        if (switches.childElementCount > 0) {
+            this.body.append(switches);
         }
         const unlink = this.createButton(nls.localize('qaap/handoff/unlink', 'Unlink'), 'qaap-cloud-link-unlink', () => this.unlink());
         unlink.disabled = busy;

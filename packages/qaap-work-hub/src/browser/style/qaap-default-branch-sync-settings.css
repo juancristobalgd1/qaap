@@ -265,31 +265,36 @@
     padding: 0;
 }
 
-.qaap-git-settings-row {
+/* One row: the label on the left, the control on the right (desktop). Every row is the same shape: the rows of the
+   Settings Git page and their controls are sized here, with the Settings row class of the other pages underneath. */
+.theia-mobile-work-hub-settings-row.qaap-git-settings-row {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
     justify-content: space-between;
-    gap: var(--q-space-4, 8px) var(--q-space-6, 12px);
+    gap: var(--q-space-6, 12px);
     box-sizing: border-box;
-    min-height: 44px;
-    padding: var(--q-space-3, 6px) var(--q-space-7, 14px);
+    min-height: 48px;
+    padding: var(--q-space-4, 8px) var(--q-space-7, 14px);
     min-width: 0;
 }
 
-.qaap-git-settings-row + .qaap-git-settings-row {
+.theia-mobile-work-hub-settings-row.qaap-git-settings-row + .qaap-git-settings-row {
     border-top: 1px solid var(--theia-widget-border, var(--theia-panel-border));
 }
 
 .qaap-git-settings-label {
+    flex: 1 1 auto;
+    min-width: 0;
     font-size: var(--q-text-meta, 13px);
     color: var(--theia-foreground);
+    overflow-wrap: anywhere;
 }
 
 .qaap-git-settings-select,
 .qaap-git-settings-input {
     box-sizing: border-box;
-    min-height: 44px;
+    min-height: 36px;
     max-width: 100%;
     min-width: 0;
     padding: 0 var(--q-space-5, 10px);
@@ -301,8 +306,15 @@
     font-size: var(--q-text-meta, 13px);
 }
 
-.qaap-git-settings-input {
-    flex: 1 1 180px;
+/* Desktop: a compact select (about 200 px) and an input (about 280 px) at the right of the label. */
+.theia-mobile-work-hub-settings-row.qaap-git-settings-row > .qaap-git-settings-select {
+    flex: 0 0 200px;
+    width: 200px;
+}
+
+.theia-mobile-work-hub-settings-row.qaap-git-settings-row > .qaap-git-settings-input {
+    flex: 0 0 280px;
+    width: 280px;
 }
 
 .qaap-git-settings-select:focus-visible,
@@ -335,13 +347,43 @@
     padding: var(--q-space-5, 10px) var(--q-space-7, 14px);
 }
 
+/* Phone: the label sits above its control, which takes the full width (44 px tall); a switch row keeps the label on
+   the left and the switch on the right. */
 @media (max-width: 767px) {
-    .qaap-git-settings-row {
-        align-items: stretch;
+    .theia-mobile-work-hub-settings-row.qaap-git-settings-row {
         flex-direction: column;
+        align-items: stretch;
+        gap: var(--q-space-4, 8px);
+        min-height: 0;
+        padding: var(--q-space-5, 10px) var(--q-space-7, 14px);
     }
 
-    .qaap-git-settings-row > .qaap-default-branch-settings-switch {
-        align-self: flex-start;
+    .theia-mobile-work-hub-settings-row.qaap-git-settings-row.qaap-git-settings-row-switch {
+        flex-direction: row;
+        align-items: center;
+        min-height: 48px;
     }
+
+    .theia-mobile-work-hub-settings-row.qaap-git-settings-row > .qaap-git-settings-select,
+    .theia-mobile-work-hub-settings-row.qaap-git-settings-row > .qaap-git-settings-input {
+        flex: 0 0 auto;
+        width: 100%;
+        min-height: 44px;
+    }
+
+    /* The theme's global `input:not(…)` rule (qaap-conservador-dna.css) sets 42 px with a very high specificity: 44 px wins here. */
+    .theia-mobile-work-hub-settings-row.qaap-git-settings-row > .qaap-git-settings-input {
+        min-height: 44px !important;
+    }
+}
+
+/* The Sync group's "Projects you open will appear here.": a small muted line, not a centred page-sized placeholder. */
+html body .qaap-default-branch-settings-empty.q-empty {
+    align-items: flex-start;
+    gap: 0;
+    padding: var(--q-space-3, 6px) var(--q-space-7, 14px);
+    font-size: var(--q-text-meta, 13px);
+    line-height: 1.4;
+    color: var(--theia-descriptionForeground);
+    text-align: left;
 }

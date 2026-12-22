@@ -523,6 +523,69 @@
   font-size: var(--q-text-small, 12px);
 }
 
+/* Settings → Remote, desktop: the two switches share one bordered card and the "SSH servers" link is a card of its own.
+   Every row is the same shape as the Git rows: the label on the left, the switch or the button at the right. */
+.qaap-cloud-link-switches {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--theia-widget-border, var(--theia-panel-border));
+  border-radius: var(--q-radius-card, 14px);
+  overflow: hidden;
+}
+
+.qaap-cloud-link-switches > .theia-mobile-work-hub-settings-row,
+.qaap-remote-servers-link.theia-mobile-work-hub-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--q-space-6, 12px);
+  box-sizing: border-box;
+  min-height: 56px;
+  padding: var(--q-space-4, 8px) var(--q-space-7, 14px);
+  border-bottom: 0;
+  min-width: 0;
+}
+
+.qaap-cloud-link-switches > .theia-mobile-work-hub-settings-row + .theia-mobile-work-hub-settings-row {
+  border-top: 1px solid var(--theia-widget-border, var(--theia-panel-border));
+}
+
+.qaap-cloud-link-switches .theia-mobile-work-hub-settings-row-copy,
+.qaap-remote-servers-link .theia-mobile-work-hub-settings-row-copy {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.qaap-cloud-link-switches .theia-mobile-work-hub-settings-row-copy strong,
+.qaap-remote-servers-link .theia-mobile-work-hub-settings-row-copy strong {
+  font-size: var(--q-text-meta, 13px);
+  font-weight: 600;
+  color: var(--theia-foreground);
+}
+
+.qaap-remote-servers-link.theia-mobile-work-hub-settings-row {
+  border: 1px solid var(--theia-widget-border, var(--theia-panel-border));
+  border-radius: var(--q-radius-card, 14px);
+}
+
+.qaap-remote-servers-link .theia-button {
+  flex: 0 0 auto;
+  min-height: 32px;
+  margin: 0;
+}
+
+@media (max-width: 767px) {
+  .qaap-remote-servers-link .theia-button,
+  .qaap-cloud-link-auto-toggle,
+  .qaap-cloud-link-accept-remote-toggle {
+    min-height: 44px;
+  }
+}
+
 /* ---- Settings → MCP: tabs (Installed / Recommended) and the Recommended grid ---- */
 .qaap-user-mcp-tabs {
   display: flex;
@@ -844,19 +907,32 @@
   min-width: 0;
 }
 
+/* Name and status line share one rhythm on every card (name 18px, status 18px, 2px apart), so a card with
+   "Sign in" is exactly as tall as the others and its text block is centred in the card. */
 .qaap-user-mcp-installed-text > .qaap-user-mcp-reco-name {
   flex: 0 0 auto;
+  line-height: 18px;
 }
 
-/* The status line: a dot and the state. Amber and red only where the user must act. */
+/* The status line: a dot and the state. Amber and red only where the user must act. One line, clipped. */
 .qaap-user-mcp-card-status {
   display: flex;
   align-items: center;
   gap: var(--q-space-3, 6px);
+  flex: 0 0 auto;
   min-width: 0;
+  height: 18px;
   font-size: var(--q-text-small, 12px);
-  line-height: 1.4;
+  line-height: 18px;
   color: var(--theia-descriptionForeground);
+}
+
+.qaap-user-mcp-card-status-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .qaap-user-mcp-card-status.theia-mod-warning {
@@ -891,20 +967,31 @@
   background: var(--q-danger, var(--theia-errorForeground));
 }
 
-/* "Sign in" in place of the status text: a small text button in the warning colour. */
+/* "Sign in" in place of the status text: a small text button in the warning colour, one status line high. Its touch
+   area is the absolutely positioned ::after (44 px on a phone), so the row, and the card, keep the same height. */
 .qaap-user-mcp-card-signin {
-  min-height: 28px;
+  position: relative;
+  flex: 0 0 auto;
+  height: 18px;
+  min-height: 0;
   padding: 0;
   border: none;
   background: transparent;
   color: var(--q-warning, var(--theia-editorWarning-foreground));
   font: inherit;
   font-weight: 600;
+  line-height: 18px;
   text-decoration: underline;
   text-underline-offset: 2px;
   cursor: pointer;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
+}
+
+.qaap-user-mcp-card-signin::after {
+  content: '';
+  position: absolute;
+  inset: -13px -6px;
 }
 
 .qaap-user-mcp-card-signin:focus-visible {
@@ -966,11 +1053,11 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
-  border: 1px solid var(--q-line, color-mix(in srgb, var(--theia-foreground) 14%, transparent));
-  border-radius: var(--q-radius-row, 12px);
-  background: var(--theia-menu-background, var(--theia-editor-background));
-  color: var(--theia-foreground);
-  box-shadow: 0 6px 18px color-mix(in srgb, var(--theia-foreground) 18%, transparent);
+  border: 1px solid color-mix(in srgb, var(--theia-foreground) 10%, transparent);
+  border-radius: 8px;
+  background: var(--theia-menu-background);
+  color: var(--theia-menu-foreground);
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--theia-widget-shadow, black) 40%, transparent);
 }
 
 .qaap-user-mcp-menu-head {
@@ -984,6 +1071,14 @@
 .qaap-user-mcp-menu-name {
   font-size: var(--q-text-body, 14px);
   font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* The complete status line ("Error · Connection refused"): the card clips it, the header wraps it. */
+.qaap-user-mcp-menu-status {
+  font-size: var(--q-text-meta, 13px);
+  line-height: 1.4;
+  color: var(--theia-descriptionForeground);
   overflow-wrap: anywhere;
 }
 
@@ -1061,7 +1156,6 @@
     height: 44px;
   }
 
-  .qaap-user-mcp-card-signin,
   .qaap-user-mcp-menu-item {
     min-height: 44px;
   }

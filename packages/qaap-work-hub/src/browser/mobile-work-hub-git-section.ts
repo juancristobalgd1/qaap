@@ -193,6 +193,8 @@ export class MobileWorkHubGitSection implements Disposable {
         toggle.addEventListener('click', () => void this.toggleAutofix(toggle));
         this.autofixToggle = toggle;
         this.autofixRow = this.createRow(autofixLabel, toggle);
+        // A switch keeps its label on the left and the switch at the right on a phone too (see qaap-default-branch-sync-settings.css).
+        this.autofixRow.classList.add('qaap-git-settings-row-switch');
         this.pullRequestBody.append(this.autofixRow);
     }
 

@@ -109,7 +109,7 @@ describe('Settings → Remote section', () => {
         const item = sheet.nav().querySelector(`[data-qaap-settings-section="${CLOUD_DEVICES_SECTION_ID}"]`);
         expect(item?.textContent).to.contain('Remote');
         expect(item?.textContent).to.not.contain('Cloud & devices');
-        expect(item?.querySelector('.codicon-cloud')).to.not.equal(null);
+        expect(item?.querySelector('.codicon-remote')).to.not.equal(null);
     });
 
     it('lists "SSH servers" as a link row to Settings → Servers on the desktop, only while that section is available', async () => {

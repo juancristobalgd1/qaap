@@ -199,7 +199,7 @@ describe('MobileWorkHubUserMcpSection', () => {
                 const card = harness.section.node.querySelector('.qaap-user-mcp-installed-item')!;
                 expect(card.getAttribute('data-state')).to.equal(state);
                 expect(card.querySelector('.qaap-user-mcp-reco-name')!.textContent).to.equal('Fo');
-                expect(card.querySelector('.qaap-user-mcp-card-status')!.textContent).to.equal(status);
+                expect(card.querySelector('.qaap-user-mcp-card-status')!.textContent!.startsWith(status)).to.equal(true);
                 // The host is not on the card; it is the menu's header.
                 expect(card.querySelector('.qaap-user-mcp-host')).to.equal(null);
                 harness.openMenu();
@@ -212,11 +212,34 @@ describe('MobileWorkHubUserMcpSection', () => {
 
         it('needs attention says why in words and offers no Connect', () => {
             const harness = createHarness([view('needs-attention', { status: { detail: 'secrets-unreadable' } })]);
-            expect(harness.section.node.querySelector('.qaap-user-mcp-detail')!.textContent).to.include('credentials can no longer be read');
+            expect(harness.section.node.querySelector('.qaap-user-mcp-card-status-text')!.textContent).to.include('credentials can no longer be read');
             expect(harness.section.node.querySelector('.qaap-user-mcp-card-signin')).to.equal(null);
             harness.openMenu();
             expect(harness.menuActions()).to.deep.equal(['remove']);
         });
+
+        it('an error shows its detail on the status line; the menu header keeps the whole line and nothing sits below the card', () => {
+            const harness = createHarness([view('error', { status: { detail: 'Connection refused' } })]);
+            const line = harness.section.node.querySelector<HTMLElement>('.qaap-user-mcp-card-status-text')!;
+            expect(line.textContent).to.equal('Error · Connection refused');
+            expect(line.title).to.equal('Error · Connection refused');
+            expect(harness.section.node.querySelector('.qaap-user-mcp-detail')).to.equal(null);
+            harness.openMenu();
+            expect(harness.menu()!.querySelector('.qaap-user-mcp-menu-status')!.textContent).to.equal('Error · Connection refused');
+        });
+
+        for (const attachMode of [undefined, 'every']) {
+            it(`a server whose attach mode is ${attachMode === undefined ? 'missing' : `unknown ("${attachMode}")`} shows the registry default (only where I switch it on) as checked`, () => {
+                const server = view('connected');
+                (server.server as { attachMode?: string }).attachMode = attachMode;
+                const harness = createHarness([server]);
+                harness.openMenu();
+                const checked = Array.from(harness.menu()!.querySelectorAll<HTMLElement>('[data-group="attach"]'))
+                    .filter(item => item.getAttribute('aria-checked') === 'true')
+                    .map(item => item.dataset.value);
+                expect(checked).to.deep.equal(['conversation']);
+            });
+        }
 
         it('shows a skeleton while loading, and says so when the gateway is not available', () => {
             expect(createHarness([], { loaded: false }).section.node.querySelector('.q-skeleton')).to.not.equal(null);
@@ -232,7 +255,7 @@ describe('MobileWorkHubUserMcpSection', () => {
             expect(card.querySelector('img')).to.equal(null);
             expect(card.querySelector('script')).to.equal(null);
             expect(card.querySelector('.qaap-user-mcp-reco-name')!.textContent).to.equal('<img src=x onerror=alert(1)>');
-            expect(card.querySelector('.qaap-user-mcp-detail')!.textContent).to.include('<script>alert(2)</script>');
+            expect(card.querySelector('.qaap-user-mcp-card-status-text')!.textContent).to.include('<script>alert(2)</script>');
         });
 
         it('shows the tool policy of the server in the menu', () => {
@@ -337,7 +360,7 @@ describe('MobileWorkHubUserMcpSection', () => {
             harness.setViews([view('needs-sign-in', { status: { detail: 'sign-in-expired' } })]);
 
             expect(harness.section.node.querySelector('.qaap-user-mcp-notice')).to.equal(null);
-            expect(harness.section.node.querySelector('.qaap-user-mcp-detail')!.textContent).to.equal('Sign-in expired — try again.');
+            expect(harness.section.node.querySelector('.qaap-user-mcp-card-status-text')!.textContent).to.equal('Sign-in expired — try again.');
             expect(harness.signIn().textContent).to.equal('Sign in');
         });
     });

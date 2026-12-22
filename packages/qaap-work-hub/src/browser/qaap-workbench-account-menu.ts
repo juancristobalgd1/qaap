@@ -495,7 +495,11 @@ function createAccountMenuAppearanceRow(appearance: QaapAccountMenuAppearanceOpt
     });
 
     group.append(...buttons);
-    row.append(labelSpan, group);
+    // The same leading 16 px icon as the menu items, so "Theme" lines up with the other labels.
+    const icon = document.createElement('span');
+    icon.className = 'codicon codicon-symbol-color theia-qaap-account-menu-theme-icon';
+    icon.setAttribute('aria-hidden', 'true');
+    row.append(icon, labelSpan, group);
     sync();
     return row;
 }

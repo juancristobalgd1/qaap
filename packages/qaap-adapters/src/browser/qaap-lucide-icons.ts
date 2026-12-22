@@ -88,7 +88,7 @@ export function createModelContextProtocolIcon(): SVGSVGElement {
     svg.setAttribute('height', '16');
     svg.setAttribute('fill', 'none');
     svg.setAttribute('stroke', 'currentColor');
-    svg.setAttribute('stroke-width', '14');
+    svg.setAttribute('stroke-width', '11');
     svg.setAttribute('stroke-linecap', 'round');
     svg.setAttribute('focusable', 'false');
     svg.setAttribute('aria-hidden', 'true');

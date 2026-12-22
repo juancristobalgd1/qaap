@@ -162,7 +162,7 @@ const WORK_HUB_SETTINGS_SECTIONS: readonly WorkHubSettingsSection[] = [
     // "Remote": the linked computers, runs on this computer or in the cloud. Desktop and web, only while the cloud handoff is
     // available (see `cloudSectionAvailable`). The id stays `cloud-devices`. Keywords: cloud, devices, handoff, remote, computer, phone.
     {
-        id: CLOUD_DEVICES_SECTION_ID, label: nls.localize('qaap/workHubSettings/remote', 'Remote'), icon: 'cloud',
+        id: CLOUD_DEVICES_SECTION_ID, label: nls.localize('qaap/workHubSettings/remote', 'Remote'), icon: 'remote',
         query: 'cloud devices handoff remote computer phone',
     },
     // Plan, renewal, card on file, invoices and cancellation (usage has its own view in the sidebar footer).

@@ -809,13 +809,7 @@ export class MobileWorkHubUserMcpSection implements Disposable {
         item.classList.toggle('theia-mod-highlight', this.highlightedServerId === server.id);
         item.append(this.createInstalledCardShell(server.id, server.name,
             resolveQaapMcpIconId({ name: server.name, url: server.target }), this.createStatus(view, presentation), true));
-        // The connected state already says its tool count on the status line.
-        if (presentation.detail && view.status.state !== 'connected') {
-            const detail = document.createElement('div');
-            detail.className = 'qaap-user-mcp-detail';
-            detail.textContent = presentation.detail;
-            item.append(detail);
-        }
+        // The detail (an error, a blocked host, a sign-in that expired) is on the status line; only a question or a notice sits below.
         const prompt = this.prompts.get(server.id);
         if (prompt) {
             item.append(this.createPrompt(view, prompt, presentation.blockedHostAdvertised === true));
@@ -828,8 +822,9 @@ export class MobileWorkHubUserMcpSection implements Disposable {
     }
 
     /**
-     * The status line under a name: a dot and the state ("Connected · 5 tools", "Connecting…"). A server that needs a
-     * sign-in shows "Sign in" instead, as a small text button that starts the connect at once (inside the click).
+     * The status line under a name: a dot and one line of text ("Connected · 5 tools", "Error · Connection refused").
+     * The text is clipped with an ellipsis and keeps the whole sentence as its title. A server that needs a sign-in
+     * shows "Sign in" instead, as a small text button that starts the connect at once (inside the click).
      */
     protected createStatus(view: QaapUserMcpServerView, presentation: QaapUserMcpPresentation): HTMLElement {
         const status = document.createElement('div');
@@ -848,14 +843,21 @@ export class MobileWorkHubUserMcpSection implements Disposable {
             signIn.disabled = this.busy.has(view.server.id);
             signIn.addEventListener('click', () => this.onAction('connect', view, signIn));
             status.append(signIn);
+            if (presentation.detail) {
+                status.append(this.createStatusText(presentation.detail));
+            }
             return status;
         }
-        const text = document.createElement('span');
-        text.textContent = view.status.state === 'connected' && presentation.detail
-            ? `${presentation.label} · ${presentation.detail}`
-            : presentation.label;
-        status.append(text);
+        status.append(this.createStatusText(this.statusTextOf(presentation)));
         return status;
+    }
+
+    protected createStatusText(text: string): HTMLElement {
+        const span = document.createElement('span');
+        span.className = 'qaap-user-mcp-card-status-text';
+        span.textContent = text;
+        span.title = text;
+        return span;
     }
 
     /** The card every Installed server shares: the mark, the name over its status line, and the "⋯" button when it has a menu. */
@@ -1005,7 +1007,7 @@ export class MobileWorkHubUserMcpSection implements Disposable {
         if (!target) {
             return;
         }
-        menu.append(this.createMenuHead(target.name, target.host));
+        menu.append(this.createMenuHead(target.name, target.host, target.kind === 'remote' ? this.statusTextOf(QaapUserMcpView.present(target.view)) : ''));
         if (target.kind === 'local') {
             if (this.options.removeLocalServer) {
                 menu.append(this.createMenuAction('uninstall-local', nls.localize('qaap/userMcp/recommended/uninstall', 'Uninstall'), true, false, () => {
@@ -1025,18 +1027,29 @@ export class MobileWorkHubUserMcpSection implements Disposable {
                 item => this.chooseAction(action, view, item)));
         }
         menu.append(this.createMenuSeparator());
+        // The defaults are the registry's (`ask`, `conversation`): a view that lacks the field must still show a checked choice.
         menu.append(this.createMenuGroup(nls.localize('qaap/userMcp/policy/label', 'Tool approvals'), 'policy', [
             ['ask', nls.localize('qaap/userMcp/policy/ask', 'Ask every time')],
             ['allow', nls.localize('qaap/userMcp/policy/allow', 'Allow read-only tools')],
-        ], view.server.policy, busy, value => void this.changePolicy(view, value === 'allow' ? 'allow' : 'ask')));
+        ], view.server.policy === 'allow' ? 'allow' : 'ask', busy, value => void this.changePolicy(view, value === 'allow' ? 'allow' : 'ask')));
         menu.append(this.createMenuSeparator());
         menu.append(this.createMenuGroup(nls.localize('qaap/userMcp/attach/label', 'Availability'), 'attach', [
             ['conversation', nls.localize('qaap/userMcp/attach/conversation', 'Only where I switch it on')],
             ['always', nls.localize('qaap/userMcp/attach/always', 'Every conversation I start')],
-        ], view.server.attachMode, busy, value => void this.changeAttachMode(view, value === 'always' ? 'always' : 'conversation')));
+        ], this.attachModeOf(view), busy, value => void this.changeAttachMode(view, value === 'always' ? 'always' : 'conversation')));
     }
 
-    protected createMenuHead(name: string, host: string): HTMLElement {
+    /** The attach mode of a view: `always` when it says so, else the registry's default (`conversation`), also when the value is missing or unknown. */
+    protected attachModeOf(view: QaapUserMcpServerView): QaapUserMcpAttachMode {
+        return view.server.attachMode === 'always' ? 'always' : 'conversation';
+    }
+
+    /** The status line as one sentence: "Error · Connection refused", "Connected · 5 tools". */
+    protected statusTextOf(presentation: QaapUserMcpPresentation): string {
+        return presentation.detail ? `${presentation.label} · ${presentation.detail}` : presentation.label;
+    }
+
+    protected createMenuHead(name: string, host: string, status: string): HTMLElement {
         const head = document.createElement('div');
         head.className = 'qaap-user-mcp-menu-head';
         head.setAttribute('role', 'presentation');
@@ -1049,6 +1062,13 @@ export class MobileWorkHubUserMcpSection implements Disposable {
             sub.className = 'qaap-user-mcp-host';
             sub.textContent = host;
             head.append(sub);
+        }
+        if (status) {
+            // The complete status line: the card shows it clipped, the menu shows all of it.
+            const line = document.createElement('span');
+            line.className = 'qaap-user-mcp-menu-status';
+            line.textContent = status;
+            head.append(line);
         }
         return head;
     }
@@ -1221,7 +1241,7 @@ export class MobileWorkHubUserMcpSection implements Disposable {
     }
 
     protected async changeAttachMode(view: QaapUserMcpServerView, attachMode: QaapUserMcpAttachMode): Promise<void> {
-        if (attachMode === view.server.attachMode) {
+        if (attachMode === this.attachModeOf(view)) {
             return;
         }
         await this.guarded(view.server.id, async () => {
