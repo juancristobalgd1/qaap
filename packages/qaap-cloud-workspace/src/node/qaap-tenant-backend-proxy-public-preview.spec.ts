@@ -350,6 +350,13 @@ describe('QaapTenantBackendProxyContribution public preview routing', () => {
         });
     }
 
+    it('completes the WebSocket handshake of a share and relays its data', async () => {
+        routes.record({ kind: 'share', id: SHARE }, 'alice');
+        const reply = await upgrade(`/qaap-dev/public/${SHARE}/hmr`);
+        expect(reply).to.deep.equal({ status: 101, upgraded: true });
+        expect(seen.map(entry => entry.tenant)).to.deep.equal(['alice']);
+    });
+
     it('refuses an anonymous Theia Socket.IO upgrade instead of handing it to the control plane', async () => {
         const reply = await upgrade('/socket.io/?EIO=4&transport=websocket');
         expect(reply).to.deep.equal({ status: 401, upgraded: false });

@@ -274,6 +274,9 @@ describe('QaapPreviewShareProxyContribution share hardening', () => {
             socket.on('error', reject);
         });
         expect(raw).to.include('101');
+        // Without both headers a browser rejects the handshake.
+        expect(raw).to.match(/^connection: upgrade\r$/im);
+        expect(raw).to.match(/^upgrade: websocket\r$/im);
         expect(raw.toLowerCase()).to.not.include('set-cookie');
         expect(received[0]['sec-websocket-key']).to.equal('dGhlIHNhbXBsZSBub25jZQ==');
         expect(received[0].cookie).to.equal(undefined);

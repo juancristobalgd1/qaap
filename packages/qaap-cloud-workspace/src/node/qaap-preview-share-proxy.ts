@@ -25,7 +25,7 @@ import {
     applyQaapPreviewShareBaseHeaders,
     answerQaapPreviewSharePreflight,
     buildQaapPreviewShareRequestHeaders,
-    buildQaapPreviewShareResponseHeaders,
+    buildQaapPreviewShareUpgradeResponseHeaders,
     isQaapServiceWorkerScriptRequest,
     isQaapShareDocumentRequest,
     refuseQaapServiceWorkerRequest,
@@ -181,7 +181,7 @@ export class QaapPreviewShareProxyContribution implements BackendApplicationCont
             headers,
         });
         proxyReq.on('upgrade', (proxyRes, proxySocket, proxyHead) => {
-            const headerLines = Object.entries(buildQaapPreviewShareResponseHeaders(proxyRes.headers))
+            const headerLines = Object.entries(buildQaapPreviewShareUpgradeResponseHeaders(proxyRes.headers))
                 .map(([key, value]) => `${key}: ${Array.isArray(value) ? value.join(', ') : value}`);
             socket.write(
                 `HTTP/1.1 ${proxyRes.statusCode ?? 101} ${proxyRes.statusMessage ?? 'Switching Protocols'}\r\n`

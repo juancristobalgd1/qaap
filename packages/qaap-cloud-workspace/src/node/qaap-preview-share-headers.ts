@@ -178,6 +178,18 @@ export function buildQaapPreviewShareResponseHeaders(upstream: http.IncomingHttp
 }
 
 /**
+ * Headers of the 101 answer to a share's WebSocket handshake. `Connection` and `Upgrade` are hop-by-hop, so the filter
+ * above drops them; this hop must state them again or browsers (and the outer proxy) reject the handshake.
+ */
+export function buildQaapPreviewShareUpgradeResponseHeaders(upstream: http.IncomingHttpHeaders): Record<string, string | string[]> {
+    return {
+        ...buildQaapPreviewShareResponseHeaders(upstream),
+        connection: 'Upgrade',
+        upgrade: typeof upstream.upgrade === 'string' ? upstream.upgrade : 'websocket',
+    };
+}
+
+/**
  * True when the app's own CSP lets an inline script run in the page. A policy with a script source list that has no
  * `'unsafe-inline'`, or that has a nonce or hash (which switches `'unsafe-inline'` off), blocks the shim, so such a page
  * is served unchanged.

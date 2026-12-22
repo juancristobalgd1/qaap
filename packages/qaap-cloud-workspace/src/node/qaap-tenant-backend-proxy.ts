@@ -37,7 +37,7 @@ import {
     applyQaapPreviewShareBaseHeaders,
     answerQaapPreviewSharePreflight,
     buildQaapPreviewShareRequestHeaders,
-    buildQaapPreviewShareResponseHeaders,
+    buildQaapPreviewShareUpgradeResponseHeaders,
     isQaapServiceWorkerScriptRequest,
     isQaapShareDocumentRequest,
     refuseQaapServiceWorkerRequest,
@@ -685,7 +685,7 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
                 this.getTenantWebSocketConnectTimeoutMs());
             upstream.once('upgrade', (response, upstreamSocket, upstreamHead) => {
                 clearTimeout(connectTimer);
-                const responseHeaders = route.kind === 'share' ? buildQaapPreviewShareResponseHeaders(response.headers) : response.headers;
+                const responseHeaders = route.kind === 'share' ? buildQaapPreviewShareUpgradeResponseHeaders(response.headers) : response.headers;
                 const lines = Object.entries(responseHeaders).flatMap(([key, value]) =>
                     (Array.isArray(value) ? value : [value]).filter((entry): entry is string => typeof entry === 'string').map(entry => `${key}: ${entry}\r\n`));
                 socket.write(`HTTP/1.1 ${response.statusCode ?? 101} ${response.statusMessage ?? 'Switching Protocols'}\r\n${lines.join('')}\r\n`);
