@@ -201,6 +201,7 @@ export class MobileProjectsPanelFactory {
             },
             {
                 homeMode,
+                hasEditorEdits: () => deps.applicationShell.canSaveAll(),
                 activeTasks: deps.activeTasks,
                 conversations: deps.conversations,
                 backgroundContext: deps.backgroundContext,

@@ -716,6 +716,8 @@ export interface QaapCreateAgentConversationRequest {
      * server answers 409 `dirty_workspace` for a shared-tree create in a dirty repository.
      */
     readonly acceptDirty?: boolean;
+    /** New automatic chat only. Older clients cannot attest to the editor state. */
+    readonly autoBranch?: 'clean' | 'editing' | 'isolated';
     /**
      * @deprecated Legacy alias of {@link isolation}, used only when it is absent:
      * `true` → `'worktree'`, `false` → `'none'`.

@@ -63,6 +63,7 @@ export interface MobileProjectsPanelDelegate {
 }
 
 export interface MobileProjectsPanelOptions {
+    hasEditorEdits?: () => boolean;
     /**
      * Render as the workbench home view instead of a transient sheet: no drag-to-dismiss, no
      * outside-tap dismiss, no `dialog` ARIA role. The user lives here when there is no workspace

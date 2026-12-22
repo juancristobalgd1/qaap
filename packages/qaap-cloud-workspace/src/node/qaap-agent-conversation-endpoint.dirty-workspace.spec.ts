@@ -9,6 +9,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { QaapAgentConversationEndpoint } from './qaap-agent-conversation-endpoint';
+import { QaapDefaultBranchSyncService } from './qaap-default-branch-sync-service';
 import { localGitRead } from './qaap-agent-conversation-store-git';
 
 interface FakeRes {
@@ -118,6 +119,48 @@ describe('QaapAgentConversationEndpoint create on a dirty shared workspace', fun
         }
         fs.rmSync(repo, { recursive: true, force: true });
         fs.rmSync(worktreeRoot, { recursive: true, force: true });
+    });
+
+    it('starts on main in the same folder only for an automatic first submit', async () => {
+        git(['branch', '-m', 'main']);
+        git(['init', '-q', '--bare', '-b', 'main', worktreeRoot]);
+        git(['remote', 'add', 'origin', worktreeRoot]);
+        git(['push', '-q', 'origin', 'main']);
+        git(['switch', '-qc', 'previous']);
+        git(['push', '-qu', 'origin', 'previous']);
+        const endpoint = build();
+        const branchSync = new QaapDefaultBranchSyncService();
+        Object.assign(branchSync, {
+            tenantSpawn: {
+                wrapGitForTenant: (cwd: string, args: readonly string[]) => ({ file: 'git', args: ['-C', cwd, ...args] }),
+                prepareTenantIsolation: () => undefined,
+            },
+        });
+        Object.assign(endpoint, { branchSync });
+        expect((await create(endpoint, { isolation: 'auto' })).statusCode).to.equal(201);
+        expect(git(['branch', '--show-current'])).to.equal('previous');
+        const res = await create(endpoint, { isolation: 'auto', autoBranch: 'clean' });
+        expect(res.statusCode).to.equal(201);
+        expect(res.body).to.deep.include({ cwd: repo });
+        expect(git(['branch', '--show-current'])).to.equal('main');
+        expect(worktreeCreates).to.equal(0);
+    });
+
+    it('asks on unsaved editor edits even with clean files and honors Continue here', async () => {
+        const endpoint = build();
+        git(['switch', '-qc', 'manual']);
+        const res = await create(endpoint, { isolation: 'auto', autoBranch: 'editing' });
+        expect(res.statusCode).to.equal(409);
+        expect(res.body).to.deep.include({ branchChoice: true });
+        expect(created).to.equal(0);
+        expect((await create(endpoint, { isolation: 'none', acceptDirty: true })).statusCode).to.equal(201);
+        expect(git(['branch', '--show-current'])).to.equal('manual');
+    });
+
+    it('does not prepare a branch outside Git', async () => {
+        const res = await create(build(), { cwd: worktreeRoot, isolation: 'auto', autoBranch: 'clean' });
+        expect(res.statusCode).to.equal(201);
+        expect(fs.existsSync(path.join(worktreeRoot, '.git'))).to.equal(false);
     });
 
     it('answers 409 dirty_workspace and creates nothing when an auto task would share the dirty tree', async () => {

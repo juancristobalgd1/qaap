@@ -715,6 +715,9 @@ export async function fetchGithubPullRequestDetail(
 
 /** Pull requests of `GET /repos/{owner}/{repo}/pulls?head=…` as far as the branch lookup reads them. */
 export interface GithubPullRequestHeadCandidate {
+    readonly merged_at?: string | null;
+    readonly head?: { readonly sha?: string };
+    readonly base?: { readonly ref?: string };
     readonly number: number;
     readonly state?: string;
 }

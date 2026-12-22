@@ -528,8 +528,13 @@ describe('MobileProjectsBackgroundTaskUi', () => {
             return response as unknown as Response;
         }
 
-        async function submitOnDirtyTree(choice: 'startClean' | 'continueHere' | undefined, stopWhileDialogOpen = false): Promise<{ bodies: Array<Record<string, unknown>>; result: unknown; rollbacks: number }> {
+        async function submitOnDirtyTree(choice: 'startClean' | 'continueHere' | undefined, stopWhileDialogOpen = false,
+            branch?: 'clean' | 'editing' | 'manual'): Promise<{ bodies: Array<Record<string, unknown>>; result: unknown; rollbacks: number }> {
             const ui = withAgentSnapshot({ agents: [], agentConfigured: false, qaiqInstalled: false, qaiqModels: [] });
+            Object.assign((ui as unknown as { host: object }).host, {
+                hasEditorEdits: () => branch === 'editing',
+                stickyComposerWorkspaceUi: { manualBranchProjects: new Set(branch === 'manual' ? ['p'] : []) },
+            });
             let rollbacks = 0;
             (ui as unknown as { host: { rollbackTranscriptOptimisticSubmit?: () => void } }).host.rollbackTranscriptOptimisticSubmit = () => { rollbacks++; };
             const decision = ui as unknown as {
@@ -561,6 +566,13 @@ describe('MobileProjectsBackgroundTaskUi', () => {
                 globalThis.fetch = originalFetch;
             }
         }
+
+        it('reports editor state only for automatic branches', async () => {
+            for (const branch of ['clean', 'editing', 'manual'] as const) {
+                const { bodies } = await submitOnDirtyTree(undefined, false, branch);
+                expect(bodies[0].autoBranch).to.equal(branch === 'manual' ? undefined : branch);
+            }
+        });
 
         it('retries in a clean worktree when the user chooses Start clean', async () => {
             const { bodies, result } = await submitOnDirtyTree('startClean');

@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { inject, injectable } from '@theia/core/shared/inversify';
+import { ApplicationShell } from '@theia/core/lib/browser/shell/application-shell';
 import { Disposable } from '@theia/core/lib/common/disposable';
 import { Emitter, Event } from '@theia/core/lib/common/event';
 import { MessageService } from '@theia/core/lib/common/message-service';
@@ -41,6 +42,9 @@ export class QaapWorkHubComposerPromptService {
      * same cwd reuses its idempotency key so the server returns the conversation a slow attempt already created.
      */
     protected pendingSubmit: { prompt: string; cwd: string; clientRequestId: string } | undefined;
+
+    @inject(ApplicationShell)
+    protected readonly shell: ApplicationShell;
 
     @inject(WorkspaceService)
     protected readonly workspaceService: WorkspaceService;
@@ -218,6 +222,7 @@ export class QaapWorkHubComposerPromptService {
             title: prompt,
             message: prompt,
             ...(agentModel ? { agentModel, qaiqModel: agentModel } : {}),
+            autoBranch: extra.isolation || extra.acceptDirty ? extra.autoBranch : this.shell?.canSaveAll() === false ? 'clean' : 'editing',
             ...(extra.isolation ? { isolation: extra.isolation } : {}),
             ...(extra.acceptDirty ? { acceptDirty: true } : {}),
         });
@@ -235,6 +240,9 @@ export class QaapWorkHubComposerPromptService {
             if (!created) {
                 // Cancelled on the dirty-workspace dialog: nothing was created.
                 return;
+            }
+            if (created.branchOffline) {
+                this.messages.warn(nls.localize('qaap/chatBranch/offline', 'Could not refresh the remote. Using the local branch.'));
             }
             this.messages.info(nls.localize(
                 'qaap/workHub/composerPromptStarted',

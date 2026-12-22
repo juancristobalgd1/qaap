@@ -99,6 +99,18 @@ describe('QaapDirtyWorkspaceDialog', () => {
             });
         });
 
+        it('asks every time for branch safety and never reuses or overwrites a remembered dirty choice', async () => {
+            const cwd = '/repo/branch';
+            const branchError = new QaapDirtyWorkspaceError('branch', [], 0, true);
+            await retryAfterDirtyWorkspace(error, async () => 'ok', async () => 'continueHere', cwd);
+            const seen: unknown[] = [];
+            for (const choice of ['startClean', 'continueHere'] as const) {
+                await retryAfterDirtyWorkspace(branchError, async options => { seen.push(options); return 'ok'; }, async () => choice, cwd);
+            }
+            expect(seen).to.deep.equal([{ isolation: 'worktree', autoBranch: 'isolated' }, { isolation: 'none', acceptDirty: true }]);
+            expect(readRememberedDirtyWorkspaceChoice(cwd)).to.equal('continueHere');
+        });
+
         it('retries in a worktree on Start clean', async () => {
             const seen: unknown[] = [];
             const result = await retryAfterDirtyWorkspace(error, async options => { seen.push(options); return 'created'; }, async () => 'startClean');

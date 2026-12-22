@@ -337,6 +337,8 @@ export interface QaapConversationCheckpointDTO {
  * {@link conversationToSummary} to get a {@link QaapAgentConversationSummaryDTO}.
  */
 export interface QaapAgentConversationDTO {
+    /** Transient create response when the remote could not be refreshed. */
+    readonly branchOffline?: boolean;
     readonly id: string;
     /** Live-feed cursor of the GET that produced this document (`GET /:id`); absent on older backends. */
     readonly epoch?: string;
@@ -838,6 +840,8 @@ export interface QaapCreateConversationBody {
      * server answers 409 `dirty_workspace` for a shared-tree create in a dirty repository.
      */
     readonly acceptDirty?: boolean;
+    /** New automatic chat only. Older clients cannot attest to the editor state. */
+    readonly autoBranch?: 'clean' | 'editing' | 'isolated';
     /** `true` asks for an editable plan split into parallel subtasks; `false` never plans. Omitted: the server decides. */
     readonly fanOut?: boolean;
 }
@@ -1376,7 +1380,7 @@ export class QaapConversationMessageError extends Error {
  * `files` lists the first paths the server reported; `total` counts every changed path.
  */
 export class QaapDirtyWorkspaceError extends QaapConversationMessageError {
-    constructor(message: string, readonly files: readonly string[], readonly total: number) {
+    constructor(message: string, readonly files: readonly string[], readonly total: number, readonly branchChoice = false) {
         super(message, 409, 'dirty_workspace');
     }
 }
@@ -1406,11 +1410,11 @@ async function buildPostMessageError(response: Response): Promise<Error> {
 /** Like {@link buildPostMessageError}, but keeps the changed-path list of a `dirty_workspace` 409. */
 async function buildCreateConversationError(response: Response): Promise<Error> {
     if (response.status === 409) {
-        const body = await response.clone().json().catch(() => undefined) as { code?: unknown; files?: unknown; total?: unknown } | undefined;
+        const body = await response.clone().json().catch(() => undefined) as { code?: unknown; files?: unknown; total?: unknown; branchChoice?: unknown } | undefined;
         if (body?.code === 'dirty_workspace') {
             const files = Array.isArray(body.files) ? body.files.filter((file): file is string => typeof file === 'string') : [];
             const total = typeof body.total === 'number' ? body.total : files.length;
-            return new QaapDirtyWorkspaceError('The workspace has uncommitted changes.', files, total);
+            return new QaapDirtyWorkspaceError('The workspace has uncommitted changes.', files, total, body.branchChoice === true);
         }
     }
     return buildPostMessageError(response);

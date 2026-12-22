@@ -69,6 +69,8 @@ export class QaapCloudNewTaskNotMovedError extends Error {
 }
 
 export interface MobileProjectsBackgroundTaskHost {
+    hasEditorEdits?: () => boolean;
+    stickyComposerWorkspaceUi?: { manualBranchProjects: Set<string> };
     /** Desktop ↔ cloud handoff (new task in the cloud); unavailable off the desktop app. */
     cloudHandoff?: import('@theia/qaap-shared-core/lib/browser/qaap-cloud-handoff-service').QaapCloudHandoffService;
     projects: MobileProjectEntry[];
@@ -534,7 +536,7 @@ export class MobileProjectsBackgroundTaskUi {
                     this.host.transcriptLiveUi?.seedTranscriptSemanticProgressClock?.();
                     return this.createProjectChatSession(project, cwd, draft, { ...options, ...retryOptions });
                 },
-                (files, total) => this.askDirtyWorkspaceChoice(files, total),
+                (files, total, branchChoice) => this.askDirtyWorkspaceChoice(files, total, branchChoice),
                 cwd,
             );
             if (!retried) {
@@ -546,8 +548,8 @@ export class MobileProjectsBackgroundTaskUi {
     }
 
     /** Seam over the dirty-workspace dialog so the decision can be exercised without a DOM. */
-    protected askDirtyWorkspaceChoice(files: readonly string[], total: number): Promise<QaapDirtyWorkspaceChoice | undefined> {
-        return new QaapDirtyWorkspaceDialog(files, total).open();
+    protected askDirtyWorkspaceChoice(files: readonly string[], total: number, branchChoice = false): Promise<QaapDirtyWorkspaceChoice | undefined> {
+        return new QaapDirtyWorkspaceDialog(files, total, branchChoice).open();
     }
 
     /**
@@ -626,6 +628,7 @@ export class MobileProjectsBackgroundTaskUi {
             variables?: ReturnType<AIChatInputWidget['getAllVariablesForRequest']>;
             pluginIds?: readonly string[];
             isolation?: QaapAgentConversationIsolation;
+            autoBranch?: 'isolated';
             acceptDirty?: boolean;
             agentModel?: QaapCreateAgentTaskQaiqModel;
             latencyMarks?: import('@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client').QaapPostConversationMessageOptions['latencyMarks'];
@@ -693,6 +696,9 @@ export class MobileProjectsBackgroundTaskUi {
                 'Attachments cannot be sent with a task started in Qaaq cloud yet. Remove them or run the task here.',
             ));
         }
+        const manual = this.host.stickyComposerWorkspaceUi?.manualBranchProjects;
+        const automatic = (options.isolation ?? 'auto') === 'auto' && !options.runOnDeviceId && !options.runInCloud
+            && !options.acceptDirty && !manual?.has(project.id);
         const createController = new AbortController();
         const conversation = await this.boundedSubmitStage(createConversation({
             cwd,
@@ -713,6 +719,7 @@ export class MobileProjectsBackgroundTaskUi {
             latencyMarks: options.latencyMarks,
             ...(userMcpServerIds.length > 0 ? { userMcpServerIds } : {}),
             ...(options.runOnDeviceId ? { isolation: 'worktree' as const } : options.isolation ? { isolation: options.isolation } : {}),
+            autoBranch: automatic ? (this.host.hasEditorEdits?.() === false ? 'clean' : 'editing') : options.autoBranch,
             ...(options.acceptDirty ? { acceptDirty: true } : {}),
             ...(contextPreamble ? { contextPreamble } : {}),
             ...(agentModel ? { agentModel, qaiqModel: agentModel } : {}),
@@ -724,6 +731,10 @@ export class MobileProjectsBackgroundTaskUi {
         }, createController.signal), 60_000, 'creating the conversation', () => createController.abort());
         if (this.pendingCreate?.clientRequestId === clientRequestId) {
             this.pendingCreate = undefined;
+        }
+        manual?.delete(project.id);
+        if (conversation.branchOffline) {
+            MobileSnackbar.show(nls.localize('qaap/chatBranch/offline', 'Could not refresh the remote. Using the local branch.'), { kind: 'warning', duration: 8000 });
         }
         QaapUserMcpAttachmentStore.shared.adoptDraft(project.id, conversation.id);
         if (conversation.worktreeBranch && options.isolation !== 'worktree') {

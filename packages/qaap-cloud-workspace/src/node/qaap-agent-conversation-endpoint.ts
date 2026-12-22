@@ -66,6 +66,8 @@ import { QaapTrackedConversationMap } from './qaap-tracked-conversation-map';
 import { parseRewindRestoreOptions } from '@theia/qaap-shared-core/lib/common/qaap-conversation-rewind-preview';
 import { QaapRewindConfirmationRequiredError } from './qaap-agent-conversation-rewind-preview-git';
 import { QaapBillingStore } from './qaap-billing-store';
+import { cwdIsGitRepository } from './qaap-agent-conversation-store-git';
+import { QaapDefaultBranchSyncService } from './qaap-default-branch-sync-service';
 import { QaapConversationWorktreeService } from './qaap-conversation-worktree';
 import { computeTreeDiff } from '@theia/qaap-shared-core/lib/node/qaap-git-tree-diff';
 import { summarizeTurnFiles } from '@theia/qaap-shared-core/lib/common/qaap-turn-diff-stats';
@@ -120,6 +122,9 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
 
     @inject(QaapAgentConversationStore)
     protected readonly store: QaapAgentConversationStore;
+
+    @inject(QaapDefaultBranchSyncService)
+    protected readonly branchSync: QaapDefaultBranchSyncService;
 
     @inject(QaapConversationWorktreeService)
     protected readonly worktrees: QaapConversationWorktreeService;
@@ -984,10 +989,41 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             if (isolation === 'auto' && isolationMode === 'worktree') {
                 isolation = 'worktree';
             }
+            const isolatedRetry = isolation === 'worktree' && body.autoBranch === 'isolated';
+            const automatic = isolation === 'auto' && (body.autoBranch === 'editing' || body.autoBranch === 'clean');
+            let branchOffline = false;
+            let isolatedBase: string | undefined;
+            if (!baseRef && (automatic || isolatedRetry) && cwdIsGitRepository(cwd)) {
+                const ask = (): void => {
+                    res.status(409).json({ code: 'dirty_workspace', branchChoice: true, files: [], total: 0 });
+                };
+                if (automatic) {
+                    if (body.autoBranch === 'editing' || this.repoHasActiveThread(repoKey, ownerLogin)) {
+                        return ask();
+                    }
+                    // Reserve before the first Git await so simultaneous submits cannot both switch.
+                    claimedRepo = repoKey;
+                    this.repoClaims.set(repoKey, 1);
+                }
+                const result = await this.branchSync.prepareChatBranch(cwd, ownerLogin,
+                    ctx.kind === 'authenticated' ? ctx.session?.accessToken : undefined, isolatedRetry,
+                    () => this.repoHasActiveThread(repoKey, ownerLogin, true)).catch(() => undefined);
+                if (!result) {
+                    if (isolatedRetry) {
+                        throw new Error(nls.localize('qaap/chatBranch/unavailable', 'Could not resolve the default branch for an isolated workspace.'));
+                    }
+                    return ask();
+                }
+                isolatedBase = result.base;
+                branchOffline = result.offline;
+                if (automatic) {
+                    isolation = 'none';
+                }
+            }
             // A task that would share the working tree must not silently mix into uncommitted changes
             // the user made outside it: ask first (409 `dirty_workspace`), unless the client accepts the
             // dirt. `QAAP_TASK_ISOLATION=dirty` isolates an 'auto' task instead of asking.
-            if (isolation !== 'worktree' && !(isolation === 'auto' && this.repoHasActiveThread(repoKey, ownerLogin))) {
+            if (!claimedRepo && isolation !== 'worktree' && !(isolation === 'auto' && this.repoHasActiveThread(repoKey, ownerLogin))) {
                 const dirty = await readDirtyWorkspace(cwd, (gitCwd, args) => this.store.readGit(gitCwd, args));
                 if (dirty.kind === 'unknown') {
                     // git could not answer: proceed as before rather than blocking the user on a failed check.
@@ -1004,7 +1040,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             if (isolation === 'worktree' || (isolation === 'auto' && this.repoHasActiveThread(repoKey, ownerLogin))) {
                 try {
                     const worktree = await this.worktrees.create(cwd, ownerLogin, isolation === 'worktree' ? {
-                        ref: baseRef,
+                        ref: isolatedBase ?? baseRef,
                         token: ctx.kind === 'authenticated' ? ctx.session?.accessToken : undefined,
                     } : undefined);
                     baseCwd = cwd;
@@ -1018,7 +1054,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                     console.warn(`[qaap] auto worktree isolation unavailable for ${cwd}, sharing the working tree:`, error);
                 }
             }
-            if (!worktreeBranch) {
+            if (!claimedRepo && !worktreeBranch) {
                 // Claim the shared tree until store.create has registered this thread's first turn, so a
                 // concurrent 'auto' create on the same repository sees it as active and isolates.
                 claimedRepo = repoKey;
@@ -1074,7 +1110,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 this.rememberClientRequest(dedupKey, conv.id);
             }
             settleText?.(conv);
-            res.status(201).json(conv);
+            res.status(201).json(branchOffline ? { ...conv, branchOffline } : conv);
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             console.warn(`[qaap-agent-conversation] create failed owner=${ownerLogin ?? '_'} cwd=${resolvedCwd.cwd}: ${message}`);
@@ -1167,8 +1203,8 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
      * owner in that same working tree has a queued or running turn. Threads in their own worktree do not
      * occupy it.
      */
-    protected repoHasActiveThread(repoKey: string, ownerLogin: string | undefined): boolean {
-        if (this.repoClaims.has(repoKey)) {
+    protected repoHasActiveThread(repoKey: string, ownerLogin: string | undefined, ownsClaim = false): boolean {
+        if ((this.repoClaims.get(repoKey) ?? 0) > (ownsClaim ? 1 : 0)) {
             return true;
         }
         const conversationsMap: Map<string, QaapAgentConversation> = this.store.conversations;

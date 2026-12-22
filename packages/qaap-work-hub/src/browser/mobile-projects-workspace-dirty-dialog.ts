@@ -25,12 +25,14 @@ export class QaapDirtyWorkspaceDialog extends AbstractDialog<QaapDirtyWorkspaceC
      */
     protected choice: QaapDirtyWorkspaceChoice | undefined = 'startClean';
 
-    constructor(files: readonly string[], total: number) {
+    constructor(files: readonly string[], total: number, branchChoice = false) {
         super({
-            title: nls.localize('qaap/workspaceDirty/title', 'This workspace has uncommitted changes'),
+            title: branchChoice ? nls.localize('qaap/chatBranch/title', 'Choose where to start this chat')
+                : nls.localize('qaap/workspaceDirty/title', 'This workspace has uncommitted changes'),
         } as DialogProps);
         const message = document.createElement('div');
-        message.textContent = nls.localize(
+        message.textContent = branchChoice ? nls.localize('qaap/chatBranch/message',
+            'Qaap could not safely switch branches. Continue on the current branch or start in an isolated folder from the default branch?') : nls.localize(
             'qaap/workspaceDirty/body',
             '{0} files were changed outside this task. Start in a clean worktree to keep them out of this task\'s changes, or continue here.',
             total,
@@ -46,8 +48,10 @@ export class QaapDirtyWorkspaceDialog extends AbstractDialog<QaapDirtyWorkspaceC
             this.contentNode.appendChild(list);
         }
         this.appendCloseButton(nls.localizeByDefault('Cancel'));
-        this.appendChoiceButton(nls.localize('qaap/workspaceDirty/continueHere', 'Continue here'), false, 'continueHere');
-        this.acceptButton = this.appendChoiceButton(nls.localize('qaap/workspaceDirty/startClean', 'Start clean'), true, 'startClean');
+        this.appendChoiceButton(branchChoice ? nls.localize('qaap/chatBranch/current', 'Keep current branch')
+            : nls.localize('qaap/workspaceDirty/continueHere', 'Continue here'), false, 'continueHere');
+        this.acceptButton = this.appendChoiceButton(branchChoice ? nls.localize('qaap/chatBranch/isolated', 'Start in isolated folder')
+            : nls.localize('qaap/workspaceDirty/startClean', 'Start clean'), true, 'startClean');
     }
 
     get value(): QaapDirtyWorkspaceChoice | undefined {
@@ -65,12 +69,12 @@ export class QaapDirtyWorkspaceDialog extends AbstractDialog<QaapDirtyWorkspaceC
 }
 
 /** Shows the dirty-workspace dialog and resolves the user's choice, or `undefined` when cancelled. */
-export function openQaapDirtyWorkspaceDialog(files: readonly string[], total: number): Promise<QaapDirtyWorkspaceChoice | undefined> {
-    return new QaapDirtyWorkspaceDialog(files, total).open();
+export function openQaapDirtyWorkspaceDialog(files: readonly string[], total: number, branchChoice = false): Promise<QaapDirtyWorkspaceChoice | undefined> {
+    return new QaapDirtyWorkspaceDialog(files, total, branchChoice).open();
 }
 
 /** The create options a dirty-workspace choice retries with. */
-export type QaapDirtyWorkspaceRetryOptions = { readonly isolation?: QaapAgentConversationIsolation; readonly acceptDirty?: boolean };
+export type QaapDirtyWorkspaceRetryOptions = { readonly isolation?: QaapAgentConversationIsolation; readonly acceptDirty?: boolean; readonly autoBranch?: 'isolated' };
 
 const DIRTY_WORKSPACE_CHOICE_KEY_PREFIX = 'qaap.dirtyWorkspaceChoice:';
 
@@ -143,22 +147,26 @@ export function clearRememberedDirtyWorkspaceChoice(cwd?: string): void {
 export async function retryAfterDirtyWorkspace<T>(
     error: QaapDirtyWorkspaceError,
     retry: (options: QaapDirtyWorkspaceRetryOptions) => Promise<T>,
-    ask: (files: readonly string[], total: number) => Promise<QaapDirtyWorkspaceChoice | undefined> = openQaapDirtyWorkspaceDialog,
+    ask: (files: readonly string[], total: number, branchChoice?: boolean) => Promise<QaapDirtyWorkspaceChoice | undefined> = openQaapDirtyWorkspaceDialog,
     cwd?: string,
 ): Promise<T | undefined> {
-    const remembered = readRememberedDirtyWorkspaceChoice(cwd);
+    // Branch safety depends on this checkout and this turn. Never reuse a previous answer.
+    const remembered = error.branchChoice ? undefined : readRememberedDirtyWorkspaceChoice(cwd);
     let choice = remembered;
     if (!choice) {
         // The turn waits for the user, not for the agent: keep the no-progress watchdog quiet meanwhile.
         const endWait = beginTurnUserDecisionWait();
         try {
-            choice = await ask(error.files, error.total);
+            choice = await ask(error.files, error.total, error.branchChoice);
         } finally {
             endWait();
         }
     }
     if (!choice) {
         return undefined;
+    }
+    if (error.branchChoice) {
+        return retry(choice === 'startClean' ? { isolation: 'worktree', autoBranch: 'isolated' } : { isolation: 'none', acceptDirty: true });
     }
     let result: T | undefined;
     try {
