@@ -31,6 +31,7 @@ import {
     isQaapCloudHandoffEnabled,
     normalizeQaapHandoffUserCode,
     type QaapHandoffLinkStartResponse,
+    type QaapHandoffDeviceSummary,
 } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
 import { isQaapHandoffConversationsPath } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
 import { QaapFrameCheckRateLimiter } from '@theia/qaap-shared-core/lib/node/qaap-frame-check-guard';
@@ -181,8 +182,14 @@ export class QaapHandoffLinkEndpoint implements BackendApplicationContribution {
     protected handleListDevices(req: Request, res: Response): void {
         const login = this.requireBrowserSession(req, res);
         if (login) {
-            res.set('Cache-Control', 'no-store').json({ devices: this.store.list(login), max: QAAP_HANDOFF_MAX_DEVICES_PER_LOGIN });
+            res.set('Cache-Control', 'no-store').json({ devices: this.store.list(login).map(device => this.withRemoteControl(login, device)), max: QAAP_HANDOFF_MAX_DEVICES_PER_LOGIN });
         }
+    }
+
+    /** The desktop's remote-control capability as its last poll reported it (absent until it has said so). */
+    protected withRemoteControl(login: string, device: QaapHandoffDeviceSummary): QaapHandoffDeviceSummary {
+        const remoteControl = this.broker?.capability(login, device.id);
+        return remoteControl === undefined ? device : { ...device, remoteControl };
     }
 
     protected handleRevokeDevice(req: Request, res: Response): void {

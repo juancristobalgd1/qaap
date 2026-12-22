@@ -78,6 +78,9 @@ function fakeService(available: boolean, calls: string[] = [], inFlight?: 'movin
         },
         openOnWeb: (id?: string) => { calls.push(id ? `open-web:${id}` : 'open-web'); },
         listDevices: () => [],
+        // No task runs on a computer in these fakes: the remote view stays undefined.
+        remoteControlOf: () => undefined,
+        areDevicesAvailable: () => true,
     } as unknown as QaapCloudHandoffService;
 }
 
@@ -443,6 +446,8 @@ describe('"Move to <device>" chip in the composer (the phone)', () => {
             isAvailable: () => false,
             isCloudSide: () => cloudSide,
             listDevices: () => devices,
+            remoteControlOf: () => undefined,
+            areDevicesAvailable: () => true,
             moveToDevice: async (id: string, deviceId: string) => { calls.push(`move-to-device:${id}:${deviceId}`); return 'requested'; },
         } as unknown as QaapCloudHandoffService;
     }

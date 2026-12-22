@@ -42,6 +42,7 @@ import {
 } from '@theia/qaap-shared-core/lib/node/qaap-github-api';
 import { QAAP_SKIP_AUTH_USER_LOGIN } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
 import { QaapBackgroundWorkGate } from '@theia/qaap-shared-core/lib/node/qaap-background-work-gate';
+import { isQaapConversationWritableHere } from './qaap-handoff-conversation-guard';
 import { QaapHostedProjectResolver } from '@theia/qaap-shared-core/lib/node/qaap-hosted-project-resolver';
 import type { QaapAgentConversation, QaapAgentConversationEvent, QaapAgentMessage } from '../common/qaap-agent-conversation';
 import { isGoalLoopActive } from '../common/qaap-agent-goal-loop';
@@ -282,7 +283,7 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
         }
         const conversationId = event.type === 'updated' ? event.conversation.id : event.conversationId;
         const conv = this.store.get(conversationId);
-        if (!conv) {
+        if (!conv || !isQaapConversationWritableHere(conv)) {
             return;
         }
         this.syncAutofixArming(conv);
@@ -547,7 +548,7 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
             const watch = conv.pullRequestWatch;
             const autofix = watch?.autofix;
             if (conv.archived || !watch || watch.state !== 'watching' || watch.mode !== 'autofix' || !autofix
-                || autofix.state !== 'active' || watch.pausedForToken) {
+                || autofix.state !== 'active' || watch.pausedForToken || !isQaapConversationWritableHere(conv)) {
                 continue;
             }
             if (now - (autofix.headSeenAt ?? watch.startedAt) > QAAP_PR_AUTOFIX_BUSY_CEILING_MS || !this.resolveToken(conv)) {
@@ -596,6 +597,10 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
         const conv = this.store.get(conversationId);
         const watch = conv?.pullRequestWatch;
         if (!conv || conv.archived || !watch || watch.state !== 'watching') {
+            return;
+        }
+        // A copy whose lease the other side holds is only displayed here: its polls could not wake the agent and would use up attempts.
+        if (!isQaapConversationWritableHere(conv)) {
             return;
         }
         if (watch.mode === 'autofix' && !this.isAutofixAvailable()) {

@@ -301,6 +301,15 @@ describe('QaapAgentBackgroundJobService', () => {
         expect(h.service.list('conv-a')[0].reportPending).to.equal(false);
     });
 
+    it('does not report or resume for a conversation whose lease is held by the other side', async () => {
+        const h = make([conversation({ status: 'streaming', handoff: { state: 'cloud', epoch: 2 } as QaapAgentConversation['handoff'] })]);
+        await h.service.start(caller(), 'npm ci');
+        h.service.children[0].exit(0);
+        endTurn(h);
+        h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS * 2);
+        expect(h.posted).to.have.length(0);
+    });
+
     it('does not report a streaming-turn job the agent already looked at, and reports only the unobserved one', async () => {
         const h = make([conversation({ status: 'streaming' })]);
         await h.service.start(caller(), 'npm ci');

@@ -785,6 +785,32 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
         return next;
     }
 
+    /**
+     * The live view of a task the phone started on the computer: writes the accepted copy, fires one `message` event per
+     * changed message and one `remote_live` event. It never fires `updated` (the background services react to it, and
+     * they must not act on a view) and never changes `status`: a `streaming` status would make a tenant restart resume
+     * the turn here, while the computer runs it. Persisted on the debounced schedule, not at once.
+     */
+    applyRemoteLive(conversationId: string, next: QaapAgentConversation, changedMessages: readonly QaapAgentMessage[]): QaapAgentConversation | undefined {
+        const previous = this.conversations.get(conversationId);
+        const live = next.handoff?.live;
+        if (!previous || !live || next.id !== conversationId) {
+            return undefined;
+        }
+        const stored: QaapAgentConversation = { ...next, status: previous.status };
+        this.conversations.set(conversationId, stored);
+        for (const message of changedMessages) {
+            this.fire({ type: 'message', conversationId, cwd: stored.cwd, message });
+        }
+        const summary = toConversationSummary(stored);
+        this.fire({
+            type: 'remote_live', conversationId, cwd: stored.cwd, live, title: summary.title, updatedAt: summary.updatedAt,
+            messageCount: summary.messageCount, lastMessagePreview: summary.lastMessagePreview, lastMessageRole: summary.lastMessageRole,
+        });
+        this.schedulePersist();
+        return stored;
+    }
+
     /** Announces a handoff write: a mirror stays invisible, and the promotion of one is the conversation's first appearance. */
     protected fireHandoffChange(previous: QaapAgentConversation | undefined, next: QaapAgentConversation): void {
         if (isQaapHandoffHiddenMirror(next.handoff)) {

@@ -8,6 +8,7 @@ import type { BackendApplicationContribution } from '@theia/core/lib/node';
 import { nls } from '@theia/core/lib/common/nls';
 import { latestConversationTurnHasError, type QaapAgentConversationEvent } from '../common/qaap-agent-conversation';
 import type { QaapExternalTaskOrigin, QaapExternalTaskStatus } from '../common/qaap-external-task';
+import { isQaapConversationWritableHere } from './qaap-handoff-conversation-guard';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { isQaapExternalTasksGithubEnabled } from './qaap-external-task-intake';
 import { QaapExternalTaskLauncher } from './qaap-external-task-launcher';
@@ -61,7 +62,8 @@ export class QaapExternalTaskNotifier implements BackendApplicationContribution 
         }
         const conversationId = event.conversation.id;
         const conv = this.store.get(conversationId);
-        if (!conv?.externalTask) {
+        // The status goes to the external task (GitHub): only the side that holds the lease posts it.
+        if (!conv?.externalTask || !isQaapConversationWritableHere(conv)) {
             return;
         }
         const origin = conv.externalTask;

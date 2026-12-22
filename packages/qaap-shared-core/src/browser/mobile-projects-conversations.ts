@@ -8,7 +8,9 @@ import { Disposable } from '@theia/core/lib/common/disposable';
 import { Emitter, Event } from '@theia/core/lib/common/event';
 import { EnvVariablesServer } from '@theia/core/lib/common/env-variables';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
-import { inject, injectable } from '@theia/core/shared/inversify';
+import { inject, injectable, optional, postConstruct } from '@theia/core/shared/inversify';
+import { QaapCloudHandoffService } from './qaap-cloud-handoff-service';
+import { withQaapRemoteLiveState } from '../common/qaap-remote-control-ui-model';
 import {
     QAAP_AGENT_CONVERSATION_API_PATH,
     type QaapAgentConversationDTO,
@@ -106,6 +108,22 @@ export interface ConversationSecretPendingEvent {
     readonly cwd: string;
     readonly secretRequestPending: boolean;
 }
+/**
+ * The live state of a task a phone started on a linked computer changed (`doc/qaap-move-to-device-handoff.md`). Carries the
+ * summary fields the transcript and the list show, but not the messages: those arrive as `message` events.
+ */
+export interface ConversationRemoteLiveEvent {
+    readonly type: 'remote_live';
+    readonly conversationId: string;
+    readonly cwd: string;
+    readonly live: import('@theia/qaap-adapters/lib/common/qaap-remote-control-protocol').QaapRemoteLiveView;
+    readonly title: string;
+    readonly updatedAt: number;
+    readonly messageCount: number;
+    readonly lastMessagePreview?: string;
+    readonly lastMessageRole?: 'user' | 'agent';
+}
+
 interface ConversationSnapshotEvent {
     readonly type: 'snapshot';
     readonly groups: ReadonlyArray<{
@@ -138,6 +156,7 @@ export type ConversationServerEvent =
     | ConversationPendingDrainedEvent
     | ConversationGoalLoopEvent
     | ConversationSecretPendingEvent
+    | ConversationRemoteLiveEvent
     | { readonly type: 'pong' }
     | { readonly type: 'heartbeat' };
 
@@ -241,6 +260,44 @@ export class MobileProjectsConversations {
 
     @inject(EnvVariablesServer)
     protected readonly envServer: EnvVariablesServer;
+
+    /** Optional: remote control of tasks on linked computers (`doc/qaap-remote-live-control.md`). */
+    @inject(QaapCloudHandoffService) @optional()
+    protected readonly cloudHandoff: QaapCloudHandoffService | undefined;
+
+    @postConstruct()
+    protected subscribeRemoteControl(): void {
+        if (!this.cloudHandoff) {
+            return;
+        }
+        this.cloudHandoff.attachRemoteControlSource(conversationId => this.threadStore.getSummary(conversationId)?.handoff);
+        this.cloudHandoff.onDidChangeDevicePresence(change => {
+            if (!change.online) {
+                this.markRemoteLiveStopped(change.deviceId);
+            }
+        });
+    }
+
+    /**
+     * The computer of these tasks went offline: they stop showing as running (the status line says it is offline, and the
+     * live state is repaired by the computer's next push).
+     */
+    protected markRemoteLiveStopped(deviceId: string): void {
+        for (const summary of this.threadStore.listAllSummaries()) {
+            const live = summary.handoff?.live;
+            if (!live?.running || summary.handoff?.movedToDevice?.deviceId !== deviceId) {
+                continue;
+            }
+            const result = this.upsert(withQaapRemoteLiveState(summary, { ...live, running: false }));
+            this.emitConversationChange({
+                kind: 'updated',
+                conversationId: summary.id,
+                cwd: summary.cwd,
+                changedFields: result.changedFields,
+                listOrderChanged: result.listOrderChanged,
+            });
+        }
+    }
 
     start(): void {
         startExtracted(this);

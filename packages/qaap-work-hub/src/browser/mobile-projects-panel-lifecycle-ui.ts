@@ -144,6 +144,8 @@ export class MobileProjectsPanelLifecycleUi {
     }
 
     dispose(): void {
+        // Ends the live-view watch of a task on a computer, so no renewal timer outlives the panel.
+        this.host.cloudHandoff?.disposeRemoteControl();
         dismissQaapAccountMenu();
         window.clearTimeout(this.host.tasksFirstLoadFallback);
         window.removeEventListener('qaap-auth-session-changed', this.host.onAuthSessionChanged);

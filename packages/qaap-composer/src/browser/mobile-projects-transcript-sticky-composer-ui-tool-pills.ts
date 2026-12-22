@@ -50,7 +50,9 @@ import {
     parkWorkingControlFromAncestor,
 } from './qaap-sticky-composer-working-agents-popover';
 import { restoreStickyComposerTypingState, stashStickyComposerTypingState } from './qaap-sticky-composer-typing-state';
-import { isTranscriptComposerHandoffLockedExtracted, syncTranscriptCloudHandoffExtracted, syncTranscriptTaskPrConsentBannerExtracted } from './mobile-projects-transcript-sticky-composer-ui-timeline';
+import { isTranscriptComposerHandoffLockedExtracted, isTranscriptComposerRemoteControlledExtracted, syncTranscriptCloudHandoffExtracted, syncTranscriptTaskPrConsentBannerExtracted } from './mobile-projects-transcript-sticky-composer-ui-timeline';
+import { isQaapRemoteFollowUpInFlight, resolveQaapTranscriptRemoteStatus } from './mobile-projects-transcript-sticky-composer-ui-remote';
+import { describeQaapRemoteStatus } from './qaap-cloud-handoff-banner';
 
 export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, host: HTMLElement,
     project: MobileProjectEntry,
@@ -149,8 +151,11 @@ export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobilePro
             ctx.host.transcriptComposerDraft = draft;
             showRestoredComposerDraft(host, draft);
             syncTranscriptCloudHandoffExtracted(ctx);
-            MobileSnackbar.show(nls.localize('qaap/handoff/composerInQaaqCloudKept',
-                'This conversation is in Qaaq cloud. Your message was kept as a draft: copy it from the banner, or bring the conversation back.'),
+            const remoteStatus = resolveQaapTranscriptRemoteStatus(ctx.host.cloudHandoff, summary.handoff);
+            MobileSnackbar.show(remoteStatus
+                ? describeQaapRemoteStatus(remoteStatus)
+                : nls.localize('qaap/handoff/composerInQaaqCloudKept',
+                    'This conversation is in Qaaq cloud. Your message was kept as a draft: copy it from the banner, or bring the conversation back.'),
             { kind: 'warning', duration: 5000 });
             return;
         }
@@ -234,9 +239,16 @@ export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobilePro
         canSubmit: true,
         // In Qaaq cloud the send is refused BEFORE the composer empties its input, so the typed text stays as a draft.
         isSubmitBlocked: () => qaapStopAck.isSendBlocked(ctx.host.transcriptLastConv?.id ?? summary.id)
-            || isTranscriptComposerHandoffLockedExtracted(ctx, summary),
+            || isTranscriptComposerHandoffLockedExtracted(ctx, summary)
+            || isQaapRemoteFollowUpInFlight(summary.id)
+            || (ctx.host.cloudHandoff?.isRemoteStopPending(summary.id) ?? false),
         // Only an unacknowledged Stop reads "Stopping…": a conversation that moved to the other side is read-only, not stopping.
-        isStopPending: () => qaapStopAck.isSendBlocked(ctx.host.transcriptLastConv?.id ?? summary.id),
+        isStopPending: () => qaapStopAck.isSendBlocked(ctx.host.transcriptLastConv?.id ?? summary.id)
+            || (ctx.host.cloudHandoff?.isRemoteStopPending(summary.id) ?? false),
+        // A follow-up on the computer waits for its answer (up to 20 s): Send shows a spinner.
+        isSendInFlight: () => isQaapRemoteFollowUpInFlight(summary.id),
+        // A task on a computer: no harness hint, no Connect badge (the cloud harness is not the one that runs it).
+        isRemoteControlled: () => isTranscriptComposerRemoteControlledExtracted(ctx),
         hasPendingAttachments: () => hasPendingComposerContextEntries(ctx.host.transcriptComposerContext),
         onSubmitBlocked: () => {
             if (isTranscriptComposerHandoffLockedExtracted(ctx, summary)) {

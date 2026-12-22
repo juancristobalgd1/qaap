@@ -35,6 +35,7 @@ import {
 } from '../common/qaap-agent-goal-loop';
 import { isQaapAgentTaskFinished, type QaapAgentTask } from '../common/qaap-agent-task';
 import { billableAgentDurationMs } from '../common/qaap-billing-agent-runtime';
+import { isQaapConversationWritableHere } from './qaap-handoff-conversation-guard';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { readQaapPluginIds } from '@theia/qaap-plugins/lib/common/qaap-plugin-manifest';
 import { QaapTrackedConversationMap } from './qaap-tracked-conversation-map';
@@ -184,6 +185,9 @@ export class QaapAgentGoalLoopRunner implements BackendApplicationContribution {
         const conv = this.store.get(conversationId);
         if (!conv) {
             throw new QaapAgentGoalLoopError(404, 'Conversation not found.');
+        }
+        if (!isQaapConversationWritableHere(conv)) {
+            throw new QaapAgentGoalLoopError(409, 'This conversation runs on another computer now.');
         }
         const goal = normalizeGoalLoopGoal(request.goal);
         const rejection = resolveGoalLoopStartRejection(conv, goal);
@@ -539,7 +543,7 @@ export class QaapAgentGoalLoopRunner implements BackendApplicationContribution {
     protected reconcileOnBoot(): void {
         for (const conv of [...this.store.conversations.values()]) {
             const loop = conv.goalLoop;
-            if (isGoalLoopStateActive(loop) && (loop.phase === 'verifying' || loop.phase === 'evaluating')) {
+            if (isGoalLoopStateActive(loop) && (loop.phase === 'verifying' || loop.phase === 'evaluating') && isQaapConversationWritableHere(conv)) {
                 this.finish(conv.id, loop, 'blocked', `The backend restarted while the loop was ${loop.phase}.`);
             }
         }
@@ -564,7 +568,9 @@ export class QaapAgentGoalLoopRunner implements BackendApplicationContribution {
         }
         for (const conv of candidates) {
             const loop = conv.goalLoop;
-            if (!isGoalLoopStateActive(loop)) {
+            // A copy whose lease is held by the other side is only displayed here: ending its loop would write to the view and
+            // push a false "Goal loop stopped". It is swept again once the lease is back.
+            if (!isGoalLoopStateActive(loop) || !isQaapConversationWritableHere(conv)) {
                 continue;
             }
             const durationStop = resolveGoalLoopDurationStop(loop, now);

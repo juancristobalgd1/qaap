@@ -1,6 +1,7 @@
 import { QAAP_COMPOSER_SUBMIT_MODE_ID } from '../common/qaap-composer-until-done';
 import { resolveComposerEffortLevel } from '../common/qaap-composer-effort';
 import type { MobileProjectsTranscriptStickyComposerUiContext } from './mobile-projects-transcript-sticky-composer-ui-context';
+import { resolveQaapTranscriptRemoteStatus, sendQaapRemoteFollowUp } from './mobile-projects-transcript-sticky-composer-ui-remote';
 // Extracted from mobile-projects-transcript-sticky-composer-ui.ts
 
 import { nls } from '@theia/core/lib/common/nls';
@@ -65,6 +66,16 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
         /** When set, bypass the queue and dispatch directly with this delivery mode. */
         readonly forceDeliveryMode?: 'queue' | 'parallel' | 'interrupt';
     },): Promise<void> {
+    // A task on a linked computer takes the follow-up there: the phone's catalog and model choice say nothing about the
+    // computer, so this comes before the model and installed-agent checks below.
+    if (resolveQaapTranscriptRemoteStatus(ctx.host.cloudHandoff, summary.handoff)?.control.mode === 'live') {
+        if (ctx.host.transcriptComposerContext.length > 0) {
+            MobileSnackbar.show(nls.localize('qaap/handoff/remote/attachments', 'Files cannot be sent to a computer yet.'), { kind: 'warning', duration: 5000 });
+            return;
+        }
+        sendQaapRemoteFollowUp(ctx, summary.id, draft);
+        return;
+    }
     const contextSnapshot = [...ctx.host.transcriptComposerContext];
     const selectedAgentId = resolveExplicitAgentForSubmit(draft, {
         pinnedChatAgentId: options.resolvedPinnedId,

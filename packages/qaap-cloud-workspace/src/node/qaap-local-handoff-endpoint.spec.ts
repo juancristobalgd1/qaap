@@ -48,7 +48,11 @@ describe('QaapLocalHandoffEndpoint (desktop routes for the window)', () => {
             resolveUserLogin: () => '_dev',
             logSecurityEvent: () => undefined,
         };
-        endpoint.store = { get: (id: string) => (id === 'conv-1' ? { id, ownerLogin: '_dev' } : undefined) };
+        endpoint.store = {
+            get: (id: string) => (id === 'conv-1' ? { id, ownerLogin: '_dev' } : undefined),
+            conversations: new Map([['conv-1', { id: 'conv-1' }], ['child-1', { id: 'child-1', parentConversationId: 'conv-1' }], ['other', { id: 'other' }]]),
+            updateHandoffConversation: (id: string) => { calls.push(`marker:${id}`); return undefined; },
+        };
         endpoint.client = {
             lease: async (id: string) => { calls.push(`lease:${id}`); return { conversationId: id, state: 'cloud', epoch: 1, busy: false }; },
             bringBack: async (id: string) => { calls.push(`bring-back:${id}`); return { ok: true, state: 'local', epoch: 2 }; },
@@ -99,7 +103,8 @@ describe('QaapLocalHandoffEndpoint (desktop routes for the window)', () => {
             headers: { cookie: 'electron-token=valid', host: `127.0.0.1:${port}`, 'content-type': 'application/json' },
         });
         expect(back.status).to.equal(200);
-        expect(calls).to.deep.equal(['lease:conv-1', 'bring-back:conv-1']);
+        // A manual bring-back ends the phone's remote control of the whole family, which moved as one.
+        expect(calls).to.deep.equal(['lease:conv-1', 'bring-back:conv-1', 'marker:conv-1', 'marker:child-1']);
     });
 
     it('refuses requests without the security cookie, with a foreign Host (DNS rebinding) or from another site', async () => {

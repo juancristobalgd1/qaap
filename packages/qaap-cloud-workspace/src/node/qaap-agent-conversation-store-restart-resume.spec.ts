@@ -338,3 +338,23 @@ describe('QaapAgentConversationStore restart recovery keeps conversation order',
         expect(before).to.deep.equal(['old-streaming', 'newer-idle']);
     });
 });
+
+describe('tenant copy of a task the computer runs (live view)', () => {
+    it('is not resumed when the store loads it again: its status stays idle, so no turn restarts in the cloud', async () => {
+        const runner = new TestTaskRunner();
+        const store = new TestConversationStore();
+        store.configureForTest(runner);
+        const now = Date.now();
+        store.seed({
+            ...streamingConversation('c1', now - 60_000),
+            status: 'idle',
+            handoff: { state: 'local', epoch: 2, live: { running: true, title: 'Task', updatedAt: now, seq: 4, at: now } },
+        } as QaapAgentConversation);
+
+        const handled = await store.resume('c1', now);
+
+        expect(handled).to.not.be.true;
+        expect(runner.created).to.have.length(0);
+        expect(store.get('c1')!.status).to.equal('idle');
+    });
+});

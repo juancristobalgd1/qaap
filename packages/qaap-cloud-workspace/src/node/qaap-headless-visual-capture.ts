@@ -35,6 +35,7 @@ import {
 import { QaapDevPreviewEndpoint, canonicalizeQaapPreviewRoot } from '@theia/qaap-shared-core/lib/node/qaap-dev-preview-endpoint';
 import { deriveVisualFlowSteps } from '@theia/qaap-shared-core/lib/common/qaap-visual-flow-plan';
 import { parseQaapScriptPinnedPort } from '@theia/qaap-shared-core/lib/common/qaap-project-config-port';
+import { isQaapConversationWritableHere } from './qaap-handoff-conversation-guard';
 import { readQaapViteConfigServerPort } from './qaap-project-configured-port';
 import {
     QAAP_PREVIEW_CHANGE_WALK_MAX_DEPTH,
@@ -852,7 +853,8 @@ export class QaapHeadlessVisualCaptureService {
             return;
         }
         this.store.onDidChange(event => {
-            if ((event.type === 'updated' || event.type === 'created') && event.conversation.visualVerificationPending) {
+            if ((event.type === 'updated' || event.type === 'created') && event.conversation.visualVerificationPending
+                && isQaapConversationWritableHere(event.conversation)) {
                 this.schedule(event.conversation.id, event.conversation.messageCount);
             }
         });

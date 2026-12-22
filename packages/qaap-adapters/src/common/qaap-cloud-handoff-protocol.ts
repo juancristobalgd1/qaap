@@ -93,6 +93,8 @@ export interface QaapHandoffDeviceSummary {
     readonly lastSeenAt?: number;
     /** The desktop polled in the last {@link QAAP_HANDOFF_DEVICE_ONLINE_MS}: "Move to <device>" is offered. */
     readonly online: boolean;
+    /** The desktop answered its last poll with remote control support (`remote=1`); absent when it has not said so. */
+    readonly remoteControl?: boolean;
 }
 
 /** A linked desktop counts as online when its long poll reached the cloud this recently. */

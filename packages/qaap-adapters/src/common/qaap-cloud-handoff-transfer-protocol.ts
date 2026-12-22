@@ -13,6 +13,7 @@
  */
 
 import { QAAP_HANDOFF_API_PATH } from './qaap-cloud-handoff-protocol';
+import { QAAP_HANDOFF_DEVICE_RESULTS_PATH, type QaapRemoteCommand, type QaapRemoteLiveView, type QaapRemoteWatch } from './qaap-remote-control-protocol';
 
 /** `POST`, framed body ({@link QAAP_HANDOFF_FRAMING_CONTENT_TYPE}: {@link QaapHandoffImportHeader} + bundle) → {@link QaapHandoffImportResponse}. */
 export const QAAP_HANDOFF_CONVERSATIONS_PATH = `${QAAP_HANDOFF_API_PATH}/conversations`;
@@ -70,6 +71,9 @@ export const QAAP_HANDOFF_TRANSFER_ROUTES: ReadonlyArray<{ readonly method: stri
     { method: 'POST', path: new RegExp(`^${QAAP_HANDOFF_CONVERSATIONS_PATH}/${ID_SEGMENT}/pull$`) },
     { method: 'POST', path: new RegExp(`^${QAAP_HANDOFF_CONVERSATIONS_PATH}/${ID_SEGMENT}/device-ack$`) },
     { method: 'POST', path: new RegExp(`^${QAAP_HANDOFF_CONVERSATIONS_PATH}/${ID_SEGMENT}/device-claim$`) },
+    // Remote control: the computer's live view and its answers. `remote-command` and `remote-authorize` are never here.
+    { method: 'POST', path: new RegExp(`^${QAAP_HANDOFF_CONVERSATIONS_PATH}/${ID_SEGMENT}/device-live$`) },
+    { method: 'POST', path: new RegExp(`^${QAAP_HANDOFF_DEVICE_RESULTS_PATH}$`) },
 ];
 
 /** True for a method + path (query ignored) that is one of {@link QAAP_HANDOFF_TRANSFER_ROUTES}. */
@@ -189,6 +193,8 @@ export interface QaapConversationHandoffState {
     readonly movedToDevice?: { readonly deviceId: string; readonly at: number };
     /** Both sides: this lease moved automatically (not by a manual "Move to cloud"), and why. */
     readonly auto?: QaapHandoffAutoMarker;
+    /** Cloud only: the live view of a task the phone started on the computer (`device-live`, see `qaap-remote-control-protocol.ts`). */
+    readonly live?: QaapRemoteLiveView;
 }
 
 /** A move to a desktop that is waiting for the desktop to pull it. */
@@ -459,6 +465,12 @@ export interface QaapHandoffDeviceRequest {
 
 export interface QaapHandoffDeviceRequestsResponse {
     readonly requests: readonly QaapHandoffDeviceRequest[];
+    /** `1` when the control plane supports remote control (answer to `remote=1`); absent from an older control plane. */
+    readonly remote?: 1;
+    /** Remote commands for this computer, in `seq` order (only with `remote: 1`). */
+    readonly commands?: readonly QaapRemoteCommand[];
+    /** Conversations the phone is watching on this computer (only with `remote: 1`). */
+    readonly watch?: readonly QaapRemoteWatch[];
 }
 
 export interface QaapHandoffSendToDeviceResponse {
@@ -482,6 +494,8 @@ export interface QaapHandoffDeviceAckRequest {
     readonly requestId: string;
     readonly ok: boolean;
     readonly error?: string;
+    /** `declined`: the computer does not accept remote tasks (its switch is off); the cloud restores the conversation. */
+    readonly declined?: boolean;
 }
 
 /** Error codes of the transfer routes (`{ error, message? }`). */
@@ -510,6 +524,8 @@ export type QaapHandoffErrorCode =
     | 'device_not_found'
     /** A family member cannot move: nothing moved (the message names it). */
     | 'family_ineligible'
+    /** Remote control: the computer is linked but cannot take a remote command (it runs an older Qaaq). */
+    | 'device_outdated'
     /** The cloud's work cannot travel back (a committed file above the per-file cap, or too much in total); the lease stays in the cloud. */
     | 'return_too_large'
     /** Desktop only: the answer was lost (connection dropped, gateway error); the cloud may have done it. Retrying replays the same request. */

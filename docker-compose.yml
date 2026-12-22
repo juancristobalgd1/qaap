@@ -157,6 +157,8 @@ x-theia: &theia-service
       # Desktop <-> cloud handoff (doc/qaap-cloud-handoff.md): link, move/return routes and the phone push.
       # Off (empty) answers 404 on every handoff route; the orchestrator forwards it to tenant backends.
       QAAP_CLOUD_HANDOFF: ${QAAP_CLOUD_HANDOFF:-}
+      # Remote control of tasks moved to a computer (doc/qaap-remote-live-control.md). On with the handoff; 0 turns it off.
+      QAAP_REMOTE_CONTROL: ${QAAP_REMOTE_CONTROL:-}
       # Master keys that seal stored API keys and GitHub tokens (kid:base64-32-bytes, comma separated).
       QAAP_SECRETS_KEYS: ${QAAP_SECRETS_KEYS:-}
       # Background-agent CLI template for Jobs tasks ({prompt} = task description).

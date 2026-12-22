@@ -185,6 +185,25 @@ describe('Automatic cloud handoff: mirror, heartbeat, activate and sweep (cloud 
         });
     });
 
+    describe('promotion and automatic return of a task on the computer', () => {
+        it('a promotion keeps movedToDevice and drops the live view; the automatic return keeps movedToDevice', async () => {
+            const sent = await mirror('conv-123', 0, 'mirror-0001');
+            store.updateHandoffConversation('conv-123', conv => ({
+                ...conv, handoff: { ...conv.handoff!, movedToDevice: { deviceId: 'dev-1', at: T0 }, live: { running: false, title: 'Fix', updatedAt: T0, seq: 4, at: T0 } },
+            }));
+            service.heartbeat(ALICE, 'conv-123', { epoch: 0, armed: true, ttlMs: 60_000 });
+            clock += 1_000;
+            await service.activate(ALICE, 'conv-123', { clientRequestId: 'activate-0001', epoch: 0 });
+            const promoted = store.get('conv-123')!.handoff!;
+            expect(promoted).to.include({ state: 'cloud', epoch: 1 });
+            expect(promoted.movedToDevice).to.deep.equal({ deviceId: 'dev-1', at: T0 });
+            expect(promoted).to.not.have.property('live');
+            const frame = await service.exportConversation(ALICE, 'conv-123', { clientRequestId: 'export-0001', epoch: 1, haveSha: sent.header.manifest.snapshotSha });
+            expect(frame.header.lease).to.include({ state: 'local', epoch: 2 });
+            expect(store.get('conv-123')!.handoff!.movedToDevice).to.deep.equal({ deviceId: 'dev-1', at: T0 });
+        });
+    });
+
     describe('mirror racing a heartbeat', () => {
         it('keeps a disarm or heartbeat that landed while the mirror was being stored, and aborts if the lease moved', async () => {
             await mirror();

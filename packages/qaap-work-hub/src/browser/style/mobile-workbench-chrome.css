@@ -62,8 +62,8 @@
 | Single live region used by gestures with otherwise invisible side-effects
 | (two-finger swipe between editor tabs, pull-to-refresh on sheets, …). Sits
 | above the bottom activity bar / keyboard accessory so it stays readable.
-| Solid backgrounds are the baseline; frosted glass applies when
-| `backdrop-filter` is supported (and reduced-transparency is off).
+| Every kind has a solid background with its own text colour (contrast checked
+| in light, dark and high contrast); there is no translucent layer.
 |-----------------------------------------------------------------------------*/
 
 .theia-mobile-snackbar {
@@ -122,77 +122,24 @@
   }
 }
 
+/* Kinds sit on solid product surfaces with their own text colour, so the text passes WCAG AA (4.5:1) in light, dark and
+ * high contrast. The product theme maps --theia-editorWarning-foreground to the graphite accent, so warnings must not use
+ * it as a background: that made dark text sit on a dark surface. */
 .theia-mobile-snackbar.theia-mod-kind-success {
-  background: var(--theia-debugConsole-infoForeground, #2c844a);
-  border-color: color-mix(in srgb, var(--theia-debugConsole-infoForeground, #2c844a) 55%, #fff 20%);
-  color: #fff;
+  background: var(--qaap-success, var(--theia-foreground));
+  border-color: var(--qaap-success, var(--theia-foreground));
+  color: var(--qaap-bg, var(--theia-editor-background));
 }
 
 .theia-mobile-snackbar.theia-mod-kind-warning {
-  background: var(--theia-editorWarning-foreground, #cca700);
-  border-color: color-mix(in srgb, var(--theia-editorWarning-foreground, #cca700) 55%, #1f1f1f 18%);
-  color: #1f1f1f;
+  background: var(--qaap-accent-ink, var(--theia-foreground));
+  border-color: var(--qaap-accent-ink, var(--theia-foreground));
+  color: var(--qaap-bg, var(--theia-editor-background));
 }
 
 .theia-mobile-snackbar.theia-mod-kind-loading {
   background: var(--theia-notifications-background, var(--theia-editorWidget-background, #202020));
   color: var(--theia-notifications-foreground, var(--theia-foreground));
-}
-
-/* Frosted glass — same language as composer pills / bottom activity bar. */
-@supports (backdrop-filter: blur(16px)) or (-webkit-backdrop-filter: blur(16px)) {
-
-  .theia-mobile-snackbar,
-  .theia-mobile-snackbar.theia-mod-kind-loading {
-    background: color-mix(in srgb,
-        var(--theia-notifications-background, var(--theia-editorWidget-background, #202020)) 58%,
-        transparent);
-    -webkit-backdrop-filter: blur(18px) saturate(150%);
-    backdrop-filter: blur(18px) saturate(150%);
-  }
-
-  .theia-mobile-snackbar.theia-mod-kind-success {
-    background: color-mix(in srgb, var(--theia-debugConsole-infoForeground, #2c844a) 58%, transparent);
-    border-color: color-mix(in srgb, var(--theia-debugConsole-infoForeground, #2c844a) 48%, transparent);
-    color: #fff;
-    text-shadow: 0 1px 1px rgba(0, 0, 0, 0.28);
-    -webkit-backdrop-filter: blur(18px) saturate(150%);
-    backdrop-filter: blur(18px) saturate(150%);
-  }
-
-  .theia-mobile-snackbar.theia-mod-kind-warning {
-    background: color-mix(in srgb, var(--theia-editorWarning-foreground, #cca700) 62%, transparent);
-    border-color: color-mix(in srgb, var(--theia-editorWarning-foreground, #cca700) 50%, transparent);
-    color: #1f1f1f;
-    text-shadow: 0 1px 0 rgba(255, 255, 255, 0.22);
-    -webkit-backdrop-filter: blur(18px) saturate(150%);
-    backdrop-filter: blur(18px) saturate(150%);
-  }
-}
-
-@media (prefers-reduced-transparency: reduce) {
-
-  .theia-mobile-snackbar,
-  .theia-mobile-snackbar.theia-mod-kind-success,
-  .theia-mobile-snackbar.theia-mod-kind-warning,
-  .theia-mobile-snackbar.theia-mod-kind-loading {
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-    text-shadow: none;
-  }
-
-  .theia-mobile-snackbar,
-  .theia-mobile-snackbar.theia-mod-kind-loading {
-    background: var(--theia-notifications-background, var(--theia-editorWidget-background, #202020));
-  }
-
-  .theia-mobile-snackbar.theia-mod-kind-success {
-    background: var(--theia-debugConsole-infoForeground, #2c844a);
-  }
-
-  .theia-mobile-snackbar.theia-mod-kind-warning {
-    background: var(--theia-editorWarning-foreground, #cca700);
-  }
 }
 
 .theia-mobile-snackbar-spinner {

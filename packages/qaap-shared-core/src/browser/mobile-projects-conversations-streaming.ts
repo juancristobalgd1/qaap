@@ -18,6 +18,7 @@ import type { QaapAgentMessageWireDelta } from '../common/qaap-agent-message-wir
 import { resolveMessagePreviewText } from '../common/qaap-agent-message-content';
 import { isSuccessfulAgentTurn } from '../common/qaap-agent-turn-outcome';
 import { goalLoopSummaryFields } from '../common/qaap-agent-goal-loop-labels';
+import { withQaapRemoteLiveState } from '../common/qaap-remote-control-ui-model';
 import { normalizeCwd } from './mobile-projects-active-tasks';
 import { SSE_RECONNECT_BASE_MS, SSE_RECONNECT_MAX_MS, resolveWebSocketReconnectMaxDelayMs } from './mobile-projects-conversations';
 import { resolveQaapRetryBackoffDelayMs } from '@theia/qaap-adapters/lib/common/qaap-retry-backoff';
@@ -125,6 +126,31 @@ export function dispatchServerPayloadExtracted(ctx: MobileProjectsConversationsC
                     return;
                 }
                 const result = ctx.upsert({ ...current, secretRequestPending: pending ? true : undefined });
+                ctx.emitConversationChange({
+                    kind: 'updated',
+                    conversationId: payload.conversationId,
+                    cwd: payload.cwd,
+                    changedFields: result.changedFields,
+                    listOrderChanged: result.listOrderChanged,
+                });
+                return;
+            }
+            case 'remote_live': {
+                // A task running on a linked computer: patch its live state and the summary fields it carries. It never
+                // fires `updated` for the conversation as a whole; the messages themselves come as `message` events.
+                const current = ctx.threadStore.getSummary(payload.conversationId);
+                if (!current || ctx.deletedConversationIds.has(payload.conversationId)) {
+                    return;
+                }
+                const next = withQaapRemoteLiveState({
+                    ...current,
+                    title: payload.title,
+                    updatedAt: payload.updatedAt,
+                    messageCount: payload.messageCount,
+                    lastMessagePreview: payload.lastMessagePreview,
+                    lastMessageRole: payload.lastMessageRole,
+                }, payload.live);
+                const result = ctx.upsert(next);
                 ctx.emitConversationChange({
                     kind: 'updated',
                     conversationId: payload.conversationId,

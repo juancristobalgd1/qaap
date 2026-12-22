@@ -65,6 +65,8 @@ import { QaapLocalHandoffEndpoint } from './qaap-local-handoff-endpoint';
 import { QaapAutoCloudHandoffService } from './qaap-auto-cloud-handoff-service';
 import { QaapDeviceHandoffService } from './qaap-device-handoff-service';
 import { QaapDeviceRequestPoller } from './qaap-device-request-poller';
+import { QaapRemoteControlService } from './qaap-remote-control-service';
+import { QaapRemoteLivePublisher } from './qaap-remote-live-publisher';
 import { QaapAutoCloudHandoffSettingsStore } from './qaap-auto-cloud-handoff-settings-store';
 import { MCPOAuthCallbackService } from '@theia/ai-mcp/lib/node/mcp-oauth-callback-service';
 import { QaapUserMcpAgentEndpoint } from './user-mcp/qaap-user-mcp-agent-endpoint';
@@ -634,6 +636,9 @@ export default new ContainerModule((bind, _unbind, isBound, rebind, _unbindAsync
     bind(QaapDeviceHandoffService).toSelf().inSingletonScope();
     bind(QaapDeviceRequestPoller).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapDeviceRequestPoller);
+    bind(QaapRemoteControlService).toSelf().inSingletonScope();
+    bind(QaapRemoteLivePublisher).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapRemoteLivePublisher);
     // Desktop runtime only: the number of running local agent turns, for caffeinate and restart-on-update (no handoff flag needed).
     bind(QaapAgentTurnsReporter).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapAgentTurnsReporter);

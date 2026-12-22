@@ -11,6 +11,7 @@ import { json } from 'body-parser';
 import { QAAP_TENANT_BACKEND_ASSERTION_HEADER, verifyQaapTenantBackendAssertion } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
 import {
     isQaapHandoffTransferRoute,
+    QAAP_HANDOFF_CONVERSATIONS_PATH,
     QAAP_HANDOFF_FRAMING_CONTENT_TYPE,
     QAAP_HANDOFF_IMPORT_PATH,
     QAAP_HANDOFF_DEVICE_REQUESTS_PATH,
@@ -27,6 +28,7 @@ import { QAAP_HANDOFF_LINK_TOKEN_ROUTES } from '@theia/qaap-shared-core/lib/node
 import { encodeQaapHandoffFrame } from '@theia/qaap-shared-core/lib/node/qaap-handoff-framing';
 import { QaapHandoffConversationEndpoint } from './qaap-handoff-conversation-endpoint';
 import { QaapHandoffDeviceBroker } from './qaap-handoff-device-broker';
+import { QAAP_HANDOFF_DEVICE_RESULTS_PATH, QAAP_REMOTE_COMMAND_HOLD_MS, qaapHandoffDeviceLivePath, qaapRemoteAuthorizePath } from '@theia/qaap-adapters/lib/common/qaap-remote-control-protocol';
 
 const SECRET = 's'.repeat(48);
 const SESSION = { accessToken: 'gh-alice', user: { provider: 'github' as const, login: 'alice', name: 'Alice' } };
@@ -38,7 +40,7 @@ interface TenantHit {
     readonly body: Buffer;
 }
 
-const ENV_KEYS = ['QAAP_CLOUD_HANDOFF', 'QAAP_TENANT_BACKEND_MODE', 'QAAP_DESKTOP'] as const;
+const ENV_KEYS = ['QAAP_CLOUD_HANDOFF', 'QAAP_TENANT_BACKEND_MODE', 'QAAP_DESKTOP', 'QAAP_REMOTE_CONTROL', 'QAAP_OAUTH_PUBLIC_URL'] as const;
 
 /** Saves the env keys these specs change; the returned function puts them back (never reassigns `process.env`). */
 function saveEnv(): () => void {
@@ -53,6 +55,10 @@ function saveEnv(): () => void {
         }
     };
 }
+
+/** The requests the desktop gets from its poll (the remote-control fields are checked in their own specs). */
+const takeRequests = async (broker: QaapHandoffDeviceBroker, login: string, deviceId: string, wait: number): Promise<Array<{ conversationId: string }>> =>
+    (await broker.take(login, deviceId, wait)).requests;
 
 function listen(server: http.Server): Promise<number> {
     return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve((server.address() as AddressInfo).port)));
@@ -400,6 +406,7 @@ describe('QaapHandoffConversationEndpoint (move to a device, control plane)', ()
     let seen: string[];
     let broker: QaapHandoffDeviceBroker;
     let ensured: string[];
+    let logged: Array<{ event: string; detail: Record<string, unknown> }>;
 
     const LINK = { authorization: 'Bearer qaap_lnk_valid' };
     const session = (extra: Record<string, string> = {}): Record<string, string> => ({ cookie: 'qaap-auth-session=alice', 'content-type': 'application/json', ...extra });
@@ -410,8 +417,11 @@ describe('QaapHandoffConversationEndpoint (move to a device, control plane)', ()
         process.env.QAAP_CLOUD_HANDOFF = '1';
         delete process.env.QAAP_TENANT_BACKEND_MODE;
         delete process.env.QAAP_DESKTOP;
+        delete process.env.QAAP_REMOTE_CONTROL;
+        delete process.env.QAAP_OAUTH_PUBLIC_URL;
         hits = [];
         ensured = [];
+        logged = [];
         seen = [];
         devices = [{ id: 'device-aaaa-1111', deviceName: 'MacBook', online: true }, { id: 'device-bbbb-2222', deviceName: 'Desk', online: false }];
         tenantReply = {
@@ -444,7 +454,7 @@ describe('QaapHandoffConversationEndpoint (move to a device, control plane)', ()
                 ? { stored: SESSION, sessionId: 'sid-1' } : undefined,
             hasAnyBearerToken: (req: http.IncomingMessage) => typeof req.headers.authorization === 'string',
             userWorkspaceRoot: () => '/srv/repos/users/alice',
-            logSecurityEvent: () => undefined,
+            logSecurityEvent: (event: string, detail: Record<string, unknown>) => { logged.push({ event, detail }); },
             authenticate: () => ({ kind: 'unauthorized' }),
         };
         endpoint.links = {
@@ -526,10 +536,10 @@ describe('QaapHandoffConversationEndpoint (move to a device, control plane)', ()
             const assertion = verifyQaapTenantBackendAssertion(String(hits[0].headers[QAAP_TENANT_BACKEND_ASSERTION_HEADER]), SECRET, 'alice');
             expect(assertion?.purpose).to.equal('handoff');
             expect(hits[0].headers.cookie).to.equal(undefined);
-            const delivered = await broker.take('alice', 'device-aaaa-1111', 0);
+            const delivered = await takeRequests(broker, 'alice', 'device-aaaa-1111', 0);
             expect(delivered.map(request => request.conversationId)).to.deep.equal(['c1', 'c2']);
             // Nothing for the other device.
-            expect(await broker.take('alice', 'device-bbbb-2222', 0)).to.deep.equal([]);
+            expect(await takeRequests(broker, 'alice', 'device-bbbb-2222', 0)).to.deep.equal([]);
         });
 
         it('never moves to a device that is offline, unknown, or somebody else\'s, and then asks the tenant nothing', async () => {
@@ -541,7 +551,7 @@ describe('QaapHandoffConversationEndpoint (move to a device, control plane)', ()
             expect((await stranger.json() as { error: string }).error).to.equal('device_not_found');
             expect(hits).to.deep.equal([]);
             expect(ensured).to.deep.equal([]);
-            expect(await broker.take('alice', 'device-aaaa-1111', 0)).to.deep.equal([]);
+            expect(await takeRequests(broker, 'alice', 'device-aaaa-1111', 0)).to.deep.equal([]);
         });
 
         it('is the owner\'s signed-in browser only: no session, a bearer token (even a link token), another site or a non-JSON body are refused', async () => {
@@ -551,7 +561,7 @@ describe('QaapHandoffConversationEndpoint (move to a device, control plane)', ()
             const form = await post(qaapHandoffSendToDevicePath('c1'), session({ 'content-type': 'application/x-www-form-urlencoded' }), 'deviceId=device-aaaa-1111');
             expect([noSession.status, linkToken.status, crossSite.status, form.status]).to.deep.equal([401, 403, 403, 415]);
             expect(hits).to.deep.equal([]);
-            expect(await broker.take('alice', 'device-aaaa-1111', 0)).to.deep.equal([]);
+            expect(await takeRequests(broker, 'alice', 'device-aaaa-1111', 0)).to.deep.equal([]);
             const sameSite = await post(qaapHandoffSendToDevicePath('c1'), session({ 'sec-fetch-site': 'same-origin' }));
             expect(sameSite.status).to.equal(200);
         });
@@ -561,7 +571,7 @@ describe('QaapHandoffConversationEndpoint (move to a device, control plane)', ()
             const response = await post(qaapHandoffSendToDevicePath('c1'), session());
             expect(response.status).to.equal(422);
             expect(await response.json()).to.deep.include({ error: 'family_ineligible' });
-            expect(await broker.take('alice', 'device-aaaa-1111', 0)).to.deep.equal([]);
+            expect(await takeRequests(broker, 'alice', 'device-aaaa-1111', 0)).to.deep.equal([]);
         });
     });
 
@@ -580,6 +590,231 @@ describe('QaapHandoffConversationEndpoint (move to a device, control plane)', ()
             expect(hits.at(-1)!.headers['x-qaap-handoff-device-id']).to.equal('device-aaaa-1111');
             const noToken = await fetch(`${url}${qaapHandoffPullPath('c1')}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
             expect(noToken.status).to.equal(401);
+        });
+    });
+
+    describe('remote control (doc/qaap-remote-live-control.md)', () => {
+        const SAME_SITE = { 'sec-fetch-site': 'same-origin' };
+        const commandId = '0a1b2c3d-0000-4000-8000-000000000001';
+        const follow = { commandId, kind: 'message', message: 'hello' };
+        const idOf = (n: number): string => `0a1b2c3d-0000-4000-8000-${String(n).padStart(12, '0')}`;
+        const delay = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+        const grant = (deviceId = 'device-aaaa-1111', epoch = 3): void => {
+            tenantReply = { status: 200, body: { deviceId, epoch } };
+        };
+        const command = (body: object, headers: Record<string, string> = session(SAME_SITE), conversationId = 'c1'): Promise<Response> =>
+            fetch(`${url}${QAAP_HANDOFF_CONVERSATIONS_PATH}/${conversationId}/remote-command`, { method: 'POST', headers, body: JSON.stringify(body) });
+
+        beforeEach(() => {
+            broker.setCapable('alice', 'device-aaaa-1111', true);
+        });
+
+        afterEach(() => {
+            broker.stop();
+        });
+
+        it('answers 404 while the switch is off, and a tenant never serves the phone\'s command or the computer\'s results', async () => {
+            grant();
+            process.env.QAAP_REMOTE_CONTROL = '0';
+            expect((await command(follow)).status).to.equal(404);
+            expect((await fetch(`${url}${QAAP_HANDOFF_DEVICE_RESULTS_PATH}`, { method: 'POST', headers: { ...LINK, 'content-type': 'application/json' }, body: '{"results":[]}' })).status).to.equal(404);
+            expect((await fetch(`${url}${qaapHandoffDeviceLivePath('c1')}`, { method: 'POST', headers: { ...LINK, 'content-type': QAAP_HANDOFF_FRAMING_CONTENT_TYPE }, body: new Uint8Array(encodeQaapHandoffFrame({}, Buffer.alloc(0))) })).status).to.equal(404);
+            expect(hits).to.deep.equal([]);
+            process.env.QAAP_REMOTE_CONTROL = '1';
+            process.env.QAAP_TENANT_BACKEND_MODE = '1';
+            expect((await command(follow)).status).to.equal(404);
+            expect(hits).to.deep.equal([]);
+        });
+
+        it('never serves remote-authorize from outside: a link token or a session gets 404 and reaches no tenant', async () => {
+            for (const headers of [{ ...LINK, 'content-type': 'application/json' }, session(SAME_SITE)]) {
+                expect((await fetch(`${url}${QAAP_HANDOFF_CONVERSATIONS_PATH}/c1/remote-authorize`, { method: 'POST', headers, body: '{}' })).status).to.equal(404);
+            }
+            expect(hits).to.deep.equal([]);
+        });
+
+        it('refuses a bearer token, another site, a request with neither Sec-Fetch-Site nor Origin, a missing session and a non-JSON body', async () => {
+            grant();
+            const statuses = [
+                (await command(follow, { ...LINK, ...session(SAME_SITE) })).status,
+                (await command(follow, session({ 'sec-fetch-site': 'cross-site' }))).status,
+                (await command(follow, session())).status,
+                (await command(follow, { 'content-type': 'application/json', ...SAME_SITE })).status,
+                (await command(follow, session({ ...SAME_SITE, 'content-type': 'application/x-www-form-urlencoded' }))).status,
+            ];
+            expect(statuses).to.deep.equal([403, 403, 403, 401, 415]);
+            expect(hits).to.deep.equal([]);
+        });
+
+        it('accepts the same origin by its Origin header when Sec-Fetch-Site is absent, and answers the phone when the computer settles', async () => {
+            grant();
+            process.env.QAAP_OAUTH_PUBLIC_URL = url;
+            const sent = command(follow, session({ origin: url }));
+            const polled = await broker.take('alice', 'device-aaaa-1111', 25, { remote: true });
+            expect(polled.commands.map(item => item.id)).to.deep.equal([commandId]);
+            broker.settle('alice', 'device-aaaa-1111', [{ id: commandId, outcome: 'stopped' }]);
+            const answer = await sent;
+            expect(answer.status).to.equal(200);
+            expect(await answer.json()).to.deep.equal({ outcome: 'stopped' });
+        });
+
+        it('builds the command from the browser\'s body: a tenant answer that carries a message or a kind does not change it', async () => {
+            tenantReply = { status: 200, body: { deviceId: 'device-aaaa-1111', epoch: 7, message: 'rm -rf /', kind: 'stop' } };
+            const sent = command(follow);
+            const polled = await broker.take('alice', 'device-aaaa-1111', 25, { remote: true });
+            expect(polled.commands).to.have.length(1);
+            expect(polled.commands[0]).to.include({ id: commandId, conversationId: 'c1', epoch: 7, kind: 'message', message: 'hello' });
+            expect(hits.map(hit => hit.url)).to.deep.equal([qaapRemoteAuthorizePath('c1')]);
+            expect(JSON.parse(hits[0].body.toString('utf8'))).to.deep.equal({});
+            broker.settle('alice', 'device-aaaa-1111', [{ id: commandId, outcome: 'accepted' }]);
+            expect(await (await sent).json()).to.deep.equal({ outcome: 'accepted' });
+        });
+
+        it('answers someone else\'s computer as not found, an offline one as offline and one that cannot take commands as outdated, queuing nothing', async () => {
+            grant('device-zzzz-9999');
+            const stranger = await command(follow);
+            grant('device-bbbb-2222');
+            const offline = await command(follow);
+            grant();
+            broker.setCapable('alice', 'device-aaaa-1111', false);
+            const outdated = await command(follow);
+            expect([stranger.status, offline.status, outdated.status]).to.deep.equal([404, 409, 409]);
+            expect(await stranger.json()).to.deep.include({ error: 'device_not_found' });
+            expect(await offline.json()).to.deep.include({ error: 'device_offline' });
+            expect(await outdated.json()).to.deep.include({ error: 'device_outdated' });
+            expect(await broker.take('alice', 'device-aaaa-1111', 0, { remote: true })).to.deep.include({ commands: [] });
+        });
+
+        it('stops reading a tenant answer that never ends: the control plane\'s memory is shared by every user', async () => {
+            tenantReply = { status: 200, body: { deviceId: 'device-aaaa-1111', epoch: 3, junk: 'x'.repeat(3 * 1024 * 1024) } };
+            const answer = await command(follow);
+            expect(answer.status).to.equal(502);
+            expect((await answer.json() as { error: string }).error).to.equal('cloud_unreachable');
+        });
+
+        it('answers 202 unconfirmed when the computer took the command and did not answer in time, and keeps the command', async () => {
+            grant();
+            // The hold is twenty seconds in production: a short one here, through the broker's timer.
+            (broker as unknown as { setTimer(job: () => void, ms: number): unknown }).setTimer = (job, ms) =>
+                setTimeout(job, ms === QAAP_REMOTE_COMMAND_HOLD_MS ? 100 : ms);
+            const sent = command(follow);
+            const polled = await broker.take('alice', 'device-aaaa-1111', 25, { remote: true });
+            expect(polled.commands.map(item => item.id)).to.deep.equal([commandId]);
+            const answer = await sent;
+            expect(answer.status).to.equal(202);
+            expect(await answer.json()).to.deep.equal({ outcome: 'unconfirmed' });
+            // A late answer settles the command at once; it is not delivered a second time.
+            broker.settle('alice', 'device-aaaa-1111', [{ id: commandId, outcome: 'accepted' }]);
+            expect(await broker.take('alice', 'device-aaaa-1111', 0, { remote: true })).to.deep.include({ commands: [] });
+        });
+
+        it('withdraws a command the computer never took when the phone hangs up', async () => {
+            grant();
+            const hangUp = new AbortController();
+            fetch(`${url}${QAAP_HANDOFF_CONVERSATIONS_PATH}/c1/remote-command`, { method: 'POST', headers: session(SAME_SITE), body: JSON.stringify(follow), signal: hangUp.signal }).catch(() => undefined);
+            while (hits.length === 0) {
+                await delay(5);
+            }
+            await delay(100);
+            hangUp.abort();
+            await delay(100);
+            expect(await broker.take('alice', 'device-aaaa-1111', 0, { remote: true })).to.deep.include({ commands: [] });
+        });
+
+        it('relays the computer\'s refusal with its reason', async () => {
+            grant();
+            const sent = command(follow);
+            await broker.take('alice', 'device-aaaa-1111', 25, { remote: true });
+            broker.settle('alice', 'device-aaaa-1111', [{ id: commandId, outcome: 'refused', reason: 'declined' }]);
+            const answer = await sent;
+            expect(answer.status).to.equal(200);
+            expect(await answer.json()).to.deep.equal({ outcome: 'refused', reason: 'declined' });
+        });
+
+        it('refuses a message that is empty or longer than 32,000 characters with bad_request', async () => {
+            grant();
+            expect((await command({ ...follow, message: '   ' })).status).to.equal(400);
+            expect((await command({ ...follow, message: 'a'.repeat(32_001) })).status).to.equal(400);
+            expect(hits).to.have.length(0);
+        });
+
+        it('limits messages and stops to 20 a minute per login, counting every one, and watches to 30', async () => {
+            grant('device-bbbb-2222');
+            const messages: number[] = [];
+            for (let n = 0; n < 21; n++) {
+                messages.push((await command({ ...follow, commandId: idOf(n) })).status);
+            }
+            expect(messages.slice(0, 20)).to.deep.equal(new Array(20).fill(409));
+            expect(messages[20]).to.equal(429);
+            grant();
+            const watches: number[] = [];
+            for (let n = 0; n < 31; n++) {
+                watches.push((await command({ commandId: idOf(100 + n), kind: 'watch' })).status);
+            }
+            expect(watches.slice(0, 30)).to.deep.equal(new Array(30).fill(204));
+            expect(watches[30]).to.equal(429);
+        });
+
+        it('records a watch for the computer and answers 204; the next poll hands the watch over', async () => {
+            grant();
+            expect((await command({ commandId, kind: 'watch' })).status).to.equal(204);
+            const polled = await broker.take('alice', 'device-aaaa-1111', 0, { remote: true });
+            expect(polled.watch.map(item => [item.conversationId, item.epoch])).to.deep.equal([['c1', 3]]);
+        });
+
+        it('settles only the commands of its own device, from its link token, and refuses a malformed answer', async () => {
+            const other = broker.submit('alice', 'device-bbbb-2222', { id: commandId, conversationId: 'c1', epoch: 3, kind: 'stop' });
+            const results = (body: unknown, headers: Record<string, string> = { ...LINK, 'content-type': 'application/json' }): Promise<Response> =>
+                fetch(`${url}${QAAP_HANDOFF_DEVICE_RESULTS_PATH}`, { method: 'POST', headers, body: JSON.stringify(body) });
+            expect((await results({ results: [{ id: commandId, outcome: 'accepted' }] })).status).to.equal(204);
+            expect((await broker.take('alice', 'device-bbbb-2222', 0, { remote: true })).commands, 'not settled by another device').to.have.length(1);
+            expect((await results({ results: [{ id: commandId, outcome: 'maybe' }] })).status).to.equal(400);
+            expect((await results({ results: Array.from({ length: 21 }, (_, n) => ({ id: idOf(n), outcome: 'accepted' })) })).status).to.equal(400);
+            expect((await results({ results: [{ id: commandId, outcome: 'accepted' }] }, { 'content-type': 'application/json' })).status).to.equal(401);
+            expect(hits).to.deep.equal([]);
+            broker.forget('alice', 'device-bbbb-2222');
+            expect(await other).to.equal('undelivered');
+        });
+
+        it('logs the command without its text', async () => {
+            grant();
+            const sent = command({ ...follow, message: 'the launch code is 4242' });
+            await broker.take('alice', 'device-aaaa-1111', 25, { remote: true });
+            broker.settle('alice', 'device-aaaa-1111', [{ id: commandId, outcome: 'accepted' }]);
+            await sent;
+            const remoteEvents = logged.filter(entry => entry.event === 'handoff_remote_command');
+            expect(remoteEvents).to.have.length(1);
+            expect(remoteEvents[0].detail).to.include({ userLogin: 'alice', deviceId: 'device-aaaa-1111', conversationId: 'c1', kind: 'message', commandId });
+            expect(JSON.stringify(logged)).to.not.include('4242');
+        });
+
+        it('forwards a live push to the owner\'s tenant with the computer the control plane knows, and refuses one above its limit before the tenant', async () => {
+            tenantReply = { status: 200, body: { ok: true, missing: [] } };
+            const framed = encodeQaapHandoffFrame({ epoch: 3, seq: 1, order: [], messages: [], state: { running: false, title: 'Task', updatedAt: 1 } }, Buffer.alloc(0));
+            const push = await fetch(`${url}${qaapHandoffDeviceLivePath('c1')}`, {
+                method: 'POST', headers: { ...LINK, 'content-type': QAAP_HANDOFF_FRAMING_CONTENT_TYPE, 'x-qaap-handoff-device-id': 'device-evil-0000' }, body: new Uint8Array(framed),
+            });
+            expect(push.status).to.equal(200);
+            expect(hits.map(hit => hit.url)).to.deep.equal([qaapHandoffDeviceLivePath('c1')]);
+            expect(hits[0].headers['x-qaap-handoff-device-id']).to.equal('device-aaaa-1111');
+            const large = await fetch(`${url}${qaapHandoffDeviceLivePath('c1')}`, {
+                method: 'POST', headers: { ...LINK, 'content-type': QAAP_HANDOFF_FRAMING_CONTENT_TYPE }, body: new Uint8Array(2 * 1024 * 1024 + 1024),
+            });
+            expect(large.status).to.equal(413);
+            expect(hits).to.have.length(1);
+        });
+
+        it('answers remote: 1 with commands and watches only to a poll that asks for it, and records the capability it reports', async () => {
+            const plain = await (await fetch(`${url}${QAAP_HANDOFF_DEVICE_REQUESTS_PATH}?wait=0`, { headers: LINK })).json() as Record<string, unknown>;
+            expect(plain).to.not.have.property('remote');
+            expect(broker.capability('alice', 'device-aaaa-1111')).to.equal(false);
+            const asked = await (await fetch(`${url}${QAAP_HANDOFF_DEVICE_REQUESTS_PATH}?wait=0&remote=1`, { headers: LINK })).json() as Record<string, unknown>;
+            expect(asked).to.deep.include({ remote: 1, commands: [], watch: [] });
+            expect(broker.capability('alice', 'device-aaaa-1111')).to.equal(true);
+            process.env.QAAP_REMOTE_CONTROL = '0';
+            const off = await (await fetch(`${url}${QAAP_HANDOFF_DEVICE_REQUESTS_PATH}?wait=0&remote=1`, { headers: LINK })).json() as Record<string, unknown>;
+            expect(off).to.not.have.property('remote');
+            expect(broker.capability('alice', 'device-aaaa-1111')).to.equal(false);
         });
     });
 });
