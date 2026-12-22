@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { nls } from '@theia/core/lib/common/nls';
 import { inject, injectable, optional } from '@theia/core/shared/inversify';
 import { isQaapHostedEnvironment } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
 import {
@@ -33,11 +34,13 @@ import { parseWorkspaceChanges, QaapDirtyWorkspace } from './qaap-task-workspace
 
 interface ChatBranch {
     offline: boolean;
+    useLegacyIsolation?: boolean;
     base?: string;
     startedFrom?: string;
     dirty?: QaapDirtyWorkspace;
 }
 
+const CHAT_WRITE_TIMEOUT_MS = 40_000;
 const FETCH_TIMEOUT_MS = 30_000;
 const MERGE_TIMEOUT_MS = 60_000;
 const REFLOG_MESSAGE = 'qaap: keep default branch up to date';
@@ -104,6 +107,14 @@ export class QaapDefaultBranchSyncService extends QaapConversationWorktreeServic
                 clearTimeout(timer);
             }
         };
+        let writing = false;
+        const write = async (...args: string[]): Promise<void> => {
+            // Check before starting, but never interrupt a checkout with the short read timeout.
+            remaining();
+            writing = true;
+            await this.mutatingGit(cwd, args, true, CHAT_WRITE_TIMEOUT_MS);
+            writing = false;
+        };
         let local: string | undefined;
         let startedFrom: string | undefined;
         const read = async (...args: string[]): Promise<string> => (await bounded(this.git(cwd, args, true))).trim();
@@ -118,8 +129,8 @@ export class QaapDefaultBranchSyncService extends QaapConversationWorktreeServic
             ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none'], true)), true);
         try {
             isolated ||= await active();
-            if (!isolated && options.newProject && await bounded(options.newProject())) {
-                return { offline: false };
+            if (options.newProject && await bounded(options.newProject())) {
+                return { offline: false, useLegacyIsolation: true };
             }
             const original = isolated ? '' : await current();
             const head = await resolve('HEAD');
@@ -130,7 +141,7 @@ export class QaapDefaultBranchSyncService extends QaapConversationWorktreeServic
                 const candidates = (await read('for-each-ref', '--format=%(refname:short)', 'refs/heads/main', 'refs/heads/master'))
                     .split(/\s+/).filter(name => name === 'main' || name === 'master');
                 if (candidates.length !== 1) {
-                    return undefined;
+                    return { offline: false, useLegacyIsolation: true };
                 }
                 branch = candidates[0];
             }
@@ -190,22 +201,27 @@ export class QaapDefaultBranchSyncService extends QaapConversationWorktreeServic
                 return switching ? undefined : pending;
             }
             if (switching) {
-                await this.mutatingGit(cwd, ['switch', '--no-overwrite-ignore', ...(local ? ['--', branch] : ['-c', branch, base])], true, remaining());
+                await write('switch', '--no-overwrite-ignore', ...(local ? ['--', branch] : ['-c', branch, base]));
                 startedFrom = branch;
             }
             if (local && base !== local) {
+                remaining();
                 if (await current() !== localRef || await resolve('HEAD') !== local || await active()) {
                     return { base, offline: !online, startedFrom };
                 }
-                await this.mutatingGit(cwd, ['merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', '--no-edit', base], true, remaining());
+                await write('merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', '--no-edit', base);
             }
             return { offline: !online, startedFrom };
         } catch (error) {
+            if (writing) {
+                throw new Error(nls.localize('qaap/chatBranch/writeFailed',
+                    'Git could not finish switching or updating the branch. The task was not started. Check the working tree before retrying.'));
+            }
             if (error !== expired && !(error as { killed?: boolean })?.killed) {
-                throw error;
+                return undefined;
             }
             if (isolated || busy() || this.isBusy(cwd, entries)) {
-                return local ? { base: local, offline: true } : undefined;
+                return local ? { base: local, offline: true } : { offline: true, useLegacyIsolation: true };
             }
             return { offline: true, startedFrom };
         }

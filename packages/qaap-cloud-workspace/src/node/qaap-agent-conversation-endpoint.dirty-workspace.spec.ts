@@ -142,13 +142,78 @@ describe('QaapAgentConversationEndpoint create on a dirty shared workspace', fun
         expect(git(['status', '--porcelain'], worktreeRoot)).to.equal('?? app.txt');
     });
 
-    it('starts on main in the same folder only for an automatic first submit', async () => {
+    const publishedBranch = (): void => {
         git(['branch', '-m', 'main']);
         git(['init', '-q', '--bare', '-b', 'main', worktreeRoot]);
         git(['remote', 'add', 'origin', worktreeRoot]);
         git(['push', '-q', 'origin', 'main']);
         git(['switch', '-qc', 'previous']);
         git(['push', '-qu', 'origin', 'previous']);
+    };
+
+    for (const active of [false, true]) {
+        for (const layout of ['develop', 'ambiguous', 'unborn']) {
+            it(`keeps automatic isolation without a known default (${layout}, active: ${active})`, async () => {
+                git(['branch', '-m', 'develop']);
+                if (layout === 'ambiguous') {
+                    git(['branch', 'main']);
+                    git(['branch', 'master']);
+                } else if (layout === 'unborn') {
+                    git(['switch', '--orphan', 'empty']);
+                }
+                const endpoint = build();
+                Object.assign(endpoint, { repoHasActiveThread: () => active });
+                const res = await create(endpoint, { isolation: 'auto', autoBranch: 'clean' });
+                expect(res.statusCode).to.equal(201);
+                expect(created).to.equal(1);
+                expect(worktreeCreates).to.equal(active ? 1 : 0);
+                expect(git(['branch', '--show-current'])).to.equal(layout === 'unborn' ? 'empty' : 'develop');
+                if (active && layout !== 'unborn') {
+                    expect(git(['rev-parse', 'HEAD'], path.join(worktreeRoot, 'wt-1'))).to.equal(git(['rev-parse', 'HEAD']));
+                } else {
+                    expect(res.body).to.deep.include({ cwd: repo });
+                }
+            });
+        }
+    }
+
+    it('rejects explicit isolation without a default branch', async () => {
+        git(['branch', '-m', 'develop']);
+        const res = await create(build(), { isolation: 'worktree', autoBranch: 'isolated' });
+        expect(res.statusCode).to.equal(400);
+        expect(created).to.equal(0);
+    });
+
+    for (const command of ['switch', 'merge']) {
+        it(`does not start the agent after a failed ${command}`, async () => {
+            publishedBranch();
+            if (command === 'merge') {
+                git(['commit', '-qm', 'upstream', '--allow-empty']);
+                git(['push', '-q', 'origin', 'HEAD:main']);
+            }
+            const endpoint = build();
+            const { branchSync } = endpoint as unknown as { branchSync: QaapDefaultBranchSyncService };
+            let timeout: number | undefined;
+            const run: QaapDefaultBranchSyncService['mutatingGit'] = branchSync['mutatingGit'].bind(branchSync);
+            Object.assign(branchSync, {
+                mutatingGit: async (...args: Parameters<typeof run>): Promise<string> => {
+                    if (args[1][0] === command) {
+                        timeout = args[3];
+                        throw Object.assign(new Error('interrupted'), { killed: command === 'switch' });
+                    }
+                    return run(...args);
+                },
+            });
+            const res = await create(endpoint, { isolation: 'auto', autoBranch: 'clean' });
+            expect(res.statusCode).to.equal(400);
+            expect(timeout).to.equal(40_000);
+            expect((res.body as { error: string }).error).to.include('The task was not started');
+            expect(created).to.equal(0);
+        });
+    }
+
+    it('starts on main in the same folder only for an automatic first submit', async () => {
+        publishedBranch();
         const endpoint = build();
         expect((await create(endpoint, { isolation: 'auto' })).statusCode).to.equal(201);
         expect(git(['branch', '--show-current'])).to.equal('previous');

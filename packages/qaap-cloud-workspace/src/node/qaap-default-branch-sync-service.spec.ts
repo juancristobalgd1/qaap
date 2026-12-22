@@ -214,6 +214,23 @@ describe('QaapDefaultBranchSyncService', function (): void {
             expect((await start())?.base).to.equal(git(other, 'rev-parse', 'HEAD'));
         });
 
+        it('waits for a slow switch past the eight-second read deadline', async () => {
+            const service = buildService();
+            const run: QaapDefaultBranchSyncService['mutatingGit'] = service['mutatingGit'].bind(service);
+            Object.assign(service, {
+                mutatingGit: async (...args: Parameters<typeof run>): Promise<string> => {
+                    if (args[1][0] === 'switch') {
+                        expect(args[3]).to.equal(40_000);
+                        await new Promise(resolve => setTimeout(resolve, 8100));
+                    }
+                    return run(...args);
+                },
+            });
+            const result = await service.prepareChatBranch(clone, 'u', undefined, false, () => false);
+            expect(result).to.deep.equal({ offline: false, startedFrom: 'master' });
+            expect(branch()).to.equal('master');
+        });
+
         it('times out a pending fetch without allowing a late switch', async () => {
             const service = buildService();
             let finish: ((ok: boolean) => void) | undefined;

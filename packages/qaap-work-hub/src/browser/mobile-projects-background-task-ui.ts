@@ -750,7 +750,8 @@ export class MobileProjectsBackgroundTaskUi {
         }
         const branchNotice = notices.length > 0;
         if (branchNotice) {
-            MobileSnackbar.show(notices.join(' '), conversation.branchOffline ? { kind: 'warning', duration: 8000 } : { duration: 2200 });
+            const duration = conversation.startedFrom ? 6000 : conversation.branchOffline ? 8000 : 2200;
+            MobileSnackbar.show(notices.join(' '), conversation.branchOffline ? { kind: 'warning', duration } : { duration });
         }
         if (options.runInCloud && !options.untilDone) {
             const moved = await this.moveCreatedConversationToCloud(conversation, cwd, outbound);

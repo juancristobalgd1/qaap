@@ -244,9 +244,11 @@ export class QaapWorkHubComposerPromptService {
             if (created.branchOffline) {
                 this.messages.warn(nls.localize('qaap/chatBranch/offline', 'Could not refresh the remote. Using the local branch.'));
             }
-            this.messages.info(created.startedFrom
-                ? nls.localize('qaap/chatBranch/startedFrom', 'Started from {0}', created.startedFrom)
-                : nls.localize('qaap/workHub/composerPromptStarted', 'Task started with {0}.', agent));
+            if (created.startedFrom) {
+                this.messages.info(nls.localize('qaap/chatBranch/startedFrom', 'Started from {0}', created.startedFrom), { timeout: 6000 });
+            } else {
+                this.messages.info(nls.localize('qaap/workHub/composerPromptStarted', 'Task started with {0}.', agent));
+            }
         } catch (error) {
             const detail = error instanceof Error ? error.message : String(error);
             this.messages.error(nls.localize(

@@ -1006,11 +1006,11 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                     () => this.repoHasActiveThread(repoKey, ownerLogin, !!claimedRepo), {
                         editing: body.autoBranch === 'editing',
                         newProject: () => headHasNoFiles(cwd, (gitCwd, args) => this.store.readGit(gitCwd, args)),
-                    }).catch(() => undefined);
+                    });
+                if (isolatedRetry && !result?.base) {
+                    throw new Error(nls.localize('qaap/chatBranch/unavailable', 'Could not resolve the default branch for an isolated workspace.'));
+                }
                 if (!result) {
-                    if (isolate) {
-                        throw new Error(nls.localize('qaap/chatBranch/unavailable', 'Could not resolve the default branch for an isolated workspace.'));
-                    }
                     res.status(409).json({ code: 'dirty_workspace', branchChoice: true, files: [], total: 0 });
                     return;
                 }
@@ -1021,7 +1021,15 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 isolatedBase = result.base;
                 branchOffline = result.offline;
                 startedFrom = result.startedFrom;
-                isolation = isolatedBase ? 'worktree' : 'none';
+                if (result.useLegacyIsolation) {
+                    // Let the original auto flow check local files and isolate active tasks from HEAD.
+                    if (claimedRepo) {
+                        this.repoClaims.delete(claimedRepo);
+                        claimedRepo = undefined;
+                    }
+                } else {
+                    isolation = isolatedBase ? 'worktree' : 'none';
+                }
             }
             // A task that would share the working tree must not silently mix into uncommitted changes
             // the user made outside it: ask first (409 `dirty_workspace`), unless the client accepts the

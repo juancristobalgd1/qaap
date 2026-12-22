@@ -575,7 +575,7 @@ describe('MobileProjectsBackgroundTaskUi', () => {
             const notices: string[] = [];
             const record: typeof show = (message, options) => {
                 notices.push(message);
-                expect(options?.duration).to.equal(notices.length === 1 ? 2200 : 8000);
+                expect(options?.duration).to.equal(6000);
             };
             Object.assign(MobileSnackbar, { show: record });
             try {
