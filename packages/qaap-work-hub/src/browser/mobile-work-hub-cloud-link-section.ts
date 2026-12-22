@@ -34,8 +34,10 @@ export interface MobileWorkHubCloudLinkScheduler {
 
 /** The opt-in for the automatic handoff (`QaapCloudHandoffService.getAutoSettings` / `setAutoSettings`). */
 export interface MobileWorkHubAutoHandoffSettings {
-    get(): Promise<{ readonly enabled: boolean }>;
-    set(enabled: boolean): Promise<{ readonly enabled: boolean }>;
+    get(): Promise<{ readonly enabled: boolean; readonly acceptRemoteTasks?: boolean }>;
+    set(enabled: boolean): Promise<{ readonly enabled: boolean; readonly acceptRemoteTasks?: boolean }>;
+    /** "Accept tasks from my other devices": with it, the desktop shows that switch too. */
+    setAcceptRemoteTasks?(acceptRemoteTasks: boolean): Promise<{ readonly enabled: boolean; readonly acceptRemoteTasks?: boolean }>;
 }
 
 export interface MobileWorkHubCloudLinkSectionOptions {
@@ -66,6 +68,9 @@ export class MobileWorkHubCloudLinkSection implements Disposable {
     /** The automatic-handoff opt-in once read from the desktop backend (`undefined`: not read, the switch stays hidden). */
     protected autoEnabled: boolean | undefined;
     protected autoNotice: string | undefined;
+    /** "Accept tasks from my other devices" (`undefined` until the backend answered). */
+    protected acceptRemote: boolean | undefined;
+    protected acceptRemoteBusy = false;
     /** The cloud this desktop is configured for (from the link status): a link to another cloud does not count. */
     protected cloudUrl: string | undefined;
     protected autoBusy = false;
@@ -154,6 +159,7 @@ export class MobileWorkHubCloudLinkSection implements Disposable {
             const settings = await this.options.autoHandoff.get();
             if (!this.disposed) {
                 this.autoEnabled = settings.enabled;
+                this.acceptRemote = settings.acceptRemoteTasks !== false;
                 this.autoNotice = undefined;
                 this.render();
             }
@@ -379,6 +385,9 @@ export class MobileWorkHubCloudLinkSection implements Disposable {
         if (this.autoEnabled !== undefined && !busy) {
             this.body.append(this.createAutoHandoffRow());
         }
+        if (this.acceptRemote !== undefined && !busy && this.options.autoHandoff?.setAcceptRemoteTasks) {
+            this.body.append(this.createAcceptRemoteRow());
+        }
         const unlink = this.createButton(nls.localize('qaap/handoff/unlink', 'Unlink'), 'qaap-cloud-link-unlink', () => this.unlink());
         unlink.disabled = busy;
         this.body.append(this.createActions(unlink));
@@ -427,6 +436,63 @@ export class MobileWorkHubCloudLinkSection implements Disposable {
         track.className = 'theia-mobile-work-hub-settings-toggle-track';
         track.setAttribute('aria-hidden', 'true');
         input.addEventListener('change', () => { void this.setAutoEnabled(input.checked); });
+        toggle.append(input, track);
+        row.append(copy, toggle);
+        return row;
+    }
+
+    /** The switch: saves "Accept tasks from my other devices", and puts the old value back when the backend refuses. */
+    async setAcceptRemote(accept: boolean): Promise<void> {
+        if (!this.options.autoHandoff?.setAcceptRemoteTasks || this.acceptRemoteBusy) {
+            return;
+        }
+        const previous = this.acceptRemote;
+        this.acceptRemoteBusy = true;
+        this.acceptRemote = accept;
+        this.autoNotice = undefined;
+        this.render();
+        try {
+            const saved = await this.options.autoHandoff.setAcceptRemoteTasks(accept);
+            this.acceptRemote = saved.acceptRemoteTasks !== false;
+        } catch {
+            this.acceptRemote = previous;
+            this.autoNotice = nls.localize('qaap/handoff/auto/saveFailed', 'Could not save this setting. Try again.');
+        } finally {
+            this.acceptRemoteBusy = false;
+            if (!this.disposed) {
+                this.render();
+            }
+        }
+    }
+
+    /** "Accept tasks from my other devices", with what a refusal tells the phone. */
+    protected createAcceptRemoteRow(): HTMLElement {
+        const label = nls.localize('qaap/handoff/acceptRemote/toggle', 'Accept tasks from my other devices');
+        const row = document.createElement('div');
+        row.className = 'theia-mobile-work-hub-settings-row qaap-cloud-link-accept-remote';
+        const copy = document.createElement('div');
+        copy.className = 'theia-mobile-work-hub-settings-row-copy';
+        const title = document.createElement('strong');
+        title.textContent = label;
+        const hint = document.createElement('span');
+        hint.className = 'qaap-cloud-link-auto-hint';
+        hint.textContent = nls.localize('qaap/handoff/acceptRemote/hint',
+            'Tasks you start on your phone or in the web app can run on this computer while Qaaq is open. '
+            + 'When this is off, they are refused and the phone says this computer does not accept remote tasks.');
+        copy.append(title, hint);
+        const toggle = document.createElement('label');
+        toggle.className = 'theia-mobile-work-hub-settings-toggle qaap-cloud-link-accept-remote-toggle';
+        toggle.title = label;
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.className = 'qaap-cloud-link-accept-remote-input';
+        input.checked = this.acceptRemote === true;
+        input.disabled = this.acceptRemoteBusy;
+        input.setAttribute('aria-label', label);
+        const track = document.createElement('span');
+        track.className = 'theia-mobile-work-hub-settings-toggle-track';
+        track.setAttribute('aria-hidden', 'true');
+        input.addEventListener('change', () => { void this.setAcceptRemote(input.checked); });
         toggle.append(input, track);
         row.append(copy, toggle);
         return row;

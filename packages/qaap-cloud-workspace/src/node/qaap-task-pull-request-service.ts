@@ -59,6 +59,9 @@ import { runGitAsync, type QaapGitRunResult } from './qaap-agent-conversation-st
 import type { QaapTaskPullRequestRecordOptions } from './qaap-agent-conversation-store-task-pr';
 import { QaapTaskPullRequestConsentStore } from './qaap-task-pull-request-consent-store';
 import { QaapGitTreeMerger } from './qaap-git-tree-merger';
+import { QaapGitPreferencesStore } from './qaap-git-preferences-store';
+import { qaapGitCommitIdentityArgs, resolveQaapGitCommitIdentity } from './qaap-git-commit-identity';
+import { isQaapGitDraftPullRequest } from '@theia/qaap-shared-core/lib/common/qaap-git-preferences';
 import { describePullRequestAutofixStop, isPullRequestAutofixEnabled } from '../common/qaap-pull-request-autofix';
 
 /** Default quiet period before a settled conversation is turned into (or pushed to) its pull request. */
@@ -170,6 +173,10 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
     /** The desktop `gh` / `GH_TOKEN` credential, used for skip-auth owners when no session token exists. */
     @inject(QaapGithubMcpCredentialResolver) @optional()
     protected readonly desktopCredentials: QaapGithubMcpCredentialResolver | undefined;
+
+    /** The user's Git preferences: the pull request mode, the autofix default and the commit author. */
+    @inject(QaapGitPreferencesStore) @optional()
+    protected readonly gitPreferences: QaapGitPreferencesStore | undefined;
 
     /** The desktop credential resolved by {@link prepareOwnerToken}; only ever returned for a skip-auth owner. */
     protected desktopOwnerToken: string | undefined;
@@ -607,7 +614,8 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                 ...(this.closesIssue(conv, destination) ? { closesIssue: this.closesIssue(conv, destination) } : {}),
             };
             const red = isTaskPullRequestRed(bodyInput);
-            current = await this.upsertPullRequest(conv, current, token, bodyInput, red, observed !== 'unknown');
+            const draft = isQaapGitDraftPullRequest(red, this.gitPreferences?.get(conv.ownerLogin).pullRequestMode);
+            current = await this.upsertPullRequest(conv, current, token, bodyInput, red, observed !== 'unknown', draft);
             current = { ...current, state: red ? 'draft-needs-attention' : 'open', lastError: conflictReason, restoreSeenAt: restoreAt, updatedAt: Date.now() };
             this.record(conversationId, current, {
                 ...(current.number ? {
@@ -618,7 +626,7 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                         branch: current.branch,
                         title: buildTaskPullRequestTitle(conv.title, red),
                         state: 'open' as const,
-                        draft: red,
+                        draft,
                     },
                 } : {}),
                 ...(conflictReason ? { traceNote: nls.localize('qaap/taskPullRequest/traceFailed', 'Task pull request was not updated: {0}', conflictReason) } : {}),
@@ -895,7 +903,7 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                 if (!(await this.sameTree(cwd, tip, tree))) {
                     const changed = await this.git(cwd, ['diff-tree', '-r', '--name-only', '--no-commit-id', tip, tree]);
                     const paths = changed.status === 0 ? changed.stdout.split('\n').map(line => line.trim()).filter(Boolean) : [];
-                    tip = await this.commitTree(cwd, tree, tip, buildTaskPullRequestCommitMessage(conv.id, paths, this.userSetTitle(conv)));
+                    tip = await this.commitTree(cwd, tree, tip, buildTaskPullRequestCommitMessage(conv.id, paths, this.userSetTitle(conv)), conv.ownerLogin);
                 }
                 lastUserMessageId = turn.userMessage.id;
             }
@@ -983,10 +991,13 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
         return result.status === 0 && !!a && a === b;
     }
 
-    protected async commitTree(cwd: string, tree: string, parent: string, message: string): Promise<string> {
-        const name = process.env.QAAP_GIT_USER_NAME?.trim() || 'Qaap';
-        const email = process.env.QAAP_GIT_USER_EMAIL?.trim() || 'qaap@local';
-        const result = await this.git(cwd, ['-c', `user.name=${name}`, '-c', `user.email=${email}`, 'commit-tree', tree, '-p', parent, '-m', message]);
+    /** A commit on the task branch: the user's commit author when set, else `QAAP_GIT_USER_*`, else Qaap's default. */
+    protected async commitTree(cwd: string, tree: string, parent: string, message: string, ownerLogin?: string): Promise<string> {
+        const identity = resolveQaapGitCommitIdentity(this.gitPreferences?.get(ownerLogin), {
+            name: process.env.QAAP_GIT_USER_NAME?.trim() || 'Qaap',
+            email: process.env.QAAP_GIT_USER_EMAIL?.trim() || 'qaap@local',
+        });
+        const result = await this.git(cwd, [...qaapGitCommitIdentityArgs(identity), 'commit-tree', tree, '-p', parent, '-m', message]);
         const sha = result.stdout.trim();
         if (result.status !== 0 || !/^[0-9a-f]{40,64}$/.test(sha)) {
             throw new Error(`git commit-tree failed: ${result.stderr.trim().slice(0, 300)}`);
@@ -1111,6 +1122,18 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
         return !login || login === QAAP_SKIP_AUTH_USER_LOGIN.toLowerCase();
     }
 
+    /**
+     * When the pull request opens, a conversation without its own autofix choice takes the user's default as its explicit
+     * choice, so the thread and the Settings switch keep showing what the loop does. Does nothing when autofix is off.
+     */
+    protected freezeAutofixDefault(conv: QaapAgentConversation): void {
+        if (conv.taskPullRequestAutofix !== undefined || !isPullRequestAutofixEnabled()) {
+            return;
+        }
+        const autofixByDefault = this.gitPreferences?.get(conv.ownerLogin).autofixByDefault ?? true;
+        this.store.update(conv.id, { taskPullRequestAutofix: autofixByDefault });
+    }
+
     /** Opens the conversation's PR or rewrites its evidence section; keeps draft state and label in step with `red`. */
     protected async upsertPullRequest(
         conv: QaapAgentConversation,
@@ -1119,7 +1142,9 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
         bodyInput: QaapTaskPullRequestBodyInput,
         red: boolean,
         /** False when GitHub could not confirm the pull request is open: labels and draft state wait for the next sync. */
-        labelsAndDraftAllowed = true,
+        labelsAndDraftAllowed: boolean,
+        /** Whether the pull request is a draft: `red`, or always under the user's `draft` pull request mode. */
+        draft: boolean,
     ): Promise<QaapTaskPullRequest> {
         const section = buildTaskPullRequestEvidenceSection(bodyInput);
         const title = buildTaskPullRequestTitle(conv.title, red);
@@ -1130,7 +1155,7 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
         let record: QaapGithubPullRequestRecord;
         if (!state.number) {
             record = await this.withRetry(() => this.github.createPull(token, {
-                owner: state.owner, repo: state.repo, title, head: state.branch, base: baseBranch, body: section, draft: red,
+                owner: state.owner, repo: state.repo, title, head: state.branch, base: baseBranch, body: section, draft,
             }));
             // Persist the number before labelling: when the label fails, the retry must update this PR, not open another.
             this.record(conv.id, {
@@ -1140,6 +1165,7 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                 ...(record.nodeId ? { nodeId: record.nodeId } : {}),
                 ...(record.authorLogin ? { authorLogin: record.authorLogin } : {}),
             }, {});
+            this.freezeAutofixDefault(conv);
             if (red) {
                 await this.withRetry(() => this.github.addLabel(token, state.owner, state.repo, record.number, QAAP_TASK_PR_ATTENTION_LABEL));
             }
@@ -1156,8 +1182,9 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                     await this.withRetry(() => this.github.removeLabel(token, state.owner, state.repo, pullNumber, QAAP_TASK_PR_ATTENTION_LABEL));
                 }
                 const nodeId = existing.nodeId ?? state.nodeId;
-                if (nodeId && existing.state === 'open' && existing.draft !== red) {
-                    await this.withRetry(() => this.github.setDraft(token, nodeId, red));
+                // Draft mode without a red verdict leaves the state alone: the user may have marked the pull request ready.
+                if (nodeId && existing.state === 'open' && existing.draft !== draft && (red || !draft)) {
+                    await this.withRetry(() => this.github.setDraft(token, nodeId, draft));
                 }
             }
         }

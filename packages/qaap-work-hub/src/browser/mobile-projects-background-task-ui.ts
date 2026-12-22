@@ -6,6 +6,7 @@ import type { QaapAgentEffortLevel } from '@theia/qaap-shared-core/lib/common/qa
 // *****************************************************************************
 
 import { nls } from '@theia/core/lib/common/nls';
+import { QAAP_HANDOFF_START_MESSAGE_MAX_CHARS } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
 import type { QaapProjectChatSessionCreated } from '@theia/qaap-transcript/lib/browser/qaap-transcript-host-contracts';
 import { MessageService } from '@theia/core/lib/common/message-service';
 import { AIChatInputWidget } from '@theia/ai-chat-ui/lib/browser/chat-input-widget';
@@ -276,6 +277,8 @@ export class MobileProjectsBackgroundTaskUi {
             untilDone?: boolean;
             /** Create without a message, then move the conversation to Qaaq cloud and start its first turn there. */
             runInCloud?: boolean;
+            /** Create without a message, then start the first turn on this linked computer ("Run in <computer>", web). */
+            runOnDeviceId?: string;
             /** Reasoning effort the composer picked; the backend drops it when the harness or model does not take it. */
             effort?: QaapAgentEffortLevel;
         } = {},
@@ -411,6 +414,8 @@ export class MobileProjectsBackgroundTaskUi {
             untilDone?: boolean;
             /** Create without a message, then move the conversation to Qaaq cloud and start its first turn there. */
             runInCloud?: boolean;
+            /** Create without a message, then start the first turn on this linked computer ("Run in <computer>", web). */
+            runOnDeviceId?: string;
             /** Reasoning effort the composer picked; the backend drops it when the harness or model does not take it. */
             effort?: QaapAgentEffortLevel;
             /** Repository cwd submitBackgroundAgentTask already prepared (and routed with) for this submit. */
@@ -437,8 +442,8 @@ export class MobileProjectsBackgroundTaskUi {
                 // message, so the turn may be running: cancel it, then decide from what it produced.
                 return this.cancelStoppedNewTask(project, summary);
             }
-            if (!options.runInCloud) {
-                // A task moved to the cloud ran no local turn: no optimistic "Starting the agent…" row or stall watchdog.
+            if (!options.runInCloud && !options.runOnDeviceId) {
+                // A task moved to the cloud or to another computer ran no local turn: no optimistic "Starting the agent…" row or stall watchdog.
                 this.host.seedTranscriptOptimisticSubmit(summary, outbound, options.selectedAgentId, options.imagePreviews, options.pluginIds);
             }
             const wantsDevPreview = !options.runInCloud && messageRequestsDevPreview(draft);
@@ -453,7 +458,9 @@ export class MobileProjectsBackgroundTaskUi {
             this.applyTaskStartedToProject(cwd, draft, summary.id);
             const startedLabel = options.runInCloud
                 ? nls.localize('qaap/handoff/taskStartedInCloud', 'Task started in Qaaq cloud')
-                : nls.localize('qaap/mobileProjects/taskStarted', 'Task started');
+                : options.runOnDeviceId
+                    ? nls.localize('qaap/handoff/device/taskStarted', 'Task started on your computer')
+                    : nls.localize('qaap/mobileProjects/taskStarted', 'Task started');
             MobileSnackbar.show(startedLabel, { kind: 'success', duration: 1400 });
             return summary;
         } catch (error) {
@@ -620,6 +627,8 @@ export class MobileProjectsBackgroundTaskUi {
             untilDone?: boolean;
             /** Create without a message, then move the conversation to Qaaq cloud and start its first turn there. */
             runInCloud?: boolean;
+            /** Create without a message, then start the first turn on this linked computer ("Run in <computer>", web). */
+            runOnDeviceId?: string;
             /** Reasoning effort the composer picked; the backend drops it when the harness or model does not take it. */
             effort?: QaapAgentEffortLevel;
         },
@@ -657,6 +666,19 @@ export class MobileProjectsBackgroundTaskUi {
         const userMcpServerIds = QaapUserMcpAttachmentStore.shared.idsFor(QaapUserMcpAttachmentStore.projectScope(project.id));
         // Uploaded attachments of the first message go by id; their paths never enter the prompt text.
         const attachments = composerAttachmentBodyRefs(options.variables);
+        if (options.runOnDeviceId && outbound.length > QAAP_HANDOFF_START_MESSAGE_MAX_CHARS) {
+            throw new Error(nls.localize('qaap/handoff/device/messageTooLong',
+                'This message is too long to start on your computer ({0} characters; at most {1}). Shorten it or run the task here.',
+                String(outbound.length), String(QAAP_HANDOFF_START_MESSAGE_MAX_CHARS)));
+        }
+        if (options.runOnDeviceId && options.untilDone) {
+            throw new Error(nls.localize('qaap/handoff/device/untilDoneNotOnComputer',
+                '"Until done" cannot run on another computer yet. Turn it off, or run the task here.'));
+        }
+        if (attachments && options.runOnDeviceId && !options.untilDone) {
+            throw new Error(nls.localize('qaap/handoff/device/attachmentsNotOnComputer',
+                'Attachments cannot be sent with a task started on another computer yet. Remove them or run the task here.'));
+        }
         if (attachments && options.runInCloud && !options.untilDone) {
             // The cloud side has its own attachment store: carrying stored attachments across the move is not built yet
             // (handoff phase), so refuse instead of starting the task without them.
@@ -673,7 +695,7 @@ export class MobileProjectsBackgroundTaskUi {
             title: draft,
             // "Until done": the goal loop posts the first turn itself (start requires an idle thread). In the cloud: the
             // move starts the first turn there (a move requires an idle thread too).
-            ...(options.untilDone || options.runInCloud ? {} : {
+            ...(options.untilDone || options.runInCloud || options.runOnDeviceId ? {} : {
                 message: outbound,
                 pluginIds: options.pluginIds,
                 ...(attachments ? { attachments } : {}),
@@ -684,7 +706,7 @@ export class MobileProjectsBackgroundTaskUi {
             toolApprovalRules,
             latencyMarks: options.latencyMarks,
             ...(userMcpServerIds.length > 0 ? { userMcpServerIds } : {}),
-            ...(options.isolation ? { isolation: options.isolation } : {}),
+            ...(options.runOnDeviceId ? { isolation: 'worktree' as const } : options.isolation ? { isolation: options.isolation } : {}),
             ...(options.acceptDirty ? { acceptDirty: true } : {}),
             ...(contextPreamble ? { contextPreamble } : {}),
             ...(agentModel ? { agentModel, qaiqModel: agentModel } : {}),
@@ -714,6 +736,12 @@ export class MobileProjectsBackgroundTaskUi {
             this.host.conversations?.recordSnapshot(movedSummary);
             return { summary: movedSummary, outbound };
         }
+        if (options.runOnDeviceId && !options.untilDone) {
+            const started = await this.startCreatedConversationOnDevice(conversation, options.runOnDeviceId, outbound);
+            const startedSummary = conversationToSummary(started);
+            this.host.conversations?.recordSnapshot(startedSummary);
+            return { summary: startedSummary, outbound };
+        }
         if (options.untilDone) {
             const started = await this.startGoalLoopOnCreatedConversation(conversation.id, draft, outbound, options.pluginIds, attachments);
             const startedSummary = conversationToSummary(started);
@@ -739,6 +767,25 @@ export class MobileProjectsBackgroundTaskUi {
         if (outcome !== 'moved') {
             void deleteConversation(conversation.id).catch(() => undefined);
             throw new QaapCloudNewTaskNotMovedError(outcome);
+        }
+        return getConversation(conversation.id).catch(() => conversation);
+    }
+
+    /**
+     * "Run in <computer>" (web): the conversation was created here without a message; the cloud takes its first message and
+     * hands the task to that computer. When the cloud refuses, the empty conversation is removed and the reason is thrown
+     * for the toast (the draft is restored by the caller).
+     */
+    protected async startCreatedConversationOnDevice(conversation: QaapAgentConversationDTO, deviceId: string, outbound: string): Promise<QaapAgentConversationDTO> {
+        try {
+            const handoff = this.host.cloudHandoff;
+            if (!handoff) {
+                throw new Error(nls.localize('qaap/handoff/device/startFailed', 'Could not start this task on your computer. Try again.'));
+            }
+            await handoff.startOnDevice(conversation.id, deviceId, outbound);
+        } catch (error) {
+            void deleteConversation(conversation.id).catch(() => undefined);
+            throw error;
         }
         return getConversation(conversation.id).catch(() => conversation);
     }

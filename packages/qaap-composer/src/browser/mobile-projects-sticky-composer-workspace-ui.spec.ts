@@ -444,6 +444,92 @@ describe('MobileProjectsStickyComposerWorkspaceUi', () => {
         expect(chooseCalls[chooseCalls.length - 1]).to.deep.equal({ projectId: 'p1', target: 'local' });
     });
 
+    describe('Machine on the web (the linked computers, "Run in <computer>")', () => {
+        const computer = (id: string, deviceName: string, online: boolean): Record<string, unknown> =>
+            ({ id, deviceName, createdAt: 1, scope: 'handoff', online, ...(online ? { lastSeenAt: 5 } : {}) });
+        let devices: Array<Record<string, unknown>>;
+        let cloudAnswered: boolean;
+
+        function webHost(projects: MobileProjectEntry[]): ReturnType<typeof createHost> {
+            const host = createHost(projects);
+            host.cloudHandoff = {
+                isAvailable: () => false,
+                areDevicesAvailable: () => cloudAnswered,
+                listDevices: () => devices,
+                refreshDevices: async () => devices,
+                onDidChange: () => ({ dispose: () => undefined }),
+            } as unknown as NonNullable<MobileProjectsStickyComposerWorkspaceHost['cloudHandoff']>;
+            host.syncCloudHandoffNewTaskChip = () => undefined;
+            return host;
+        }
+
+        beforeEach(() => {
+            devices = [computer('device-aaaa-1111', 'MacBook', true), computer('device-bbbb-2222', 'Desk', false)];
+            cloudAnswered = true;
+            window.localStorage.removeItem('qaap.handoff.runNewTasksOn');
+        });
+
+        afterEach(() => {
+            window.localStorage.removeItem('qaap.handoff.runNewTasksOn');
+        });
+
+        it('lists Cloud (selected by default) and one row per computer, offline ones visible but disabled', () => {
+            const projects = [project('p1', 'Current', true)];
+            const ui = new MobileProjectsStickyComposerWorkspaceUi(webHost(projects));
+            ui.openComposerWorkspaceDestinationSheet(projects[0]);
+            expect(document.body.querySelector('.theia-mobile-sticky-composer-sheet-section-heading')?.textContent).to.equal('Machine');
+            const rows = Array.from(document.body.querySelectorAll<HTMLButtonElement>('.theia-mobile-sticky-composer-sheet-option'));
+            expect(rows.map(row => row.querySelector('.theia-mobile-sticky-composer-sheet-option-label')?.textContent))
+                .to.deep.equal(['Cloud', 'MacBook', 'Desk', 'Current workspace', 'New Worktree']);
+            expect(rows[0].classList.contains('theia-mod-selected')).to.equal(true);
+            expect(rows[1].querySelector('.theia-mobile-sticky-composer-sheet-option-meta')?.textContent).to.equal('Online');
+            expect(rows[1].querySelector('.codicon-device-desktop')).to.not.equal(null);
+            expect(rows[2].querySelector('.theia-mobile-sticky-composer-sheet-option-meta')?.textContent).to.equal('Offline');
+            expect(rows[2].disabled).to.equal(true);
+            expect(rows[2].getAttribute('aria-disabled')).to.equal('true');
+            expect(rows[1].disabled).to.equal(false);
+        });
+
+        it('is not shown when no computer is linked', () => {
+            devices = [];
+            const projects = [project('p1', 'Current', true)];
+            const ui = new MobileProjectsStickyComposerWorkspaceUi(webHost(projects));
+            ui.openComposerWorkspaceDestinationSheet(projects[0]);
+            expect(document.body.querySelector('.theia-mobile-sticky-composer-sheet-section-heading')).to.equal(null);
+            expect(ui.resolveComposerWorkspaceDestinationLabel(projects[0])).to.equal('Current workspace');
+        });
+
+        it('choosing an online computer makes the pill show its name and icon; the pill falls back to Cloud when it goes offline; the submit reports it as lost', () => {
+            const projects = [project('p1', 'Current', true)];
+            const ui = new MobileProjectsStickyComposerWorkspaceUi(webHost(projects));
+            ui.openComposerWorkspaceDestinationSheet(projects[0]);
+            Array.from(document.body.querySelectorAll<HTMLButtonElement>('.theia-mobile-sticky-composer-sheet-option'))[1].click();
+            expect(ui.resolveComposerWorkspaceDestination(projects[0])).to.equal('device');
+            expect(ui.resolveComposerWorkspaceDestinationLabel(projects[0])).to.equal('MacBook');
+            expect(ui.resolveComposerWorkspaceDestinationIconClass(projects[0])).to.equal('codicon-device-desktop');
+            expect(ui.takeComposerWorkspaceDeviceForSubmit(projects[0])).to.equal('device-aaaa-1111');
+
+            devices[0] = computer('device-aaaa-1111', 'MacBook', false);
+            expect(ui.resolveComposerWorkspaceDestinationLabel(projects[0])).to.equal('Cloud');
+            expect(ui.takeComposerWorkspaceDeviceForSubmit(projects[0])).to.equal('lost');
+            // Never silently somewhere else: after the report the task goes to Cloud (the shown choice), not to the computer.
+            expect(ui.takeComposerWorkspaceDeviceForSubmit(projects[0])).to.equal(undefined);
+            expect(ui.resolveComposerWorkspaceDestination(projects[0])).to.equal('local');
+        });
+
+        it('starts from the browser default "Run new tasks on" until the project is given a choice of its own', () => {
+            const projects = [project('p1', 'Current', true)];
+            window.localStorage.setItem('qaap.handoff.runNewTasksOn', 'device-bbbb-2222');
+            devices[1] = computer('device-bbbb-2222', 'Desk', true);
+            const ui = new MobileProjectsStickyComposerWorkspaceUi(webHost(projects));
+            expect(ui.resolveComposerWorkspaceDestinationLabel(projects[0])).to.equal('Desk');
+            ui.openComposerWorkspaceDestinationSheet(projects[0]);
+            Array.from(document.body.querySelectorAll<HTMLButtonElement>('.theia-mobile-sticky-composer-sheet-option'))[0].click();
+            expect(ui.resolveComposerWorkspaceDestinationLabel(projects[0])).to.equal('Cloud');
+            expect(ui.takeComposerWorkspaceDeviceForSubmit(projects[0])).to.equal(undefined);
+        });
+    });
+
     it('does not render header workspace nav for bottom-sheet project picker', () => {
         const projects = [project('current', 'Current', true)];
         const host = createHost(projects);

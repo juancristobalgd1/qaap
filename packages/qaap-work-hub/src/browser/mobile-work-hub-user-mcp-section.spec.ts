@@ -53,9 +53,24 @@ describe('MobileWorkHubUserMcpSection', () => {
         setViews(views: QaapUserMcpServerView[]): void;
         probeResults: QaapUserMcpProbeResult[];
         connectResult: { current: QaapUserMcpConnectResult };
+        /** Opens the "⋯" menu of a card: a server id, or `local:<name>` for a local server. */
+        openMenu(key?: string): void;
+        /** The open menu. It is portalled to the body, outside the section. */
+        menu(): HTMLElement | null;
+        /** An action item of the open menu. */
+        menuAction(action: string): HTMLButtonElement;
+        /** A radio item of a tool setting in the open menu (`policy` or `attach`). */
+        menuRadio(group: string, value: string): HTMLButtonElement;
+        /** The actions the open menu offers, in order (radios left out). */
+        menuActions(): string[];
+        /** A button of a question under a card (`confirm`, `cancel`, `allow-host`). */
         rowButton(action: string): HTMLButtonElement;
-        buttonsOf(row?: Element): string[];
+        /** The "Sign in" button a server that needs a sign-in shows on its card. */
+        signIn(): HTMLButtonElement;
     }
+
+    /** Every section a test made: disposed after the test, since their menus listen on the document. */
+    const sections: MobileWorkHubUserMcpSection[] = [];
 
     function createHarness(initial: QaapUserMcpServerView[] = [], options: { loadFailed?: boolean; loaded?: boolean; blockPopups?: boolean; localServers?: boolean; local?: Array<{ name: string; url?: string; label?: string; plugin?: boolean }>; removeDrops?: boolean } = {}): Harness {
         let views = initial;
@@ -122,52 +137,85 @@ describe('MobileWorkHubUserMcpSection', () => {
             egress: { add: async (host: string, source?: string) => { log.push(`egress:${host}:${source}`); return {} as never; } },
         };
         const section = new MobileWorkHubUserMcpSection(sectionOptions);
+        sections.push(section);
         document.body.append(section.node);
         section.render();
+        const menuItem = (selector: string): HTMLButtonElement => {
+            const item = document.querySelector<HTMLButtonElement>(`.qaap-user-mcp-menu ${selector}`);
+            if (!item) {
+                throw new Error(`No menu item ${selector}`);
+            }
+            return item;
+        };
         return {
             section, log, opened, probeResults, connectResult,
             setViews: next => { views = next; section.render(); },
+            openMenu: key => {
+                const more = section.node.querySelector<HTMLButtonElement>(`.qaap-user-mcp-card-more[data-menu-key="${key ?? ID}"]`);
+                if (!more) {
+                    throw new Error(`No menu button for ${key ?? ID}`);
+                }
+                more.click();
+            },
+            menu: () => document.querySelector<HTMLElement>('.qaap-user-mcp-menu'),
+            menuAction: action => menuItem(`[role="menuitem"][data-action="${action}"]`),
+            menuRadio: (group, value) => menuItem(`[role="menuitemradio"][data-group="${group}"][data-value="${value}"]`),
+            menuActions: () => Array.from(document.querySelectorAll<HTMLElement>('.qaap-user-mcp-menu [role="menuitem"]')).map(item => item.dataset.action!),
             rowButton: action => {
-                const button = section.node.querySelector<HTMLButtonElement>(`.qaap-user-mcp-list button[data-action="${action}"]`);
+                const button = section.node.querySelector<HTMLButtonElement>(`.qaap-user-mcp-prompt button[data-action="${action}"]`);
                 if (!button) {
                     throw new Error(`No ${action} button`);
                 }
                 return button;
             },
-            buttonsOf: row => Array.from((row ?? section.node.querySelector('.qaap-user-mcp-row'))!.querySelectorAll<HTMLButtonElement>('button[data-action]')).map(button => button.dataset.action!),
+            signIn: () => {
+                const button = section.node.querySelector<HTMLButtonElement>('.qaap-user-mcp-card-signin');
+                if (!button) {
+                    throw new Error('No sign-in button');
+                }
+                return button;
+            },
         };
     }
 
     afterEach(() => {
+        sections.splice(0).forEach(section => section.dispose());
         document.body.replaceChildren();
     });
 
     describe('render per state', () => {
         const cases: Array<[QaapUserMcpConnectionState, QaapUserMcpServerView, string, string[]]> = [
-            ['connected', view('connected', { status: { toolCount: 3 } }), 'Connected', ['disconnect', 'sign-out', 'remove']],
-            ['needs-sign-in', view('needs-sign-in'), 'Needs sign-in', ['connect', 'sign-out', 'remove']],
+            ['connected', view('connected', { status: { toolCount: 3 } }), 'Connected · 3 tools', ['disconnect', 'sign-out', 'remove']],
+            ['needs-sign-in', view('needs-sign-in'), 'Sign in', ['connect', 'sign-out', 'remove']],
             ['error', view('error', { status: { detail: 'The server answered 500' } }), 'Error', ['connect', 'sign-out', 'remove']],
             ['egress-blocked', view('egress-blocked', { status: { detail: 'egress-blocked:mcp.api.wajo.ai', blockedHost: 'mcp.api.wajo.ai' } }), 'Egress blocked', ['allow-host', 'remove']],
             ['needs-attention', view('needs-attention', { status: { detail: 'secrets-unreadable' } }), 'Needs attention', ['remove']],
             ['disconnected', view('disconnected'), 'Not connected', ['connect', 'sign-out', 'remove']],
             ['disabled', view('disabled'), 'Off', ['remove']],
         ];
-        for (const [state, serverView, label, buttons] of cases) {
-            it(`${state}: badge "${label}" and buttons ${buttons.join(', ')}`, () => {
+        for (const [state, serverView, status, actions] of cases) {
+            it(`${state}: status "${status}" and menu ${actions.join(', ')}`, () => {
                 const harness = createHarness([serverView]);
-                const row = harness.section.node.querySelector('.qaap-user-mcp-row')!;
-                expect(row.getAttribute('data-state')).to.equal(state);
-                expect(row.querySelector('.qaap-user-mcp-badge')!.textContent).to.equal(label);
-                expect(row.querySelector('.qaap-user-mcp-name')!.textContent).to.equal('Fo');
-                expect(row.querySelector('.qaap-user-mcp-host')!.textContent).to.equal('mcp.api.wajo.ai');
-                expect(harness.buttonsOf(row)).to.deep.equal(buttons);
+                const card = harness.section.node.querySelector('.qaap-user-mcp-installed-item')!;
+                expect(card.getAttribute('data-state')).to.equal(state);
+                expect(card.querySelector('.qaap-user-mcp-reco-name')!.textContent).to.equal('Fo');
+                expect(card.querySelector('.qaap-user-mcp-card-status')!.textContent).to.equal(status);
+                // The host is not on the card; it is the menu's header.
+                expect(card.querySelector('.qaap-user-mcp-host')).to.equal(null);
+                harness.openMenu();
+                expect(harness.section.node.querySelector('.qaap-user-mcp-card-more')!.getAttribute('aria-expanded')).to.equal('true');
+                expect(harness.menu()!.querySelector('.qaap-user-mcp-menu-name')!.textContent).to.equal('Fo');
+                expect(harness.menu()!.querySelector('.qaap-user-mcp-host')!.textContent).to.equal('mcp.api.wajo.ai');
+                expect(harness.menuActions()).to.deep.equal(actions);
             });
         }
 
         it('needs attention says why in words and offers no Connect', () => {
             const harness = createHarness([view('needs-attention', { status: { detail: 'secrets-unreadable' } })]);
             expect(harness.section.node.querySelector('.qaap-user-mcp-detail')!.textContent).to.include('credentials can no longer be read');
-            expect(harness.section.node.querySelector('button[data-action="connect"]')).to.equal(null);
+            expect(harness.section.node.querySelector('.qaap-user-mcp-card-signin')).to.equal(null);
+            harness.openMenu();
+            expect(harness.menuActions()).to.deep.equal(['remove']);
         });
 
         it('shows a skeleton while loading, and says so when the gateway is not available', () => {
@@ -180,40 +228,38 @@ describe('MobileWorkHubUserMcpSection', () => {
 
         it('inserts what a server says as text, never as markup', () => {
             const harness = createHarness([view('error', { name: '<img src=x onerror=alert(1)>', status: { detail: '<script>alert(2)</script> boom' } })]);
-            const row = harness.section.node.querySelector('.qaap-user-mcp-row')!;
-            expect(row.querySelector('img')).to.equal(null);
-            expect(row.querySelector('script')).to.equal(null);
-            expect(row.querySelector('.qaap-user-mcp-name')!.textContent).to.equal('<img src=x onerror=alert(1)>');
-            expect(row.querySelector('.qaap-user-mcp-detail')!.textContent).to.include('<script>alert(2)</script>');
+            const card = harness.section.node.querySelector('.qaap-user-mcp-installed-item')!;
+            expect(card.querySelector('img')).to.equal(null);
+            expect(card.querySelector('script')).to.equal(null);
+            expect(card.querySelector('.qaap-user-mcp-reco-name')!.textContent).to.equal('<img src=x onerror=alert(1)>');
+            expect(card.querySelector('.qaap-user-mcp-detail')!.textContent).to.include('<script>alert(2)</script>');
         });
 
-        it('shows the policy of the server', () => {
+        it('shows the tool policy of the server in the menu', () => {
             const harness = createHarness([view('connected', { policy: 'allow' })]);
-            const select = harness.section.node.querySelector<HTMLSelectElement>('.qaap-user-mcp-policy-select')!;
-            expect(select.value).to.equal('allow');
+            harness.openMenu();
+            expect(harness.menuRadio('policy', 'allow').getAttribute('aria-checked')).to.equal('true');
+            expect(harness.menuRadio('policy', 'ask').getAttribute('aria-checked')).to.equal('false');
         });
 
-        it('shows where the server is switched on, and changing it updates the server', async () => {
+        it('shows where the server is switched on in the menu', () => {
             const harness = createHarness([view('connected', { attachMode: 'always' })]);
-            const select = harness.section.node.querySelector<HTMLSelectElement>('.qaap-user-mcp-attach-select')!;
-            expect(select.value).to.equal('always');
-            expect(Array.from(select.options).map(option => option.value)).to.deep.equal(['conversation', 'always']);
-            select.value = 'conversation';
-            select.dispatchEvent(new window.Event('change'));
-            await flush();
-            expect(harness.log).to.include(`update:${ID}:{"attachMode":"conversation"}`);
+            harness.openMenu();
+            const radios = Array.from(harness.menu()!.querySelectorAll<HTMLElement>('[role="menuitemradio"][data-group="attach"]'));
+            expect(radios.map(radio => radio.dataset.value)).to.deep.equal(['conversation', 'always']);
+            expect(harness.menuRadio('attach', 'always').getAttribute('aria-checked')).to.equal('true');
         });
     });
 
     describe('Connect', () => {
-        it('opens the sign-in window inside the click, before the gateway answers, then points it at the page', async () => {
+        it('the sign-in button opens the sign-in window inside the click, before the gateway answers, then points it at the page', async () => {
             const harness = createHarness([view('needs-sign-in')]);
             harness.connectResult.current = {
                 kind: 'authorization', authorizationUrl: 'https://auth.example.com/authorize?state=abc', expiresAt: 10,
                 status: { id: ID, state: 'connecting', detail: 'awaiting-sign-in', updatedAt: 2 },
             };
 
-            harness.rowButton('connect').click();
+            harness.signIn().click();
             // Still inside the click's turn: the window exists, the gateway has not been awaited.
             expect(harness.log).to.deep.equal(['open:about:blank:_blank']);
             expect(harness.opened).to.have.length(1);
@@ -226,6 +272,14 @@ describe('MobileWorkHubUserMcpSection', () => {
             expect(harness.section.node.querySelector('.qaap-user-mcp-notice')!.textContent).to.include('Finish signing in');
         });
 
+        it('Connect in the menu also starts the sign-in inside the click, and the menu closes', () => {
+            const harness = createHarness([view('needs-sign-in')]);
+            harness.openMenu();
+            harness.menuAction('connect').click();
+            expect(harness.log).to.deep.equal(['open:about:blank:_blank']);
+            expect(harness.menu()).to.equal(null);
+        });
+
         it('shows a link when the browser blocks the window, with rel=noopener', async () => {
             const harness = createHarness([view('needs-sign-in')], { blockPopups: true });
             harness.connectResult.current = {
@@ -233,7 +287,7 @@ describe('MobileWorkHubUserMcpSection', () => {
                 status: { id: ID, state: 'connecting', updatedAt: 2 },
             };
 
-            harness.rowButton('connect').click();
+            harness.signIn().click();
             await flush();
 
             const link = harness.section.node.querySelector<HTMLAnchorElement>('.qaap-user-mcp-notice-link')!;
@@ -248,7 +302,7 @@ describe('MobileWorkHubUserMcpSection', () => {
                 kind: 'authorization', authorizationUrl: 'javascript:alert(1)', expiresAt: 10,
                 status: { id: ID, state: 'connecting', updatedAt: 2 },
             };
-            harness.rowButton('connect').click();
+            harness.signIn().click();
             await flush();
             expect(harness.section.node.querySelector('a')).to.equal(null);
         });
@@ -270,13 +324,13 @@ describe('MobileWorkHubUserMcpSection', () => {
             expect(panel.classList.contains('theia-mod-no-local-mcp')).to.equal(false);
         });
 
-        it('an expired sign-in shows "Sign-in expired — try again." with Connect, and drops the old "finish signing in" note', async () => {
+        it('an expired sign-in shows "Sign-in expired — try again." with Sign in, and drops the old "finish signing in" note', async () => {
             const harness = createHarness([view('needs-sign-in')]);
             harness.connectResult.current = {
                 kind: 'authorization', authorizationUrl: 'https://auth.example.com/authorize', expiresAt: 10,
                 status: { id: ID, state: 'connecting', detail: 'awaiting-sign-in', updatedAt: 2 },
             };
-            harness.rowButton('connect').click();
+            harness.signIn().click();
             await flush();
             expect(harness.section.node.querySelector('.qaap-user-mcp-notice')!.textContent).to.include('Finish signing in');
 
@@ -284,7 +338,7 @@ describe('MobileWorkHubUserMcpSection', () => {
 
             expect(harness.section.node.querySelector('.qaap-user-mcp-notice')).to.equal(null);
             expect(harness.section.node.querySelector('.qaap-user-mcp-detail')!.textContent).to.equal('Sign-in expired — try again.');
-            expect(harness.buttonsOf()).to.include('connect');
+            expect(harness.signIn().textContent).to.equal('Sign in');
         });
     });
 
@@ -296,7 +350,8 @@ describe('MobileWorkHubUserMcpSection', () => {
                 status: { id: ID, state: 'connecting', updatedAt: 2 },
             };
 
-            harness.rowButton('allow-host').click();
+            harness.openMenu();
+            harness.menuAction('allow-host').click();
             expect(harness.log).to.deep.equal([]);
             expect(harness.section.node.querySelector('.qaap-user-mcp-prompt-text')!.textContent).to.equal('Allow your workspace to reach mcp.api.wajo.ai?');
 
@@ -309,7 +364,8 @@ describe('MobileWorkHubUserMcpSection', () => {
 
         it('says when the REMOTE SERVER asked for the host', () => {
             const harness = createHarness([view('egress-blocked', { status: { blockedHost: 'auth.other.example', blockedHostAdvertised: true } })]);
-            harness.rowButton('allow-host').click();
+            harness.openMenu();
+            harness.menuAction('allow-host').click();
             const text = harness.section.node.querySelector('.qaap-user-mcp-prompt-text')!.textContent!;
             expect(text).to.include('auth.other.example');
             expect(text).to.include('The server asked for this host');
@@ -318,7 +374,8 @@ describe('MobileWorkHubUserMcpSection', () => {
 
         it('allows nothing when the person cancels', async () => {
             const harness = createHarness([view('egress-blocked', { status: { blockedHost: 'mcp.api.wajo.ai' } })]);
-            harness.rowButton('allow-host').click();
+            harness.openMenu();
+            harness.menuAction('allow-host').click();
             harness.rowButton('cancel').click();
             await flush();
             expect(harness.log.filter(entry => entry.startsWith('egress'))).to.deep.equal([]);
@@ -326,41 +383,141 @@ describe('MobileWorkHubUserMcpSection', () => {
         });
     });
 
-    describe('other row actions', () => {
+    describe('other card actions', () => {
         it('Disconnect and Sign out call the gateway; Sign out and Remove ask first', async () => {
             const harness = createHarness([view('connected')]);
-            harness.rowButton('disconnect').click();
+            harness.openMenu();
+            harness.menuAction('disconnect').click();
             await flush();
             expect(harness.log).to.include(`disconnect:${ID}:false`);
 
-            harness.rowButton('sign-out').click();
+            harness.openMenu();
+            harness.menuAction('sign-out').click();
             expect(harness.log.filter(entry => entry.startsWith('disconnect'))).to.have.length(1);
             harness.rowButton('confirm').click();
             await flush();
             expect(harness.log).to.include(`disconnect:${ID}:true`);
 
-            harness.rowButton('remove').click();
+            harness.openMenu();
+            harness.menuAction('remove').click();
             expect(harness.log.some(entry => entry.startsWith('remove'))).to.equal(false);
             harness.rowButton('confirm').click();
             await flush();
             expect(harness.log).to.include(`remove:${ID}`);
         });
 
-        it('changing the tool policy updates the server', async () => {
+        it('choosing a tool setting updates the server and keeps the menu open', async () => {
             const harness = createHarness([view('connected')]);
-            const select = harness.section.node.querySelector<HTMLSelectElement>('.qaap-user-mcp-policy-select')!;
-            select.value = 'allow';
-            select.dispatchEvent(new window.Event('change'));
+            harness.openMenu();
+            harness.menuRadio('policy', 'allow').click();
             await flush();
             expect(harness.log).to.include(`update:${ID}:{"policy":"allow"}`);
+            expect(harness.menu()).to.not.equal(null);
         });
 
-        it('shows the failure of an action under the row', async () => {
+        it('choosing the availability updates the server', async () => {
+            const harness = createHarness([view('connected', { attachMode: 'always' })]);
+            harness.openMenu();
+            harness.menuRadio('attach', 'conversation').click();
+            await flush();
+            expect(harness.log).to.include(`update:${ID}:{"attachMode":"conversation"}`);
+        });
+
+        it('shows the failure of an action under the card', async () => {
             const harness = createHarness([view('connected')]);
             (harness.section as unknown as { options: MobileWorkHubUserMcpSectionOptions }).options.service.client.disconnect = async () => { throw new Error('Cross-site request refused.'); };
-            harness.rowButton('disconnect').click();
+            harness.openMenu();
+            harness.menuAction('disconnect').click();
             await flush();
             expect(harness.section.node.querySelector('.qaap-user-mcp-notice')!.textContent).to.equal('Cross-site request refused.');
+        });
+
+        it('the menu survives a refresh: same element, focus on the same item, scroll kept', () => {
+            const harness = createHarness([view('connected')]);
+            harness.openMenu();
+            const menu = harness.menu()!;
+            menu.scrollTop = 7;
+            harness.menuRadio('policy', 'allow').focus();
+            harness.setViews([view('connected', { policy: 'allow' })]);
+            expect(harness.menu()).to.equal(menu);
+            expect(harness.menuRadio('policy', 'allow').getAttribute('aria-checked')).to.equal('true');
+            expect(document.activeElement).to.equal(harness.menuRadio('policy', 'allow'));
+            expect(menu.scrollTop).to.equal(7);
+        });
+
+        it('a refresh closes the menu when its card is gone', () => {
+            const harness = createHarness([view('connected')]);
+            harness.openMenu();
+            harness.setViews([]);
+            expect(harness.menu()).to.equal(null);
+        });
+
+        it('only one card menu is open at a time', () => {
+            const other = { ...view('connected'), server: { ...view('connected').server, id: 'other-id', name: 'Other', target: 'https://other.example.com/mcp' } };
+            const harness = createHarness([view('connected'), other]);
+            harness.openMenu();
+            harness.openMenu('other-id');
+            expect(document.querySelectorAll('.qaap-user-mcp-menu')).to.have.length(1);
+            expect(harness.menu()!.getAttribute('aria-label')).to.equal('Other');
+            expect(harness.section.node.querySelector<HTMLElement>('.qaap-user-mcp-card-more[data-menu-key="' + ID + '"]')!.getAttribute('aria-expanded')).to.equal('false');
+        });
+
+        it('arrow keys move between the items, Home and End jump to the ends', () => {
+            const harness = createHarness([view('connected')]);
+            harness.openMenu();
+            const items = Array.from(harness.menu()!.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]'));
+            expect(document.activeElement).to.equal(items[0]);
+            document.activeElement!.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+            expect(document.activeElement).to.equal(items[1]);
+            document.activeElement!.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+            expect(document.activeElement).to.equal(items[0]);
+            document.activeElement!.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+            expect(document.activeElement).to.equal(items[items.length - 1]);
+            document.activeElement!.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+            expect(document.activeElement).to.equal(items[0]);
+        });
+
+        it('Escape closes only the menu, keeps the Settings keydown to itself, and returns focus to the ⋯', () => {
+            const harness = createHarness([view('connected')]);
+            harness.openMenu();
+            const seen: string[] = [];
+            const spy = (): void => { seen.push('keydown'); };
+            document.body.addEventListener('keydown', spy);
+            try {
+                harness.menuAction('disconnect').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            } finally {
+                document.body.removeEventListener('keydown', spy);
+            }
+            expect(seen).to.deep.equal([]);
+            expect(harness.menu()).to.equal(null);
+            expect(document.activeElement).to.equal(harness.section.node.querySelector('.qaap-user-mcp-card-more'));
+        });
+
+        it('an outside press closes the menu and leaves the focus where the press put it', () => {
+            const harness = createHarness([view('connected')]);
+            harness.openMenu();
+            document.body.dispatchEvent(new window.Event('pointerdown', { bubbles: true }));
+            expect(harness.menu()).to.equal(null);
+            expect(harness.section.node.querySelector('.qaap-user-mcp-card-more')!.getAttribute('aria-expanded')).to.equal('false');
+        });
+
+        it('a second press on the same ⋯ closes its menu', () => {
+            const harness = createHarness([view('connected')]);
+            harness.openMenu();
+            const more = harness.section.node.querySelector<HTMLButtonElement>('.qaap-user-mcp-card-more')!;
+            more.dispatchEvent(new window.Event('pointerdown', { bubbles: true }));
+            expect(harness.menu()).to.not.equal(null);
+            more.click();
+            expect(harness.menu()).to.equal(null);
+        });
+
+        it('dispose removes the portalled menu and stops listening to the document', () => {
+            const harness = createHarness([view('connected')]);
+            harness.openMenu();
+            expect(harness.menu()).to.not.equal(null);
+            harness.section.dispose();
+            expect(document.querySelector('.qaap-user-mcp-menu')).to.equal(null);
+            expect(() => document.body.dispatchEvent(new window.Event('pointerdown', { bubbles: true }))).to.not.throw();
         });
     });
 
@@ -684,7 +841,7 @@ describe('MobileWorkHubUserMcpSection', () => {
             openMenu(harness, 'notion');
             cardButton(harness, 'notion', 'manage').click();
             expect(harness.section.tab).to.equal('installed');
-            expect(q(harness, '.qaap-user-mcp-row').classList.contains('theia-mod-highlight')).to.equal(true);
+            expect(q(harness, '.qaap-user-mcp-installed-item').classList.contains('theia-mod-highlight')).to.equal(true);
         });
 
         it('uninstalls after confirming, then the card is a recommendation again and the change is announced', async () => {
@@ -746,19 +903,20 @@ describe('MobileWorkHubUserMcpSection', () => {
             expect(harness.section.tab).to.equal('recommended');
         });
 
-        it('lists local servers as Installed rows (mark, name, source caption, Uninstall) and hides the empty state', () => {
+        it('lists local servers as Installed cards (mark, name, source caption, "⋯" holding Uninstall) and hides the empty state', () => {
             const harness = createHarness([], { local: [{ name: 'linear', url: 'https://mcp.linear.app/mcp' }, { name: 'slack', label: 'Slack', plugin: true }] });
             expect(harness.section.node.querySelector('.qaap-user-mcp-empty-state')).to.equal(null);
-            const rows = Array.from(harness.section.node.querySelectorAll<HTMLElement>('.qaap-user-mcp-list .qaap-user-mcp-row'));
-            expect(rows.map(row => row.dataset.localName)).to.deep.equal(['linear', 'slack']);
-            expect(rows[0].querySelector('.qaap-user-mcp-caption')!.textContent).to.equal('Local');
-            expect(rows[1].querySelector('.qaap-user-mcp-name')!.textContent).to.equal('Slack');
-            expect(rows[1].querySelector('.qaap-user-mcp-caption')!.textContent).to.equal('Plugin');
-            for (const row of rows) {
-                expect(row.querySelector('.qaap-user-mcp-mark')).to.not.equal(null);
-                // One line: the button sits in the same top line as the mark and the name, not in a row of its own.
-                expect(row.querySelector('.qaap-user-mcp-row-top button[data-action="uninstall-local"]')).to.not.equal(null);
+            const cards = Array.from(harness.section.node.querySelectorAll<HTMLElement>('.qaap-user-mcp-list .qaap-user-mcp-installed-item'));
+            expect(cards.map(card => card.dataset.localName)).to.deep.equal(['linear', 'slack']);
+            expect(cards[0].querySelector('.qaap-user-mcp-card-status')!.textContent).to.equal('Local');
+            expect(cards[1].querySelector('.qaap-user-mcp-reco-name')!.textContent).to.equal('Slack');
+            expect(cards[1].querySelector('.qaap-user-mcp-card-status')!.textContent).to.equal('Plugin');
+            for (const card of cards) {
+                expect(card.querySelector('.qaap-user-mcp-mark')).to.not.equal(null);
+                expect(card.querySelector('.qaap-user-mcp-card-more')).to.not.equal(null);
             }
+            harness.openMenu('local:slack');
+            expect(harness.menuActions()).to.deep.equal(['uninstall-local']);
         });
 
         it('has no composer enable toggle or settings gear in Settings', () => {
@@ -769,22 +927,23 @@ describe('MobileWorkHubUserMcpSection', () => {
 
         it('shows a server that is both in the gateway and local once, as the gateway row', () => {
             const harness = createHarness([notionView()], { local: [{ name: 'notion', url: 'https://mcp.notion.com/mcp' }, { name: 'linear' }] });
-            const rows = harness.section.node.querySelectorAll('.qaap-user-mcp-list .qaap-user-mcp-row');
+            const rows = harness.section.node.querySelectorAll('.qaap-user-mcp-list .qaap-user-mcp-installed-item');
             expect(rows.length).to.equal(2);
             expect((rows[0] as HTMLElement).dataset.serverId).to.equal(ID);
             expect((rows[1] as HTMLElement).dataset.localName).to.equal('linear');
         });
 
-        it('uninstalls a local row after confirming', async () => {
+        it('uninstalls a local server from its menu after confirming', async () => {
             const local = [{ name: 'linear' }];
             const harness = createHarness([], { local });
-            harness.section.node.querySelector<HTMLButtonElement>('button[data-action="uninstall-local"]')!.click();
-            expect(q(harness, '.qaap-user-mcp-row .qaap-user-mcp-prompt-text').textContent).to.equal('Uninstall linear? It is removed from your MCP servers.');
+            harness.openMenu('local:linear');
+            harness.menuAction('uninstall-local').click();
+            expect(q(harness, '.qaap-user-mcp-installed-item .qaap-user-mcp-prompt-text').textContent).to.equal('Uninstall linear? It is removed from your MCP servers.');
             expect(harness.log).to.not.include('removeLocal:linear');
-            q<HTMLButtonElement>(harness, '.qaap-user-mcp-row button[data-action="confirm"]').click();
+            q<HTMLButtonElement>(harness, '.qaap-user-mcp-installed-item button[data-action="confirm"]').click();
             await flush();
             expect(harness.log).to.include('removeLocal:linear');
-            expect(harness.section.node.querySelector('.qaap-user-mcp-row')).to.equal(null);
+            expect(harness.section.node.querySelector('.qaap-user-mcp-installed-item')).to.equal(null);
             expect(q(harness, '.qaap-user-mcp-empty-state-title').textContent).to.equal('No MCP servers yet');
         });
 
@@ -832,9 +991,9 @@ describe('MobileWorkHubUserMcpSection', () => {
 
         it('installed rows carry the server icon: brand mark when known, monogram otherwise', () => {
             const harness = createHarness([notionView()]);
-            expect(q(harness, '.qaap-user-mcp-row .qaap-user-mcp-mark').classList.contains('theia-mod-branded')).to.equal(true);
+            expect(q(harness, '.qaap-user-mcp-installed-card .qaap-user-mcp-mark').classList.contains('theia-mod-branded')).to.equal(true);
             harness.setViews([view('connected')]);
-            const mark = q(harness, '.qaap-user-mcp-row .qaap-user-mcp-mark');
+            const mark = q(harness, '.qaap-user-mcp-installed-card .qaap-user-mcp-mark');
             expect(mark.classList.contains('theia-mod-branded')).to.equal(false);
             expect(mark.textContent).to.equal('F');
         });

@@ -13,7 +13,6 @@ import {
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-model-selection';
 import { requestTaskComposerFocusOnOpen } from '@theia/qaap-composer/lib/browser/qaap-task-open-composer-focus';
 import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
-import { QAAP_WORK_HUB_GETTING_STARTED } from '@theia/qaap-shared-core/lib/common/mobile-work-hub-catalog';
 import { readQaapSignedIn } from '@theia/qaap-adapters/lib/browser/qaap-auth-session';
 import { buildQaapAccountMenuEntries, QAAP_MOBILE_IDE_HEADER_VIEW_ACTIVATE, QAAP_MOBILE_OPEN_DESKTOP_IDE_COMMAND, toggleQaapAccountMenu } from './qaap-workbench-account-menu';
 import { MobileWorkHubUnifiedSearchDialog, type MobileWorkHubUnifiedSearchTab } from './mobile-work-hub-unified-search-dialog';
@@ -317,11 +316,8 @@ export function onSessionsSidebarAccountClickExtracted(ctx: MobileProjectsSessio
             },
             openUsage: () => ctx.host.sessionsSidebar?.openUsageDialog(),
             openCommandSearch: () => openSessionsSidebarSearchExtracted(ctx, 'commands'),
+            appearance: ctx.host.appearanceModeService,
         }),
-        {
-            section: QAAP_WORK_HUB_GETTING_STARTED,
-            onCatalogAction: action => { void ctx.host.runCatalogAction(action); },
-        },
         {
             placement: 'above',
             anchorGap: 2,

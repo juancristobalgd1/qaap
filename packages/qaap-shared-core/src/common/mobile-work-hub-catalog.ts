@@ -3,8 +3,6 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { nls } from '@theia/core/lib/common/nls';
-
 /** Same command ids as the IDE welcome quick actions / settings. */
 export const QAAP_WORK_HUB_COLOR_THEME_COMMAND = 'workbench.action.selectTheme';
 export const QAAP_WORK_HUB_AI_FEATURES_COMMAND = 'ai-chat-ui.show-settings';
@@ -39,23 +37,6 @@ export interface WorkHubCatalogSection {
     readonly title: string;
     readonly items: readonly WorkHubCatalogItem[];
 }
-
-/** Onboarding cards shown in the Work Hub account menu (avatar). */
-export const QAAP_WORK_HUB_GETTING_STARTED: WorkHubCatalogSection = {
-    id: 'start',
-    title: nls.localize('qaap/workHubCatalog/gettingStarted', 'Getting started'),
-    items: [
-        {
-            id: 'workflow-ai-features',
-            sectionId: 'start',
-            title: nls.localize('qaap/workHubCatalog/harnesses', 'Harnesses'),
-            subtitle: '',
-            iconClass: 'codicon-hubot',
-            action: { type: 'command', commandId: QAAP_WORK_HUB_AI_FEATURES_COMMAND },
-            searchText: 'harnesses harness agents connect sign in login claude codex settings',
-        },
-    ],
-};
 
 export const QAAP_WORK_HUB_WORKFLOWS: readonly WorkHubCatalogSection[] = [
     {

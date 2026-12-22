@@ -1136,6 +1136,8 @@ describe('mobile-projects-sessions-sidebar-ui', () => {
         expect(breadcrumbCurrent?.title).to.equal('Alpha Very Long Project Name');
         // Focused project header stays clean: only the sort/filter button, no '+' or project menu kebab.
         expect(listHost.querySelector('.theia-mod-sessions-sidebar-projects-head .theia-mod-sort')).to.not.equal(null);
+        // Same icon as the Issues page Filters button (codicon-list-filter), not the old Lucide sort arrows.
+        expect(listHost.querySelector('.theia-mod-sort > .codicon.codicon-list-filter')).to.not.equal(null);
         expect(listHost.querySelector('.theia-mod-sessions-sidebar-projects-head .theia-mobile-work-hub-sessions-sidebar-project-new-agent')).to.equal(null);
         expect(listHost.querySelector('.theia-mod-sessions-sidebar-projects-head .theia-mobile-projects-card-menu-btn')).to.equal(null);
         // All 7 sessions of Alpha are shown (bypassing the 5-item cap), and none of Beta's.

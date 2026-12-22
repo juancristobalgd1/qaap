@@ -14,9 +14,10 @@ import {
     QaapUserMcpProbeResult,
     QaapUserMcpServerView,
 } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
-import { QaapUserMcpRowAction, QaapUserMcpView } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-view';
+import { QaapUserMcpPresentation, QaapUserMcpRowAction, QaapUserMcpView } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-view';
 import { QaapRecommendedMcp, QaapRecommendedMcpEntry } from '../common/qaap-recommended-mcp-catalog';
 import { createQaapMcpMark, resolveQaapMcpIconId } from './qaap-recommended-mcp-logos';
+import { UserMcpMenuPanel } from './mobile-work-hub-user-mcp-menu-panel';
 
 export interface MobileWorkHubUserMcpSectionOptions {
     readonly service: Pick<QaapUserMcpService, 'getViews' | 'ensureReady' | 'refresh' | 'retainLive' | 'onDidChange' | 'hasLoadFailed' | 'isLoaded' | 'supportsLocalServers'> & {
@@ -45,6 +46,19 @@ type RowPrompt =
     | { readonly kind: 'sign-out' };
 
 const MAX_NAME_LENGTH = 100;
+
+/** A server configured locally (`ai-features.mcp.mcpServers`), as the Installed list shows it. */
+interface LocalServer {
+    readonly name: string;
+    readonly url?: string;
+    readonly label?: string;
+    readonly plugin?: boolean;
+}
+
+/** The server behind an Installed card, with the name and host its menu shows. */
+type InstalledTarget =
+    | { readonly kind: 'remote'; readonly name: string; readonly host: string; readonly view: QaapUserMcpServerView }
+    | { readonly kind: 'local'; readonly name: string; readonly host: string; readonly server: LocalServer };
 
 /**
  * Settings → MCP: the user's remote MCP servers, backed by the gateway.
@@ -104,6 +118,10 @@ export class MobileWorkHubUserMcpSection implements Disposable {
     protected openMenuEntryId: string | undefined;
     /** The server row highlighted after "Manage" or a duplicate add. */
     protected highlightedServerId: string | undefined;
+    /** The "⋯" menu of an Installed card. It is keyed by its server, and survives a re-render of the list. */
+    protected readonly menu: UserMcpMenuPanel;
+    /** The control to focus once the Installed cards are rebuilt (the confirm of a question, or the card's "⋯"). */
+    protected pendingInstalledFocus: { readonly key: string; readonly selector: string } | undefined;
 
     constructor(protected readonly options: MobileWorkHubUserMcpSectionOptions) {
         this.node = document.createElement('section');
@@ -127,7 +145,7 @@ export class MobileWorkHubUserMcpSection implements Disposable {
         const tabs = this.createTabs();
 
         this.list = document.createElement('div');
-        this.list.className = 'qaap-user-mcp-list';
+        this.list.className = 'qaap-user-mcp-list qaap-user-mcp-installed-grid';
         this.installedPane = this.createPane('installed');
         this.installedPane.append(this.list);
 
@@ -221,6 +239,12 @@ export class MobileWorkHubUserMcpSection implements Disposable {
         this.liveRegion.setAttribute('role', 'status');
         this.liveRegion.setAttribute('aria-live', 'polite');
 
+        this.menu = new UserMcpMenuPanel({
+            anchorOf: key => this.installedAnchor(key),
+            onClosed: key => this.installedAnchor(key)?.setAttribute('aria-expanded', 'false'),
+        });
+        this.toDispose.push(this.menu);
+
         this.node.append(header, tabs, this.form, this.installedPane, this.recommendedPane, this.liveRegion);
         this.toDispose.push(options.service.onDidChange(() => this.render()));
         const localChanges = options.onDidChangeLocalServers?.(() => this.render());
@@ -256,6 +280,7 @@ export class MobileWorkHubUserMcpSection implements Disposable {
             button.classList.toggle('theia-mod-active', active);
         }
         this.openMenuEntryId = undefined;
+        this.menu.hide(false);
         if (tab === 'recommended') {
             this.highlightedServerId = undefined;
         }
@@ -591,6 +616,24 @@ export class MobileWorkHubUserMcpSection implements Disposable {
     // ---- rendering -------------------------------------------------------------------------------------------
 
     render(): void {
+        this.renderInstalled();
+        this.menu.refresh((menu, key) => this.fillInstalledMenu(menu, key));
+        this.focusPendingInstalled();
+    }
+
+    /** Puts the focus back on the control a card's menu action asked for, once the card is rebuilt. */
+    protected focusPendingInstalled(): void {
+        const pending = this.pendingInstalledFocus;
+        this.pendingInstalledFocus = undefined;
+        if (!pending) {
+            return;
+        }
+        const item = Array.from(this.list.children).find(child => (child as HTMLElement).dataset.itemKey === pending.key);
+        item?.querySelector<HTMLElement>(pending.selector)?.focus();
+    }
+
+    /** Rebuilds the Installed list: the cards, the loading and empty states. */
+    protected renderInstalled(): void {
         this.list.replaceChildren();
         this.list.classList.remove('theia-mod-empty');
         const { service } = this.options;
@@ -622,10 +665,10 @@ export class MobileWorkHubUserMcpSection implements Disposable {
             return;
         }
         for (const view of views) {
-            this.list.append(this.createRow(view));
+            this.list.append(this.createInstalledCard(view));
         }
         for (const server of locals) {
-            this.list.append(this.createLocalRow(server));
+            this.list.append(this.createLocalCard(server));
         }
     }
 
@@ -649,69 +692,64 @@ export class MobileWorkHubUserMcpSection implements Disposable {
         return result;
     }
 
-    /** A local (`ai-features.mcp.mcpServers`) server as an Installed row: mark, name, source caption and Uninstall. */
-    protected createLocalRow(server: { readonly name: string; readonly url?: string; readonly label?: string; readonly plugin?: boolean }): HTMLElement {
+    /** A local (`ai-features.mcp.mcpServers`) server as an Installed card: its mark, its name and source caption; "⋯" holds Uninstall. */
+    protected createLocalCard(server: LocalServer): HTMLElement {
         const key = `local:${server.name}`;
         const label = server.label ?? server.name;
-        const row = document.createElement('article');
-        row.className = 'qaap-user-mcp-row theia-mod-local';
-        row.dataset.localName = server.name;
-        const top = document.createElement('div');
-        top.className = 'qaap-user-mcp-row-top';
-        const identity = document.createElement('div');
-        identity.className = 'qaap-user-mcp-identity';
-        const name = document.createElement('span');
-        name.className = 'qaap-user-mcp-name';
-        name.textContent = label;
-        const source = document.createElement('span');
-        source.className = 'qaap-user-mcp-caption';
-        source.textContent = server.plugin ? nls.localize('qaap/userMcp/source/plugin', 'Plugin') : nls.localize('qaap/userMcp/source/local', 'Local');
-        identity.append(name, source);
-        const heading = document.createElement('div');
-        heading.className = 'qaap-user-mcp-row-id';
-        heading.append(createQaapMcpMark(resolveQaapMcpIconId({ name: server.name, url: server.url }), label), identity);
-        top.append(heading);
-        row.append(top);
-        const remove = this.options.removeLocalServer;
-        if (remove) {
-            // One line: the mark, the name and caption, and Uninstall at the right edge (the question, when asked, goes below).
-            if (this.prompts.has(key)) {
-                const box = document.createElement('div');
-                box.className = 'qaap-user-mcp-prompt';
-                box.setAttribute('role', 'alertdialog');
-                const message = document.createElement('p');
-                message.className = 'qaap-user-mcp-prompt-text';
-                message.textContent = nls.localize('qaap/userMcp/local/uninstallPrompt', 'Uninstall {0}? It is removed from your MCP servers.', label);
-                const actions = document.createElement('div');
-                actions.className = 'qaap-user-mcp-actions';
-                const confirm = this.createCardButton('confirm', nls.localize('qaap/userMcp/recommended/uninstall', 'Uninstall'),
-                    nls.localize('qaap/userMcp/recommended/uninstallLabel', 'Uninstall {0}', label), false, () => {
-                        this.prompts.delete(key);
-                        void this.runUninstallLocal(server.name, label);
-                    }, 'main qaap-user-mcp-danger');
-                const cancel = this.createCardButton('cancel', nls.localizeByDefault('Cancel'), nls.localizeByDefault('Cancel'), false, () => {
-                    this.prompts.delete(key);
-                    this.render();
-                });
-                actions.append(confirm, cancel);
-                box.append(message, actions);
-                row.append(box);
-            } else {
-                const actions = document.createElement('div');
-                actions.className = 'qaap-user-mcp-actions qaap-user-mcp-row-end';
-                actions.append(this.createCardButton('uninstall-local', nls.localize('qaap/userMcp/recommended/uninstall', 'Uninstall'),
-                    nls.localize('qaap/userMcp/recommended/uninstallLabel', 'Uninstall {0}', label), this.busy.has(key), () => {
-                        this.prompts.set(key, { kind: 'remove' });
-                        this.render();
-                    }, 'secondary qaap-user-mcp-danger'));
-                top.append(actions);
-            }
+        const status = document.createElement('div');
+        status.className = 'qaap-user-mcp-card-status theia-mod-muted';
+        status.textContent = server.plugin ? nls.localize('qaap/userMcp/source/plugin', 'Plugin') : nls.localize('qaap/userMcp/source/local', 'Local');
+        const card = this.createInstalledCardShell(key, label, resolveQaapMcpIconId({ name: server.name, url: server.url }), status, !!this.options.removeLocalServer);
+        const item = document.createElement('div');
+        item.className = 'qaap-user-mcp-reco-item qaap-user-mcp-installed-item';
+        item.dataset.itemKey = key;
+        item.dataset.localName = server.name;
+        item.append(card);
+        if (this.prompts.has(key)) {
+            item.append(this.createLocalPrompt(server, label, key));
         }
-        const problem = this.notices.get(key);
-        if (problem) {
-            row.append(this.createNotice(problem));
+        const notice = this.notices.get(key);
+        if (notice) {
+            item.append(this.createNotice(notice));
         }
-        return row;
+        return item;
+    }
+
+    /** The question under a local card: "Uninstall X? It is removed from your MCP servers." */
+    protected createLocalPrompt(server: LocalServer, label: string, key: string): HTMLElement {
+        const box = document.createElement('div');
+        box.className = 'qaap-user-mcp-prompt';
+        box.setAttribute('role', 'alertdialog');
+        const message = document.createElement('p');
+        message.className = 'qaap-user-mcp-prompt-text';
+        message.textContent = nls.localize('qaap/userMcp/local/uninstallPrompt', 'Uninstall {0}? It is removed from your MCP servers.', label);
+        const actions = document.createElement('div');
+        actions.className = 'qaap-user-mcp-actions';
+        const confirm = this.createCardButton('confirm', nls.localize('qaap/userMcp/recommended/uninstall', 'Uninstall'),
+            nls.localize('qaap/userMcp/recommended/uninstallLabel', 'Uninstall {0}', label), false, () => {
+                this.prompts.delete(key);
+                void this.runUninstallLocal(server.name, label);
+            }, 'main qaap-user-mcp-danger');
+        const cancel = this.createCardButton('cancel', nls.localizeByDefault('Cancel'), nls.localizeByDefault('Cancel'), false, () => {
+            this.prompts.delete(key);
+            this.render();
+        });
+        actions.append(confirm, cancel);
+        box.append(message, actions);
+        return box;
+    }
+
+    /** The gateway and local servers an Installed card can stand for, by its key (a server id, or `local:<name>`). */
+    protected installedTarget(key: string): InstalledTarget | undefined {
+        const view = this.options.service.getViews().find(item => item.server.id === key);
+        if (view) {
+            return { kind: 'remote', name: view.server.name, host: QaapUserMcpView.hostOf(view.server.target) ?? '', view };
+        }
+        const server = this.localOnlyServers().find(item => `local:${item.name}` === key);
+        if (server) {
+            return { kind: 'local', name: server.label ?? server.name, host: server.url ? QaapUserMcpView.hostOf(server.url) ?? '' : '', server };
+        }
+        return undefined;
     }
 
     protected async runUninstallLocal(name: string, label: string): Promise<void> {
@@ -752,80 +790,130 @@ export class MobileWorkHubUserMcpSection implements Disposable {
         return box;
     }
 
-    protected createRow(view: QaapUserMcpServerView): HTMLElement {
+    /**
+     * One gateway server as an Installed card, the same shape as a Recommended card: the mark, the name over a status
+     * line and the "⋯" menu. A question or a notice (and the detail of a problem) sits under the card, only while active.
+     */
+    protected createInstalledCard(view: QaapUserMcpServerView): HTMLElement {
         const { server } = view;
         const presentation = QaapUserMcpView.present(view);
         // A note about a sign-in that is over (connected, or the page expired) must not outlive it.
         if (this.notices.get(server.id)?.signIn && (view.status.state === 'connected' || view.status.detail === 'sign-in-expired')) {
             this.notices.delete(server.id);
         }
-        const row = document.createElement('article');
-        row.className = 'qaap-user-mcp-row';
-        row.dataset.serverId = server.id;
-        row.dataset.state = view.status.state;
-        row.classList.toggle('theia-mod-highlight', this.highlightedServerId === server.id);
-
-        const top = document.createElement('div');
-        top.className = 'qaap-user-mcp-row-top';
-        const identity = document.createElement('div');
-        identity.className = 'qaap-user-mcp-identity';
-        const name = document.createElement('span');
-        name.className = 'qaap-user-mcp-name';
-        name.textContent = server.name;
-        const heading = document.createElement('div');
-        heading.className = 'qaap-user-mcp-row-id';
-        heading.append(createQaapMcpMark(resolveQaapMcpIconId({ name: server.name, url: server.target }), server.name), identity);
-        const host = document.createElement('span');
-        host.className = 'qaap-user-mcp-host';
-        host.textContent = QaapUserMcpView.hostOf(server.target) ?? '';
-        identity.append(name, host);
-        const badge = document.createElement('span');
-        badge.className = `qaap-user-mcp-badge theia-mod-${presentation.tone}`;
-        badge.textContent = presentation.label;
-        top.append(heading, badge);
-        row.append(top);
-
-        if (presentation.detail) {
+        const item = document.createElement('div');
+        item.className = 'qaap-user-mcp-reco-item qaap-user-mcp-installed-item';
+        item.dataset.itemKey = server.id;
+        item.dataset.serverId = server.id;
+        item.dataset.state = view.status.state;
+        item.classList.toggle('theia-mod-highlight', this.highlightedServerId === server.id);
+        item.append(this.createInstalledCardShell(server.id, server.name,
+            resolveQaapMcpIconId({ name: server.name, url: server.target }), this.createStatus(view, presentation), true));
+        // The connected state already says its tool count on the status line.
+        if (presentation.detail && view.status.state !== 'connected') {
             const detail = document.createElement('div');
             detail.className = 'qaap-user-mcp-detail';
             detail.textContent = presentation.detail;
-            row.append(detail);
+            item.append(detail);
         }
-
         const prompt = this.prompts.get(server.id);
         if (prompt) {
-            row.append(this.createPrompt(view, prompt, presentation.blockedHostAdvertised === true));
-        } else {
-            row.append(this.createActions(view, presentation.actions));
+            item.append(this.createPrompt(view, prompt, presentation.blockedHostAdvertised === true));
         }
-
         const notice = this.notices.get(server.id);
         if (notice) {
-            row.append(this.createNotice(notice));
+            item.append(this.createNotice(notice));
         }
-        row.append(this.createPolicy(view), this.createAvailability(view));
-        return row;
+        return item;
     }
 
-    protected createActions(view: QaapUserMcpServerView, actions: readonly QaapUserMcpRowAction[]): HTMLElement {
-        const bar = document.createElement('div');
-        bar.className = 'qaap-user-mcp-actions';
-        const busy = this.busy.has(view.server.id);
-        for (const action of actions) {
-            const primary = action === 'connect' || action === 'allow-host';
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.className = primary ? 'theia-button main' : 'theia-button secondary';
-            if (action === 'remove') {
-                button.classList.add('qaap-user-mcp-danger');
-            }
-            button.dataset.action = action;
-            button.textContent = this.actionLabel(action, view);
-            button.disabled = busy;
-            button.addEventListener('click', () => this.onAction(action, view, button));
-            bar.append(button);
+    /**
+     * The status line under a name: a dot and the state ("Connected · 5 tools", "Connecting…"). A server that needs a
+     * sign-in shows "Sign in" instead, as a small text button that starts the connect at once (inside the click).
+     */
+    protected createStatus(view: QaapUserMcpServerView, presentation: QaapUserMcpPresentation): HTMLElement {
+        const status = document.createElement('div');
+        status.className = `qaap-user-mcp-card-status theia-mod-${presentation.tone}`;
+        const dot = document.createElement('span');
+        dot.className = 'qaap-user-mcp-card-dot';
+        dot.setAttribute('aria-hidden', 'true');
+        status.append(dot);
+        if (view.status.state === 'needs-sign-in') {
+            const signIn = document.createElement('button');
+            signIn.type = 'button';
+            signIn.className = 'qaap-user-mcp-card-signin';
+            signIn.dataset.action = 'connect';
+            signIn.textContent = nls.localize('qaap/userMcp/card/signIn', 'Sign in');
+            signIn.setAttribute('aria-label', nls.localize('qaap/userMcp/card/signInLabel', 'Sign in to {0}', view.server.name));
+            signIn.disabled = this.busy.has(view.server.id);
+            signIn.addEventListener('click', () => this.onAction('connect', view, signIn));
+            status.append(signIn);
+            return status;
         }
-        return bar;
+        const text = document.createElement('span');
+        text.textContent = view.status.state === 'connected' && presentation.detail
+            ? `${presentation.label} · ${presentation.detail}`
+            : presentation.label;
+        status.append(text);
+        return status;
+    }
+
+    /** The card every Installed server shares: the mark, the name over its status line, and the "⋯" button when it has a menu. */
+    protected createInstalledCardShell(key: string, name: string, iconId: string, status: HTMLElement, withMenu: boolean): HTMLElement {
+        const card = document.createElement('div');
+        card.className = 'qaap-user-mcp-reco-card qaap-user-mcp-installed-card';
+        const text = document.createElement('div');
+        text.className = 'qaap-user-mcp-installed-text';
+        const title = document.createElement('span');
+        title.className = 'qaap-user-mcp-reco-name';
+        title.textContent = name;
+        text.append(title, status);
+        card.append(createQaapMcpMark(iconId, name), text);
+        if (withMenu) {
+            card.append(this.createMoreButton(key, name));
+        }
+        return card;
+    }
+
+    protected createMoreButton(key: string, name: string): HTMLButtonElement {
+        const more = document.createElement('button');
+        more.type = 'button';
+        more.className = 'qaap-user-mcp-card-more';
+        more.dataset.menuKey = key;
+        more.setAttribute('aria-haspopup', 'menu');
+        more.setAttribute('aria-expanded', String(this.menu.key === key));
+        more.setAttribute('aria-label', nls.localize('qaap/userMcp/card/more', 'More actions for {0}', name));
+        const icon = document.createElement('span');
+        icon.className = 'codicon codicon-kebab-vertical';
+        icon.setAttribute('aria-hidden', 'true');
+        more.append(icon);
+        more.addEventListener('click', () => this.toggleInstalledMenu(key, more));
+        return more;
+    }
+
+    /** The "⋯" button: opens the card's menu, or closes it when it is already open for this card. */
+    protected toggleInstalledMenu(key: string, anchor: HTMLElement): void {
+        if (this.menu.key === key) {
+            this.menu.hide(true);
+            return;
+        }
+        this.menu.show(key, anchor, this.installedTarget(key)?.name ?? '', (menu, id) => this.fillInstalledMenu(menu, id));
+        anchor.setAttribute('aria-expanded', 'true');
+    }
+
+    protected installedAnchor(key: string): HTMLElement | undefined {
+        return Array.from(this.list.querySelectorAll<HTMLElement>('.qaap-user-mcp-card-more')).find(button => button.dataset.menuKey === key);
+    }
+
+    /** An action picked from the "⋯" menu. The menu closes first; the question or notice it leads to sits under the card. */
+    protected chooseAction(action: QaapUserMcpRowAction, view: QaapUserMcpServerView, item: HTMLButtonElement): void {
+        const asks = action === 'allow-host' || action === 'sign-out' || action === 'remove';
+        this.pendingInstalledFocus = {
+            key: view.server.id,
+            selector: asks ? '.qaap-user-mcp-prompt button[data-action="confirm"]' : '.qaap-user-mcp-card-more',
+        };
+        this.menu.hide(false);
+        this.onAction(action, view, item);
     }
 
     protected actionLabel(action: QaapUserMcpRowAction, view: QaapUserMcpServerView): string {
@@ -911,55 +999,119 @@ export class MobileWorkHubUserMcpSection implements Disposable {
         return line;
     }
 
-    protected createPolicy(view: QaapUserMcpServerView): HTMLElement {
-        const wrap = document.createElement('label');
-        wrap.className = 'qaap-user-mcp-policy';
-        const text = document.createElement('span');
-        text.className = 'qaap-user-mcp-policy-label';
-        text.textContent = nls.localize('qaap/userMcp/policy/label', 'Tool approvals');
-        const select = document.createElement('select');
-        select.className = 'qaap-user-mcp-policy-select';
-        const options: ReadonlyArray<readonly [QaapUserMcpPolicy, string]> = [
+    /** The content of a "⋯" menu: its name and host, the actions its state offers, then the two tool settings. */
+    protected fillInstalledMenu(menu: HTMLElement, key: string): void {
+        const target = this.installedTarget(key);
+        if (!target) {
+            return;
+        }
+        menu.append(this.createMenuHead(target.name, target.host));
+        if (target.kind === 'local') {
+            if (this.options.removeLocalServer) {
+                menu.append(this.createMenuAction('uninstall-local', nls.localize('qaap/userMcp/recommended/uninstall', 'Uninstall'), true, false, () => {
+                    this.menu.hide(false);
+                    this.prompts.set(key, { kind: 'remove' });
+                    this.pendingInstalledFocus = { key, selector: '.qaap-user-mcp-prompt button[data-action="confirm"]' };
+                    this.render();
+                }));
+            }
+            return;
+        }
+        const { view } = target;
+        const presentation = QaapUserMcpView.present(view);
+        const busy = this.busy.has(view.server.id);
+        for (const action of presentation.actions) {
+            menu.append(this.createMenuAction(action, this.actionLabel(action, view), action === 'remove', busy,
+                item => this.chooseAction(action, view, item)));
+        }
+        menu.append(this.createMenuSeparator());
+        menu.append(this.createMenuGroup(nls.localize('qaap/userMcp/policy/label', 'Tool approvals'), 'policy', [
             ['ask', nls.localize('qaap/userMcp/policy/ask', 'Ask every time')],
             ['allow', nls.localize('qaap/userMcp/policy/allow', 'Allow read-only tools')],
-        ];
-        for (const [value, label] of options) {
-            const option = document.createElement('option');
-            option.value = value;
-            option.textContent = label;
-            option.selected = view.server.policy === value;
-            select.append(option);
+        ], view.server.policy, busy, value => void this.changePolicy(view, value === 'allow' ? 'allow' : 'ask')));
+        menu.append(this.createMenuSeparator());
+        menu.append(this.createMenuGroup(nls.localize('qaap/userMcp/attach/label', 'Availability'), 'attach', [
+            ['conversation', nls.localize('qaap/userMcp/attach/conversation', 'Only where I switch it on')],
+            ['always', nls.localize('qaap/userMcp/attach/always', 'Every conversation I start')],
+        ], view.server.attachMode, busy, value => void this.changeAttachMode(view, value === 'always' ? 'always' : 'conversation')));
+    }
+
+    protected createMenuHead(name: string, host: string): HTMLElement {
+        const head = document.createElement('div');
+        head.className = 'qaap-user-mcp-menu-head';
+        head.setAttribute('role', 'presentation');
+        const title = document.createElement('span');
+        title.className = 'qaap-user-mcp-menu-name';
+        title.textContent = name;
+        head.append(title);
+        if (host) {
+            const sub = document.createElement('span');
+            sub.className = 'qaap-user-mcp-host';
+            sub.textContent = host;
+            head.append(sub);
         }
-        select.disabled = this.busy.has(view.server.id);
-        select.addEventListener('change', () => void this.changePolicy(view, select.value === 'allow' ? 'allow' : 'ask'));
-        wrap.append(text, select);
+        return head;
+    }
+
+    protected createMenuSeparator(): HTMLElement {
+        const separator = document.createElement('div');
+        separator.className = 'qaap-user-mcp-menu-sep';
+        separator.setAttribute('role', 'separator');
+        return separator;
+    }
+
+    protected createMenuAction(action: string, label: string, danger: boolean, disabled: boolean, onSelect: (item: HTMLButtonElement) => void): HTMLButtonElement {
+        const button = this.createMenuButton('menuitem', `action:${action}`, label, danger, disabled, onSelect);
+        button.dataset.action = action;
+        return button;
+    }
+
+    /** A tool setting: a radio item in a labelled group. Choosing it keeps the menu open. */
+    protected createMenuGroup(label: string, group: string, options: ReadonlyArray<readonly [string, string]>, current: string,
+        disabled: boolean, onPick: (value: string) => void): HTMLElement {
+        const wrap = document.createElement('div');
+        wrap.className = 'qaap-user-mcp-menu-group';
+        wrap.setAttribute('role', 'group');
+        wrap.setAttribute('aria-label', label);
+        const title = document.createElement('div');
+        title.className = 'qaap-user-mcp-menu-group-label';
+        title.setAttribute('aria-hidden', 'true');
+        title.textContent = label;
+        wrap.append(title);
+        for (const [value, text] of options) {
+            const radio = this.createMenuButton('menuitemradio', `${group}:${value}`, text, false, disabled, () => onPick(value));
+            radio.dataset.group = group;
+            radio.dataset.value = value;
+            radio.setAttribute('aria-checked', String(value === current));
+            if (value === current) {
+                const check = document.createElement('span');
+                check.className = 'codicon codicon-check qaap-user-mcp-menu-check';
+                check.setAttribute('aria-hidden', 'true');
+                radio.append(check);
+            }
+            wrap.append(radio);
+        }
         return wrap;
     }
 
-    /** Where the server is switched on: only in conversations the user picks, or in every conversation they start (`always`). */
-    protected createAvailability(view: QaapUserMcpServerView): HTMLElement {
-        const wrap = document.createElement('label');
-        wrap.className = 'qaap-user-mcp-policy';
+    protected createMenuButton(role: 'menuitem' | 'menuitemradio', menuKey: string, label: string, danger: boolean, disabled: boolean,
+        onSelect: (item: HTMLButtonElement) => void): HTMLButtonElement {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = danger ? 'qaap-user-mcp-menu-item qaap-user-mcp-danger' : 'qaap-user-mcp-menu-item';
+        button.setAttribute('role', role);
+        button.dataset.menuKey = menuKey;
+        button.setAttribute('aria-disabled', String(disabled));
         const text = document.createElement('span');
-        text.className = 'qaap-user-mcp-policy-label';
-        text.textContent = nls.localize('qaap/userMcp/attach/label', 'Availability');
-        const select = document.createElement('select');
-        select.className = 'qaap-user-mcp-policy-select qaap-user-mcp-attach-select';
-        const options: ReadonlyArray<readonly [QaapUserMcpAttachMode, string]> = [
-            ['conversation', nls.localize('qaap/userMcp/attach/conversation', 'Only where I switch it on')],
-            ['always', nls.localize('qaap/userMcp/attach/always', 'Every conversation I start')],
-        ];
-        for (const [value, label] of options) {
-            const option = document.createElement('option');
-            option.value = value;
-            option.textContent = label;
-            option.selected = view.server.attachMode === value;
-            select.append(option);
-        }
-        select.disabled = this.busy.has(view.server.id);
-        select.addEventListener('change', () => void this.changeAttachMode(view, select.value === 'always' ? 'always' : 'conversation'));
-        wrap.append(text, select);
-        return wrap;
+        text.className = 'qaap-user-mcp-menu-label';
+        text.textContent = label;
+        button.append(text);
+        button.addEventListener('click', () => {
+            if (!disabled) {
+                onSelect(button);
+            }
+        });
+        return button;
     }
 
     // ---- row actions -----------------------------------------------------------------------------------------

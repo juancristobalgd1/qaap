@@ -11,6 +11,7 @@ import { ContextKeyService } from '@theia/core/lib/browser/context-key-service';
 import { BrowserMainMenuFactory } from '@theia/core/lib/browser/menu/browser-menu-plugin';
 import { WorkbenchTopBarFactory } from '@theia/core/lib/browser/menu/workbench-top-bar-factory';
 import { QaapMiniBrowserOpenHandler } from '@theia/qaap-adapters/lib/browser/qaap-mini-browser-open-handler';
+import { QaapAppearanceModeService } from '@theia/qaap-shared-core/lib/browser/qaap-appearance-mode-service';
 import { QaapIdeTerminalService } from '@theia/qaap-shared-core/lib/browser/qaap-ide-bridge';
 import { WorkspaceService } from '@theia/workspace/lib/browser';
 import { MobileProjectsService } from '@theia/qaap-shared-core/lib/browser/mobile-projects-service';
@@ -55,6 +56,10 @@ export class QaapWorkbenchTopBarFactory implements WorkbenchTopBarFactory {
     @inject(ContextKeyService)
     protected readonly contextKeyService: ContextKeyService;
 
+    /** Theme row in the avatar menu; omitted when the appearance service is not bound. */
+    @inject(QaapAppearanceModeService) @optional()
+    protected readonly appearanceModeService: QaapAppearanceModeService | undefined;
+
     createLeadingTopBarWidget(commands: CommandRegistry, shell: ApplicationShell): Widget {
         return new QaapWorkbenchNavControlsWidget(this.projectsService, this.workspaceService, this.projectSwitcher, shell);
     }
@@ -71,6 +76,7 @@ export class QaapWorkbenchTopBarFactory implements WorkbenchTopBarFactory {
                 this.miniBrowserOpenHandler,
                 this.projectBootstrap,
                 this.workspaceService,
+                this.appearanceModeService,
             ),
         ];
     }

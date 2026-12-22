@@ -63,8 +63,9 @@ import { MobileWorkHubUserMcpSection } from './mobile-work-hub-user-mcp-section'
 import { MobileWorkHubCodeThemeCard } from './mobile-work-hub-code-theme-card';
 import { MobileWorkHubBillingSection } from './mobile-work-hub-billing-section';
 import { MobileWorkHubEnvVarsSection, toMobileWorkHubEnvVarsProjects } from './mobile-work-hub-env-vars-section';
-import { MobileWorkHubDefaultBranchSection } from './mobile-work-hub-default-branch-section';
+import { MobileWorkHubGitSection } from './mobile-work-hub-git-section';
 import { QaapDefaultBranchSyncClient } from './qaap-default-branch-sync-client';
+import { QaapGitPreferencesClient } from './qaap-git-preferences-client';
 import { MobileWorkHubProjectsSection, type MobileWorkHubProjectsSource } from './mobile-work-hub-projects-section';
 import { QaapEnvVarsClient } from '@theia/qaap-shared-core/lib/common/qaap-environment-variables-client';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
@@ -87,6 +88,7 @@ import {
     resolveWorkHubSettingsSectionId,
 } from '../common/qaap-work-hub-surface-redirects';
 import { environment } from '@theia/core/lib/common';
+import { createLucideSquareTerminalIcon, createModelContextProtocolIcon } from '@theia/qaap-adapters/lib/browser/qaap-lucide-icons';
 
 /** How often, and how many times, the Profile asks again while the usage scan is still running. */
 const PROFILE_TOKENS_RETRY_MS = 2000;
@@ -120,7 +122,7 @@ const PROJECTS_SECTION_ID = 'projects';
 /** Settings → Environment variables (own section component, not an embedded widget). */
 const ENV_VARS_SECTION_ID = 'environment-variables';
 
-/** Settings → Git sync (keep the local default branch fast-forwarded; own section component). */
+/** Settings → Git (the Sync group keeps the local default branch fast-forwarded; own section component). */
 const DEFAULT_BRANCH_SECTION_ID = 'git-sync';
 /** The section that exists only in the desktop app with the cloud handoff available (`QAAP_CLOUD_HANDOFF`). */
 export const CLOUD_DEVICES_SECTION_ID = 'cloud-devices';
@@ -139,7 +141,8 @@ const EMBEDDED_AI_SETTINGS_WIDGET_IDS: Readonly<Record<string, string>> = {
 interface WorkHubSettingsSection {
     readonly id: string;
     readonly label: string;
-    readonly icon: string;
+    /** A codicon name, or a factory for an inline SVG icon (Lucide / MCP mark). */
+    readonly icon: string | (() => SVGSVGElement);
     readonly query: string;
     /** Heading of the nav group this section opens; sections without one continue the previous group. */
     readonly group?: string;
@@ -156,8 +159,12 @@ const WORK_HUB_SETTINGS_SECTIONS: readonly WorkHubSettingsSection[] = [
         id: 'profile', label: nls.localize('qaap/workHubSettings/profile', 'Profile'), icon: 'account', query: '',
         group: nls.localize('qaap/workHubSettings/groupAccount', 'Account'),
     },
-    // Desktop only, and only while the cloud handoff is available (see `cloudSectionAvailable`).
-    { id: CLOUD_DEVICES_SECTION_ID, label: nls.localize('qaap/workHubSettings/cloudDevices', 'Cloud & devices'), icon: 'cloud', query: '' },
+    // "Remote": the linked computers, runs on this computer or in the cloud. Desktop and web, only while the cloud handoff is
+    // available (see `cloudSectionAvailable`). The id stays `cloud-devices`. Keywords: cloud, devices, handoff, remote, computer, phone.
+    {
+        id: CLOUD_DEVICES_SECTION_ID, label: nls.localize('qaap/workHubSettings/remote', 'Remote'), icon: 'cloud',
+        query: 'cloud devices handoff remote computer phone',
+    },
     // Plan, renewal, card on file, invoices and cancellation (usage has its own view in the sidebar footer).
     { id: 'plan-usage', label: nls.localize('qaap/workHubSettings/billing', 'Billing'), icon: 'credit-card', query: '' },
     {
@@ -168,15 +175,15 @@ const WORK_HUB_SETTINGS_SECTIONS: readonly WorkHubSettingsSection[] = [
     { id: PROJECTS_SECTION_ID, label: nls.localize('qaap/workHubSettings/projects', 'Projects'), icon: 'folder-library', query: '' },
     { id: 'keybindings', label: nls.localize('qaap/workHubSettings/keybindings', 'Keybindings'), icon: 'keyboard', query: '' },
     {
-        id: 'agents', label: nls.localize('qaap/workHubSettings/agents', 'Harness'), icon: 'hubot', query: 'Agents',
+        id: 'agents', label: nls.localize('qaap/workHubSettings/agents', 'Harness'), icon: createLucideSquareTerminalIcon, query: 'Agents',
         group: nls.localize('qaap/workHubSettings/groupAgents', 'Agents'),
     },
-    { id: 'mcp', label: nls.localize('qaap/workHubSettings/mcp', 'MCP'), icon: 'plug', query: 'MCP' },
+    { id: 'mcp', label: nls.localize('qaap/workHubSettings/mcp', 'MCP'), icon: createModelContextProtocolIcon, query: 'MCP' },
     {
         id: ENV_VARS_SECTION_ID, label: nls.localize('qaap/workHubSettings/environmentVariables', 'Environment variables'),
         icon: 'symbol-variable', query: '',
     },
-    { id: DEFAULT_BRANCH_SECTION_ID, label: nls.localize('qaap/workHubSettings/gitSync', 'Git sync'), icon: 'git-branch', query: '' },
+    { id: DEFAULT_BRANCH_SECTION_ID, label: nls.localize('qaap/workHubSettings/git', 'Git'), icon: 'git-branch', query: 'Git' },
     { id: 'skills', label: nls.localize('qaap/workHubSettings/skills', 'Skills'), icon: 'lightbulb', query: 'Skills' },
     // Only offered while the server answers for QAAP_REMOTE_SSH (see `remoteServersAvailable`).
     { id: 'servers', label: nls.localize('qaap/workHubSettings/servers', 'Servers'), icon: 'remote', query: '' },
@@ -273,6 +280,8 @@ export class MobileWorkHubPreferencesSheet {
     protected settingsSidebarCollapsed = false;
     protected preferencesWidget: PreferencesWidget | undefined;
     protected activeSettingsSectionId = 'general';
+    /** Repaints an open Appearance section when the mode changes elsewhere (the account menu's theme row). */
+    protected appearanceModeSubscription: Disposable | undefined;
     protected widgetHostResizeObserver: ResizeObserver | undefined;
     protected windowResizeListener: (() => void) | undefined;
     protected settingsSidebarWidth = DEFAULT_WORK_HUB_SETTINGS_SIDEBAR_WIDTH;
@@ -285,7 +294,7 @@ export class MobileWorkHubPreferencesSheet {
     protected embeddedSettingsWidget: Widget | undefined;
     protected userMcpSection: MobileWorkHubUserMcpSection | undefined;
     protected envVarsSection: MobileWorkHubEnvVarsSection | undefined;
-    protected defaultBranchSection: MobileWorkHubDefaultBranchSection | undefined;
+    protected defaultBranchSection: MobileWorkHubGitSection | undefined;
     protected projectsSection: MobileWorkHubProjectsSection | undefined;
     protected remoteServersSection: MobileWorkHubRemoteServersSection | undefined;
     /** `true` once the server said it serves remote SSH servers to this user (feature flag `QAAP_REMOTE_SSH`). */
@@ -401,13 +410,18 @@ export class MobileWorkHubPreferencesSheet {
         protected readonly desktopSettings?: QaapDesktopSettingsService,
         /** Transcript-overlay code theme service (Settings → Appearance "Code theme"); unbound outside the Work Hub DI graph. */
         protected readonly codeThemeService?: QaapCodeThemeService,
-        /** Folder of the project the Work Hub header shows (Settings → Git sync lists it even without a card cwd). */
+        /** Folder of the project the Work Hub header shows (Settings → Git lists it even without a card cwd). */
         protected readonly currentProjectCwd?: () => string | undefined,
     ) {
         this.resolveWorkHubHost = resolveWorkHubHost;
         this.resolveSettingsSidebar = resolveSettingsSidebar;
         this.node = document.createElement('div');
         this.node.className = 'theia-mobile-work-hub-preferences';
+        this.appearanceModeSubscription = this.appearanceModeService?.onDidChangeMode(() => {
+            if (this.activeSettingsSectionId === 'appearance') {
+                this.renderCustomSettingsSection('appearance');
+            }
+        });
         this.node.setAttribute('role', 'dialog');
         this.node.setAttribute('aria-modal', 'true');
         this.node.setAttribute('aria-hidden', 'true');
@@ -684,6 +698,8 @@ export class MobileWorkHubPreferencesSheet {
         this.remoteServersSection?.dispose();
         this.remoteServersSection = undefined;
         this.disposeCloudLinkSection();
+        this.appearanceModeSubscription?.dispose();
+        this.appearanceModeSubscription = undefined;
         this.hide();
         this.node.remove();
     }
@@ -788,7 +804,14 @@ export class MobileWorkHubPreferencesSheet {
             item.dataset.qaapSettingsSection = section.id;
             item.title = section.label;
             item.setAttribute('aria-label', section.label);
-            item.innerHTML = `<span class="codicon codicon-${section.icon}" aria-hidden="true"></span><span>${section.label}</span>`;
+            const navIcon: Element = typeof section.icon === 'string' ? document.createElement('span') : section.icon();
+            if (typeof section.icon === 'string') {
+                navIcon.classList.add('codicon', `codicon-${section.icon}`);
+            }
+            navIcon.setAttribute('aria-hidden', 'true');
+            const navLabel = document.createElement('span');
+            navLabel.textContent = section.label;
+            item.append(navIcon, navLabel);
             item.addEventListener('click', () => { void this.selectSettingsSection(section); });
             settingsNav.append(item);
         }
@@ -1214,10 +1237,13 @@ export class MobileWorkHubPreferencesSheet {
     protected renderDefaultBranchSection(): void {
         const panel = this.createCustomPanel();
         this.defaultBranchSection?.dispose();
-        this.defaultBranchSection = new MobileWorkHubDefaultBranchSection({
-            client: new QaapDefaultBranchSyncClient(),
-            loadProjects: async () => this.loadProjects ? await this.loadProjects() : [],
-            currentProjectCwd: this.currentProjectCwd,
+        this.defaultBranchSection = new MobileWorkHubGitSection({
+            client: new QaapGitPreferencesClient(),
+            sync: {
+                client: new QaapDefaultBranchSyncClient(),
+                loadProjects: async () => this.loadProjects ? await this.loadProjects() : [],
+                currentProjectCwd: this.currentProjectCwd,
+            },
         });
         panel.append(this.defaultBranchSection.node);
         this.customContentHost.replaceChildren(panel);
@@ -1453,12 +1479,13 @@ export class MobileWorkHubPreferencesSheet {
         }
     }
 
-    /** "Cloud & devices": the Qaaq cloud account card (link, automatic handoff switch). */
+    /** "Remote": the Qaaq cloud account card on the desktop (link, switches), the linked computers on the web. */
     protected renderCloudDevicesSection(): void {
         const panel = this.createCustomPanel();
         panel.classList.add('theia-mod-mcp');
         if (this.isDesktopSettingsRuntime()) {
             this.renderCloudLinkSection(panel);
+            this.renderRemoteServersLink(panel);
         } else if (this.linkedDevices) {
             this.linkedDevicesSection?.dispose();
             this.linkedDevicesSection = new MobileWorkHubLinkedDevicesSection(this.linkedDevices);
@@ -1466,6 +1493,29 @@ export class MobileWorkHubPreferencesSheet {
             void this.linkedDevicesSection.show();
         }
         this.customContentHost.replaceChildren(panel);
+    }
+
+    /** Remote, desktop: "SSH servers" as a link row to Settings → Servers (offered while that section is available). */
+    protected renderRemoteServersLink(panel: HTMLElement): void {
+        if (!this.remoteServersAvailable) {
+            return;
+        }
+        const row = document.createElement('div');
+        row.className = 'theia-mobile-work-hub-settings-row qaap-remote-servers-link';
+        const copy = document.createElement('div');
+        copy.className = 'theia-mobile-work-hub-settings-row-copy';
+        const title = document.createElement('strong');
+        title.textContent = nls.localize('qaap/workHubSettings/remote/sshServers', 'SSH servers');
+        const hint = document.createElement('span');
+        hint.textContent = nls.localize('qaap/workHubSettings/remote/sshServersHint', 'Add or remove the SSH servers that tasks can run on.');
+        copy.append(title, hint);
+        const open = document.createElement('button');
+        open.type = 'button';
+        open.className = 'theia-button secondary qaap-remote-servers-open';
+        open.textContent = nls.localize('qaap/workHubSettings/remote/openServers', 'Open Servers');
+        open.addEventListener('click', () => { void this.selectSettingsSection(this.getSettingsSection(REMOTE_SERVERS_SECTION_ID)); });
+        row.append(copy, open);
+        panel.append(row);
     }
 
     /** Desktop only: the card hides itself while `QAAP_CLOUD_HANDOFF` is off in the app. */

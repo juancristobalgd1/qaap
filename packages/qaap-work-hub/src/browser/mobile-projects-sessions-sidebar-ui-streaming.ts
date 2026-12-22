@@ -8,7 +8,6 @@ import { isFailedRunSummary, type QaapAgentConversationSummaryDTO } from '@theia
 import { collapseOlderFailedDuplicateTitles } from '@theia/qaap-transcript/lib/common/qaap-failed-duplicate-collapse';
 import { readQaapSignedIn } from '@theia/qaap-adapters/lib/browser/qaap-auth-session';
 import { startGithubOAuth } from '@theia/qaap-adapters/lib/browser/qaap-github-auth-client';
-import { createLucideSortIcon } from '@theia/qaap-adapters/lib/browser/qaap-lucide-icons';
 import { attachQaapScrollEdgeFades } from '@theia/qaap-mobile-shell/lib/browser/qaap-scroll-edge-fades';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import { qaapAddProjectActions } from '@theia/qaap-shared-core/lib/browser/qaap-add-project-actions';
@@ -100,7 +99,9 @@ export function createSessionsSidebarProjectsHeadExtracted(
     if (activeStatusFilter) {
         sortBtn.classList.add('theia-mod-filter-active');
     }
-    const sortIcon = createLucideSortIcon();
+    const sortIcon = document.createElement('span');
+    sortIcon.className = 'codicon codicon-list-filter';
+    sortIcon.setAttribute('aria-hidden', 'true');
     sortBtn.append(sortIcon);
     const filterAndSortLabel = nls.localize('qaap/sessionsSidebar/filterAndSort/title', 'Filter and sort');
     sortBtn.title = filterAndSortLabel;

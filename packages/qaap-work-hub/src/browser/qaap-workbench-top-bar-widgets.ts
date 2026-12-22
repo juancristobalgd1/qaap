@@ -14,6 +14,7 @@ import { MenuModelRegistry } from '@theia/core/lib/common/menu/menu-model-regist
 import { collapseLeftPanelIfMobileOneColumn, matchesMobileOneColumnLayout, MOBILE_ONE_COLUMN_LAYOUT_MEDIA_QUERY } from '@theia/core/lib/browser/shell/mobile-layout-state';
 import { Menu as LuminoMenu } from '@lumino/widgets';
 import { readQaapSignedIn } from '@theia/qaap-adapters/lib/browser/qaap-auth-session';
+import type { QaapAppearanceModeService } from '@theia/qaap-shared-core/lib/browser/qaap-appearance-mode-service';
 import { QaapMiniBrowserOpenHandler } from '@theia/qaap-adapters/lib/browser/qaap-mini-browser-open-handler';
 import type { TerminalService } from '@theia/terminal/lib/browser/base/terminal-service';
 import { WorkspaceService } from '@theia/workspace/lib/browser';
@@ -411,6 +412,7 @@ export class QaapWorkbenchRightControlsWidget extends Widget {
         protected readonly miniBrowserOpenHandler: QaapMiniBrowserOpenHandler,
         protected readonly projectBootstrap: QaapProjectBootstrapService,
         protected readonly workspaceService: WorkspaceService,
+        protected readonly appearanceModeService?: QaapAppearanceModeService,
     ) {
         const node = document.createElement('motion.div');
         node.classList.add('theia-workbench-right-controls');
@@ -511,7 +513,7 @@ export class QaapWorkbenchRightControlsWidget extends Widget {
         // picker (the ▷ dropdown in the tab-bar row), not in the account menu. Keep the
         // avatar menu as the standard account menu; IDE/Agents switching lives in the
         // Work Hub sidebar header and the centered IDE top bar.
-        return buildQaapAccountMenuEntries(signedIn);
+        return buildQaapAccountMenuEntries(signedIn, { appearance: this.appearanceModeService });
     }
 
     protected async activatePreviewFromAvatar(): Promise<void> {

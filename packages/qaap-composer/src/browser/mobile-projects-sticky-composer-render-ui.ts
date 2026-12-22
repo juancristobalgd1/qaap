@@ -496,6 +496,14 @@ export class MobileProjectsStickyComposerRenderUi {
                     this.host.stickyComposerContextUi.notifyPendingComposerAttachments();
                     return;
                 }
+                // "Run in <computer>": a computer that went away is never replaced by another place silently; the draft stays.
+                const takenDevice = this.host.stickyComposerWorkspaceUi.takeComposerWorkspaceDeviceForSubmit(project);
+                if (takenDevice === 'lost') {
+                    MobileSnackbar.show(nls.localize('qaap/handoff/device/lostAtSubmit',
+                        'That computer is no longer online, so the task did not start. Choose where to run it and send again.'), { kind: 'warning', duration: 8000 });
+                    return;
+                }
+                const runOnDeviceId = takenDevice;
                 // The agent the chip shows is the agent the submit sends (an @mention in the draft still overrides it).
                 const resolvedPinnedId = isChatSurface
                     ? THEIA_CODER_AGENT_ID
@@ -541,8 +549,9 @@ export class MobileProjectsStickyComposerRenderUi {
                 const done = this.host.submitBackgroundAgentTask(project, draft, {
                     ...submitOptions,
                     forceVps: true,
-                    isolation: destination === 'worktree' ? 'worktree' : 'auto',
+                    isolation: destination === 'worktree' || runOnDeviceId ? 'worktree' : 'auto',
                     ...(runInCloud ? { runInCloud: true } : {}),
+                    ...(runOnDeviceId ? { runOnDeviceId } : {}),
                     approvalPolicyId: showApprovalPolicy
                         ? reconcileAgentApprovalPolicyId(this.host.stickyComposerApprovalPolicyId, cwd)
                         : undefined,

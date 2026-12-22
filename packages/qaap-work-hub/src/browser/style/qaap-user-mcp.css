@@ -288,25 +288,6 @@
   color: var(--theia-foreground);
 }
 
-.qaap-user-mcp-policy {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--q-space-6, 12px);
-  font-size: var(--q-text-meta, 13px);
-  color: var(--theia-descriptionForeground);
-}
-
-.qaap-user-mcp-policy-select {
-  min-height: 36px;
-  max-width: 60%;
-  font-size: var(--q-text-meta, 13px);
-  color: var(--theia-dropdown-foreground);
-  background: var(--theia-dropdown-background);
-  border: 1px solid var(--theia-dropdown-border);
-  border-radius: var(--q-radius-icon, 10px);
-}
-
 .qaap-user-mcp-form {
   display: flex;
   flex-direction: column;
@@ -416,17 +397,6 @@
   .qaap-user-mcp {
     padding-right: var(--q-space-8, 16px);
     padding-left: var(--q-space-8, 16px);
-  }
-
-  .qaap-user-mcp-policy {
-    flex-direction: column;
-    align-items: stretch;
-    gap: var(--q-space-2, 4px);
-  }
-
-  .qaap-user-mcp-policy-select {
-    max-width: none;
-    width: 100%;
   }
 }
 
@@ -762,14 +732,7 @@
   height: 24px;
 }
 
-.qaap-user-mcp-row-id {
-  display: flex;
-  align-items: center;
-  gap: var(--q-space-5, 10px);
-  min-width: 0;
-}
-
-.qaap-user-mcp-row.theia-mod-highlight {
+.qaap-user-mcp-installed-item.theia-mod-highlight {
   border-radius: var(--q-radius-card, 14px);
   outline: 1px solid var(--theia-focusBorder);
   outline-offset: -1px;
@@ -791,7 +754,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .qaap-user-mcp-row.theia-mod-highlight {
+  .qaap-user-mcp-installed-item.theia-mod-highlight {
     animation: none;
   }
 }
@@ -843,37 +806,263 @@
   }
 }
 
-/* Installed rows added from local servers: one line, 64px, Uninstall at the right edge and vertically centred. */
-.qaap-user-mcp-row.theia-mod-local {
-  justify-content: center;
-  min-height: 64px;
-  box-sizing: border-box;
+/* ---- Settings → MCP: Installed as cards (the Recommended grid), with a "⋯" menu per card ---- */
+
+/* The Installed list takes the Recommended grid: 2 or 3 columns on a wide panel, one column on a phone. */
+.qaap-user-mcp-installed-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));
+  gap: var(--q-space-5, 10px);
+  border: none;
+  border-radius: 0;
+  overflow: visible;
 }
 
-.qaap-user-mcp-row.theia-mod-local .qaap-user-mcp-row-top {
-  align-items: center;
+.qaap-user-mcp-installed-grid.theia-mod-empty {
+  display: flex;
+  flex-direction: column;
 }
 
-.qaap-user-mcp-row.theia-mod-local .qaap-user-mcp-row-id {
+.qaap-user-mcp-installed-grid > .qaap-user-mcp-empty,
+.qaap-user-mcp-installed-grid > .qaap-user-mcp-skeleton {
+  grid-column: 1 / -1;
+}
+
+/* A card: the Recommended card's frame, with a smaller right padding so the "⋯" sits at the edge. */
+.qaap-user-mcp-reco-card.qaap-user-mcp-installed-card,
+.qaap-user-mcp-reco-card.qaap-user-mcp-installed-card:hover {
+  padding: var(--q-space-4, 8px) var(--q-space-3, 6px) var(--q-space-4, 8px) var(--q-space-7, 14px);
+  background: transparent;
+  cursor: default;
+}
+
+.qaap-user-mcp-installed-text {
+  display: flex;
   flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--q-space-1, 2px);
+  min-width: 0;
 }
 
-.qaap-user-mcp-row-end {
+.qaap-user-mcp-installed-text > .qaap-user-mcp-reco-name {
   flex: 0 0 auto;
-  align-items: center;
 }
 
-/* The source caption ("Local" / "Plugin") in the normal UI font, small and muted like the other captions. */
-.qaap-user-mcp-caption {
-  font-family: var(--theia-ui-font-family, inherit);
-  font-size: var(--q-text-overline, 11px);
+/* The status line: a dot and the state. Amber and red only where the user must act. */
+.qaap-user-mcp-card-status {
+  display: flex;
+  align-items: center;
+  gap: var(--q-space-3, 6px);
+  min-width: 0;
+  font-size: var(--q-text-small, 12px);
+  line-height: 1.4;
   color: var(--theia-descriptionForeground);
 }
 
-@media (max-width: 480px) {
-  .qaap-user-mcp-row.theia-mod-local .qaap-user-mcp-row-end .theia-button {
-    min-width: 44px;
+.qaap-user-mcp-card-status.theia-mod-warning {
+  color: var(--q-warning, var(--theia-editorWarning-foreground));
+}
+
+.qaap-user-mcp-card-status.theia-mod-error {
+  color: var(--q-danger, var(--theia-errorForeground));
+}
+
+.qaap-user-mcp-card-dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--theia-descriptionForeground);
+}
+
+.qaap-user-mcp-card-status.theia-mod-ok .qaap-user-mcp-card-dot {
+  background: var(--q-success, var(--theia-successForeground));
+}
+
+.qaap-user-mcp-card-status.theia-mod-pending .qaap-user-mcp-card-dot {
+  background: var(--theia-focusBorder);
+}
+
+.qaap-user-mcp-card-status.theia-mod-warning .qaap-user-mcp-card-dot {
+  background: var(--q-warning, var(--theia-editorWarning-foreground));
+}
+
+.qaap-user-mcp-card-status.theia-mod-error .qaap-user-mcp-card-dot {
+  background: var(--q-danger, var(--theia-errorForeground));
+}
+
+/* "Sign in" in place of the status text: a small text button in the warning colour. */
+.qaap-user-mcp-card-signin {
+  min-height: 28px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--q-warning, var(--theia-editorWarning-foreground));
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.qaap-user-mcp-card-signin:focus-visible {
+  outline: 1px solid var(--theia-focusBorder);
+  outline-offset: 2px;
+}
+
+.qaap-user-mcp-card-signin:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.qaap-user-mcp-card-more {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: var(--q-radius-icon, 10px);
+  background: transparent;
+  color: var(--theia-descriptionForeground);
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.qaap-user-mcp-card-more:hover,
+.qaap-user-mcp-card-more[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--theia-foreground) 8%, transparent);
+  color: var(--theia-foreground);
+}
+
+.qaap-user-mcp-card-more:focus-visible {
+  outline: 1px solid var(--theia-focusBorder);
+  outline-offset: 2px;
+}
+
+.qaap-user-mcp-card-more .codicon {
+  font-size: 16px;
+}
+
+/* The menu: portalled to the body, fixed under its "⋯" (see mobile-work-hub-user-mcp-menu-panel.ts). */
+.qaap-user-mcp-menu {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 13100;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--q-space-1, 2px);
+  width: min(280px, calc(100vw - 16px));
+  min-width: 220px;
+  max-width: calc(100vw - 16px);
+  padding: var(--q-space-3, 6px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  border: 1px solid var(--q-line, color-mix(in srgb, var(--theia-foreground) 14%, transparent));
+  border-radius: var(--q-radius-row, 12px);
+  background: var(--theia-menu-background, var(--theia-editor-background));
+  color: var(--theia-foreground);
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--theia-foreground) 18%, transparent);
+}
+
+.qaap-user-mcp-menu-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--q-space-1, 2px);
+  min-width: 0;
+  padding: var(--q-space-3, 6px) var(--q-space-5, 10px) var(--q-space-4, 8px);
+}
+
+.qaap-user-mcp-menu-name {
+  font-size: var(--q-text-body, 14px);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.qaap-user-mcp-menu-sep {
+  height: 1px;
+  margin: var(--q-space-2, 4px) 0;
+  background: var(--q-line, color-mix(in srgb, var(--theia-foreground) 9%, transparent));
+}
+
+.qaap-user-mcp-menu-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.qaap-user-mcp-menu-group-label {
+  padding: var(--q-space-3, 6px) var(--q-space-5, 10px) 2px;
+  font-size: var(--q-text-overline, 11px);
+  font-weight: 600;
+  color: var(--theia-descriptionForeground);
+}
+
+.qaap-user-mcp-menu-item {
+  display: flex;
+  align-items: center;
+  gap: var(--q-space-4, 8px);
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 var(--q-space-5, 10px);
+  border: none;
+  border-radius: var(--q-radius-s, 6px);
+  background: transparent;
+  color: var(--theia-foreground);
+  font: inherit;
+  font-size: var(--q-text-meta, 13px);
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.qaap-user-mcp-menu-item:hover {
+  background: color-mix(in srgb, var(--theia-foreground) 8%, transparent);
+}
+
+.qaap-user-mcp-menu-item:focus-visible {
+  outline: 1px solid var(--theia-focusBorder);
+  outline-offset: -1px;
+}
+
+.qaap-user-mcp-menu-item[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.qaap-user-mcp-menu-item.qaap-user-mcp-danger {
+  color: var(--q-danger, var(--theia-errorForeground));
+}
+
+.qaap-user-mcp-menu-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.qaap-user-mcp-menu-check.codicon {
+  flex: 0 0 auto;
+  font-size: 14px;
+}
+
+@media (max-width: 767px) {
+  .qaap-user-mcp-card-more {
+    width: 44px;
+    height: 44px;
+  }
+
+  .qaap-user-mcp-card-signin,
+  .qaap-user-mcp-menu-item {
     min-height: 44px;
-    padding: 0 var(--q-space-5, 10px);
   }
 }

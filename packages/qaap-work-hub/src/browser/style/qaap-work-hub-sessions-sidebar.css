@@ -1780,7 +1780,6 @@
   flex-direction: column;
   gap: 2px;
   background: var(--qaap-sessions-sidebar-background);
-  border-top: 1px solid color-mix(in srgb, var(--theia-foreground) 8%, transparent);
 }
 
 .qaap-sidebar-settled-section:not(.theia-mod-expanded) {

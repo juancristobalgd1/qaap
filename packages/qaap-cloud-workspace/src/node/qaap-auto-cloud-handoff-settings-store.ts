@@ -20,20 +20,37 @@ export class QaapAutoCloudHandoffSettingsStore {
 
     protected sqliteStore: QaapSqliteStore | undefined;
 
+    /**
+     * The stored switches. A successful read with no value means the defaults (automatic handoff off, accepting remote tasks
+     * on). A read that fails fails closed: remote tasks are refused and automatic handoff stays off.
+     */
     get(): QaapAutoHandoffSettings {
         try {
-            const stored = this.getSqliteStore().get<Partial<QaapAutoHandoffSettings>>(SETTINGS_KEY);
-            return { enabled: stored?.enabled === true };
+            return this.readStored();
         } catch (error) {
-            console.warn('[qaap-auto-handoff] settings read failed:', error instanceof Error ? error.message : String(error));
-            return { enabled: false };
+            console.warn('[qaap-auto-handoff] settings read failed; refusing remote tasks:', error instanceof Error ? error.message : String(error));
+            return { enabled: false, acceptRemoteTasks: false };
         }
     }
 
-    set(settings: QaapAutoHandoffSettings): QaapAutoHandoffSettings {
-        const next: QaapAutoHandoffSettings = { enabled: settings.enabled === true };
+    /**
+     * Saves the given switches; a switch left out keeps its stored value. The current value is read directly: when that read
+     * fails, this throws instead of writing a fallback the user never chose.
+     */
+    set(settings: Partial<QaapAutoHandoffSettings>): QaapAutoHandoffSettings {
+        const current = this.readStored();
+        const next: QaapAutoHandoffSettings = {
+            enabled: typeof settings.enabled === 'boolean' ? settings.enabled : current.enabled,
+            acceptRemoteTasks: typeof settings.acceptRemoteTasks === 'boolean' ? settings.acceptRemoteTasks : current.acceptRemoteTasks,
+        };
         this.getSqliteStore().set(SETTINGS_KEY, next);
         return next;
+    }
+
+    /** The stored value with defaults for absent keys; throws when the store cannot be read. */
+    protected readStored(): QaapAutoHandoffSettings {
+        const stored = this.getSqliteStore().get<Partial<QaapAutoHandoffSettings>>(SETTINGS_KEY);
+        return { enabled: stored?.enabled === true, acceptRemoteTasks: stored?.acceptRemoteTasks !== false };
     }
 
     protected resolveDatabasePath(): string {

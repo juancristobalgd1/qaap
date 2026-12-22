@@ -312,20 +312,28 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
 
     getSettings(): QaapAutoHandoffSettings {
         this.enabledCache ??= this.settingsStore.get().enabled;
-        return { enabled: this.enabledCache };
+        return { enabled: this.enabledCache, acceptRemoteTasks: this.settingsStore.get().acceptRemoteTasks };
     }
 
-    /** Persists the opt-in. Turning it off disarms every mirror (the cloud then never takes anything over). */
-    async setSettings(settings: QaapAutoHandoffSettings): Promise<QaapAutoHandoffSettings> {
+    /**
+     * Persists the switches (a switch left out keeps its value). Turning the automatic handoff off disarms every mirror
+     * (the cloud then never takes anything over). "Accept tasks from my other devices" is read by the device poller.
+     */
+    async setSettings(settings: Partial<QaapAutoHandoffSettings>): Promise<QaapAutoHandoffSettings> {
         const saved = this.settingsStore.set(settings);
         this.enabledCache = saved.enabled;
-        this.log(`setting changed: enabled=${saved.enabled}`);
+        this.log(`setting changed: enabled=${saved.enabled} acceptRemoteTasks=${saved.acceptRemoteTasks}`);
         if (!saved.enabled) {
             await Promise.all([...this.armed.values()].map(armed => this.disarm(armed)));
         } else {
             void this.tick();
         }
         return saved;
+    }
+
+    /** Whether this computer takes the tasks the user starts on another device (see {@link QaapAutoHandoffSettings}). */
+    acceptsRemoteTasks(): boolean {
+        return this.settingsStore.get().acceptRemoteTasks !== false;
     }
 
     protected isEnabled(): boolean {

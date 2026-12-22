@@ -63,6 +63,7 @@ import {
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import type { QaapPullRequestWatchRecordOptions } from './qaap-agent-conversation-store-pr-watch';
 import { QaapConversationWorktreeService } from './qaap-conversation-worktree';
+import { QaapGitPreferencesStore } from './qaap-git-preferences-store';
 import { QaapTaskPullRequestService } from './qaap-task-pull-request-service';
 import { QaapWebPushService } from './qaap-web-push-service';
 
@@ -221,6 +222,10 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
     @inject(QaapConversationWorktreeService) @optional()
     protected readonly worktrees: QaapConversationWorktreeService | undefined;
 
+    /** The user's autofix default for conversations without an explicit choice. */
+    @inject(QaapGitPreferencesStore) @optional()
+    protected readonly gitPreferences: QaapGitPreferencesStore | undefined;
+
     protected github: QaapPullRequestWatchGithub = DEFAULT_GITHUB;
     protected sweepTimer: ReturnType<typeof setInterval> | undefined;
     /** Conversations currently being polled — prevents overlapping sweeps on the same thread. */
@@ -324,7 +329,7 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
         }
         const watch = conv.pullRequestWatch;
         const samePullRequest = !!watch && watch.number === pr.number && sameRepository(watch, pr);
-        if (!isConversationPullRequestAutofixEnabled(conv)) {
+        if (!isConversationPullRequestAutofixEnabled(conv, this.gitPreferences?.get(conv.ownerLogin).autofixByDefault)) {
             if (watch?.mode === 'autofix' && watch.state === 'watching') {
                 this.store.recordPullRequestWatch(conv.id, { ...watch, state: 'stopped', stopReason: 'autofix-off', pendingEvents: undefined }, {
                     traceNote: nls.localize('qaap/prAutofix/noticeOff', 'Autofix is off for pull request #{0}.', String(watch.number)),

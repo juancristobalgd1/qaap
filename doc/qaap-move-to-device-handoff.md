@@ -34,6 +34,28 @@ The desktop is behind NAT, so it pulls:
 4. The desktop acks (`POST …/device-requests/:requestId/ack { ok | error }`); the cloud clears `pendingDevice`. The phone shows "Moved to <device>" and the composer becomes read-only, like any conversation that lives elsewhere.
 5. If the desktop does not ack within 2 minutes, the cloud clears the request, restores the lease and tells the phone it failed. The cancelled turn is not resumed automatically.
 
+## Run in a computer (new task, phase 1)
+
+A new chat on the web / phone can run on one of the user's linked computers, not only in the cloud. The composer's "Run in" sheet lists a **Machine** section: **Cloud** (selected by default) and one row per linked computer (Online, or Offline and disabled). The choice is per project and kept in memory; without a choice the browser's **Run new tasks on** default applies (`QaapRunNewTasksOnDefault`, per browser, unset = Cloud).
+
+Protocol (`qaap-cloud-handoff-transfer-protocol.ts`), all optional so older peers keep working:
+
+- `QaapHandoffSendToDeviceRequest.start?: { message }`: the first message of the new task (at most `QAAP_HANDOFF_START_MESSAGE_MAX_CHARS` = 64,000 characters, the composed outbound text with its context). The send-to-device body (control plane and tenant) is read with a `QAAP_HANDOFF_SEND_TO_DEVICE_MAX_BODY_BYTES` = 512 KiB limit, which covers every character escaped in JSON. A longer message is refused on the phone before anything is created, and by the tenant with `bad_request`.
+- `QaapHandoffDeviceRequest.firstTurn?` and `QaapHandoffPendingDevice.firstTurn?`: the desktop runs the conversation's own first message. An older desktop ignores the flag and just continues.
+- `QaapHandoffPendingDevice.deviceFailure.reason` may be `'declined'`.
+
+Cloud (`qaap-handoff-conversation-service.ts`, `sendToDevice`): `start` is accepted only for a single-member family whose conversation has no messages; anything else is `bad_request`, and so is an empty or over-long message. The message is appended as a normal user message **without starting a turn** (visible at once, carried by the pulled document, kept if the desktop never answers). The request and the pending record carry `firstTurn: true` and `continuation: true`. If anything fails after the append, the message is removed again. The control plane (`qaap-handoff-conversation-endpoint.ts`) forwards `start` to the tenant. All the existing guards stay (browser session only, same site, JSON, owner, device online, rate limit).
+
+Desktop (`qaap-device-handoff-service.ts`, `qaap-cloud-handoff-desktop-client.ts`): `pullFromCloud` takes the last user message off the local copy for a `firstTurn` request and returns it as `firstMessage`. After the family is acknowledged, `startFirstTurn` posts it once with `postUserMessage`. The turn uses the conversation's stored agent, model, effort, approval policy and tool approval rules, which the cloud copy already holds from the phone's choices, so nothing becomes more permissive. A failed start puts the message back on the conversation, and the conversation shows the normal error from the turn. The poller (`qaap-device-request-poller.ts`) keeps `firstTurn` as a boolean.
+
+**Accept tasks from my other devices** (desktop switch, default on) is stored in the same SQLite store as the automatic handoff switch (`QaapAutoCloudHandoffSettingsStore`, key `acceptRemoteTasks`) and set through `PUT …/auto-settings { acceptRemoteTasks }`. A failed read of the stored switches fails closed: remote tasks are refused and automatic handoff stays off, and a write after a failed read throws instead of storing that fallback. When the switch is off, `QaapDeviceHandoffService.handleRequests` acknowledges every request with `{ ok: false, declined: true, error }` before cloning or writing anything. The cloud then restores the conversation with `deviceFailure.reason = 'declined'`, and the phone shows "<device> does not accept remote tasks". A declined first-turn task stays in the cloud with its message, unanswered; the user sends it again.
+
+Web picker (`mobile-projects-sticky-composer-workspace-ui.ts`): the Machine section shows when `QaapCloudHandoffService.areDevicesAvailable()` and the list is not empty. The sheet calls `refreshDevices` when it opens and repaints when the list changes. A chosen computer that is offline or gone reads as Cloud on the pill, and at submit the phone shows a snackbar and keeps the draft (`takeComposerWorkspaceDeviceForSubmit` returns `'lost'`); it never runs somewhere else silently. Submit with a computer (`runOnDeviceId`): the conversation is created without a message, with `isolation: 'worktree'`, then `startOnDevice` posts `start`. A failure deletes the empty conversation, keeps the draft and shows the cloud's reason. Attachments and "Until done" are refused with a clear message.
+
+Presence recovery: `refreshDevices` treats only `404` and `501` as "not available here" (the handoff is off) and stops polling. A network error, a `5xx`, a `401` or a bad answer keeps the last list and availability, so the 20 s poll asks again. (Before, any non-OK answer set availability to `false` for good.)
+
+Settings → **Remote** (the section keeps the id `cloud-devices`; keywords: cloud, devices, handoff, remote, computer, phone, stored as the section's `query`; the settings search does not index custom sections yet). Desktop: the link card, the automatic handoff switch, the new "Accept tasks from my other devices" switch, and an "SSH servers" link row that opens Settings → Servers when that section is available. Web: linked computers with Online/Offline and Unlink, the "Run new tasks on" select, and link steps when none is linked (open Qaaq on the computer, Settings → Remote, Link).
+
 ## Task families
 
 - A family is the root conversation plus every conversation whose `parentConversationId` chain leads to it. Side chats (`sideChatParent…`) are not members.
@@ -44,8 +66,8 @@ The desktop is behind NAT, so it pulls:
 
 ## UI
 
-- Web/phone: the "Move to <device>" pill in the composer rail; in Settings → **Cloud & devices**, the list of linked devices with online/offline state and Unlink.
-- Desktop: Settings → **Cloud & devices** (link, automatic handoff toggle, this device's name); a discreet toast "Moved here from the cloud" when a conversation arrives.
+- Web/phone: the "Move to <device>" pill in the composer rail; in Settings → **Remote**, the list of linked devices with online/offline state and Unlink.
+- Desktop: Settings → **Remote** (link, automatic handoff toggle, accept-remote-tasks toggle, SSH servers link); a discreet toast "Moved here from the cloud" when a conversation arrives.
 
 ## Implementation notes
 
@@ -83,5 +105,14 @@ What the code does where the design above left room, in the order of the stages.
 **UI**
 
 - Web/phone: the "Move to <device>" chip appears in the composer's action row only when a linked desktop is online and the conversation runs in the cloud (born there, or moved earlier); with several online desktops the chip names the one seen last and its click lists them all. While a request waits the chip reads "Moving to <device>…" and the composer is read-only.
-- Settings → Cloud & devices exists on the web when the cloud answers the device list; it lists the linked computers with Online/Offline and Unlink. On the desktop it is the link card as before.
-- Toasts: "Moved to <device>" and "your computer did not take this task" on the phone, "Moved here from the cloud" on the desktop.
+- Settings → Remote exists on the web when the cloud answers the device list (even with zero computers); it lists the linked computers with Online/Offline and Unlink. On the desktop it is the link card as before, plus the switches described above.
+- Toasts: "Moved to <device>" and "your computer did not take this task" on the phone, "<device> does not accept remote tasks" for a declined request, "Moved here from the cloud" on the desktop.
+
+## Live remote control after the move (not built yet)
+
+Phase 1 starts a task on a computer and then the phone only watches the conversation's state (`pendingDevice`, `movedToDevice`) and the rest of the conversation after the desktop has taken it. Still missing:
+
+- **Phone sees the live transcript** of a task running on a computer: the desktop's turn output is not pushed to the cloud copy while it runs (the cloud copy is written at the hand-off and when it comes back).
+- **Follow-up messages from the phone** to a task running on a computer: the composer is read-only while the lease is elsewhere.
+- **Stop** from the phone: no request reaches the desktop; the stop is only possible from the desktop.
+- Where each would hook in: transcript push from the desktop's agent stream (`qaap-agent-conversation-store-render2.ts`, `applyAgUiTranscriptEvent`) into a mirror on the cloud (`qaap-handoff-conversation-service.ts`, the mirror route); follow-ups through the send-to-device mailbox (`qaap-handoff-device-broker.ts`, a new request kind) and the desktop poller (`qaap-device-request-poller.ts`, `handleRequests`); stop through the same mailbox and `store.cancel` on the desktop (`qaap-device-handoff-service.ts`).

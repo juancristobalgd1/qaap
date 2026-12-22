@@ -262,6 +262,7 @@ export class QaapWorkHubChatViewWidget extends ChatViewWidget {
                 elementInspectorService: this.elementInspectorService,
                 clipboardService: this.clipboardService,
                 preferenceService: this.preferences,
+                appearanceModeService: this.appearanceModeService,
                 mcpFrontendService: this.mcpFrontendService,
                 languageModelRegistry: this.workHubLanguageModelRegistry ?? this.languageModelRegistry,
                 commitMessageAi: this.commitMessageAi,
@@ -411,7 +412,7 @@ export class QaapWorkHubChatViewWidget extends ChatViewWidget {
                 this.mcpFrontendService,
                 this.cloudLinkService,
                 () => this.projectsService.loadProjects(),
-                this.cloudHandoff ? { get: () => this.cloudHandoff!.getAutoSettings(), set: enabled => this.cloudHandoff!.setAutoSettings(enabled) } : undefined,
+                this.cloudHandoff ? { get: () => this.cloudHandoff!.getAutoSettings(), set: enabled => this.cloudHandoff!.setAutoSettings(enabled), setAcceptRemoteTasks: accept => this.cloudHandoff!.setAcceptRemoteTasks(accept) } : undefined,
                 (): MobileWorkHubProjectsSource | undefined => this.workHubPanel
                     ? new MobileWorkHubPanelProjectsSource(() => this.workHubPanel, environment.electron.is())
                     : undefined,

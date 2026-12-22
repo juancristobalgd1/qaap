@@ -122,7 +122,8 @@ export interface MobileWorkHubSessionsSidebarDelegate {
 export interface MobileWorkHubSettingsSidebarSection {
     readonly id: string;
     readonly label: string;
-    readonly icon: string;
+    /** A codicon name, or a factory for an inline SVG icon (Lucide / MCP mark). */
+    readonly icon: string | (() => SVGSVGElement);
     /** Heading of the nav group this section opens; sections without one continue the previous group. */
     readonly group?: string;
 }
@@ -1039,7 +1040,14 @@ export class MobileWorkHubSessionsSidebar {
             item.dataset.qaapSettingsSection = section.id;
             item.title = section.label;
             item.setAttribute('aria-label', section.label);
-            item.innerHTML = `<span class="codicon codicon-${section.icon}" aria-hidden="true"></span><span>${section.label}</span>`;
+            const navIcon: Element = typeof section.icon === 'string' ? document.createElement('span') : section.icon();
+            if (typeof section.icon === 'string') {
+                navIcon.classList.add('codicon', `codicon-${section.icon}`);
+            }
+            navIcon.setAttribute('aria-hidden', 'true');
+            const navLabel = document.createElement('span');
+            navLabel.textContent = section.label;
+            item.append(navIcon, navLabel);
             const selected = section.id === options.activeSectionId();
             item.classList.toggle('theia-mod-selected', selected);
             item.setAttribute('aria-current', selected ? 'page' : 'false');

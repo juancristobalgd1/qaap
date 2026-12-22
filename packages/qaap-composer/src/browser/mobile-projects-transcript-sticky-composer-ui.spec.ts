@@ -146,6 +146,7 @@ describe('mobile-projects-transcript-sticky-composer-ui queue send now', () => {
             messageService: { error: () => { } },
             stickyComposerWorkspaceUi: {
                 resolveComposerWorkspaceDestination: () => options.destination ?? 'local',
+                takeComposerWorkspaceDeviceForSubmit: () => undefined,
             },
             submitTranscriptViaBackendConversation: async (
                 _project: MobileProjectEntry,
@@ -439,7 +440,7 @@ describe('mobile-projects-transcript-sticky-composer-ui queue send now', () => {
         seam.isTranscriptStickyComposerAgentWorking = () => false;
         seam.resolveComposerTranscriptChatHost = () => undefined;
         seam.workHub = { renderIdleSubmitOptimistic: () => undefined };
-        seam.host.stickyComposerWorkspaceUi = { resolveComposerWorkspaceDestination: () => 'local' };
+        seam.host.stickyComposerWorkspaceUi = { resolveComposerWorkspaceDestination: () => 'local', takeComposerWorkspaceDeviceForSubmit: () => undefined };
         seam.host.stickyComposerRenderUi = { renderStickyComposer: () => undefined };
         seam.remountTranscriptStickyComposer = () => undefined;
 
@@ -496,7 +497,7 @@ describe('mobile-projects-transcript-sticky-composer-ui queue send now', () => {
         seam.isTranscriptStickyComposerAgentWorking = () => false;
         seam.resolveComposerTranscriptChatHost = () => undefined;
         seam.workHub = { renderIdleSubmitOptimistic: () => undefined };
-        seam.host.stickyComposerWorkspaceUi = { resolveComposerWorkspaceDestination: () => 'local' };
+        seam.host.stickyComposerWorkspaceUi = { resolveComposerWorkspaceDestination: () => 'local', takeComposerWorkspaceDeviceForSubmit: () => undefined };
         seam.host.stickyComposerRenderUi = { renderStickyComposer: () => undefined };
         seam.remountTranscriptStickyComposer = () => undefined;
 
@@ -515,6 +516,56 @@ describe('mobile-projects-transcript-sticky-composer-ui queue send now', () => {
         expect(sent[0].agentModelAgentId).to.equal('pi');
         (sent[0].openModelPicker as () => void)();
         expect(opened).to.have.length(1);
+    });
+
+    it('sends a new task to the chosen computer as a worktree task when that computer is still online', async () => {
+        const submitted: Record<string, unknown>[] = [];
+        const host = {
+            transcriptComposerContext: [],
+            transcriptComposerDraft: 'start the task',
+            transcriptComposerDraftPersistTimer: undefined,
+            transcriptComposerModeId: undefined,
+            transcriptComposerApprovalPolicyId: undefined,
+            transcriptComposerAgentModel: undefined,
+            transcriptComposerHost: undefined,
+            transcriptComposerSendRefresh: undefined,
+            resolveAttachmentPreview: undefined,
+            messageService: { warn: () => undefined, error: () => undefined },
+            projectsService: { getProjectCwd: () => undefined },
+            transcriptComposerUi: { resolveTranscriptComposerAgentModel: () => undefined },
+            submitBackgroundAgentTask: async (_project: MobileProjectEntry, _draft: string, opts: Record<string, unknown>) => {
+                submitted.push(opts);
+                return undefined;
+            },
+        };
+        const ui = Object.create(
+            composerModule.MobileProjectsTranscriptStickyComposerUi.prototype,
+        ) as MobileProjectsTranscriptStickyComposerUi;
+        const seam = ui as unknown as Record<string, any>;
+        seam.host = host;
+        seam.isTranscriptStickyComposerAgentWorking = () => false;
+        seam.resolveComposerTranscriptChatHost = () => undefined;
+        seam.workHub = { renderIdleSubmitOptimistic: () => undefined };
+        seam.host.stickyComposerWorkspaceUi = {
+            resolveComposerWorkspaceDestination: () => 'local',
+            takeComposerWorkspaceDeviceForSubmit: () => 'device-aaaa-1111',
+        };
+        seam.host.stickyComposerRenderUi = { renderStickyComposer: () => undefined };
+        seam.remountTranscriptStickyComposer = () => undefined;
+
+        await liveStatusModule.submitTranscriptComposerDraftExtracted(
+            seam as unknown as MobileProjectsTranscriptStickyComposerUiContext,
+            'start the task',
+            project,
+            { ...summary, id: QAAP_AGENTS_HUB_IDLE_CONVERSATION_ID, status: 'idle' },
+            document.createElement('div'),
+            { resolvedPinnedId: 'qaiq', showApprovalPolicy: false, isLegacyTheiaChat: false },
+        );
+
+        expect(submitted).to.have.length(1);
+        expect(submitted[0].runOnDeviceId).to.equal('device-aaaa-1111');
+        // A task for a chosen computer always runs in its own worktree, whatever the destination says.
+        expect(submitted[0].isolation).to.equal('worktree');
     });
 
     interface BusySubmitOverrides {

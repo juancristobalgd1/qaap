@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { inject, injectable } from '@theia/core/shared/inversify';
+import { inject, injectable, optional } from '@theia/core/shared/inversify';
 import { BackendApplicationContribution } from '@theia/core/lib/node';
 import { ChildProcess, execFile } from 'child_process';
 import { promisify } from 'util';
@@ -13,6 +13,9 @@ import { isQaapHostedEnvironment } from '@theia/qaap-adapters/lib/common/qaap-ho
 import { resolveQaapConversationWorktreeRoots } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
 import { QaapAgentTaskRunner } from './qaap-agent-task-runner';
 import { QaapTenantSpawnService } from './qaap-tenant-spawn-service';
+import { QaapGitPreferencesStore } from './qaap-git-preferences-store';
+import { effectiveQaapWorktreeMaxAgeMs, resolveQaapWorktreeGcDays, worktreeRetentionBySegment } from './qaap-git-preferences-policy';
+import type { QaapGitWorktreeRetentionDays } from '@theia/qaap-shared-core/lib/common/qaap-git-preferences';
 
 const execFileAsync = promisify(execFile);
 
@@ -46,6 +49,10 @@ export class QaapWorktreeGcContribution implements BackendApplicationContributio
     @inject(QaapTenantSpawnService)
     protected readonly tenantSpawn: QaapTenantSpawnService;
 
+    /** Users' worktree retention choices; they can only keep worktrees longer than `QAAP_WORKTREE_GC_DAYS`. */
+    @inject(QaapGitPreferencesStore) @optional()
+    protected readonly gitPreferences: QaapGitPreferencesStore | undefined;
+
     onStart(): void {
         if (this.maxAgeMs() <= 0) {
             return; // QAAP_WORKTREE_GC_DAYS=0 → disabled
@@ -57,12 +64,7 @@ export class QaapWorktreeGcContribution implements BackendApplicationContributio
     }
 
     protected maxAgeMs(): number {
-        const raw = process.env.QAAP_WORKTREE_GC_DAYS?.trim();
-        const days = raw === undefined || raw === '' ? 7 : Number(raw);
-        if (!Number.isFinite(days) || days <= 0) {
-            return 0;
-        }
-        return days * 24 * 60 * 60 * 1000;
+        return resolveQaapWorktreeGcDays() * 24 * 60 * 60 * 1000;
     }
 
     /** cwds of tasks that are running or queued — never collect under a live agent. */
@@ -82,7 +84,19 @@ export class QaapWorktreeGcContribution implements BackendApplicationContributio
     }
 
     async sweep(): Promise<void> {
-        const maxAge = this.maxAgeMs();
+        // The env is the master switch: off means nothing is collected, whatever a user chose.
+        const envDays = resolveQaapWorktreeGcDays();
+        if (envDays <= 0) {
+            return;
+        }
+        // Retention per worktree owner. If the preferences cannot be read, this sweep deletes nothing.
+        let retention: Map<string, QaapGitWorktreeRetentionDays>;
+        try {
+            retention = worktreeRetentionBySegment(this.gitPreferences?.worktreeRetentionEntries() ?? []);
+        } catch (error) {
+            console.warn(`[qaap-worktree-gc] skipped this sweep: the Git preferences could not be read (${error instanceof Error ? error.message : String(error)})`);
+            return;
+        }
         const now = Date.now();
         let removed = 0;
         let skippedDirty = 0;
@@ -95,6 +109,10 @@ export class QaapWorktreeGcContribution implements BackendApplicationContributio
             }
             for (const tenant of tenants) {
                 const tenantDir = path.join(root, tenant);
+                const maxAge = effectiveQaapWorktreeMaxAgeMs(envDays, retention.get(tenant));
+                if (maxAge === Number.POSITIVE_INFINITY) {
+                    continue; // this owner chose to keep worktrees forever
+                }
                 let slugs: string[] = [];
                 try {
                     slugs = (await fsp.stat(tenantDir)).isDirectory() ? await fsp.readdir(tenantDir) : [];

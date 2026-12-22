@@ -65,12 +65,16 @@ export function resolvePullRequestAutofixSettleMs(env: NodeJS.ProcessEnv = proce
     return Number.isInteger(parsed) && parsed >= 0 ? parsed : 120_000;
 }
 
-/** The per-conversation switch: on unless the user turned it (or "Create PR when done") off. */
+/**
+ * The per-conversation switch: on unless the user turned it (or "Create PR when done") off. A conversation without an
+ * explicit choice follows `autofixByDefault` (the user's Git preference), and is on when that is unset too.
+ */
 export function isConversationPullRequestAutofixEnabled(conv: {
     readonly taskPullRequestEnabled?: boolean;
     readonly taskPullRequestAutofix?: boolean;
-}): boolean {
-    return conv.taskPullRequestEnabled !== false && conv.taskPullRequestAutofix !== false;
+}, autofixByDefault?: boolean): boolean {
+    const explicit = conv.taskPullRequestAutofix ?? autofixByDefault;
+    return conv.taskPullRequestEnabled !== false && explicit !== false;
 }
 
 function sameLogin(a: string | undefined, b: string | undefined): boolean {

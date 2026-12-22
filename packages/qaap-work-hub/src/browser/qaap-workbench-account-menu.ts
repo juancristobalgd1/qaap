@@ -6,10 +6,10 @@
 import { CommandRegistry, nls } from '@theia/core/lib/common';
 import type { MobileViewToggleId } from '@theia/qaap-shared-core/lib/common/qaap-mobile-work-surface-preference';
 import { CommonCommands } from '@theia/core/lib/browser/common-commands';
-import type { WorkHubCatalogAction, WorkHubCatalogItem, WorkHubCatalogSection } from '@theia/qaap-shared-core/lib/common/mobile-work-hub-catalog';
-import { bindCatalogCardTapFeedback } from './qaap-catalog-card-tap-feedback';
 import { QAAP_MESSAGE_CIRCLE_ICON_CLASS } from '@theia/qaap-shared-core/lib/common/qaap-scm-changes-icon';
 import { createSegmentedField, type QaapSegmentedFieldController } from '@theia/qaap-shared-core/lib/browser/qaap-mobile-form-ui';
+import type { QaapAppearanceMode } from '@theia/qaap-shared-core/lib/common/qaap-appearance-mode';
+import { createLucideMonitorIcon, createLucideMoonIcon, createLucideSunIcon } from '@theia/qaap-adapters/lib/browser/qaap-lucide-icons';
 
 export const QAAP_AUTH_SIGN_IN_GITHUB_COMMAND = 'qaap.auth.signInGithub';
 export const QAAP_AUTH_SIGN_OUT_COMMAND = 'qaap.auth.signOut';
@@ -20,14 +20,25 @@ const WORKBENCH_SHOW_COMMANDS = 'workbench.action.showCommands';
 const WORKBENCH_OPEN_EXTENSIONS = 'workbench.view.extensions';
 const WORKBENCH_OPEN_KEYBINDINGS = 'workbench.action.openGlobalKeybindings';
 
+/**
+ * Light / Dark / System control for the menu. Structural (not the DI service) so this file stays free of DI;
+ * `QaapAppearanceModeService` satisfies it.
+ */
+export interface QaapAccountMenuAppearanceOptions {
+    getMode(): QaapAppearanceMode;
+    setMode(mode: QaapAppearanceMode): void;
+}
+
 export interface QaapAccountMenuEntry {
-    kind: 'action' | 'separator';
+    kind: 'action' | 'separator' | 'appearance';
     label?: string;
     commandId?: string;
     iconClass?: string;
     args?: unknown[];
     activeMark?: boolean;
     run?: () => void | Promise<void>;
+    /** Only on `kind: 'appearance'`: the theme row rendered in place of an action. */
+    appearance?: QaapAccountMenuAppearanceOptions;
 }
 
 export interface QaapAccountMenuViewToggleOptions {
@@ -67,17 +78,12 @@ export function createQaapViewModeSwitch(
     return field;
 }
 
-export interface QaapAccountMenuGettingStartedOptions {
-    readonly section: WorkHubCatalogSection;
-    readonly onCatalogAction: (action: WorkHubCatalogAction) => void;
-}
-
 export interface QaapAccountMenuOpenOptions {
     /** Prefer opening above the anchor (e.g. sessions sidebar footer). */
     readonly placement?: 'below' | 'above';
     /** Gap in px between menu and anchor (default 4 above, 8 below). */
     readonly anchorGap?: number;
-    /** Invoked when the user picks a menu item or catalog card (before dismiss). */
+    /** Invoked when the user picks a menu item (before dismiss). The theme row does not dismiss the menu. */
     readonly onMenuAction?: () => void;
 }
 
@@ -109,6 +115,8 @@ export interface QaapAccountMenuEntriesOptions {
     readonly openCommandSearch?: () => void | Promise<void>;
     /** Active billing plan id (`starter` / `pro`) for the Billing menu label. */
     readonly currentPlanId?: string;
+    /** Light / Dark / System row after Settings. Omitted when the host has no appearance service. */
+    readonly appearance?: QaapAccountMenuAppearanceOptions;
 }
 
 /** Last known plan from Billing sheet / checkout return — used when menu opens without a fresh fetch. */
@@ -138,6 +146,17 @@ function settingsMenuEntry(): QaapAccountMenuEntry {
     };
 }
 
+function appearanceMenuEntry(options?: QaapAccountMenuEntriesOptions): QaapAccountMenuEntry | undefined {
+    if (!options?.appearance) {
+        return undefined;
+    }
+    return {
+        kind: 'appearance',
+        label: nls.localize('qaap/accountMenu/theme', 'Theme'),
+        appearance: options.appearance,
+    };
+}
+
 function billingMenuEntry(options?: QaapAccountMenuEntriesOptions): QaapAccountMenuEntry | undefined {
     if (!options?.openBilling) {
         return undefined;
@@ -156,6 +175,7 @@ export function buildQaapAccountMenuEntries(
 ): QaapAccountMenuEntry[] {
     const workHub = !!options?.workHub || !!options?.openBilling;
     const billing = billingMenuEntry(options);
+    const appearance = appearanceMenuEntry(options);
     // Extensions / Keybindings open IDE views behind the hub.
     const ideWorkbenchLinks: QaapAccountMenuEntry[] = workHub ? [] : [
         {
@@ -200,6 +220,7 @@ export function buildQaapAccountMenuEntries(
             { kind: 'separator' },
             ...(billing ? [billing] : []),
             ...settings,
+            ...(appearance ? [appearance] : []),
         ];
     }
     return [
@@ -215,6 +236,7 @@ export function buildQaapAccountMenuEntries(
         ...(billing ? [billing] : []),
         ...usage,
         ...settings,
+        ...(appearance ? [appearance] : []),
         ...ideWorkbenchLinks,
         { kind: 'separator' },
         {
@@ -245,21 +267,19 @@ export function toggleQaapAccountMenu(
     anchor: HTMLElement,
     commands: CommandRegistry,
     entries: QaapAccountMenuEntry[],
-    gettingStarted?: QaapAccountMenuGettingStartedOptions,
     openOptions?: QaapAccountMenuOpenOptions,
 ): void {
     if (isQaapAccountMenuOpen(anchor)) {
         dismissQaapAccountMenu();
         return;
     }
-    openQaapAccountMenu(anchor, commands, entries, gettingStarted, openOptions);
+    openQaapAccountMenu(anchor, commands, entries, openOptions);
 }
 
 export function openQaapAccountMenu(
     anchor: HTMLElement,
     commands: CommandRegistry,
     entries: QaapAccountMenuEntry[],
-    gettingStarted?: QaapAccountMenuGettingStartedOptions,
     openOptions?: QaapAccountMenuOpenOptions,
 ): void {
     if (activeAnchor !== anchor) {
@@ -271,17 +291,14 @@ export function openQaapAccountMenu(
     panel.setAttribute('role', 'menu');
     panel.tabIndex = -1;
 
-    if (gettingStarted && gettingStarted.section.items.length > 0) {
-        panel.classList.add('theia-mod-with-getting-started');
-        panel.appendChild(createAccountMenuGettingStartedBlock(
-            gettingStarted.section,
-            gettingStarted.onCatalogAction,
-            openOptions?.onMenuAction,
-        ));
-    }
-
     for (const entry of entries) {
         if (entry.kind === 'separator') {
+            continue;
+        }
+        if (entry.kind === 'appearance') {
+            if (entry.appearance) {
+                panel.appendChild(createAccountMenuAppearanceRow(entry.appearance));
+            }
             continue;
         }
         const commandId = entry.commandId;
@@ -405,91 +422,80 @@ export function openQaapAccountMenu(
     });
 }
 
-function createAccountMenuGettingStartedBlock(
-    section: WorkHubCatalogSection,
-    onCatalogAction: (action: WorkHubCatalogAction) => void,
-    onMenuAction?: () => void,
-): HTMLElement {
-    const block = document.createElement('div');
-    block.className = 'theia-qaap-account-menu-getting-started';
-
-    const head = document.createElement('div');
-    head.className = 'theia-qaap-account-menu-getting-started-head';
-    const title = document.createElement('span');
-    title.className = 'theia-qaap-account-menu-getting-started-title';
-    title.textContent = section.title;
-    head.append(title);
-
-    const list = document.createElement('div');
-    list.className = 'theia-qaap-account-menu-getting-started-cards';
-    for (const item of section.items) {
-        list.appendChild(createAccountMenuCatalogCard(item, onCatalogAction, onMenuAction));
-    }
-
-    block.append(head, list);
-    return block;
+interface QaapAccountMenuAppearanceChoice {
+    readonly id: QaapAppearanceMode;
+    readonly label: string;
+    readonly createIcon: () => SVGSVGElement;
 }
 
-function createAccountMenuCatalogCard(
-    item: WorkHubCatalogItem,
-    onCatalogAction: (action: WorkHubCatalogAction) => void,
-    onMenuAction?: () => void,
-): HTMLElement {
-    const card = document.createElement('button');
-    card.type = 'button';
-    card.className = 'theia-qaap-account-menu-catalog-card';
-    card.setAttribute('role', 'menuitem');
-    if (item.accent) {
-        card.style.setProperty('--qaap-hub-catalog-accent', item.accent);
-    }
+/**
+ * Theme row: Light / Dark / System as a compact radio group. A pick applies at once and keeps the menu open.
+ * Arrow keys move and apply the selection (radio group convention); only the checked option is a tab stop.
+ */
+function createAccountMenuAppearanceRow(appearance: QaapAccountMenuAppearanceOptions): HTMLElement {
+    const row = document.createElement('div');
+    row.className = 'theia-qaap-account-menu-theme';
+    row.setAttribute('role', 'none');
 
-    const icon = document.createElement('span');
-    icon.className = `theia-qaap-account-menu-catalog-card-icon codicon ${item.iconClass}`;
-    icon.setAttribute('aria-hidden', 'true');
+    const label = nls.localize('qaap/accountMenu/theme', 'Theme');
+    const labelSpan = document.createElement('span');
+    labelSpan.className = 'theia-qaap-account-menu-theme-label';
+    labelSpan.textContent = label;
 
-    const body = document.createElement('div');
-    body.className = 'theia-qaap-account-menu-catalog-card-body';
+    const group = document.createElement('div');
+    group.className = 'theia-qaap-account-menu-theme-switch';
+    group.setAttribute('role', 'radiogroup');
+    group.setAttribute('aria-label', label);
 
-    const title = document.createElement('span');
-    title.className = 'theia-qaap-account-menu-catalog-card-title';
-    title.textContent = item.title;
+    const choices: readonly QaapAccountMenuAppearanceChoice[] = [
+        { id: 'system', label: nls.localize('qaap/accountMenu/themeSystem', 'System'), createIcon: createLucideMonitorIcon },
+        { id: 'light', label: nls.localize('qaap/accountMenu/themeLight', 'Light'), createIcon: createLucideSunIcon },
+        { id: 'dark', label: nls.localize('qaap/accountMenu/themeDark', 'Dark'), createIcon: createLucideMoonIcon },
+    ];
 
-    body.append(title);
-    if (item.subtitle) {
-        const subtitle = document.createElement('span');
-        subtitle.className = 'theia-qaap-account-menu-catalog-card-subtitle';
-        subtitle.textContent = item.subtitle;
-        body.append(subtitle);
-    }
+    const select = (index: number, focus: boolean): void => {
+        appearance.setMode(choices[index].id);
+        sync();
+        if (focus) {
+            buttons[index].focus();
+        }
+    };
 
-    if (item.progress !== undefined) {
-        const progressWrap = document.createElement('div');
-        progressWrap.className = 'theia-qaap-account-menu-catalog-card-progress';
-        progressWrap.setAttribute('role', 'progressbar');
-        progressWrap.setAttribute('aria-valuemin', '0');
-        progressWrap.setAttribute('aria-valuemax', '100');
-        const percent = Math.round(Math.max(0, Math.min(1, item.progress)) * 100);
-        progressWrap.setAttribute('aria-valuenow', String(percent));
-        const bar = document.createElement('span');
-        bar.className = 'theia-qaap-account-menu-catalog-card-progress-bar';
-        bar.style.width = `${percent}%`;
-        progressWrap.append(bar);
-        body.append(progressWrap);
-    }
-
-    if (item.meta) {
-        const meta = document.createElement('span');
-        meta.className = 'theia-qaap-account-menu-catalog-card-meta';
-        meta.textContent = item.meta;
-        body.append(meta);
-    }
-
-    card.append(icon, body);
-    bindCatalogCardTapFeedback(card);
-    card.addEventListener('click', () => {
-        onMenuAction?.();
-        dismissQaapAccountMenu();
-        onCatalogAction(item.action);
+    const buttons = choices.map((choice, index) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'theia-qaap-account-menu-theme-option';
+        button.setAttribute('role', 'radio');
+        button.setAttribute('aria-label', choice.label);
+        button.title = choice.label;
+        button.append(choice.createIcon());
+        button.addEventListener('click', () => select(index, false));
+        return button;
     });
-    return card;
+
+    const sync = (): void => {
+        const current = appearance.getMode();
+        choices.forEach((choice, index) => {
+            const checked = choice.id === current;
+            buttons[index].setAttribute('aria-checked', String(checked));
+            buttons[index].tabIndex = checked ? 0 : -1;
+            buttons[index].classList.toggle('theia-mod-selected', checked);
+        });
+    };
+
+    group.addEventListener('keydown', (event: KeyboardEvent) => {
+        const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1
+            : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0;
+        if (step === 0) {
+            return;
+        }
+        event.preventDefault();
+        const from = Math.max(0, buttons.indexOf(event.target as HTMLButtonElement));
+        select((from + step + choices.length) % choices.length, true);
+    });
+
+    group.append(...buttons);
+    row.append(labelSpan, group);
+    sync();
+    return row;
 }

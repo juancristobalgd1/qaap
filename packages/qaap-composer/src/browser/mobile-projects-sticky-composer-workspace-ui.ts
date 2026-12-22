@@ -34,6 +34,7 @@ import type { QaapCloudHandoffService } from '@theia/qaap-shared-core/lib/browse
 import type { MobileProjectsTranscriptComposerUi } from './mobile-projects-transcript-composer-ui';
 import type { MobileProjectsTranscriptStickyComposerUi } from './mobile-projects-transcript-sticky-composer-ui';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
+import { QaapRunNewTasksOnDefault } from '@theia/qaap-shared-core/lib/browser/qaap-run-new-tasks-on-default';
 import {
     closeComposerBranchSheetMenu,
     COMPOSER_BRANCH_SHEET_ROW_SELECTOR,
@@ -79,7 +80,7 @@ syncCloudHandoffNewTaskChip?(): void;
 }
 
 /** Where a new composer task runs: the project's working tree, an isolated git worktree, or Qaaq cloud. */
-export type QaapComposerWorkspaceDestination = 'local' | 'worktree' | 'cloud';
+export type QaapComposerWorkspaceDestination = 'local' | 'worktree' | 'cloud' | 'device';
 
 export type ComposerWorkspaceSheetOpenIntent = 'toggle' | 'switch';
 
@@ -89,6 +90,11 @@ export class MobileProjectsStickyComposerWorkspaceUi {
     private workspacePopoverAlign: StickyComposerPopoverAlign = 'start';
     /** Session-only "Run in" choice per project — resets to the current workspace on reload. */
     private readonly workspaceDestinationByProjectId = new Map<string, QaapComposerWorkspaceDestination>();
+    /**
+     * Session-only "Run in <computer>" choice per project (web): the linked computer a new task is sent to, or `undefined`
+     * for an explicit Cloud. Without a choice the browser's "Run new tasks on" default applies.
+     */
+    private readonly workspaceDeviceIdByProjectId = new Map<string, string | undefined>();
     /** Prevents duplicate delete requests while an optimistic removal is in flight. */
     private readonly deletingComposerWorkspaceBranches = new Set<string>();
     /** Branches removed in this tab session — filtered out of subsequent sheet loads. */
@@ -99,6 +105,9 @@ export class MobileProjectsStickyComposerWorkspaceUi {
     constructor(protected readonly host: MobileProjectsStickyComposerWorkspaceHost) { }
 
     resolveComposerWorkspaceDestination(project: MobileProjectEntry): QaapComposerWorkspaceDestination {
+        if (this.resolveComposerWorkspaceDeviceId(project)) {
+            return 'device';
+        }
         if (this.host.cloudHandoff?.isAvailable() && this.host.cloudHandoff.newTaskTarget(project.id) === 'cloud') {
             return 'cloud';
         }
@@ -106,9 +115,80 @@ export class MobileProjectsStickyComposerWorkspaceUi {
         return stored === 'worktree' ? 'worktree' : 'local';
     }
 
+    /**
+     * On the web, with linked computers listed, a task runs in Qaaq cloud unless a computer or a local place was picked:
+     * "Cloud" is the default there. The submit itself is unchanged (the web is the cloud already).
+     */
+    isWebCloudDefault(project: MobileProjectEntry): boolean {
+        const handoff = this.host.cloudHandoff;
+        return !!handoff && !handoff.isAvailable() && this.hasWebDeviceList()
+            && !this.workspaceDestinationByProjectId.has(project.id) && !this.resolveComposerWorkspaceDeviceId(project);
+    }
+
+    /** Whether the web lists the owner's computers in the "Run in" sheet (the cloud answered and at least one is linked). */
+    protected hasWebDeviceList(): boolean {
+        const handoff = this.host.cloudHandoff;
+        return !!handoff && !handoff.isAvailable() && handoff.areDevicesAvailable() && handoff.listDevices().length > 0;
+    }
+
+    /**
+     * The linked computer the project's next task goes to, while it is still online. An offline or vanished computer reads
+     * as "not chosen" here (the pill shows Cloud); {@link takeComposerWorkspaceDeviceForSubmit} reports that at submit.
+     */
+    resolveComposerWorkspaceDeviceId(project: MobileProjectEntry): string | undefined {
+        const deviceId = this.chosenDeviceId(project);
+        if (!deviceId || !this.hasWebDeviceList()) {
+            return undefined;
+        }
+        return this.host.cloudHandoff?.listDevices().find(device => device.id === deviceId && device.online)?.id;
+    }
+
+    /** The computer the project's task was chosen for (even when offline now): the explicit pick, else the browser default. */
+    protected chosenDeviceId(project: MobileProjectEntry): string | undefined {
+        if (this.workspaceDeviceIdByProjectId.has(project.id)) {
+            return this.workspaceDeviceIdByProjectId.get(project.id);
+        }
+        if (this.workspaceDestinationByProjectId.has(project.id)) {
+            return undefined;
+        }
+        return QaapRunNewTasksOnDefault.read();
+    }
+
+    /** The name of the computer the project's next task goes to, when one is chosen and online. */
+    resolveComposerWorkspaceDeviceName(project: MobileProjectEntry): string | undefined {
+        const deviceId = this.resolveComposerWorkspaceDeviceId(project);
+        return deviceId ? this.host.cloudHandoff?.listDevices().find(device => device.id === deviceId)?.deviceName : undefined;
+    }
+
+    /**
+     * At submit: the computer the task goes to (`undefined` for Cloud or the workspace). A chosen computer that went away
+     * is never replaced silently: `'lost'` is returned, the choice is dropped, and the caller shows why and keeps the draft.
+     */
+    takeComposerWorkspaceDeviceForSubmit(project: MobileProjectEntry): string | 'lost' | undefined {
+        const chosen = this.chosenDeviceId(project);
+        if (!chosen) {
+            return undefined;
+        }
+        const online = this.resolveComposerWorkspaceDeviceId(project);
+        if (online) {
+            return online;
+        }
+        // The task falls back to Cloud from now on (what the pill shows), and the caller says so; a computer that is no
+        // longer linked also stops being the browser's default.
+        this.workspaceDeviceIdByProjectId.set(project.id, undefined);
+        if (!this.host.cloudHandoff?.listDevices().some(device => device.id === chosen)) {
+            QaapRunNewTasksOnDefault.write(undefined);
+        }
+        return 'lost';
+    }
+
     resolveComposerWorkspaceDestinationLabel(project: MobileProjectEntry): string {
+        const deviceName = this.resolveComposerWorkspaceDeviceName(project);
+        if (deviceName) {
+            return deviceName;
+        }
         const destination = this.resolveComposerWorkspaceDestination(project);
-        if (destination === 'cloud') {
+        if (destination === 'cloud' || this.isWebCloudDefault(project)) {
             return nls.localize('qaap/handoff/target/cloud', 'Cloud');
         }
         return destination === 'worktree'
@@ -118,7 +198,10 @@ export class MobileProjectsStickyComposerWorkspaceUi {
 
     resolveComposerWorkspaceDestinationIconClass(project: MobileProjectEntry): string {
         const destination = this.resolveComposerWorkspaceDestination(project);
-        if (destination === 'cloud') {
+        if (destination === 'device') {
+            return 'codicon-device-desktop';
+        }
+        if (destination === 'cloud' || this.isWebCloudDefault(project)) {
             return 'codicon-cloud';
         }
         return destination === 'worktree'
@@ -564,6 +647,8 @@ export class MobileProjectsStickyComposerWorkspaceUi {
             readonly meta?: string;
             readonly title?: string;
             readonly selected: boolean;
+            /** Visible but not choosable (an offline computer). */
+            readonly disabled?: boolean;
             readonly onSelect: () => void;
         }): void => {
             const btn = document.createElement('button');
@@ -571,6 +656,11 @@ export class MobileProjectsStickyComposerWorkspaceUi {
             btn.className = 'theia-mobile-sticky-composer-sheet-option';
             if (option.title) {
                 btn.title = option.title;
+            }
+            if (option.disabled) {
+                btn.disabled = true;
+                btn.setAttribute('aria-disabled', 'true');
+                btn.classList.add('theia-mod-disabled');
             }
             if (option.selected) {
                 btn.classList.add('theia-mod-selected');
@@ -605,7 +695,50 @@ export class MobileProjectsStickyComposerWorkspaceUi {
         };
 
         const handoff = this.host.cloudHandoff;
-        if (handoff?.isAvailable()) {
+        if (handoff && !handoff.isAvailable() && this.hasWebDeviceList()) {
+            // Web: "Cloud" (the default) and the owner's computers, the same Machine section the desktop shows.
+            const heading = document.createElement('div');
+            heading.className = 'theia-mobile-sticky-composer-sheet-section-heading';
+            heading.textContent = nls.localize('qaap/composerWorkspace/machineSection', 'Machine');
+            list.append(heading);
+            const chosenDeviceId = this.resolveComposerWorkspaceDeviceId(project);
+            const webCloud = this.isWebCloudDefault(project);
+            appendDestinationOption({
+                iconClass: 'codicon-cloud',
+                label: nls.localize('qaap/handoff/target/cloud', 'Cloud'),
+                title: nls.localize('qaap/handoff/target/cloudTitle', 'Run the task in Qaaq cloud: it keeps going when this computer sleeps.'),
+                selected: !chosenDeviceId && webCloud,
+                onSelect: () => {
+                    this.workspaceDeviceIdByProjectId.set(project.id, undefined);
+                    this.workspaceDestinationByProjectId.delete(project.id);
+                    this.remountComposerWithWorkspaceBar(project);
+                    this.host.syncCloudHandoffNewTaskChip?.();
+                },
+            });
+            for (const device of handoff.listDevices()) {
+                appendDestinationOption({
+                    iconClass: 'codicon-device-desktop',
+                    label: device.deviceName,
+                    meta: device.online
+                        ? nls.localize('qaap/handoff/device/online', 'Online')
+                        : nls.localize('qaap/handoff/device/offline', 'Offline'),
+                    title: device.online
+                        ? nls.localize('qaap/handoff/device/runOnTitle', 'Run the task on {0}.', device.deviceName)
+                        : nls.localize('qaap/handoff/device/offlineTitle', '{0} is offline. Open Qaaq on that computer to run tasks there.', device.deviceName),
+                    selected: chosenDeviceId === device.id,
+                    disabled: !device.online,
+                    onSelect: () => {
+                        this.workspaceDeviceIdByProjectId.set(project.id, device.id);
+                        this.remountComposerWithWorkspaceBar(project);
+                        this.host.syncCloudHandoffNewTaskChip?.();
+                    },
+                });
+            }
+            const divider = document.createElement('div');
+            divider.className = 'theia-mobile-sticky-composer-sheet-divider';
+            divider.setAttribute('role', 'separator');
+            list.append(divider);
+        } else if (handoff?.isAvailable()) {
             const heading = document.createElement('div');
             heading.className = 'theia-mobile-sticky-composer-sheet-section-heading';
             heading.textContent = nls.localize('qaap/composerWorkspace/machineSection', 'Machine');
@@ -673,8 +806,9 @@ export class MobileProjectsStickyComposerWorkspaceUi {
             appendDestinationOption({
                 iconClass: destination.iconClass,
                 label: destination.label,
-                selected: current === destination.id,
+                selected: current === destination.id && !this.isWebCloudDefault(project),
                 onSelect: () => {
+                    this.workspaceDeviceIdByProjectId.delete(project.id);
                     this.workspaceDestinationByProjectId.set(project.id, destination.id);
                     if (handoff?.isAvailable() && handoff.newTaskTarget(project.id) === 'cloud') {
                         void handoff.chooseNewTaskTarget(project.id, 'local').then(() => {
@@ -690,6 +824,20 @@ export class MobileProjectsStickyComposerWorkspaceUi {
         }
 
         panel.append(list);
+        if (handoff && !handoff.isAvailable()) {
+            // The web asks who is linked when the sheet opens, and repaints the open sheet when the list changes.
+            void handoff.refreshDevices();
+            const subscription = handoff.onDidChange(changed => {
+                if (changed !== undefined) {
+                    return;
+                }
+                if (!panel.isConnected) {
+                    subscription.dispose();
+                    return;
+                }
+                this.openComposerWorkspaceDestinationSheet(project, transcriptOverlay, anchor, 'switch');
+            });
+        }
         this.mountComposerWorkspaceSheetPresentation(panel, {
             transcriptOverlay,
             anchor,

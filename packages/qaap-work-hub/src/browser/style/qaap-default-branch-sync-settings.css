@@ -191,3 +191,157 @@
     outline: 2px solid var(--theia-focusBorder);
     outline-offset: 2px;
 }
+
+/*
+ * Settings → Git: the Sync group keeps the rules above (its own padding is dropped inside the section), the other
+ * groups reuse the Settings row and select classes. Every control is at least 44px tall for touch.
+ */
+
+.qaap-git-settings {
+    display: flex;
+    flex-direction: column;
+    gap: var(--q-space-6, 12px);
+    box-sizing: border-box;
+    padding: var(--q-space-9, 18px) var(--q-space-10, 20px) var(--q-space-4, 8px);
+    min-width: 0;
+}
+
+.qaap-git-settings-title {
+    margin: 0;
+    font-size: var(--q-text-body, 14px);
+    font-weight: 650;
+    color: var(--theia-foreground);
+}
+
+.qaap-git-settings-status,
+.qaap-git-settings-field-error,
+.qaap-git-settings-error {
+    margin: 0;
+    font-size: var(--q-text-meta, 13px);
+    line-height: 1.4;
+    color: var(--theia-errorForeground);
+}
+
+.qaap-git-settings-status[hidden],
+.qaap-git-settings-field-error[hidden] {
+    display: none;
+}
+
+.qaap-git-settings-groups {
+    display: flex;
+    flex-direction: column;
+    gap: var(--q-space-8, 16px);
+    min-width: 0;
+}
+
+.qaap-git-settings-group {
+    display: flex;
+    flex-direction: column;
+    gap: var(--q-space-4, 8px);
+    min-width: 0;
+}
+
+.qaap-git-settings-group[hidden] {
+    display: none;
+}
+
+.qaap-git-settings-group-title {
+    margin: 0;
+    font-size: var(--q-text-meta, 13px);
+    font-weight: 650;
+    color: var(--theia-descriptionForeground);
+}
+
+.qaap-git-settings-body {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--theia-widget-border, var(--theia-panel-border));
+    border-radius: var(--q-radius-card, 14px);
+    overflow: hidden;
+    min-width: 0;
+}
+
+.qaap-git-settings-group .qaap-default-branch-settings {
+    padding: 0;
+}
+
+.qaap-git-settings-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--q-space-4, 8px) var(--q-space-6, 12px);
+    box-sizing: border-box;
+    min-height: 44px;
+    padding: var(--q-space-3, 6px) var(--q-space-7, 14px);
+    min-width: 0;
+}
+
+.qaap-git-settings-row + .qaap-git-settings-row {
+    border-top: 1px solid var(--theia-widget-border, var(--theia-panel-border));
+}
+
+.qaap-git-settings-label {
+    font-size: var(--q-text-meta, 13px);
+    color: var(--theia-foreground);
+}
+
+.qaap-git-settings-select,
+.qaap-git-settings-input {
+    box-sizing: border-box;
+    min-height: 44px;
+    max-width: 100%;
+    min-width: 0;
+    padding: 0 var(--q-space-5, 10px);
+    border: 1px solid var(--theia-input-border, var(--theia-widget-border));
+    border-radius: 8px;
+    background: var(--theia-input-background);
+    color: var(--theia-input-foreground);
+    font: inherit;
+    font-size: var(--q-text-meta, 13px);
+}
+
+.qaap-git-settings-input {
+    flex: 1 1 180px;
+}
+
+.qaap-git-settings-select:focus-visible,
+.qaap-git-settings-input:focus-visible {
+    outline: 2px solid var(--theia-focusBorder);
+    outline-offset: 1px;
+}
+
+.qaap-git-settings-input[aria-invalid="true"] {
+    border-color: var(--theia-inputValidation-errorBorder, var(--theia-errorForeground));
+}
+
+.qaap-git-settings-caption {
+    margin: 0;
+    padding: var(--q-space-4, 8px) var(--q-space-7, 14px) 0;
+    font-size: var(--q-text-meta, 13px);
+    line-height: 1.4;
+    color: var(--theia-descriptionForeground);
+}
+
+.qaap-git-settings-field-error {
+    padding: 0 var(--q-space-7, 14px) var(--q-space-4, 8px);
+}
+
+.qaap-git-settings-skeleton {
+    min-height: 48px;
+}
+
+.qaap-git-settings-error {
+    padding: var(--q-space-5, 10px) var(--q-space-7, 14px);
+}
+
+@media (max-width: 767px) {
+    .qaap-git-settings-row {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .qaap-git-settings-row > .qaap-default-branch-settings-switch {
+        align-self: flex-start;
+    }
+}

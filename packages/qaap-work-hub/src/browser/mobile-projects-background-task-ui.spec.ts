@@ -11,6 +11,7 @@ const disableImportJSDOM = enableJSDOM();
 
 import { expect } from 'chai';
 import { writeStoredAgentModel } from '@theia/qaap-shared-core/lib/common/qaap-agent-model-selection';
+import { QAAP_HANDOFF_START_MESSAGE_MAX_CHARS } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
 import { QaapUserMcpAttachmentStore } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-attachment-store';
 import { MobileProjectsBackgroundTaskUi } from './mobile-projects-background-task-ui';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
@@ -315,6 +316,74 @@ describe('MobileProjectsBackgroundTaskUi', () => {
                 expect(requests.some(request => request.method === 'DELETE' && request.url.includes('conv-1'))).to.equal(true);
                 expect(rollbacks).to.equal(1);
             }
+        });
+    });
+
+    describe('new task on a linked computer ("Run in <computer>", web)', () => {
+        async function createForDevice(options: { readonly startFails?: string; readonly draft?: string; readonly extra?: Record<string, unknown> }): Promise<{
+            result?: unknown; error?: Error; requests: Array<{ url: string; method: string; body?: Record<string, unknown> }>; starts: unknown[]; rollbacks: number;
+        }> {
+            const ui = withAgentSnapshot({ agents: [], agentConfigured: false, qaiqInstalled: false, qaiqModels: [] });
+            const starts: unknown[] = [];
+            let rollbacks = 0;
+            const host = (ui as unknown as { host: Record<string, unknown> }).host;
+            host.cloudHandoff = {
+                startOnDevice: async (conversationId: string, deviceId: string, message: string) => {
+                    starts.push({ conversationId, deviceId, message });
+                    if (options.startFails) {
+                        throw new Error(options.startFails);
+                    }
+                },
+            };
+            host.rollbackTranscriptOptimisticSubmit = () => { rollbacks++; };
+            const requests: Array<{ url: string; method: string; body?: Record<string, unknown> }> = [];
+            const conversation = { id: 'conv-1', cwd: '/repo', status: 'idle', messages: [], createdAt: 1, updatedAt: 1, title: 'fix it', agentId: '@shell' };
+            const originalFetch = globalThis.fetch;
+            globalThis.fetch = (async (input: unknown, init?: { method?: string; body?: unknown }) => {
+                const method = init?.method ?? 'GET';
+                requests.push({ url: String(input), method, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
+                return { ok: true, status: method === 'POST' ? 201 : 200, json: async () => conversation };
+            }) as unknown as typeof globalThis.fetch;
+            try {
+                const result = await ui.createWithDirtyWorkspaceDecision({ id: 'p', name: 'repo' } as MobileProjectEntry, '/repo', options.draft ?? 'fix it',
+                    { selectedAgentId: '@shell', runOnDeviceId: 'device-aaaa-1111', ...options.extra });
+                return { result, requests, starts, rollbacks };
+            } catch (error) {
+                return { error: error as Error, requests, starts, rollbacks };
+            } finally {
+                globalThis.fetch = originalFetch;
+            }
+        }
+
+        it('creates the conversation here without a message, in a worktree, then starts its first message on the computer', async () => {
+            const { result, requests, starts } = await createForDevice({});
+            const create = requests.find(request => request.method === 'POST')!;
+            expect(create.body).to.not.have.property('message');
+            expect(create.body).to.include({ isolation: 'worktree' });
+            expect(starts).to.deep.equal([{ conversationId: 'conv-1', deviceId: 'device-aaaa-1111', message: 'fix it' }]);
+            expect(requests.some(request => request.method === 'DELETE')).to.equal(false);
+            expect(result).to.not.equal(undefined);
+        });
+
+        it('when the computer refuses, removes the empty conversation, shows the reason and keeps the draft (no result)', async () => {
+            const { result, error, requests, rollbacks } = await createForDevice({ startFails: 'MacBook does not accept remote tasks' });
+            expect(result).to.equal(undefined);
+            expect(error?.message).to.equal('MacBook does not accept remote tasks');
+            expect(requests.some(request => request.method === 'DELETE' && request.url.includes('conv-1'))).to.equal(true);
+            expect(rollbacks).to.equal(0);
+        });
+
+        it('refuses a message longer than the protocol maximum before anything is created', async () => {
+            const { error, requests, starts } = await createForDevice({ draft: 'x'.repeat(QAAP_HANDOFF_START_MESSAGE_MAX_CHARS + 1) });
+            expect(error?.message).to.contain('too long to start on your computer');
+            expect(requests).to.deep.equal([]);
+            expect(starts).to.deep.equal([]);
+        });
+
+        it('refuses "Until done" on a computer, clearly and before anything is created', async () => {
+            const { error, requests } = await createForDevice({ extra: { untilDone: true } });
+            expect(error?.message).to.contain('"Until done" cannot run on another computer');
+            expect(requests).to.deep.equal([]);
         });
     });
 

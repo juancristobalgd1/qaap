@@ -166,6 +166,8 @@ import { QaapSelfRepairDrainer } from './qaap-self-repair-drainer';
 import { QaapDefaultBranchSyncEndpoint } from './qaap-default-branch-sync-endpoint';
 import { QaapDefaultBranchSyncPreferenceStore } from './qaap-default-branch-sync-preference-store';
 import { QaapDefaultBranchSyncService } from './qaap-default-branch-sync-service';
+import { QaapGitPreferencesEndpoint } from './qaap-git-preferences-endpoint';
+import { QaapGitPreferencesStore } from './qaap-git-preferences-store';
 import { QaapWorkHubRoutineEndpoint } from './qaap-work-hub-routine-endpoint';
 import { QaapAgentAutomationsEndpoint } from './qaap-agent-automations-endpoint';
 import { QaapWorkHubRoutineRunner } from './qaap-work-hub-routine-runner';
@@ -675,6 +677,9 @@ export default new ContainerModule((bind, _unbind, isBound, rebind, _unbindAsync
     bind(QaapDefaultBranchSyncService).toSelf().inSingletonScope();
     bind(QaapDefaultBranchSyncEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapDefaultBranchSyncEndpoint);
+    bind(QaapGitPreferencesStore).toSelf().inSingletonScope();
+    bind(QaapGitPreferencesEndpoint).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapGitPreferencesEndpoint);
     bind(QaapWorkHubRoutineEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapWorkHubRoutineEndpoint);
     bind(QaapAgentAutomationsEndpoint).toSelf().inSingletonScope();

@@ -848,6 +848,53 @@ describe('QaapCloudHandoffService', () => {
             });
         });
 
+        it('keeps polling after a transient failure: a 5xx, a network error or a bad answer keep the last list, only 404 and 501 stop it', async () => {
+            const service = await ready(new TestHandoffService({ linked: { login: 'octo', deviceName: 'Mac' } }));
+            // Never answered, then a 500: not available yet, but not refused either, so the poll asks again.
+            await withFetch(() => new Response('{}', { status: 500 }), () => service.refreshDevices().then(() => undefined));
+            expect(service.areDevicesAvailable()).to.equal(false);
+            await withFetch(() => new Response(JSON.stringify({ devices: [mac], max: 5 }), { status: 200 }), () => service.refreshDevices().then(() => undefined));
+            expect(service.areDevicesAvailable()).to.equal(true);
+            expect(service.listDevices().map(device => device.id)).to.deep.equal([mac.id]);
+            // A 500, a network error and a 200 without a list keep what was there.
+            await withFetch(() => new Response('{}', { status: 500 }), () => service.refreshDevices().then(() => undefined));
+            await withFetch(() => { throw new TypeError('Failed to fetch'); }, () => service.refreshDevices().then(() => undefined));
+            await withFetch(() => new Response('{"unexpected":true}', { status: 200 }), () => service.refreshDevices().then(() => undefined));
+            expect(service.areDevicesAvailable()).to.equal(true);
+            expect(service.listDevices().map(device => device.id)).to.deep.equal([mac.id]);
+            // 501 is a definitive "not available here".
+            await withFetch(() => new Response('{}', { status: 501 }), () => service.refreshDevices().then(() => undefined));
+            expect(service.areDevicesAvailable()).to.equal(false);
+            expect(service.listDevices()).to.deep.equal([]);
+        });
+
+        it('starts a new task on a computer: posts its first message with the device, and a refusal throws the cloud reason', async () => {
+            const service = await ready(new TestHandoffService({ linked: { login: 'octo', deviceName: 'Mac' } }));
+            service.desktop = false;
+            service.replies.push(() => ({ ok: true, deviceName: 'MacBook', conversationIds: ['conv-1'] }));
+            await withFetch(() => new Response('{}', { status: 404 }), async () => {
+                await service.startOnDevice('conv-1', 'device-aaaa-1111', 'Build the login page');
+                expect(service.posts[service.posts.length - 1].path).to.equal('/qaap/api/handoff/conversations/conv-1/send-to-device');
+                expect(service.posts[service.posts.length - 1].body).to.deep.equal({ deviceId: 'device-aaaa-1111', start: { message: 'Build the login page' } });
+            });
+            service.replies.push(() => { throw new QaapCloudHandoffRequestError('bad_request', 'Only a new task that has no messages yet can start on your computer.', 400); });
+            let thrown: Error | undefined;
+            try {
+                await service.startOnDevice('conv-1', 'device-aaaa-1111', 'hello');
+            } catch (error) {
+                thrown = error as Error;
+            }
+            expect(thrown?.message).to.contain('Only a new task that has no messages yet');
+        });
+
+        it('says "<computer> does not accept remote tasks" when the computer declined', async () => {
+            const service = await ready(new TestHandoffService({ linked: { login: 'octo', deviceName: 'Mac' } }));
+            service.desktop = false;
+            (service as unknown as { devices: unknown[] }).devices = [mac];
+            service.stateOf({ id: 'c5', handoff: { state: 'cloud', deviceFailure: { at: Date.now(), deviceId: mac.id, reason: 'declined' } } });
+            expect(toast()).to.contain('MacBook does not accept remote tasks');
+        });
+
         it('unlinks a computer from the web and refreshes the list', async () => {
             const service = await ready(new TestHandoffService({ linked: { login: 'octo', deviceName: 'Mac' } }));
             await withFetch((_url, init) => init?.method === 'DELETE' ? new Response(null, { status: 204 }) : new Response(JSON.stringify({ devices: [], max: 5 }), { status: 200 }), async calls => {
