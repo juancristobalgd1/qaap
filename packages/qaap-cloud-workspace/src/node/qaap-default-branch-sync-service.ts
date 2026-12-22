@@ -34,7 +34,7 @@ const REFLOG_MESSAGE = 'qaap: keep default branch up to date';
 
 /** Facts about one repository gathered by {@link QaapDefaultBranchSyncService.inspect}. */
 interface Inspection {
-    readonly status: Omit<QaapDefaultBranchSyncStatus, 'preference' | 'autoSyncAll'>;
+    readonly status: Omit<QaapDefaultBranchSyncStatus, 'preference' | 'autoSyncAll' | 'projectLabel'>;
     readonly mainCwd: string;
     readonly remote?: string;
     readonly entries: readonly QaapWorktreeListEntry[];
@@ -342,6 +342,7 @@ export class QaapDefaultBranchSyncService extends QaapConversationWorktreeServic
     protected withPreference(inspection: Inspection, login: string | undefined): QaapDefaultBranchSyncStatus {
         return {
             ...inspection.status,
+            projectLabel: path.basename(inspection.mainCwd) || inspection.mainCwd,
             preference: this.preferences.get(login, this.preferenceKey(inspection.mainCwd)),
             autoSyncAll: this.preferences.getAutoSyncAll(login),
         };

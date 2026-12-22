@@ -278,8 +278,8 @@ export class QaapDefaultBranchSyncContribution implements FrontendApplicationCon
         if (!result.synced || commits < 1 || this.disposed) {
             return;
         }
-        // The checkout that holds the branch names the project even when `cwd` is a task worktree.
-        const root = (result.checkedOutIn ?? cwd).replace(/\\/g, '/').replace(/\/+$/, '');
+        // The backend names the source project: `cwd` or the checkout of the branch may be a linked worktree.
+        const root = (result.projectLabel ?? cwd).replace(/\\/g, '/').replace(/\/+$/, '');
         const project = root.slice(root.lastIndexOf('/') + 1) || root;
         MobileSnackbar.show(commits === 1
             ? nls.localize('theia/qaap-work-hub/defaultBranchSync/autoSyncedOne', '{0} updated: 1 new commit.', project)

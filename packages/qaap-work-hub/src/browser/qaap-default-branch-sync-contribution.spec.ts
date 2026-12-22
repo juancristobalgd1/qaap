@@ -164,8 +164,8 @@ describe('QaapDefaultBranchSyncContribution', () => {
             expect(await syncWith({ synced: true, syncedCommits: 1 })).to.deep.equal(['repo updated: 1 new commit.']);
         });
 
-        it('names the source project when the current folder is a task worktree', async () => {
-            expect(await syncWith({ synced: true, syncedCommits: 2, checkedOutIn: 'C:\\work\\shop\\' }, '/tmp/worktrees/a1b2'))
+        it('names the source project, not the worktree that is open or that has the branch', async () => {
+            expect(await syncWith({ synced: true, syncedCommits: 2, projectLabel: 'shop', checkedOutIn: '/tmp/linked' }, '/tmp/worktrees/a1b2'))
                 .to.deep.equal(['shop updated: 2 new commits.']);
         });
 

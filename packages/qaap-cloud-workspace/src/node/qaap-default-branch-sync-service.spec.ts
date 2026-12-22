@@ -165,7 +165,7 @@ describe('QaapDefaultBranchSyncService', function (): void {
         expect(status.state).to.equal('behind');
         expect(norm(status.checkedOutIn)).to.equal(norm(linked));
         const result = await buildService().sync(clone, 'u');
-        expect(result).to.include({ state: 'up-to-date', synced: true });
+        expect(result).to.include({ state: 'up-to-date', synced: true, projectLabel: path.basename(clone) });
         expect(git(linked, 'rev-parse', 'HEAD')).to.equal(git(origin, 'rev-parse', 'master'));
         expect(git(clone, 'symbolic-ref', '--short', 'HEAD')).to.equal('feature');
     });
@@ -176,6 +176,7 @@ describe('QaapDefaultBranchSyncService', function (): void {
         pushUpstream(1);
         const status = await buildService().status(linked, 'u');
         expect(status.state).to.equal('behind');
+        expect(status.projectLabel).to.equal(path.basename(clone));
         expect(norm(status.checkedOutIn)).to.equal(norm(clone));
     });
 
