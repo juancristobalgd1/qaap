@@ -397,6 +397,89 @@ export class QaapCloudHandoffService {
     }
 
     /**
+     * Stops the task on its computer and tells the person when that did not work: a snackbar with the reason. An unknown
+     * answer offers "Try again", which sends the same command id (the computer runs a repeated id once). Resolves `true`
+     * only when the computer confirmed the stop.
+     */
+    async stopRemoteAndReport(conversationId: string, commandId: string = newQaapRemoteCommandId()): Promise<boolean> {
+        try {
+            const outcome = await this.stopRemote(conversationId, commandId);
+            if (outcome.outcome === 'refused') {
+                MobileSnackbar.show(this.describeRemoteRefusal(outcome.reason), { kind: 'warning', duration: 6000 });
+                return false;
+            }
+            if (outcome.outcome === 'unconfirmed') {
+                MobileSnackbar.show(nls.localize('qaap/handoff/remote/stopUnconfirmed', 'Your computer has not confirmed the stop yet. Check the transcript.'),
+                    { kind: 'warning', duration: 6000 });
+                return false;
+            }
+            return true;
+        } catch (error) {
+            const retry = error instanceof QaapCloudHandoffRequestError && error.code === QAAP_REMOTE_UNKNOWN_CODE;
+            MobileSnackbar.show(this.describeRemoteFailure(error), {
+                kind: 'warning',
+                duration: 8000,
+                ...(retry ? {
+                    actionLabel: nls.localize('qaap/handoff/retry', 'Try again'),
+                    onAction: () => { void this.stopRemoteAndReport(conversationId, commandId); },
+                } : {}),
+            });
+            return false;
+        }
+    }
+
+    /** What the person reads when the computer refused a remote command (see {@link QaapRemoteRefusalReason}). */
+    describeRemoteRefusal(reason: QaapRemoteRefusalReason): string {
+        switch (reason) {
+            case 'declined':
+                return nls.localize('qaap/handoff/remote/refused/declined', 'Your computer does not accept remote control right now. Turn on "Accept tasks from my other devices" there.');
+            case 'not_here':
+                return nls.localize('qaap/handoff/remote/refused/notHere', 'This task is no longer on your computer.');
+            case 'stale_epoch':
+                return nls.localize('qaap/handoff/remote/refused/staleEpoch', 'This task has moved. Nothing was sent to it.');
+            case 'moving':
+                return nls.localize('qaap/handoff/remote/refused/moving', 'This task is moving. Try again in a moment.');
+            case 'expired':
+                return nls.localize('qaap/handoff/remote/refused/expired', 'Your computer took too long to answer. Nothing was run.');
+            case 'not_controllable':
+                return nls.localize('qaap/handoff/remote/refused/notControllable', 'This task was not started from here, so it cannot be controlled from here yet.');
+            case 'rate_limited':
+                return nls.localize('qaap/handoff/remote/refused/rateLimited', 'Too many requests in a row. Wait a moment, then try again.');
+            case 'failed':
+            default:
+                return nls.localize('qaap/handoff/remote/refused/failed', 'Your computer could not run it. Try again.');
+        }
+    }
+
+    /** What the person reads when a remote command did not reach the computer (the cloud answered with an error). */
+    describeRemoteFailure(error: unknown): string {
+        if (error instanceof QaapCloudHandoffRequestError) {
+            if (error.code === 'remote_message_empty' || error.code === 'remote_message_too_large') {
+                return error.message;
+            }
+            if (error.code === 'device_offline') {
+                return nls.localize('qaap/handoff/remote/error/offline', 'Your computer is offline, so nothing was sent to it.');
+            }
+            if (error.code === 'device_outdated') {
+                return nls.localize('qaap/handoff/remote/error/outdated', 'Update Qaaq on your computer to control this task from here.');
+            }
+            if (error.code === 'stale_epoch') {
+                return nls.localize('qaap/handoff/remote/error/staleEpoch', 'This task has moved. Nothing was sent to it.');
+            }
+            if (error.code === 'not_found') {
+                return nls.localize('qaap/handoff/remote/error/notFound', 'This task is no longer on your computer.');
+            }
+            if (error.code === 'busy') {
+                return nls.localize('qaap/handoff/remote/error/busy', 'Your computer is busy with another request. Try again in a moment.');
+            }
+            if (error.status === 429) {
+                return nls.localize('qaap/handoff/remote/error/rateLimited', 'Too many requests in a row. Wait a moment, then try again.');
+            }
+        }
+        return nls.localize('qaap/handoff/remote/error/other', 'Your computer did not take it. Try again.');
+    }
+
+    /**
      * One `remote-command` request. The control plane holds it until the computer answers; the phone gives up after
      * {@link QAAP_REMOTE_CLIENT_TIMEOUT_MS}. Every answer that is not a verdict of the computer is thrown as
      * {@link QAAP_REMOTE_UNKNOWN_CODE}, so a refusal and an unknown outcome are never confused.
@@ -519,8 +602,11 @@ export class QaapCloudHandoffService {
         this.postRemoteCommand(conversationId, { commandId: newQaapRemoteCommandId(), kind: 'watch' }).catch(() => undefined);
     }
 
+    /**
+     * Ends the watch and its timers. Called on destroy and by the mobile panel when it is disposed; the service stays usable.
+     */
     @preDestroy()
-    protected disposeRemoteControl(): void {
+    disposeRemoteControl(): void {
         this.watchedConversationId = undefined;
         this.stopWatch();
         this.removeWatchListener();

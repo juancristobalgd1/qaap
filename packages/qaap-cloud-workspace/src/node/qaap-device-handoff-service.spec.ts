@@ -242,10 +242,13 @@ describe('Move to a device: the desktop side (pull, families, rollback)', functi
         cloudBorn('child-a', { parentConversationId: 'root', createdAt: 5_000_000 });
         cloudBorn('child-b', { parentConversationId: 'root', createdAt: 6_000_000, status: 'streaming' });
         cloudStore.activeTasks.set('child-b', ['t1']);
-        await device.handleRequests(await request('root', 'child-a'));
+        const requests = await request('root', 'child-a');
+        await device.handleRequests(requests);
         for (const id of ['root', 'child-a', 'child-b']) {
             expect(localStore.get(id), id).to.not.equal(undefined);
             expect(cloudStore.get(id)!.handoff, id).to.include({ state: 'local', epoch: 1 });
+            // Once the whole family is here and confirmed, every member carries the computer's remote-control marker.
+            expect(localStore.get(id)!.remoteControl, id).to.deep.include({ requestId: requests.find(item => item.conversationId === id)?.requestId ?? 'none' });
         }
         expect(localStore.get('child-a')!.parentConversationId).to.equal('root');
         expect(localStore.get('child-b')!.parentConversationId).to.equal('root');
@@ -283,6 +286,7 @@ describe('Move to a device: the desktop side (pull, families, rollback)', functi
         failPullFor = 'child-b';
         await device.handleRequests(requests);
         for (const id of ['root', 'child-a', 'child-b']) {
+            // A rolled-back arrival never keeps a copy here, so it can never carry a marker.
             expect(localStore.get(id), id).to.equal(undefined);
             const handoff = cloudStore.get(id)!.handoff!;
             expect(handoff, id).to.not.have.property('pendingDevice');

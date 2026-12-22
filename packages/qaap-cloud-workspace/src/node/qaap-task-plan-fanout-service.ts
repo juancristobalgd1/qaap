@@ -24,6 +24,7 @@ import type {
 import { canEnforceReadOnlyWorkspace } from '../common/qaap-agent-readonly-workspace';
 import { isQaapAgentDelegationEnabled } from '../common/qaap-agent-delegation-protocol';
 import { resolveQaapHarnessCapabilities } from '@theia/qaap-shared-core/lib/common/qaap-harness-capabilities';
+import { isQaapConversationWritableHere } from './qaap-handoff-conversation-guard';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import type { QaapGoalLoopTurnOutcome, QaapGoalLoopTurnSettlement } from './qaap-agent-conversation-store-constants';
 import type { QaapGitRunResult } from './qaap-agent-conversation-store-git';
@@ -278,6 +279,9 @@ export class QaapTaskPlanFanOutService implements BackendApplicationContribution
             return;
         }
         if (event.type !== 'updated' && event.type !== 'created') {
+            return;
+        }
+        if (!isQaapConversationWritableHere(event.conversation)) {
             return;
         }
         const summary = event.conversation;

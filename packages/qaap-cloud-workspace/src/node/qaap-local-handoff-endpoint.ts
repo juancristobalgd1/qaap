@@ -15,6 +15,7 @@ import { QAAP_LOCAL_AUTO_HANDOFF_SETTINGS_PATH, QAAP_LOCAL_HANDOFF_API_PATH, typ
 import { QaapGithubAuthGuard } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
 import { QaapHandoffError, normalizeQaapHandoffOmitPaths } from '@theia/qaap-shared-core/lib/node/qaap-handoff-snapshot';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
+import { withoutRemoteControl } from './qaap-remote-control-service';
 import { QaapAutoCloudHandoffService } from './qaap-auto-cloud-handoff-service';
 import { QaapCloudHandoffDesktopClient } from './qaap-cloud-handoff-desktop-client';
 
@@ -150,6 +151,11 @@ export class QaapLocalHandoffEndpoint implements BackendApplicationContribution 
         return fetchSite === undefined || fetchSite === 'same-origin';
     }
 
+    /** A manual bring-back or move ends the phone's remote control of the conversation (the automatic handoff keeps it). */
+    protected endRemoteControl(id: string): void {
+        this.store.updateHandoffConversation(id, withoutRemoteControl);
+    }
+
     protected async handle(req: Request, res: Response, route: QaapLocalHandoffRoute): Promise<void> {
         res.setHeader('Cache-Control', 'no-store');
         if (!this.isServed()) {
@@ -183,9 +189,13 @@ export class QaapLocalHandoffEndpoint implements BackendApplicationContribution 
             const omitPaths = normalizeQaapHandoffOmitPaths(Array.isArray(body.omitPaths) ? body.omitPaths : undefined);
             if (route === 'move') {
                 const message = typeof body.start?.message === 'string' ? body.start.message : undefined;
-                res.json(await this.client.moveToCloud(id, { ...(message ? { start: { message } } : {}), ...(omitPaths.length ? { omitPaths } : {}) }));
+                const moved = await this.client.moveToCloud(id, { ...(message ? { start: { message } } : {}), ...(omitPaths.length ? { omitPaths } : {}) });
+                this.endRemoteControl(id);
+                res.json(moved);
             } else if (route === 'bring-back') {
-                res.json(await this.client.bringBack(id, { force: body.force === true }));
+                const returned = await this.client.bringBack(id, { force: body.force === true });
+                this.endRemoteControl(id);
+                res.json(returned);
             } else if (route === 'preview') {
                 res.json(await this.client.preview(id, omitPaths.length ? { omitPaths } : {}));
             } else {

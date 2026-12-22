@@ -39,10 +39,13 @@ import type { MobileProjectsTranscriptLiveUi } from '@theia/qaap-transcript/lib/
 import type { MobileProjectsTranscriptSheetUi } from './mobile-projects-transcript-sheet-ui';
 import type { MobileWorkHubSessionsSidebar } from './mobile-work-hub-sessions-sidebar';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
+import type { QaapCloudHandoffService } from '@theia/qaap-shared-core/lib/browser/qaap-cloud-handoff-service';
 
 /** Panel surface for task card menu actions (rename, fork, pause, cancel, delete, …). */
 export interface MobileProjectsConversationActionsHost {
     messageService: MessageService | undefined;
+    /** Stops a task that runs on a linked computer (`doc/qaap-remote-live-control.md`): the Stop goes to the computer. */
+    cloudHandoff?: QaapCloudHandoffService;
     /** Re-evaluates the composer Send control (blocked while a Stop is unacknowledged). */
     transcriptComposerSendRefresh?: () => void;
     chatService: ChatService | undefined;
@@ -436,6 +439,13 @@ export class MobileProjectsConversationActionsUi {
             // The task is still being created, so there is no conversation id to cancel yet (the
             // placeholder id is never on the server). The submit cancels the created conversation
             // and restores the draft once creation returns.
+            return;
+        }
+
+        const remoteService = this.host.cloudHandoff;
+        if (remoteService?.remoteControlOf({ handoff: summary.handoff })?.mode === 'live') {
+            // The task runs on a linked computer: the Stop goes there, and the computer's answer decides what the phone shows.
+            void remoteService.stopRemoteAndReport(summary.id).then(() => this.host.transcriptComposerSendRefresh?.());
             return;
         }
 

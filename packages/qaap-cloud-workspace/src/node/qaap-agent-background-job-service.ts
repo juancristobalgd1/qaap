@@ -40,6 +40,7 @@ import {
     type QaapAgentBgRunKind,
 } from '../common/qaap-agent-bg-protocol';
 import { isGoalLoopActive } from '../common/qaap-agent-goal-loop';
+import { isQaapConversationWritableHere } from './qaap-handoff-conversation-guard';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { rememberAgentProcessIdentity, signalAgentProcess, type AgentProcessIdentity } from './qaap-agent-process-signal';
 import { childProcessEnv } from './qaap-child-process-env';
@@ -429,6 +430,11 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
         if (event.type === 'deleted') {
             this.cancelPendingResume(event.conversationId);
             this.stopAll(event.conversationId);
+            return;
+        }
+        // A copy whose lease is held by the other side is only displayed here: it never resumes or reports a turn.
+        const eventConversation = event.type === 'updated' || event.type === 'created' ? event.conversation : this.store.get(event.conversationId);
+        if (eventConversation && !isQaapConversationWritableHere(eventConversation)) {
             return;
         }
         // The user wrote while a resume waited: their message is newer intent. The jobs stay visible.

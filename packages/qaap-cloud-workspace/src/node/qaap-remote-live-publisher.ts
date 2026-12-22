@@ -31,7 +31,7 @@ import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { QaapAgentTaskRunner } from './qaap-agent-task-runner';
 import { QaapCloudHandoffTransport, type QaapCloudHandoffTransportResponse } from './qaap-cloud-handoff-transport';
 import { qaapRemoteLiveDocumentOf, redactQaapRemoteLiveText } from './qaap-remote-live-message';
-import { QaapRemoteControlService } from './qaap-remote-control-service';
+import { QaapRemoteControlService, withoutRemoteControl } from './qaap-remote-control-service';
 import { QaapToolGateAskBroker } from './qaap-tool-gate-ask-broker';
 
 /** Waits after a failed push: 5, 10, 20, 40, then 60 seconds. */
@@ -39,6 +39,10 @@ const BACKOFF_MS: readonly number[] = [5_000, 10_000, 20_000, 40_000, 60_000];
 const LIVE_TIMEOUT_MS = 20_000;
 /** A message the cloud asks for is sent again at most this many times in a row. */
 const MAX_RESEND_ROUNDS = 3;
+/** A conversion step runs at most this long before it yields to the event loop (a 5000-message transcript takes longer). */
+const BUILD_SLICE_MS = 10;
+/** The smallest batch a refused push shrinks to; below it, a refused message is skipped instead. */
+const MIN_BATCH_BYTES = 64 * 1024;
 
 /** The state the cloud was last told: what decides whether a change is worth a push while nothing is watched. */
 interface PushedState {
@@ -68,6 +72,10 @@ interface Track {
     timerAt: number;
     inFlight: boolean;
     dirty: boolean;
+    /** Bumped by every change that arrives while a push is in flight: a build that sees it moved on is stale. */
+    changes: number;
+    /** The batch size after a refusal (`bad_request`); undefined until one is refused. */
+    batchBytes?: number;
     failures: number;
     retryAt: number;
     /** Set when the cloud refused this conversation (404 or stale epoch): nothing more until its handoff changes. */
@@ -327,7 +335,7 @@ export class QaapRemoteLivePublisher implements BackendApplicationContribution {
         if (!track) {
             track = {
                 acked: new Map(), resend: new Set(), missingRounds: new Map(), lastPushAt: 0, lastSeq: 0, timerAt: 0,
-                inFlight: false, dirty: false, failures: 0, retryAt: 0,
+                inFlight: false, dirty: false, changes: 0, failures: 0, retryAt: 0,
             };
             this.tracks.set(conversationId, track);
         }
@@ -351,6 +359,7 @@ export class QaapRemoteLivePublisher implements BackendApplicationContribution {
         const track = this.trackOf(conversationId);
         if (track.inFlight) {
             track.dirty = true;
+            track.changes++;
             return;
         }
         const now = Date.now();
@@ -402,19 +411,20 @@ export class QaapRemoteLivePublisher implements BackendApplicationContribution {
             return;
         }
         const state = this.liveStateOf(conv, off);
-        const built = this.build(conv, epoch, track, state);
-        if (built.candidates === 0 && sameState(state, track.pushed) && !track.dirty) {
-            return;
-        }
         track.inFlight = true;
         track.dirty = false;
-        track.lastPushAt = Date.now();
+        const changes = track.changes;
         try {
-            const body = encodeQaapHandoffFrame(built.header, Buffer.alloc(0));
-            const response = await this.transport.send({
-                method: 'POST', path: qaapHandoffDeviceLivePath(conversationId), contentType: QAAP_HANDOFF_FRAMING_CONTENT_TYPE, body, timeoutMs: LIVE_TIMEOUT_MS,
-            });
-            this.answered(conversationId, track, response, built, state, key);
+            // The build yields to the event loop: a change that arrives meanwhile makes it stale, and the dirty flag restarts it.
+            const built = await this.build(conv, epoch, track, state, () => track.changes !== changes);
+            if (built && !(built.candidates === 0 && sameState(state, track.pushed) && !track.dirty)) {
+                track.lastPushAt = Date.now();
+                const body = encodeQaapHandoffFrame(built.header, Buffer.alloc(0));
+                const response = await this.transport.send({
+                    method: 'POST', path: qaapHandoffDeviceLivePath(conversationId), contentType: QAAP_HANDOFF_FRAMING_CONTENT_TYPE, body, timeoutMs: LIVE_TIMEOUT_MS,
+                });
+                this.answered(conversationId, track, response, built, state, key);
+            }
         } catch (error) {
             this.failed(conversationId, track, error instanceof Error ? error.message : String(error));
         } finally {
@@ -431,34 +441,48 @@ export class QaapRemoteLivePublisher implements BackendApplicationContribution {
      * hold. Only the newest {@link QAAP_REMOTE_LIVE_ACKED_MAX} ids are compared, plus those the cloud asked for, so an old message is
      * not sent again after the window forgot it.
      */
-    protected build(conv: QaapAgentConversation, epoch: number, track: Track, state: QaapRemoteLiveState): BuiltPush {
+    /**
+     * The next push, as a pure function of the conversation at the time of the call. It yields to the event loop every
+     * {@link BUILD_SLICE_MS}; it returns `undefined` when `superseded` turns true meanwhile (the caller then restarts from the change).
+     */
+    protected async build(conv: QaapAgentConversation, epoch: number, track: Track, state: QaapRemoteLiveState,
+        superseded: () => boolean): Promise<BuiltPush | undefined> {
         const messages = conv.messages;
         const first = Math.max(0, messages.length - QAAP_REMOTE_LIVE_ORDER_MAX);
+        const slice = { startedAt: Date.now() };
         const order: Array<readonly [string, string]> = [];
         const byIndex: QaapAgentMessage[] = [];
         for (let index = first; index < messages.length; index++) {
+            if (!await this.breathe(slice, superseded)) {
+                return undefined;
+            }
             const message = messages[index];
             order.push([message.id, qaapRemoteLiveDocumentOf(message).revision]);
             byIndex.push(message);
         }
         const windowStart = order.length - QAAP_REMOTE_LIVE_ACKED_MAX;
         const candidates: number[] = [];
-        order.forEach(([id, revision], index) => {
+        for (let index = 0; index < order.length; index++) {
+            const [id, revision] = order[index];
             if (track.acked.get(id) === revision) {
-                return;
+                continue;
             }
             if (index < windowStart && !track.acked.has(id) && !track.resend.has(id)) {
-                return;
+                continue;
             }
             candidates.push(index);
-        });
+        }
         const batch: QaapHandoffMessageDocument[] = [];
         const sent: Array<readonly [string, string]> = [];
+        const batchLimit = track.batchBytes ?? QAAP_REMOTE_LIVE_BATCH_BYTES;
         let bytes = 2;
         for (const index of candidates) {
+            if (!await this.breathe(slice, superseded)) {
+                return undefined;
+            }
             const { document, revision } = qaapRemoteLiveDocumentOf(byIndex[index]);
             const size = Buffer.byteLength(JSON.stringify(document), 'utf8') + 1;
-            if (sent.length > 0 && bytes + size > QAAP_REMOTE_LIVE_BATCH_BYTES) {
+            if (sent.length > 0 && bytes + size > batchLimit) {
                 break;
             }
             batch.push(document);
@@ -474,8 +498,19 @@ export class QaapRemoteLivePublisher implements BackendApplicationContribution {
         };
     }
 
+    /** Yields to the event loop once the current slice has run {@link BUILD_SLICE_MS}; false when the build is superseded. */
+    protected async breathe(slice: { startedAt: number }, superseded: () => boolean): Promise<boolean> {
+        if (Date.now() - slice.startedAt < BUILD_SLICE_MS) {
+            return true;
+        }
+        await new Promise<void>(resolve => setImmediate(resolve));
+        slice.startedAt = Date.now();
+        return !superseded();
+    }
+
     protected answered(conversationId: string, track: Track, response: QaapCloudHandoffTransportResponse, built: BuiltPush, state: QaapRemoteLiveState, key: string): void {
         if (response.status === 200) {
+            track.batchBytes = undefined;
             for (const [id, revision] of built.sent) {
                 track.acked.set(id, revision);
                 track.resend.delete(id);
@@ -517,10 +552,26 @@ export class QaapRemoteLivePublisher implements BackendApplicationContribution {
             // Unlinked: nothing is pushed until the next poll answers.
             this.unlinked = true;
             track.dirty = true;
-            this.log('not linked to the cloud: publishing stops until it is linked again');
+            this.releaseRemoteControl();
+            this.log('not linked to the cloud: publishing stops and the phone loses control until it is linked again');
             return;
         }
         const code = parseJson(response.body).error;
+        if (response.status === 400 && code === 'bad_request') {
+            // The cloud refused this content (too large): the same content is never sent again. The batch shrinks; a single
+            // refused message is marked as sent so the rest goes on without it.
+            if (built.sent.length > 1) {
+                track.batchBytes = Math.max(MIN_BATCH_BYTES, Math.floor((track.batchBytes ?? QAAP_REMOTE_LIVE_BATCH_BYTES) / 2));
+            } else if (built.sent.length === 1) {
+                const [id, revision] = built.sent[0];
+                track.acked.set(id, revision);
+                track.resend.delete(id);
+                track.missingRounds.delete(id);
+                this.log(`skipped a message of ${conversationId} the cloud refused as too large`);
+            }
+            track.dirty = true;
+            return;
+        }
         if (response.status === 404 || code === 'stale_epoch') {
             // The cloud holds this conversation elsewhere (or not at all): nothing more until its handoff changes.
             track.stopKey = key;
@@ -536,6 +587,15 @@ export class QaapRemoteLivePublisher implements BackendApplicationContribution {
         track.retryAt = Date.now() + BACKOFF_MS[Math.min(track.failures - 1, BACKOFF_MS.length - 1)];
         track.dirty = true;
         this.log(`could not publish ${conversationId} (${reason}); trying again`);
+    }
+
+    /** The computer is no longer linked: no conversation stays handed to the phone, so no later command can reach it. */
+    protected releaseRemoteControl(): void {
+        for (const conv of [...this.store.conversations.values()]) {
+            if (conv.remoteControl) {
+                this.store.updateHandoffConversation(conv.id, withoutRemoteControl);
+            }
+        }
     }
 
     /** Stamps the end of a turn on the marker: a restart then knows which conversations still need one push. */

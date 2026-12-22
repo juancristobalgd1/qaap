@@ -13,7 +13,8 @@ import {
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import type { MobileProjectsConversations } from '@theia/qaap-shared-core/lib/browser/mobile-projects-conversations';
 import { resolveTaskPullRequestConsentAction, type TaskPullRequestConsentMenuAction } from './qaap-task-pr-consent-banner';
-import { applyQaapCloudHandoffComposerReadOnly, syncQaapCloudHandoffBanner } from './qaap-cloud-handoff-banner';
+import { applyQaapCloudHandoffComposerReadOnly, syncQaapCloudHandoffBanner, type QaapRemoteStatusView } from './qaap-cloud-handoff-banner';
+import { isQaapTranscriptRemotePending, resolveQaapTranscriptRemoteStatus } from './mobile-projects-transcript-sticky-composer-ui-remote';
 import { isAgentsHubIdleConversationSummary } from '@theia/qaap-shared-core/lib/common/qaap-agents-hub-landing';
 import {
     isQaapCloudHandoffComposerReadOnly,
@@ -353,6 +354,11 @@ export function resolveTranscriptCloudHandoffStateExtracted(ctx: MobileProjectsT
     // with the handoff flag off renders nothing (a returned conversation is local there).
     if (service?.isCloudSide()) {
         service.noteConversation?.({ id: mounted.id, handoff });
+        // A task that moved to a computer is not "back on your computer": its remote view (see
+        // resolveTranscriptRemoteComposerExtracted) decides what the phone shows and whether it may send.
+        if (handoff?.state === 'local' && handoff.movedToDevice) {
+            return { phase: 'local', inFlight: false };
+        }
         return resolveQaapCloudWebHandoffUiState(handoff, service.listDevices?.());
     }
     return undefined;
@@ -440,7 +446,27 @@ export function isTranscriptComposerHandoffLockedExtracted(ctx: MobileProjectsTr
 /** True while the composer must not send (the conversation lives on the other side or is moving). */
 export function isTranscriptComposerHandoffReadOnlyExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext): boolean {
     const state = resolveTranscriptCloudHandoffStateExtracted(ctx);
-    return !!state && isQaapCloudHandoffComposerReadOnly(state);
+    if (state && isQaapCloudHandoffComposerReadOnly(state)) {
+        return true;
+    }
+    // A task on a computer: only a live computer takes follow-ups from here.
+    const remote = resolveTranscriptRemoteComposerExtracted(ctx);
+    return remote.pending || (remote.status !== undefined && remote.status.control.mode !== 'live');
+}
+
+/**
+ * The remote state of the open conversation: the computer's view (`status`), or `pending` while the device list is not in
+ * yet. Both are `undefined`/`false` for an ordinary conversation.
+ */
+export function resolveTranscriptRemoteComposerExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext,
+    latest?: Pick<QaapAgentConversationDTO, 'id' | 'handoff'>,): { readonly status?: QaapRemoteStatusView; readonly pending: boolean } {
+    const mounted = ctx.host.transcriptComposerSummary;
+    if (!mounted || isAgentsHubIdleConversationSummary(mounted)) {
+        return { pending: false };
+    }
+    const service = ctx.host.cloudHandoff;
+    const handoff = resolveTranscriptHandoffLease(ctx, mounted, latest);
+    return { status: resolveQaapTranscriptRemoteStatus(service, handoff), pending: isQaapTranscriptRemotePending(service, handoff) };
 }
 
 /**
@@ -451,6 +477,7 @@ export function syncTranscriptCloudHandoffExtracted(ctx: MobileProjectsTranscrip
     latest?: Pick<QaapAgentConversationDTO, 'id' | 'handoff'>,): void {
     const mounted = ctx.host.transcriptComposerSummary;
     const state = resolveTranscriptCloudHandoffStateExtracted(ctx, latest);
+    const remote = resolveTranscriptRemoteComposerExtracted(ctx, latest);
     const chatHost = ctx.host.transcriptChatHost;
     const service = ctx.host.cloudHandoff;
     const column = ctx.host.transcriptComposerHost?.querySelector<HTMLElement>('.theia-mobile-projects-sticky-composer-column');
@@ -462,6 +489,7 @@ export function syncTranscriptCloudHandoffExtracted(ctx: MobileProjectsTranscrip
             anchor: chatHost,
             conversationId: mounted.id,
             state,
+            remote: remote.status,
             onBringBack: () => { void service?.bringBack(mounted.id); },
             onRetryMove: () => {
                 void service?.moveToCloud({ conversationId: mounted.id, projectKey: mounted.parallelBaseCwd ?? mounted.cwd, cwd: mounted.cwd });
@@ -472,7 +500,7 @@ export function syncTranscriptCloudHandoffExtracted(ctx: MobileProjectsTranscrip
         });
     }
     if (column) {
-        applyQaapCloudHandoffComposerReadOnly(column, state);
+        applyQaapCloudHandoffComposerReadOnly(column, state, remote.status, remote.pending);
     }
     // The "Move to <device>" pill lives in the composer's activity stack, which rebuilds on its own cadence: when the lease
     // this sync saw changes what the pill shows ("Moving to…" → gone), rebuild it now, together with the banner.
@@ -487,7 +515,10 @@ export function syncTranscriptCloudHandoffExtracted(ctx: MobileProjectsTranscrip
     }
     // A conversation that left (or is leaving) this side cannot be stopped from here any more: a Stop still waiting for
     // its acknowledgement would keep the control on "Stopping…" for good, so the block is released.
-    if (mounted && state && isQaapCloudHandoffComposerReadOnly(state) && qaapStopAck.reportServerIdle(mounted.id)) {
+    // A task that moved to a computer is no longer run from the cloud copy either: its Stop goes to the computer now.
+    const lease = mounted ? resolveTranscriptHandoffLease(ctx, mounted, latest) : undefined;
+    const leftCloud = (!!state && isQaapCloudHandoffComposerReadOnly(state)) || (lease?.state === 'local' && !!lease.movedToDevice);
+    if (mounted && leftCloud && qaapStopAck.reportServerIdle(mounted.id)) {
         ctx.host.transcriptComposerSendRefresh?.();
     }
 }

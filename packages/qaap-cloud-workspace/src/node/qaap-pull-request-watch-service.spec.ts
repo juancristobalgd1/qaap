@@ -441,6 +441,23 @@ describe('QaapPullRequestWatchService', () => {
         await new Promise(resolve => setTimeout(resolve, 10));
         expect(h.conversations.get('conv-1')?.pullRequestWatch?.state).to.equal('stopped');
     });
+
+    it('ignores a message event for a conversation whose lease is held by the other side (a live view copy)', async () => {
+        const conv = makeConversation({
+            linkedPullRequest: undefined,
+            handoff: { state: 'cloud', epoch: 2 } as QaapAgentConversation['handoff'],
+            messages: [
+                { id: 'u1', role: 'user', content: 'watch it', createdAt: 10 },
+                { id: 'a-watch', role: 'agent', content: `Watching.\n${QAAP_AGENT_WATCH_PR_MARKER} https://github.com/acme/demo/pull/77`, createdAt: 20 },
+            ],
+        });
+        const h = createHarness(conv);
+        h.onDidChange.fire({ type: 'message', conversationId: 'conv-1', cwd: '/repo', message: conv.messages[1] });
+        await new Promise(resolve => setTimeout(resolve, 10));
+
+        expect(h.conversations.get('conv-1')?.pullRequestWatch).to.equal(undefined);
+    });
+
     it('never passes reviews and comments from people without write access, bots, Qaap itself or the owner\'s chatter', async () => {
         const h = createHarness();
         await h.service.startWatch('conv-1');

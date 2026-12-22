@@ -28,7 +28,7 @@ import { QAAP_HANDOFF_LINK_TOKEN_ROUTES } from '@theia/qaap-shared-core/lib/node
 import { encodeQaapHandoffFrame } from '@theia/qaap-shared-core/lib/node/qaap-handoff-framing';
 import { QaapHandoffConversationEndpoint } from './qaap-handoff-conversation-endpoint';
 import { QaapHandoffDeviceBroker } from './qaap-handoff-device-broker';
-import { QAAP_HANDOFF_DEVICE_RESULTS_PATH, qaapHandoffDeviceLivePath, qaapRemoteAuthorizePath } from '@theia/qaap-adapters/lib/common/qaap-remote-control-protocol';
+import { QAAP_HANDOFF_DEVICE_RESULTS_PATH, QAAP_REMOTE_COMMAND_HOLD_MS, qaapHandoffDeviceLivePath, qaapRemoteAuthorizePath } from '@theia/qaap-adapters/lib/common/qaap-remote-control-protocol';
 
 const SECRET = 's'.repeat(48);
 const SESSION = { accessToken: 'gh-alice', user: { provider: 'github' as const, login: 'alice', name: 'Alice' } };
@@ -682,6 +682,22 @@ describe('QaapHandoffConversationEndpoint (move to a device, control plane)', ()
             expect(await stranger.json()).to.deep.include({ error: 'device_not_found' });
             expect(await offline.json()).to.deep.include({ error: 'device_offline' });
             expect(await outdated.json()).to.deep.include({ error: 'device_outdated' });
+            expect(await broker.take('alice', 'device-aaaa-1111', 0, { remote: true })).to.deep.include({ commands: [] });
+        });
+
+        it('answers 202 unconfirmed when the computer took the command and did not answer in time, and keeps the command', async () => {
+            grant();
+            // The hold is twenty seconds in production: a short one here, through the broker's timer.
+            (broker as unknown as { setTimer(job: () => void, ms: number): unknown }).setTimer = (job, ms) =>
+                setTimeout(job, ms === QAAP_REMOTE_COMMAND_HOLD_MS ? 100 : ms);
+            const sent = command(follow);
+            const polled = await broker.take('alice', 'device-aaaa-1111', 25, { remote: true });
+            expect(polled.commands.map(item => item.id)).to.deep.equal([commandId]);
+            const answer = await sent;
+            expect(answer.status).to.equal(202);
+            expect(await answer.json()).to.deep.equal({ outcome: 'unconfirmed' });
+            // A late answer settles the command at once; it is not delivered a second time.
+            broker.settle('alice', 'device-aaaa-1111', [{ id: commandId, outcome: 'accepted' }]);
             expect(await broker.take('alice', 'device-aaaa-1111', 0, { remote: true })).to.deep.include({ commands: [] });
         });
 

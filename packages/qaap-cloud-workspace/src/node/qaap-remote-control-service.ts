@@ -37,6 +37,15 @@ function refused(id: string, reason: QaapRemoteRefusalReason): QaapRemoteDeviceR
 }
 
 /**
+ * The conversation without the computer's remote-control marker: a manual bring-back, a manual move to the cloud or an
+ * unlink ends the phone's control of it. The automatic sleep handoff keeps the marker (it is a top-level field).
+ */
+export function withoutRemoteControl(conv: QaapAgentConversation): QaapAgentConversation {
+    const { remoteControl: _remoteControl, ...rest } = conv;
+    return rest;
+}
+
+/**
  * The computer's side of the phone's commands (`doc/qaap-remote-live-control` §2.4, §3.3). The control plane is not trusted: every
  * command is checked here against this computer's own switch, marker, lease and epoch before it runs, and a remote message runs with
  * the conversation's own settings (no agent, model, approval or attachment from the phone).

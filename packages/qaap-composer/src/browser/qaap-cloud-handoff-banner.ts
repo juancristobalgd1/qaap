@@ -10,13 +10,56 @@ import {
     isQaapCloudHandoffComposerReadOnly,
     type QaapCloudHandoffUiState,
 } from '@theia/qaap-shared-core/lib/common/qaap-cloud-handoff-ui-model';
+import type { QaapRemoteControlUiState } from '@theia/qaap-shared-core/lib/common/qaap-remote-control-ui-model';
 
 /** Banner at the top of an open conversation's transcript while it lives in (or travels to / from) Qaaq cloud. */
 export const QAAP_CLOUD_HANDOFF_BANNER_CLASS = 'qaap-cloud-handoff-banner';
 /** Set on the sticky composer column while the conversation cannot take turns on this computer. */
 export const QAAP_CLOUD_HANDOFF_READONLY_CLASS = 'qaap-mod-handoff-readonly';
+/** Set on the sticky composer column while a task on a linked computer takes follow-ups from the phone (remote live). */
+export const QAAP_CLOUD_HANDOFF_REMOTE_CLASS = 'qaap-mod-handoff-remote';
+
+/** What the phone shows of a task that runs on a linked computer: the computer's state and whether its turn runs. */
+export interface QaapRemoteStatusView {
+    readonly control: QaapRemoteControlUiState;
+    /** `handoff.live.running`: the turn runs on the computer right now. */
+    readonly running: boolean;
+}
+
+/**
+ * The one-line status of a task on a linked computer (`doc/qaap-remote-live-control.md` §5): the banner text and, when the
+ * composer is locked, its placeholder. Times are shown in the phone's own locale.
+ */
+export function describeQaapRemoteStatus(view: QaapRemoteStatusView): string {
+    const control = view.control;
+    const computer = control.deviceName ?? nls.localize('qaap/handoff/device/yourComputer', 'your computer');
+    if (control.mode === 'live') {
+        if (control.waiting) {
+            return nls.localize('qaap/handoff/remote/waiting', 'Waiting for an answer on {0}. Open Qaaq there.', computer);
+        }
+        return view.running
+            ? nls.localize('qaap/handoff/remote/running', 'Running on {0}', computer)
+            : nls.localize('qaap/handoff/remote/on', 'On {0}', computer);
+    }
+    if (control.mode === 'offline') {
+        return control.lastUpdateAt !== undefined
+            ? nls.localize('qaap/handoff/remote/offlineSince', '{0} is offline. Last update {1}.', computer,
+                new Date(control.lastUpdateAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }))
+            : nls.localize('qaap/handoff/remote/offline', '{0} is offline.', computer);
+    }
+    if (control.mode === 'outdated') {
+        return nls.localize('qaap/handoff/remote/outdated', 'Update Qaaq on {0} to control this task from here.', computer);
+    }
+    if (control.mode === 'off') {
+        return nls.localize('qaap/handoff/remote/off', '{0} does not accept remote control.', computer);
+    }
+    return nls.localize('qaap/handoff/remote/unlinked', 'This computer is no longer linked.');
+}
 /** Composer controls made inert while the conversation lives on the other side (picker, attachments, Send…). */
 export const QAAP_CLOUD_HANDOFF_LOCKED_CONTROLS_SELECTOR = '.theia-mobile-projects-sticky-composer-controls-row, .theia-mobile-projects-sticky-composer-input-actions';
+/** Every control a remote follow-up leaves inert (Send is kept by {@link QAAP_SEND_SELECTOR}). */
+const QAAP_REMOTE_INERT_CONTROLS_SELECTOR = 'button, input, select, [role="button"], [tabindex]';
+const QAAP_SEND_SELECTOR = '.theia-mobile-projects-sticky-composer-send';
 
 export interface QaapCloudHandoffBannerActions {
     readonly onBringBack: () => void;
@@ -36,12 +79,14 @@ export interface QaapCloudHandoffBannerOptions extends QaapCloudHandoffBannerAct
     /** The transcript message host: the banner sits right above it. */
     readonly anchor: HTMLElement;
     readonly conversationId: string;
-    /** `undefined` (handoff unavailable) or `local` (without `returnedToDesktop`): no banner. */
+    /** `undefined` (handoff unavailable) or `local` (without `returnedToDesktop`): no banner, unless `remote` is set. */
     readonly state: QaapCloudHandoffUiState | undefined;
+    /** A task on a linked computer: its status line replaces the cloud banner. */
+    readonly remote?: QaapRemoteStatusView;
 }
 
-function bannerKey(conversationId: string, state: QaapCloudHandoffUiState, hasPhoneAction: boolean, hasDraft: boolean): string {
-    return `${conversationId}|${state.phase}|${state.inFlight ? 1 : 0}|${state.returnedToDesktop ? 1 : 0}|${state.auto?.reason ?? 0}|${state.movingToDevice ? state.movingToDevice.deviceName ?? '?' : 0}|${hasPhoneAction ? 1 : 0}|${hasDraft ? 1 : 0}`;
+function bannerKey(conversationId: string, state: QaapCloudHandoffUiState, hasPhoneAction: boolean, hasDraft: boolean, remoteText: string): string {
+    return `${conversationId}|${state.phase}|${state.inFlight ? 1 : 0}|${state.returnedToDesktop ? 1 : 0}|${state.auto?.reason ?? 0}|${state.movingToDevice ? state.movingToDevice.deviceName ?? '?' : 0}|${hasPhoneAction ? 1 : 0}|${hasDraft ? 1 : 0}|${remoteText}`;
 }
 
 /**
@@ -61,17 +106,18 @@ export function syncQaapCloudHandoffBanner(options: QaapCloudHandoffBannerOption
     }
     const existing = Array.from(parent.children).find((child): child is HTMLElement => child.classList.contains(QAAP_CLOUD_HANDOFF_BANNER_CLASS));
     const state = options.state;
-    if (!state || (state.phase === 'local' && !state.returnedToDesktop)) {
+    if (!state || (state.phase === 'local' && !state.returnedToDesktop && !options.remote)) {
         existing?.remove();
         return undefined;
     }
-    const key = bannerKey(options.conversationId, state, !!options.onContinueOnPhone, !!options.onCopyDraft);
+    const remoteText = options.remote ? describeQaapRemoteStatus(options.remote) : '';
+    const key = bannerKey(options.conversationId, state, !!options.onContinueOnPhone, !!options.onCopyDraft, remoteText);
     if (existing?.dataset.handoffKey === key) {
         return existing;
     }
     const doc = options.anchor.ownerDocument;
     const banner = doc.createElement('div');
-    const phaseClass = state.returnedToDesktop ? 'qaap-mod-returned-desktop' : `qaap-mod-${state.phase}`;
+    const phaseClass = options.remote ? 'qaap-mod-remote' : state.returnedToDesktop ? 'qaap-mod-returned-desktop' : `qaap-mod-${state.phase}`;
     banner.className = `${QAAP_CLOUD_HANDOFF_BANNER_CLASS} ${phaseClass}${state.inFlight ? ' qaap-mod-in-flight' : ''}${state.auto ? ' qaap-mod-auto' : ''}`;
     banner.dataset.handoffKey = key;
     banner.setAttribute('role', 'status');
@@ -118,7 +164,11 @@ export function syncQaapCloudHandoffBanner(options: QaapCloudHandoffBannerOption
         return phoneBtn;
     };
 
-    if (state.returnedToDesktop) {
+    if (options.remote) {
+        // One discreet status line: no actions, the composer says the rest.
+        icon.className = 'codicon codicon-device-desktop';
+        text.textContent = remoteText;
+    } else if (state.returnedToDesktop) {
         icon.className = 'codicon codicon-device-desktop';
         text.textContent = nls.localize(
             'qaap/handoff/banner/returnedToDesktop',
@@ -187,9 +237,16 @@ function describeMovingToDevice(state: QaapCloudHandoffUiState): string {
  * Makes the sticky composer read-only while the conversation lives on the other side or travels:
  * the input is disabled and its placeholder says why; the original placeholder comes back when local.
  */
-export function applyQaapCloudHandoffComposerReadOnly(column: HTMLElement, state: QaapCloudHandoffUiState | undefined): void {
-    const readOnly = !!state && isQaapCloudHandoffComposerReadOnly(state);
-    const reason = !readOnly ? '' : state?.returnedToDesktop ? 'desktop' : state?.movingToDevice ? `moving:${state.movingToDevice.deviceName ?? ''}` : 'cloud';
+export function applyQaapCloudHandoffComposerReadOnly(column: HTMLElement, state: QaapCloudHandoffUiState | undefined,
+    remote?: QaapRemoteStatusView, remotePending = false): void {
+    // A task on a linked computer has three states: live (follow-ups go to the computer), locked (the computer's status is
+    // the placeholder), and pending (the device list has not arrived: locked, never a writable copy of an unknown task).
+    const remoteCase = !!remote || remotePending;
+    const remoteLive = remote?.control.mode === 'live';
+    const readOnly = remoteCase ? !remoteLive : !!state && isQaapCloudHandoffComposerReadOnly(state);
+    const reason = remoteCase
+        ? (remoteLive ? '' : `remote:${remote?.control.mode ?? 'pending'}`)
+        : !readOnly ? '' : state?.returnedToDesktop ? 'desktop' : state?.movingToDevice ? `moving:${state.movingToDevice.deviceName ?? ''}` : 'cloud';
     const input = column.querySelector<HTMLTextAreaElement>('textarea.theia-mobile-projects-sticky-composer-input');
     const send = column.querySelector<HTMLButtonElement>('.theia-mobile-projects-sticky-composer-send');
     // Model picker, attachments, approvals and Send: inert while locked (no clicks, no focus), live again when local.
@@ -202,14 +259,23 @@ export function applyQaapCloudHandoffComposerReadOnly(column: HTMLElement, state
             controls.removeAttribute('aria-disabled');
         }
     }
+    // Remote live: the rows stay live so Send and Stop work, but every control in them except Send is inert, because a
+    // follow-up on a computer takes no model, approval, attachment or queue choice. Inert is set per control, not per row,
+    // since a row that holds Send cannot be made inert as a whole.
+    // Only what this function made inert is released again: another part of the composer may set `inert` on its own.
+    for (const control of Array.from(column.querySelectorAll<HTMLElement>(QAAP_REMOTE_INERT_CONTROLS_SELECTOR))) {
+        if (remoteLive && !control.matches(QAAP_SEND_SELECTOR)) {
+            control.setAttribute('inert', '');
+            control.dataset.qaapRemoteInert = 'true';
+        } else if (control.dataset.qaapRemoteInert === 'true') {
+            control.removeAttribute('inert');
+            delete control.dataset.qaapRemoteInert;
+        }
+    }
     if (readOnly && send) {
         send.disabled = true;
     }
-    const wasReadOnly = column.classList.contains(QAAP_CLOUD_HANDOFF_READONLY_CLASS);
-    const prevReason = column.dataset.qaapHandoffReadonlyReason ?? '';
-    if (readOnly === wasReadOnly && reason === prevReason) {
-        return;
-    }
+    column.classList.toggle(QAAP_CLOUD_HANDOFF_REMOTE_CLASS, remoteLive);
     column.classList.toggle(QAAP_CLOUD_HANDOFF_READONLY_CLASS, readOnly);
     if (reason) {
         column.dataset.qaapHandoffReadonlyReason = reason;
@@ -223,7 +289,9 @@ export function applyQaapCloudHandoffComposerReadOnly(column: HTMLElement, state
         if (input.dataset.qaapHandoffPlaceholder === undefined) {
             input.dataset.qaapHandoffPlaceholder = input.placeholder;
         }
-        input.placeholder = state?.movingToDevice
+        input.placeholder = remoteCase
+            ? (remote ? describeQaapRemoteStatus(remote) : nls.localize('qaap/handoff/remote/checking', 'Checking the computer that runs this task…'))
+            : state?.movingToDevice
             ? describeMovingToDevice(state)
             : state?.returnedToDesktop
             ? nls.localize('qaap/handoff/composerReturnedDesktop',
@@ -235,6 +303,13 @@ export function applyQaapCloudHandoffComposerReadOnly(column: HTMLElement, state
         if (send) {
             send.disabled = true;
         }
+    } else if (remoteLive) {
+        if (input.dataset.qaapHandoffPlaceholder === undefined) {
+            input.dataset.qaapHandoffPlaceholder = input.placeholder;
+        }
+        input.placeholder = nls.localize('qaap/handoff/remote/placeholder', 'Message {0}…', remote?.control.deviceName ?? nls.localize('qaap/handoff/device/yourComputer', 'your computer'));
+        input.setAttribute('aria-label', input.placeholder);
+        input.disabled = false;
     } else {
         input.placeholder = input.dataset.qaapHandoffPlaceholder ?? input.placeholder;
         input.setAttribute('aria-label', input.placeholder);

@@ -58,6 +58,7 @@ import {
     type QaapTaskWaitResponse,
 } from '../common/qaap-agent-delegation-protocol';
 import { sumQaapTurnUsage, type QaapTurnUsage } from '../common/qaap-turn-usage';
+import { isQaapConversationWritableHere } from './qaap-handoff-conversation-guard';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import type { QaapGoalLoopTurnOutcome, QaapGoalLoopTurnSettlement } from './qaap-agent-conversation-store-constants';
 import { QaapAgentBackgroundJobService } from './qaap-agent-background-job-service';
@@ -1436,6 +1437,10 @@ export class QaapAgentDelegationService {
             return;
         }
         if (event.type !== 'created' && event.type !== 'updated') {
+            return;
+        }
+        // Only the side that holds the lease runs follow-ups and retirements; a view copy never does.
+        if (!isQaapConversationWritableHere(event.conversation)) {
             return;
         }
         const summary = event.conversation;

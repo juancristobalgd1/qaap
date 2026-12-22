@@ -84,6 +84,12 @@
   pointer-events: none;
 }
 
+/* A task on a linked computer: Send and Stop stay live; the controls that have no meaning there are dimmed (set inert from TS). */
+.theia-mobile-projects-sticky-composer-column.qaap-mod-handoff-remote [data-qaap-remote-inert="true"] {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
 /* Transcript: "Moved to cloud · …" / "Back on this computer · …" rows and the "ran in the cloud" badge. */
 .qaap-transcript-handoff-notice {
   display: flex;

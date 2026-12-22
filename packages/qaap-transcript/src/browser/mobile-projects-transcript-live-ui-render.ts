@@ -499,7 +499,9 @@ export function bindOpenTranscriptThreadStoreExtracted(ctx: MobileProjectsTransc
                     const handoffChanged = ctx.host.transcriptOpenSummary.handoff?.state !== summary.handoff?.state
                         || ctx.host.transcriptOpenSummary.handoff?.epoch !== summary.handoff?.epoch
                         || JSON.stringify(ctx.host.transcriptOpenSummary.handoff?.pendingDevice) !== JSON.stringify(summary.handoff?.pendingDevice)
-                        || JSON.stringify(ctx.host.transcriptOpenSummary.handoff?.movedToDevice) !== JSON.stringify(summary.handoff?.movedToDevice);
+                        || JSON.stringify(ctx.host.transcriptOpenSummary.handoff?.movedToDevice) !== JSON.stringify(summary.handoff?.movedToDevice)
+                        // A `remote_live` push changes only `live` (its changedFields do not list it): compare it, or the status line stays stale.
+                        || JSON.stringify(ctx.host.transcriptOpenSummary.handoff?.live) !== JSON.stringify(summary.handoff?.live);
                     const liveTurnFieldsChanged = JSON.stringify(ctx.host.transcriptOpenSummary.turnPhase) !== JSON.stringify(summary.turnPhase)
                         || ctx.host.transcriptOpenSummary.discardCheckpointId !== summary.discardCheckpointId
                         || handoffChanged;

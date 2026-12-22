@@ -6,6 +6,7 @@
 import { inject, injectable } from '@theia/core/shared/inversify';
 import { BackendApplicationContribution } from '@theia/core/lib/node';
 import type { QaapAgentConversation, QaapAgentConversationEvent, QaapAgentMessageSegment } from '../common/qaap-agent-conversation';
+import { isQaapConversationWritableHere } from './qaap-handoff-conversation-guard';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { QaapAgentHookService } from './qaap-agent-hook-service';
 
@@ -43,7 +44,8 @@ export class QaapAgentPostToolUseHookBridge implements BackendApplicationContrib
         }
         try {
             const conversation = this.conversations.get(event.conversationId);
-            if (conversation) {
+            // PostToolUse hooks run user commands: only the side that holds the lease fires them.
+            if (conversation && isQaapConversationWritableHere(conversation)) {
                 this.scan(conversation);
             }
         } catch (error) {

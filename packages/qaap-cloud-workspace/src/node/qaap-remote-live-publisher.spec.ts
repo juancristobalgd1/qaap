@@ -51,6 +51,8 @@ interface Fixture {
     readonly requests: QaapCloudHandoffTransportRequest[];
     readonly answers: Scripted[];
     readonly emit: (next: QaapAgentConversation) => void;
+    /** A push whose body is longer is refused with `bad_request`, as a cloud with a smaller limit would do. */
+    readonly limits: { refuseAbove?: number };
     accepting: boolean;
 }
 
@@ -59,7 +61,9 @@ function fixture(): Fixture {
     const emitter = new Emitter<QaapAgentConversationEvent>();
     const requests: QaapCloudHandoffTransportRequest[] = [];
     const answers: Scripted[] = [];
+    const limits: { refuseAbove?: number } = {};
     const fake: Fixture = {
+        limits,
         publisher: new QaapRemoteLivePublisher(),
         conversations,
         requests,
@@ -90,6 +94,9 @@ function fixture(): Fixture {
     const transport = {
         send: async (request: QaapCloudHandoffTransportRequest): Promise<QaapCloudHandoffTransportResponse> => {
             requests.push(request);
+            if (limits.refuseAbove !== undefined && (request.body?.length ?? 0) > limits.refuseAbove) {
+                return { status: 400, body: Buffer.from(JSON.stringify({ ok: false, error: 'bad_request' })) };
+            }
             const next = answers.shift() ?? { status: 200, body: { ok: true, missing: [] } };
             return { status: next.status, body: Buffer.from(JSON.stringify(next.body ?? {})) };
         },
@@ -234,14 +241,45 @@ describe('QaapRemoteLivePublisher (the computer publishes the phone\'s tasks, an
         fake.conversations.set(ID, conversation([message('m1', 'one')]));
         fake.answers.push({ status: 401 });
         fake.publisher.noteCloudAnswer(true, [{ conversationId: ID, epoch: 3, ttlMs: 75_000 }]);
-        fake.publisher.start();
-        await clock.tickAsync(100);
         fake.emit(conversation([message('m1', 'one'), message('m2', 'two')]));
+        fake.publisher.start();
         await clock.tickAsync(20_000);
         expect(fake.requests).to.have.length(1);
+        // The unlink took the computer's marker off: a relink alone does not hand the phone's tasks back to the cloud.
+        expect(fake.conversations.get(ID)?.remoteControl).to.equal(undefined);
         fake.publisher.noteCloudAnswer(true, [{ conversationId: ID, epoch: 3, ttlMs: 75_000 }]);
+        fake.emit(conversation([message('m1', 'one'), message('m2', 'two'), message('m3', 'three')], { remoteControl: undefined }));
+        await clock.tickAsync(5_000);
+        expect(fake.requests).to.have.length(1);
+    });
+
+    it('a 401 on a push takes the marker off every conversation the computer had handed to the phone', async () => {
+        fake.conversations.set(ID, conversation([message('m1', 'one')]));
+        fake.conversations.set('conv-2', conversation([message('x1', 'other')], { id: 'conv-2' }));
+        fake.answers.push({ status: 401 });
+        fake.publisher.noteCloudAnswer(true, [{ conversationId: ID, epoch: 3, ttlMs: 75_000 }]);
+        fake.publisher.start();
         await clock.tickAsync(2_000);
-        expect(fake.requests).to.have.length(2);
+        expect(fake.conversations.get(ID)?.remoteControl).to.equal(undefined);
+        expect(fake.conversations.get('conv-2')?.remoteControl).to.equal(undefined);
+        expect(fake.conversations.get('conv-2')?.messages.map(item => item.id)).to.deep.equal(['x1']);
+    });
+
+    it('a bad_request (too large) is never sent again with the same content: the batch shrinks, then the refused message is skipped', async () => {
+        const big = (id: string): QaapAgentMessage => message(id, 'y'.repeat(300 * 1024));
+        fake.conversations.set(ID, conversation([big('m1'), big('m2'), big('m3')]));
+        fake.limits.refuseAbove = 10_000;
+        fake.publisher.noteCloudAnswer(true, []);
+        fake.publisher.start();
+        await clock.tickAsync(60_000);
+        const bodies = fake.requests.map(request => request.body?.toString('base64') ?? '');
+        for (let index = 1; index < bodies.length; index++) {
+            expect(bodies[index]).to.not.equal(bodies[index - 1]);
+        }
+        // Once the batch is down to one message and refused, that message is skipped and the next one goes on alone; the last
+        // push carries only the state, since nothing is left to send.
+        const ids = fake.requests.map(request => texts(request));
+        expect(ids.slice(-4)).to.deep.equal([['m1'], ['m2'], ['m3'], []]);
     });
 
     it('backs off after a failure: 5 s, then 10 s, and tries again until it succeeds', async () => {
@@ -304,5 +342,33 @@ describe('QaapRemoteLivePublisher (the computer publishes the phone\'s tasks, an
         const sentIds = fake.requests.flatMap(texts);
         expect(sentIds).to.deep.equal(['b1', 'b2', 'b3', 'b4', 'b5', 'b6']);
         expect(texts(fake.requests[0]).length).to.be.lessThan(6);
+    });
+});
+
+describe('QaapRemoteLivePublisher with a long transcript (real clock)', function (): void {
+    this.timeout(20_000);
+
+    it('converts 5000 messages in slices that yield to the event loop, and a change made meanwhile restarts the push in order', async () => {
+        const fake = fixture();
+        const messages = Array.from({ length: 5000 }, (_, index) => message(`m${index}`, `${'x'.repeat(200)} ${index}`));
+        fake.conversations.set(ID, conversation(messages));
+        fake.publisher.noteCloudAnswer(true, []);
+        const yields = sinon.spy(global, 'setImmediate');
+        try {
+            fake.publisher.start();
+            const pushing = (fake.publisher as unknown as { push(conversationId: string): Promise<void> }).push(ID);
+            // A change while the conversion is in progress: the push that is building restarts with it, nothing is sent twice.
+            fake.emit(conversation([...messages, message('late', 'change')]));
+            await pushing;
+            await new Promise(resolve => setTimeout(resolve, 100));
+        } finally {
+            yields.restore();
+            fake.publisher.stop();
+        }
+        expect(yields.called).to.equal(true);
+        expect(fake.requests.length).to.be.at.least(1);
+        const seqs = fake.requests.map(request => header(request).seq);
+        expect(new Set(seqs).size).to.equal(seqs.length);
+        expect(seqs).to.deep.equal([...seqs].sort((a, b) => a - b));
     });
 });

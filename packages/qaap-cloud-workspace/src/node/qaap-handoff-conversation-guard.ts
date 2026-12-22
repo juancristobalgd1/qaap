@@ -24,6 +24,14 @@ export function resolveQaapHandoffSide(env: NodeJS.ProcessEnv = process.env): Qa
     return !isQaapDesktopRuntime(env) && isQaapHostedEnvironment(env) ? 'cloud' : 'local';
 }
 
+/**
+ * True when this backend holds the conversation's lease, so background services may act on it. A copy held by the
+ * other side (a conversation that moved away, or the live view of a task that runs on a computer) is only displayed here.
+ */
+export function isQaapConversationWritableHere(conv: Pick<QaapAgentConversation, 'handoff'>, side: QaapHandoffSide = resolveQaapHandoffSide()): boolean {
+    return isQaapConversationHandoffWritableHere(conv.handoff, side);
+}
+
 /** Error code of a refused turn on a conversation whose handoff lease is held by the other side. */
 export const QAAP_HANDOFF_ELSEWHERE_CODE = 'handoff_elsewhere';
 

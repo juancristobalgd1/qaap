@@ -42,6 +42,7 @@ import {
 } from '@theia/qaap-shared-core/lib/node/qaap-github-api';
 import { QAAP_SKIP_AUTH_USER_LOGIN } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
 import { QaapBackgroundWorkGate } from '@theia/qaap-shared-core/lib/node/qaap-background-work-gate';
+import { isQaapConversationWritableHere } from './qaap-handoff-conversation-guard';
 import { QaapHostedProjectResolver } from '@theia/qaap-shared-core/lib/node/qaap-hosted-project-resolver';
 import type { QaapAgentConversation, QaapAgentConversationEvent, QaapAgentMessage } from '../common/qaap-agent-conversation';
 import { isGoalLoopActive } from '../common/qaap-agent-goal-loop';
@@ -282,7 +283,7 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
         }
         const conversationId = event.type === 'updated' ? event.conversation.id : event.conversationId;
         const conv = this.store.get(conversationId);
-        if (!conv) {
+        if (!conv || !isQaapConversationWritableHere(conv)) {
             return;
         }
         this.syncAutofixArming(conv);

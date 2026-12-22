@@ -19,6 +19,7 @@ import {
 } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
 import { QaapHandoffError, qaapLocalHandoffGit, type QaapHandoffGit } from '@theia/qaap-shared-core/lib/node/qaap-handoff-snapshot';
 import type { QaapAgentConversation } from '../common/qaap-agent-conversation';
+import { isQaapConversationWritableHere } from './qaap-handoff-conversation-guard';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { QaapAutoCloudHandoffSettingsStore } from './qaap-auto-cloud-handoff-settings-store';
 import { QaapCloudHandoffDesktopClient } from './qaap-cloud-handoff-desktop-client';
@@ -276,7 +277,8 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
             return;
         }
         const changes = this.store.onDidChange(event => {
-            if ((event.type === 'created' || event.type === 'updated') && event.conversation.status === 'streaming') {
+            if ((event.type === 'created' || event.type === 'updated') && event.conversation.status === 'streaming'
+                && isQaapConversationWritableHere(event.conversation)) {
                 void this.considerArming(event.conversation.id);
             }
         });

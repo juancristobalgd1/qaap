@@ -473,7 +473,8 @@ export class MobileWorkHubCloudLinkSection implements Disposable {
 
     /** "Accept tasks from my other devices", with what a refusal tells the phone. */
     protected createAcceptRemoteRow(): HTMLElement {
-        const label = nls.localize('qaap/handoff/acceptRemote/toggle', 'Accept tasks from my other devices');
+        const label = nls.localize('qaap/handoff/acceptRemote/toggleText',
+            'Accept tasks from my other devices. They can start tasks here, follow what those tasks print, send them messages and stop them.');
         const row = document.createElement('div');
         row.className = 'theia-mobile-work-hub-settings-row qaap-cloud-link-accept-remote';
         const copy = document.createElement('div');
