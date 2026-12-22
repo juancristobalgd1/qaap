@@ -20,7 +20,7 @@ import {
     type QaapPreviewProcessStatus,
 } from '../common/qaap-preview-supervisor-types';
 import { QaapTenantSpawnService } from './qaap-tenant-spawn-service';
-import { QaapEnvVarInjection } from './env-vars/qaap-env-var-injection';
+import { QAAP_ENV_VARS_UNREADABLE_LOG, QaapEnvVarInjection } from './env-vars/qaap-env-var-injection';
 import { QaapPreviewRestoreStore, resolveQaapPreviewRestoreEnabled } from './qaap-preview-restore-store';
 import { childProcessEnv } from './qaap-child-process-env';
 import { QaapDesktopTaskSandbox } from './qaap-desktop-task-sandbox';
@@ -454,7 +454,10 @@ export class QaapPreviewSupervisor implements BackendApplicationContribution {
             // env, so the port, NODE_ENV, NODE_OPTIONS and BROWSER this supervisor pins below still win.
             const baseEnv = childProcessEnv();
             if (this.userEnvVars) {
-                await this.userEnvVars.applyTo(baseEnv, identity?.ownerLogin, cwd);
+                // A waiting keychain starts the preview without the variables (the same line as an unreadable value).
+                await this.userEnvVars.applyTo(baseEnv, identity?.ownerLogin, cwd).catch(() => {
+                    console.warn(QAAP_ENV_VARS_UNREADABLE_LOG);
+                });
             }
             const env = this.tenantSpawn.resolveProcessEnv(cwd, {
                 ...buildQaapPreviewProcessEnv(baseEnv, port),

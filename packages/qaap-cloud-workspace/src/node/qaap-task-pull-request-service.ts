@@ -63,6 +63,7 @@ import { QaapTaskPullRequestConsentStore } from './qaap-task-pull-request-consen
 import { QaapGitTreeMerger } from './qaap-git-tree-merger';
 import { QaapGitPreferencesStore } from './qaap-git-preferences-store';
 import { qaapGitCommitIdentityArgs, resolveQaapGitCommitIdentity } from './qaap-git-commit-identity';
+import { conversationHeads } from './qaap-tracked-conversation-map';
 import { isQaapGitDraftPullRequest } from '@theia/qaap-shared-core/lib/common/qaap-git-preferences';
 import { describePullRequestAutofixStop, isPullRequestAutofixEnabled } from '../common/qaap-pull-request-autofix';
 
@@ -234,7 +235,7 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
      * sign-in). An owner without a token is left alone: no sync is scheduled and no GitHub request is made.
      */
     async retryNeedsSignIn(): Promise<void> {
-        const waiting = [...this.store.conversations.values()].filter(conv => !conv.archived
+        const waiting = [...conversationHeads(this.store.conversations)].filter(conv => !conv.archived
             && conv.taskPullRequestEnabled !== false && conv.taskPullRequest?.state === 'needs-sign-in');
         const preparedOwners = new Set<string>();
         for (const conv of waiting) {
@@ -376,7 +377,7 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
         return enabled;
     }
 
-    protected ownerLogin(conv: QaapAgentConversation): string {
+    protected ownerLogin(conv: Pick<QaapAgentConversation, 'ownerLogin'>): string {
         return conv.ownerLogin?.trim() || QAAP_SKIP_AUTH_USER_LOGIN;
     }
 

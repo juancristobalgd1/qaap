@@ -59,7 +59,7 @@ import {
     readQaapHarnessSettingsFor,
     resolveQaapHarnessBaseId,
 } from '@theia/qaap-shared-core/lib/common/qaap-harness-launch-settings';
-import { QaapHarnessEnvSecretStore } from './qaap-harness-env-secret-store';
+import { QaapHarnessEnvSecretStore, QaapKeychainWaitingError } from './qaap-harness-env-secret-store';
 import {
     checkQaapHarnessBinaryPath, checkQaapHarnessHomeDir, isQaapHarnessEnvSecretRuntime, isQaapHarnessLaunchOverrideRuntime, isQaapRemoteBackendRuntime
 } from './qaap-harness-launch-overrides';
@@ -730,8 +730,16 @@ export class QaapAgentTaskEndpoint implements BackendApplicationContribution {
         const readPref = this.runner.preferenceReaderForOwner(route.ownerLogin);
         const names = readQaapHarnessSettingsFor(readPref(QAAP_HARNESS_SETTINGS_PREF), route.harnessId).envNames ?? [];
         const variables: { name: string; hasValue: boolean }[] = [];
-        for (const name of names) {
-            variables.push({ name, hasValue: await this.harnessEnvSecrets.has(route.harnessId, name) });
+        try {
+            for (const name of names) {
+                variables.push({ name, hasValue: await this.harnessEnvSecrets.has(route.harnessId, name) });
+            }
+        } catch (error) {
+            if (error instanceof QaapKeychainWaitingError) {
+                res.status(503).json({ error: error.message });
+                return;
+            }
+            throw error;
         }
         res.json({ variables });
     }
@@ -755,7 +763,11 @@ export class QaapAgentTaskEndpoint implements BackendApplicationContribution {
         }
         try {
             await this.harnessEnvSecrets.set(route.harnessId, name, value);
-        } catch {
+        } catch (error) {
+            if (error instanceof QaapKeychainWaitingError) {
+                res.status(503).json({ error: error.message });
+                return;
+            }
             res.status(500).json({ error: 'The harness variable could not be saved.' });
             return;
         }
@@ -775,7 +787,11 @@ export class QaapAgentTaskEndpoint implements BackendApplicationContribution {
             } else {
                 await this.harnessEnvSecrets.deleteAll(route.harnessId);
             }
-        } catch {
+        } catch (error) {
+            if (error instanceof QaapKeychainWaitingError) {
+                res.status(503).json({ error: error.message });
+                return;
+            }
             res.status(500).json({ error: 'The harness variable could not be deleted.' });
             return;
         }

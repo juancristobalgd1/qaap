@@ -19,7 +19,7 @@ import {
     QaapEnvVarUpsertRequest,
     isQaapEnvVarScope,
 } from '@theia/qaap-shared-core/lib/common/qaap-environment-variables-protocol';
-import { QaapHarnessEnvSecretStore } from '../qaap-harness-env-secret-store';
+import { QaapHarnessEnvSecretStore, QaapKeychainWaitingError } from '../qaap-harness-env-secret-store';
 import { isQaapHarnessEnvSecretRuntime, isQaapRemoteBackendRuntime } from '../qaap-harness-launch-overrides';
 import { isQaapHostedOrTenantBackendRuntime } from '../qaap-docker-control-plane';
 import { checkQaapEnvVarNameOnBackend } from './qaap-env-var-names';
@@ -57,7 +57,8 @@ export type QaapEnvVarStoreErrorCode =
     | 'name-taken'
     | 'not-found'
     | 'encryption-unavailable'
-    | 'storage-failed';
+    | 'storage-failed'
+    | 'keychain-waiting';
 
 /** Stable, value-free error: callers branch on `code`; the message is for logs and tests. */
 export class QaapEnvVarStoreError extends Error {
@@ -160,7 +161,7 @@ export class QaapEnvVarStore {
         if (request.value !== undefined) {
             value = this.checkedValue(request.value);
         } else {
-            const stored = await this.readValue(owner, request.scope, from, existing!);
+            const stored = await this.readValueForWrite(owner, request.scope, from, existing!);
             if (stored === undefined) {
                 throw new QaapEnvVarStoreError('value-required', 'The stored value cannot be read; enter it again');
             }
@@ -183,7 +184,7 @@ export class QaapEnvVarStore {
         if (!this.row(owner, scope, name)) {
             return false;
         }
-        await this.deleteValue(owner, scope, name);
+        await this.deleteValueForWrite(owner, scope, name);
         this.transaction(connection => {
             connection.prepare('DELETE FROM user_env_vars WHERE owner = ? AND scope = ? AND name = ?').run(owner, scope, name);
         });
@@ -244,7 +245,13 @@ export class QaapEnvVarStore {
             : [QAAP_ENV_VARS_ALL_PROJECTS_SCOPE];
         for (const scope of scopes) {
             for (const row of this.rows(owner, scope)) {
-                const value = await this.readValue(owner, scope, row.name, row).catch(() => undefined);
+                const value = await this.readValue(owner, scope, row.name, row).catch((error: unknown) => {
+                    // The keychain is waiting for the person: the spawn must end, not start without the variables.
+                    if (error instanceof QaapKeychainWaitingError) {
+                        throw error;
+                    }
+                    return undefined;
+                });
                 if (value === undefined) {
                     unreadable++;
                 } else {
@@ -303,7 +310,10 @@ export class QaapEnvVarStore {
         }
         try {
             await this.secrets.set(this.keychainScope(owner, scope), name, value);
-        } catch {
+        } catch (error) {
+            if (error instanceof QaapKeychainWaitingError) {
+                throw new QaapEnvVarStoreError('keychain-waiting', 'The credential store is waiting for permission');
+            }
             throw new QaapEnvVarStoreError('storage-failed', 'The variable could not be saved');
         }
     }
@@ -315,9 +325,33 @@ export class QaapEnvVarStore {
         return row.sealed === null ? undefined : this.cipher().decrypt(row.sealed, this.aad(owner, scope, name));
     }
 
+    /** {@link readValue} for an edit that keeps the stored value: a waiting keychain is a store error, not an empty value. */
+    protected async readValueForWrite(owner: string, scope: string, name: string, row: IndexRow): Promise<string | undefined> {
+        try {
+            return await this.readValue(owner, scope, name, row);
+        } catch (error) {
+            if (error instanceof QaapKeychainWaitingError) {
+                throw new QaapEnvVarStoreError('keychain-waiting', 'The credential store is waiting for permission');
+            }
+            throw error;
+        }
+    }
+
     protected async deleteValue(owner: string, scope: string, name: string): Promise<void> {
         if (this.usesKeychain()) {
             await this.secrets?.delete(this.keychainScope(owner, scope), name);
+        }
+    }
+
+    /** {@link deleteValue} for a removal or a rename: a waiting keychain is a store error the endpoint answers. */
+    protected async deleteValueForWrite(owner: string, scope: string, name: string): Promise<void> {
+        try {
+            await this.deleteValue(owner, scope, name);
+        } catch (error) {
+            if (error instanceof QaapKeychainWaitingError) {
+                throw new QaapEnvVarStoreError('keychain-waiting', 'The credential store is waiting for permission');
+            }
+            throw error;
         }
     }
 

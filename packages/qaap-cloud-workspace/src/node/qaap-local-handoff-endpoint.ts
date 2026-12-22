@@ -19,6 +19,7 @@ import { collectQaapFamilyIds } from './qaap-handoff-family';
 import { withoutRemoteControl } from './qaap-remote-control-service';
 import { QaapAutoCloudHandoffService } from './qaap-auto-cloud-handoff-service';
 import { QaapCloudHandoffDesktopClient } from './qaap-cloud-handoff-desktop-client';
+import { conversationHeads } from './qaap-tracked-conversation-map';
 
 type QaapLocalHandoffRoute = 'move' | 'bring-back' | 'lease' | 'preview';
 
@@ -154,7 +155,7 @@ export class QaapLocalHandoffEndpoint implements BackendApplicationContribution 
 
     /** A manual bring-back or move ends the phone's remote control of the whole task family, which moves as one (the automatic handoff keeps it). */
     protected endRemoteControl(id: string): void {
-        for (const memberId of collectQaapFamilyIds([...this.store.conversations.values()], id)) {
+        for (const memberId of collectQaapFamilyIds([...conversationHeads(this.store.conversations)], id)) {
             this.store.updateHandoffConversation(memberId, withoutRemoteControl);
         }
     }

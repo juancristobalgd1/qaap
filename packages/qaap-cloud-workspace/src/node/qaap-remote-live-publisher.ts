@@ -33,6 +33,7 @@ import { QaapCloudHandoffTransport, type QaapCloudHandoffTransportResponse } fro
 import { qaapRemoteLiveDocumentOf, redactQaapRemoteLiveText } from './qaap-remote-live-message';
 import { QaapRemoteControlService, withoutRemoteControl } from './qaap-remote-control-service';
 import { QaapToolGateAskBroker } from './qaap-tool-gate-ask-broker';
+import { conversationHeads } from './qaap-tracked-conversation-map';
 
 /** Waits after a failed push: 5, 10, 20, 40, then 60 seconds. */
 const BACKOFF_MS: readonly number[] = [5_000, 10_000, 20_000, 40_000, 60_000];
@@ -256,7 +257,7 @@ export class QaapRemoteLivePublisher implements BackendApplicationContribution {
             this.publishOff();
             return;
         }
-        for (const conv of [...this.store.conversations.values()]) {
+        for (const conv of [...conversationHeads(this.store.conversations)]) {
             if (conv.remoteControl) {
                 this.consider(conv.id);
             }
@@ -612,7 +613,7 @@ export class QaapRemoteLivePublisher implements BackendApplicationContribution {
 
     /** The computer is no longer linked: no conversation stays handed to the phone, so no later command can reach it. */
     protected releaseRemoteControl(): void {
-        for (const conv of [...this.store.conversations.values()]) {
+        for (const conv of [...conversationHeads(this.store.conversations)]) {
             if (conv.remoteControl) {
                 this.store.updateHandoffConversation(conv.id, withoutRemoteControl);
             }

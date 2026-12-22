@@ -67,6 +67,7 @@ import { QaapConversationWorktreeService } from './qaap-conversation-worktree';
 import { QaapGitPreferencesStore } from './qaap-git-preferences-store';
 import { QaapTaskPullRequestService } from './qaap-task-pull-request-service';
 import { QaapWebPushService } from './qaap-web-push-service';
+import { conversationHeads, type QaapAgentConversationHead } from './qaap-tracked-conversation-map';
 
 /** Default polling interval for watched pull requests (60 s). */
 export const QAAP_PR_WATCH_DEFAULT_INTERVAL_MS = 60_000;
@@ -525,7 +526,7 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
     /** Polls every conversation currently watching a pull request. Never wakes more than once per conversation per sweep. */
     async sweep(now: number = this.now()): Promise<void> {
         const watchingIds: string[] = [];
-        for (const conv of this.store.conversations.values()) {
+        for (const conv of conversationHeads(this.store.conversations)) {
             if (!conv.archived && conv.pullRequestWatch?.state === 'watching') {
                 watchingIds.push(conv.id);
             }
@@ -544,7 +545,7 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
         if (!this.isAutofixAvailable()) {
             return false;
         }
-        for (const conv of this.store.conversations.values()) {
+        for (const conv of conversationHeads(this.store.conversations)) {
             const watch = conv.pullRequestWatch;
             const autofix = watch?.autofix;
             if (conv.archived || !watch || watch.state !== 'watching' || watch.mode !== 'autofix' || !autofix
@@ -1414,7 +1415,7 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
     protected activeAutofixTurns(conv: QaapAgentConversation): number {
         const owner = (conv.ownerLogin ?? '').toLowerCase();
         let active = 0;
-        for (const other of this.store.conversations.values()) {
+        for (const other of conversationHeads(this.store.conversations)) {
             if (other.id === conv.id || (other.ownerLogin ?? '').toLowerCase() !== owner) {
                 continue;
             }
@@ -1425,7 +1426,9 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
             if (other.status !== 'streaming') {
                 continue;
             }
-            const lastUser = [...other.messages].reverse().find(message => message.role === 'user');
+            // The transcript is read only for a streaming turn of the same owner.
+            const messages = this.store.get(other.id)?.messages ?? [];
+            const lastUser = [...messages].reverse().find(message => message.role === 'user');
             if (lastUser?.pullRequestWake?.mode === 'autofix') {
                 active++;
             }
@@ -1559,7 +1562,7 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
         return this.taskPullRequests?.isSettled(conv.id) ?? true;
     }
 
-    protected resolveToken(conv: QaapAgentConversation): string | undefined {
+    protected resolveToken(conv: QaapAgentConversationHead): string | undefined {
         return this.taskPullRequests?.resolveOwnerToken(conv.ownerLogin);
     }
 

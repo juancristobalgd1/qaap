@@ -70,6 +70,7 @@ import {
     isQaapHandoffPlaceholderMessage,
     toQaapHandoffConversationDocument,
 } from './qaap-handoff-conversation-service';
+import { conversationHeads } from './qaap-tracked-conversation-map';
 
 const TRANSFER_TIMEOUT_MS = 15 * 60_000;
 /**
@@ -175,7 +176,7 @@ export class QaapCloudHandoffDesktopClient {
 
     /** The task family of `conversationId` on this computer, root first. */
     protected localFamily(conversationId: string): string[] {
-        return collectQaapFamilyIds([...this.store.conversations.values()], conversationId);
+        return collectQaapFamilyIds([...conversationHeads(this.store.conversations)], conversationId);
     }
 
     protected async moveFamilyToCloud(ids: readonly string[], options: { readonly omitPaths?: readonly string[] }): Promise<QaapLocalHandoffResult> {
@@ -766,7 +767,7 @@ export class QaapCloudHandoffDesktopClient {
     /** The login new local conversations belong to on this computer: the one of the existing ones, else the dev bucket. */
     protected localOwnerLogin(): string {
         const counts = new Map<string, number>();
-        for (const conv of this.store.conversations.values()) {
+        for (const conv of conversationHeads(this.store.conversations)) {
             if (conv.ownerLogin) {
                 counts.set(conv.ownerLogin, (counts.get(conv.ownerLogin) ?? 0) + 1);
             }
@@ -786,7 +787,7 @@ export class QaapCloudHandoffDesktopClient {
         }
         const [, owner, repo] = wanted;
         const roots = new Set<string>();
-        for (const conv of this.store.conversations.values()) {
+        for (const conv of conversationHeads(this.store.conversations)) {
             roots.add(conv.parallelBaseCwd ?? conv.cwd);
         }
         const isRepo = (root: string): boolean => fs.existsSync(path.join(root, '.git'));

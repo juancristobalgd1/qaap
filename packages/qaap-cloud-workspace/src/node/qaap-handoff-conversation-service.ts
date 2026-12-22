@@ -77,6 +77,7 @@ import {
     type QaapRemoteLiveView,
 } from '@theia/qaap-adapters/lib/common/qaap-remote-control-protocol';
 import { mergeQaapRemoteLive, nextQaapRemoteLiveRevisions, sanitizeQaapRemoteLiveState } from './qaap-handoff-remote-live';
+import { conversationHeads, type QaapAgentConversationHead } from './qaap-tracked-conversation-map';
 
 /**
  * Fields a moved message may never bring: they point at the other side's processes. `attachments` are refs into the
@@ -225,7 +226,7 @@ export class QaapHandoffConversationService {
      * The conversation stays (read-only) with `handoff.sweptAt`. Returns the ids swept.
      */
     async sweepReturnedHandoffs(now = this.now()): Promise<string[]> {
-        const candidates = selectQaapHandoffSweepCandidates(this.store.conversations.values(), now);
+        const candidates = selectQaapHandoffSweepCandidates(conversationHeads(this.store.conversations), now);
         const git = this.git();
         const clones = new Set<string>();
         const swept: string[] = [];
@@ -242,7 +243,7 @@ export class QaapHandoffConversationService {
         }
         for (const repoRoot of clones) {
             await git(repoRoot, ['worktree', 'prune']);
-            const busy = [...this.store.conversations.values()].some(conv => (conv.cwd === repoRoot || conv.parallelBaseCwd === repoRoot) && this.isBusy(conv));
+            const busy = [...conversationHeads(this.store.conversations)].some(conv => (conv.cwd === repoRoot || conv.parallelBaseCwd === repoRoot) && this.isBusy(conv));
             if (!busy) {
                 await git(repoRoot, [...QAAP_HANDOFF_GIT_MEMORY_BOUNDS, 'gc', '--quiet', '--prune=now'], { timeoutMs: 15 * 60_000 });
             }
@@ -254,7 +255,7 @@ export class QaapHandoffConversationService {
      * Removes a handoff conversation's cloud leftovers: its worktree, its `qaap/handoff/*` branch and its
      * `refs/qaap/handoff/<id>/*` refs. Returns the clone it touched (to be pruned), if any.
      */
-    protected async removeHandoffArtifacts(conv: QaapAgentConversation): Promise<string | undefined> {
+    protected async removeHandoffArtifacts(conv: QaapAgentConversationHead): Promise<string | undefined> {
         const git = this.git();
         const repoRoot = conv.parallelBaseCwd;
         if (!repoRoot || !this.store.isDirectory(repoRoot)) {
@@ -682,11 +683,15 @@ export class QaapHandoffConversationService {
         this.armedSweepRunning = true;
         const promoted: string[] = [];
         try {
-            for (const listed of [...this.store.conversations.values()]) {
-                // A family promotes as a whole: an earlier iteration may have switched this one already.
-                const conv = this.store.get(listed.id) ?? listed;
-                const handoff = conv.handoff;
-                if (!handoff || !isQaapHandoffMirror(handoff) || typeof handoff.armedUntil !== 'number' || handoff.armedUntil > now
+            for (const listed of [...conversationHeads(this.store.conversations)]) {
+                // Only a mirror can be promoted: the head decides that, so a cold row is loaded only for a mirror.
+                if (!listed.handoff || !isQaapHandoffMirror(listed.handoff)) {
+                    continue;
+                }
+                // A family promotes as a whole: an earlier iteration may have switched this one already, so the full copy is read here.
+                const conv = this.store.get(listed.id);
+                const handoff = conv?.handoff;
+                if (!conv || !handoff || !isQaapHandoffMirror(handoff) || typeof handoff.armedUntil !== 'number' || handoff.armedUntil > now
                     || this.inFlight.has(conv.id) || (this.promotionRetryAt.get(conv.id) ?? 0) > now) {
                     continue;
                 }
@@ -715,7 +720,7 @@ export class QaapHandoffConversationService {
      */
     async sweepStaleMirrors(now = this.now()): Promise<string[]> {
         const dropped: string[] = [];
-        for (const conv of [...this.store.conversations.values()]) {
+        for (const conv of [...conversationHeads(this.store.conversations)]) {
             const handoff = conv.handoff;
             if (!handoff || !isQaapHandoffMirror(handoff) || typeof handoff.armedUntil === 'number' || this.inFlight.has(conv.id)) {
                 continue;
@@ -771,7 +776,7 @@ export class QaapHandoffConversationService {
     /** The mirrors that promote together with `conv`: its task family, the ones at the same epoch the desktop did not disarm. */
     protected mirrorFamily(conv: QaapAgentConversation): QaapAgentConversation[] {
         const epoch = conv.handoff?.epoch;
-        const ids = collectQaapFamilyIds([...this.store.conversations.values()], conv.id);
+        const ids = collectQaapFamilyIds([...conversationHeads(this.store.conversations)], conv.id);
         const members: QaapAgentConversation[] = [];
         for (const id of ids) {
             const member = this.store.get(id);
@@ -973,7 +978,7 @@ export class QaapHandoffConversationService {
         if (!requested || !this.ownedBy(requested, caller.userLogin) || !requested.ownerLogin) {
             throw new QaapHandoffError('not_found', nls.localize('theia/qaap/handoff/unknownConversation', 'Unknown conversation.'));
         }
-        const ids = collectQaapFamilyIds([...this.store.conversations.values()], conversationId);
+        const ids = collectQaapFamilyIds([...conversationHeads(this.store.conversations)], conversationId);
         if (isQaapFamilyTooLarge(ids)) {
             throw new QaapHandoffError('family_ineligible', nls.localize('theia/qaap/handoff/familyTooLarge',
                 'This task has {0} parts; at most {1} can move together, so none moved.', String(ids.length), String(QAAP_HANDOFF_MAX_FAMILY_SIZE)));
@@ -1177,8 +1182,8 @@ export class QaapHandoffConversationService {
      */
     sweepPendingDevices(now = this.now()): string[] {
         // A family is one unit: it waits as long as its most recently claimed member, and is restored as a whole.
-        const families = new Map<string, QaapAgentConversation[]>();
-        for (const conv of [...this.store.conversations.values()]) {
+        const families = new Map<string, QaapAgentConversationHead[]>();
+        for (const conv of [...conversationHeads(this.store.conversations)]) {
             const pending = conv.handoff?.pendingDevice;
             if (pending) {
                 const key = `${pending.rootConversationId}\u0000${pending.deviceId}`;
@@ -1196,7 +1201,12 @@ export class QaapHandoffConversationService {
             if (now - deadline < QAAP_HANDOFF_DEVICE_REQUEST_TTL_MS || members.some(member => this.inFlight.has(member.id))) {
                 continue;
             }
-            for (const conv of members) {
+            for (const member of members) {
+                // Only a family that timed out is loaded: the restore writes the full row.
+                const conv = this.store.get(member.id);
+                if (!conv) {
+                    continue;
+                }
                 this.restoreAfterDeviceFailure(conv, 'timeout');
                 console.info(`[qaap-device-handoff] request ${conv.id} timed out: restored in the cloud`);
                 restored.push(conv.id);
@@ -1385,7 +1395,7 @@ export class QaapHandoffConversationService {
         return conv as QaapAgentConversation & { handoff: QaapConversationHandoffState };
     }
 
-    protected isBusy(conv: QaapAgentConversation): boolean {
+    protected isBusy(conv: QaapAgentConversationHead): boolean {
         return conv.status === 'streaming' || this.store.getActiveTaskIdsForConversation(conv.id).length > 0;
     }
 
@@ -1571,9 +1581,9 @@ interface PreparedMirrorPromotion {
 }
 
 /** Returned handoffs (lease back on the desktop) older than `retentionMs` and not swept yet. */
-export function selectQaapHandoffSweepCandidates(conversations: Iterable<QaapAgentConversation>, now: number,
-    retentionMs = QAAP_HANDOFF_RETENTION_MS): QaapAgentConversation[] {
-    const selected: QaapAgentConversation[] = [];
+export function selectQaapHandoffSweepCandidates(conversations: Iterable<QaapAgentConversationHead>, now: number,
+    retentionMs = QAAP_HANDOFF_RETENTION_MS): QaapAgentConversationHead[] {
+    const selected: QaapAgentConversationHead[] = [];
     for (const conv of conversations) {
         const handoff = conv.handoff;
         if (handoff?.state === 'local' && typeof handoff.returnedAt === 'number' && !handoff.sweptAt && now - handoff.returnedAt >= retentionMs) {

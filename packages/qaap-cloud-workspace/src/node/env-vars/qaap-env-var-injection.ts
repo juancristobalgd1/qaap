@@ -8,8 +8,12 @@ import * as path from 'path';
 import { inject, injectable } from '@theia/core/shared/inversify';
 import { parseQaapWorkspaceRepoPath } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
 import { qaapEnvVarProjectScope } from '@theia/qaap-shared-core/lib/common/qaap-environment-variables-protocol';
+import { QaapKeychainWaitingError } from '../qaap-harness-env-secret-store';
 import { QaapEnvVarStore } from './qaap-env-var-store';
 import { checkQaapEnvVarNameOnBackend } from './qaap-env-var-names';
+
+/** Fixed log line when the user's variables cannot be read and a process starts without them. */
+export const QAAP_ENV_VARS_UNREADABLE_LOG = '[qaap-env-vars] The user variables could not be read; the process starts without them.';
 
 /**
  * Canonical project scope (`github:owner/repo`) of a working directory: the clone root, any folder below it, a
@@ -95,7 +99,10 @@ export class QaapEnvVarInjection {
     @inject(QaapEnvVarStore)
     protected readonly store: QaapEnvVarStore;
 
-    /** Variables of `ownerLogin` for the project that contains `cwd` (`all` ones overridden by the project's). */
+    /**
+     * Variables of `ownerLogin` for the project that contains `cwd` (`all` ones overridden by the project's).
+     * A {@link QaapKeychainWaitingError} is rethrown: the task runner must not start a turn without them.
+     */
     async resolve(ownerLogin: string | undefined, cwd: string | undefined, parallelBaseCwd?: string): Promise<Record<string, string>> {
         const owner = QaapEnvVarStore.normalizeOwner(ownerLogin);
         if (!owner) {
@@ -103,13 +110,19 @@ export class QaapEnvVarInjection {
         }
         try {
             return await this.store.resolve(owner, qaapEnvVarScopeForCwd(cwd, parallelBaseCwd));
-        } catch {
-            console.warn('[qaap-env-vars] The user variables could not be read; the process starts without them.');
+        } catch (error) {
+            if (error instanceof QaapKeychainWaitingError) {
+                throw error;
+            }
+            console.warn(QAAP_ENV_VARS_UNREADABLE_LOG);
             return {};
         }
     }
 
-    /** {@link resolve} then {@link applyQaapUserEnvVars}. Returns the names applied. */
+    /**
+     * {@link resolve} then {@link applyQaapUserEnvVars}. Returns the names applied. Rethrows a waiting keychain
+     * (see {@link resolve}); a spawner that may start without the variables catches it itself.
+     */
     async applyTo(env: NodeJS.ProcessEnv, ownerLogin: string | undefined, cwd: string | undefined, parallelBaseCwd?: string): Promise<string[]> {
         return applyQaapUserEnvVars(env, await this.resolve(ownerLogin, cwd, parallelBaseCwd));
     }
@@ -117,6 +130,7 @@ export class QaapEnvVarInjection {
     /**
      * The env of an integrated terminal: the user's variables underneath `env`, so what the terminal was explicitly
      * opened with (and the helper env the backend sets) wins. `null` values in `env` stay (they unset a variable).
+     * A waiting keychain starts the terminal without the variables, as an unreadable value does.
      */
     async mergeTerminalEnv(
         env: { [key: string]: string | null } | undefined,
@@ -124,7 +138,14 @@ export class QaapEnvVarInjection {
         cwd: string | undefined,
     ): Promise<{ [key: string]: string | null }> {
         const user: NodeJS.ProcessEnv = {};
-        applyQaapUserEnvVars(user, await this.resolve(ownerLogin, cwd), {});
+        try {
+            applyQaapUserEnvVars(user, await this.resolve(ownerLogin, cwd), {});
+        } catch (error) {
+            if (!(error instanceof QaapKeychainWaitingError)) {
+                throw error;
+            }
+            console.warn(QAAP_ENV_VARS_UNREADABLE_LOG);
+        }
         return { ...(user as { [key: string]: string }), ...(env ?? {}) };
     }
 }

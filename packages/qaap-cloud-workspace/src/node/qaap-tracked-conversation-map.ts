@@ -28,6 +28,22 @@ export interface QaapConversationPendingWrites {
 }
 
 /**
+ * Metadata of a conversation without its transcript and other large text fields: `messages`, `checkpoints`,
+ * `contextCompaction`, `contextPreamble` and `pendingUserMessages`. Periodic sweeps read heads so that cold rows are
+ * never hydrated from SQLite just to check a status, an owner or a family.
+ *
+ * Heads are read-only snapshots: call `get(id)` before changing anything.
+ */
+export type QaapAgentConversationHead = Omit<QaapAgentConversation,
+    'messages' | 'checkpoints' | 'contextCompaction' | 'contextPreamble' | 'pendingUserMessages'>;
+
+/** Copies the metadata of a conversation so that the heavy fields are no longer referenced by the copy. */
+function toConversationHead(conversation: QaapAgentConversation): QaapAgentConversationHead {
+    const { messages, checkpoints, contextCompaction, contextPreamble, pendingUserMessages, ...head } = conversation;
+    return head;
+}
+
+/**
  * Tracked `Map` of live conversations for row-per-conversation SQLite persistence.
  *
  * Maintains the structural invariants:
@@ -52,6 +68,7 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
     protected readonly coldIds = new Set<string>();
     protected readonly summariesById = new Map<string, QaapAgentConversationSummary>();
     protected readonly ownerById = new Map<string, string | undefined>();
+    protected readonly headsById = new Map<string, QaapAgentConversationHead>();
     protected coldStorage: QaapConversationColdStorageOptions | undefined;
     protected maxHotEntries = QAAP_CONVERSATION_HOT_CACHE_DEFAULT_MAX;
 
@@ -160,6 +177,27 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
         return result;
     }
 
+    /**
+     * Metadata of every conversation (hot and cold) without hydrating cold rows from disk. Hot rows yield the resident
+     * conversation itself; cold rows yield the head captured when they were evicted. Never calls `loadRow`, never
+     * changes LRU order, never records a read and never evicts.
+     *
+     * Treat the yielded values as read-only and call {@link get} before changing anything.
+     */
+    *heads(): IterableIterator<QaapAgentConversationHead> {
+        if (this.coldIds.size === 0) {
+            // A snapshot: get() on a hot row moves it to the end of the map, so a live iterator would meet it again forever.
+            yield* [...super.values()];
+            return;
+        }
+        for (const id of [...this.allIds]) {
+            const head = super.get(id) ?? this.headsById.get(id);
+            if (head !== undefined) {
+                yield head;
+            }
+        }
+    }
+
     /** Keys of currently hot (in-memory) rows only — used by sweeps so cold clean rows are skipped. */
     hotKeys(): string[] {
         return [...super.keys()];
@@ -229,6 +267,7 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
         super.set(id, conversation);
         this.allIds.add(id);
         this.coldIds.delete(id);
+        this.headsById.delete(id);
         this.summariesById.set(id, toConversationSummary(conversation));
         this.ownerById.set(id, conversation.ownerLogin);
         this.dirtyIds.add(id);
@@ -246,6 +285,7 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
         this.allIds.delete(id);
         this.summariesById.delete(id);
         this.ownerById.delete(id);
+        this.headsById.delete(id);
         this.dirtyIds.delete(id);
         this.readIds.delete(id);
         if (existedHot || existedCold || hadPersisted) {
@@ -265,6 +305,7 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
         this.allIds.clear();
         this.summariesById.clear();
         this.ownerById.clear();
+        this.headsById.clear();
         super.clear();
     }
 
@@ -276,6 +317,7 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
         this.readIds.delete(id);
         this.allIds.add(id);
         this.coldIds.delete(id);
+        this.headsById.delete(id);
         this.summariesById.set(id, toConversationSummary(conversation));
         this.ownerById.set(id, conversation.ownerLogin);
         this.persistedHashes.set(id, persistedHash);
@@ -357,10 +399,16 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
             this.summariesById.set(id, toConversationSummary(conv));
             this.ownerById.set(id, conv.ownerLogin);
             super.delete(id);
-            this.coldIds.add(id);
+            this.markCold(id, conv);
             evicted++;
         }
         return evicted;
+    }
+
+    /** Records a row as cold and keeps its head, the only metadata {@link heads} can yield without loading it. */
+    protected markCold(id: string, conversation: QaapAgentConversation): void {
+        this.coldIds.add(id);
+        this.headsById.set(id, toConversationHead(conversation));
     }
 
     protected hydrateIfCold(id: string): QaapAgentConversation | undefined {
@@ -382,13 +430,23 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
             this.allIds.delete(id);
             this.summariesById.delete(id);
             this.ownerById.delete(id);
+            this.headsById.delete(id);
             return undefined;
         }
         this.coldIds.delete(id);
+        this.headsById.delete(id);
         super.set(id, loaded);
         this.summariesById.set(id, toConversationSummary(loaded));
         this.ownerById.set(id, loaded.ownerLogin);
         this.evictColdIfOverCap();
         return loaded;
     }
+}
+
+/**
+ * Metadata view of a conversation map for periodic code that does not need transcripts: the tracked map yields
+ * {@link QaapTrackedConversationMap.heads} (cold rows are never hydrated), a plain `Map` (specs and fakes) yields its values.
+ */
+export function conversationHeads(conversations: Map<string, QaapAgentConversation>): Iterable<QaapAgentConversationHead> {
+    return conversations instanceof QaapTrackedConversationMap ? conversations.heads() : conversations.values();
 }
