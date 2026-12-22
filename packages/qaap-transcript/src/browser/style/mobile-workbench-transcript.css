@@ -88,22 +88,24 @@
 /* Border beam premium (port fiel de border-beam@1.2.0, tipo "Large" + paleta "Colorful", strength 0.7).
    Tres capas: ::after = stroke ring (highlight blanco + blobs de color, recortado al anillo y a una
    ventana cónica suave que gira), ::before = lavado interior degradado pegado a los bordes,
-   .qaap-border-beam-bloom = glow desenfocado que persigue el haz. El ángulo gira en el host
-   (custom property registrada, inherits: true) para que las 3 capas compartan la misma fase.
+   .qaap-border-beam-bloom = glow desenfocado que persigue el haz. Cada capa gira su propio ángulo
+   (custom property registrada con inherits: false) con la misma duración y fase, así que las 3 capas
+   quedan sincronizadas. No hay ninguna propiedad animada que herede el host: en WebKit cada cambio
+   heredado obliga a recalcular el estilo de todo el subárbol del composer y la cache de estilos crece.
    La clase theia-mod-agent-working la togglea updateSend() en mobile-projects-sticky-composer-column-ui.ts.
    Cuando el card tiene context strip (theia-mod-has-context), el beam se aplica al card entero
    via :has() para que el efecto cubra tambien los attachments. El transcript mantiene esa clase
    durante todo el ciclo busy: working → finalizing → ready. */
 @property --qaap-border-beam-angle {
-  syntax: '<angle>';
-  initial-value: 0deg;
-  inherits: true;
+    syntax: '<angle>';
+    initial-value: 0deg;
+    inherits: false;
 }
 
 @property --qaap-border-beam-opacity {
-  syntax: '<number>';
-  initial-value: 0;
-  inherits: true;
+    syntax: '<number>';
+    initial-value: 0;
+    inherits: false;
 }
 
 .theia-mobile-projects-sticky-composer-input-panel.theia-mod-agent-working-idle,
@@ -137,50 +139,69 @@ body.qaap-theme-light .theia-mobile-projects-sticky-composer-card.theia-mod-has-
 .qaap-composer-improve-btn.theia-mod-busy,
 .theia-mobile-sticky-composer-next-action.theia-mod-preview-starting,
 .theia-mobile-agent-transcript-empty-action.theia-mod-preview-starting {
-  /* Defaults = tema oscuro (md.dark del paquete), strength 70% como el playground */
-  --qaap-beam-strength: 0.7;
-  --qaap-beam-stroke-opacity: 0.26;
-  --qaap-beam-inner-opacity: 0.42;
-  --qaap-beam-bloom-opacity: 0.24;
-  --qaap-beam-saturation: 1.2;
-  --qaap-beam-inner-shadow: rgba(255, 255, 255, 0.27);
-  /* Highlight blanco que recorre el borde (cola larga y degradada) */
-  --qaap-beam-highlight: conic-gradient(from var(--qaap-border-beam-angle),
-      transparent 0%, transparent 54%,
-      rgba(255, 255, 255, 0.1) 57%,
-      rgba(255, 255, 255, 0.3) 60%,
-      rgba(255, 255, 255, 0.6) 63%,
-      rgba(255, 255, 255, 0.75) 66%,
-      rgba(255, 255, 255, 0.6) 69%,
-      rgba(255, 255, 255, 0.3) 72%,
-      rgba(255, 255, 255, 0.1) 75%,
-      transparent 78%, transparent 100%);
-  /* Pico fino y brillante para el bloom desenfocado */
-  --qaap-beam-bloom-gradient: conic-gradient(from var(--qaap-border-beam-angle),
-      transparent 0%, transparent 58%,
-      rgba(255, 255, 255, 0.03) 62%,
-      rgba(255, 255, 255, 0.08) 65%,
-      rgba(255, 255, 255, 0.2) 67%,
-      rgba(255, 255, 255, 0.45) 69%,
-      rgba(255, 255, 255, 0.85) 70%,
-      rgba(255, 255, 255, 0.85) 70.5%,
-      rgba(255, 255, 255, 0.45) 71.5%,
-      rgba(255, 255, 255, 0.2) 73%,
-      rgba(255, 255, 255, 0.08) 75%,
-      rgba(255, 255, 255, 0.03) 78%,
-      transparent 82%);
-  /* Ventana cónica suave que revela ~65% del perímetro con colas degradadas */
-  --qaap-beam-window: conic-gradient(from var(--qaap-border-beam-angle),
-      transparent 0%, transparent 30%,
-      rgba(255, 255, 255, 0.1) 36%, rgba(255, 255, 255, 0.35) 44%,
-      white 52%, white 80%,
-      rgba(255, 255, 255, 0.35) 86%, rgba(255, 255, 255, 0.1) 92%,
-      transparent 95%, transparent 100%);
-  position: relative;
-  /* Giro lento y constante (linear evita tirones); el default del paquete es 1.96s */
-  animation:
-    qaap-border-beam-spin 3.5s linear infinite,
-    qaap-border-beam-fade-in 0.9s ease forwards;
+    /* Defaults = tema oscuro (md.dark del paquete), strength 70% como el playground.
+       Solo valores estaticos: el ángulo y la opacidad animadas viven en cada capa. */
+    --qaap-beam-strength: 0.7;
+    --qaap-beam-stroke-opacity: 0.26;
+    --qaap-beam-inner-opacity: 0.42;
+    --qaap-beam-bloom-opacity: 0.24;
+    --qaap-beam-saturation: 1.2;
+    --qaap-beam-inner-shadow: rgba(255, 255, 255, 0.27);
+    position: relative;
+}
+
+/* Gradientes que dependen del ángulo: se declaran en las capas que animan el ángulo (::after, ::before
+   y bloom) y no en el host, porque --qaap-border-beam-angle no hereda. Tema oscuro (md.dark). */
+.theia-mobile-projects-sticky-composer-input-panel.theia-mod-agent-working::after,
+.theia-mobile-projects-sticky-composer-card.theia-mod-has-context:has(.theia-mobile-projects-sticky-composer-input-panel.theia-mod-agent-working)::after,
+.theia-mobile-sticky-composer-commit-group.theia-mod-busy::after,
+.qaap-composer-improve-btn.theia-mod-busy::after,
+.theia-mobile-sticky-composer-next-action.theia-mod-preview-starting::after,
+.theia-mobile-agent-transcript-empty-action.theia-mod-preview-starting::after,
+.theia-mobile-projects-sticky-composer-input-panel.theia-mod-agent-working::before,
+.theia-mobile-projects-sticky-composer-card.theia-mod-has-context:has(.theia-mobile-projects-sticky-composer-input-panel.theia-mod-agent-working)::before,
+.theia-mobile-sticky-composer-commit-group.theia-mod-busy::before,
+.qaap-composer-improve-btn.theia-mod-busy::before,
+.theia-mobile-sticky-composer-next-action.theia-mod-preview-starting::before,
+.theia-mobile-agent-transcript-empty-action.theia-mod-preview-starting::before,
+.theia-mobile-projects-sticky-composer-input-panel .qaap-border-beam-bloom,
+.theia-mobile-projects-sticky-composer-card.theia-mod-has-context .qaap-card-beam-bloom,
+.theia-mobile-sticky-composer-commit-group .qaap-border-beam-bloom,
+.qaap-composer-improve-btn .qaap-border-beam-bloom,
+.theia-mobile-sticky-composer-next-action .qaap-border-beam-bloom,
+.theia-mobile-agent-transcript-empty-action .qaap-border-beam-bloom {
+    /* Highlight blanco que recorre el borde (cola larga y degradada) */
+    --qaap-beam-highlight: conic-gradient(from var(--qaap-border-beam-angle),
+        transparent 0%, transparent 54%,
+        rgba(255, 255, 255, 0.1) 57%,
+        rgba(255, 255, 255, 0.3) 60%,
+        rgba(255, 255, 255, 0.6) 63%,
+        rgba(255, 255, 255, 0.75) 66%,
+        rgba(255, 255, 255, 0.6) 69%,
+        rgba(255, 255, 255, 0.3) 72%,
+        rgba(255, 255, 255, 0.1) 75%,
+        transparent 78%, transparent 100%);
+    /* Pico fino y brillante para el bloom desenfocado */
+    --qaap-beam-bloom-gradient: conic-gradient(from var(--qaap-border-beam-angle),
+        transparent 0%, transparent 58%,
+        rgba(255, 255, 255, 0.03) 62%,
+        rgba(255, 255, 255, 0.08) 65%,
+        rgba(255, 255, 255, 0.2) 67%,
+        rgba(255, 255, 255, 0.45) 69%,
+        rgba(255, 255, 255, 0.85) 70%,
+        rgba(255, 255, 255, 0.85) 70.5%,
+        rgba(255, 255, 255, 0.45) 71.5%,
+        rgba(255, 255, 255, 0.2) 73%,
+        rgba(255, 255, 255, 0.08) 75%,
+        rgba(255, 255, 255, 0.03) 78%,
+        transparent 82%);
+    /* Ventana cónica suave que revela ~65% del perímetro con colas degradadas */
+    --qaap-beam-window: conic-gradient(from var(--qaap-border-beam-angle),
+        transparent 0%, transparent 30%,
+        rgba(255, 255, 255, 0.1) 36%, rgba(255, 255, 255, 0.35) 44%,
+        white 52%, white 80%,
+        rgba(255, 255, 255, 0.35) 86%, rgba(255, 255, 255, 0.1) 92%,
+        transparent 95%, transparent 100%);
 }
 
 body.qaap-theme-light .theia-mobile-projects-sticky-composer-input-panel.theia-mod-agent-working,
@@ -189,34 +210,55 @@ body.qaap-theme-light .theia-mobile-sticky-composer-commit-group.theia-mod-busy,
 body.qaap-theme-light .qaap-composer-improve-btn.theia-mod-busy,
 body.qaap-theme-light .theia-mobile-sticky-composer-next-action.theia-mod-preview-starting,
 body.qaap-theme-light .theia-mobile-agent-transcript-empty-action.theia-mod-preview-starting {
-  --qaap-beam-stroke-opacity: 0.12;
-  --qaap-beam-inner-opacity: 0.26;
-  --qaap-beam-bloom-opacity: 0.34;
-  --qaap-beam-saturation: 1.5;
-  --qaap-beam-inner-shadow: rgba(0, 0, 0, 0.14);
-  --qaap-beam-highlight: conic-gradient(from var(--qaap-border-beam-angle),
-      transparent 0%, transparent 54%,
-      rgba(0, 0, 0, 0.08) 57%,
-      rgba(0, 0, 0, 0.2) 60%,
-      rgba(0, 0, 0, 0.4) 63%,
-      rgba(0, 0, 0, 0.55) 66%,
-      rgba(0, 0, 0, 0.4) 69%,
-      rgba(0, 0, 0, 0.2) 72%,
-      rgba(0, 0, 0, 0.08) 75%,
-      transparent 78%, transparent 100%);
-  --qaap-beam-bloom-gradient: conic-gradient(from var(--qaap-border-beam-angle),
-      transparent 0%, transparent 58%,
-      rgba(0, 0, 0, 0.02) 62%,
-      rgba(0, 0, 0, 0.08) 65%,
-      rgba(0, 0, 0, 0.2) 67%,
-      rgba(0, 0, 0, 0.4) 69%,
-      rgba(0, 0, 0, 0.6) 70%,
-      rgba(0, 0, 0, 0.6) 70.5%,
-      rgba(0, 0, 0, 0.4) 71.5%,
-      rgba(0, 0, 0, 0.2) 73%,
-      rgba(0, 0, 0, 0.08) 75%,
-      rgba(0, 0, 0, 0.02) 78%,
-      transparent 82%);
+    --qaap-beam-stroke-opacity: 0.12;
+    --qaap-beam-inner-opacity: 0.26;
+    --qaap-beam-bloom-opacity: 0.34;
+    --qaap-beam-saturation: 1.5;
+    --qaap-beam-inner-shadow: rgba(0, 0, 0, 0.14);
+}
+
+/* Tema claro: mismos gradientes con tinta oscura, declarados tambien en las capas. */
+body.qaap-theme-light .theia-mobile-projects-sticky-composer-input-panel.theia-mod-agent-working::after,
+body.qaap-theme-light .theia-mobile-projects-sticky-composer-card.theia-mod-has-context:has(.theia-mobile-projects-sticky-composer-input-panel.theia-mod-agent-working)::after,
+body.qaap-theme-light .theia-mobile-sticky-composer-commit-group.theia-mod-busy::after,
+body.qaap-theme-light .qaap-composer-improve-btn.theia-mod-busy::after,
+body.qaap-theme-light .theia-mobile-sticky-composer-next-action.theia-mod-preview-starting::after,
+body.qaap-theme-light .theia-mobile-agent-transcript-empty-action.theia-mod-preview-starting::after,
+body.qaap-theme-light .theia-mobile-projects-sticky-composer-input-panel.theia-mod-agent-working::before,
+body.qaap-theme-light .theia-mobile-projects-sticky-composer-card.theia-mod-has-context:has(.theia-mobile-projects-sticky-composer-input-panel.theia-mod-agent-working)::before,
+body.qaap-theme-light .theia-mobile-sticky-composer-commit-group.theia-mod-busy::before,
+body.qaap-theme-light .qaap-composer-improve-btn.theia-mod-busy::before,
+body.qaap-theme-light .theia-mobile-sticky-composer-next-action.theia-mod-preview-starting::before,
+body.qaap-theme-light .theia-mobile-agent-transcript-empty-action.theia-mod-preview-starting::before,
+body.qaap-theme-light .theia-mobile-projects-sticky-composer-input-panel .qaap-border-beam-bloom,
+body.qaap-theme-light .theia-mobile-projects-sticky-composer-card.theia-mod-has-context .qaap-card-beam-bloom,
+body.qaap-theme-light .theia-mobile-sticky-composer-commit-group .qaap-border-beam-bloom,
+body.qaap-theme-light .qaap-composer-improve-btn .qaap-border-beam-bloom,
+body.qaap-theme-light .theia-mobile-sticky-composer-next-action .qaap-border-beam-bloom,
+body.qaap-theme-light .theia-mobile-agent-transcript-empty-action .qaap-border-beam-bloom {
+    --qaap-beam-highlight: conic-gradient(from var(--qaap-border-beam-angle),
+        transparent 0%, transparent 54%,
+        rgba(0, 0, 0, 0.08) 57%,
+        rgba(0, 0, 0, 0.2) 60%,
+        rgba(0, 0, 0, 0.4) 63%,
+        rgba(0, 0, 0, 0.55) 66%,
+        rgba(0, 0, 0, 0.4) 69%,
+        rgba(0, 0, 0, 0.2) 72%,
+        rgba(0, 0, 0, 0.08) 75%,
+        transparent 78%, transparent 100%);
+    --qaap-beam-bloom-gradient: conic-gradient(from var(--qaap-border-beam-angle),
+        transparent 0%, transparent 58%,
+        rgba(0, 0, 0, 0.02) 62%,
+        rgba(0, 0, 0, 0.08) 65%,
+        rgba(0, 0, 0, 0.2) 67%,
+        rgba(0, 0, 0, 0.4) 69%,
+        rgba(0, 0, 0, 0.6) 70%,
+        rgba(0, 0, 0, 0.6) 70.5%,
+        rgba(0, 0, 0, 0.4) 71.5%,
+        rgba(0, 0, 0, 0.2) 73%,
+        rgba(0, 0, 0, 0.08) 75%,
+        rgba(0, 0, 0, 0.02) 78%,
+        transparent 82%);
 }
 
 /* Capa 1 — stroke ring: blobs de color + highlight, recortado al anillo de 1px y a la ventana cónica */
@@ -255,7 +297,10 @@ body.qaap-theme-light .theia-mobile-agent-transcript-empty-action.theia-mod-prev
   pointer-events: none;
   z-index: 2;
   opacity: calc(var(--qaap-border-beam-opacity) * var(--qaap-beam-stroke-opacity) * var(--qaap-beam-strength));
-  animation: qaap-border-beam-hue 12s ease-in-out infinite;
+  animation:
+    qaap-border-beam-spin 3.5s linear infinite,
+    qaap-border-beam-fade-in 0.9s ease forwards,
+    qaap-border-beam-hue 12s ease-in-out infinite;
 }
 
 /* Capa 2 — lavado interior: mismos blobs al 45% / 0.9x, desvanecidos hacia el centro (franja de 28px) */
@@ -293,7 +338,10 @@ body.qaap-theme-light .theia-mobile-agent-transcript-empty-action.theia-mod-prev
   pointer-events: none;
   z-index: 1;
   opacity: calc(var(--qaap-border-beam-opacity) * var(--qaap-beam-inner-opacity) * var(--qaap-beam-strength));
-  animation: qaap-border-beam-hue 12s ease-in-out infinite;
+  animation:
+    qaap-border-beam-spin 3.5s linear infinite,
+    qaap-border-beam-fade-in 0.9s ease forwards,
+    qaap-border-beam-hue 12s ease-in-out infinite;
 }
 
 /* Chips en arranque: el interior no se tiñe (fondo de tema como los chips inactivos); el haz (::after) y el spinner siguen */
@@ -340,6 +388,9 @@ body.qaap-theme-light .theia-mobile-agent-transcript-empty-action.theia-mod-prev
 .theia-mobile-agent-transcript-empty-action.theia-mod-preview-starting .qaap-border-beam-bloom {
   display: block;
   opacity: calc(var(--qaap-border-beam-opacity) * var(--qaap-beam-bloom-opacity) * var(--qaap-beam-strength));
+  animation:
+    qaap-border-beam-spin 3.5s linear infinite,
+    qaap-border-beam-fade-in 0.9s ease forwards;
 }
 
 /* When the card carries the beam (context strip present), suppress the input-panel's own beam
@@ -421,12 +472,18 @@ body.qaap-theme-light .theia-mobile-agent-transcript-empty-action.theia-mod-prev
     animation: none;
   }
 
-  .theia-mobile-projects-sticky-composer-input-panel.theia-mod-agent-working,
-  .theia-mobile-projects-sticky-composer-card.theia-mod-has-context:has(.theia-mobile-projects-sticky-composer-input-panel.theia-mod-agent-working),
-  .theia-mobile-sticky-composer-commit-group.theia-mod-busy,
-  .qaap-composer-improve-btn.theia-mod-busy,
-  .theia-mobile-sticky-composer-next-action.theia-mod-preview-starting,
-  .theia-mobile-agent-transcript-empty-action.theia-mod-preview-starting {
+  .theia-mobile-projects-sticky-composer-input-panel.theia-mod-agent-working::after,
+  .theia-mobile-projects-sticky-composer-card.theia-mod-has-context:has(.theia-mobile-projects-sticky-composer-input-panel.theia-mod-agent-working)::after,
+  .theia-mobile-sticky-composer-commit-group.theia-mod-busy::after,
+  .qaap-composer-improve-btn.theia-mod-busy::after,
+  .theia-mobile-sticky-composer-next-action.theia-mod-preview-starting::after,
+  .theia-mobile-agent-transcript-empty-action.theia-mod-preview-starting::after,
+  .theia-mobile-projects-sticky-composer-input-panel.theia-mod-agent-working::before,
+  .theia-mobile-projects-sticky-composer-card.theia-mod-has-context:has(.theia-mobile-projects-sticky-composer-input-panel.theia-mod-agent-working)::before,
+  .theia-mobile-sticky-composer-commit-group.theia-mod-busy::before,
+  .qaap-composer-improve-btn.theia-mod-busy::before,
+  .theia-mobile-sticky-composer-next-action.theia-mod-preview-starting::before,
+  .theia-mobile-agent-transcript-empty-action.theia-mod-preview-starting::before {
     /* Sin animación de fade-in: encender el anillo de forma estática */
     --qaap-border-beam-opacity: 1;
   }
@@ -438,6 +495,7 @@ body.qaap-theme-light .theia-mobile-agent-transcript-empty-action.theia-mod-prev
   .theia-mobile-sticky-composer-next-action.theia-mod-preview-starting .qaap-border-beam-bloom,
   .theia-mobile-agent-transcript-empty-action.theia-mod-preview-starting .qaap-border-beam-bloom {
     display: none;
+    animation: none;
   }
 }
 

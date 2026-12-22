@@ -82,6 +82,25 @@ describe('sticky composer working effect', () => {
         expect(css).to.match(/\.theia-mobile-projects-sticky-composer-card\.theia-mod-has-context:has\(\.theia-mobile-projects-sticky-composer-input-panel\.theia-mod-agent-working\)\s+\.qaap-card-beam-bloom/);
     });
 
+    it('keeps the beam angle and opacity out of inherited custom properties and off the composer host', () => {
+        const css = fs.readFileSync(
+            path.join(__dirname, '..', '..', '..', 'qaap-transcript', 'src', 'browser', 'style', 'mobile-workbench-transcript.css'),
+            'utf8',
+        );
+        // Both registered properties must not inherit: an animated inherited property restyles the whole composer subtree every frame.
+        for (const name of ['--qaap-border-beam-angle', '--qaap-border-beam-opacity']) {
+            const registration = css.match(new RegExp(`@property ${name} \\{[^}]*\\}`));
+            expect(registration, name).to.not.equal(null);
+            expect(registration![0]).to.match(/inherits:\s*false;/);
+            expect(registration![0]).to.not.match(/inherits:\s*true;/);
+        }
+        // The host rule carries only static beam values; the spin and fade run on the layers themselves.
+        const hostRule = css.match(/^\.theia-mobile-projects-sticky-composer-input-panel\.theia-mod-agent-working,[^{]*\{[^}]*\}/m);
+        expect(hostRule, 'host rule').to.not.equal(null);
+        expect(hostRule![0]).to.include('--qaap-beam-strength');
+        expect(hostRule![0]).to.not.include('animation');
+    });
+
     // E2E 3 of "Move to <device>" (20 Dec): after the move the web composer is read-only (submit blocked), and the blocked
     // Send read "Stopping…" for good although nobody pressed Stop.
     it('reads "Stopping…" only for an unacknowledged Stop, not for a Send blocked because the conversation moved away', () => {
