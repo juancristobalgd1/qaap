@@ -37,7 +37,7 @@ class FakePowerSource implements QaapCloudHandoffPowerSource {
 
 function createBridge(linked = true): QaapCloudHandoffMainBridge {
     const bridge = new QaapCloudHandoffMainBridge() as unknown as Record<string, unknown>;
-    bridge.link = { isLinked: () => linked, sendTransfer: async () => ({ status: 0, error: 'not_linked' }) };
+    bridge.link = { isLinked: () => linked, linkStatus: () => ({ linked }), sendTransfer: async () => ({ status: 0, error: 'not_linked' }) };
     return bridge as unknown as QaapCloudHandoffMainBridge;
 }
 

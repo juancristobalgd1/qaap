@@ -12,6 +12,7 @@ import { isQaapCloudHandoffEnabled } from '@theia/qaap-adapters/lib/common/qaap-
 import {
     QAAP_HANDOFF_MAX_ARMED_TTL_MS,
     type QaapAutoHandoffSettings,
+    type QaapCloudHandoffBridgeStatus,
     type QaapCloudHandoffPowerEvent,
     type QaapConversationHandoffState,
     type QaapHandoffAutoMarker,
@@ -275,7 +276,8 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
     protected async logStartup(): Promise<void> {
         let linked = 'unknown';
         try {
-            linked = this.transport.status ? String((await this.transport.status()).linked) : 'unknown (no main process)';
+            const answer = this.transport.status ? await this.transport.status() : undefined;
+            linked = answer ? (answer.unknown ? 'unknown (not readable now)' : String(answer.linked)) : 'unknown (no main process)';
         } catch {
             linked = 'unknown (status failed)';
         }
@@ -352,15 +354,32 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
         return this.isServed() && this.getSettings().enabled;
     }
 
-    protected async isLinked(): Promise<boolean> {
+    /**
+     * The link answer, cached for {@link LINK_STATUS_TTL_MS}. Only a definite answer is cached: an `unknown` one (the desktop
+     * could not read its link yet, e.g. while macOS asks for keychain permission) is asked again on the next arm attempt.
+     */
+    protected async linkAnswer(): Promise<{ readonly linked: boolean; readonly unknown: boolean }> {
         const now = this.now();
         if (this.linkedCache && now - this.linkedCache.at < LINK_STATUS_TTL_MS) {
-            return this.linkedCache.linked;
+            return { linked: this.linkedCache.linked, unknown: false };
         }
         // Without a status question (no main process) the transfers themselves fail with `not_linked`.
-        const linked = this.transport.status ? (await this.transport.status().catch(() => ({ linked: false }))).linked : true;
-        this.linkedCache = { at: now, linked };
-        return linked;
+        if (!this.transport.status) {
+            this.linkedCache = { at: now, linked: true };
+            return { linked: true, unknown: false };
+        }
+        let answer: QaapCloudHandoffBridgeStatus;
+        try {
+            answer = await this.transport.status();
+        } catch {
+            answer = { linked: false, unknown: true };
+        }
+        if (answer.unknown) {
+            this.linkedCache = undefined;
+            return { linked: false, unknown: true };
+        }
+        this.linkedCache = { at: now, linked: answer.linked };
+        return { linked: answer.linked, unknown: false };
     }
 
     // -----------------------------------------------------------------------------------------------------------
@@ -482,7 +501,14 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
         this.nextArmAttemptAt.set(id, now + ARM_RETRY_MS);
         const armedNow: ArmedConversation[] = [];
         try {
-            if (!await this.isLinked()) {
+            const link = await this.linkAnswer();
+            if (!link.linked) {
+                if (link.unknown) {
+                    // Not a verdict: the link could not be read yet. Nothing armed is touched; the next attempt comes sooner.
+                    this.nextArmAttemptAt.set(id, now + ARM_RETRY_MS);
+                    this.logOnChange(`arm:${id}`, `not arming ${id}: the link could not be read; macOS may be asking for keychain permission`);
+                    return;
+                }
                 this.nextArmAttemptAt.set(id, now + LINK_STATUS_TTL_MS);
                 this.logOnChange(`arm:${id}`, `not arming ${id}: not_linked (this computer is not linked to the configured Qaaq cloud)`);
                 return;

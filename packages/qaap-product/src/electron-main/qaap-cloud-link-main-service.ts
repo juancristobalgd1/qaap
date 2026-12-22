@@ -21,6 +21,7 @@ import {
     QAAP_HANDOFF_MAX_BODY_BYTES,
     type QaapCloudHandoffBridgeRequest,
     type QaapCloudHandoffBridgeResponse,
+    type QaapCloudHandoffBridgeStatus,
 } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
 import { QaapCloudHandoffExchange } from '@theia/qaap-shared-core/lib/node/qaap-cloud-handoff-exchange';
 import { QaapCloudLinkTokenVault, type QaapSafeStorageLike } from './qaap-cloud-link-token-vault';
@@ -100,14 +101,25 @@ export class QaapCloudLinkMainService implements QaapCloudLinkService {
 
     /** Whether this desktop holds a link token for the configured cloud: the token vault only, never the network. */
     isLinked(): boolean {
+        return this.linkStatus().linked;
+    }
+
+    /**
+     * The answer to the backend's `status` question: linked, not linked, or `unknown` while the token file exists but cannot be
+     * read right now (`safeStorage` unavailable, keychain locked or denied). Never changes the token file.
+     */
+    linkStatus(): QaapCloudHandoffBridgeStatus {
         if (!this.isEnabled()) {
-            return false;
+            return { linked: false };
         }
         try {
-            const stored = this.vault().read();
-            return !!stored && stored.cloudUrl === this.cloudUrl();
+            const state = this.vault().readState();
+            if (state.kind === 'unknown') {
+                return { linked: false, unknown: true };
+            }
+            return { linked: state.kind === 'linked' && state.stored.cloudUrl === this.cloudUrl() };
         } catch {
-            return false;
+            return { linked: false, unknown: true };
         }
     }
 

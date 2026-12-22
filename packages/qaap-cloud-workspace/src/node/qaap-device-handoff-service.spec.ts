@@ -772,6 +772,7 @@ describe('QaapDeviceRequestPoller (presence and mailbox on the desktop)', () => 
     let handled: QaapHandoffDeviceRequest[][];
     let poller: TestPoller;
     let linked: boolean;
+    let statusAnswers: Array<{ linked: boolean; unknown?: true }>;
     let unlinkedCalls: number;
     let commandCalls: Array<{ commands: unknown[]; startedAt: number }>;
     let supportCalls: Array<{ supported: boolean; watches: unknown[] }>;
@@ -781,6 +782,7 @@ describe('QaapDeviceRequestPoller (presence and mailbox on the desktop)', () => 
         answers = [];
         handled = [];
         linked = true;
+        statusAnswers = [];
         const raw = new TestPoller() as unknown as Record<string, unknown>;
         raw.transport = {
             send: async (req: QaapCloudHandoffTransportRequest) => {
@@ -791,7 +793,7 @@ describe('QaapDeviceRequestPoller (presence and mailbox on the desktop)', () => 
                 }
                 return next;
             },
-            status: async () => ({ linked }),
+            status: async () => statusAnswers.shift() ?? { linked },
             onPower: () => () => undefined,
         };
         raw.device = { handleRequests: async (requests: QaapHandoffDeviceRequest[]) => { handled.push(requests); } };
@@ -892,6 +894,69 @@ describe('QaapDeviceRequestPoller (presence and mailbox on the desktop)', () => 
         expect(unlinkedCalls, 'an unlink on this computer, not a failed poll').to.equal(1);
         expect(sent).to.have.length(3);
         expect(poller.pausedFlag()).to.equal(false);
+    });
+
+    /** Runs one loop round with the given status answers, then stops the loop after the first poll (or at the first sleep). */
+    async function loopRound(answers: Array<{ linked: boolean; unknown?: true }>): Promise<{ slept: number[]; polls: number }> {
+        statusAnswers.push(...answers);
+        const slept: number[] = [];
+        (poller as unknown as { sleep(ms: number): Promise<void> }).sleep = async (ms: number) => {
+            slept.push(ms);
+            poller.stop();
+        };
+        const transport = (poller as unknown as { transport: { send(req: QaapCloudHandoffTransportRequest): Promise<QaapCloudHandoffTransportResponse> } }).transport;
+        const send = transport.send;
+        transport.send = async (req: QaapCloudHandoffTransportRequest) => {
+            try {
+                return await send(req);
+            } finally {
+                poller.stop();
+            }
+        };
+        poller.setRunning(true);
+        await poller.loopOnce();
+        return { slept, polls: sent.length };
+    }
+
+    it('keeps the markers while the link cannot be read twice (keychain prompt), and waits for the normal retry', async () => {
+        const { slept, polls } = await loopRound([{ linked: false, unknown: true }, { linked: false, unknown: true }]);
+        expect(unlinkedCalls, 'an unknown answer is not an unlink').to.equal(0);
+        expect(slept).to.deep.equal([60_000]);
+        expect(polls).to.equal(0);
+        expect((poller as unknown as { lastLogged: string }).lastLogged).to.contain('macOS may be asking for keychain permission');
+    });
+
+    it('polls again without a restart once the link can be read again', async () => {
+        statusAnswers.push({ linked: false, unknown: true }, { linked: false, unknown: true });
+        const slept: number[] = [];
+        (poller as unknown as { sleep(ms: number): Promise<void> }).sleep = async (ms: number) => {
+            slept.push(ms);
+            // The main process answers linked from now on (the user answered the keychain prompt).
+            linked = true;
+        };
+        const transport = (poller as unknown as { transport: { send(req: QaapCloudHandoffTransportRequest): Promise<QaapCloudHandoffTransportResponse> } }).transport;
+        const send = transport.send;
+        transport.send = async (req: QaapCloudHandoffTransportRequest) => {
+            try {
+                return await send(req);
+            } finally {
+                poller.stop();
+            }
+        };
+        poller.setRunning(true);
+        await poller.loopOnce();
+        expect(slept).to.deep.equal([60_000]);
+        expect(sent).to.have.length(1);
+        expect(unlinkedCalls).to.equal(0);
+    });
+
+    it('unlinks only on two definite "not linked" answers, not when one of them is unknown', async () => {
+        await loopRound([{ linked: false, unknown: true }, { linked: false }]);
+        expect(unlinkedCalls).to.equal(0);
+        await loopRound([{ linked: false }, { linked: false, unknown: true }]);
+        expect(unlinkedCalls).to.equal(0);
+        await loopRound([{ linked: false }, { linked: false }]);
+        expect(unlinkedCalls, 'a definite not linked, asked twice, unlinks as before').to.equal(1);
     });
 
     it('does nothing outside the desktop runtime or with the handoff off', () => {

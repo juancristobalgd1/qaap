@@ -140,10 +140,17 @@ export class QaapDeviceRequestPoller implements BackendApplicationContribution {
                 continue;
             }
             try {
-                if (this.transport.status && !(await this.transport.status()).linked) {
-                    this.logOnChange('not polling: this computer is not linked to the configured Qaaq cloud');
-                    // Asked twice: a main process that is slow to answer also reads as "not linked".
-                    if (!(await this.transport.status()).linked) {
+                const first = this.transport.status ? await this.transport.status() : undefined;
+                if (first && !first.linked) {
+                    if (first.unknown) {
+                        this.logOnChange('waiting: the link could not be read; macOS may be asking for keychain permission');
+                    } else {
+                        this.logOnChange('not polling: this computer is not linked to the configured Qaaq cloud');
+                    }
+                    // Asked twice, and only two definite "not linked" answers unlink: a main process that is slow to answer, or a
+                    // link token that cannot be read yet, keeps the markers of the conversations handed to the phone.
+                    const second = await this.transport.status!();
+                    if (!first.unknown && !second.linked && !second.unknown) {
                         this.publisher.noteUnlinked();
                     }
                     await this.sleep(NOT_LINKED_RETRY_MS);

@@ -50,8 +50,9 @@ export class QaapCloudHandoffMainBridge {
                     this.reply(child, { qaapCloudHandoff: 'response', id: message.id, response });
                 }).catch(() => undefined);
             } else if (message.qaapCloudHandoff === 'status') {
-                console.info(`[qaap-power] status asked by the backend: linked=${this.link.isLinked()}`);
-                this.reply(child, { qaapCloudHandoff: 'status-response', id: message.id, status: { linked: this.link.isLinked() } });
+                const status = this.link.linkStatus();
+                console.info(`[qaap-power] status asked by the backend: linked=${status.linked}${status.unknown ? ' (unknown)' : ''}`);
+                this.reply(child, { qaapCloudHandoff: 'status-response', id: message.id, status });
             } else if (message.qaapCloudHandoff === 'busy') {
                 this.reportBusy(message.busy === true);
             } else if (message.qaapCloudHandoff === 'agent-turns') {
@@ -112,7 +113,7 @@ export class QaapCloudHandoffMainBridge {
     installInProcess(target: Record<string, unknown> = globalThis as unknown as Record<string, unknown>): void {
         target[QAAP_CLOUD_HANDOFF_IN_PROCESS_BRIDGE] = (request: QaapCloudHandoffBridgeRequest) => this.handle(request);
         const control = qaapCloudHandoffInProcessControl(target);
-        control.status = () => ({ linked: this.link.isLinked() });
+        control.status = () => this.link.linkStatus();
         control.setBusy = busy => this.reportBusy(busy);
         control.setAgentTurns = running => this.reportAgentTurns(running);
     }

@@ -92,6 +92,32 @@ describe('Desktop cloud link (Electron main)', () => {
             fs.writeFileSync(tokenFilePath, 'garbage');
             expect(new QaapCloudLinkTokenVault(safeStorage, tokenFilePath).read()).to.equal(undefined);
         });
+
+        it('says unknown, and keeps the file, when decryption throws (keychain locked or denied)', () => {
+            const vault = new QaapCloudLinkTokenVault(safeStorage, tokenFilePath);
+            vault.store(record);
+            safeStorage.decryptString = (): string => {
+                throw new Error('User canceled the keychain prompt');
+            };
+            expect(vault.readState()).to.deep.equal({ kind: 'unknown' });
+            expect(vault.read()).to.equal(undefined);
+            expect(fs.existsSync(tokenFilePath)).to.equal(true);
+        });
+
+        it('says unknown, and keeps the file, while safeStorage is unavailable', () => {
+            const vault = new QaapCloudLinkTokenVault(safeStorage, tokenFilePath);
+            vault.store(record);
+            safeStorage.available = false;
+            expect(vault.readState()).to.deep.equal({ kind: 'unknown' });
+            expect(fs.existsSync(tokenFilePath)).to.equal(true);
+        });
+
+        it('says none, a definite "not linked", for a missing file and for malformed content', () => {
+            expect(new QaapCloudLinkTokenVault(safeStorage, tokenFilePath).readState()).to.deep.equal({ kind: 'none' });
+            fs.mkdirSync(path.dirname(tokenFilePath), { recursive: true });
+            fs.writeFileSync(tokenFilePath, 'garbage');
+            expect(new QaapCloudLinkTokenVault(safeStorage, tokenFilePath).readState()).to.deep.equal({ kind: 'none' });
+        });
     });
 
     describe('QaapCloudLinkMainService', () => {
@@ -266,6 +292,28 @@ describe('Desktop cloud link (Electron main)', () => {
             expect(offline.reachable).to.equal(false);
             cloud.whoamiStatus = 200;
             expect((await service.getStatus()).reachable).to.equal(undefined);
+        });
+
+        it('answers unknown, without touching the file or the cloud, while the token cannot be read', async () => {
+            new QaapCloudLinkTokenVault(safeStorage, tokenFilePath).store({ token: 'qaap_lnk_abc', login: 'alice', deviceName: 'X', cloudUrl: CLOUD, linkedAt: 1 });
+            safeStorage.decryptString = (): string => {
+                throw new Error('keychain denied');
+            };
+            expect(service.linkStatus()).to.deep.equal({ linked: false, unknown: true });
+            expect(service.isLinked()).to.equal(false);
+            // The settings view reads the same vault; it shows "not linked" for now, and the file is kept for the next answer.
+            expect((await service.getStatus()).linked).to.equal(undefined);
+            expect(fs.existsSync(tokenFilePath)).to.equal(true);
+            expect(cloud.calls).to.deep.equal([]);
+            safeStorage.decryptString = (encrypted: Buffer): string => Buffer.from(encrypted.map(byte => byte ^ 0x5a)).toString('utf8');
+            expect(service.linkStatus()).to.deep.equal({ linked: true });
+            expect(fs.existsSync(tokenFilePath)).to.equal(true);
+        });
+
+        it('answers a definite not linked for a missing file or a token of another cloud', () => {
+            expect(service.linkStatus()).to.deep.equal({ linked: false });
+            new QaapCloudLinkTokenVault(safeStorage, tokenFilePath).store({ token: 'qaap_lnk_abc', login: 'alice', deviceName: 'X', cloudUrl: 'https://other.test', linkedAt: 1 });
+            expect(service.linkStatus()).to.deep.equal({ linked: false });
         });
 
         it('never sends a token to another cloud than the one it was issued by', async () => {
