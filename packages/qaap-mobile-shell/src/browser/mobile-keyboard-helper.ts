@@ -50,11 +50,11 @@ export class MobileKeyboardHelper implements Disposable {
     protected static readonly KEYBOARD_INSET_OPEN_THRESHOLD_PX = 80;
     /** Close only below this (px) so inset does not flap during keyboard animation. */
     protected static readonly KEYBOARD_INSET_CLOSE_THRESHOLD_PX = 48;
-    /**
-     * Height (px) of iOS 26's floating input accessory bar (previous, next, done) plus its gap above the keyboard,
-     * measured on a 402 pt wide screen: about 46 pt of bar and 14 pt of gap. The bar is not part of `visualViewport`.
-     */
-    protected static readonly IOS_INPUT_ACCESSORY_BAR_LIFT_PX = 60;
+    /** iOS: a focused field with at least this much covered (iOS 26 shows its floating bar alone with a hardware keyboard: 68px). */
+    protected static readonly IOS_COVERED_THRESHOLD_PX = 40;
+    /** iOS: at most this many scroll resets per {@link IOS_SCROLL_RESET_WINDOW_MS}, so a page that cannot stay at the top never loops. */
+    protected static readonly IOS_SCROLL_RESET_MAX = 6;
+    protected static readonly IOS_SCROLL_RESET_WINDOW_MS = 1000;
 
     /**
      * Overlays with text fields: do not run heavy viewport nudges — resizing the panel when
@@ -98,8 +98,9 @@ export class MobileKeyboardHelper implements Disposable {
 
     protected readonly toDispose = new DisposableCollection();
     protected readonly shellNode: HTMLElement;
-    /** iOS 26+: the input accessory bar floats above the keyboard (or alone with a hardware keyboard). */
-    protected readonly iosInputAccessoryBar: boolean;
+    /** WebKit on iPhone or iPad. The user agent does not tell: its OS version is frozen, and an installed app has no `Version/`. */
+    protected readonly iosTouchWebKit: boolean;
+    protected scrollResetTimes: number[] = [];
 
     protected accessory: HTMLElement | undefined;
     protected lastEditorTarget: HTMLTextAreaElement | undefined;
@@ -119,22 +120,7 @@ export class MobileKeyboardHelper implements Disposable {
 
     constructor(shellNode: HTMLElement) {
         this.shellNode = shellNode;
-        this.iosInputAccessoryBar = typeof navigator === 'undefined'
-            ? false
-            : MobileKeyboardHelper.isIosInputAccessoryBarPlatform(navigator.userAgent, navigator.maxTouchPoints);
-    }
-
-    /**
-     * True on iOS 26 and later: iPhone, iPod and iPad, and iPadOS, which reports itself as a Mac with touch points. The
-     * WebKit input accessory bar floats above the keyboard there, outside `visualViewport`.
-     */
-    static isIosInputAccessoryBarPlatform(userAgent: string, maxTouchPoints: number): boolean {
-        const iosMatch = /\b(?:iPhone|iPad|iPod)\b.*?\bOS (\d+)[_.]/.exec(userAgent);
-        if (iosMatch) {
-            return Number(iosMatch[1]) >= 26;
-        }
-        const ipadOsMatch = /\bMacintosh\b.*\bVersion\/(\d+)/.exec(userAgent);
-        return maxTouchPoints > 1 && !!ipadOsMatch && Number(ipadOsMatch[1]) >= 26;
+        this.iosTouchWebKit = typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('-webkit-touch-callout', 'none');
     }
 
     install(): void {
@@ -240,7 +226,14 @@ export class MobileKeyboardHelper implements Disposable {
             }
         }
 
-        const inset = this.resolveKeyboardInsetPx(occluded);
+        if (this.iosTouchWebKit) {
+            occluded = this.resolveIosCoveredPx(vv);
+        }
+
+        const inset = this.iosTouchWebKit ? occluded : this.resolveKeyboardInsetPx(occluded);
+        if (this.iosTouchWebKit) {
+            this.keyboardInsetConsideredOpen = inset > 0;
+        }
         document.documentElement.style.setProperty('--theia-mobile-visual-viewport-height', `${Math.round(vv.height)}px`);
         if (inset === this.lastInsetPx) {
             this.applyKeyboardInsetVariable(inset);
@@ -265,19 +258,45 @@ export class MobileKeyboardHelper implements Disposable {
         this.dispatchViewportInsetChange(inset);
     }
 
-    /** Extra bottom room (px) for the iOS accessory bar while a text field has focus, keyboard open or not. */
-    protected resolveInputAccessoryLiftPx(): number {
-        return this.iosInputAccessoryBar && this.hasEditableFocus() ? MobileKeyboardHelper.IOS_INPUT_ACCESSORY_BAR_LIFT_PX : 0;
+    /**
+     * iOS: how much of the page's bottom the keyboard and its floating bar cover. Fixed and full-height elements are laid out in
+     * `clientHeight`, which does not change; `visualViewport.height` leaves out the keyboard and the bar. `innerHeight` cannot be
+     * used: it shrinks too, partly and late. Focusing a field also scrolls the page up by the covered height, so the offset must
+     * not be subtracted either: the page goes back to the top instead (see {@link resetIosPageScroll}).
+     */
+    protected resolveIosCoveredPx(vv: VisualViewport): number {
+        if (!this.hasEditableFocus() || (vv.scale ?? 1) > 1.01) {
+            return 0;
+        }
+        const covered = Math.round(document.documentElement.clientHeight - vv.height);
+        return covered >= MobileKeyboardHelper.IOS_COVERED_THRESHOLD_PX ? covered : 0;
     }
 
-    /** Sets `--theia-mobile-keyboard-inset` to the keyboard inset plus the accessory-bar lift; 0 removes it. */
-    protected applyKeyboardInsetVariable(keyboardInsetPx: number): void {
-        const totalPx = keyboardInsetPx + this.resolveInputAccessoryLiftPx();
-        if (totalPx > 0) {
-            document.documentElement.style.setProperty('--theia-mobile-keyboard-inset', `${totalPx}px`);
+    protected applyKeyboardInsetVariable(insetPx: number): void {
+        if (insetPx > 0) {
+            document.documentElement.style.setProperty('--theia-mobile-keyboard-inset', `${insetPx}px`);
+            this.resetIosPageScroll();
         } else {
             document.documentElement.style.removeProperty('--theia-mobile-keyboard-inset');
         }
+    }
+
+    /**
+     * iOS scrolls the whole page up to show a focused field, which pushes the header out. The layout already keeps the field above
+     * the keyboard, so the page goes back to the top. Only for pages that do not scroll by themselves.
+     */
+    protected resetIosPageScroll(): void {
+        const root = document.documentElement;
+        if (!this.iosTouchWebKit || (window.scrollY === 0 && window.scrollX === 0) || root.scrollHeight > root.clientHeight + 1) {
+            return;
+        }
+        const now = Date.now();
+        this.scrollResetTimes = this.scrollResetTimes.filter(time => now - time < MobileKeyboardHelper.IOS_SCROLL_RESET_WINDOW_MS);
+        if (this.scrollResetTimes.length >= MobileKeyboardHelper.IOS_SCROLL_RESET_MAX) {
+            return;
+        }
+        this.scrollResetTimes.push(now);
+        window.scrollTo(0, 0);
     }
 
     protected dispatchViewportInsetChange(inset: number): void {
