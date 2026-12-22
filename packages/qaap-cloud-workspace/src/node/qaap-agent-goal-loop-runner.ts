@@ -38,7 +38,7 @@ import { billableAgentDurationMs } from '../common/qaap-billing-agent-runtime';
 import { isQaapConversationWritableHere } from './qaap-handoff-conversation-guard';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { readQaapPluginIds } from '@theia/qaap-plugins/lib/common/qaap-plugin-manifest';
-import { QaapTrackedConversationMap } from './qaap-tracked-conversation-map';
+import { conversationHeads, QaapTrackedConversationMap } from './qaap-tracked-conversation-map';
 import type { QaapGoalLoopTurnSettlement } from './qaap-agent-conversation-store-constants';
 import { QaapAgentTaskRunner } from './qaap-agent-task-runner';
 import { QAAP_AGENT_VERIFY_WALL_CLOCK_MS } from './qaap-agent-task-runner-utils3';
@@ -541,7 +541,7 @@ export class QaapAgentGoalLoopRunner implements BackendApplicationContribution {
 
     /** Verify/evaluate work is in-memory only: a restart mid-phase cannot resume it honestly. */
     protected reconcileOnBoot(): void {
-        for (const conv of [...this.store.conversations.values()]) {
+        for (const conv of [...conversationHeads(this.store.conversations)]) {
             const loop = conv.goalLoop;
             if (isGoalLoopStateActive(loop) && (loop.phase === 'verifying' || loop.phase === 'evaluating') && isQaapConversationWritableHere(conv)) {
                 this.finish(conv.id, loop, 'blocked', `The backend restarted while the loop was ${loop.phase}.`);
@@ -554,11 +554,12 @@ export class QaapAgentGoalLoopRunner implements BackendApplicationContribution {
         const candidates: QaapAgentConversation[] = [];
         const conversationsMap: Map<string, QaapAgentConversation> = this.store.conversations;
         if (conversationsMap instanceof QaapTrackedConversationMap) {
-            for (const summary of conversationsMap.listSummaries()) {
-                if (!summary.goalLoopPhase || isGoalLoopPhaseTerminal(summary.goalLoopPhase)) {
+            // Heads first: a cold row is hydrated only when its goal loop is still active and it is writable here.
+            for (const head of conversationHeads(conversationsMap)) {
+                if (!isGoalLoopStateActive(head.goalLoop) || !isQaapConversationWritableHere(head)) {
                     continue;
                 }
-                const conv = conversationsMap.get(summary.id);
+                const conv = conversationsMap.get(head.id);
                 if (conv) {
                     candidates.push(conv);
                 }

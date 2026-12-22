@@ -68,6 +68,9 @@ namespace QaapEnvVarMessages {
             case 'encryption-unavailable':
                 return nls.localize('theia/qaap-cloud-workspace/envVars/encryptionUnavailable',
                     'This server has no encryption key configured, so it does not store environment variables.');
+            case 'keychain-waiting':
+                return nls.localize('theia/qaap-cloud-workspace/envVars/keychainWaiting',
+                    'macOS is asking for permission to read your saved variables. On that computer, enter your password in the keychain window and choose Always Allow, then try again.');
             case 'storage-failed':
             default:
                 return nls.localize('theia/qaap-cloud-workspace/envVars/storageFailed', 'The variable could not be saved.');
@@ -200,7 +203,7 @@ export class QaapEnvVarEndpoint implements BackendApplicationContribution {
             if (error instanceof QaapEnvVarStoreError) {
                 const status = error.code === 'not-found' ? 404
                     : error.code === 'invalid-owner' ? 401
-                        : error.code === 'encryption-unavailable' || error.code === 'storage-failed' ? 503
+                        : error.code === 'encryption-unavailable' || error.code === 'storage-failed' || error.code === 'keychain-waiting' ? 503
                             : error.code === 'limit-reached' || error.code === 'name-taken' ? 409
                                 : 400;
                 res.status(status).json({ error: QaapEnvVarMessages.store(error.code), code: `env-vars-${error.code}` });

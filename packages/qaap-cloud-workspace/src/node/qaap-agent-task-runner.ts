@@ -256,7 +256,7 @@ import { childProcessEnv } from './qaap-child-process-env';
 import { withQaapHarnessInstanceDescriptors } from './qaap-harness-instance-descriptors';
 import { type QaapHarnessLaunchEnvironment, resolveQaapHarnessLaunchEnvironment } from './qaap-harness-launch-environment';
 import { QaapHarnessLaunchOverrideError, resolveQaapHarnessLaunchPlan } from './qaap-harness-launch-overrides';
-import { QaapHarnessEnvSecretStore } from './qaap-harness-env-secret-store';
+import { QaapHarnessEnvSecretStore, QaapKeychainWaitingError } from './qaap-harness-env-secret-store';
 import { QaapEnvVarInjection } from './env-vars/qaap-env-var-injection';
 import {
     QAAP_HARNESS_INSTANCES_PREF,
@@ -1149,7 +1149,8 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
                 this.harnessEnvSecrets,
             );
         } catch (error) {
-            if (error instanceof QaapHarnessLaunchOverrideError) {
+            // A keychain waiting for the person: no invocation now, never a hang or a crash.
+            if (error instanceof QaapHarnessLaunchOverrideError || error instanceof QaapKeychainWaitingError) {
                 return undefined;
             }
             throw error;
@@ -1335,7 +1336,8 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
                 this.harnessEnvSecrets,
             );
         } catch (error) {
-            if (error instanceof QaapHarnessLaunchOverrideError) {
+            // A keychain waiting for the person: the catalog stays the curated list for now.
+            if (error instanceof QaapHarnessLaunchOverrideError || error instanceof QaapKeychainWaitingError) {
                 return undefined;
             }
             throw error;
@@ -1384,6 +1386,10 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
             } catch (error) {
                 if (error instanceof QaapHarnessLaunchOverrideError) {
                     return 'disconnected';
+                }
+                // A keychain waiting for the person: the sign-in state is unknown until it answers.
+                if (error instanceof QaapKeychainWaitingError) {
+                    return 'unknown';
                 }
                 throw error;
             }

@@ -27,6 +27,7 @@ import { QaapCloudHandoffTransport } from './qaap-cloud-handoff-transport';
 import { appendHandoffNotice } from './qaap-handoff-conversation-service';
 import { collectQaapFamilyIds } from './qaap-handoff-family';
 import { QaapHandoffFamilyContinuation } from './qaap-handoff-family-continuation';
+import { conversationHeads, type QaapAgentConversationHead } from './qaap-tracked-conversation-map';
 
 /** Housekeeping tick: arms new running conversations, heartbeats, re-mirrors, starts reconcilers. */
 export const QAAP_AUTO_HANDOFF_TICK_MS = 5_000;
@@ -199,7 +200,7 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
         const deleted: string[] = [];
         const repos = new Set<string>();
         const active = new Set<string>();
-        for (const conv of this.store.conversations.values()) {
+        for (const conv of conversationHeads(this.store.conversations)) {
             repos.add(conv.cwd);
             if (this.needsReconcile(conv)) {
                 active.add(conv.id);
@@ -376,13 +377,13 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
         const ops: Array<Promise<unknown>> = [];
         if (!this.suspended && this.isServed()) {
             if (this.isEnabled()) {
-                for (const conv of [...this.store.conversations.values()]) {
+                for (const conv of [...conversationHeads(this.store.conversations)]) {
                     if (conv.status === 'streaming' && !this.armed.has(conv.id)) {
                         ops.push(this.considerArming(conv.id));
                     }
                 }
             } else {
-                for (const conv of this.store.conversations.values()) {
+                for (const conv of conversationHeads(this.store.conversations)) {
                     if (conv.status === 'streaming') {
                         this.logOnChange(`arm:${conv.id}`, `not arming ${conv.id}: disabled`);
                     }
@@ -426,7 +427,7 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
 
     /** The members of `id`'s task family that exist, root first. */
     protected familyMembers(id: string): QaapAgentConversation[] {
-        return collectQaapFamilyIds([...this.store.conversations.values()], id)
+        return collectQaapFamilyIds([...conversationHeads(this.store.conversations)], id)
             .map(memberId => this.store.get(memberId))
             .filter((member): member is QaapAgentConversation => !!member);
     }
@@ -906,7 +907,7 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
             this.log('wake ignored: duplicate of the previous one');
             return;
         }
-        this.log(`wake: reconciling ${[...this.store.conversations.values()].filter(conv => this.needsReconcile(conv)).length} conversation(s)`);
+        this.log(`wake: reconciling ${[...conversationHeads(this.store.conversations)].filter(conv => this.needsReconcile(conv)).length} conversation(s)`);
         this.lastWakeAt = now;
         this.gaveUp.clear();
         this.suspended = false;
@@ -925,12 +926,12 @@ export class QaapAutoCloudHandoffService implements BackendApplicationContributi
     // Reconciliation after wake
     // -----------------------------------------------------------------------------------------------------------
 
-    protected needsReconcile(conv: QaapAgentConversation): boolean {
+    protected needsReconcile(conv: QaapAgentConversationHead): boolean {
         return !!conv.handoff?.auto && (conv.handoff.state === 'moving' || conv.handoff.state === 'cloud');
     }
 
     protected ensureReconcilers(reset = false): void {
-        for (const conv of this.store.conversations.values()) {
+        for (const conv of conversationHeads(this.store.conversations)) {
             if (!this.needsReconcile(conv) || (this.gaveUp.has(conv.id) && !reset)) {
                 continue;
             }

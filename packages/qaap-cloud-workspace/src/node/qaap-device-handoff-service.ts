@@ -12,6 +12,7 @@ import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { QaapHandoffFamilyContinuation } from './qaap-handoff-family-continuation';
 import { QaapCloudHandoffDesktopClient, type QaapPulledConversation } from './qaap-cloud-handoff-desktop-client';
 import { QaapAutoCloudHandoffSettingsStore } from './qaap-auto-cloud-handoff-settings-store';
+import { conversationHeads } from './qaap-tracked-conversation-map';
 
 /** The message a conversation continues with when its turn was cancelled in the cloud to move here. */
 const CONTINUATION_MESSAGE = 'This conversation was moved from the cloud to this computer while a turn was running, so that turn was stopped. '
@@ -315,7 +316,7 @@ export class QaapDeviceHandoffService {
      */
     async discardStaleArrivals(now = Date.now()): Promise<void> {
         await this.store.whenReady?.();
-        for (const conv of [...this.store.conversations.values()]) {
+        for (const conv of [...conversationHeads(this.store.conversations)]) {
             const arriving = conv.handoff?.arriving;
             if (!arriving || now - arriving.since < STALE_ARRIVAL_MS || this.handling.has(arriving.requestId)) {
                 continue;
@@ -340,7 +341,9 @@ export class QaapDeviceHandoffService {
                     continue;
                 }
             }
-            if (await this.client.discardArriving(conv)) {
+            // The discard reads the transcript (its message count), so the full copy is loaded only now.
+            const full = this.store.get(conv.id);
+            if (full && await this.client.discardArriving(full)) {
                 this.log(`discarded an arrival nobody confirmed: ${conv.id}`);
             }
         }

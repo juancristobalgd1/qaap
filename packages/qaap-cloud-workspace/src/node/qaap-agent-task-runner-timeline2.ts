@@ -1032,12 +1032,20 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
             if (launchPlan.envNames?.length && ctx.harnessEnvSecrets) {
                 // Values stay in the spawn env only: never in the command line, a log or the task record.
                 const harnessKey = task.harnessInstanceId ?? ctx.resolveTaskAgentId(task);
+                // A keychain waiting for the person throws here: the turn fails below, it never starts without these values.
                 applyQaapHarnessUserEnv(childEnv, await ctx.harnessEnvSecrets.resolve(harnessKey, launchPlan.envNames));
+                // Stop may have landed while the keychain was waiting.
+                if (ctx.tasks.get(task.id)?.state !== 'running') {
+                    throw new QaapAgentSpawnSkippedError();
+                }
             }
             if (ctx.userEnvVars) {
                 // Settings → Environment variables (owner + project of this task). After the harness variables, so a
                 // runner- or harness-owned value wins; the Tool Gate, Codex overlay and config folder write after.
                 await ctx.userEnvVars.applyTo(childEnv, task.ownerLogin, task.cwd);
+                if (ctx.tasks.get(task.id)?.state !== 'running') {
+                    throw new QaapAgentSpawnSkippedError();
+                }
             }
             if (launchPlan.homeEnvVar && launchPlan.homeDir) {
                 childEnv[launchPlan.homeEnvVar] = launchPlan.homeDir;

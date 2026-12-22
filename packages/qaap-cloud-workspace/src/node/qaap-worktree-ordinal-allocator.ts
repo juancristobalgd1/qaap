@@ -11,6 +11,7 @@ import {
     resolveQaapWorktreeOrdinals,
 } from '@theia/qaap-shared-core/lib/common/qaap-worktree-label';
 import type { QaapAgentConversation } from '../common/qaap-agent-conversation';
+import { conversationHeads } from './qaap-tracked-conversation-map';
 
 /** SQLite key (agent-conversations namespace) holding the per-project high-water marks. */
 export const QAAP_WORKTREE_ORDINAL_HIGH_WATER_KEY = 'worktreeOrdinalHighWater';
@@ -41,7 +42,7 @@ export const allocateQaapWorktreeOrdinal = (
     // The number belongs to the worktree directory: a conversation that joins an existing worktree
     // (e.g. created in its cwd) shares that worktree's label instead of consuming a new number.
     const cwdKey = normalizeWorktreeCwd(cwd);
-    const conversations = [...state.conversations.values()];
+    const conversations = [...conversationHeads(state.conversations)];
     const existing = resolveQaapWorktreeOrdinals(conversations);
     for (const conv of conversations) {
         const shared = existing.get(conv.id);
@@ -62,7 +63,7 @@ export const allocateQaapWorktreeOrdinal = (
  * high-water marks. Returns true when anything changed (caller persists).
  */
 export const backfillQaapWorktreeOrdinals = (state: QaapWorktreeOrdinalState): boolean => {
-    const ordinals = resolveQaapWorktreeOrdinals([...state.conversations.values()]);
+    const ordinals = resolveQaapWorktreeOrdinals([...conversationHeads(state.conversations)]);
     let changed = false;
     for (const [id, ordinal] of ordinals) {
         const conv = state.conversations.get(id);
