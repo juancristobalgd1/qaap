@@ -10,7 +10,7 @@
 	# Keep baseline browser hardening on local and public deployments.
 	header {
 		X-Content-Type-Options "nosniff"
-		Referrer-Policy "strict-origin-when-cross-origin"
+		?Referrer-Policy "strict-origin-when-cross-origin"
 	}
 	# HSTS is only emitted for non-local hosts so local HTTP development is not
 	# pinned to HTTPS by a previous browser visit.

@@ -4,7 +4,7 @@ staging.{$QAAP_PUBLIC_HOST:localhost} {
 	encode zstd gzip
 	header {
 		X-Content-Type-Options "nosniff"
-		Referrer-Policy "strict-origin-when-cross-origin"
+		?Referrer-Policy "strict-origin-when-cross-origin"
 		X-Robots-Tag "noindex, nofollow"
 	}
 	# Cap request bodies so one client cannot stream unbounded uploads into the shared backend.
