@@ -1,5 +1,25 @@
 # Handoff
 
+## 2026-12-22 (tarde) — Seguir el desarrollo de Qaap desde Qaaq cloud
+
+**Objetivo:** desarrollar Qaap dentro del propio Qaaq (proyecto `qaap`, «Run in: Cloud») y apuntar lo que moleste para mejorarlo. El Mac solo hace falta para el simulador de iOS, los instaladores de macOS y las pruebas de «Run in <PC>».
+
+**Hecho hoy:**
+- #837: arreglos de la vista en vivo en el móvil, paradas falsas por suspensión y teclado del iPhone.
+- #838: los temporizadores ya no hidratan conversaciones frías (usar `conversationHeads()`, nunca `conversations.values()`, en código periódico) y las lecturas del llavero tienen un límite de 20 s con un mensaje claro.
+- #839: el brillo del compositor hacía crecer la memoria de la página en iOS. Regla: no animar una custom property que hereden otros elementos.
+- #840: un enlace que no se puede leer todavía es `unknown`, no «desvinculado», y no quita el control desde el móvil.
+- Rama `feat/default-branch-sync-toast`: aviso breve cuando la sincronización automática trae commits.
+
+**Pendiente:**
+1. Escritorio 0.1.92: el tag ya está puesto; falta compilar arm64 en un Mac enchufado e instalarla con el usuario delante, porque macOS vuelve a pedir el llavero tras cada actualización (firma ad-hoc).
+2. Prueba real móvil → PC. Visto: el PC aparece en «Run in», el envío llega en 9 s y el botón de parar se muestra. Falta: progreso en vivo, responder, parar, reabrir desde la lista y una tarea larga.
+3. Medir en la app real la memoria de la página del iPhone con una tarea en marcha. #839 solo se midió en una página de prueba.
+4. La sincronización automática solo actualiza el proyecto seleccionado. Valorar hacerlo también al lanzar una tarea.
+5. Ajustes muestra «not linked» mientras macOS espera el permiso del llavero.
+
+**Trabajar en la nube:** cada tarea tiene 4 GB de memoria, así que `build:browser` puede no caber (sin probar). Compila y prueba solo los paquetes tocados, y deja las suites completas y el bundle a la CI de la PR. Las dependencias del clon pueden ser antiguas: ejecuta `npm ci` si la compilación falla por módulos. Un despliegue reinicia Qaaq y puede cortar la tarea en marcha: no fusiones mientras tengas trabajo sin subir.
+
 ## 2026-12-22 — Pulido de UI, ajustes Git y Remote, «Run in <PC>» (rama `feat/ui-polish-remote-dic22`)
 
 **Hecho:** sin separador sobre «Settled»; menú de cuenta sin Harnesses y con selector de tema; tarjetas MCP simples con menú ⋯; icono de filtro en Projects; chevron en Harness; iconos nuevos de Harness y MCP; Settings → Git (sync, PR en borrador, autofix por defecto, autor de commits, retención de worktrees); Settings → Remote; el selector «Run in» de la web y el móvil lista los ordenadores vinculados y arranca allí la tarea nueva.

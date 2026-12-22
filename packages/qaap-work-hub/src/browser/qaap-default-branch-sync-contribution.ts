@@ -10,6 +10,7 @@ import { nls } from '@theia/core/lib/common/nls';
 import { FrontendApplicationContribution } from '@theia/core/lib/browser/frontend-application-contribution';
 import { FrontendApplicationStateService } from '@theia/core/lib/browser/frontend-application-state';
 import { WorkspaceService } from '@theia/workspace/lib/browser/workspace-service';
+import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import { QaapProjectBootstrapService } from '@theia/qaap-shared-core/lib/browser/qaap-project-bootstrap-service';
 import {
     QAAP_DEFAULT_BRANCH_SYNC_INTERVAL_MS,
@@ -27,6 +28,8 @@ import {
 
 /** Coalesces the burst of project/workspace events that one project switch fires. */
 const PROJECT_CHANGE_DEBOUNCE_MS = 1_500;
+/** Long enough to read a project name and a count. */
+const SYNCED_TOAST_MS = 4_000;
 
 /** What a status result asks the frontend to do. */
 export type QaapDefaultBranchSyncDecision = 'sync' | 'offer' | 'none';
@@ -51,8 +54,9 @@ export function decideDefaultBranchSyncAction(status: QaapDefaultBranchSyncStatu
  * Keeps the local default branch of the current Work Hub project fast-forwarded.
  *
  * On project open/change and every {@link QAAP_DEFAULT_BRANCH_SYNC_INTERVAL_MS} while the page is visible it asks the
- * backend for the status: with auto-sync on it syncs silently; otherwise it offers the "Keep <branch> up to date?" card
- * (once per snooze). The backend owns the preference and the snooze, so both follow the user across devices.
+ * backend for the status. With auto-sync on it syncs without asking and shows a short toast only when commits arrived;
+ * otherwise it offers the "Keep <branch> up to date?" card (once per snooze). The backend owns the preference and the
+ * snooze, so both follow the user across devices.
  * Every failure is swallowed: no project, no backend (browser-only) or a rejected cwd just means no card.
  */
 @injectable()
@@ -197,7 +201,7 @@ export class QaapDefaultBranchSyncContribution implements FrontendApplicationCon
                 this.hideNotice();
             }
             if (decision === 'sync') {
-                await this.client.sync(cwd);
+                this.announceSync(cwd, await this.client.sync(cwd));
             } else if (decision === 'offer' && this.noticeCwd !== cwd && !this.isDismissed(cwd)) {
                 this.offer(cwd, status);
             }
@@ -266,6 +270,21 @@ export class QaapDefaultBranchSyncContribution implements FrontendApplicationCon
             this.messages?.warn(nls.localize(
                 'theia/qaap-work-hub/defaultBranchSync/failed', 'Could not update local {0}: {1}', branch, reason));
         }
+    }
+
+    /** One short toast after an automatic sync that brought commits; every other outcome stays silent. */
+    protected announceSync(cwd: string, result: QaapDefaultBranchSyncStatus): void {
+        const commits = result.syncedCommits ?? 0;
+        if (!result.synced || commits < 1 || this.disposed) {
+            return;
+        }
+        // The checkout that holds the branch names the project even when `cwd` is a task worktree.
+        const root = (result.checkedOutIn ?? cwd).replace(/\\/g, '/').replace(/\/+$/, '');
+        const project = root.slice(root.lastIndexOf('/') + 1) || root;
+        MobileSnackbar.show(commits === 1
+            ? nls.localize('theia/qaap-work-hub/defaultBranchSync/autoSyncedOne', '{0} updated: 1 new commit.', project)
+            : nls.localize('theia/qaap-work-hub/defaultBranchSync/autoSyncedMany', '{0} updated: {1} new commits.', project, commits),
+            { kind: 'success', duration: SYNCED_TOAST_MS });
     }
 
     protected report(branch: string, result: QaapDefaultBranchSyncStatus): void {
