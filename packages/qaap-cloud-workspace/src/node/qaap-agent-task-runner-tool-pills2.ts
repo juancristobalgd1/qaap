@@ -49,6 +49,7 @@ import {
 import { buildPromptTransportCommand, type AgentPromptOwner } from './qaap-agent-task-runner-utils';
 import { canExposeAgentCliBinToChild, prependAgentCliBinToPath } from './qaap-agent-cli-prefix';
 import { rememberAgentProcessIdentity } from './qaap-agent-process-signal';
+import { saveWorktreeProjectMemory } from './qaap-project-memory';
 
 /** The agent uid a prompt file must be readable by, or undefined when the backend itself runs the agent. */
 function promptOwnerFor(identity: { uid?: number; gid?: number }): AgentPromptOwner | undefined {
@@ -529,6 +530,13 @@ export function finishTaskExtracted(ctx: QaapAgentTaskRunnerContext, id: string,
         }
         const worktreeFinishedFingerprint = task.worktreeBaselineFingerprint && task.agentId === 'shell'
             ? ctx.captureWorktreeFingerprint(task.cwd) : undefined;
+        if (task.startedAt !== undefined) {
+            const saved = saveWorktreeProjectMemory(task.cwd, checkout =>
+                ctx.isTrackedByGit(checkout, '.qaap/memory.md'));
+            if (saved > 0) {
+                ctx.appendAndFireOutput(id, `\n[qaap] Saved ${saved} project note(s) for later tasks in .qaap/memory.md.\n`);
+            }
+        }
         // The live verification phase only means something while the task runs; drop it on settle
         // (including a cancel mid-verification) so a finished task never reads as "verifying".
         const finished: QaapAgentTask = {

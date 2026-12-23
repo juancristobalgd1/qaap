@@ -25,6 +25,7 @@ import { diffSensitiveFiles, hashSensitiveFiles } from './qaap-sensitive-files';
 import { findExecutableOnPath, readEnvPath, resolveTrustedExecutable, resolveTrustedSystemExecutable } from './qaap-trusted-executable';
 import { childProcessEnv } from './qaap-child-process-env';
 import { NICE_COMMAND_NOT_EXECUTABLE, NICE_COMMAND_NOT_FOUND, withLowCpuPriority, withSelfEnforcedDeadline } from './qaap-exec-file-group';
+import { readProjectMemory } from './qaap-project-memory';
 import { QAAP_HARNESS_ADAPTER_REGISTRY } from './harness/qaap-harness-adapter-registry';
 import { qaapNodeChildEnv } from '@theia/qaap-shared-core/lib/node/qaap-node-child-env';
 
@@ -32,7 +33,6 @@ import { qaapNodeChildEnv } from '@theia/qaap-shared-core/lib/node/qaap-node-chi
 
 export const PROJECT_INFO_MAX_CHARS = 8000;
 export const AGENT_INSTRUCTIONS_MAX_CHARS = 6000;
-export const REPO_MEMORY_MAX_CHARS = 2000;
 export const AGENT_INSTRUCTION_FILES: readonly string[] = ['CLAUDE.md', 'AGENTS.md', '.cursorrules'];
 
 export type QaapAgentStdinPromptMode = 'qaiq-stdio' | 'plain';
@@ -655,12 +655,7 @@ export function loadAgentInstructionsFromDisk(cwd: string): string | undefined {
 }
 
 export function readRepoMemory(cwd: string): string | undefined {
-    try {
-        const text = fs.readFileSync(path.join(cwd, '.qaap', 'memory.md'), 'utf8').trim();
-        return text ? truncateProjectInfo(text, REPO_MEMORY_MAX_CHARS) : undefined;
-    } catch {
-        return undefined;
-    }
+    return readProjectMemory(cwd);
 }
 
 export function readResearchLedger(cwd: string): string | undefined {

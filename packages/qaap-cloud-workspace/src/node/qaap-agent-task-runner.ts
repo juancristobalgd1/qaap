@@ -1763,6 +1763,12 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         return readRepoMemoryHelper(cwd);
     }
 
+    /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
+    public isTrackedByGit(checkout: string, relativePath: string): boolean {
+        const result = this.readGitSync(checkout, ['ls-files', '-z', '--', relativePath]);
+        return result.status !== 0 || typeof result.stdout !== 'string' || result.stdout.length > 0;
+    }
+
     /**
      * Heads-up shown to EVERY agent turn in a repo that has an active auto-researcher ledger
      * (`.qaap/experiments.jsonl`) — not just the researcher's own propose-phase turns, which build

@@ -264,6 +264,8 @@ export interface QaapAgentTaskRunnerContext {
     buildRecentlyChangedFiles(cwd: string): string | undefined;
     readGitStatusSnapshot(cwd: string, precomputedStatus?: string): string | undefined;
     readRepoMemory(cwd: string): string | undefined;
+    /** `true` too when git cannot tell: the callers then leave the file alone. */
+    isTrackedByGit(checkout: string, relativePath: string): boolean;
     readResearchLedger(cwd: string): string | undefined;
     resolveAgentId(prompt: string, agentId: string | undefined, ownerLogin?: string): string;
     extractLastAgentMention(prompt: string): string | undefined;

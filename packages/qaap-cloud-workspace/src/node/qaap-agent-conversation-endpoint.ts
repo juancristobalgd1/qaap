@@ -973,8 +973,10 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
         let settleText: ((conv: { id: string } | undefined) => void) | undefined;
         try {
             const baseRef = typeof body.baseRef === 'string' ? body.baseRef.trim() || undefined : undefined;
+            // The agent and model are part of it: the same request to two agents at once is a comparison, not a double click.
+            const chosenAgent = `${body.agent ?? ''}/${(body.agentModel ?? body.qaiqModel)?.modelId ?? ''}`;
             const textKey = typeof body.message === 'string' && body.message.trim()
-                ? `${ownerLogin ?? '_'}\u0000${resolvedCwd.cwd}\u0000${baseRef ?? ''}\u0000${body.message.trim()}\u0000${messageAttachments.map(ref => ref.id).join(',')}`
+                ? `${ownerLogin ?? '_'}\u0000${resolvedCwd.cwd}\u0000${baseRef ?? ''}\u0000${body.message.trim()}\u0000${chosenAgent}\u0000${messageAttachments.map(ref => ref.id).join(',')}`
                 : undefined;
             if (textKey) {
                 const recent = this.recentTextCreates.get(textKey);
