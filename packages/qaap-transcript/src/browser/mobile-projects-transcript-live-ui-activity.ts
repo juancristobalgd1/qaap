@@ -129,6 +129,7 @@ export async function resolveOpenTranscriptConversationExtracted(ctx: MobileProj
             return await getConversation(summary.id, {
                 limit: QAAP_INITIAL_CONVERSATION_MESSAGE_LIMIT,
                 compact: true,
+                trimText: true,
             });
         } catch {
             if (summary.sessionId) {

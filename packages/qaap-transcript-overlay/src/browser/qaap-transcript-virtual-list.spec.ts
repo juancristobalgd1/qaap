@@ -269,6 +269,105 @@ describe('TranscriptVirtualList follow-tail after spacer thrash', () => {
         list.dispose();
     });
 
+    describe('opening at a row', () => {
+        const heights = new Map<number, number>();
+        const createList = (): TranscriptVirtualList => {
+            const list = new TranscriptVirtualList({
+                scrollHost: host,
+                defaultItemHeight: 200,
+                renderItem: index => {
+                    const row = document.createElement('div');
+                    row.getBoundingClientRect = () => ({
+                        height: heights.get(index) ?? 700, width: 300, top: 0, left: 0, bottom: 0, right: 300, x: 0, y: 0, toJSON: () => ({}),
+                    });
+                    return row;
+                },
+            });
+            list.setItemCount(30);
+            return list;
+        };
+        /** Distance from the top of the viewport to the top of row `index`, from the rows actually mounted above it. */
+        const rowTop = (index: number): number => {
+            const first = Number(host.querySelector('[data-virtual-index]')!.getAttribute('data-virtual-index'));
+            const windowTop = Number(/, (\d+)px/.exec(host.querySelector<HTMLElement>('.theia-transcript-virtual-window')!.style.transform)![1]);
+            let top = windowTop;
+            for (let row = first; row < index; row++) {
+                top += heights.get(row) ?? 700;
+            }
+            return top - host.scrollTop;
+        };
+
+        beforeEach(() => heights.clear());
+
+        it('is at the row before the first frame, although the rows above are taller than the estimate', () => {
+            const list = createList();
+            list.scrollToIndex(20, 96);
+            expect(rowTop(20)).to.equal(96);
+            const scrollTop = host.scrollTop;
+            for (let frame = 0; frame < 4; frame++) {
+                flushRaf();
+            }
+            expect(host.scrollTop).to.equal(scrollTop);
+            expect(rowTop(20)).to.equal(96);
+            list.dispose();
+        });
+
+        it('restores an offset inside a row that starts above the viewport', () => {
+            const list = createList();
+            list.scrollToIndex(12, -340);
+            flushRaf();
+            expect(rowTop(12)).to.equal(-340);
+            list.dispose();
+        });
+
+        it('restores an offset far inside a row much taller than the estimate', () => {
+            heights.set(12, 3_000);
+            const list = createList();
+            list.scrollToIndex(12, -2_000);
+            flushRaf();
+            expect(rowTop(12)).to.equal(-2_000);
+            list.dispose();
+        });
+
+        it('keeps the row still when a row above it grows later, until the reader scrolls', () => {
+            const list = createList();
+            list.scrollToIndex(20, 96);
+            flushRaf();
+            heights.set(19, 1_000);
+            list.requestMeasureImmediate();
+            flushRaf();
+            flushRaf();
+            expect(rowTop(20)).to.equal(96);
+
+            host.scrollTop += 300;
+            host.dispatchEvent(new window.Event('scroll'));
+            flushRaf();
+            flushRaf();
+            const readerTop = host.scrollTop;
+            heights.set(21, 900);
+            list.requestMeasureImmediate();
+            flushRaf();
+            flushRaf();
+            expect(host.scrollTop).to.equal(readerTop);
+            list.dispose();
+        });
+
+        it('stays where a row near the end landed when more content arrives below it', () => {
+            heights.set(29, 120);
+            const list = createList();
+            list.scrollToIndex(29, 96);
+            flushRaf();
+            const scrollTop = host.scrollTop;
+            expect(scrollTop).to.equal(host.scrollHeight - host.clientHeight);
+            heights.set(29, 1_500);
+            list.requestMeasureImmediate();
+            flushRaf();
+            flushRaf();
+            expect(host.scrollTop).to.equal(scrollTop);
+            list.dispose();
+        });
+    });
+
     it('keeps rows in index order when the window overlaps above and below', () => {
         const list = new TranscriptVirtualList({
             scrollHost: host,

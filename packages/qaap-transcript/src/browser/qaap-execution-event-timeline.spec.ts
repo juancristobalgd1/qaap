@@ -424,6 +424,54 @@ describe('qaap-execution-event-timeline', () => {
             expect(codeView?.textContent).to.include('export const proxy');
         });
 
+        describe('a trimmed terminal output', () => {
+            const originalFetch = globalThis.fetch;
+            let requests: string[];
+            let respond: () => Promise<Response>;
+            const settle = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
+            const openCard = (id: string): HTMLDetailsElement => {
+                const el = createMobileExecutionEventTimeline([{
+                    type: 'tool', toolUseId: id, name: 'Bash', args: JSON.stringify({ command: 'npm test' }), finished: true, result: 'first line\n…\nlast line',
+                    trimmed: { conversationId: 'c1', messageId: 'g1', eventId: id, length: 9_000 },
+                }]);
+                const terminal = el.querySelector<HTMLDetailsElement>('.theia-mobile-terminal-output')!;
+                expect(requests).to.deep.equal([]);
+                terminal.querySelector('.theia-mobile-terminal-output-detail')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+                return terminal;
+            };
+
+            beforeEach(() => {
+                requests = [];
+                respond = async () => ({ ok: true, json: async () => ({ type: 'tool_call', result: 'first line\nthe hidden middle\nlast line' }) }) as unknown as Response;
+                globalThis.fetch = (async (url: unknown) => { requests.push(String(url)); return respond(); }) as unknown as typeof fetch;
+            });
+
+            afterEach(() => { globalThis.fetch = originalFetch; });
+
+            it('shows its start and end at once and the whole text when it arrives', async () => {
+                const terminal = openCard('trimmed-ok');
+                expect(terminal.textContent).to.include('last line');
+                expect(terminal.querySelector('.theia-mobile-terminal-output-more')).to.not.equal(null);
+                await settle();
+                expect(requests).to.deep.equal(['/qaap/api/agent-conversations/c1/messages/g1/events/trimmed-ok']);
+                expect(terminal.querySelector('.theia-mobile-terminal-output-code-view')?.textContent).to.include('the hidden middle');
+                expect(terminal.querySelector('.theia-mobile-terminal-output-more')).to.equal(null);
+            });
+
+            it('keeps the preview and offers a retry when the rest cannot be read', async () => {
+                const answer = respond;
+                respond = async () => { throw new Error('offline'); };
+                const terminal = openCard('trimmed-offline');
+                await settle();
+                expect(terminal.textContent).to.include('last line');
+                respond = answer;
+                terminal.querySelector<HTMLButtonElement>('.theia-mobile-terminal-output-retry')!.click();
+                await settle();
+                expect(terminal.querySelector('.theia-mobile-terminal-output-code-view')?.textContent).to.include('the hidden middle');
+                expect(terminal.querySelector('.theia-mobile-terminal-output-retry')).to.equal(null);
+            });
+        });
+
         it('shows stored stdout in the body when a complete terminal card is opened', () => {
             const el = createMobileExecutionEventTimeline([
                 toolSegment(

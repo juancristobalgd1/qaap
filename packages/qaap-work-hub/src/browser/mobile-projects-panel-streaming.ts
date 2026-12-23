@@ -29,6 +29,7 @@ import {
     normalizeAttachComposerImages,
     type QaapAttachComposerImageAttachment,
 } from '@theia/qaap-shared-core/lib/common/qaap-preview-feedback-context';
+import { environment } from '@theia/core/lib/common';
 import { URI } from '@theia/core/lib/common/uri';
 import type { AnnotationComposerSessionControls } from '@theia/qaap-adapters/lib/browser/qaap-preview-annotation-popover';
 import { createAnnotationComposerSessionControls } from '@theia/qaap-composer/lib/browser/qaap-preview-annotation-composer-session';
@@ -209,15 +210,52 @@ export function isHeaderOverflowMenuItemEnabledExtracted(ctx: MobileProjectsPane
 }
 
 export async function copyActiveConversationToClipboardExtracted(ctx: MobileProjectsPanelContext): Promise<void> {
-    return copyConversationToClipboardExtracted(ctx, await ctx.resolveActiveConversationForCopy());
+    return copyConversationToClipboardExtracted(ctx, ctx.resolveActiveConversationForCopy());
 }
 
-/** Writes `conv` to the clipboard as "Copy full conversation" does, with the same snackbars. */
+/**
+ * Starts a clipboard write whose text arrives later. Resolves `false` when the browser cannot do it (or refused), and for an
+ * empty text, so the caller writes it the usual way. The desktop app has its own clipboard and never needs this.
+ */
+async function writePromisedClipboardText(pendingText: Promise<string>): Promise<boolean> {
+    if (environment.electron.is() || typeof ClipboardItem === 'undefined' || typeof navigator.clipboard?.write !== 'function') {
+        return false;
+    }
+    try {
+        const blob = pendingText.then(text => {
+            if (!text.trim()) {
+                throw new Error('Nothing to copy');
+            }
+            return new Blob([text], { type: 'text/plain' });
+        });
+        // A browser that rejects the write early never reads the blob.
+        blob.catch(() => undefined);
+        await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })]);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/** Writes the conversation to the clipboard as "Copy full conversation" does, with the same snackbars. */
 export async function copyConversationToClipboardExtracted(
     ctx: Pick<MobileProjectsPanelContext, 'previewClipboard'>,
-    conv: QaapAgentConversationDTO | undefined,
+    conversation: Promise<QaapAgentConversationDTO | undefined>,
 ): Promise<void> {
-    const text = conv ? formatConversationForClipboard(conv) : '';
+    const pendingText = conversation.then(conv => conv ? formatConversationForClipboard(conv) : '');
+    // Safari only lets a page write to the clipboard inside the tap: hand it the text as a promise before anything is awaited.
+    const promisedWrite = writePromisedClipboardText(pendingText);
+    let text: string;
+    try {
+        text = await pendingText;
+    } catch {
+        // Its long tool outputs could not be read: say so instead of copying a shortened conversation.
+        MobileSnackbar.show(
+            nls.localize('qaap/mobileProjects/transcriptShellCopyFailed', 'Could not copy'),
+            { kind: 'warning', duration: 2200 },
+        );
+        return;
+    }
     if (!text.trim()) {
         MobileSnackbar.show(
             nls.localize('qaap/workHubToolbar/copyConversationEmpty', 'No messages to copy'),
@@ -226,7 +264,9 @@ export async function copyConversationToClipboardExtracted(
         return;
     }
     try {
-        if (ctx.previewClipboard) {
+        if (await promisedWrite) {
+            // Already on the clipboard.
+        } else if (ctx.previewClipboard) {
             await ctx.previewClipboard.writeText(text);
         } else {
             await navigator.clipboard.writeText(text);

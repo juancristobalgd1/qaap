@@ -45,7 +45,8 @@ import {
 } from '../common/qaap-agent-conversation-ws';
 import { QaapConversationLiveSession } from './qaap-conversation-live-session';
 import { parseQaapConversationEventId, type QaapConversationLogEntry } from './qaap-conversation-event-log';
-import type { QaapAgentConversationIsolation } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import type { QaapAgentConversationIsolation, QaapAgentMessageDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import { trimConversationMessagesText } from '@theia/qaap-shared-core/lib/common/qaap-agent-message-text-trim';
 import type { QaapAgentApprovalPolicyId } from '@theia/qaap-shared-core/lib/common/qaap-sticky-composer-approval-policy';
 import type { QaapAgUiEvent } from '@theia/qaap-shared-core/lib/common/qaap-ag-ui-transcript-adapter';
 import type { QaapTurnLatencyMark } from '@theia/qaap-shared-core/lib/common/qaap-agent-stream-metrics';
@@ -84,7 +85,7 @@ import {
     type QaapGithubAuthContext,
 } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
 import { QaapRawWebSocketUpgradeGate } from '@theia/qaap-shared-core/lib/node/qaap-raw-websocket-upgrade-gate';
-import type { QaapAgentConversation, QaapAgentConversationCwdGroup, QaapAgentConversationEvent } from '../common/qaap-agent-conversation';
+import type { QaapAgentConversation, QaapAgentConversationCwdGroup, QaapAgentConversationEvent, QaapAgentMessage } from '../common/qaap-agent-conversation';
 import {
     normalizeQaapVisualPreviewUrl,
     type QaapPreviewVisualValidationResult,
@@ -338,7 +339,10 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 }
             }
             const startIndex = Math.max(0, endIndex - limit);
-            const messages = conv.messages.slice(startIndex, endIndex);
+            const page = conv.messages.slice(startIndex, endIndex);
+            const messages = compact && firstString(req.query.trim) === '1'
+                ? trimMessagesText(conv, page, { includesLast: endIndex === totalMessageCount })
+                : page;
             sendJsonMaybeCompressed(req, res, {
                 conversationId: conv.id,
                 messages,
@@ -348,10 +352,26 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 ...(startIndex > 0 && messages[0]?.id ? { nextBeforeMessageId: messages[0].id } : {}),
             });
         });
+        // The whole text behind a trimmed one (`trim=1`), read when the reader opens that tool output.
+        app.get(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/messages/:messageId/events/:eventId`, (req, res) => {
+            const conv = this.getConversationIfOwned(req, res, req.params.id, { compact: true });
+            if (!conv) {
+                return;
+            }
+            const event = conv.messages.find(message => message.id === req.params.messageId)
+                ?.traceEvents?.find(candidate => candidate.id === req.params.eventId);
+            if (!event) {
+                res.status(404).json({ error: 'Step not found.' });
+                return;
+            }
+            res.setHeader?.('Cache-Control', 'private, no-cache');
+            sendJsonMaybeCompressed(req, res, event);
+        });
         app.get(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id`, (req, res) => {
             // Snapshot cut: flush first so `{epoch, seq}` covers every event reflected in the document.
             const cursor = this.snapshotCursor();
             const compact = firstString(req.query.compact) === '1';
+            const trim = compact && firstString(req.query.trim) === '1';
             const owned = this.getConversationIfOwned(req, res, req.params.id, { compact });
             if (!owned) {
                 return;
@@ -378,7 +398,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             const limit = limitRaw !== undefined
                 ? parsePositivePageLimit(limitRaw, CONVERSATION_PAGE_DEFAULT_LIMIT, 1000)
                 : undefined;
-            const etag = buildConversationEtag(conv, limit, compact);
+            const etag = buildConversationEtag(conv, limit, compact, trim);
             if (typeof res.setHeader === 'function') {
                 res.setHeader('ETag', etag);
                 res.setHeader('Cache-Control', 'private, no-cache');
@@ -393,31 +413,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 }
                 return;
             }
-            if (limit !== undefined && conv.messages.length > limit) {
-                const totalMessageCount = conv.messages.length;
-                const oldestLoadedIndex = totalMessageCount - limit;
-                const tailMessages = conv.messages.slice(oldestLoadedIndex);
-                sendJsonMaybeCompressed(req, res, {
-                    ...conv,
-                    messages: tailMessages,
-                    totalMessageCount,
-                    oldestLoadedIndex,
-                    hasOlderMessages: oldestLoadedIndex > 0,
-                    ...cursor,
-                });
-                return;
-            }
-            if (limit !== undefined) {
-                sendJsonMaybeCompressed(req, res, {
-                    ...conv,
-                    totalMessageCount: conv.messages.length,
-                    oldestLoadedIndex: 0,
-                    hasOlderMessages: false,
-                    ...cursor,
-                });
-                return;
-            }
-            sendJsonMaybeCompressed(req, res, { ...conv, ...cursor });
+            sendJsonMaybeCompressed(req, res, { ...pageConversation(conv, limit, trim), ...cursor });
         });
         app.post(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/messages`, QaapAsyncRoute.wrap('qaap-agent-conversation', async (req, res) => {
             if (!this.getConversationIfOwned(req, res, req.params.id)) {
@@ -1752,7 +1748,17 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             res.status(404).json({ error: 'Conversation not found.' });
             return;
         }
-        res.json(conv);
+        const compact = firstString(req.query?.compact) === '1';
+        const limit = firstString(req.query?.limit) !== undefined
+            ? parsePositivePageLimit(req.query.limit, CONVERSATION_PAGE_DEFAULT_LIMIT, 1000)
+            : undefined;
+        if (!compact && limit === undefined) {
+            res.json(conv);
+            return;
+        }
+        // Same page as `GET /:id` for a client that only needs what it shows.
+        const document = compact ? this.store.get(conv.id, { compact }) ?? conv : conv;
+        sendJsonMaybeCompressed(req, res, pageConversation(document, limit, compact && firstString(req.query.trim) === '1'));
     }
 
     /** Edit / Run / Run as one task / Cancel on a task plan (`doc/qaap-task-plan-fanout.md`). */
@@ -2283,6 +2289,7 @@ function buildConversationEtag(
     conv: QaapAgentConversation & { readonly secretRequestPending?: boolean },
     limit: number | undefined,
     compact: boolean,
+    trim: boolean,
 ): string {
     const last = conv.messages[conv.messages.length - 1];
     const parts = [
@@ -2313,8 +2320,36 @@ function buildConversationEtag(
         conv.checkpoints?.length ?? 0,
         limit ?? 'all',
         compact ? 'c1' : 'c0',
+        trim ? 't1' : '',
     ].join(':');
     return `W/"${parts}"`;
+}
+
+/** The document with only its last `limit` messages (all of them without a limit) and how many there are before. */
+function pageConversation(conv: QaapAgentConversation, limit: number | undefined, trim: boolean): QaapAgentConversation {
+    const oldestLoadedIndex = limit === undefined ? 0 : Math.max(0, conv.messages.length - limit);
+    const tail = oldestLoadedIndex > 0 ? conv.messages.slice(oldestLoadedIndex) : conv.messages;
+    return {
+        ...conv,
+        messages: trim ? trimMessagesText(conv, tail, { includesLast: true }) : tail,
+        ...(limit === undefined ? {} : {
+            totalMessageCount: conv.messages.length,
+            oldestLoadedIndex,
+            hasOlderMessages: oldestLoadedIndex > 0,
+        }),
+    };
+}
+
+/** Cuts the long texts of a page of `conv` for a client that asked for it; the stored messages are not touched. */
+function trimMessagesText(
+    conv: QaapAgentConversation,
+    page: readonly QaapAgentMessage[],
+    options: { readonly includesLast: boolean },
+): QaapAgentMessage[] {
+    // Same cast as the store's trace helpers: the client DTO and the stored row share the fields read here.
+    return trimConversationMessagesText(conv.id, page as unknown as readonly QaapAgentMessageDTO[], {
+        streaming: options.includesLast && conv.status === 'streaming',
+    }) as unknown as QaapAgentMessage[];
 }
 
 function sendJsonMaybeCompressed(req: Request, res: Response, payload: unknown): void {

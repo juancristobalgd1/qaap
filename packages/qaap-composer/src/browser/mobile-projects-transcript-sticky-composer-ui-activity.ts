@@ -6,6 +6,8 @@ import {
     conversationToSummary,
     getConversation,
     isMaxConcurrentRunsError,
+    mergeConversationTailWithLoadedOlder,
+    QAAP_INITIAL_CONVERSATION_MESSAGE_LIMIT,
     QaapDirtyWorkspaceCancelledError,
     updateConversation,
     type QaapAgentConversationDTO,
@@ -368,7 +370,8 @@ export async function hydrateTranscriptComposerPrefsExtracted(ctx: MobileProject
     const conv = ctx.host.transcriptLastConv?.id === summary.id
         ? ctx.host.transcriptLastConv
         : ctx.host.conversations?.threadStore.getDocument(summary.id)
-        ?? await getConversation(summary.id).catch(() => undefined);
+        // The same request the transcript opens with, so both share one response.
+        ?? await getConversation(summary.id, { limit: QAAP_INITIAL_CONVERSATION_MESSAGE_LIMIT, compact: true, trimText: true }).catch(() => undefined);
     if (!conv || conv.id !== summary.id) {
         return false;
     }
@@ -443,7 +446,12 @@ export async function persistTranscriptComposerPrefsExtracted(ctx: MobileProject
         return;
     }
     try {
-        const updated = await updateConversation(summary.id, patch);
+        // Runs on every switch away from a conversation: ask for the page the transcript shows, not every tool output.
+        const page = await updateConversation(summary.id, patch, {
+            limit: QAAP_INITIAL_CONVERSATION_MESSAGE_LIMIT, compact: true, trimText: true,
+        });
+        const updated = mergeConversationTailWithLoadedOlder(
+            ctx.host.transcriptLastConv ?? ctx.host.conversations?.threadStore.getDocument(summary.id), page);
         ctx.host.transcriptComposerPrefsConvId = updated.id;
         if (ctx.host.transcriptLastConv?.id === updated.id) {
             ctx.host.transcriptLastConv = updated;

@@ -15,6 +15,7 @@ import type { MobileProjectsService } from '@theia/qaap-shared-core/lib/browser/
 import type { QaapProjectBootstrapService } from '@theia/qaap-shared-core/lib/browser/qaap-project-bootstrap-service';
 import type { QaapAgentConversationDTO, QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { getConversation } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import { conversationHasTrimmedText } from '@theia/qaap-shared-core/lib/common/qaap-agent-message-text-trim';
 import type { MobileProjectsConversations } from '@theia/qaap-shared-core/lib/browser/mobile-projects-conversations';
 import type { TranscriptOverlayController } from './mobile-projects-transcript-overlay-controller';
 import type { MobileProjectsHeaderOverflowMenuItem } from './mobile-projects-panel';
@@ -95,8 +96,15 @@ export async function resolveConversationSummaryForCopy(
 ): Promise<QaapAgentConversationDTO | undefined> {
     const state = transcriptController.state;
     if (state.transcriptLastConv?.id === summary.id) {
-        // The open transcript is live: it already holds every message.
-        return state.transcriptLastConv;
+        const open = state.transcriptLastConv;
+        if (!conversationHasTrimmedText(open)) {
+            // The open transcript is live: it already holds every message.
+            return open;
+        }
+        // It was opened with long tool outputs cut (see `trimText`): the copy needs them whole.
+        const full = await getConversation(summary.id);
+        const loadedIds = new Set(open.messages.map(message => message.id));
+        return { ...full, messages: full.messages.filter(message => loadedIds.has(message.id)) };
     }
     if (summary.source === 'theia-chat') {
         return conversations?.getTheiaConversation(summary.id);

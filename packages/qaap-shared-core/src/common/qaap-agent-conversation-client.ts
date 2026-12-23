@@ -36,6 +36,7 @@ import type { QaapAgentWireCompressionEncoding } from './qaap-agent-wire-encodin
 import { Disposable } from '@theia/core/lib/common/disposable';
 import { resolveTranscriptEffectiveStatus } from './qaap-transcript-turn-status';
 import type { QaapTranscriptTraceEventDTO } from './qaap-transcript-trace-model';
+import { keepLoadedFullText, type QaapTrimmedTextRef } from './qaap-agent-message-text-trim';
 import type { QaapTranscriptUserImagePreview } from './qaap-transcript-user-image-preview';
 import type { QaapTurnLatencyMark } from './qaap-agent-stream-metrics';
 import type { QaapProviderRetryStatus } from './qaap-pi-json-stream';
@@ -241,6 +242,8 @@ export type QaapAgentMessageSegmentDTO =
         readonly finishedAt?: number;
         /** Parent Agent/Task toolUseId when this step ran inside a subagent (stream-json). */
         readonly parentToolUseId?: string;
+        /** Set when `result` is only the start and end of the output; read the rest with {@link getConversationTraceEvent}. */
+        readonly trimmed?: QaapTrimmedTextRef;
     };
 
 /**
@@ -895,6 +898,8 @@ export interface QaapGetConversationOptions {
     readonly limit?: number;
     /** Omit duplicated legacy `segments` when structured `traceEvents` are present (~2x smaller payload). */
     readonly compact?: boolean;
+    /** Get long tool results and thoughts of settled turns cut to a preview (see `qaap-agent-message-text-trim.ts`). */
+    readonly trimText?: boolean;
 }
 
 export interface QaapConversationMessagesPageDTO {
@@ -911,6 +916,7 @@ export interface QaapGetConversationMessagesPageOptions {
     readonly beforeIndex?: number;
     readonly limit?: number;
     readonly compact?: boolean;
+    readonly trimText?: boolean;
 }
 
 /** Pending `GET /conversation/:id` requests by cache key: concurrent callers share one request. */
@@ -934,7 +940,7 @@ function rememberConversationEtag(cacheKey: string, etag: string, dto: QaapAgent
 }
 
 function conversationFetchKey(id: string, options?: QaapGetConversationOptions): string {
-    return `${id}|${options?.limit ?? 'all'}|${options?.compact ? 1 : 0}`;
+    return `${id}|${options?.limit ?? 'all'}|${options?.compact ? 1 : 0}${options?.trimText ? 't' : ''}`;
 }
 
 export function getConversation(id: string, options?: QaapGetConversationOptions): Promise<QaapAgentConversationDTO> {
@@ -942,11 +948,7 @@ export function getConversation(id: string, options?: QaapGetConversationOptions
     return dedupeInFlight(conversationGetInFlight, key, () => requestConversation(id, key, options));
 }
 
-async function requestConversation(
-    id: string,
-    cacheKey: string,
-    options?: QaapGetConversationOptions,
-): Promise<QaapAgentConversationDTO> {
+function conversationUrl(id: string, options?: QaapGetConversationOptions): string {
     const params = new URLSearchParams();
     if (typeof options?.limit === 'number' && options.limit > 0) {
         params.set('limit', String(Math.floor(options.limit)));
@@ -954,8 +956,19 @@ async function requestConversation(
     if (options?.compact) {
         params.set('compact', '1');
     }
+    if (options?.trimText) {
+        params.set('trim', '1');
+    }
     const query = params.toString();
-    const url = `${QAAP_AGENT_CONVERSATION_API_PATH}/${encodeURIComponent(id)}${query ? `?${query}` : ''}`;
+    return `${QAAP_AGENT_CONVERSATION_API_PATH}/${encodeURIComponent(id)}${query ? `?${query}` : ''}`;
+}
+
+async function requestConversation(
+    id: string,
+    cacheKey: string,
+    options?: QaapGetConversationOptions,
+): Promise<QaapAgentConversationDTO> {
+    const url = conversationUrl(id, options);
     const cached = conversationEtagCache.get(cacheKey);
     const headers: Record<string, string> | undefined = cached ? { 'If-None-Match': cached.etag } : undefined;
     const response = await fetch(url, headers ? { credentials: 'include', headers } : { credentials: 'include' });
@@ -989,11 +1002,14 @@ export function getConversationMessagesPage(
 ): Promise<QaapConversationMessagesPageDTO> {
     const limit = options.limit ?? QAAP_OLDER_MESSAGES_PAGE_SIZE;
     const compact = options.compact !== false;
-    const key = `${id}|${options.beforeMessageId ?? ''}|${options.beforeIndex ?? ''}|${limit}|${compact ? 1 : 0}`;
+    const key = `${id}|${options.beforeMessageId ?? ''}|${options.beforeIndex ?? ''}|${limit}|${compact ? 1 : 0}${options.trimText ? 't' : ''}`;
     return dedupeInFlight(conversationPageInFlight, key, async () => {
         const params = new URLSearchParams();
         params.set('limit', String(Math.max(1, Math.floor(limit))));
         params.set('compact', compact ? '1' : '0');
+        if (options.trimText) {
+            params.set('trim', '1');
+        }
         if (options.beforeMessageId) {
             params.set('before', options.beforeMessageId);
         }
@@ -1011,6 +1027,16 @@ export function getConversationMessagesPage(
     });
 }
 
+/** The whole trace event behind a {@link QaapTrimmedTextRef}. */
+export async function getConversationTraceEvent(ref: Omit<QaapTrimmedTextRef, 'length'>): Promise<QaapTranscriptTraceEventDTO> {
+    const path = [ref.conversationId, 'messages', ref.messageId, 'events', ref.eventId].map(encodeURIComponent).join('/');
+    const response = await fetch(`${QAAP_AGENT_CONVERSATION_API_PATH}/${path}`, { credentials: 'include' });
+    if (!response.ok) {
+        throw await QaapUserFacingErrors.fromResponse(response);
+    }
+    return response.json() as Promise<QaapTranscriptTraceEventDTO>;
+}
+
 /**
  * Merges a freshly fetched paginated tail (`GET /:id?limit=N`) with an already-loaded document
  * that has older scrolled-up history, so refreshing/reconnecting never discards older messages
@@ -1018,11 +1044,12 @@ export function getConversationMessagesPage(
  */
 export function mergeConversationTailWithLoadedOlder(
     existing: QaapAgentConversationDTO | undefined,
-    freshTail: QaapAgentConversationDTO,
+    fetchedTail: QaapAgentConversationDTO,
 ): QaapAgentConversationDTO {
-    if (!existing || existing.id !== freshTail.id) {
-        return freshTail;
+    if (!existing || existing.id !== fetchedTail.id) {
+        return fetchedTail;
     }
+    const freshTail = keepLoadedFullText(existing, fetchedTail);
     const existingOldest = existing.oldestLoadedIndex ?? 0;
     const freshOldest = freshTail.oldestLoadedIndex ?? 0;
     const existingTotal = existing.totalMessageCount ?? existing.messages.length;
@@ -1456,8 +1483,13 @@ export function isConversationAutoApproveEnabled(summary: { readonly autoApprove
     return summary.autoApprove !== false;
 }
 
-export async function updateConversation(id: string, patch: QaapUpdateConversationBody): Promise<QaapAgentConversationDTO> {
-    const response = await fetch(`${QAAP_AGENT_CONVERSATION_API_PATH}/${encodeURIComponent(id)}`, {
+/** Changes conversation fields. `options` shapes the returned document like {@link getConversation}; without it the whole one comes back. */
+export async function updateConversation(
+    id: string,
+    patch: QaapUpdateConversationBody,
+    options?: QaapGetConversationOptions,
+): Promise<QaapAgentConversationDTO> {
+    const response = await fetch(conversationUrl(id, options), {
         method: 'PATCH',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },

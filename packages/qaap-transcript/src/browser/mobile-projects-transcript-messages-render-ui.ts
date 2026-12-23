@@ -536,6 +536,7 @@ export class MobileProjectsTranscriptMessagesRenderUi {
                 beforeIndex,
                 limit: QAAP_OLDER_MESSAGES_PAGE_SIZE,
                 compact: true,
+                trimText: true,
             });
             // Ignore stale response if the user switched to another thread mid-flight.
             const latest = this.host.transcriptLastConv;

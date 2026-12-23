@@ -34,6 +34,9 @@ export const TRANSCRIPT_VIRTUAL_OVERSCAN_PX = 480;
  */
 export const TRANSCRIPT_VIRTUAL_MEASURE_THROTTLE_MS = 100;
 
+/** Rows entering the window can shift the target again; two passes are typical. */
+const SCROLL_TO_INDEX_MAX_PASSES = 5;
+
 export type TranscriptVirtualListRenderFn = (index: number) => HTMLElement;
 
 export interface TranscriptVirtualListOptions {
@@ -87,6 +90,11 @@ export class TranscriptVirtualList implements Disposable {
     protected scrollListener: () => void;
     protected resizeObserver: ResizeObserver | undefined;
     protected visibilityListener: (() => void) | undefined;
+    /**
+     * Row the list was told to show, `contextPx` below the viewport top. Rows above it are first placed by estimate:
+     * until the reader scrolls, a new measurement keeps this row still instead of letting it slide.
+     */
+    protected heldRow: { readonly index: number; readonly contextPx: number; readonly scrollTop: number } | undefined;
 
     constructor(options: TranscriptVirtualListOptions) {
         this.scrollHost = options.scrollHost;
@@ -157,6 +165,7 @@ export class TranscriptVirtualList implements Disposable {
         if (this.disposed || addedCount <= 0) {
             return;
         }
+        this.heldRow = undefined;
         this.itemCount += addedCount;
         this.sizes = [...Array.from({ length: addedCount }, () => 0), ...this.sizes];
         const shifted = new Map<number, HTMLElement>();
@@ -205,6 +214,7 @@ export class TranscriptVirtualList implements Disposable {
     }
 
     scrollToEnd(): void {
+        this.heldRow = undefined;
         if (this.offsetsDirty || this.offsets.length !== this.sizes.length + 1) {
             this.offsets = buildVirtualListOffsets(this.sizes, this.defaultItemHeight);
             this.offsetsDirty = false;
@@ -223,10 +233,59 @@ export class TranscriptVirtualList implements Disposable {
             this.offsetsDirty = false;
         }
         const safeIndex = Math.max(0, Math.min(index, Math.max(0, this.itemCount - 1)));
-        const estimatedTop = this.offsets[safeIndex] ?? safeIndex * this.defaultItemHeight;
+        // A list that was just mounted has no height yet: without it the browser clamps the scroll to the top.
+        this.syncSpacerHeight();
+        this.holdRow(safeIndex, contextPx);
+        if (this.shouldPauseBackgroundWork()) {
+            this.scheduleUpdate();
+            return;
+        }
+        if (contextPx < 0) {
+            // The position is inside the row, maybe far below its estimated height: mount and measure the row itself first,
+            // or the window would open past it and its real height would never be known.
+            this.holdRow(safeIndex, 0);
+            this.update();
+            if (this.collectMeasurements(this.scrollHost.scrollTop).changed) {
+                this.applyOffsets();
+            }
+            this.holdRow(safeIndex, contextPx);
+        }
+        // Mount and measure the rows around the target now, so the first paint is already the final position.
+        for (let pass = 0; pass < SCROLL_TO_INDEX_MAX_PASSES; pass++) {
+            this.update();
+            if (!this.collectMeasurements(this.scrollHost.scrollTop).changed) {
+                break;
+            }
+            this.applyOffsets();
+            this.holdRow(safeIndex, contextPx);
+        }
+        const held = this.heldRow;
+        const rowTop = this.rowScrollTop(safeIndex);
+        if (held && rowTop - held.scrollTop !== contextPx) {
+            // Too close to an edge to sit there: stay where it landed when more content arrives.
+            this.heldRow = { ...held, contextPx: rowTop - held.scrollTop };
+        }
+    }
+
+    /** Scroll offset of the top of row `index`, below the header (the "older messages" loader). */
+    protected rowScrollTop(index: number): number {
+        return (this.headerHost.offsetHeight || 0) + (this.offsets[index] ?? index * this.defaultItemHeight);
+    }
+
+    protected holdRow(index: number, contextPx: number): void {
         getTranscriptScrollController(this.scrollHost)?.markProgrammaticScroll();
-        this.scrollHost.scrollTop = Math.max(0, estimatedTop - contextPx);
-        this.scheduleUpdate();
+        this.scrollHost.scrollTop = Math.max(0, this.rowScrollTop(index) - contextPx);
+        this.heldRow = { index, contextPx, scrollTop: this.scrollHost.scrollTop };
+    }
+
+    protected applyOffsets(): void {
+        this.offsets = buildVirtualListOffsets(this.sizes, this.defaultItemHeight);
+        this.offsetsDirty = false;
+        this.syncSpacerHeight();
+    }
+
+    protected syncSpacerHeight(): void {
+        this.spacer.style.height = `${(this.offsets[this.offsets.length - 1] ?? 0) + this.footerHeight}px`;
     }
 
     isNearBottom(thresholdPx = TRANSCRIPT_SCROLL_TO_BOTTOM_NEAR_BOTTOM_PX): boolean {
@@ -499,6 +558,39 @@ export class TranscriptVirtualList implements Disposable {
             return;
         }
         const scrollTop = this.scrollHost.scrollTop;
+        const held = this.heldRow && Math.abs(this.heldRow.scrollTop - scrollTop) < 2 ? this.heldRow : undefined;
+        this.heldRow = held;
+        const { changed, deltaAboveViewport } = this.collectMeasurements(scrollTop);
+        if (!changed) {
+            return;
+        }
+        // Measured row heights moved: a content-driven reflow, so let update() re-assert follow.
+        this.followReassertRequested = true;
+        this.update();
+        if (held && !getTranscriptScrollController(this.scrollHost)?.shouldFollowTail()) {
+            if (this.rowScrollTop(held.index) - held.contextPx !== scrollTop) {
+                this.holdRow(held.index, held.contextPx);
+            }
+            return;
+        }
+        if (deltaAboveViewport !== 0) {
+            const scrollController = getTranscriptScrollController(this.scrollHost);
+            // Live-edge follow wins — coalesce with render-layer follow instead of fighting delta.
+            if (scrollController?.shouldFollowTail()) {
+                scrollController.onContentChanged(this.scrollHost);
+                return;
+            }
+            // Defer height correction while a preserve pass is already queued for this frame.
+            if (scrollController?.isPreserveAnchorPending()) {
+                return;
+            }
+            scrollController?.markProgrammaticScroll();
+            this.scrollHost.scrollTop = scrollTop + deltaAboveViewport;
+        }
+    }
+
+    /** Reads the height of the mounted rows and the footer into {@link sizes}; returns what moved. */
+    protected collectMeasurements(scrollTop: number): { readonly changed: boolean; readonly deltaAboveViewport: number } {
         let changed = false;
         let deltaAboveViewport = 0;
         const streamingTailActive = [...this.mounted.values()].some(row =>
@@ -534,25 +626,6 @@ export class TranscriptVirtualList implements Disposable {
             this.footerHeight = footerHeight;
             changed = true;
         }
-        if (!changed) {
-            return;
-        }
-        // Measured row heights moved: a content-driven reflow, so let update() re-assert follow.
-        this.followReassertRequested = true;
-        this.update();
-        if (deltaAboveViewport !== 0) {
-            const scrollController = getTranscriptScrollController(this.scrollHost);
-            // Live-edge follow wins — coalesce with render-layer follow instead of fighting delta.
-            if (scrollController?.shouldFollowTail()) {
-                scrollController.onContentChanged(this.scrollHost);
-                return;
-            }
-            // Defer height correction while a preserve pass is already queued for this frame.
-            if (scrollController?.isPreserveAnchorPending()) {
-                return;
-            }
-            scrollController?.markProgrammaticScroll();
-            this.scrollHost.scrollTop = scrollTop + deltaAboveViewport;
-        }
+        return { changed, deltaAboveViewport };
     }
 }
