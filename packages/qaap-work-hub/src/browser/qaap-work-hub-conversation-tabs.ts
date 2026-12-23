@@ -459,6 +459,8 @@ export class QaapWorkHubConversationTabs {
     protected readonly model = new QaapConversationTabsModel();
     protected idleSyncTimer: ReturnType<typeof setTimeout> | undefined;
     protected scrollFadeFrame: number | undefined;
+    /** The tabs and the active one when the strip last scrolled to it. */
+    protected revealedTabs: string | undefined;
     protected listResizeObserver: ResizeObserver | undefined;
     /** "+" (or closing the last tab) asked for the idle composer: show its tab at once, no settle wait. */
     protected newChatRequested = false;
@@ -635,8 +637,10 @@ export class QaapWorkHubConversationTabs {
     }
 
     protected scheduleScrollFadesSync(): void {
-        this.syncScrollFades();
+        // Reading the strip's width right after it changed forces a layout of the page, so it waits for the frame.
         if (typeof requestAnimationFrame !== 'function') {
+            this.revealActiveTab();
+            this.syncScrollFades();
             return;
         }
         if (this.scrollFadeFrame !== undefined && typeof cancelAnimationFrame === 'function') {
@@ -644,8 +648,21 @@ export class QaapWorkHubConversationTabs {
         }
         this.scrollFadeFrame = requestAnimationFrame(() => {
             this.scrollFadeFrame = undefined;
+            this.revealActiveTab();
             this.syncScrollFades();
         });
+    }
+
+    /** Scrolls the strip to the active tab when the tabs or the active one changed; a running task repaints its tab all the time. */
+    protected revealActiveTab(): void {
+        const shown = `${this.model.active ?? ''}|${this.model.tabs.map(tab => qaapConversationTabKey(tab)).join(',')}`;
+        if (shown === this.revealedTabs) {
+            return;
+        }
+        const element = this.list.querySelector<HTMLElement>(':scope > .theia-mod-active');
+        element?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+        // A strip that is not laid out yet cannot scroll: try again on the next render.
+        this.revealedTabs = this.list.clientWidth > 0 ? shown : undefined;
     }
 
     protected apply(active: string | undefined): void {
@@ -728,8 +745,6 @@ export class QaapWorkHubConversationTabs {
                 this.list.insertBefore(element, this.list.children[index] ?? null);
             }
         });
-        const activeElement = ordered.find(element => element.classList.contains('theia-mod-active'));
-        activeElement?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
         this.scheduleScrollFadesSync();
     }
 

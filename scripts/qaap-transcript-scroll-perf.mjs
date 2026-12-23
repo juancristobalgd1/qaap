@@ -338,7 +338,7 @@ async function measureOnce(options, run) {
         mkdirSync(dir, { recursive: true });
     }
     // The sticky composer starts the default agent (openclaude); both speak Claude-style stream-json.
-    for (const cli of ['qaiq', 'openclaude']) {
+    for (const cli of ['qaiq', 'openclaude', 'claude']) {
         writeFileSync(join(bin, cli), `#!/usr/bin/env bash\nexec "${process.execPath}" "${FAKE_QAIQ}" "$@"\n`);
         chmodSync(join(bin, cli), 0o755);
     }

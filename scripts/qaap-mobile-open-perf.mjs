@@ -16,6 +16,8 @@
 //   busy  the same, tapped right after opening the list, while the list prefetches its first 8 conversations
 //         (five more of about 1 MB are seeded for that)
 //   warm  back to a conversation already opened in this page
+//   fling fast touch swipes up and back down through the open conversation: frames where rows jump, where part of the
+//         screen is empty, and rows rebuilt or resized while they are on screen (case d is one long task, e 80 messages)
 //
 // After a cold open it also scrolls up through the conversation (`readUp`): how far rows land from where the
 // gesture should have put them, and how often the app corrected the scroll itself (on iOS that stops the inertia).
@@ -25,7 +27,7 @@
 // first paint. `settled` catches a late rebuild that `stable` misses.
 //
 // Usage: node scripts/qaap-mobile-open-perf.mjs [--port 3478] [--cpu 4] [--runs 3] [--cases a,b,c] [--out result.json]
-//        [--modes cold,busy,warm] [--profile dir] [--shots dir] [--verbose]   (needs `npm run build:browser`)
+//        [--modes cold,busy,warm] [--profile dir] [--shots dir] [--swipes 9] [--verbose]   (needs `npm run build:browser`)
 //
 // QAAP_PERF_CHROMIUM=<path> uses that browser binary instead of the one Playwright installs.
 import { spawn, execFileSync } from 'node:child_process';
@@ -43,6 +45,8 @@ const CASES = {
     a: { id: 'perf-a-0001', title: 'Perf case A thirty messages', pairs: 15, events: 330, bytes: 2_200_000, thoughtShare: 0.12 },
     b: { id: 'perf-b-0001', title: 'Perf case B long thoughts', pairs: 3, events: 260, bytes: 1_030_000, thoughtShare: 0.55 },
     c: { id: 'perf-c-0001', title: 'Perf case C small', pairs: 2, events: 12, bytes: 16_000, thoughtShare: 0.2 },
+    d: { id: 'perf-d-0001', title: 'Perf case D one long task', pairs: 1, events: 300, bytes: 900_000, thoughtShare: 0.3 },
+    e: { id: 'perf-e-0001', title: 'Perf case E eighty messages', pairs: 40, events: 400, bytes: 1_200_000, thoughtShare: 0.3 },
 };
 /** Neighbours of the cases in the list: only the `busy` mode downloads them. */
 const FILLERS = Array.from({ length: 5 }, (_, index) => ({
@@ -50,7 +54,7 @@ const FILLERS = Array.from({ length: 5 }, (_, index) => ({
 }));
 
 function parseArgs(argv) {
-    const options = { port: 3478, cpu: 4, runs: 3, cases: ['a', 'b', 'c'], modes: ['cold', 'busy', 'warm'], out: undefined, profile: undefined, shots: undefined, verbose: false };
+    const options = { port: 3478, cpu: 4, runs: 3, cases: ['a', 'b', 'c'], modes: ['cold', 'busy', 'warm'], out: undefined, profile: undefined, shots: undefined, swipes: 9, verbose: false };
     for (let i = 0; i < argv.length; i++) {
         const arg = argv[i];
         if (arg === '--port') { options.port = Number(argv[++i]); }
@@ -61,6 +65,7 @@ function parseArgs(argv) {
         else if (arg === '--modes') { options.modes = argv[++i].split(','); }
         else if (arg === '--profile') { options.profile = resolve(argv[++i]); }
         else if (arg === '--shots') { options.shots = resolve(argv[++i]); }
+        else if (arg === '--swipes') { options.swipes = Number(argv[++i]); }
         else if (arg === '--verbose') { options.verbose = true; }
         else { throw new Error(`Unknown option ${arg}`); }
     }
@@ -298,6 +303,71 @@ function installOpenProbe(transcriptSelector) {
     probe.rowTops = () => {
         const scroller = visibleScroller();
         return { top: scroller.scrollTop, rows: Object.fromEntries(contentTops(scroller, 'perf-')) };
+    };
+    /**
+     * Samples what each frame painted during a fling: a task posted from a frame callback runs after that frame's layout.
+     * `jumps` are frames whose rows moved apart from the finger (against the median of the frames around them),
+     * `blanks` frames with an empty band, `swaps` rows that were rebuilt or changed height on screen.
+     */
+    probe.startFling = () => {
+        const scroller = visibleScroller();
+        const frames = [];
+        const run = probe.fling = { frames, swaps: [], longTasks: [], on: true };
+        const channel = new MessageChannel();
+        const seen = new Map();
+        channel.port1.onmessage = () => {
+            const box = scroller.getBoundingClientRect();
+            let covered = 0;
+            for (const row of scroller.querySelectorAll('[data-transcript-message-id^="perf-"]')) {
+                const rect = row.getBoundingClientRect();
+                const visible = Math.min(rect.bottom, box.bottom) - Math.max(rect.top, box.top);
+                if (rect.height === 0 || visible <= 0 || row.parentElement.closest('[data-transcript-message-id]')) {
+                    continue;
+                }
+                const id = row.dataset.transcriptMessageId;
+                covered += visible;
+                const before = seen.get(id);
+                if (before && before.frame === frames.length - 1 && (before.row !== row || Math.abs(before.height - rect.height) >= 2)) {
+                    run.swaps.push(`${frames.length} ${id} ${before.row !== row ? 'rebuilt ' : ''}${Math.round(before.height)}->${Math.round(rect.height)}`);
+                }
+                seen.set(id, { row, height: rect.height, frame: frames.length });
+            }
+            // What the reader looks at: the element in the middle of the screen, followed into the next frame.
+            const watched = run.watched;
+            const step = watched?.element.isConnected ? watched.element.getBoundingClientRect().top - watched.top : undefined;
+            if (watched && !watched.element.isConnected) {
+                run.swaps.push(`${frames.length} removed ${describe(watched.element)}`);
+            }
+            const element = document.elementsFromPoint(box.left + box.width * 0.3, box.top + box.height * 0.4).find(candidate => scroller.contains(candidate) && candidate !== scroller);
+            run.watched = element && { element, top: element.getBoundingClientRect().top };
+            frames.push({ at: performance.now(), top: scroller.scrollTop, height: scroller.scrollHeight, blank: Math.round(box.height - covered), step });
+        };
+        const tick = () => {
+            if (run.on) {
+                channel.port2.postMessage(0);
+                requestAnimationFrame(tick);
+            }
+        };
+        requestAnimationFrame(tick);
+    };
+    probe.stopFling = () => {
+        const { frames, swaps } = probe.fling;
+        probe.fling.on = false;
+        const steps = frames.slice(1).map(frame => frame.step);
+        const jumps = [];
+        steps.forEach((step, index) => {
+            const around = steps.slice(Math.max(0, index - 3), index + 4).filter((value, at) => value !== undefined && at !== Math.min(3, index)).sort((a, b) => a - b);
+            const usual = around[Math.floor(around.length / 2)] ?? 0;
+            // A slow frame makes the finger's own step long, and then `scrollTop` moved as much: that is not a jump.
+            const byScroll = step * usual >= 0 && Math.abs(step + frames[index + 1].top - frames[index].top) < 2;
+            if (step !== undefined && !byScroll && Math.abs(step - usual) > Math.max(60, Math.abs(usual) * 2)) {
+                jumps.push({ frame: index + 1, px: Math.round(step - usual), step: Math.round(step), scrolled: Math.round(frames[index + 1].top - frames[index].top), height: frames[index + 1].height - frames[index].height });
+            }
+        });
+        const gaps = frames.slice(1).map((frame, index) => frame.at - frames[index].at).sort((a, b) => a - b);
+        const blanks = frames.map((frame, index) => ({ frame: index, px: frame.blank })).filter(entry => entry.px > 120);
+        return { frames: frames.length, jumps, blanks, swaps, slowest: Math.round(gaps.at(-1) ?? 0), p95: Math.round(gaps[Math.floor(gaps.length * 0.95)] ?? 0),
+            from: Math.round(frames[0].top), to: Math.round(frames.at(-1).top), steps: steps.map(step => step === undefined ? '-' : Math.round(step)).join(' ') };
     };
     probe.trackWrites = () => {
         probe.writes = 0;
@@ -571,6 +641,43 @@ async function runOnce(options, chromium, server, run) {
                 }
             }
         }
+        if (options.modes.includes('fling')) {
+            blocked = false;
+            for (const key of options.cases) {
+                await boot();
+                await (await openList(page, CASES[key].title)).tap();
+                await sleep(2500);
+                // A long trace is folded behind its summary row once the task has ended: read it unfolded.
+                const folded = page.locator(`${TRANSCRIPT}:visible`).getByText('Processed in').first();
+                if (key === 'd' && await folded.isVisible().catch(() => false)) {
+                    await folded.tap();
+                    await sleep(1500);
+                }
+                if (options.shots) {
+                    mkdirSync(options.shots, { recursive: true });
+                    await page.screenshot({ path: join(options.shots, `fling-${key}-${run}.png`) });
+                }
+                await throttle(true);
+                const box = await page.locator(`${TRANSCRIPT}:visible`).first().boundingBox();
+                for (const [direction, distance] of key === 'd' ? [['down', -450], ['up', 450]] : [['up', 450], ['down', -450]]) {
+                    await page.evaluate(() => window.__qaapOpenPerf.startFling());
+                    for (let swipe = 0; swipe < options.swipes; swipe++) {
+                        await cdp.send('Input.synthesizeScrollGesture', { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height * (distance > 0 ? 0.15 : 0.7)),
+                            yDistance: distance, speed: 2600, preventFling: false, gestureSourceType: 'touch' });
+                        await sleep(120);
+                    }
+                    await sleep(500);
+                    const fling = await page.evaluate(() => window.__qaapOpenPerf.stopFling());
+                    results.push({ run, mode: `fling-${direction}`, case: key, flingJumps: fling.jumps.length, flingJumpPx: Math.max(0, ...fling.jumps.map(jump => Math.abs(jump.px))),
+                        flingBlanks: fling.blanks.length, flingBlankPx: Math.max(0, ...fling.blanks.map(blank => blank.px)), flingSwaps: fling.swaps.length, flingSlowest: fling.slowest, detail: fling });
+                    console.log(`run ${run} fling ${direction} ${key}  frames ${fling.frames}  ${fling.from}->${fling.to}  jumps ${fling.jumps.length} (${results.at(-1).flingJumpPx}px)  `
+                        + `blank ${fling.blanks.length} (${results.at(-1).flingBlankPx}px)  swaps ${fling.swaps.length}  frame p95/max ${fling.p95}/${fling.slowest}ms`);
+                    if (options.verbose) {
+                        console.log(JSON.stringify(fling));
+                    }
+                }
+            }
+        }
         if (options.modes.includes('warm')) {
             blocked = false;
             await boot();
@@ -620,9 +727,10 @@ async function main() {
         server?.stop();
         rmSync(work, { recursive: true, force: true });
     }
-    const fields = ['first', 'stable', 'settled', 'longTaskMs', 'longTaskMax', 'ownBytes', 'bytes', 'cls', 'clsAfterFirst', 'moves', 'movedPx', 'scrollCorrections', 'readUpOffPx', 'readUpMaxPx', 'readUpWrites'];
+    const fields = ['first', 'stable', 'settled', 'longTaskMs', 'longTaskMax', 'ownBytes', 'bytes', 'cls', 'clsAfterFirst', 'moves', 'movedPx', 'scrollCorrections', 'readUpOffPx', 'readUpMaxPx', 'readUpWrites',
+        'flingJumps', 'flingJumpPx', 'flingBlanks', 'flingBlankPx', 'flingSwaps', 'flingSlowest'];
     const summary = [];
-    for (const mode of options.modes) {
+    for (const mode of options.modes.flatMap(name => name === 'fling' ? ['fling-up', 'fling-down'] : [name])) {
         for (const key of options.cases) {
             const rows = results.filter(result => result.mode === mode && result.case === key);
             if (rows.length) {

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { QaapTextMemo } from '@theia/qaap-adapters/lib/common/qaap-text-memo';
 import type {
     QaapAgentConversationDTO,
     QaapAgentMessageDTO,
@@ -36,7 +37,12 @@ function stdoutAgentContentChanged(prev: QaapAgentMessageDTO | undefined, next: 
 const TRANSCRIPT_HASH_SAMPLE_WINDOW = 2048;
 
 export function hashTranscriptText(value: string | undefined): string {
-    const text = value ?? '';
+    return transcriptTextHashMemo.get(value ?? '');
+}
+
+const transcriptTextHashMemo = new QaapTextMemo(computeTranscriptTextHash);
+
+function computeTranscriptTextHash(text: string): string {
     let hash = 0x811c9dc5;
     const head = Math.min(text.length, TRANSCRIPT_HASH_SAMPLE_WINDOW);
     for (let i = 0; i < head; i++) {
