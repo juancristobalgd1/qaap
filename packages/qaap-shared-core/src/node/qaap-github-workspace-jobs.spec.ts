@@ -73,6 +73,7 @@ describe('QaapGithubWorkspaceJobRegistry', () => {
         const registry = new QaapGithubWorkspaceJobRegistry();
         const job = registry.start(options, async () => {
             throw new QaapGithubWorkspaceJobError('Your plan allows 3 active repositories.', 'plan_limit', {
+                limitReason: 'repo_limit',
                 limit: 3,
                 activeRepositories: ['qaap', 'vyyq'],
             });
@@ -80,6 +81,7 @@ describe('QaapGithubWorkspaceJobRegistry', () => {
         await registry.whenSettled(job.id);
         const snapshot = registry.get('alice', job.id)!;
         expect(snapshot.errorCode).to.equal('plan_limit');
+        expect(snapshot.limitReason).to.equal('repo_limit');
         expect(snapshot.limit).to.equal(3);
         expect(snapshot.activeRepositories).to.deep.equal(['qaap', 'vyyq']);
     });

@@ -7,7 +7,7 @@ import { expect } from 'chai';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { QaapPlanRepoLimitError, QaapPlanStorageLimitError } from '@theia/qaap-adapters/lib/common/qaap-billing-quota';
+import { QaapPlanStorageLimitError } from '@theia/qaap-adapters/lib/common/qaap-billing-quota';
 import { QaapBillingQuotaService } from './qaap-billing-quota-service';
 import { QaapBillingStore } from './qaap-billing-store';
 
@@ -39,35 +39,17 @@ describe('QaapBillingQuotaService', () => {
         fs.rmSync(tmpDir, { recursive: true, force: true });
     });
 
-    it('throws plan_repo_limit when Starter already has 3 active clones', async () => {
-        const quota = Object.create(QaapBillingQuotaService.prototype) as QaapBillingQuotaService;
-        Object.assign(quota, { store: makeStore(filePath), storage: noStorageLimit });
-        await quota.assertCanAddActiveRepo('alice', 2);
-        try {
-            await quota.assertCanAddActiveRepo('alice', 3);
-            expect.fail('expected QaapPlanRepoLimitError');
-        } catch (error) {
-            expect(error).to.be.instanceOf(QaapPlanRepoLimitError);
-            const limit = error as QaapPlanRepoLimitError;
-            expect(limit.code).to.equal('plan_repo_limit');
-            expect(limit.planId).to.equal('starter');
-            expect(limit.limit).to.equal(3);
-        }
-    });
-
-    it('caps Pro at 10 active repos', async () => {
+    it('never refuses a project for how many there are: plans are limited by storage', async () => {
         const store = makeStore(filePath);
-        await store.setPlan('alice', 'pro');
+        const ages: Array<number | undefined> = [];
         const quota = Object.create(QaapBillingQuotaService.prototype) as QaapBillingQuotaService;
-        Object.assign(quota, { store, storage: noStorageLimit });
-        await quota.assertCanAddActiveRepo('alice', 9);
-        try {
-            await quota.assertCanAddActiveRepo('alice', 10);
-            expect.fail('expected QaapPlanRepoLimitError');
-        } catch (error) {
-            expect((error as QaapPlanRepoLimitError).limit).to.equal(10);
-            expect((error as QaapPlanRepoLimitError).planId).to.equal('pro');
-        }
+        Object.assign(quota, { store, storage: { isOverStorageLimit: async (_login: string, maxAgeMs?: number) => { ages.push(maxAgeMs); return false; } } });
+        await quota.assertCanAddActiveRepo('alice', 3);
+        await quota.assertCanAddActiveRepo('alice', 250);
+        await store.setPlan('alice', 'pro');
+        await quota.assertCanAddActiveRepo('alice', 250);
+        // Each new clone is checked against a recent size.
+        expect(ages).to.deep.equal([60_000, 60_000, 60_000]);
     });
 
     it('reports the plan allowances the UI shows', async () => {
@@ -79,7 +61,7 @@ describe('QaapBillingQuotaService', () => {
         expect(snapshot).to.deep.include({
             planId: 'pro',
             maxConcurrentAgents: 4,
-            maxActiveRepos: 10,
+            maxActiveRepos: -1,
             storageGb: 30,
             defaultMemoryGb: 2,
             cpuLimit: 4,

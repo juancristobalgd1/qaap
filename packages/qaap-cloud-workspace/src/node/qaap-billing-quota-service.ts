@@ -12,7 +12,7 @@ import {
 } from '@theia/qaap-adapters/lib/common/qaap-billing-quota';
 import { wouldExceedActiveRepoLimit } from '../common/qaap-billing-plans';
 import { QaapBillingStore } from './qaap-billing-store';
-import { QaapTenantStorageQuotaService } from './qaap-tenant-storage-quota-service';
+import { QAAP_TENANT_STORAGE_NEW_REPO_MAX_AGE_MS, QaapTenantStorageQuotaService } from './qaap-tenant-storage-quota-service';
 
 @injectable()
 export class QaapBillingQuotaService implements QaapBillingQuota {
@@ -47,7 +47,7 @@ export class QaapBillingQuotaService implements QaapBillingQuota {
             throw new QaapPlanRepoLimitError(entitlements.planId, entitlements.maxActiveRepos);
         }
         // Cloning another repository adds to the storage the plan caps; a full workspace takes no new clone.
-        if (await this.storage.isOverStorageLimit(login)) {
+        if (await this.storage.isOverStorageLimit(login, QAAP_TENANT_STORAGE_NEW_REPO_MAX_AGE_MS)) {
             throw new QaapPlanStorageLimitError(entitlements.planId, entitlements.storageGb);
         }
     }

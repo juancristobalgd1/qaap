@@ -1978,10 +1978,12 @@ export class MobileWorkHubPreferencesSheet {
                 this.formatNumber(plan.memoryOptionsGb[0]), this.formatNumber(plan.memoryOptionsGb[plan.memoryOptionsGb.length - 1]))
             : nls.localize('qaap/workHubSettings/plans/memory', '{0} GB RAM', this.formatNumber(plan.defaultMemoryGb));
         for (const text of [
-            nls.localize('qaap/workHubSettings/plans/repos', 'Up to {0} active repos', this.formatNumber(plan.maxActiveRepos)),
+            nls.localize('qaap/workHubSettings/plans/storage', '{0} GB storage', this.formatNumber(plan.storageGb)),
+            plan.maxActiveRepos < 0
+                ? nls.localize('qaap/workHubSettings/plans/reposUnlimited', 'As many projects as fit')
+                : nls.localize('qaap/workHubSettings/plans/repos', 'Up to {0} active repos', this.formatNumber(plan.maxActiveRepos)),
             nls.localize('qaap/workHubSettings/plans/agents', '{0} agents in parallel', this.formatNumber(plan.maxConcurrentAgents)),
             `${memory} · ${nls.localize('qaap/workHubSettings/plans/cpu', '{0} vCPU', this.formatNumber(plan.cpuLimit))}`,
-            nls.localize('qaap/workHubSettings/plans/storage', '{0} GB storage', this.formatNumber(plan.storageGb)),
         ]) {
             const item = document.createElement('li');
             const check = document.createElement('span');

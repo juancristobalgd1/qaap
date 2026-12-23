@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { inject, injectable } from '@theia/core/shared/inversify';
+import { inject, injectable, optional } from '@theia/core/shared/inversify';
 import { Application, Request, Response } from '@theia/core/shared/express';
 import { json, raw } from 'body-parser';
 import { BackendApplicationContribution } from '@theia/core/lib/node';
@@ -46,11 +46,15 @@ import {
     type QaapAirwallexWebhookEvent,
 } from './qaap-airwallex-billing';
 import { QaapBillingStore, type QaapAirwallexSubscriptionUpdate } from './qaap-billing-store';
+import { QaapTenantStorageQuotaService } from './qaap-tenant-storage-quota-service';
 
 const CHECKOUT_PLAN_IDS: readonly QaapBillingPlanId[] = ['starter', 'pro'];
 
 /** Subscription states that still bill the account: a checkout for the same plan is refused, and a replaced one is cancelled. */
 const PAYING_SUBSCRIPTION_STATUSES: readonly string[] = ['active', 'past_due'];
+
+/** The first measurement of a big workspace can take long: the page then shows the plan without the used space. */
+const STORAGE_USAGE_WAIT_MS = 5000;
 
 const unixSecondsNow = (): number => Math.floor(Date.now() / 1000);
 
@@ -67,6 +71,9 @@ export class QaapBillingEndpoint implements BackendApplicationContribution {
 
     @inject(QaapBillingStore)
     protected readonly store: QaapBillingStore;
+
+    @inject(QaapTenantStorageQuotaService) @optional()
+    protected readonly storage: QaapTenantStorageQuotaService | undefined;
 
     /** Event ids being handled right now, so a concurrent redelivery is not applied twice. */
     protected readonly billingEventsInFlight = new Set<string>();
@@ -115,7 +122,7 @@ export class QaapBillingEndpoint implements BackendApplicationContribution {
     }
 
     /**
-     * Renewal date, card on file and invoices for the signed-in user. Every id sent to Airwallex comes from the
+     * Used storage, renewal date, card on file and invoices for the signed-in user. Every id sent to Airwallex comes from the
      * user's own stored account, never from the request. Each part is read on its own: one the provider refuses
      * (for example an API key without the permission) is left out instead of failing the whole response.
      */
@@ -125,7 +132,8 @@ export class QaapBillingEndpoint implements BackendApplicationContribution {
             return;
         }
         const account = await this.store.getOrCreateAccount(login);
-        const details: { renewsAt?: string; paymentMethod?: QaapAirwallexCardSummary; invoices?: QaapAirwallexInvoiceSummary[] } = {};
+        const details: { renewsAt?: string; paymentMethod?: QaapAirwallexCardSummary; invoices?: QaapAirwallexInvoiceSummary[]; storageUsedBytes?: number } = {};
+        const storageUsed = this.storageUsedBytes(login);
         if (isAirwallexBillingConfigured()) {
             const [subscription, card, invoices] = await Promise.all([
                 account.subscriptionId ? this.readOptional('subscription', () => fetchAirwallexSubscription(account.subscriptionId!)) : undefined,
@@ -145,7 +153,27 @@ export class QaapBillingEndpoint implements BackendApplicationContribution {
                 details.invoices = invoices;
             }
         }
+        const storageUsedBytes = await storageUsed;
+        if (storageUsedBytes) {
+            details.storageUsedBytes = storageUsedBytes;
+        }
         res.json(details);
+    }
+
+    /** Bytes the user's projects take on this server; `undefined` when there are none here or they are still being measured. */
+    protected async storageUsedBytes(login: string): Promise<number | undefined> {
+        if (!this.storage) {
+            return undefined;
+        }
+        let timer: NodeJS.Timeout | undefined;
+        const timeout = new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), STORAGE_USAGE_WAIT_MS); });
+        try {
+            return await Promise.race([this.storage.usageBytes(login), timeout]);
+        } catch {
+            return undefined;
+        } finally {
+            clearTimeout(timer);
+        }
     }
 
     /** Runs a read-only provider call; a failure is logged (message only) and answered with `undefined`. */

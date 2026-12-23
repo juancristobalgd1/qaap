@@ -103,6 +103,19 @@ describe('MobileWorkHubBillingSection', () => {
         expect(h.section.node.querySelector('.qaap-billing-payment')).to.equal(null);
     });
 
+    it('shows how full the plan storage is, and warns when it is almost full', async () => {
+        const h = create(billing({ planId: 'starter' }), { storageUsedBytes: 3.2 * 1024 ** 3 });
+        await h.section.show();
+        expect(text(h)).to.contain('3.2 of 10 GB used by your projects');
+        const meter = h.section.node.querySelector('[role="meter"]')!;
+        expect(meter.getAttribute('aria-valuenow')).to.equal('32');
+        expect(h.section.node.querySelector('.qaap-billing-storage.theia-mod-full')).to.equal(null);
+
+        const full = create(billing({ planId: 'starter' }), { storageUsedBytes: 12 * 1024 ** 3 });
+        await full.section.show();
+        expect(full.section.node.querySelector('.qaap-billing-storage.theia-mod-full [role="meter"]')?.getAttribute('aria-valuenow')).to.equal('100');
+    });
+
     it('says billing is unavailable when the server cannot answer, without broken blocks', async () => {
         const h = create(undefined, undefined);
         await h.section.show();

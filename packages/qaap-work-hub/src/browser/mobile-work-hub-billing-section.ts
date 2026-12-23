@@ -28,6 +28,10 @@ export interface MobileWorkHubBillingSectionOptions {
     readonly errorMessage?: (error: unknown) => string;
 }
 
+const BYTES_PER_GB = 1024 ** 3;
+/** From this share of the plan's space on, the bar changes color. */
+const STORAGE_ALMOST_FULL = 0.9;
+
 /** Subscription states that still bill the account (the ones the backend keeps a plan for). */
 const LIVE_SUBSCRIPTION_STATUSES: readonly string[] = ['active', 'past_due'];
 
@@ -254,6 +258,9 @@ export class MobileWorkHubBillingSection implements Disposable {
         if (note) {
             copy.append(this.createLine(note));
         }
+        if (details.storageUsedBytes !== undefined && data.entitlements.storageGb > 0) {
+            copy.append(this.createStorageUsage(details.storageUsedBytes, data.entitlements.storageGb));
+        }
 
         const canChange = !!data.checkout?.checkoutEnabled || !!data.checkout?.devActivateEnabled;
         let change: HTMLButtonElement | undefined;
@@ -288,6 +295,29 @@ export class MobileWorkHubBillingSection implements Disposable {
         const block = this.createCard(undefined, this.createRow(copy, icon, change), ...(picker ? [picker] : []));
         block.classList.add('qaap-billing-plan');
         return block;
+    }
+
+    /** "3.2 of 10 GB used" with a bar: the plan is sized by space, so this is how full it is. */
+    protected createStorageUsage(usedBytes: number, limitGb: number): HTMLElement {
+        const usedGb = usedBytes / BYTES_PER_GB;
+        const percent = Math.min(100, Math.round(usedGb / limitGb * 100));
+        const formatGb = (value: number): string => new Intl.NumberFormat(locale(), { maximumFractionDigits: 1 }).format(value);
+        const label = nls.localize('qaap/billingSection/storageUsed', '{0} of {1} GB used by your projects', formatGb(usedGb), formatGb(limitGb));
+        const usage = document.createElement('div');
+        usage.className = 'qaap-billing-storage';
+        usage.classList.toggle('theia-mod-full', usedGb >= limitGb * STORAGE_ALMOST_FULL);
+        const meter = document.createElement('div');
+        meter.className = 'qaap-billing-storage-bar';
+        meter.setAttribute('role', 'meter');
+        meter.setAttribute('aria-label', label);
+        meter.setAttribute('aria-valuemin', '0');
+        meter.setAttribute('aria-valuemax', '100');
+        meter.setAttribute('aria-valuenow', String(percent));
+        const fill = document.createElement('span');
+        fill.style.width = `${percent}%`;
+        meter.append(fill);
+        usage.append(this.createLine(label), meter);
+        return usage;
     }
 
     protected planNote(status: string | undefined, live: boolean, renewsAt: string | undefined): string | undefined {

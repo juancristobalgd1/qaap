@@ -24,7 +24,7 @@ export interface QaapBillingPlan {
     /** CPU cores per tenant container. */
     readonly cpuLimit: number;
     readonly storageGb: number;
-    /** `-1` means unlimited. */
+    /** `-1` means unlimited: the plans are sized by `storageGb`, not by how many projects fit in it. */
     readonly maxActiveRepos: number;
     readonly maxConcurrentAgents: number;
     /** Minutes without activity before an idle workspace pauses. */
@@ -69,7 +69,7 @@ export const QAAP_BILLING_PLANS: readonly QaapBillingPlan[] = [
         defaultMemoryGb: 2,
         cpuLimit: 2,
         storageGb: 10,
-        maxActiveRepos: 3,
+        maxActiveRepos: -1,
         maxConcurrentAgents: 2,
         idlePauseMinutes: 30,
     },
@@ -80,7 +80,7 @@ export const QAAP_BILLING_PLANS: readonly QaapBillingPlan[] = [
         defaultMemoryGb: 2,
         cpuLimit: 4,
         storageGb: 30,
-        maxActiveRepos: 10,
+        maxActiveRepos: -1,
         maxConcurrentAgents: 4,
         idlePauseMinutes: 360,
     },

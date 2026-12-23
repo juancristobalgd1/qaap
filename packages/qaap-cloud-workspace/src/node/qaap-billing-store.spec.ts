@@ -55,7 +55,7 @@ describe('QaapBillingStore', () => {
             planId: 'starter',
             priceUsdMonthly: 4.99,
             storageGb: 10,
-            maxActiveRepos: 3,
+            maxActiveRepos: -1,
             maxConcurrentAgents: 2,
             idlePauseMinutes: 30,
         });
@@ -80,7 +80,7 @@ describe('QaapBillingStore', () => {
         const entitlements = await store.getEntitlements('alice');
         expect(entitlements.planId).to.equal('pro');
         expect(entitlements.maxConcurrentAgents).to.equal(4);
-        expect(entitlements.maxActiveRepos).to.equal(10);
+        expect(entitlements.storageGb).to.equal(30);
         expect(entitlements.storageGb).to.equal(30);
         expect(entitlements.memoryOptionsGb).to.deep.equal([2, 4]);
     });

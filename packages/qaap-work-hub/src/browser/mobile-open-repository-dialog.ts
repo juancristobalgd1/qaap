@@ -598,7 +598,7 @@ export class MobileOpenRepositoryDialog {
         const signInAgain = job.state === 'failed'
             && (job.errorCode === 'session_expired' || (environment.electron.is() && job.errorCode === QAAP_GITHUB_SIGN_IN_REQUIRED_CODE));
         this.progressError.textContent = planLimited
-            ? QaapPlanLimit.describe('repo_limit', { limit: job.limit, activeRepositories: job.activeRepositories })
+            ? QaapPlanLimit.describe(job.limitReason ?? 'repo_limit', { limit: job.limit, activeRepositories: job.activeRepositories })
             : signInAgain
                 ? nls.localize('qaap/mobileOpenRepo/githubImportSessionExpired', 'Your GitHub access expired. Sign in with GitHub again to import this repository.')
                 : job.state === 'failed' ? job.error ?? '' : '';

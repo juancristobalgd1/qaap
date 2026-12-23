@@ -880,4 +880,15 @@ describe('QaapBillingEndpoint details', () => {
         expect(free.body).to.deep.equal({});
         expect(fetchCalls).to.have.length(0);
     });
+
+    it('reports the space the projects take, and nothing when there are none or it cannot be measured', async () => {
+        const measured = async (usageBytes: () => Promise<number | undefined>): Promise<unknown> => {
+            const endpoint = makeEndpoint(true, { login: 'octocat', planId: 'starter' });
+            Object.assign(endpoint, { storage: { usageBytes } });
+            return (await details(endpoint)).body;
+        };
+        expect(await measured(async () => 3 * 1024 ** 3)).to.deep.equal({ storageUsedBytes: 3 * 1024 ** 3 });
+        expect(await measured(async () => 0)).to.deep.equal({});
+        expect(await measured(async () => { throw new Error('du failed'); })).to.deep.equal({});
+    });
 });
