@@ -359,7 +359,10 @@ function installOpenProbe(transcriptSelector) {
             const around = steps.slice(Math.max(0, index - 3), index + 4).filter((value, at) => value !== undefined && at !== Math.min(3, index)).sort((a, b) => a - b);
             const usual = around[Math.floor(around.length / 2)] ?? 0;
             // A slow frame makes the finger's own step long, and then `scrollTop` moved as much: that is not a jump.
-            const byScroll = step * usual >= 0 && Math.abs(step + frames[index + 1].top - frames[index].top) < 2;
+            // The list may hand a height correction to `scrollTop` in the same frame: the page then grew by that much.
+            const scrolled = frames[index + 1].top - frames[index].top;
+            const grown = frames[index + 1].height - frames[index].height;
+            const byScroll = step * usual >= 0 && (Math.abs(step + scrolled) < 2 || Math.abs(step + scrolled - grown) < 2);
             if (step !== undefined && !byScroll && Math.abs(step - usual) > Math.max(60, Math.abs(usual) * 2)) {
                 jumps.push({ frame: index + 1, px: Math.round(step - usual), step: Math.round(step), scrolled: Math.round(frames[index + 1].top - frames[index].top), height: frames[index + 1].height - frames[index].height });
             }

@@ -183,6 +183,35 @@ describe('TranscriptVirtualList follow-tail after spacer thrash', () => {
             list.dispose();
         });
 
+        it('keeps the reader still when a row above shrinks at rest and brings unmeasured rows in', async () => {
+            const list = mount(40);
+            list.scrollToIndex(30);
+            settle();
+            for (let step = 0; step < 14; step++) {
+                scrollBy(-250);
+                flushRaf();
+            }
+            await new Promise(resolve => setTimeout(resolve, 200));
+            settle();
+            const rows = [...host.querySelectorAll<HTMLElement>('[data-virtual-index]')];
+            const heightOf = (row: HTMLElement): number => row.getBoundingClientRect().height;
+            const top = (row: HTMLElement): number => {
+                const windowEl = row.parentElement!;
+                const offset = Number(/translate3d\(0(?:px)?, (-?[\d.]+)px/.exec(windowEl.style.transform)?.[1] ?? 0);
+                const before = [...windowEl.children].slice(0, [...windowEl.children].indexOf(row)) as HTMLElement[];
+                return offset + before.reduce((sum, candidate) => sum + heightOf(candidate), 0) - host.scrollTop;
+            };
+            const read = rows.find(row => top(row) + heightOf(row) > 0)!;
+            const above = rows[rows.indexOf(read) - 1];
+            expect(above, 'a row above the reader is mounted').to.not.equal(undefined);
+            const before = top(read);
+            above.getBoundingClientRect = () => ({ height: 40, width: 300, top: 0, left: 0, bottom: 40, right: 300, x: 0, y: 0, toJSON: () => ({}) });
+            list.requestMeasureImmediate();
+            settle();
+            expect(top(read)).to.equal(before);
+            list.dispose();
+        });
+
         it('reaches the first row', () => {
             const list = mount(12);
             list.scrollToIndex(11);

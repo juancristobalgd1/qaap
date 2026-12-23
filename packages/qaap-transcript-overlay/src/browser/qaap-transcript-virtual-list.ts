@@ -39,6 +39,9 @@ export const TRANSCRIPT_VIRTUAL_SCROLL_LEAD_VIEWPORTS = 1;
 /** A scroll with no event for this long, and no finger on the screen, has ended. */
 export const TRANSCRIPT_VIRTUAL_SCROLL_IDLE_MS = 140;
 
+/** Differences below this are the rounding of the browser's own coordinates, not a new height. */
+const TRANSCRIPT_VIRTUAL_SIZE_TOLERANCE_PX = 0.05;
+
 /** Rows entering the window can shift the target again; two passes are typical. */
 const SCROLL_TO_INDEX_MAX_PASSES = 5;
 
@@ -642,9 +645,9 @@ export class TranscriptVirtualList implements Disposable {
             for (let pass = 0; mountedNew && pass < SCROLL_TO_INDEX_MAX_PASSES && this.settleMountedRows(seen); pass++) {
                 this.renderWindow();
             }
-            if (this.scrollDirection === 0) {
-                this.settleScrollShift();
-            }
+        }
+        if (this.scrollDirection === 0) {
+            this.settleScrollShift();
         }
         // Consume here, past the pause guard, so a deferred update still re-asserts.
         const reassertFollow = this.followReassertRequested;
@@ -682,14 +685,14 @@ export class TranscriptVirtualList implements Disposable {
         }
     }
 
-    /** Vertical gap between rows in the window (CSS `row-gap`), in whole pixels. */
+    /** Vertical gap between rows in the window (CSS `row-gap`). */
     protected resolveRowGap(): number {
         const view = this.window.ownerDocument?.defaultView;
         if (!view || typeof view.getComputedStyle !== 'function') {
             return 0;
         }
         const gap = parseFloat(view.getComputedStyle(this.window).rowGap);
-        return Number.isFinite(gap) && gap > 0 ? Math.ceil(gap) : 0;
+        return Number.isFinite(gap) && gap > 0 ? gap : 0;
     }
 
     protected measureMounted(): void {
@@ -710,8 +713,9 @@ export class TranscriptVirtualList implements Disposable {
             return;
         }
         const controller = getTranscriptScrollController(this.scrollHost);
-        if (!held && this.scrollDirection !== 0 && deltaAboveViewport !== 0 && !controller?.shouldFollowTail() && !controller?.isPreserveAnchorPending()) {
-            // A row above the reader changed height while the scroll runs: absorb it without touching `scrollTop`.
+        if (!held && deltaAboveViewport !== 0 && !controller?.shouldFollowTail() && !controller?.isPreserveAnchorPending()) {
+            // A row above the reader changed height. `update()` may mount rows and shift too, so there is one correction, not
+            // two: it reaches `scrollTop` at once when nothing scrolls, and when the scroll ends otherwise.
             this.scrollShift += deltaAboveViewport;
             this.update();
             return;
@@ -732,12 +736,7 @@ export class TranscriptVirtualList implements Disposable {
                 scrollController.onContentChanged(this.scrollHost);
                 return;
             }
-            // Defer height correction while a preserve pass is already queued for this frame.
-            if (scrollController?.isPreserveAnchorPending()) {
-                return;
-            }
-            scrollController?.markProgrammaticScroll();
-            this.scrollHost.scrollTop = scrollTop + deltaAboveViewport;
+            // Otherwise a preserve pass is already queued for this frame: it puts the reader's row back.
         }
     }
 
@@ -759,9 +758,10 @@ export class TranscriptVirtualList implements Disposable {
             if (streamingTailActive && !row.classList.contains('theia-mod-streaming') && this.sizes[index] > 0) {
                 continue;
             }
-            const rowHeight = Math.ceil(row.getBoundingClientRect().height);
+            // The exact height: rounded ones add up, and every row that leaves the window above the reader moves the rest.
+            const rowHeight = row.getBoundingClientRect().height;
             const height = rowHeight > 0 ? rowHeight + rowGap : 0;
-            if (height > 0 && this.sizes[index] !== height) {
+            if (height > 0 && Math.abs(this.sizes[index] - height) > TRANSCRIPT_VIRTUAL_SIZE_TOLERANCE_PX) {
                 // Rows fully above the viewport shift everything below them when
                 // corrected; track the delta so the scroll position can be anchored.
                 if ((this.offsets[index + 1] ?? 0) <= scrollTop) {
