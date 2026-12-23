@@ -124,6 +124,7 @@ import {
     shouldFollowQaapUrlWorkspaceChange,
     shouldRestoreConversationForUrlWorkspace,
 } from './qaap-work-hub-url-workspace';
+import { resolveWorkHubDeepLinkProject } from './qaap-work-hub-deep-link-project';
 import {
     QAAP_WORK_HUB_AUTOMATIONS_ACTIVE_CLASS,
     QAAP_WORK_HUB_AUTOMATIONS_HOST_CLASS,
@@ -1932,13 +1933,28 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
         const project = (remembered && this.projects.find(candidate => candidate.id === remembered.id))
             ?? projectBySummary
             ?? remembered
-            ?? entry?.project;
+            ?? entry?.project
+            ?? (summary && await this.resolveUnlistedConversationProject(summary));
         if (project && summary) {
             await this.openConversationSummary(project, summary);
             return;
         }
         // Not in any loaded project (yet): the notification route searches every project's threads.
         window.dispatchEvent(new CustomEvent(QAAP_NAVIGATE_TO_CONVERSATION_EVENT, { detail: { conversationId } }));
+    }
+
+    /**
+     * The project of a conversation no card lists yet. On a phone the projects load when the sessions sidebar opens, so after a
+     * reload there is none: the task that was open stayed closed. Resolved like a deep link from a notification.
+     */
+    protected async resolveUnlistedConversationProject(summary: QaapAgentConversationSummaryDTO): Promise<MobileProjectEntry | undefined> {
+        try {
+            return resolveWorkHubDeepLinkProject(await this.projectsService.loadProjects(), summary, {
+                projectCwd: candidate => this.projectsService.getProjectCwd(candidate),
+            });
+        } catch {
+            return undefined;
+        }
     }
 
     /** "Copy full conversation" from a thread's own menu (sessions sidebar, project rows), open or not. */
