@@ -240,6 +240,16 @@ export class TranscriptVirtualList implements Disposable {
             this.scheduleUpdate();
             return;
         }
+        if (contextPx < 0) {
+            // The position is inside the row, maybe far below its estimated height: mount and measure the row itself first,
+            // or the window would open past it and its real height would never be known.
+            this.holdRow(safeIndex, 0);
+            this.update();
+            if (this.collectMeasurements(this.scrollHost.scrollTop).changed) {
+                this.applyOffsets();
+            }
+            this.holdRow(safeIndex, contextPx);
+        }
         // Mount and measure the rows around the target now, so the first paint is already the final position.
         for (let pass = 0; pass < SCROLL_TO_INDEX_MAX_PASSES; pass++) {
             this.update();
