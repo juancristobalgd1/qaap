@@ -125,4 +125,6 @@ run backup || fail 'backup of named volumes'
 TEST_MISSING_MOUNT=/home/theia/.qaap run backup && fail 'state without a persistent mount must fail, not be left out'
 TEST_APP_DOWN=1 run backup || fail 'with the app stopped, the last known directories are used'
 touch "$TEST_ROOT/stop"; wait "$WRITER"
+# A deploy stashes every untracked file that is not ignored: the configuration would vanish and the copies stop in silence.
+git -C "$SOURCE/.." check-ignore -q .env.backup || fail '.env.backup must be git-ignored'
 echo 'qaap-vps-offsite-backup tests passed'

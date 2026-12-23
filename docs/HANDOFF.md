@@ -36,7 +36,7 @@
 
 **Rama `fix/toolchain-volume-gc`:** cada imagen nueva dejaba un volumen `qaap-agent-toolchain-*` de 125 MB que nadie borraba (76 GB en producción; el 23 dic se borraron a mano 579 sin uso). Ahora el broker borra al arrancar y cada día los de más de 24 h de su espacio de nombres que ni usa ni están montados (`QaapToolchainVolumeCleaner`); si falta uno, se rehace solo. `QaapServerDiskMonitor` avisa a los operadores (bandeja de Feedback y push) cuando el disco pasa del 80, 90 y 95 %; solo en producción, porque staging comparte disco.
 
-**Rama `feat/offsite-backup`:** copia cifrada e incremental fuera del VPS con restic (`scripts/qaap-vps-offsite-backup.sh`, `qaap-offsite-sqlite.py`): cada noche a las 04:47, con el `.env` y copias consistentes de SQLite, y un simulacro de restauración el día 1 de cada mes. Ensayado en el VPS con un destino local: 4,4 GB, 3 min la primera y 31 s la segunda. Falta contratar el destino y crear `/opt/qaap/.env.backup`.
+**Rama `feat/offsite-backup`:** copia cifrada e incremental fuera del VPS con restic (`scripts/qaap-vps-offsite-backup.sh`, `qaap-offsite-sqlite.py`): cada noche a las 04:47, con el `.env` y copias consistentes de SQLite, y un simulacro de restauración el día 1 de cada mes. Ensayado en el VPS con un destino local: 4,4 GB, 3 min la primera y 31 s la segunda. Destino: Backblaze B2 (EU Central), configurado en `/opt/qaap/.env.backup`; el archivo está en `.gitignore` porque el despliegue aparta (`git stash --include-untracked`) lo que no esté ignorado.
 
 **Sin causa conocida:** una tarjeta «551 Files Changed» con ficheros internos de git en una conversación en la nube; ya no queda ninguna copia de git en esos worktrees. Si vuelve a salir, mirar los nombres antes de limpiar.
 
