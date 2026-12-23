@@ -151,6 +151,7 @@ describe('QaapBillingEndpoint with Whop', () => {
     let directory: string;
     let store: QaapBillingStore;
     let server: http.Server | undefined;
+    let running: QaapBillingEndpoint | undefined;
     /** Who is signed in for the next request. */
     let login: string | undefined;
 
@@ -228,6 +229,8 @@ describe('QaapBillingEndpoint with Whop', () => {
             }
         }
         await new Promise<void>(resolve => server ? server.close(() => resolve()) : resolve());
+        running?.onStop();
+        running = undefined;
         server = undefined;
         QaapSqliteConnectionRegistry.shared.closeUnder(directory);
         fs.rmSync(directory, { recursive: true, force: true, maxRetries: 3 });
@@ -250,6 +253,7 @@ describe('QaapBillingEndpoint with Whop', () => {
             endpoint.configure(app);
             server = http.createServer(app);
             endpoint.onStart(server);
+            running = endpoint;
             await new Promise<void>(resolve => server!.listen(0, '127.0.0.1', resolve));
         }
         const payload = body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body);
@@ -419,6 +423,46 @@ describe('QaapBillingEndpoint with Whop', () => {
             buy('mem_new', 'pro', { day: 2 });
             failing = method => method === 'POST';
             expect((await deliver('membership.activated', { id: 'mem_new' }, { id: 'msg_2' })).status).to.equal(200);
+            expect(await planOf()).to.equal('pro');
+            expect((await store.getOrCreateAccount('octocat')).subscriptionsToEnd).to.deep.equal(['mem_old']);
+            // Whop answers again: the old one stops billing, once.
+            failing = () => false;
+            calls = [];
+            await running!.reconcile();
+            await running!.reconcile();
+            expect(writes()).to.deep.equal(['POST /memberships/mem_old/cancel']);
+            const account = await store.getOrCreateAccount('octocat');
+            expect(account).to.include({ planId: 'pro', subscriptionId: 'mem_new' });
+            expect(account.subscriptionsToEnd).to.equal(undefined);
+        });
+    });
+
+    describe('without the webhook', () => {
+        it('applies a purchase, a failed payment and an end that were never announced', async () => {
+            await request('GET', '');
+            const membership = buy('mem_1', 'pro');
+            buy('mem_link', 'pro', { metadata: {} });
+            const plans: string[] = [];
+            for (const status of ['active', 'past_due', 'active', 'expired']) {
+                membership.status = status;
+                await running!.reconcile();
+                plans.push(await planOf());
+            }
+            expect(plans).to.deep.equal(['pro', 'free', 'pro', 'free']);
+            expect(writes()).to.deep.equal([]);
+        });
+
+        it('changes no plan while Whop does not answer', async () => {
+            buy('mem_1', 'pro');
+            await deliver('membership.activated', { id: 'mem_1' });
+            failing = () => true;
+            const warn = console.warn;
+            console.warn = () => undefined;
+            try {
+                await running!.reconcile();
+            } finally {
+                console.warn = warn;
+            }
             expect(await planOf()).to.equal('pro');
         });
     });

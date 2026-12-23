@@ -676,7 +676,8 @@ It prints the variables above (never the API key) and the running container take
 - `active` and `trialing` grant the plan of the price. `past_due` and `unresolved` drop to Free until Whop reports
   the membership active again. `canceled`, `expired` and `completed` drop to Free.
 - **Cancel** stops the renewal: the plan stays until the paid period ends.
-- Changing plan buys the new one and ends the old membership at once.
+- Changing plan buys the new one and ends the old membership at once. If ending it fails, it is tried again until it works.
+- Every 6 hours each subscription is read again, in case a webhook was lost.
 - Webhooks only say which membership changed: it is read again before anything is applied. Deliveries are verified,
   deduplicated by `webhook-id`, and only a newer purchase can replace the current subscription.
 - The buyer is the login this server stamped in the checkout. A membership bought through a plain Whop link changes

@@ -227,6 +227,24 @@ export class QaapBillingStore {
         return Object.values(all).find(account => account.subscriptionId === subscriptionId)?.login;
     }
 
+    /** The accounts with a subscription to check against the provider, or a replaced one still to end. */
+    async listSubscribedAccounts(): Promise<QaapBillingAccount[]> {
+        return Object.values(await this.readAll())
+            .filter(account => account.provider === 'whop' && !!(account.subscriptionId || account.subscriptionsToEnd?.length));
+    }
+
+    /** Remembers (or forgets) that a replaced subscription still has to be ended. */
+    async setSubscriptionToEnd(login: string, subscriptionId: string, pending: boolean): Promise<void> {
+        const key = QaapBillingStore.normalizeLogin(login);
+        await this.withLock(async () => {
+            const current = this.readAccount(key);
+            if (current) {
+                const others = (current.subscriptionsToEnd ?? []).filter(id => id !== subscriptionId);
+                this.writeAccount(key, this.normalizeAccount({ ...current, subscriptionsToEnd: pending ? [...others, subscriptionId] : others }));
+            }
+        });
+    }
+
     async hasProcessedBillingEvent(eventId: string): Promise<boolean> {
         return this.getBillingEventStore().get<number>(eventId) !== undefined;
     }
@@ -287,6 +305,7 @@ export class QaapBillingStore {
             subscriptionStartedAt: account.subscriptionStartedAt,
             subscriptionStatus: account.subscriptionStatus,
             subscriptionEventAt: account.subscriptionEventAt,
+            subscriptionsToEnd: account.subscriptionsToEnd?.length ? account.subscriptionsToEnd : undefined,
         };
     }
 

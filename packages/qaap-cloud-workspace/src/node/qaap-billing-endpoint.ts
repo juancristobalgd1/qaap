@@ -35,6 +35,7 @@ import {
     cancelWhopMembershipAtPeriodEnd,
     cancelWhopMembershipNow,
     createWhopSubscriptionCheckout,
+    fetchRecentWhopMemberships,
     fetchWhopMembership,
     fetchWhopPayments,
     findWhopMembershipByCheckout,
@@ -51,6 +52,9 @@ import {
 import { QaapBillingStore, type QaapBillingSubscriptionUpdate } from './qaap-billing-store';
 import { QaapTenantStorageQuotaService } from './qaap-tenant-storage-quota-service';
 
+/** Whop's view of every subscription is read again this often (see {@link QaapBillingEndpoint.reconcile}). */
+const RECONCILE_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const FIRST_RECONCILE_MS = 5 * 60 * 1000;
 const CHECKOUT_PLAN_IDS: readonly QaapPaidPlanId[] = ['starter', 'pro'];
 
 /** Subscription states that still bill the account: a checkout for the same plan is refused, and a replaced one is cancelled. */
@@ -97,13 +101,77 @@ export class QaapBillingEndpoint implements BackendApplicationContribution {
 
     /** Event ids being handled right now, so a concurrent redelivery is not applied twice. */
     protected readonly billingEventsInFlight = new Set<string>();
+    protected reconcileTimers: NodeJS.Timeout[] = [];
+    protected reconciling = false;
 
     onStart(server: http.Server): void {
         if (isQaapTenantBackendMode()) {
             server.prependListener('request', request => this.adoptAssertedPlan(request));
             // A WebSocket handshake never raises `request`, and it can be the first contact after a cold start.
             server.prependListener('upgrade', request => this.adoptAssertedPlan(request));
+            return;
         }
+        const run = (): void => {
+            this.reconcile().catch(error => this.warnReconcile('accounts', error));
+        };
+        this.reconcileTimers = [setTimeout(run, FIRST_RECONCILE_MS), setInterval(run, RECONCILE_INTERVAL_MS)];
+        this.reconcileTimers.forEach(timer => timer.unref?.());
+    }
+
+    onStop(): void {
+        this.reconcileTimers.forEach(timer => clearTimeout(timer));
+        this.reconcileTimers = [];
+    }
+
+    /**
+     * Whop announces changes by webhook, and one can be lost for good (this server down for longer than the retries).
+     * So its view is read again a few times a day: purchases nobody applied, plans that ended or recovered, and replaced
+     * subscriptions that could not be ended and would bill twice.
+     */
+    async reconcile(): Promise<void> {
+        if (!isWhopBillingConfigured() || this.reconciling) {
+            return;
+        }
+        this.reconciling = true;
+        try {
+            const readAt = unixSecondsNow();
+            const recent = await fetchRecentWhopMemberships().catch(error => {
+                this.warnReconcile('recent purchases', error);
+                return [];
+            });
+            for (const membership of recent) {
+                if (membership.login && membership.status === 'active'
+                    && (await this.store.getOrCreateAccount(membership.login)).subscriptionId !== membership.membershipId) {
+                    await this.applyMembership(membership.login, membership, readAt);
+                }
+            }
+            for (const account of await this.store.listSubscribedAccounts()) {
+                try {
+                    await this.reconcileAccount(account);
+                } catch (error) {
+                    this.warnReconcile(account.login, error);
+                }
+            }
+        } finally {
+            this.reconciling = false;
+        }
+    }
+
+    protected async reconcileAccount(account: QaapBillingAccount): Promise<void> {
+        for (const subscriptionId of account.subscriptionsToEnd ?? []) {
+            await this.endSupersededSubscription(account.login, subscriptionId);
+        }
+        if (account.subscriptionId) {
+            const readAt = unixSecondsNow();
+            const membership = await fetchWhopMembership(account.subscriptionId);
+            if (membership) {
+                await this.applyMembership(account.login, membership, readAt);
+            }
+        }
+    }
+
+    protected warnReconcile(what: string, error: unknown): void {
+        console.warn(`[qaap-billing] could not check ${what} with Whop:`, error instanceof Error ? error.message : String(error));
     }
 
     configure(app: Application): void {
@@ -453,8 +521,8 @@ export class QaapBillingEndpoint implements BackendApplicationContribution {
 
     /**
      * Cancels the subscription the account paid for before a new one took over. Runs only after the new
-     * subscription is applied and active, so a failed cancel leaves the new plan in place: it is logged and
-     * the caller still succeeds. Whop's later event about the old subscription is ignored by the store.
+     * subscription is applied and active, so a failed cancel leaves the new plan in place: it is logged, tried
+     * again by {@link reconcile}, and the caller still succeeds. Whop's later event about the old subscription is ignored by the store.
      */
     protected async cancelSupersededSubscription(
         previous: QaapBillingAccount,
@@ -466,8 +534,18 @@ export class QaapBillingEndpoint implements BackendApplicationContribution {
             || !result.account.subscriptionId || result.account.subscriptionId === supersededId) {
             return;
         }
+        // Written first: a restart in between must not leave the user paying for both.
+        await this.store.setSubscriptionToEnd(result.account.login, supersededId, true);
+        await this.endSupersededSubscription(result.account.login, supersededId);
+    }
+
+    protected async endSupersededSubscription(login: string, supersededId: string): Promise<void> {
         try {
-            await cancelWhopMembershipNow(supersededId);
+            const membership = await fetchWhopMembership(supersededId);
+            if (membership?.status !== 'canceled') {
+                await cancelWhopMembershipNow(supersededId);
+            }
+            await this.store.setSubscriptionToEnd(login, supersededId, false);
         } catch (error) {
             const message = error instanceof Error ? error.message : 'cancel_failed';
             console.warn(`[qaap-billing] could not cancel superseded subscription ${supersededId}: ${message}`);

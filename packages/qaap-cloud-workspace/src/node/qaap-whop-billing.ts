@@ -336,8 +336,8 @@ export async function fetchWhopMembership(membershipId: string): Promise<QaapWho
     return ownMembership(await whopRequest('GET', `/memberships/${encodeURIComponent(assertWhopId(membershipId))}`));
 }
 
-/** The membership bought through the checkout `checkoutId` (see {@link createWhopSubscriptionCheckout}), once it exists. */
-export async function findWhopMembershipByCheckout(checkoutId: string, now = Date.now()): Promise<QaapWhopMembershipState | undefined> {
+/** The memberships of this business created in the last days, newest first. */
+export async function fetchRecentWhopMemberships(now = Date.now()): Promise<QaapWhopMembershipState[]> {
     const query = new URLSearchParams({
         account_id: whopAccountId() ?? '',
         created_after: new Date(now - CHECKOUT_LOOKUP_MS).toISOString(),
@@ -346,7 +346,12 @@ export async function findWhopMembershipByCheckout(checkoutId: string, now = Dat
     });
     return listOf(await whopRequest('GET', `/memberships?${query}`))
         .map(ownMembership)
-        .find(membership => membership?.checkoutId === checkoutId);
+        .filter((membership): membership is QaapWhopMembershipState => membership !== undefined);
+}
+
+/** The membership bought through the checkout `checkoutId` (see {@link createWhopSubscriptionCheckout}), once it exists. */
+export async function findWhopMembershipByCheckout(checkoutId: string, now = Date.now()): Promise<QaapWhopMembershipState | undefined> {
+    return (await fetchRecentWhopMemberships(now)).find(membership => membership.checkoutId === checkoutId);
 }
 
 /** Stops the renewal; the buyer keeps what they paid for until the period ends. */
