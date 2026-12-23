@@ -24,12 +24,13 @@ if [[ -f "$ENV_FILE" ]]; then
     source "$ENV_FILE"
     set +a
 fi
-STATE_ROOT="${QAAP_OFFSITE_STATE_ROOT:-/opt/qaap-runtime}"
 DEPLOY_ENV="${QAAP_OFFSITE_DEPLOY_ENV:-/opt/qaap/.env}"
 WORK_DIR="${QAAP_OFFSITE_WORK_DIR:-/var/lib/qaap-offsite}"
 export RESTIC_PASSWORD_FILE="${RESTIC_PASSWORD_FILE:-/root/.qaap-restic-password}"
 export RESTIC_CACHE_DIR="${RESTIC_CACHE_DIR:-$WORK_DIR/cache}"
 STAGED="$WORK_DIR/sqlite"
+# Host directories of the last backup, for a night when the app is not running.
+ROOTS_FILE="$WORK_DIR/state-roots"
 TAG=qaap-state
 
 log() { echo "[qaap-offsite] $(date -u +%FT%TZ) $*"; }
@@ -48,6 +49,39 @@ chmod 700 "$WORK_DIR"
 exec 9>"$WORK_DIR/.lock"
 flock -n 9 || die 'another offsite backup is running'
 
+# Fills STATE_ROOTS with the host directories behind the app's persistent mounts, whether they are named volumes or bind
+# mounts: asked to Docker, so a deployment that keeps its state elsewhere is never backed up as an empty directory.
+resolve_state_roots() {
+    if [[ -n "${QAAP_OFFSITE_STATE_ROOTS:-}" ]]; then
+        IFS=: read -r -a STATE_ROOTS <<< "$QAAP_OFFSITE_STATE_ROOTS"
+    else
+        local container mounts destination source
+        # shellcheck source=scripts/qaap-theia-service.sh
+        source "$SCRIPT_DIR/qaap-theia-service.sh"
+        container="$(cd "$SCRIPT_DIR/.." && qaap_theia_running | sed -n '1p' | cut -d' ' -f2)"
+        if [[ -n "$container" ]]; then
+            mounts="$(docker inspect -f '{{range .Mounts}}{{.Destination}}|{{.Source}}{{println}}{{end}}' "$container")"
+            STATE_ROOTS=()
+            for destination in /workspace /home/theia/.qaap /home/theia/.theia /tmp/qaap-worktrees /tmp/qaap-parallel /home/qaap-tenants; do
+                source="$(sed -n "s#^$destination|##p" <<< "$mounts")"
+                [[ -n "$source" ]] || die "the app has no persistent mount at $destination"
+                STATE_ROOTS+=("$source")
+            done
+        elif [[ -s "$ROOTS_FILE" ]]; then
+            log 'warning: the app is not running; using the directories of the last backup'
+            STATE_ROOTS=()
+            while IFS= read -r source; do STATE_ROOTS+=("$source"); done < "$ROOTS_FILE"
+        else
+            die 'the app is not running and there is no earlier backup to tell where its state is'
+        fi
+    fi
+    local root
+    for root in "${STATE_ROOTS[@]}"; do
+        [[ -d "$root" ]] || die "$root is missing"
+    done
+    printf '%s\n' "${STATE_ROOTS[@]}" > "$ROOTS_FILE"
+}
+
 # Restores into $1, which must not exist, and puts the consistent databases back in their places.
 restore_into() {
     local target="$1"
@@ -59,7 +93,7 @@ restore_into() {
 
 case "$COMMAND" in
 backup)
-    [[ -d "$STATE_ROOT" ]] || die "$STATE_ROOT is missing"
+    resolve_state_roots
     [[ -f "$DEPLOY_ENV" ]] || die "$DEPLOY_ENV is missing"
     # `cat config` fails for a missing repository and for a wrong password or address: only `init` tells them apart,
     # and it refuses to touch a repository that exists.
@@ -67,9 +101,9 @@ backup)
     EXCLUDES="$WORK_DIR/live-databases.exclude"
     trap 'rm -rf -- "$STAGED"' EXIT
     rm -rf -- "$STAGED"
-    python3 -I "$SCRIPT_DIR/qaap-offsite-sqlite.py" stage "$STATE_ROOT" "$STAGED" "$EXCLUDES"
+    python3 -I "$SCRIPT_DIR/qaap-offsite-sqlite.py" stage "$STAGED" "$EXCLUDES" "${STATE_ROOTS[@]}"
     code=0
-    nice -n 10 restic backup "$STATE_ROOT" "$DEPLOY_ENV" "$STAGED" --tag "$TAG" --host qaap --quiet \
+    nice -n 10 restic backup "${STATE_ROOTS[@]}" "$DEPLOY_ENV" "$STAGED" --tag "$TAG" --host qaap --quiet \
         --exclude node_modules --exclude '.qaap-agent-storage/cache' --exclude '.pnpm-store' --exclude 'pnpm/store' \
         --exclude-file "$EXCLUDES" || code=$?
     # 3: the snapshot was written, but a file vanished or changed while the app was working. Anything else is a failure.
@@ -90,13 +124,13 @@ drill)
     restic check --read-data-subset=5% --quiet
     restore_into "$SCRATCH/restored"
     [[ -s "$SCRATCH/restored$DEPLOY_ENV" ]] || die 'the restored .env is missing or empty'
-    python3 -I "$SCRIPT_DIR/qaap-offsite-sqlite.py" verify "$SCRATCH/restored$STATE_ROOT"
+    python3 -I "$SCRIPT_DIR/qaap-offsite-sqlite.py" verify "$SCRATCH/restored"
     repos=0
     while IFS= read -r -d '' git_dir; do
         git -c safe.directory='*' --git-dir="$git_dir" rev-parse --verify --quiet HEAD >/dev/null \
             || git -c safe.directory='*' --git-dir="$git_dir" symbolic-ref HEAD >/dev/null || die "unreadable repository in the copy: ${git_dir#"$SCRATCH/restored"}"
         repos=$((repos + 1))
-    done < <(find "$SCRATCH/restored$STATE_ROOT/workspace" -type d -name .git -prune -print0)
+    done < <(find "$SCRATCH/restored" -type d -name .git -prune -print0)
     date -u +%FT%TZ > "$WORK_DIR/last-drill"
     log "drill passed: $(find "$SCRATCH/restored" -type f | wc -l | tr -d ' ') files, $repos repositories, .env present"
     ;;

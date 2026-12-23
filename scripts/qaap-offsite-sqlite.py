@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Consistent copies of the live SQLite databases for scripts/qaap-vps-offsite-backup.sh.
 
-stage <state-root> <staged-dir> <exclude-file>  copy every database with SQLite's online backup and list the live
-                                                files that the copy replaces, so the snapshot does not hold both
-unstage <staged-dir> <restore-root>             put the copies back at their original paths under a restored tree
-verify <state-root>                             open every database of a restored tree and check it
+stage <staged-dir> <exclude-file> <state-root>...  copy every database with SQLite's online backup and list the live
+                                                   files that the copy replaces, so the snapshot does not hold both
+unstage <staged-dir> <restore-root>                put the copies back at their original paths under a restored tree
+verify <restore-root>                              check every database the backup listed, damaged headers included
 """
+import json
 import os
 import shutil
 import sqlite3
@@ -14,6 +15,8 @@ import sys
 SUFFIXES = ('.sqlite', '.sqlite3', '.db')
 SKIPPED_DIRECTORIES = {'node_modules', '.pnpm-store'}
 MAGIC = b'SQLite format 3\x00'
+# Written with the copies: what the drill must find, so a copy that no longer looks like a database is not skipped.
+MANIFEST = 'qaap-databases.json'
 
 
 def databases(root):
@@ -42,10 +45,12 @@ def escape_pattern(path):
     return path.replace('$', '$$')
 
 
-def stage(root, staged, exclude_file):
+def stage(staged, exclude_file, *roots):
+    found = []
     copied = failed = 0
     with open(exclude_file, 'w', encoding='utf-8', errors='surrogateescape') as excludes:
-        for path in databases(root):
+        for path in (path for root in roots for path in databases(root)):
+            found.append(os.path.abspath(path))
             target = staged + os.path.abspath(path)
             os.makedirs(os.path.dirname(target), exist_ok=True)
             try:
@@ -71,6 +76,9 @@ def stage(root, staged, exclude_file):
             copied += 1
             for suffix in ('', '-wal', '-shm'):
                 excludes.write(escape_pattern(os.path.abspath(path)) + suffix + '\n')
+    os.makedirs(staged, exist_ok=True)
+    with open(os.path.join(staged, MANIFEST), 'w', encoding='ascii') as manifest:
+        json.dump(found, manifest)
     print(f'[qaap-offsite] {copied} databases copied consistently, {failed} as plain files')
 
 
@@ -87,16 +95,22 @@ def unstage(staged, root):
             target = os.path.join(root, os.path.relpath(source, staged))
             os.makedirs(os.path.dirname(target), exist_ok=True)
             shutil.move(source, target)
-            moved += 1
-    if moved == 0:
-        sys.exit('[qaap-offsite] FAILED: the snapshot holds no databases')
+            moved += name != MANIFEST
+    if not os.path.exists(os.path.join(root, MANIFEST)):
+        sys.exit('[qaap-offsite] FAILED: the snapshot holds no list of databases')
     shutil.rmtree(staged)
     print(f'[qaap-offsite] {moved} databases put back in place')
 
 
 def verify(root):
-    checked = 0
-    for path in databases(root):
+    with open(os.path.join(root, MANIFEST), encoding='ascii') as manifest:
+        listed = json.load(manifest)
+    if not listed:
+        sys.exit('[qaap-offsite] FAILED: the backup listed no databases')
+    for original in listed:
+        path = root + original
+        if not is_database(path):
+            sys.exit(f'[qaap-offsite] FAILED: missing or damaged database in the copy: {original}')
         connection = sqlite3.connect('file:' + quote(path) + '?mode=ro', uri=True)
         try:
             result = connection.execute('PRAGMA quick_check').fetchone()[0]
@@ -105,14 +119,14 @@ def verify(root):
         finally:
             connection.close()
         if result != 'ok':
-            sys.exit(f'[qaap-offsite] FAILED: damaged database in the copy: {os.path.relpath(path, root)}: {result}')
-        checked += 1
-    if checked == 0:
-        sys.exit('[qaap-offsite] FAILED: no databases in the restored copy')
-    print(f'[qaap-offsite] {checked} databases checked')
+            sys.exit(f'[qaap-offsite] FAILED: damaged database in the copy: {original}: {result}')
+    print(f'[qaap-offsite] {len(listed)} databases checked')
 
 
 COMMANDS = {'stage': (stage, 3), 'unstage': (unstage, 2), 'verify': (verify, 1)}
-if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS or len(sys.argv) - 2 != COMMANDS[sys.argv[1]][1]:
+if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
     sys.exit(__doc__)
-COMMANDS[sys.argv[1]][0](*sys.argv[2:])
+command, expected = COMMANDS[sys.argv[1]]
+if len(sys.argv) - 2 < expected or (len(sys.argv) - 2 > expected and command is not stage):
+    sys.exit(__doc__)
+command(*sys.argv[2:])

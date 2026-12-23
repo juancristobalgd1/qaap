@@ -593,8 +593,9 @@ are for. Turn on the provider's own snapshots too: this host can delete its copi
 scripts/qaap-vps-offsite-backup.sh restore /root/qaap-restored
 ```
 
-It never writes over a live deployment. Below `/root/qaap-restored` are `/opt/qaap/.env` and `/opt/qaap-runtime` with
-their owners and modes: with the containers stopped, move them into place, then deploy as usual.
+It never writes over a live deployment. Below `/root/qaap-restored` are `/opt/qaap/.env` and the host directories of the
+six persistent mounts (asked to Docker at backup time: bind mounts or named volumes), with their owners and modes. With
+the containers stopped, move them into place, then deploy as usual.
 
 **Existing deployments:** preserve runtime contents before activating the three new
 mounts. Follow [runtime state migration](qaap-runtime-state-migration.md) before

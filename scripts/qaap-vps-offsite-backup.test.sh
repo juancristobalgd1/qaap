@@ -66,7 +66,7 @@ MOCK
 printf '#!/usr/bin/env bash\nexit "${TEST_LOCK_EXIT:-0}"\n' > "$TEST_ROOT/bin/flock"
 chmod +x "$TEST_ROOT/bin/"*
 export PATH="$TEST_ROOT/bin:$PATH" QAAP_BACKUP_OFFSITE_ENV="$TEST_ROOT/missing.env"
-export QAAP_OFFSITE_STATE_ROOT="$STATE" QAAP_OFFSITE_DEPLOY_ENV="$TEST_ROOT/deploy.env" QAAP_OFFSITE_WORK_DIR="$TEST_ROOT/work"
+export QAAP_OFFSITE_STATE_ROOTS="$STATE/auth:$STATE/workspace" QAAP_OFFSITE_DEPLOY_ENV="$TEST_ROOT/deploy.env" QAAP_OFFSITE_WORK_DIR="$TEST_ROOT/work"
 export RESTIC_PASSWORD_FILE="$TEST_ROOT/password"
 run() { bash "$SOURCE/qaap-vps-offsite-backup.sh" "$@" > "$TEST_ROOT/output" 2>&1; }
 
@@ -101,5 +101,28 @@ TEST_RESTIC_EXIT=1 run backup && fail 'a restic failure must fail the backup'
 # A damaged database in the copy fails the drill.
 find "$RESTIC_REPOSITORY" -name 'tenant*.sqlite' -exec python3 -c 'import sys; f = open(sys.argv[1], "r+b"); f.seek(4096); f.write(b"\xff" * 4096)' {} \;
 run drill && fail 'a damaged copy must fail the drill'
+grep -q 'damaged database in the copy' "$TEST_ROOT/output" || fail 'the drill must name the damaged database'
+# So does one that no longer looks like a database at all, and one that is not there.
+find "$RESTIC_REPOSITORY" -name 'tenant*.sqlite' -exec python3 -c 'import sys; open(sys.argv[1], "w").close()' {} \;
+run drill && fail 'a database with a damaged header must fail the drill'
+grep -q 'missing or damaged database' "$TEST_ROOT/output" || fail 'the drill must name the unreadable database'
+
+# Without an override, Docker says where the state is: here, named volumes.
+unset QAAP_OFFSITE_STATE_ROOTS
+export TEST_VOLUMES="$TEST_ROOT/volumes" TEST_MISSING_MOUNT=''
+for volume in workspace auth user worktrees parallel homes; do mkdir -p "$TEST_VOLUMES/$volume"; done
+printf 'from a named volume' > "$TEST_VOLUMES/workspace/example"
+cat > "$TEST_ROOT/bin/docker" <<'MOCK'
+#!/usr/bin/env bash
+if [[ "$1" != inspect ]]; then [[ -n "${TEST_APP_DOWN:-}" ]] || echo abcdef012345; exit 0; fi
+for pair in /workspace:workspace /home/theia/.qaap:auth /home/theia/.theia:user /tmp/qaap-worktrees:worktrees /tmp/qaap-parallel:parallel /home/qaap-tenants:homes; do
+    [[ "${pair%%:*}" == "$TEST_MISSING_MOUNT" ]] || echo "${pair%%:*}|$TEST_VOLUMES/${pair##*:}"
+done
+MOCK
+chmod +x "$TEST_ROOT/bin/docker"
+run backup || fail 'backup of named volumes'
+[[ "$(cat "$RESTIC_REPOSITORY$TEST_VOLUMES/workspace/example")" == 'from a named volume' ]] || fail 'the mounts Docker reports must be backed up'
+TEST_MISSING_MOUNT=/home/theia/.qaap run backup && fail 'state without a persistent mount must fail, not be left out'
+TEST_APP_DOWN=1 run backup || fail 'with the app stopped, the last known directories are used'
 touch "$TEST_ROOT/stop"; wait "$WRITER"
 echo 'qaap-vps-offsite-backup tests passed'
