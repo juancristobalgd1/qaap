@@ -34,6 +34,8 @@
 
 **Rama `feat/account-menu-feedback`:** el menú de la cuenta empieza con avatar y nombre, y «Feedback» sustituye a «Usage» (que ya está al pie de la barra lateral). Los mensajes se guardan solo en el control plane (`/qaap/api/feedback`, `QaapFeedbackStore`, 10 por hora y usuario); quien esté en `QAAP_OPERATOR_LOGINS` ve la pestaña «Received» en el mismo diálogo y recibe un push. El autor sale siempre de la sesión. El escritorio reenvía por el enlace con la nube (`/qaap/api/handoff/feedback`); sin enlace pide conectar la cuenta. Falta probar el envío real desde el escritorio enlazado (necesita esta versión en producción).
 
+**Rama `fix/toolchain-volume-gc`:** cada imagen nueva dejaba un volumen `qaap-agent-toolchain-*` de 125 MB que nadie borraba (76 GB en producción; el 23 dic se borraron a mano 579 sin uso). Ahora el broker borra al arrancar y cada día los de más de 24 h de su espacio de nombres que ni usa ni están montados (`QaapToolchainVolumeCleaner`); si falta uno, se rehace solo. `QaapServerDiskMonitor` avisa a los operadores (bandeja de Feedback y push) cuando el disco pasa del 80, 90 y 95 %; solo en producción, porque staging comparte disco.
+
 **Sin causa conocida:** una tarjeta «551 Files Changed» con ficheros internos de git en una conversación en la nube; ya no queda ninguna copia de git en esos worktrees. Si vuelve a salir, mirar los nombres antes de limpiar.
 
 **Pendiente:** móvil Android real, cerrar la tapa del Mac, dos PC a la vez. El `/changes` de 13 s visto una vez en producción no se ha reproducido.

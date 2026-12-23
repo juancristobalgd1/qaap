@@ -52,6 +52,15 @@ export class QaapFeedbackService {
         return entry;
     }
 
+    /** A notice from the server itself: it joins the inbox and every operator gets a push. */
+    submitServerNotice(title: string, text: string): QaapFeedbackEntry {
+        const entry = this.store.create({ login: 'server', kind: 'problem', text, context: {}, source: 'server' });
+        for (const userLogin of this.operatorLogins()) {
+            void this.pushTo(userLogin, title, text.slice(0, PUSH_TEXT_LENGTH), 'qaap-server-notice');
+        }
+        return entry;
+    }
+
     /** Every entry, newest first. Only operators may read it: see {@link isOperator}. */
     list(): QaapFeedbackEntry[] {
         return this.store.list();
@@ -78,18 +87,18 @@ export class QaapFeedbackService {
             if (userLogin === author) {
                 continue;
             }
-            void this.pushTo(userLogin, entry);
+            void this.pushTo(
+                userLogin,
+                nls.localize('theia/qaap/feedback/pushTitle', 'New feedback'),
+                `${kindLabel(entry.kind)} · ${entry.text.slice(0, PUSH_TEXT_LENGTH)}`,
+                'qaap-feedback',
+            );
         }
     }
 
-    protected async pushTo(userLogin: string, entry: QaapFeedbackEntry): Promise<void> {
+    protected async pushTo(userLogin: string, title: string, body: string, tag: string): Promise<void> {
         try {
-            await this.push.notify({
-                userLogin,
-                title: nls.localize('theia/qaap/feedback/pushTitle', 'New feedback'),
-                body: `${kindLabel(entry.kind)} · ${entry.text.slice(0, PUSH_TEXT_LENGTH)}`,
-                tag: 'qaap-feedback',
-            });
+            await this.push.notify({ userLogin, title, body, tag });
         } catch (error) {
             console.warn('[qaap-feedback] could not notify an operator:', error instanceof Error ? error.message : String(error));
         }

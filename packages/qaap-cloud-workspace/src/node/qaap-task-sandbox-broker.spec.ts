@@ -362,6 +362,10 @@ class FakeDocker {
         };
     }
 
+    async listVolumes(): Promise<unknown> {
+        return { Volumes: [] };
+    }
+
     async createVolume(config: Record<string, unknown>): Promise<void> {
         this.volumes.push(config);
     }
