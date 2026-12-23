@@ -1943,7 +1943,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
 
     /** "Copy full conversation" from a thread's own menu (sessions sidebar, project rows), open or not. */
     async onCopyConversation(summary: QaapAgentConversationSummaryDTO): Promise<void> {
-        const conversation = await resolveConversationSummaryForCopyHelper(
+        const conversation = resolveConversationSummaryForCopyHelper(
             summary, this.transcriptController, this.transcriptConversationCache, this.conversations);
         return copyConversationToClipboardExtracted(this, conversation);
     }

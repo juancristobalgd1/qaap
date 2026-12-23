@@ -12,6 +12,7 @@
 // decoupled from the rendering logic. ES module singletons — the maps live for
 // the process lifetime, which is intentional (see doc comments below).
 
+import type { QaapTrimmedTextRef } from '@theia/qaap-shared-core/lib/common/qaap-agent-message-text-trim';
 import type { MobileExecutionEvent } from './mobile-execution-event-types';
 
 /** Data attribute: stable id of the execution event a `section` element renders. */
@@ -28,6 +29,22 @@ export const timelineEventCache = new WeakMap<HTMLElement, readonly MobileExecut
  *  until the card is first opened; this map lets the deferred render pick up
  *  whatever the latest streamed result was by then. */
 export const pendingTerminalOutputResult = new WeakMap<HTMLDetailsElement, string>();
+
+/** Where the rest of a card's output is, while {@link pendingTerminalOutputResult} holds only its start and end. */
+export const pendingTerminalOutputFullText = new WeakMap<HTMLDetailsElement, QaapTrimmedTextRef>();
+
+/** Records the latest result of a terminal card, whole or trimmed. */
+export function setPendingTerminalOutput(details: HTMLDetailsElement, segment: { readonly result?: string; readonly trimmed?: QaapTrimmedTextRef }): void {
+    if (!segment.result) {
+        return;
+    }
+    pendingTerminalOutputResult.set(details, segment.result);
+    if (segment.trimmed) {
+        pendingTerminalOutputFullText.set(details, segment.trimmed);
+    } else {
+        pendingTerminalOutputFullText.delete(details);
+    }
+}
 
 /**
  * Global per-tool `<details>` open/closed state, keyed by a stable id: a

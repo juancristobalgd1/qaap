@@ -68,16 +68,17 @@ export function restoreTranscriptReadPosition(scroller: HTMLElement, conversatio
     return true;
 }
 
-export function resolveStoredTranscriptReadMessageIndex(
+/** Where the reader left the conversation: the message and how far its top was from the top of the scroller. */
+export function resolveStoredTranscriptReadPosition(
     conversationId: string,
     messages: readonly { readonly id?: string }[],
-): number | undefined {
+): { readonly index: number; readonly offsetTop: number } | undefined {
     const stored = readStoredPosition(conversationId);
     if (!stored) {
         return undefined;
     }
     const index = messages.findIndex(message => message.id === stored.messageId);
-    return index >= 0 ? index : undefined;
+    return index >= 0 ? { index, offsetTop: stored.offsetTop } : undefined;
 }
 
 /** Live persistence per scroller, so a conversation switch can save it before swapping rows. */

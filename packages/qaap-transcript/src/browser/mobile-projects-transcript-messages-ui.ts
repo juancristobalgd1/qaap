@@ -125,6 +125,11 @@ export interface MobileProjectsTranscriptMessagesHost {
 }
 
 /** Transcript message list rendering: rows, streaming patches, and rich segment UI. */
+interface ComposerSegmentChanges {
+    readonly files: ReturnType<MobileProjectsTranscriptMessagesResolversUi['resolveTranscriptChangedFiles']>;
+    readonly stats: { readonly added: number; readonly removed: number } | undefined;
+}
+
 export class MobileProjectsTranscriptMessagesUi {
     protected readonly contentUi: MobileProjectsTranscriptMessagesContentUi;
     protected readonly resolversUi: MobileProjectsTranscriptMessagesResolversUi;
@@ -267,6 +272,33 @@ export class MobileProjectsTranscriptMessagesUi {
         return this.contentUi.cleanTranscriptDisplayText(content);
     }
 
+    /**
+     * Files and line counts read from every tool call of a settled conversation. The composer asks several times
+     * while a conversation opens (stack, git refresh, fingerprint, banners) and each answer scans all tool output.
+     */
+    protected readonly settledSegmentChanges = new WeakMap<QaapAgentConversationDTO['messages'], ComposerSegmentChanges>();
+
+    protected resolveComposerSegmentChanges(
+        conv: QaapAgentConversationDTO | undefined,
+        options?: { readonly allTurns?: boolean },
+    ): ComposerSegmentChanges {
+        // A settled conversation reads all its turns whatever `allTurns` says; a streaming one changes on every token.
+        const cacheKey = conv && conv.status !== 'streaming' ? conv.messages : undefined;
+        const cached = cacheKey && this.settledSegmentChanges.get(cacheKey);
+        if (cached) {
+            return cached;
+        }
+        const segments = this.resolveComposerConversationSegments(conv, options);
+        const changes: ComposerSegmentChanges = {
+            files: this.resolversUi.resolveTranscriptChangedFiles(segments),
+            stats: this.resolversUi.resolveTranscriptDiffStats(segments),
+        };
+        if (cacheKey) {
+            this.settledSegmentChanges.set(cacheKey, changes);
+        }
+        return changes;
+    }
+
     resolveComposerActivityFiles(
         conv: QaapAgentConversationDTO | undefined,
         summary?: QaapAgentConversationSummaryDTO,
@@ -278,11 +310,7 @@ export class MobileProjectsTranscriptMessagesUi {
         readonly statsScope?: 'turn' | 'task';
         readonly statsBaselineCommit?: string;
     } {
-        const segments = this.resolveComposerConversationSegments(conv, options);
-        const segmentFiles = this.resolversUi.resolveTranscriptChangedFiles(segments).map(file => ({
-            ...file,
-            ...this.resolversUi.resolveTranscriptFileDiffStats(segments, file.path),
-        }));
+        const { files: segmentFiles, stats: segmentStats } = this.resolveComposerSegmentChanges(conv, options);
         const filesByPath = new Map<string, { readonly path: string; readonly kind: 'edited' | 'created'; readonly added?: number; readonly removed?: number }>();
         for (const file of segmentFiles) {
             filesByPath.set(file.path, file);
@@ -318,7 +346,7 @@ export class MobileProjectsTranscriptMessagesUi {
             }
         }
         const files = [...filesByPath.values()];
-        let stats = this.resolversUi.resolveTranscriptDiffStats(segments);
+        let stats = segmentStats;
         let statsScope: 'turn' | 'task' | undefined = stats ? 'turn' : undefined;
         if (!stats && (checkpointAdded > 0 || checkpointRemoved > 0)) {
             stats = { added: checkpointAdded, removed: checkpointRemoved };

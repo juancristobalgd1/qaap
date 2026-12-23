@@ -60,6 +60,7 @@ function createSink(ctx: MobileProjectsConversationsContext): QaapLiveFeedSink {
             const document = await getConversation(id, {
                 limit: QAAP_INITIAL_CONVERSATION_MESSAGE_LIMIT,
                 compact: true,
+                trimText: true,
             });
             ctx.cacheDocument(document);
         },

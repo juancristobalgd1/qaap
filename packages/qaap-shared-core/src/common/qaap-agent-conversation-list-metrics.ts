@@ -226,6 +226,10 @@ function computeConversationListMetrics(
 
 /** Best-effort parse of git / agent summaries into line counts. */
 export function parseDiffStatsFromText(text: string): { readonly added: number; readonly removed: number } | undefined {
+    // One cheap scan first: almost no tool output holds a summary, and the patterns below re-read long logs many times.
+    if (!/insertion|deletion|\+\s*\d{1,6}\s*[-–−]\s*\d/i.test(text)) {
+        return undefined;
+    }
     const normalized = text.replace(/\s+/g, ' ');
     if (!normalized.trim()) {
         return undefined;

@@ -7,6 +7,7 @@ import { randomUUID } from 'crypto';
 
 import * as fs from 'fs';
 import * as fsp from 'fs/promises';
+import { isDeepStrictEqual } from 'util';
 import * as path from 'path';
 import { QAAP_AGENT_CONVERSATION_API_PATH, QaapAgentConversation, QaapAgentMessage, QaapUpdateAgentConversationRequest, toConversationSummary } from '../common/qaap-agent-conversation';
 
@@ -129,7 +130,9 @@ export function updateExtracted(ctx: QaapAgentConversationStoreContext, id: stri
                 network: request.toolApprovalRules.network === true,
             };
         }
-        if (Object.keys(patch).length === 0) {
+        // Clients repeat the composer preferences on every switch: values it already has are not an update, and bumping
+        // `updatedAt` for them made every reopened conversation download again.
+        if ((Object.keys(patch) as Array<keyof QaapAgentConversation>).every(key => isDeepStrictEqual(patch[key], conv[key]))) {
             return conv;
         }
         const next: QaapAgentConversation = { ...conv, ...patch, updatedAt: Date.now() };

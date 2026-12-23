@@ -30,7 +30,7 @@ import {
     transcriptHasInteractiveFocus,
 } from '@theia/qaap-transcript-overlay/lib/browser/qaap-transcript-scroll-intent';
 import {
-    resolveStoredTranscriptReadMessageIndex,
+    resolveStoredTranscriptReadPosition,
 } from './qaap-transcript-read-position';
 import {
     shouldDeferTranscriptRowHeavyContent,
@@ -737,9 +737,11 @@ export function scrollTranscriptVirtualListToIndexExtracted(ctx: MobileProjectsT
 export function restoreTranscriptOpeningPositionVirtualExtracted(ctx: MobileProjectsTranscriptMessagesRenderUiContext, list: { scrollToIndex?: (index: number, contextPx?: number) => void },
     conv: QaapAgentConversationDTO,
     contextPx: number,): boolean {
-    const storedIndex = resolveStoredTranscriptReadMessageIndex(conv.id, conv.messages);
-    if (storedIndex !== undefined) {
-        ctx.scrollTranscriptVirtualListToIndex(list, storedIndex, contextPx);
+    const stored = resolveStoredTranscriptReadPosition(conv.id, conv.messages);
+    if (stored) {
+        // The exact offset, like the non-virtual list: the stored row usually starts above the viewport, and showing
+        // its top instead moved the reader one turn up on every reopening.
+        ctx.scrollTranscriptVirtualListToIndex(list, stored.index, stored.offsetTop);
         return true;
     }
     return false;

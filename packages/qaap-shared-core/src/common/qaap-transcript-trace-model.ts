@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import type { QaapAgentMessageDTO, QaapAgentMessageSegmentDTO } from './qaap-agent-conversation-client';
+import type { QaapTrimmedTextRef } from './qaap-agent-message-text-trim';
 
 export type QaapTranscriptTraceEventDTO =
     | {
@@ -14,6 +15,8 @@ export type QaapTranscriptTraceEventDTO =
         readonly startedAt?: number;
         readonly finishedAt?: number;
         readonly parentId?: string;
+        /** Set when a response carries only the start and end of the text (never stored). */
+        readonly trimmed?: QaapTrimmedTextRef;
     }
     | {
         readonly type: 'tool_call';
@@ -25,6 +28,8 @@ export type QaapTranscriptTraceEventDTO =
         readonly startedAt?: number;
         readonly finishedAt?: number;
         readonly parentId?: string;
+        /** Set when a response carries only the start and end of the text (never stored). */
+        readonly trimmed?: QaapTrimmedTextRef;
     }
     | {
         readonly type: 'assistant_text';
@@ -165,6 +170,7 @@ export function segmentsToTraceEvents(
             startedAt: segment.startedAt,
             finishedAt: segment.finishedAt,
             parentId: segment.parentToolUseId,
+            ...(segment.trimmed ? { trimmed: segment.trimmed } : {}),
         };
     });
 }
@@ -315,6 +321,7 @@ export function traceEventsToSegments(
                     ...(event.startedAt !== undefined ? { startedAt: event.startedAt } : {}),
                     ...(event.finishedAt !== undefined ? { finishedAt: event.finishedAt } : {}),
                     ...(event.parentId !== undefined ? { parentToolUseId: event.parentId } : {}),
+                    ...(event.trimmed ? { trimmed: event.trimmed } : {}),
                 }];
             case 'error':
                 // The closing report is the turn's outcome, not an error line; the transcript draws it
@@ -346,6 +353,7 @@ export function traceEventsToSegments(
 export function fingerprintQaapTraceEvent(event: QaapTranscriptTraceEventDTO): string {
     switch (event.type) {
         case 'thought':
+            return `${event.type}:${event.id}:${event.status}:${event.trimmed?.length ?? event.content.length}`;
         case 'assistant_text':
             return `${event.type}:${event.id}:${event.status}:${event.content.length}`;
         case 'tool_call':
@@ -355,7 +363,7 @@ export function fingerprintQaapTraceEvent(event: QaapTranscriptTraceEventDTO): s
                 event.status,
                 event.name,
                 event.args.length,
-                event.result?.length ?? 0,
+                event.trimmed?.length ?? event.result?.length ?? 0,
                 event.parentId ?? '',
             ].join(':');
         case 'error':

@@ -250,6 +250,7 @@ export function prefetchDocumentExtracted(ctx: MobileProjectsConversationsContex
         void getConversation(conversationId, {
             limit: QAAP_INITIAL_CONVERSATION_MESSAGE_LIMIT,
             compact: true,
+            trimText: true,
         })
             .then(document => {
                 ctx.cacheDocument(document);

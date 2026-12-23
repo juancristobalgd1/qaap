@@ -209,15 +209,26 @@ export function isHeaderOverflowMenuItemEnabledExtracted(ctx: MobileProjectsPane
 }
 
 export async function copyActiveConversationToClipboardExtracted(ctx: MobileProjectsPanelContext): Promise<void> {
-    return copyConversationToClipboardExtracted(ctx, await ctx.resolveActiveConversationForCopy());
+    return copyConversationToClipboardExtracted(ctx, ctx.resolveActiveConversationForCopy());
 }
 
-/** Writes `conv` to the clipboard as "Copy full conversation" does, with the same snackbars. */
+/** Writes the conversation to the clipboard as "Copy full conversation" does, with the same snackbars. */
 export async function copyConversationToClipboardExtracted(
     ctx: Pick<MobileProjectsPanelContext, 'previewClipboard'>,
-    conv: QaapAgentConversationDTO | undefined,
+    conversation: Promise<QaapAgentConversationDTO | undefined>,
 ): Promise<void> {
-    const text = conv ? formatConversationForClipboard(conv) : '';
+    let text: string;
+    try {
+        const conv = await conversation;
+        text = conv ? formatConversationForClipboard(conv) : '';
+    } catch {
+        // Its long tool outputs could not be read: say so instead of copying a shortened conversation.
+        MobileSnackbar.show(
+            nls.localize('qaap/mobileProjects/transcriptShellCopyFailed', 'Could not copy'),
+            { kind: 'warning', duration: 2200 },
+        );
+        return;
+    }
     if (!text.trim()) {
         MobileSnackbar.show(
             nls.localize('qaap/workHubToolbar/copyConversationEmpty', 'No messages to copy'),

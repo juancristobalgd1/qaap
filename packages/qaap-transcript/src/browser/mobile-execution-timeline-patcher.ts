@@ -33,6 +33,7 @@ import {
     MOBILE_EVENT_ID_ATTR,
     timelineEventCache,
     pendingTerminalOutputResult,
+    setPendingTerminalOutput,
     timelineDetailsOpenState,
     timelineEventSignatureCache,
 } from './mobile-execution-timeline-state';
@@ -46,7 +47,6 @@ import {
     resolveMobileToolGroupState,
 } from './mobile-execution-event-fingerprint';
 import {
-    renderMobileTerminalOutput,
     flushMobileTerminalOutputIfPending,
     ensureMobileTerminalEmptyOutputState,
     createMobileToolDetailElement,
@@ -298,7 +298,7 @@ function patchMobileToolDetail(
             // later picks up fresh content, even if it streamed in while
             // the card was collapsed.
             if (nextResult) {
-                pendingTerminalOutputResult.set(el, nextResult);
+                setPendingTerminalOutput(el, nextTool.segment);
             }
             const latestResult = nextResult || pendingTerminalOutputResult.get(el);
             if (!el.open) {
@@ -314,7 +314,7 @@ function patchMobileToolDetail(
                     }
                 }
             } else if (latestResult) {
-                renderMobileTerminalOutput(content, latestResult);
+                flushMobileTerminalOutputIfPending(el, content);
             } else if (nextTool.isFinished) {
                 ensureMobileTerminalEmptyOutputState(content);
             }

@@ -8,6 +8,7 @@ import type { Application } from '@theia/core/shared/express';
 import { QaapAgentConversationEndpoint } from './qaap-agent-conversation-endpoint';
 import { QaapTrackedConversationMap } from './qaap-tracked-conversation-map';
 import { getExtracted } from './qaap-agent-conversation-store-render2';
+import { updateExtracted } from './qaap-agent-conversation-store-streaming2';
 import type { QaapAgentConversationStoreContext } from './qaap-agent-conversation-store-context';
 import type { QaapAgentConversation } from '../common/qaap-agent-conversation';
 
@@ -205,5 +206,120 @@ describe('QaapAgentConversationEndpoint pagination, ETag, and read-only getExtra
         expect(page.oldestLoadedIndex).to.equal(25);
         expect(page.hasOlderMessages).to.equal(true);
         expect(page.nextBeforeMessageId).to.equal('msg-25');
+    });
+
+    describe('trim=1', () => {
+        const LONG = Array.from({ length: 400 }, (_, index) => `line ${index} of a long log`).join('\n');
+        const ROOT = '/qaap/api/agent-conversations/:id';
+
+        const setup = (): {
+            conv: QaapAgentConversation;
+            call(route: string, params: Record<string, string>, query?: Record<string, string>, body?: unknown): { status: number; body: unknown; etag: string | undefined };
+        } => {
+            const base = makeConversation(4);
+            const conv = {
+                ...base,
+                messages: base.messages.map((message, index) => index !== 1 ? message : {
+                    ...message, segments: undefined,
+                    traceEvents: [
+                        { type: 'tool_call' as const, id: 'tool-1', name: 'Bash', args: '{}', status: 'completed' as const, result: LONG },
+                        { type: 'assistant_text' as const, id: 'text-1', content: 'Done', status: 'completed' as const },
+                    ],
+                }),
+            } as QaapAgentConversation;
+            const map = new QaapTrackedConversationMap();
+            map.load(conv.id, conv, 'h1');
+            const ctxStub = {
+                conversations: map, schedulePersist: () => undefined, fire: () => undefined, persist: async () => undefined,
+                taskRunner: { normalizeAgentId: (agent: string) => agent },
+            } as unknown as QaapAgentConversationStoreContext;
+            const routes = new Map<string, RouteHandler>();
+            const add = (method: string) => (routePath: string, handler: RouteHandler) => { routes.set(`${method} ${routePath}`, handler); return appStub; };
+            const appStub = { use: () => appStub, get: add('GET'), post: add('POST'), patch: add('PATCH'), delete: add('DELETE') } as unknown as Application;
+            const endpoint = Object.create(QaapAgentConversationEndpoint.prototype) as QaapAgentConversationEndpoint;
+            let owner = true;
+            Object.assign(endpoint, {
+                store: {
+                    storageHealth: () => ({ failure: undefined }),
+                    sseBatcher: { flush: () => undefined },
+                    eventLog: { epoch: 'ep-1', seq: 7 },
+                    get: (id: string, opts?: { readonly compact?: boolean }) => getExtracted(ctxStub, id, opts),
+                    update: (id: string, patch: { title?: string }) => updateExtracted(ctxStub, id, patch),
+                    conversations: map,
+                    hasSecretRequestPending: (): boolean => false,
+                },
+                auth: {
+                    authenticate: () => ({ kind: 'authenticated', userLogin: 'alice' }),
+                    ownsWorkspacePath: () => owner,
+                    denyForbidden: (res: { status(code: number): { json(body: unknown): void } }) => { res.status(403).json({ error: 'Forbidden' }); },
+                },
+            });
+            endpoint.configure(appStub);
+            return {
+                conv,
+                call: (route, params, query = {}, body) => {
+                    owner = params.as !== 'mallory';
+                    let etag: string | undefined;
+                    const res = {
+                        statusCode: 200,
+                        body: undefined as unknown,
+                        setHeader(name: string, value: string) { if (name === 'ETag') { etag = value; } },
+                        status(code: number) { this.statusCode = code; return this; },
+                        sendStatus(code: number) { this.statusCode = code; return this; },
+                        json(payload: unknown) { this.body = payload; return this; },
+                    };
+                    routes.get(route)!({ params: { id: conv.id, ...params }, query, headers: {}, body }, res);
+                    return { status: res.statusCode, body: res.body, etag };
+                },
+            };
+        };
+        const firstTool = (document: unknown): { result: string; trimmed?: { length: number } } =>
+            (document as QaapAgentConversation).messages.find(message => message.traceEvents?.length)!.traceEvents![0] as never;
+
+        it('cuts long results only for clients that ask, with their own ETag, and stores nothing', () => {
+            const { call } = setup();
+            const whole = call(`GET ${ROOT}`, {}, { limit: '30', compact: '1' });
+            const trimmed = call(`GET ${ROOT}`, {}, { limit: '30', compact: '1', trim: '1' });
+            expect(firstTool(whole.body).result).to.equal(LONG);
+            expect(firstTool(whole.body).trimmed).to.equal(undefined);
+            expect(firstTool(trimmed.body).result.length).to.be.lessThan(1_000);
+            expect(firstTool(trimmed.body).trimmed?.length).to.equal(LONG.length);
+            expect(trimmed.etag).to.not.equal(whole.etag);
+            const page = call(`GET ${ROOT}/messages`, {}, { limit: '30', compact: '1', trim: '1' });
+            expect(firstTool(page.body).trimmed?.length).to.equal(LONG.length);
+            expect(firstTool(call(`GET ${ROOT}`, {}).body).result).to.equal(LONG);
+        });
+
+        it('serves the whole event to its owner and refuses everybody else', () => {
+            const { conv, call } = setup();
+            const route = `GET ${ROOT}/messages/:messageId/events/:eventId`;
+            const params = { messageId: conv.messages[1].id, eventId: 'tool-1' };
+            expect((call(route, params).body as { result: string }).result).to.equal(LONG);
+            const refused = call(route, { ...params, as: 'mallory' });
+            expect(refused.status).to.equal(403);
+            expect(JSON.stringify(refused.body)).to.not.contain('long log');
+            expect(call(route, { ...params, eventId: 'nope' }).status).to.equal(404);
+            expect(call(route, { ...params, messageId: 'nope' }).status).to.equal(404);
+            expect(call(route, { ...params, id: 'nope' }).status).to.equal(404);
+        });
+
+        it('answers a change with the page the client asked for, and the whole document otherwise', () => {
+            const { call } = setup();
+            const page = call(`PATCH ${ROOT}`, {}, { limit: '3', compact: '1', trim: '1' }, { title: 'Renamed' });
+            const document = page.body as QaapAgentConversation & { totalMessageCount: number; oldestLoadedIndex: number };
+            expect(document.title).to.equal('Renamed');
+            expect(document.messages).to.have.lengthOf(3);
+            expect([document.totalMessageCount, document.oldestLoadedIndex]).to.deep.equal([4, 1]);
+            expect(firstTool(document).trimmed?.length).to.equal(LONG.length);
+            expect((call(`PATCH ${ROOT}`, {}, {}, { title: 'Again' }).body as QaapAgentConversation).messages).to.have.lengthOf(4);
+        });
+
+        it('a change to the values the conversation already has does not touch it', () => {
+            const { conv, call } = setup();
+            const before = call(`GET ${ROOT}`, {}, { limit: '30', compact: '1', trim: '1' }).etag;
+            const same = call(`PATCH ${ROOT}`, {}, {}, { title: conv.title }).body as QaapAgentConversation;
+            expect(same.updatedAt).to.equal(conv.updatedAt);
+            expect(call(`GET ${ROOT}`, {}, { limit: '30', compact: '1', trim: '1' }).etag).to.equal(before);
+        });
     });
 });

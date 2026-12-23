@@ -15,6 +15,8 @@ import { parseQaapTranscriptDeviceScreenshotId, parseQaapTranscriptDeviceToolOpe
 import { nls } from '@theia/core/lib/common/nls';
 import { stripAnsiEscapes } from '@theia/qaap-shared-core/lib/common/qaap-transcript-content-display';
 import { resolveQaapFileIconClasses } from '@theia/qaap-shared-core/lib/browser/qaap-file-theme-icon';
+import { getConversationTraceEvent } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import type { QaapTrimmedTextRef } from '@theia/qaap-shared-core/lib/common/qaap-agent-message-text-trim';
 import { TRANSCRIPT_TOOL_USE_ID_ATTR } from '@theia/qaap-transcript-overlay/lib/common/qaap-transcript-incremental-update';
 import { createTranscriptCodeView, patchTranscriptCodeView, resolveTranscriptCodeLanguage, type TranscriptCodeLanguage } from '@theia/qaap-transcript-overlay/lib/browser/qaap-transcript-code-view';
 import {
@@ -33,7 +35,9 @@ import type {
 import { MOBILE_TOOL_FILE_OPEN_EVENT } from './mobile-execution-event-types';
 import {
     MOBILE_EVENT_ID_ATTR,
+    pendingTerminalOutputFullText,
     pendingTerminalOutputResult,
+    setPendingTerminalOutput,
     timelineDetailsOpenState,
     timelineGroupOpenStateKey,
     timelineTerminalOpenStateKey,
@@ -96,12 +100,64 @@ export function flushMobileTerminalOutputIfPending(details: HTMLDetailsElement, 
     const latest = pendingTerminalOutputResult.get(details);
     if (latest !== undefined && latest.trim()) {
         renderMobileTerminalOutput(content, latest);
+        void loadMobileTerminalFullOutput(details, content);
         return;
     }
     // Only paint empty-state when the card is finished (complete/failed).
     // While running, keep the existing "Running…" placeholder.
     if (details.classList.contains('complete') || details.classList.contains('failed')) {
         ensureMobileTerminalEmptyOutputState(content);
+    }
+}
+
+/** Full outputs already read, so a row rebuilt by the virtual list does not ask again. */
+const loadedTerminalOutputs = new Map<string, Promise<string>>();
+const LOADED_TERMINAL_OUTPUTS_MAX = 20;
+
+function requestMobileTerminalFullOutput(ref: QaapTrimmedTextRef): Promise<string> {
+    const key = `${ref.conversationId}|${ref.messageId}|${ref.eventId}|${ref.length}`;
+    let request = loadedTerminalOutputs.get(key);
+    if (!request) {
+        request = getConversationTraceEvent(ref).then(event => event.type === 'tool_call' ? event.result ?? '' : '');
+        loadedTerminalOutputs.set(key, request);
+        request.catch(() => loadedTerminalOutputs.delete(key));
+        const oldest = loadedTerminalOutputs.size > LOADED_TERMINAL_OUTPUTS_MAX ? loadedTerminalOutputs.keys().next().value : undefined;
+        if (oldest !== undefined) {
+            loadedTerminalOutputs.delete(oldest);
+        }
+    }
+    return request;
+}
+
+/** Replaces the start and end of a long output, shown at once, with the whole text. */
+async function loadMobileTerminalFullOutput(details: HTMLDetailsElement, content: HTMLElement): Promise<void> {
+    const ref = pendingTerminalOutputFullText.get(details);
+    if (!ref) {
+        return;
+    }
+    const status = content.querySelector<HTMLElement>('.theia-mobile-terminal-output-more') ?? document.createElement('div');
+    status.className = 'theia-mobile-terminal-output-more';
+    status.setAttribute('role', 'status');
+    status.textContent = nls.localize('qaap/mobileProjects/terminalOutputLoadingFull', 'Loading the full output…');
+    content.append(status);
+    try {
+        const full = await requestMobileTerminalFullOutput(ref);
+        if (pendingTerminalOutputFullText.get(details) !== ref) {
+            // A newer result arrived meanwhile and was painted by the patcher.
+            status.remove();
+            return;
+        }
+        pendingTerminalOutputFullText.delete(details);
+        pendingTerminalOutputResult.set(details, full);
+        status.remove();
+        renderMobileTerminalOutput(content, full);
+    } catch {
+        const retry = document.createElement('button');
+        retry.type = 'button';
+        retry.className = 'theia-mobile-terminal-output-retry';
+        retry.textContent = nls.localize('qaap/mobileProjects/terminalOutputRetryFull', 'Could not load the full output. Retry');
+        retry.addEventListener('click', () => void loadMobileTerminalFullOutput(details, content));
+        status.replaceChildren(retry);
     }
 }
 
@@ -566,7 +622,7 @@ export function createMobileTerminalOutputElement(
     content.className = 'theia-mobile-terminal-output-content';
     const result = tool.segment.result;
     if (result) {
-        pendingTerminalOutputResult.set(details, result);
+        setPendingTerminalOutput(details, tool.segment);
     }
     if (!result && !tool.isFinished) {
         const placeholder = document.createElement('span');
@@ -577,7 +633,7 @@ export function createMobileTerminalOutputElement(
     if (details.open) {
         // Created already open (rare) — render eagerly as before.
         if (result) {
-            renderMobileTerminalOutput(content, result);
+            flushMobileTerminalOutputIfPending(details, content);
         } else if (tool.isFinished) {
             ensureMobileTerminalEmptyOutputState(content);
         }

@@ -11,7 +11,7 @@ const disableImportJSDOM = enableJSDOM();
 
 import { expect } from 'chai';
 import {
-    resolveStoredTranscriptReadMessageIndex,
+    resolveStoredTranscriptReadPosition,
     restoreTranscriptReadPosition,
 } from './qaap-transcript-read-position';
 import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
@@ -46,13 +46,14 @@ describe('qaap-transcript-read-position', () => {
         expect(scroller.scrollTop).to.equal(136);
     });
 
-    it('resolves stored message index for virtualized transcripts', () => {
+    it('resolves the stored message and offset for virtualized transcripts', () => {
         window.localStorage.setItem('qaap.transcript.readPosition.conv', JSON.stringify({
             messageId: 'm2',
-            offsetTop: 0,
+            offsetTop: -340,
             at: 1,
         }));
 
-        expect(resolveStoredTranscriptReadMessageIndex('conv', [{ id: 'm1' }, { id: 'm2' }])).to.equal(1);
+        expect(resolveStoredTranscriptReadPosition('conv', [{ id: 'm1' }, { id: 'm2' }])).to.deep.equal({ index: 1, offsetTop: -340 });
+        expect(resolveStoredTranscriptReadPosition('conv', [{ id: 'm1' }])).to.equal(undefined);
     });
 });
