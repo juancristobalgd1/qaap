@@ -994,7 +994,9 @@ export async function verifySuccessfulAgentTask(
         return undefined;
     }
     // A changed secret can break anything, so it keeps the whole run.
-    const narrowed = scopePaths && !hasSensitiveChanges ? deps.narrowVerificationScripts?.(task, scripts, scopePaths) : undefined;
+    const narrowed = scopePaths && !hasSensitiveChanges ? deps.narrowVerificationScripts?.(
+        task, scripts, [...scopePaths, ...(taskChanges ?? []).flatMap(change => change.source ?? [])],
+    ) : undefined;
     let attempts = 0;
     let lastCommand = '';
     let lastFailure: QaapGenericCommandResult | undefined;

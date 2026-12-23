@@ -16,6 +16,8 @@ export interface QaapWorktreeChange {
     readonly path: string;
     /** `??` entry: the file is not tracked by git. */
     readonly untracked: boolean;
+    /** Where a renamed or copied file came from: its removal can break something too. */
+    readonly source?: string;
 }
 
 /** Suggested cap for `QAAP_AGENT_TASK_MAX_CHANGED_FILES`; the cap itself is opt-in. */
@@ -33,7 +35,7 @@ export function resolveAgentTaskChangedFilesLimit(env: Readonly<Record<string, s
 
 /**
  * Parse `git status --porcelain -z --untracked-files=all`. Rename/copy entries carry the source path
- * as an extra NUL-separated field, which is skipped (the destination is what changed on disk).
+ * as an extra NUL-separated field, kept as `source` (the destination is what changed on disk).
  */
 export function parseWorktreeStatusZ(stdout: string): QaapWorktreeChange[] {
     const changes: QaapWorktreeChange[] = [];
@@ -45,10 +47,8 @@ export function parseWorktreeStatusZ(stdout: string): QaapWorktreeChange[] {
         }
         const code = entry.slice(0, 2);
         const filePath = entry.slice(3).replace(/\\/g, '/');
-        changes.push({ path: filePath, untracked: code === '??' });
-        if (code[0] === 'R' || code[0] === 'C') {
-            index++;
-        }
+        const source = code[0] === 'R' || code[0] === 'C' ? fields[++index]?.replace(/\\/g, '/') : undefined;
+        changes.push({ path: filePath, untracked: code === '??', ...(source ? { source } : {}) });
     }
     return changes;
 }

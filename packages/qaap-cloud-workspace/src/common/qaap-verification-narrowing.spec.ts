@@ -35,9 +35,22 @@ describe('qaap-verification-narrowing', () => {
     });
 
     it('runs a script that fans out, also through another script, in the affected packages that have it', () => {
-        const rootScripts = { test: 'npm run -s test:all && echo done', 'test:all': 'lerna run test --stream', lint: 'eslint .', build: 'npm run build --workspaces' };
+        const rootScripts = { test: 'npm run -s test:all', 'test:all': 'lerna run --scope "@app/!(example-)*" test --stream', lint: 'eslint .', build: 'npm run build --workspaces' };
         expect(suffixes(['build', 'test', 'lint'], { rootScripts, workspaces: chain, changedPaths: ['packages/ui/a.ts'] }))
             .to.deep.equal({ test: ' -w @app/ui -w @app/app' });
+    });
+
+    it('keeps a script whole when it does anything besides the same script of the packages', () => {
+        const narrows = (test: string): boolean => 'test' in suffixes(['test'], {
+            rootScripts: { test, compile: 'lerna run compile', bundle: 'node bundle.js', all: 'turbo run test' }, workspaces: chain, changedPaths: ['packages/ui/a.ts'],
+        });
+        for (const command of ['lerna run test', 'npm run test --workspaces --if-present', 'npm test -ws', 'turbo test --cache-dir=.x', 'npm run all && npm run all', 'cd packages/docs && npm run test']) {
+            expect(narrows(command), command).to.equal(true);
+        }
+        for (const command of ['npm run compile && npm run bundle', 'npm run all && npm run bundle', 'lerna run compile', 'lerna run compile test', 'lerna run test && node after.js',
+            'lerna run test; node after.js', 'cd packages/docs && npm run test && node after.js', 'cd scripts && npm run test', 'npm run test', 'turbo run test lint']) {
+            expect(narrows(command), command).to.equal(false);
+        }
     });
 
     it('never puts a name that is not a package name in the command', () => {

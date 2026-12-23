@@ -38,9 +38,10 @@ export interface QaapNarrowedVerificationScript {
 const MAX_AFFECTED_PACKAGES = 6;
 const PACKAGE_NAME = /^(?:@[a-z0-9~-][a-z0-9._~-]*\/)?[a-z0-9~-][a-z0-9._~-]*$/i;
 const COMMIT = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
-/** Tools that run a script in every package, so running it in some of them is the same work, only less. */
-const FAN_OUT = /(?:^|\s)(?:lerna\s+run|turbo(?:\s+run)?|nx\s+(?:run-many|affected)|npm\s[^&|;]*(?:--workspaces|-ws|--workspace|-w)\b|wsrun)(?:\s|$|=)/;
-const NESTED_SCRIPT = /npm\s+(?:run(?:-script)?\s+)(?:-s\s+|--silent\s+)?([\w:.-]+)/g;
+/** Quoted text and package globs aside, a command with any of these does more than its words say. */
+const SHELL_SYNTAX = /[|;<>`$&\n]/;
+const NESTED_SCRIPT = /^npm\s+(?:run|run-script)\s+(?:-s\s+|--silent\s+)?([\w:.-]+)$/;
+const CHANGE_DIRECTORY = /^cd\s+(?:\.\/)?([\w@./-]+?)\/?$/;
 const RUNNER = /^(?:cross-env\s+)?(?:[A-Z_][A-Z0-9_]*=\S+\s+)*(vitest|jest)(?=\s|$)([^&|;<>]*)$/;
 /** Files whose importers a test runner can follow. A fixture, a style sheet or a configuration can break a test that never imports it. */
 const TRACEABLE_SOURCE = /\.(?:[cm]?[jt]sx?|vue|svelte)$/i;
@@ -58,13 +59,47 @@ export function verificationScriptName(command: string): string | undefined {
     return /^npm run ([\w:.-]+)/.exec(command)?.[1];
 }
 
-function runsInEveryPackage(script: string, scripts: Readonly<Record<string, string>>, seen: Set<string>): boolean {
-    const command = scripts[script];
-    if (command === undefined || seen.has(script)) {
-        return false;
+/** `command` runs `script` in the packages of the repository, and nothing else. */
+function isFanOutOf(command: string, script: string): boolean {
+    const words = command.replace(/["']/g, '').split(/\s+/);
+    const [tool, verb] = words;
+    if (tool === 'lerna') {
+        return verb === 'run' && words.slice(2).filter((word, index, rest) => !word.startsWith('-') && rest[index - 1] !== '--scope' && rest[index - 1] !== '--ignore').join() === script;
     }
-    seen.add(script);
-    return FAN_OUT.test(command) || [...command.matchAll(NESTED_SCRIPT)].some(match => runsInEveryPackage(match[1], scripts, seen));
+    if (tool === 'turbo') {
+        return words.slice(verb === 'run' ? 2 : 1).filter(word => !word.startsWith('-')).join() === script;
+    }
+    if (tool === 'npm') {
+        return (verb === 'run' || verb === 'run-script' || verb === script) && words.some(word => word === '--workspaces' || word === '-ws')
+            && words.slice(1).filter(word => !word.startsWith('-') && word !== verb).concat(verb === script ? [script] : []).join() === script;
+    }
+    return false;
+}
+
+/**
+ * Whether the root `script` is nothing but the same script of the packages, so running it in some of them is the same work, only
+ * less. Every step must be: a fan-out, `cd <package> && npm run <script>`, or another root script made only of those. A step of
+ * another kind (a bundle after the compilation) would be lost.
+ */
+function runsOnlyInPackages(command: string | undefined, script: string, input: QaapVerificationNarrowingInput, seen: ReadonlySet<string>): boolean {
+    const steps = command?.trim().split(/\s*&&\s*/) ?? [];
+    for (let index = 0; index < steps.length; index++) {
+        const step = steps[index];
+        if (SHELL_SYNTAX.test(step)) {
+            return false;
+        }
+        const directory = CHANGE_DIRECTORY.exec(step)?.[1];
+        if (directory) {
+            // Only as the whole command: the steps after it would run in that folder too.
+            return index === 0 && steps.length === 2 && NESTED_SCRIPT.exec(steps[1])?.[1] === script
+                && input.workspaces.some(workspace => workspace.directory === directory);
+        }
+        const nested = NESTED_SCRIPT.exec(step)?.[1];
+        if (nested ? seen.has(nested) || !runsOnlyInPackages(input.rootScripts[nested], script, input, new Set([...seen, nested])) : !isFanOutOf(step, script)) {
+            return false;
+        }
+    }
+    return steps.length > 0;
 }
 
 /** The changed packages and, while they are few, every package that depends on them. `undefined` when a change is outside all packages. */
@@ -116,7 +151,7 @@ export function narrowVerificationScripts(
     const traceable = input.baselineHead !== undefined && COMMIT.test(input.baselineHead)
         && input.changedPaths.every(path => TRACEABLE_SOURCE.test(path) && !CONFIGURATION.test(path) && input.fileExists(path));
     for (const script of scripts) {
-        if (affected && runsInEveryPackage(script, input.rootScripts, new Set())) {
+        if (affected && runsOnlyInPackages(input.rootScripts[script], script, input, new Set([script]))) {
             const packages = affected.filter(workspace => workspace.scripts[script] !== undefined && PACKAGE_NAME.test(workspace.name)).map(workspace => workspace.name);
             if (packages.length > 0) {
                 narrowed.set(script, { suffix: packages.map(name => ` -w ${name}`).join(''), packages });
