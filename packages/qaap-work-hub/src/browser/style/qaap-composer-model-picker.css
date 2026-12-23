@@ -649,7 +649,7 @@
     flex: 0 0 auto;
 }
 
-/* Inline explanation + actions below the composer when the selected harness needs Install or Sign in. */
+/* Why the selected harness cannot take the next message (install, sign in, out of quota) + actions: in the transcript, or above a composer without one. */
 .qaap-composer-harness-hint {
     display: flex;
     flex-wrap: wrap;
@@ -659,6 +659,14 @@
     font-size: 12px;
     line-height: 1.4;
     color: var(--theia-descriptionForeground);
+}
+
+/* In the transcript: centred at the end of the messages, or under the welcome, which lets no taps through by itself. */
+.qaap-composer-harness-hint.qaap-transcript-agent-notice {
+    justify-content: center;
+    padding: 12px 10px;
+    text-align: center;
+    pointer-events: auto;
 }
 
 .qaap-composer-harness-hint-actions {

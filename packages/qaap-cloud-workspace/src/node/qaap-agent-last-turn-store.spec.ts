@@ -147,6 +147,22 @@ describe('QaapAgentLastTurnStore', () => {
         // A new process reads what the previous one persisted.
         expect(new QaapAgentLastTurnStore().get('alice', 'claude')?.taskId).to.equal('b');
     });
+
+    it('keeps the quota reset time through another failure and drops it after a turn that worked', () => {
+        const store = new QaapAgentLastTurnStore();
+        store.record('alice', 'claude', { outcome: 'failed', kind: 'quota', at: 100, taskId: 'a', limitResetAt: 1000 });
+        store.record('alice', 'claude', { outcome: 'failed', kind: 'network', at: 200, taskId: 'b' });
+        expect(store.get('alice', 'claude')).to.include({ taskId: 'b', limitResetAt: 1000 });
+        store.record('alice', 'claude', { outcome: 'ok', at: 300, taskId: 'c' });
+        expect(store.get('alice', 'claude')?.limitResetAt).to.equal(undefined);
+    });
+
+    it('does not keep a reset time that has passed', () => {
+        const store = new QaapAgentLastTurnStore();
+        store.record('alice', 'claude', { outcome: 'failed', kind: 'quota', at: 100, taskId: 'a', limitResetAt: 1000 });
+        store.record('alice', 'claude', { outcome: 'failed', kind: 'network', at: 1100, taskId: 'b' });
+        expect(store.get('alice', 'claude')?.limitResetAt).to.equal(undefined);
+    });
 });
 
 describe('classifyAgentLastTurn for a Pi sign-in the provider refused', () => {

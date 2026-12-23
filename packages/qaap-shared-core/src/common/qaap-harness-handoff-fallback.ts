@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { isAgentOutOfQuota } from './qaap-agent-limit-reset';
 import type { QaapAgentTaskAgentOption } from './qaap-agent-task-client';
 
 /** Minimal catalog entry needed to pick an alternate harness when a turn hits a quota or model failure. */
@@ -11,6 +12,7 @@ export interface QaapFallbackHarnessCandidate {
     readonly label: string;
     readonly available?: boolean;
     readonly session?: QaapAgentTaskAgentOption['session'];
+    readonly limitResetAt?: number;
 }
 
 /** Chosen alternate harness for a 1-click "Continue with <harness>" recovery CTA. */
@@ -67,7 +69,7 @@ function compareRanks(a: readonly [number, number, number], b: readonly [number,
  *
  * Excludes the failed harness itself, non-coding/internal entries (`shell`, `theia-coder`),
  * user-disabled harnesses, uninstalled (`available === false`) entries, and harnesses known
- * to be signed out (`session === 'signed-out'`).
+ * to be signed out (`session === 'signed-out'`) or out of quota themselves.
  */
 export function selectFallbackHarnessForFailedTurn(input: {
     readonly failedAgentId: string | undefined;
@@ -97,7 +99,7 @@ export function selectFallbackHarnessForFailedTurn(input: {
         if (agent.available === false) {
             continue;
         }
-        if (agent.session === 'signed-out') {
+        if (agent.session === 'signed-out' || isAgentOutOfQuota(agent)) {
             continue;
         }
         const label = agent.label?.trim() || rawId;

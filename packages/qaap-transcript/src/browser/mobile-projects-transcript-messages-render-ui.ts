@@ -59,6 +59,7 @@ import { buildTranscriptAgentFailureDialogOptionsExtracted, clearTranscriptEmpty
 import { applyTranscriptScrollAfterMutationExtracted, buildTranscriptVirtualFooterExtracted, createTranscriptContextCompactionRowExtracted, createTranscriptMessageRowAtIndexExtracted, findAppendedUserMessageIndexExtracted, findLastUserMessageIndexExtracted, normalizeConversationFailuresCachedExtracted, positionTranscriptVirtualListAtUserTurnExtracted, resolveTranscriptAgentSegmentsExtracted, resolveTranscriptMessageHostExtracted, restoreTranscriptOpeningPositionVirtualExtracted, restoreTranscriptScrollAnchorExtracted, scheduleTranscriptScrollAfterMutationExtracted, scrollTranscriptTurnStartIntoReadingPositionExtracted, scrollTranscriptVirtualListToIndexExtracted, setTranscriptAgentSegmentsCacheEntryExtracted, shouldFollowTranscriptTailExtracted, syncTranscriptAgentSegmentsCacheExtracted, transcriptAgentSegmentsCacheKeyExtracted, transcriptContextCompactionBoundaryIndexExtracted, transcriptRowRenderKeyExtracted, transcriptSegmentsSignatureExtracted, transcriptTextSignatureExtracted, withDerivedTranscriptSegmentsExtracted } from './mobile-projects-transcript-messages-render-ui-render';
 import { createTranscriptEmptyWelcomeExtracted, prepareTranscriptReadingAnchorWindowExtracted, renderTranscriptMessagesExtracted, renderTranscriptMessagesVirtualExtracted, restoreTranscriptOpeningPositionExtracted, scrollTranscriptToLastUserTurnExtracted } from './mobile-projects-transcript-messages-render-ui-streaming';
 import { resolveTranscriptComposerHarnessSelection, syncTranscriptPendingHarnessSwitchRow } from './qaap-transcript-harness-switch-row';
+import { syncTranscriptAgentNoticeRow } from './qaap-transcript-agent-notice';
 import { QaapTranscriptDetachedRowPool } from './qaap-transcript-detached-row-pool';
 import { attachTranscriptScrollChromeExtracted, markTranscriptMessageRowExtracted, settleVisuallySettledAgentTranscriptExtracted, tryPatchStreamingTranscriptMessagesExtracted, tryPatchStreamingTranscriptVirtualExtracted } from './mobile-projects-transcript-messages-render-ui-timeline';
 
@@ -426,8 +427,9 @@ export class MobileProjectsTranscriptMessagesRenderUi {
         this.syncTranscriptPendingHarnessSwitch(host, conv);
     }
 
-    /** Keeps the "Handoff pending" marker at the transcript tail in step with the composer harness selection. */
+    /** Keeps the notice about the chosen agent and the "Handoff pending" marker at the transcript tail in step with the composer. */
     syncTranscriptPendingHarnessSwitch(host: HTMLElement, conv: QaapAgentConversationDTO): void {
+        syncTranscriptAgentNoticeRow(host, conv.id, conv);
         syncTranscriptPendingHarnessSwitchRow(host, conv, resolveTranscriptComposerHarnessSelection(this.host, conv.id));
     }
 

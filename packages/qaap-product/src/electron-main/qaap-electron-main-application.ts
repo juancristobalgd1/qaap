@@ -10,10 +10,11 @@ import { inject, injectable, postConstruct } from '@theia/core/shared/inversify'
 import URI from '@theia/core/lib/common/uri';
 import { WindowSearchParams } from '@theia/core/lib/common/window';
 import { TheiaBrowserWindowOptions } from '@theia/core/lib/electron-main/theia-electron-window';
-import { ElectronMainApplication } from '@theia/core/lib/electron-main/electron-main-application';
+import { ElectronMainApplication, type ElectronMainCommandOptions } from '@theia/core/lib/electron-main/electron-main-application';
 import { isOSX } from '@theia/core/lib/common/os';
 import { QaapRemoteWindowContentsPolicy } from '@theia/qaap-remote-electron/lib/electron-main/qaap-remote-window-contents-policy';
 import { findQaapPackageFile } from '@theia/qaap-shared-core/lib/node/qaap-package-file';
+import { QaapDesktopBackground } from './qaap-desktop-background';
 import { isQaapMisdirectedNodeLaunch } from './qaap-desktop-second-instance';
 import { QaapCloudHandoffMainBridge } from './qaap-cloud-handoff-main-bridge';
 import childProcess = require('child_process');
@@ -53,6 +54,12 @@ export class QaapElectronMainApplication extends ElectronMainApplication {
 
     @inject(QaapCloudHandoffMainBridge)
     protected readonly cloudHandoffBridge: QaapCloudHandoffMainBridge;
+
+    @inject(QaapDesktopBackground)
+    protected readonly background: QaapDesktopBackground;
+
+    /** The start-up command opens no window: macOS started the app at login. */
+    protected startWithoutWindow = false;
 
     /**
      * Desktop ↔ cloud handoff (`QAAP_CLOUD_HANDOFF`): keeps the forked backend's IPC channel so the backend can ask this
@@ -106,6 +113,51 @@ export class QaapElectronMainApplication extends ElectronMainApplication {
             return;
         }
         return super.onSecondInstance(event, argv, cwd, originalArgv);
+    }
+
+    protected override hookApplicationEvents(): void {
+        super.hookApplicationEvents();
+        this.background.watchQuit();
+    }
+
+    /** Runs right after {@link hookApplicationEvents}, before the backend starts. */
+    protected override showInitialWindow(urlToOpen: string | undefined): void {
+        this.startWithoutWindow = !urlToOpen && this.background.startsWithoutWindow();
+        if (!this.startWithoutWindow) {
+            super.showInitialWindow(urlToOpen);
+        }
+    }
+
+    protected override async handleMainCommand(options: ElectronMainCommandOptions): Promise<void> {
+        if (this.startWithoutWindow && !options.secondInstance && !options.file) {
+            this.startWithoutWindow = false;
+            return;
+        }
+        this.startWithoutWindow = false;
+        return super.handleMainCommand(options);
+    }
+
+    /** Closing the last window leaves the app running in the menu bar when that option is on; a real quit still quits. */
+    protected override onWindowAllClosed(event: ElectronEvent): void {
+        if (this.background.staysOpenWithoutWindows()) {
+            return;
+        }
+        super.onWindowAllClosed(event);
+    }
+
+    /** Brings the last used window to the front, or opens one with the previous workspace when none is open. */
+    async showMainWindow(): Promise<void> {
+        const current = this.activeWindowStack.map(id => this.windows.get(id)).find(candidate => candidate !== undefined)?.window
+            ?? [...this.windows.values()][0]?.window;
+        if (current && !current.isDestroyed()) {
+            if (current.isMinimized()) {
+                current.restore();
+            }
+            current.show();
+            current.focus();
+            return;
+        }
+        await this.handleMainCommand({ cwd: process.cwd(), secondInstance: false });
     }
 
     protected override onWebContentsCreated(event: ElectronEvent, webContents: WebContents): void {

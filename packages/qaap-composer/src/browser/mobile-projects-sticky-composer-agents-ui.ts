@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { isAgentOutOfQuota } from '@theia/qaap-shared-core/lib/common/qaap-agent-limit-reset';
+import { selectFallbackHarnessForFailedTurn, type QaapFallbackHarnessChoice } from '@theia/qaap-shared-core/lib/common/qaap-harness-handoff-fallback';
 import { awaitQaapComposerPreferencesHydration, hydrateQaapComposerPreferencesOnce } from '@theia/qaap-shared-core/lib/browser/qaap-composer-preferences-hydration';
 import { nls } from '@theia/core/lib/common/nls';
 import { Disposable } from '@theia/core/lib/common/disposable';
@@ -567,6 +569,20 @@ export class MobileProjectsStickyComposerAgentsUi {
 
     showComposerAgentPickerError(chrome: ComposerAgentPickerChrome, onRetry: () => void): void {
         renderAgentPickerLoadError(chrome.list, onRetry);
+    }
+
+    /** The agent's plan is out of quota: until when, and a ready agent to use instead. `undefined` while it works. */
+    resolveAgentQuotaPause(agentId: string | undefined): { readonly until: number; readonly alternative?: QaapFallbackHarnessChoice } | undefined {
+        const normalizedAgentId = agentId?.trim().toLowerCase();
+        const catalog = this.resolveAgentStatusCatalog();
+        const agent = normalizedAgentId ? catalog.find(candidate => candidate.id.trim().toLowerCase() === normalizedAgentId) : undefined;
+        if (!agent || agent.limitResetAt === undefined || !isAgentOutOfQuota(agent)) {
+            return undefined;
+        }
+        const alternative = selectFallbackHarnessForFailedTurn({
+            failedAgentId: agent.id, agents: catalog, disabledHarnessIds: new Set(this.getDisabledHarnessIds()),
+        });
+        return { until: agent.limitResetAt, ...(alternative ? { alternative } : {}) };
     }
 
     /** Catalog from the last successful sticky-composer refresh (empty until one completed). */

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { isAgentOutOfQuota, parseAgentLimitResetAt } from '@theia/qaap-shared-core/lib/common/qaap-agent-limit-reset';
 import { injectable } from '@theia/core/shared/inversify';
 import * as os from 'os';
 import * as path from 'path';
@@ -39,7 +40,7 @@ export function classifyAgentLastTurn(
             // `blocked`: the agent ran and asked the user for a decision.
             if (resolveCompletedTurnAuthFailureReason(log, agentId)) {
                 const declared = extractAgentTurnError(log) ?? log.slice(-LAST_TURN_LOG_TAIL);
-                return { outcome: 'failed', kind: detectAgentFailureKind(declared) ?? 'auth', at, taskId: task.id };
+                return { outcome: 'failed', kind: detectAgentFailureKind(declared) ?? 'auth', at, taskId: task.id, ...limitReset(declared, at) };
             }
             return { outcome: 'ok', at, taskId: task.id };
         }
@@ -48,11 +49,16 @@ export function classifyAgentLastTurn(
             // A key or sign-in the provider refused, as the runner established it (Pi's final error).
             const kind = (task.providerKeyVerdict === 'key_rejected' ? 'provider_key_rejected' : undefined)
                 ?? detectAgentFailureKind(extractAgentTurnError(log) ?? tail) ?? detectAgentFailureKind(tail);
-            return { outcome: 'failed', kind: kind ?? 'exit_code', at, taskId: task.id };
+            return { outcome: 'failed', kind: kind ?? 'exit_code', at, taskId: task.id, ...limitReset(extractAgentTurnError(log) ?? tail, at) };
         }
         default:
             return undefined;
     }
+}
+
+function limitReset(message: string, at: number): Pick<QaapAgentLastTurn, 'limitResetAt'> {
+    const limitResetAt = parseAgentLimitResetAt(message, at);
+    return limitResetAt === undefined ? {} : { limitResetAt };
 }
 
 /**
@@ -95,7 +101,9 @@ export class QaapAgentLastTurnStore {
             if (current && current.at > turn.at) {
                 return;
             }
-            store.set(agentId, turn);
+            // Another failure (the network, a crash) does not give the quota back; only a turn that worked does.
+            const stillLimited = turn.outcome === 'failed' && turn.limitResetAt === undefined && isAgentOutOfQuota(current, turn.at);
+            store.set(agentId, stillLimited ? { ...turn, limitResetAt: current!.limitResetAt } : turn);
         } catch (error) {
             console.warn('[qaap-agent-last-turn] write failed:', error instanceof Error ? error.message : String(error));
         }

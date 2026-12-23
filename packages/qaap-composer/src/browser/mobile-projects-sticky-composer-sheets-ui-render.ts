@@ -75,6 +75,28 @@ export function assignAgentPickerPopoverExtracted(ctx: MobileProjectsStickyCompo
         ctx.agentPopoverCleanup = cleanup;
 }
 
+/** Makes `agentId` the agent of the new-task composer, as a tap on its row in the picker does. */
+export async function chooseStickyComposerAgentExtracted(ctx: MobileProjectsStickyComposerSheetsUiContext, project: MobileProjectEntry, agentId: string,
+        model?: QaapQaiqModelOption,): Promise<void> {
+        const cwd = ctx.host.projectsService.getProjectCwd(project) ?? ctx.host.preparedCwdByProjectId.get(project.id);
+        ctx.host.stickyComposerPinnedAgentId = agentId;
+        writeStoredAgent(cwd, agentId);
+        if (cwd && model) {
+            writeStoredAgentModel(cwd, agentId, model);
+        }
+        const modes = resolveStickyComposerModes(agentId, ctx.host.chatAgentService);
+        ctx.host.stickyComposerModeId = reconcileComposerModeId(undefined, modes, cwd);
+        if (cwd && ctx.host.stickyComposerModeId) {
+            writeStoredComposerMode(cwd, ctx.host.stickyComposerModeId);
+        }
+        // Close before any model probe: a row tap must not leave the sheet open while the catalog loads.
+        ctx.closeAllComposerSheets();
+        if (cwd && !model) {
+            await ctx.host.stickyComposerAgentsUi.ensureStickyComposerAgentModel(agentId, cwd);
+        }
+        ctx.host.stickyComposerRenderUi.renderStickyComposer();
+}
+
 export function openStickyComposerAgentSheetExtracted(ctx: MobileProjectsStickyComposerSheetsUiContext, project: MobileProjectEntry, openerAnchor?: HTMLElement): void {
         if (ctx.host.stickyComposerSurface === 'chat') {
             return;
@@ -105,24 +127,7 @@ export function openStickyComposerAgentSheetExtracted(ctx: MobileProjectsStickyC
             scheduleStickyComposerPopoverPosition(chrome.sheet, anchor, ctx.agentPopoverAlign);
         }
         const selectAgent = (agentId: string, model?: QaapQaiqModelOption): void => {
-        ctx.host.stickyComposerPinnedAgentId = agentId;
-        void (async (): Promise<void> => {
-            writeStoredAgent(cwd, agentId);
-            if (cwd && model) {
-                writeStoredAgentModel(cwd, agentId, model);
-            }
-            const modes = resolveStickyComposerModes(agentId, ctx.host.chatAgentService);
-            ctx.host.stickyComposerModeId = reconcileComposerModeId(undefined, modes, cwd);
-            if (cwd && ctx.host.stickyComposerModeId) {
-                writeStoredComposerMode(cwd, ctx.host.stickyComposerModeId);
-            }
-            // Close before any model probe: a row tap must not leave the sheet open while the catalog loads.
-            ctx.closeAllComposerSheets();
-            if (cwd && !model) {
-                await ctx.host.stickyComposerAgentsUi.ensureStickyComposerAgentModel(agentId, cwd);
-            }
-            ctx.host.stickyComposerRenderUi.renderStickyComposer();
-        })();
+            void chooseStickyComposerAgentExtracted(ctx, project, agentId, model);
         };
         const loadAgentCatalog = (): void => {
             ctx.syncAgentPickerPopoverPosition(chrome.sheet);

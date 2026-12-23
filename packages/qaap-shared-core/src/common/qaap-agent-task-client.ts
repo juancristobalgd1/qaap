@@ -82,6 +82,8 @@ export interface QaapAgentTaskAgentOption {
     readonly session?: 'signed-in' | 'signed-out' | 'checking' | 'undetectable' | 'unknown';
     /** The Antigravity CLI the host resolved (`gemini`, `agy`, `antigravity`); only set for the Antigravity harness. */
     readonly cliBin?: string;
+    /** The agent's plan is out of quota until this time (epoch ms), as its last failed turn said. */
+    readonly limitResetAt?: number;
 }
 
 export interface QaapAgentTaskListSnapshot {

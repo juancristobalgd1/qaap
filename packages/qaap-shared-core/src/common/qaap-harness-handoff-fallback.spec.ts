@@ -69,4 +69,15 @@ describe('selectFallbackHarnessForFailedTurn', () => {
             agents,
         })).to.equal(undefined);
     });
+
+    it('does not offer an agent that is out of quota too, until its reset', () => {
+        const agents = [
+            { id: 'claude', label: 'Claude Code' },
+            { id: 'codex', label: 'Codex', session: 'signed-in' as const, limitResetAt: Date.now() + 60_000 },
+            { id: 'opencode', label: 'OpenCode', session: 'signed-in' as const },
+        ];
+        expect(selectFallbackHarnessForFailedTurn({ failedAgentId: 'claude', agents })?.agentId).to.equal('opencode');
+        const reset = agents.map(agent => ({ ...agent, limitResetAt: Date.now() - 1 }));
+        expect(selectFallbackHarnessForFailedTurn({ failedAgentId: 'claude', agents: reset })?.agentId).to.equal('codex');
+    });
 });

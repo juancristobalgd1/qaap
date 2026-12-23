@@ -22,6 +22,8 @@ export function normalizeQaapDesktopSettings(raw: unknown): QaapDesktopSettings 
             ? source.caffeinateWhileAgentsRunning : QAAP_DESKTOP_SETTINGS_DEFAULTS.caffeinateWhileAgentsRunning,
         restartAutomaticallyOnUpdate: typeof source.restartAutomaticallyOnUpdate === 'boolean'
             ? source.restartAutomaticallyOnUpdate : QAAP_DESKTOP_SETTINGS_DEFAULTS.restartAutomaticallyOnUpdate,
+        keepRunningInBackground: typeof source.keepRunningInBackground === 'boolean'
+            ? source.keepRunningInBackground : QAAP_DESKTOP_SETTINGS_DEFAULTS.keepRunningInBackground,
     };
 }
 
@@ -48,7 +50,8 @@ export class QaapDesktopSettingsStore {
     set(patch: Partial<QaapDesktopSettings>): QaapDesktopSettings {
         const next = normalizeQaapDesktopSettings({ ...this.get(), ...patch });
         const changed = next.caffeinateWhileAgentsRunning !== this.get().caffeinateWhileAgentsRunning
-            || next.restartAutomaticallyOnUpdate !== this.get().restartAutomaticallyOnUpdate;
+            || next.restartAutomaticallyOnUpdate !== this.get().restartAutomaticallyOnUpdate
+            || next.keepRunningInBackground !== this.get().keepRunningInBackground;
         this.current = next;
         if (changed) {
             this.write(next);

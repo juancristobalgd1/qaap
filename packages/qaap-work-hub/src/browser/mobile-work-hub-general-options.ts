@@ -8,6 +8,10 @@ import type { QaapDesktopSettingsSnapshot } from '@theia/qaap-adapters/lib/commo
 /** What the desktop-only rows of Settings → General look like for a given snapshot of the Electron main settings. */
 export interface WorkHubDesktopGeneralRows {
     readonly caffeinate: { readonly checked: boolean };
+    /** macOS only. */
+    readonly keepRunning?: { readonly checked: boolean };
+    /** The installed macOS app only. */
+    readonly openAtLogin?: { readonly checked: boolean };
     readonly restartOnUpdate: {
         readonly checked: boolean;
         /** This build cannot install updates in place (unsigned macOS, Linux .deb, development run): the toggle is dimmed. */
@@ -27,6 +31,8 @@ export function resolveWorkHubDesktopGeneralRows(
         return undefined;
     }
     return {
+        ...(snapshot.canRunInBackground ? { keepRunning: { checked: snapshot.keepRunningInBackground } } : {}),
+        ...(snapshot.openAtLogin !== undefined ? { openAtLogin: { checked: snapshot.openAtLogin } } : {}),
         caffeinate: { checked: snapshot.caffeinateWhileAgentsRunning },
         restartOnUpdate: {
             checked: snapshot.restartAutomaticallyOnUpdate,

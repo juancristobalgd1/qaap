@@ -19,6 +19,7 @@ import { QAAP_DESKTOP_SETTINGS_SERVICE_PATH } from '@theia/qaap-adapters/lib/com
 import { QaapCloudLinkEnvironment, QaapCloudLinkMainService } from './qaap-cloud-link-main-service';
 import { QaapCloudHandoffMainBridge } from './qaap-cloud-handoff-main-bridge';
 import { QaapCloudHandoffPowerMonitor } from './qaap-cloud-handoff-power-monitor';
+import { QaapDesktopBackground } from './qaap-desktop-background';
 import { QaapDesktopCaffeinate } from './qaap-desktop-caffeinate';
 import { QaapDesktopSettingsMainService } from './qaap-desktop-settings-main-service';
 import { QaapDesktopSettingsFile, QaapDesktopSettingsStore } from './qaap-desktop-settings-store';
@@ -61,10 +62,13 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind) => {
     bind(ElectronMainApplicationContribution).toService(QaapCloudHandoffPowerMonitor);
     // Desktop options of Settings → General (caffeinate while agents run, restart on update), kept in userData.
     bind(QaapDesktopSettingsFile).toDynamicValue((): QaapDesktopSettingsFile => ({
-        filePath: path.join(app.getPath('userData'), 'qaap-desktop-settings.json'),
+        // Read when it is used: the application asks for the settings before `--electronUserData` has moved this directory.
+        get filePath(): string { return path.join(app.getPath('userData'), 'qaap-desktop-settings.json'); },
     })).inSingletonScope();
     bind(QaapDesktopSettingsStore).toSelf().inSingletonScope();
     bind(QaapDesktopSettingsMainService).toSelf().inSingletonScope();
+    bind(QaapDesktopBackground).toSelf().inSingletonScope();
+    bind(ElectronMainApplicationContribution).toService(QaapDesktopBackground);
     bind(QaapDesktopCaffeinate).toSelf().inSingletonScope();
     bind(ElectronMainApplicationContribution).toService(QaapDesktopCaffeinate);
     bind(ElectronConnectionHandler).toDynamicValue(context =>

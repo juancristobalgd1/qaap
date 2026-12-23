@@ -6,6 +6,7 @@
 import { nls } from '@theia/core/lib/common/nls';
 import { QAAP_DESKTOP_SETTINGS_DEFAULTS, type QaapDesktopSettingsService } from '@theia/qaap-adapters/lib/common/qaap-desktop-settings-protocol';
 import type { QaapCodeThemeService } from '@theia/qaap-transcript-overlay/lib/browser/qaap-code-theme-service';
+import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import { isQaapAgentHelpersPreferenceOn, QAAP_AGENT_HELPERS_PREF } from '@theia/qaap-shared-core/lib/common/qaap-agent-helpers-preference';
 import { QAAP_COMPOSER_AUTO_CONVERT_LONG_PASTE_PREF, QAAP_COMPOSER_LONG_PASTE_THRESHOLD } from '@theia/qaap-shared-core/lib/common/qaap-composer-paste-attachment';
 import { resolveWorkHubDesktopGeneralRows } from './mobile-work-hub-general-options';
@@ -1362,6 +1363,22 @@ export class MobileWorkHubPreferencesSheet {
         if (!rows || !card.isConnected) {
             return;
         }
+        if (rows.keepRunning) {
+            const title = nls.localize('qaap/workHubSettings/general/keepRunning', 'Keep running when the window is closed');
+            card.append(this.createSettingsRow(
+                title,
+                nls.localize(
+                    'qaap/workHubSettings/general/keepRunningDescription',
+                    'Qaap stays in the menu bar, so agents keep working and your phone can reach this Mac. Quit Qaap to stop it.',
+                ),
+                this.createToggle(rows.keepRunning.checked, title, checked => {
+                    void service.set({ keepRunningInBackground: checked }).catch(() => undefined);
+                }),
+            ));
+        }
+        if (rows.openAtLogin) {
+            card.append(this.createOpenAtLoginRow(service, rows.openAtLogin.checked));
+        }
         card.append(this.createSettingsRow(
             nls.localize('qaap/workHubSettings/general/caffeinate', 'Caffeinate while agents are running'),
             nls.localize(
@@ -1405,6 +1422,27 @@ export class MobileWorkHubPreferencesSheet {
             restartRow.querySelector('.theia-mobile-work-hub-settings-row-copy')?.append(note);
         }
         card.append(restartRow);
+    }
+
+    /** The switch shows what macOS answers: it can refuse, or the person can have turned the login item off in System Settings. */
+    protected createOpenAtLoginRow(service: QaapDesktopSettingsService, checked: boolean): HTMLElement {
+        const title = nls.localize('qaap/workHubSettings/general/openAtLogin', 'Open at login');
+        const toggle = this.createToggle(checked, title, wanted => {
+            const input = toggle.querySelector('input');
+            void service.setOpenAtLogin(wanted).then(snapshot => snapshot.openAtLogin === true, () => !wanted).then(actual => {
+                if (input) {
+                    input.checked = actual;
+                }
+                if (actual !== wanted) {
+                    MobileSnackbar.show(nls.localize('qaap/workHubSettings/general/openAtLoginRefused',
+                        'macOS did not change it. Look for Qaap in System Settings → General → Login Items.'), { kind: 'warning', duration: 6000 });
+                }
+            });
+        });
+        return this.createSettingsRow(title, nls.localize(
+            'qaap/workHubSettings/general/openAtLoginDescription',
+            'Start Qaap in the menu bar, without a window, when you log in to this Mac.',
+        ), toggle);
     }
 
     /** Turns OS notifications on or off, keeps the IDE chat preference in step, and asks for permission on enable. */

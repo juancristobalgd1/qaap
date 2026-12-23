@@ -448,6 +448,39 @@ export class MobileProjectsTranscriptComposerUi {
         });
     }
 
+    /** Makes `agentId` the agent of the conversation composer, as a tap on its row in the picker does. */
+    async chooseTranscriptComposerAgent(
+        project: MobileProjectEntry,
+        summary: QaapAgentConversationSummaryDTO,
+        agentId: string,
+        model?: QaapQaiqModelOption,
+    ): Promise<void> {
+        const cwd = this.host.projectsService.getProjectCwd(project) ?? summary.cwd;
+        this.host.transcriptComposerPinnedAgentId = agentId;
+        this.host.transcriptComposerPrefsConvId = summary.id;
+        // Close before any model probe: a row tap must not leave the sheet open while the catalog loads.
+        this.closeAllComposerSheets();
+        let resolvedModel: QaapCreateAgentTaskQaiqModel | undefined = model
+            ? { provider: model.provider, vendor: model.vendor, modelId: model.modelId }
+            : undefined;
+        writeStoredAgent(cwd, agentId);
+        if (cwd) {
+            if (model) {
+                writeStoredAgentModel(cwd, agentId, model);
+            } else {
+                resolvedModel = await this.host.stickyComposerAgentsUi.ensureStickyComposerAgentModel(agentId, cwd);
+            }
+        }
+        this.host.transcriptComposerAgentModel = resolvedModel;
+        const modes = resolveStickyComposerModes(agentId, this.host.chatAgentService);
+        this.host.transcriptComposerModeId = reconcileComposerModeId(undefined, modes, cwd);
+        if (cwd && this.host.transcriptComposerModeId) {
+            writeStoredComposerMode(cwd, this.host.transcriptComposerModeId);
+        }
+        this.host.transcriptStickyComposerUi.schedulePersistTranscriptComposerPrefs(project, summary);
+        this.host.transcriptStickyComposerUi.remountTranscriptStickyComposer();
+    }
+
     openTranscriptComposerAgentSheet(
         project: MobileProjectEntry,
         summary: QaapAgentConversationSummaryDTO,
@@ -482,32 +515,7 @@ export class MobileProjectsTranscriptComposerUi {
             this.host.stickyComposerSheetsUi.syncAgentPickerPopoverPosition(chrome.sheet);
         }
         const selectAgent = (agentId: string, model?: QaapQaiqModelOption): void => {
-            this.host.transcriptComposerPinnedAgentId = agentId;
-            this.host.transcriptComposerPrefsConvId = summary.id;
-            // Close before any model probe: a row tap must not leave the sheet open while the catalog loads.
-            this.closeAllComposerSheets();
-            void (async (): Promise<void> => {
-                let resolvedModel: QaapCreateAgentTaskQaiqModel | undefined = model
-                    ? { provider: model.provider, vendor: model.vendor, modelId: model.modelId }
-                    : undefined;
-                writeStoredAgent(cwd, agentId);
-                if (cwd) {
-                    if (model) {
-                        writeStoredAgentModel(cwd, agentId, model);
-                    } else {
-                        resolvedModel = await this.host.stickyComposerAgentsUi.ensureStickyComposerAgentModel(agentId, cwd);
-                    }
-                }
-                this.host.transcriptComposerAgentModel = resolvedModel;
-                const modes = resolveStickyComposerModes(agentId, this.host.chatAgentService);
-                this.host.transcriptComposerModeId = reconcileComposerModeId(undefined, modes, cwd);
-                if (cwd && this.host.transcriptComposerModeId) {
-                    writeStoredComposerMode(cwd, this.host.transcriptComposerModeId);
-                }
-                this.host.transcriptStickyComposerUi.schedulePersistTranscriptComposerPrefs(project, summary);
-                this.host.transcriptStickyComposerUi.remountTranscriptStickyComposer();
-                options?.onSelectionApplied?.();
-            })();
+            void this.chooseTranscriptComposerAgent(project, summary, agentId, model).then(() => options?.onSelectionApplied?.());
         };
         const loadAgentCatalog = (): void => {
             this.host.stickyComposerSheetsUi.syncAgentPickerPopoverPosition(chrome.sheet);
