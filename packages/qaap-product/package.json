@@ -126,6 +126,10 @@
       {
         "module": "@theia/qaap-work-hub/lib/browser/qaap-work-hub-mobile-frontend-module",
         "after": "@theia/qaap-work-hub/lib/browser/qaap-work-hub-frontend-module"
+      },
+      {
+        "module": "@theia/qaap-ai-config/lib/browser/qaap-ai-config-mobile-frontend-module",
+        "after": "@theia/qaap-ai-config/lib/browser/qaap-ai-config-frontend-module"
       }
     ]
   },

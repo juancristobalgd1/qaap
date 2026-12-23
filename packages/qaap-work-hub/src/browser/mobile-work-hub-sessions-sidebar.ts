@@ -1419,7 +1419,7 @@ export class MobileWorkHubSessionsSidebar {
             this.dismissHint.setAttribute('role', 'status');
             this.dismissHint.textContent = nls.localize(
                 'qaap/sessionsSidebar/dismissHint',
-                'Swipe or tap ← to return to chat',
+                'Swipe left or tap outside to return to chat',
             );
             this.root.append(this.dismissHint);
         }

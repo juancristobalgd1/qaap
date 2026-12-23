@@ -203,6 +203,17 @@ describe('bundle-mobile entry container', function (): void {
         }
         expect(unresolved).to.deep.equal([]);
 
+        // Settings embeds these pages by widget id; without a factory in this entry the page is blank on phones.
+        /* eslint-disable @typescript-eslint/no-require-imports */
+        const { WidgetManager } = require('@theia/core/lib/browser/widget-manager');
+        const { EMBEDDED_AI_SETTINGS_WIDGET_IDS } = require('@theia/qaap-work-hub/lib/browser/mobile-work-hub-preferences-sheet');
+        /* eslint-enable @typescript-eslint/no-require-imports */
+        const widgetManager = await container.getAsync(WidgetManager);
+        expect(Object.keys(EMBEDDED_AI_SETTINGS_WIDGET_IDS)).to.include('skills');
+        for (const widgetId of Object.values(EMBEDDED_AI_SETTINGS_WIDGET_IDS)) {
+            expect((await widgetManager.getOrCreateWidget(widgetId)).id, String(widgetId)).to.not.equal('');
+        }
+
         // The Work Hub terminal surface: the bridge aliases resolve the upstream terminal services, and
         // the Qaap terminal contribution and theme replace the upstream ones.
         /* eslint-disable @typescript-eslint/no-require-imports */

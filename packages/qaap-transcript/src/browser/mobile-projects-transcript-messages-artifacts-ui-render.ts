@@ -49,7 +49,7 @@ import {
     isAgentMessageFailed,
 } from './mobile-projects-transcript-messages-artifacts-helpers';
 import { resolveTranscriptDiscardCheckpointId, isTranscriptUndoCopyMissing, resolveTranscriptTurnRetryAttempt } from '../common/qaap-transcript-turn-recovery';
-import { createMobileStoppedTurnLineElement } from './mobile-stopped-turn-line';
+import { createMobileStoppedTurnLineElement, isPlainStopText } from './mobile-stopped-turn-line';
 import { createMobileTurnClosingReportElement, parseMobileTurnClosingReport } from './mobile-turn-closing-report';
 import { MOBILE_TURN_RESULT_CLASS } from './mobile-turn-result-footer';
 import { createMobilePreviewToolCardElement, findLatestPreviewToolResultInSegments, type MobilePreviewToolCardCallbacks } from './mobile-preview-tool-card';
@@ -158,11 +158,12 @@ export function createTranscriptAgentSegmentsRowExtracted(ctx: MobileProjectsTra
             if (thoughtBrief) {
                 body.append(thoughtBrief);
             }
+            const isCancelled = ctx.isAgentMessageCancelled(options?.message ?? ctx.resolveLastAgentMessage(conv));
             for (let segmentIndex = 0; segmentIndex < segments.length; segmentIndex++) {
                 const segment = segments[segmentIndex];
                 // Protocol sentinels (@@QAAP:BLOCKED@@, @@QAAP:VERDICT@@) are machine markers, never transcript text.
                 const visibleText = segment.type === 'text' ? stripQaapControlMarkersForDisplay(segment.content ?? '') : '';
-                if (segment.type === 'text' && visibleText.length > 0) {
+                if (segment.type === 'text' && visibleText.length > 0 && !(isCancelled && isPlainStopText(visibleText))) {
                     const textBlock = ctx.toolUi.createTranscriptSegmentDetails({ ...segment, content: visibleText }, {
                         defer,
                         streaming: options?.streaming,
@@ -173,7 +174,7 @@ export function createTranscriptAgentSegmentsRowExtracted(ctx: MobileProjectsTra
             }
             // A Stop on a turn without tool calls has no process accordion to say so: show the
             // stopped closing state under whatever partial answer streamed.
-            if (ctx.isAgentMessageCancelled(options?.message ?? ctx.resolveLastAgentMessage(conv))) {
+            if (isCancelled) {
                 body.append(createMobileStoppedTurnLineElement());
             }
             // A compact transcript drops tool segments, but the turn's settled checkpoint still knows what it

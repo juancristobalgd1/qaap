@@ -14357,6 +14357,12 @@ body.theia-mod-work-hub-settings-resizing * {
 
 /* Contribution graph under the profile card. Cell size and gap are custom properties so the
    weekday labels, month labels, grid and legend share one measure. */
+.theia-mobile-work-hub-settings-section-error {
+  margin: 0;
+  padding: var(--q-space-8);
+  color: var(--theia-descriptionForeground);
+}
+
 .theia-mobile-work-hub-settings-activity-card {
   --qaap-activity-cell: var(--q-space-5, 10px);
   --qaap-activity-gap: var(--q-space-1, 2px);
@@ -14786,6 +14792,8 @@ body.theia-mod-work-hub-settings-resizing * {
   /* Years move above the graph as a horizontal chip row instead of a right-hand column. */
   .theia-mobile-work-hub-settings-activity-body {
     flex-direction: column;
+    /* Stretch, not start: the graph must be as wide as the card for the weeks to scroll inside it. */
+    align-items: stretch;
     gap: var(--q-space-6);
   }
 

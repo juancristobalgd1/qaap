@@ -54,4 +54,20 @@ describe('resolveComposerActivityFiles', () => {
         ui.resolveComposerActivityFiles(streaming);
         expect(scans()).to.equal(4);
     });
+
+    it('does not call the previous turn\'s edits "this turn" while a new turn has no reply yet', () => {
+        const { ui } = setup();
+        const settled = {
+            id: 'c1', cwd: '/w', agentId: 'shell', title: 'T', status: 'idle', createdAt: 1, updatedAt: 1,
+            messages: [{ id: 'u1', role: 'user', content: 'edit', createdAt: 1 }, { id: 'g1', role: 'agent', content: 'done', createdAt: 2 }],
+            checkpoints: [{ id: 'k1', messageId: 'u1', kind: 'post-turn', added: 4, removed: 2, createdAt: 2 }],
+        } as unknown as QaapAgentConversationDTO;
+        expect(ui.resolveComposerActivityFiles(settled)).to.deep.include({ stats: { added: 4, removed: 2 }, statsScope: 'turn' });
+
+        const next = {
+            ...settled, status: 'streaming', gitDiffAdded: 4, gitDiffRemoved: 2,
+            messages: [...settled.messages, { id: 'u2', role: 'user', content: 'again', createdAt: 3 }],
+        } as unknown as QaapAgentConversationDTO;
+        expect(ui.resolveComposerActivityFiles(next)).to.deep.include({ stats: { added: 4, removed: 2 }, statsScope: 'task' });
+    });
 });

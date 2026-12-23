@@ -76,6 +76,12 @@
   line-height: 1.45;
 }
 
+/* Core keeps placeholders on one line; this one is a sentence and got cut on phones. */
+.qaap-memory .qaap-memory-text::placeholder {
+  overflow: visible;
+  white-space: pre-wrap;
+}
+
 .qaap-memory-footer {
   display: flex;
   align-items: center;

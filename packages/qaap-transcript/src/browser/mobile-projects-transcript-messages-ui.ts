@@ -325,6 +325,10 @@ export class MobileProjectsTranscriptMessagesUi {
             if (options?.allTurns) {
                 return conv.checkpoints.filter(cp => cp.kind !== 'pre-turn');
             }
+            if (conv.status === 'streaming' && conv.messages[conv.messages.length - 1]?.role === 'user') {
+                // The new turn has no reply yet: the previous turn's edits are not "this turn".
+                return [];
+            }
             const lastAgentMessage = [...conv.messages].reverse().find(message => message.role === 'agent');
             const latest = lastAgentMessage ? resolveTurnCheckpoint(conv, lastAgentMessage.id) : undefined;
             return latest ? [latest] : [];
