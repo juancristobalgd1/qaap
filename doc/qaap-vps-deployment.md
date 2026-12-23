@@ -565,6 +565,37 @@ into a new anonymous volume which Docker removes afterward. It checks content,
 archive paths, the six state roots and uid/gid/modes when running as root on Linux.
 It does **not** start the restored app. The default decompressed limit is 20 GiB.
 
+### Offsite copy (another provider)
+
+The archives above die with the server. `scripts/qaap-vps-offsite-backup.sh` keeps an encrypted, incremental copy
+elsewhere with [restic](https://restic.net): every night at 04:47, keeping 7 daily, 4 weekly and 6 monthly snapshots.
+On the 1st of each month it restores the latest one into a scratch directory and checks the databases, the
+repositories and the `.env`. The cron lines are installed with the others and skip until the copy is configured.
+
+It holds the runtime state, the deployment's `.env` (its keys unseal the stored tokens; the local archives do not have
+it) and a consistent copy of each SQLite database, taken with SQLite's own backup while the app runs.
+
+Set it up once, as root:
+
+```bash
+apt-get install -y restic
+umask 077; head -c 32 /dev/urandom | base64 > /root/.qaap-restic-password
+install -m 600 scripts/qaap-vps-backup.env.example /opt/qaap/.env.backup   # set RESTIC_REPOSITORY
+scripts/qaap-vps-offsite-backup.sh backup && scripts/qaap-vps-offsite-backup.sh drill
+```
+
+**Keep a copy of the password outside the server.** Without it the copies cannot be read, and the server is what they
+are for. Turn on the provider's own snapshots too: this host can delete its copies, so an intruder here could as well.
+
+**Recover on a new server:** install restic, put back the password file, `.env.backup` and the access key, then:
+
+```bash
+scripts/qaap-vps-offsite-backup.sh restore /root/qaap-restored
+```
+
+It never writes over a live deployment. Below `/root/qaap-restored` are `/opt/qaap/.env` and `/opt/qaap-runtime` with
+their owners and modes: with the containers stopped, move them into place, then deploy as usual.
+
 **Existing deployments:** preserve runtime contents before activating the three new
 mounts. Follow [runtime state migration](qaap-runtime-state-migration.md) before
 container recreation. Old three-root backups require `--legacy-three-roots` for

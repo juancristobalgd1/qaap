@@ -11,13 +11,14 @@ fi
 
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 SCRIPT="${REPO_DIR}/scripts/qaap-vps-backup.sh"
+OFFSITE_SCRIPT="${REPO_DIR}/scripts/qaap-vps-offsite-backup.sh"
 CRON_FILE="${QAAP_BACKUP_CRON_FILE:-/etc/cron.d/qaap-backup}"
 
 if [[ ! -x "$SCRIPT" && ! -f "$SCRIPT" ]]; then
     echo "backup script missing: $SCRIPT" >&2
     exit 1
 fi
-chmod +x "$SCRIPT"
+chmod +x "$SCRIPT" "$OFFSITE_SCRIPT"
 
 umask 022
 cat > "$CRON_FILE" <<EOF
@@ -25,6 +26,9 @@ cat > "$CRON_FILE" <<EOF
 SHELL=/bin/bash
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 17 3 * * * root $SCRIPT >> /var/log/qaap-backup.log 2>&1
+# Another provider's copy (skipped until /opt/qaap/.env.backup names it) and a monthly restore drill.
+47 4 * * * root $OFFSITE_SCRIPT backup >> /var/log/qaap-backup.log 2>&1
+17 6 1 * * root $OFFSITE_SCRIPT drill >> /var/log/qaap-backup.log 2>&1
 EOF
 chmod 644 "$CRON_FILE"
 echo "[qaap-backup] cron installed: $CRON_FILE → $SCRIPT"
