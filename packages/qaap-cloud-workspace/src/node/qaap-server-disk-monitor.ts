@@ -77,8 +77,11 @@ export class QaapServerDiskMonitor implements BackendApplicationContribution {
             this.writeWarnedLevel(reached);
             return;
         }
-        if (warned > 0 && usage.percent < warned - QAAP_DISK_ALERT_RESET_POINTS) {
-            this.writeWarnedLevel(reached);
+        // Each level is forgotten on its own: 95 → 89 % clears 95 but not 90, so going back to 90 % stays quiet.
+        const remembered = [...QAAP_DISK_ALERT_LEVELS].reverse()
+            .find(level => level <= warned && usage.percent >= level - QAAP_DISK_ALERT_RESET_POINTS) ?? 0;
+        if (remembered !== warned) {
+            this.writeWarnedLevel(remembered);
         }
     }
 

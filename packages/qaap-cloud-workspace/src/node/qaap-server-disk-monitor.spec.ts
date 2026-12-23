@@ -64,6 +64,17 @@ describe('QaapServerDiskMonitor', () => {
         expect(notices).to.have.length(2);
     });
 
+    it('forgets each level on its own', async () => {
+        const { monitor, notices } = setup();
+        for (const percent of [90, 95, 89, 90, 91]) {
+            await monitor.at(percent);
+        }
+        expect(notices).to.have.length(2);
+        // 95 was cleared by the drop to 89, so it warns again; 90 was not.
+        await monitor.at(95);
+        expect(notices).to.have.length(3);
+    });
+
     it('tries again when the notice could not be stored', async () => {
         const { monitor, notices, fail } = setup();
         fail.next = true;
