@@ -404,7 +404,7 @@ export class MobileProjectsStickyComposerColumnUi {
         const agentNotInstalled = !options.agentLocked && !remoteControlled && this.host.stickyComposerAgentsUi.isAgentNotInstalled?.(agentId) === true;
         const agentDisconnected = !options.agentLocked && !remoteControlled && !agentNotInstalled && this.host.stickyComposerAgentsUi.isAgentDisconnected?.(agentId) === true;
         const quotaPause = !options.agentLocked && !remoteControlled && !agentNotInstalled && !agentDisconnected
-            ? this.host.stickyComposerAgentsUi.resolveAgentQuotaPause?.(agentId) : undefined;
+            ? this.host.stickyComposerAgentsUi.resolveAgentQuotaPause?.(agentId, options.showAgentNotice !== undefined) : undefined;
         let lastSendIcon: 'send' | 'stop' | 'sending' | undefined;
         let promptSuggestion: QaapComposerPromptSuggestionController | undefined;
         const stopClickGuard = new QaapComposerStopClickGuard();

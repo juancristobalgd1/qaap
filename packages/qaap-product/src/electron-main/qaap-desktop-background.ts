@@ -105,9 +105,14 @@ export class QaapDesktopBackground implements ElectronMainApplicationContributio
     watchQuit(): void {
         if (this.isSupported()) {
             this.host.onBeforeQuit(() => { this.quitting = true; });
-            // The person kept working after a quit they (or an unsaved file) cancelled, and opened another window.
-            this.host.onWindowCreated(() => { this.quitting = false; });
+            // Work went on after all.
+            this.host.onWindowCreated(() => this.quitCancelled());
         }
+    }
+
+    /** A window refused to close, so the quit is over: closing that window later is a plain close again. */
+    quitCancelled(): void {
+        this.quitting = false;
     }
 
     isSupported(): boolean {

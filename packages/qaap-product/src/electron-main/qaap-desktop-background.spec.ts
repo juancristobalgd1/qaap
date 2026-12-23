@@ -59,8 +59,14 @@ describe('QaapDesktopBackground', () => {
         const harness = create();
         harness.fire.beforeQuit();
         expect(harness.background.staysOpenWithoutWindows()).to.equal(false);
-        // The quit was cancelled and work went on in another window.
         harness.fire.windowCreated();
+        expect(harness.background.staysOpenWithoutWindows()).to.equal(true);
+    });
+
+    it('goes back to staying open when a window refuses to close during a quit', () => {
+        const harness = create();
+        harness.fire.beforeQuit();
+        harness.background.quitCancelled();
         expect(harness.background.staysOpenWithoutWindows()).to.equal(true);
     });
 

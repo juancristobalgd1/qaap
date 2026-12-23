@@ -9,6 +9,7 @@ import { app, safeStorage, shell } from 'electron';
 import { ContainerModule } from '@theia/core/shared/inversify';
 import { RpcConnectionHandler } from '@theia/core/lib/common/messaging/proxy-factory';
 import { ElectronMainApplication, ElectronMainApplicationContribution } from '@theia/core/lib/electron-main/electron-main-application';
+import { TheiaElectronWindow } from '@theia/core/lib/electron-main/theia-electron-window';
 import { ElectronConnectionHandler } from '@theia/core/lib/electron-main/messaging/electron-connection-handler';
 import {
     QAAP_NATIVE_BROWSER_SERVICE_PATH,
@@ -21,6 +22,7 @@ import { QaapCloudHandoffMainBridge } from './qaap-cloud-handoff-main-bridge';
 import { QaapCloudHandoffPowerMonitor } from './qaap-cloud-handoff-power-monitor';
 import { QaapDesktopBackground } from './qaap-desktop-background';
 import { QaapDesktopCaffeinate } from './qaap-desktop-caffeinate';
+import { QaapDesktopElectronWindow } from './qaap-desktop-electron-window';
 import { QaapDesktopSettingsMainService } from './qaap-desktop-settings-main-service';
 import { QaapDesktopSettingsFile, QaapDesktopSettingsStore } from './qaap-desktop-settings-store';
 import { QaapElectronMainApplication } from './qaap-electron-main-application';
@@ -69,6 +71,8 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind) => {
     bind(QaapDesktopSettingsMainService).toSelf().inSingletonScope();
     bind(QaapDesktopBackground).toSelf().inSingletonScope();
     bind(ElectronMainApplicationContribution).toService(QaapDesktopBackground);
+    // Over the window of `@theia/qaap-remote-electron`, a dependency of this package, so its module is loaded first.
+    rebind(TheiaElectronWindow).to(QaapDesktopElectronWindow);
     bind(QaapDesktopCaffeinate).toSelf().inSingletonScope();
     bind(ElectronMainApplicationContribution).toService(QaapDesktopCaffeinate);
     bind(ElectronConnectionHandler).toDynamicValue(context =>
