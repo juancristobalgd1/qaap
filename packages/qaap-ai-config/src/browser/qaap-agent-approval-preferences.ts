@@ -7,6 +7,7 @@ import { nls } from '@theia/core/lib/common/nls';
 import { PreferenceContribution, PreferenceSchema } from '@theia/core/lib/common/preferences';
 import { injectable } from '@theia/core/shared/inversify';
 import { QAAP_AGENT_HELPERS_PREF } from '@theia/qaap-shared-core/lib/common/qaap-agent-helpers-preference';
+import { QAAP_CONTINUE_AFTER_LIMIT_PREF } from '@theia/qaap-shared-core/lib/common/qaap-limit-resume';
 import { QAAP_MEMORY_LEARN_PREF, QAAP_MEMORY_USE_PREF, QAAP_PERSONAL_INSTRUCTIONS_PREF } from '@theia/qaap-shared-core/lib/common/qaap-project-memory-protocol';
 import {
     QAAP_AUTO_APPROVE_READONLY_SHELL_DEFAULT,
@@ -33,6 +34,11 @@ export const qaapAgentApprovalPreferenceSchema: PreferenceSchema = {
                 'qaap/preferences/agentHelpers',
                 'Let agents start helpers: other agents that work on parts of a large task at the same time. Each helper uses the quota of its own agent.',
             ),
+        },
+        [QAAP_CONTINUE_AFTER_LIMIT_PREF]: {
+            type: 'boolean',
+            default: true,
+            description: nls.localize('qaap/preferences/continueAfterLimit', 'Continue a task by itself when the usage limit that stopped it resets, within 24 hours.'),
         },
         [QAAP_MEMORY_USE_PREF]: {
             type: 'boolean',

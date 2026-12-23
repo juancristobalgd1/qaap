@@ -58,17 +58,19 @@ class MemoryRuntimeStore {
 function createHarness(containers: any[], record: QaapTenantRuntimeRecord, busy?: () => QaapTenantBusyStatus | undefined): {
     reaper: QaapTenantContainerReaper;
     store: MemoryRuntimeStore;
-    calls: { stop: number; destroy: number; probe: number; pause: number };
+    calls: { stop: number; destroy: number; probe: number; pause: number; wake: number };
 } {
     const store = new MemoryRuntimeStore();
     store.records.set(record.tenantLogin, record);
-    const calls = { stop: 0, destroy: 0, probe: 0, pause: 0 };
+    const calls = { stop: 0, destroy: 0, probe: 0, pause: 0, wake: 0 };
     const docker = {
         isEnabled: () => true,
         listManagedTenantContainers: async () => containers,
         stopTenantRuntime: async () => { calls.stop += 1; },
         destroyTenantRuntime: async () => { calls.destroy += 1; },
         pauseTenantBackend: async () => { calls.pause += 1; return true; },
+        tenantRootForLogin: (login: string) => `/tenants/${login}`,
+        ensureTenantBackend: async () => { calls.wake += 1; },
         probeTenantBackendBusy: async () => {
             calls.probe += 1;
             return busy ? busy() : { busy: false, runningTasks: 0 };
@@ -92,6 +94,22 @@ function createHarness(containers: any[], record: QaapTenantRuntimeRecord, busy?
 }
 
 describe('Qaap tenant container reaper', () => {
+    it('lets a backend sleep that has work later, and wakes it once then', async () => {
+        const backend = { kind: 'backend', tenantLogin: 'alice', containerId: 'b', running: true, paused: false };
+        const { reaper, store, calls } = createHarness([backend], {
+            tenantLogin: 'alice', state: 'active', reaperEnabled: true, updatedAt: '', lastActivityAt: new Date(1000).toISOString(),
+        }, () => ({ busy: false, runningTasks: 0, nextWorkAt: 50_000 }));
+        await reaper.sweep(2000);
+        expect([calls.stop, store.get('alice')?.state, store.get('alice')?.wakeAt]).to.deep.equal([1, 'stopped', 50_000]);
+        backend.running = false;
+        await reaper.sweep(2500);
+        expect(calls.wake).to.equal(0);
+        await reaper.sweep(50_000);
+        expect([calls.wake, store.get('alice')?.state, store.get('alice')?.wakeAt]).to.deep.equal([1, 'active', undefined]);
+        await reaper.sweep(50_010);
+        expect(calls.wake).to.equal(1);
+    });
+
     it('parses only non-negative integer durations', () => {
         expect(resolveTenantRuntimeDuration('30000', 1)).to.equal(30000);
         expect(resolveTenantRuntimeDuration('-1', 1)).to.equal(1);

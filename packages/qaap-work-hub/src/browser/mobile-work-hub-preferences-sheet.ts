@@ -69,6 +69,7 @@ import { MobileWorkHubMemorySection, toMobileWorkHubMemoryProjects } from './mob
 import {
     isQaapMemoryPreferenceOn, normalizeQaapPersonalInstructions, QAAP_MEMORY_LEARN_PREF, QAAP_MEMORY_USE_PREF, QAAP_PERSONAL_INSTRUCTIONS_PREF,
 } from '@theia/qaap-shared-core/lib/common/qaap-project-memory-protocol';
+import { isQaapContinueAfterLimitOn, QAAP_CONTINUE_AFTER_LIMIT_PREF } from '@theia/qaap-shared-core/lib/common/qaap-limit-resume';
 import { MobileWorkHubGitSection } from './mobile-work-hub-git-section';
 import { QaapDefaultBranchSyncClient } from './qaap-default-branch-sync-client';
 import { QaapGitPreferencesClient } from './qaap-git-preferences-client';
@@ -1374,6 +1375,15 @@ export class MobileWorkHubPreferencesSheet {
                 void this.setAutoConvertLongPaste(checked);
             }),
         ));
+        const continueTitle = nls.localize('qaap/workHubSettings/general/continueAfterLimit', 'Continue after a usage limit');
+        behaviorCard.append(this.createSettingsRow(
+            continueTitle,
+            nls.localize('qaap/workHubSettings/general/continueAfterLimitDescription',
+                'A task that stops because its agent ran out of quota goes on by itself when the limit resets, within 24 hours.'),
+            this.createToggle(isQaapContinueAfterLimitOn(this.preferenceService?.get(QAAP_CONTINUE_AFTER_LIMIT_PREF)), continueTitle, checked => {
+                void this.preferenceService?.set(QAAP_CONTINUE_AFTER_LIMIT_PREF, checked, PreferenceScope.User);
+            }),
+        ));
         const helpersTitle = nls.localize('qaap/workHubSettings/general/agentHelpers', 'Agent helpers');
         behaviorCard.append(this.createSettingsRow(
             helpersTitle,
@@ -1519,7 +1529,8 @@ export class MobileWorkHubPreferencesSheet {
         this.notificationSettings.setCompletionSound(false);
         void this.preferenceService?.set(PREFERENCE_NAME_DEFAULT_NOTIFICATION_TYPE, NOTIFICATION_TYPE_OS_NOTIFICATION);
         void this.preferenceService?.set(QAAP_COMPOSER_AUTO_CONVERT_LONG_PASTE_PREF, true);
-        // Saved asynchronously: draw the switch again once it is stored, if the section is still open.
+        // Saved asynchronously: draw the switches again once they are stored, if the section is still open.
+        void this.preferenceService?.set(QAAP_CONTINUE_AFTER_LIMIT_PREF, true, PreferenceScope.User);
         void this.preferenceService?.set(QAAP_AGENT_HELPERS_PREF, true, PreferenceScope.User).then(() => {
             if (this.activeSettingsSectionId === 'general') {
                 this.renderCustomSettingsSection('general');

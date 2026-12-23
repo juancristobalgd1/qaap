@@ -44,6 +44,7 @@ import type { QaapAgentGoalLoopPhase, QaapAgentGoalLoopState } from './qaap-agen
 import type { QaapAgentEffortLevel } from '@theia/qaap-shared-core/lib/common/qaap-agent-effort';
 import type { QaapConversationHandoffState } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
 import type { QaapRemoteLiveView } from '@theia/qaap-adapters/lib/common/qaap-remote-control-protocol';
+import type { QaapLimitResume } from '@theia/qaap-shared-core/lib/common/qaap-limit-resume';
 import { promptSuggestionSummaryField, type QaapPromptSuggestion } from '@theia/qaap-shared-core/lib/common/qaap-prompt-suggestion';
 
 /** Where a conversation came from when it is not a plain thread: only a side chat today. */
@@ -532,6 +533,8 @@ export interface QaapAgentConversation {
      * Kept as received; summaries offer it only while that turn is still the latest (`currentQaapPromptSuggestion`).
      */
     readonly promptSuggestion?: QaapPromptSuggestion;
+    /** A turn ended by a usage limit that runs again when the limit resets (see `QaapAgentLimitResumeService`). */
+    readonly limitResume?: QaapLimitResume;
 }
 
 /** Summary row used by list endpoints — omits messages to keep payloads small. */

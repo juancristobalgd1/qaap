@@ -1,3 +1,4 @@
+import { createTranscriptLimitResumeRow } from './qaap-transcript-limit-resume-row';
 import type { MobileProjectsTranscriptMessagesRenderUiContext } from './mobile-projects-transcript-messages-render-ui-context';
 import { agentMessageHasVisualVerificationMarker } from '@theia/qaap-shared-core/lib/common/qaap-visual-verification';
 import type { TranscriptAgentFailureDialogOptions } from './mobile-projects-transcript-messages-render-ui';
@@ -240,6 +241,7 @@ export function createTranscriptAgentFailureRowExtracted(ctx: MobileProjectsTran
                     error: msg.error,
                     technicalContent: resolveAgentTurnFailureTechnicalContent(msg),
                 }),
+                limitResumeRow: canRetry && msg.id === conv?.messages.at(-1)?.id ? createTranscriptLimitResumeRow(conv) : undefined,
                 agentMessage: msg,
                 autoSignInTurn: { key: msg.id, at: msg.createdAt },
             },

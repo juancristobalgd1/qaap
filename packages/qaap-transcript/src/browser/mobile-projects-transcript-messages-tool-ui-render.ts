@@ -105,6 +105,8 @@ export function createTranscriptAgentFailureDialogExtracted(ctx: MobileProjectsT
             readonly fallbackHarness?: QaapFallbackHarnessChoice;
             /** Switches the composer and immediately retries the failed turn on `agentId` in the same conversation. */
             readonly onContinueWithFallbackHarness?: (agentId: string) => void | Promise<void>;
+            /** "Continues by itself …" with its switch, for a turn ended by a usage limit. */
+            readonly limitResumeRow?: HTMLElement;
             readonly agentMessage?: Pick<QaapAgentMessageDTO, 'role' | 'content' | 'error' | 'segments' | 'traceEvents'>;
             /**
              * The failed turn this card stands for. A turn that just failed for a missing sign-in opens the harness
@@ -441,6 +443,9 @@ export function createTranscriptAgentFailureDialogExtracted(ctx: MobileProjectsT
                 recoveryActions.append(changeModelBtn);
             }
             body.append(recoveryActions);
+        }
+        if (options?.limitResumeRow && isQuotaFailure) {
+            body.append(options.limitResumeRow);
         }
 
         const technical = technicalContent?.trim();

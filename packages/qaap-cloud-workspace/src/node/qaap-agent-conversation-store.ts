@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Theia contributors and Qaap product fork.
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
+import type { QaapLimitResume } from '@theia/qaap-shared-core/lib/common/qaap-limit-resume';
 import { isQaapHandoffHiddenMirror } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
 import { QaapSelfRepairOutbox } from './qaap-self-repair-outbox';
 import { classifyQaapVisualCaptureFailure } from './qaap-self-repair-report';
@@ -848,6 +849,19 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
     }
 
     /** Replaces the conversation's task plan (roadmap H3.1) and publishes it. */
+    /** The wait for a usage limit (`QaapAgentLimitResumeService`). */
+    setLimitResume(conversationId: string, limitResume: QaapLimitResume | undefined): QaapAgentConversation | undefined {
+        const conv = this.conversations.get(conversationId);
+        if (!conv) {
+            return undefined;
+        }
+        const next: QaapAgentConversation = { ...conv, limitResume, updatedAt: Date.now() };
+        this.conversations.set(conversationId, next);
+        this.fire({ type: 'updated', conversation: toConversationSummary(next) });
+        this.flushPersist();
+        return next;
+    }
+
     setTaskPlan(conversationId: string, taskPlan: QaapTaskPlan | undefined, patch: Pick<Partial<QaapAgentConversation>, 'interactionModeId'> = {}): QaapAgentConversation | undefined {
         const conv = this.conversations.get(conversationId);
         if (!conv) {

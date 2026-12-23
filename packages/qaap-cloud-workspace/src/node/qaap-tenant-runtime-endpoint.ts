@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { QaapAgentLimitResumeService } from './qaap-agent-limit-resume-service';
 import { inject, injectable, optional } from '@theia/core/shared/inversify';
 import type { BackendApplicationContribution } from '@theia/core/lib/node';
 import type { Application, Request, Response } from '@theia/core/shared/express';
@@ -80,6 +81,9 @@ export class QaapTenantRuntimeEndpoint implements BackendApplicationContribution
     @inject(QaapAgentBackgroundJobService) @optional()
     protected readonly backgroundJobs: QaapAgentBackgroundJobService | undefined;
 
+    @inject(QaapAgentLimitResumeService) @optional()
+    protected readonly limitResumes: QaapAgentLimitResumeService | undefined;
+
     /** PR autofix loops waiting for CI keep the tenant awake (the `unattended` part of the busy answer). */
     @inject(QaapPullRequestWatchService) @optional()
     protected readonly pullRequestWatches: QaapPullRequestWatchService | undefined;
@@ -149,11 +153,13 @@ export class QaapTenantRuntimeEndpoint implements BackendApplicationContribution
     }
 
     protected busyStatus(runningTasks: number): QaapTenantBusyStatus {
+        const nextWorkAt = this.limitResumes?.nextWorkAt();
         return {
             busy: runningTasks > 0,
             runningTasks,
             draining: this.taskRunner.isDrainingForDeploy(),
             ...(this.pullRequestWatches?.hasUnattendedAutofixWork() ? { unattended: true } : {}),
+            ...(nextWorkAt !== undefined ? { nextWorkAt } : {}),
         };
     }
 

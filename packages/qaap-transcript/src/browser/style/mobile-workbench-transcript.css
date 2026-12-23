@@ -4993,6 +4993,35 @@ details.theia-mobile-turn-result-verdict[open] .theia-mobile-turn-result-verdict
   gap: 8px;
 }
 
+.qaap-transcript-limit-resume {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-top: 10px;
+  color: var(--theia-descriptionForeground);
+  font-family: var(--theia-ui-font-family, sans-serif);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.qaap-transcript-limit-resume > button {
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--theia-textLink-foreground);
+  font: inherit;
+  cursor: pointer;
+}
+
+.qaap-transcript-limit-resume > button:hover,
+.qaap-transcript-limit-resume > button:focus-visible {
+  color: var(--theia-textLink-activeForeground);
+  text-decoration: underline;
+  outline: none;
+}
+
 .theia-mobile-agent-turn-failure-switch-harness {
   align-self: flex-start;
   display: inline-flex;

@@ -182,7 +182,9 @@ export function fingerprintTranscriptMessage(message: QaapAgentMessageDTO): stri
 }
 
 export function buildConversationTranscriptFingerprint(conv: QaapAgentConversationDTO): string {
-    const parts: string[] = [fingerprintConversationHeader(conv)];
+    // Changes after the turn settled, with the messages untouched.
+    const resume = conv.limitResume ? `limit-resume:${conv.limitResume.at}:${conv.limitResume.firedAt ?? ''}` : '';
+    const parts: string[] = [`${fingerprintConversationHeader(conv)}${resume}`];
     for (const message of conv.messages) {
         appendTranscriptMessageFingerprintParts(parts, message);
     }

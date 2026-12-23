@@ -1,3 +1,4 @@
+import { createTranscriptLimitResumeRow } from './qaap-transcript-limit-resume-row';
 import type { MobileClosingNarrativeAction } from './mobile-projects-transcript-messages-artifacts-ui';
 import { resolveTurnCheckpoint } from '@theia/qaap-shared-core/lib/common/qaap-turn-diff-stats';
 import { agentMessageHasVisualVerificationMarker } from '@theia/qaap-shared-core/lib/common/qaap-visual-verification';
@@ -224,6 +225,7 @@ export function createTranscriptAgentSegmentsRowExtracted(ctx: MobileProjectsTra
                     onContinueWithFallbackHarness: canRetry && ctx.host.continueOpenFailedConversationWithHarness
                         ? (nextAgentId: string) => ctx.host.continueOpenFailedConversationWithHarness?.(nextAgentId)
                         : undefined,
+                    limitResumeRow: canRetry && (!options?.message || options.message.id === conv?.messages.at(-1)?.id) ? createTranscriptLimitResumeRow(conv) : undefined,
                     agentId,
                     agentMessage: failureMessage,
                 },

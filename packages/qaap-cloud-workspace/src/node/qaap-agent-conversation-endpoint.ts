@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { isQaapPlanCommand } from '@theia/qaap-shared-core/lib/common/qaap-plan-command';
+import { QaapAgentLimitResumeService } from './qaap-agent-limit-resume-service';
 import { COMPOSER_GIT_ACTION_ERROR_MAX_CHARS, type ComposerGitActionDisplayMetadata } from '@theia/qaap-shared-core/lib/common/qaap-composer-git-action-display';
 import { QaapTaskPullRequestService } from './qaap-task-pull-request-service';
 import { QaapPullRequestWatchError, QaapPullRequestWatchService } from './qaap-pull-request-watch-service';
@@ -122,6 +123,9 @@ const CONVERSATION_PAGE_MAX_LIMIT = 500;
 /** HTTP surface for the persistent agent-conversation store. */
 @injectable()
 export class QaapAgentConversationEndpoint implements BackendApplicationContribution {
+
+    @inject(QaapAgentLimitResumeService) @optional()
+    protected readonly limitResumes: QaapAgentLimitResumeService | undefined;
 
     @inject(QaapAgentConversationStore)
     protected readonly store: QaapAgentConversationStore;
@@ -577,6 +581,21 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 return;
             }
             this.handleGoalLoop(res, req.params.id, runner => runner.cancel(req.params.id));
+        });
+        app.post(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/limit-resume`, (req, res) => {
+            if (!this.getConversationIfOwned(req, res, req.params.id)) {
+                return;
+            }
+            const enabled = (req.body as { enabled?: unknown } | undefined)?.enabled;
+            if (typeof enabled !== 'boolean' || !this.limitResumes) {
+                res.status(400).json({ error: '"enabled" must be a boolean.' });
+                return;
+            }
+            try {
+                res.json(this.limitResumes.setByPerson(req.params.id, enabled));
+            } catch {
+                res.status(409).json({ error: nls.localize('qaap/agentConversation/noLimitToWaitFor', 'This task is not waiting for a usage limit.') });
+            }
         });
         app.post(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/retry`, (req, res) => {
             void (async () => {
@@ -2325,6 +2344,7 @@ function buildConversationEtag(
         conv.discardCheckpointId ?? '',
         // Arrives after the turn settled with nothing else changing: without it a 304 keeps the document without it.
         conv.promptSuggestion?.taskId ?? '',
+        conv.limitResume ? `${conv.limitResume.at}:${conv.limitResume.firedAt ?? ''}` : '',
         // Transient (memory only, never in updatedAt): a parked secret request must not come back as a 304 without its flag.
         conv.secretRequestPending === true ? 'secret-pending' : '',
         conv.turnPhase?.status ?? '',
