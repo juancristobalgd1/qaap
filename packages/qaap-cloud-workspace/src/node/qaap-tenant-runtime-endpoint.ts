@@ -27,6 +27,7 @@ import {
 import { QaapAgentTaskRunner } from './qaap-agent-task-runner';
 import { QaapAgentBackgroundJobService } from './qaap-agent-background-job-service';
 import { QaapPullRequestWatchService } from './qaap-pull-request-watch-service';
+import { QaapBillingStore } from './qaap-billing-store';
 import { QaapDockerOrchestrator } from './qaap-docker-orchestrator';
 import { QAAP_TENANT_BUSY_PROBE_HEADER, QaapTenantBusyProbe, type QaapTenantBusyStatus } from './qaap-tenant-busy-probe';
 import { QaapTenantActivityTracker } from './qaap-tenant-activity-tracker';
@@ -77,6 +78,9 @@ export class QaapTenantRuntimeEndpoint implements BackendApplicationContribution
 
     @inject(QaapAgentTaskRunner)
     protected readonly taskRunner: QaapAgentTaskRunner;
+
+    @inject(QaapBillingStore) @optional()
+    protected readonly billing: QaapBillingStore | undefined;
 
     @inject(QaapAgentBackgroundJobService) @optional()
     protected readonly backgroundJobs: QaapAgentBackgroundJobService | undefined;
@@ -301,6 +305,10 @@ export class QaapTenantRuntimeEndpoint implements BackendApplicationContribution
         }
         if (!this.docker.isEnabled()) {
             res.status(409).json({ error: 'Tenant container isolation is not enabled.' });
+            return;
+        }
+        if (this.billing && !await this.billing.hasCloudAccess(ownerLogin)) {
+            res.status(402).json({ error: 'plan_required' });
             return;
         }
         const root = this.docker.tenantRootForLogin(ownerLogin);

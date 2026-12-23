@@ -28,6 +28,7 @@ import { QAAP_FEEDBACK_API_PATH } from '@theia/qaap-shared-core/lib/common/qaap-
 import { QAAP_TENANT_EGRESS_HOSTS_PATH } from '@theia/qaap-shared-core/lib/common/qaap-tenant-egress-client';
 import { QaapBillingStore } from './qaap-billing-store';
 import { QaapCloudPlanPage } from './qaap-cloud-plan-page';
+import { fetchWhopMembership } from './qaap-whop-billing';
 import { QAAP_BILLING_API_PATH, QAAP_PUSH_NOTIFY_PATH, QAAP_PUSH_SUBSCRIBE_PATH, QAAP_PUSH_VAPID_PATH, QAAP_TENANT_RUNTIME_API_PATH, QAAP_TENANT_UPDATE_API_PATH, type QaapTenantActivityReason } from '../common/qaap-cloud-api-types';
 import { parseQaapPreviewHostLabel, resolveQaapPreviewBaseDomain } from '@theia/qaap-shared-core/lib/node/qaap-preview-host';
 import { QAAP_PREVIEW_ROUTE_HEADER, parseQaapPreviewRoutes, type QaapPreviewRoute } from '@theia/qaap-shared-core/lib/common/qaap-preview-route';
@@ -264,7 +265,10 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
         }
         const account = await this.billing.getOrCreateAccount(userLogin);
         const nonce = crypto.randomBytes(16).toString('base64');
-        const html = this.planPage.render({ login: userLogin, ended: account.provider === 'whop' }, nonce);
+        const overdue = account.planId !== 'free' && account.subscriptionId
+            // Whop may not answer: the page is still worth showing.
+            ? { planId: account.planId, manageUrl: (await fetchWhopMembership(account.subscriptionId).catch(() => undefined))?.manageUrl } : undefined;
+        const html = this.planPage.render({ login: userLogin, ended: account.provider === 'whop', overdue }, nonce);
         response.writeHead(402, {
             'Content-Type': 'text/html; charset=utf-8',
             'Content-Length': Buffer.byteLength(html),

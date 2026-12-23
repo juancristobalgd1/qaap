@@ -5,7 +5,7 @@
 
 import { expect } from 'chai';
 import { QaapDockerOrchestrator } from './qaap-docker-orchestrator';
-import type { QaapTenantResourceSizing } from './qaap-tenant-resource-sizing';
+import { QaapTenantResourceSizing } from './qaap-tenant-resource-sizing';
 
 const GIB = 1024 ** 3;
 const ENV_KEYS = [
@@ -44,6 +44,27 @@ describe('QaapDockerOrchestrator tenant sizing', () => {
         });
         return orchestrator;
     }
+
+    it('starts no backend for an account without a cloud plan, whoever asks', async () => {
+        const saved = process.env.QAAP_BACKEND_PER_TENANT;
+        process.env.QAAP_BACKEND_PER_TENANT = '1';
+        try {
+            const sizing = new QaapTenantResourceSizing();
+            Object.assign(sizing, { billing: { hasCloudAccess: async (login: string) => login === 'paid' } });
+            const orchestrator = new QaapDockerOrchestrator();
+            const started: string[] = [];
+            Object.assign(orchestrator, { tenantResourceSizing: sizing, createOrValidateTenantBackend: async (tenant: string) => { started.push(tenant); return { containerId: 'c' }; } });
+            const outcome = (login: string): Promise<string> => orchestrator.ensureTenantBackend(login, '/r').then(() => 'started', error => error.code);
+            expect([await outcome('unpaid'), await outcome('paid')]).to.deep.equal(['plan_required', 'started']);
+            expect(started).to.deep.equal(['paid']);
+        } finally {
+            if (saved === undefined) {
+                delete process.env.QAAP_BACKEND_PER_TENANT;
+            } else {
+                process.env.QAAP_BACKEND_PER_TENANT = saved;
+            }
+        }
+    });
 
     it('uses the operator default (3 GiB, 2 CPUs) plus the platform reserve when no plan is known', () => {
         const orchestrator = orchestratorWithPlan(undefined);

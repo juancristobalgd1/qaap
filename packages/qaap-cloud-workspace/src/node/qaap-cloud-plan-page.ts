@@ -13,6 +13,8 @@ export interface QaapCloudPlanPageView {
     readonly login: string;
     /** They had a plan and it ended, or its payment kept failing: their projects are still here. */
     readonly ended: boolean;
+    /** The renewal kept failing: the subscription is still there and only its payment has to be fixed. */
+    readonly overdue?: { readonly planId: string; readonly manageUrl?: string };
 }
 
 /**
@@ -60,7 +62,7 @@ p { margin: 0; }
 .price small { font-size: 14px; font-weight: 400; }
 ul { margin: 0 0 auto; padding: 0; list-style: none; display: grid; gap: 6px; }
 button, .button { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 8px 16px; border-radius: 8px; font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; border: 1px solid color-mix(in srgb, CanvasText 22%, transparent); background: transparent; color: CanvasText; }
-.plan button { background: CanvasText; color: Canvas; border-color: CanvasText; }
+.plan button, .plan .primary { background: CanvasText; color: Canvas; border-color: CanvasText; }
 button:disabled { opacity: 0.6; cursor: default; }
 :focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
 .desktop { flex-flow: row wrap; align-items: center; justify-content: space-between; }
@@ -73,12 +75,13 @@ footer button { border: 0; padding-inline: 0; font-weight: 400; text-decoration:
 </head>
 <body>
 <main>
-<h1>${e(view.ended ? L('endedTitle', 'Your plan has ended') : L('heading', 'Choose a plan to use Qaaq in the cloud'))}</h1>
-<p class="lead muted">${e(view.ended
-            ? L('endedLead', 'Your projects are still here. Choose a plan to open them again.')
+<h1>${e(view.overdue ? L('overdueTitle', 'Your payment did not go through') : view.ended ? L('endedTitle', 'Your plan has ended') : L('heading', 'Choose a plan to use Qaaq in the cloud'))}</h1>
+<p class="lead muted">${e(view.overdue
+            ? L('overdueLead', 'Update your card to open your projects again. They are still here.')
+            : view.ended ? L('endedLead', 'Your projects are still here. Choose a plan to open them again.')
             : L('lead', 'Agents work on your projects from the web and your phone, also with your computer off. Bring your own AI subscription.'))}</p>
 <div class="plans">
-${QAAP_BILLING_PLANS.filter(plan => isQaapPaidPlanId(plan.id)).map(plan => this.renderPlan(plan)).join('\n')}
+${QAAP_BILLING_PLANS.filter(plan => isQaapPaidPlanId(plan.id)).map(plan => this.renderPlan(plan, view.overdue)).join('\n')}
 </div>
 <section class="desktop">
 <div><h2>${e(L('desktopTitle', 'Desktop app: free'))}</h2><p class="muted">${e(L('desktopLead', 'Works on your own computer, without the cloud, the web app or the phone.'))}</p></div>
@@ -129,7 +132,7 @@ ${QAAP_BILLING_PLANS.filter(plan => isQaapPaidPlanId(plan.id)).map(plan => this.
 `;
     }
 
-    protected renderPlan(plan: QaapBillingPlan): string {
+    protected renderPlan(plan: QaapBillingPlan, overdue: QaapCloudPlanPageView['overdue']): string {
         const e = (value: string): string => this.escape(value);
         const name = plan.id === 'pro' ? L('planPro', 'Pro') : L('planStarter', 'Starter');
         const memory = plan.memoryOptionsGb.join(L('or', ' or '));
@@ -138,10 +141,16 @@ ${QAAP_BILLING_PLANS.filter(plan => isQaapPaidPlanId(plan.id)).map(plan => this.
             L('rowStorage', '{0} GB for your projects', plan.storageGb),
             L('rowAgents', '{0} agents at once', plan.maxConcurrentAgents),
         ];
+        // Buying the plan they already have is refused: its own payment is what needs fixing.
+        const action = overdue?.planId === plan.id
+            ? overdue.manageUrl
+                ? `<a class="button primary" href="${e(overdue.manageUrl)}">${e(L('updateCard', 'Update your card'))}</a>`
+                : `<p class="muted">${e(L('updateCardLater', 'Open the link in the email Whop sent you to update your card.'))}</p>`
+            : `<button type="button" data-plan="${plan.id}">${e(L('subscribe', 'Subscribe to {0}', name))}</button>`;
         return `<section class="plan"><h2>${e(name)}</h2>
 <p class="price">$${plan.priceUsdMonthly} <small class="muted">${e(L('perMonth', '/ month + tax'))}</small></p>
 <ul>${rows.map(row => `<li>${e(row)}</li>`).join('')}</ul>
-<button type="button" data-plan="${plan.id}">${e(L('subscribe', 'Subscribe to {0}', name))}</button></section>`;
+${action}</section>`;
     }
 
     protected escape(value: string): string {

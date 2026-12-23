@@ -4,10 +4,21 @@
 // *****************************************************************************
 
 import { inject, injectable, optional } from '@theia/core/shared/inversify';
+import { nls } from '@theia/core/lib/common/nls';
 import { getQaapBillingPlan } from '../common/qaap-billing-plans';
 import { tenantPlanSizing, type QaapTenantPlanSizing } from '../common/qaap-tenant-resource-plan';
 import { QaapBillingStore } from './qaap-billing-store';
 import { QaapProjectResourcesStore } from './qaap-project-resources-store';
+
+/** A backend was about to start on our servers for an account without a cloud plan. */
+export class QaapCloudPlanRequiredError extends Error {
+    readonly code = 'plan_required' as const;
+
+    constructor() {
+        super(nls.localize('theia/qaap/cloudPlan/required', 'Qaaq in the cloud needs a plan.'));
+        this.name = 'QaapCloudPlanRequiredError';
+    }
+}
 
 /**
  * Plan-derived container sizing per owner (memory = largest per-project choice clamped to the plan,
@@ -19,6 +30,13 @@ export class QaapTenantResourceSizing {
 
     @inject(QaapBillingStore) @optional()
     protected readonly billing: QaapBillingStore | undefined;
+
+    /** Last check before a backend starts, whoever asked: the routes in front of it answer more kindly. */
+    async requireCloudPlan(ownerLogin: string): Promise<void> {
+        if (this.billing && !await this.billing.hasCloudAccess(ownerLogin)) {
+            throw new QaapCloudPlanRequiredError();
+        }
+    }
 
     @inject(QaapProjectResourcesStore) @optional()
     protected readonly projects: QaapProjectResourcesStore | undefined;

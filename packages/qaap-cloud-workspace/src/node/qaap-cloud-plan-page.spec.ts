@@ -49,6 +49,12 @@ describe('QaapCloudPlanPage', () => {
         expect(page.contentSecurityPolicy('n')).to.contain("default-src 'none'").and.contain("script-src 'nonce-n'").and.contain("frame-ancestors 'none'");
     });
 
+    it('sends an overdue account to fix its payment instead of buying the same plan again', () => {
+        const html = page.render({ login: 'alice', ended: true, overdue: { planId: 'starter', manageUrl: 'https://whop.com/billing/manage/x?a=1&b=2' } }, 'n');
+        expect(html).to.contain('Your payment did not go through').and.contain('href="https://whop.com/billing/manage/x?a=1&#38;b=2"').and.contain('data-plan="pro"').and.not.contain('data-plan="starter"');
+        expect(page.render({ login: 'alice', ended: true, overdue: { planId: 'starter' } }, 'n')).to.contain('email Whop sent you');
+    });
+
     it('goes to the checkout of the chosen plan, and says so when it cannot', async () => {
         const good = run('', () => ({ ok: true, body: { url: 'https://whop.com/checkout/x' } }));
         await good.click('pro');
