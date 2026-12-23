@@ -26,6 +26,7 @@ export const TRANSCRIPT_LIVE_STATUS_LOGO_CLASS = 'qaap-transcript-live-status-lo
  * live-status mounts inside the scroller as its last child.
  */
 export const TRANSCRIPT_STREAM_FOOTER_HOST_CLASS = 'theia-mobile-agent-transcript-stream-footer';
+const TRANSCRIPT_LIVE_STATUS_UPGRADE_CLASS = 'qaap-transcript-live-status-upgrade';
 
 export interface TranscriptLiveStatusSnapshot {
     readonly elapsedMs: number;
@@ -41,6 +42,10 @@ export interface TranscriptLiveStatusSnapshot {
     readonly activityKind?: string;
     readonly stalled?: boolean;
     readonly timedOut?: boolean;
+    /** The agent has not started: why, instead of what the model is doing. */
+    readonly waitingNote?: string;
+    /** Offers a larger plan, where one would end the wait. */
+    readonly onUpgrade?: () => void;
 }
 
 /**
@@ -195,6 +200,10 @@ export const TRANSCRIPT_LIVE_STATUS_SLOW_FIRST_REPLY_MS = 60_000;
 
 export function formatTranscriptLiveStatusMeta(snapshot: TranscriptLiveStatusSnapshot): string {
     const parts: string[] = [formatTranscriptStreamElapsed(snapshot.elapsedMs)];
+    if (snapshot.waitingNote) {
+        parts.push(snapshot.waitingNote);
+        return parts.join(' · ');
+    }
     const rawTokens = Math.max(0, snapshot.tokenCount !== undefined
         ? snapshot.tokenCount
         : Math.round(snapshot.streamChars / 4));
@@ -247,6 +256,28 @@ export function syncTranscriptLiveStatusElement(
         syncShimmerTextElement(activity, nextActivity);
     }
     element.classList.toggle('theia-mod-stalled', !!snapshot.stalled || !!snapshot.timedOut);
+    syncTranscriptLiveStatusUpgrade(element, snapshot.onUpgrade);
+}
+
+/** "Upgrade" next to a wait that a larger plan would end. */
+function syncTranscriptLiveStatusUpgrade(element: HTMLElement, onUpgrade: (() => void) | undefined): void {
+    const existing = element.querySelector<HTMLButtonElement>(`.${TRANSCRIPT_LIVE_STATUS_UPGRADE_CLASS}`);
+    if (!onUpgrade) {
+        existing?.remove();
+        return;
+    }
+    if (existing) {
+        return;
+    }
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = TRANSCRIPT_LIVE_STATUS_UPGRADE_CLASS;
+    button.textContent = nls.localize('qaap/transcript/liveStatusUpgrade', 'Upgrade');
+    button.addEventListener('click', event => {
+        event.stopPropagation();
+        onUpgrade();
+    });
+    element.append(button);
 }
 
 export function removeTranscriptLiveStatusElement(

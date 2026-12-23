@@ -146,10 +146,9 @@ export function onTaskChangedExtracted(ctx: QaapAgentConversationStoreContext, e
                 return;
             }
             const task = event.task;
-            if (task.state === 'running') {
-                if (event.type === 'updated') {
-                    applyTaskTurnPhase(ctx, ref.conversationId, task);
-                }
+            if (task.state === 'running' || task.state === 'queued') {
+                // `created` again when a queued task starts: the wait is over.
+                applyTaskTurnPhase(ctx, ref.conversationId, task);
                 return; // otherwise only react when the turn settles
             }
             ctx.taskToConversation.delete(task.id);
@@ -183,13 +182,13 @@ export function onTaskChangedExtracted(ctx: QaapAgentConversationStoreContext, e
             return;
         }
         const task = event.task;
-        if (!task.parentId || task.state === 'running') {
+        if (!task.parentId || task.state === 'running' || task.state === 'queued') {
             return;
         }
         void ctx.deliverSubtaskMailbox(task);
 }
 
-/** Map the runner's live verification phase onto the conversation (`turnPhase`) and announce it. */
+/** Map the runner's wait for a slot, or its live verification phase, onto the conversation (`turnPhase`) and announce it. */
 function applyTaskTurnPhase(ctx: QaapAgentConversationStoreContext, conversationId: string, task: QaapAgentTask): void {
     const conv = ctx.conversations.get(conversationId);
     if (!conv) {
@@ -212,8 +211,14 @@ function clearConversationTurnPhase(ctx: QaapAgentConversationStoreContext, conv
     }
 }
 
-/** Conversation-level live phase for a running task, or `undefined` when it is not verifying. */
-export function resolveConversationTurnPhase(task: Pick<QaapAgentTask, 'state' | 'verificationPhase'>): QaapAgentConversationTurnPhase | undefined {
+/** Conversation-level live phase of a task: waiting for a slot, verifying, or `undefined`. */
+export function resolveConversationTurnPhase(task: Pick<QaapAgentTask, 'state' | 'verificationPhase'> & Partial<Pick<QaapAgentTask, 'waitingFor' | 'createdAt'>>): QaapAgentConversationTurnPhase | undefined {
+    if (task.state === 'queued') {
+        return task.waitingFor && {
+            kind: 'waiting', status: 'queued', attempt: 0, maxAttempts: 0, startedAt: task.createdAt ?? 0,
+            waitingFor: task.waitingFor.reason, ...(task.waitingFor.limit !== undefined ? { limit: task.waitingFor.limit } : {}),
+        };
+    }
     const phase = task.verificationPhase;
     if (task.state !== 'running' || !phase) {
         return undefined;

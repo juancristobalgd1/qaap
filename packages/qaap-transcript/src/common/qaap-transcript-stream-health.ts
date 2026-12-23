@@ -86,8 +86,8 @@ export interface TranscriptStreamHealthInput {
     readonly segments: readonly TranscriptSemanticProgressSegment[];
     readonly now?: number;
     /**
-     * The backend reported automatic post-turn verification (repo checks / fix turns) in progress.
-     * Those phases legitimately run for minutes without agent output, so the stall / timeout
+     * The backend reported a turn phase in progress: waiting for a free slot, or automatic post-turn
+     * verification (repo checks / fix turns). Those phases legitimately run for minutes without agent output, so the stall / timeout
      * watchdog stays quiet while this is set.
      */
     readonly verifying?: boolean;

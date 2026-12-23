@@ -176,4 +176,19 @@ describe('qaap-transcript-live-status', () => {
         expect(activity?.querySelectorAll('.qaap-agent-setup-letter').length).to.be.greaterThan(0);
         expect(el.classList.contains('theia-mod-stalled')).to.equal(true);
     });
+
+    it('says why a turn waits instead of blaming the model, and offers a larger plan only when it would help', () => {
+        const el = createTranscriptLiveStatusElement();
+        let upgrades = 0;
+        const snapshot = { elapsedMs: 90_000, streamChars: 0, activityTitle: 'Waiting for your other task to finish', waitingNote: 'your plan runs 1 agent at a time' };
+        const upgrade = (): HTMLButtonElement | null => el.querySelector('.qaap-transcript-live-status-upgrade');
+        syncTranscriptLiveStatusElement(el, { ...snapshot, onUpgrade: () => { upgrades++; } });
+        syncTranscriptLiveStatusElement(el, { ...snapshot, onUpgrade: () => { upgrades++; } });
+        expect(el.querySelector('.qaap-transcript-live-status-meta')?.textContent).to.equal('1m 30s · your plan runs 1 agent at a time');
+        expect(el.querySelectorAll('button')).to.have.length(1);
+        upgrade()!.click();
+        expect(upgrades).to.equal(1);
+        syncTranscriptLiveStatusElement(el, { ...snapshot, waitingNote: undefined });
+        expect(upgrade()).to.equal(null);
+    });
 });

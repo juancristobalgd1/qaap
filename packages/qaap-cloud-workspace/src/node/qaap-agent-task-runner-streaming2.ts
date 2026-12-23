@@ -23,6 +23,7 @@ import {
     isQaapAgentTaskFinished,
     type QaapCreateAgentTaskQaiqModel,
     type QaapAgentTask,
+    type QaapAgentTaskWait,
     type QaapCreateAgentTaskRequest,
 } from '../common/qaap-agent-task';
 import { isQaapWorkspaceContainerPath, QAAP_CONTAINER_CWD_ERROR } from '@theia/qaap-adapters/lib/common/qaap-workspace-container-path';
@@ -247,6 +248,7 @@ export function createExtracted(ctx: QaapAgentTaskRunnerContext, request: QaapCr
             createdAt,
             ...(atCapacity ? {} : { startedAt: createdAt }),
             ...(nextQueuePosition !== undefined ? { queuePosition: nextQueuePosition } : {}),
+            ...(atCapacity ? { waitingFor: resolveTaskWait(ctx, ownerLogin, cwd, sharedWorkingTreeQueued) } : {}),
             parentId,
             autoApprove,
             ...(request.readOnlyWorkspace || planMode ? { readOnlyWorkspace: true } : {}),
@@ -284,12 +286,39 @@ export function createExtracted(ctx: QaapAgentTaskRunnerContext, request: QaapCr
         }
         if (atCapacity) {
             ctx.queuedCreateRequests.set(id, request);
+            announceQueuedTask(ctx, id);
         } else {
             void ctx.spawnProcessWhenReady(task, request);
         }
         void ctx.persist();
         ctx.onDidChangeTaskEmitter.fire({ type: 'created', task });
         return task;
+}
+
+/** The caller links the task to its conversation after `create` returns; a wait shorter than this is not worth showing. */
+const QUEUED_ANNOUNCE_DELAYS_MS: readonly number[] = [400, 3000];
+
+function announceQueuedTask(ctx: QaapAgentTaskRunnerContext, id: string): void {
+        for (const delay of QUEUED_ANNOUNCE_DELAYS_MS) {
+            setTimeout(() => {
+                const task = ctx.tasks.get(id);
+                if (task?.state === 'queued') {
+                    ctx.onDidChangeTaskEmitter.fire({ type: 'updated', task });
+                }
+            }, delay).unref?.();
+        }
+}
+
+/** The project first: with its files busy, a larger plan would not start the task any sooner. */
+function resolveTaskWait(ctx: QaapAgentTaskRunnerContext, ownerLogin: string | undefined, cwd: string, workingTreeBusy: boolean): QaapAgentTaskWait {
+        if (workingTreeBusy || ctx.repoAtConcurrencyCap(cwd)) {
+            return { reason: 'project' };
+        }
+        if (ctx.ownerAtConcurrencyCap(ownerLogin)) {
+            const limit = ctx.billingStore?.maxConcurrentAgentsForOwner?.(ownerLogin) ?? ctx.maxConcurrentAgentsPerUser();
+            return { reason: 'plan', limit };
+        }
+        return { reason: 'server' };
 }
 
 /**

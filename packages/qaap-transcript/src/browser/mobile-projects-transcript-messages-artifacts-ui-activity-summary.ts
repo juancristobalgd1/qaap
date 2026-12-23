@@ -197,14 +197,14 @@ export function createTranscriptStreamingActivityRowExtracted(ctx: MobileProject
         row.setAttribute('aria-live', 'polite');
         row.setAttribute('aria-busy', 'true');
         const state = ctx.resolveTranscriptStreamingActivity(conv, { stalled, timedOut });
-        const durationLabel = stalled || timedOut ? state.title : ctx.resolveTranscriptStreamDurationLabel(conv);
+        const durationLabel = stalled || timedOut || conv.turnPhase?.kind === 'waiting' ? state.title : ctx.resolveTranscriptStreamDurationLabel(conv);
 
         // CloudCode-style setup animation: whimsical phrases + ThinkingOrb
         // + per-letter shimmer while the agent is in its initial setup or thinking
         // phase (no tool calls or answer text yet). Once the agent starts producing
         // output, fall back to the stream line with the real status.
         const phase = resolveTranscriptTraceDisplayPhase(segments, !stalled && !timedOut);
-        const useSetupAnimation = (awaitingFirstAgentOutput || phase === 'thinking') && !stalled && !timedOut;
+        const useSetupAnimation = conv.turnPhase?.kind !== 'waiting' && (awaitingFirstAgentOutput || phase === 'thinking') && !stalled && !timedOut;
         if (useSetupAnimation) {
             const setupEl = createAgentSetupElement(durationLabel, {
                 createIndicator: () => createThinkingOrbIndicator({
@@ -328,7 +328,7 @@ export function resolveTranscriptStreamingActivityExtracted(ctx: MobileProjectsT
             turnStartedAtMs: resolveTranscriptTurnStartMs(conv.messages),
             lastTransportEventAtMs: ctx.host.transcriptLastTransportEventAt,
             segments,
-            verifying: conv.turnPhase?.kind === 'verifying',
+            verifying: !!conv.turnPhase,
             awaitingUserDecision: isTurnUserDecisionPending(),
             postPending: isTranscriptSendPostPending(conv.id),
         }).slowFirstOutput;
