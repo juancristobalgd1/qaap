@@ -150,7 +150,7 @@ jobs:
               echo "Docs/ops-only PR: skipping workspace lint."
               exit 0
             fi
-            if [[ -n "${changed}" ]] && ! grep -qvE '^(packages|dev-packages|examples)/' <<< "${changed}"; then
+            if [[ -n "${changed}" ]] && ! grep -qvE '^((packages|dev-packages|examples|doc|docs|logo)/|.*\.md$)' <<< "${changed}"; then
               echo "Affected-only lint (changed: $(cut -d/ -f1-2 <<< "${changed}" | sort -u | tr '\n' ' '))"
               NX_DAEMON=false npx lerna run lint --since HEAD^1 --include-dependents --stream --concurrency 2
               exit 0
@@ -309,8 +309,15 @@ jobs:
           QAAP_RUN_QUARANTINED: ${{ (github.event_name == 'schedule' && '1') || vars.QAAP_RUN_QUARANTINED || '' }}
         run: |
           npm run rebuild:browser
+          # One package (qaap-cloud-workspace) is half of the suite, so on Linux (4 cores) another one runs next to it.
+          # `--no-sort`: the tests use the compiled output of the Build step, so the dependency order would only make them
+          # wait. Windows and macOS keep one at a time: they are slower and their timing-bound specs fail under load.
+          parallel=(--concurrency=1)
+          if [[ "${RUNNER_OS}" == "Linux" ]]; then
+            parallel=(--concurrency=2 --no-sort)
+          fi
           # PRs test only the packages they change plus their dependents, when every changed file is under
-          # packages/ (a change to configs/, scripts/, root manifests or anything else runs everything).
+          # packages/ or is documentation (a change to configs/, scripts/, root manifests or anything else runs everything).
           # master pushes and manual runs always run the whole suite, so nothing escapes past the merge.
           if [[ "${EVENT_NAME}" == "pull_request" ]] && git rev-parse -q --verify HEAD^1 >/dev/null; then
             changed="$(git diff --name-only HEAD^1 HEAD)"
@@ -318,7 +325,7 @@ jobs:
               echo "Docs/ops-only PR: skipping headless package tests."
               exit 0
             fi
-            if [[ -n "${changed}" ]] && ! grep -qv '^packages/' <<< "${changed}"; then
+            if [[ -n "${changed}" ]] && ! grep -qvE '^(packages/|doc/|docs/|logo/|.*\.md$)' <<< "${changed}"; then
               echo "Affected-only tests (changed: $(cut -d/ -f2 <<< "${changed}" | sort -u | tr '\n' ' '))"
               # Package list computed apart: lerna's --include-dependents ignores --scope and would add
               # the example apps, whose `test` is the browser api-test suite (Test (browser) runs it).
@@ -328,13 +335,14 @@ jobs:
                   exit 0
                 fi
                 # shellcheck disable=SC2086 # one --scope=<name> word per package
-                npx lerna run test --stream --concurrency=1 --no-bail ${scopes}
+                npx lerna run test --stream "${parallel[@]}" --no-bail ${scopes}
                 exit 0
               fi
               echo "::warning::Could not compute the affected packages; running the whole suite."
             fi
           fi
-          npm run test:theia
+          # `npm run test:theia`, with the concurrency of this runner.
+          npx lerna run --scope '@theia/!(example-)*' test --stream "${parallel[@]}" --no-bail
 
       - name: Test (browser)
         if: needs.gate.outputs.redundant != 'true'
