@@ -23,6 +23,10 @@ function clearBillingReturnQuery(): void {
         url.searchParams.delete('qaapBilling');
         url.searchParams.delete('plan');
         url.searchParams.delete('checkout');
+        // Added by Whop to the return address.
+        for (const name of ['receipt_id', 'payment_id', 'checkout_status', 'status', 'state_id']) {
+            url.searchParams.delete(name);
+        }
         const next = `${url.pathname}${url.search}${url.hash}`;
         window.history.replaceState({}, '', next);
     } catch {

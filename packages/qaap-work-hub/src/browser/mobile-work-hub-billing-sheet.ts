@@ -215,11 +215,15 @@ export class MobileWorkHubBillingSheet {
         headline.className = 'theia-mobile-work-hub-billing-headline';
         const sub = document.createElement('p');
         sub.className = 'theia-mobile-work-hub-billing-subhead';
-        if (afterCheckout) {
+        if (afterCheckout && currentPlanId === 'free') {
+            // Back from the checkout, but the purchase has not reached this server yet.
+            headline.textContent = nls.localize('qaap/billing/headlinePending', 'Confirming your payment');
+            sub.textContent = nls.localize('qaap/billing/subheadPending', 'This can take a minute. Open Billing again to see your new plan.');
+        } else if (afterCheckout) {
             headline.textContent = nls.localize('qaap/billing/headlineAfterCheckout', 'You are on {0}', currentName);
             sub.textContent = nls.localize(
                 'qaap/billing/subheadAfterCheckout',
-                'Payment confirmed. This is your current plan. Allowances reset each billing period.',
+                'Payment confirmed. This is your current plan.',
             );
         } else {
             headline.textContent = nls.localize('qaap/billing/headline', 'Pick a plan that matches how you ship');
@@ -474,7 +478,7 @@ export class MobileWorkHubBillingSheet {
             button.textContent = nls.localize('qaap/billing/ctaCurrent', 'Your current plan');
             hint.textContent = nls.localize(
                 'qaap/billing/ctaCurrentHint',
-                'Included allowances reset each billing period.',
+                'This is what your workspace has now.',
             );
             wrap.append(button, hint);
             return wrap;
@@ -504,7 +508,7 @@ export class MobileWorkHubBillingSheet {
         if (checkoutEnabled) {
             hint.textContent = nls.localize(
                 'qaap/billing/ctaCheckoutHint',
-                'Secure monthly checkout powered by Whop. Cancel anytime from Billing.',
+                'Secure monthly checkout powered by Whop, plus any tax due in your country. Cancel anytime from Billing.',
             );
         } else if (devEnabled) {
             hint.textContent = nls.localize(

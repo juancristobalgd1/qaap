@@ -148,6 +148,19 @@ describe('MobileWorkHubBillingSheet plans', () => {
         expect([cta(onPro).disabled, cta(onPro).textContent]).to.deep.equal([true, 'No payment needed']);
     });
 
+    it('does not call a payment confirmed while the account is still on Free', async () => {
+        const headline = async (planId: 'free' | 'pro'): Promise<string | null> => {
+            stubBilling(billingSnapshot(planId));
+            sheet = new MobileWorkHubBillingSheet();
+            await sheet.show({ afterCheckout: true });
+            const text = sheet.node.querySelector('.theia-mobile-work-hub-billing-headline')!.textContent;
+            sheet.dispose();
+            return text;
+        };
+        expect(await headline('free')).to.equal('Confirming your payment');
+        expect(await headline('pro')).to.equal('You are on Pro');
+    });
+
     it('marks the active plan as current and disables its button', async () => {
         const node = await open(billingSnapshot('pro'));
         const pro = node.querySelector<HTMLElement>('.theia-mobile-work-hub-billing-plan-slide[data-plan-id="pro"]');
