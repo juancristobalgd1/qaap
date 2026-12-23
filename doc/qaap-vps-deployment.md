@@ -584,6 +584,11 @@ install -m 600 scripts/qaap-vps-backup.env.example /opt/qaap/.env.backup   # set
 scripts/qaap-vps-offsite-backup.sh backup && scripts/qaap-vps-offsite-backup.sh drill
 ```
 
+Operators get a notice in the feedback inbox and a push when the last copy is older than 36 hours or a drill did not pass.
+
+A provider's free plan may cap daily downloads (Backblaze B2 does): a drill downloads the whole copy, and so does a real
+recovery, so raise that cap.
+
 **Keep a copy of the password outside the server.** Without it the copies cannot be read, and the server is what they
 are for. Turn on the provider's own snapshots too: this host can delete its copies, so an intruder here could as well.
 

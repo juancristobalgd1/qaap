@@ -133,6 +133,7 @@ import { QaapHealthCheckContribution } from '@theia/qaap-shared-core/lib/node/qa
 import { QaapDevPreviewForwardedPorts } from '@theia/qaap-shared-core/lib/node/qaap-dev-preview-forwarded-ports';
 import { QaapWorktreeGcContribution } from './qaap-worktree-gc';
 import { QaapTaskSandboxService } from './qaap-task-sandbox';
+import { QaapOffsiteBackupMonitor } from './qaap-offsite-backup-monitor';
 import { QaapServerDiskMonitor } from './qaap-server-disk-monitor';
 import { QaapTaskSandboxBroker } from './qaap-task-sandbox-broker';
 import { QaapTaskSandboxBrokerClient } from './qaap-task-sandbox-broker-client';
@@ -318,6 +319,8 @@ export default new ContainerModule((bind, _unbind, isBound, rebind, _unbindAsync
     bind(BackendApplicationContribution).toService(QaapTenantContainerReaper);
     bind(QaapServerDiskMonitor).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapServerDiskMonitor);
+    bind(QaapOffsiteBackupMonitor).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapOffsiteBackupMonitor);
     bind(QaapTenantRuntimeEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapTenantRuntimeEndpoint);
     bind(QaapTenantUpdateEndpoint).toSelf().inSingletonScope();

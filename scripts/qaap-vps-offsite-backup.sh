@@ -82,6 +82,21 @@ resolve_state_roots() {
     printf '%s\n' "${STATE_ROOTS[@]}" > "$ROOTS_FILE"
 }
 
+# The host side of the app's ~/.qaap: second in the list above.
+status_directory() { sed -n '2p' "$ROOTS_FILE" 2>/dev/null; }
+
+# Leaves the dates where the app can read them (~/.qaap/offsite-backup.json): it warns the operators when the copies
+# stop or a drill does not finish. Written aside and renamed, so a link planted at that path is replaced, not followed.
+write_status() {
+    local directory="${STATUS_DIR:-}" partial
+    [[ -n "$directory" && -d "$directory" ]] || return 0
+    partial="$(mktemp "$directory/.offsite-backup.XXXXXX")"
+    printf '{"lastSuccess":"%s","drillStarted":"%s","lastDrill":"%s"}\n' "$(cat "$WORK_DIR/last-success" 2>/dev/null)" \
+        "$(cat "$WORK_DIR/drill-started" 2>/dev/null)" "$(cat "$WORK_DIR/last-drill" 2>/dev/null)" > "$partial"
+    chmod 644 "$partial"
+    mv -f -- "$partial" "$directory/offsite-backup.json"
+}
+
 # Restores into $1, which must not exist, and puts the consistent databases back in their places.
 restore_into() {
     local target="$1"
@@ -111,6 +126,7 @@ backup)
     [[ "$code" == 0 ]] || log 'warning: some files changed while they were read; the snapshot has the rest'
     restic forget --tag "$TAG" --host qaap --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune --quiet
     date -u +%FT%TZ > "$WORK_DIR/last-success"
+    STATUS_DIR="$(status_directory)" write_status
     log "snapshot stored: $(restic snapshots --tag "$TAG" --latest 1 --compact | sed -n '3p')"
     ;;
 restore)
@@ -119,6 +135,8 @@ restore)
     log "restored into $2 (server paths kept below it); nothing on the live deployment was changed"
     ;;
 drill)
+    date -u +%FT%TZ > "$WORK_DIR/drill-started"
+    STATUS_DIR="$(status_directory)" write_status
     SCRATCH="$(mktemp -d "$WORK_DIR/drill.XXXXXX")"
     trap 'rm -rf -- "$SCRATCH"' EXIT
     restic check --read-data-subset=5% --quiet
@@ -132,6 +150,7 @@ drill)
         repos=$((repos + 1))
     done < <(find "$SCRATCH/restored" -type d -name .git -prune -print0)
     date -u +%FT%TZ > "$WORK_DIR/last-drill"
+    STATUS_DIR="$(status_directory)" write_status
     log "drill passed: $(find "$SCRATCH/restored" -type f | wc -l | tr -d ' ') files, $repos repositories, .env present"
     ;;
 esac
