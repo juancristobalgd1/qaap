@@ -18,6 +18,8 @@ export interface QaapAgentTurnOutcomeVerdict {
 
 /** The agent message fields that show what the agent actually produced. */
 export interface QaapAgentTurnOutcomeMessage {
+    /** The stored failure, if any. */
+    readonly error?: string;
     readonly content?: string;
     readonly segments?: readonly unknown[];
     readonly traceEvents?: readonly unknown[];
@@ -79,7 +81,15 @@ export function isSuccessfulAgentTurn(
     if (exitCode !== undefined) {
         return exitCode === 0;
     }
-    return hasCompletedAssistantText(message);
+    return hasReplyBesidesError(message);
+}
+
+/** A usage limit arrives as the agent's only text and as the error: that text is the failure, not a reply. */
+function hasReplyBesidesError(message: QaapAgentTurnOutcomeMessage): boolean {
+    const error = message.error ?? '';
+    return hasCompletedAssistantText({
+        traceEvents: (message.traceEvents ?? []).filter(event => !(isRecord(event) && typeof event.content === 'string' && error.includes(event.content.trim()))),
+    });
 }
 
 /**

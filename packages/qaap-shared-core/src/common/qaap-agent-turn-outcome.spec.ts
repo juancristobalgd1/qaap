@@ -31,6 +31,13 @@ describe('settled agent turn outcome', () => {
         expect(isSuccessfulAgentTurn({}, traced)).to.equal(true);
     });
 
+    it('a text that only repeats the error is the failure, not a reply', () => {
+        const limit = "You've hit your weekly limit";
+        const text = (content: string): object => ({ type: 'assistant_text', status: 'completed', content });
+        expect(isSuccessfulAgentTurn({}, { content: limit, error: limit, traceEvents: [text(limit)] })).to.equal(false);
+        expect(isSuccessfulAgentTurn({}, { content: 'Done.', error: limit, traceEvents: [text('Done.'), text(limit)] })).to.equal(true);
+    });
+
     it('no agent output means no success to show, so the stored error stays', () => {
         expect(isSuccessfulAgentTurn({ verdict: { taskState: 'completed' } }, empty)).to.equal(false);
         expect(isSuccessfulAgentTurn({ exitCode: 0 }, empty)).to.equal(false);
