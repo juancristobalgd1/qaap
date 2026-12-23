@@ -536,6 +536,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     /** Turn-end result card actions, implemented by the sticky composer. */
     public get turnResultApi() { return this.transcriptController.stickyComposerUi; }
     /** @internal Used by the extracted mobile-projects-panel-* modules. */
+    public readonly hasEditorEdits?: () => boolean;
     public readonly backgroundTaskUi = new MobileProjectsBackgroundTaskUi(this as unknown as MobileProjectsBackgroundTaskHost);
     protected readonly chatServiceSummariesUi = new MobileProjectsChatServiceSummariesUi(this as unknown as MobileProjectsChatServiceSummariesHost);
     /** @internal Used by the extracted mobile-projects-panel-* modules. */
@@ -900,6 +901,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
         bindTranscriptOverlayStateAccessors(this, this.transcriptController.state);
         // After the state accessors: this one also reports every write to the open transcript to the computer watch.
         this.openTranscriptWatch.install(this, this.transcriptController.state);
+        this.hasEditorEdits = options.hasEditorEdits;
         applyPanelOptions(this, options);
         wireTranscriptFileOpeners(this, options);
         createPanelRoot(this);
