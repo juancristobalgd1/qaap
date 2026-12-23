@@ -1998,7 +1998,9 @@ export class MobileWorkHubPreferencesSheet {
         const action = document.createElement('button');
         action.type = 'button';
         action.className = 'qaap-plan-card-action';
-        if (isCurrent) {
+        // A plan granted before it was sold: the account has it, and may still subscribe to it.
+        const unpaid = isCurrent && plan.priceUsdMonthly > 0 && !data.account.subscriptionId && !!data.checkout?.checkoutEnabled;
+        if (isCurrent && !unpaid) {
             action.disabled = true;
             action.textContent = nls.localize('qaap/workHubSettings/plans/currentAction', 'Your current plan');
         } else if (plan.priceUsdMonthly === 0) {
@@ -2006,10 +2008,11 @@ export class MobileWorkHubPreferencesSheet {
             action.disabled = true;
             action.textContent = nls.localize('qaap/workHubSettings/plans/freeAction', 'What you keep if you cancel');
         } else {
-            const upgrade = plan.priceUsdMonthly > currentPrice;
+            const upgrade = unpaid || plan.priceUsdMonthly > currentPrice;
             action.classList.toggle('theia-mod-primary', upgrade);
-            action.textContent = upgrade
-                ? nls.localize('qaap/workHubSettings/plans/upgrade', 'Upgrade to {0}', this.planName(plan.id))
+            action.textContent = unpaid
+                ? nls.localize('qaap/workHubSettings/plans/subscribe', 'Subscribe to {0}', this.planName(plan.id))
+                : upgrade ? nls.localize('qaap/workHubSettings/plans/upgrade', 'Upgrade to {0}', this.planName(plan.id))
                 : nls.localize('qaap/workHubSettings/plans/switch', 'Switch to {0}', this.planName(plan.id));
             action.addEventListener('click', () => void this.startPlanCheckout(plan.id, action, data, error));
         }

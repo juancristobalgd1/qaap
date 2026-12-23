@@ -460,7 +460,9 @@ export class MobileWorkHubBillingSheet {
         }
         this.detailHost.append(head, list);
 
-        this.ctaHost.append(this.createCta(plan, isCurrent));
+        // A paid plan granted before it was sold can still be subscribed to.
+        const unpaid = plan.priceUsdMonthly > 0 && !this.data.account.subscriptionId && !!this.data.checkout?.checkoutEnabled;
+        this.ctaHost.append(this.createCta(plan, isCurrent && !unpaid));
     }
 
     protected createCta(plan: BillingPlan, isCurrent: boolean): HTMLElement {

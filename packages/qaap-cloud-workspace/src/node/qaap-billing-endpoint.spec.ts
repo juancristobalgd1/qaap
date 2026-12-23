@@ -161,9 +161,21 @@ describe('QaapBillingEndpoint with Whop', () => {
     let calls: Array<{ method: string; path: string; body?: Record<string, unknown>; headers: Headers }>;
     let failing: (method: string, path: string) => boolean;
     let pageSize = 100;
+    let pdfUrl: string;
+
+    /** `pageSize` at a time, like Whop. */
+    const pageOf = (all: object[], url: URL): object => {
+        const from = Number(url.searchParams.get('after') ?? 0);
+        const end = from + pageSize;
+        return { data: all.slice(from, end), page_info: { has_next_page: end < all.length, end_cursor: String(end) } };
+    };
 
     const whop = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
         const url = new URL(String(input));
+        if (url.href === 'https://bucket.s3.amazonaws.com/receipt.pdf') {
+            return new Response('%PDF-1.7 receipt');
+        }
+        expect(url.host).to.equal('sandbox-api.whop.com');
         const method = init?.method ?? 'GET';
         const route = url.pathname.replace('/api/v1', '');
         const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : undefined;
@@ -177,13 +189,11 @@ describe('QaapBillingEndpoint with Whop', () => {
         if (method === 'POST' && route === '/checkout_configurations') {
             return answer({ id: 'ch_1', purchase_url: 'https://sandbox.whop.com/checkout/ch_1' });
         } else if (method === 'GET' && route === '/memberships') {
-            // Newest first, `pageSize` at a time, like Whop.
-            const all = [...memberships.values()].reverse();
-            const from = Number(url.searchParams.get('after') ?? 0);
-            const end = from + pageSize;
-            return answer({ data: all.slice(from, end), page_info: { has_next_page: end < all.length, end_cursor: String(end) } });
+            return answer(pageOf([...memberships.values()].reverse(), url));
+        } else if (method === 'POST' && route.endsWith('/generate_pdf')) {
+            return answer({ url: pdfUrl });
         } else if (method === 'GET' && route === '/payments') {
-            return answer({ data: payments });
+            return answer(pageOf(payments, url));
         } else if (membership) {
             if (method === 'PATCH') {
                 Object.assign(membership, body);
@@ -220,6 +230,7 @@ describe('QaapBillingEndpoint with Whop', () => {
         payments = [];
         calls = [];
         pageSize = 100;
+        pdfUrl = 'https://bucket.s3.amazonaws.com/receipt.pdf';
         failing = () => false;
         originalFetch = globalThis.fetch;
         globalThis.fetch = whop as typeof fetch;
@@ -538,10 +549,70 @@ describe('QaapBillingEndpoint with Whop', () => {
                 paymentMethod: { brand: 'visa', last4: '4242', expiryMonth: 10, expiryYear: 2031 },
                 invoices: [
                     { id: 'pay_failed', date: '2026-12-20T10:00:00.000Z', totalAmount: 12, currency: 'USD', status: 'unpaid' },
-                    { id: 'pay_1', date: '2026-12-01T10:00:00.000Z', totalAmount: 12, currency: 'USD', status: 'paid' },
+                    { id: 'pay_1', date: '2026-12-01T10:00:00.000Z', totalAmount: 12, currency: 'USD', status: 'paid', pdfPath: '/qaap/api/billing/invoice-pdf?id=pay_1' },
                 ],
             });
-            expect(calls.filter(call => call.path.startsWith('/payments')).every(call => call.path.includes('membership_id=mem_1'))).to.equal(true);
+            expect(calls.filter(call => call.path.startsWith('/payments')).every(call => call.path.includes('user_id=user_1'))).to.equal(true);
+        });
+
+        it('shows what the card was charged, its tax, and the payments of an earlier plan, but not of another account', async () => {
+            buy('mem_1', 'pro');
+            await deliver('membership.activated', { id: 'mem_1' });
+            const charged = {
+                id: 'pay_eur', membership_id: 'mem_1', status: 'paid', paid_at: '2026-12-02T10:00:00Z', total: { amount: '14.52', currency: 'usd' },
+                amount_charged: { amount: '13.88', currency: 'eur' },
+                tax: { amount: { amount: '2.52', currency: 'usd' }, charged_amount: { amount: '2.41', currency: 'eur' } },
+            };
+            payments = [
+                charged,
+                { ...charged, id: 'pay_before', membership_id: 'mem_0', paid_at: '2026-11-02T10:00:00Z', metadata: { qaapLogin: 'octocat' } },
+                { ...charged, id: 'pay_ada', membership_id: 'mem_9', metadata: { qaapLogin: 'ada' } },
+            ];
+            const { body } = await request('GET', '/details');
+            expect(body.invoices.map((invoice: Record<string, unknown>) => [invoice.id, invoice.totalAmount, invoice.currency, invoice.taxAmount]))
+                .to.deep.equal([['pay_eur', 13.88, 'EUR', 2.41], ['pay_before', 13.88, 'EUR', 2.41]]);
+            memberships.get('mem_1')!.status = 'canceled';
+            await deliver('membership.updated', { id: 'mem_1' }, { id: 'msg_2' });
+            const ended = (await request('GET', '/details')).body;
+            expect([ended.invoices.map((invoice: { id: string }) => invoice.id), ended.paymentMethod]).to.deep.equal([['pay_before'], undefined]);
+        });
+
+        it('finds the payments of this account behind those of another one the same buyer pays for', async () => {
+            buy('mem_1', 'pro');
+            await deliver('membership.activated', { id: 'mem_1' });
+            const paid = { membership_id: 'mem_9', status: 'paid', paid_at: '2026-12-20T10:00:00Z', total: { amount: '12.00', currency: 'usd' }, metadata: { qaapLogin: 'ada' } };
+            payments = [
+                ...Array.from({ length: 5 }, (_, index) => ({ ...paid, id: `pay_ada_${index}` })),
+                { ...paid, id: 'pay_1', membership_id: 'mem_1', paid_at: '2026-12-01T10:00:00Z', metadata: { qaapLogin: 'octocat' } },
+            ];
+            pageSize = 2;
+            expect((await request('GET', '/details')).body.invoices.map((invoice: { id: string }) => invoice.id)).to.deep.equal(['pay_1']);
+            expect((await request('GET', '/invoice-pdf?id=pay_1')).status).to.equal(200);
+        });
+
+        it('downloads the receipt of an own payment, from Whop\'s storage only', async () => {
+            buy('mem_1', 'pro');
+            await deliver('membership.activated', { id: 'mem_1' });
+            const paid = { id: 'pay_1', membership_id: 'mem_1', status: 'paid', paid_at: '2026-12-01T10:00:00Z', total: { amount: '12.00', currency: 'usd' } };
+            payments = [paid, { ...paid, id: 'pay_other', membership_id: 'mem_2' }];
+            const own = await request('GET', '/invoice-pdf?id=pay_1');
+            expect([own.status, own.body]).to.deep.equal([200, '%PDF-1.7 receipt']);
+            for (const query of ['?id=pay_other', '?id=../payments', '', '?id=pay_1&id=pay_other']) {
+                expect((await request('GET', `/invoice-pdf${query}`)).status).to.equal(404);
+            }
+            expect(writes().filter(call => call.includes('generate_pdf'))).to.deep.equal(['POST /payments/pay_1/generate_pdf']);
+            const warn = console.warn;
+            console.warn = () => undefined;
+            try {
+                for (const url of ['http://169.254.169.254/latest', 'https://amazonaws.com.evil.example/x.pdf']) {
+                    pdfUrl = url;
+                    expect((await request('GET', '/invoice-pdf?id=pay_1')).status).to.equal(502);
+                }
+            } finally {
+                console.warn = warn;
+            }
+            login = undefined;
+            expect((await request('GET', '/invoice-pdf?id=pay_1')).status).to.equal(401);
         });
 
         it('leaves out what Whop refuses, and answers an empty object without a subscription', async () => {

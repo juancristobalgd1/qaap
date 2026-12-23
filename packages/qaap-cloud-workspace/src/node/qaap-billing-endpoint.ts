@@ -17,6 +17,7 @@ import {
     QAAP_BILLING_CHECKOUT_API_PATH,
     QAAP_BILLING_CONFIRM_CHECKOUT_API_PATH,
     QAAP_BILLING_DETAILS_API_PATH,
+    QAAP_BILLING_INVOICE_PDF_API_PATH,
     QAAP_BILLING_DEV_ACTIVATE_API_PATH,
     QAAP_BILLING_WEBHOOK_API_PATH,
 } from '../common/qaap-cloud-api-types';
@@ -37,6 +38,7 @@ import {
     createWhopSubscriptionCheckout,
     fetchRecentWhopMemberships,
     fetchWhopMembership,
+    fetchWhopPaymentPdf,
     fetchWhopPayments,
     findWhopMembershipByCheckout,
     isBillingDevActivateEnabled,
@@ -46,6 +48,7 @@ import {
     whopMembershipIdFromEvent,
     type QaapWhopCardSummary,
     type QaapWhopMembershipState,
+    type QaapWhopPaymentOwner,
     type QaapWhopPaymentSummary,
     type QaapWhopWebhookEvent,
 } from './qaap-whop-billing';
@@ -73,7 +76,7 @@ interface QaapBillingDetails {
     /** Whop's own page for this subscription: card, receipts, cancellation. */
     manageUrl?: string;
     paymentMethod?: QaapWhopCardSummary;
-    invoices?: QaapWhopPaymentSummary[];
+    invoices?: Array<QaapWhopPaymentSummary & { readonly pdfPath?: string }>;
 }
 
 /** A return from the checkout carries the id this server made (`crypto.randomUUID`). */
@@ -195,6 +198,7 @@ export class QaapBillingEndpoint implements BackendApplicationContribution {
         app.use(json());
         app.get(QAAP_BILLING_API_PATH, QaapAsyncRoute.wrap('qaap-billing', (req, res) => this.handleGet(req, res)));
         app.get(QAAP_BILLING_DETAILS_API_PATH, QaapAsyncRoute.wrap('qaap-billing', (req, res) => this.handleDetails(req, res)));
+        app.get(QAAP_BILLING_INVOICE_PDF_API_PATH, QaapAsyncRoute.wrap('qaap-billing', (req, res) => this.handleInvoicePdf(req, res)));
         app.post(QAAP_BILLING_CHECKOUT_API_PATH, QaapAsyncRoute.wrap('qaap-billing', (req, res) => this.handleCheckout(req, res)));
         app.post(QAAP_BILLING_CONFIRM_CHECKOUT_API_PATH, QaapAsyncRoute.wrap('qaap-billing', (req, res) => this.handleConfirmCheckout(req, res)));
         app.post(QAAP_BILLING_CANCEL_API_PATH, QaapAsyncRoute.wrap('qaap-billing', (req, res) => this.handleCancel(req, res)));
@@ -239,11 +243,11 @@ export class QaapBillingEndpoint implements BackendApplicationContribution {
         const account = await this.store.getOrCreateAccount(login);
         const details: QaapBillingDetails = {};
         const storageUsed = this.storageUsedBytes(login);
-        if (isWhopBillingConfigured() && account.subscriptionId) {
+        if (isWhopBillingConfigured() && (account.subscriptionId || account.customerId)) {
             const subscriptionId = account.subscriptionId;
             const [membership, payments] = await Promise.all([
-                this.readOptional('subscription', () => fetchWhopMembership(subscriptionId)),
-                this.readOptional('payments', () => fetchWhopPayments(subscriptionId)),
+                subscriptionId ? this.readOptional('subscription', () => fetchWhopMembership(subscriptionId)) : undefined,
+                this.readOptional('payments', () => fetchWhopPayments(this.paymentOwner(login, account))),
             ]);
             if (membership) {
                 details.renewsAt = membership.renewsAt;
@@ -251,8 +255,13 @@ export class QaapBillingEndpoint implements BackendApplicationContribution {
                 details.manageUrl = membership.manageUrl;
             }
             if (payments) {
-                details.paymentMethod = payments.card;
-                details.invoices = payments.payments;
+                // The card of an ended subscription is charged no more.
+                details.paymentMethod = subscriptionId ? payments.card : undefined;
+                details.invoices = payments.payments.map(payment => ({
+                    ...payment,
+                    ...(payment.status === 'paid' || payment.status === 'refunded'
+                        ? { pdfPath: `${QAAP_BILLING_INVOICE_PDF_API_PATH}?id=${encodeURIComponent(payment.id)}` } : {}),
+                }));
             }
         }
         const storageUsedBytes = await storageUsed;
@@ -260,6 +269,36 @@ export class QaapBillingEndpoint implements BackendApplicationContribution {
             details.storageUsedBytes = storageUsedBytes;
         }
         res.json(details);
+    }
+
+    /** The receipt of one payment, only when it is among the signed-in user's own. */
+    protected async handleInvoicePdf(req: Request, res: Response): Promise<void> {
+        const login = this.requireLogin(req, res);
+        if (!login) {
+            return;
+        }
+        const id = typeof req.query.id === 'string' ? req.query.id : '';
+        try {
+            const account = await this.store.getOrCreateAccount(login);
+            const own = id && isWhopBillingConfigured() ? (await fetchWhopPayments(this.paymentOwner(login, account))).payments : [];
+            if (!own.some(payment => payment.id === id)) {
+                res.status(404).json({ error: 'invoice_not_found' });
+                return;
+            }
+            const pdf = await fetchWhopPaymentPdf(id);
+            res.setHeader('Content-Type', 'application/pdf');
+            res.setHeader('Content-Disposition', `attachment; filename="qaaq-${id}.pdf"`);
+            res.setHeader('Cache-Control', 'private, no-store');
+            res.setHeader('X-Content-Type-Options', 'nosniff');
+            res.end(pdf);
+        } catch (error) {
+            console.warn('[qaap-billing] could not get a receipt:', error instanceof Error ? error.message : String(error));
+            res.status(502).json({ error: 'invoice_unavailable' });
+        }
+    }
+
+    protected paymentOwner(login: string, account: QaapBillingAccount): QaapWhopPaymentOwner {
+        return { login, membershipId: account.subscriptionId, customerId: account.customerId };
     }
 
     /** Bytes the user's projects take on this server; `undefined` when there are none here or they are still being measured. */

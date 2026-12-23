@@ -161,8 +161,14 @@ describe('MobileWorkHubBillingSheet plans', () => {
         expect(await headline('pro')).to.equal('You are on Pro');
     });
 
+    it('lets an account that was given a paid plan subscribe to it', async () => {
+        const node = await open(billingSnapshot('starter'));
+        const cta = node.querySelector<HTMLButtonElement>('.theia-mobile-work-hub-billing-cta-btn')!;
+        expect([cta.disabled, cta.textContent]).to.deep.equal([false, 'Subscribe · $4.99 / month']);
+    });
+
     it('marks the active plan as current and disables its button', async () => {
-        const node = await open(billingSnapshot('pro'));
+        const node = await open(billingSnapshot('pro', 'active'));
         const pro = node.querySelector<HTMLElement>('.theia-mobile-work-hub-billing-plan-slide[data-plan-id="pro"]');
         expect(pro?.classList.contains('theia-mod-current')).to.equal(true);
         const cta = node.querySelector<HTMLButtonElement>('.theia-mobile-work-hub-billing-cta-btn');
