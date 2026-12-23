@@ -43,6 +43,7 @@ import type { QaapQaiqModelBinding } from '../common/qaap-qaiq-model-binding';
 import type { QaapNativeModelRoutingTable } from '../common/qaap-agent-native-model-routing';
 import type { QaapWorkflowRoutingPolicy } from '../common/qaap-workflow-routing';
 import type { QaapWorktreeChange } from '../common/qaap-verification-scope';
+import type { QaapNarrowedVerificationScript } from '../common/qaap-verification-narrowing';
 import type { QaapTenantSpawnService } from './qaap-tenant-spawn-service';
 import type { QaapTaskSandbox } from './qaap-task-sandbox';
 import type { QaapWebPushService } from './qaap-web-push-service';
@@ -347,6 +348,7 @@ export interface QaapAgentTaskRunnerContext {
         env: NodeJS.ProcessEnv,
         scripts: readonly string[],
         startedAt: number,
+        narrowed?: ReadonlyMap<string, QaapNarrowedVerificationScript>,
     ): Promise<{ command: string; result: QaapGenericCommandResult } | undefined>;
     runAgentVerificationFixTurn(
         task: QaapAgentTask,

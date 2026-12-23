@@ -184,6 +184,7 @@ import { injectStdioUserMessageExtracted, type QaapStdioInjectHost } from './qaa
 import { buildAgentVerificationFixPromptExtracted, captureWorktreeBaselineExtracted, detectEmptyAgentTurnForTaskExtracted, finishSuccessfulTaskAfterVerificationExtracted, hasEditedFilesForVerificationExtracted, releaseVerificationPassExtracted, resolveReviewerCandidatesExtracted, restoreBaselineSensitiveFilesExtracted, reviewSuccessfulAgentTaskExtracted, runAgentVerificationFixTurnExtracted, runVerificationScriptsExtracted, verifySuccessfulAgentTaskExtracted } from './qaap-agent-task-runner-activity2';
 import type { QaapAgentClosingDiffSummary } from '../common/qaap-agent-closing-report';
 import { parseWorktreeStatusZ, type QaapWorktreeChange } from '../common/qaap-verification-scope';
+import type { QaapNarrowedVerificationScript } from '../common/qaap-verification-narrowing';
 import { addAgentReachableNoProxy, agentReachableOriginFor, appendAndFireOutputExtracted, applyHelperEnvExtracted, applyOpenAiVendorCompatEnvExtracted, applyProviderPreferenceEnvExtracted, applyQaiqProviderEnvExtracted, buildChildEnvExtracted, finishTaskExtracted, fireOutputExtracted, improveComposerPromptExtracted, markTaskBlockedExtracted, recordTaskClosingDiffExtracted, runReadOnlyOneShotPromptExtracted, notifyCompletionExtracted, persistExtracted, readLogExtracted, runGenericCommandExtracted, spawnAgentCommandExtracted, summarizeVerificationFailureExtracted } from './qaap-agent-task-runner-tool-pills2';
 import { runOneShotCommandExtracted } from './qaap-agent-task-runner-live-status2';
 import {
@@ -2219,8 +2220,9 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
     }
 
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
-    public async runVerificationScripts(task: QaapAgentTask, env: NodeJS.ProcessEnv, scripts: readonly string[], startedAt: number,): Promise<{ command: string; result: QaapGenericCommandResult } | undefined> {
-        return runVerificationScriptsExtracted(this, task, env, scripts, startedAt);
+    public async runVerificationScripts(task: QaapAgentTask, env: NodeJS.ProcessEnv, scripts: readonly string[], startedAt: number,
+        narrowed?: ReadonlyMap<string, QaapNarrowedVerificationScript>,): Promise<{ command: string; result: QaapGenericCommandResult } | undefined> {
+        return runVerificationScriptsExtracted(this, task, env, scripts, startedAt, narrowed);
     }
 
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
