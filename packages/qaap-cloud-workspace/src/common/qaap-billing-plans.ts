@@ -13,7 +13,10 @@
  * plans are checked out through the hosted subscription flow.
  */
 
-export type QaapBillingPlanId = 'starter' | 'pro';
+export type QaapBillingPlanId = 'free' | 'starter' | 'pro';
+
+/** The plans sold through the hosted checkout. */
+export type QaapPaidPlanId = Exclude<QaapBillingPlanId, 'free'>;
 
 export interface QaapBillingPlan {
     readonly id: QaapBillingPlanId;
@@ -65,6 +68,17 @@ export interface QaapBillingEntitlements {
 
 export const QAAP_BILLING_PLANS: readonly QaapBillingPlan[] = [
     {
+        id: 'free',
+        priceUsdMonthly: 0,
+        memoryOptionsGb: [2],
+        defaultMemoryGb: 2,
+        cpuLimit: 1,
+        storageGb: 2,
+        maxActiveRepos: -1,
+        maxConcurrentAgents: 1,
+        idlePauseMinutes: 15,
+    },
+    {
         id: 'starter',
         priceUsdMonthly: 4.99,
         memoryOptionsGb: [2],
@@ -89,6 +103,10 @@ export const QAAP_BILLING_PLANS: readonly QaapBillingPlan[] = [
 ];
 
 export function isQaapBillingPlanId(value: string): value is QaapBillingPlanId {
+    return value === 'free' || isQaapPaidPlanId(value);
+}
+
+export function isQaapPaidPlanId(value: string): value is QaapPaidPlanId {
     return value === 'starter' || value === 'pro';
 }
 

@@ -806,11 +806,12 @@ h2 .dim { color: var(--muted); }
 /* ---- Pricing ------------------------------------------------------------ */
 .plans {
     display: grid;
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(3, 1fr);
     border-top: 1px solid var(--line);
 }
 .plan { padding: 44px 48px 48px; border-bottom: 1px solid var(--line); }
-.plan + .plan { border-left: 1px solid var(--line); background: var(--surface); }
+.plan + .plan { border-left: 1px solid var(--line); }
+.plan-featured { background: var(--surface); }
 .plan-name { display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 600; }
 .plan-name em {
     font-style: normal;
@@ -1110,6 +1111,19 @@ footer { border-top: 1px solid var(--line); }
         </div>
         <div class="plans">
             <div class="plan reveal">
+                <div class="plan-name">Free</div>
+                <div class="price">$0<small> / month</small></div>
+                <p>To try agents on a small project.</p>
+                <ul>
+                    <li>2 GB RAM · 1 vCPU workspace</li>
+                    <li>2 GB storage</li>
+                    <li>As many projects as fit</li>
+                    <li>1 agent at a time</li>
+                    <li>Pauses after 15 minutes idle</li>
+                </ul>
+                <a class="btn btn-outline" href="/?signin=1">Start free</a>
+            </div>
+            <div class="plan reveal">
                 <div class="plan-name">Starter</div>
                 <div class="price">$4.99<small> / month</small></div>
                 <p>For side projects and trying agents on real code.</p>
@@ -1149,7 +1163,7 @@ footer { border-top: 1px solid var(--line); }
             <details><summary>Do I need my own AI subscription or API key?</summary><p>Yes. Qaap is bring-your-own-AI: sign in to the agents with the plans you already pay for, or add an API key. Your plan covers the workspace — compute, storage and parallel agents — never the tokens.</p></details>
             <details><summary>Is my code safe?</summary><p>Each account runs in its own isolated container, agents only see the repositories you connect, and commands that need it ask for your approval first. You can revoke GitHub access at any time.</p></details>
             <details><summary>Does it work on my phone?</summary><p>Yes — Qaap is designed for the phone first. Open qaaq.dev in your mobile browser and add it to your home screen to use it like an app.</p></details>
-            <details><summary>How does billing work?</summary><p>Choose Starter or Pro, pay monthly through a secure hosted checkout, and change or cancel your plan anytime from Settings → Plan.</p></details>
+            <details><summary>How does billing work?</summary><p>Start free. When you need more room or more agents, choose Starter or Pro, pay monthly through a secure hosted checkout, and change or cancel your plan anytime from Settings → Plan.</p></details>
         </div>
     </section>
 

@@ -302,6 +302,7 @@ describe('QaapBillingEndpoint with Whop', () => {
             await deliver('membership.activated', { id: 'mem_1' });
             expect((await request('POST', '/checkout', { planId: 'pro' })).status).to.equal(409);
             expect((await request('POST', '/checkout', { planId: 'team' })).status).to.equal(400);
+            expect((await request('POST', '/checkout', { planId: 'free' })).status).to.equal(400);
             delete process.env.WHOP_ACCOUNT_ID;
             expect((await request('POST', '/checkout', { planId: 'starter' })).body.error).to.equal('checkout_not_configured');
             expect(writes()).to.deep.equal([]);
@@ -335,7 +336,7 @@ describe('QaapBillingEndpoint with Whop', () => {
             buy('mem_1', 'pro', { buyer: 'ada', checkout: CHECKOUT });
             expect((await request('POST', '/confirm-checkout', { checkoutId: CHECKOUT })).status).to.equal(403);
             expect((await request('POST', '/confirm-checkout', { checkoutId: '../payments' })).status).to.equal(400);
-            expect(await planOf()).to.equal('starter');
+            expect(await planOf()).to.equal('free');
         });
     });
 
@@ -345,7 +346,7 @@ describe('QaapBillingEndpoint with Whop', () => {
             // The payload is not trusted: it claims another buyer and another state.
             const { status, body } = await deliver('membership.activated', { id: 'mem_1', status: 'canceled', metadata: { qaapLogin: 'mallory' } });
             expect([status, body]).to.deep.equal([200, { received: true }]);
-            expect([await planOf(), await planOf('mallory')]).to.deep.equal(['pro', 'starter']);
+            expect([await planOf(), await planOf('mallory')]).to.deep.equal(['pro', 'free']);
         });
 
         it('refuses a wrong secret, a changed body, an old or missing signature, and calls nothing', async () => {
@@ -359,7 +360,7 @@ describe('QaapBillingEndpoint with Whop', () => {
                 expect((await request('POST', '/webhook', payload, headers as Record<string, string>)).status).to.equal(400);
             }
             expect(calls).to.deep.equal([]);
-            expect(await planOf()).to.equal('starter');
+            expect(await planOf()).to.equal('free');
         });
 
         it('applies a delivery once, and lets Whop retry one that failed', async () => {
@@ -373,7 +374,7 @@ describe('QaapBillingEndpoint with Whop', () => {
             expect(calls).to.have.length(reads);
         });
 
-        it('drops to Starter while a renewal fails and when the subscription ends, and back when it is paid', async () => {
+        it('drops to Free while a renewal fails and when the subscription ends, and back when it is paid', async () => {
             const membership = buy('mem_1', 'pro');
             await deliver('membership.activated', { id: 'mem_1' });
             const plans: string[] = [];
@@ -382,7 +383,7 @@ describe('QaapBillingEndpoint with Whop', () => {
                 await deliver(index === 0 ? 'payment.failed' : 'membership.updated', index === 0 ? { id: 'pay_1', membership_id: 'mem_1' } : { id: 'mem_1' }, { id: `msg_${index + 2}` });
                 plans.push(await planOf());
             }
-            expect(plans).to.deep.equal(['starter', 'pro', 'starter']);
+            expect(plans).to.deep.equal(['free', 'pro', 'free']);
         });
 
         it('ignores purchases that did not come from this server', async () => {
@@ -392,7 +393,7 @@ describe('QaapBillingEndpoint with Whop', () => {
                 expect((await deliver('membership.activated', { id }, { id: `msg_${index}` })).status).to.equal(200);
             }
             expect((await deliver('refund.created', { id: 'ref_1' }, { id: 'msg_9' })).status).to.equal(200);
-            expect(await planOf()).to.equal('starter');
+            expect(await planOf()).to.equal('free');
         });
     });
 
@@ -511,9 +512,10 @@ describe('QaapBillingEndpoint with Whop', () => {
             await new Promise(resolve => setTimeout(resolve, 20));
             expect(await planOf()).to.equal('pro');
             expect(store.maxConcurrentAgentsForOwner('octocat')).to.equal(4);
-            await request('GET', '', undefined, assertion('starter'));
+            await request('GET', '', undefined, assertion('free'));
             await new Promise(resolve => setTimeout(resolve, 20));
-            expect(await planOf()).to.equal('starter');
+            expect(await planOf()).to.equal('free');
+            expect(store.maxConcurrentAgentsForOwner('octocat')).to.equal(1);
         });
 
         it('ignores an unsigned, foreign or unknown plan', async () => {
@@ -521,7 +523,7 @@ describe('QaapBillingEndpoint with Whop', () => {
                 await request('GET', '', undefined, headers as Record<string, string>);
             }
             await new Promise(resolve => setTimeout(resolve, 20));
-            expect(await planOf()).to.equal('starter');
+            expect(await planOf()).to.equal('free');
         });
     });
 });

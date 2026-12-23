@@ -1865,7 +1865,7 @@ export class MobileWorkHubPreferencesSheet {
     }
 
     /**
-     * Plan section: the Starter and Pro plans side by side (stacked on phones), the current one marked,
+     * Plan section: the plans side by side (stacked on phones), the current one marked,
      * one clear action per plan that goes straight to Whop checkout, and "Manage subscription"
      * for cancellation and the full details sheet.
      */
@@ -1982,7 +1982,9 @@ export class MobileWorkHubPreferencesSheet {
             plan.maxActiveRepos < 0
                 ? nls.localize('qaap/workHubSettings/plans/reposUnlimited', 'As many projects as fit')
                 : nls.localize('qaap/workHubSettings/plans/repos', 'Up to {0} active repos', this.formatNumber(plan.maxActiveRepos)),
-            nls.localize('qaap/workHubSettings/plans/agents', '{0} agents in parallel', this.formatNumber(plan.maxConcurrentAgents)),
+            plan.maxConcurrentAgents === 1
+                ? nls.localize('qaap/workHubSettings/plans/oneAgent', '1 agent at a time')
+                : nls.localize('qaap/workHubSettings/plans/agents', '{0} agents in parallel', this.formatNumber(plan.maxConcurrentAgents)),
             `${memory} · ${nls.localize('qaap/workHubSettings/plans/cpu', '{0} vCPU', this.formatNumber(plan.cpuLimit))}`,
         ]) {
             const item = document.createElement('li');
@@ -1999,6 +2001,10 @@ export class MobileWorkHubPreferencesSheet {
         if (isCurrent) {
             action.disabled = true;
             action.textContent = nls.localize('qaap/workHubSettings/plans/currentAction', 'Your current plan');
+        } else if (plan.priceUsdMonthly === 0) {
+            // Nothing to buy: cancelling the paid plan is what leads here.
+            action.disabled = true;
+            action.textContent = nls.localize('qaap/workHubSettings/plans/freeAction', 'What you keep if you cancel');
         } else {
             const upgrade = plan.priceUsdMonthly > currentPrice;
             action.classList.toggle('theia-mod-primary', upgrade);
@@ -2100,6 +2106,8 @@ export class MobileWorkHubPreferencesSheet {
         switch (planId) {
             case 'pro':
                 return nls.localize('qaap/workHubSettings/planUsage/pro', 'Pro');
+            case 'free':
+                return nls.localize('qaap/workHubSettings/planUsage/free', 'Free');
             default:
                 return nls.localize('qaap/workHubSettings/planUsage/starter', 'Starter');
         }

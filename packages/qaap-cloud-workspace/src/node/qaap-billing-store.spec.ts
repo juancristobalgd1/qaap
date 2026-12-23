@@ -61,6 +61,29 @@ describe('QaapBillingStore', () => {
         });
     });
 
+    it('starts new accounts on Free once the paid plans can be bought, and keeps the ones that exist', async () => {
+        const store = makeStore(filePath);
+        await store.getOrCreateAccount('early');
+        const whop = { WHOP_API_KEY: 'k', WHOP_ACCOUNT_ID: 'biz_1', WHOP_VARIANT_STARTER_MONTHLY: 'plan_s', WHOP_VARIANT_PRO_MONTHLY: 'plan_p' };
+        const saved = Object.keys(whop).map(key => [key, process.env[key]] as const);
+        Object.assign(process.env, whop);
+        try {
+            expect(store.maxConcurrentAgentsForOwner('new')).to.equal(1);
+            expect((await store.getEntitlements('new')).planId).to.equal('free');
+            expect((await store.getEntitlements('early')).planId).to.equal('starter');
+            process.env.QAAP_BILLING_DEFAULT_PLAN = 'pro';
+            expect((await store.getEntitlements('invited')).planId).to.equal('pro');
+        } finally {
+            for (const [key, value] of saved) {
+                if (value === undefined) {
+                    delete process.env[key];
+                } else {
+                    process.env[key] = value;
+                }
+            }
+        }
+    });
+
     it('setPlan upgrades to Pro and records the provider-neutral subscription references', async () => {
         const store = makeStore(filePath);
         await store.getOrCreateAccount('alice');
@@ -142,20 +165,20 @@ describe('QaapBillingStore', () => {
     describe('subscription lifecycle', () => {
         const active = { status: 'active' as const, planId: 'pro' as const, subscriptionId: 'sub_1', customerId: 'cus_1' };
 
-        it('drops a past_due subscription to Starter and restores Pro when it is active again', async () => {
+        it('drops a past_due subscription to Free and restores Pro when it is active again', async () => {
             const store = makeStore(filePath);
             await store.applySubscription('alice', { ...active, eventCreated: 100 });
             expect((await store.getEntitlements('alice')).planId).to.equal('pro');
 
             const pastDue = await store.applySubscription('alice', { status: 'past_due', subscriptionId: 'sub_1', eventCreated: 200 });
             expect(pastDue.applied).to.equal(true);
-            expect(pastDue.account.planId).to.equal('starter');
+            expect(pastDue.account.planId).to.equal('free');
             expect(pastDue.account.subscriptionId).to.equal('sub_1');
             expect(pastDue.account.subscriptionStatus).to.equal('past_due');
-            expect((await store.getEntitlements('alice')).planId).to.equal('starter');
+            expect((await store.getEntitlements('alice')).planId).to.equal('free');
 
             const recovered = await store.applySubscription('alice', { status: 'active', subscriptionId: 'sub_1', eventCreated: 300 });
-            expect(recovered.account.planId).to.equal('starter', 'no planId in the state: an active subscription keeps the current plan');
+            expect(recovered.account.planId).to.equal('free', 'no planId in the state: an active subscription keeps the current plan');
             const withPlan = await store.applySubscription('alice', { ...active, eventCreated: 301 });
             expect(withPlan.account.planId).to.equal('pro');
         });
@@ -168,11 +191,11 @@ describe('QaapBillingStore', () => {
             expect(pending.account.planId).to.equal('pro');
         });
 
-        it('falls back to Starter and clears the subscription id when canceled', async () => {
+        it('falls back to Free and clears the subscription id when canceled', async () => {
             const store = makeStore(filePath);
             await store.applySubscription('alice', { ...active, eventCreated: 100 });
             const canceled = await store.applySubscription('alice', { status: 'canceled', subscriptionId: 'sub_1', eventCreated: 200 });
-            expect(canceled.account.planId).to.equal('starter');
+            expect(canceled.account.planId).to.equal('free');
             expect(canceled.account.subscriptionId).to.equal(undefined);
             expect(canceled.account.subscriptionStatus).to.equal('canceled');
         });
@@ -183,7 +206,7 @@ describe('QaapBillingStore', () => {
             await store.applySubscription('alice', { status: 'canceled', subscriptionId: 'sub_1', eventCreated: 300 });
             const late = await store.applySubscription('alice', { ...active, eventCreated: 200 });
             expect(late.applied).to.equal(false);
-            expect(late.account.planId).to.equal('starter');
+            expect(late.account.planId).to.equal('free');
             expect(late.account.subscriptionId).to.equal(undefined);
         });
 

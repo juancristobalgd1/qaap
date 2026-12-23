@@ -91,9 +91,14 @@ function brandLabel(brand: string | undefined): string {
 }
 
 function planLabel(planId: string): string {
-    return planId === 'pro'
-        ? nls.localize('qaap/billingSection/planPro', 'Pro')
-        : nls.localize('qaap/billingSection/planStarter', 'Starter');
+    switch (planId) {
+        case 'pro':
+            return nls.localize('qaap/billingSection/planPro', 'Pro');
+        case 'free':
+            return nls.localize('qaap/billingSection/planFree', 'Free');
+        default:
+            return nls.localize('qaap/billingSection/planStarter', 'Starter');
+    }
 }
 
 function statusLabel(status: string): string {

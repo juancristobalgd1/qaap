@@ -17,6 +17,7 @@ import {
     type QaapBillingPlanId,
     type QaapBillingSubscriptionStatus,
 } from '../common/qaap-billing-plans';
+import { isWhopBillingConfigured } from './qaap-whop-billing';
 
 /** Payment providers retry a failed delivery for days; keep handled ids well past that. */
 const BILLING_EVENT_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
@@ -66,7 +67,7 @@ export class QaapBillingStore {
     /**
      * Per-user concurrent agent cap: `min(ops ceiling, plan)`.
      * Ops can only lower the cap via `QAAP_MAX_CONCURRENT_AGENTS_PER_USER`.
-     * Cold peek falls back to Starter (2) until the account is warmed.
+     * Cold peek falls back to the default plan until the account is warmed.
      */
     maxConcurrentAgentsForOwner(login: string | undefined): number {
         return Math.min(this.envConcurrentAgentsCeiling(), this.planConcurrentAgentsForOwner(login));
@@ -85,7 +86,7 @@ export class QaapBillingStore {
 
     protected planConcurrentAgentsForOwner(login: string | undefined): number {
         return this.peekEntitlements(login)?.maxConcurrentAgents
-            ?? getQaapBillingPlan('starter').maxConcurrentAgents;
+            ?? getQaapBillingPlan(this.defaultPlanId()).maxConcurrentAgents;
     }
 
     protected rememberEntitlements(login: string, account: QaapBillingAccount): QaapBillingEntitlements {
@@ -151,7 +152,7 @@ export class QaapBillingStore {
 
     /**
      * Applies a subscription state read from Whop (webhook re-fetch or confirmed checkout).
-     * `active` grants `planId` (or keeps the current plan); `past_due` and `canceled` drop to Starter, keeping
+     * `active` grants `planId` (or keeps the current plan); `past_due` and `canceled` drop to Free, keeping
      * a `past_due` subscription id so its next `active` state restores the plan; `pending` changes no plan.
      * States older than the newest applied one are ignored, and so are those of a subscription other than the account's
      * current one, unless it is active and was bought later.
@@ -176,7 +177,7 @@ export class QaapBillingStore {
             if (update.status === 'active') {
                 planId = update.planId ?? current.planId;
             } else if (update.status === 'past_due' || update.status === 'canceled') {
-                planId = 'starter';
+                planId = 'free';
             }
             const base = planId === current.planId ? current : this.withPlan(current, key, planId, now);
             const next: QaapBillingAccount = {
@@ -237,11 +238,18 @@ export class QaapBillingStore {
         };
     }
 
+    /**
+     * The plan of a new account. Free only makes sense where the paid plans can be bought: a server without checkout
+     * (a personal installation, the desktop app) keeps the Starter allowances, as nobody there could upgrade.
+     */
+    protected defaultPlanId(): QaapBillingPlanId {
+        return parseQaapBillingPlanId(process.env.QAAP_BILLING_DEFAULT_PLAN, isWhopBillingConfigured() ? 'free' : 'starter');
+    }
+
     protected createDefaultAccount(login: string, now: Date): QaapBillingAccount {
-        const planId: QaapBillingPlanId = parseQaapBillingPlanId(process.env.QAAP_BILLING_DEFAULT_PLAN, 'starter');
         return {
             login,
-            planId,
+            planId: this.defaultPlanId(),
             updatedAt: now.toISOString(),
         };
     }
@@ -255,7 +263,7 @@ export class QaapBillingStore {
         const retiredProvider = account.provider !== undefined && account.provider !== 'whop';
         const base = {
             login: account.login,
-            planId: retiredProvider ? 'starter' : parseQaapBillingPlanId(account.planId),
+            planId: retiredProvider ? this.defaultPlanId() : parseQaapBillingPlanId(account.planId),
             updatedAt: account.updatedAt,
         };
         return account.provider !== 'whop' ? base : {

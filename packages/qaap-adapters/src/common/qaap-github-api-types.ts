@@ -33,7 +33,7 @@ export interface QaapProjectResourcesResponse {
     readonly memoryGb: number;
     /** The memory choices the owner's plan allows. */
     readonly options: ReadonlyArray<number>;
-    readonly plan: 'starter' | 'pro';
+    readonly plan: 'free' | 'starter' | 'pro';
 }
 
 /** `POST` body on {@link QAAP_PROJECT_RESOURCES_API_PATH}: sets the container memory of one repository. */

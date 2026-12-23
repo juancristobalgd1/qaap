@@ -1104,7 +1104,7 @@ export async function saveQaapProjectResources(
 }
 
 export async function activateQaapBillingPlanDev(
-    planId: 'starter' | 'pro',
+    planId: 'free' | 'starter' | 'pro',
 ): Promise<QaapBillingApiResponse | undefined> {
     const response = await fetchQaapOrTimeoutError(QAAP_BILLING_DEV_ACTIVATE_API_PATH, qaapAuthenticatedFetchInit({
         method: 'POST',

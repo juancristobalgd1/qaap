@@ -24,8 +24,9 @@ import {
     QAAP_BILLING_PLANS,
     entitlementsFor,
     isQaapBillingPlanId,
+    isQaapPaidPlanId,
     type QaapBillingAccount,
-    type QaapBillingPlanId,
+    type QaapPaidPlanId,
     type QaapBillingSubscriptionStatus,
 } from '../common/qaap-billing-plans';
 import { QAAP_TENANT_BACKEND_ASSERTION_HEADER, QAAP_TENANT_BACKEND_SECRET_ENV, QAAP_TENANT_LOGIN_ENV, isQaapTenantBackendMode, verifyQaapTenantBackendAssertion } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
@@ -50,7 +51,7 @@ import {
 import { QaapBillingStore, type QaapBillingSubscriptionUpdate } from './qaap-billing-store';
 import { QaapTenantStorageQuotaService } from './qaap-tenant-storage-quota-service';
 
-const CHECKOUT_PLAN_IDS: readonly QaapBillingPlanId[] = ['starter', 'pro'];
+const CHECKOUT_PLAN_IDS: readonly QaapPaidPlanId[] = ['starter', 'pro'];
 
 /** Subscription states that still bill the account: a checkout for the same plan is refused, and a replaced one is cancelled. */
 const PAYING_SUBSCRIPTION_STATUSES: readonly string[] = ['active', 'past_due'];
@@ -217,7 +218,7 @@ export class QaapBillingEndpoint implements BackendApplicationContribution {
             return;
         }
         const planIdRaw = typeof req.body?.planId === 'string' ? req.body.planId.trim() : '';
-        if (!isQaapBillingPlanId(planIdRaw)) {
+        if (!isQaapPaidPlanId(planIdRaw)) {
             res.status(400).json({ error: 'planId must be "starter" or "pro"' });
             return;
         }
@@ -335,13 +336,13 @@ export class QaapBillingEndpoint implements BackendApplicationContribution {
         }
         const planIdRaw = typeof req.body?.planId === 'string' ? req.body.planId.trim() : '';
         if (!isQaapBillingPlanId(planIdRaw)) {
-            res.status(400).json({ error: 'planId must be "starter" or "pro"' });
+            res.status(400).json({ error: 'planId must be "free", "starter" or "pro"' });
             return;
         }
         const account = await this.store.setPlan(
             login,
             planIdRaw,
-            planIdRaw === 'starter' ? { clearSubscription: true } : undefined,
+            planIdRaw !== 'pro' ? { clearSubscription: true } : undefined,
         );
         res.json({
             account,

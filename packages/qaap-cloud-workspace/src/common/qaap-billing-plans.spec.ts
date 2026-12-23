@@ -8,6 +8,7 @@ import {
     QAAP_BILLING_PLANS,
     entitlementsFor,
     getQaapBillingPlan,
+    isQaapPaidPlanId,
     parseQaapBillingPlanId,
     wouldExceedActiveRepoLimit,
     type QaapBillingAccount,
@@ -23,9 +24,27 @@ function account(overrides: Partial<QaapBillingAccount> = {}): QaapBillingAccoun
 }
 
 describe('qaap-billing-plans', () => {
-    it('catalog lists exactly Starter and Pro in USD', () => {
-        expect(QAAP_BILLING_PLANS.map(plan => plan.id)).to.deep.equal(['starter', 'pro']);
-        expect(QAAP_BILLING_PLANS.map(plan => plan.priceUsdMonthly)).to.deep.equal([4.99, 12]);
+    it('catalog lists exactly Free, Starter and Pro in USD', () => {
+        expect(QAAP_BILLING_PLANS.map(plan => plan.id)).to.deep.equal(['free', 'starter', 'pro']);
+        expect(QAAP_BILLING_PLANS.map(plan => plan.priceUsdMonthly)).to.deep.equal([0, 4.99, 12]);
+    });
+
+    it('only Starter and Pro are sold', () => {
+        expect(['free', 'starter', 'pro', 'team'].filter(isQaapPaidPlanId)).to.deep.equal(['starter', 'pro']);
+    });
+
+    it('Free: 2 GB memory, 1 core, 2 GB storage, 1 agent, 15 min idle pause', () => {
+        expect(entitlementsFor(account({ planId: 'free' }))).to.deep.equal({
+            planId: 'free',
+            priceUsdMonthly: 0,
+            memoryOptionsGb: [2],
+            defaultMemoryGb: 2,
+            cpuLimit: 1,
+            storageGb: 2,
+            maxActiveRepos: -1,
+            maxConcurrentAgents: 1,
+            idlePauseMinutes: 15,
+        });
     });
 
     it('Starter: 2 GB memory only, 2 cores, 10 GB storage, 3 repos, 2 agents, 30 min idle pause', () => {

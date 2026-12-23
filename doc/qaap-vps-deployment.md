@@ -637,8 +637,10 @@ still require a rehearsed operator procedure.
 
 Settings → Billing subscribes to **Starter ($4.99 / month)** or **Pro ($12 / month)** on Whop's hosted checkout. Qaap
 never pays for model usage (bring-your-own AI), so the plans only size the workspace; the limits are in
-`packages/qaap-cloud-workspace/src/common/qaap-billing-plans.ts`. New accounts start on Starter
-(`QAAP_BILLING_DEFAULT_PLAN`).
+`packages/qaap-cloud-workspace/src/common/qaap-billing-plans.ts`. New accounts start on **Free**
+(2 GB, one agent at a time) once Whop is configured, and on Starter on a server where nobody could upgrade;
+`QAAP_BILLING_DEFAULT_PLAN` overrides both. Accounts that already exist keep their plan. The tools and download caches
+the agents install for themselves do not count as used storage.
 
 Billing lives on the **control plane**: the tenant proxy never forwards `/qaap/api/billing/*`, and the Whop key never
 reaches a tenant backend. A tenant backend learns its user's plan from the signed assertion of each request.
@@ -666,8 +668,8 @@ It prints the variables above (never the API key) and the running container take
 
 ### Rules
 
-- `active` and `trialing` grant the plan of the price. `past_due` and `unresolved` drop to Starter until Whop reports
-  the membership active again. `canceled`, `expired` and `completed` drop to Starter.
+- `active` and `trialing` grant the plan of the price. `past_due` and `unresolved` drop to Free until Whop reports
+  the membership active again. `canceled`, `expired` and `completed` drop to Free.
 - **Cancel** stops the renewal: the plan stays until the paid period ends.
 - Changing plan buys the new one and ends the old membership at once.
 - Webhooks only say which membership changed: it is read again before anything is applied. Deliveries are verified,
@@ -679,7 +681,7 @@ It prints the variables above (never the API key) and the running container take
 
 1. Subscribe with card `4242 4242 4242 4242`: the return page and `GET /qaap/api/billing` show the plan.
 2. Cancel: Billing says until when the plan lasts.
-3. `4000 0000 0000 0341` pays once and fails on renewal: the account drops to Starter.
+3. `4000 0000 0000 0341` pays once and fails on renewal: the account drops to Free.
 
 `QAAP_BILLING_DEV_CHECKOUT` must stay unset on a public server.
 

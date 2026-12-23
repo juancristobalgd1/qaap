@@ -5,8 +5,8 @@
 
 import * as crypto from 'crypto';
 import {
-    isQaapBillingPlanId,
-    type QaapBillingPlanId,
+    isQaapPaidPlanId,
+    type QaapPaidPlanId,
     type QaapBillingSubscriptionStatus,
 } from '../common/qaap-billing-plans';
 import { isQaapHostedOrTenantBackendRuntime } from './qaap-docker-control-plane';
@@ -43,7 +43,7 @@ export interface QaapWhopMembershipState {
     readonly membershipId: string;
     readonly status: QaapBillingSubscriptionStatus;
     /** Plan of the variant the membership bills, or the one stamped at checkout (a price replaced since then). */
-    readonly planId?: QaapBillingPlanId;
+    readonly planId?: QaapPaidPlanId;
     /** Login stamped in the checkout metadata by this server; absent for a membership bought any other way. */
     readonly login?: string;
     /** Checkout it came from: the id this server put in the return URL. */
@@ -120,11 +120,11 @@ export function whopAccountId(env: NodeJS.ProcessEnv = process.env): string | un
 }
 
 /** The monthly price of a plan: a Whop variant id (`plan_…`). */
-export function whopVariantForPlan(planId: QaapBillingPlanId, env: NodeJS.ProcessEnv = process.env): string | undefined {
+export function whopVariantForPlan(planId: QaapPaidPlanId, env: NodeJS.ProcessEnv = process.env): string | undefined {
     return (planId === 'pro' ? env.WHOP_VARIANT_PRO_MONTHLY : env.WHOP_VARIANT_STARTER_MONTHLY)?.trim() || undefined;
 }
 
-export function planForWhopVariant(variantId: string | undefined, env: NodeJS.ProcessEnv = process.env): QaapBillingPlanId | undefined {
+export function planForWhopVariant(variantId: string | undefined, env: NodeJS.ProcessEnv = process.env): QaapPaidPlanId | undefined {
     if (!variantId) {
         return undefined;
     }
@@ -254,7 +254,7 @@ export function safeWhopUrl(value: unknown): string | undefined {
  */
 export async function createWhopSubscriptionCheckout(options: {
     readonly login: string;
-    readonly planId: QaapBillingPlanId;
+    readonly planId: QaapPaidPlanId;
     readonly origin: string;
 }): Promise<{ readonly id: string; readonly url: string }> {
     const variantId = whopVariantForPlan(options.planId);
@@ -302,7 +302,7 @@ export function mapWhopMembership(raw: Record<string, unknown>, env: NodeJS.Proc
     const metadata = asRecord(raw.metadata);
     const stampedPlan = stringField(metadata, 'planId');
     const planId = planForWhopVariant(stringField(raw, 'variant_id'), env)
-        ?? (stampedPlan && isQaapBillingPlanId(stampedPlan) ? stampedPlan : undefined);
+        ?? (stampedPlan && isQaapPaidPlanId(stampedPlan) ? stampedPlan : undefined);
     const createdAt = Date.parse(stringField(raw, 'created_at') ?? '');
     const periodEnd = isoDate(stringField(raw, 'current_period_end'));
     const endsAt = isoDate(stringField(raw, 'cancels_at')) ?? (raw.cancel_at_period_end === true ? periodEnd : undefined);

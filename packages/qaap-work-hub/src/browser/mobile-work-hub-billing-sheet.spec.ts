@@ -16,6 +16,18 @@ import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-js
 
 disableImportJSDOM();
 
+const FREE_PLAN = {
+    id: 'free',
+    priceUsdMonthly: 0,
+    memoryOptionsGb: [2],
+    defaultMemoryGb: 2,
+    cpuLimit: 1,
+    storageGb: 2,
+    maxActiveRepos: -1,
+    maxConcurrentAgents: 1,
+    idlePauseMinutes: 15,
+};
+
 const STARTER_PLAN = {
     id: 'starter',
     priceUsdMonthly: 4.99,
@@ -41,8 +53,8 @@ const PRO_PLAN = {
 };
 
 /** Billing snapshot as `GET /qaap/api/billing` returns it for the given plan and subscription state. */
-function billingSnapshot(planId: 'starter' | 'pro', subscriptionStatus?: string): object {
-    const plan = planId === 'pro' ? PRO_PLAN : STARTER_PLAN;
+function billingSnapshot(planId: 'free' | 'starter' | 'pro', subscriptionStatus?: string): object {
+    const plan = { free: FREE_PLAN, starter: STARTER_PLAN, pro: PRO_PLAN }[planId];
     return {
         account: {
             login: 'octocat',
@@ -51,7 +63,7 @@ function billingSnapshot(planId: 'starter' | 'pro', subscriptionStatus?: string)
             ...(subscriptionStatus ? { subscriptionId: 'sub_1', subscriptionStatus } : {}),
         },
         entitlements: { ...plan, planId },
-        catalog: { plans: [STARTER_PLAN, PRO_PLAN] },
+        catalog: { plans: [FREE_PLAN, STARTER_PLAN, PRO_PLAN] },
         checkout: { checkoutEnabled: true, devActivateEnabled: false, payablePlanIds: ['starter', 'pro'] },
     };
 }
@@ -94,13 +106,13 @@ describe('MobileWorkHubBillingSheet plans', () => {
         document.body.innerHTML = '';
     });
 
-    it('shows exactly two plans, Starter $4.99 and Pro $12 per month', async () => {
+    it('shows Free, Starter $4.99 and Pro $12 per month', async () => {
         const node = await open(billingSnapshot('starter'));
         const slides = Array.from(node.querySelectorAll<HTMLElement>('.theia-mobile-work-hub-billing-plan-slide'));
-        expect(slides.map(slide => slide.dataset.planId)).to.deep.equal(['starter', 'pro']);
+        expect(slides.map(slide => slide.dataset.planId)).to.deep.equal(['free', 'starter', 'pro']);
         const amounts = Array.from(node.querySelectorAll('.theia-mobile-work-hub-billing-plan-amount'))
             .map(amount => amount.textContent);
-        expect(amounts).to.deep.equal(['$4.99', '$12']);
+        expect(amounts).to.deep.equal(['$0', '$4.99', '$12']);
     });
 
     it('drops credits, runtime hours, EUR, Team and free-tier framing', async () => {
@@ -118,6 +130,22 @@ describe('MobileWorkHubBillingSheet plans', () => {
         expect(pro?.textContent).to.include('2 or 4 GB RAM per project');
         const detail = Array.from(node.querySelectorAll('.theia-mobile-work-hub-billing-detail-list li')).map(li => li.textContent);
         expect(detail).to.deep.equal(['2 GB RAM', '2 vCPU', '10 GB storage', 'As many projects as fit', '2 parallel agents', 'Pauses after 30 min idle']);
+    });
+
+    it('sells Starter to somebody on Free, and never sells Free', async () => {
+        // jsdom has no layout, so no scrolling either.
+        window.HTMLElement.prototype.scrollIntoView = () => undefined;
+        const cta = (node: HTMLElement): HTMLButtonElement => node.querySelector<HTMLButtonElement>('.theia-mobile-work-hub-billing-cta-btn')!;
+        const slide = (node: HTMLElement, id: string): HTMLElement => node.querySelector<HTMLElement>(`.theia-mobile-work-hub-billing-plan-slide[data-plan-id="${id}"]`)!;
+        const onFree = await open(billingSnapshot('free'));
+        expect([cta(onFree).disabled, cta(onFree).textContent]).to.deep.equal([true, 'Your current plan']);
+        expect(slide(onFree, 'free').textContent).to.include('2 GB storage');
+        slide(onFree, 'starter').click();
+        expect([cta(onFree).disabled, cta(onFree).textContent]).to.deep.equal([false, 'Subscribe · $4.99 / month']);
+        sheet?.dispose();
+        const onPro = await open(billingSnapshot('pro', 'active'));
+        slide(onPro, 'free').click();
+        expect([cta(onPro).disabled, cta(onPro).textContent]).to.deep.equal([true, 'No payment needed']);
     });
 
     it('marks the active plan as current and disables its button', async () => {

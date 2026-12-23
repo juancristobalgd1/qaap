@@ -16,15 +16,18 @@ import { isWorkHubTheiaDialogOpen } from '../common/qaap-work-hub-dialog-utils';
 import { rememberQaapAccountBillingPlanId } from './qaap-workbench-account-menu';
 
 type BillingPlan = QaapBillingApiResponse['catalog']['plans'][number];
-type BillingPlanId = 'starter' | 'pro';
+type PaidPlanId = 'starter' | 'pro';
+type BillingPlanId = 'free' | PaidPlanId;
 
-/** The only two plans offered; the order is the slider order. */
-const BILLING_PLAN_IDS: readonly BillingPlanId[] = ['starter', 'pro'];
+/** The plans offered; the order is the slider order. */
+const BILLING_PLAN_IDS: readonly BillingPlanId[] = ['free', 'starter', 'pro'];
 
 function planDisplayName(planId: string): string {
     switch (planId) {
         case 'pro':
             return nls.localize('qaap/billing/planPro', 'Pro');
+        case 'free':
+            return nls.localize('qaap/billing/planFree', 'Free');
         default:
             return nls.localize('qaap/billing/planStarter', 'Starter');
     }
@@ -34,6 +37,8 @@ function planTagline(planId: string): string {
     switch (planId) {
         case 'pro':
             return nls.localize('qaap/billing/taglinePro', 'For parallel agent work');
+        case 'free':
+            return nls.localize('qaap/billing/taglineFree', 'To try Qaaq on a small project');
         default:
             return nls.localize('qaap/billing/taglineStarter', 'For side projects');
     }
@@ -53,7 +58,7 @@ function formatCount(value: number): string {
 }
 
 function isBillingPlanId(planId: string): planId is BillingPlanId {
-    return planId === 'starter' || planId === 'pro';
+    return (BILLING_PLAN_IDS as readonly string[]).includes(planId);
 }
 
 /** Work Hub overlay for plan picker, hosted checkout, cancellation, and plan allowances. */
@@ -220,7 +225,7 @@ export class MobileWorkHubBillingSheet {
             headline.textContent = nls.localize('qaap/billing/headline', 'Pick a plan that matches how you ship');
             sub.textContent = nls.localize(
                 'qaap/billing/subhead',
-                'Both plans are billed monthly in USD through Whop. Swipe to compare them.',
+                'Paid plans are billed monthly in USD through Whop. Swipe to compare them.',
             );
         }
         const byo = document.createElement('p');
@@ -268,7 +273,7 @@ export class MobileWorkHubBillingSheet {
         this.renderCancelSection(data);
     }
 
-    /** Only the two product plans, in slider order, whatever the backend catalog returns. */
+    /** Only the product plans, in slider order, whatever the backend catalog returns. */
     protected catalogPlans(data: QaapBillingApiResponse): BillingPlan[] {
         return BILLING_PLAN_IDS
             .map(id => data.catalog.plans.find(plan => plan.id === id))
@@ -347,7 +352,9 @@ export class MobileWorkHubBillingSheet {
         const repos = plan.maxActiveRepos < 0
             ? nls.localize('qaap/billing/rowReposUnlimited', 'As many projects as fit')
             : nls.localize('qaap/billing/rowRepos', 'Up to {0} active repos', formatCount(plan.maxActiveRepos));
-        const agents = nls.localize('qaap/billing/rowAgents', '{0} parallel agents', formatCount(plan.maxConcurrentAgents));
+        const agents = plan.maxConcurrentAgents === 1
+            ? nls.localize('qaap/billing/rowOneAgent', '1 agent at a time')
+            : nls.localize('qaap/billing/rowAgents', '{0} parallel agents', formatCount(plan.maxConcurrentAgents));
         const idle = plan.idlePauseMinutes >= 60
             ? nls.localize('qaap/billing/rowIdleHours', 'Agents stay on up to {0} h idle', formatCount(plan.idlePauseMinutes / 60))
             : nls.localize('qaap/billing/rowIdleMinutes', 'Pauses after {0} min idle', formatCount(plan.idlePauseMinutes));
@@ -377,7 +384,7 @@ export class MobileWorkHubBillingSheet {
 
     protected scrollSelectedPlanIntoView(instant: boolean): void {
         const slide = this.contentHost.querySelector<HTMLElement>(
-            `.theia-mobile-work-hub-billing-plan-slide[data-plan-id="${CSS.escape(this.selectedPlanId)}"]`,
+            `.theia-mobile-work-hub-billing-plan-slide[data-plan-id="${this.selectedPlanId}"]`,
         );
         slide?.scrollIntoView({
             inline: 'center',
@@ -473,7 +480,16 @@ export class MobileWorkHubBillingSheet {
             return wrap;
         }
 
-        const planId: BillingPlanId = plan.id === 'pro' ? 'pro' : 'starter';
+        if (plan.priceUsdMonthly === 0) {
+            // Nothing to buy: cancelling the paid plan is what leads here.
+            button.disabled = true;
+            button.textContent = nls.localize('qaap/billing/ctaFree', 'No payment needed');
+            hint.textContent = nls.localize('qaap/billing/ctaFreeHint', 'What you keep when a paid plan is cancelled.');
+            wrap.append(button, hint);
+            return wrap;
+        }
+
+        const planId: PaidPlanId = plan.id === 'pro' ? 'pro' : 'starter';
         const checkoutEnabled = !!this.data?.checkout?.checkoutEnabled;
         const devEnabled = !!this.data?.checkout?.devActivateEnabled;
         button.classList.add('theia-mod-primary');
@@ -543,7 +559,7 @@ export class MobileWorkHubBillingSheet {
         this.ctaHost.append(wrap);
     }
 
-    protected async handleSubscribe(planId: BillingPlanId, button: HTMLButtonElement): Promise<void> {
+    protected async handleSubscribe(planId: PaidPlanId, button: HTMLButtonElement): Promise<void> {
         if (this.checkoutBusy || !this.data) {
             return;
         }
@@ -624,7 +640,7 @@ export class MobileWorkHubBillingSheet {
     }
 
     protected async runDevActivate(
-        planId: BillingPlanId,
+        planId: PaidPlanId,
         button: HTMLButtonElement,
     ): Promise<void> {
         button.textContent = nls.localize('qaap/billing/ctaActivating', 'Activating…');
