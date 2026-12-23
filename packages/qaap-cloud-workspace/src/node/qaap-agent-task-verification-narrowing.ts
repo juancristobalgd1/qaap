@@ -116,16 +116,19 @@ export function resolveNarrowedVerificationScripts(
 /** The repository `cwd` belongs to, the same for all of its worktrees. */
 function repositoryKey(cwd: string): string {
     const dotGit = path.join(cwd, '.git');
+    let common = cwd;
     try {
+        common = dotGit;
         if (fs.statSync(dotGit).isFile()) {
             const gitDir = /^gitdir:\s*(.+?)\s*$/m.exec(fs.readFileSync(dotGit, 'utf8'))?.[1];
-            const common = gitDir && /^(.*)[\\/]worktrees[\\/][^\\/]+$/.exec(path.resolve(cwd, gitDir))?.[1];
-            return common || cwd;
+            common = (gitDir && /^(.*)[\\/]worktrees[\\/][^\\/]+$/.exec(path.resolve(cwd, gitDir))?.[1]) || cwd;
         }
-        return fs.realpathSync(dotGit);
+        // The native variant expands Windows short names (`RUNNER~1`): git writes the long ones.
+        common = fs.realpathSync.native(common);
     } catch {
-        return cwd;
+        // A folder that is gone or is no repository: its own path is the key.
     }
+    return process.platform === 'win32' ? common.toLowerCase() : common;
 }
 
 /** Remembers which scripts of a repository are too slow to run whole, across tasks and restarts. */
