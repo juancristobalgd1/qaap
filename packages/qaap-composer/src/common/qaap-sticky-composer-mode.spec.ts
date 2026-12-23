@@ -29,6 +29,9 @@ describe('qaap-sticky-composer-mode', () => {
     it('provides Plan instructions separately from user content', () => {
         expect(resolveBackendInteractionModeSystemInstruction('plan')).to.contain('The user selected Plan mode.');
         expect(resolveBackendInteractionModeSystemInstruction('agent')).to.equal(undefined);
+        // Codex reads files only through its shell: forbidding it made the plan blind.
+        const codex = resolveBackendInteractionModeSystemInstruction('plan', { shell: true });
+        expect(codex).to.contain('Do not modify files').and.to.contain('rg, grep').and.not.to.contain('run shell commands');
     });
 
     it('resolveStickyComposerModes always exposes QAIQ product modes', () => {

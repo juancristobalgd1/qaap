@@ -304,6 +304,8 @@ export interface QaapAgentMessageDTO {
     readonly goalLoopIteration?: number;
     /** Set on a user message re-posted by Retry: 2 for the first retry, 3 for the second, … */
     readonly retryAttempt?: number;
+    /** Set on a user message whose turn started without a copy to undo its changes. */
+    readonly undoCopyMissing?: boolean;
     /** Where this message's turn ran once the conversation moved between the desktop and Qaaq cloud (absent: here). */
     readonly executionLocation?: 'local' | 'cloud';
 }

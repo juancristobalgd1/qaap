@@ -16,6 +16,8 @@
  *
  * - `'sandbox'` — the CLI runs under an OS-level read-only sandbox (Codex `--sandbox read-only`).
  *   Every write path is closed, including writes attempted from a shell command. Complete.
+ *   Codex's sandbox cannot start inside our own (a container without user namespaces, the desktop Seatbelt profile):
+ *   there every command would fail, reads included, so Codex runs without it and is held by the gate instead.
  * - `'tool-deny'` — the CLI is launched without any workspace-mutating tool: the write tools are
  *   removed from the tool set (Claude-family `--disallowed-tools`, QAIQ `--tools` allowlist) AND the
  *   shell is removed with them (OpenCode receives an environment permission deny list), because
@@ -39,7 +41,7 @@ export type QaapAgentReadOnlyEnforcement =
     /** The CLI is launched without write tools and without a shell. */
     | 'tool-deny'
     /**
-     * Every tool call of the CLI is sent to the Qaap gate first (Pi's `-e` extension). The gate denies
+     * Every tool call of the CLI is sent to the Qaap gate first (Pi's `-e` extension, Codex's hook). The gate denies
      * write and edit tools, and any shell command it cannot verify as read-only, when the task is read-only.
      */
     | 'gate'
@@ -71,6 +73,9 @@ export function withPiPlanModeInstruction(prompt: string, agentId: string | unde
 
 /** Codex enforces read-only in the kernel sandbox; `never` keeps the headless run from stalling. */
 export const QAAP_READONLY_CODEX_FLAGS = '--sandbox read-only --ask-for-approval never';
+
+/** Codex where its own sandbox cannot start: only valid while the Qaap gate decides every tool call. */
+export const QAAP_READONLY_GATED_CODEX_FLAGS = '--sandbox danger-full-access --ask-for-approval never';
 
 /**
  * Claude Code: the write tools and the shell are denied outright, and the surviving read tools are

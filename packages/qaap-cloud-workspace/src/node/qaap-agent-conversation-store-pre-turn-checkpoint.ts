@@ -16,7 +16,7 @@ import type { QaapAgentConversationStoreContext } from './qaap-agent-conversatio
  * How long a turn's agent spawn waits for its pre-turn snapshot. A snapshot that misses the budget
  * is dropped (the agent may already be writing, so it would not be a true "before" state).
  */
-export const QAAP_PRE_TURN_CHECKPOINT_BUDGET_MS = 3_000;
+export const QAAP_PRE_TURN_CHECKPOINT_BUDGET_MS = 8_000;
 
 /** How long "Discard changes" publication waits for a cancelled turn's process to exit. */
 export const QAAP_DISCARD_PROCESS_EXIT_TIMEOUT_MS = 60_000;
@@ -25,7 +25,8 @@ export const QAAP_DISCARD_PROCESS_EXIT_TIMEOUT_MS = 60_000;
  * Start a pre-turn worktree snapshot for `userMessage` and return the gate the task runner awaits
  * before spawning the agent. The gate resolves when the snapshot is recorded, when it fails
  * (non-git workspace, git error) or when {@link QAAP_PRE_TURN_CHECKPOINT_BUDGET_MS} elapses —
- * whichever comes first — and never rejects.
+ * whichever comes first — and never rejects. A turn that starts without its snapshot in a git project is
+ * marked (`undoCopyMissing`), so the person knows its changes cannot be discarded in one step.
  */
 export function capturePreTurnCheckpointGate(
     ctx: QaapAgentConversationStoreContext,
@@ -39,6 +40,7 @@ export function capturePreTurnCheckpointGate(
     const budget = new Promise<void>(resolve => {
         timer = setTimeout(() => {
             expired = true;
+            markUndoCopyMissing(ctx, conversationId, userMessage.id);
             resolve();
         }, budgetMs);
     });
@@ -48,7 +50,7 @@ export function capturePreTurnCheckpointGate(
         .catch(() => undefined)
         .then(checkpoint => {
             if (!checkpoint) {
-                return;
+                return expired ? undefined : markUndoCopyMissingInGitProject(ctx, conversationId, cwd, userMessage.id);
             }
             if (expired || !recordPreTurnCheckpoint(ctx, conversationId, { ...checkpoint, kind: 'pre-turn' })) {
                 void ctx.runSerializedGit(cwd, () => ctx.discardCheckpointRef(cwd, checkpoint.ref)).catch(() => undefined);
@@ -93,6 +95,28 @@ export function capturePreTurnCheckpointThenPrepare(
             }
         }
     });
+}
+
+/** Records on the turn's user message that it runs without an undo copy, and tells the open transcripts. */
+function markUndoCopyMissing(ctx: QaapAgentConversationStoreContext, conversationId: string, userMessageId: string): void {
+    const conv = ctx.conversations.get(conversationId);
+    const message = conv?.messages.find(entry => entry.id === userMessageId);
+    // A plan turn changes nothing, so there is nothing to undo.
+    if (!conv || !message || message.undoCopyMissing || conv.interactionModeId === 'plan') {
+        return;
+    }
+    const marked: QaapAgentMessage = { ...message, undoCopyMissing: true };
+    ctx.conversations.set(conversationId, { ...conv, messages: conv.messages.map(entry => entry.id === userMessageId ? marked : entry) });
+    ctx.fire({ type: 'message', conversationId, cwd: conv.cwd, message: marked });
+    void ctx.persist();
+}
+
+/** A folder without git never has an undo copy: saying so on every turn would be noise. */
+async function markUndoCopyMissingInGitProject(ctx: QaapAgentConversationStoreContext, conversationId: string, cwd: string, userMessageId: string): Promise<void> {
+    const inside = await ctx.readGit(cwd, ['rev-parse', '--is-inside-work-tree']).catch(() => undefined);
+    if (inside?.status === 0 && inside.stdout.trim() === 'true') {
+        markUndoCopyMissing(ctx, conversationId, userMessageId);
+    }
 }
 
 /** Append a pre-turn checkpoint when its user message still exists; `false` when it was dropped. */

@@ -47,7 +47,7 @@ import {
     collectMobileClosingNarrativeTextsBefore as collectMobileClosingNarrativeTextsBeforeHelper,
     isAgentMessageFailed,
 } from './mobile-projects-transcript-messages-artifacts-helpers';
-import { resolveTranscriptDiscardCheckpointId, resolveTranscriptTurnRetryAttempt } from '../common/qaap-transcript-turn-recovery';
+import { resolveTranscriptDiscardCheckpointId, isTranscriptUndoCopyMissing, resolveTranscriptTurnRetryAttempt } from '../common/qaap-transcript-turn-recovery';
 import { createMobileStoppedTurnLineElement } from './mobile-stopped-turn-line';
 import { createMobileTurnClosingReportElement, parseMobileTurnClosingReport } from './mobile-turn-closing-report';
 import { MOBILE_TURN_RESULT_CLASS } from './mobile-turn-result-footer';
@@ -302,6 +302,7 @@ export function renderMobileExecutionEventTimelineExtracted(ctx: MobileProjectsT
             onStopRun: ctx.resolveRunStopHandler(conv, message, isWorking),
             onDiscardChanges: resolveTranscriptDiscardChangesHandler(ctx, conv, effectiveMessage),
             retryAttempt: resolveTranscriptTurnRetryAttempt(conv, effectiveMessage?.id),
+            undoCopyMissing: isTranscriptUndoCopyMissing(conv, effectiveMessage?.id),
             settled: !isWorking,
         });
         ctx.bindMobileExecutionEventTimelineFileOpen(accordion);

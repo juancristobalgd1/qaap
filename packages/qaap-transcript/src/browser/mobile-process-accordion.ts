@@ -66,6 +66,8 @@ export interface MobileProcessAccordionOptions {
     readonly onDiscardChanges?: () => void;
     /** Retry attempt of this turn (2 = first retry); shows an "Attempt {0}" badge when > 1. */
     readonly retryAttempt?: number;
+    /** The turn started without a copy to undo its changes: shows a "No undo copy" badge. */
+    readonly undoCopyMissing?: boolean;
     /** Elapsed execution time in milliseconds, or undefined if unknown. */
     readonly elapsedMs?: number;
     /**
@@ -157,6 +159,7 @@ export function wrapMobileProcessAccordion(
     syncMobileProcessAccordionRunStop(header, isWorking, options.onStopRun);
     header.append(chevron);
     syncMobileProcessAccordionRetryAttempt(header, options.retryAttempt);
+    syncMobileProcessAccordionUndoCopy(header, options.undoCopyMissing === true);
     syncMobileProcessAccordionDiscard(header, !isWorking && !!isCancelled, options.onDiscardChanges);
     // Orb lives in the pinned stream footer — never in the accordion header.
     syncMobileProcessAccordionBrandLogo(header, false);
@@ -319,6 +322,7 @@ export function syncMobileProcessAccordionState(
         clearLegacyAccordionHeaderProvenance(header);
         syncMobileProcessAccordionRunStop(header, isWorking, options.onStopRun);
         syncMobileProcessAccordionRetryAttempt(header, options.retryAttempt);
+        syncMobileProcessAccordionUndoCopy(header, options.undoCopyMissing === true);
         syncMobileProcessAccordionDiscard(header, !isWorking && !!isCancelled, options.onDiscardChanges);
         syncMobileProcessAccordionBrandLogo(header, false);
     }
@@ -443,6 +447,7 @@ function syncMobileProcessAccordionRunStop(
 }
 
 export const MOBILE_PROCESS_ACCORDION_RETRY_ATTEMPT_CLASS = 'theia-mobile-process-accordion-attempt';
+export const MOBILE_PROCESS_ACCORDION_NO_UNDO_CLASS = 'theia-mobile-process-accordion-no-undo';
 export const MOBILE_PROCESS_ACCORDION_DISCARD_CLASS = 'theia-mobile-process-accordion-discard';
 
 /** Insert `element` into the header right before the chevron (or at the end). */
@@ -478,6 +483,24 @@ function syncMobileProcessAccordionRetryAttempt(header: HTMLElement, retryAttemp
     } else {
         insertBeforeAccordionChevron(header, badge);
     }
+}
+
+/** "No undo copy" badge of a turn whose changes cannot be discarded in one step. */
+function syncMobileProcessAccordionUndoCopy(header: HTMLElement, missing: boolean): void {
+    const existing = header.querySelector<HTMLElement>(`.${MOBILE_PROCESS_ACCORDION_NO_UNDO_CLASS}`);
+    if (!missing) {
+        existing?.remove();
+        return;
+    }
+    if (existing) {
+        return;
+    }
+    const badge = document.createElement('span');
+    badge.className = MOBILE_PROCESS_ACCORDION_NO_UNDO_CLASS;
+    badge.textContent = nls.localize('qaap/mobileProjects/undoCopyMissing', 'No undo copy');
+    badge.title = nls.localize('qaap/mobileProjects/undoCopyMissingHint',
+        'The project could not be copied before this turn started, so its changes cannot be discarded in one step. Review them in Changes.');
+    insertBeforeAccordionChevron(header, badge);
 }
 
 /**

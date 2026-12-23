@@ -249,6 +249,8 @@ export interface QaapAgentMessage {
      * (2 for the first retry, 3 for the second, …). Omitted on the original attempt.
      */
     readonly retryAttempt?: number;
+    /** Set on a user message whose turn started without its pre-turn snapshot: "Discard changes" cannot be offered for it. */
+    readonly undoCopyMissing?: boolean;
 }
 
 /**

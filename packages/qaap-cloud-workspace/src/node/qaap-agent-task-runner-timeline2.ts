@@ -1,3 +1,4 @@
+import { QAAP_READONLY_GATED_CODEX_FLAGS } from '../common/qaap-agent-readonly-workspace';
 import { QaapTaskWorktreeContainment } from './qaap-task-worktree-containment';
 import { enqueueApproval } from './qaap-agent-approval-wait';
 import { QaapDesktopTaskSandbox } from './qaap-desktop-task-sandbox';
@@ -908,7 +909,7 @@ async function spawnProcessWhenReadyStepsExtracted(ctx: QaapAgentTaskRunnerConte
                         // Resolved here, not by the caller: only now is the concrete backend known (an
                         // unpinned dispatch falls through to the runner's own default agent).
                         ...(task.readOnlyWorkspace
-                            ? { readOnlyEnforcement: ctx.noteReadOnlyEnforcement(task.id, agentId) }
+                            ? { readOnlyEnforcement: isCodexHarness && command.includes(QAAP_READONLY_GATED_CODEX_FLAGS) ? 'gate' : ctx.noteReadOnlyEnforcement(task.id, agentId) }
                             : {}),
                         ...(agentModel ? { agentModel, qaiqModel: agentModel } : {}),
                         // From here on the flag means "the gate will show this turn's questions": an

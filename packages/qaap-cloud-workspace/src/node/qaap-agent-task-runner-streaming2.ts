@@ -526,7 +526,7 @@ export function buildAgentCommandExtracted(ctx: QaapAgentTaskRunnerContext, prom
             resolvedCwd && !conversationalTurn ? ctx.readProjectInfo(resolvedCwd) : undefined,
             repoContext,
         );
-        const modeInstruction = resolveBackendInteractionModeSystemInstruction(interactionModeId);
+        const modeInstruction = resolveBackendInteractionModeSystemInstruction(interactionModeId, { shell: id === 'codex' });
         const agentPrompt = modeInstruction
             ? `[Qaap interaction-mode system instruction]\n${modeInstruction}\n\n---\n\n${promptWithTaskContext}`
             : promptWithTaskContext;
@@ -552,6 +552,7 @@ export function buildAgentCommandExtracted(ctx: QaapAgentTaskRunnerContext, prom
             codexSupportsApproveForMe: detected?.codexSupportsApproveForMe,
             // Seatbelt cannot nest: under the desktop task sandbox Codex runs without its own sandbox-exec.
             codexOwnSandboxOff: ctx.runsInTaskSandbox?.() === true || QaapDesktopTaskSandbox.shared.appliesTo(resolvedCwd),
+            codexGated: ctx.toolGateWired?.() === true,
         };
         // A read-only turn is never routed through the interactive stdio approval flow: that flow
         // exists so a human can say yes to a write, and on a read-only turn there is no write to say

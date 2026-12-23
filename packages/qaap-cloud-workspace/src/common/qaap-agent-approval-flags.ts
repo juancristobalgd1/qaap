@@ -14,7 +14,7 @@ import {
     commandHasAutoApproveFlags,
 } from './qaap-agent-auto-approve';
 import { QAAP_QAIQ_BLOCKED_HEADLESS_TOOLS } from './qaap-agent-subagent-policy';
-import { formatReadOnlyFlagsForAgent } from './qaap-agent-readonly-workspace';
+import { formatReadOnlyFlagsForAgent, QAAP_READONLY_GATED_CODEX_FLAGS } from './qaap-agent-readonly-workspace';
 import { maskShellQuotedText, rewriteUnquotedShellText } from './qaap-shell-quoted-text';
 import {
     formatQaiqCoreToolsFlag,
@@ -42,6 +42,8 @@ export interface QaapAgentApprovalFlagOptions {
      * and the Tool Gate hook still approves every tool call. Never widens `full-access` (already unsandboxed).
      */
     readonly codexOwnSandboxOff?: boolean;
+    /** The Qaap gate decides every tool call of this Codex turn. Without it a read-only turn keeps Codex's own sandbox, working or not. */
+    readonly codexGated?: boolean;
     /**
      * The turn must not modify its working directory (a workflow node with `isolation: 'cwd-readonly'`
      * — an explorer, a judge). Overrides every approval preset: an approval policy decides who says
@@ -150,7 +152,7 @@ export function applyAgentApprovalPolicyToCommand(
     options: QaapAgentApprovalFlagOptions,
 ): string {
     if (options.readOnlyWorkspace) {
-        return applyReadOnlyWorkspaceToCommand(command, options.agentId);
+        return applyReadOnlyWorkspaceToCommand(command, options.agentId, options.codexOwnSandboxOff === true && options.codexGated === true);
     }
     if (shouldUseInteractiveAgentApprovals(options)) {
         return stripNonInteractiveApprovalFlags(command, options.agentId);
@@ -191,7 +193,7 @@ export function applyAgentApprovalPolicyToCommand(
  * `resolveAgentReadOnlyEnforcement` reports `'none'` for the same agent id, and the caller (the
  * workflow adapter, the task runner) is responsible for routing away from it and recording what it got.
  */
-export function applyReadOnlyWorkspaceToCommand(command: string, agentId: string | undefined): string {
+export function applyReadOnlyWorkspaceToCommand(command: string, agentId: string | undefined, codexByGate = false): string {
     const effectiveId = resolveApprovalAgentId(command, agentId);
     if (effectiveId === 'opencode') {
         return stripFlagTokens(command, ['--dangerously-skip-permissions', '--auto', '--yolo']);
@@ -207,7 +209,7 @@ export function applyReadOnlyWorkspaceToCommand(command: string, agentId: string
         return injectAfterExecutable(stripClaudeApprovalFlags(command), 'claude', flags);
     }
     if (effectiveId === 'codex') {
-        return injectAfterExecutable(stripCodexApprovalFlags(command), 'codex', flags);
+        return injectAfterExecutable(stripCodexApprovalFlags(command), 'codex', codexByGate ? QAAP_READONLY_GATED_CODEX_FLAGS : flags);
     }
     return command;
 }
