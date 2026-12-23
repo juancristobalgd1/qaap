@@ -74,6 +74,14 @@ describe('Qaap tenant backend assertions', () => {
             expect(verifyQaapTenantBackendAssertion(forged, secret, 'alice', 10_001)).to.equal(undefined);
         });
 
+        it('carries the billing plan signed, and refuses one changed afterwards', () => {
+            const token = createQaapTenantBackendAssertion({ tenantLogin: 'alice', user, githubAccessToken: 'gho_test', planId: 'starter' }, secret, 10_000);
+            expect(verifyQaapTenantBackendAssertion(token, secret, 'alice', 10_001)?.planId).to.equal('starter');
+            const forged = forge(token, body => { (body as unknown as { planId: string }).planId = 'pro'; });
+            expect(verifyQaapTenantBackendAssertion(forged, secret, 'alice', 10_001)).to.equal(undefined);
+            expect(verifyQaapTenantBackendAssertion(create(user), secret, 'alice', 10_001)).not.to.have.property('planId');
+        });
+
         it('works without a githubId in both directions', () => {
             const verified = verifyQaapTenantBackendAssertion(create(user), secret, 'alice', 10_001);
             expect(verified?.user.login).to.equal('alice');

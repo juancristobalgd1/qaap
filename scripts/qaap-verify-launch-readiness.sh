@@ -80,20 +80,20 @@ if [[ -f "${ENV_FILE}" ]]; then
     if ! grep -E '^QAAP_OAUTH_PUBLIC_URL=.+' "${ENV_FILE}" >/dev/null 2>&1; then
         bad "${ENV_FILE} is missing QAAP_OAUTH_PUBLIC_URL"
     fi
-    # Paid-beta Airwallex: fail when any Airwallex/public URL var is present but incomplete;
+    # Paid-beta Whop: fail when any Whop/public URL var is present but incomplete;
     # warn when none are set (single-user free box is allowed).
-    airwallex_keys=0
-    for key in AIRWALLEX_CLIENT_ID AIRWALLEX_API_KEY AIRWALLEX_WEBHOOK_SECRET AIRWALLEX_PRICE_STARTER_MONTHLY AIRWALLEX_PRICE_PRO_MONTHLY QAAP_PUBLIC_URL; do
+    whop_keys=0
+    for key in WHOP_API_KEY WHOP_ACCOUNT_ID WHOP_WEBHOOK_SECRET WHOP_VARIANT_STARTER_MONTHLY WHOP_VARIANT_PRO_MONTHLY QAAP_PUBLIC_URL; do
         if grep -E "^${key}=.+" "${ENV_FILE}" >/dev/null 2>&1; then
-            airwallex_keys=$((airwallex_keys + 1))
+            whop_keys=$((whop_keys + 1))
         fi
     done
-    if [[ "${airwallex_keys}" -eq 0 ]]; then
-        echo "  WARN ${ENV_FILE} has no Airwallex / QAAP_PUBLIC_URL — Billing checkout stays disabled"
-    elif [[ "${airwallex_keys}" -lt 6 ]]; then
-        bad "${ENV_FILE} has partial Airwallex config (${airwallex_keys}/6) — set AIRWALLEX_CLIENT_ID, AIRWALLEX_API_KEY, AIRWALLEX_WEBHOOK_SECRET, AIRWALLEX_PRICE_STARTER_MONTHLY, AIRWALLEX_PRICE_PRO_MONTHLY, QAAP_PUBLIC_URL"
+    if [[ "${whop_keys}" -eq 0 ]]; then
+        echo "  WARN ${ENV_FILE} has no Whop / QAAP_PUBLIC_URL — Billing checkout stays disabled"
+    elif [[ "${whop_keys}" -lt 6 ]]; then
+        bad "${ENV_FILE} has partial Whop config (${whop_keys}/6) — set WHOP_API_KEY, WHOP_ACCOUNT_ID, WHOP_WEBHOOK_SECRET, WHOP_VARIANT_STARTER_MONTHLY, WHOP_VARIANT_PRO_MONTHLY, QAAP_PUBLIC_URL"
     else
-        ok "${ENV_FILE} has Airwallex checkout + webhook vars"
+        ok "${ENV_FILE} has Whop checkout + webhook vars"
         if grep -E '^QAAP_BILLING_DEV_CHECKOUT=(true|1)' "${ENV_FILE}" >/dev/null 2>&1; then
             bad "${ENV_FILE} sets QAAP_BILLING_DEV_CHECKOUT — must be unset on a public VPS"
         else

@@ -14,12 +14,26 @@ import {
     safeUserIdSegment,
 } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
 import { QaapBillingStore } from './qaap-billing-store';
+import { QAAP_AGENT_CLI_STORAGE_DIRNAME } from './qaap-agent-cli-prefix';
+import {
+    QAAP_TENANT_AGENT_STORAGE_CACHE_DIRNAME,
+    QAAP_TENANT_AGENT_STORAGE_DATA_DIRNAME,
+    QAAP_TENANT_AGENT_STORAGE_DIRNAME,
+} from './qaap-tenant-agent-storage-env';
 
 const GIB = 1024 ** 3;
 /** A measurement is reused this long; `du` over a large checkout is not free. */
 export const QAAP_TENANT_STORAGE_MEASURE_TTL_MS = 10 * 60 * 1000;
 /** A new clone is checked against a size at most this old, so several in a row cannot run far past the plan. */
 export const QAAP_TENANT_STORAGE_NEW_REPO_MAX_AGE_MS = 60 * 1000;
+/**
+ * Tools and download caches the agents install for themselves (several GB per user, restored on demand): Qaap's own
+ * overhead, not the user's work, so they never count against the plan.
+ */
+export const QAAP_TENANT_STORAGE_UNCOUNTED_DIRS: readonly string[] = [
+    QAAP_TENANT_AGENT_STORAGE_CACHE_DIRNAME,
+    ...[QAAP_AGENT_CLI_STORAGE_DIRNAME, 'pnpm', 'yarn-berry'].map(name => `${QAAP_TENANT_AGENT_STORAGE_DATA_DIRNAME}/${name}`),
+].map(name => `${QAAP_TENANT_AGENT_STORAGE_DIRNAME}/${name}`);
 const MEASURE_TIMEOUT_MS = 60 * 1000;
 
 /**
@@ -125,7 +139,7 @@ export class QaapTenantStorageQuotaService {
             return 0;
         }
         return new Promise<number>((resolve, reject) => {
-            execFile('du', ['-sk', root], { timeout: MEASURE_TIMEOUT_MS, maxBuffer: 1024 * 1024 }, (error, stdout) => {
+            execFile('du', this.duArguments(root), { timeout: MEASURE_TIMEOUT_MS, maxBuffer: 1024 * 1024 }, (error, stdout) => {
                 const kib = Number.parseInt(String(stdout).trim().split(/\s+/)[0] ?? '', 10);
                 if (Number.isFinite(kib) && kib >= 0) {
                     resolve(kib * 1024);
@@ -134,6 +148,12 @@ export class QaapTenantStorageQuotaService {
                 }
             });
         });
+    }
+
+    /** GNU `du` (the Linux servers) leaves out {@link QAAP_TENANT_STORAGE_UNCOUNTED_DIRS}; others have no such option. */
+    protected duArguments(root: string, platform: NodeJS.Platform = process.platform): string[] {
+        const excluded = platform === 'linux' ? QAAP_TENANT_STORAGE_UNCOUNTED_DIRS.map(dir => `--exclude=${root}/${dir}`) : [];
+        return ['-sk', ...excluded, root];
     }
 
     protected keyOf(ownerLogin: string | undefined): string | undefined {

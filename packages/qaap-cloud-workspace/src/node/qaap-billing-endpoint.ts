@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import * as http from 'http';
 import { inject, injectable, optional } from '@theia/core/shared/inversify';
 import { Application, Request, Response } from '@theia/core/shared/express';
 import { json, raw } from 'body-parser';
@@ -23,32 +24,34 @@ import {
     QAAP_BILLING_PLANS,
     entitlementsFor,
     isQaapBillingPlanId,
+    isQaapPaidPlanId,
     type QaapBillingAccount,
-    type QaapBillingPlanId,
+    type QaapPaidPlanId,
     type QaapBillingSubscriptionStatus,
 } from '../common/qaap-billing-plans';
+import { QAAP_TENANT_BACKEND_ASSERTION_HEADER, QAAP_TENANT_BACKEND_SECRET_ENV, QAAP_TENANT_LOGIN_ENV, isQaapTenantBackendMode, verifyQaapTenantBackendAssertion } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
 import {
-    AirwallexApiError,
-    airwallexSubscriptionIdFromEvent,
-    cancelAirwallexSubscription,
-    createAirwallexSubscriptionCheckout,
-    fetchAirwallexCardSummary,
-    fetchAirwallexCheckout,
-    fetchAirwallexInvoices,
-    fetchAirwallexSubscription,
-    isAirwallexBillingConfigured,
+    WhopApiError,
+    cancelWhopMembershipAtPeriodEnd,
+    cancelWhopMembershipNow,
+    createWhopSubscriptionCheckout,
+    fetchWhopMembership,
+    fetchWhopPayments,
+    findWhopMembershipByCheckout,
     isBillingDevActivateEnabled,
+    isWhopBillingConfigured,
     resolveBillingPublicOrigin,
-    verifyAirwallexWebhook,
-    type QaapAirwallexCardSummary,
-    type QaapAirwallexInvoiceSummary,
-    type QaapAirwallexSubscriptionState,
-    type QaapAirwallexWebhookEvent,
-} from './qaap-airwallex-billing';
-import { QaapBillingStore, type QaapAirwallexSubscriptionUpdate } from './qaap-billing-store';
+    verifyWhopWebhook,
+    whopMembershipIdFromEvent,
+    type QaapWhopCardSummary,
+    type QaapWhopMembershipState,
+    type QaapWhopPaymentSummary,
+    type QaapWhopWebhookEvent,
+} from './qaap-whop-billing';
+import { QaapBillingStore, type QaapBillingSubscriptionUpdate } from './qaap-billing-store';
 import { QaapTenantStorageQuotaService } from './qaap-tenant-storage-quota-service';
 
-const CHECKOUT_PLAN_IDS: readonly QaapBillingPlanId[] = ['starter', 'pro'];
+const CHECKOUT_PLAN_IDS: readonly QaapPaidPlanId[] = ['starter', 'pro'];
 
 /** Subscription states that still bill the account: a checkout for the same plan is refused, and a replaced one is cancelled. */
 const PAYING_SUBSCRIPTION_STATUSES: readonly string[] = ['active', 'past_due'];
@@ -58,10 +61,27 @@ const STORAGE_USAGE_WAIT_MS = 5000;
 
 const unixSecondsNow = (): number => Math.floor(Date.now() / 1000);
 
+interface QaapBillingDetails {
+    storageUsedBytes?: number;
+    renewsAt?: string;
+    /** The paid period ends here and does not renew. */
+    endsAt?: string;
+    /** Whop's own page for this subscription: card, receipts, cancellation. */
+    manageUrl?: string;
+    paymentMethod?: QaapWhopCardSummary;
+    invoices?: QaapWhopPaymentSummary[];
+}
+
+/** A return from the checkout carries the id this server made (`crypto.randomUUID`). */
+const CHECKOUT_ID_PATTERN = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
 /**
- * Billing entitlements + hosted Airwallex subscription checkout for the Starter and Pro monthly plans.
- * Subscription state is always re-read from Airwallex before it is applied, so a webhook, a confirm
- * and a cancel all converge on the provider's current state.
+ * Billing entitlements and Whop subscriptions for the Starter and Pro monthly plans. Subscription state is always re-read
+ * from Whop before it is applied, so a webhook, a return from the checkout and a cancel all converge on its current state.
+ *
+ * It belongs to the control plane: the API key, the webhook and the accounts live only there (the tenant proxy never
+ * forwards these routes). A tenant backend serves none of them and only learns its user's plan, from the control plane's
+ * signed assertion.
  */
 @injectable()
 export class QaapBillingEndpoint implements BackendApplicationContribution {
@@ -78,7 +98,18 @@ export class QaapBillingEndpoint implements BackendApplicationContribution {
     /** Event ids being handled right now, so a concurrent redelivery is not applied twice. */
     protected readonly billingEventsInFlight = new Set<string>();
 
+    onStart(server: http.Server): void {
+        if (isQaapTenantBackendMode()) {
+            server.prependListener('request', request => this.adoptAssertedPlan(request));
+            // A WebSocket handshake never raises `request`, and it can be the first contact after a cold start.
+            server.prependListener('upgrade', request => this.adoptAssertedPlan(request));
+        }
+    }
+
     configure(app: Application): void {
+        if (isQaapTenantBackendMode()) {
+            return;
+        }
         // Webhook must receive the raw body for signature verification.
         app.post(
             QAAP_BILLING_WEBHOOK_API_PATH,
@@ -97,7 +128,7 @@ export class QaapBillingEndpoint implements BackendApplicationContribution {
     }
 
     protected billingSnapshot(login: string, account: Awaited<ReturnType<QaapBillingStore['getOrCreateAccount']>>): object {
-        const checkoutEnabled = isAirwallexBillingConfigured();
+        const checkoutEnabled = isWhopBillingConfigured();
         return {
             account,
             entitlements: entitlementsFor(account),
@@ -122,7 +153,7 @@ export class QaapBillingEndpoint implements BackendApplicationContribution {
     }
 
     /**
-     * Used storage, renewal date, card on file and invoices for the signed-in user. Every id sent to Airwallex comes from the
+     * Used storage, renewal date, card on file and invoices for the signed-in user. Every id sent to Whop comes from the
      * user's own stored account, never from the request. Each part is read on its own: one the provider refuses
      * (for example an API key without the permission) is left out instead of failing the whole response.
      */
@@ -132,25 +163,22 @@ export class QaapBillingEndpoint implements BackendApplicationContribution {
             return;
         }
         const account = await this.store.getOrCreateAccount(login);
-        const details: { renewsAt?: string; paymentMethod?: QaapAirwallexCardSummary; invoices?: QaapAirwallexInvoiceSummary[]; storageUsedBytes?: number } = {};
+        const details: QaapBillingDetails = {};
         const storageUsed = this.storageUsedBytes(login);
-        if (isAirwallexBillingConfigured()) {
-            const [subscription, card, invoices] = await Promise.all([
-                account.subscriptionId ? this.readOptional('subscription', () => fetchAirwallexSubscription(account.subscriptionId!)) : undefined,
-                account.customerId ? this.readOptional('payment method', () => fetchAirwallexCardSummary(account.customerId!)) : undefined,
-                account.subscriptionId || account.customerId
-                    ? this.readOptional('invoices', () => fetchAirwallexInvoices({ subscriptionId: account.subscriptionId, customerId: account.customerId }))
-                    : undefined,
+        if (isWhopBillingConfigured() && account.subscriptionId) {
+            const subscriptionId = account.subscriptionId;
+            const [membership, payments] = await Promise.all([
+                this.readOptional('subscription', () => fetchWhopMembership(subscriptionId)),
+                this.readOptional('payments', () => fetchWhopPayments(subscriptionId)),
             ]);
-            const periodEnd = subscription?.currentPeriodEnd ? Date.parse(subscription.currentPeriodEnd.replace(/([+-]\d{2})(\d{2})$/, '$1:$2')) : NaN;
-            if (Number.isFinite(periodEnd)) {
-                details.renewsAt = new Date(periodEnd).toISOString();
+            if (membership) {
+                details.renewsAt = membership.renewsAt;
+                details.endsAt = membership.endsAt;
+                details.manageUrl = membership.manageUrl;
             }
-            if (card) {
-                details.paymentMethod = card;
-            }
-            if (invoices) {
-                details.invoices = invoices;
+            if (payments) {
+                details.paymentMethod = payments.card;
+                details.invoices = payments.payments;
             }
         }
         const storageUsedBytes = await storageUsed;
@@ -192,14 +220,14 @@ export class QaapBillingEndpoint implements BackendApplicationContribution {
             return;
         }
         const planIdRaw = typeof req.body?.planId === 'string' ? req.body.planId.trim() : '';
-        if (!isQaapBillingPlanId(planIdRaw)) {
+        if (!isQaapPaidPlanId(planIdRaw)) {
             res.status(400).json({ error: 'planId must be "starter" or "pro"' });
             return;
         }
-        if (!isAirwallexBillingConfigured()) {
+        if (!isWhopBillingConfigured()) {
             res.status(503).json({
                 error: 'checkout_not_configured',
-                message: 'Airwallex billing is not configured. Set AIRWALLEX_CLIENT_ID, AIRWALLEX_API_KEY, AIRWALLEX_PRICE_STARTER_MONTHLY and AIRWALLEX_PRICE_PRO_MONTHLY.',
+                message: 'Whop billing is not configured. Set WHOP_API_KEY, WHOP_ACCOUNT_ID, WHOP_VARIANT_STARTER_MONTHLY and WHOP_VARIANT_PRO_MONTHLY.',
                 devActivateEnabled: isBillingDevActivateEnabled(this.auth.isSkipAuthEnabled()),
             });
             return;
@@ -222,11 +250,11 @@ export class QaapBillingEndpoint implements BackendApplicationContribution {
             return;
         }
         try {
-            const checkout = await createAirwallexSubscriptionCheckout({ login, planId: planIdRaw, origin });
+            const checkout = await createWhopSubscriptionCheckout({ login, planId: planIdRaw, origin });
             res.json({ url: checkout.url, checkoutId: checkout.id });
         } catch (error) {
             const message = error instanceof Error ? error.message : 'Checkout failed';
-            if (error instanceof AirwallexApiError && error.code === 'checkout_not_configured') {
+            if (error instanceof WhopApiError && error.code === 'checkout_not_configured') {
                 res.status(503).json({ error: 'checkout_not_configured', message });
                 return;
             }
@@ -235,69 +263,50 @@ export class QaapBillingEndpoint implements BackendApplicationContribution {
     }
 
     /**
-     * After the hosted checkout returns with `?checkout=<id>`, the browser confirms it so entitlements update
-     * without waiting for the webhook. The checkout must belong to this login and carry a subscription, and
-     * the subscription's authoritative state is what gets applied. Idempotent with the webhook.
+     * After the hosted checkout returns with `?checkout=<id>`, the browser confirms it so the plan updates without waiting
+     * for the webhook. The purchase must carry this login, stamped by this server when the checkout was created.
      */
     protected async handleConfirmCheckout(req: Request, res: Response): Promise<void> {
         const login = this.requireLogin(req, res);
         if (!login) {
             return;
         }
-        if (!isAirwallexBillingConfigured()) {
+        if (!isWhopBillingConfigured()) {
             res.status(503).json({ error: 'checkout_not_configured' });
             return;
         }
         const checkoutId = typeof req.body?.checkoutId === 'string' ? req.body.checkoutId.trim() : '';
-        if (!checkoutId) {
+        if (!CHECKOUT_ID_PATTERN.test(checkoutId)) {
             res.status(400).json({ error: 'checkoutId_required' });
             return;
         }
         try {
             // Captured before the provider reads: a webhook that fetched an older state and applies later is stale.
             const readAt = unixSecondsNow();
-            const checkout = await fetchAirwallexCheckout(checkoutId);
-            if (checkout.login !== login) {
+            const membership = await findWhopMembershipByCheckout(checkoutId);
+            if (!membership || membership.status === 'pending') {
+                res.status(409).json({ error: 'checkout_not_complete' });
+                return;
+            }
+            if (membership.login !== login) {
                 res.status(403).json({ error: 'session_login_mismatch' });
                 return;
             }
-            if (!checkout.planId) {
-                res.status(400).json({ error: 'session_missing_plan' });
-                return;
-            }
-            if (!checkout.subscriptionId) {
-                res.status(409).json({ error: 'checkout_not_complete', status: checkout.status });
-                return;
-            }
-            const subscription = await fetchAirwallexSubscription(checkout.subscriptionId);
-            if (subscription.status === 'pending') {
-                res.status(409).json({ error: 'checkout_not_complete', status: checkout.status });
-                return;
-            }
-            const previous = await this.store.getOrCreateAccount(login);
-            const result = await this.store.applyAirwallexSubscription(login, {
-                status: subscription.status,
-                planId: checkout.planId,
-                customerId: subscription.customerId ?? checkout.customerId,
-                subscriptionId: subscription.subscriptionId,
-                eventCreated: readAt,
-                adoptSubscription: true,
-            });
-            await this.cancelSupersededSubscription(previous, result, subscription.status);
-            res.json(this.billingSnapshot(login, result.account));
+            const account = await this.applyMembership(login, membership, readAt);
+            res.json(this.billingSnapshot(login, account));
         } catch (error) {
             const message = error instanceof Error ? error.message : 'confirm_failed';
             res.status(500).json({ error: 'confirm_failed', message });
         }
     }
 
-    /** Cancels the signed-in account's subscription at Airwallex, then applies the re-read state. */
+    /** Stops the renewal of the signed-in account's subscription; the plan stays until the paid period ends. */
     protected async handleCancel(req: Request, res: Response): Promise<void> {
         const login = this.requireLogin(req, res);
         if (!login) {
             return;
         }
-        if (!isAirwallexBillingConfigured()) {
+        if (!isWhopBillingConfigured()) {
             res.status(503).json({ error: 'checkout_not_configured' });
             return;
         }
@@ -307,10 +316,10 @@ export class QaapBillingEndpoint implements BackendApplicationContribution {
             return;
         }
         try {
-            await cancelAirwallexSubscription(current.subscriptionId);
+            await cancelWhopMembershipAtPeriodEnd(current.subscriptionId);
             const readAt = unixSecondsNow();
-            const subscription = await fetchAirwallexSubscription(current.subscriptionId);
-            const { account } = await this.store.applyAirwallexSubscription(login, this.toSubscriptionUpdate(subscription, readAt));
+            const membership = await fetchWhopMembership(current.subscriptionId);
+            const account = membership ? await this.applyMembership(login, membership, readAt) : current;
             res.json(this.billingSnapshot(login, account));
         } catch (error) {
             const message = error instanceof Error ? error.message : 'cancel_failed';
@@ -323,19 +332,19 @@ export class QaapBillingEndpoint implements BackendApplicationContribution {
         if (!login) {
             return;
         }
-        if (isAirwallexBillingConfigured() || !isBillingDevActivateEnabled(this.auth.isSkipAuthEnabled())) {
+        if (isWhopBillingConfigured() || !isBillingDevActivateEnabled(this.auth.isSkipAuthEnabled())) {
             res.status(403).json({ error: 'dev_activate_disabled' });
             return;
         }
         const planIdRaw = typeof req.body?.planId === 'string' ? req.body.planId.trim() : '';
         if (!isQaapBillingPlanId(planIdRaw)) {
-            res.status(400).json({ error: 'planId must be "starter" or "pro"' });
+            res.status(400).json({ error: 'planId must be "free", "starter" or "pro"' });
             return;
         }
         const account = await this.store.setPlan(
             login,
             planIdRaw,
-            planIdRaw === 'starter' ? { clearSubscription: true } : undefined,
+            planIdRaw !== 'pro' ? { clearSubscription: true } : undefined,
         );
         res.json({
             account,
@@ -344,7 +353,7 @@ export class QaapBillingEndpoint implements BackendApplicationContribution {
     }
 
     protected async handleWebhook(req: Request, res: Response): Promise<void> {
-        const webhookSecret = process.env.AIRWALLEX_WEBHOOK_SECRET?.trim();
+        const webhookSecret = process.env.WHOP_WEBHOOK_SECRET?.trim();
         if (!webhookSecret) {
             res.status(503).json({ error: 'webhook_not_configured' });
             return;
@@ -354,9 +363,9 @@ export class QaapBillingEndpoint implements BackendApplicationContribution {
             res.status(400).json({ error: 'webhook_body_unavailable' });
             return;
         }
-        let event: QaapAirwallexWebhookEvent;
+        let event: QaapWhopWebhookEvent;
         try {
-            event = verifyAirwallexWebhook(req.body, req.headers, webhookSecret);
+            event = verifyWhopWebhook(req.body, req.headers, webhookSecret);
         } catch {
             res.status(400).json({ error: 'invalid_signature' });
             return;
@@ -376,7 +385,7 @@ export class QaapBillingEndpoint implements BackendApplicationContribution {
             this.billingEventsInFlight.add(eventId);
         }
         try {
-            await this.applyAirwallexEvent(event);
+            await this.applyWhopEvent(event);
             if (eventId) {
                 // Only after success: a failed delivery must stay retryable.
                 await this.store.markBillingEventProcessed(eventId);
@@ -393,32 +402,47 @@ export class QaapBillingEndpoint implements BackendApplicationContribution {
     }
 
     /**
-     * Event names are not fully documented, so the event only selects a subscription id. The subscription is
-     * then re-fetched and its current state applied; the event payload is never trusted for the state itself.
+     * The event only says which membership to look at: deliveries repeat and arrive out of order, so the membership is read
+     * again and its current state applied. One without our login was not bought through this server's checkout.
      */
-    protected async applyAirwallexEvent(event: QaapAirwallexWebhookEvent): Promise<void> {
-        const subscriptionId = airwallexSubscriptionIdFromEvent(event);
-        if (!subscriptionId) {
+    protected async applyWhopEvent(event: QaapWhopWebhookEvent): Promise<void> {
+        const membershipId = whopMembershipIdFromEvent(event);
+        if (!membershipId) {
             return;
         }
         const readAt = unixSecondsNow();
-        const subscription = await fetchAirwallexSubscription(subscriptionId);
-        const metadataLogin = subscription.login
-            ?? await this.store.findLoginByAirwallexSubscription(subscription.subscriptionId);
-        const checkoutLogin = metadataLogin ? undefined : await this.loginFromCheckoutEvent(event, subscription.subscriptionId);
-        const login = metadataLogin ?? checkoutLogin;
-        if (!login) {
-            return;
+        const membership = await fetchWhopMembership(membershipId);
+        const login = membership?.login ?? (membership ? await this.store.findLoginBySubscription(membership.membershipId) : undefined);
+        if (membership && login) {
+            await this.applyMembership(login, membership, readAt);
         }
-        // Only a checkout that points at this subscription may move the account onto it. Plain updates of a
-        // subscription the account no longer uses (e.g. the superseded one) are ignored by the store.
-        const adoptSubscription = checkoutLogin !== undefined && subscription.status === 'active';
+    }
+
+    /** Applies what Whop said about a membership, and ends the one it replaced. */
+    protected async applyMembership(login: string, membership: QaapWhopMembershipState, readAt: number): Promise<QaapBillingAccount> {
         const previous = await this.store.getOrCreateAccount(login);
-        const result = await this.store.applyAirwallexSubscription(login, {
-            ...this.toSubscriptionUpdate(subscription, readAt),
-            adoptSubscription,
-        });
-        await this.cancelSupersededSubscription(previous, result, subscription.status);
+        const update: QaapBillingSubscriptionUpdate = {
+            status: membership.status,
+            planId: membership.planId,
+            subscriptionId: membership.membershipId,
+            subscriptionStartedAt: membership.createdAt,
+            customerId: membership.customerId,
+            eventCreated: readAt,
+        };
+        const result = await this.store.applySubscription(login, update);
+        await this.cancelSupersededSubscription(previous, result, membership.status);
+        return result.account;
+    }
+
+    /** Tenant backend: takes the plan the control plane signed for this user (see the class comment). */
+    protected adoptAssertedPlan(request: http.IncomingMessage): void {
+        const header = request.headers[QAAP_TENANT_BACKEND_ASSERTION_HEADER];
+        const login = process.env[QAAP_TENANT_LOGIN_ENV];
+        const payload = verifyQaapTenantBackendAssertion(Array.isArray(header) ? header[0] : header, process.env[QAAP_TENANT_BACKEND_SECRET_ENV], login);
+        if (payload?.planId && isQaapBillingPlanId(payload.planId)) {
+            this.store.adoptControlPlanePlan(payload.tenantLogin, payload.planId).catch(error =>
+                console.warn('[qaap-billing] could not take the plan from the control plane:', error instanceof Error ? error.message : String(error)));
+        }
     }
 
     protected isPayingSubscription(account: QaapBillingAccount): boolean {
@@ -430,7 +454,7 @@ export class QaapBillingEndpoint implements BackendApplicationContribution {
     /**
      * Cancels the subscription the account paid for before a new one took over. Runs only after the new
      * subscription is applied and active, so a failed cancel leaves the new plan in place: it is logged and
-     * the caller still succeeds. The provider's later CANCELLED for the old subscription is ignored by the store.
+     * the caller still succeeds. Whop's later event about the old subscription is ignored by the store.
      */
     protected async cancelSupersededSubscription(
         previous: QaapBillingAccount,
@@ -443,38 +467,11 @@ export class QaapBillingEndpoint implements BackendApplicationContribution {
             return;
         }
         try {
-            await cancelAirwallexSubscription(supersededId);
+            await cancelWhopMembershipNow(supersededId);
         } catch (error) {
             const message = error instanceof Error ? error.message : 'cancel_failed';
             console.warn(`[qaap-billing] could not cancel superseded subscription ${supersededId}: ${message}`);
         }
-    }
-
-    /**
-     * Airwallex may not copy the checkout metadata onto the subscription, and the buyer may never come back
-     * to confirm. For checkout events the checkout itself is re-fetched: its metadata carries the login we
-     * stamped at creation, and it must point at the same subscription.
-     */
-    protected async loginFromCheckoutEvent(event: QaapAirwallexWebhookEvent, subscriptionId: string): Promise<string | undefined> {
-        const objectId = event.data?.object?.id;
-        if (typeof objectId !== 'string' || !objectId.startsWith('bco_')) {
-            return undefined;
-        }
-        const checkout = await fetchAirwallexCheckout(objectId);
-        return checkout.subscriptionId === subscriptionId ? checkout.login : undefined;
-    }
-
-    protected toSubscriptionUpdate(
-        subscription: QaapAirwallexSubscriptionState,
-        readAt: number,
-    ): QaapAirwallexSubscriptionUpdate {
-        return {
-            status: subscription.status,
-            planId: subscription.planId,
-            subscriptionId: subscription.subscriptionId,
-            customerId: subscription.customerId,
-            eventCreated: readAt,
-        };
     }
 
     protected requireLogin(req: Request, res: Response): string | undefined {

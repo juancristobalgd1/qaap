@@ -14,7 +14,7 @@ import type { QaapBillingApiResponse, QaapBillingDetailsResponse } from '@theia/
 import {
     MobileWorkHubBillingSection,
     formatMobileWorkHubBillingAmount,
-    isMobileWorkHubBillingDocumentUrl,
+    isMobileWorkHubBillingPageUrl,
 } from './mobile-work-hub-billing-section';
 
 disableImportJSDOM();
@@ -155,39 +155,36 @@ describe('MobileWorkHubBillingSection', () => {
         expect(block.querySelector('.theia-mobile-work-hub-settings-card')).to.not.equal(null);
     });
 
-    describe('invoices', () => {
+    describe('payments', () => {
         const invoices = [
-            { id: 'i1', date: '2026-11-25T00:00:00.000Z', totalAmount: 12, currency: 'USD', status: 'paid', pdfUrl: 'https://invoice.airwallex.com/i1.pdf' },
-            { id: 'i2', date: '2026-10-25T00:00:00.000Z', totalAmount: 21.78, currency: 'EUR', status: 'paid', hostedUrl: 'https://pay.airwallex.com/i2' },
-            { id: 'i3', date: '2026-09-25T00:00:00.000Z', totalAmount: 5, currency: 'USD', status: 'void', pdfUrl: 'https://evil.example/i3.pdf' },
+            { id: 'i1', date: '2026-11-25T00:00:00.000Z', totalAmount: 12, currency: 'USD', status: 'paid' },
+            { id: 'i2', date: '2026-10-25T00:00:00.000Z', totalAmount: 21.78, currency: 'EUR', status: 'paid' },
+            { id: 'i3', date: '2026-09-25T00:00:00.000Z', totalAmount: 5, currency: 'USD', status: 'void' },
         ];
 
-        it('is a real table with header cells, the invoice currency and safe links only', async () => {
+        it('is a real table with header cells, each payment in its own currency', async () => {
             const h = create(billing({ status: 'active', subscriptionId: 'sub_1' }), { invoices });
             await h.section.show();
             const table = h.section.node.querySelector('table')!;
-            expect(Array.from(table.querySelectorAll('th')).map(th => th.textContent)).to.deep.equal(['Date', 'Total', 'Status', 'Actions']);
+            expect(Array.from(table.querySelectorAll('th')).map(th => th.textContent)).to.deep.equal(['Date', 'Total', 'Status']);
             const rows = table.querySelectorAll('tbody tr');
             expect(rows).to.have.length(3);
             expect(rows[0].textContent).to.contain('$12.00');
             expect(rows[0].textContent).to.contain('Paid');
             expect(rows[1].textContent).to.contain('€');
-            const pdf = rows[0].querySelector('a')!;
-            expect(pdf.textContent).to.equal('Download PDF');
-            expect(pdf.getAttribute('href')).to.equal('https://invoice.airwallex.com/i1.pdf');
-            expect(pdf.target).to.equal('_blank');
-            expect(pdf.rel).to.contain('noopener');
-            expect(pdf.getAttribute('aria-label')).to.contain('Download PDF');
-            expect(rows[1].querySelector('a')?.textContent).to.equal('View invoice');
-            expect(rows[2].querySelector('a')).to.equal(null);
             expect(rows[2].textContent).to.contain('Void');
         });
 
-        it('opens the document through the injected opener', async () => {
-            const h = create(billing({ status: 'active', subscriptionId: 'sub_1' }), { invoices });
+        it('links to Whop for the card and receipts, and only there', async () => {
+            const h = create(billing({ status: 'active', subscriptionId: 'mem_1' }), { manageUrl: 'https://whop.com/billing/manage/x' });
             await h.section.show();
-            h.section.node.querySelector<HTMLAnchorElement>('tbody a')!.click();
-            expect(h.opened).to.deep.equal(['https://invoice.airwallex.com/i1.pdf']);
+            const link = h.section.node.querySelector<HTMLAnchorElement>('.qaap-billing-manage a')!;
+            expect([link.href, link.target, link.rel]).to.deep.equal(['https://whop.com/billing/manage/x', '_blank', 'noopener noreferrer']);
+            link.click();
+            expect(h.opened).to.deep.equal(['https://whop.com/billing/manage/x']);
+            const hostile = create(billing({ status: 'active', subscriptionId: 'mem_1' }), { manageUrl: 'https://whop.com.evil.example/x' });
+            await hostile.section.show();
+            expect(hostile.section.node.querySelector('.qaap-billing-manage')).to.equal(null);
         });
 
         it('is hidden for an empty list', async () => {
@@ -209,14 +206,9 @@ describe('MobileWorkHubBillingSection', () => {
             expect(rows[1].textContent).to.contain('Overdue');
         });
 
-        it('only accepts https Airwallex urls', () => {
-            expect(isMobileWorkHubBillingDocumentUrl('https://invoice.airwallex.com/a.pdf')).to.equal(true);
-            expect(isMobileWorkHubBillingDocumentUrl('https://pay.airwallex.com/a')).to.equal(true);
-            expect(isMobileWorkHubBillingDocumentUrl('https://airwallex.com/a')).to.equal(true);
-            expect(isMobileWorkHubBillingDocumentUrl('http://pay.airwallex.com/a')).to.equal(false);
-            expect(isMobileWorkHubBillingDocumentUrl('https://airwallex.com.evil.example/a')).to.equal(false);
-            expect(isMobileWorkHubBillingDocumentUrl('javascript:alert(1)')).to.equal(false);
-            expect(isMobileWorkHubBillingDocumentUrl(undefined)).to.equal(false);
+        it('only accepts https Whop urls', () => {
+            expect(['https://whop.com/a', 'https://sandbox.whop.com/a', 'http://whop.com/a', 'https://whop.com.evil.example/a', 'javascript:alert(1)', undefined]
+                .map(url => isMobileWorkHubBillingPageUrl(url))).to.deep.equal([true, true, false, false, false, false]);
         });
 
         it('formats an unknown currency code without throwing', () => {
@@ -231,7 +223,7 @@ describe('MobileWorkHubBillingSection', () => {
             h.section.node.querySelector<HTMLButtonElement>('.qaap-billing-cancel button')!.click();
             await flush();
             expect(h.confirmed).to.deep.equal(['Pro']);
-            expect(h.section.node.textContent).to.contain("You'll move to the Starter plan.");
+            expect(h.section.node.textContent).to.contain('You keep the plan until the end of the period you paid for.');
             expect(h.cancels).to.equal(1);
         });
 
@@ -256,6 +248,13 @@ describe('MobileWorkHubBillingSection', () => {
             expect(error.hidden).to.equal(false);
             expect(error.textContent).to.contain("Couldn't cancel");
             expect(button.disabled).to.equal(false);
+        });
+
+        it('says until when a canceled plan lasts, with nothing left to cancel', async () => {
+            const h = create(billing({ status: 'active', subscriptionId: 'mem_1' }), { endsAt: '2027-01-20T10:00:00.000Z' });
+            await h.section.show();
+            expect(text(h)).to.match(/Canceled\. You keep this plan until .*2027/);
+            expect(h.section.node.querySelector('.qaap-billing-cancel')).to.equal(null);
         });
 
         it('is not offered for a canceled or absent subscription', async () => {

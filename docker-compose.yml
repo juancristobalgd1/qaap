@@ -303,7 +303,7 @@ x-theia: &theia-service
       # gVisor (deploy/rootless/gvisor/README.md): runc by default. QAAP_TENANT_RUNSC_LOGINS moves single logins to runsc.
       QAAP_TENANT_RUNTIME: ${QAAP_TENANT_RUNTIME:-runc}
       QAAP_TENANT_RUNSC_LOGINS: ${QAAP_TENANT_RUNSC_LOGINS:-}
-      # Billing / Airwallex hosted subscriptions (Starter $4.99, Pro $12 per month). Without these, Work Hub
+      # Billing / Whop hosted subscriptions (Starter $4.99, Pro $12 per month). Without these, Work Hub
       # Billing shows checkoutEnabled=false and POST /qaap/api/billing/checkout returns 503.
       # Public origin for checkout return URLs (prefer the Caddy HTTPS host).
       QAAP_PUBLIC_URL: ${QAAP_PUBLIC_URL:-}
@@ -313,18 +313,15 @@ x-theia: &theia-service
       QAAP_DESKTOP_DOWNLOAD_URL_LINUX: ${QAAP_DESKTOP_DOWNLOAD_URL_LINUX:-}
       QAAP_BILLING_DEFAULT_PLAN: ${QAAP_BILLING_DEFAULT_PLAN:-}
       QAAP_BILLING_STORE_PATH: ${QAAP_BILLING_STORE_PATH:-}
-      # Local-only plan preview when Airwallex is not configured. Must stay unset on a public VPS.
+      # Local-only plan preview when Whop is not configured. Must stay unset on a public VPS.
       QAAP_BILLING_DEV_CHECKOUT: ${QAAP_BILLING_DEV_CHECKOUT:-}
-      # demo (default) or prod; AIRWALLEX_API_BASE overrides the REST base when set.
-      AIRWALLEX_ENV: ${AIRWALLEX_ENV:-demo}
-      AIRWALLEX_API_BASE: ${AIRWALLEX_API_BASE:-}
-      AIRWALLEX_CLIENT_ID: ${AIRWALLEX_CLIENT_ID:-}
-      AIRWALLEX_API_KEY: ${AIRWALLEX_API_KEY:-}
-      AIRWALLEX_WEBHOOK_SECRET: ${AIRWALLEX_WEBHOOK_SECRET:-}
-      AIRWALLEX_PRICE_STARTER_MONTHLY: ${AIRWALLEX_PRICE_STARTER_MONTHLY:-}
-      AIRWALLEX_PRICE_PRO_MONTHLY: ${AIRWALLEX_PRICE_PRO_MONTHLY:-}
-      # Collecting account (acct_…); required when the Airwallex org has several linked payment accounts.
-      AIRWALLEX_LINKED_PAYMENT_ACCOUNT_ID: ${AIRWALLEX_LINKED_PAYMENT_ACCOUNT_ID:-}
+      # sandbox (default, no real money) or prod. The two share no keys, prices or webhooks.
+      WHOP_ENV: ${WHOP_ENV:-sandbox}
+      WHOP_API_KEY: ${WHOP_API_KEY:-}
+      WHOP_ACCOUNT_ID: ${WHOP_ACCOUNT_ID:-}
+      WHOP_WEBHOOK_SECRET: ${WHOP_WEBHOOK_SECRET:-}
+      WHOP_VARIANT_STARTER_MONTHLY: ${WHOP_VARIANT_STARTER_MONTHLY:-}
+      WHOP_VARIANT_PRO_MONTHLY: ${WHOP_VARIANT_PRO_MONTHLY:-}
       # BYOK / free-tier keys for @qaiq background jobs (also set in Settings → AI).
       # Explicit env vars here override empty preferences; see doc/qaap-vps-deployment.md.
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}

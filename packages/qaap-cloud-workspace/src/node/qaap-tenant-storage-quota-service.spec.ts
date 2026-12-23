@@ -76,6 +76,19 @@ describe('QaapTenantStorageQuotaService', () => {
         expect(await service.isOverStorageLimit('alice')).to.equal(false);
     });
 
+    it('leaves the tools and download caches of the agents out of the size, but not their other data', async function (): Promise<void> {
+        const service = new class extends QaapTenantStorageQuotaService {
+            override duArguments(root: string, platform?: NodeJS.Platform): string[] {
+                return super.duArguments(root, platform);
+            }
+        }();
+        const storage = '/srv/alice/.qaap-agent-storage';
+        expect(service.duArguments('/srv/alice', 'linux')).to.deep.equal([
+            '-sk', `--exclude=${storage}/cache`, `--exclude=${storage}/data/qaap-cli`, `--exclude=${storage}/data/pnpm`, `--exclude=${storage}/data/yarn-berry`, '/srv/alice',
+        ]);
+        expect(service.duArguments('/srv/alice', 'darwin')).to.deep.equal(['-sk', '/srv/alice']);
+    });
+
     it('fails open when the size cannot be measured', async () => {
         const service = sized(50);
         service.failProbe = true;

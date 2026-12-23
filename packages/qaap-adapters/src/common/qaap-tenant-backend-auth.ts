@@ -35,6 +35,8 @@ export interface QaapTenantBackendAssertionPayload {
      * (through any path spelling) can never reach them. Signed like the rest of the body.
      */
     readonly purpose?: 'handoff';
+    /** Billing plan of the user: the control plane owns billing, the tenant backend enforces the plan's allowances. */
+    readonly planId?: string;
 }
 /**
  * The user as carried by an assertion. `githubId` travels inside the signed body, so only the control plane
@@ -86,6 +88,7 @@ export function createQaapTenantBackendAssertion(
         user: normalizeAssertionUser(payload.user),
         githubAccessToken: payload.githubAccessToken,
         ...(payload.purpose === 'handoff' ? { purpose: 'handoff' as const } : {}),
+        ...(payload.planId ? { planId: payload.planId } : {}),
     };
     const encoded = encode(JSON.stringify(body));
     return `${encoded}.${signature(encoded, secret)}`;
@@ -149,6 +152,7 @@ export function verifyQaapTenantBackendAssertion(
             user: normalizeAssertionUser(user),
             githubAccessToken,
             ...(parsed.purpose === 'handoff' ? { purpose: 'handoff' as const } : {}),
+            ...(typeof parsed.planId === 'string' ? { planId: parsed.planId } : {}),
         };
     } catch {
         return undefined;

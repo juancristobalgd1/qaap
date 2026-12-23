@@ -4,6 +4,9 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import * as http from 'http';
+import type { AddressInfo } from 'net';
+import { QAAP_TENANT_BACKEND_ASSERTION_HEADER, verifyQaapTenantBackendAssertion } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
 import type { QaapExternalTaskIntakeRequest, QaapExternalTaskTriggerEvent } from '../common/qaap-external-task';
 import {
     isExternalTaskRepositoryAllowed,
@@ -70,6 +73,33 @@ describe('QaapExternalTaskIntake', () => {
         fields.launcher = { launch: async (request: QaapExternalTaskIntakeRequest) => { launched.push(request); return { status: 'started', conversationId: 'c1' }; } };
         fields.pullRequests = { isTestMode: () => false, resolveOwnerToken: () => undefined };
         fields.docker = undefined;
+    });
+
+    it('signs the current plan into the call to a tenant backend, and still calls when the plan is unknown', async () => {
+        const secret = 's'.repeat(32);
+        const plans: (string | undefined)[] = [];
+        const tenant = http.createServer((req, res) => {
+            plans.push(verifyQaapTenantBackendAssertion(String(req.headers[QAAP_TENANT_BACKEND_ASSERTION_HEADER]), secret, 'alice')?.planId);
+            req.resume().once('end', () => res.end('{}'));
+        });
+        await new Promise<void>(resolve => tenant.listen(0, '127.0.0.1', resolve));
+        try {
+            const fields = intake as any;
+            fields.docker = {
+                isBackendPerTenantEnabled: () => true,
+                ensureTenantBackend: async () => ({ host: '127.0.0.1', port: (tenant.address() as AddressInfo).port }),
+                getTenantBackendAssertionSecret: () => secret,
+            };
+            const requester = { login: 'alice', session: sessions[0], token: 'tok' };
+            for (const planId of ['free', undefined]) {
+                fields.billing = { planToSign: async () => planId };
+                expect(await fields.dispatch(requester, { event: event() })).to.contain('tenant HTTP 200');
+            }
+            expect(plans).to.deep.equal(['free', undefined]);
+        } finally {
+            tenant.closeAllConnections();
+            await new Promise(resolve => tenant.close(resolve));
+        }
     });
 
     afterEach(() => {

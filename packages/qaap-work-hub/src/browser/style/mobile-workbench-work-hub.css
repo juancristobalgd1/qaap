@@ -12701,8 +12701,8 @@ body.theia-mod-work-hub-settings-json-editor-open .theia-mobile-work-hub-prefere
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: var(--theia-badge-foreground, #fff);
-  background: var(--theia-badge-background, var(--theia-focusBorder, #4c8bf5));
+  color: var(--theia-foreground);
+  background: color-mix(in srgb, var(--theia-foreground) 16%, transparent);
 }
 
 .theia-mobile-work-hub-billing-plan-badge.theia-mod-popular {
@@ -12727,7 +12727,7 @@ body.theia-mod-work-hub-settings-json-editor-open .theia-mobile-work-hub-prefere
 
 .theia-mobile-work-hub-billing-plan-dot.theia-mod-active {
   width: 18px;
-  background: var(--theia-focusBorder, #4c8bf5);
+  background: var(--theia-foreground);
 }
 
 .theia-mobile-work-hub-billing-detail {
@@ -12777,7 +12777,7 @@ body.theia-mod-work-hub-settings-json-editor-open .theia-mobile-work-hub-prefere
 
 .theia-mobile-work-hub-billing-detail-list .codicon {
   margin-top: 1px;
-  color: var(--theia-focusBorder, #4c8bf5);
+  color: var(--theia-foreground);
   font-size: 14px;
 }
 
@@ -15993,7 +15993,7 @@ body.qaap-theme-dark .theia-mobile-agent-login-dialog-provider-logo .theia-mod-t
   text-align: center;
 }
 
-/* ── Settings → Plan: inline plan picker (Starter / Pro, Airwallex checkout) ───────────────── */
+/* ── Settings → Plan: inline plan picker (Starter / Pro, Whop checkout) ───────────────── */
 .qaap-plan-picker-intro {
   margin: 4px 0 16px;
 }

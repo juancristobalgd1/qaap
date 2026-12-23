@@ -638,96 +638,57 @@ still require a rehearsed operator procedure.
 > QAAP_BACKUP_OFFSITE_CMD='gpg --batch --yes --symmetric --cipher-algo AES256 --passphrase-file /root/.qaap-backup-passphrase --output "${QAAP_BACKUP_ARCHIVE}.gpg" "$QAAP_BACKUP_ARCHIVE" && rclone copy "${QAAP_BACKUP_ARCHIVE}.gpg" remote:qaap-backups && rm -f "${QAAP_BACKUP_ARCHIVE}.gpg"'
 > ```
 
-## Airwallex billing
+## Whop billing
 
-Work Hub → Billing subscribes to **Starter ($4.99 / month)** or **Pro ($12 / month)** through an Airwallex
-hosted subscription checkout. Qaap never pays for model usage (bring-your-own AI), so the plans only meter
-the workspace: repos, storage, concurrent agents, container memory/CPU and idle pause time. Plan limits are in
-`packages/qaap-cloud-workspace/src/common/qaap-billing-plans.ts`. New accounts stay on Starter
-(`QAAP_BILLING_DEFAULT_PLAN`). The backend needs these in `/opt/qaap/.env` (and a `docker compose up -d theia`
-so they reach the container; they are mapped in `docker-compose.yml`):
+Settings → Billing subscribes to **Starter ($4.99 / month)** or **Pro ($12 / month)** on Whop's hosted checkout. Qaap
+never pays for model usage (bring-your-own AI), so the plans only size the workspace; the limits are in
+`packages/qaap-cloud-workspace/src/common/qaap-billing-plans.ts`. New accounts start on **Free**
+(2 GB, one agent at a time) once Whop is configured, and on Starter on a server where nobody could upgrade;
+`QAAP_BILLING_DEFAULT_PLAN` overrides both. Accounts that already exist keep their plan. The tools and download caches
+the agents install for themselves do not count as used storage.
 
-| Variable | Where to get it |
-|----------|-----------------|
-| `QAAP_PUBLIC_URL` | Same HTTPS origin as the IDE, e.g. `https://161.97.69.219.sslip.io` |
-| `AIRWALLEX_ENV` | `demo` (default, sandbox) or `prod` |
-| `AIRWALLEX_CLIENT_ID` | Airwallex dashboard → API keys (client id, for the selected environment) |
-| `AIRWALLEX_API_KEY` | Same page, the API key paired with the client id (never commit it) |
-| `AIRWALLEX_PRICE_STARTER_MONTHLY` | Price id (`price_…`) of the $4.99 monthly Starter price |
-| `AIRWALLEX_PRICE_PRO_MONTHLY` | Price id (`price_…`) of the $12 monthly Pro price |
-| `AIRWALLEX_WEBHOOK_SECRET` | Signing secret of the webhook endpoint created below |
-| `AIRWALLEX_LINKED_PAYMENT_ACCOUNT_ID` | Account id (`acct_…`) that collects the payment: Airwallex → Settings → Account details → Account ID. Required when the organization has more than one linked payment account (checkout otherwise fails with "Need to specify the linked_payment_account_id") |
-| `AIRWALLEX_API_BASE` | Optional override of the REST base (`https://api-demo.airwallex.com` for demo, `https://api.airwallex.com` for prod) |
+Billing lives on the **control plane**: the tenant proxy never forwards `/qaap/api/billing/*`, and the Whop key never
+reaches a tenant backend. A tenant backend learns its user's plan from the signed assertion of each request.
 
-`AIRWALLEX_ENV=demo` uses `https://api-demo.airwallex.com`; `prod` uses `https://api.airwallex.com`. Start with demo
-and only switch to prod (with prod credentials and prod prices) when the checklist below passes.
+| Variable | Value |
+|----------|-------|
+| `WHOP_ENV` | `sandbox` (default, no real money) or `prod`. They share no accounts, keys, prices or webhooks |
+| `WHOP_API_KEY` | Key of the business (Whop → Developer) |
+| `WHOP_ACCOUNT_ID` | `biz_…` |
+| `WHOP_VARIANT_STARTER_MONTHLY`, `WHOP_VARIANT_PRO_MONTHLY` | `plan_…` of each monthly price |
+| `WHOP_WEBHOOK_SECRET` | `ws_…`, shown once when the webhook is created |
+| `QAAP_PUBLIC_URL` | HTTPS origin of the app, for the return from the checkout |
 
-### One-time Airwallex setup
+### Setup
 
-1. In the Airwallex Billing area of the dashboard, create one product for Qaap (or one per plan).
-2. Create two recurring **monthly** prices in USD on that product:
-   - **Qaap Starter** at **$4.99** → copy the `price_…` id → `AIRWALLEX_PRICE_STARTER_MONTHLY`
-   - **Qaap Pro** at **$12** → copy the `price_…` id → `AIRWALLEX_PRICE_PRO_MONTHLY`
-3. In the dashboard's webhook settings, add an endpoint:
-   - URL: `https://<QAAP_PUBLIC_HOST>/qaap/api/billing/webhook`
-   - Subscribe to the subscription and checkout events (subscription created / updated / cancelled, and the
-     checkout completed event). The backend does not trust the event payload for plan state: it reads the
-     event's subscription id and re-fetches that subscription, so any subscription-level event is enough.
-   - Copy the endpoint signing secret → `AIRWALLEX_WEBHOOK_SECRET`. Requests are verified with
-     `x-signature` (HMAC-SHA256 of `x-timestamp` + the raw body) and rejected beyond five minutes.
-4. On the VPS, append the variables to `/opt/qaap/.env` (`chmod 600`), then:
+Create the API key with these permissions and nothing else: `checkout_configuration:create`, `plan:create`,
+`plan:basic:read`, `access_pass:create`, `member:basic:read`, `member:manage`, `membership:cancel`,
+`payment:basic:read` and `developer:manage_webhook`. Then let the script create the product, both prices and the webhook:
 
 ```bash
-cd /opt/qaap
-docker compose up -d theia
+WHOP_ENV=sandbox WHOP_API_KEY=… WHOP_ACCOUNT_ID=biz_… node scripts/qaap-whop-setup.mjs https://qaaq.dev >> /opt/qaap/.env
 ```
 
-### Plan rules
+It prints the variables above (never the API key) and the running container takes them on the next safe restart.
 
-- `active` (and `IN_TRIAL`) grants the plan of the subscription's price.
-- `UNPAID` drops the account to Starter (`past_due`) until Airwallex reports it active again.
-- `CANCELLED` drops the account to Starter and clears the subscription id.
-- `PENDING` changes nothing.
-- Out-of-order state is ignored by timestamp. Only a completed checkout can switch an account to a different
-  subscription id. Events are deduplicated by id.
-- Cancel: Work Hub calls `POST /qaap/api/billing/cancel`, which asks Airwallex to cancel the subscription and then
-  applies the subscription's re-read state.
+### Rules
 
-### Demo vs prod
+- `active` and `trialing` grant the plan of the price. `past_due` and `unresolved` drop to Free until Whop reports
+  the membership active again. `canceled`, `expired` and `completed` drop to Free.
+- **Cancel** stops the renewal: the plan stays until the paid period ends.
+- Changing plan buys the new one and ends the old membership at once.
+- Webhooks only say which membership changed: it is read again before anything is applied. Deliveries are verified,
+  deduplicated by `webhook-id`, and only a newer purchase can replace the current subscription.
+- The buyer is the login this server stamped in the checkout. A membership bought through a plain Whop link changes
+  no account.
 
-- Demo (`AIRWALLEX_ENV=demo`) uses demo credentials, demo prices and the demo webhook endpoint. Use the test cards
-  documented by Airwallex; no real money moves.
-- Prod (`AIRWALLEX_ENV=prod`) needs production credentials, production prices and a production webhook. Use a
-  different webhook secret per environment.
+### Test in the sandbox
 
-### Test checklist
+1. Subscribe with card `4242 4242 4242 4242`: the return page and `GET /qaap/api/billing` show the plan.
+2. Cancel: Billing says until when the plan lasts.
+3. `4000 0000 0000 0341` pays once and fails on renewal: the account drops to Free.
 
-1. `GET /qaap/api/billing` while signed in: `checkout.checkoutEnabled` is `true`.
-2. Work Hub → Billing → subscribe to Pro: the browser lands on the Airwallex hosted page. Pay with a demo card.
-3. Return to Qaap: the plan switches to Pro (confirm via `?checkout=<id>`, or via the webhook if the return URL
-   does not carry the id).
-4. Send a webhook test from Airwallex, or cancel from Work Hub: the plan falls back to Starter, and the
-   `POST /qaap/api/billing/webhook` answers `200 {"received":true}`. A bad signature answers `400`.
-5. Repeat the same flow for Starter from the checkout page.
-6. Confirm `QAAP_BILLING_DEV_CHECKOUT` is unset on the public VPS.
-
-Things to verify in the first demo run (the Airwallex REST contract was implemented from the public docs without
-a live account): whether the success URL's `{CHECKOUT_ID}` placeholder is substituted, the exact cancel request
-body (cancel at period end vs immediate), and the webhook event names. If the placeholder is not substituted,
-the return path simply polls the entitlements, which the webhook also updates.
-
-`QAAP_BILLING_DEV_CHECKOUT` must stay unset on the public VPS.
-
-### Paid beta smoke (single user)
-
-After the Airwallex env is live and `docker compose up -d theia`:
-
-1. `QAAP_BASE_URL=https://<host> QAAP_ENV_FILE=/opt/qaap/.env ./scripts/qaap-verify-launch-readiness.sh`
-2. On the VPS: `./scripts/qaap-vps-launch-gate.sh` (Airwallex incomplete → WARN; `QAAP_BILLING_DEV_CHECKOUT` → FAIL)
-3. Incognito → GitHub login → Work Hub avatar → **Billing**
-4. Upgrade **Pro** (an Airwallex test card) → return URL `?qaapBilling=success` → sheet shows **CURRENT** Pro
-5. Cancel the subscription from Work Hub Billing (or the Airwallex dashboard) → reload Billing → Starter (needs webhook)
-6. Confirm `GET /qaap/api/billing` (while logged in) has `checkout.checkoutEnabled: true`
+`QAAP_BILLING_DEV_CHECKOUT` must stay unset on a public server.
 
 ## Related docs
 

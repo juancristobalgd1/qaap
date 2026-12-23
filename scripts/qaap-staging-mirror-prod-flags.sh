@@ -52,7 +52,7 @@ is_denied() {
             return 0 ;;
         *SECRET* | *TOKEN* | *KEY* | *PASSWORD* | *PRIVATE* | *CLIENT* | *WEBHOOK* | *DSN* | *URL* | *COMMAND*)
             return 0 ;;
-        *BILLING* | *AIRWALLEX* | *STRIPE* | *PAYMENT*)
+        *BILLING* | *WHOP* | *PAYMENT*)
             return 0 ;;
         *PATH* | *ROOT* | *HOST* | *IMAGE* | *SHA* | *LOGIN* | *ALLOW* | *DIR*)
             return 0 ;;

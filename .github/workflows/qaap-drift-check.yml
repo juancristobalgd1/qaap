@@ -109,6 +109,9 @@ jobs:
       - name: Verify backup publication and retention
         run: bash scripts/qaap-vps-backup.test.sh
 
+      - name: Verify the Whop setup script
+        run: node --test scripts/qaap-whop-setup.test.mjs
+
       - name: Verify the offsite backup round trip
         run: bash scripts/qaap-vps-offsite-backup.test.sh
 
