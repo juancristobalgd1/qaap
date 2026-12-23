@@ -1,5 +1,15 @@
 # Handoff
 
+## 2026-12-23 — Control remoto móvil → PC y velocidad en el móvil
+
+**En producción (#844–#848):** los chats nuevos salen de la rama por defecto cuando es seguro; Parar mata también los comandos con grupo de procesos propio; un mensaje enviado al PC no se pierde (decide el lease más reciente); abrir conversaciones largas es hasta 12 veces más rápido (`scripts/qaap-mobile-open-perf.mjs`); la cabecera sigue visible al escribir en iOS.
+
+**Rama `fix/remote-stop-lease`:** Parar pulsado justo después de enviar al PC se perdía. El compositor usaba el lease de cuando se montó y cancelaba la copia de la nube, que respondía «parado». Ahora decide el lease más reciente, y `/cancel` responde 409 si la tarea la tiene un PC o va de camino.
+
+**Validado con el escritorio 0.1.94 y un iPhone simulado:** Parar mata agente y comando en menos de 1 s; con el PC cerrado, el móvil muestra «offline» en unos 75 s y se recupera 15 s después de reabrirlo; macOS no vuelve a pedir el llavero en la misma versión.
+
+**Pendiente:** móvil Android real, cerrar la tapa del Mac, dos PC a la vez. El `/changes` de 13 s visto una vez en producción no se ha reproducido.
+
 ## 2026-12-22 (tarde) — Seguir el desarrollo de Qaap desde Qaaq cloud
 
 **Objetivo:** desarrollar Qaap dentro del propio Qaaq (proyecto `qaap`, «Run in: Cloud») y apuntar lo que moleste para mejorarlo. El Mac solo hace falta para el simulador de iOS, los instaladores de macOS y las pruebas de «Run in <PC>».

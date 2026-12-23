@@ -30,6 +30,7 @@ import { reportQaapClientError } from '@theia/qaap-shared-core/lib/common/qaap-c
 import { buildAutoApprovePatch } from '../common/mobile-projects-auto-approve-patch';
 import { qaapStopAck, type QaapStopAckDetail, type QaapStopAckOutcome } from '@theia/qaap-shared-core/lib/browser/qaap-stop-ack';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
+import { pickFreshestQaapHandoffLease } from '@theia/qaap-shared-core/lib/common/qaap-cloud-handoff-ui-model';
 import { isAgentsHubIdleConversationSummary } from '@theia/qaap-shared-core/lib/common/qaap-agents-hub-landing';
 import { requestStopNewTaskStartup } from '../common/qaap-new-task-startup';
 import { requestTaskComposerFocusOnOpen } from '@theia/qaap-composer/lib/browser/qaap-task-open-composer-focus';
@@ -429,6 +430,20 @@ export class MobileProjectsConversationActionsUi {
         this.host.transcriptComposerSendRefresh?.();
     }
 
+    /**
+     * True when the Stop belongs to a linked computer. The freshest lease decides, not the one `summary` was captured with:
+     * a composer built before the move to the computer was known would stop the cloud copy, where nothing runs. A computer
+     * that is offline or not listed yet gets the Stop too: the cloud answers with the reason, and the person sees it.
+     */
+    protected runsOnLinkedComputer(service: QaapCloudHandoffService, summary: QaapAgentConversationSummaryDTO): boolean {
+        const handoff = pickFreshestQaapHandoffLease<NonNullable<QaapAgentConversationSummaryDTO['handoff']>>([
+            this.host.transcriptLiveUi.readOpenTranscriptRollbackSnapshot(summary.id)?.handoff,
+            this.host.conversations?.findSummaryById(summary.id)?.handoff,
+            summary.handoff,
+        ]);
+        return service.isCloudSide() && handoff?.state === 'local' && !!handoff.movedToDevice;
+    }
+
     onCancelConversation(
         project: MobileProjectEntry,
         summary: QaapAgentConversationSummaryDTO,
@@ -443,7 +458,7 @@ export class MobileProjectsConversationActionsUi {
         }
 
         const remoteService = this.host.cloudHandoff;
-        if (remoteService?.remoteControlOf({ handoff: summary.handoff })?.mode === 'live') {
+        if (remoteService && this.runsOnLinkedComputer(remoteService, summary)) {
             // The task runs on a linked computer: the Stop goes there, and the computer's answer decides what the phone shows.
             // The composer reads "Stopping…" from the moment of the click until the computer answers.
             const answered = remoteService.stopRemoteAndReport(summary.id);
