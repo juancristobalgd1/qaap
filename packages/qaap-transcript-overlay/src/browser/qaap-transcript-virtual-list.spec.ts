@@ -320,6 +320,15 @@ describe('TranscriptVirtualList follow-tail after spacer thrash', () => {
             list.dispose();
         });
 
+        it('restores an offset far inside a row much taller than the estimate', () => {
+            heights.set(12, 3_000);
+            const list = createList();
+            list.scrollToIndex(12, -2_000);
+            flushRaf();
+            expect(rowTop(12)).to.equal(-2_000);
+            list.dispose();
+        });
+
         it('keeps the row still when a row above it grows later, until the reader scrolls', () => {
             const list = createList();
             list.scrollToIndex(20, 96);

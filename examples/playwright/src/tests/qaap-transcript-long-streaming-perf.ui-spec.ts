@@ -237,12 +237,12 @@ test.describe('@qaap-mobile Transcript long-streaming performance', () => {
         }, wheelPoint);
         expect(wheelHitsScroller, 'native wheel target must be inside the transcript scroller').toBe(true);
         await app.page.mouse.move(wheelPoint.x, wheelPoint.y);
-        // The probe may open at the beginning of history. Scroll down natively first to
-        // detach follow-tail, then verify the reader can move back up through the window.
+        // A conversation opens at its last turn. Scroll down natively to the very end first, then move
+        // up by more than the overscan (480 px), so the window has to mount earlier rows.
         await app.page.mouse.wheel(0, 3600);
         const detachedPosition = await waitForStableTranscriptLayout(app.page);
         expect(detachedPosition.scrollTop).toBeGreaterThan(initialPosition.scrollTop + 1);
-        await app.page.mouse.wheel(0, -360);
+        await app.page.mouse.wheel(0, -900);
         const readingPosition = await waitForStableTranscriptLayout(app.page);
         expect(readingPosition.scrollTop).toBeLessThan(detachedPosition.scrollTop - 1);
         const initiallyMountedIndexes = detachedPosition.rows.map(row => row.index);
