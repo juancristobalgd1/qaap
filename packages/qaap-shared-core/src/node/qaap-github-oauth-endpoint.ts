@@ -2240,8 +2240,8 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         } catch (err) {
             if (err instanceof QaapPlanRepoLimitError || err instanceof QaapPlanStorageLimitError) {
                 const details = err instanceof QaapPlanRepoLimitError
-                    ? { limit: err.limit, activeRepositories: err.activeRepositories }
-                    : undefined;
+                    ? { limitReason: 'repo_limit' as const, limit: err.limit, activeRepositories: err.activeRepositories }
+                    : { limitReason: err.reason, limit: err.limit };
                 throw new QaapGithubWorkspaceJobError(err.message, QAAP_PLAN_LIMIT_CODE, details);
             }
             throw err;

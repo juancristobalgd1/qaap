@@ -63,8 +63,8 @@ describe('QaapPlanLimit', () => {
     });
 
     it('ignores the repo detail for the storage limit', () => {
-        expect(QaapPlanLimit.describe('storage_limit', { limit: 3, activeRepositories: ['qaap'] }))
-            .to.equal('Your workspace is over its storage limit. Free some space or upgrade to Pro.');
+        expect(QaapPlanLimit.describe('storage_limit', { limit: 10, activeRepositories: ['qaap'] }))
+            .to.equal('Your plan includes 10 GB of storage and it is full. Remove a project you no longer use or upgrade your plan.');
     });
 
     it('describes every reason without a plan name or raw code', () => {

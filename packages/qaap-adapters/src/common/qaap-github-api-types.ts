@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import type { QaapPlanLimitReason } from './qaap-plan-limit';
+
 export const QAAP_AUTH_API_PATH = '/qaap/api/auth';
 export const QAAP_GITHUB_API_PATH = '/qaap/api/github';
 /** Per-user AI/BYOK settings (`~/.qaap/users/{login}/settings.json`). */
@@ -206,7 +208,9 @@ export interface QaapGithubWorkspaceJob {
     readonly error?: string;
     /** Machine readable failure code, e.g. `plan_limit` (see qaap-plan-limit.ts; legacy `plan_repo_limit`). */
     readonly errorCode?: string;
-    /** Plan repo cap behind a `plan_limit` failure; absent from older servers. */
+    /** Which plan boundary a `plan_limit` failure hit (`repo_limit` when absent: older servers had no other). */
+    readonly limitReason?: QaapPlanLimitReason;
+    /** The plan's cap behind a `plan_limit` failure (repositories or GB); absent from older servers. */
     readonly limit?: number;
     /** Display names of the active repositories counted against the cap; absent from older servers. */
     readonly activeRepositories?: string[];

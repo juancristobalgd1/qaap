@@ -1052,6 +1052,8 @@ export interface QaapBillingInvoiceSummary {
 
 /** Read-only billing details; a part the provider could not supply is absent. */
 export interface QaapBillingDetailsResponse {
+    /** Bytes the user's projects take; absent from older servers, on the desktop and while it is being measured. */
+    readonly storageUsedBytes?: number;
     readonly renewsAt?: string;
     readonly paymentMethod?: QaapBillingCardSummary;
     readonly invoices?: ReadonlyArray<QaapBillingInvoiceSummary>;

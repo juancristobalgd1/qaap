@@ -35,7 +35,7 @@ function planTagline(planId: string): string {
         case 'pro':
             return nls.localize('qaap/billing/taglinePro', 'For parallel agent work');
         default:
-            return nls.localize('qaap/billing/taglineStarter', 'For a few projects at a time');
+            return nls.localize('qaap/billing/taglineStarter', 'For side projects');
     }
 }
 
@@ -344,7 +344,9 @@ export class MobileWorkHubBillingSheet {
             : nls.localize('qaap/billing/rowMemory', '{0} GB RAM', formatCount(plan.defaultMemoryGb));
         const cpu = nls.localize('qaap/billing/rowCpu', '{0} vCPU', formatCount(plan.cpuLimit));
         const storage = nls.localize('qaap/billing/rowStorage', '{0} GB storage', formatCount(plan.storageGb));
-        const repos = nls.localize('qaap/billing/rowRepos', 'Up to {0} active repos', formatCount(plan.maxActiveRepos));
+        const repos = plan.maxActiveRepos < 0
+            ? nls.localize('qaap/billing/rowReposUnlimited', 'As many projects as fit')
+            : nls.localize('qaap/billing/rowRepos', 'Up to {0} active repos', formatCount(plan.maxActiveRepos));
         const agents = nls.localize('qaap/billing/rowAgents', '{0} parallel agents', formatCount(plan.maxConcurrentAgents));
         const idle = plan.idlePauseMinutes >= 60
             ? nls.localize('qaap/billing/rowIdleHours', 'Agents stay on up to {0} h idle', formatCount(plan.idlePauseMinutes / 60))

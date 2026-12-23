@@ -18,6 +18,8 @@ import { QaapBillingStore } from './qaap-billing-store';
 const GIB = 1024 ** 3;
 /** A measurement is reused this long; `du` over a large checkout is not free. */
 export const QAAP_TENANT_STORAGE_MEASURE_TTL_MS = 10 * 60 * 1000;
+/** A new clone is checked against a size at most this old, so several in a row cannot run far past the plan. */
+export const QAAP_TENANT_STORAGE_NEW_REPO_MAX_AGE_MS = 60 * 1000;
 const MEASURE_TIMEOUT_MS = 60 * 1000;
 
 /**
@@ -36,7 +38,7 @@ export class QaapTenantStorageQuotaService {
     protected readonly pending = new Map<string, Promise<number | undefined>>();
 
     /** Async verdict: measures when the cached size is stale. `false` when the plan or the size is unknown. */
-    async isOverStorageLimit(ownerLogin: string): Promise<boolean> {
+    async isOverStorageLimit(ownerLogin: string, maxAgeMs = QAAP_TENANT_STORAGE_MEASURE_TTL_MS): Promise<boolean> {
         const key = this.keyOf(ownerLogin);
         if (!key || !this.billing) {
             return false;
@@ -47,7 +49,7 @@ export class QaapTenantStorageQuotaService {
         } catch {
             return false;
         }
-        const bytes = await this.usageBytes(key);
+        const bytes = await this.usageBytes(key, maxAgeMs);
         return bytes !== undefined && bytes > storageGb * GIB;
     }
 
@@ -69,13 +71,13 @@ export class QaapTenantStorageQuotaService {
     }
 
     /** Bytes the owner uses, from the cache while fresh; `undefined` when the measurement failed. */
-    async usageBytes(ownerLogin: string): Promise<number | undefined> {
+    async usageBytes(ownerLogin: string, maxAgeMs = QAAP_TENANT_STORAGE_MEASURE_TTL_MS): Promise<number | undefined> {
         const key = this.keyOf(ownerLogin);
         if (!key) {
             return undefined;
         }
         const cached = this.measurements.get(key);
-        if (cached && Date.now() - cached.at < QAAP_TENANT_STORAGE_MEASURE_TTL_MS) {
+        if (cached && Date.now() - cached.at < maxAgeMs) {
             return cached.bytes;
         }
         let running = this.pending.get(key);

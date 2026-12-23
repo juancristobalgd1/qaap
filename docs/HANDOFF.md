@@ -30,6 +30,8 @@
 
 **Rama `fix/mobile-sweep`:** repaso de los flujos diarios a tamaño móvil. Ajustes → Skills salía en blanco: la entrada móvil no carga `@theia/ai-ide`, que registra ese widget; ahora lo registra `qaap-ai-config-mobile-frontend-module` y la prueba del contenedor móvil exige una fábrica para cada página embebida. El calendario de actividad no se podía desplazar y ocultaba los últimos meses. Parar mostraba dos avisos; la píldora de cambios decía «this turn» con los datos del turno anterior; botones pequeños en Files y Terminal. Para capturar la terminal con Playwright a densidad 2 hay que lanzar Chromium también con `--force-device-scale-factor=2`; si no, sale vacía.
 
+**Rama `feat/storage-only-limit`:** los planes ya no limitan el número de proyectos (`maxActiveRepos: -1`), solo el espacio (10 GB Starter, 30 GB Pro). Cada clon nuevo se compara con una medida de como mucho 1 min; con el espacio lleno, el diálogo habla de GB y no de repositorios (`limitReason` en el job). Ajustes → Billing muestra «3.2 of 10 GB used» (`storageUsedBytes` en `/billing/details`).
+
 **Sin causa conocida:** una tarjeta «551 Files Changed» con ficheros internos de git en una conversación en la nube; ya no queda ninguna copia de git en esos worktrees. Si vuelve a salir, mirar los nombres antes de limpiar.
 
 **Pendiente:** móvil Android real, cerrar la tapa del Mac, dos PC a la vez. El `/changes` de 13 s visto una vez en producción no se ha reproducido.

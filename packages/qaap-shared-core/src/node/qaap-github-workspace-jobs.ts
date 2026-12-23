@@ -13,6 +13,7 @@ import type {
     QaapGithubWorkspaceJobRequest,
     QaapGithubWorkspaceJobState,
 } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
+import type { QaapPlanLimitReason } from '@theia/qaap-adapters/lib/common/qaap-plan-limit';
 import type { QaapWorkspaceProgressUpdate } from './qaap-git-clone-progress';
 
 /** Handed to a job body: cancellation plus a progress sink. */
@@ -25,6 +26,7 @@ export interface QaapGithubWorkspaceJobContext {
 
 /** Optional facts a failed job can carry for its machine code (e.g. the plan's repo cap and the active clones). */
 export interface QaapGithubWorkspaceJobErrorDetails {
+    readonly limitReason?: QaapPlanLimitReason;
     readonly limit?: number;
     readonly activeRepositories?: string[];
 }
@@ -63,6 +65,7 @@ interface QaapGithubWorkspaceJobRecord {
     detail?: string;
     error?: string;
     errorCode?: string;
+    limitReason?: QaapPlanLimitReason;
     limit?: number;
     activeRepositories?: string[];
     result?: QaapGithubOpenRepositoryResponse;
@@ -192,6 +195,7 @@ export class QaapGithubWorkspaceJobRegistry {
                 record.state = 'failed';
                 record.error = options.describeError ? options.describeError(err) : err instanceof Error ? err.message : String(err);
                 record.errorCode = err instanceof QaapGithubWorkspaceJobError ? err.code : undefined;
+                record.limitReason = err instanceof QaapGithubWorkspaceJobError ? err.details?.limitReason : undefined;
                 record.limit = err instanceof QaapGithubWorkspaceJobError ? err.details?.limit : undefined;
                 record.activeRepositories = err instanceof QaapGithubWorkspaceJobError ? err.details?.activeRepositories : undefined;
             }
@@ -272,6 +276,7 @@ export class QaapGithubWorkspaceJobRegistry {
             ...(record.detail !== undefined ? { detail: record.detail } : {}),
             ...(record.error !== undefined ? { error: record.error } : {}),
             ...(record.errorCode !== undefined ? { errorCode: record.errorCode } : {}),
+            ...(record.limitReason !== undefined ? { limitReason: record.limitReason } : {}),
             ...(record.limit !== undefined ? { limit: record.limit } : {}),
             ...(record.activeRepositories !== undefined ? { activeRepositories: record.activeRepositories } : {}),
             ...(record.result !== undefined ? { result: record.result } : {}),

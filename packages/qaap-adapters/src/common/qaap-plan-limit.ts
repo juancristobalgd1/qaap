@@ -22,7 +22,7 @@ export type QaapPlanLimitReason = 'repo_limit' | 'storage_limit';
 
 /** Optional facts behind a plan boundary, sent by newer backends; every field may be absent. */
 export interface QaapPlanLimitDetail {
-    /** The plan's cap, e.g. the active repositories allowed. */
+    /** The plan's cap: the active repositories or the GB of storage allowed. */
     readonly limit?: number;
     /** Names of what is counted against the cap (display names, e.g. `qaap` or `owner/qaap` when two share a name). */
     readonly activeRepositories?: readonly string[];
@@ -106,6 +106,13 @@ export class QaapPlanLimit {
                 }
                 return nls.localize('qaap/planLimit/repoLimit', 'You have reached the number of active repositories your plan allows. Upgrade your plan or remove a clone to open another.');
             case 'storage_limit':
+                if (detail?.limit !== undefined) {
+                    return nls.localize(
+                        'qaap/planLimit/storageLimitDetailed',
+                        'Your plan includes {0} GB of storage and it is full. Remove a project you no longer use or upgrade your plan.',
+                        detail.limit
+                    );
+                }
                 return nls.localize('qaap/planLimit/storageLimit', 'Your workspace is over its storage limit. Free some space or upgrade to Pro.');
         }
     }

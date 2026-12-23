@@ -23,7 +23,7 @@ const STARTER_PLAN = {
     defaultMemoryGb: 2,
     cpuLimit: 2,
     storageGb: 10,
-    maxActiveRepos: 3,
+    maxActiveRepos: -1,
     maxConcurrentAgents: 2,
     idlePauseMinutes: 30,
 };
@@ -35,7 +35,7 @@ const PRO_PLAN = {
     defaultMemoryGb: 2,
     cpuLimit: 4,
     storageGb: 30,
-    maxActiveRepos: 10,
+    maxActiveRepos: -1,
     maxConcurrentAgents: 4,
     idlePauseMinutes: 360,
 };
@@ -117,7 +117,7 @@ describe('MobileWorkHubBillingSheet plans', () => {
         expect(starter?.textContent).to.include('2 GB RAM');
         expect(pro?.textContent).to.include('2 or 4 GB RAM per project');
         const detail = Array.from(node.querySelectorAll('.theia-mobile-work-hub-billing-detail-list li')).map(li => li.textContent);
-        expect(detail).to.deep.equal(['2 GB RAM', '2 vCPU', '10 GB storage', 'Up to 3 active repos', '2 parallel agents', 'Pauses after 30 min idle']);
+        expect(detail).to.deep.equal(['2 GB RAM', '2 vCPU', '10 GB storage', 'As many projects as fit', '2 parallel agents', 'Pauses after 30 min idle']);
     });
 
     it('marks the active plan as current and disables its button', async () => {

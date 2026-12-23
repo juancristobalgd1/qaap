@@ -231,6 +231,19 @@ describe('MobileOpenRepositoryDialog clone flow', () => {
         expect(error.textContent).to.equal('Your plan allows 3 active repositories and you are using 3: qaap, DOMINIQ, vyyq. Remove one from Projects or upgrade your plan to open another.');
     });
 
+    it('talks about storage, not repositories, when the workspace is full', async () => {
+        const harness = createHarness({
+            start: async () => ({
+                id: 'job-1', kind: 'clone', label: 'octocat/big', startedAt: 0, updatedAt: 0,
+                state: 'failed', phase: 'cloning', error: 'full', errorCode: 'plan_limit', limitReason: 'storage_limit', limit: 10,
+            }),
+        });
+        await harness.dialog.show();
+        await submitClone(harness.dialog, 'octocat/big');
+        expect(harness.dialog.node.querySelector<HTMLElement>('.theia-mobile-open-repo-progress-error')!.textContent)
+            .to.equal('Your plan includes 10 GB of storage and it is full. Remove a project you no longer use or upgrade your plan.');
+    });
+
     it('turns a plan_limit failure of the synchronous open endpoint into the same Upgrade plan CTA', async () => {
         let billingOpened = 0;
         const harness = createHarness({

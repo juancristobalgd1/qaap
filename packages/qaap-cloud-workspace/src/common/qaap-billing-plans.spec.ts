@@ -36,7 +36,7 @@ describe('qaap-billing-plans', () => {
             defaultMemoryGb: 2,
             cpuLimit: 2,
             storageGb: 10,
-            maxActiveRepos: 3,
+            maxActiveRepos: -1,
             maxConcurrentAgents: 2,
             idlePauseMinutes: 30,
         });
@@ -51,7 +51,7 @@ describe('qaap-billing-plans', () => {
             defaultMemoryGb: 2,
             cpuLimit: 4,
             storageGb: 30,
-            maxActiveRepos: 10,
+            maxActiveRepos: -1,
             maxConcurrentAgents: 4,
             idlePauseMinutes: 360,
         });
