@@ -101,8 +101,14 @@ export class QaapTenantCacheCleaner implements BackendApplicationContribution {
             && !this.activity.isProtected(record.tenantLogin, now);
     }
 
+    /** Both must be real directories: a link in either place would point the cleaning at other files of the account. */
     protected async hasCaches(tenantLogin: string): Promise<boolean> {
-        const directory = path.join(resolveQaapTenantUserRoot(tenantLogin), QAAP_TENANT_AGENT_STORAGE_DIRNAME, QAAP_TENANT_AGENT_STORAGE_CACHE_DIRNAME);
-        return fs.promises.lstat(directory).then(stat => stat.isDirectory(), () => false);
+        const storage = path.join(resolveQaapTenantUserRoot(tenantLogin), QAAP_TENANT_AGENT_STORAGE_DIRNAME);
+        for (const directory of [storage, path.join(storage, QAAP_TENANT_AGENT_STORAGE_CACHE_DIRNAME)]) {
+            if (!await fs.promises.lstat(directory).then(stat => stat.isDirectory(), () => false)) {
+                return false;
+            }
+        }
+        return true;
     }
 }

@@ -4,6 +4,9 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import { QAAP_TENANT_CACHE_IDLE_MS, QaapTenantCacheCleaner } from './qaap-tenant-cache-cleaner';
 import { QaapDockerOrchestrator } from './qaap-docker-orchestrator';
 
@@ -87,6 +90,32 @@ describe('QaapTenantCacheCleaner', () => {
         }
         expect(cleared).to.deep.equal(['first']);
         expect(store.get('broken').cachesClearedAt).to.equal(undefined);
+    });
+
+    it('leaves an account alone when its storage or its cache is a link', async () => {
+        const saved = process.env.QAAP_TENANT_CONFIG_ROOT;
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-caches-'));
+        process.env.QAAP_TENANT_CONFIG_ROOT = root;
+        try {
+            fs.mkdirSync(path.join(root, 'plain', '.qaap-agent-storage', 'cache'), { recursive: true });
+            for (const login of ['linked-storage', 'linked-cache']) {
+                fs.mkdirSync(path.join(root, login, 'work', 'cache'), { recursive: true });
+            }
+            // 'junction': Windows lets an ordinary user create those; elsewhere it is ignored.
+            fs.symlinkSync(path.join(root, 'linked-storage', 'work'), path.join(root, 'linked-storage', '.qaap-agent-storage'), 'junction');
+            fs.mkdirSync(path.join(root, 'linked-cache', '.qaap-agent-storage'));
+            fs.symlinkSync(path.join(root, 'linked-cache', 'work'), path.join(root, 'linked-cache', '.qaap-agent-storage', 'cache'), 'junction');
+            const cleaner = new QaapTenantCacheCleaner() as unknown as { hasCaches(login: string): Promise<boolean> };
+            const found = await Promise.all(['plain', 'linked-storage', 'linked-cache', 'missing'].map(login => cleaner.hasCaches(login)));
+            expect(found).to.deep.equal([true, false, false, false]);
+        } finally {
+            if (saved === undefined) {
+                delete process.env.QAAP_TENANT_CONFIG_ROOT;
+            } else {
+                process.env.QAAP_TENANT_CONFIG_ROOT = saved;
+            }
+            fs.rmSync(root, { recursive: true, force: true });
+        }
     });
 
     it('mounts only the data of that account, offline, and always removes its container', async () => {
