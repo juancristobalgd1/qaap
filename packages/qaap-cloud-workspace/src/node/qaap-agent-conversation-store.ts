@@ -803,7 +803,7 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
         }
         const stored: QaapAgentConversation = { ...next, status: previous.status };
         this.conversations.set(conversationId, stored);
-        this.fireRemoteLiveQueueChange(previous, stored);
+        this.fireRemoteLiveDrained(previous, stored);
         for (const message of changedMessages) {
             this.fire({ type: 'message', conversationId, cwd: stored.cwd, message });
         }
@@ -813,12 +813,19 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
             messageCount: summary.messageCount, lastMessagePreview: summary.lastMessagePreview, lastMessageRole: summary.lastMessageRole,
             ...(summary.lastTurnCancelled ? { lastTurnCancelled: true } : {}),
         });
+        // After the state that counts them: a client drops the rows of a queue its newest state calls empty.
+        const known = new Set((previous.pendingUserMessages ?? []).map(message => message.id));
+        for (const message of stored.pendingUserMessages ?? []) {
+            if (!known.has(message.id)) {
+                this.fire({ type: 'pending-queued', conversationId, cwd: stored.cwd, message });
+            }
+        }
         this.schedulePersist();
         return stored;
     }
 
-    /** The queue events of a live view: the rows the open transcript paints for messages that wait on the computer. */
-    protected fireRemoteLiveQueueChange(previous: QaapAgentConversation, next: QaapAgentConversation): void {
+    /** Tells the open transcript which messages no longer wait on the computer. */
+    protected fireRemoteLiveDrained(previous: QaapAgentConversation, next: QaapAgentConversation): void {
         const before = previous.pendingUserMessages ?? [];
         const after = next.pendingUserMessages ?? [];
         const drained = before.filter(message => !after.some(item => item.id === message.id));
@@ -828,11 +835,6 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
                 type: 'pending-drained', conversationId: next.id, cwd: next.cwd, drainedCount: drained.length,
                 drainedMessageIds: drained.map(message => message.id), ...(drainedClientMessageIds.length > 0 ? { drainedClientMessageIds } : {}),
             });
-        }
-        for (const message of after) {
-            if (!before.some(item => item.id === message.id)) {
-                this.fire({ type: 'pending-queued', conversationId: next.id, cwd: next.cwd, message });
-            }
         }
     }
 

@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import type { QaapRemoteLiveView } from '@theia/qaap-adapters/lib/common/qaap-remote-control-protocol';
 import type { TranscriptFollowUpEntry } from '@theia/qaap-transcript-overlay/lib/common/qaap-transcript-follow-up-queue';
 import type {
     QaapAgentConversationDTO,
@@ -37,6 +38,26 @@ export function collectDeliveredUserMessageIds(
         }
     }
     return delivered;
+}
+
+/** Rows only this client made: the composer queue's, and the optimistic row of a send. */
+const LOCAL_PENDING_ID_PREFIXES: readonly string[] = ['local-queue-', 'pending-user-'];
+
+/**
+ * The cloud copy of a task on a linked computer shows the computer's queue and nothing else: no row this client made, and no
+ * row at all once the computer says nothing waits. `live` is a state known from elsewhere (the summary); the newer of it and
+ * the document's own decides, so an answer written before the queue ran cannot bring a row back. Any other conversation, and
+ * one with nothing to drop, is returned as it is.
+ */
+export function keepComputerQueueOnly(conv: QaapAgentConversationDTO, live?: QaapRemoteLiveView): QaapAgentConversationDTO {
+    const handoff = conv.handoff;
+    const pending = conv.pendingUserMessages;
+    if (!pending?.length || handoff?.state !== 'local' || !handoff.movedToDevice) {
+        return conv;
+    }
+    const newest = live && live.seq > (handoff.live?.seq ?? -1) ? live : handoff.live;
+    const kept = newest && !newest.queuedCount ? [] : pending.filter(item => !LOCAL_PENDING_ID_PREFIXES.some(prefix => item.id.startsWith(prefix)));
+    return kept.length === pending.length ? conv : { ...conv, pendingUserMessages: kept.length > 0 ? kept : undefined };
 }
 
 /** Whether a pending queue row has already been delivered into the transcript. */

@@ -1,7 +1,9 @@
 import { QAAP_COMPOSER_SUBMIT_MODE_ID } from '../common/qaap-composer-until-done';
 import { resolveComposerEffortLevel } from '../common/qaap-composer-effort';
 import type { MobileProjectsTranscriptStickyComposerUiContext } from './mobile-projects-transcript-sticky-composer-ui-context';
-import { resolveQaapTranscriptRemoteStatus, sendQaapRemoteFollowUp } from './mobile-projects-transcript-sticky-composer-ui-remote';
+import { returnTextToTranscriptComposer, sendQaapRemoteFollowUp } from './mobile-projects-transcript-sticky-composer-ui-remote';
+import { releaseLocalQueueOfRemoteTaskExtracted, resolveSubmitRemoteStateExtracted } from './mobile-projects-transcript-sticky-composer-ui-timeline';
+import { describeQaapRemoteStatus } from './qaap-cloud-handoff-banner';
 // Extracted from mobile-projects-transcript-sticky-composer-ui.ts
 
 import { nls } from '@theia/core/lib/common/nls';
@@ -55,6 +57,32 @@ import {
 } from './mobile-projects-transcript-sticky-composer-helpers';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 
+/**
+ * Sends the text to the task's computer when the task runs on one. True when it did, or when the text went back to the
+ * composer because the computer cannot take it now; false for an ordinary conversation.
+ */
+function submitDraftToComputer(ctx: MobileProjectsTranscriptStickyComposerUiContext, draft: string, summary: QaapAgentConversationSummaryDTO): boolean {
+    const remote = resolveSubmitRemoteStateExtracted(ctx, summary);
+    if (!remote.status && !remote.pending) {
+        return false;
+    }
+    let problem: string | undefined;
+    if (!remote.status) {
+        problem = nls.localize('qaap/handoff/remote/checkingComputer', 'Still looking for your computer. Your message stays here: send it again in a moment.');
+    } else if (remote.status.control.mode !== 'live') {
+        problem = describeQaapRemoteStatus(remote.status);
+    } else if (ctx.host.transcriptComposerContext.length > 0) {
+        problem = nls.localize('qaap/handoff/remote/attachments', 'Files cannot be sent to a computer yet.');
+    }
+    if (problem !== undefined) {
+        returnTextToTranscriptComposer(ctx, draft);
+        MobileSnackbar.show(problem, { kind: 'warning', duration: 5000 });
+        return true;
+    }
+    sendQaapRemoteFollowUp(ctx, summary.id, draft);
+    return true;
+}
+
 export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, draft: string,
     project: MobileProjectEntry,
     summary: QaapAgentConversationSummaryDTO,
@@ -68,12 +96,7 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
     },): Promise<void> {
     // A task on a linked computer takes the follow-up there: the phone's catalog and model choice say nothing about the
     // computer, so this comes before the model and installed-agent checks below.
-    if (resolveQaapTranscriptRemoteStatus(ctx.host.cloudHandoff, summary.handoff)?.control.mode === 'live') {
-        if (ctx.host.transcriptComposerContext.length > 0) {
-            MobileSnackbar.show(nls.localize('qaap/handoff/remote/attachments', 'Files cannot be sent to a computer yet.'), { kind: 'warning', duration: 5000 });
-            return;
-        }
-        sendQaapRemoteFollowUp(ctx, summary.id, draft);
+    if (submitDraftToComputer(ctx, draft, summary)) {
         return;
     }
     const contextSnapshot = [...ctx.host.transcriptComposerContext];
@@ -218,6 +241,14 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
         ctx.remountTranscriptStickyComposer();
         return;
     }
+    // The checks above can take seconds (a dialog, a model list): the task may have moved to a computer meanwhile.
+    if (contextSnapshot.length > 0) {
+        ctx.host.transcriptComposerContext = [...contextSnapshot, ...ctx.host.transcriptComposerContext];
+    }
+    if (submitDraftToComputer(ctx, draft, summary)) {
+        return;
+    }
+    ctx.host.transcriptComposerContext = ctx.host.transcriptComposerContext.filter(entry => !contextSnapshot.includes(entry));
     // Persist the user's confirmed harness + model on the project root (even when sending from an
     // ephemeral worktree) so fresh tabs / "New chat" open onto their active Codex/Claude choice.
     if (projectCwd && selectedAgentId && selectedAgentId === options.resolvedPinnedId) {
@@ -282,6 +313,13 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
         }
         refreshComposerAfterCapture();
         const mirrored = await ctx.mirrorFollowUpToServerQueue(project, summary, entry);
+        if (mirrored === false && releaseLocalQueueOfRemoteTaskExtracted(ctx, summary)) {
+            // Refused because the task moved to a computer meanwhile: the text is back in the composer.
+            ctx.syncTranscriptQueuedFollowUpBubbles(summary);
+            MobileSnackbar.show(nls.localize('qaap/handoff/remote/movedWhileSending',
+                'This task runs on your computer now. Your message was not sent: send it again.'), { kind: 'warning', duration: 6000 });
+            return;
+        }
         if (mirrored === false) {
             ctx.host.messageService?.warn(nls.localize(
                 'qaap/mobileProjects/followUpMirrorFailed',

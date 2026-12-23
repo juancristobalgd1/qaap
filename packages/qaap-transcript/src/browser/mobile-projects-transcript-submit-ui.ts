@@ -299,11 +299,12 @@ export class MobileProjectsTranscriptSubmitUi {
         // Until the POST is answered, `streaming` is only our optimistic state: the stream-health
         // rule for a live stream must not treat it as the backend's turn (see stream-health).
         beginTranscriptSendPost(summary.id);
-        // Fire-and-forget: a user starting a task is the natural consent moment to ask whether
-        // they want a notification when it settles — browsers require a user gesture for this.
-        void this.turnSettleNotifier.maybeRequestPermission();
         try {
             await this.submitTranscriptViaBackendConversationInner(project, summary, content, options, submitAt);
+            // Fire-and-forget, and only now: starting a task is the natural moment to offer a notification when it settles,
+            // but the system prompt must never sit on top of a send. A browser that finds the tap too old to ask shows
+            // nothing, and the next send asks again.
+            void this.turnSettleNotifier.maybeRequestPermission();
             return true;
         } catch (error) {
             if (this.host.transcriptHeaderUi.isPendingNewChatSummary(summary)) {

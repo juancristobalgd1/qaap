@@ -196,6 +196,15 @@ describe('QaapRemoteLivePublisher (the computer publishes the phone\'s tasks, an
         expect(fake.conversations.get(ID)?.remoteControl?.lastPushedAt).to.be.a('number');
     });
 
+    it('a message that answers several queued ones names them all', async () => {
+        const batched = { batchedFromMessageIds: ['q1', 'q2'], batchedFromClientMessageIds: ['remote-1', 'remote-2'] };
+        fake.conversations.set(ID, conversation([{ ...message('u2', 'both', 'user'), ...batched } as QaapAgentMessage], { status: 'streaming' }));
+        fake.publisher.start();
+        fake.publisher.noteCloudAnswer(true, []);
+        await clock.tickAsync(2_000);
+        expect(header(fake.requests[0]).messages[0]).to.deep.include(batched);
+    });
+
     it('pushes the queued messages, and again when one leaves the queue, although no message of the transcript changed', async () => {
         const queued = { id: 'q1', clientMessageId: 'remote-1', content: 'next\nOPENAI_API_KEY=abc123', createdAt: 5, attachments: [{ id: 'a' }], turnAgentId: 'claude' };
         fake.conversations.set(ID, conversation([message('m1', 'hi')], { status: 'streaming' }));

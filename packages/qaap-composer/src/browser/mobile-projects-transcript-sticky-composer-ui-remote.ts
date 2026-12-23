@@ -8,7 +8,7 @@ import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snac
 import { QAAP_REMOTE_UNKNOWN_CODE, QaapCloudHandoffRequestError, type QaapCloudHandoffService } from '@theia/qaap-shared-core/lib/browser/qaap-cloud-handoff-service';
 import { newQaapRemoteCommandId, type QaapRemoteControlHandoffView } from '@theia/qaap-shared-core/lib/common/qaap-remote-control-ui-model';
 import type { MobileProjectsTranscriptStickyComposerUiContext } from './mobile-projects-transcript-sticky-composer-ui-context';
-import { showRestoredComposerDraft } from './mobile-projects-transcript-sticky-composer-helpers';
+import { mergeFailedComposerDraft, showRestoredComposerDraft } from './mobile-projects-transcript-sticky-composer-helpers';
 import type { QaapRemoteStatusView } from './qaap-cloud-handoff-banner';
 
 // Remote live control, the phone's composer (`doc/qaap-remote-live-control.md` §5): a follow-up to a task on a linked
@@ -59,7 +59,14 @@ export function isQaapRemoteFollowUpInFlight(conversationId: string): boolean {
 export function sendQaapRemoteFollowUp(ctx: MobileProjectsTranscriptStickyComposerUiContext, conversationId: string, draft: string): void {
     const service = ctx.host.cloudHandoff;
     const text = draft.trim();
-    if (!service || text.length === 0 || remoteFollowUpsInFlight.has(conversationId)) {
+    if (!service || text.length === 0) {
+        return;
+    }
+    if (remoteFollowUpsInFlight.has(conversationId)) {
+        returnTextToTranscriptComposer(ctx, draft);
+        MobileSnackbar.show(nls.localize('qaap/handoff/remote/stillAnswering',
+            'Your last message is still waiting for your computer. Send this one when it answers.'),
+        { kind: 'warning', duration: 4000 });
         return;
     }
     const earlier = remoteFollowUpsPending.get(conversationId);
@@ -104,6 +111,17 @@ export function sendQaapRemoteFollowUp(ctx: MobileProjectsTranscriptStickyCompos
         remoteFollowUpsInFlight.delete(conversationId);
         ctx.host.transcriptComposerSendRefresh?.();
     });
+}
+
+/** Puts a text that was not sent back into the composer, ahead of anything typed since. */
+export function returnTextToTranscriptComposer(ctx: MobileProjectsTranscriptStickyComposerUiContext, text: string): void {
+    const input = ctx.host.transcriptComposerHost?.querySelector<HTMLTextAreaElement>('.theia-mobile-projects-sticky-composer-input');
+    const draft = mergeFailedComposerDraft(text, input?.value ?? ctx.host.transcriptComposerDraft);
+    ctx.host.transcriptComposerDraft = draft;
+    if (input && input.value !== draft) {
+        input.value = draft;
+        input.dispatchEvent(new (input.ownerDocument.defaultView ?? window).Event('input', { bubbles: true }));
+    }
 }
 
 /** Empties the composer after `accepted`, unless the person has typed something else since the send. */

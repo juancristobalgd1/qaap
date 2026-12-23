@@ -150,6 +150,14 @@ describe('Remote live view: merge of a push (pure)', () => {
         expect(message.turnVerdict).to.deep.equal({ status: 'done' });
     });
 
+    it('keeps the ids of the queued messages one turn answered together, bounded, and only when they are ids', () => {
+        const batched = { batchedFromMessageIds: ['q1', 'q2'], batchedFromClientMessageIds: ['remote-1', 'remote-2'] };
+        expect(toQaapRemoteLiveStoredMessage(wire('u2', 'both', { role: 'user', ...batched }))).to.deep.include(batched);
+        const odd = toQaapRemoteLiveStoredMessage(wire('u2', 'both', { role: 'user', batchedFromMessageIds: ['q1', 7, 'x'.repeat(201)], batchedFromClientMessageIds: 'q1' }));
+        expect(odd.batchedFromMessageIds).to.deep.equal(['q1']);
+        expect(odd).to.not.have.property('batchedFromClientMessageIds');
+    });
+
     it('refuses an empty order for a task that has messages, changing nothing', () => {
         refusal(() => mergeQaapRemoteLive([kept('u1', 'count')], new Map(), header([], [])), 'bad_request');
     });
@@ -398,13 +406,14 @@ describe('Remote live view: the store writes it with the normal events', () => {
         expect(live.type === 'remote_live' && live.live).to.deep.include({ seq: 4, running: true });
     });
 
-    it('tells the open transcript what was queued and what left the queue, before the messages', () => {
+    it('tells the open transcript what was queued, and what left the queue before the message that replaces it', () => {
         const queued = { id: 'q1', clientMessageId: 'remote-1', content: 'and then to 30', createdAt: T0 };
         const row = liveRow();
         store.conversations.set('conv-1', row);
         const live = { running: true, title: 'Task', updatedAt: T0, seq: 4, at: T0 };
         const waiting = store.applyRemoteLive('conv-1', { ...row, pendingUserMessages: [queued], handoff: { ...row.handoff!, live } }, [])!;
-        expect(events[0]).to.deep.include({ type: 'pending-queued', message: queued });
+        expect(events.map(event => event.type), 'the state that counts it comes first').to.deep.equal(['remote_live', 'pending-queued']);
+        expect(events[1]).to.deep.include({ message: queued });
         events.length = 0;
         const ran = { ...kept('u2', 'and then to 30'), clientMessageId: 'remote-1' };
         store.applyRemoteLive('conv-1', { ...waiting, messages: [...waiting.messages, ran], pendingUserMessages: undefined }, [ran]);

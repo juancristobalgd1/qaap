@@ -14,7 +14,7 @@ import {
 import type { MobileProjectsConversations } from '@theia/qaap-shared-core/lib/browser/mobile-projects-conversations';
 import { resolveTaskPullRequestConsentAction, type TaskPullRequestConsentMenuAction } from './qaap-task-pr-consent-banner';
 import { applyQaapCloudHandoffComposerReadOnly, syncQaapCloudHandoffBanner, type QaapRemoteStatusView } from './qaap-cloud-handoff-banner';
-import { isQaapTranscriptRemotePending, resolveQaapTranscriptRemoteStatus } from './mobile-projects-transcript-sticky-composer-ui-remote';
+import { isQaapTranscriptRemotePending, resolveQaapTranscriptRemoteStatus, returnTextToTranscriptComposer } from './mobile-projects-transcript-sticky-composer-ui-remote';
 import { isAgentsHubIdleConversationSummary } from '@theia/qaap-shared-core/lib/common/qaap-agents-hub-landing';
 import {
     isQaapCloudHandoffComposerReadOnly,
@@ -479,6 +479,39 @@ export function resolveTranscriptRemoteComposerExtracted(ctx: MobileProjectsTran
 }
 
 /**
+ * The remote state of the conversation a send or a queue belongs to. The newest lease decides, not the one `summary` was
+ * captured with: a composer built before the move to the computer was known would send to the cloud, which refuses it.
+ */
+export function resolveSubmitRemoteStateExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext,
+    summary: QaapAgentConversationSummaryDTO,): { readonly status?: QaapRemoteStatusView; readonly pending: boolean } {
+    if (isAgentsHubIdleConversationSummary(summary)) {
+        return { pending: false };
+    }
+    if (ctx.host.transcriptComposerSummary?.id === summary.id) {
+        return resolveTranscriptRemoteComposerExtracted(ctx);
+    }
+    const service = ctx.host.cloudHandoff;
+    return { status: resolveQaapTranscriptRemoteStatus(service, summary.handoff), pending: isQaapTranscriptRemotePending(service, summary.handoff) };
+}
+
+/**
+ * The composer's own queue means nothing for a task on a linked computer: the cloud refuses its messages, and no delivered
+ * message ever matches its rows. It is emptied; a text the server never took returns to the composer. True for such a task.
+ */
+export function releaseLocalQueueOfRemoteTaskExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, summary: QaapAgentConversationSummaryDTO): boolean {
+    const remote = resolveSubmitRemoteStateExtracted(ctx, summary);
+    if (!remote.status && !remote.pending) {
+        return false;
+    }
+    const unsent = ctx.host.transcriptFollowUpQueue.peek(summary.id).filter(entry => !entry.serverSynced).map(entry => entry.draft);
+    ctx.host.transcriptFollowUpQueue.clear(summary.id);
+    if (unsent.length > 0) {
+        returnTextToTranscriptComposer(ctx, unsent.join('\n\n'));
+    }
+    return true;
+}
+
+/**
  * Syncs the handoff banner at the top of the transcript and the composer's read-only state with the conversation's
  * lease (and with a transfer this window runs).
  */
@@ -707,6 +740,10 @@ export function isTranscriptFollowUpReadyExtracted(ctx: MobileProjectsTranscript
 
 export async function flushTranscriptFollowUpQueueExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, project: MobileProjectEntry,
     summary: QaapAgentConversationSummaryDTO,): Promise<void> {
+    if (releaseLocalQueueOfRemoteTaskExtracted(ctx, summary)) {
+        ctx.syncTranscriptQueuedFollowUpBubbles(summary);
+        return;
+    }
     if (!ctx.isTranscriptFollowUpReady(summary)) {
         return;
     }

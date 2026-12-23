@@ -31,7 +31,7 @@ export interface QaapRemoteLiveTextLimit {
 /** The fields of a message that leave the computer. `contextPreamble`, `taskId` and `attachments` never do. */
 const LIVE_MESSAGE_FIELDS: readonly string[] = [
     'id', 'role', 'content', 'createdAt', 'clientMessageId', 'traceEvents', 'segments', 'turnVerdict', 'runUserMessageId',
-    'runFinishedAt', 'error', 'turnAgentId', 'turnAgentModel', 'executionLocation',
+    'runFinishedAt', 'error', 'turnAgentId', 'turnAgentModel', 'executionLocation', 'batchedFromMessageIds', 'batchedFromClientMessageIds',
 ];
 
 const TOOL_LIMIT: QaapRemoteLiveTextLimit = { inBytes: QAAP_REMOTE_LIVE_TOOL_IN_BYTES, outBytes: QAAP_REMOTE_LIVE_TOOL_OUT_BYTES };
@@ -55,6 +55,7 @@ const SEGMENT_LIMITS: Readonly<Record<string, Readonly<Record<string, QaapRemote
 /** Identifiers and closed vocabularies: never changed by redaction. */
 const UNREDACTED_KEYS: ReadonlySet<string> = new Set([
     'id', 'type', 'status', 'role', 'toolUseId', 'parentId', 'parentToolUseId', 'clientMessageId', 'runUserMessageId', 'turnAgentId', 'executionLocation',
+    'batchedFromMessageIds', 'batchedFromClientMessageIds',
 ]);
 
 /** Name segments (split on `_`) that make an `UPPER_NAME=value` line a secret. */
@@ -129,7 +130,8 @@ function redactDeep(value: unknown, key?: string): unknown {
         return key !== undefined && UNREDACTED_KEYS.has(key) ? value : redactQaapRemoteLiveText(value);
     }
     if (Array.isArray(value)) {
-        return value.map(item => redactDeep(item));
+        // A list of identifiers is as fixed as one identifier.
+        return value.map(item => redactDeep(item, typeof item === 'string' ? key : undefined));
     }
     if (value && typeof value === 'object') {
         const copy: Record<string, unknown> = {};
