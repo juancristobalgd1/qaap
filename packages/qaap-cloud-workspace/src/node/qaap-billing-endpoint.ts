@@ -101,6 +101,8 @@ export class QaapBillingEndpoint implements BackendApplicationContribution {
     onStart(server: http.Server): void {
         if (isQaapTenantBackendMode()) {
             server.prependListener('request', request => this.adoptAssertedPlan(request));
+            // A WebSocket handshake never raises `request`, and it can be the first contact after a cold start.
+            server.prependListener('upgrade', request => this.adoptAssertedPlan(request));
         }
     }
 

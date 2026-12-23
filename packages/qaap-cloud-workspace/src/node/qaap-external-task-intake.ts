@@ -17,6 +17,7 @@ import {
     type QaapExternalTaskRefusal,
     type QaapExternalTaskTriggerEvent,
 } from '../common/qaap-external-task';
+import { QaapBillingStore } from './qaap-billing-store';
 import { QaapDockerOrchestrator } from './qaap-docker-orchestrator';
 import { signQaapExternalTaskIntake } from './qaap-external-task-intake-signature';
 import { QaapExternalTaskLauncher } from './qaap-external-task-launcher';
@@ -81,6 +82,9 @@ export class QaapExternalTaskIntake implements QaapGithubWebhookListener {
 
     @inject(QaapDockerOrchestrator) @optional()
     protected readonly docker: QaapDockerOrchestrator | undefined;
+
+    @inject(QaapBillingStore) @optional()
+    protected readonly billing: QaapBillingStore | undefined;
 
     @inject(QaapTenantActivityTracker) @optional()
     protected readonly activity: QaapTenantActivityTracker | undefined;
@@ -215,6 +219,7 @@ export class QaapExternalTaskIntake implements QaapGithubWebhookListener {
             tenantLogin: requester.login,
             user: requester.session.user,
             githubAccessToken: requester.token,
+            planId: await this.billing?.planToSign(requester.login),
         }, secret);
         const signature = signQaapExternalTaskIntake(secret, requester.login, request.event.deliveryId, body);
         return new Promise<string>(resolve => {

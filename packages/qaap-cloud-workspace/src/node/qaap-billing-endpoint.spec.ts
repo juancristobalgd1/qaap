@@ -518,6 +518,17 @@ describe('QaapBillingEndpoint with Whop', () => {
             expect(store.maxConcurrentAgentsForOwner('octocat')).to.equal(1);
         });
 
+        it('takes the plan from a WebSocket handshake too', async () => {
+            await request('GET', '');
+            server!.on('upgrade', (_request, socket) => socket.destroy());
+            await new Promise<void>(resolve => http.request({
+                host: '127.0.0.1', port: (server!.address() as AddressInfo).port, path: '/services', agent: false,
+                headers: { connection: 'Upgrade', upgrade: 'websocket', ...assertion('pro') },
+            }).once('error', () => resolve()).end());
+            await new Promise(resolve => setTimeout(resolve, 20));
+            expect(await planOf()).to.equal('pro');
+        });
+
         it('ignores an unsigned, foreign or unknown plan', async () => {
             for (const headers of [assertion('pro', 'x'.repeat(32)), assertion('pro', SECRET, 'mallory'), assertion('enterprise'), assertion(undefined), {}]) {
                 await request('GET', '', undefined, headers as Record<string, string>);

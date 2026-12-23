@@ -273,8 +273,8 @@ describe('boot-time --version probe', () => {
             // The asynchronous probe fails (no such binary) and reports once.
             await new Promise(resolve => setTimeout(resolve, 300));
         });
-        expect(warnings).to.have.length(1);
-        expect(warnings[0]).to.contain('grok --version probe failed');
+        // Only this probe's own lines: a watchdog another suite left running can warn meanwhile.
+        expect(warnings.filter(warning => warning.includes('grok --version probe failed'))).to.have.length(1);
     });
 
     it('does not probe a harness whose binary cannot be resolved', () => {

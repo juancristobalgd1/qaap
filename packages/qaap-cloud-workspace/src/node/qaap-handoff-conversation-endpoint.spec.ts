@@ -121,6 +121,7 @@ describe('QaapHandoffConversationEndpoint (control plane forwarding)', () => {
             },
             getTenantBackendAssertionSecret: () => SECRET,
         };
+        endpoint.billing = { planToSign: async (login: string) => (login === 'alice' ? 'pro' : undefined) };
         endpoint.service = {};
         const app = express();
         // A global JSON parser, as the real control plane has.
@@ -158,6 +159,7 @@ describe('QaapHandoffConversationEndpoint (control plane forwarding)', () => {
         expect(assertion?.tenantLogin).to.equal('alice');
         expect(assertion?.githubAccessToken).to.equal('gh-alice');
         expect(assertion?.purpose).to.equal('handoff');
+        expect(assertion?.planId).to.equal('pro');
     });
 
     it('forwards JSON exports (already parsed by the global parser) and lease reads', async () => {
@@ -470,6 +472,7 @@ describe('QaapHandoffConversationEndpoint (move to a device, control plane)', ()
             },
             getTenantBackendAssertionSecret: () => SECRET,
         };
+        endpoint.billing = { planToSign: async (login: string) => (login === 'alice' ? 'pro' : undefined) };
         endpoint.service = {};
         const app = express();
         app.use(json());
@@ -535,6 +538,7 @@ describe('QaapHandoffConversationEndpoint (move to a device, control plane)', ()
             expect(JSON.parse(hits[0].body.toString('utf8'))).to.deep.equal({ deviceId: 'device-aaaa-1111' });
             const assertion = verifyQaapTenantBackendAssertion(String(hits[0].headers[QAAP_TENANT_BACKEND_ASSERTION_HEADER]), SECRET, 'alice');
             expect(assertion?.purpose).to.equal('handoff');
+            expect(assertion?.planId).to.equal('pro');
             expect(hits[0].headers.cookie).to.equal(undefined);
             const delivered = await takeRequests(broker, 'alice', 'device-aaaa-1111', 0);
             expect(delivered.map(request => request.conversationId)).to.deep.equal(['c1', 'c2']);

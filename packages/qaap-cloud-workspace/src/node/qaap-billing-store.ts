@@ -208,6 +208,19 @@ export class QaapBillingStore {
         }
     }
 
+    /**
+     * Control plane only: the plan to sign into an assertion for `login`'s tenant backend. `undefined` when it cannot be
+     * read, and the tenant then keeps the one it has: billing trouble must not stop the user's work.
+     */
+    async planToSign(login: string): Promise<QaapBillingPlanId | undefined> {
+        try {
+            return (await this.getEntitlements(login)).planId;
+        } catch (error) {
+            console.warn('[qaap-billing] could not read the plan to sign:', error instanceof Error ? error.message : String(error));
+            return undefined;
+        }
+    }
+
     /** The login whose account holds `subscriptionId`, for provider objects without our metadata. */
     async findLoginBySubscription(subscriptionId: string): Promise<string | undefined> {
         const all = await this.readAll();

@@ -35,6 +35,7 @@ import { QaapGithubSessionStore } from '@theia/qaap-shared-core/lib/node/qaap-gi
 import { QaapFrameCheckRateLimiter } from '@theia/qaap-shared-core/lib/node/qaap-frame-check-guard';
 import { QaapHandoffError } from '@theia/qaap-shared-core/lib/node/qaap-handoff-snapshot';
 import { decodeQaapHandoffFrame, encodeQaapHandoffFrame, readQaapHandoffBody } from '@theia/qaap-shared-core/lib/node/qaap-handoff-framing';
+import { QaapBillingStore } from './qaap-billing-store';
 import { QaapDockerOrchestrator } from './qaap-docker-orchestrator';
 import { QaapTenantActivityTracker } from './qaap-tenant-activity-tracker';
 import { QaapHandoffConversationService, type QaapHandoffCaller } from './qaap-handoff-conversation-service';
@@ -157,6 +158,9 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
 
     @inject(QaapHandoffDeviceBroker) @optional()
     protected readonly broker: QaapHandoffDeviceBroker | undefined;
+
+    @inject(QaapBillingStore) @optional()
+    protected readonly billing: QaapBillingStore | undefined;
 
     @inject(QaapTenantActivityTracker) @optional()
     protected readonly activity: QaapTenantActivityTracker | undefined;
@@ -517,6 +521,7 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
         const target = await docker.ensureTenantBackend(login, root);
         const assertion = createQaapTenantBackendAssertion({
             tenantLogin: login, user: session.user, githubAccessToken: session.accessToken, purpose: 'handoff',
+            planId: await this.billing?.planToSign(login),
         }, docker.getTenantBackendAssertionSecret(login));
         this.auth.logSecurityEvent('handoff_forwarded', { userLogin: login, deviceId: record.id, route });
         const parsedJson = (req as Request & { _body?: boolean })._body ? Buffer.from(JSON.stringify(req.body ?? {}), 'utf8') : undefined;
@@ -705,6 +710,7 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
         const target = await docker.ensureTenantBackend(login, root);
         const assertion = createQaapTenantBackendAssertion({
             tenantLogin: login, user: session.user as never, githubAccessToken: session.accessToken, purpose: 'handoff',
+            planId: await this.billing?.planToSign(login),
         }, docker.getTenantBackendAssertionSecret(login));
         const payload = Buffer.from(JSON.stringify(body), 'utf8');
         return new Promise((resolve, reject) => {
