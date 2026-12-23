@@ -233,6 +233,11 @@
     flex-wrap: wrap;
   }
 
+  /* The avatar stays beside the name however long the path is; the buttons take the next line. */
+  .qaap-projects-settings-row-text {
+    flex-basis: 60%;
+  }
+
   .qaap-projects-settings-row-actions {
     margin-left: auto;
   }
