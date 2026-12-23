@@ -28,6 +28,10 @@ describe('qaap-agent-delegation-protocol', () => {
 
     it('is off unless the flag is explicitly on', () => {
         expect(isQaapAgentDelegationEnabled({})).to.equal(false);
+        // The desktop app has it on, unless the flag says otherwise.
+        expect(isQaapAgentDelegationEnabled({ QAAP_DESKTOP: '1' })).to.equal(true);
+        expect(isQaapAgentDelegationEnabled({ QAAP_DESKTOP: '1', QAAP_AGENT_DELEGATION: '0' })).to.equal(false);
+        expect(isQaapAgentDelegationEnabled({ QAAP_DESKTOP: '0' })).to.equal(false);
         expect(isQaapAgentDelegationEnabled({ QAAP_AGENT_DELEGATION: '0' })).to.equal(false);
         expect(isQaapAgentDelegationEnabled({ QAAP_AGENT_DELEGATION: 'maybe' })).to.equal(false);
         expect(isQaapAgentDelegationEnabled({ QAAP_AGENT_DELEGATION: ' On ' })).to.equal(true);
