@@ -788,7 +788,7 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
 
     /**
      * The live view of a task the phone started on the computer: writes the accepted copy, fires one `message` event per
-     * changed message and one `remote_live` event. It never fires `updated` (the background services react to it, and
+     * changed message, the queue events and one `remote_live` event. It never fires `updated` (the background services react to it, and
      * they must not act on a view) and never changes `status`: a `streaming` status would make a tenant restart resume
      * the turn here, while the computer runs it. Persisted on the debounced schedule, not at once.
      */
@@ -800,6 +800,7 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
         }
         const stored: QaapAgentConversation = { ...next, status: previous.status };
         this.conversations.set(conversationId, stored);
+        this.fireRemoteLiveQueueChange(previous, stored);
         for (const message of changedMessages) {
             this.fire({ type: 'message', conversationId, cwd: stored.cwd, message });
         }
@@ -807,9 +808,29 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
         this.fire({
             type: 'remote_live', conversationId, cwd: stored.cwd, live, title: summary.title, updatedAt: summary.updatedAt,
             messageCount: summary.messageCount, lastMessagePreview: summary.lastMessagePreview, lastMessageRole: summary.lastMessageRole,
+            ...(summary.lastTurnCancelled ? { lastTurnCancelled: true } : {}),
         });
         this.schedulePersist();
         return stored;
+    }
+
+    /** The queue events of a live view: the rows the open transcript paints for messages that wait on the computer. */
+    protected fireRemoteLiveQueueChange(previous: QaapAgentConversation, next: QaapAgentConversation): void {
+        const before = previous.pendingUserMessages ?? [];
+        const after = next.pendingUserMessages ?? [];
+        const drained = before.filter(message => !after.some(item => item.id === message.id));
+        if (drained.length > 0) {
+            const drainedClientMessageIds = drained.flatMap(message => message.clientMessageId ? [message.clientMessageId] : []);
+            this.fire({
+                type: 'pending-drained', conversationId: next.id, cwd: next.cwd, drainedCount: drained.length,
+                drainedMessageIds: drained.map(message => message.id), ...(drainedClientMessageIds.length > 0 ? { drainedClientMessageIds } : {}),
+            });
+        }
+        for (const message of after) {
+            if (!before.some(item => item.id === message.id)) {
+                this.fire({ type: 'pending-queued', conversationId: next.id, cwd: next.cwd, message });
+            }
+        }
     }
 
     /** Announces a handoff write: a mirror stays invisible, and the promotion of one is the conversation's first appearance. */

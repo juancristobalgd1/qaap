@@ -51,6 +51,8 @@ export const QAAP_REMOTE_LIVE_ORDER_MAX = 5000;
 export const QAAP_REMOTE_LIVE_MISSING_WINDOW = 30;
 /** Longest activity label of a live state, in characters. */
 export const QAAP_REMOTE_LIVE_ACTIVITY_LABEL_MAX = 200;
+/** Most queued messages a live state lists (`queuedCount` has the real number). */
+export const QAAP_REMOTE_LIVE_QUEUED_MAX = 10;
 /** Tool arguments and results, thoughts: bytes read from the start before trimming. */
 export const QAAP_REMOTE_LIVE_TOOL_IN_BYTES = 16 * 1024;
 /** Tool arguments and results, thoughts: bytes kept after trimming. */
@@ -119,6 +121,15 @@ export interface QaapRemoteLiveHeader {
     readonly state: QaapRemoteLiveState;
 }
 
+/** A message that waits on the computer for the running turn to end. */
+export interface QaapRemoteLiveQueuedMessage {
+    readonly id: string;
+    /** The same id its transcript message will carry: the queued row goes when that message arrives. */
+    readonly clientMessageId?: string;
+    readonly content: string;
+    readonly createdAt: number;
+}
+
 /** The state of a task as the computer reports it. */
 export interface QaapRemoteLiveState {
     readonly running: boolean;
@@ -130,6 +141,8 @@ export interface QaapRemoteLiveState {
     /** At most {@link QAAP_REMOTE_LIVE_ACTIVITY_LABEL_MAX} characters. */
     readonly activityLabel?: string;
     readonly queuedCount?: number;
+    /** The oldest {@link QAAP_REMOTE_LIVE_QUEUED_MAX} queued messages. Absent from an older computer, which sends only the count. */
+    readonly queued?: readonly QaapRemoteLiveQueuedMessage[];
     /** The computer's switch was turned off: the view stops here. */
     readonly off?: boolean;
 }
@@ -250,6 +263,12 @@ const isNonNegativeInteger = (value: unknown): value is number => Number.isSafeI
 const REVISION_PATTERN = /^[0-9a-f]{8}$/;
 const COMMAND_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+const isLiveQueuedMessage = (value: unknown): value is QaapRemoteLiveQueuedMessage => isRecord(value)
+    && typeof value.id === 'string' && value.id.length > 0 && value.id.length <= 200
+    && (value.clientMessageId === undefined || (typeof value.clientMessageId === 'string' && value.clientMessageId.length <= 200))
+    && typeof value.content === 'string'
+    && Number.isFinite(value.createdAt);
+
 /** A live state as the computer sends it (every optional field checked when present). */
 export function isQaapRemoteLiveState(value: unknown): value is QaapRemoteLiveState {
     if (!isRecord(value)) {
@@ -268,6 +287,9 @@ export function isQaapRemoteLiveState(value: unknown): value is QaapRemoteLiveSt
         return false;
     }
     if (value.queuedCount !== undefined && !isNonNegativeInteger(value.queuedCount)) {
+        return false;
+    }
+    if (value.queued !== undefined && (!Array.isArray(value.queued) || value.queued.length > QAAP_REMOTE_LIVE_QUEUED_MAX || !value.queued.every(isLiveQueuedMessage))) {
         return false;
     }
     return value.off === undefined || typeof value.off === 'boolean';

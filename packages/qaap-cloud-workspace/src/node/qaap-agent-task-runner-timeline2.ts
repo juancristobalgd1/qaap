@@ -74,7 +74,8 @@ import { createOpencodeFatalStderrWatcher } from './qaap-opencode-fatal-error';
 import { createPiProviderErrorWatcher } from './qaap-pi-provider-error-watcher';
 import { createOpencodeSessionErrorWatcher } from './qaap-opencode-fatal-error';
 import { removeStaleOpencodeSnapshotLocks } from './qaap-opencode-snapshot-lock';
-import { type AgentProcessSignalOutcome, signalAgentProcessTree } from './qaap-agent-process-signal';
+import { signalAgentDescendants, refreshAgentDescendantSnapshot, takeAgentDescendantSnapshot, type AgentDescendantSnapshot } from './qaap-agent-process-descendants';
+import { type AgentProcessSignalOutcome, agentProcessIdentityOf, signalAgentProcessTree } from './qaap-agent-process-signal';
 // Extracted from qaap-agent-task-runner.ts
 
 import { ChildProcess, spawnSync } from 'child_process';
@@ -270,7 +271,10 @@ export function killAgentProcessTreeExtracted(ctx: QaapAgentTaskRunnerContext, c
             lastTick = now;
         }, LOOP_SAMPLER_INTERVAL_MS);
         loopSampler.unref?.();
-        const sendSignal = (signal: NodeJS.Signals): AgentProcessSignalOutcome => {
+        // Taken before the first signal: once the leader dies its children (own process groups included) are re-parented
+        // to init and can no longer be found. Undefined on Windows or when `ps` fails, which leaves the signals as before.
+        const descendants = takeAgentDescendantSnapshot(pid);
+        const sendSignal = (signal: NodeJS.Signals, descendantTargets: AgentDescendantSnapshot | undefined): AgentProcessSignalOutcome => {
             if (globalThis.process.platform === 'win32') {
                 spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
                 return 'sent';
@@ -281,16 +285,23 @@ export function killAgentProcessTreeExtracted(ctx: QaapAgentTaskRunnerContext, c
             if (outcome === 'failed') {
                 console.error(`[qaap-stop] could not deliver ${signal} to pid=${pid}; the agent may still be running`);
             }
+            // Its own descendants run in their own groups (`nohup`, `setsid`, a dev server's worker), which the group signal misses.
+            // They run even when the leader was already gone: the snapshot still names them.
+            if (descendantTargets) {
+                signalAgentDescendants(descendantTargets, signal, agentProcessIdentityOf(child));
+            }
             return outcome;
         };
-        sendSignal('SIGTERM');
+        sendSignal('SIGTERM', descendants);
         const escalateAfterMs = options?.escalateAfterMs ?? 5_000;
         const sendKill = (): void => {
             const firedAt = Date.now();
             clearInterval(loopSampler);
             console.warn(`[qaap-stop] escalation-fired pid=${pid} armedAt=${armedAt} deadline=${armedAt + escalateAfterMs} fired=${firedAt} lagMs=${firedAt - armedAt - escalateAfterMs} maxLoopGapMs=${maxLoopGapMs}`);
+            // Re-read the table before the group dies, so children forked since the snapshot are still under their parent.
+            const survivors = descendants && refreshAgentDescendantSnapshot(descendants);
             // A failed SIGKILL leaves the agent alive: it is not stopped, so do not run the stopped continuation.
-            if (sendSignal('SIGKILL') === 'failed') {
+            if (sendSignal('SIGKILL', survivors) === 'failed') {
                 options?.onSignalFailed?.();
                 return;
             }

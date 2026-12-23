@@ -15,7 +15,8 @@ import {
     type QaapRemoteLiveState,
 } from '@theia/qaap-adapters/lib/common/qaap-remote-control-protocol';
 import { QaapHandoffError } from '@theia/qaap-shared-core/lib/node/qaap-handoff-snapshot';
-import type { QaapAgentMessage } from '../common/qaap-agent-conversation';
+import { collectDeliveredUserMessageIds, isPendingUserMessageDelivered } from '@theia/qaap-shared-core/lib/common/qaap-pending-user-messages-merge';
+import type { QaapAgentMessage, QaapPendingUserMessage } from '../common/qaap-agent-conversation';
 
 /** Longest title a live state keeps (the same bound as an imported conversation's title). */
 const QAAP_REMOTE_LIVE_TITLE_MAX = 300;
@@ -83,6 +84,28 @@ export function sanitizeQaapRemoteLiveState(state: QaapRemoteLiveState): QaapRem
         ...(state.queuedCount !== undefined ? { queuedCount: state.queuedCount } : {}),
         ...(state.off !== undefined ? { off: state.off } : {}),
     };
+}
+
+/**
+ * The queue the cloud copy shows after a push: the computer's, which is the only one that runs it. A mirror also writes this
+ * queue (to continue the task if the computer goes away), so a message the computer already ran must leave it here too. A
+ * message the cloud already holds keeps the mirror's full text. An older computer sends only the count: then the held
+ * messages stay until they are in the transcript, or until the queue is empty.
+ */
+export function mergeQaapRemoteLiveQueue(held: readonly QaapPendingUserMessage[] | undefined, state: QaapRemoteLiveState,
+    messages: readonly QaapAgentMessage[]): readonly QaapPendingUserMessage[] | undefined {
+    if (!state.queuedCount) {
+        return undefined;
+    }
+    const byId = new Map((held ?? []).map(message => [message.id, message]));
+    const listed = (state.queued ?? []).map(({ id, clientMessageId, content, createdAt }): QaapPendingUserMessage => ({
+        id, content, createdAt, ...byId.get(id), ...(clientMessageId ? { clientMessageId } : {}),
+    }));
+    const listedIds = new Set(listed.map(message => message.id));
+    const unlisted = listed.length < state.queuedCount ? (held ?? []).filter(message => !listedIds.has(message.id)) : [];
+    const delivered = collectDeliveredUserMessageIds(messages);
+    const queue = [...listed, ...unlisted].filter(message => !isPendingUserMessageDelivered(message, delivered)).slice(0, state.queuedCount);
+    return queue.length > 0 ? queue : undefined;
 }
 
 /**

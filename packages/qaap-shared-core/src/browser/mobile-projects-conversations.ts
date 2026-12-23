@@ -122,6 +122,8 @@ export interface ConversationRemoteLiveEvent {
     readonly messageCount: number;
     readonly lastMessagePreview?: string;
     readonly lastMessageRole?: 'user' | 'agent';
+    /** The last turn was stopped; absent when it was not. */
+    readonly lastTurnCancelled?: boolean;
 }
 
 interface ConversationSnapshotEvent {

@@ -7,13 +7,14 @@ import { createHash } from 'crypto';
 import { nls } from '@theia/core/lib/common/nls';
 import type { QaapHandoffMessageDocument } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
 import {
+    type QaapRemoteLiveQueuedMessage,
     QAAP_REMOTE_LIVE_MESSAGE_MAX_BYTES,
     QAAP_REMOTE_LIVE_TEXT_IN_BYTES,
     QAAP_REMOTE_LIVE_TEXT_OUT_BYTES,
     QAAP_REMOTE_LIVE_TOOL_IN_BYTES,
     QAAP_REMOTE_LIVE_TOOL_OUT_BYTES,
 } from '@theia/qaap-adapters/lib/common/qaap-remote-control-protocol';
-import type { QaapAgentMessage } from '../common/qaap-agent-conversation';
+import type { QaapAgentMessage, QaapPendingUserMessage } from '../common/qaap-agent-conversation';
 import { redactQaapSecrets } from '../common/qaap-secret-redaction';
 
 /**
@@ -224,6 +225,16 @@ export function toQaapRemoteLiveMessage(message: QaapAgentMessage): QaapHandoffM
     }
     shrinkToLimit(document);
     return document as unknown as QaapHandoffMessageDocument;
+}
+
+/** A queued message as it leaves the computer: its text only (no attachment, plugin or model), trimmed and redacted like a sent one. */
+export function toQaapRemoteLiveQueuedMessage(message: QaapPendingUserMessage): QaapRemoteLiveQueuedMessage {
+    return {
+        id: message.id,
+        ...(message.clientMessageId ? { clientMessageId: message.clientMessageId } : {}),
+        content: limitQaapRemoteLiveText(message.content, TEXT_LIMIT),
+        createdAt: message.createdAt,
+    };
 }
 
 /** The revision of a document: the first 8 hex digits of the SHA-256 of its JSON. */

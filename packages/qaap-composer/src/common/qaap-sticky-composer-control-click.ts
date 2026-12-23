@@ -6,6 +6,12 @@
 export interface StickyComposerControlClickOptions {
     /** Runs once per press before activation (e.g. slash-menu pick-in-progress flags). */
     readonly onPressStart?: (ev: Event) => void;
+    /**
+     * iOS moves the layout under a finger while the keyboard closes: a touch press then leaves the control without a pointercancel,
+     * and its pointerup can be lost. With this set, a touch leaving does not end the press, and a real tap whose press was lost
+     * still activates once (the cooldown keeps a click that follows a pointerup from sending twice).
+     */
+    readonly tolerateLayoutShift?: boolean;
 }
 
 const ACTIVATION_COOLDOWN_MS = 400;
@@ -31,12 +37,15 @@ export function bindStickyComposerControlClick(
     let pressStartX = 0;
     let pressStartY = 0;
     let pressed = false;
+    /** The press left the control or was dragged: no click may activate it, until the next press. */
+    let draggedPress = false;
     const onPressStart = (ev: Event): void => {
         ev.preventDefault();
         const point = pointerPoint(ev);
         pressStartX = point.x;
         pressStartY = point.y;
         pressed = true;
+        draggedPress = false;
         if (!options?.onPressStart) {
             return;
         }
@@ -59,11 +68,20 @@ export function bindStickyComposerControlClick(
         const point = pointerPoint(ev);
         if (Math.hypot(point.x - pressStartX, point.y - pressStartY) > MAX_TAP_DRAG_PX) {
             pressed = false;
+            draggedPress = true;
         }
     };
 
     const onPressCancel = (): void => {
         pressed = false;
+        draggedPress = true;
+    };
+    const onPointerLeave = (ev: Event): void => {
+        if (options?.tolerateLayoutShift && ev instanceof PointerEvent && ev.pointerType === 'touch') {
+            return;
+        }
+        pressed = false;
+        draggedPress = true;
     };
 
     control.addEventListener('mousedown', swallowFocusSteal);
@@ -73,7 +91,7 @@ export function bindStickyComposerControlClick(
     control.addEventListener('touchmove', onPressMove, { passive: true });
     control.addEventListener('pointercancel', onPressCancel);
     control.addEventListener('touchcancel', onPressCancel);
-    control.addEventListener('pointerleave', onPressCancel);
+    control.addEventListener('pointerleave', onPointerLeave);
 
     let lastActivationAt = 0;
     const activate = (ev: Event): void => {
@@ -82,7 +100,13 @@ export function bindStickyComposerControlClick(
         const keyboardOrProgrammaticClick = ev.type === 'click'
             && ev instanceof MouseEvent
             && ev.detail === 0;
-        if (!wasPressed && !keyboardOrProgrammaticClick) {
+        // A click the browser delivers is a tap that did not turn into a scroll, even when its press was lost to a layout shift.
+        const lostPressTapClick = options?.tolerateLayoutShift === true
+            && !draggedPress
+            && ev.type === 'click'
+            && ev instanceof MouseEvent
+            && ev.detail > 0;
+        if (!wasPressed && !keyboardOrProgrammaticClick && !lostPressTapClick) {
             return;
         }
         const now = Date.now();

@@ -421,6 +421,15 @@ function createTranscriptQueuedMessageRow(
 
     const actions = document.createElement('div');
     actions.className = 'theia-mobile-agent-transcript-queued-actions';
+    if (isQueuedOnLinkedComputer(conv)) {
+        // The queue lives on the computer and no command reaches it: a button here would do nothing, or run the message twice.
+        const remoteHint = document.createElement('span');
+        remoteHint.className = 'theia-mobile-agent-transcript-queued-paused-hint';
+        remoteHint.textContent = nls.localize('qaap/mobileProjects/queuedOnComputerHint', 'Queued on your computer');
+        actions.append(remoteHint);
+        wrap.append(actions);
+        return wrap;
+    }
     if (conv.pendingUserMessagesPaused) {
         // A Stop paused the queue: say why nothing is sending, and what the user can do about it.
         wrap.classList.add('theia-mod-paused');
@@ -486,6 +495,11 @@ function createTranscriptQueuedAction(options: {
     return button;
 }
 
+/** True for the cloud copy of a task that runs on a linked computer (only that copy has `movedToDevice`). */
+function isQueuedOnLinkedComputer(conv: QaapAgentConversationDTO): boolean {
+    return conv.handoff?.state === 'local' && !!conv.handoff.movedToDevice;
+}
+
 function resolveVisibleTranscriptQueuedMessages(conv: QaapAgentConversationDTO): QaapQueuedPendingUserMessage[] {
     // A queued message that already shows as a real transcript message (single or batched,
     // matched by id, clientMessageId, batchedFromMessageIds, or batchedFromClientMessageIds)
@@ -498,8 +512,9 @@ function resolveVisibleTranscriptQueuedMessages(conv: QaapAgentConversationDTO):
 function buildQueuedRowsDomKey(
     pendingMessages: readonly QaapQueuedPendingUserMessage[],
     paused: boolean | undefined,
+    remote: boolean,
 ): string {
-    return `${paused ? '1' : '0'}|${pendingMessages.map(pending => [
+    return `${paused ? '1' : '0'}${remote ? 'r' : ''}|${pendingMessages.map(pending => [
         pending.id,
         pending.clientMessageId ?? '',
         pending.content.length,
@@ -566,7 +581,7 @@ export function syncTranscriptQueuedMessageRowsExtracted(
         }
         return;
     }
-    const nextKey = buildQueuedRowsDomKey(pendingMessages, conv.pendingUserMessagesPaused);
+    const nextKey = buildQueuedRowsDomKey(pendingMessages, conv.pendingUserMessagesPaused, isQueuedOnLinkedComputer(conv));
     if (existingRows.length === pendingMessages.length && messageHost.dataset.qaapQueuedRowsKey === nextKey) {
         if (!areQueuedRowsContiguousBeforeLiveStatus(messageHost, existingRows)) {
             for (const row of existingRows) {

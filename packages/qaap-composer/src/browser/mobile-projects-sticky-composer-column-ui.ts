@@ -661,7 +661,7 @@ export class MobileProjectsStickyComposerColumnUi {
                 return;
             }
             submit();
-        });
+        }, { tolerateLayoutShift: true });
 
         const inputActions = document.createElement('div');
         inputActions.className = 'theia-mobile-projects-sticky-composer-input-actions';

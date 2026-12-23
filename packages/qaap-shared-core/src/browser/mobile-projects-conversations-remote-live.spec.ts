@@ -4,6 +4,8 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import type { QaapAgentConversationSummaryDTO } from '../common/qaap-agent-conversation-client';
+import { QaapThreadStore } from '../common/qaap-thread-store';
 import { dispatchServerPayloadExtracted } from './mobile-projects-conversations-streaming';
 
 describe('remote_live server event', () => {
@@ -42,7 +44,7 @@ describe('remote_live server event', () => {
         dispatchServerPayloadExtracted(contextWith(summaries, changes) as never, remoteLive() as never);
         expect(summaries.get('c1')).to.deep.equal({
             id: 'c1', title: 'Release', status: 'streaming', updatedAt: 30, messageCount: 7, lastMessagePreview: 'Counting', lastMessageRole: 'agent',
-            handoff: { ...MOVED, live: LIVE },
+            lastTurnCancelled: undefined, handoff: { ...MOVED, live: LIVE },
         });
         expect(changes).to.have.length(1);
         expect(changes[0]).to.deep.include({ kind: 'updated', conversationId: 'c1', cwd: '/repo' });
@@ -52,6 +54,17 @@ describe('remote_live server event', () => {
         const summaries = new Map<string, Record<string, unknown>>([['c1', { id: 'c1', status: 'streaming', handoff: { ...MOVED, live: LIVE } }]]);
         dispatchServerPayloadExtracted(contextWith(summaries, []) as never, remoteLive({ live: { ...LIVE, running: false, seq: 5 } }) as never);
         expect(summaries.get('c1')!.status).to.equal('idle');
+    });
+
+    it('the end of the turn is kept although a message of the computer is newer than the cloud copy', () => {
+        const threadStore = new QaapThreadStore();
+        threadStore.upsertSummary({
+            id: 'c1', cwd: '/repo', status: 'streaming', updatedAt: 90, messageCount: 7, handoff: { ...MOVED, live: LIVE },
+        } as unknown as QaapAgentConversationSummaryDTO);
+        const context = { ...contextWith(new Map(), []), threadStore, upsert: (summary: QaapAgentConversationSummaryDTO) => threadStore.upsertSummary(summary) };
+        dispatchServerPayloadExtracted(context as never, remoteLive({ updatedAt: 30, live: { ...LIVE, running: false, seq: 5 }, lastTurnCancelled: true }) as never);
+        expect(threadStore.getSummary('c1')).to.deep.include({ status: 'idle', updatedAt: 90, lastTurnCancelled: true });
+        expect(threadStore.getSummary('c1')!.handoff!.live!.running).to.equal(false);
     });
 
     it('changes nothing for a conversation that is not known or was deleted', () => {
