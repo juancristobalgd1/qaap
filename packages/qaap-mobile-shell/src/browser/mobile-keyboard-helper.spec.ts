@@ -343,6 +343,64 @@ describe('mobile-keyboard-helper', () => {
                 helper.dispose();
             });
 
+            describe('visual viewport moved over a page that is not scrolled (scrollY 0, offsetTop 47)', () => {
+                const shift = (): string => document.documentElement.style.getPropertyValue('--theia-mobile-visual-viewport-shift');
+                const shifted = (): boolean => document.body.classList.contains('theia-mobile-mod-visual-viewport-shift');
+
+                /** iOS 26.2: no scroll call brings the visual viewport back. */
+                function moveVisualViewport(offset: number): void {
+                    report(409, 765, 0);
+                    viewport.offsetTop = offset;
+                    window.scrollTo = (() => { scrolls++; setScroll(0); }) as typeof window.scrollTo;
+                    onViewport!();
+                }
+
+                it('moves the page down with it and leaves it there', () => {
+                    const helper = start();
+                    composerField().focus();
+                    moveVisualViewport(47);
+                    expect(shift()).to.equal('47px');
+                    expect(shifted()).to.equal(true);
+                    // What iOS reports next: the taller page counts as scrolled by the same amount.
+                    Object.assign(viewport, { pageTop: 47 });
+                    setScroll(47);
+                    const before = scrolls;
+                    onViewport!();
+                    fire('scroll');
+                    expect(shift()).to.equal('47px');
+                    expect(scrolls).to.equal(before);
+                    helper.dispose();
+                    expect(shift()).to.equal('');
+                    expect(shifted()).to.equal(false);
+                });
+
+                it('puts the page back when the field loses the focus', () => {
+                    const helper = start();
+                    const field = composerField();
+                    field.focus();
+                    moveVisualViewport(47);
+                    setScroll(47);
+                    field.blur();
+                    expect(shift()).to.equal('');
+                    expect(shifted()).to.equal(false);
+                    expect(window.scrollY).to.equal(0);
+                    helper.dispose();
+                });
+
+                it('never moves the page by more than the keyboard covers, nor for another field', () => {
+                    const helper = start();
+                    composerField().focus();
+                    moveVisualViewport(900);
+                    expect(shift()).to.equal('403px');
+                    helper.dispose();
+                    const other = start();
+                    textarea.focus();
+                    moveVisualViewport(47);
+                    expect(shift()).to.equal('');
+                    other.dispose();
+                });
+            });
+
             it('waits for an inner scroller to stop before it pins the page', async function (): Promise<void> {
                 this.timeout(4000);
                 const helper = start();

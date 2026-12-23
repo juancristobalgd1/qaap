@@ -513,6 +513,12 @@ body.theia-mobile-mod-workhub-no-bottom-chrome #theia-app-shell.theia-mod-mobile
     max-height: calc(100dvh - var(--theia-mobile-keyboard-inset, 0px)) !important;
   }
 
+  /* iOS moved the visual viewport down over the page: the page follows it, so the header stays on screen (see
+     `mobile-keyboard-helper.ts`). */
+  body.theia-mobile-mod-visual-viewport-shift {
+    transform: translateY(var(--theia-mobile-visual-viewport-shift, 0px));
+  }
+
   /* The keyboard covers the home indicator and the bottom chrome: no room is kept for them meanwhile. */
   body.theia-mobile-mod-keyboard-open.theia-mobile-mod-workhub-composer-header .theia-mobile-projects .theia-mobile-projects-sticky-composer,
   body.theia-mobile-mod-keyboard-open.theia-mobile-mod-workhub-no-bottom-chrome .theia-mobile-projects .theia-mobile-projects-sticky-composer {
