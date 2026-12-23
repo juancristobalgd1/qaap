@@ -57,6 +57,7 @@ describe('QaapAgentConversationEndpoint create idempotency', () => {
             repoClaims: new Map<string, number>(),
             store: {
                 taskRunner: { defaultAgentFresh: async () => 'opencode', defaultAgent: () => 'opencode' },
+                isKnownAgentId: () => true,
                 create: (_req: unknown, owner?: string) => {
                     createCalls += 1;
                     owners.push(owner);
@@ -165,6 +166,16 @@ describe('QaapAgentConversationEndpoint create idempotency', () => {
         await Promise.all([p1, p2]);
         expect(h.createCalls).to.equal(1);
         expect((res2.body as { id: string }).id).to.equal('conv-1');
+    });
+
+    it('sends the same text to two agents, or two models, at once', async () => {
+        const h = buildEndpoint();
+        await Promise.all([
+            call(h.endpoint, { ...base, agent: 'claude' }, fakeRes()),
+            call(h.endpoint, { ...base, agent: 'codex' }, fakeRes()),
+            call(h.endpoint, { ...base, agent: 'codex', agentModel: { provider: 'openai', vendor: 'openai', modelId: 'other' } }, fakeRes()),
+        ]);
+        expect(h.createCalls).to.equal(3);
     });
 
     it('creates again for identical text once the five-second window has passed', async () => {

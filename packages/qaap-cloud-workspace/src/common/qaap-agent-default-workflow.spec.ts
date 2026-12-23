@@ -352,6 +352,12 @@ describe('buildAgentDestructiveCommandsPromptBlock', () => {
 });
 
 describe('buildAgentRepoMemoryPromptBlock', () => {
+    it('is left out when the owner does not want agents to add notes', () => {
+        const request = 'Fix the login bug in src/auth.ts';
+        expect(appendAgentDefaultWorkflowToPrompt(request, 'claude', { userQuery: request })).to.include('[QAAP repo memory]');
+        expect(appendAgentDefaultWorkflowToPrompt(request, 'claude', { userQuery: request, learnProjectMemory: false })).not.to.include('[QAAP repo memory]');
+    });
+
     it('tells the agent to persist durable repo knowledge in .qaap/memory.md', () => {
         const block = buildAgentRepoMemoryPromptBlock();
         expect(block).to.include('[QAAP repo memory]');

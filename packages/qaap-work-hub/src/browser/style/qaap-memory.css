@@ -1,0 +1,91 @@
+/********************************************************************************
+ * Copyright (C) 2026 Theia contributors and Qaap product fork.
+ *
+ * This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License v. 2.0 which is available at
+ * http://www.eclipse.org/legal/epl-2.0.
+ *
+ * This Source Code may also be made available under the following Secondary
+ * Licenses when the conditions for such availability set forth in the Eclipse
+ * Public License v. 2.0 are satisfied: GNU General Public License, version 2
+ * with the GNU Classpath Exception which is available at
+ * https://www.gnu.org/software/classpath/license.html.
+ *
+ * SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+ ********************************************************************************/
+
+/* Settings → Memory, below its switches. */
+
+.qaap-memory {
+  display: flex;
+  flex-direction: column;
+  gap: var(--q-space-10, 20px);
+  margin-top: var(--q-space-10, 20px);
+  min-width: 0;
+}
+
+.qaap-memory-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--q-space-4, 8px);
+  min-width: 0;
+}
+
+.qaap-memory-title {
+  margin: 0;
+  font-size: var(--q-text-strong, 15px);
+  font-weight: 600;
+  color: var(--theia-foreground);
+}
+
+.qaap-memory-help,
+.qaap-memory-status {
+  margin: 0;
+  font-size: var(--q-text-meta, 13px);
+  line-height: 1.4;
+  color: var(--theia-descriptionForeground);
+  overflow-wrap: anywhere;
+}
+
+.qaap-memory-status.theia-mod-error {
+  color: var(--q-danger, var(--theia-errorForeground));
+}
+
+.qaap-memory-project {
+  min-height: 36px;
+  min-width: 0;
+  font-size: var(--q-text-meta, 13px);
+  color: var(--theia-dropdown-foreground);
+  background: var(--theia-dropdown-background);
+  border: 1px solid var(--theia-dropdown-border);
+  border-radius: var(--q-radius-icon, 10px);
+}
+
+.qaap-memory-project[hidden] {
+  display: none;
+}
+
+.qaap-memory .qaap-memory-text {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 104px;
+  padding: var(--q-space-5, 10px);
+  resize: vertical;
+  /* 16px keeps iOS Safari from zooming the page when the field is focused. */
+  font-size: 16px;
+  line-height: 1.45;
+}
+
+.qaap-memory-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--q-space-6, 12px);
+}
+
+.qaap-memory-footer .theia-button {
+  flex: 0 0 auto;
+  min-height: 36px;
+  margin: 0;
+  touch-action: manipulation;
+}

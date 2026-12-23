@@ -182,8 +182,9 @@ export function buildAgentRepoMemoryPromptBlock(): string {
     return [
         REPO_MEMORY_MARKER,
         'The file .qaap/memory.md holds durable repo-specific knowledge for future agent turns; when present, it is injected into your prompt as "Repository memory".',
-        'When the user corrects you, states a lasting preference, or you learn a non-obvious repo fact (an architectural decision, exact verification command, recurring error, build gotcha, or required command sequence), append a short bullet to .qaap/memory.md — create the file if missing. Keep it under ~100 lines and prune entries that turned out wrong.',
-        'Do not store what the repo already documents (README, CLAUDE.md/AGENTS.md) or one-off details of the current task.',
+        'When the user corrects you, states a lasting preference or decides something about the project (what to build, how, or what to leave out), or you learn a non-obvious repo fact (an architectural decision, exact verification command, recurring error, build gotcha, or required command sequence), append a short bullet that starts with today\'s date to .qaap/memory.md — create the file if missing. When two notes disagree, the newer one counts. Keep it under ~100 lines and prune entries that turned out wrong.',
+        'In an isolated worktree the file may be missing although the notes above exist: write only your new bullets there. Qaap adds them to the project\'s notes when the turn ends.',
+        'Do not store what the repo already documents (README, CLAUDE.md/AGENTS.md), one-off details of the current task, or any secret or credential.',
     ].join('\n');
 }
 
@@ -213,6 +214,8 @@ export function buildAgentParallelToolsPromptBlock(): string {
 }
 
 export interface QaapAgentDefaultWorkflowOptions {
+    /** False when the owner does not want agents to add notes about the project. */
+    readonly learnProjectMemory?: boolean;
     /** When false, omit git-status/branch instructions (ephemeral workspaces without `.git`). */
     readonly gitAvailable?: boolean;
     /**
@@ -779,7 +782,7 @@ export function appendAgentDefaultWorkflowToPrompt(
     if (!prompt.includes(SECRETS_MARKER)) {
         blocks.push(buildAgentSecretsPromptBlock());
     }
-    if (!prompt.includes(REPO_MEMORY_MARKER)) {
+    if (options.learnProjectMemory !== false && !prompt.includes(REPO_MEMORY_MARKER)) {
         blocks.push(buildAgentRepoMemoryPromptBlock());
     }
     if (!prompt.includes(BENIGN_CODE_EDIT_MARKER)) {

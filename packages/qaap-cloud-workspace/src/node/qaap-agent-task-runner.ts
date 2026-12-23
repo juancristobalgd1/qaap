@@ -77,6 +77,9 @@ import { QaapToolGateAskBroker } from './qaap-tool-gate-ask-broker';
 import { applyOpencodeGateEnv, opencodeGatePluginSeeded, usesOpencodeGatePlugin } from './qaap-tool-gate-opencode-adapter';
 import { resolveQaapRuntimeHarnessCapabilities } from './harness/acp/qaap-acp-bridge-launch';
 import { QAAP_TOOL_GATE_API_PATH } from '@theia/qaap-shared-core/lib/common/qaap-tool-gate-protocol';
+import {
+    isQaapMemoryPreferenceOn, normalizeQaapPersonalInstructions, QAAP_MEMORY_LEARN_PREF, QAAP_MEMORY_USE_PREF, QAAP_PERSONAL_INSTRUCTIONS_PREF,
+} from '@theia/qaap-shared-core/lib/common/qaap-project-memory-protocol';
 import { isQaapAgentHelpersPreferenceOn, QAAP_AGENT_HELPERS_PREF } from '@theia/qaap-shared-core/lib/common/qaap-agent-helpers-preference';
 import { isQaapAgentDelegationEnabled, QAAP_AGENT_DELEGATION_TOKEN_ENV, QAAP_AGENT_DELEGATION_URL_ENV } from '../common/qaap-agent-delegation-protocol';
 import { isQaapAgentPreviewToolsEnabled, type QaapAgentMcpToolset, type QaapAgentPreviewTransport } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
@@ -1761,6 +1764,26 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
     public readRepoMemory(cwd: string): string | undefined {
         return readRepoMemoryHelper(cwd);
+    }
+
+    /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
+    public ownerMemorySettings(ownerLogin: string | undefined): { readonly use: boolean; readonly learn: boolean; readonly instructions?: string } {
+        try {
+            const read = this.preferenceReaderForOwner(ownerLogin);
+            return {
+                use: isQaapMemoryPreferenceOn(read(QAAP_MEMORY_USE_PREF)),
+                learn: isQaapMemoryPreferenceOn(read(QAAP_MEMORY_LEARN_PREF)),
+                instructions: normalizeQaapPersonalInstructions(read(QAAP_PERSONAL_INSTRUCTIONS_PREF)),
+            };
+        } catch {
+            return { use: true, learn: true };
+        }
+    }
+
+    /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
+    public isTrackedByGit(checkout: string, relativePath: string): boolean {
+        const result = this.readGitSync(checkout, ['ls-files', '-z', '--', relativePath]);
+        return result.status !== 0 || typeof result.stdout !== 'string' || result.stdout.length > 0;
     }
 
     /**
