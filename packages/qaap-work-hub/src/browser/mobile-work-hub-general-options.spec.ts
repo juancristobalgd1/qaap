@@ -6,7 +6,7 @@
 import { expect } from 'chai';
 import { resolveWorkHubDesktopGeneralRows } from './mobile-work-hub-general-options';
 
-const snapshot = { caffeinateWhileAgentsRunning: false, restartAutomaticallyOnUpdate: true, canInstallUpdatesInPlace: true };
+const snapshot = { caffeinateWhileAgentsRunning: false, restartAutomaticallyOnUpdate: true, keepRunningInBackground: true, canInstallUpdatesInPlace: true };
 
 describe('resolveWorkHubDesktopGeneralRows', () => {
     it('hides the desktop rows on the web and when the main process does not answer', () => {
@@ -19,6 +19,13 @@ describe('resolveWorkHubDesktopGeneralRows', () => {
             caffeinate: { checked: false },
             restartOnUpdate: { checked: true, disabled: false },
         });
+    });
+
+    it('offers the background and login options only where the system has them', () => {
+        const rows = resolveWorkHubDesktopGeneralRows(true, { ...snapshot, canRunInBackground: true, openAtLogin: false });
+        expect(rows?.keepRunning).to.deep.equal({ checked: true });
+        expect(rows?.openAtLogin).to.deep.equal({ checked: false });
+        expect(resolveWorkHubDesktopGeneralRows(true, { ...snapshot, canRunInBackground: true })?.openAtLogin).to.equal(undefined);
     });
 
     it('dims "restart on update" when this build cannot install updates in place', () => {

@@ -488,6 +488,9 @@ export class MobileProjectsStickyComposerRenderUi {
             onOpenAgentSheet: isChatSurface
                 ? () => { /* Chat is Coder-only */ }
                 : anchor => { this.host.stickyComposerSheetsUi.openStickyComposerAgentSheet(project, anchor); },
+            onUseAgent: !isChatSurface
+                ? agentId => { void this.host.stickyComposerSheetsUi.chooseStickyComposerAgent(project, agentId); }
+                : undefined,
             onConnectAgent: !isChatSurface && this.host.openAgentSignInTerminal
                 ? agentId => { void this.host.openAgentSignInTerminal?.(agentId, project); }
                 : undefined,

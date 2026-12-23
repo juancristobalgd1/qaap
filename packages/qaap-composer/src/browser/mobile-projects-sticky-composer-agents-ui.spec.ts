@@ -10,9 +10,13 @@ import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 const disableImportJSDOM = enableJSDOM();
 
 import { expect } from 'chai';
-import { writeStoredAgent } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
+import { writeStoredAgent, type QaapAgentTaskAgentOption } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
-import { MobileProjectsStickyComposerAgentsUi, type MobileProjectsStickyComposerAgentsHost } from './mobile-projects-sticky-composer-agents-ui';
+import {
+    MobileProjectsStickyComposerAgentsUi,
+    composerAgentCatalogSignature,
+    type MobileProjectsStickyComposerAgentsHost,
+} from './mobile-projects-sticky-composer-agents-ui';
 import type { ComposerAgentPickerChrome } from './mobile-projects-sticky-composer-sheets-ui';
 import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
 
@@ -146,6 +150,22 @@ describe('MobileProjectsStickyComposerAgentsUi', () => {
         const ui = new MobileProjectsStickyComposerAgentsUi(createHost());
 
         expect(ui.resolveStickyComposerPinnedAgentId(project)).to.equal('shell');
+    });
+
+    it('reads the quota from the catalog its own composer refreshes', () => {
+        const agent = (id: string, limitResetAt?: number): QaapAgentTaskAgentOption =>
+            ({ id, label: id, available: true, session: 'signed-in', connectionState: 'connected', limitResetAt }) as QaapAgentTaskAgentOption;
+        const later = Date.now() + 60_000;
+        const host = createHost();
+        host.stickyComposerBackendAgents = [agent('claude'), agent('codex')];
+        host.transcriptComposerBackendAgents = [agent('claude', later), agent('codex')];
+        const ui = new MobileProjectsStickyComposerAgentsUi(host);
+
+        expect(ui.resolveAgentQuotaPause('claude')).to.equal(undefined);
+        expect(ui.resolveAgentQuotaPause('claude', true)).to.deep.include({ until: later });
+        expect(ui.resolveAgentQuotaPause('claude', true)?.alternative?.agentId).to.equal('codex');
+        // A catalog that only gained or lost a limit repaints the composer.
+        expect(composerAgentCatalogSignature([agent('claude')])).not.to.equal(composerAgentCatalogSignature([agent('claude', later)]));
     });
 
     describe('agent label while the catalog warms', () => {

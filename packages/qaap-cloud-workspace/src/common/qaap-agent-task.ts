@@ -447,6 +447,8 @@ export interface QaapAgentLastTurn {
     /** Server-clock milliseconds when the turn finished. */
     readonly at: number;
     readonly taskId: string;
+    /** The plan is out of quota until this time (epoch ms), when the failure named one. */
+    readonly limitResetAt?: number;
 }
 
 export interface QaapAgentHarnessStatus {
@@ -508,6 +510,8 @@ export interface QaapAgentDescriptor {
     readonly session?: 'signed-in' | 'signed-out' | 'checking' | 'undetectable' | 'unknown';
     /** The Antigravity CLI the host resolved; only set for the Antigravity harness (see {@link QaapAgentHarnessStatus.cliBin}). */
     readonly cliBin?: string;
+    /** The owner's plan with this agent is out of quota until this time (epoch ms). */
+    readonly limitResetAt?: number;
 }
 
 /** See {@link QaapAgentDescriptor.accessState}. Resolved by `resolveAgentAccess` on the backend. */

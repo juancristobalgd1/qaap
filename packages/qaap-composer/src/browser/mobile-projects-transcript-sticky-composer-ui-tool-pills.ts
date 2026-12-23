@@ -41,6 +41,7 @@ import {
     renderStickyComposerChangesPill,
     syncStickyComposerRunAppOwner,
 } from './qaap-sticky-composer-activity-stack';
+import { syncComposerAgentNoticeShell } from './qaap-composer-agent-notice';
 import { resolveTranscriptComposerHarnessSelection, syncTranscriptPendingHarnessSwitchRow } from '@theia/qaap-transcript/lib/browser/qaap-transcript-harness-switch-row';
 import {
     isIdleComposerFocusStealable,
@@ -368,6 +369,9 @@ export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobilePro
         onOpenAgentSheet: isLegacyTheiaChat
             ? () => { /* Legacy Theia chat is not agent-switchable */ }
             : anchor => { ctx.host.transcriptComposerUi.openTranscriptComposerAgentSheet(project, summary, anchor); },
+        onUseAgent: !isLegacyTheiaChat
+            ? agentId => { void ctx.host.transcriptComposerUi.chooseTranscriptComposerAgent(project, summary, agentId); }
+            : undefined,
         onConnectAgent: !isLegacyTheiaChat && ctx.host.openAgentSignInTerminal
             ? agentId => { void ctx.host.openAgentSignInTerminal?.(agentId); }
             : undefined,
@@ -413,6 +417,7 @@ export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobilePro
         shell.append(legacyBanner);
     }
     shell.append(column);
+    syncComposerAgentNoticeShell(shell);
     host.append(shell);
     restoreStickyComposerTypingState(host);
     syncTranscriptTaskPrConsentBannerExtracted(ctx);

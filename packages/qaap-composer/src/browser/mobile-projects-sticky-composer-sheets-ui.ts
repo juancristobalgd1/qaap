@@ -22,7 +22,7 @@ import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mob
 import type { MobileProjectsService } from '@theia/qaap-shared-core/lib/browser/mobile-projects-service';
 import type { QaapComposerSurface } from '../common/qaap-composer-surface';
 import { appendAgentModelPickerListExtracted, createAgentPickerNoResultsHintExtracted } from './mobile-projects-sticky-composer-sheets-ui-activity';
-import { assignAgentPickerPopoverExtracted, closeStickyComposerSheetsExtracted, openExternalAgentPickerForSubmitExtracted, openStickyComposerAgentSheetExtracted, shouldElevateComposerSheetsExtracted, syncAgentPickerPopoverPositionExtracted, teardownAgentPickerPopoverExtracted, } from './mobile-projects-sticky-composer-sheets-ui-render';
+import { assignAgentPickerPopoverExtracted, chooseStickyComposerAgentExtracted, closeStickyComposerSheetsExtracted, openExternalAgentPickerForSubmitExtracted, openStickyComposerAgentSheetExtracted, shouldElevateComposerSheetsExtracted, syncAgentPickerPopoverPositionExtracted, teardownAgentPickerPopoverExtracted, } from './mobile-projects-sticky-composer-sheets-ui-render';
 import { mountApprovalPolicySheetPresentationExtracted, openApprovalPolicySheetExtracted, openStickyComposerApprovalPolicySheetExtracted, resolveModelsForAgentPickerExtracted, resolveModelsForAgentPickerSafeExtracted, syncApprovalPolicyPopoverPositionExtracted, teardownApprovalPolicySheetPopoverExtracted } from './mobile-projects-sticky-composer-sheets-ui-streaming';
 import { createComposerAgentPickerChromeExtracted, renderComposerAgentPickerExtracted } from './mobile-projects-sticky-composer-sheets-ui-timeline';
 
@@ -143,6 +143,11 @@ export class MobileProjectsStickyComposerSheetsUi {
 
     assignAgentPickerPopover(anchor: HTMLElement, cleanup: (() => void) | undefined): void {
         assignAgentPickerPopoverExtracted(this, anchor, cleanup);
+    }
+
+    /** Makes `agentId` the agent of the new-task composer without opening the picker. */
+    chooseStickyComposerAgent(project: MobileProjectEntry, agentId: string): Promise<void> {
+        return chooseStickyComposerAgentExtracted(this, project, agentId);
     }
 
     openStickyComposerAgentSheet(project: MobileProjectEntry, anchor?: HTMLElement): void {

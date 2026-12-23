@@ -29,7 +29,7 @@ describe('QaapDesktopSettingsStore', () => {
     });
 
     it('defaults to caffeinate off and restart on update on', () => {
-        expect(createStore().get()).to.deep.equal({ caffeinateWhileAgentsRunning: false, restartAutomaticallyOnUpdate: true });
+        expect(createStore().get()).to.deep.equal({ caffeinateWhileAgentsRunning: false, restartAutomaticallyOnUpdate: true, keepRunningInBackground: true });
     });
 
     it('persists a change across instances and notifies listeners once', () => {
@@ -48,7 +48,7 @@ describe('QaapDesktopSettingsStore', () => {
         fs.writeFileSync(filePath, '{not json');
         expect(createStore().get().restartAutomaticallyOnUpdate).to.equal(true);
         expect(normalizeQaapDesktopSettings({ caffeinateWhileAgentsRunning: 'yes', restartAutomaticallyOnUpdate: false }))
-            .to.deep.equal({ caffeinateWhileAgentsRunning: false, restartAutomaticallyOnUpdate: false });
+            .to.deep.equal({ caffeinateWhileAgentsRunning: false, restartAutomaticallyOnUpdate: false, keepRunningInBackground: true });
         expect(normalizeQaapDesktopSettings(42).restartAutomaticallyOnUpdate).to.equal(true);
     });
 });

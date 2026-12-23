@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { isAgentOutOfQuota } from '@theia/qaap-shared-core/lib/common/qaap-agent-limit-reset';
+import { selectFallbackHarnessForFailedTurn, type QaapFallbackHarnessChoice } from '@theia/qaap-shared-core/lib/common/qaap-harness-handoff-fallback';
 import { awaitQaapComposerPreferencesHydration, hydrateQaapComposerPreferencesOnce } from '@theia/qaap-shared-core/lib/browser/qaap-composer-preferences-hydration';
 import { nls } from '@theia/core/lib/common/nls';
 import { Disposable } from '@theia/core/lib/common/disposable';
@@ -569,6 +571,24 @@ export class MobileProjectsStickyComposerAgentsUi {
         renderAgentPickerLoadError(chrome.list, onRetry);
     }
 
+    /**
+     * The agent's plan is out of quota: until when, and a ready agent to use instead. `undefined` while it works.
+     * Each composer refreshes only its own catalog, so a conversation reads its own: the other can predate the last turn.
+     */
+    resolveAgentQuotaPause(agentId: string | undefined, inConversation = false): { readonly until: number; readonly alternative?: QaapFallbackHarnessChoice } | undefined {
+        const normalizedAgentId = agentId?.trim().toLowerCase();
+        const conversationCatalog = inConversation ? this.host.transcriptComposerBackendAgents : undefined;
+        const catalog = conversationCatalog?.length ? conversationCatalog : this.resolveAgentStatusCatalog();
+        const agent = normalizedAgentId ? catalog.find(candidate => candidate.id.trim().toLowerCase() === normalizedAgentId) : undefined;
+        if (!agent || agent.limitResetAt === undefined || !isAgentOutOfQuota(agent)) {
+            return undefined;
+        }
+        const alternative = selectFallbackHarnessForFailedTurn({
+            failedAgentId: agent.id, agents: catalog, disabledHarnessIds: new Set(this.getDisabledHarnessIds()),
+        });
+        return { until: agent.limitResetAt, ...(alternative ? { alternative } : {}) };
+    }
+
     /** Catalog from the last successful sticky-composer refresh (empty until one completed). */
     getLoadedStickyComposerAgents(): readonly QaapAgentTaskAgentOption[] {
         return this.host.stickyComposerBackendAgents;
@@ -690,5 +710,5 @@ export function isQaapAgentNotInstalledInCatalog(
 /** Stable identity of what an agent picker row shows, used to skip no-op background repaints. */
 /** What a picker shows of a catalog: a sign-in (or sign-out) changes it, so painted views must refresh. */
 export function composerAgentCatalogSignature(agents: readonly QaapAgentTaskAgentOption[]): string {
-    return JSON.stringify(agents.map(agent => [agent.id, agent.label, agent.available, agent.connectionState, agent.session, agent.accessState, agent.cliBin]));
+    return JSON.stringify(agents.map(agent => [agent.id, agent.label, agent.available, agent.connectionState, agent.session, agent.accessState, agent.cliBin, agent.limitResetAt]));
 }

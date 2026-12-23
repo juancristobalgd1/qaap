@@ -893,7 +893,12 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
                 // explain its lock; only OpenCode has a Free tier that runs without a session.
                 const available = agent.available && (session !== 'signed-out' || harnessId === 'opencode');
                 const cliBin = this.antigravityCliBinFor(harnessId);
-                return { ...agent, available, connectionState, accessState, session, ...(cliBin ? { cliBin } : {}) };
+                const limitResetAt = this.lastTurns?.get(ownerLogin, agent.id)?.limitResetAt;
+                return {
+                    ...agent, available, connectionState, accessState, session,
+                    ...(cliBin ? { cliBin } : {}),
+                    ...(limitResetAt !== undefined && limitResetAt > Date.now() ? { limitResetAt } : {}),
+                };
             });
     }
 
