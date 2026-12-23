@@ -320,6 +320,7 @@ else
     skip_step "drift: backup restore safety and integrity" "needs python3 >= 3.12 (tarfile.data_filter)"
 fi
 linux_only_step "drift: backup publication and retention" bash scripts/qaap-vps-backup.test.sh
+run_step "drift: offsite backup round trip" bash scripts/qaap-vps-offsite-backup.test.sh
 run_step "drift: runtime state migration safeguards" node --test scripts/qaap-persist-runtime-state.test.mjs scripts/qaap-runtime-state-copy.test.js
 
 if [ "$INSTALL" = 1 ]; then

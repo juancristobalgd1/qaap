@@ -109,5 +109,8 @@ jobs:
       - name: Verify backup publication and retention
         run: bash scripts/qaap-vps-backup.test.sh
 
+      - name: Verify the offsite backup round trip
+        run: bash scripts/qaap-vps-offsite-backup.test.sh
+
       - name: Verify runtime state migration safeguards
         run: node --test scripts/qaap-persist-runtime-state.test.mjs scripts/qaap-runtime-state-copy.test.js
