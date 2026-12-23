@@ -359,6 +359,9 @@ export class MobileWorkHubEnvVarsSection implements Disposable {
         this.searchInput.hidden = this.variables.length <= MOBILE_WORK_HUB_ENV_VARS_SEARCH_THRESHOLD;
         this.addButton.disabled = this.loadFailed !== undefined;
         this.importButton.disabled = this.loadFailed !== undefined;
+        // Nothing can be added from here (the message says why): no dead buttons above it.
+        this.addButton.hidden = this.loadFailed !== undefined;
+        this.importButton.hidden = this.loadFailed !== undefined;
     }
 
     protected renderList(): void {

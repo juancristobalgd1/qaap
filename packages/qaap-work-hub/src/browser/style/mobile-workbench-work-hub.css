@@ -14021,11 +14021,13 @@ body.theia-mod-work-hub-settings-resizing * {
 }
 
 .theia-mobile-work-hub-settings-toggle input:checked + .theia-mobile-work-hub-settings-toggle-track {
-  background: var(--theia-successBackground, #4ea66d);
+  /* Every switch in Settings uses the button colors (Git, Skills, Harness too). */
+  background: var(--theia-button-background);
   box-shadow: none;
 }
 
 .theia-mobile-work-hub-settings-toggle input:checked + .theia-mobile-work-hub-settings-toggle-track::after {
+  background: var(--theia-button-foreground);
   transform: translateX(16px);
 }
 

@@ -241,8 +241,8 @@
 }
 
 .qaap-ai-harness-configuration .qaap-harness-toggle.theia-mod-on {
-    border-color: var(--qaap-harness-accent-strong);
-    background: var(--qaap-harness-accent);
+    border-color: transparent;
+    background: var(--theia-button-background);
 }
 
 .qaap-ai-harness-configuration .qaap-harness-toggle::after {
@@ -260,7 +260,7 @@
 }
 
 .qaap-ai-harness-configuration .qaap-harness-toggle.theia-mod-on::after {
-    background: #ffffff;
+    background: var(--theia-button-foreground);
     transform: translateX(16px);
 }
 
@@ -342,11 +342,11 @@ body[data-theia-theme-mode='light'] .qaap-ai-harness-configuration {
 
 body.qaap-theme-light .qaap-ai-harness-configuration .qaap-harness-toggle.theia-mod-on,
 body[data-theia-theme-mode='light'] .qaap-ai-harness-configuration .qaap-harness-toggle.theia-mod-on {
-    border-color: var(--qaap-harness-accent-strong);
-    background: var(--qaap-harness-accent);
+    border-color: transparent;
+    background: var(--theia-button-background);
 }
 
-body.qaap-theme-light .qaap-ai-harness-configuration .qaap-harness-toggle::after {
+body.qaap-theme-light .qaap-ai-harness-configuration .qaap-harness-toggle:not(.theia-mod-on)::after {
     background: var(--theia-editor-background, #ffffff);
 }
 

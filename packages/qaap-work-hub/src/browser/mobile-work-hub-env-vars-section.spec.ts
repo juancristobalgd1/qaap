@@ -142,6 +142,8 @@ describe('MobileWorkHubEnvVarsSection', () => {
             expect(q(harness, '.qaap-env-vars-load-failed').textContent).to.equal('Environment variables are not available here.');
             expect(harness.section.node.querySelector('.qaap-env-vars-empty')).to.equal(null);
             expect(q<HTMLButtonElement>(harness, '.qaap-env-vars-add').disabled).to.equal(true);
+            expect(q<HTMLButtonElement>(harness, '.qaap-env-vars-add').hidden).to.equal(true);
+            expect(q<HTMLButtonElement>(harness, '.qaap-env-vars-import').hidden).to.equal(true);
         });
     });
 

@@ -88,6 +88,10 @@
   gap: var(--q-space-4, 8px);
 }
 
+.qaap-env-vars .theia-button[hidden] {
+  display: none;
+}
+
 .qaap-env-vars .theia-button {
   min-height: 36px;
   touch-action: manipulation;
