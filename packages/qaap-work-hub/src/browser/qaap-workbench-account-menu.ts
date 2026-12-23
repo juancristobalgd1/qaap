@@ -29,8 +29,16 @@ export interface QaapAccountMenuAppearanceOptions {
     setMode(mode: QaapAppearanceMode): void;
 }
 
+/** The signed-in account, shown as the menu's first row (name in bold, `@login` below it). */
+export interface QaapAccountMenuProfileOptions {
+    name: string;
+    login?: string;
+    /** Draws the avatar into `host`, the same visual as the top bar's. */
+    renderAvatar(host: HTMLElement): void;
+}
+
 export interface QaapAccountMenuEntry {
-    kind: 'action' | 'separator' | 'appearance';
+    kind: 'action' | 'separator' | 'appearance' | 'profile';
     label?: string;
     commandId?: string;
     iconClass?: string;
@@ -39,6 +47,8 @@ export interface QaapAccountMenuEntry {
     run?: () => void | Promise<void>;
     /** Only on `kind: 'appearance'`: the theme row rendered in place of an action. */
     appearance?: QaapAccountMenuAppearanceOptions;
+    /** Only on `kind: 'profile'`: the account row. It is not a button. */
+    profile?: QaapAccountMenuProfileOptions;
 }
 
 export interface QaapAccountMenuViewToggleOptions {
@@ -106,8 +116,10 @@ export interface QaapAccountMenuEntriesOptions {
      * Settings row: the IDE preferences command would open behind the hub.
      */
     readonly openSettings?: () => void | Promise<void>;
-    /** Work Hub: open the Usage dialog (cost, tokens, providers), otherwise only the sidebar's chart icon. */
-    readonly openUsage?: () => void | Promise<void>;
+    /** Open the in-app feedback dialog. Shown only when signed in, on the Work Hub and the IDE menu. */
+    readonly openFeedback?: () => void | Promise<void>;
+    /** The signed-in account for the first row (see `resolveQaapAccountMenuProfile`). Omitted when signed out. */
+    readonly profile?: QaapAccountMenuProfileOptions;
     /**
      * Work Hub: open the Work Hub search dialog on its Commands tab. When set, the Command Palette entry
      * runs this instead of the IDE quick-command palette (which is not the product palette on the hub).
@@ -201,14 +213,15 @@ export function buildQaapAccountMenuEntries(
                 run: () => options.openSettings?.(),
             }]
             : [];
-    const usage: QaapAccountMenuEntry[] = workHub && options?.openUsage
+    const feedback: QaapAccountMenuEntry[] = options?.openFeedback
         ? [{
             kind: 'action',
-            label: nls.localizeByDefault('Usage'),
-            iconClass: 'codicon-graph',
-            run: () => options.openUsage?.(),
+            label: nls.localize('qaap/accountMenu/feedback', 'Feedback'),
+            iconClass: 'codicon-feedback',
+            run: () => options.openFeedback?.(),
         }]
         : [];
+    const profile: QaapAccountMenuEntry[] = options?.profile ? [{ kind: 'profile', profile: options.profile }] : [];
     if (!signedIn) {
         return [
             {
@@ -224,6 +237,7 @@ export function buildQaapAccountMenuEntries(
         ];
     }
     return [
+        ...profile,
         {
             kind: 'action',
             label: nls.localize('qaap/accountMenu/commandPalette', 'Command Palette…'),
@@ -234,7 +248,7 @@ export function buildQaapAccountMenuEntries(
         },
         { kind: 'separator' },
         ...(billing ? [billing] : []),
-        ...usage,
+        ...feedback,
         ...settings,
         ...(appearance ? [appearance] : []),
         ...ideWorkbenchLinks,
@@ -293,6 +307,12 @@ export function openQaapAccountMenu(
 
     for (const entry of entries) {
         if (entry.kind === 'separator') {
+            continue;
+        }
+        if (entry.kind === 'profile') {
+            if (entry.profile) {
+                panel.appendChild(createAccountMenuProfileRow(entry.profile));
+            }
             continue;
         }
         if (entry.kind === 'appearance') {
@@ -420,6 +440,42 @@ export function openQaapAccountMenu(
         document.addEventListener('keydown', onKeyDown, true);
         panel.focus();
     });
+}
+
+/**
+ * The account row: avatar, name (bold) and `@login` underneath when it differs from the name. Not a button; the hairline
+ * under it is the row's own border, so the menu has no separator element for it.
+ */
+function createAccountMenuProfileRow(profile: QaapAccountMenuProfileOptions): HTMLElement {
+    const row = document.createElement('div');
+    row.className = 'theia-qaap-account-menu-profile';
+    row.setAttribute('role', 'group');
+    const name = profile.name.trim();
+    const login = profile.login?.trim() ?? '';
+    const showLogin = !!login && login !== name;
+    row.setAttribute('aria-label', showLogin ? `${name}, @${login}` : name);
+
+    const avatar = document.createElement('span');
+    avatar.className = 'theia-qaap-account-menu-profile-avatar';
+    avatar.setAttribute('aria-hidden', 'true');
+    profile.renderAvatar(avatar);
+
+    const text = document.createElement('span');
+    text.className = 'theia-qaap-account-menu-profile-text';
+    text.setAttribute('aria-hidden', 'true');
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'theia-qaap-account-menu-profile-name';
+    nameSpan.textContent = name;
+    nameSpan.title = name;
+    text.append(nameSpan);
+    if (showLogin) {
+        const loginSpan = document.createElement('span');
+        loginSpan.className = 'theia-qaap-account-menu-profile-login';
+        loginSpan.textContent = `@${login}`;
+        text.append(loginSpan);
+    }
+    row.append(avatar, text);
+    return row;
 }
 
 interface QaapAccountMenuAppearanceChoice {

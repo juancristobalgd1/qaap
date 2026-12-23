@@ -85,6 +85,8 @@ import {
 import { URI } from '@theia/core/lib/common/uri';
 import { type QaapSegmentedFieldController } from '@theia/qaap-shared-core/lib/browser/qaap-mobile-form-ui';
 import { buildQaapAccountMenuEntries, QAAP_AUTH_SIGN_IN_GITHUB_COMMAND, toggleQaapAccountMenu } from './qaap-workbench-account-menu';
+import { resolveQaapAccountMenuProfile } from './qaap-account-avatar-visual';
+import { openQaapFeedbackDialog } from './qaap-feedback-dialog';
 import { createQaapEmptyWelcomeHints } from './qaap-empty-welcome-hints';
 import { QAAP_PROJECT_SWITCHER_COMMAND } from './qaap-project-switcher-contribution';
 import { readQaapAuthUser, readQaapSignedIn } from '@theia/qaap-adapters/lib/browser/qaap-auth-session';
@@ -880,9 +882,10 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
                     this.closePullRequestDetail();
                     return this.commands.executeCommand(QAAP_WORK_HUB_OPEN_SETTINGS_COMMAND);
                 },
-                openUsage: () => this.sessionsSidebar?.openUsageDialog(),
+                openFeedback: () => openQaapFeedbackDialog(this.commands),
                 openCommandSearch: () => this.openWorkHubCommandSearch(),
                 appearance: this.appearanceModeService,
+                profile: resolveQaapAccountMenuProfile(),
             }),
         );
     };

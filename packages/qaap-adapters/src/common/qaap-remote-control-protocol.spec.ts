@@ -36,7 +36,7 @@ describe('qaap-remote-control-protocol', () => {
     describe('route table', () => {
 
         it('accepts exactly the two new routes for a link token, on top of the transfer routes', () => {
-            expect(QAAP_HANDOFF_TRANSFER_ROUTES).to.have.length(12);
+            expect(QAAP_HANDOFF_TRANSFER_ROUTES).to.have.length(13);
             expect(isQaapHandoffTransferRoute('POST', qaapHandoffDeviceLivePath('conv-1'))).to.equal(true);
             expect(isQaapHandoffTransferRoute('POST', QAAP_HANDOFF_DEVICE_RESULTS_PATH)).to.equal(true);
             expect(isQaapHandoffTransferRoute('POST', `${QAAP_HANDOFF_DEVICE_RESULTS_PATH}?x=1`)).to.equal(true);

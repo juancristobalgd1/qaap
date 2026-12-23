@@ -33,7 +33,15 @@ import {
     type QaapHandoffLinkStartResponse,
     type QaapHandoffDeviceSummary,
 } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
-import { isQaapHandoffConversationsPath } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
+import {
+    isQaapHandoffConversationsPath,
+    isQaapHandoffFeedbackPath,
+    QAAP_HANDOFF_FEEDBACK_PATH,
+} from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
+import { QaapAsyncRoute } from '@theia/qaap-shared-core/lib/node/qaap-async-route';
+import { QAAP_FEEDBACK_BODY_LIMIT, parseQaapFeedbackRequest } from '@theia/qaap-shared-core/lib/common/qaap-feedback-protocol';
+import { QaapFeedbackRateLimitError } from './qaap-feedback-store';
+import { QaapFeedbackService } from './qaap-feedback-service';
 import { QaapFrameCheckRateLimiter } from '@theia/qaap-shared-core/lib/node/qaap-frame-check-guard';
 import { QaapGithubAuthGuard } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
 import type { QaapGithubStoredSession } from '@theia/qaap-shared-core/lib/node/qaap-github-session-store';
@@ -76,6 +84,9 @@ export class QaapHandoffLinkEndpoint implements BackendApplicationContribution {
     @inject(QaapHandoffLinkPage)
     protected readonly page: QaapHandoffLinkPage;
 
+    @inject(QaapFeedbackService)
+    protected readonly feedback: QaapFeedbackService;
+
     @inject(QaapSecurityLogRateLimiter)
     protected readonly clients: QaapSecurityLogRateLimiter;
 
@@ -96,11 +107,15 @@ export class QaapHandoffLinkEndpoint implements BackendApplicationContribution {
         // Moving conversations (step 3) has its own endpoint, served in tenant backends too, with streamed bodies.
         const linkRoutesOnly = (handler: (req: Request, res: Response, next: NextFunction) => void) =>
             (req: Request, res: Response, next: NextFunction): void => isQaapHandoffConversationsPath(req.originalUrl) ? next() : handler(req, res, next);
-        app.use(QAAP_HANDOFF_API_PATH, linkRoutesOnly(gate), linkRoutesOnly(parseJson));
+        // Feedback has its own 16 kB JSON parser on its route; the 4 kB one here would refuse a full message.
+        const parseLinkJson = (req: Request, res: Response, next: NextFunction): void =>
+            isQaapHandoffFeedbackPath(req.originalUrl) ? next() : linkRoutesOnly(parseJson)(req, res, next);
+        app.use(QAAP_HANDOFF_API_PATH, linkRoutesOnly(gate), parseLinkJson);
         app.use(QAAP_HANDOFF_PAGE_PATH, gate, urlencoded({ extended: false, limit: '4kb' }));
         app.post(QAAP_HANDOFF_LINK_START_PATH, (req, res) => this.handleStart(req, res));
         app.post(QAAP_HANDOFF_LINK_TOKEN_PATH, (req, res) => this.handleToken(req, res));
         app.get(QAAP_HANDOFF_WHOAMI_PATH, (req, res) => this.handleWhoami(req, res));
+        app.post(QAAP_HANDOFF_FEEDBACK_PATH, json({ limit: QAAP_FEEDBACK_BODY_LIMIT }), QaapAsyncRoute.wrap('qaap-handoff-feedback', (req, res) => this.handleFeedback(req, res)));
         app.delete(QAAP_HANDOFF_LINK_PATH, (req, res) => this.handleUnlink(req, res));
         app.get(QAAP_HANDOFF_DEVICES_PATH, (req, res) => this.handleListDevices(req, res));
         app.delete(`${QAAP_HANDOFF_DEVICES_PATH}/:id`, (req, res) => this.handleRevokeDevice(req, res));
@@ -164,6 +179,30 @@ export class QaapHandoffLinkEndpoint implements BackendApplicationContribution {
             return;
         }
         res.set('Cache-Control', 'no-store').json({ login: record.login, deviceName: record.deviceName, deviceId: record.id });
+    }
+
+    /** The desktop's forwarded feedback: stored under the link's login, the same guard and 401 as whoami. */
+    protected async handleFeedback(req: Request, res: Response): Promise<void> {
+        res.set('Cache-Control', 'no-store');
+        const record = this.auth.resolveHandoffLinkToken(req);
+        if (!record) {
+            res.status(401).json({ error: 'Link token required.' });
+            return;
+        }
+        const parsed = parseQaapFeedbackRequest(req.body);
+        if (!parsed.ok) {
+            res.status(400).json({ error: parsed.error });
+            return;
+        }
+        try {
+            res.status(201).json(this.feedback.submit(record.login, 'desktop', parsed.value));
+        } catch (error) {
+            if (error instanceof QaapFeedbackRateLimitError) {
+                res.status(429).json({ error: 'rate_limited', message: error.message });
+                return;
+            }
+            throw error;
+        }
     }
 
     protected handleUnlink(req: Request, res: Response): void {

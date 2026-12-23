@@ -15,6 +15,8 @@ import { requestTaskComposerFocusOnOpen } from '@theia/qaap-composer/lib/browser
 import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { readQaapSignedIn } from '@theia/qaap-adapters/lib/browser/qaap-auth-session';
 import { buildQaapAccountMenuEntries, QAAP_MOBILE_IDE_HEADER_VIEW_ACTIVATE, QAAP_MOBILE_OPEN_DESKTOP_IDE_COMMAND, toggleQaapAccountMenu } from './qaap-workbench-account-menu';
+import { resolveQaapAccountMenuProfile } from './qaap-account-avatar-visual';
+import { openQaapFeedbackDialog } from './qaap-feedback-dialog';
 import { MobileWorkHubUnifiedSearchDialog, type MobileWorkHubUnifiedSearchTab } from './mobile-work-hub-unified-search-dialog';
 import { isDesktopSessionsSidebarLayout } from './mobile-work-hub-sessions-sidebar';
 import { QAAP_AGENTS_HUB_IDLE_CONVERSATION_ID } from '@theia/qaap-shared-core/lib/common/qaap-agents-hub-landing';
@@ -314,9 +316,10 @@ export function onSessionsSidebarAccountClickExtracted(ctx: MobileProjectsSessio
                 ctx.host.closePullRequestDetail?.();
                 return ctx.host.commands.executeCommand(QAAP_WORK_HUB_OPEN_SETTINGS_COMMAND);
             },
-            openUsage: () => ctx.host.sessionsSidebar?.openUsageDialog(),
+            openFeedback: () => openQaapFeedbackDialog(ctx.host.commands),
             openCommandSearch: () => openSessionsSidebarSearchExtracted(ctx, 'commands'),
             appearance: ctx.host.appearanceModeService,
+            profile: resolveQaapAccountMenuProfile(),
         }),
         {
             placement: 'above',

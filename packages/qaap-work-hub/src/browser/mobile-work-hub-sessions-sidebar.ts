@@ -178,7 +178,7 @@ export class MobileWorkHubSessionsSidebar {
     /** Built lazily on first open; the sidebar only owns the entry point. */
     protected readonly usageDialog = new UsageDialog();
 
-    /** Opens the Usage dialog (also reachable from the avatar menu). */
+    /** Opens the Usage dialog (the sidebar footer's chart icon). */
     openUsageDialog(): void {
         this.usageDialog.open();
     }

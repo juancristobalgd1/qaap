@@ -135,7 +135,8 @@ export function qaapEarlyRoutingDisabledProblem(env: NodeJS.ProcessEnv = process
         + 'untenanted RPC services to every signed-in user.';
 }
 
-function parseLoginList(raw: string | undefined): string[] {
+/** Comma-separated logins, trimmed and lower-cased (`QAAP_OPERATOR_LOGINS`, `QAAP_BETA_ALLOWED_LOGINS`). */
+export function parseLoginList(raw: string | undefined): string[] {
     return (raw ?? '').split(',').map(value => value.trim().toLowerCase()).filter(Boolean);
 }
 
