@@ -645,7 +645,8 @@ never pays for model usage (bring-your-own AI), so the plans only size the works
 `packages/qaap-cloud-workspace/src/common/qaap-billing-plans.ts`. New accounts start on **Free**
 (2 GB, one agent at a time) once Whop is configured, and on Starter on a server where nobody could upgrade;
 `QAAP_BILLING_DEFAULT_PLAN` overrides both. Accounts that already exist keep their plan. The tools and download caches
-the agents install for themselves do not count as used storage.
+the agents install for themselves do not count as used storage. The download caches of an
+account are emptied after 14 days without use; projects, conversations, sign-ins and installed agents stay.
 
 Billing lives on the **control plane**: the tenant proxy never forwards `/qaap/api/billing/*`, and the Whop key never
 reaches a tenant backend. A tenant backend learns its user's plan from the signed assertion of each request.

@@ -51,6 +51,7 @@ import { QaapTenantResourceOverrides } from './qaap-tenant-resource-overrides';
 import { QaapTenantResourceSizing } from './qaap-tenant-resource-sizing';
 import { isInQaapDockerNamespace, qaapDockerName, qaapDockerNamespaceLabels } from './qaap-docker-namespace';
 import {
+    QAAP_TENANT_AGENT_STORAGE_CACHE_DIRNAME,
     QAAP_TENANT_AGENT_STORAGE_DIRNAME,
     QAAP_TENANT_AGENT_STORAGE_ROOT_ENV,
     QaapTenantAgentStorageEnv,
@@ -224,6 +225,8 @@ export interface QaapManagedTenantContainer {
     readonly paused?: boolean;
     readonly nodeId?: string;
 }
+
+const CLEAR_CACHES_TIMEOUT_SECONDS = 600;
 
 interface QaapDockerNodeClient {
     readonly config: QaapDockerNodeConfig;
@@ -979,6 +982,46 @@ export class QaapDockerOrchestrator {
             stops.push(this.stopTenantBackend(ownerLogin));
         }
         await Promise.all(stops);
+    }
+
+    /**
+     * Empties the download caches of the owner's agents (`.qaap-agent-storage/cache`), and nothing else. The agent's
+     * uid owns those files and this process cannot remove them, so a short-lived container does. The owner chose the
+     * names below their data directory, a link included: with that directory as the only mount, no network and a
+     * read-only system, following one leads nowhere else.
+     */
+    async clearTenantCaches(ownerLogin: string): Promise<void> {
+        const docker = await this.getDocker(ownerLogin);
+        const source = this.dockerMountSource(this.normalizeHostPath(resolveQaapTenantUserRoot(ownerLogin)), 'tenant-config');
+        const caches = `/tenant/${QAAP_TENANT_AGENT_STORAGE_DIRNAME}/${QAAP_TENANT_AGENT_STORAGE_CACHE_DIRNAME}`;
+        const container = await docker.createContainer({
+            Image: this.getTenantImage(),
+            User: '0:0',
+            WorkingDir: '/',
+            Entrypoint: ['timeout', String(CLEAR_CACHES_TIMEOUT_SECONDS), 'find', '-P', caches, '-xdev', '-mindepth', '1', '-delete'],
+            Cmd: [],
+            Labels: { 'com.qaap.managed': 'true', ...qaapDockerNamespaceLabels() },
+            HostConfig: {
+                LogConfig: resolveQaapDockerLogConfig(),
+                Mounts: [{ Type: 'bind', Source: source, Target: '/tenant' }],
+                NetworkMode: 'none',
+                CapDrop: ['ALL'],
+                CapAdd: ['DAC_OVERRIDE', 'FOWNER'],
+                SecurityOpt: ['no-new-privileges:true'],
+                ReadonlyRootfs: true,
+                AutoRemove: false,
+            },
+        });
+        try {
+            await container.start();
+            const result = await container.wait() as { StatusCode?: number };
+            if (result.StatusCode !== 0) {
+                const logs = String(await container.logs({ stdout: true, stderr: true, tail: 5 }).catch(() => ''));
+                throw new Error(`emptying the caches failed (${result.StatusCode}): ${logs.trim().slice(-300)}`);
+            }
+        } finally {
+            await container.remove({ force: true }).catch(() => undefined);
+        }
     }
 
     /** Remove only the ephemeral containers and their dedicated network, never tenant bind mounts. */

@@ -42,6 +42,8 @@
 
 **Rama `feat/backup-warning`:** el guion deja las fechas en `~/.qaap/offsite-backup.json` y `QaapOffsiteBackupMonitor` avisa a los operadores si la última copia tiene más de 36 h o un simulacro no termina en 6 h. Ojo: la cuenta gratuita de Backblaze limita las descargas diarias y un simulacro (o una recuperación real) baja la copia entera; hay que subir el tope en «Caps & Alerts».
 
+**Cachés de cuentas dormidas (`QaapTenantCacheCleaner`):** el control plane vacía `.qaap-agent-storage/cache` (5–7 GB por usuario) de las cuentas paradas y sin uso desde hace 14 días. Lo hace un contenedor breve, sin red y con solo la carpeta de ese usuario montada, porque los archivos son de otro uid. No toca proyectos, conversaciones, sesiones ni agentes instalados. Ensayado en el VPS con una carpeta inventada y enlaces trampa.
+
 **Sin causa conocida:** una tarjeta «551 Files Changed» con ficheros internos de git en una conversación en la nube; ya no queda ninguna copia de git en esos worktrees. Si vuelve a salir, mirar los nombres antes de limpiar.
 
 **Pendiente:** móvil Android real, cerrar la tapa del Mac, dos PC a la vez. El `/changes` de 13 s visto una vez en producción no se ha reproducido.

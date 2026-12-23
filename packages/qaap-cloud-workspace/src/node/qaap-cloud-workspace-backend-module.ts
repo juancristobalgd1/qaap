@@ -135,6 +135,7 @@ import { QaapWorktreeGcContribution } from './qaap-worktree-gc';
 import { QaapTaskSandboxService } from './qaap-task-sandbox';
 import { QaapOffsiteBackupMonitor } from './qaap-offsite-backup-monitor';
 import { QaapServerDiskMonitor } from './qaap-server-disk-monitor';
+import { QaapTenantCacheCleaner } from './qaap-tenant-cache-cleaner';
 import { QaapTaskSandboxBroker } from './qaap-task-sandbox-broker';
 import { QaapTaskSandboxBrokerClient } from './qaap-task-sandbox-broker-client';
 import { QaapDevcontainerResolver } from './qaap-devcontainer-config';
@@ -317,6 +318,8 @@ export default new ContainerModule((bind, _unbind, isBound, rebind, _unbindAsync
     bind(QaapTenantBackendImageRefresher).toSelf().inSingletonScope();
     bind(QaapTenantContainerReaper).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapTenantContainerReaper);
+    bind(QaapTenantCacheCleaner).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapTenantCacheCleaner);
     bind(QaapServerDiskMonitor).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapServerDiskMonitor);
     bind(QaapOffsiteBackupMonitor).toSelf().inSingletonScope();
