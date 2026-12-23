@@ -14,15 +14,15 @@ describe('qaap-sticky-composer-slash-menu', () => {
             canManagePlugins: true,
         });
         expect(sections.map(section => section.id)).to.deep.equal(['actions', 'skills', 'tools']);
-        expect(sections[0].entries.map(entry => entry.label)).to.deep.equal(['fork', 'new']);
-        expect(sections[0].entries[1].description).to.include('new agent');
+        expect(sections[0].entries.map(entry => entry.label)).to.deep.equal(['plan', 'fork', 'new']);
+        expect(sections[0].entries[2].description).to.include('new agent');
         expect(sections[1].entries.map(entry => entry.label)).to.deep.equal(['react-doctor']);
         expect(sections[2].entries.map(entry => entry.label)).to.deep.equal(['add-plugin', 'remove-plugin']);
     });
 
     it('omits fork when canFork is false', () => {
         const sections = buildStickyComposerSlashSections({ skills: [], canFork: false });
-        expect(sections[0].entries.map(entry => entry.label)).to.deep.equal(['new']);
+        expect(sections[0].entries.map(entry => entry.label)).to.deep.equal(['plan', 'new']);
     });
 
     it('filterStickyComposerSlashSections matches label and description', () => {

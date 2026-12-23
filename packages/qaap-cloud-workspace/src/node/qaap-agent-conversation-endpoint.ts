@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { isQaapPlanCommand } from '@theia/qaap-shared-core/lib/common/qaap-plan-command';
 import { COMPOSER_GIT_ACTION_ERROR_MAX_CHARS, type ComposerGitActionDisplayMetadata } from '@theia/qaap-shared-core/lib/common/qaap-composer-git-action-display';
 import { QaapTaskPullRequestService } from './qaap-task-pull-request-service';
 import { QaapPullRequestWatchError, QaapPullRequestWatchService } from './qaap-pull-request-watch-service';
@@ -1092,7 +1093,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 await this.store.taskRunner.defaultAgentFresh(ownerLogin);
             }
             const planTask = !!this.taskPlans && this.taskPlans.shouldPlan(
-                { message: body.message, interactionModeId: body.interactionModeId, fanOut: typeof body.fanOut === 'boolean' ? body.fanOut : undefined },
+                { message: body.message, interactionModeId: isQaapPlanCommand(body.message) ? 'plan' : body.interactionModeId, fanOut: typeof body.fanOut === 'boolean' ? body.fanOut : undefined },
                 this.resolveCreateAgentId(cwd, body, ownerLogin),
                 cwd,
             );

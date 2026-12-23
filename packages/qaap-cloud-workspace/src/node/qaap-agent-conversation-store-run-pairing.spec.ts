@@ -444,4 +444,15 @@ describe('QaapAgentConversationStore follow-up approval policy', () => {
             toolApprovalRules: { shell: false, network: false },
         });
     });
+
+    it('runs a /plan message in Plan mode and leaves it with the next message', () => {
+        const store = new TestConversationStore();
+        store.configureForTest(new TestTaskRunner());
+        store.seed({ ...idleConversation('c1'), interactionModeId: 'agent' });
+        const planned = store.postUserMessage('c1', '/plan the login page', PLAIN_AGENT_ID, undefined, undefined, 'agent');
+        expect([planned.interactionModeId, planned.messages.at(-1)?.content]).to.deep.equal(['plan', '/plan the login page']);
+        store.seed({ ...planned, status: 'idle' });
+        // A message that names no mode (one relayed from another device) must not stay in Plan mode.
+        expect(store.postUserMessage('c1', 'Carry out the plan', PLAIN_AGENT_ID).interactionModeId).to.equal('agent');
+    });
 });

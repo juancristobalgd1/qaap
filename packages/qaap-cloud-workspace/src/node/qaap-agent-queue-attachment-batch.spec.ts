@@ -46,6 +46,12 @@ describe('queuedBatchFitCount', function (): void {
         expect(queuedBatchFitCount(queue)).to.equal(1);
     });
 
+    it('gives a /plan message a turn of its own', () => {
+        const plan = { ...queued(1), content: '/plan the login page' };
+        expect(queuedBatchFitCount([queued(0), plan, queued(2)]), 'before it').to.equal(1);
+        expect(queuedBatchFitCount([plan, queued(2)]), 'after it').to.equal(1);
+    });
+
     it('keeps at least one message even when that message alone is over the caps', () => {
         const queue = [queued(0, Array.from({ length: 9 }, (_, index) => ref(index + 1)))];
         expect(queuedBatchFitCount(queue)).to.equal(1);

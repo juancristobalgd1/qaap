@@ -786,7 +786,7 @@ export function conversationToSummary(conv: QaapAgentConversationDTO): QaapAgent
             ...(conv.handoff.arriving ? { arriving: conv.handoff.arriving } : {}),
             ...(conv.handoff.live ? { live: conv.handoff.live } : {}) } } : {}),
         ...(conv.remoteControl ? { remoteControl: conv.remoteControl } : {}),
-        ...(conv.promptSuggestion ? promptSuggestionSummaryField({ ...conv, status }) : {}),
+        ...promptSuggestionSummaryField({ ...conv, status }),
     };
 }
 

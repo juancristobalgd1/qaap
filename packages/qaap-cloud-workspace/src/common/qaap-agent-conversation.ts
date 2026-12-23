@@ -1161,7 +1161,7 @@ export function toConversationSummary(conv: QaapAgentConversation): QaapAgentCon
             ...(conv.handoff.arriving ? { arriving: conv.handoff.arriving } : {}),
             ...(conv.handoff.live ? { live: conv.handoff.live } : {}) } } : {}),
         ...(conv.remoteControl ? { remoteControl: conv.remoteControl } : {}),
-        ...(conv.promptSuggestion ? promptSuggestionSummaryField({ ...conv, status }) : {}),
+        ...promptSuggestionSummaryField({ ...conv, status }),
         contextCompaction: conv.contextCompaction,
         pendingUserMessageCount: conv.pendingUserMessages?.length || undefined,
         ...(conv.goalLoop ? {

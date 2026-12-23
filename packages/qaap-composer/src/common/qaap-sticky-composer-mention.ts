@@ -349,6 +349,17 @@ export function attachStickyComposerMentionUi(options: {
             commitToken(token);
             return;
         }
+        if (entry.kind === 'action' && entry.insertBody) {
+            // A command of the message: always its first word, wherever the menu was opened.
+            const value = `/${entry.insertBody}${stripped.value.trimStart()}`;
+            input.value = value;
+            onDraftChange(value);
+            input.setSelectionRange(value.length, value.length);
+            afterInputChange?.();
+            hide();
+            input.focus();
+            return;
+        }
         if (entry.actionId === 'add-plugin' || entry.actionId === 'remove-plugin') {
             slashPluginPanel = entry.actionId;
             renderList();

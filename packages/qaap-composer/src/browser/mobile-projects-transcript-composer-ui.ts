@@ -468,7 +468,7 @@ export class MobileProjectsTranscriptComposerUi {
             if (model) {
                 writeStoredAgentModel(cwd, agentId, model);
             } else {
-                resolvedModel = await this.host.stickyComposerAgentsUi.ensureStickyComposerAgentModel(agentId, cwd);
+                resolvedModel = await this.host.stickyComposerAgentsUi.ensureChosenAgentModel(agentId, cwd);
             }
         }
         this.host.transcriptComposerAgentModel = resolvedModel;

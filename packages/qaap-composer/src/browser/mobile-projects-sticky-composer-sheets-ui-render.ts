@@ -92,7 +92,7 @@ export async function chooseStickyComposerAgentExtracted(ctx: MobileProjectsStic
         // Close before any model probe: a row tap must not leave the sheet open while the catalog loads.
         ctx.closeAllComposerSheets();
         if (cwd && !model) {
-            await ctx.host.stickyComposerAgentsUi.ensureStickyComposerAgentModel(agentId, cwd);
+            await ctx.host.stickyComposerAgentsUi.ensureChosenAgentModel(agentId, cwd);
         }
         ctx.host.stickyComposerRenderUi.renderStickyComposer();
 }
