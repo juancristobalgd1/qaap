@@ -1,4 +1,5 @@
 // Extracted from qaap-agent-conversation-store.ts
+import { isQaapPlanCommand, withoutQaapPlanCommand } from '@theia/qaap-shared-core/lib/common/qaap-plan-command';
 import { assertQaapConversationWritableHere } from './qaap-handoff-conversation-guard';
 import { isTaskPullRequestFlowActive } from './qaap-task-pull-request-flow';
 import { neutralizeQaapAgentMentions } from '../common/qaap-agent-delegation-protocol';
@@ -307,7 +308,7 @@ export function createExtracted(ctx: QaapAgentConversationStoreContext, request:
         id,
         cwd,
         agentId,
-        title: ctx.deriveTitle(titleSeed) || 'New conversation',
+        title: ctx.deriveTitle(withoutQaapPlanCommand(titleSeed)) || 'New conversation',
         status: 'idle',
         createdAt: now,
         updatedAt: now,
@@ -398,12 +399,16 @@ export function mergedQueuedAttachments(
  * within the per-message ref count and the per-message byte total. Always at least 1, because one message is already
  * capped when it is enqueued. The messages past the count stay queued.
  */
-export function queuedBatchFitCount(queue: ReadonlyArray<Pick<QaapPendingUserMessage, 'attachments'>>): number {
+export function queuedBatchFitCount(queue: ReadonlyArray<Pick<QaapPendingUserMessage, 'attachments'> & { readonly content?: string }>): number {
     const seen = new Set<string>();
     let refCount = 0;
     let bytes = 0;
     let count = 0;
     for (const message of queue) {
+        // A `/plan` message is a turn of its own: merged with others, either it would run them or they would not run.
+        if (count > 0 && (isQaapPlanCommand(message.content) || isQaapPlanCommand(queue[count - 1].content))) {
+            break;
+        }
         const fresh = new Map<string, QaapAgentAttachmentRef>();
         for (const ref of message.attachments ?? []) {
             if (!seen.has(ref.id)) {
@@ -797,6 +802,12 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
     if (!conv) {
         throw new Error('Conversation not found.');
     }
+    if (isQaapPlanCommand(content)) {
+        interactionModeId = 'plan';
+    } else if (!interactionModeId && isQaapPlanCommand([...conv.messages].reverse().find(message => message.role === 'user')?.content)) {
+        // The command counts for its own message only; a sender that names no mode must not stay in it.
+        interactionModeId = 'agent';
+    }
     // Desktop ↔ cloud handoff: only the side holding the lease starts turns (doc/qaap-cloud-handoff.md).
     assertQaapConversationWritableHere(conv);
     if (internal?.attachments?.length) {
@@ -992,7 +1003,7 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
         ...conv,
         ...patchConversationAutoApprove(conv, autoApproveOverride, approvalPolicyId),
         agentId: turnAgentId,
-        title: conv.messages.length === 0 ? ctx.deriveTitle(content) : conv.title,
+        title: conv.messages.length === 0 ? ctx.deriveTitle(withoutQaapPlanCommand(content)) : conv.title,
         status: 'streaming',
         updatedAt: Date.now(),
         messages,

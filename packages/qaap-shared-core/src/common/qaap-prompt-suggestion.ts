@@ -3,10 +3,13 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { nls } from '@theia/core/lib/common/nls';
+import { isQaapPlanCommand } from './qaap-plan-command';
+
 /**
  * Prompt suggestions: the next prompt a harness predicts once a turn ends (Claude Code's
- * `--prompt-suggestions`). Qaap never generates one of its own; it only offers what the harness sent,
- * as ghost text in the empty composer of that conversation.
+ * `--prompt-suggestions`), as ghost text in the empty composer of that conversation. Qaap adds only one of its own: after a
+ * `/plan` turn, to carry the plan out.
  */
 
 /** The harness's predicted next prompt, tied to the task (turn) that produced it. */
@@ -57,7 +60,7 @@ export function parseQaapClaudePromptSuggestionLine(line: string): string | unde
 export interface QaapPromptSuggestionConversationView {
     readonly status: string;
     readonly paused?: boolean;
-    readonly messages: ReadonlyArray<{ readonly role: string; readonly taskId?: string }>;
+    readonly messages: ReadonlyArray<{ readonly role: string; readonly taskId?: string; readonly content?: string }>;
     readonly pendingUserMessages?: ReadonlyArray<unknown>;
     readonly delegation?: unknown;
     readonly promptSuggestion?: QaapPromptSuggestion;
@@ -69,18 +72,22 @@ export interface QaapPromptSuggestionConversationView {
  * bookkeeping. A delegated child has no one typing, so it never offers one.
  */
 export function currentQaapPromptSuggestion(conv: QaapPromptSuggestionConversationView): QaapPromptSuggestion | undefined {
-    const suggestion = conv.promptSuggestion;
-    if (!suggestion || conv.status === 'streaming' || conv.paused || conv.delegation || conv.pendingUserMessages?.length) {
+    if (conv.status === 'streaming' || conv.paused || conv.delegation || conv.pendingUserMessages?.length) {
         return undefined;
     }
-    return latestUserTaskId(conv.messages) === suggestion.taskId ? suggestion : undefined;
+    const latest = latestUserMessage(conv.messages);
+    if (latest?.taskId && conv.status === 'idle' && isQaapPlanCommand(latest.content)) {
+        return { text: nls.localize('qaap/composer/carryOutPlan', 'Carry out the plan'), taskId: latest.taskId };
+    }
+    const suggestion = conv.promptSuggestion;
+    return suggestion && latest?.taskId === suggestion.taskId ? suggestion : undefined;
 }
 
-function latestUserTaskId(messages: QaapPromptSuggestionConversationView['messages']): string | undefined {
+function latestUserMessage(messages: QaapPromptSuggestionConversationView['messages']): QaapPromptSuggestionConversationView['messages'][number] | undefined {
     for (let index = messages.length - 1; index >= 0; index--) {
         const message = messages[index];
         if (message.role === 'user') {
-            return message.taskId;
+            return message;
         }
     }
     return undefined;

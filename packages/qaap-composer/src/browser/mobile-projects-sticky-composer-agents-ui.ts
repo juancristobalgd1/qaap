@@ -301,6 +301,14 @@ export class MobileProjectsStickyComposerAgentsUi {
     }
 
     /**
+     * The model of an agent the person just chose by name ("Use Codex", its row in the picker). A signed-in subscription
+     * without a model picked yet runs its own default; asking for a model at the next send would undo the one tap.
+     */
+    ensureChosenAgentModel(agentId: string, cwd: string | undefined): Promise<QaapCreateAgentTaskQaiqModel | undefined> {
+        return this.ensureStickyComposerAgentModel(agentId, cwd, undefined, { connectedSubscription: this.isAgentConnected(agentId) });
+    }
+
+    /**
      * Resolve the composer to an agent that has a concrete model. Keep the current agent when
      * possible, then fall back to the first model-capable harness in picker order. This prevents
      * the composer from showing a logo-only agent button when a different detected harness already

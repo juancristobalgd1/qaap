@@ -39,7 +39,14 @@ export function buildStickyComposerSlashSections(input: {
 }): StickyComposerSlashSection[] {
     const sections: StickyComposerSlashSection[] = [];
 
-    const actionEntries: StickyComposerSlashEntry[] = [];
+    const actionEntries: StickyComposerSlashEntry[] = [{
+        // No `actionId`: it stays in the message, and the backend runs that message in Plan mode.
+        id: 'action:plan',
+        kind: 'action',
+        label: 'plan',
+        insertBody: 'plan ',
+        description: nls.localize('qaap/mobileProjects/slashActionPlanDescription', 'Get a plan first. Nothing is changed until you say so'),
+    }];
     if (input.canFork !== false) {
         actionEntries.push({
             id: 'action:fork',
@@ -132,6 +139,9 @@ export function filterStickyComposerSlashSections(
 function slashEntryIconClass(entry: StickyComposerSlashEntry): string {
     if (entry.kind === 'skill') {
         return 'codicon codicon-book';
+    }
+    if (entry.id === 'action:plan') {
+        return 'codicon codicon-checklist';
     }
     if (entry.actionId === 'fork') {
         return 'codicon codicon-repo-forked';
