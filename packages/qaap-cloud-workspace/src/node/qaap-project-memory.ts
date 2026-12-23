@@ -74,7 +74,8 @@ export function resolveMainCheckoutOfWorktree(cwd: string): string | undefined {
             return undefined;
         }
         const back = path.resolve(gitDir, fs.readFileSync(path.join(gitDir, 'gitdir'), 'utf8').trim());
-        return fs.realpathSync(back) === fs.realpathSync(pointer) ? path.dirname(commonDir) : undefined;
+        // `.native`: on Windows only it expands 8.3 short names (`RUNNER~1`), and git writes the long ones.
+        return fs.realpathSync.native(back) === fs.realpathSync.native(pointer) ? path.dirname(commonDir) : undefined;
     } catch {
         return undefined;
     }

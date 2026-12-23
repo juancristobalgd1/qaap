@@ -27,7 +27,7 @@ describe('qaap-project-memory', () => {
     const untracked = (): boolean => false;
 
     beforeEach(() => {
-        directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-memory-')));
+        directory = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-memory-')));
         repo = path.join(directory, 'repo');
         worktree = path.join(directory, 'task');
         fs.mkdirSync(repo);
