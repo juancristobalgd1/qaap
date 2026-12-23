@@ -137,6 +137,8 @@ export class MobileProjectsAgentsHubInlineUi {
     protected agentsHubExecutionHeaderSummaryId: string | undefined;
     /** Last streaming conversation the hub shell rendered — kept on screen if its run is cancelled. */
     protected lastShellStreamingConversationId: string | undefined;
+    /** Conversation {@link openAdoptedShellConversation} is opening. */
+    protected adoptingConversationId: string | undefined;
     /** Runs that were live when the user tapped "New task": the idle shell must not adopt them again. */
     protected readonly dismissedShellConversationIds = new Set<string>();
 
@@ -326,6 +328,26 @@ export class MobileProjectsAgentsHubInlineUi {
         }
         const summary = this.resolveAgentsHubShellSummary(project);
         this.ensureAgentsHubExecutionShell(project, summary);
+        this.openAdoptedShellConversation(project, summary);
+    }
+
+    /**
+     * The shell shows a running task it was not asked to open (after a reload on the phone): its row alone has no
+     * messages and follows nothing, so the user saw an endless "working" line without their own message. Open it for
+     * real. Deferred: this runs while rendering, and a submit in progress opens its own conversation.
+     */
+    protected openAdoptedShellConversation(project: MobileProjectEntry, summary: QaapAgentConversationSummaryDTO): void {
+        if (this.host.agentsHubInlineActive || isAgentsHubIdleConversationSummary(summary) || this.adoptingConversationId === summary.id) {
+            return;
+        }
+        this.adoptingConversationId = summary.id;
+        setTimeout(() => {
+            const current = this.host.agentsHubShellActive && !this.host.agentsHubInlineActive
+                && this.host.agentsHubInlineChatHost?.isConnected && this.resolveAgentsHubShellSummary(project).id === summary.id;
+            (current ? this.openAgentsHubInlineTranscript(project, summary) : Promise.resolve())
+                .catch(error => console.warn('[qaap-work-hub] could not open the running task', error))
+                .finally(() => { this.adoptingConversationId = undefined; });
+        }, 0);
     }
 
     protected ensureAgentsHubExecutionShell(

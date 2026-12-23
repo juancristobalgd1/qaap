@@ -14,6 +14,7 @@ import { MobileProjectsTranscriptMessagesUserUi } from '@theia/qaap-transcript/l
 import { Disposable } from '@theia/core/lib/common/disposable';
 import type { QaapAgentConversationDTO, QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import type { ExecutionSurfaceTabId } from '@theia/qaap-shared-core/lib/common/qaap-execution-surface-tabs';
+import { buildAgentsHubIdleConversationSummary } from '@theia/qaap-shared-core/lib/common/qaap-agents-hub-landing';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import {
     MobileProjectsAgentsHubInlineUi,
@@ -333,6 +334,47 @@ describe('mobile-projects-agents-hub-inline-ui', () => {
         expect(rendered?.id).to.equal('conv-open');
         expect(rendered?.status).to.equal('streaming');
         expect(rendered?.messages).to.deep.equal([]);
+    });
+
+    it('opens for real the running task the shell shows after a reload, once, and never the empty one', async () => {
+        const project = { id: 'p1', name: 'app' } as MobileProjectEntry;
+        const running = { id: 'c1', cwd: '/app', title: 'T', status: 'streaming' } as QaapAgentConversationSummaryDTO;
+        const settle = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 5));
+        const opened: string[] = [];
+        class TestUi extends MobileProjectsAgentsHubInlineUi {
+            shown: QaapAgentConversationSummaryDTO = running;
+            override resolveAgentsHubShellSummary(): QaapAgentConversationSummaryDTO { return this.shown; }
+            protected override ensureAgentsHubExecutionShell(): HTMLElement | undefined {
+                host.agentsHubShellActive = true;
+                host.agentsHubInlineChatHost = document.body.appendChild(document.createElement('div'));
+                return host.agentsHubInlineChatHost;
+            }
+            override async openAgentsHubInlineTranscript(_project: MobileProjectEntry, summary: QaapAgentConversationSummaryDTO): Promise<void> {
+                opened.push(summary.id);
+                host.agentsHubInlineActive = true;
+            }
+        }
+        const host = createHost({ transcriptOpenProject: project, projects: [project] });
+        const ui = new TestUi(host);
+        (ui as unknown as { resolveAgentsHubShellProject(): MobileProjectEntry }).resolveAgentsHubShellProject = () => project;
+        ui.renderAgentsHubExecutionShell();
+        ui.renderAgentsHubExecutionShell();
+        expect(opened).to.deep.equal([]);
+        await settle();
+        ui.renderAgentsHubExecutionShell();
+        await settle();
+        expect(opened).to.deep.equal(['c1']);
+
+        // A submit opened its own conversation meanwhile, or there is nothing running.
+        host.agentsHubInlineActive = false;
+        ui.renderAgentsHubExecutionShell();
+        host.agentsHubInlineActive = true;
+        await settle();
+        host.agentsHubInlineActive = false;
+        ui.shown = buildAgentsHubIdleConversationSummary('/app');
+        ui.renderAgentsHubExecutionShell();
+        await settle();
+        expect(opened).to.deep.equal(['c1']);
     });
 
     it('skips full hub list rebuild when agents hub execution shell is mounted idle', () => {
