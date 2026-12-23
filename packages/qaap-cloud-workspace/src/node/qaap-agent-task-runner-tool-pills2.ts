@@ -530,7 +530,7 @@ export function finishTaskExtracted(ctx: QaapAgentTaskRunnerContext, id: string,
         }
         const worktreeFinishedFingerprint = task.worktreeBaselineFingerprint && task.agentId === 'shell'
             ? ctx.captureWorktreeFingerprint(task.cwd) : undefined;
-        if (task.startedAt !== undefined) {
+        if (task.startedAt !== undefined && ctx.ownerMemorySettings?.(task.ownerLogin).learn !== false) {
             const saved = saveWorktreeProjectMemory(task.cwd, checkout =>
                 ctx.isTrackedByGit(checkout, '.qaap/memory.md'));
             if (saved > 0) {

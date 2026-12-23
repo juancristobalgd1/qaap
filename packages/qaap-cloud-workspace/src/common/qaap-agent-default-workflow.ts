@@ -214,6 +214,8 @@ export function buildAgentParallelToolsPromptBlock(): string {
 }
 
 export interface QaapAgentDefaultWorkflowOptions {
+    /** False when the owner does not want agents to add notes about the project. */
+    readonly learnProjectMemory?: boolean;
     /** When false, omit git-status/branch instructions (ephemeral workspaces without `.git`). */
     readonly gitAvailable?: boolean;
     /**
@@ -780,7 +782,7 @@ export function appendAgentDefaultWorkflowToPrompt(
     if (!prompt.includes(SECRETS_MARKER)) {
         blocks.push(buildAgentSecretsPromptBlock());
     }
-    if (!prompt.includes(REPO_MEMORY_MARKER)) {
+    if (options.learnProjectMemory !== false && !prompt.includes(REPO_MEMORY_MARKER)) {
         blocks.push(buildAgentRepoMemoryPromptBlock());
     }
     if (!prompt.includes(BENIGN_CODE_EDIT_MARKER)) {

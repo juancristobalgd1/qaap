@@ -7,6 +7,7 @@ import { nls } from '@theia/core/lib/common/nls';
 import { PreferenceContribution, PreferenceSchema } from '@theia/core/lib/common/preferences';
 import { injectable } from '@theia/core/shared/inversify';
 import { QAAP_AGENT_HELPERS_PREF } from '@theia/qaap-shared-core/lib/common/qaap-agent-helpers-preference';
+import { QAAP_MEMORY_LEARN_PREF, QAAP_MEMORY_USE_PREF, QAAP_PERSONAL_INSTRUCTIONS_PREF } from '@theia/qaap-shared-core/lib/common/qaap-project-memory-protocol';
 import {
     QAAP_AUTO_APPROVE_READONLY_SHELL_DEFAULT,
     QAAP_AUTO_APPROVE_READONLY_SHELL_PREF,
@@ -32,6 +33,21 @@ export const qaapAgentApprovalPreferenceSchema: PreferenceSchema = {
                 'qaap/preferences/agentHelpers',
                 'Let agents start helpers: other agents that work on parts of a large task at the same time. Each helper uses the quota of its own agent.',
             ),
+        },
+        [QAAP_MEMORY_USE_PREF]: {
+            type: 'boolean',
+            default: true,
+            description: nls.localize('qaap/preferences/memoryUse', 'Give agents the notes that earlier tasks left about the project.'),
+        },
+        [QAAP_MEMORY_LEARN_PREF]: {
+            type: 'boolean',
+            default: true,
+            description: nls.localize('qaap/preferences/memoryLearn', 'Let agents add notes about your decisions and corrections for later tasks of the project.'),
+        },
+        [QAAP_PERSONAL_INSTRUCTIONS_PREF]: {
+            type: 'string',
+            default: '',
+            description: nls.localize('qaap/preferences/personalInstructions', 'Your instructions for every agent, in all your projects.'),
         },
     },
 };

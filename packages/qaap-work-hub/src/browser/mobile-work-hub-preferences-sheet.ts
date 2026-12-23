@@ -65,6 +65,10 @@ import { MobileWorkHubUserMcpSection } from './mobile-work-hub-user-mcp-section'
 import { MobileWorkHubCodeThemeCard } from './mobile-work-hub-code-theme-card';
 import { MobileWorkHubBillingSection } from './mobile-work-hub-billing-section';
 import { MobileWorkHubEnvVarsSection, toMobileWorkHubEnvVarsProjects } from './mobile-work-hub-env-vars-section';
+import { MobileWorkHubMemorySection, toMobileWorkHubMemoryProjects } from './mobile-work-hub-memory-section';
+import {
+    isQaapMemoryPreferenceOn, normalizeQaapPersonalInstructions, QAAP_MEMORY_LEARN_PREF, QAAP_MEMORY_USE_PREF, QAAP_PERSONAL_INSTRUCTIONS_PREF,
+} from '@theia/qaap-shared-core/lib/common/qaap-project-memory-protocol';
 import { MobileWorkHubGitSection } from './mobile-work-hub-git-section';
 import { QaapDefaultBranchSyncClient } from './qaap-default-branch-sync-client';
 import { QaapGitPreferencesClient } from './qaap-git-preferences-client';
@@ -112,6 +116,7 @@ const CUSTOM_SETTINGS_SECTIONS = new Set([
     'mcp',
     'projects',
     'environment-variables',
+    'memory',
     'git-sync',
     'skills',
     'servers',
@@ -123,6 +128,9 @@ const PROJECTS_SECTION_ID = 'projects';
 
 /** Settings → Environment variables (own section component, not an embedded widget). */
 const ENV_VARS_SECTION_ID = 'environment-variables';
+
+/** Settings → Memory (own section component). */
+const MEMORY_SECTION_ID = 'memory';
 
 /** Settings → Git (the Sync group keeps the local default branch fast-forwarded; own section component). */
 const DEFAULT_BRANCH_SECTION_ID = 'git-sync';
@@ -181,6 +189,7 @@ const WORK_HUB_SETTINGS_SECTIONS: readonly WorkHubSettingsSection[] = [
         group: nls.localize('qaap/workHubSettings/groupAgents', 'Agents'),
     },
     { id: 'mcp', label: nls.localize('qaap/workHubSettings/mcp', 'MCP'), icon: createModelContextProtocolIcon, query: 'MCP' },
+    { id: MEMORY_SECTION_ID, label: nls.localize('qaap/workHubSettings/memory', 'Memory'), icon: 'note', query: '' },
     {
         id: ENV_VARS_SECTION_ID, label: nls.localize('qaap/workHubSettings/environmentVariables', 'Environment variables'),
         icon: 'symbol-variable', query: '',
@@ -296,6 +305,7 @@ export class MobileWorkHubPreferencesSheet {
     protected embeddedSettingsWidget: Widget | undefined;
     protected userMcpSection: MobileWorkHubUserMcpSection | undefined;
     protected envVarsSection: MobileWorkHubEnvVarsSection | undefined;
+    protected memorySection: MobileWorkHubMemorySection | undefined;
     protected defaultBranchSection: MobileWorkHubGitSection | undefined;
     protected projectsSection: MobileWorkHubProjectsSection | undefined;
     protected remoteServersSection: MobileWorkHubRemoteServersSection | undefined;
@@ -691,6 +701,8 @@ export class MobileWorkHubPreferencesSheet {
         this.userMcpSection = undefined;
         this.envVarsSection?.dispose();
         this.envVarsSection = undefined;
+        this.memorySection?.dispose();
+        this.memorySection = undefined;
         this.defaultBranchSection?.dispose();
         this.defaultBranchSection = undefined;
         this.billingSection?.dispose();
@@ -1163,6 +1175,9 @@ export class MobileWorkHubPreferencesSheet {
             case PROJECTS_SECTION_ID:
                 this.renderProjectsSection();
                 break;
+            case MEMORY_SECTION_ID:
+                this.renderMemorySection();
+                break;
             case ENV_VARS_SECTION_ID:
                 this.renderEnvVarsSection();
                 break;
@@ -1234,6 +1249,35 @@ export class MobileWorkHubPreferencesSheet {
         panel.append(this.envVarsSection.node);
         this.customContentHost.replaceChildren(panel);
         void this.envVarsSection.show();
+    }
+
+    protected renderMemorySection(): void {
+        const panel = this.createCustomPanel();
+        const preferences = this.preferenceService;
+        // User scope: the backend reads the person's own settings, never a project's.
+        const toggle = (preference: string, title: string, description: string): HTMLElement => this.createSettingsRow(title, description,
+            this.createToggle(isQaapMemoryPreferenceOn(preferences?.get(preference)), title, checked => {
+                void preferences?.set(preference, checked, PreferenceScope.User);
+            }));
+        const card = this.createSettingsCard();
+        card.append(
+            toggle(QAAP_MEMORY_USE_PREF,
+                nls.localize('qaap/memory/use', 'Use project notes'),
+                nls.localize('qaap/memory/useDescription', 'Agents start each task with what earlier tasks noted about the project.')),
+            toggle(QAAP_MEMORY_LEARN_PREF,
+                nls.localize('qaap/memory/learn', 'Let agents add notes'),
+                nls.localize('qaap/memory/learnDescription', 'When you decide something or correct an agent, it leaves a note for later tasks.')),
+        );
+        this.memorySection?.dispose();
+        this.memorySection = new MobileWorkHubMemorySection({
+            loadProjects: async () => toMobileWorkHubMemoryProjects(await this.loadProjects?.().catch(() => []) ?? [], this.currentProjectCwd?.()),
+            currentProjectCwd: this.currentProjectCwd,
+            personalInstructions: normalizeQaapPersonalInstructions(preferences?.get(QAAP_PERSONAL_INSTRUCTIONS_PREF)) ?? '',
+            savePersonalInstructions: async text => preferences?.set(QAAP_PERSONAL_INSTRUCTIONS_PREF, text, PreferenceScope.User),
+        });
+        panel.append(card, this.memorySection.node);
+        this.customContentHost.replaceChildren(panel);
+        void this.memorySection.show();
     }
 
     protected renderDefaultBranchSection(): void {

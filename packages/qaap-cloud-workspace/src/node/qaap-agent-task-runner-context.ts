@@ -264,6 +264,8 @@ export interface QaapAgentTaskRunnerContext {
     buildRecentlyChangedFiles(cwd: string): string | undefined;
     readGitStatusSnapshot(cwd: string, precomputedStatus?: string): string | undefined;
     readRepoMemory(cwd: string): string | undefined;
+    /** The owner's choices in Settings → Memory. */
+    ownerMemorySettings?(ownerLogin: string | undefined): { readonly use: boolean; readonly learn: boolean; readonly instructions?: string };
     /** `true` too when git cannot tell: the callers then leave the file alone. */
     isTrackedByGit(checkout: string, relativePath: string): boolean;
     readResearchLedger(cwd: string): string | undefined;

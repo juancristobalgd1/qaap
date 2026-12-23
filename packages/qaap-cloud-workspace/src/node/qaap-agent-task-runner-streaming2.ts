@@ -467,10 +467,12 @@ export function buildAgentCommandExtracted(ctx: QaapAgentTaskRunnerContext, prom
         // drops the web-only blocks. Without a plan every block is as before.
         const previewOnDemand = toolPlan && previewTransport === 'mcp' && !isQaapAgentToolCategoryHot(toolPlan, 'preview') ? toolPlan.access : undefined;
         const terminalOnDemand = toolPlan && terminalTransport === 'mcp' && !isQaapAgentToolCategoryHot(toolPlan, 'terminal') ? toolPlan.access : undefined;
+        const memory = ctx.ownerMemorySettings?.(ownerLogin);
         const workflowPrompt = appendAgentDefaultWorkflowToPrompt(
             runnerPrompt,
             id,
             {
+                ...(memory?.learn === false ? { learnProjectMemory: false } : {}),
                 gitAvailable,
                 userQuery,
                 ...(taskPullRequestFlow ? { taskPullRequestFlow: true } : {}),
@@ -514,7 +516,7 @@ export function buildAgentCommandExtracted(ctx: QaapAgentTaskRunnerContext, prom
                 repoMap: ctx.readRepoMap(resolvedCwd),
                 relevantFiles: ctx.readRelevantFiles(resolvedCwd, userQuery),
                 gitStatus: ctx.readGitStatusSnapshot(resolvedCwd, precomputedGitStatus),
-                repoMemory: ctx.readRepoMemory(resolvedCwd),
+                repoMemory: memory?.use === false ? undefined : ctx.readRepoMemory(resolvedCwd),
                 researchLedger: ctx.readResearchLedger(resolvedCwd),
                 isolatedWorktree: QaapTaskWorktreeContainment.shared.isIsolatedWorktree(resolvedCwd),
                 writeSandboxed: QaapDesktopTaskSandbox.shared.appliesTo(resolvedCwd),
@@ -522,7 +524,10 @@ export function buildAgentCommandExtracted(ctx: QaapAgentTaskRunnerContext, prom
             : undefined;
         const promptWithTaskContext = prependAgentTaskContextToPrompt(
             workflowPrompt,
-            conversationalTurn ? undefined : contextPreamble,
+            [
+                memory?.instructions ? `# The user's own instructions, for all their projects\n\n${memory.instructions}` : undefined,
+                conversationalTurn ? undefined : contextPreamble,
+            ].filter(Boolean).join('\n\n') || undefined,
             resolvedCwd && !conversationalTurn ? ctx.readProjectInfo(resolvedCwd) : undefined,
             repoContext,
         );

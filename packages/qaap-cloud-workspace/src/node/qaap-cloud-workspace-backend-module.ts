@@ -165,6 +165,7 @@ import { QaapSelfRepairOutbox } from './qaap-self-repair-outbox';
 import { QaapSelfRepairOutboxEndpoint } from './qaap-self-repair-outbox-endpoint';
 import { QaapSelfRepairReporter } from './qaap-self-repair-reporter';
 import { QaapSelfRepairDrainer } from './qaap-self-repair-drainer';
+import { QaapProjectMemoryEndpoint } from './qaap-project-memory-endpoint';
 import { QaapDefaultBranchSyncEndpoint } from './qaap-default-branch-sync-endpoint';
 import { QaapDefaultBranchSyncPreferenceStore } from './qaap-default-branch-sync-preference-store';
 import { QaapDefaultBranchSyncService } from './qaap-default-branch-sync-service';
@@ -680,6 +681,8 @@ export default new ContainerModule((bind, _unbind, isBound, rebind, _unbindAsync
     bind(BackendApplicationContribution).toService(QaapWorkHubRoutineScheduler);
     bind(QaapDefaultBranchSyncPreferenceStore).toSelf().inSingletonScope();
     bind(QaapDefaultBranchSyncService).toSelf().inSingletonScope();
+    bind(QaapProjectMemoryEndpoint).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapProjectMemoryEndpoint);
     bind(QaapDefaultBranchSyncEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapDefaultBranchSyncEndpoint);
     bind(QaapGitPreferencesStore).toSelf().inSingletonScope();

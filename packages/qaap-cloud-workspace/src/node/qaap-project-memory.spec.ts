@@ -8,7 +8,9 @@ import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { readProjectMemory, resolveMainCheckoutOfWorktree, saveWorktreeProjectMemory } from './qaap-project-memory';
+import {
+    readProjectMemory, readProjectMemoryDocument, resolveMainCheckoutOfWorktree, saveWorktreeProjectMemory, writeProjectMemoryDocument,
+} from './qaap-project-memory';
 
 describe('qaap-project-memory', () => {
 
@@ -78,6 +80,18 @@ describe('qaap-project-memory', () => {
         expect(text).to.match(/^\(Older notes omitted\.\)\n- note number \d+/).and.to.match(/- note number 49$/);
     });
 
+    it('edits the notes of the project, also from a worktree, and refuses to drop a newer note', () => {
+        const empty = readProjectMemoryDocument(worktree);
+        expect(empty.text).to.equal('');
+        const saved = writeProjectMemoryDocument(worktree, '- one\n', empty.revision)!;
+        expect([saved.text, fs.readFileSync(file(repo), 'utf8'), fs.existsSync(file(worktree))]).to.deep.equal(['- one', '- one\n', false]);
+        fs.appendFileSync(file(repo), '- added by an agent\n');
+        expect(writeProjectMemoryDocument(repo, '- edited', saved.revision)).to.equal(undefined);
+        expect(readProjectMemoryDocument(repo).text).to.include('added by an agent');
+        writeProjectMemoryDocument(repo, ' ', readProjectMemoryDocument(repo).revision);
+        expect(fs.existsSync(file(repo)), 'cleared').to.equal(false);
+    });
+
     it('does not follow links or a forged worktree pointer', function (): void {
         if (process.platform === 'win32') {
             this.skip();
@@ -95,6 +109,8 @@ describe('qaap-project-memory', () => {
         fs.mkdirSync(elsewhere);
         fs.symlinkSync(elsewhere, path.join(repo, '.qaap'));
         expect(saveWorktreeProjectMemory(worktree, untracked)).to.equal(0);
+        expect(fs.readdirSync(elsewhere)).to.deep.equal([]);
+        expect(() => writeProjectMemoryDocument(repo, '- x', readProjectMemoryDocument(repo).revision)).to.throw();
         expect(fs.readdirSync(elsewhere)).to.deep.equal([]);
         const forged = path.join(directory, 'forged');
         fs.mkdirSync(forged);

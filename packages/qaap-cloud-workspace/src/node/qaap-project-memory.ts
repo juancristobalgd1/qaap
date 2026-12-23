@@ -5,11 +5,13 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
+import { createHash } from 'crypto';
+import {
+    QAAP_PROJECT_MEMORY_EDIT_MAX_CHARS, QAAP_PROJECT_MEMORY_MAX_CHARS, type QaapProjectMemoryDocument,
+} from '@theia/qaap-shared-core/lib/common/qaap-project-memory-protocol';
 
 /** Notes agents leave for later tasks of the same project. */
 export const QAAP_PROJECT_MEMORY_RELATIVE_PATH = path.join('.qaap', 'memory.md');
-/** What of it rides on every prompt (about 1000 tokens). */
-export const QAAP_PROJECT_MEMORY_MAX_CHARS = 4000;
 const MAX_FILE_BYTES = 256 * 1024;
 /** One task writes a few notes; more than this is not a note. */
 const MAX_SAVED_CHARS = 8 * 1024;
@@ -137,4 +139,36 @@ export function saveWorktreeProjectMemory(cwd: string, isTracked: (checkout: str
         console.warn('[qaap-project-memory] could not save the notes of a task:', error instanceof Error ? error.message : String(error));
         return 0;
     }
+}
+
+const revisionOf = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 16);
+
+/** The notes as the editor in Settings shows them: those of the project's own checkout, whole. */
+export function readProjectMemoryDocument(cwd: string): QaapProjectMemoryDocument {
+    const text = readNotesFile(resolveMainCheckoutOfWorktree(cwd) ?? cwd) ?? '';
+    return { text, revision: revisionOf(text) };
+}
+
+/** Replaces the notes; `undefined` when they changed since `revision`. Throws when they cannot be written. */
+export function writeProjectMemoryDocument(cwd: string, text: string, revision: string): QaapProjectMemoryDocument | undefined {
+    const checkout = resolveMainCheckoutOfWorktree(cwd) ?? cwd;
+    const file = path.join(checkout, QAAP_PROJECT_MEMORY_RELATIVE_PATH);
+    if (readProjectMemoryDocument(checkout).revision !== revision) {
+        return undefined;
+    }
+    const next = text.trim();
+    if (next.length > QAAP_PROJECT_MEMORY_EDIT_MAX_CHARS) {
+        throw new Error('The notes are too long.');
+    }
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const existing = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (!fs.lstatSync(path.dirname(file)).isDirectory() || (existing && (!existing.isFile() || existing.size > MAX_FILE_BYTES))) {
+        throw new Error('The notes file of this project is not a regular file.');
+    }
+    if (next) {
+        fs.writeFileSync(file, `${next}\n`);
+    } else if (existing) {
+        fs.unlinkSync(file);
+    }
+    return { text: next, revision: revisionOf(next) };
 }
