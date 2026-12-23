@@ -88,7 +88,7 @@ describe('QaapAgentLimitResumeService', () => {
     it('never schedules a helper, a switched-off owner, another failure or a fourth time in a row', () => {
         for (const h of [
             create({ delegation: {} as never }), create({}, { allowed: false }), create({}, { error: 'Connection refused' }),
-            create({ limitResume: { at: NOW - HOUR, messageId: 'u0', attempt: 3, firedAt: NOW - HOUR } }),
+            create({ limitResume: { at: NOW - HOUR, messageId: 'u1', attempt: 3, firedAt: NOW - HOUR } }),
         ]) {
             const before = h.conv().limitResume;
             h.fail();
@@ -96,6 +96,27 @@ describe('QaapAgentLimitResumeService', () => {
         }
         const other = create({}, { error: 'Connection refused' });
         expect(() => other.service.setByPerson('c1', true, NOW)).to.throw();
+    });
+
+    it('counts only continuations in a row: a message of the person starts again', async () => {
+        const h = create({ limitResume: { at: NOW - HOUR, messageId: 'an earlier message', attempt: 3, firedAt: NOW - HOUR } });
+        h.fail();
+        expect(h.conv().limitResume).to.include({ attempt: 1, messageId: 'u1' });
+        await h.service.tick(NOW + 4 * HOUR);
+        h.fail();
+        expect(h.conv().limitResume?.attempt).to.equal(2);
+    });
+
+    it('ends an automatic wait when the owner switches it off meanwhile, not one they asked for', async () => {
+        const options: { allowed?: boolean } = {};
+        const automatic = create({}, options);
+        automatic.fail();
+        const asked = create({}, options);
+        asked.service.setByPerson('c1', true, NOW);
+        options.allowed = false;
+        await automatic.service.tick(NOW + 4 * HOUR);
+        await asked.service.tick(NOW + 4 * HOUR);
+        expect([automatic.runs, automatic.conv().limitResume, asked.runs]).to.deep.equal([[], undefined, ['retry c1']]);
     });
 
     it('leaves what is due for after a deploy', async () => {

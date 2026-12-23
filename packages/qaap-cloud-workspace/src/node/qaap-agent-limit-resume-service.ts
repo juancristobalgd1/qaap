@@ -19,7 +19,6 @@ const TICK_MS = 60_000;
 const GRACE_MS = 60_000;
 /** Automatic continuations in a row without the person: enough for a night of five-hour windows. */
 const MAX_AUTO_ATTEMPTS = 3;
-const ATTEMPT_CHAIN_MS = 24 * 60 * 60 * 1000;
 /** Model-facing, so not localized. */
 const CONTINUE_PROMPT = 'Continue where you left off. A usage limit ended your previous turn; the changes you already made are still in the project.';
 
@@ -70,7 +69,7 @@ export class QaapAgentLimitResumeService implements BackendApplicationContributi
         if (!next) {
             throw new Error('This task is not waiting for a usage limit.');
         }
-        return this.store.setLimitResume(conversationId, { ...next, attempt: 1 });
+        return this.store.setLimitResume(conversationId, { ...next, attempt: 1, byPerson: true });
     }
 
     /** When this process next has something to continue, for whoever decides to put it to sleep. */
@@ -113,7 +112,8 @@ export class QaapAgentLimitResumeService implements BackendApplicationContributi
             return;
         }
         const previous = conv.limitResume;
-        const attempt = previous?.firedAt !== undefined && now - previous.firedAt < ATTEMPT_CHAIN_MS ? previous.attempt + 1 : 1;
+        // In a row: the turn that failed now is the one continued last time. A message of the person starts the count again.
+        const attempt = previous?.firedAt !== undefined && previous.messageId === next.messageId ? previous.attempt + 1 : 1;
         if (attempt <= MAX_AUTO_ATTEMPTS) {
             this.store.setLimitResume(conversationId, { ...next, attempt });
         }
@@ -122,8 +122,8 @@ export class QaapAgentLimitResumeService implements BackendApplicationContributi
     protected async resume(conversationId: string, now: number): Promise<void> {
         const conv = this.store.get(conversationId);
         const resume = conv && activeQaapLimitResume(conv);
-        if (!conv || !resume) {
-            // The person went on with something else: the wait is over.
+        if (!conv || !resume || (!resume.byPerson && !this.ownerAllows(conv.ownerLogin))) {
+            // The person went on with something else, or switched the automatic waits off meanwhile: the wait is over.
             this.store.setLimitResume(conversationId, undefined);
             return;
         }
@@ -136,6 +136,10 @@ export class QaapAgentLimitResumeService implements BackendApplicationContributi
                     { ignoreMentionRouting: true });
             } else {
                 await this.store.retry(conversationId);
+            }
+            const continued = [...this.store.get(conversationId)?.messages ?? []].reverse().find(message => message.role === 'user');
+            if (continued) {
+                this.store.setLimitResume(conversationId, { ...resume, firedAt: now, messageId: continued.id });
             }
             console.info(`[qaap-limit-resume] continued conversation ${conversationId} after its usage limit reset`);
         } catch (error) {

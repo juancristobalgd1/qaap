@@ -22,10 +22,15 @@ export const QAAP_LIMIT_RESUME_AUTO_MAX_MS = 24 * 60 * 60 * 1000;
 /** A failed turn that will run again when the agent's usage limit resets. */
 export interface QaapLimitResume {
     readonly at: number;
-    /** The user message of the turn that failed. Another message from the person replaces the wait. */
+    /**
+     * The user message of the turn that failed; another message from the person replaces the wait. Once {@link firedAt} is set, the
+     * message of the turn that continued it.
+     */
     readonly messageId: string;
     /** How many times in a row this task was continued after a limit. */
     readonly attempt: number;
+    /** Asked for in the conversation, so the Settings switch for automatic waits does not end it. */
+    readonly byPerson?: boolean;
     /** Set once it ran. */
     readonly firedAt?: number;
 }
