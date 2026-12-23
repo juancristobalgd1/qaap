@@ -14,7 +14,8 @@ export const QAAP_FEEDBACK_KINDS = ['problem', 'idea', 'other'] as const;
 export type QaapFeedbackKind = typeof QAAP_FEEDBACK_KINDS[number];
 
 /** Where the text came from: the browser, or the desktop app (forwarded to the cloud). */
-export type QaapFeedbackSource = 'web' | 'desktop';
+/** `server`: a notice from the server itself (its disk is filling up), not a message from a person. */
+export type QaapFeedbackSource = 'web' | 'desktop' | 'server';
 
 export const QAAP_FEEDBACK_MAX_TEXT_LENGTH = 4000;
 export const QAAP_FEEDBACK_MAX_CONTEXT_LENGTH = 300;

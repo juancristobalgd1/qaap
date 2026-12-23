@@ -14,6 +14,7 @@ import type * as Dockerode from 'dockerode';
 import { QAAP_TENANT_RUNTIME_API_PATH } from '../common/qaap-cloud-api-types';
 import { resolveQaapDockerLogConfig } from './qaap-docker-control-plane';
 import { isInQaapDockerNamespace, qaapDockerName, qaapDockerNamespaceLabels } from './qaap-docker-namespace';
+import { QAAP_AGENT_TOOLCHAIN_LABEL, QaapToolchainVolumeCleaner } from './qaap-toolchain-volume-cleaner';
 import { QaapDockerOrchestrator, type QaapTaskSandboxPlacement, type QaapTenantBackendTarget } from './qaap-docker-orchestrator';
 import { QAAP_RUNSC_SANDBOX_PIDS_FACTOR } from './qaap-tenant-runtime';
 import { QaapTenantRuntimeMetrics, type QaapTaskSandboxStartSource } from './qaap-tenant-runtime-metrics';
@@ -45,6 +46,7 @@ const READY_TIMEOUT_MS = 30_000;
 const LINK_SYNC_MS = 2_000;
 const LINK_BACKOFF_MAX_MS = 60_000;
 const ORPHAN_GRACE_MS = 60_000;
+const TOOLCHAIN_CLEAN_MS = 24 * 60 * 60 * 1000;
 const SWEEP_MS = 60_000;
 const PULL_WINDOW_MS = 24 * 60 * 60_000;
 const DEFAULT_ARCHIVE_TTL_MS = 24 * 60 * 60_000;
@@ -116,6 +118,10 @@ export class QaapTaskSandboxBroker implements BackendApplicationContribution {
 
     protected readonly links = new Map<string, BrokerLink>();
     protected readonly toolchains = new Map<string, Promise<string>>();
+    /** Toolchain volumes this backend filled or is filling: never cleaned up while it runs. */
+    protected readonly toolchainVolumes = new Set<string>();
+    protected readonly toolchainCleaner = new QaapToolchainVolumeCleaner(volume => this.toolchainVolumes.has(volume));
+    protected toolchainCleanTimer: ReturnType<typeof setInterval> | undefined;
     protected readonly backgroundPulls = new Map<string, Promise<void>>();
     /** Tenants that got sandboxes here, with the time their backend was last seen routed. */
     protected readonly tenantsWithSandboxes = new Map<string, number>();
@@ -146,6 +152,9 @@ export class QaapTaskSandboxBroker implements BackendApplicationContribution {
             return;
         }
         this.toolchainPrewarm = this.prewarmToolchains();
+        void this.toolchainPrewarm.then(() => this.cleanToolchains());
+        this.toolchainCleanTimer = setInterval(() => void this.cleanToolchains(), TOOLCHAIN_CLEAN_MS);
+        this.toolchainCleanTimer.unref?.();
         this.syncTimer = setInterval(() => this.syncLinks(), LINK_SYNC_MS);
         this.syncTimer.unref?.();
         const sweep = (): void => {
@@ -157,6 +166,9 @@ export class QaapTaskSandboxBroker implements BackendApplicationContribution {
     }
 
     onStop(): void {
+        if (this.toolchainCleanTimer) {
+            clearInterval(this.toolchainCleanTimer);
+        }
         if (this.syncTimer) {
             clearInterval(this.syncTimer);
         }
@@ -879,6 +891,21 @@ export class QaapTaskSandboxBroker implements BackendApplicationContribution {
         }));
     }
 
+    /** Removes the toolchain volumes of earlier images on every node. A failure only leaves them for the next run. */
+    protected async cleanToolchains(): Promise<void> {
+        const targets = await this.orchestrator?.taskSandboxToolchainPlacements().catch(() => []) ?? [];
+        for (const target of targets) {
+            try {
+                const { removed, kept } = await this.toolchainCleaner.clean(target.docker);
+                if (removed > 0) {
+                    console.info(`[qaap-task-sandbox] removed ${removed} old agent toolchain volume(s) on node ${target.nodeId}, kept ${kept}`);
+                }
+            } catch (error) {
+                console.warn(`[qaap-task-sandbox] cleaning toolchain volumes on node ${target.nodeId} failed: ${(error as Error).message}`);
+            }
+        }
+    }
+
     protected async populateToolchain(placement: Pick<QaapTaskSandboxPlacement, 'docker' | 'image'>, server: string): Promise<string> {
         const started = Date.now();
         try {
@@ -896,9 +923,10 @@ export class QaapTaskSandboxBroker implements BackendApplicationContribution {
         const imageId = (await docker.getImage(placement.image).inspect()).Id;
         const hash = crypto.createHash('sha256').update(`${imageId}\u0000${server}`).digest('hex').slice(0, 12);
         const volume = qaapDockerName(`qaap-agent-toolchain-${hash}`);
+        this.toolchainVolumes.add(volume);
         await docker.createVolume({
             Name: volume,
-            Labels: { 'com.qaap.managed': 'true', ...qaapDockerNamespaceLabels(), 'com.qaap.agent-toolchain': 'true' },
+            Labels: { 'com.qaap.managed': 'true', ...qaapDockerNamespaceLabels(), [QAAP_AGENT_TOOLCHAIN_LABEL]: 'true' },
         });
         // Idempotent and crash-safe: a finished toolchain is renamed into place, never half-written.
         const script = `set -e; [ -x /out/${TOOLCHAIN_VERSION}/bin/node ] && [ -f /out/${TOOLCHAIN_VERSION}/lib/${EXEC_SERVER_FILE} ] && exit 0; `

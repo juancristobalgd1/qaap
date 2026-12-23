@@ -450,7 +450,7 @@ export class QaapFeedbackDialog {
         kind.textContent = kindLabel(entry.kind);
         const login = document.createElement('span');
         login.className = 'theia-qaap-feedback-item-login';
-        login.textContent = `@${entry.login}`;
+        login.textContent = entry.source === 'server' ? nls.localize('theia/qaap/feedback/fromServer', 'Server notice') : `@${entry.login}`;
         const date = document.createElement('time');
         date.dateTime = new Date(entry.createdAt).toISOString();
         date.textContent = new Date(entry.createdAt).toLocaleString();
