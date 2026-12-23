@@ -34,6 +34,7 @@ import {
     resolveAgentTaskChangedFilesLimit,
     type QaapWorktreeChange,
 } from '../common/qaap-verification-scope';
+import { verificationScriptName, type QaapNarrowedVerificationScript } from '../common/qaap-verification-narrowing';
 import {
     buildAgentReviewPrompt,
     groundAgentReviewVerdict,
@@ -842,14 +843,16 @@ export async function runOneShotCommand(
 
 export const QAAP_AGENT_VERIFY_MAX_ATTEMPTS = 2;
 export const QAAP_AGENT_VERIFY_WALL_CLOCK_MS = 5 * 60 * 1000;
-const VERIFY_NPM_RUN_PREFIX = 'npm run ';
 
 export interface VerifySuccessfulAgentTaskDeps {
     buildChildEnv(task: QaapAgentTask): NodeJS.ProcessEnv;
     hasEditedFilesForVerification(task: QaapAgentTask, env: NodeJS.ProcessEnv): Promise<boolean>;
     resolveVerificationScriptsForCwd(cwd: string): Promise<readonly string[]>;
     isTaskStillRunning(taskId: string): boolean;
-    runVerificationScripts(task: QaapAgentTask, env: NodeJS.ProcessEnv, scripts: readonly string[], startedAt: number): Promise<{ command: string; result: QaapGenericCommandResult } | undefined>;
+    runVerificationScripts(task: QaapAgentTask, env: NodeJS.ProcessEnv, scripts: readonly string[], startedAt: number,
+        narrowed?: ReadonlyMap<string, QaapNarrowedVerificationScript>): Promise<{ command: string; result: QaapGenericCommandResult } | undefined>;
+    /** Variants of the scripts that cover only what the task changed, for scripts too slow to run whole. */
+    narrowVerificationScripts?(task: QaapAgentTask, scripts: readonly string[], changedPaths: readonly string[]): ReadonlyMap<string, QaapNarrowedVerificationScript>;
     /**
      * Fingerprint of the task's worktree state (HEAD, tracked diff, untracked files); `undefined`
      * when it cannot be read, which disables the reuse of earlier passes.
@@ -863,7 +866,7 @@ export interface VerifySuccessfulAgentTaskDeps {
      * Runs `npm run <script>` on the task's pre-turn commit (`worktreeBaselineHead`) in a throwaway checkout and
      * returns its result, or `undefined` when it could not run (no git, checkout error, timeout).
      */
-    runVerificationScriptOnBaseline?(task: QaapAgentTask, env: NodeJS.ProcessEnv, script: string, timeoutMs: number): Promise<QaapGenericCommandResult | undefined>;
+    runVerificationScriptOnBaseline?(task: QaapAgentTask, env: NodeJS.ProcessEnv, script: string, timeoutMs: number, packages?: string): Promise<QaapGenericCommandResult | undefined>;
     /** A failing script fails the same way on the pre-turn commit: reported, never handed to a fix turn. */
     onPreexistingVerification?(task: QaapAgentTask, command: string): void;
     /** Dirty paths in the task's checkout; `undefined` when git cannot report them (scope rules then stay off). */
@@ -990,6 +993,10 @@ export async function verifySuccessfulAgentTask(
     if (!hasSensitiveChanges && scopePaths && isDocsOnlyVerificationScope(scopePaths)) {
         return undefined;
     }
+    // A changed secret can break anything, so it keeps the whole run.
+    const narrowed = scopePaths && !hasSensitiveChanges ? deps.narrowVerificationScripts?.(
+        task, scripts, [...scopePaths, ...(taskChanges ?? []).flatMap(change => change.source ?? [])],
+    ) : undefined;
     let attempts = 0;
     let lastCommand = '';
     let lastFailure: QaapGenericCommandResult | undefined;
@@ -1013,18 +1020,17 @@ export async function verifySuccessfulAgentTask(
             && (fingerprint === undefined || passedOnFingerprint.get(script) !== fingerprint));
         // CI=1: test runners (jest, react-scripts, vitest) otherwise may start in watch mode and only stop at the wall clock.
         const verifyEnv: NodeJS.ProcessEnv = { ...env, CI: env.CI || '1' };
-        let failed = await deps.runVerificationScripts(task, verifyEnv, pendingScripts, startedAt);
+        let failed = await deps.runVerificationScripts(task, verifyEnv, pendingScripts, startedAt, narrowed);
         // A red test suite gets one identical rerun before it is blamed on the task: a timing-bound
         // test sitting at its timeout fails one run in two, and handing that to a fix turn made the
         // agent burn its attempts (or "fix" it by pinning dependencies) on code it never touched.
-        const failedTestScript = failed && !failed.result.timedOut && failed.command.startsWith(VERIFY_NPM_RUN_PREFIX)
-            && isRerunnableVerificationScript(failed.command)
-            ? failed.command.slice(VERIFY_NPM_RUN_PREFIX.length)
+        const failedTestScript = failed && !failed.result.timedOut && isRerunnableVerificationScript(failed.command)
+            ? verificationScriptName(failed.command)
             : undefined;
         const flakyIndex = failedTestScript ? pendingScripts.indexOf(failedTestScript) : -1;
         if (failed && failedTestScript && flakyIndex >= 0 && !rerunScripts.has(failedTestScript)) {
             rerunScripts.add(failedTestScript);
-            const rerun = await deps.runVerificationScripts(task, verifyEnv, [failedTestScript], startedAt);
+            const rerun = await deps.runVerificationScripts(task, verifyEnv, [failedTestScript], startedAt, narrowed);
             if (!rerun) {
                 deps.onFlakyVerification?.(task, failed.command);
                 if (flakyIndex === pendingScripts.length - 1) {
@@ -1043,9 +1049,7 @@ export async function verifySuccessfulAgentTask(
         }
         if (fingerprint !== undefined) {
             // Scripts run in order and stop at the first failure: everything before it passed.
-            const failedScript = failed?.command.startsWith(VERIFY_NPM_RUN_PREFIX)
-                ? failed.command.slice(VERIFY_NPM_RUN_PREFIX.length)
-                : undefined;
+            const failedScript = failed && verificationScriptName(failed.command);
             const failedIndex = failed === undefined ? pendingScripts.length : pendingScripts.indexOf(failedScript ?? '');
             for (const script of pendingScripts.slice(0, Math.max(0, failedIndex))) {
                 passedOnFingerprint.set(script, fingerprint);
@@ -1061,21 +1065,24 @@ export async function verifySuccessfulAgentTask(
                     summary: deps.summarizeVerificationFailure(preexisting.command, preexisting.result),
                 };
             }
-            return { status: 'passed', command: lastCommand || `npm run ${scripts[scripts.length - 1]}`, attempts };
+            const lastScript = scripts[scripts.length - 1];
+            const lastVariant = narrowed?.get(lastScript);
+            return { status: 'passed', command: lastCommand || `npm run ${lastScript}${lastVariant?.used ? lastVariant.suffix : ''}`, attempts };
         }
         lastCommand = failed.command;
         lastFailure = failed.result;
         // Before any fix turn, ask the pre-turn commit: a script that fails there too was red before this task
         // (a slow or broken test the turn never touched), so it is reported and never handed to the agent.
-        const failedScriptName = failed.command.startsWith(VERIFY_NPM_RUN_PREFIX)
-            ? failed.command.slice(VERIFY_NPM_RUN_PREFIX.length)
-            : undefined;
-        if (baselineCheckAllowed && deps.runVerificationScriptOnBaseline && failedScriptName
+        const failedScriptName = verificationScriptName(failed.command);
+        // The tests related to the changed files are none on the pre-turn commit, and the whole script is too slow there too.
+        const variant = failedScriptName ? narrowed?.get(failedScriptName) : undefined;
+        const comparable = !variant?.used || variant.packages !== undefined;
+        if (baselineCheckAllowed && comparable && deps.runVerificationScriptOnBaseline && failedScriptName
             && !failed.result.timedOut && !baselineChecked.has(failedScriptName)) {
             baselineChecked.add(failedScriptName);
             const remaining = QAAP_AGENT_VERIFY_WALL_CLOCK_MS - (Date.now() - startedAt);
             const baseline = remaining > 0
-                ? await deps.runVerificationScriptOnBaseline(task, verifyEnv, failedScriptName, remaining)
+                ? await deps.runVerificationScriptOnBaseline(task, verifyEnv, failedScriptName, remaining, variant?.used ? variant.suffix : undefined)
                 : undefined;
             if (baseline && classifyBaselineVerificationFailure(failed.result, baseline) === 'same') {
                 preexistingScripts.set(failedScriptName, failed);

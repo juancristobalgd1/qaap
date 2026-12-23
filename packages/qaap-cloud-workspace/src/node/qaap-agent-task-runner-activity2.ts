@@ -16,6 +16,8 @@ import { detectEmptyAgentTurn, type QaapEmptyAgentTurnResult } from '../common/q
 import { resolveTaskAgentModel } from '../common/qaap-agent-task';
 import { QAAP_AGENT_DEFAULT_WORKFLOW_MARKER } from '../common/qaap-agent-default-workflow';
 import type { QaapWorktreeChange } from '../common/qaap-verification-scope';
+import { isUnusableNarrowedRun, type QaapNarrowedVerificationScript } from '../common/qaap-verification-narrowing';
+import { QAAP_VERIFY_SLOW_SCRIPT_MS, QaapSlowVerificationScripts, resolveNarrowedVerificationScripts } from './qaap-agent-task-verification-narrowing';
 import { hashSensitiveFiles, restoreSensitiveFiles } from './qaap-sensitive-files';
 import { formatQaapProjectClosingRulesBlock } from './qaap-agent-verification';
 import { readProjectVerifyConfigSyncForCwd } from './qaap-agent-task-runner-utils2';
@@ -189,7 +191,8 @@ export async function verifySuccessfulAgentTaskExtracted(ctx: QaapAgentTaskRunne
             hasEditedFilesForVerification: (t, e) => ctx.hasEditedFilesForVerification(t, e),
             resolveVerificationScriptsForCwd: cwd => ctx.resolveVerificationScriptsForCwd(cwd),
             isTaskStillRunning: id => ctx.isTaskStillRunning(id),
-            runVerificationScripts: (t, e, s, sa) => ctx.runVerificationScripts(t, e, s, sa),
+            runVerificationScripts: (t, e, s, sa, n) => ctx.runVerificationScripts(t, e, s, sa, n),
+            narrowVerificationScripts: (t, scripts, changedPaths) => resolveNarrowedVerificationScripts(t, scripts, changedPaths),
             fingerprintWorktree: t => ctx.captureWorktreeFingerprint(t.cwd),
             runAgentVerificationFixTurn: (t, e, c, r, a, sa, sp) => ctx.runAgentVerificationFixTurn(t, e, c, r, a, sa, sp),
             summarizeVerificationFailure: (c, r) => ctx.summarizeVerificationFailure(c, r),
@@ -197,7 +200,7 @@ export async function verifySuccessfulAgentTaskExtracted(ctx: QaapAgentTaskRunne
                 t.id,
                 `\n[qaap] ${command} failed, then passed on an identical rerun: treated as a flaky test, not as a failure of this task.\n`,
             ),
-            runVerificationScriptOnBaseline: (t, e, script, timeoutMs) => runVerificationScriptOnBaselineExtracted(ctx, t, e, script, timeoutMs),
+            runVerificationScriptOnBaseline: (t, e, script, timeoutMs, packages) => runVerificationScriptOnBaselineExtracted(ctx, t, e, script, timeoutMs, packages),
             onPreexistingVerification: (t, command) => ctx.appendAndFireOutput(
                 t.id,
                 `\n[qaap] ${command} fails the same way before this task: reported as pre-existing, not handed to the agent.\n`,
@@ -319,28 +322,67 @@ export function restoreBaselineSensitiveFilesExtracted(ctx: QaapAgentTaskRunnerC
         return restored;
 }
 
+const slowVerificationScripts = new QaapSlowVerificationScripts();
+
+/**
+ * Runs the scripts in order and stops at the first failure. A script in `narrowed` has a variant that covers only what the
+ * task touched: the whole script still runs while it is quick, and the variant takes over once a run proves too slow to
+ * finish within the verification's time limit (in this run, or in an earlier one of the same repository).
+ */
 export async function runVerificationScriptsExtracted(ctx: QaapAgentTaskRunnerContext, task: QaapAgentTask,
         env: NodeJS.ProcessEnv,
         scripts: readonly string[],
-        startedAt: number,): Promise<{ command: string; result: QaapGenericCommandResult } | undefined> {
+        startedAt: number,
+        narrowed: ReadonlyMap<string, QaapNarrowedVerificationScript> = new Map(),
+        slowScripts: QaapSlowVerificationScripts = slowVerificationScripts,): Promise<{ command: string; result: QaapGenericCommandResult } | undefined> {
         for (const script of scripts) {
-            if (!ctx.isTaskStillRunning(task.id)) {
-                return undefined;
-            }
-            const remaining = QAAP_AGENT_VERIFY_WALL_CLOCK_MS - (Date.now() - startedAt);
-            if (remaining <= 0) {
-                return {
-                    command: `npm run ${script}`,
-                    result: { exitCode: 1, stdout: '', stderr: 'Verification timed out.', timedOut: true },
-                };
-            }
             const command = `npm run ${script}`;
-            const result = await ctx.runGenericCommand(command, task.cwd, env, task.id, remaining, {
-                header: `\n[qaap] Verifying: ${command}\n`,
-                tailOutput: true,
-            });
-            if (result.exitCode !== 0 || result.timedOut) {
-                return { command, result };
+            const variant = narrowed.get(script);
+            let whole: QaapGenericCommandResult | undefined;
+            let failure: { command: string; result: QaapGenericCommandResult } | undefined;
+            for (const candidate of variant && slowScripts.isSlow(task.cwd, script) ? [variant] : [undefined, ...(variant ? [variant] : [])]) {
+                if (!ctx.isTaskStillRunning(task.id)) {
+                    return undefined;
+                }
+                const remaining = QAAP_AGENT_VERIFY_WALL_CLOCK_MS - (Date.now() - startedAt);
+                if (remaining <= 0) {
+                    return failure ?? {
+                        command,
+                        result: { exitCode: 1, stdout: '', stderr: 'Verification timed out.', timedOut: true },
+                    };
+                }
+                const run = `${command}${candidate?.suffix ?? ''}`;
+                const scope = candidate && (candidate.packages
+                    ? ` (whole run too slow: only the ${candidate.packages.length} affected package(s))`
+                    : ' (whole run too slow: only tests related to the changed files)');
+                const runStartedAt = Date.now();
+                if (candidate) {
+                    candidate.used = true;
+                }
+                const result = await ctx.runGenericCommand(run, task.cwd, env, task.id, !candidate && variant ? Math.min(remaining, QAAP_VERIFY_SLOW_SCRIPT_MS) : remaining, {
+                    header: `\n[qaap] Verifying: ${run}${scope ?? ''}\n`,
+                    tailOutput: true,
+                });
+                if (!candidate) {
+                    whole = result;
+                    if (variant) {
+                        slowScripts.record(task.cwd, script, result.timedOut ? QAAP_VERIFY_SLOW_SCRIPT_MS : Date.now() - runStartedAt);
+                    }
+                }
+                failure = result.exitCode !== 0 || result.timedOut ? { command: run, result } : undefined;
+                if (candidate && failure && !result.timedOut && isUnusableNarrowedRun(`${result.stdout}\n${result.stderr}`)) {
+                    // It could not even start (an option or a package this repository does not know): no verdict about the task.
+                    failure = {
+                        command,
+                        result: whole ?? { exitCode: 1, stdout: '', stderr: `Verification of ${command} is too slow to finish, and ${run} could not run.`, timedOut: true },
+                    };
+                }
+                if (candidate || !result.timedOut) {
+                    break;
+                }
+            }
+            if (failure) {
+                return failure;
             }
         }
         return undefined;
@@ -361,7 +403,8 @@ function shellQuote(value: string): string {
 export async function runVerificationScriptOnBaselineExtracted(ctx: QaapAgentTaskRunnerContext, task: QaapAgentTask,
         env: NodeJS.ProcessEnv,
         script: string,
-        timeoutMs: number,): Promise<QaapGenericCommandResult | undefined> {
+        timeoutMs: number,
+        packages = '',): Promise<QaapGenericCommandResult | undefined> {
         const base = task.worktreeBaselineHead;
         if (!base || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(base) || !/^[\w:.-]+$/.test(script)) {
             return undefined;
@@ -387,8 +430,8 @@ export async function runVerificationScriptOnBaselineExtracted(ctx: QaapAgentTas
                     task.cwd, env, task.id, setupTimeout,
                 );
             }
-            const result = await ctx.runGenericCommand(`npm run ${script}`, checkout, env, task.id, timeoutMs, {
-                header: `\n[qaap] Checking whether this failure was already there before the task: npm run ${script} on ${base.slice(0, 8)}\n`,
+            const result = await ctx.runGenericCommand(`npm run ${script}${packages}`, checkout, env, task.id, timeoutMs, {
+                header: `\n[qaap] Checking whether this failure was already there before the task: npm run ${script}${packages} on ${base.slice(0, 8)}\n`,
                 tailOutput: true,
             });
             return result.timedOut ? undefined : result;

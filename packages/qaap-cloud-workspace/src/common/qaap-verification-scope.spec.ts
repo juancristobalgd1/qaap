@@ -20,7 +20,7 @@ describe('qaap-verification-scope', () => {
         expect(changes).to.deep.equal([
             { path: 'src/a.ts', untracked: false },
             { path: 'notes/new.md', untracked: true },
-            { path: 'src/b.ts', untracked: false },
+            { path: 'src/b.ts', untracked: false, source: 'src/old-b.ts' },
         ]);
     });
 
