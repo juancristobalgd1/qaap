@@ -33,6 +33,12 @@ describe('QaapDirtyWorkspaceDialog', () => {
         expect(dialog.value).to.equal('startClean');
     });
 
+    it('describes editor-only changes without reporting zero changed files', () => {
+        const dialog = new QaapDirtyWorkspaceDialog([], 0);
+        const content = (dialog as unknown as { contentNode: HTMLElement }).contentNode;
+        expect(content.textContent).to.contain('unsaved changes');
+    });
+
     it('lists the changed files it was given', () => {
         const dialog = new QaapDirtyWorkspaceDialog(['README.md', 'hello.txt'], 2);
         const content = (dialog as unknown as { contentNode: HTMLElement }).contentNode;
@@ -97,6 +103,18 @@ describe('QaapDirtyWorkspaceDialog', () => {
                 expect(pending).to.deep.equal([]);
                 expect(isTurnUserDecisionPending()).to.equal(false);
             });
+        });
+
+        it('asks every time for branch safety and never reuses or overwrites a remembered dirty choice', async () => {
+            const cwd = '/repo/branch';
+            const branchError = new QaapDirtyWorkspaceError('branch', [], 0, true);
+            await retryAfterDirtyWorkspace(error, async () => 'ok', async () => 'continueHere', cwd);
+            const seen: unknown[] = [];
+            for (const choice of ['startClean', 'continueHere'] as const) {
+                await retryAfterDirtyWorkspace(branchError, async options => { seen.push(options); return 'ok'; }, async () => choice, cwd);
+            }
+            expect(seen).to.deep.equal([{ isolation: 'worktree', autoBranch: 'isolated' }, { isolation: 'none', acceptDirty: true }]);
+            expect(readRememberedDirtyWorkspaceChoice(cwd)).to.equal('continueHere');
         });
 
         it('retries in a worktree on Start clean', async () => {

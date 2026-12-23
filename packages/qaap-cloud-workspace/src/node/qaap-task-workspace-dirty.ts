@@ -72,7 +72,13 @@ export async function readDirtyWorkspace(cwd: string, gitRead: QaapGitRead): Pro
     if (result.status !== 0) {
         return { kind: 'unknown', reason: result.stderr.trim() || `git status exited with ${String(result.status)}` };
     }
-    const entries = result.stdout.split('\0');
+    const changes = parseWorkspaceChanges(result.stdout);
+    return changes.total === 0 || await headHasNoFiles(cwd, gitRead) ? { kind: 'clean' } : { kind: 'dirty', ...changes };
+}
+
+/** Node's enableCompileCache() writes under TMPDIR, which can be inside a project. */
+export function parseWorkspaceChanges(status: string, includeEditorConfig = false): QaapDirtyWorkspace {
+    const entries = status.split('\0');
     const files: string[] = [];
     let total = 0;
     for (let index = 0; index < entries.length; index++) {
@@ -85,7 +91,8 @@ export async function readDirtyWorkspace(cwd: string, gitRead: QaapGitRead): Pro
         if (entry[0] === 'R' || entry[0] === 'C' || entry[1] === 'R' || entry[1] === 'C') {
             index++;
         }
-        if (QAAP_MANAGED_PATH.test(filePath)) {
+        if ((QAAP_MANAGED_PATH.test(filePath) && !(includeEditorConfig && filePath.startsWith('.theia/')))
+            || (entry.startsWith('?? ') && /(?:^|\/)node-compile-cache\/v\d+\.\d+\.\d+-[^/]+\/[a-f0-9]{8}$/i.test(filePath))) {
             continue;
         }
         total++;
@@ -93,10 +100,7 @@ export async function readDirtyWorkspace(cwd: string, gitRead: QaapGitRead): Pro
             files.push(filePath);
         }
     }
-    if (total === 0 || await headHasNoFiles(cwd, gitRead)) {
-        return { kind: 'clean' };
-    }
-    return { kind: 'dirty', files, total };
+    return { files, total };
 }
 
 /**
@@ -104,14 +108,14 @@ export async function readDirtyWorkspace(cwd: string, gitRead: QaapGitRead): Pro
  * answer or a thrown error counts as having files, so an unanswered question keeps the workspace
  * protected as dirty.
  */
-async function headHasNoFiles(cwd: string, gitRead: QaapGitRead): Promise<boolean> {
+export async function headHasNoFiles(cwd: string, gitRead: QaapGitRead): Promise<boolean> {
     try {
         const head = await gitRead(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD']);
         if (head.timedOut === true) {
             return false;
         }
         if (head.status !== 0) {
-            return true;
+            return head.status === 1;
         }
         // Top level only: one entry is enough to know the tree is not empty.
         const tree = await gitRead(cwd, ['-c', 'core.fsmonitor=false', '--no-optional-locks', 'ls-tree', '--name-only', 'HEAD']);

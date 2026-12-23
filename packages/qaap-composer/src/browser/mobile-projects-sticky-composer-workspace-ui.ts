@@ -105,6 +105,9 @@ export class MobileProjectsStickyComposerWorkspaceUi {
     /** Uncommitted file count for the current branch, refreshed whenever its sheet opens. */
     private readonly composerWorkspaceUncommittedChangeCountByProjectId = new Map<string, number>();
 
+    /** The branch chip also refreshes automatically. Only an explicit checkout pins the next chat. */
+    readonly manualBranchProjects = new Set<string>();
+
     constructor(protected readonly host: MobileProjectsStickyComposerWorkspaceHost) { }
 
     resolveComposerWorkspaceDestination(project: MobileProjectEntry): QaapComposerWorkspaceDestination {
@@ -1202,6 +1205,8 @@ export class MobileProjectsStickyComposerWorkspaceUi {
         if (!cwd) {
             return;
         }
+        const alreadyManual = this.manualBranchProjects.has(project.id);
+        this.manualBranchProjects.add(project.id);
         const hadPrevious = this.host.composerWorkspaceBranchByProjectId.has(project.id);
         const previousBranch = this.host.composerWorkspaceBranchByProjectId.get(project.id);
         // Optimistically switch the visible branch chip and close the sheet immediately; roll back on error.
@@ -1229,6 +1234,9 @@ export class MobileProjectsStickyComposerWorkspaceUi {
                 { kind: 'success', duration: 1600 },
             );
         } catch (error) {
+            if (!alreadyManual) {
+                this.manualBranchProjects.delete(project.id);
+            }
             if (hadPrevious && previousBranch !== undefined) {
                 this.host.composerWorkspaceBranchByProjectId.set(project.id, previousBranch);
             } else {

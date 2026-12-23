@@ -7,7 +7,7 @@ import type { QaapAgentEffortLevel } from '@theia/qaap-shared-core/lib/common/qa
 
 import { nls } from '@theia/core/lib/common/nls';
 import { QAAP_HANDOFF_SEND_TO_DEVICE_MAX_BODY_BYTES, qaapHandoffSendToDeviceBodyBytes } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
-import type { QaapProjectChatSessionCreated } from '@theia/qaap-transcript/lib/browser/qaap-transcript-host-contracts';
+import type { QaapProjectChatSessionCreated as CreatedSession } from '@theia/qaap-transcript/lib/browser/qaap-transcript-host-contracts';
 import { MessageService } from '@theia/core/lib/common/message-service';
 import { AIChatInputWidget } from '@theia/ai-chat-ui/lib/browser/chat-input-widget';
 import { GenericCapabilitySelections } from '@theia/ai-core';
@@ -69,6 +69,8 @@ export class QaapCloudNewTaskNotMovedError extends Error {
 }
 
 export interface MobileProjectsBackgroundTaskHost {
+    hasEditorEdits?: () => boolean;
+    stickyComposerWorkspaceUi?: { manualBranchProjects: Set<string> };
     /** Desktop ↔ cloud handoff (new task in the cloud); unavailable off the desktop app. */
     cloudHandoff?: import('@theia/qaap-shared-core/lib/browser/qaap-cloud-handoff-service').QaapCloudHandoffService;
     projects: MobileProjectEntry[];
@@ -104,6 +106,8 @@ export interface MobileProjectsBackgroundTaskHost {
     rollbackTranscriptOptimisticSubmit?(): void;
     syncWorkHubProjectSkillRoots(): void;
 }
+
+type QaapProjectChatSessionCreated = CreatedSession & { readonly branchNotice?: boolean };
 
 export class MobileProjectsBackgroundTaskUi {
 
@@ -461,7 +465,9 @@ export class MobileProjectsBackgroundTaskUi {
                 : options.runOnDeviceId
                     ? nls.localize('qaap/handoff/device/taskSent', 'Task sent to your computer')
                     : nls.localize('qaap/mobileProjects/taskStarted', 'Task started');
-            MobileSnackbar.show(startedLabel, { kind: 'success', duration: 1400 });
+            if (!created.branchNotice) {
+                MobileSnackbar.show(startedLabel, { kind: 'success', duration: 1400 });
+            }
             return summary;
         } catch (error) {
             // The composer painted an optimistic "streaming" conversation BEFORE this create.
@@ -534,7 +540,7 @@ export class MobileProjectsBackgroundTaskUi {
                     this.host.transcriptLiveUi?.seedTranscriptSemanticProgressClock?.();
                     return this.createProjectChatSession(project, cwd, draft, { ...options, ...retryOptions });
                 },
-                (files, total) => this.askDirtyWorkspaceChoice(files, total),
+                (files, total, branchChoice) => this.askDirtyWorkspaceChoice(files, total, branchChoice),
                 cwd,
             );
             if (!retried) {
@@ -546,8 +552,8 @@ export class MobileProjectsBackgroundTaskUi {
     }
 
     /** Seam over the dirty-workspace dialog so the decision can be exercised without a DOM. */
-    protected askDirtyWorkspaceChoice(files: readonly string[], total: number): Promise<QaapDirtyWorkspaceChoice | undefined> {
-        return new QaapDirtyWorkspaceDialog(files, total).open();
+    protected askDirtyWorkspaceChoice(files: readonly string[], total: number, branchChoice = false): Promise<QaapDirtyWorkspaceChoice | undefined> {
+        return new QaapDirtyWorkspaceDialog(files, total, branchChoice).open();
     }
 
     /**
@@ -626,6 +632,7 @@ export class MobileProjectsBackgroundTaskUi {
             variables?: ReturnType<AIChatInputWidget['getAllVariablesForRequest']>;
             pluginIds?: readonly string[];
             isolation?: QaapAgentConversationIsolation;
+            autoBranch?: 'isolated';
             acceptDirty?: boolean;
             agentModel?: QaapCreateAgentTaskQaiqModel;
             latencyMarks?: import('@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client').QaapPostConversationMessageOptions['latencyMarks'];
@@ -693,6 +700,9 @@ export class MobileProjectsBackgroundTaskUi {
                 'Attachments cannot be sent with a task started in Qaaq cloud yet. Remove them or run the task here.',
             ));
         }
+        const manual = this.host.stickyComposerWorkspaceUi?.manualBranchProjects;
+        const automatic = (options.isolation ?? 'auto') === 'auto' && !options.runOnDeviceId && !options.runInCloud
+            && !options.acceptDirty && !manual?.has(project.id);
         const createController = new AbortController();
         const conversation = await this.boundedSubmitStage(createConversation({
             cwd,
@@ -713,6 +723,7 @@ export class MobileProjectsBackgroundTaskUi {
             latencyMarks: options.latencyMarks,
             ...(userMcpServerIds.length > 0 ? { userMcpServerIds } : {}),
             ...(options.runOnDeviceId ? { isolation: 'worktree' as const } : options.isolation ? { isolation: options.isolation } : {}),
+            autoBranch: automatic ? (this.host.hasEditorEdits?.() === false ? 'clean' : 'editing') : options.autoBranch,
             ...(options.acceptDirty ? { acceptDirty: true } : {}),
             ...(contextPreamble ? { contextPreamble } : {}),
             ...(agentModel ? { agentModel, qaiqModel: agentModel } : {}),
@@ -725,16 +736,22 @@ export class MobileProjectsBackgroundTaskUi {
         if (this.pendingCreate?.clientRequestId === clientRequestId) {
             this.pendingCreate = undefined;
         }
+        manual?.delete(project.id);
         QaapUserMcpAttachmentStore.shared.adoptDraft(project.id, conversation.id);
+        const notices: string[] = [];
+        if (conversation.startedFrom) {
+            notices.push(nls.localize('qaap/chatBranch/startedFrom', 'Started from {0}', conversation.startedFrom));
+        }
         if (conversation.worktreeBranch && options.isolation !== 'worktree') {
-            // The server isolated the thread because another one is active on this repository.
-            MobileSnackbar.show(
-                nls.localize(
-                    'qaap/mobileProjects/autoWorktree',
-                    'Running in an isolated worktree so agents do not conflict.',
-                ),
-                { duration: 2200 },
-            );
+            notices.push(nls.localize('qaap/mobileProjects/autoWorktree', 'Running in an isolated worktree so agents do not conflict.'));
+        }
+        if (conversation.branchOffline) {
+            notices.push(nls.localize('qaap/chatBranch/offline', 'Could not refresh the remote. Using the local branch.'));
+        }
+        const branchNotice = notices.length > 0;
+        if (branchNotice) {
+            const duration = conversation.startedFrom ? 6000 : conversation.branchOffline ? 8000 : 2200;
+            MobileSnackbar.show(notices.join(' '), conversation.branchOffline ? { kind: 'warning', duration } : { duration });
         }
         if (options.runInCloud && !options.untilDone) {
             const moved = await this.moveCreatedConversationToCloud(conversation, cwd, outbound);
@@ -746,17 +763,17 @@ export class MobileProjectsBackgroundTaskUi {
             const started = await this.startCreatedConversationOnDevice(conversation, options.runOnDeviceId, outbound);
             const startedSummary = conversationToSummary(started);
             this.host.conversations?.recordSnapshot(startedSummary);
-            return { summary: startedSummary, outbound };
+            return { summary: startedSummary, outbound, branchNotice };
         }
         if (options.untilDone) {
             const started = await this.startGoalLoopOnCreatedConversation(conversation.id, draft, outbound, options.pluginIds, attachments);
             const startedSummary = conversationToSummary(started);
             this.host.conversations?.recordSnapshot(startedSummary);
-            return { summary: startedSummary, outbound };
+            return { summary: startedSummary, outbound, branchNotice };
         }
         const summary = conversationToSummary(conversation);
         this.host.conversations?.recordSnapshot(summary);
-        return { summary, outbound };
+        return { summary, outbound, branchNotice };
     }
 
     /**

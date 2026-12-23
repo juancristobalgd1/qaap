@@ -1,5 +1,6 @@
 .DS_Store
 node_modules
+**/node-compile-cache/v*.*.*-*/[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]
 build
 lib
 tmp

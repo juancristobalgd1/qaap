@@ -767,6 +767,12 @@ describe('QaapAgentConversationEndpoint live feed resume', () => {
         return { endpoint, log, listeners, flushes, emit: event => { const entry = log.append(event); listeners.forEach(l => l(entry)); } };
     }
 
+    const connections = new Set<() => void>();
+    afterEach(() => {
+        connections.forEach(close => close());
+        connections.clear();
+    });
+
     function connect(endpoint: QaapAgentConversationEndpoint, req: { headers?: Record<string, string>; query?: Record<string, string> }): { writes: string[]; close(): void } {
         const writes: string[] = [];
         const closers: Array<() => void> = [];
@@ -779,7 +785,12 @@ describe('QaapAgentConversationEndpoint live feed resume', () => {
         };
         const request = { headers: req.headers ?? {}, query: req.query ?? {}, on: (event: string, handler: () => void) => { if (event === 'close') { closers.push(handler); } } };
         (endpoint as unknown as { handleStream(req: unknown, res: unknown): void }).handleStream(request, res);
-        return { writes, close: () => closers.forEach(c => c()) };
+        const close = (): void => {
+            connections.delete(close);
+            closers.forEach(c => c());
+        };
+        connections.add(close);
+        return { writes, close };
     }
 
     const upd = (id: string, cwd = '/w/alice'): import('../common/qaap-agent-conversation').QaapAgentConversationEvent =>

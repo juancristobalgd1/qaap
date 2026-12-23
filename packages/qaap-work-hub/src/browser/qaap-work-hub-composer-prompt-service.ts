@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { inject, injectable } from '@theia/core/shared/inversify';
+import { ApplicationShell } from '@theia/core/lib/browser/shell/application-shell';
 import { Disposable } from '@theia/core/lib/common/disposable';
 import { Emitter, Event } from '@theia/core/lib/common/event';
 import { MessageService } from '@theia/core/lib/common/message-service';
@@ -41,6 +42,9 @@ export class QaapWorkHubComposerPromptService {
      * same cwd reuses its idempotency key so the server returns the conversation a slow attempt already created.
      */
     protected pendingSubmit: { prompt: string; cwd: string; clientRequestId: string } | undefined;
+
+    @inject(ApplicationShell)
+    protected readonly shell: ApplicationShell;
 
     @inject(WorkspaceService)
     protected readonly workspaceService: WorkspaceService;
@@ -218,6 +222,7 @@ export class QaapWorkHubComposerPromptService {
             title: prompt,
             message: prompt,
             ...(agentModel ? { agentModel, qaiqModel: agentModel } : {}),
+            autoBranch: extra.isolation || extra.acceptDirty ? extra.autoBranch : this.shell?.canSaveAll() === false ? 'clean' : 'editing',
             ...(extra.isolation ? { isolation: extra.isolation } : {}),
             ...(extra.acceptDirty ? { acceptDirty: true } : {}),
         });
@@ -236,11 +241,14 @@ export class QaapWorkHubComposerPromptService {
                 // Cancelled on the dirty-workspace dialog: nothing was created.
                 return;
             }
-            this.messages.info(nls.localize(
-                'qaap/workHub/composerPromptStarted',
-                'Task started with {0}.',
-                agent,
-            ));
+            if (created.branchOffline) {
+                this.messages.warn(nls.localize('qaap/chatBranch/offline', 'Could not refresh the remote. Using the local branch.'));
+            }
+            if (created.startedFrom) {
+                this.messages.info(nls.localize('qaap/chatBranch/startedFrom', 'Started from {0}', created.startedFrom), { timeout: 6000 });
+            } else {
+                this.messages.info(nls.localize('qaap/workHub/composerPromptStarted', 'Task started with {0}.', agent));
+            }
         } catch (error) {
             const detail = error instanceof Error ? error.message : String(error);
             this.messages.error(nls.localize(

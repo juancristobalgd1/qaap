@@ -77,6 +77,7 @@ describe('user environment variables while the keychain waits for the person', (
     afterEach(() => {
         release?.();
         sinon.restore();
+        connections.closeUnder(dir);
         fs.rmSync(dir, { recursive: true, force: true });
     });
 
