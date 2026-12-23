@@ -20,6 +20,9 @@ import { matchesMobileNarrowViewport } from '@theia/core/lib/browser/shell/mobil
 
 /** Applied to `document.body` while the OS virtual keyboard occludes the viewport. */
 export const QAAP_MOBILE_KEYBOARD_OPEN_BODY_CLASS = 'theia-mobile-mod-keyboard-open';
+/** On `document.body` while the page follows the visual viewport by {@link QAAP_MOBILE_VISUAL_VIEWPORT_SHIFT_PROPERTY} (iOS). */
+export const QAAP_MOBILE_VISUAL_VIEWPORT_SHIFT_BODY_CLASS = 'theia-mobile-mod-visual-viewport-shift';
+export const QAAP_MOBILE_VISUAL_VIEWPORT_SHIFT_PROPERTY = '--theia-mobile-visual-viewport-shift';
 
 /** Fired on `window` after `--theia-mobile-keyboard-inset` and keyboard chrome state settle. */
 export const QAAP_MOBILE_VIEWPORT_INSET_CHANGE_EVENT = 'qaap-mobile-viewport-inset-change';
@@ -113,6 +116,8 @@ export class MobileKeyboardHelper implements Disposable {
     protected scrollSettleHandle: number | undefined;
     /** iOS: a pending frame that pins the page of a Work Hub composer, see {@link pinComposerViewport}. */
     protected composerPinRaf = 0;
+    /** iOS: how far the page is moved down to stay in the visual viewport (px), see {@link followVisualViewport}. */
+    protected visualViewportShift = 0;
     /** iOS: a finger is on the screen (the user may be scrolling the page on purpose). */
     protected touchActive = false;
     /** Last `scroll` of an element other than the document (an inner scroller moving). */
@@ -171,6 +176,7 @@ export class MobileKeyboardHelper implements Disposable {
         window.clearTimeout(this.composerPinTimeout);
         this.composerPinTimeout = undefined;
         this.touchActive = false;
+        this.clearVisualViewportShift();
         this.removeAccessory();
         // Variable lives on :root so position: fixed nodes appended to document.body
         // (sheet backdrops, accessory bar, edge swipe zones) inherit it.
@@ -321,7 +327,7 @@ export class MobileKeyboardHelper implements Disposable {
      */
     protected resetIosPageScroll(): void {
         const root = document.documentElement;
-        if (!this.iosTouchWebKit || (window.scrollY === 0 && window.scrollX === 0) || root.scrollHeight > root.clientHeight + 1) {
+        if (!this.iosTouchWebKit || this.visualViewportShift > 0 || (window.scrollY === 0 && window.scrollX === 0) || root.scrollHeight > root.clientHeight + 1) {
             return;
         }
         const now = Date.now();
@@ -373,6 +379,9 @@ export class MobileKeyboardHelper implements Disposable {
         const onTouchEnd = (): void => {
             this.touchActive = false;
             this.lastTouchEndAt = Date.now();
+            if (this.isWorkHubComposerKeyboardOpen()) {
+                this.schedulePinRetry(MobileKeyboardHelper.IOS_COMPOSER_PIN_TOUCH_QUIET_MS);
+            }
         };
         const onInput = (event: Event): void => {
             if (this.isWorkHubComposerField(event.target)) {
@@ -384,12 +393,19 @@ export class MobileKeyboardHelper implements Disposable {
         document.addEventListener('touchend', onTouchEnd, true);
         document.addEventListener('touchcancel', onTouchEnd, true);
         document.addEventListener('input', onInput, true);
+        const onFocusOut = (): void => {
+            if (this.visualViewportShift > 0) {
+                this.schedulePinComposerViewport();
+            }
+        };
+        document.addEventListener('focusout', onFocusOut, true);
         this.toDispose.pushAll([
             Disposable.create(() => document.removeEventListener('scroll', onScroll, true)),
             Disposable.create(() => document.removeEventListener('touchstart', onTouchStart, true)),
             Disposable.create(() => document.removeEventListener('touchend', onTouchEnd, true)),
             Disposable.create(() => document.removeEventListener('touchcancel', onTouchEnd, true)),
             Disposable.create(() => document.removeEventListener('input', onInput, true)),
+            Disposable.create(() => document.removeEventListener('focusout', onFocusOut, true)),
         ]);
     }
 
@@ -406,18 +422,19 @@ export class MobileKeyboardHelper implements Disposable {
     protected pinComposerViewport(): void {
         const vv = window.visualViewport;
         if (!vv || !this.isWorkHubComposerKeyboardOpen() || !matchesMobileNarrowViewport() || (vv.scale ?? 1) > 1.01) {
+            this.clearVisualViewportShift();
             return;
         }
         if (this.touchActive || Date.now() - this.lastTouchEndAt < MobileKeyboardHelper.IOS_COMPOSER_PIN_TOUCH_QUIET_MS) {
+            this.schedulePinRetry(MobileKeyboardHelper.IOS_COMPOSER_PIN_TOUCH_QUIET_MS);
             return;
         }
         if (Date.now() - this.lastInnerScrollAt < MobileKeyboardHelper.IOS_COMPOSER_PIN_INNER_SCROLL_QUIET_MS) {
-            // Look again once the inner scroller is quiet; the timer ends, so this never repeats forever.
-            window.clearTimeout(this.composerPinTimeout);
-            this.composerPinTimeout = window.setTimeout(() => {
-                this.composerPinTimeout = undefined;
-                this.schedulePinComposerViewport();
-            }, MobileKeyboardHelper.IOS_COMPOSER_PIN_INNER_SCROLL_QUIET_MS);
+            this.schedulePinRetry(MobileKeyboardHelper.IOS_COMPOSER_PIN_INNER_SCROLL_QUIET_MS);
+            return;
+        }
+        if (this.visualViewportShift > 0) {
+            this.followVisualViewport(vv);
             return;
         }
         const root = document.documentElement;
@@ -425,14 +442,56 @@ export class MobileKeyboardHelper implements Disposable {
             // A page that scrolls by itself is not pinned.
             return;
         }
-        if (window.scrollX === 0 && window.scrollY === 0 && vv.offsetTop === 0) {
-            // Stable: nothing to undo, so nothing more is scheduled.
+        if (window.scrollX === 0 && window.scrollY === 0) {
+            this.followVisualViewport(vv);
             return;
         }
-        if (!this.takeIosScrollResetBudget()) {
+        if (this.takeIosScrollResetBudget()) {
+            window.scrollTo(0, 0);
+        }
+    }
+
+    /** Looks again once the finger or the inner scroller is quiet; the timer ends, so this never repeats forever. */
+    protected schedulePinRetry(delay: number): void {
+        window.clearTimeout(this.composerPinTimeout);
+        this.composerPinTimeout = window.setTimeout(() => {
+            this.composerPinTimeout = undefined;
+            if (!this.touchActive) {
+                this.schedulePinComposerViewport();
+            }
+        }, delay + 20);
+    }
+
+    /**
+     * iOS can move the visual viewport down over a page that is not scrolled (`scrollY` 0, `offsetTop` 47, iOS 26.2), which hides the
+     * header. No scroll call brings it back, so the page moves down with it. The page then counts as scrolled by the same amount.
+     */
+    protected followVisualViewport(vv: VisualViewport): void {
+        // Not rounded to a whole pixel: that left a hairline above the header.
+        const pageTop = Math.round((vv.pageTop ?? window.scrollY + vv.offsetTop) * 100) / 100;
+        const shift = Math.max(0, Math.min(pageTop, Math.round(this.lastInsetPx)));
+        if (Math.abs(shift - this.visualViewportShift) <= 1 || !this.takeIosScrollResetBudget()) {
             return;
         }
-        window.scrollTo(0, 0);
+        if (shift === 0) {
+            this.clearVisualViewportShift();
+            return;
+        }
+        this.visualViewportShift = shift;
+        document.documentElement.style.setProperty(QAAP_MOBILE_VISUAL_VIEWPORT_SHIFT_PROPERTY, `${shift}px`);
+        document.body.classList.add(QAAP_MOBILE_VISUAL_VIEWPORT_SHIFT_BODY_CLASS);
+    }
+
+    protected clearVisualViewportShift(): void {
+        if (this.visualViewportShift === 0) {
+            return;
+        }
+        this.visualViewportShift = 0;
+        document.documentElement.style.removeProperty(QAAP_MOBILE_VISUAL_VIEWPORT_SHIFT_PROPERTY);
+        document.body.classList.remove(QAAP_MOBILE_VISUAL_VIEWPORT_SHIFT_BODY_CLASS);
+        if (window.scrollX !== 0 || window.scrollY !== 0) {
+            window.scrollTo(0, 0);
+        }
     }
 
     /** Shares the burst budget with {@link resetIosPageScroll}, so the two together can never loop. */
