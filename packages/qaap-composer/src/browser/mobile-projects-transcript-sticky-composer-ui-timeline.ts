@@ -494,19 +494,39 @@ export function resolveSubmitRemoteStateExtracted(ctx: MobileProjectsTranscriptS
     return { status: resolveQaapTranscriptRemoteStatus(service, summary.handoff), pending: isQaapTranscriptRemotePending(service, summary.handoff) };
 }
 
+/** Puts the attachments and plugins of a queued follow-up back into the composer. True when it had any. */
+function restoreFollowUpContext(ctx: MobileProjectsTranscriptStickyComposerUiContext, entry: TranscriptFollowUpEntry): boolean {
+    const existingRequests = new Set(ctx.host.transcriptComposerContext.map(item => item.request));
+    const restored = (entry.variables ?? [])
+        .filter(request => !existingRequests.has(request))
+        .map(request => createComposerContextEntry(request));
+    ctx.host.transcriptComposerContext = [...restored, ...ctx.host.transcriptComposerContext];
+    for (const plugin of entry.plugins ?? []) {
+        attachComposerPlugin(ctx.host.transcriptComposerContext, plugin);
+    }
+    return restored.length > 0 || !!entry.plugins?.length;
+}
+
 /**
  * The composer's own queue means nothing for a task on a linked computer: the cloud refuses its messages, and no delivered
- * message ever matches its rows. It is emptied; a text the server never took returns to the composer. True for such a task.
+ * message ever matches its rows. It is emptied; a message the server never took returns to the composer with its attachments. True for
+ * such a task.
  */
 export function releaseLocalQueueOfRemoteTaskExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, summary: QaapAgentConversationSummaryDTO): boolean {
     const remote = resolveSubmitRemoteStateExtracted(ctx, summary);
     if (!remote.status && !remote.pending) {
         return false;
     }
-    const unsent = ctx.host.transcriptFollowUpQueue.peek(summary.id).filter(entry => !entry.serverSynced).map(entry => entry.draft);
+    const unsent = ctx.host.transcriptFollowUpQueue.peek(summary.id).filter(entry => !entry.serverSynced);
     ctx.host.transcriptFollowUpQueue.clear(summary.id);
     if (unsent.length > 0) {
-        returnTextToTranscriptComposer(ctx, unsent.join('\n\n'));
+        returnTextToTranscriptComposer(ctx, unsent.map(entry => entry.draft).join('\n\n'));
+        // Last one first: each entry goes in front of what is there, so they end up in the order they were written.
+        const restored = [...unsent].reverse().map(entry => restoreFollowUpContext(ctx, entry));
+        if (restored.includes(true)) {
+            // The queue is already empty, so painting the attachments does not come back here.
+            ctx.remountTranscriptStickyComposer();
+        }
     }
     return true;
 }
@@ -874,14 +894,7 @@ export function editQueuedFollowUpExtracted(ctx: MobileProjectsTranscriptStickyC
         return;
     }
     ctx.host.transcriptComposerDraft = entry.draft;
-    const existingRequests = new Set(ctx.host.transcriptComposerContext.map(item => item.request));
-    const restored = (entry.variables ?? [])
-        .filter(request => !existingRequests.has(request))
-        .map(request => createComposerContextEntry(request));
-    ctx.host.transcriptComposerContext = [...restored, ...ctx.host.transcriptComposerContext];
-    for (const plugin of entry.plugins ?? []) {
-        attachComposerPlugin(ctx.host.transcriptComposerContext, plugin);
-    }
+    restoreFollowUpContext(ctx, entry);
     ctx.host.transcriptFollowUpQueue.removeAt(summary.id, index);
     const serverPendingId = resolveServerPendingIdForEntry(ctx, summary.id, entry, fallbackPendingId);
     if (serverPendingId && ctx.host.transcriptMessagesUi?.cancelQueuedMessage) {

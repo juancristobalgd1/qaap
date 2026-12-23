@@ -9,6 +9,7 @@ import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-js
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import type { QaapAgentConversationDTO, QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
+import type { StickyComposerContextEntry } from '@theia/qaap-shared-core/lib/common/qaap-composer-context-entry';
 import { TranscriptFollowUpQueue } from '@theia/qaap-transcript-overlay/lib/common/qaap-transcript-follow-up-queue';
 import type { MobileProjectsTranscriptStickyComposerUiContext } from './mobile-projects-transcript-sticky-composer-ui-context';
 
@@ -195,6 +196,22 @@ describe('a message for a task on a linked computer is never lost', () => {
             expect(queuedRows()).to.deep.equal([]);
             expect(queue.peek(id)).to.deep.equal([]);
             expect(input.value).to.equal(TEXT);
+        });
+
+        it('returns the attachments and plugins of a message nobody has, in order', () => {
+            const remount = sinon.stub(ctx, 'remountTranscriptStickyComposer');
+            const first = { variable: { id: 'file', name: 'file', description: '' }, arg: 'a.png' };
+            const second = { variable: { id: 'file', name: 'file', description: '' }, arg: 'b.png' };
+            queue.clear(id);
+            queue.enqueue(id, { draft: 'one', clientMessageId: 'c3', variables: [first] });
+            queue.enqueue(id, { draft: 'two', clientMessageId: 'c4', variables: [second], plugins: [{ id: 'p1', name: 'Plugin' }] });
+            queue.enqueue(id, { draft: 'sent', clientMessageId: 'c5', serverSynced: true, variables: [{ ...first, arg: 'sent.png' }] });
+            ctx.syncTranscriptQueuedFollowUpBubbles({ ...captured() });
+            expect(input.value).to.equal('one\n\ntwo');
+            const context = host.transcriptComposerContext as StickyComposerContextEntry[];
+            expect(context.filter(entry => !entry.plugin).map(entry => entry.request.arg)).to.deep.equal(['a.png', 'b.png']);
+            expect(context.flatMap(entry => entry.plugin ? [entry.plugin.id] : [])).to.deep.equal(['p1']);
+            expect(remount.calledOnce).to.equal(true);
         });
 
         it('does not remove what the person is typing', () => {
