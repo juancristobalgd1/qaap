@@ -66,7 +66,7 @@ MOCK
 printf '#!/usr/bin/env bash\nexit "${TEST_LOCK_EXIT:-0}"\n' > "$TEST_ROOT/bin/flock"
 chmod +x "$TEST_ROOT/bin/"*
 export PATH="$TEST_ROOT/bin:$PATH" QAAP_BACKUP_OFFSITE_ENV="$TEST_ROOT/missing.env"
-export QAAP_OFFSITE_STATE_ROOTS="$STATE/auth:$STATE/workspace" QAAP_OFFSITE_DEPLOY_ENV="$TEST_ROOT/deploy.env" QAAP_OFFSITE_WORK_DIR="$TEST_ROOT/work"
+export QAAP_OFFSITE_STATE_ROOTS="$STATE/workspace:$STATE/auth" QAAP_OFFSITE_DEPLOY_ENV="$TEST_ROOT/deploy.env" QAAP_OFFSITE_WORK_DIR="$TEST_ROOT/work"
 export RESTIC_PASSWORD_FILE="$TEST_ROOT/password"
 run() { bash "$SOURCE/qaap-vps-offsite-backup.sh" "$@" > "$TEST_ROOT/output" 2>&1; }
 
@@ -92,6 +92,16 @@ cmp -s "$TEST_ROOT/restored$STATE/auth/users/ada/notes.db" "$STATE/auth/users/ad
 run drill || fail 'drill'
 grep -q 'drill passed: .* 1 repositories' "$TEST_ROOT/output" || fail 'drill summary'
 [[ -z "$(find "$TEST_ROOT/work" -name 'drill.*')" ]] || fail 'the drill must clean up'
+printf 'untouched' > "$TEST_ROOT/victim"
+ln -sf "$TEST_ROOT/victim" "$STATE/auth/offsite-backup.json"
+run drill || fail 'second drill'
+python3 - "$STATE/auth/offsite-backup.json" <<'PY' || fail 'the app must be able to read the dates'
+import json, os, sys
+status = json.load(open(sys.argv[1]))
+assert all(status[key].endswith('Z') for key in ('lastSuccess', 'drillStarted', 'lastDrill')), status
+assert status['lastDrill'] >= status['drillStarted'] and os.stat(sys.argv[1]).st_mode & 0o777 == 0o644
+PY
+[[ "$(cat "$TEST_ROOT/victim")" == untouched ]] || fail 'a link at the status path must not be followed'
 
 rm "$TEST_ROOT/work/last-success"
 TEST_RESTIC_EXIT=3 run backup || fail 'files changing during the backup are a warning'

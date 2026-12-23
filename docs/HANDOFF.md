@@ -38,6 +38,8 @@
 
 **Rama `feat/offsite-backup`:** copia cifrada e incremental fuera del VPS con restic (`scripts/qaap-vps-offsite-backup.sh`, `qaap-offsite-sqlite.py`): cada noche a las 04:47, con el `.env` y copias consistentes de SQLite, y un simulacro de restauración el día 1 de cada mes. Ensayado en el VPS con un destino local: 4,4 GB, 3 min la primera y 31 s la segunda. Destino: Backblaze B2 (EU Central), configurado en `/opt/qaap/.env.backup`; el archivo está en `.gitignore` porque el despliegue aparta (`git stash --include-untracked`) lo que no esté ignorado.
 
+**Rama `feat/backup-warning`:** el guion deja las fechas en `~/.qaap/offsite-backup.json` y `QaapOffsiteBackupMonitor` avisa a los operadores si la última copia tiene más de 36 h o un simulacro no termina en 6 h. Ojo: la cuenta gratuita de Backblaze limita las descargas diarias y un simulacro (o una recuperación real) baja la copia entera; hay que subir el tope en «Caps & Alerts».
+
 **Sin causa conocida:** una tarjeta «551 Files Changed» con ficheros internos de git en una conversación en la nube; ya no queda ninguna copia de git en esos worktrees. Si vuelve a salir, mirar los nombres antes de limpiar.
 
 **Pendiente:** móvil Android real, cerrar la tapa del Mac, dos PC a la vez. El `/changes` de 13 s visto una vez en producción no se ha reproducido.
