@@ -3,10 +3,12 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { nls } from '@theia/core/lib/common/nls';
 import { inject, injectable } from '@theia/core/shared/inversify';
 import { parseLoginList } from '@theia/qaap-shared-core/lib/node/qaap-production-auth-readiness';
 import type {
     QaapFeedbackEntry,
+    QaapFeedbackKind,
     QaapFeedbackRequest,
     QaapFeedbackSource,
 } from '@theia/qaap-shared-core/lib/common/qaap-feedback-protocol';
@@ -15,6 +17,14 @@ import { QaapWebPushService } from './qaap-web-push-service';
 
 /** How much of a message the push notification shows. */
 const PUSH_TEXT_LENGTH = 120;
+
+function kindLabel(kind: QaapFeedbackKind): string {
+    switch (kind) {
+        case 'problem': return nls.localize('theia/qaap/feedback/kindProblem', 'Problem');
+        case 'idea': return nls.localize('theia/qaap/feedback/kindIdea', 'Idea');
+        default: return nls.localize('theia/qaap/feedback/kindOther', 'Other');
+    }
+}
 
 /**
  * Stores feedback and tells the operators about it. Used by the browser route (`POST /qaap/api/feedback`) and by the
@@ -76,8 +86,8 @@ export class QaapFeedbackService {
         try {
             await this.push.notify({
                 userLogin,
-                title: 'New feedback',
-                body: `${entry.kind} · ${entry.text.slice(0, PUSH_TEXT_LENGTH)}`,
+                title: nls.localize('theia/qaap/feedback/pushTitle', 'New feedback'),
+                body: `${kindLabel(entry.kind)} · ${entry.text.slice(0, PUSH_TEXT_LENGTH)}`,
                 tag: 'qaap-feedback',
             });
         } catch (error) {

@@ -23,6 +23,9 @@ import { workHubSettingsSectionQuery } from '../common/qaap-work-hub-surface-red
 
 type FeedbackTab = 'send' | 'received';
 
+/** A send that gets no answer in this time fails, so the form is usable again. */
+const SEND_TIMEOUT_MS = 30_000;
+
 /** sessionStorage key for the unsent text: per tab, never sent anywhere. */
 const DRAFT_STORAGE_KEY = 'qaap.feedback.draft';
 
@@ -403,6 +406,8 @@ export class QaapFeedbackDialog {
         }
         this.counter.textContent = `${this.text.length} / ${QAAP_FEEDBACK_MAX_TEXT_LENGTH}`;
         this.sendButton.disabled = this.sending || !this.text.trim();
+        // What is typed during a send would be cleared with the message it is not part of.
+        this.textArea!.readOnly = this.sending;
         this.settingsButton!.hidden = !this.notLinked;
     }
 
@@ -566,6 +571,7 @@ export class QaapFeedbackDialog {
                 credentials: 'include',
                 headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
                 body: JSON.stringify(body),
+                signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
             });
             if (response.ok) {
                 this.sending = false;

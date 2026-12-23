@@ -160,6 +160,21 @@ describe('QaapFeedbackDialog', () => {
         expect(q('.theia-qaap-feedback-form').hidden).to.equal(true);
     });
 
+    it('locks the text while it is being sent, also after closing and opening again', async () => {
+        answer = (request: SeenRequest): Reply => request.method === 'POST' ? { status: 500, body: {} } : inbox(false);
+        const current = await open();
+        const text = q<HTMLTextAreaElement>('.theia-qaap-feedback-text');
+        typeText('Slow network');
+        sendButton().click();
+        expect(text.readOnly).to.equal(true);
+        current.close();
+        current.open();
+        expect(text.readOnly).to.equal(true);
+        await flush();
+        expect(text.readOnly).to.equal(false);
+        expect(text.value).to.equal('Slow network');
+    });
+
     it('keeps the text and shows the error when sending fails', async () => {
         answer = (request: SeenRequest): Reply => request.method === 'POST' ? { status: 500, body: { error: 'boom' } } : inbox(false);
         await open();

@@ -268,7 +268,7 @@ describe('QaapFeedbackEndpoint', function (): void {
             const f = fixture('ada');
             const res = await call(f.routes, POST, { body: { kind: 'idea', text: 'Dark mode please' } });
             expect(res.statusCode).to.equal(201);
-            expect(f.pushes).to.deep.equal([{ userLogin: 'bob', title: 'New feedback', body: 'idea · Dark mode please', tag: 'qaap-feedback' }]);
+            expect(f.pushes).to.deep.equal([{ userLogin: 'bob', title: 'New feedback', body: 'Idea · Dark mode please', tag: 'qaap-feedback' }]);
 
             const failing = fixture('carol', { push: async () => { throw new Error('vapid missing'); } });
             process.env.QAAP_OPERATOR_LOGINS = 'ada';
