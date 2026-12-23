@@ -77,6 +77,7 @@ import { QaapToolGateAskBroker } from './qaap-tool-gate-ask-broker';
 import { applyOpencodeGateEnv, opencodeGatePluginSeeded, usesOpencodeGatePlugin } from './qaap-tool-gate-opencode-adapter';
 import { resolveQaapRuntimeHarnessCapabilities } from './harness/acp/qaap-acp-bridge-launch';
 import { QAAP_TOOL_GATE_API_PATH } from '@theia/qaap-shared-core/lib/common/qaap-tool-gate-protocol';
+import { isQaapAgentHelpersPreferenceOn, QAAP_AGENT_HELPERS_PREF } from '@theia/qaap-shared-core/lib/common/qaap-agent-helpers-preference';
 import { isQaapAgentDelegationEnabled, QAAP_AGENT_DELEGATION_TOKEN_ENV, QAAP_AGENT_DELEGATION_URL_ENV } from '../common/qaap-agent-delegation-protocol';
 import { isQaapAgentPreviewToolsEnabled, type QaapAgentMcpToolset, type QaapAgentPreviewTransport } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
 import { isQaapAgentOfficeToolsEnabled } from '@theia/qaap-shared-core/lib/common/qaap-agent-office-protocol';
@@ -2721,11 +2722,11 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
      * turn (`delegationRole: 'parent'`, never a child), it may write (a read-only / plan turn must not gain writes
      * through a child), its harness takes the server (`delegateMcp`) and the gate token service runs. Inside a task
      * sandbox it also needs the sandbox's shared directory (where the shim and the credential file are placed, see
-     * `resolveQaapDelegationPlacement`); the backend's address there is checked when the URL is resolved.
+     * `resolveQaapDelegationPlacement`). The owner can turn helpers off in Settings ({@link QAAP_AGENT_HELPERS_PREF}); the backend's address there is checked when the URL is resolved.
      */
     protected wantsAgentDelegation(task: QaapAgentDelegationTaskFields): boolean {
         if (!isQaapAgentDelegationEnabled(process.env) || task.delegationRole !== 'parent' || task.readOnlyWorkspace
-            || !this.toolGateTokens || !this.helperApiUrl) {
+            || !this.toolGateTokens || !this.helperApiUrl || !this.ownerAllowsAgentHelpers(task.ownerLogin)) {
             return false;
         }
         // Runtime entry: an ACP flavor (Grok) gets `acp-stdio` delegation only with its flag on.
@@ -2735,6 +2736,15 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         }
         const sandbox = this.agentSandboxFor(task.cwd);
         return !sandbox || !!sandbox.sharedRoot;
+    }
+
+    /** The owner's Settings switch. A preference that cannot be read counts as not set, which is on. */
+    protected ownerAllowsAgentHelpers(ownerLogin: string | undefined): boolean {
+        try {
+            return isQaapAgentHelpersPreferenceOn(this.preferenceReaderForOwner(ownerLogin)(QAAP_AGENT_HELPERS_PREF));
+        } catch {
+            return true;
+        }
     }
 
     /**
