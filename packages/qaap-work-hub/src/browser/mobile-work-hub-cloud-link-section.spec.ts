@@ -221,6 +221,47 @@ describe('MobileWorkHubCloudLinkSection', () => {
         expect(other.section.currentState.kind).to.equal('storage-unavailable');
     });
 
+    it('waits for keychain permission on macOS, with Check again and no link button', async () => {
+        const harness = createHarness({ unreadable: 'macos-keychain' });
+        await harness.section.show();
+        expect(harness.section.currentState.kind).to.equal('unreadable');
+        expect(harness.section.node.textContent).to.contain(
+            'Waiting for keychain permission. In the macOS window, enter your password and choose Always Allow.');
+        expect(harness.section.node.querySelector('.qaap-cloud-link-start')).to.equal(null);
+        expect(harness.section.node.querySelector('.qaap-cloud-link-check-again')).to.not.equal(null);
+    });
+
+    it('says the saved link cannot be read right now off macOS, with Check again and no link button', async () => {
+        const harness = createHarness({ unreadable: 'other' });
+        await harness.section.show();
+        expect(harness.section.currentState.kind).to.equal('unreadable');
+        expect(harness.section.node.textContent).to.contain('The saved link cannot be read right now.');
+        expect(harness.section.node.textContent).not.to.contain('Always Allow');
+        expect(harness.section.node.querySelector('.qaap-cloud-link-start')).to.equal(null);
+    });
+
+    it('checks again, and shows the account once the link can be read, without linking a second time', async () => {
+        const harness = createHarness({ unreadable: 'macos-keychain' });
+        await harness.section.show();
+        harness.state.status = { enabled: true, storageAvailable: true, cloudUrl: 'https://qaaq.dev', linked: { login: 'alice', deviceName: 'Laptop' } };
+        click(harness, '.qaap-cloud-link-check-again');
+        await flush();
+        expect(harness.section.currentState.kind).to.equal('linked');
+        expect(harness.calls.filter(call => call === 'status')).to.have.length(2);
+        expect(harness.calls).to.not.include('start');
+    });
+
+    it('unlinks an unreadable link from here, and says the cloud could not be told', async () => {
+        const harness = createHarness({ unreadable: 'macos-keychain' });
+        await harness.section.show();
+        harness.state.unlink = { revokedRemotely: false };
+        click(harness, '.qaap-cloud-link-unlink');
+        await flush();
+        expect(harness.calls).to.include('unlink');
+        expect(harness.section.currentState.kind).to.equal('not-linked');
+        expect(harness.section.node.textContent).to.contain('qaaq.dev could not be reached');
+    });
+
     it('reports a start failure with a retry', async () => {
         const harness = createHarness();
         harness.state.startError = new Error('offline');

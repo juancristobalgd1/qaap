@@ -124,6 +124,21 @@ describe('findExpiredStreamingTurns', () => {
         expect(MIN_QAAP_MAX_TURN_MINUTES).to.equal(5);
     });
 
+    it('does not count time waited for an approval towards the absolute cap', () => {
+        const expired = findExpiredStreamingTurns([
+            { conversationId: 'answered', streamingSinceMs: now - 200 * MINUTE, lastActivityMs: now - MINUTE, waitedMs: 180 * MINUTE },
+        ], now, limits);
+        expect(expired).to.deep.equal([]);
+    });
+
+    it('pauses once the working time, without the approval wait, reaches the cap', () => {
+        const expired = findExpiredStreamingTurns([
+            { conversationId: 'worked', streamingSinceMs: now - 200 * MINUTE, lastActivityMs: now - 1000, hasLiveTask: true, waitedMs: 20 * MINUTE },
+        ], now, limits);
+        expect(expired.map(turn => [turn.conversationId, turn.cause, turn.elapsedMs, turn.limitMinutes]))
+            .to.deep.equal([['worked', 'max_duration', 200 * MINUTE, 180]]);
+    });
+
     it('handles an empty input without error', () => {
         expect(findExpiredStreamingTurns([], now, limits)).to.deep.equal([]);
     });

@@ -95,6 +95,10 @@ const TASK_SNAPSHOT_DEADLINE_MS = 150_000;
 const TENANT_HELPER_TIMEOUT_MS = 30_000;
 /** A `/changes` read slower than this is logged, so a backend that hangs the Changes view leaves a trace. */
 const SLOW_CHANGES_LOG_MS = 10_000;
+/** Untracked files are counted this many at a time; each read is a filesystem round trip, and the reads are independent. */
+const UNTRACKED_COUNT_CONCURRENCY = 8;
+/** git calls a file binary when a NUL byte appears in its first 8000 bytes (the same window xdiff sniffs). */
+const BINARY_SNIFF_BYTES = 8000;
 
 /** Rejects with `message` when `work` has not settled within `timeoutMs`; `work` itself is left to its own bounds. */
 export function qaapWithDeadline<T>(work: Promise<T>, timeoutMs: number, message: string): Promise<T> {
@@ -242,6 +246,9 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
 
     protected readonly changedFilesSnapshots = new Map<string, QaapGitChangedFilesSnapshot>();
 
+    /** The running `/changes` read of a repository and base commit, and the one waiting for it (see {@link readChangesOnce}). */
+    protected readonly inflightChangesReads = new Map<string, { readonly current: Promise<QaapGitChangesResponse>; next?: Promise<QaapGitChangesResponse> }>();
+
     configure(app: Application): void {
         app.get(`${QAAP_GIT_REVIEW_API_PATH}/changes`, QaapAsyncRoute.wrap('qaap-git-review', (req, res) => this.handleChanges(req, res)));
         app.get(`${QAAP_GIT_REVIEW_API_PATH}/diff`, QaapAsyncRoute.wrap('qaap-git-review', (req, res) => this.handleDiff(req, res)));
@@ -308,18 +315,7 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
         const startedAt = Date.now();
         const scope = baseCommit ? 'task' : 'repository';
         try {
-            const [files, branch, prReadiness] = await Promise.all([
-                baseCommit ? this.collectChangedFilesSinceBaseline(root, baseCommit, true) : this.collectChangedFiles(root),
-                this.readCurrentBranch(root),
-                this.readPrReadiness(root),
-            ]);
-            const gitIdentity = await this.readGitIdentity(root);
-            this.rememberChangedFilesSnapshot(root, files);
-            const elapsed = Date.now() - startedAt;
-            if (elapsed >= SLOW_CHANGES_LOG_MS) {
-                console.warn(`[qaap-git-review] slow ${scope} changes read: ${elapsed} ms, ${files.length} files, root=${root}`);
-            }
-            res.json({ root, branch, files, prReadiness, gitIdentity } satisfies QaapGitChangesResponse);
+            res.json(await this.readChangesOnce(root, baseCommit));
         } catch (error) {
             const message = this.errorMessage(error);
             console.warn(`[qaap-git-review] ${scope} changes read failed after ${Date.now() - startedAt} ms, root=${root}: ${message}`);
@@ -327,10 +323,60 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
         }
     }
 
-    /** Resolves whether the current branch has committed work worth opening a PR for. */
-    protected async readPrReadiness(root: string): Promise<QaapGitPrReadiness | undefined> {
+    /**
+     * At most one `/changes` run per repository and base commit at a time, plus one that waits for it. The Changes list
+     * refreshes on several triggers at once, and each identical read would otherwise start the same git processes. A request
+     * that arrives during a run never gets that run's answer: it may have started before a stage or a discard the caller just
+     * made. All such requests share the next run instead.
+     */
+    protected readChangesOnce(root: string, baseCommit: string | undefined): Promise<QaapGitChangesResponse> {
+        const key = `${root}\0${baseCommit ?? ''}`;
+        const reads = this.inflightChangesReads.get(key);
+        if (reads) {
+            return reads.next ??= reads.current.then(() => undefined, () => undefined).then(() => this.startChangesRead(key, root, baseCommit));
+        }
+        return this.startChangesRead(key, root, baseCommit);
+    }
+
+    protected startChangesRead(key: string, root: string, baseCommit: string | undefined): Promise<QaapGitChangesResponse> {
+        const current = this.collectChanges(root, baseCommit);
+        const reads: { current: Promise<QaapGitChangesResponse>; next?: Promise<QaapGitChangesResponse> } = { current };
+        this.inflightChangesReads.set(key, reads);
+        const settle = (): void => {
+            if (this.inflightChangesReads.get(key) === reads && !reads.next) {
+                this.inflightChangesReads.delete(key);
+            }
+        };
+        current.then(settle, settle);
+        return current;
+    }
+
+    protected async collectChanges(root: string, baseCommit: string | undefined): Promise<QaapGitChangesResponse> {
+        const startedAt = Date.now();
+        const scope = baseCommit ? 'task' : 'repository';
+        // The branch is read once and shared with the pull-request readiness, which needs it too.
+        const branch = this.readCurrentBranch(root);
+        const [files, currentBranch, prReadiness, gitIdentity] = await Promise.all([
+            baseCommit ? this.collectChangedFilesSinceBaseline(root, baseCommit, true) : this.collectChangedFiles(root),
+            branch,
+            branch.then(known => this.readPrReadiness(root, known)),
+            this.readGitIdentity(root),
+        ]);
+        this.rememberChangedFilesSnapshot(root, files);
+        const elapsed = Date.now() - startedAt;
+        if (elapsed >= SLOW_CHANGES_LOG_MS) {
+            console.warn(`[qaap-git-review] slow ${scope} changes read: ${elapsed} ms, ${files.length} files, root=${root}`);
+        }
+        return { root, branch: currentBranch, files, prReadiness, gitIdentity };
+    }
+
+    /**
+     * Resolves whether the current branch has committed work worth opening a PR for. Pass the branch when the caller
+     * has already read it; without it (or on a detached HEAD) it is read here.
+     */
+    protected async readPrReadiness(root: string, knownBranch?: string): Promise<QaapGitPrReadiness | undefined> {
         try {
-            const currentBranch = await this.readCurrentBranch(root);
+            const currentBranch = knownBranch ?? await this.readCurrentBranch(root);
             const defaultBranch = await this.readDefaultBranch(root);
             let aheadCount = 0;
             if (currentBranch && defaultBranch && currentBranch !== defaultBranch) {
@@ -746,15 +792,18 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
 
     /** Read the local repository author identity without inheriting a host-global Git config. */
     protected async readGitIdentity(root: string): Promise<QaapGitIdentity> {
-        const read = async (key: string): Promise<string | undefined> => {
-            try {
-                const value = (await this.git(root, ['config', '--local', '--get', key])).trim();
-                return value || undefined;
-            } catch {
-                return undefined;
+        // One `git config` run for both keys. `--null` output is "key\nvalue\0" per entry; a repeated key keeps its last
+        // value, as `config --get` reports it. No match exits 1 and reads as no identity.
+        const output = await this.git(root, ['config', '--local', '--null', '--get-regexp', '^user\\.(name|email)$']).catch(() => '');
+        const values = new Map<string, string>();
+        for (const entry of output.split('\0')) {
+            const newline = entry.indexOf('\n');
+            if (newline > 0) {
+                values.set(entry.slice(0, newline), entry.slice(newline + 1).trim());
             }
-        };
-        const [name, email] = await Promise.all([read('user.name'), read('user.email')]);
+        }
+        const name = values.get('user.name') || undefined;
+        const email = values.get('user.email') || undefined;
         return { configured: !!name && !!email, ...(name ? { name } : {}), ...(email ? { email } : {}) };
     }
 
@@ -1418,9 +1467,14 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
     }
 
     protected async collectChangedFiles(root: string): Promise<QaapGitChangedFile[]> {
-        const status = await this.git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all']);
-        const counts = await this.combinedNumstat(root);
+        // Status and numstat read the same index and tree but do not depend on each other: start both at once.
+        const [status, counts] = await Promise.all([
+            this.git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all']),
+            this.combinedNumstat(root),
+        ]);
         const files: QaapGitChangedFile[] = [];
+        // Untracked files have no numstat row; their lines are counted after the list is built, in the same order.
+        const uncountedIndexes: number[] = [];
         const entries = status.split('\0');
         for (let index = 0; index < entries.length; index++) {
             const entry = entries[index];
@@ -1435,15 +1489,22 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
             const untracked = indexStatus === '?';
             const isStaged = !untracked && indexStatus !== ' ' && worktreeStatus === ' ';
             const stats = counts.get(filePath);
+            if (stats === undefined && untracked) {
+                uncountedIndexes.push(files.length);
+            }
             files.push({
                 path: filePath,
                 ...(oldPath ? { oldPath } : {}),
                 status: untracked ? 'U' : (worktreeStatus !== ' ' ? worktreeStatus : indexStatus),
-                adds: stats?.adds ?? (untracked ? await this.countLines(root, filePath) : 0),
+                adds: stats?.adds ?? 0,
                 dels: stats?.dels ?? 0,
                 staged: isStaged,
             });
         }
+        const lines = await this.countUntrackedLines(root, uncountedIndexes.map(fileIndex => files[fileIndex].path));
+        uncountedIndexes.forEach((fileIndex, position) => {
+            files[fileIndex].adds = lines[position];
+        });
         return files;
     }
 
@@ -1696,10 +1757,40 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
         return map;
     }
 
+    /**
+     * Line counts of untracked files, at most {@link UNTRACKED_COUNT_CONCURRENCY} reads at a time. The result keeps the
+     * order of `files`, so the caller can assign the counts back to the entries it built.
+     */
+    protected async countUntrackedLines(root: string, files: readonly string[]): Promise<number[]> {
+        const counts = new Array<number>(files.length).fill(0);
+        let next = 0;
+        const worker = async (): Promise<void> => {
+            while (next < files.length) {
+                const index = next++;
+                counts[index] = await this.countLines(root, files[index]);
+            }
+        };
+        await Promise.all(Array.from({ length: Math.min(UNTRACKED_COUNT_CONCURRENCY, files.length) }, () => worker()));
+        return counts;
+    }
+
+    /**
+     * Lines git would report for an untracked file, or 0 when git reports none: binary files (git's numstat shows "-"),
+     * files above the diff limit (their diff is refused anyway), and anything that is not a regular file. A symlink is
+     * never followed, so its target outside the repository is not read.
+     */
     protected async countLines(root: string, file: string): Promise<number> {
         try {
-            const content = await fs.promises.readFile(path.join(root, file), 'utf8');
-            return countTextLines(content);
+            const target = path.join(root, file);
+            const stat = await fs.promises.lstat(target);
+            if (!stat.isFile() || stat.size > FILE_DIFF_RESPONSE_LIMIT) {
+                return 0;
+            }
+            const content = await fs.promises.readFile(target);
+            if (content.subarray(0, BINARY_SNIFF_BYTES).includes(0)) {
+                return 0;
+            }
+            return countTextLines(content.toString('utf8'));
         } catch {
             return 0;
         }

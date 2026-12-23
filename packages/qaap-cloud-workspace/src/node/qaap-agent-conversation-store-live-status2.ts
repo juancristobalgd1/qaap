@@ -481,6 +481,7 @@ export function sweepZombieStreamingTurnsExtracted(ctx: QaapAgentConversationSto
     return sweepZombieStreamingTurnsHelper(nowMs, options, {
         conversations: ctx.conversations,
         pendingApprovalSince: (c, start) => ctx.pendingApprovalSince(c, start),
+        turnWaitLedger: ctx.turnWaitLedger,
         forceStopZombieTurn: (turn, limits) => ctx.forceStopZombieTurn(turn, limits),
         getActiveTaskIdsForConversation: id => ctx.getActiveTaskIdsForConversation(id),
         interruptStreamingTurnForRestart: (id, t) => ctx.interruptStreamingTurnForRestart(id, t),

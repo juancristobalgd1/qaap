@@ -88,10 +88,12 @@ import {
     resolveQaapMaxTurnMinutes,
     resolveQaapTurnIdleMinutes,
     resolveStreamingSinceMs,
+    resolveStreamingTurnTaskId,
     type QaapExpiredStreamingTurn,
     type QaapStreamingTurnSnapshot,
     type QaapTurnWatchdogLimits,
 } from '../common/qaap-agent-turn-watchdog';
+import { QaapTurnWaitLedger, turnWaitKey } from '../common/qaap-turn-wait-ledger';
 import { collectSubtasksForLeader } from '../common/qaap-team-mailbox';
 import { hasActiveBackgroundJob } from '@theia/qaap-shared-core/lib/common/qaap-agent-background-job';
 
@@ -743,6 +745,8 @@ export function prepareContextCompactionForTurn(
 export interface SweepZombieStreamingTurnsDeps {
     conversations: Map<string, QaapAgentConversation>;
     pendingApprovalSince(conv: QaapAgentConversation, turnStartMs: number): number | undefined;
+    /** Approval-wait totals per running turn; the cap counts working time with them. */
+    turnWaitLedger: QaapTurnWaitLedger;
     forceStopZombieTurn(turn: QaapExpiredStreamingTurn, limits: QaapTurnWatchdogLimits): boolean;
     getActiveTaskIdsForConversation(conversationId: string): readonly string[];
     interruptStreamingTurnForRestart(conversationId: string, nowMs: number): boolean;
@@ -759,6 +763,7 @@ export function sweepZombieStreamingTurns(
         maxTurnMinutes: resolveQaapMaxTurnMinutes(process.env[QAAP_MAX_TURN_MINUTES_ENV]),
     };
     const streaming: QaapStreamingTurnSnapshot[] = [];
+    const activeWaitKeys = new Set<string>();
     const iterable = deps.conversations instanceof QaapTrackedConversationMap
         ? deps.conversations.hotValues()
         : deps.conversations.values();
@@ -775,15 +780,27 @@ export function sweepZombieStreamingTurns(
         // a run and its slot forever.
         const streamingSinceMs = resolveStreamingSinceMs(conv);
         if (streamingSinceMs !== undefined) {
+            const approvalSinceMs = deps.pendingApprovalSince(conv, streamingSinceMs);
+            const waitKey = turnWaitKey(conv.id, resolveStreamingTurnTaskId(conv) ?? '');
+            const wait = deps.turnWaitLedger.observe(waitKey, nowMs, approvalSinceMs);
+            activeWaitKeys.add(waitKey);
+            // The idle clock restarts at the last sweep that saw the approval pending, so the
+            // answer does not leave a silent gap that the wait itself caused.
+            const activityMs = resolveLastTurnActivityMs(conv);
             streaming.push({
                 conversationId: conv.id,
                 streamingSinceMs,
-                lastActivityMs: resolveLastTurnActivityMs(conv),
+                lastActivityMs: wait.lastWaitSeenMs === undefined
+                    ? activityMs
+                    : Math.max(activityMs ?? streamingSinceMs, wait.lastWaitSeenMs),
                 hasLiveTask: deps.getActiveTaskIdsForConversation(conv.id).length > 0,
-                approvalSinceMs: deps.pendingApprovalSince(conv, streamingSinceMs),
+                approvalSinceMs,
+                waitedMs: wait.waitedMs,
             });
         }
     }
+    // Turns that ended or changed task leave the ledger, so their waits do not carry over.
+    deps.turnWaitLedger.retainOnly(activeWaitKeys);
     const expiredById = new Map(findExpiredStreamingTurns(streaming, nowMs, limits).map(turn => [turn.conversationId, turn]));
     let changed = false;
     for (const turn of streaming) {

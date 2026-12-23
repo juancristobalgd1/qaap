@@ -310,6 +310,41 @@ describe('Desktop cloud link (Electron main)', () => {
             expect(fs.existsSync(tokenFilePath)).to.equal(true);
         });
 
+        it('reports a link it cannot read as unreadable (macOS keychain), not as not linked, and never asks the cloud', async () => {
+            new QaapCloudLinkTokenVault(safeStorage, tokenFilePath).store({ token: 'qaap_lnk_abc', login: 'alice', deviceName: 'X', cloudUrl: CLOUD, linkedAt: 1 });
+            safeStorage.decryptString = (): string => {
+                throw new Error('keychain access not granted');
+            };
+            const current = (service as unknown as { environment: QaapCloudLinkEnvironment }).environment;
+            Object.assign(service, { environment: { ...current, platform: 'darwin' } });
+            expect(await service.getStatus()).to.deep.equal({
+                enabled: true, storageAvailable: true, cloudUrl: CLOUD, unreadable: 'macos-keychain',
+            });
+            expect(cloud.calls).to.deep.equal([]);
+            expect(fs.existsSync(tokenFilePath)).to.equal(true);
+        });
+
+        it('reports an unreadable link with the other reason off macOS, and keeps the file', async () => {
+            new QaapCloudLinkTokenVault(safeStorage, tokenFilePath).store({ token: 'qaap_lnk_abc', login: 'alice', deviceName: 'X', cloudUrl: CLOUD, linkedAt: 1 });
+            safeStorage.available = false;
+            const current = (service as unknown as { environment: QaapCloudLinkEnvironment }).environment;
+            Object.assign(service, { environment: { ...current, platform: 'linux' } });
+            expect(await service.getStatus()).to.deep.equal({
+                enabled: true, storageAvailable: false, cloudUrl: CLOUD, unreadable: 'other',
+            });
+            expect(fs.existsSync(tokenFilePath)).to.equal(true);
+        });
+
+        it('unlinks an unreadable link locally, and does not claim the cloud revoked it', async () => {
+            new QaapCloudLinkTokenVault(safeStorage, tokenFilePath).store({ token: 'qaap_lnk_abc', login: 'alice', deviceName: 'X', cloudUrl: CLOUD, linkedAt: 1 });
+            safeStorage.decryptString = (): string => {
+                throw new Error('keychain access not granted');
+            };
+            expect(await service.unlink()).to.deep.equal({ revokedRemotely: false });
+            expect(fs.existsSync(tokenFilePath)).to.equal(false);
+            expect(cloud.calls).to.deep.equal([]);
+        });
+
         it('answers a definite not linked for a missing file or a token of another cloud', () => {
             expect(service.linkStatus()).to.deep.equal({ linked: false });
             new QaapCloudLinkTokenVault(safeStorage, tokenFilePath).store({ token: 'qaap_lnk_abc', login: 'alice', deviceName: 'X', cloudUrl: 'https://other.test', linkedAt: 1 });

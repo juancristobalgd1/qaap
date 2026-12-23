@@ -70,6 +70,7 @@ import { type QaapPreviewVisualValidationResult } from '@theia/qaap-shared-core/
 import { type ComposerGitActionDisplayMetadata, } from '@theia/qaap-shared-core/lib/common/qaap-composer-git-action-display';
 import { oldestApprovalSince } from './qaap-agent-approval-wait';
 import type { QaapExpiredStreamingTurn, QaapTurnWatchdogLimits } from '../common/qaap-agent-turn-watchdog';
+import { QaapTurnWaitLedger } from '../common/qaap-turn-wait-ledger';
 import {
     visualEvidenceDirectory as visualEvidenceDirectoryHelper,
     countVisualRepairAttempts as countVisualRepairAttemptsHelper,
@@ -313,6 +314,8 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
     public turnWatchdogTimer: ReturnType<typeof setInterval> | undefined;
     /** @internal Used by the extracted qaap-agent-conversation-store-* modules. */
     public readonly turnWatchdogPausedTaskIds = new Set<string>();
+    /** Approval-wait totals per running turn, kept in memory: a restart starts them again. */
+    public readonly turnWaitLedger = new QaapTurnWaitLedger();
     /** @internal Used by the extracted qaap-agent-conversation-store-* modules. */
     public readonly streamMetrics = new QaapConversationStreamMetricsCollector('server');
     /** Uncompressed wire payloads keyed by `conversationId:messageId` for compression savings. */
