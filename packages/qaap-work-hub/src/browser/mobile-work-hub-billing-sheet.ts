@@ -220,7 +220,7 @@ export class MobileWorkHubBillingSheet {
             headline.textContent = nls.localize('qaap/billing/headline', 'Pick a plan that matches how you ship');
             sub.textContent = nls.localize(
                 'qaap/billing/subhead',
-                'Both plans are billed monthly in USD through Airwallex. Swipe to compare them.',
+                'Both plans are billed monthly in USD through Whop. Swipe to compare them.',
             );
         }
         const byo = document.createElement('p');
@@ -488,17 +488,17 @@ export class MobileWorkHubBillingSheet {
         if (checkoutEnabled) {
             hint.textContent = nls.localize(
                 'qaap/billing/ctaCheckoutHint',
-                'Secure monthly checkout powered by Airwallex. Cancel anytime from Billing.',
+                'Secure monthly checkout powered by Whop. Cancel anytime from Billing.',
             );
         } else if (devEnabled) {
             hint.textContent = nls.localize(
                 'qaap/billing/ctaDevHint',
-                'Airwallex billing is not configured — local preview will activate this plan without payment.',
+                'Whop billing is not configured — local preview will activate this plan without payment.',
             );
         } else {
             hint.textContent = nls.localize(
                 'qaap/billing/ctaCheckoutMissing',
-                'Set AIRWALLEX_CLIENT_ID, AIRWALLEX_API_KEY, AIRWALLEX_PRICE_STARTER_MONTHLY and AIRWALLEX_PRICE_PRO_MONTHLY to enable checkout.',
+                "Subscriptions aren't available on this server yet.",
             );
             button.disabled = true;
         }

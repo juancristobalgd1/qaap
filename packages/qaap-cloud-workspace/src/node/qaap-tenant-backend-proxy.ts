@@ -24,7 +24,8 @@ import { QAAP_REMOTE_SSH_API_PATH } from '@theia/qaap-remote/lib/common/qaap-rem
 import { QAAP_HANDOFF_API_PATH, QAAP_HANDOFF_PAGE_PATH } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
 import { QAAP_FEEDBACK_API_PATH } from '@theia/qaap-shared-core/lib/common/qaap-feedback-protocol';
 import { QAAP_TENANT_EGRESS_HOSTS_PATH } from '@theia/qaap-shared-core/lib/common/qaap-tenant-egress-client';
-import { QAAP_PUSH_NOTIFY_PATH, QAAP_PUSH_SUBSCRIBE_PATH, QAAP_PUSH_VAPID_PATH, QAAP_TENANT_RUNTIME_API_PATH, QAAP_TENANT_UPDATE_API_PATH, type QaapTenantActivityReason } from '../common/qaap-cloud-api-types';
+import { QaapBillingStore } from './qaap-billing-store';
+import { QAAP_BILLING_API_PATH, QAAP_PUSH_NOTIFY_PATH, QAAP_PUSH_SUBSCRIBE_PATH, QAAP_PUSH_VAPID_PATH, QAAP_TENANT_RUNTIME_API_PATH, QAAP_TENANT_UPDATE_API_PATH, type QaapTenantActivityReason } from '../common/qaap-cloud-api-types';
 import { parseQaapPreviewHostLabel, resolveQaapPreviewBaseDomain } from '@theia/qaap-shared-core/lib/node/qaap-preview-host';
 import { QAAP_PREVIEW_ROUTE_HEADER, parseQaapPreviewRoutes, type QaapPreviewRoute } from '@theia/qaap-shared-core/lib/common/qaap-preview-route';
 import { parseQaapPublicPreviewSharePath } from '../common/qaap-preview-share';
@@ -109,6 +110,9 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
 
     @inject(QaapFrontendStaticManifest)
     protected readonly staticManifest: QaapFrontendStaticManifest;
+
+    @inject(QaapBillingStore) @optional()
+    protected readonly billing: QaapBillingStore | undefined;
 
     @inject(QaapBackgroundWorkGate) @optional()
     protected readonly workGate: QaapBackgroundWorkGate | undefined;
@@ -610,7 +614,17 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
             tenantLogin,
             user: session.user,
             githubAccessToken: session.accessToken,
+            planId: this.planOf(tenantLogin),
         }, this.docker.getTenantBackendAssertionSecret(tenantLogin));
+    }
+
+    /** The user's plan from memory; when it is not there yet it is read for the next request, never waited for. */
+    protected planOf(tenantLogin: string): string | undefined {
+        const planId = this.billing?.peekEntitlements(tenantLogin)?.planId;
+        if (this.billing && !planId) {
+            this.billing.getEntitlements(tenantLogin).catch(() => undefined);
+        }
+        return planId;
     }
 
     protected installUpgradeRouter(server: http.Server): void {
@@ -768,6 +782,7 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
                 tenantLogin: userLogin,
                 user: session.user,
                 githubAccessToken: session.accessToken,
+                planId: this.planOf(userLogin),
             }, this.docker.getTenantBackendAssertionSecret(userLogin));
             const headers = this.forwardWebSocketHeaders(request.headers, target, assertion, tenantConnectionToken);
             const upstream = http.request({
@@ -1097,6 +1112,10 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
             // Desktop ↔ cloud handoff: link codes, link tokens and the approval page live only on the control plane
             // (auth database), never in a tenant. Answers 404 while QAAP_CLOUD_HANDOFF is off.
             || pathname.startsWith(`${QAAP_HANDOFF_API_PATH}/`)
+            // Billing: the payment key, the webhook and the accounts live only here. The user's plan reaches the tenant
+            // backend signed, in its assertion.
+            || pathname === QAAP_BILLING_API_PATH
+            || pathname.startsWith(`${QAAP_BILLING_API_PATH}/`)
             // In-app feedback: one inbox in the control plane, never in a tenant.
             || pathname === QAAP_FEEDBACK_API_PATH
             || pathname.startsWith(`${QAAP_FEEDBACK_API_PATH}/`)

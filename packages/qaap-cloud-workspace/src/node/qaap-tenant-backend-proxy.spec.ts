@@ -38,6 +38,10 @@ describe('QaapTenantBackendProxyContribution', () => {
         expect(proxy.isControlPlanePath('/qaap/api/client-errors')).to.equal(true);
         expect(proxy.isControlPlanePath('/qaap/api/client-errors?x=1')).to.equal(true);
         // In-app feedback: one inbox in the control plane, never in a tenant.
+        for (const route of ['', '/details', '/checkout', '/confirm-checkout', '/cancel', '/webhook', '/project-resources?repo=a/b']) {
+            expect(proxy.isControlPlanePath(`/qaap/api/billing${route}`), route).to.equal(true);
+        }
+        expect(proxy.isControlPlanePath('/qaap/api/billing-other')).to.equal(false);
         expect(proxy.isControlPlanePath('/qaap/api/feedback')).to.equal(true);
         expect(proxy.isControlPlanePath('/qaap/api/feedback?x=1')).to.equal(true);
         expect(proxy.isControlPlanePath('/qaap/api/feedback/3f2a/done')).to.equal(true);

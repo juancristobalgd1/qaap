@@ -35,15 +35,15 @@ const STORAGE_ALMOST_FULL = 0.9;
 /** Subscription states that still bill the account (the ones the backend keeps a plan for). */
 const LIVE_SUBSCRIPTION_STATUSES: readonly string[] = ['active', 'past_due'];
 
-/** Only https links on an Airwallex domain are ever opened from an invoice row. */
-export function isMobileWorkHubBillingDocumentUrl(value: string | undefined): value is string {
+/** Only https pages on Whop's domain are ever opened from here. */
+export function isMobileWorkHubBillingPageUrl(value: string | undefined): value is string {
     if (!value) {
         return false;
     }
     try {
         const url = new URL(value);
         const host = url.hostname.toLowerCase();
-        return url.protocol === 'https:' && (host === 'airwallex.com' || host.endsWith('.airwallex.com'));
+        return url.protocol === 'https:' && (host === 'whop.com' || host.endsWith('.whop.com'));
     } catch {
         return false;
     }
@@ -113,11 +113,11 @@ function statusLabel(status: string): string {
 
 /**
  * Settings → Billing (Account group). Shows only what the backend reports: the plan and, while a subscription is
- * live, its renewal date; the card on file and the invoices when Airwallex can supply them (each block is left out
+ * live, its renewal date; the card on file and the invoices when Whop can supply them (each block is left out
  * otherwise); "Change plan" (the plan picker) where checkout is available; and "Cancel plan" for a live subscription,
  * behind a confirmation. Without a billing backend it says so instead of showing empty blocks.
  *
- * Every text that comes from the backend is inserted with `textContent`; links are only set for https Airwallex URLs.
+ * Every text that comes from the backend is inserted with `textContent`; links are only set for https Whop URLs.
  */
 export class MobileWorkHubBillingSection implements Disposable {
 
@@ -169,7 +169,12 @@ export class MobileWorkHubBillingSection implements Disposable {
         if (invoices) {
             blocks.push(invoices);
         }
-        const cancel = this.createCancelBlock(data);
+        const manage = this.createManageBlock(details.manageUrl);
+        if (manage) {
+            blocks.push(manage);
+        }
+        // Nothing left to cancel once the end is scheduled.
+        const cancel = details.endsAt ? undefined : this.createCancelBlock(data);
         if (cancel) {
             blocks.push(cancel);
         }
@@ -254,7 +259,7 @@ export class MobileWorkHubBillingSection implements Disposable {
                 formatMobileWorkHubBillingAmount(plan.priceUsdMonthly, 'USD'),
             ), false));
         }
-        const note = this.planNote(status, live, details.renewsAt);
+        const note = this.planNote(status, live, details);
         if (note) {
             copy.append(this.createLine(note));
         }
@@ -320,9 +325,13 @@ export class MobileWorkHubBillingSection implements Disposable {
         return usage;
     }
 
-    protected planNote(status: string | undefined, live: boolean, renewsAt: string | undefined): string | undefined {
+    protected planNote(status: string | undefined, live: boolean, details: QaapBillingDetailsResponse): string | undefined {
         if (live) {
-            const date = renewsAt ? formatDate(renewsAt) : undefined;
+            const end = details.endsAt ? formatDate(details.endsAt) : undefined;
+            if (end) {
+                return nls.localize('qaap/billingSection/ends', 'Canceled. You keep this plan until {0}.', end);
+            }
+            const date = details.renewsAt ? formatDate(details.renewsAt) : undefined;
             const renewal = date
                 ? nls.localize('qaap/billingSection/renews', 'Your subscription renews on {0}.', date)
                 : undefined;
@@ -372,7 +381,6 @@ export class MobileWorkHubBillingSection implements Disposable {
             nls.localize('qaap/billingSection/colDate', 'Date'),
             nls.localize('qaap/billingSection/colTotal', 'Total'),
             nls.localize('qaap/billingSection/colStatus', 'Status'),
-            nls.localize('qaap/billingSection/colActions', 'Actions'),
         ];
         const head = table.createTHead().insertRow();
         for (const heading of headings) {
@@ -389,7 +397,7 @@ export class MobileWorkHubBillingSection implements Disposable {
             this.appendInvoiceRow(body, invoice, headings);
         }
         scroll.append(table);
-        const block = this.createCard(nls.localize('qaap/billingSection/invoices', 'Invoices'), scroll);
+        const block = this.createCard(nls.localize('qaap/billingSection/payments', 'Payments'), scroll);
         block.classList.add('qaap-billing-invoices');
         return block;
     }
@@ -401,7 +409,6 @@ export class MobileWorkHubBillingSection implements Disposable {
             date,
             formatMobileWorkHubBillingAmount(invoice.totalAmount, invoice.currency),
             statusLabel(invoice.status),
-            this.createInvoiceAction(invoice, date),
         ];
         cells.forEach((content, index) => {
             const cell = row.insertCell();
@@ -417,30 +424,31 @@ export class MobileWorkHubBillingSection implements Disposable {
         });
     }
 
-    protected createInvoiceAction(invoice: QaapBillingInvoiceSummary, date: string): HTMLElement | undefined {
-        const pdf = isMobileWorkHubBillingDocumentUrl(invoice.pdfUrl) ? invoice.pdfUrl : undefined;
-        const url = pdf ?? (isMobileWorkHubBillingDocumentUrl(invoice.hostedUrl) ? invoice.hostedUrl : undefined);
-        if (!url) {
+    /** Card, receipts and tax details live on Whop's page: a link there instead of a copy here. */
+    protected createManageBlock(manageUrl: string | undefined): HTMLElement | undefined {
+        if (!isMobileWorkHubBillingPageUrl(manageUrl)) {
             return undefined;
         }
+        const copy = document.createElement('div');
+        copy.append(
+            this.createTitle(nls.localize('qaap/billingSection/manage', 'Card and receipts')),
+            this.createLine(nls.localize('qaap/billingSection/manageDescription', 'Change your card or download receipts on Whop.')),
+        );
         const link = document.createElement('a');
         link.className = 'qaap-billing-link';
-        link.href = url;
+        link.href = manageUrl;
         link.target = '_blank';
         link.rel = 'noopener noreferrer';
-        link.textContent = pdf
-            ? nls.localize('qaap/billingSection/downloadPdf', 'Download PDF')
-            : nls.localize('qaap/billingSection/viewInvoice', 'View invoice');
-        link.setAttribute('aria-label', pdf
-            ? nls.localize('qaap/billingSection/downloadPdfFor', 'Download PDF of the invoice from {0}', date)
-            : nls.localize('qaap/billingSection/viewInvoiceFor', 'View the invoice from {0}', date));
+        link.textContent = nls.localize('qaap/billingSection/openWhop', 'Open Whop');
         link.addEventListener('click', event => {
             if (this.options.openUrl) {
                 event.preventDefault();
-                this.options.openUrl(url);
+                this.options.openUrl(manageUrl);
             }
         });
-        return link;
+        const block = this.createCard(undefined, this.createRow(copy, undefined, link));
+        block.classList.add('qaap-billing-manage');
+        return block;
     }
 
     protected createCancelBlock(data: QaapBillingApiResponse): HTMLElement | undefined {
@@ -451,8 +459,7 @@ export class MobileWorkHubBillingSection implements Disposable {
         const copy = document.createElement('div');
         copy.append(
             this.createTitle(nls.localize('qaap/billingSection/cancelPlanLabel', 'Cancel plan')),
-            // The backend moves the account to Starter as soon as the cancellation is applied (qaap-billing-store).
-            this.createLine(nls.localize('qaap/billingSection/cancelDescription', "You'll move to the Starter plan.")),
+            this.createLine(nls.localize('qaap/billingSection/cancelDescription', 'You keep the plan until the end of the period you paid for.')),
         );
         const error = document.createElement('p');
         error.className = 'qaap-billing-error';

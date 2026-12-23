@@ -5,38 +5,24 @@
 
 import { expect } from 'chai';
 import * as crypto from 'crypto';
+import * as fs from 'fs';
 import * as http from 'http';
 import type { AddressInfo } from 'net';
+import * as os from 'os';
+import * as path from 'path';
 import { json } from 'body-parser';
 import * as express from '@theia/core/shared/express';
-import { QAAP_BILLING_CANCEL_API_PATH, QAAP_BILLING_CONFIRM_CHECKOUT_API_PATH, QAAP_BILLING_WEBHOOK_API_PATH } from '../common/qaap-cloud-api-types';
-import { clearAirwallexTokenCache } from './qaap-airwallex-billing';
+import { createQaapTenantBackendAssertion, QAAP_TENANT_BACKEND_ASSERTION_HEADER } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
+import { QaapSqliteConnectionRegistry } from '@theia/qaap-persistence/lib/node/qaap-sqlite-store';
 import { QaapBillingEndpoint } from './qaap-billing-endpoint';
+import { QaapBillingStore } from './qaap-billing-store';
 
-const AIRWALLEX_ENV_KEYS = [
-    'AIRWALLEX_CLIENT_ID', 'AIRWALLEX_API_KEY', 'AIRWALLEX_WEBHOOK_SECRET', 'AIRWALLEX_PRICE_STARTER_MONTHLY',
-    'AIRWALLEX_PRICE_PRO_MONTHLY', 'AIRWALLEX_API_BASE', 'AIRWALLEX_ENV',
+const WHOP_ENV_KEYS = [
+    'WHOP_ENV', 'WHOP_API_KEY', 'WHOP_ACCOUNT_ID', 'WHOP_WEBHOOK_SECRET', 'WHOP_VARIANT_STARTER_MONTHLY', 'WHOP_VARIANT_PRO_MONTHLY',
 ] as const;
-
-const WEBHOOK_SECRET = 'whsec_test_secret';
-
-/** Routes a stubbed `fetch` by `METHOD /path`. Unknown routes answer 404 so a stray call fails loudly. */
-function stubAirwallexFetch(routes: Record<string, unknown>, calls: string[]): () => void {
-    const original = globalThis.fetch;
-    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-        const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
-        const key = `${init?.method ?? 'GET'} ${url.pathname}`;
-        calls.push(key);
-        if (!(key in routes)) {
-            return new Response(JSON.stringify({ message: 'not found' }), { status: 404 });
-        }
-        return new Response(JSON.stringify(routes[key]), { status: 200, headers: { 'content-type': 'application/json' } });
-    }) as unknown as typeof fetch;
-    return () => { globalThis.fetch = original; };
-}
-
-const LOGIN_ROUTE = {
-    'POST /api/v1/authentication/login': { token: 'tok_test', expires_at: '2099-01-01T00:00:00+0000' },
+const WHOP_ENV = {
+    WHOP_API_KEY: 'whop_test_key', WHOP_ACCOUNT_ID: 'biz_qaaq', WHOP_WEBHOOK_SECRET: 'ws_test',
+    WHOP_VARIANT_STARTER_MONTHLY: 'plan_starter', WHOP_VARIANT_PRO_MONTHLY: 'plan_pro',
 };
 
 const makeRes = (): { statusCode?: number; body?: unknown; status: (code: number) => { json: (b: unknown) => void }; json: (b: unknown) => void } => {
@@ -76,7 +62,7 @@ describe('QaapBillingEndpoint auth gate', () => {
     describe('dev-activate', () => {
         const ENV_KEYS = [
             'NODE_ENV', 'QAAP_CLOUD_MODE', 'QAAP_SKIP_AUTH', 'QAAP_BILLING_DEV_CHECKOUT', 'QAAP_TENANT_BACKEND_MODE',
-            ...AIRWALLEX_ENV_KEYS,
+            ...WHOP_ENV_KEYS,
         ] as const;
         const savedEnv = new Map<string, string | undefined>(ENV_KEYS.map(key => [key, process.env[key]]));
 
@@ -144,11 +130,8 @@ describe('QaapBillingEndpoint auth gate', () => {
             expect(await devActivate(false)).to.deep.equal({ statusCode: 403, plans: [] });
         });
 
-        it('is refused while Airwallex billing is configured', async () => {
-            process.env.AIRWALLEX_CLIENT_ID = 'cid';
-            process.env.AIRWALLEX_API_KEY = 'key';
-            process.env.AIRWALLEX_PRICE_STARTER_MONTHLY = 'price_starter';
-            process.env.AIRWALLEX_PRICE_PRO_MONTHLY = 'price_pro';
+        it('is refused while Whop billing is configured', async () => {
+            Object.assign(process.env, WHOP_ENV);
             expect(await devActivate(true)).to.deep.equal({ statusCode: 403, plans: [] });
         });
 
@@ -160,38 +143,83 @@ describe('QaapBillingEndpoint auth gate', () => {
     });
 });
 
-describe('QaapBillingEndpoint Airwallex webhook', () => {
+describe('QaapBillingEndpoint with Whop', () => {
 
-    let server: http.Server | undefined;
+    const ENV_KEYS = [...WHOP_ENV_KEYS, 'QAAP_PUBLIC_URL', 'QAAP_TENANT_BACKEND_MODE', 'QAAP_TENANT_BACKEND_SECRET', 'QAAP_TENANT_LOGIN', 'QAAP_BILLING_DEFAULT_PLAN'];
     let savedEnv: Map<string, string | undefined>;
-    let restoreFetch: (() => void) | undefined;
-    let fetchCalls: string[];
+    let originalFetch: typeof fetch;
+    let directory: string;
+    let store: QaapBillingStore;
+    let server: http.Server | undefined;
+    /** Who is signed in for the next request. */
+    let login: string | undefined;
 
-    const subscription = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
-        id: 'sub_1',
-        status: 'ACTIVE',
-        customer_id: 'cus_1',
-        price_id: 'price_pro',
-        metadata: {},
-        current_period_ends_at: '2099-01-01T00:00:00+0000',
-        ...overrides,
-    });
+    /** Whop's side: memberships by id, and every call it received. */
+    let memberships: Map<string, Record<string, unknown>>;
+    let payments: Record<string, unknown>[];
+    let calls: Array<{ method: string; path: string; body?: Record<string, unknown>; headers: Headers }>;
+    let failing: (method: string, path: string) => boolean;
+
+    const whop = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+        const url = new URL(String(input));
+        const method = init?.method ?? 'GET';
+        const route = url.pathname.replace('/api/v1', '');
+        const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : undefined;
+        calls.push({ method, path: `${route}${url.search}`, body, headers: new Headers(init?.headers) });
+        const answer = (value: unknown, status = 200): Response => new Response(JSON.stringify(value), { status });
+        if (failing(method, route)) {
+            return answer({ error: { type: 'forbidden', message: 'not allowed' } }, 403);
+        }
+        const [, id, action] = /^\/memberships\/([^/]+)(\/cancel)?$/.exec(route) ?? [];
+        const membership = id ? memberships.get(id) : undefined;
+        if (method === 'POST' && route === '/checkout_configurations') {
+            return answer({ id: 'ch_1', purchase_url: 'https://sandbox.whop.com/checkout/ch_1' });
+        } else if (method === 'GET' && route === '/memberships') {
+            return answer({ data: [...memberships.values()] });
+        } else if (method === 'GET' && route === '/payments') {
+            return answer({ data: payments });
+        } else if (membership) {
+            if (method === 'PATCH') {
+                Object.assign(membership, body);
+            } else if (method === 'POST' && action) {
+                membership.status = 'canceled';
+            }
+            return answer(membership);
+        }
+        return answer({ message: 'not found' }, 404);
+    };
+
+    /** A membership as Whop returns it after a purchase through our checkout. */
+    const buy = (id: string, plan: 'starter' | 'pro', options: Record<string, unknown> & { buyer?: string; checkout?: string; day?: number } = {}): Record<string, unknown> => {
+        const { buyer = 'octocat', checkout, day = 1, ...rest } = options;
+        const membership = {
+            id, status: 'active', account: { id: 'biz_qaaq' }, variant_id: `plan_${plan}`, user_id: 'user_1',
+            created_at: `2026-12-0${day}T10:00:00.000Z`, current_period_end: '2099-01-01T00:00:00.000Z', cancel_at_period_end: false,
+            manage_url: 'https://whop.com/billing/manage/x',
+            metadata: { qaapLogin: buyer, planId: plan, ...(checkout ? { qaapCheckout: checkout } : {}) }, ...rest,
+        };
+        memberships.set(id, membership);
+        return membership;
+    };
 
     beforeEach(() => {
-        savedEnv = new Map(AIRWALLEX_ENV_KEYS.map(key => [key, process.env[key]]));
-        process.env.AIRWALLEX_WEBHOOK_SECRET = WEBHOOK_SECRET;
-        process.env.AIRWALLEX_CLIENT_ID = 'cid_test';
-        process.env.AIRWALLEX_API_KEY = 'key_test';
-        process.env.AIRWALLEX_PRICE_STARTER_MONTHLY = 'price_starter';
-        process.env.AIRWALLEX_PRICE_PRO_MONTHLY = 'price_pro';
-        process.env.AIRWALLEX_API_BASE = 'https://airwallex.test';
-        clearAirwallexTokenCache();
-        fetchCalls = [];
+        savedEnv = new Map(ENV_KEYS.map(key => [key, process.env[key]]));
+        ENV_KEYS.forEach(key => delete process.env[key]);
+        Object.assign(process.env, WHOP_ENV, { QAAP_PUBLIC_URL: 'https://qaaq.test' });
+        directory = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-billing-'));
+        store = new QaapBillingStore();
+        (store as unknown as { filePath: string }).filePath = path.join(directory, 'billing-accounts.json');
+        login = 'octocat';
+        memberships = new Map();
+        payments = [];
+        calls = [];
+        failing = () => false;
+        originalFetch = globalThis.fetch;
+        globalThis.fetch = whop as typeof fetch;
     });
 
     afterEach(async () => {
-        restoreFetch?.();
-        restoreFetch = undefined;
+        globalThis.fetch = originalFetch;
         for (const [key, value] of savedEnv) {
             if (value === undefined) {
                 delete process.env[key];
@@ -199,696 +227,301 @@ describe('QaapBillingEndpoint Airwallex webhook', () => {
                 process.env[key] = value;
             }
         }
-        clearAirwallexTokenCache();
         await new Promise<void>(resolve => server ? server.close(() => resolve()) : resolve());
         server = undefined;
+        QaapSqliteConnectionRegistry.shared.closeUnder(directory);
+        fs.rmSync(directory, { recursive: true, force: true, maxRetries: 3 });
     });
 
-    const post = async (app: express.Application, payload: string, headers: Record<string, string>): Promise<{ status: number; body: string }> => {
-        server = http.createServer(app);
-        await new Promise<void>(resolve => server!.listen(0, '127.0.0.1', resolve));
-        const port = (server.address() as AddressInfo).port;
+    const request = async (method: string, route: string, body?: string | object, headers: Record<string, string> = {}): Promise<{ status: number; body: any }> => {
+        if (!server) {
+            const app = express();
+            // Mirrors production: upstream `@theia/filesystem` installs a global `json()` before Qaap contributions.
+            app.use(json());
+            const endpoint = new QaapBillingEndpoint();
+            Object.assign(endpoint, {
+                store,
+                auth: {
+                    authenticate: () => login ? { kind: 'authenticated', userLogin: login } : { kind: 'unauthorized' },
+                    resolveUserLogin: () => login,
+                    isSkipAuthEnabled: () => false,
+                },
+            });
+            endpoint.configure(app);
+            server = http.createServer(app);
+            endpoint.onStart(server);
+            await new Promise<void>(resolve => server!.listen(0, '127.0.0.1', resolve));
+        }
+        const payload = body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body);
         return new Promise((resolve, reject) => {
-            const request = http.request({
-                host: '127.0.0.1',
-                port,
-                method: 'POST',
-                path: QAAP_BILLING_WEBHOOK_API_PATH,
+            const outgoing = http.request({
+                host: '127.0.0.1', port: (server!.address() as AddressInfo).port, method, path: `/qaap/api/billing${route}`, agent: false,
                 headers: { 'content-type': 'application/json', ...headers },
             }, response => {
-                let body = '';
-                response.setEncoding('utf8');
-                response.on('data', chunk => { body += chunk; });
-                response.on('end', () => resolve({ status: response.statusCode ?? 0, body }));
+                let text = '';
+                response.setEncoding('utf8').on('data', chunk => { text += chunk; }).on('end', () => {
+                    let parsed: unknown = text;
+                    try { parsed = JSON.parse(text); } catch { /* plain text */ }
+                    resolve({ status: response.statusCode ?? 0, body: parsed });
+                });
             });
-            request.once('error', reject);
-            request.end(payload);
+            outgoing.once('error', reject);
+            outgoing.end(payload);
         });
     };
 
-    /** Airwallex signing: hex HMAC-SHA256 over `x-timestamp` followed by the raw body. */
-    const signHeaders = (payload: string, options: { key?: string; timestampMs?: number } = {}): Record<string, string> => {
-        const timestamp = String(options.timestampMs ?? Date.now());
-        const signature = crypto.createHmac('sha256', options.key ?? WEBHOOK_SECRET)
-            .update(timestamp, 'utf8')
-            .update(payload, 'utf8')
-            .digest('hex');
-        return { 'x-timestamp': timestamp, 'x-signature': signature };
+    const sign = (payload: string, options: { secret?: string; id?: string; seconds?: number } = {}): Record<string, string> => {
+        const id = options.id ?? 'msg_1';
+        const timestamp = String(options.seconds ?? Math.floor(Date.now() / 1000));
+        const signature = crypto.createHmac('sha256', options.secret ?? 'ws_test').update(`${id}.${timestamp}.${payload}`).digest('base64');
+        return { 'webhook-id': id, 'webhook-timestamp': timestamp, 'webhook-signature': `v1,${signature}` };
     };
-
-    /** Mirrors production: upstream `@theia/filesystem` installs a global `json()` before Qaap contributions. */
-    const appWithEarlierJsonParser = (
-        applyCalls: unknown[][],
-        processed: Set<string> = new Set(),
-        logins: Record<string, string> = {},
-        previous: Record<string, unknown> = { login: 'octocat', planId: 'starter' },
-    ): express.Application => {
-        const app = express();
-        app.use(json());
-        const endpoint = new QaapBillingEndpoint();
-        Object.assign(endpoint, {
-            store: {
-                getOrCreateAccount: async () => previous,
-                applyAirwallexSubscription: async (...args: unknown[]) => {
-                    applyCalls.push(args);
-                    const update = args[1] as { status: string; subscriptionId?: string };
-                    return { applied: true, account: { subscriptionId: update.subscriptionId, subscriptionStatus: update.status } };
-                },
-                findLoginByAirwallexSubscription: async (id: string) => logins[id],
-                hasProcessedBillingEvent: async (id: string) => processed.has(id),
-                markBillingEventProcessed: async (id: string) => { processed.add(id); },
-            },
-        });
-        endpoint.configure(app);
-        return app;
-    };
-
-    const deliver = async (app: express.Application, event: object, headers?: Record<string, string>): Promise<{ status: number; body: string }> => {
-        const payload = JSON.stringify(event);
-        const response = await post(app, payload, headers ?? signHeaders(payload));
-        await new Promise<void>(resolve => server ? server.close(() => resolve()) : resolve());
-        server = undefined;
-        return response;
-    };
-
-    it('verifies the signature against the raw bytes after an earlier global json() parser, then re-fetches the subscription', async () => {
-        restoreFetch = stubAirwallexFetch({
-            ...LOGIN_ROUTE,
-            'GET /api/v1/billing/subscriptions/sub_1': subscription({ metadata: { qaapLogin: 'octocat', planId: 'pro' } }),
-        }, fetchCalls);
-        const calls: unknown[][] = [];
+    const deliver = (type: string, data: object, options: Parameters<typeof sign>[1] = {}): Promise<{ status: number; body: any }> => {
         // Pretty-printed: re-serialising a parsed body would not reproduce these bytes.
-        const payload = JSON.stringify({
-            id: 'evt_1',
-            name: 'billing_checkout.completed',
-            data: { object: { id: 'bco_1', subscription_id: 'sub_1' } },
-        }, undefined, 2) + '\n';
-        const response = await post(appWithEarlierJsonParser(calls), payload, signHeaders(payload));
-        expect(response.status).to.equal(200);
-        expect(JSON.parse(response.body)).to.deep.equal({ received: true });
-        expect(fetchCalls).to.include('GET /api/v1/billing/subscriptions/sub_1');
-        expect(calls).to.have.length(1);
-        expect(calls[0][0]).to.equal('octocat');
-        expect(calls[0][1]).to.include({ status: 'active', planId: 'pro', subscriptionId: 'sub_1', customerId: 'cus_1' });
-    });
-
-    it('applies the re-read state of an ACTIVE subscription to the account that owns it', async () => {
-        restoreFetch = stubAirwallexFetch({
-            ...LOGIN_ROUTE,
-            'GET /api/v1/billing/subscriptions/sub_1': subscription({ status: 'ACTIVE', price_id: 'price_pro' }),
-        }, fetchCalls);
-        const calls: unknown[][] = [];
-        const response = await deliver(appWithEarlierJsonParser(calls, new Set(), { sub_1: 'octocat' }), {
-            id: 'evt_active', name: 'subscription.updated', data: { object: { id: 'sub_1' } },
-        });
-        expect(response.status).to.equal(200);
-        expect(calls).to.have.length(1);
-        expect(calls[0][0]).to.equal('octocat');
-        expect(calls[0][1]).to.include({ status: 'active', planId: 'pro', subscriptionId: 'sub_1' });
-    });
-
-    it('attributes a checkout event by re-reading the checkout when the subscription carries no login', async () => {
-        restoreFetch = stubAirwallexFetch({
-            ...LOGIN_ROUTE,
-            'GET /api/v1/billing/subscriptions/sub_1': subscription({ status: 'ACTIVE', price_id: 'price_pro' }),
-            'GET /api/v1/billing/billing_checkouts/bco_9': {
-                id: 'bco_9', status: 'COMPLETED', subscription_id: 'sub_1', metadata: { qaapLogin: 'octocat', planId: 'pro' },
-            },
-        }, fetchCalls);
-        const calls: unknown[][] = [];
-        const response = await deliver(appWithEarlierJsonParser(calls), {
-            id: 'evt_bco', name: 'billing_checkout.completed', data: { object: { id: 'bco_9', subscription_id: 'sub_1' } },
-        });
-        expect(response.status).to.equal(200);
-        expect(fetchCalls).to.include('GET /api/v1/billing/billing_checkouts/bco_9');
-        expect(calls).to.have.length(1);
-        expect(calls[0][0]).to.equal('octocat');
-    });
-
-    it('moves a Starter account to a new Pro checkout and cancels the superseded subscription after applying it', async () => {
-        restoreFetch = stubAirwallexFetch({
-            ...LOGIN_ROUTE,
-            'GET /api/v1/billing/subscriptions/sub_new': subscription({ id: 'sub_new', status: 'ACTIVE', price_id: 'price_pro' }),
-            'GET /api/v1/billing/billing_checkouts/bco_sw': {
-                id: 'bco_sw', status: 'COMPLETED', subscription_id: 'sub_new', metadata: { qaapLogin: 'octocat', planId: 'pro' },
-            },
-            'POST /api/v1/billing/subscriptions/sub_old/cancel': { id: 'sub_old', status: 'CANCELLED' },
-        }, fetchCalls);
-        const calls: unknown[][] = [];
-        const previous = { login: 'octocat', planId: 'starter', subscriptionId: 'sub_old', subscriptionStatus: 'active' };
-        const response = await deliver(appWithEarlierJsonParser(calls, new Set(), {}, previous), {
-            id: 'evt_switch', name: 'billing_checkout.completed', data: { object: { id: 'bco_sw', subscription_id: 'sub_new' } },
-        });
-        expect(response.status).to.equal(200);
-        expect(calls).to.have.length(1);
-        expect(calls[0][1]).to.include({ status: 'active', planId: 'pro', subscriptionId: 'sub_new', adoptSubscription: true });
-        expect(fetchCalls).to.include('POST /api/v1/billing/subscriptions/sub_old/cancel');
-    });
-
-    it('ignores a checkout whose subscription differs from the event subscription', async () => {
-        restoreFetch = stubAirwallexFetch({
-            ...LOGIN_ROUTE,
-            'GET /api/v1/billing/subscriptions/sub_1': subscription({ status: 'ACTIVE', price_id: 'price_pro' }),
-            'GET /api/v1/billing/billing_checkouts/bco_9': {
-                id: 'bco_9', status: 'COMPLETED', subscription_id: 'sub_other', metadata: { qaapLogin: 'mallory', planId: 'pro' },
-            },
-        }, fetchCalls);
-        const calls: unknown[][] = [];
-        const response = await deliver(appWithEarlierJsonParser(calls), {
-            id: 'evt_bco2', name: 'billing_checkout.completed', data: { object: { id: 'bco_9', subscription_id: 'sub_1' } },
-        });
-        expect(response.status).to.equal(200);
-        expect(calls).to.have.length(0);
-    });
-
-    it('maps UNPAID to past_due, which the store turns into Starter', async () => {
-        restoreFetch = stubAirwallexFetch({
-            ...LOGIN_ROUTE,
-            'GET /api/v1/billing/subscriptions/sub_1': subscription({ status: 'UNPAID', price_id: 'price_pro' }),
-        }, fetchCalls);
-        const calls: unknown[][] = [];
-        const response = await deliver(appWithEarlierJsonParser(calls, new Set(), { sub_1: 'octocat' }), {
-            id: 'evt_unpaid', name: 'subscription.updated', data: { object: { id: 'sub_1' } },
-        });
-        expect(response.status).to.equal(200);
-        expect(calls[0][1]).to.include({ status: 'past_due', subscriptionId: 'sub_1' });
-    });
-
-    it('maps CANCELLED to canceled, which the store turns into Starter', async () => {
-        restoreFetch = stubAirwallexFetch({
-            ...LOGIN_ROUTE,
-            'GET /api/v1/billing/subscriptions/sub_1': subscription({ status: 'CANCELLED', price_id: 'price_pro' }),
-        }, fetchCalls);
-        const calls: unknown[][] = [];
-        const response = await deliver(appWithEarlierJsonParser(calls, new Set(), { sub_1: 'octocat' }), {
-            id: 'evt_cancelled', name: 'subscription.cancelled', data: { object: { id: 'sub_1' } },
-        });
-        expect(response.status).to.equal(200);
-        expect(calls[0][1]).to.include({ status: 'canceled', subscriptionId: 'sub_1' });
-    });
-
-    it('ignores events that do not refer to a subscription, without calling Airwallex', async () => {
-        restoreFetch = stubAirwallexFetch({ ...LOGIN_ROUTE }, fetchCalls);
-        const calls: unknown[][] = [];
-        const processed = new Set<string>();
-        const response = await deliver(appWithEarlierJsonParser(calls, processed), {
-            id: 'evt_payment', name: 'payment_intent.succeeded', data: { object: { id: 'pi_1' } },
-        });
-        expect(response.status).to.equal(200);
-        expect(fetchCalls).to.have.length(0);
-        expect(calls).to.have.length(0);
-        expect(processed.has('evt_payment')).to.equal(true);
-    });
-
-    it('rejects a payload signed with another secret', async () => {
-        const calls: unknown[][] = [];
-        const payload = JSON.stringify({ id: 'evt_2', name: 'subscription.updated', data: { object: { id: 'sub_1' } } });
-        const response = await post(appWithEarlierJsonParser(calls), payload, signHeaders(payload, { key: 'whsec_other' }));
-        expect(response.status).to.equal(400);
-        expect(JSON.parse(response.body)).to.deep.equal({ error: 'invalid_signature' });
-        expect(calls).to.have.length(0);
-    });
-
-    it('rejects a payload whose tampered body no longer matches the signature', async () => {
-        const calls: unknown[][] = [];
-        const signed = JSON.stringify({ id: 'evt_t', name: 'subscription.updated', data: { object: { id: 'sub_1' } } });
-        const tampered = signed.replace('sub_1', 'sub_9');
-        const response = await post(appWithEarlierJsonParser(calls), tampered, signHeaders(signed));
-        expect(response.status).to.equal(400);
-        expect(JSON.parse(response.body)).to.deep.equal({ error: 'invalid_signature' });
-        expect(calls).to.have.length(0);
-    });
-
-    it('rejects a stale timestamp outside the five minute tolerance', async () => {
-        const calls: unknown[][] = [];
-        const payload = JSON.stringify({ id: 'evt_stale', name: 'subscription.updated', data: { object: { id: 'sub_1' } } });
-        const response = await post(
-            appWithEarlierJsonParser(calls),
-            payload,
-            signHeaders(payload, { timestampMs: Date.now() - 10 * 60_000 }),
-        );
-        expect(response.status).to.equal(400);
-        expect(JSON.parse(response.body)).to.deep.equal({ error: 'invalid_signature' });
-        expect(calls).to.have.length(0);
-    });
-
-    it('rejects a request without signature headers', async () => {
-        const payload = JSON.stringify({ id: 'evt_nosig', name: 'subscription.updated', data: { object: { id: 'sub_1' } } });
-        const response = await post(appWithEarlierJsonParser([]), payload, {});
-        expect(response.status).to.equal(400);
-    });
-
-    it('applies a redelivered event id only once', async () => {
-        restoreFetch = stubAirwallexFetch({
-            ...LOGIN_ROUTE,
-            'GET /api/v1/billing/subscriptions/sub_1': subscription({ status: 'CANCELLED', price_id: 'price_pro' }),
-        }, fetchCalls);
-        const calls: unknown[][] = [];
-        const processed = new Set<string>();
-        const event = {
-            id: 'evt_dup', name: 'subscription.cancelled', data: { object: { id: 'sub_1' } },
-        };
-        expect((await deliver(appWithEarlierJsonParser(calls, processed, { sub_1: 'octocat' }), event)).status).to.equal(200);
-        const second = await deliver(appWithEarlierJsonParser(calls, processed, { sub_1: 'octocat' }), event);
-        expect(JSON.parse(second.body)).to.deep.equal({ received: true, duplicate: true });
-        expect(calls).to.have.length(1);
-        expect(calls[0][1]).to.include({ status: 'canceled' });
-    });
-
-    it('answers 409 to a redelivery while the first attempt is still running, so the provider retries', async () => {
-        restoreFetch = stubAirwallexFetch({
-            ...LOGIN_ROUTE,
-            'GET /api/v1/billing/subscriptions/sub_1': subscription({ status: 'ACTIVE', price_id: 'price_pro' }),
-        }, fetchCalls);
-        const calls: unknown[][] = [];
-        const processed = new Set<string>();
-        let release: () => void = () => undefined;
-        const gate = new Promise<void>(resolve => { release = resolve; });
-        let entered: () => void = () => undefined;
-        const started = new Promise<void>(resolve => { entered = resolve; });
-        const app = express();
-        app.use(json());
-        const endpoint = new QaapBillingEndpoint();
-        Object.assign(endpoint, {
-            store: {
-                getOrCreateAccount: async () => ({ login: 'octocat', planId: 'starter' }),
-                applyAirwallexSubscription: async (...args: unknown[]) => { calls.push(args); entered(); await gate; return { applied: true, account: {} }; },
-                findLoginByAirwallexSubscription: async () => 'octocat',
-                hasProcessedBillingEvent: async (id: string) => processed.has(id),
-                markBillingEventProcessed: async (id: string) => { processed.add(id); },
-            },
-        });
-        endpoint.configure(app);
-        const payload = JSON.stringify({ id: 'evt_slow', name: 'subscription.updated', data: { object: { id: 'sub_1' } } });
-        const first = post(app, payload, signHeaders(payload));
-        await started;
-        const port = (server!.address() as AddressInfo).port;
-        const second = await new Promise<number>((resolve, reject) => {
-            const request = http.request({
-                host: '127.0.0.1', port, method: 'POST', path: QAAP_BILLING_WEBHOOK_API_PATH,
-                headers: { 'content-type': 'application/json', ...signHeaders(payload) },
-            }, response => { response.resume(); response.on('end', () => resolve(response.statusCode ?? 0)); });
-            request.once('error', reject);
-            request.end(payload);
-        });
-        expect(second).to.equal(409);
-        expect(processed.has('evt_slow')).to.equal(false);
-        release();
-        expect((await first).status).to.equal(200);
-        expect(processed.has('evt_slow')).to.equal(true);
-        expect(calls).to.have.length(1);
-    });
-});
-
-describe('QaapBillingEndpoint confirm and cancel', () => {
-
-    let savedEnv: Map<string, string | undefined>;
-    let restoreFetch: (() => void) | undefined;
-    let fetchCalls: string[];
-
-    beforeEach(() => {
-        savedEnv = new Map(AIRWALLEX_ENV_KEYS.map(key => [key, process.env[key]]));
-        process.env.AIRWALLEX_CLIENT_ID = 'cid_test';
-        process.env.AIRWALLEX_API_KEY = 'key_test';
-        process.env.AIRWALLEX_PRICE_STARTER_MONTHLY = 'price_starter';
-        process.env.AIRWALLEX_PRICE_PRO_MONTHLY = 'price_pro';
-        process.env.AIRWALLEX_API_BASE = 'https://airwallex.test';
-        clearAirwallexTokenCache();
-        fetchCalls = [];
-    });
-
-    afterEach(() => {
-        restoreFetch?.();
-        restoreFetch = undefined;
-        for (const [key, value] of savedEnv) {
-            if (value === undefined) {
-                delete process.env[key];
-            } else {
-                process.env[key] = value;
-            }
-        }
-        clearAirwallexTokenCache();
-    });
-
-    const makeEndpoint = (login: string, store: Record<string, unknown>): QaapBillingEndpoint => {
-        const endpoint = Object.create(QaapBillingEndpoint.prototype) as QaapBillingEndpoint;
-        Object.assign(endpoint, {
-            auth: {
-                authenticate: () => ({ kind: 'authenticated', userLogin: login }),
-                resolveUserLogin: () => login,
-                isSkipAuthEnabled: () => false,
-            },
-            store,
-        });
-        return endpoint;
+        const payload = JSON.stringify({ type, data }, undefined, 2) + '\n';
+        return request('POST', '/webhook', payload, sign(payload, options));
     };
+    const planOf = async (user = 'octocat'): Promise<string> => (await store.getOrCreateAccount(user)).planId;
+    const writes = (): string[] => calls.filter(call => call.method !== 'GET').map(call => `${call.method} ${call.path}`);
 
-    it('confirms a completed checkout by id and applies the subscription it created', async () => {
-        restoreFetch = stubAirwallexFetch({
-            'POST /api/v1/authentication/login': { token: 'tok', expires_at: '2099-01-01T00:00:00+0000' },
-            'GET /api/v1/billing/billing_checkouts/bco_1': {
-                id: 'bco_1', status: 'COMPLETED', subscription_id: 'sub_1', customer_id: 'cus_1',
-                metadata: { qaapLogin: 'octocat', planId: 'pro' },
-            },
-            'GET /api/v1/billing/subscriptions/sub_1': {
-                id: 'sub_1', status: 'ACTIVE', price_id: 'price_pro', customer_id: 'cus_1',
-            },
-        }, fetchCalls);
-        const applied: unknown[][] = [];
-        const endpoint = makeEndpoint('octocat', {
-            applyAirwallexSubscription: async (...args: unknown[]) => { applied.push(args); return { applied: true, account: { login: 'octocat', planId: 'pro' } }; },
-            getOrCreateAccount: async () => ({ login: 'octocat', planId: 'pro' }),
+    describe('checkout', () => {
+        it('stamps the signed-in login, never one from the browser, and returns to the public origin', async () => {
+            const { status, body } = await request('POST', '/checkout', { planId: 'pro', login: 'mallory', metadata: { qaapLogin: 'mallory' } }, { origin: 'https://evil.example' });
+            expect(status).to.equal(200);
+            expect(body.url).to.equal('https://sandbox.whop.com/checkout/ch_1');
+            const sent = calls[0].body as { variant_id: string; account_id: string; redirect_url: string; metadata: Record<string, string> };
+            expect(sent).to.include({ account_id: 'biz_qaaq', variant_id: 'plan_pro' });
+            expect(sent.metadata).to.deep.equal({ qaapLogin: 'octocat', planId: 'pro', qaapCheckout: body.checkoutId });
+            expect(sent.redirect_url).to.equal(`https://qaaq.test/?qaapBilling=success&plan=pro&checkout=${body.checkoutId}`);
+            expect(calls[0].headers.get('authorization')).to.equal('Bearer whop_test_key');
+            expect(calls[0].headers.get('api-version-date')).to.match(/^2026-/);
         });
-        const res = makeRes();
-        await (endpoint as unknown as { handleConfirmCheckout(req: object, response: typeof res): Promise<void> })
-            .handleConfirmCheckout({ body: { checkoutId: 'bco_1' } }, res);
-        expect(res.statusCode).to.equal(200);
-        expect(applied).to.have.length(1);
-        expect(applied[0][0]).to.equal('octocat');
-        expect(applied[0][1]).to.include({ status: 'active', planId: 'pro', subscriptionId: 'sub_1', adoptSubscription: true });
-    });
 
-    it('refuses a checkout that belongs to another login', async () => {
-        restoreFetch = stubAirwallexFetch({
-            'POST /api/v1/authentication/login': { token: 'tok', expires_at: '2099-01-01T00:00:00+0000' },
-            'GET /api/v1/billing/billing_checkouts/bco_2': {
-                id: 'bco_2', status: 'COMPLETED', subscription_id: 'sub_2', metadata: { qaapLogin: 'mallory', planId: 'pro' },
-            },
-        }, fetchCalls);
-        const applied: unknown[][] = [];
-        const endpoint = makeEndpoint('octocat', {
-            applyAirwallexSubscription: async (...args: unknown[]) => { applied.push(args); return { applied: true, account: {} }; },
+        it('refuses the plan already paid for, an unknown plan, and a server without Whop', async () => {
+            buy('mem_1', 'pro');
+            await deliver('membership.activated', { id: 'mem_1' });
+            expect((await request('POST', '/checkout', { planId: 'pro' })).status).to.equal(409);
+            expect((await request('POST', '/checkout', { planId: 'team' })).status).to.equal(400);
+            delete process.env.WHOP_ACCOUNT_ID;
+            expect((await request('POST', '/checkout', { planId: 'starter' })).body.error).to.equal('checkout_not_configured');
+            expect(writes()).to.deep.equal([]);
         });
-        const res = makeRes();
-        await (endpoint as unknown as { handleConfirmCheckout(req: object, response: typeof res): Promise<void> })
-            .handleConfirmCheckout({ body: { checkoutId: 'bco_2' } }, res);
-        expect(res.statusCode).to.equal(403);
-        expect(applied).to.have.length(0);
-    });
 
-    it('cancels the signed-in subscription and applies the re-read state', async () => {
-        restoreFetch = stubAirwallexFetch({
-            'POST /api/v1/authentication/login': { token: 'tok', expires_at: '2099-01-01T00:00:00+0000' },
-            'POST /api/v1/billing/subscriptions/sub_1/cancel': { id: 'sub_1', status: 'CANCELLED' },
-            'GET /api/v1/billing/subscriptions/sub_1': { id: 'sub_1', status: 'CANCELLED', price_id: 'price_pro' },
-        }, fetchCalls);
-        const applied: unknown[][] = [];
-        const endpoint = makeEndpoint('octocat', {
-            getOrCreateAccount: async () => ({ login: 'octocat', planId: 'pro', subscriptionId: 'sub_1' }),
-            applyAirwallexSubscription: async (...args: unknown[]) => { applied.push(args); return { applied: true, account: { login: 'octocat', planId: 'starter' } }; },
-        });
-        const res = makeRes();
-        await (endpoint as unknown as { handleCancel(req: object, response: typeof res): Promise<void> })
-            .handleCancel({}, res);
-        expect(res.statusCode).to.equal(200);
-        expect(fetchCalls).to.include('POST /api/v1/billing/subscriptions/sub_1/cancel');
-        expect(applied[0][1]).to.include({ status: 'canceled', subscriptionId: 'sub_1' });
-    });
-
-    it('answers 404 to cancel when the account has no subscription', async () => {
-        const endpoint = makeEndpoint('octocat', {
-            getOrCreateAccount: async () => ({ login: 'octocat', planId: 'starter' }),
-        });
-        const res = makeRes();
-        await (endpoint as unknown as { handleCancel(req: object, response: typeof res): Promise<void> })
-            .handleCancel({}, res);
-        expect(res.statusCode).to.equal(404);
-    });
-
-    it('answers 409 to a checkout for the plan the account already pays for', async () => {
-        restoreFetch = stubAirwallexFetch({ ...LOGIN_ROUTE }, fetchCalls);
-        const endpoint = makeEndpoint('octocat', {
-            getOrCreateAccount: async () => ({ login: 'octocat', planId: 'starter', subscriptionId: 'sub_1', subscriptionStatus: 'active' }),
-        });
-        const res = makeRes();
-        await (endpoint as unknown as { handleCheckout(req: object, response: typeof res): Promise<void> })
-            .handleCheckout({ body: { planId: 'starter' }, headers: {} }, res);
-        expect(res.statusCode).to.equal(409);
-        expect(res.body).to.deep.equal({ error: 'already_subscribed' });
-        expect(fetchCalls).to.have.length(0);
-    });
-
-    it('answers 409 to a checkout for the same plan while that subscription is past_due', async () => {
-        restoreFetch = stubAirwallexFetch({ ...LOGIN_ROUTE }, fetchCalls);
-        const endpoint = makeEndpoint('octocat', {
-            getOrCreateAccount: async () => ({ login: 'octocat', planId: 'starter', subscriptionId: 'sub_1', subscriptionStatus: 'past_due' }),
-        });
-        const res = makeRes();
-        await (endpoint as unknown as { handleCheckout(req: object, response: typeof res): Promise<void> })
-            .handleCheckout({ body: { planId: 'starter' }, headers: {} }, res);
-        expect(res.statusCode).to.equal(409);
-        expect((res.body as { error: string }).error).to.equal('already_subscribed');
-    });
-
-    it('allows a plan switch from Starter to Pro while Starter is active', async () => {
-        const savedPublicUrl = process.env.QAAP_PUBLIC_URL;
-        process.env.QAAP_PUBLIC_URL = 'https://qaap.test';
-        try {
-            restoreFetch = stubAirwallexFetch({
-                ...LOGIN_ROUTE,
-                'POST /api/v1/billing/billing_checkouts/create': { id: 'bco_new', url: 'https://checkout.test/bco_new' },
-            }, fetchCalls);
-            const endpoint = makeEndpoint('octocat', {
-                getOrCreateAccount: async () => ({ login: 'octocat', planId: 'starter', subscriptionId: 'sub_1', subscriptionStatus: 'active' }),
-            });
-            const res = makeRes();
-            await (endpoint as unknown as { handleCheckout(req: object, response: typeof res): Promise<void> })
-                .handleCheckout({ body: { planId: 'pro' }, headers: {} }, res);
-            expect(res.statusCode).to.equal(200);
-            expect(res.body).to.deep.equal({ url: 'https://checkout.test/bco_new', checkoutId: 'bco_new' });
-        } finally {
-            if (savedPublicUrl === undefined) {
-                delete process.env.QAAP_PUBLIC_URL;
-            } else {
-                process.env.QAAP_PUBLIC_URL = savedPublicUrl;
+        it('hands the browser no page outside Whop', async () => {
+            const original = globalThis.fetch;
+            globalThis.fetch = (async () => new Response(JSON.stringify({ purchase_url: 'https://whop.com.evil.example/pay' }))) as typeof fetch;
+            try {
+                expect((await request('POST', '/checkout', { planId: 'pro' })).status).to.equal(500);
+            } finally {
+                globalThis.fetch = original;
             }
-        }
-    });
-
-    it('cancels the superseded Starter subscription only after the new Pro subscription is applied on confirm', async () => {
-        restoreFetch = stubAirwallexFetch({
-            ...LOGIN_ROUTE,
-            'GET /api/v1/billing/billing_checkouts/bco_sw': {
-                id: 'bco_sw', status: 'COMPLETED', subscription_id: 'sub_new', customer_id: 'cus_1',
-                metadata: { qaapLogin: 'octocat', planId: 'pro' },
-            },
-            'GET /api/v1/billing/subscriptions/sub_new': { id: 'sub_new', status: 'ACTIVE', price_id: 'price_pro', customer_id: 'cus_1' },
-            'POST /api/v1/billing/subscriptions/sub_old/cancel': { id: 'sub_old', status: 'CANCELLED' },
-        }, fetchCalls);
-        const applied: unknown[][] = [];
-        const endpoint = makeEndpoint('octocat', {
-            getOrCreateAccount: async () => ({ login: 'octocat', planId: 'starter', subscriptionId: 'sub_old', subscriptionStatus: 'active' }),
-            applyAirwallexSubscription: async (...args: unknown[]) => {
-                applied.push(args);
-                fetchCalls.push('STORE apply sub_new');
-                return { applied: true, account: { login: 'octocat', planId: 'pro', subscriptionId: 'sub_new', subscriptionStatus: 'active' } };
-            },
         });
-        const res = makeRes();
-        await (endpoint as unknown as { handleConfirmCheckout(req: object, response: typeof res): Promise<void> })
-            .handleConfirmCheckout({ body: { checkoutId: 'bco_sw' } }, res);
-        expect(res.statusCode).to.equal(200);
-        expect((res.body as { account: { planId: string } }).account.planId).to.equal('pro');
-        expect(applied).to.have.length(1);
-        expect(applied[0][1]).to.include({ status: 'active', planId: 'pro', subscriptionId: 'sub_new' });
-        const applyIndex = fetchCalls.indexOf('STORE apply sub_new');
-        const cancelIndex = fetchCalls.indexOf('POST /api/v1/billing/subscriptions/sub_old/cancel');
-        expect(applyIndex).to.be.greaterThan(-1);
-        expect(cancelIndex).to.be.greaterThan(applyIndex);
     });
 
-    it('still answers 200 with the new Pro plan applied when cancelling the superseded subscription fails', async () => {
-        // No cancel route is stubbed, so the provider answers 404 and the cancel throws.
-        restoreFetch = stubAirwallexFetch({
-            ...LOGIN_ROUTE,
-            'GET /api/v1/billing/billing_checkouts/bco_sw': {
-                id: 'bco_sw', status: 'COMPLETED', subscription_id: 'sub_new', customer_id: 'cus_1',
-                metadata: { qaapLogin: 'octocat', planId: 'pro' },
-            },
-            'GET /api/v1/billing/subscriptions/sub_new': { id: 'sub_new', status: 'ACTIVE', price_id: 'price_pro', customer_id: 'cus_1' },
-        }, fetchCalls);
-        const warnings: string[] = [];
-        const originalWarn = console.warn;
-        console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(' ')); };
-        try {
-            const endpoint = makeEndpoint('octocat', {
-                getOrCreateAccount: async () => ({ login: 'octocat', planId: 'starter', subscriptionId: 'sub_old', subscriptionStatus: 'active' }),
-                applyAirwallexSubscription: async () => ({
-                    applied: true, account: { login: 'octocat', planId: 'pro', subscriptionId: 'sub_new', subscriptionStatus: 'active' },
-                }),
-            });
-            const res = makeRes();
-            await (endpoint as unknown as { handleConfirmCheckout(req: object, response: typeof res): Promise<void> })
-                .handleConfirmCheckout({ body: { checkoutId: 'bco_sw' } }, res);
-            expect(res.statusCode).to.equal(200);
-            expect((res.body as { account: { planId: string } }).account.planId).to.equal('pro');
-            expect(fetchCalls).to.include('POST /api/v1/billing/subscriptions/sub_old/cancel');
-            expect(warnings).to.have.length(1);
-            expect(warnings[0]).to.include('sub_old');
-            expect(warnings[0]).to.not.include('key_test');
-            expect(warnings[0]).to.not.include('tok');
-        } finally {
-            console.warn = originalWarn;
-        }
+    describe('return from the checkout', () => {
+        const CHECKOUT = '0f8fad5b-d9cb-469f-a165-70867728950e';
+
+        it('applies the purchase without waiting for the webhook, once Whop has it', async () => {
+            expect((await request('POST', '/confirm-checkout', { checkoutId: CHECKOUT })).status).to.equal(409);
+            buy('mem_other', 'starter', { buyer: 'ada', checkout: 'another' });
+            buy('mem_1', 'pro', { checkout: CHECKOUT });
+            const { status, body } = await request('POST', '/confirm-checkout', { checkoutId: CHECKOUT });
+            expect(status).to.equal(200);
+            expect(body.entitlements.planId).to.equal('pro');
+            expect(await planOf()).to.equal('pro');
+        });
+
+        it('refuses the purchase of somebody else and anything that is not one of our ids', async () => {
+            buy('mem_1', 'pro', { buyer: 'ada', checkout: CHECKOUT });
+            expect((await request('POST', '/confirm-checkout', { checkoutId: CHECKOUT })).status).to.equal(403);
+            expect((await request('POST', '/confirm-checkout', { checkoutId: '../payments' })).status).to.equal(400);
+            expect(await planOf()).to.equal('starter');
+        });
     });
 
-    it('answers 503 to checkout when Airwallex billing is not configured', async () => {
-        for (const key of AIRWALLEX_ENV_KEYS) {
-            delete process.env[key];
-        }
-        const endpoint = makeEndpoint('octocat', {});
-        const res = makeRes();
-        await (endpoint as unknown as { handleCheckout(req: object, response: typeof res): Promise<void> })
-            .handleCheckout({ body: { planId: 'starter' }, headers: {} }, res);
-        expect(res.statusCode).to.equal(503);
-        expect((res.body as { error: string }).error).to.equal('checkout_not_configured');
-    });
+    describe('webhook', () => {
+        it('reads the membership again and grants the plan of its price to the login stamped at checkout', async () => {
+            buy('mem_1', 'pro');
+            // The payload is not trusted: it claims another buyer and another state.
+            const { status, body } = await deliver('membership.activated', { id: 'mem_1', status: 'canceled', metadata: { qaapLogin: 'mallory' } });
+            expect([status, body]).to.deep.equal([200, { received: true }]);
+            expect([await planOf(), await planOf('mallory')]).to.deep.equal(['pro', 'starter']);
+        });
 
-    it('exposes the cancel and confirm paths next to the other billing routes', () => {
-        expect(QAAP_BILLING_CANCEL_API_PATH).to.equal('/qaap/api/billing/cancel');
-        expect(QAAP_BILLING_CONFIRM_CHECKOUT_API_PATH).to.equal('/qaap/api/billing/confirm-checkout');
-    });
-});
-
-describe('QaapBillingEndpoint details', () => {
-
-    let savedEnv: Map<string, string | undefined>;
-    let restoreFetch: (() => void) | undefined;
-    let fetchCalls: string[];
-
-    beforeEach(() => {
-        savedEnv = new Map(AIRWALLEX_ENV_KEYS.map(key => [key, process.env[key]]));
-        process.env.AIRWALLEX_CLIENT_ID = 'cid_test';
-        process.env.AIRWALLEX_API_KEY = 'key_test';
-        process.env.AIRWALLEX_PRICE_STARTER_MONTHLY = 'price_starter';
-        process.env.AIRWALLEX_PRICE_PRO_MONTHLY = 'price_pro';
-        process.env.AIRWALLEX_API_BASE = 'https://airwallex.test';
-        clearAirwallexTokenCache();
-        fetchCalls = [];
-    });
-
-    afterEach(() => {
-        restoreFetch?.();
-        restoreFetch = undefined;
-        for (const [key, value] of savedEnv) {
-            if (value === undefined) {
-                delete process.env[key];
-            } else {
-                process.env[key] = value;
+        it('refuses a wrong secret, a changed body, an old or missing signature, and calls nothing', async () => {
+            buy('mem_1', 'pro');
+            const payload = JSON.stringify({ type: 'membership.activated', data: { id: 'mem_1' } });
+            for (const headers of [
+                sign(payload, { secret: 'ws_other' }), sign(payload.replace('mem_1', 'mem_2')),
+                sign(payload, { seconds: Math.floor(Date.now() / 1000) - 301 }), {},
+                { ...sign(payload), 'webhook-id': 'msg_2' },
+            ]) {
+                expect((await request('POST', '/webhook', payload, headers as Record<string, string>)).status).to.equal(400);
             }
-        }
-        clearAirwallexTokenCache();
-    });
-
-    const makeEndpoint = (authenticated: boolean, account: Record<string, unknown>): QaapBillingEndpoint => {
-        const endpoint = Object.create(QaapBillingEndpoint.prototype) as QaapBillingEndpoint;
-        Object.assign(endpoint, {
-            auth: {
-                authenticate: () => authenticated ? { kind: 'authenticated', userLogin: 'octocat' } : { kind: 'unauthorized' },
-                resolveUserLogin: () => authenticated ? 'octocat' : undefined,
-                isSkipAuthEnabled: () => false,
-            },
-            store: { getOrCreateAccount: async () => account },
+            expect(calls).to.deep.equal([]);
+            expect(await planOf()).to.equal('starter');
         });
-        return endpoint;
-    };
 
-    const details = async (endpoint: QaapBillingEndpoint): Promise<ReturnType<typeof makeRes>> => {
-        const res = makeRes();
-        await (endpoint as unknown as { handleDetails(req: object, response: typeof res): Promise<void> }).handleDetails({ query: { customerId: 'cus_other' } }, res);
-        return res;
-    };
+        it('applies a delivery once, and lets Whop retry one that failed', async () => {
+            buy('mem_1', 'pro');
+            failing = () => true;
+            expect((await deliver('membership.activated', { id: 'mem_1' })).status).to.equal(500);
+            failing = () => false;
+            expect((await deliver('membership.activated', { id: 'mem_1' })).body).to.deep.equal({ received: true });
+            const reads = calls.length;
+            expect((await deliver('membership.activated', { id: 'mem_1' })).body).to.deep.equal({ received: true, duplicate: true });
+            expect(calls).to.have.length(reads);
+        });
 
-    const OWN = { login: 'octocat', planId: 'pro', customerId: 'cus_own', subscriptionId: 'sub_own' };
+        it('drops to Starter while a renewal fails and when the subscription ends, and back when it is paid', async () => {
+            const membership = buy('mem_1', 'pro');
+            await deliver('membership.activated', { id: 'mem_1' });
+            const plans: string[] = [];
+            for (const [index, status] of ['past_due', 'active', 'expired'].entries()) {
+                membership.status = status;
+                await deliver(index === 0 ? 'payment.failed' : 'membership.updated', index === 0 ? { id: 'pay_1', membership_id: 'mem_1' } : { id: 'mem_1' }, { id: `msg_${index + 2}` });
+                plans.push(await planOf());
+            }
+            expect(plans).to.deep.equal(['starter', 'pro', 'starter']);
+        });
 
-    it('requires a session and never calls Airwallex without one', async () => {
-        restoreFetch = stubAirwallexFetch({ ...LOGIN_ROUTE }, fetchCalls);
-        const res = await details(makeEndpoint(false, OWN));
-        expect(res.statusCode).to.equal(401);
-        expect(fetchCalls).to.have.length(0);
+        it('ignores purchases that did not come from this server', async () => {
+            buy('mem_link', 'pro', { metadata: {} });
+            buy('mem_elsewhere', 'pro', { account: { id: 'biz_other' } });
+            for (const [index, id] of ['mem_link', 'mem_elsewhere'].entries()) {
+                expect((await deliver('membership.activated', { id }, { id: `msg_${index}` })).status).to.equal(200);
+            }
+            expect((await deliver('refund.created', { id: 'ref_1' }, { id: 'msg_9' })).status).to.equal(200);
+            expect(await planOf()).to.equal('starter');
+        });
     });
 
-    it('reads renewal, card and invoices for the account\'s own customer, ignoring ids in the request', async () => {
-        restoreFetch = stubAirwallexFetch({
-            ...LOGIN_ROUTE,
-            'GET /api/v1/billing/subscriptions/sub_own': { id: 'sub_own', status: 'ACTIVE', price_id: 'price_pro', current_period_ends_at: '2026-12-25T10:00:00+0000' },
-            'GET /api/v1/pa/payment_methods': { has_more: false, items: [{ id: 'mtd_1', customer_id: 'cus_own', type: 'card', status: 'CREATED', card: { brand: 'visa', last4: '5822', expiry_month: '02', expiry_year: '2031', bin: '411111', card_type: 'CREDIT' } }] },
-            'GET /api/v1/billing/invoices': {
-                items: [
-                    {
-                        id: 'inv_old', number: 'ABCD-0001', billing_customer_id: 'cus_own', subscription_id: 'sub_own', status: 'FINALIZED', payment_status: 'PAID',
-                        total_amount: 12, amount_due: 0, currency: 'USD', created_at: '2026-11-25T00:00:00+0000', finalized_at: '2026-11-25T00:01:00+0000',
-                        paid_at: '2026-11-25T00:02:00+0000', due_at: '2026-12-02T00:00:00+0000', pdf_url: 'https://invoice.airwallex.com/inv_old.pdf', hosted_url: 'https://pay.airwallex.com/i/1',
-                    },
-                    {
-                        id: 'inv_new', number: 'ABCD-0002', billing_customer_id: 'cus_own', subscription_id: 'sub_own', status: 'FINALIZED', payment_status: 'UNPAID',
-                        total_amount: 12, amount_due: 12, currency: 'USD', created_at: '2026-12-25T00:00:00+0000', finalized_at: '2026-12-25T00:01:00+0000',
-                        due_at: '2999-01-01T00:00:00+0000', pdf_url: null, hosted_url: 'https://pay.airwallex.com/i/2',
-                    },
-                    { id: 'inv_foreign', billing_customer_id: 'cus_other', subscription_id: 'sub_other', status: 'FINALIZED', payment_status: 'PAID', total_amount: 99, currency: 'USD', created_at: '2026-12-01T00:00:00+0000' },
-                    { id: 'inv_draft', billing_customer_id: 'cus_own', subscription_id: 'sub_own', status: 'DRAFT', payment_status: 'UNPAID', total_amount: 12, currency: 'USD', created_at: '2026-12-02T00:00:00+0000' },
-                    { id: 'inv_void', billing_customer_id: 'cus_own', subscription_id: 'sub_own', status: 'VOIDED', payment_status: 'UNPAID', total_amount: 5, currency: 'USD', created_at: '2026-10-01T00:00:00+0000', pdf_url: 'https://evil.example/x.pdf', hosted_url: 'http://pay.airwallex.com/x' },
-                    { id: 'inv_late', billing_customer_id: 'cus_own', subscription_id: 'sub_own', status: 'FINALIZED', payment_status: 'UNPAID', total_amount: 12, currency: 'USD', created_at: '2026-09-01T00:00:00+0000', due_at: '2026-09-08T00:00:00+0000' },
-                    { id: 'inv_unowned', status: 'FINALIZED', payment_status: 'PAID', total_amount: 1, currency: 'USD', created_at: '2026-08-01T00:00:00+0000' },
+    describe('changing plan', () => {
+        it('moves to the newer purchase, ends the old one, and never goes back to it', async () => {
+            buy('mem_old', 'starter');
+            await deliver('membership.activated', { id: 'mem_old' });
+            buy('mem_new', 'pro', { day: 2 });
+            await deliver('membership.activated', { id: 'mem_new' }, { id: 'msg_2' });
+            expect(writes()).to.deep.equal(['POST /memberships/mem_old/cancel']);
+            // Late events of the old one, whatever they say.
+            for (const [index, status] of ['canceled', 'active'].entries()) {
+                memberships.get('mem_old')!.status = status;
+                await deliver('membership.updated', { id: 'mem_old' }, { id: `msg_late_${index}` });
+            }
+            const account = await store.getOrCreateAccount('octocat');
+            expect(account).to.include({ planId: 'pro', subscriptionId: 'mem_new', provider: 'whop' });
+        });
+
+        it('keeps the new plan when the old subscription could not be ended', async () => {
+            buy('mem_old', 'starter');
+            await deliver('membership.activated', { id: 'mem_old' });
+            buy('mem_new', 'pro', { day: 2 });
+            failing = method => method === 'POST';
+            expect((await deliver('membership.activated', { id: 'mem_new' }, { id: 'msg_2' })).status).to.equal(200);
+            expect(await planOf()).to.equal('pro');
+        });
+    });
+
+    describe('cancel', () => {
+        it('stops the renewal and keeps the plan until the paid period ends', async () => {
+            buy('mem_1', 'pro');
+            await deliver('membership.activated', { id: 'mem_1' });
+            const { status, body } = await request('POST', '/cancel', {});
+            expect(status).to.equal(200);
+            expect(body.entitlements.planId).to.equal('pro');
+            expect(calls.find(call => call.method === 'PATCH')).to.deep.include({ path: '/memberships/mem_1', body: { cancel_at_period_end: true } });
+            expect((await request('GET', '/details')).body).to.deep.include({ endsAt: '2099-01-01T00:00:00.000Z' }).and.not.to.have.property('renewsAt');
+        });
+
+        it('answers 404 without a subscription and 502 when Whop refuses', async () => {
+            expect((await request('POST', '/cancel', {})).status).to.equal(404);
+            buy('mem_1', 'pro');
+            await deliver('membership.activated', { id: 'mem_1' });
+            failing = () => true;
+            expect((await request('POST', '/cancel', {})).status).to.equal(502);
+            expect(await planOf()).to.equal('pro');
+        });
+    });
+
+    describe('details', () => {
+        it('reads the renewal, the card and the payments of the account\'s own subscription only', async () => {
+            buy('mem_1', 'pro');
+            await deliver('membership.activated', { id: 'mem_1' });
+            const paid = { id: 'pay_1', membership_id: 'mem_1', status: 'paid', paid_at: '2026-12-01T10:00:00Z', total: { amount: '12.00', currency: 'usd' },
+                payment_instrument: { card: { brand: 'visa', last4: '4242', exp_month: 10, exp_year: 2031 } } };
+            payments = [
+                paid,
+                { ...paid, id: 'pay_other', membership_id: 'mem_2' },
+                { ...paid, id: 'pay_draft', status: 'draft' },
+                { ...paid, id: 'pay_failed', status: 'open', paid_at: null, created_at: '2026-12-20T10:00:00Z' },
+            ];
+            const { body } = await request('GET', '/details?membership_id=mem_2');
+            expect(body).to.deep.equal({
+                renewsAt: '2099-01-01T00:00:00.000Z',
+                manageUrl: 'https://whop.com/billing/manage/x',
+                paymentMethod: { brand: 'visa', last4: '4242', expiryMonth: 10, expiryYear: 2031 },
+                invoices: [
+                    { id: 'pay_failed', date: '2026-12-20T10:00:00.000Z', totalAmount: 12, currency: 'USD', status: 'unpaid' },
+                    { id: 'pay_1', date: '2026-12-01T10:00:00.000Z', totalAmount: 12, currency: 'USD', status: 'paid' },
                 ],
-                page_after: null,
-                page_before: null,
-            },
-        }, fetchCalls);
-        const res = await details(makeEndpoint(true, OWN));
-        expect(res.statusCode).to.equal(200);
-        const body = res.body as { renewsAt?: string; paymentMethod?: Record<string, unknown>; invoices?: Record<string, unknown>[] };
-        expect(body.renewsAt).to.equal('2026-12-25T10:00:00.000Z');
-        expect(body.paymentMethod).to.deep.equal({ brand: 'visa', last4: '5822', expiryMonth: 2, expiryYear: 2031 });
-        expect(body.invoices?.map(invoice => invoice.id)).to.deep.equal(['inv_new', 'inv_old', 'inv_void', 'inv_late']);
-        expect(body.invoices?.map(invoice => invoice.status)).to.deep.equal(['unpaid', 'paid', 'void', 'overdue']);
-        expect(body.invoices?.[0].pdfUrl).to.equal(undefined);
-        expect(body.invoices?.[1].hostedUrl).to.equal('https://pay.airwallex.com/i/1');
-        expect(body.invoices?.[1].pdfUrl).to.equal('https://invoice.airwallex.com/inv_old.pdf');
-        expect(body.invoices?.[2].pdfUrl).to.equal(undefined);
-        expect(body.invoices?.[2].hostedUrl).to.equal(undefined);
-        expect(fetchCalls).to.include('GET /api/v1/billing/invoices');
-        expect(fetchCalls).to.include('GET /api/v1/billing/subscriptions/sub_own');
-        expect(fetchCalls.some(call => call.includes('cus_other'))).to.equal(false);
+            });
+            expect(calls.filter(call => call.path.startsWith('/payments')).every(call => call.path.includes('membership_id=mem_1'))).to.equal(true);
+        });
+
+        it('leaves out what Whop refuses, and answers an empty object without a subscription', async () => {
+            expect((await request('GET', '/details')).body).to.deep.equal({});
+            buy('mem_1', 'pro');
+            await deliver('membership.activated', { id: 'mem_1' });
+            failing = (_method, route) => route === '/payments';
+            expect((await request('GET', '/details')).body).to.have.all.keys('renewsAt', 'manageUrl');
+        });
+
+        it('reports the space the projects take, and nothing when there are none or it cannot be measured', async () => {
+            const measured = async (usageBytes: () => Promise<number | undefined>): Promise<unknown> => {
+                const endpoint = new QaapBillingEndpoint();
+                Object.assign(endpoint, { store, storage: { usageBytes }, auth: { authenticate: () => ({ kind: 'authenticated' }), resolveUserLogin: () => 'octocat' } });
+                const res = makeRes();
+                await (endpoint as unknown as { handleDetails(req: object, response: typeof res): Promise<void> }).handleDetails({}, res);
+                return res.body;
+            };
+            expect(await measured(async () => 3 * 1024 ** 3)).to.deep.equal({ storageUsedBytes: 3 * 1024 ** 3 });
+            expect(await measured(async () => 0)).to.deep.equal({});
+            expect(await measured(async () => { throw new Error('du failed'); })).to.deep.equal({});
+        });
+
+        it('needs a session for everything but the webhook', async () => {
+            login = undefined;
+            for (const [method, route] of [['GET', ''], ['GET', '/details'], ['POST', '/checkout'], ['POST', '/confirm-checkout'], ['POST', '/cancel'], ['POST', '/dev-activate']]) {
+                expect((await request(method, route, method === 'POST' ? {} : undefined)).status, route).to.equal(401);
+            }
+            expect(calls).to.deep.equal([]);
+        });
     });
 
-    it('leaves out the parts Airwallex refuses (e.g. an API key without payment method access)', async () => {
-        restoreFetch = stubAirwallexFetch({
-            ...LOGIN_ROUTE,
-            'GET /api/v1/billing/subscriptions/sub_own': { id: 'sub_own', status: 'ACTIVE', current_period_ends_at: '2026-12-25T10:00:00+0000' },
-        }, fetchCalls);
-        const res = await details(makeEndpoint(true, OWN));
-        expect(res.statusCode).to.equal(200);
-        const body = res.body as Record<string, unknown>;
-        expect(body.renewsAt).to.equal('2026-12-25T10:00:00.000Z');
-        expect(body).to.not.have.property('paymentMethod');
-        expect(body).to.not.have.property('invoices');
-    });
+    describe('in a tenant backend', () => {
+        const SECRET = 's'.repeat(32);
+        const assertion = (planId: string | undefined, secret = SECRET, tenantLogin = 'octocat'): Record<string, string> => ({
+            [QAAP_TENANT_BACKEND_ASSERTION_HEADER]: createQaapTenantBackendAssertion({ tenantLogin, user: { login: tenantLogin } as never, githubAccessToken: 'gho_x', planId }, secret),
+        });
 
-    it('answers an empty object when billing is not configured or the account has no subscription', async () => {
-        restoreFetch = stubAirwallexFetch({}, fetchCalls);
-        for (const key of AIRWALLEX_ENV_KEYS) {
-            delete process.env[key];
-        }
-        const unconfigured = await details(makeEndpoint(true, OWN));
-        expect(unconfigured.body).to.deep.equal({});
-        process.env.AIRWALLEX_CLIENT_ID = 'cid_test';
-        process.env.AIRWALLEX_API_KEY = 'key_test';
-        process.env.AIRWALLEX_PRICE_STARTER_MONTHLY = 'price_starter';
-        process.env.AIRWALLEX_PRICE_PRO_MONTHLY = 'price_pro';
-        const free = await details(makeEndpoint(true, { login: 'octocat', planId: 'starter' }));
-        expect(free.body).to.deep.equal({});
-        expect(fetchCalls).to.have.length(0);
-    });
+        beforeEach(() => Object.assign(process.env, { QAAP_TENANT_BACKEND_MODE: '1', QAAP_TENANT_BACKEND_SECRET: SECRET, QAAP_TENANT_LOGIN: 'octocat' }));
 
-    it('reports the space the projects take, and nothing when there are none or it cannot be measured', async () => {
-        const measured = async (usageBytes: () => Promise<number | undefined>): Promise<unknown> => {
-            const endpoint = makeEndpoint(true, { login: 'octocat', planId: 'starter' });
-            Object.assign(endpoint, { storage: { usageBytes } });
-            return (await details(endpoint)).body;
-        };
-        expect(await measured(async () => 3 * 1024 ** 3)).to.deep.equal({ storageUsedBytes: 3 * 1024 ** 3 });
-        expect(await measured(async () => 0)).to.deep.equal({});
-        expect(await measured(async () => { throw new Error('du failed'); })).to.deep.equal({});
+        it('serves no billing route and takes the plan from the control plane, in both directions', async () => {
+            expect((await request('GET', '', undefined, assertion('pro'))).status).to.equal(404);
+            await new Promise(resolve => setTimeout(resolve, 20));
+            expect(await planOf()).to.equal('pro');
+            expect(store.maxConcurrentAgentsForOwner('octocat')).to.equal(4);
+            await request('GET', '', undefined, assertion('starter'));
+            await new Promise(resolve => setTimeout(resolve, 20));
+            expect(await planOf()).to.equal('starter');
+        });
+
+        it('ignores an unsigned, foreign or unknown plan', async () => {
+            for (const headers of [assertion('pro', 'x'.repeat(32)), assertion('pro', SECRET, 'mallory'), assertion('enterprise'), assertion(undefined), {}]) {
+                await request('GET', '', undefined, headers as Record<string, string>);
+            }
+            await new Promise(resolve => setTimeout(resolve, 20));
+            expect(await planOf()).to.equal('starter');
+        });
     });
 });

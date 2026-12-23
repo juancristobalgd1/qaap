@@ -271,19 +271,19 @@ else
     fi
 fi
 
-# Paid-beta Airwallex: WARN if incomplete; FAIL only when DEV_CHECKOUT is on.
-airwallex_ready=0
-for key in AIRWALLEX_CLIENT_ID AIRWALLEX_API_KEY AIRWALLEX_WEBHOOK_SECRET AIRWALLEX_PRICE_STARTER_MONTHLY AIRWALLEX_PRICE_PRO_MONTHLY QAAP_PUBLIC_URL; do
+# Paid-beta Whop: WARN if incomplete; FAIL only when DEV_CHECKOUT is on.
+whop_ready=0
+for key in WHOP_API_KEY WHOP_ACCOUNT_ID WHOP_WEBHOOK_SECRET WHOP_VARIANT_STARTER_MONTHLY WHOP_VARIANT_PRO_MONTHLY QAAP_PUBLIC_URL; do
     value="$(dexec "printf %s \"\${${key}:-}\"" || true)"
-    [[ -n "${value}" ]] && airwallex_ready=$((airwallex_ready + 1))
+    [[ -n "${value}" ]] && whop_ready=$((whop_ready + 1))
 done
 dev_checkout="$(dexec 'printf %s "${QAAP_BILLING_DEV_CHECKOUT:-}"' || true)"
-if [[ "${airwallex_ready}" -eq 0 ]]; then
-    warn "Airwallex unset in container — Work Hub Billing checkout disabled"
-elif [[ "${airwallex_ready}" -lt 6 ]]; then
-    warn "Airwallex partial in container (${airwallex_ready}/6) — set AIRWALLEX_* + QAAP_PUBLIC_URL (doc/qaap-vps-deployment.md)"
+if [[ "${whop_ready}" -eq 0 ]]; then
+    warn "Whop unset in container — Work Hub Billing checkout disabled"
+elif [[ "${whop_ready}" -lt 6 ]]; then
+    warn "Whop partial in container (${whop_ready}/6) — set WHOP_* + QAAP_PUBLIC_URL (doc/qaap-vps-deployment.md)"
 else
-    ok "Airwallex checkout + webhook env present in container"
+    ok "Whop checkout + webhook env present in container"
 fi
 if [[ "${dev_checkout}" == "1" || "${dev_checkout}" == "true" ]]; then
     bad "QAAP_BILLING_DEV_CHECKOUT is on — refuse paid beta on a public VPS"

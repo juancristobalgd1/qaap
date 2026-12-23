@@ -266,7 +266,7 @@ describe('QaapAgentConversationStore completed-turn auth failure', () => {
     it('a successful short turn whose reply mentions a quota or billing is not a quota failure (exit 0)', () => {
         const store = new TestConversationStore();
         expect(store.exposeResolveCompletedTurnAuthFailureReason(
-            'Hola. Te explico cómo funciona el quota del plan de facturación (billing) en Airwallex.',
+            'Hola. Te explico cómo funciona el quota del plan de facturación (billing) en Whop.',
             'opencode',
         )).to.equal(undefined);
     });

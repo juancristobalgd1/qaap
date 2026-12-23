@@ -1856,7 +1856,7 @@ export class MobileWorkHubPreferencesSheet {
             title: nls.localize('qaap/workHubSettings/billing/cancelTitle', 'Cancel plan'),
             msg: nls.localize(
                 'qaap/workHubSettings/billing/cancelMessage',
-                'Cancel your {0} subscription? You will not be billed again and your account moves to the Starter plan.',
+                'Cancel your {0} subscription? You keep it until the end of the period you already paid, and you will not be billed again.',
                 planName,
             ),
             ok: nls.localize('qaap/workHubSettings/billing/cancelConfirm', 'Cancel plan'),
@@ -1866,7 +1866,7 @@ export class MobileWorkHubPreferencesSheet {
 
     /**
      * Plan section: the Starter and Pro plans side by side (stacked on phones), the current one marked,
-     * one clear action per plan that goes straight to Airwallex checkout, and "Manage subscription"
+     * one clear action per plan that goes straight to Whop checkout, and "Manage subscription"
      * for cancellation and the full details sheet.
      */
     protected renderPlanUsageData(panel: HTMLElement, data: QaapBillingApiResponse): void {
@@ -1910,7 +1910,7 @@ export class MobileWorkHubPreferencesSheet {
         lock.setAttribute('aria-hidden', 'true');
         secure.append(lock, document.createTextNode(nls.localize(
             'qaap/workHubSettings/plans/secure',
-            'Secure monthly checkout by Airwallex · Cancel anytime',
+            'Secure monthly checkout by Whop · Cancel anytime',
         )));
         footer.append(secure);
         if (this.openBilling) {
@@ -2011,7 +2011,7 @@ export class MobileWorkHubPreferencesSheet {
         return card;
     }
 
-    /** Straight to Airwallex hosted checkout; without checkout configured, the Billing sheet takes over. */
+    /** Straight to Whop hosted checkout; without checkout configured, the Billing sheet takes over. */
     protected async startPlanCheckout(planId: string, button: HTMLButtonElement, data: QaapBillingApiResponse, error: HTMLElement): Promise<void> {
         if (button.disabled) {
             return;

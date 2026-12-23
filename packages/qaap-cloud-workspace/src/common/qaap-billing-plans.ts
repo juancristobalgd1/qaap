@@ -39,9 +39,11 @@ export interface QaapBillingAccount {
     readonly planId: QaapBillingPlanId;
     readonly updatedAt: string;
     /** Payment provider that holds the subscription. */
-    readonly provider?: 'airwallex';
+    readonly provider?: 'whop';
     readonly customerId?: string;
     readonly subscriptionId?: string;
+    /** Unix seconds the current subscription was bought. */
+    readonly subscriptionStartedAt?: number;
     /** Last subscription status applied (`active`, `past_due`, `canceled`, `pending`). */
     readonly subscriptionStatus?: string;
     /** Unix seconds of the newest subscription state applied; older, out-of-order deliveries are ignored. */

@@ -38,6 +38,8 @@
 
 **Rama `feat/offsite-backup`:** copia cifrada e incremental fuera del VPS con restic (`scripts/qaap-vps-offsite-backup.sh`, `qaap-offsite-sqlite.py`): cada noche a las 04:47, con el `.env` y copias consistentes de SQLite, y un simulacro de restauración el día 1 de cada mes. Ensayado en el VPS con un destino local: 4,4 GB, 3 min la primera y 31 s la segunda. Destino: Backblaze B2 (EU Central), configurado en `/opt/qaap/.env.backup`; el archivo está en `.gitignore` porque el despliegue aparta (`git stash --include-untracked`) lo que no esté ignorado.
 
+**Rama `feat/whop-billing`:** Whop sustituye a Airwallex (nadie tenía suscripción). `qaap-whop-billing.ts` + `QaapBillingEndpoint`. Los cobros no podían funcionar en producción: el proxy mandaba `/qaap/api/billing/*` al backend del tenant, sin claves y con otra base de datos. Ahora son del control plane, y el plan llega al tenant firmado en su aserción (`planId`). Cancelar mantiene el plan hasta el fin del periodo. `scripts/qaap-whop-setup.mjs` crea producto, precios y webhook. Pendiente: cuenta de pruebas de Whop, compra real en el sandbox y decidir qué da Starter gratis frente a pagado (hoy es lo mismo).
+
 **Sin causa conocida:** una tarjeta «551 Files Changed» con ficheros internos de git en una conversación en la nube; ya no queda ninguna copia de git en esos worktrees. Si vuelve a salir, mirar los nombres antes de limpiar.
 
 **Pendiente:** móvil Android real, cerrar la tapa del Mac, dos PC a la vez. El `/changes` de 13 s visto una vez en producción no se ha reproducido.

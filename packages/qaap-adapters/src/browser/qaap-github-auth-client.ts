@@ -1038,16 +1038,13 @@ export interface QaapBillingCardSummary {
     readonly expiryYear?: number;
 }
 
-/** One issued invoice; its URLs are https links the backend already restricted to Airwallex. */
+/** One payment of the subscription. */
 export interface QaapBillingInvoiceSummary {
     readonly id: string;
-    readonly number?: string;
     readonly date: string;
     readonly totalAmount: number;
     readonly currency: string;
     readonly status: string;
-    readonly pdfUrl?: string;
-    readonly hostedUrl?: string;
 }
 
 /** Read-only billing details; a part the provider could not supply is absent. */
@@ -1055,6 +1052,10 @@ export interface QaapBillingDetailsResponse {
     /** Bytes the user's projects take; absent from older servers, on the desktop and while it is being measured. */
     readonly storageUsedBytes?: number;
     readonly renewsAt?: string;
+    /** The paid period ends here and does not renew. */
+    readonly endsAt?: string;
+    /** The payment provider's page for this subscription: card, receipts and cancellation. */
+    readonly manageUrl?: string;
     readonly paymentMethod?: QaapBillingCardSummary;
     readonly invoices?: ReadonlyArray<QaapBillingInvoiceSummary>;
 }

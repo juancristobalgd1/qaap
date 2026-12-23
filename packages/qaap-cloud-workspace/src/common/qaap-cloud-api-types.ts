@@ -33,20 +33,20 @@ export const QAAP_PUSH_SUBSCRIBE_PATH = `${QAAP_CLOUD_API_PATH}/push/subscribe`;
 export const QAAP_PUSH_NOTIFY_PATH = `${QAAP_CLOUD_API_PATH}/push/notify`;
 /** Signed-in billing entitlements for the Starter / Pro plans. */
 export const QAAP_BILLING_API_PATH = '/qaap/api/billing';
-/** Create an Airwallex hosted subscription checkout for the Starter or Pro monthly plan. */
+/** Create a Whop hosted subscription checkout for the Starter or Pro monthly plan. */
 export const QAAP_BILLING_CHECKOUT_API_PATH = '/qaap/api/billing/checkout';
 /** Confirm a completed checkout (`checkoutId`, from the return URL) after the hosted page redirects back (idempotent with webhook). */
 export const QAAP_BILLING_CONFIRM_CHECKOUT_API_PATH = '/qaap/api/billing/confirm-checkout';
-/** Cancel the signed-in account's Airwallex subscription. */
+/** Cancel the signed-in account's Whop subscription. */
 export const QAAP_BILLING_CANCEL_API_PATH = '/qaap/api/billing/cancel';
 /**
- * Read-only billing details of the signed-in user (renewal date, card on file, invoices), read from Airwallex
+ * Read-only billing details of the signed-in user (renewal date, card on file, invoices), read from Whop
  * for the account's own customer / subscription. A part the provider cannot supply is absent from the response.
  */
 export const QAAP_BILLING_DETAILS_API_PATH = '/qaap/api/billing/details';
-/** Airwallex webhook (raw body, verified with x-timestamp / x-signature) for subscription lifecycle. */
+/** Whop webhook (raw body, Standard Webhooks signature) for subscription lifecycle. */
 export const QAAP_BILLING_WEBHOOK_API_PATH = '/qaap/api/billing/webhook';
-/** Dev-only plan activate when Airwallex billing is not configured. */
+/** Dev-only plan activate when Whop billing is not configured. */
 export const QAAP_BILLING_DEV_ACTIVATE_API_PATH = '/qaap/api/billing/dev-activate';
 
 /**

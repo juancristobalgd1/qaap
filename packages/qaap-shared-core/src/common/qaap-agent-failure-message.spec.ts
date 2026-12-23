@@ -136,7 +136,7 @@ describe('qaap-agent-failure-message', () => {
 
     it('does not classify prose that merely mentions a quota or billing as quota', () => {
         // Successful replies and tool output from this repo: the bare words are not a provider limit.
-        expect(detectAgentFailureKind('Hola. Te explico cómo funciona el quota del plan de facturación (billing) en Airwallex.'))
+        expect(detectAgentFailureKind('Hola. Te explico cómo funciona el quota del plan de facturación (billing) en Whop.'))
             .to.equal(undefined);
         expect(detectAgentFailureKind('expect(quota).to.equal(3); billing total = 42')).to.equal(undefined);
         expect(detectAgentFailureKind('Free credits are included in the starter plan.')).to.equal(undefined);

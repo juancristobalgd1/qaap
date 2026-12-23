@@ -21,18 +21,7 @@ import {
 /** Payment providers retry a failed delivery for days; keep handled ids well past that. */
 const BILLING_EVENT_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
-/**
- * Account fields written before the Airwallex switch (`stripe*` names). They are read as a fallback so an
- * existing record keeps its plan and subscription link; they are never written.
- */
-interface QaapLegacyBillingAccountFields {
-    readonly stripeCustomerId?: string;
-    readonly stripeSubscriptionId?: string;
-    readonly stripeSubscriptionStatus?: string;
-    readonly stripeEventCreated?: number;
-}
-
-export interface QaapAirwallexSubscriptionUpdate {
+export interface QaapBillingSubscriptionUpdate {
     readonly status: QaapBillingSubscriptionStatus;
     /** Paid plan to grant while `active`; when absent an active subscription keeps the current plan. */
     readonly planId?: QaapBillingPlanId;
@@ -40,8 +29,8 @@ export interface QaapAirwallexSubscriptionUpdate {
     readonly customerId?: string;
     /** Unix seconds of the moment this state was read from the provider. */
     readonly eventCreated: number;
-    /** Set by a completed Checkout: lets the account move to this subscription from another one. */
-    readonly adoptSubscription?: boolean;
+    /** Unix seconds the subscription was bought: only a newer purchase may take over from the account's current one. */
+    readonly subscriptionStartedAt?: number;
 }
 
 @injectable()
@@ -161,15 +150,15 @@ export class QaapBillingStore {
     }
 
     /**
-     * Applies a subscription state read from Airwallex (webhook re-fetch or confirmed Checkout).
+     * Applies a subscription state read from Whop (webhook re-fetch or confirmed checkout).
      * `active` grants `planId` (or keeps the current plan); `past_due` and `canceled` drop to Starter, keeping
      * a `past_due` subscription id so its next `active` state restores the plan; `pending` changes no plan.
-     * States older than the newest applied one, and states of a subscription other than the account's current
-     * one (unless `adoptSubscription`), are ignored.
+     * States older than the newest applied one are ignored, and so are those of a subscription other than the account's
+     * current one, unless it is active and was bought later.
      */
-    async applyAirwallexSubscription(
+    async applySubscription(
         login: string,
-        update: QaapAirwallexSubscriptionUpdate,
+        update: QaapBillingSubscriptionUpdate,
         now: Date = new Date(),
     ): Promise<{ readonly applied: boolean; readonly account: QaapBillingAccount }> {
         const key = QaapBillingStore.normalizeLogin(login);
@@ -178,9 +167,9 @@ export class QaapBillingStore {
             const stale = (current.subscriptionEventAt ?? 0) > update.eventCreated;
             const otherSubscription = !!current.subscriptionId && !!update.subscriptionId
                 && current.subscriptionId !== update.subscriptionId;
-            // Only a completed Checkout may switch the account to another subscription; plain updates of an
-            // old one never change its plan or id.
-            if (stale || (otherSubscription && !update.adoptSubscription)) {
+            const replaces = update.status === 'active' && (update.subscriptionStartedAt ?? 0) > (current.subscriptionStartedAt ?? 0);
+            // Late updates of a replaced subscription never bring its plan or id back.
+            if (stale || (otherSubscription && !replaces)) {
                 return { applied: false, account: current };
             }
             let planId: QaapBillingPlanId = current.planId;
@@ -192,12 +181,13 @@ export class QaapBillingStore {
             const base = planId === current.planId ? current : this.withPlan(current, key, planId, now);
             const next: QaapBillingAccount = {
                 ...base,
-                provider: 'airwallex',
+                provider: 'whop',
                 updatedAt: now.toISOString(),
                 customerId: update.customerId ?? current.customerId,
                 subscriptionId: update.status === 'canceled'
                     ? undefined
                     : (update.subscriptionId ?? current.subscriptionId),
+                subscriptionStartedAt: update.subscriptionStartedAt ?? current.subscriptionStartedAt,
                 subscriptionStatus: update.status,
                 subscriptionEventAt: Math.max(current.subscriptionEventAt ?? 0, update.eventCreated),
             };
@@ -207,8 +197,18 @@ export class QaapBillingStore {
         });
     }
 
+    /**
+     * Tenant backend only: the plan the control plane, which owns billing, signed for this user. The allowances this
+     * process enforces (agents, storage) follow it from the next read.
+     */
+    async adoptControlPlanePlan(login: string, planId: QaapBillingPlanId): Promise<void> {
+        if (this.peekEntitlements(login)?.planId !== planId && (await this.getOrCreateAccount(login)).planId !== planId) {
+            await this.setPlan(login, planId, { clearSubscription: true });
+        }
+    }
+
     /** The login whose account holds `subscriptionId`, for provider objects without our metadata. */
-    async findLoginByAirwallexSubscription(subscriptionId: string): Promise<string | undefined> {
+    async findLoginBySubscription(subscriptionId: string): Promise<string | undefined> {
         const all = await this.readAll();
         return Object.values(all).find(account => account.subscriptionId === subscriptionId)?.login;
     }
@@ -249,18 +249,23 @@ export class QaapBillingStore {
     /**
      * Keeps only the current account fields. Records persisted before the plan catalog changed still
      * carry credit / runtime meters and the retired `team` plan: the meters are dropped and `team` maps to `pro`.
-     * Records persisted under the `stripe*` names are re-keyed to the provider-neutral fields.
+     * A subscription of an earlier payment provider is dropped with its ids: nothing can bill or cancel it any more.
      */
-    protected normalizeAccount(account: QaapBillingAccount & QaapLegacyBillingAccountFields): QaapBillingAccount {
-        return {
+    protected normalizeAccount(account: QaapBillingAccount): QaapBillingAccount {
+        const retiredProvider = account.provider !== undefined && account.provider !== 'whop';
+        const base = {
             login: account.login,
-            planId: parseQaapBillingPlanId(account.planId),
+            planId: retiredProvider ? 'starter' : parseQaapBillingPlanId(account.planId),
             updatedAt: account.updatedAt,
+        };
+        return account.provider !== 'whop' ? base : {
+            ...base,
             provider: account.provider,
-            customerId: account.customerId ?? account.stripeCustomerId,
-            subscriptionId: account.subscriptionId ?? account.stripeSubscriptionId,
-            subscriptionStatus: account.subscriptionStatus ?? account.stripeSubscriptionStatus,
-            subscriptionEventAt: account.subscriptionEventAt ?? account.stripeEventCreated,
+            customerId: account.customerId,
+            subscriptionId: account.subscriptionId,
+            subscriptionStartedAt: account.subscriptionStartedAt,
+            subscriptionStatus: account.subscriptionStatus,
+            subscriptionEventAt: account.subscriptionEventAt,
         };
     }
 
@@ -293,9 +298,9 @@ export class QaapBillingStore {
         return store;
     }
 
-    protected readAccount(normalizedKey: string): (QaapBillingAccount & QaapLegacyBillingAccountFields) | undefined {
+    protected readAccount(normalizedKey: string): (QaapBillingAccount) | undefined {
         try {
-            const account = this.ensureReadyStore().get<QaapBillingAccount & QaapLegacyBillingAccountFields>(normalizedKey);
+            const account = this.ensureReadyStore().get<QaapBillingAccount>(normalizedKey);
             if (!account) {
                 return undefined;
             }
@@ -310,11 +315,11 @@ export class QaapBillingStore {
         this.ensureReadyStore().set(normalizedKey, account);
     }
 
-    protected async readAll(): Promise<Record<string, QaapBillingAccount & QaapLegacyBillingAccountFields>> {
+    protected async readAll(): Promise<Record<string, QaapBillingAccount>> {
         try {
             const store = this.ensureReadyStore();
-            const normalized: Record<string, QaapBillingAccount & QaapLegacyBillingAccountFields> = {};
-            for (const [key, account] of store.list<QaapBillingAccount & QaapLegacyBillingAccountFields>()) {
+            const normalized: Record<string, QaapBillingAccount> = {};
+            for (const [key, account] of store.list<QaapBillingAccount>()) {
                 const login = QaapBillingStore.normalizeLogin(account?.login || key);
                 normalized[login] = { ...account, login };
             }
