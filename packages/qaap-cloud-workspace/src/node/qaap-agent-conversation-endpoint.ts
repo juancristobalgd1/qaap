@@ -93,6 +93,7 @@ import {
 import { readQaapPluginIds } from '@theia/qaap-plugins/lib/common/qaap-plugin-manifest';
 import { QaapAsyncRoute } from '@theia/qaap-shared-core/lib/node/qaap-async-route';
 import { QaapAgentEffort } from '@theia/qaap-shared-core/lib/common/qaap-agent-effort';
+import { isQaapConversationWritableHere } from './qaap-handoff-conversation-guard';
 import { QaapUserMcpGateway } from './user-mcp/qaap-user-mcp-gateway';
 import { QaapUserMcpCreateAttachments } from './user-mcp/qaap-user-mcp-create-attachments';
 
@@ -550,24 +551,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             }
             res.status(201).json(forked);
         });
-        app.post(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/cancel`, (req, res) => {
-            if (!this.getConversationIfOwned(req, res, req.params.id)) {
-                return;
-            }
-            console.warn(`[qaap-stop] enter conv=${req.params.id} via=http`);
-            // `userMessageId` narrows the cancel to ONE run of a multitasking session; without
-            // it Stop stays session-wide (every live run), which is what the composer Stop does.
-            const body = (req.body ?? {}) as { userMessageId?: unknown };
-            const userMessageId = typeof body.userMessageId === 'string' ? body.userMessageId.trim() : '';
-            const conv = userMessageId
-                ? this.store.cancelRun(req.params.id, userMessageId)
-                : this.store.cancel(req.params.id);
-            if (!conv) {
-                res.status(404).json({ error: 'Conversation not found.' });
-                return;
-            }
-            res.json(conv);
-        });
+        app.post(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/cancel`, (req, res) => this.handleCancel(req, res));
         app.get(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/goal-loop`, (req, res) => {
             if (!this.getConversationIfOwned(req, res, req.params.id)) {
                 return;
@@ -887,6 +871,36 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
     /** Owner filter for a logged event, applied at send time. */
     protected entryIsOwned(ctx: QaapGithubAuthContext, entry: QaapConversationLogEntry): boolean {
         return this.eventIsOwned(ctx, entry.event);
+    }
+
+    /** Stops the running turn, unless the task is held by a computer: only that computer can stop it. */
+    protected handleCancel(req: Request, res: Response): void {
+        const owned = this.getConversationIfOwned(req, res, req.params.id);
+        if (!owned) {
+            return;
+        }
+        if ((owned.handoff?.movedToDevice || owned.handoff?.pendingDevice) && !isQaapConversationWritableHere(owned)) {
+            // The task runs on a computer (or is on its way there): a stop here would answer "stopped" while it goes on.
+            res.status(409).json({
+                error: owned.handoff.pendingDevice
+                    ? nls.localize('theia/qaap/handoff/stopWhileMoving', 'This task is moving to your computer. Stop it again in a moment.')
+                    : nls.localize('theia/qaap/handoff/stopOnComputer', 'This task runs on your computer now. Reload the page and stop it again.'),
+            });
+            return;
+        }
+        console.warn(`[qaap-stop] enter conv=${req.params.id} via=http`);
+        // `userMessageId` narrows the cancel to ONE run of a multitasking session; without
+        // it Stop stays session-wide (every live run), which is what the composer Stop does.
+        const body = (req.body ?? {}) as { userMessageId?: unknown };
+        const userMessageId = typeof body.userMessageId === 'string' ? body.userMessageId.trim() : '';
+        const conv = userMessageId
+            ? this.store.cancelRun(req.params.id, userMessageId)
+            : this.store.cancel(req.params.id);
+        if (!conv) {
+            res.status(404).json({ error: 'Conversation not found.' });
+            return;
+        }
+        res.json(conv);
     }
 
     protected async handleCreate(req: Request, res: Response): Promise<void> {
