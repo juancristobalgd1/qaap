@@ -76,6 +76,18 @@ export function didExecutionToolSegmentsChangeExtracted(ctx: MobileProjectsTrans
         return didExecutionToolSegmentsChangeHelper(previousSegments, nextSegments);
 }
 
+/** The failure card says it: lines that only repeat the error (with or without "Error:") are not shown again above it. */
+export function withoutTextsRepeatingError(segments: QaapAgentMessageSegmentDTO[], error: string): QaapAgentMessageSegmentDTO[] {
+    const repeats = (line: string): boolean => line.trim().replace(/^Error:\s*/, '') === error.trim();
+    return segments.flatMap(segment => {
+        if (segment.type !== 'text' || !segment.content.split('\n').some(repeats)) {
+            return [segment];
+        }
+        const content = segment.content.split('\n').filter(line => !repeats(line)).join('\n').trim();
+        return content ? [{ ...segment, content }] : [];
+    });
+}
+
 export function createTranscriptAgentSegmentsRowExtracted(ctx: MobileProjectsTranscriptMessagesArtifactsUiContext, segments: QaapAgentMessageSegmentDTO[],
         error?: string,
         conv?: QaapAgentConversationDTO,
@@ -89,6 +101,9 @@ export function createTranscriptAgentSegmentsRowExtracted(ctx: MobileProjectsTra
              *  later turn has run). */
             readonly message?: QaapAgentMessageDTO;
         },): HTMLElement {
+        if (error && !options?.streaming) {
+            segments = withoutTextsRepeatingError(segments, error);
+        }
         const row = document.createElement('div');
         row.className = 'theia-mobile-agent-transcript-msg theia-mod-agent';
         const captureMessage = options?.message ?? ctx.resolveLastAgentMessage(conv);

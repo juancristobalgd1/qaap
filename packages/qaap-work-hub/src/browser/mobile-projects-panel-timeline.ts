@@ -342,6 +342,10 @@ export async function continueOpenFailedConversationWithHarnessExtracted(
         });
     }
     ctx.stickyComposerRenderUi.renderStickyComposer();
+    // The open conversation has its own composer: without this it kept the failed agent and sent the next message to it.
+    // Not awaited: the agent changes at once, and looking up its model must not delay the turn.
+    ctx.transcriptComposerUi.chooseTranscriptComposerAgent(project, summary, normalizedAgentId).catch(error =>
+        console.warn('[qaap-composer] could not finish switching the agent of the conversation:', error));
     await ctx.conversationActionsUi.onRetryConversation(project, summary, {
         agentId: normalizedAgentId,
         ...(agentModel ? { agentModel } : {}),
