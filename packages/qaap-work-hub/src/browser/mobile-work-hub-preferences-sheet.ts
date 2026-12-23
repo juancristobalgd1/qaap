@@ -1327,7 +1327,7 @@ export class MobileWorkHubPreferencesSheet {
                 'qaap/workHubSettings/general/autoConvertLongTextLabel',
                 'Auto-convert long text',
             ), checked => {
-                void this.preferenceService?.set(QAAP_COMPOSER_AUTO_CONVERT_LONG_PASTE_PREF, checked);
+                void this.setAutoConvertLongPaste(checked);
             }),
         ));
         const helpersTitle = nls.localize('qaap/workHubSettings/general/agentHelpers', 'Agent helpers');
@@ -1345,6 +1345,15 @@ export class MobileWorkHubPreferencesSheet {
         panel.append(behaviorCard);
         this.customContentHost.append(panel);
         void this.appendDesktopGeneralRows(behaviorCard);
+    }
+
+    /** For every project: earlier versions wrote the choice into the open project, where it would keep winning. */
+    protected async setAutoConvertLongPaste(enabled: boolean): Promise<void> {
+        const preferences = this.preferenceService;
+        if (preferences?.inspect(QAAP_COMPOSER_AUTO_CONVERT_LONG_PASTE_PREF)?.workspaceValue !== undefined) {
+            await preferences.set(QAAP_COMPOSER_AUTO_CONVERT_LONG_PASTE_PREF, undefined, PreferenceScope.Workspace);
+        }
+        await preferences?.set(QAAP_COMPOSER_AUTO_CONVERT_LONG_PASTE_PREF, enabled, PreferenceScope.User);
     }
 
     /** Desktop only: the options Electron main owns. Hidden in the web build, where the service is not bound. */

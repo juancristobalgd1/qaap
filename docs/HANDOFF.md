@@ -14,6 +14,10 @@
 
 **Rama `feat/desktop-helpers`:** los ayudantes (`qaaq_delegate`) están activados por defecto en la app de escritorio; `QAAP_AGENT_DELEGATION=0` los apaga. Cada persona los apaga en Ajustes → General → «Agent helpers» (`ai-features.agentHelpers.enabled`, también en la nube). Probado con un backend en modo escritorio y datos aislados: OpenCode lanzó dos ayudantes (solo lectura y worktree) y un Codex de solo lectura que leyó y no pudo escribir. Llega con el escritorio 0.1.96.
 
+**Rama `feat/always-ready`:** (1) En macOS, cerrar la última ventana cerraba toda la app y el móvil perdía el PC. Ahora Qaap sigue en la barra de menús (`QaapDesktopBackground`; Ajustes → General → «Keep running when the window is closed», activado) y puede abrirse al iniciar sesión sin ventana («Open at login», apagado; solo en la app instalada). Salir (⌘Q, Dock o barra de menús) sigue cerrándola. Probado con Electron real y datos aislados: cerrar, reabrir, salir con y sin ventana, arranque de inicio de sesión simulado y ajuste apagado. (2) Un agente sin cuota se recuerda hasta la hora que da su propio mensaje (`limitResetAt`); la conversación muestra «{agente} is out of quota until …» con «Use {otro agente}» (`qaap-transcript-agent-notice.ts`), y «Continue with» no propone agentes sin cuota. Los avisos «not installed» y «not connected» también pasan de debajo del compositor a la conversación. (3) «Auto-convert long text» se guarda para la persona, no en el proyecto.
+
+**Sin causa conocida:** una tarjeta «551 Files Changed» con ficheros internos de git en una conversación en la nube; ya no queda ninguna copia de git en esos worktrees. Si vuelve a salir, mirar los nombres antes de limpiar.
+
 **Pendiente:** móvil Android real, cerrar la tapa del Mac, dos PC a la vez. El `/changes` de 13 s visto una vez en producción no se ha reproducido.
 
 ## 2026-12-22 (tarde) — Seguir el desarrollo de Qaap desde Qaaq cloud
