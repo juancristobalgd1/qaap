@@ -720,6 +720,33 @@ describe('qaap-execution-event-timeline', () => {
             expect(after.querySelector('.theia-mobile-tool-group')?.classList.contains('running')).to.equal(true);
         });
 
+        it('keeps the DOM of the unchanged steps when a later step has to be rebuilt', () => {
+            const segmentsBody = document.createElement('div');
+            segmentsBody.className = 'theia-mobile-agent-transcript-segments';
+            const command = (index: number, finished = true): QaapAgentMessageSegmentDTO =>
+                toolSegment('Bash', `tool-${index}`, JSON.stringify({ command: `echo ${index}` }), finished);
+            const text = (content: string): QaapAgentMessageSegmentDTO => ({ type: 'text', content });
+            segmentsBody.append(createMobileExecutionEventTimeline([
+                text('First step.'), command(1), text('Second step.'), command(2), text('Third step.'), command(3),
+            ]));
+            const before = [...segmentsBody.querySelectorAll('section.theia-mobile-execution-event')];
+            expect(before).to.have.length(3);
+            (before[0].querySelector('.theia-mobile-tool-group') as HTMLDetailsElement).open = true;
+
+            // The last step is another tool now: it cannot be patched in place.
+            refreshMobileExecutionEventTimeline(segmentsBody, [
+                text('First step.'), command(1), text('Second step.'), command(2), text('Third step.'), command(4), text('Fourth step.'), command(5),
+            ]);
+
+            const after = [...segmentsBody.querySelectorAll('section.theia-mobile-execution-event')];
+            expect(after).to.have.length(4);
+            expect(after[0]).to.equal(before[0]);
+            expect(after[1]).to.equal(before[1]);
+            expect(after[2]).to.not.equal(before[2]);
+            expect((after[0].querySelector('.theia-mobile-tool-group') as HTMLDetailsElement).open).to.equal(true);
+            expect(segmentsBody.textContent).to.contain('Fourth step.');
+        });
+
         it('preserves web-search group class across streaming patches', () => {
             const segmentsBody = document.createElement('div');
             segmentsBody.className = 'theia-mobile-agent-transcript-segments';

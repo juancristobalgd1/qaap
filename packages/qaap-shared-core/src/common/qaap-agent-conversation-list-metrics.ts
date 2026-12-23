@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { QaapTextMemo } from '@theia/qaap-adapters/lib/common/qaap-text-memo';
 import { parseComposerGitActionDisplayMarker } from './qaap-composer-git-action-display';
 import type { QaapGitCommitWorkflowAction } from './qaap-git-review';
 import type { QaapAgentMessageSegment } from './qaap-qaiq-stream';
@@ -392,7 +393,13 @@ function pickToolArgFilePath(args: Record<string, unknown>): string | undefined 
 
 /** Best-effort file path from tool args JSON, including partial streaming payloads. */
 export function extractToolArgFilePath(argsJson?: string): string | undefined {
-    const trimmed = argsJson?.trim();
+    return argsJson ? toolArgFilePathMemo.get(argsJson) : undefined;
+}
+
+const toolArgFilePathMemo = new QaapTextMemo(findToolArgFilePath);
+
+function findToolArgFilePath(argsJson: string): string | undefined {
+    const trimmed = argsJson.trim();
     if (!trimmed || trimmed === '{}') {
         return undefined;
     }

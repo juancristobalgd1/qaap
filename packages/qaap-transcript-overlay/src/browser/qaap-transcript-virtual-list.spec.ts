@@ -118,6 +118,114 @@ describe('TranscriptVirtualList follow-tail after spacer thrash', () => {
         list.dispose();
     });
 
+    describe('rows taller than their estimate', () => {
+        const ROW_HEIGHT = 900;
+        const mount = (count: number): TranscriptVirtualList => {
+            const list = new TranscriptVirtualList({
+                scrollHost: host,
+                defaultItemHeight: 200,
+                renderItem: () => {
+                    const row = document.createElement('div');
+                    row.getBoundingClientRect = () => ({ height: ROW_HEIGHT, width: 300, top: 0, left: 0, bottom: ROW_HEIGHT, right: 300, x: 0, y: 0, toJSON: () => ({}) });
+                    return row;
+                },
+            });
+            ensureTranscriptScrollController(host);
+            list.setItemCount(count);
+            return list;
+        };
+        /** Where a mounted row is on screen: the window's offset, the rows before it, and the scroll. */
+        const screenTop = (index: number): number => {
+            const windowEl = host.querySelector<HTMLElement>('.theia-transcript-virtual-window')!;
+            const offset = Number(/translate3d\(0(?:px)?, (-?[\d.]+)px/.exec(windowEl.style.transform)?.[1] ?? 0);
+            const position = [...windowEl.children].findIndex(row => row.getAttribute('data-virtual-index') === String(index));
+            expect(position, `row ${index} is mounted`).to.be.at.least(0);
+            return offset + position * ROW_HEIGHT - host.scrollTop;
+        };
+        const settle = (): void => { for (let frame = 0; frame < 6; frame++) { flushRaf(); } };
+        const scrollBy = (px: number): void => {
+            host.scrollTop += px;
+            host.dispatchEvent(new window.Event('scroll'));
+        };
+
+        it('never paints a row the reader sees out of place while scrolling up, nor writes the scroll meanwhile', () => {
+            const list = mount(40);
+            list.scrollToIndex(30);
+            settle();
+            for (let step = 0; step < 20; step++) {
+                const index = Number([...host.querySelectorAll('[data-virtual-index]')]
+                    .find(row => screenTop(Number(row.getAttribute('data-virtual-index'))) + ROW_HEIGHT > 0)!.getAttribute('data-virtual-index'));
+                const before = screenTop(index);
+                scrollBy(-250);
+                const scrollTop = host.scrollTop;
+                flushRaf();
+                // One frame later: the finger's 250px, and nothing else.
+                expect(screenTop(index), `step ${step}`).to.equal(before + 250);
+                expect(host.scrollTop, `step ${step}`).to.equal(scrollTop);
+            }
+            list.dispose();
+        });
+
+        it('hands the difference to the scroll when it ends, without moving the rows', async () => {
+            const list = mount(40);
+            list.scrollToIndex(30);
+            settle();
+            for (let step = 0; step < 14; step++) {
+                scrollBy(-250);
+                flushRaf();
+            }
+            const index = Number(host.querySelector('[data-virtual-index]')!.getAttribute('data-virtual-index')) + 2;
+            const before = screenTop(index);
+            const scrollTop = host.scrollTop;
+            await new Promise(resolve => setTimeout(resolve, 200));
+            expect(host.scrollTop).to.be.greaterThan(scrollTop);
+            expect(screenTop(index)).to.equal(before);
+            list.dispose();
+        });
+
+        it('keeps the reader still when a row above shrinks at rest and brings unmeasured rows in', async () => {
+            const list = mount(40);
+            list.scrollToIndex(30);
+            settle();
+            for (let step = 0; step < 14; step++) {
+                scrollBy(-250);
+                flushRaf();
+            }
+            await new Promise(resolve => setTimeout(resolve, 200));
+            settle();
+            const rows = [...host.querySelectorAll<HTMLElement>('[data-virtual-index]')];
+            const heightOf = (row: HTMLElement): number => row.getBoundingClientRect().height;
+            const top = (row: HTMLElement): number => {
+                const windowEl = row.parentElement!;
+                const offset = Number(/translate3d\(0(?:px)?, (-?[\d.]+)px/.exec(windowEl.style.transform)?.[1] ?? 0);
+                const before = [...windowEl.children].slice(0, [...windowEl.children].indexOf(row)) as HTMLElement[];
+                return offset + before.reduce((sum, candidate) => sum + heightOf(candidate), 0) - host.scrollTop;
+            };
+            const read = rows.find(row => top(row) + heightOf(row) > 0)!;
+            const above = rows[rows.indexOf(read) - 1];
+            expect(above, 'a row above the reader is mounted').to.not.equal(undefined);
+            const before = top(read);
+            above.getBoundingClientRect = () => ({ height: 40, width: 300, top: 0, left: 0, bottom: 40, right: 300, x: 0, y: 0, toJSON: () => ({}) });
+            list.requestMeasureImmediate();
+            settle();
+            expect(top(read)).to.equal(before);
+            list.dispose();
+        });
+
+        it('reaches the first row', () => {
+            const list = mount(12);
+            list.scrollToIndex(11);
+            settle();
+            for (let step = 0; step < 80 && host.scrollTop > 0; step++) {
+                scrollBy(-250);
+                flushRaf();
+            }
+            expect(host.scrollTop).to.equal(0);
+            expect(screenTop(0)).to.equal(0);
+            list.dispose();
+        });
+    });
+
     it('keeps following when item count grows the spacer after a clamped shrink', () => {
         const list = new TranscriptVirtualList({
             scrollHost: host,

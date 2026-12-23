@@ -685,6 +685,10 @@ const REPEATED_FAILURE_PARAGRAPH_RE = /\bstopped:\s*repeated tool failures\b|\bf
  * same paragraph already appears earlier in the turn, so one failure is shown once per turn.
  */
 export function dropRepeatedFailureParagraphs(chunk: string, priorText: string): string {
+    if (!REPEATED_FAILURE_PARAGRAPH_RE.test(chunk)) {
+        // No failure to look up: the text of the whole turn does not have to be split.
+        return chunk.split(/\n\n+/).map(part => part.trim()).filter(Boolean).join('\n\n');
+    }
     const seen = new Set(priorText.split(/\n\n+/).map(part => part.trim()).filter(Boolean));
     const kept: string[] = [];
     for (const paragraph of chunk.split(/\n\n+/).map(part => part.trim()).filter(Boolean)) {
@@ -755,7 +759,7 @@ function paragraphAlreadyInPriorText(priorText: string, paragraph: string): bool
     if (priorText === paragraph || priorText.endsWith(paragraph)) {
         return true;
     }
-    return priorText.split(/\n\n+/).some(part => part.trim() === paragraph);
+    return priorText.includes(paragraph) && priorText.split(/\n\n+/).some(part => part.trim() === paragraph);
 }
 
 /** Drop replayed paragraphs when QAIQ re-emits earlier prose after a tool call. */
@@ -817,7 +821,7 @@ export function dedupeAgentMessageTextSegments(
         }
 
         result.push({ type: 'text', content: chunk });
-        priorText = collectAgentMessageText(result);
+        priorText = priorText ? `${priorText}\n\n${chunk}` : chunk;
     }
 
     return result;

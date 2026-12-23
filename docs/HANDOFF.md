@@ -8,6 +8,8 @@
 
 **Validado con el escritorio 0.1.94 y un iPhone simulado:** Parar mata agente y comando en menos de 1 s; con el PC cerrado, el móvil muestra «offline» en unos 75 s y se recupera 15 s después de reabrirlo; macOS no vuelve a pedir el llavero en la misma versión.
 
+**Rama `fix/transcript-scroll-flash`:** parpadeo al hacer scroll en tareas largas. Dos causas: la lista virtual pintaba los mensajes con una altura estimada y los recolocaba un fotograma después (unos 960 px), y cada paso nuevo reconstruía toda la línea de pasos. Ahora se mide antes de pintar, el ajuste va a `scrollShift` mientras dura el gesto (sin escribir `scrollTop`) y solo se rehacen los pasos desde el primero que cambió. Medir con `scripts/qaap-mobile-open-perf.mjs --modes fling`.
+
 **Pendiente:** móvil Android real, cerrar la tapa del Mac, dos PC a la vez. El `/changes` de 13 s visto una vez en producción no se ha reproducido.
 
 ## 2026-12-22 (tarde) — Seguir el desarrollo de Qaap desde Qaaq cloud

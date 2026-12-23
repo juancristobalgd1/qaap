@@ -9,8 +9,15 @@
 // Pacing comes from the environment so the harness controls the turn length:
 //   QAAP_PERF_STREAM_MS     total streaming time in ms (default 45000)
 //   QAAP_PERF_TICK_MS       delay between deltas in ms (default 25)
+//   QAAP_PERF_TOOLS         a long task instead of a long answer: this many tool calls, each with a line of text before it
 if (process.argv[2] === '--version') {
     console.log('qaiq 0.0.0-scroll-perf');
+    process.exit(0);
+}
+
+if (process.argv[2] === 'auth') {
+    // `claude auth status`: the server refuses a turn of a harness that is not signed in.
+    console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', email: 'perf@example.com' }));
     process.exit(0);
 }
 
@@ -68,12 +75,12 @@ async function streamText(index, text, deadline) {
     emit({ type: 'stream_event', event: { type: 'content_block_stop', index } });
 }
 
-async function toolCall(index, id, name, input) {
+async function toolCall(index, id, name, input, runMs = 300) {
     emit({ type: 'stream_event', event: { type: 'content_block_start', index, content_block: { type: 'tool_use', id, name, input: {} } } });
     emit({ type: 'stream_event', event: { type: 'content_block_delta', index, delta: { type: 'input_json_delta', partial_json: JSON.stringify(input) } } });
     emit({ type: 'stream_event', event: { type: 'content_block_stop', index } });
     emit({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input }] } });
-    await sleep(300);
+    await sleep(runMs);
     emit({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: `ok: ${name} ${JSON.stringify(input)}` }] } });
 }
 
@@ -88,6 +95,14 @@ async function main() {
     emit({ type: 'assistant', message: { content: [{ type: 'text', text: intro }] } });
     await toolCall(1, 'toolu_perf_read', 'Read', { file_path: 'README.md' });
     await toolCall(2, 'toolu_perf_grep', 'Grep', { pattern: 'scrollTop', path: '.' });
+    const tools = Number(process.env.QAAP_PERF_TOOLS || 0);
+    for (let step = 0; step < tools; step++) {
+        // Half of them at once, so the trace is long from the start; the rest while the reader scrolls.
+        const text = `Step ${step + 1}: checking how module ${step % 17} keeps the reader still before the next change.`;
+        await streamText(3 + step * 2, text, Date.now() + (step < tools / 2 ? 0 : 200));
+        emit({ type: 'assistant', message: { content: [{ type: 'text', text }] } });
+        await toolCall(4 + step * 2, `toolu_step_${step}`, step % 3 ? 'Bash' : 'Read', step % 3 ? { command: `npm run check -- module-${step}` } : { file_path: `src/module-${step}.ts` }, step < tools / 2 ? 5 : 300);
+    }
     const answer = buildAnswer(Math.round((STREAM_MS / 1000) * 260));
     await streamText(3, answer, started + STREAM_MS);
     emit({ type: 'assistant', message: { content: [{ type: 'text', text: answer }] } });

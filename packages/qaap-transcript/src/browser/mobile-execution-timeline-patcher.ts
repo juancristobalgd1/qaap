@@ -471,13 +471,49 @@ function restoreTimelineOpenStateById(fresh: HTMLElement, captured: MobileTimeli
 }
 
 /**
+ * Rebuilds only the sections from the first event that changed; the ones before it keep their DOM nodes. A long task adds
+ * its steps at the end, so what the reader is looking at is neither replaced (a visible blink, a lost selection) nor laid
+ * out again. Returns false, having written nothing, when no section can be kept or the DOM is not one section per event.
+ */
+function rebuildMobileExecutionEventsFromFirstChange(
+    container: HTMLElement,
+    prevEvents: readonly MobileExecutionEvent[],
+    nextEvents: readonly MobileExecutionEvent[],
+): boolean {
+    const sections = [...container.children] as HTMLElement[];
+    if (sections.length !== prevEvents.length) {
+        return false;
+    }
+    let kept = 0;
+    while (kept < prevEvents.length && kept < nextEvents.length
+        && prevEvents[kept].id === nextEvents[kept].id
+        && sections[kept].getAttribute(MOBILE_EVENT_ID_ATTR) === nextEvents[kept].id
+        && fingerprintMobileExecutionEvent(prevEvents[kept]) === fingerprintMobileExecutionEvent(nextEvents[kept])) {
+        kept++;
+    }
+    if (kept === 0) {
+        return false;
+    }
+    const captured = captureTimelineOpenStateById(container);
+    const fresh = document.createElement('div');
+    fresh.append(...nextEvents.slice(kept).map(event => createMobileExecutionEventElement(event)));
+    restoreTimelineOpenStateById(fresh, captured);
+    for (const section of sections.slice(kept)) {
+        section.remove();
+    }
+    container.append(...fresh.children);
+    return true;
+}
+
+/**
  * Replaces the existing execution event timeline inside `segmentsBody` with a
  * fresh one built from `segments`.
  *
  * First tries {@link tryPatchMobileExecutionEventTimeline} to patch the
  * existing DOM in place — the common streaming case where events/tools only
  * grow — which avoids losing scroll position, focus, and `<details>` open
- * state. If that isn't safe (structure diverged too much), falls back to a
+ * state. If that isn't safe (structure diverged too much), rebuilds from the
+ * first event that changed, and only when nothing can be kept falls back to a
  * full rebuild, preserving open/closed `<details>` state by event id / tool
  * id rather than DOM position.
  *
@@ -502,6 +538,12 @@ export function refreshMobileExecutionEventTimeline(
             timelineEventCache.set(existing, nextEvents);
             timelineEventSignatureCache.set(existing, nextSignature);
             recordTranscriptRenderMetric('timeline_event_patch');
+            return existing;
+        }
+        if (prevEvents && rebuildMobileExecutionEventsFromFirstChange(existing, prevEvents, nextEvents)) {
+            timelineEventCache.set(existing, nextEvents);
+            timelineEventSignatureCache.set(existing, nextSignature);
+            recordTranscriptRenderMetric('timeline_event_partial_rebuild');
             return existing;
         }
     }

@@ -41,6 +41,7 @@ export type QaapTranscriptRenderMetricKind =
     | 'timeline_sync_skipped'
     | 'timeline_event_patch'
     | 'timeline_event_rebuild'
+    | 'timeline_event_partial_rebuild'
     | 'timeline_event_sync_skipped'
     | 'timeline_event_item_sync_skipped'
     | 'timeline_create'
@@ -103,6 +104,7 @@ const EMPTY_COUNTS = (): Record<QaapTranscriptRenderMetricKind, number> => ({
     timeline_sync_skipped: 0,
     timeline_event_patch: 0,
     timeline_event_rebuild: 0,
+    timeline_event_partial_rebuild: 0,
     timeline_event_sync_skipped: 0,
     timeline_event_item_sync_skipped: 0,
     timeline_create: 0,
