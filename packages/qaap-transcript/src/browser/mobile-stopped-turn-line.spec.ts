@@ -4,7 +4,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import { createMobileStoppedTurnLineElement, MOBILE_STOPPED_TURN_LINE_CLASS } from './mobile-stopped-turn-line';
+import { createMobileStoppedTurnLineElement, isPlainStopText, MOBILE_STOPPED_TURN_LINE_CLASS } from './mobile-stopped-turn-line';
 
 describe('createMobileStoppedTurnLineElement', () => {
     it('renders a status line with the cancelled tone and a visible label', () => {
@@ -18,5 +18,13 @@ describe('createMobileStoppedTurnLineElement', () => {
     it('keeps the icon decorative', () => {
         const icon = createMobileStoppedTurnLineElement().querySelector('.codicon-circle-slash');
         expect(icon?.getAttribute('aria-hidden')).to.equal('true');
+    });
+});
+
+describe('isPlainStopText', () => {
+    it('matches only the plain Stop marker, so other reasons and partial answers stay visible', () => {
+        expect(isPlainStopText(' Turn cancelled. ')).to.equal(true);
+        expect(isPlainStopText('Turn cancelled. The agent stopped responding.')).to.equal(false);
+        expect(isPlainStopText('Partial answer')).to.equal(false);
     });
 });

@@ -142,7 +142,7 @@ const REMOTE_SERVERS_SECTION_ID = 'servers';
 /** How long opening Settings waits for the Servers probe before showing the sheet without it. */
 const REMOTE_SERVERS_PROBE_WAIT_MS = 1500;
 
-const EMBEDDED_AI_SETTINGS_WIDGET_IDS: Readonly<Record<string, string>> = {
+export const EMBEDDED_AI_SETTINGS_WIDGET_IDS: Readonly<Record<string, string>> = {
     agents: 'qaap-harness-configuration-widget',
     mcp: 'ai-mcp-configuration-container-widget',
     skills: 'ai-skills-configuration-widget',
@@ -1137,7 +1137,12 @@ export class MobileWorkHubPreferencesSheet {
             this.scheduleLayoutSync(widget);
         } catch {
             if (token === this.embeddedSettingsRenderToken) {
-                this.customContentHost.replaceChildren();
+                // Say so instead of leaving an empty page that looks like it is still loading.
+                const error = document.createElement('p');
+                error.className = 'theia-mobile-work-hub-settings-section-error';
+                error.setAttribute('role', 'alert');
+                error.textContent = nls.localize('qaap/workHubSettings/sectionUnavailable', 'This section could not be opened. Reload Qaap and try again.');
+                this.customContentHost.replaceChildren(error);
             }
         }
     }

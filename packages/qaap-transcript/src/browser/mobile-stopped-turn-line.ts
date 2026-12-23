@@ -7,6 +7,14 @@ import { nls } from '@theia/core/lib/common/nls';
 
 export const MOBILE_STOPPED_TURN_LINE_CLASS = 'theia-mobile-stopped-turn-line';
 
+/** What a plain Stop records on the turn; the stopped line below says the same. */
+const PLAIN_STOP_REASON = 'Turn cancelled.';
+
+/** Whether this text only repeats that the user stopped the turn. Other reasons (a watchdog's) stay visible. */
+export function isPlainStopText(text: string): boolean {
+    return text.trim() === PLAIN_STOP_REASON;
+}
+
 /**
  * Closing state of a turn the user stopped. Rendered under the partial answer of a turn that has
  * no process accordion (no tool calls), so a Stop is visible the same way for every harness.

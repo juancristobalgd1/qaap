@@ -2068,6 +2068,25 @@ button.theia-mobile-transcript-team-row:focus-visible {
   cursor: pointer;
 }
 
+/* Same look, but a target a finger can hit: these buttons are 18 and 24px. */
+@media (pointer: coarse) {
+  .theia-mobile-transcript-terminal-tab-close {
+    position: relative;
+  }
+
+  .theia-mobile-transcript-terminal-tab-close::after {
+    position: absolute;
+    inset: -11px -8px -11px -11px;
+    content: '';
+  }
+
+  .theia-mobile-transcript-files-tree-header-action.theia-mobile-transcript-files-tree-header-action {
+    width: 36px;
+    height: 36px;
+    font-size: 16px;
+  }
+}
+
 .theia-mobile-transcript-terminal-tab-close.codicon::before {
   line-height: 1;
 }
