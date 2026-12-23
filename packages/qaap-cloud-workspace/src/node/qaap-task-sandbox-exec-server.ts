@@ -123,15 +123,89 @@ function safeReaddir(dir: string): string[] {
     }
 }
 
-/** Signal the process group of `pid` and every descendant (a tty exec runs in script's own session). */
-function signalTree(pid: number, signal: NodeJS.Signals): void {
-    const targets = [pid, ...descendants(pid)];
+/** A process the server saw under a task. Its start time tells it apart from a later process that reused the pid. */
+interface TrackedProcess {
+    readonly pid: number;
+    readonly start: string;
+}
+
+/** Start time of `pid` (field 22 of /proc/<pid>/stat), or undefined once it has exited. */
+function startTime(pid: number): string | undefined {
     try {
-        process.kill(-pid, signal);
+        const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+        return stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19];
     } catch {
-        // not a group leader any more
+        return undefined;
     }
-    for (const target of targets) {
+}
+
+/** `pid` and its descendants as they are now, with their start times. */
+function trackTree(pid: number): TrackedProcess[] {
+    const tracked: TrackedProcess[] = [];
+    for (const target of [pid, ...descendants(pid)]) {
+        const start = startTime(target);
+        if (start !== undefined) {
+            tracked.push({ pid: target, start });
+        }
+    }
+    return tracked;
+}
+
+/**
+ * The tracked processes still running with the same start time, plus the children of those now. A process that has its
+ * own group re-parents to init when its parent dies, so the walk from the leader pid no longer reaches it.
+ */
+function survivingTracked(tracked: readonly TrackedProcess[]): TrackedProcess[] {
+    const result: TrackedProcess[] = [];
+    const seen = new Set<number>();
+    const queue: number[] = [];
+    for (const entry of tracked) {
+        if (!seen.has(entry.pid) && startTime(entry.pid) === entry.start) {
+            seen.add(entry.pid);
+            result.push(entry);
+            queue.push(entry.pid);
+        }
+    }
+    while (queue.length > 0 && result.length < 4096) {
+        for (const child of children(queue.shift()!)) {
+            const start = startTime(child);
+            if (start !== undefined && !seen.has(child)) {
+                seen.add(child);
+                result.push({ pid: child, start });
+                queue.push(child);
+            }
+        }
+    }
+    return result;
+}
+
+/**
+ * Signal the process group of `pid` (only while the leader runs: once reaped, its group id may be reused), the leader's
+ * live descendants, and every tracked process whose start time still matches. A tty exec runs in script's own session.
+ */
+function signalTree(pid: number, signal: NodeJS.Signals, tracked: readonly TrackedProcess[], leaderRunning: boolean): void {
+    // A start time of undefined means the process came from the live walk, so it is not checked against a snapshot.
+    const targets = new Map<number, string | undefined>();
+    for (const entry of tracked) {
+        targets.set(entry.pid, entry.start);
+    }
+    if (leaderRunning) {
+        try {
+            process.kill(-pid, signal);
+        } catch {
+            // not a group leader any more
+        }
+        for (const target of [pid, ...descendants(pid)]) {
+            if (!targets.has(target)) {
+                targets.set(target, undefined);
+            }
+        }
+    }
+    for (const [target, start] of targets) {
+        // Checked again just before the signal: a tracked pid may have exited and been reused since it was read.
+        if (start !== undefined && startTime(target) !== start) {
+            continue;
+        }
         try {
             process.kill(target, signal);
         } catch {
@@ -199,13 +273,28 @@ function handleExec(socket: net.Socket, header: ExecHeader, rest: Buffer): void 
     }
     let exited = false;
     let killTimer: ReturnType<typeof setTimeout> | undefined;
+    // Kept after the leader exits: a child that ignored SIGTERM must still get the SIGKILL escalation.
+    let tracked: TrackedProcess[] = [];
     const pid = child.pid;
-    const terminate = (): void => {
-        if (exited || pid === undefined || killTimer) {
+    const forceKill = (): void => {
+        if (pid === undefined) {
             return;
         }
-        signalTree(pid, 'SIGTERM');
-        killTimer = setTimeout(() => signalTree(pid, 'SIGKILL'), KILL_GRACE_MS);
+        if (!exited) {
+            tracked = [...tracked, ...trackTree(pid)];
+        }
+        tracked = survivingTracked(tracked);
+        signalTree(pid, 'SIGKILL', tracked, !exited);
+    };
+    const terminate = (): void => {
+        if (pid === undefined || killTimer || (exited && tracked.length === 0)) {
+            return;
+        }
+        if (!exited) {
+            tracked = [...tracked, ...trackTree(pid)];
+        }
+        signalTree(pid, 'SIGTERM', tracked, !exited);
+        killTimer = setTimeout(forceKill, KILL_GRACE_MS);
         killTimer.unref();
     };
     child.on('error', error => {
@@ -218,10 +307,9 @@ function handleExec(socket: net.Socket, header: ExecHeader, rest: Buffer): void 
     child.stderr!.on('data', (chunk: Buffer) => socket.write(frame(FRAME_STDERR, chunk)));
     child.stdin!.on('error', () => undefined);
     child.on('close', (code, signal) => {
+        // The escalation timer is left running: it only signals tracked processes that still match, and it reaches
+        // the children that outlive the leader.
         exited = true;
-        if (killTimer) {
-            clearTimeout(killTimer);
-        }
         if (!socket.destroyed) {
             socket.end(frame(FRAME_EXIT, JSON.stringify({ code, signal })));
         }
@@ -246,10 +334,10 @@ function handleExec(socket: net.Socket, header: ExecHeader, rest: Buffer): void 
                     if (signal === 'SIGTERM' || signal === 'SIGKILL') {
                         terminate();
                         if (signal === 'SIGKILL') {
-                            signalTree(pid, 'SIGKILL');
+                            forceKill();
                         }
                     } else {
-                        signalTree(pid, signal as NodeJS.Signals);
+                        signalTree(pid, signal as NodeJS.Signals, [], !exited);
                     }
                 }
             } else if (type === FRAME_RESIZE && tty && pid !== undefined) {

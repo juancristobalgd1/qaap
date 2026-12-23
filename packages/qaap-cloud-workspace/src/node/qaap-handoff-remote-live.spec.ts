@@ -255,6 +255,55 @@ describe('Remote live view: the cloud copy and the lease', () => {
             expect(store.get('conv-1')!.handoff!.state).to.equal('local');
         });
 
+        it('a push that only ends the turn makes the copy newer, so the conditional GET of the phone sees it', () => {
+            const service = makeService();
+            service.receiveLive(ALICE, 'conv-1', header(message, order, { seq: 10 }), DEVICE);
+            const before = store.get('conv-1')!.updatedAt;
+            service.receiveLive(ALICE, 'conv-1', header([], order, { seq: 11, state: { running: false, title: 'Task', updatedAt: T0 - 60_000 } }), DEVICE);
+            const after = store.get('conv-1')!.updatedAt;
+            expect(after).to.be.greaterThan(before);
+            clock = T0 + 5_000;
+            service.receiveLive(ALICE, 'conv-1', header([], order, { seq: 12, state: { running: false, title: 'Task', updatedAt: T0 + 900_000 } }), DEVICE);
+            expect(store.get('conv-1')!.updatedAt, 'never past the time of the cloud').to.equal(T0 + 5_000);
+        });
+
+        describe('the queue of the computer', () => {
+            const queued = { id: 'q1', clientMessageId: 'remote-1', content: 'and then to 30', createdAt: T0 };
+            const state = (patch: object): QaapRemoteLiveHeader['state'] => ({ running: true, title: 'Task', updatedAt: T0, ...patch });
+            const queue = (): unknown => store.get('conv-1')!.pendingUserMessages;
+
+            it('is shown while it waits and gone when the computer has run it', () => {
+                const service = makeService();
+                service.receiveLive(ALICE, 'conv-1', header(message, order, { seq: 10, state: state({ queuedCount: 1, queued: [queued] }) }), DEVICE);
+                expect(queue()).to.deep.equal([queued]);
+                expect(store.get('conv-1')!.handoff!.live, 'not repeated in every summary').to.not.have.property('queued');
+                service.receiveLive(ALICE, 'conv-1', header([], order, { seq: 11, state: state({}) }), DEVICE);
+                expect(queue()).to.equal(undefined);
+            });
+
+            it('drops what a mirror left once the computer has run it', () => {
+                store.updateHandoffConversation('conv-1', conv => ({ ...conv, pendingUserMessages: [{ id: 'q1', content: 'and then to 30', createdAt: T0 }] }));
+                makeService().receiveLive(ALICE, 'conv-1', header(message, order, { state: state({ running: false }) }), DEVICE);
+                expect(queue()).to.equal(undefined);
+            });
+
+            it('an older computer sends only the count: a held message stays until it is in the transcript', () => {
+                const service = makeService();
+                store.updateHandoffConversation('conv-1', conv => ({ ...conv, pendingUserMessages: [queued, { ...queued, id: 'q2', clientMessageId: 'remote-2' }] }));
+                service.receiveLive(ALICE, 'conv-1', header(message, order, { seq: 10, state: state({ queuedCount: 2 }) }), DEVICE);
+                expect(queue()).to.have.length(2);
+                const ran = wire('u2', 'and then to 30', { role: 'user', clientMessageId: 'remote-1' });
+                service.receiveLive(ALICE, 'conv-1', header([ran], [...order, ['u2', rev(3)]], { seq: 11, state: state({ queuedCount: 1 }) }), DEVICE);
+                expect((queue() as Array<{ id: string }>).map(entry => entry.id)).to.deep.equal(['q2']);
+            });
+
+            it('keeps the full text a mirror brought', () => {
+                store.updateHandoffConversation('conv-1', conv => ({ ...conv, pendingUserMessages: [{ ...queued, content: 'the full text' }] }));
+                makeService().receiveLive(ALICE, 'conv-1', header(message, order, { state: state({ queuedCount: 1, queued: [{ ...queued, content: 'cut' }] }) }), DEVICE);
+                expect(queue()).to.deep.equal([{ ...queued, content: 'the full text' }]);
+            });
+        });
+
         it('drops the state fields it does not know and bounds the title', () => {
             makeService().receiveLive(ALICE, 'conv-1', header(message, order, {
                 state: { running: false, title: 'x'.repeat(400), updatedAt: T0, extra: 'nope' } as never,
@@ -347,6 +396,20 @@ describe('Remote live view: the store writes it with the normal events', () => {
         const live = events[1];
         expect(live).to.deep.include({ type: 'remote_live', conversationId: 'conv-1', messageCount: 2, lastMessageRole: 'agent' });
         expect(live.type === 'remote_live' && live.live).to.deep.include({ seq: 4, running: true });
+    });
+
+    it('tells the open transcript what was queued and what left the queue, before the messages', () => {
+        const queued = { id: 'q1', clientMessageId: 'remote-1', content: 'and then to 30', createdAt: T0 };
+        const row = liveRow();
+        store.conversations.set('conv-1', row);
+        const live = { running: true, title: 'Task', updatedAt: T0, seq: 4, at: T0 };
+        const waiting = store.applyRemoteLive('conv-1', { ...row, pendingUserMessages: [queued], handoff: { ...row.handoff!, live } }, [])!;
+        expect(events[0]).to.deep.include({ type: 'pending-queued', message: queued });
+        events.length = 0;
+        const ran = { ...kept('u2', 'and then to 30'), clientMessageId: 'remote-1' };
+        store.applyRemoteLive('conv-1', { ...waiting, messages: [...waiting.messages, ran], pendingUserMessages: undefined }, [ran]);
+        expect(events.map(event => event.type)).to.deep.equal(['pending-drained', 'message', 'remote_live']);
+        expect(events[0]).to.deep.include({ drainedMessageIds: ['q1'], drainedClientMessageIds: ['remote-1'] });
     });
 
     it('keeps the stored status: a running live view leaves the row idle, and its summary is not streaming', () => {

@@ -913,6 +913,8 @@ export type QaapAgentConversationEvent =
         readonly messageCount: number;
         readonly lastMessagePreview?: string;
         readonly lastMessageRole?: QaapAgentMessageRole;
+        /** The last turn was stopped; absent when it was not. */
+        readonly lastTurnCancelled?: boolean;
     };
 
 /**

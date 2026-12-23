@@ -66,6 +66,15 @@ describe('mobile-projects-transcript-queued-message-row', () => {
         buttonFor(row, 'Remove from queue');
     });
 
+    it('a message queued on a linked computer has no action: nothing here can send, edit or remove it there', () => {
+        const remote = { ...conv, handoff: { state: 'local', epoch: 1, movedToDevice: { deviceId: 'pc', at: 1 } } } as unknown as QaapAgentConversationDTO;
+        const [row] = createTranscriptQueuedMessageRowsExtracted(createCtx([]), remote);
+        expect(row.querySelectorAll('button')).to.have.length(0);
+        expect(row.textContent).to.contain('hold this message').and.contain('Queued on your computer');
+        const back = { ...remote, handoff: { ...remote.handoff!, state: 'cloud' } } as unknown as QaapAgentConversationDTO;
+        expect(createTranscriptQueuedMessageRowsExtracted(createCtx([]), back)[0].querySelectorAll('button')).to.have.length(3);
+    });
+
     it('drops the queued row once the real user message with the same clientMessageId is in the transcript', () => {
         const queued = { ...pending, clientMessageId: 'client-1' } as QaapPendingUserMessageDTO;
         const withReal = {

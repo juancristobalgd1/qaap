@@ -145,10 +145,13 @@ export function dispatchServerPayloadExtracted(ctx: MobileProjectsConversationsC
                 const next = withQaapRemoteLiveState({
                     ...current,
                     title: payload.title,
-                    updatedAt: payload.updatedAt,
+                    // The pushes of one task arrive in order, so this is the newest state whatever its time says: messages carry
+                    // the computer's clock and may be newer than the cloud copy, and an older time would lose the end of the turn.
+                    updatedAt: Math.max(current.updatedAt ?? 0, payload.updatedAt),
                     messageCount: payload.messageCount,
                     lastMessagePreview: payload.lastMessagePreview,
                     lastMessageRole: payload.lastMessageRole,
+                    lastTurnCancelled: payload.lastTurnCancelled,
                 }, payload.live);
                 const result = ctx.upsert(next);
                 ctx.emitConversationChange({

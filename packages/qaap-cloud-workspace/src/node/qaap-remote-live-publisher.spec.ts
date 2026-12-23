@@ -196,6 +196,25 @@ describe('QaapRemoteLivePublisher (the computer publishes the phone\'s tasks, an
         expect(fake.conversations.get(ID)?.remoteControl?.lastPushedAt).to.be.a('number');
     });
 
+    it('pushes the queued messages, and again when one leaves the queue, although no message of the transcript changed', async () => {
+        const queued = { id: 'q1', clientMessageId: 'remote-1', content: 'next\nOPENAI_API_KEY=abc123', createdAt: 5, attachments: [{ id: 'a' }], turnAgentId: 'claude' };
+        fake.conversations.set(ID, conversation([message('m1', 'hi')], { status: 'streaming' }));
+        fake.publisher.start();
+        fake.publisher.noteCloudAnswer(true, []);
+        await clock.tickAsync(2_000);
+        const before = fake.requests.length;
+        fake.emit(conversation([message('m1', 'hi')], { status: 'streaming', pendingUserMessages: [queued] }));
+        await clock.tickAsync(2_000);
+        expect(fake.requests).to.have.length(before + 1);
+        expect(header(fake.requests[before]).state).to.deep.include({
+            queuedCount: 1, queued: [{ id: 'q1', clientMessageId: 'remote-1', content: 'next\nOPENAI_API_KEY=[REDACTED]', createdAt: 5 }],
+        });
+        fake.emit(conversation([message('m1', 'hi')], { status: 'streaming' }));
+        await clock.tickAsync(2_000);
+        expect(fake.requests).to.have.length(before + 2);
+        expect(header(fake.requests[before + 1]).state).to.not.have.any.keys('queuedCount', 'queued');
+    });
+
     it('a watched transcript gets every change, paced to one push per 1.5 s', async () => {
         fake.conversations.set(ID, conversation([message('m1', 'one')]));
         fake.publisher.noteCloudAnswer(true, [{ conversationId: ID, epoch: 3, ttlMs: 75_000 }]);

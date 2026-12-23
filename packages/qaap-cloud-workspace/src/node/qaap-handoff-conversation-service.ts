@@ -76,7 +76,7 @@ import {
     type QaapRemoteLiveResponse,
     type QaapRemoteLiveView,
 } from '@theia/qaap-adapters/lib/common/qaap-remote-control-protocol';
-import { mergeQaapRemoteLive, nextQaapRemoteLiveRevisions, sanitizeQaapRemoteLiveState } from './qaap-handoff-remote-live';
+import { mergeQaapRemoteLive, mergeQaapRemoteLiveQueue, nextQaapRemoteLiveRevisions, sanitizeQaapRemoteLiveState } from './qaap-handoff-remote-live';
 import { conversationHeads, type QaapAgentConversationHead } from './qaap-tracked-conversation-map';
 
 /**
@@ -1375,7 +1375,13 @@ export class QaapHandoffConversationService {
         const held = this.liveRevisions.get(conversationId) ?? new Map<string, string>();
         const merged = mergeQaapRemoteLive(conv.messages, held, header);
         const live: QaapRemoteLiveView = { ...sanitizeQaapRemoteLiveState(header.state), seq: header.seq, at: this.now() };
-        const next: QaapAgentConversation = { ...conv, messages: merged.messages, handoff: { ...handoff, live } };
+        const next: QaapAgentConversation = {
+            ...conv, messages: merged.messages, handoff: { ...handoff, live },
+            pendingUserMessages: mergeQaapRemoteLiveQueue(conv.pendingUserMessages, header.state, merged.messages),
+            // Every accepted push moves it on: clients drop a summary older than the last message, and the conditional GET
+            // answers "not changed" while it stands still. A computer whose clock runs ahead cannot push it past now.
+            updatedAt: Math.max(conv.updatedAt + 1, Math.min(header.state.updatedAt, this.now())),
+        };
         if (!this.store.applyRemoteLive(conversationId, next, merged.changed)) {
             throw new QaapHandoffError('not_found', nls.localize('theia/qaap/handoff/unknownConversation', 'Unknown conversation.'));
         }
@@ -1555,7 +1561,11 @@ export function sanitizePending(raw: readonly unknown[]): QaapPendingUserMessage
     return raw.flatMap(item => {
         const value = (item ?? {}) as Partial<QaapPendingUserMessage>;
         return typeof value.id === 'string' && typeof value.content === 'string' && typeof value.createdAt === 'number'
-            ? [{ id: value.id.slice(0, 200), content: value.content, createdAt: value.createdAt }]
+            ? [{
+                id: value.id.slice(0, 200), content: value.content, createdAt: value.createdAt,
+                // Without it the delivered message (it gets a new id) cannot be matched, and the queued copy never goes.
+                ...(typeof value.clientMessageId === 'string' && value.clientMessageId ? { clientMessageId: value.clientMessageId.slice(0, 200) } : {}),
+            }]
             : [];
     });
 }

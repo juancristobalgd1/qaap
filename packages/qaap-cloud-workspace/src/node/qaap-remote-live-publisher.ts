@@ -17,6 +17,7 @@ import {
     QAAP_REMOTE_LIVE_ACKED_MAX,
     QAAP_REMOTE_LIVE_BATCH_BYTES,
     QAAP_REMOTE_LIVE_ORDER_MAX,
+    QAAP_REMOTE_LIVE_QUEUED_MAX,
     QAAP_REMOTE_LIVE_RECHECK_MS,
     QAAP_REMOTE_LIVE_WATCHED_INTERVAL_MS,
     QAAP_REMOTE_WATCH_TTL_MS,
@@ -30,7 +31,7 @@ import type { QaapAgentConversation, QaapAgentConversationEvent, QaapAgentMessag
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { QaapAgentTaskRunner } from './qaap-agent-task-runner';
 import { QaapCloudHandoffTransport, type QaapCloudHandoffTransportResponse } from './qaap-cloud-handoff-transport';
-import { qaapRemoteLiveDocumentOf, redactQaapRemoteLiveText } from './qaap-remote-live-message';
+import { qaapRemoteLiveDocumentOf, redactQaapRemoteLiveText, toQaapRemoteLiveQueuedMessage } from './qaap-remote-live-message';
 import { QaapRemoteControlService, withoutRemoteControl } from './qaap-remote-control-service';
 import { QaapToolGateAskBroker } from './qaap-tool-gate-ask-broker';
 import { conversationHeads } from './qaap-tracked-conversation-map';
@@ -51,7 +52,11 @@ interface PushedState {
     readonly waiting: boolean;
     readonly off: boolean;
     readonly title: string;
+    /** The ids of the queued messages. */
+    readonly queue: string;
 }
+
+const queueKeyOf = (state: QaapRemoteLiveState): string => [state.queuedCount ?? 0, ...(state.queued ?? []).map(message => message.id)].join();
 
 interface Watch {
     readonly epoch: number;
@@ -92,12 +97,12 @@ interface BuiltPush {
 }
 
 function toPushedState(state: QaapRemoteLiveState): PushedState {
-    return { running: state.running, waiting: state.waiting === true, off: state.off === true, title: state.title };
+    return { running: state.running, waiting: state.waiting === true, off: state.off === true, title: state.title, queue: queueKeyOf(state) };
 }
 
 function sameState(state: QaapRemoteLiveState, pushed: PushedState | undefined): boolean {
     return pushed !== undefined && pushed.running === state.running && pushed.waiting === (state.waiting === true)
-        && pushed.off === (state.off === true) && pushed.title === state.title;
+        && pushed.off === (state.off === true) && pushed.title === state.title && pushed.queue === queueKeyOf(state);
 }
 
 function conversationIdOf(event: QaapAgentConversationEvent): string | undefined {
@@ -294,7 +299,7 @@ export class QaapRemoteLivePublisher implements BackendApplicationContribution {
             // Started after a turn that was pushed in full: nothing to say until something changes.
             return;
         }
-        // Watched: any change is worth a push (paced). Not watched: only a change of running, waiting, title or switch.
+        // Watched: any change is worth a push (paced). Not watched: only a change of running, waiting, queue, title or switch.
         if (watched || track.dirty || !sameState(this.liveStateOf(conv, false), track.pushed)) {
             this.schedule(conversationId);
         }
@@ -309,7 +314,7 @@ export class QaapRemoteLivePublisher implements BackendApplicationContribution {
         const running = conv.status === 'streaming';
         const waiting = running && this.isWaiting(conv.id);
         const turnStartedAt = running ? lastUserTime(conv) : undefined;
-        const queued = conv.pendingUserMessages?.length ?? 0;
+        const queued = conv.pendingUserMessages ?? [];
         return {
             running,
             // The title is text that leaves the computer too: it is redacted like every message.
@@ -317,7 +322,7 @@ export class QaapRemoteLivePublisher implements BackendApplicationContribution {
             updatedAt: conv.updatedAt,
             ...(waiting ? { waiting } : {}),
             ...(turnStartedAt !== undefined ? { turnStartedAt } : {}),
-            ...(queued > 0 ? { queuedCount: queued } : {}),
+            ...(queued.length > 0 ? { queuedCount: queued.length, queued: queued.slice(0, QAAP_REMOTE_LIVE_QUEUED_MAX).map(toQaapRemoteLiveQueuedMessage) } : {}),
             ...(off ? { off } : {}),
         };
     }

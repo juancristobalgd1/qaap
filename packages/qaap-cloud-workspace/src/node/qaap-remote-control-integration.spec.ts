@@ -446,6 +446,28 @@ describe('Remote control end to end (phone, control plane, tenant, computer)', f
             expect(cloudCopy().handoff!.armedUntil).to.be.a('number');
         });
 
+        it('a message queued on the computer shows as one queued row on the phone, runs once, and leaves no row behind', async () => {
+            // A first output, so the next mirror has something new to upload: it carries the queue too.
+            pcAgent.print(0, 'one');
+            const commandId = newCommandId();
+            expect(await (await say('and then to 5', commandId)).json()).to.deep.equal({ outcome: 'accepted' });
+            expect(pcCopy().pendingUserMessages).to.have.length(1);
+            auto.aheadMs = 25_000;
+            await auto.tick();
+            await until('the queued message shows on the phone', () => cloudCopy().pendingUserMessages?.length === 1);
+            expect(cloudCopy().pendingUserMessages![0]).to.deep.include({ content: 'and then to 5', clientMessageId: `remote-${commandId}` });
+
+            pcAgent.end(0);
+            await until('the queued message runs on the computer', () => pcAgent.started.length === 2);
+            await until('it is in the tenant copy', () => cloudCopy().messages.some(message => message.clientMessageId === `remote-${commandId}`));
+            pcAgent.print(1, 'five');
+            pcAgent.end(1);
+            await until('the end reaches the tenant copy', () => cloudCopy().handoff?.live?.running === false && cloudText().includes('five'));
+            expect(cloudCopy().pendingUserMessages).to.equal(undefined);
+            expect(PC_TURNS()).to.deep.equal(['count to 3', 'and then to 5']);
+            expect(cloudAgent.started).to.deep.equal([]);
+        });
+
         it('a minute without heartbeats does not stop the turn: no cancel, no message, and the phone sees the answer', async () => {
             leaseRequestsFail = true;
             for (let seconds = 16; seconds <= 66; seconds += 5) {

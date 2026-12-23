@@ -16,6 +16,7 @@
 
 import { Disposable, DisposableCollection } from '@theia/core/lib/common/disposable';
 import { nls } from '@theia/core/lib/common/nls';
+import { matchesMobileNarrowViewport } from '@theia/core/lib/browser/shell/mobile-layout-state';
 
 /** Applied to `document.body` while the OS virtual keyboard occludes the viewport. */
 export const QAAP_MOBILE_KEYBOARD_OPEN_BODY_CLASS = 'theia-mobile-mod-keyboard-open';
@@ -57,6 +58,12 @@ export class MobileKeyboardHelper implements Disposable {
     protected static readonly IOS_SCROLL_RESET_WINDOW_MS = 1000;
     /** iOS: one more look once its scroll animation is over (it can end without a viewport event). */
     protected static readonly IOS_SCROLL_SETTLE_MS = 400;
+    /** iOS: a Work Hub composer keeps the page pinned only this long after an inner scroller last moved (ms). */
+    protected static readonly IOS_COMPOSER_PIN_INNER_SCROLL_QUIET_MS = 250;
+    /** iOS: no pinning this long after a finger lifted, so a page scroll the user made is not undone (ms). */
+    protected static readonly IOS_COMPOSER_PIN_TOUCH_QUIET_MS = 400;
+    /** The Work Hub composer field: the only text field the page is pinned for while the keyboard is open. */
+    protected static readonly WORK_HUB_COMPOSER_INPUT_SELECTOR = 'textarea.theia-mobile-projects-sticky-composer-input';
 
     /**
      * Overlays with text fields: do not run heavy viewport nudges — resizing the panel when
@@ -104,6 +111,16 @@ export class MobileKeyboardHelper implements Disposable {
     protected readonly iosTouchWebKit: boolean;
     protected scrollResetTimes: number[] = [];
     protected scrollSettleHandle: number | undefined;
+    /** iOS: a pending frame that pins the page of a Work Hub composer, see {@link pinComposerViewport}. */
+    protected composerPinRaf = 0;
+    /** iOS: a finger is on the screen (the user may be scrolling the page on purpose). */
+    protected touchActive = false;
+    /** Last `scroll` of an element other than the document (an inner scroller moving). */
+    protected lastInnerScrollAt = Number.NEGATIVE_INFINITY;
+    /** When the last finger lifted from the screen. */
+    protected lastTouchEndAt = Number.NEGATIVE_INFINITY;
+    /** iOS: a timer that looks again once an inner scroller is quiet, see {@link pinComposerViewport}. */
+    protected composerPinTimeout: number | undefined;
 
     protected accessory: HTMLElement | undefined;
     protected lastEditorTarget: HTMLTextAreaElement | undefined;
@@ -133,6 +150,7 @@ export class MobileKeyboardHelper implements Disposable {
         this.installViewportTracking();
         this.installFocusTracking();
         this.installEditorAttributeObserver();
+        this.installIosComposerPin();
     }
 
     dispose(): void {
@@ -146,6 +164,13 @@ export class MobileKeyboardHelper implements Disposable {
             cancelAnimationFrame(this.viewportRaf);
             this.viewportRaf = 0;
         }
+        if (this.composerPinRaf) {
+            cancelAnimationFrame(this.composerPinRaf);
+            this.composerPinRaf = 0;
+        }
+        window.clearTimeout(this.composerPinTimeout);
+        this.composerPinTimeout = undefined;
+        this.touchActive = false;
         this.removeAccessory();
         // Variable lives on :root so position: fixed nodes appended to document.body
         // (sheet backdrops, accessory bar, edge swipe zones) inherit it.
@@ -171,7 +196,10 @@ export class MobileKeyboardHelper implements Disposable {
         if (!vv) {
             return;
         }
-        const update = (): void => this.scheduleViewportUpdate();
+        const update = (): void => {
+            this.scheduleViewportUpdate();
+            this.schedulePinComposerViewport();
+        };
         const onOrientationChange = (): void => {
             // Portrait/landscape changes the layout baseline; keeping an old max would
             // inflate `--theia-mobile-keyboard-inset` after rotation.
@@ -318,6 +346,115 @@ export class MobileKeyboardHelper implements Disposable {
                 this.resetIosPageScroll();
             }
         }, MobileKeyboardHelper.IOS_SCROLL_SETTLE_MS);
+    }
+
+    /**
+     * iOS, Work Hub composer: the page is pinned at the top for as long as the keyboard is open and the composer field has the focus.
+     * WebKit scrolls the page (and the visual viewport) when the caret moves or the transcript repaints, and nothing put it back, so the
+     * header slid under the status bar and the next tap lost its click. Runs on visual viewport and window scroll or resize, and on
+     * composer input; it never runs while a finger is down, shortly after one lifted, while an inner scroller moves, when the page
+     * scrolls by itself, or outside the narrow layout. The shared scroll-reset budget keeps it from looping.
+     */
+    protected installIosComposerPin(): void {
+        if (!this.iosTouchWebKit) {
+            return;
+        }
+        const onScroll = (event: Event): void => {
+            if (event.target === document) {
+                this.schedulePinComposerViewport();
+            } else {
+                // An inner scroller (transcript, list) moves on purpose: the page is left alone meanwhile.
+                this.lastInnerScrollAt = Date.now();
+            }
+        };
+        const onTouchStart = (): void => {
+            this.touchActive = true;
+        };
+        const onTouchEnd = (): void => {
+            this.touchActive = false;
+            this.lastTouchEndAt = Date.now();
+        };
+        const onInput = (event: Event): void => {
+            if (this.isWorkHubComposerField(event.target)) {
+                this.schedulePinComposerViewport();
+            }
+        };
+        document.addEventListener('scroll', onScroll, true);
+        document.addEventListener('touchstart', onTouchStart, { capture: true, passive: true });
+        document.addEventListener('touchend', onTouchEnd, true);
+        document.addEventListener('touchcancel', onTouchEnd, true);
+        document.addEventListener('input', onInput, true);
+        this.toDispose.pushAll([
+            Disposable.create(() => document.removeEventListener('scroll', onScroll, true)),
+            Disposable.create(() => document.removeEventListener('touchstart', onTouchStart, true)),
+            Disposable.create(() => document.removeEventListener('touchend', onTouchEnd, true)),
+            Disposable.create(() => document.removeEventListener('touchcancel', onTouchEnd, true)),
+            Disposable.create(() => document.removeEventListener('input', onInput, true)),
+        ]);
+    }
+
+    protected schedulePinComposerViewport(): void {
+        if (this.composerPinRaf || !this.iosTouchWebKit) {
+            return;
+        }
+        this.composerPinRaf = requestAnimationFrame(() => {
+            this.composerPinRaf = 0;
+            this.pinComposerViewport();
+        });
+    }
+
+    protected pinComposerViewport(): void {
+        const vv = window.visualViewport;
+        if (!vv || !this.isWorkHubComposerKeyboardOpen() || !matchesMobileNarrowViewport() || (vv.scale ?? 1) > 1.01) {
+            return;
+        }
+        if (this.touchActive || Date.now() - this.lastTouchEndAt < MobileKeyboardHelper.IOS_COMPOSER_PIN_TOUCH_QUIET_MS) {
+            return;
+        }
+        if (Date.now() - this.lastInnerScrollAt < MobileKeyboardHelper.IOS_COMPOSER_PIN_INNER_SCROLL_QUIET_MS) {
+            // Look again once the inner scroller is quiet; the timer ends, so this never repeats forever.
+            window.clearTimeout(this.composerPinTimeout);
+            this.composerPinTimeout = window.setTimeout(() => {
+                this.composerPinTimeout = undefined;
+                this.schedulePinComposerViewport();
+            }, MobileKeyboardHelper.IOS_COMPOSER_PIN_INNER_SCROLL_QUIET_MS);
+            return;
+        }
+        const root = document.documentElement;
+        if (root.scrollHeight > root.clientHeight + 1) {
+            // A page that scrolls by itself is not pinned.
+            return;
+        }
+        if (window.scrollX === 0 && window.scrollY === 0 && vv.offsetTop === 0) {
+            // Stable: nothing to undo, so nothing more is scheduled.
+            return;
+        }
+        if (!this.takeIosScrollResetBudget()) {
+            return;
+        }
+        window.scrollTo(0, 0);
+    }
+
+    /** Shares the burst budget with {@link resetIosPageScroll}, so the two together can never loop. */
+    protected takeIosScrollResetBudget(): boolean {
+        const now = Date.now();
+        this.scrollResetTimes = this.scrollResetTimes.filter(time => now - time < MobileKeyboardHelper.IOS_SCROLL_RESET_WINDOW_MS);
+        if (this.scrollResetTimes.length >= MobileKeyboardHelper.IOS_SCROLL_RESET_MAX) {
+            return false;
+        }
+        this.scrollResetTimes.push(now);
+        return true;
+    }
+
+    protected isWorkHubComposerKeyboardOpen(): boolean {
+        return (this.keyboardInsetConsideredOpen || this.lastInsetPx > 0)
+            && this.isWorkHubComposerField(document.activeElement);
+    }
+
+    protected isWorkHubComposerField(node: EventTarget | null): boolean {
+        return node instanceof HTMLTextAreaElement
+            && node.matches(MobileKeyboardHelper.WORK_HUB_COMPOSER_INPUT_SELECTOR)
+            && !node.matches(MobileKeyboardHelper.EDITOR_INPUT_SELECTOR);
     }
 
     protected dispatchViewportInsetChange(inset: number): void {

@@ -101,7 +101,7 @@ describe('mobile-keyboard-helper', () => {
         let onViewport: (() => void) | undefined;
         const inset = (): string => document.documentElement.style.getPropertyValue('--theia-mobile-keyboard-inset');
 
-        function start(ios = true, scrollHeight = 812): MobileKeyboardHelper {
+        function start(ios = true, scrollHeight = 812, narrow = true): MobileKeyboardHelper {
             // Runs the frame at once and reports none pending, so every later update is scheduled too.
             const raf = (callback: FrameRequestCallback): number => { callback(0); return 0; };
             globalThis.requestAnimationFrame = raf;
@@ -110,6 +110,8 @@ describe('mobile-keyboard-helper', () => {
             Object.defineProperty(root, 'clientHeight', { configurable: true, value: 812 });
             Object.defineProperty(root, 'scrollHeight', { configurable: true, value: scrollHeight });
             (global as unknown as { CSS: unknown }).CSS = { supports: (name: string) => ios && name === '-webkit-touch-callout' };
+            // The narrow-viewport breakpoint of the shell (jsdom has no media queries).
+            window.matchMedia = ((query: string) => ({ matches: narrow, media: query })) as unknown as typeof window.matchMedia;
             viewport = { height: 812, offsetTop: 0, scale: 1 };
             Object.defineProperty(window, 'visualViewport', {
                 configurable: true,
@@ -119,7 +121,8 @@ describe('mobile-keyboard-helper', () => {
                 }),
             });
             scrolls = 0;
-            window.scrollTo = (() => { scrolls++; setScroll(0); }) as typeof window.scrollTo;
+            // As WebKit does, scrolling the page to the top also brings the visual viewport back.
+            window.scrollTo = (() => { scrolls++; viewport.offsetTop = 0; setScroll(0); }) as typeof window.scrollTo;
             setScroll(0);
             const shell = document.createElement('div');
             textarea = document.createElement('textarea');
@@ -219,6 +222,145 @@ describe('mobile-keyboard-helper', () => {
             expect(inset()).to.equal('312px');
             expect(scrolls).to.equal(0);
             helper.dispose();
+        });
+
+        describe('Work Hub composer pin', () => {
+
+            function composerField(): HTMLTextAreaElement {
+                const field = document.createElement('textarea');
+                field.className = 'theia-mobile-projects-sticky-composer-input';
+                document.body.appendChild(field);
+                return field;
+            }
+
+            function fire(type: string): void {
+                document.dispatchEvent(new window.Event(type, { bubbles: true }));
+            }
+
+            it('pins the page again when WebKit scrolls it under an open composer keyboard, then stops once it is at the top', () => {
+                const helper = start();
+                composerField().focus();
+                report(409, 549, 263);
+                expect(window.scrollY).to.equal(0);
+                const afterInset = scrolls;
+                setScroll(31);
+                viewport.offsetTop = 31;
+                fire('scroll');
+                expect(window.scrollY).to.equal(0);
+                expect(scrolls).to.equal(afterInset + 1);
+                fire('scroll');
+                expect(scrolls).to.equal(afterInset + 1);
+                helper.dispose();
+            });
+
+            it('pins after a composer input, when the caret moved the page', () => {
+                const helper = start();
+                const field = composerField();
+                field.focus();
+                report(409, 549, 263);
+                setScroll(31);
+                viewport.offsetTop = 31;
+                field.dispatchEvent(new window.Event('input', { bubbles: true }));
+                expect(window.scrollY).to.equal(0);
+                helper.dispose();
+            });
+
+            it('does not pin while a finger is on the screen, nor right after it lifts', () => {
+                const helper = start();
+                composerField().focus();
+                report(409, 549, 263);
+                const before = scrolls;
+                fire('touchstart');
+                setScroll(31);
+                viewport.offsetTop = 31;
+                fire('scroll');
+                expect(scrolls).to.equal(before);
+                expect(window.scrollY).to.equal(31);
+                fire('touchend');
+                fire('scroll');
+                expect(scrolls).to.equal(before);
+                helper.dispose();
+            });
+
+            it('leaves an editor textarea alone, even one that carries the composer class', () => {
+                const helper = start();
+                const editor = document.createElement('div');
+                editor.className = 'monaco-editor';
+                const input = composerField();
+                input.classList.add('inputarea');
+                input.remove();
+                editor.appendChild(input);
+                document.body.appendChild(editor);
+                input.focus();
+                report(409, 549, 263);
+                setScroll(31);
+                viewport.offsetTop = 31;
+                fire('scroll');
+                expect(window.scrollY).to.equal(31);
+                helper.dispose();
+            });
+
+            it('leaves a page that scrolls by itself alone', () => {
+                const helper = start(true, 3000);
+                composerField().focus();
+                report(409, 549, 263);
+                expect(window.scrollY).to.equal(263);
+                fire('scroll');
+                expect(window.scrollY).to.equal(263);
+                helper.dispose();
+            });
+
+            it('does nothing outside the narrow layout and outside iOS', () => {
+                const wide = start(true, 812, false);
+                composerField().focus();
+                report(409, 549, 263);
+                setScroll(31);
+                viewport.offsetTop = 31;
+                fire('scroll');
+                expect(window.scrollY).to.equal(31);
+                wide.dispose();
+                const desktop = start(false);
+                composerField().focus();
+                setScroll(31);
+                viewport.offsetTop = 31;
+                fire('scroll');
+                expect(window.scrollY).to.equal(31);
+                expect(scrolls).to.equal(0);
+                desktop.dispose();
+            });
+
+            it('never loops when WebKit keeps scrolling the page', () => {
+                const helper = start();
+                composerField().focus();
+                report(409, 549, 263);
+                const before = scrolls;
+                for (let index = 0; index < 50; index++) {
+                    setScroll(31);
+                    viewport.offsetTop = 31;
+                    fire('scroll');
+                }
+                expect(scrolls - before).to.be.within(1, 6);
+                helper.dispose();
+            });
+
+            it('waits for an inner scroller to stop before it pins the page', async function (): Promise<void> {
+                this.timeout(4000);
+                const helper = start();
+                composerField().focus();
+                report(409, 549, 263);
+                const inner = document.createElement('div');
+                document.body.appendChild(inner);
+                inner.dispatchEvent(new window.Event('scroll'));
+                setScroll(31);
+                viewport.offsetTop = 31;
+                fire('scroll');
+                expect(window.scrollY).to.equal(31);
+                for (const deadline = Date.now() + 3000; window.scrollY !== 0 && Date.now() < deadline;) {
+                    await new Promise(resolve => setTimeout(resolve, 20));
+                }
+                expect(window.scrollY).to.equal(0);
+                helper.dispose();
+            });
         });
     });
 
