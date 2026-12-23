@@ -239,15 +239,18 @@ body:not(.theia-mobile-mod-has-work-hub-visible.theia-mobile-mod-has-work-hub-vi
 .theia-mobile-agent-transcript.theia-mod-virtual-scroll {
   display: block;
   gap: 0;
+  /* The virtual list anchors the scroll position itself when row heights are
+     corrected; native scroll anchoring reacting to the same layout change would
+     double-compensate and bounce the scroll position. It has to be off for the
+     whole scroller: with only the list excluded, the browser anchored to the live
+     status row below it, and every streamed line pushed a reader who had scrolled
+     up from the end by the height of that line. */
+  overflow-anchor: none;
 }
 
 .theia-transcript-virtual-root {
   width: 100%;
   min-height: 100%;
-  /* The virtual list anchors the scroll position itself when row heights are
-     corrected; native scroll anchoring reacting to the same layout change would
-     double-compensate and bounce the scroll position. */
-  overflow-anchor: none;
 }
 
 .theia-transcript-virtual-spacer {

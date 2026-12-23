@@ -110,6 +110,44 @@ async function waitForStableTranscriptLayout(page: Page): Promise<TranscriptView
     });
 }
 
+interface TranscriptStreamBelowReader {
+    readonly row: { readonly index: number; readonly id: string; readonly top: number };
+    readonly deltas: readonly { readonly scrollTop: number; readonly top: number; readonly indexes: readonly number[] }[];
+    readonly metrics: Record<string, number | boolean>;
+}
+
+/** Streams into the last answer while the reader is higher up: what they read must not move, nor be rebuilt. */
+async function streamBelowReader(page: Page, reading: TranscriptViewportSample, deltaCount: number): Promise<TranscriptStreamBelowReader> {
+    const row = reading.rows.find(candidate => candidate.visible && candidate.index < reading.rows.at(-1)!.index)!;
+    expect(row, 'a visible historical transcript row must be mounted').toBeDefined();
+    const node = await page.evaluateHandle((index: number) =>
+        document.querySelector<HTMLElement>(`.theia-mobile-agent-transcript.theia-mod-virtual-scroll [data-virtual-index="${index}"]`),
+    row.index);
+    expect(await node.evaluate(element => element instanceof HTMLElement),
+        'the selected historical row must still be mounted when its node is captured').toBe(true);
+    await page.evaluate(() => window.__qaapWorkHubPerfProbe?.resetMetrics());
+    const readMetrics = (): Promise<Record<string, number | boolean>> => page.evaluate(() =>
+        window.__qaapWorkHubPerfProbe?.getMetrics().transcriptRenderMetrics ?? {});
+    const deltas: { scrollTop: number; top: number; indexes: number[] }[] = [];
+    for (let delta = 0; delta < deltaCount; delta++) {
+        await page.evaluate(() => window.__qaapWorkHubPerfProbe?.tickLongTranscriptForProbe({ charsPerTick: 180 }));
+        const position = await waitForStableTranscriptLayout(page);
+        expect((await readMetrics()).render_patch_last_agent ?? 0, `streaming delta ${delta + 1} must patch the live transcript`).toBeGreaterThan(delta);
+        const evidence = await node.evaluate(element => ({
+            sameNode: element instanceof HTMLElement && element.isConnected,
+            top: element instanceof HTMLElement ? element.getBoundingClientRect().top : Number.NaN,
+        }));
+        expect(evidence.sameNode, `historical row ${row.id} must remain mounted`).toBe(true);
+        expect(Math.abs(evidence.top - row.top), 'historical row must stay within one pixel').toBeLessThanOrEqual(1);
+        const indexes = position.rows.map(candidate => candidate.index);
+        expect(indexes).toEqual([...indexes].sort((a, b) => a - b));
+        expect(new Set(indexes).size).toBe(indexes.length);
+        deltas.push({ scrollTop: position.scrollTop, top: Math.round(evidence.top * 100) / 100, indexes });
+    }
+    await node.dispose();
+    return { row: { index: row.index, id: row.id, top: row.top }, deltas, metrics: await readMetrics() };
+}
+
 async function measureTranscriptStreaming(page: Page, ticks: number, intervalMs: number): Promise<TranscriptPerfSample> {
     return page.evaluate(async ({ ticks: tickCount, interval }: { ticks: number; interval: number }) => {
         const api = window.__qaapWorkHubPerfProbe;
@@ -256,42 +294,15 @@ test.describe('@qaap-mobile Transcript long-streaming performance', () => {
         expect(readingIndexes[0]).toBeLessThan(initiallyMountedIndexes[0]!);
         expect(readingIndexes.filter(index => initiallyMountedIndexes.includes(index)).length, 'the two virtual windows must overlap').toBeGreaterThan(0);
 
-        const historicalRow = readingPosition.rows.find(row => row.visible && row.index < readingIndexes.at(-1)!);
-        expect(historicalRow, 'a visible historical transcript row must be mounted').toBeDefined();
-        const historicalNode = await app.page.evaluateHandle((index: number) =>
-            document.querySelector<HTMLElement>(`.theia-mobile-agent-transcript.theia-mod-virtual-scroll [data-virtual-index="${index}"]`),
-        historicalRow!.index);
-        expect(await historicalNode.evaluate(element => element instanceof HTMLElement),
-            'the selected historical row must still be mounted when its node is captured').toBe(true);
-        const historicalTop = historicalRow!.top;
-        await app.page.evaluate(() => window.__qaapWorkHubPerfProbe?.resetMetrics());
-        const stabilityDeltas: { readonly scrollTop: number; readonly top: number; readonly indexes: readonly number[] }[] = [];
-        let historicalIdentityPreserved = true;
-        for (let delta = 0; delta < 4; delta++) {
-            await app.page.evaluate(() => window.__qaapWorkHubPerfProbe?.tickLongTranscriptForProbe({ charsPerTick: 180 }));
-            const position = await waitForStableTranscriptLayout(app.page);
-            const renderPatchCount = await app.page.evaluate(() =>
-                window.__qaapWorkHubPerfProbe?.getMetrics().transcriptRenderMetrics.render_patch_last_agent ?? 0,
-            );
-            expect(renderPatchCount, `streaming delta ${delta + 1} must patch the live transcript`).toBeGreaterThan(delta);
-            const evidence = await historicalNode.evaluate(element => ({
-                sameNode: element instanceof HTMLElement && element.isConnected,
-                top: element instanceof HTMLElement ? element.getBoundingClientRect().top : Number.NaN,
-            }));
-            historicalIdentityPreserved = historicalIdentityPreserved && evidence.sameNode;
-            expect(evidence.sameNode, `historical row ${historicalRow!.id} must remain mounted`).toBe(true);
-            expect(Math.abs(evidence.top - historicalTop), 'historical row must stay within one pixel').toBeLessThanOrEqual(1);
-            expect(position.rows.map(row => row.index)).toEqual([...position.rows.map(row => row.index)].sort((a, b) => a - b));
-            expect(new Set(position.rows.map(row => row.index)).size).toBe(position.rows.length);
-            stabilityDeltas.push({ scrollTop: position.scrollTop, top: Math.round(evidence.top * 100) / 100, indexes: position.rows.map(row => row.index) });
-        }
-        const historyMetrics = await app.page.evaluate(() =>
-            window.__qaapWorkHubPerfProbe?.getMetrics().transcriptRenderMetrics ?? {},
-        );
-        expect(historyMetrics.render_patch_last_agent_append_missing_row ?? 0).toBeGreaterThan(0);
-        const sameHistoricalNode = historicalIdentityPreserved;
-        expect(sameHistoricalNode, 'historical row DOM identity must survive every streaming delta').toBe(true);
-        await historicalNode.dispose();
+        // The answer that grows is still mounted below the reader (within the overscan).
+        const nearTail = await streamBelowReader(app.page, readingPosition, 2);
+        expect(nearTail.metrics.render_patch_last_agent_append_missing_row ?? 0).toBe(0);
+        // Farther up it is not mounted any more: the other path of a streaming patch.
+        await app.page.mouse.wheel(0, -900);
+        const farPosition = await waitForStableTranscriptLayout(app.page);
+        expect(farPosition.scrollTop).toBeLessThan(readingPosition.scrollTop - 1);
+        const farFromTail = await streamBelowReader(app.page, farPosition, 2);
+        expect(farFromTail.metrics.render_patch_last_agent_append_missing_row ?? 0).toBeGreaterThan(0);
         await app.page.evaluate(() => {
             const scroller = document.querySelector<HTMLElement>('.theia-mobile-agent-transcript.theia-mod-virtual-scroll');
             if (!scroller) {
@@ -318,10 +329,8 @@ test.describe('@qaap-mobile Transcript long-streaming performance', () => {
                 initialPosition,
                 detachedPosition,
                 readingPosition,
-                historicalRow: { index: historicalRow!.index, id: historicalRow!.id, top: historicalTop },
-                deltas: stabilityDeltas,
-                historyMetrics,
-                sameHistoricalNode,
+                nearTail,
+                farFromTail,
             }, undefined, 2),
             contentType: 'application/json',
         });
