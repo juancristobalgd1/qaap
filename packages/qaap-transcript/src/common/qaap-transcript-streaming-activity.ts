@@ -258,8 +258,8 @@ export function resolveTranscriptWaitingActivity(turnPhase: QaapAgentConversatio
         default:
             return {
                 kind: 'waiting',
-                title: nls.localize('qaap/mobileProjects/transcriptActivityWaitingServer', 'Waiting for a free place on the server'),
-                detail: nls.localize('qaap/mobileProjects/transcriptActivityWaitingServerDetail', 'it starts by itself'),
+                title: nls.localize('qaap/mobileProjects/transcriptActivityWaitingServer', 'Waiting for another task to finish'),
+                detail: nls.localize('qaap/mobileProjects/transcriptActivityWaitingServerDetail', 'many agents are working right now; it starts by itself'),
             };
     }
 }

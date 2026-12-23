@@ -89,6 +89,24 @@ describe('QaapTenantStorageQuotaService', () => {
         expect(service.duArguments('/srv/alice', 'darwin')).to.deep.equal(['-sk', '/srv/alice']);
     });
 
+    it('never limits the desktop app, whose projects are on the user\'s own disk', async () => {
+        const saved = process.env.QAAP_DESKTOP;
+        process.env.QAAP_DESKTOP = '1';
+        try {
+            const service = sized(50);
+            (service as any).billing = billingWith(10);
+            expect(await service.isOverStorageLimit('alice')).to.equal(false);
+            expect(service.peekOverStorageLimit('alice')).to.equal(false);
+            expect(service.probes).to.equal(0);
+        } finally {
+            if (saved === undefined) {
+                delete process.env.QAAP_DESKTOP;
+            } else {
+                process.env.QAAP_DESKTOP = saved;
+            }
+        }
+    });
+
     it('fails open when the size cannot be measured', async () => {
         const service = sized(50);
         service.failProbe = true;

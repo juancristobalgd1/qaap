@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { environment } from '@theia/core/lib/common';
 import { Emitter, Event as TheiaEvent } from '@theia/core/lib/common/event';
 import { CommandRegistry } from '@theia/core/lib/common/command';
 import { Disposable } from '@theia/core/lib/common/disposable';
@@ -875,7 +876,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
             this.commands,
             buildQaapAccountMenuEntries(readQaapSignedIn(), {
                 workHub: true,
-                openBilling: () => this.openBillingSheet?.(),
+                openBilling: environment.electron.is() ? undefined : () => this.openBillingSheet?.(),
                 openSettings: () => {
                     this.closeAutomationsPage();
                     this.closeIssuesPage();

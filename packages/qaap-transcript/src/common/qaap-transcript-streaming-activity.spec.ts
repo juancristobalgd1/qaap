@@ -117,6 +117,6 @@ describe('qaap-transcript-streaming-activity provider retry and slow start', () 
         expect(waiting('plan', 1)).to.deep.equal(['waiting', 'Waiting for your other task to finish', 'your plan runs 1 agent at a time']);
         expect(waiting('plan', 2)[2]).to.equal('your plan runs 2 agents at a time');
         expect(waiting('project')[1]).to.equal('Waiting for another task in this project');
-        expect(waiting('server')[1]).to.equal('Waiting for a free place on the server');
+        expect(waiting('server')[1]).to.equal('Waiting for another task to finish');
     });
 });

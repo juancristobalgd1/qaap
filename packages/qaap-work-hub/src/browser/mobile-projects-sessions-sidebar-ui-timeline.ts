@@ -1,6 +1,7 @@
 import type { MobileProjectsSessionsSidebarUiContext } from './mobile-projects-sessions-sidebar-ui-context';
 // Extracted from mobile-projects-sessions-sidebar-ui.ts
 
+import { environment } from '@theia/core/lib/common';
 import { nls } from '@theia/core/lib/common/nls';
 import {
     readStoredAgent,
@@ -309,7 +310,8 @@ export function onSessionsSidebarAccountClickExtracted(ctx: MobileProjectsSessio
         ctx.host.commands,
         buildQaapAccountMenuEntries(readQaapSignedIn(), {
             workHub: true,
-            openBilling: () => ctx.host.openBillingSheet?.(),
+            // The desktop app is free: there is no plan to show or change there.
+            openBilling: environment.electron.is() ? undefined : () => ctx.host.openBillingSheet?.(),
             openSettings: () => {
                 ctx.host.closeAutomationsPage?.();
                 ctx.host.closeIssuesPage?.();

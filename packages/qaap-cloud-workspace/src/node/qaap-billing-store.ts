@@ -18,6 +18,7 @@ import {
     type QaapBillingPlanId,
     type QaapBillingSubscriptionStatus,
 } from '../common/qaap-billing-plans';
+import { isQaapDesktopRuntime } from '@theia/qaap-adapters/lib/common/qaap-desktop-runtime';
 import { isWhopBillingConfigured } from './qaap-whop-billing';
 
 /** Payment providers retry a failed delivery for days; keep handled ids well past that. */
@@ -69,8 +70,12 @@ export class QaapBillingStore {
      * Per-user concurrent agent cap: `min(ops ceiling, plan)`.
      * Ops can only lower the cap via `QAAP_MAX_CONCURRENT_AGENTS_PER_USER`.
      * Cold peek falls back to the default plan until the account is warmed.
+     * The desktop app runs on its owner's computer and has no plan: only the operator ceiling, and the runner's own, apply.
      */
     maxConcurrentAgentsForOwner(login: string | undefined): number {
+        if (isQaapDesktopRuntime()) {
+            return process.env.QAAP_MAX_CONCURRENT_AGENTS_PER_USER?.trim() ? this.envConcurrentAgentsCeiling() : Number.POSITIVE_INFINITY;
+        }
         return Math.min(this.envConcurrentAgentsCeiling(), this.planConcurrentAgentsForOwner(login));
     }
 
