@@ -309,13 +309,25 @@ jobs:
           QAAP_RUN_QUARANTINED: ${{ (github.event_name == 'schedule' && '1') || vars.QAAP_RUN_QUARANTINED || '' }}
         run: |
           npm run rebuild:browser
-          # One package (qaap-cloud-workspace) is half of the suite, so on Linux (4 cores) another one runs next to it.
-          # `--no-sort`: the tests use the compiled output of the Build step, so the dependency order would only make them
-          # wait. Windows and macOS keep one at a time: they are slower and their timing-bound specs fail under load.
-          parallel=(--concurrency=1)
-          if [[ "${RUNNER_OS}" == "Linux" ]]; then
-            parallel=(--concurrency=2 --no-sort)
-          fi
+          # Runs the `test` script of the packages selected by the lerna flags given. One package (qaap-cloud-workspace) is
+          # half of the suite, so on Linux (4 cores) it runs next to all the others, from the start: lerna would only reach
+          # it at the end, and it would run alone. Windows and macOS keep one package at a time: they are slower and their
+          # timing-bound specs fail under load.
+          run_package_tests() {
+            local slowest='@theia/qaap-cloud-workspace'
+            local selected
+            selected="$(npx lerna ls --all --loglevel silent "$@" | cut -d' ' -f1)"
+            if [[ "${RUNNER_OS}" != "Linux" || "${selected}" == "${slowest}" ]] || ! grep -qxF "${slowest}" <<< "${selected}"; then
+              npx lerna run test --stream --concurrency=1 --no-bail "$@"
+              return
+            fi
+            local slowest_pid others=0 slowest_result=0
+            npx lerna run test --stream --concurrency=1 --no-bail --scope="${slowest}" &
+            slowest_pid=$!
+            npx lerna run test --stream --concurrency=1 --no-bail "$@" --ignore="${slowest}" || others=$?
+            wait "${slowest_pid}" || slowest_result=$?
+            (( others == 0 && slowest_result == 0 ))
+          }
           # PRs test only the packages they change plus their dependents, when every changed file is under
           # packages/ or is documentation (a change to configs/, scripts/, root manifests or anything else runs everything).
           # master pushes and manual runs always run the whole suite, so nothing escapes past the merge.
@@ -335,14 +347,14 @@ jobs:
                   exit 0
                 fi
                 # shellcheck disable=SC2086 # one --scope=<name> word per package
-                npx lerna run test --stream "${parallel[@]}" --no-bail ${scopes}
+                run_package_tests ${scopes}
                 exit 0
               fi
               echo "::warning::Could not compute the affected packages; running the whole suite."
             fi
           fi
-          # `npm run test:theia`, with the concurrency of this runner.
-          npx lerna run --scope '@theia/!(example-)*' test --stream "${parallel[@]}" --no-bail
+          # The packages of `npm run test:theia`.
+          run_package_tests --scope='@theia/!(example-)*'
 
       - name: Test (browser)
         if: needs.gate.outputs.redundant != 'true'
