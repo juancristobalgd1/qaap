@@ -11,6 +11,7 @@ import {
     QAAP_BILLING_PLANS,
     entitlementsFor,
     getQaapBillingPlan,
+    hasQaapCloudAccess,
     parseQaapBillingPlanId,
     type QaapBillingAccount,
     type QaapBillingEntitlements,
@@ -152,8 +153,8 @@ export class QaapBillingStore {
 
     /**
      * Applies a subscription state read from Whop (webhook re-fetch or confirmed checkout).
-     * `active` grants `planId` (or keeps the current plan); `past_due` and `canceled` drop to Free, keeping
-     * a `past_due` subscription id so its next `active` state restores the plan; `pending` changes no plan.
+     * `active` grants `planId` (or keeps the current plan); `canceled` ends the cloud plan; `past_due` keeps it for a
+     * few days (see `hasQaapCloudAccess`) while the provider retries the payment; `pending` changes no plan.
      * States older than the newest applied one are ignored, and so are those of a subscription other than the account's
      * current one, unless it is active and was bought later.
      */
@@ -176,7 +177,7 @@ export class QaapBillingStore {
             let planId: QaapBillingPlanId = current.planId;
             if (update.status === 'active') {
                 planId = update.planId ?? current.planId;
-            } else if (update.status === 'past_due' || update.status === 'canceled') {
+            } else if (update.status === 'canceled') {
                 planId = 'free';
             }
             const base = planId === current.planId ? current : this.withPlan(current, key, planId, now);
@@ -190,6 +191,8 @@ export class QaapBillingStore {
                     : (update.subscriptionId ?? current.subscriptionId),
                 subscriptionStartedAt: update.subscriptionStartedAt ?? current.subscriptionStartedAt,
                 subscriptionStatus: update.status,
+                pastDueSince: update.status === 'past_due' ? current.pastDueSince ?? now.toISOString()
+                    : update.status === 'pending' ? current.pastDueSince : undefined,
                 subscriptionEventAt: Math.max(current.subscriptionEventAt ?? 0, update.eventCreated),
             };
             this.writeAccount(key, next);
@@ -225,6 +228,23 @@ export class QaapBillingStore {
     async findLoginBySubscription(subscriptionId: string): Promise<string | undefined> {
         const all = await this.readAll();
         return Object.values(all).find(account => account.subscriptionId === subscriptionId)?.login;
+    }
+
+    /**
+     * Control plane only: whether `login` may use the cloud. Operators always may, so a billing mistake never locks the
+     * owner out. An unreadable account is let in: a broken store must not stop paying users.
+     */
+    async hasCloudAccess(login: string, now = Date.now()): Promise<boolean> {
+        const operators = (process.env.QAAP_OPERATOR_LOGINS ?? '').split(',').map(entry => QaapBillingStore.normalizeLogin(entry));
+        if (operators.includes(QaapBillingStore.normalizeLogin(login))) {
+            return true;
+        }
+        try {
+            return hasQaapCloudAccess(await this.getOrCreateAccount(login), now);
+        } catch (error) {
+            console.warn('[qaap-billing] could not check the cloud plan:', error instanceof Error ? error.message : String(error));
+            return true;
+        }
     }
 
     /** The accounts with a subscription to check against the provider, or a replaced one still to end. */
@@ -270,8 +290,8 @@ export class QaapBillingStore {
     }
 
     /**
-     * The plan of a new account. Free only makes sense where the paid plans can be bought: a server without checkout
-     * (a personal installation, the desktop app) keeps the Starter allowances, as nobody there could upgrade.
+     * The plan of a new account: none where plans are sold. A server without checkout (a personal installation, the
+     * desktop app) gives the Starter allowances, as nobody there could buy one.
      */
     protected defaultPlanId(): QaapBillingPlanId {
         return parseQaapBillingPlanId(process.env.QAAP_BILLING_DEFAULT_PLAN, isWhopBillingConfigured() ? 'free' : 'starter');
@@ -304,6 +324,7 @@ export class QaapBillingStore {
             subscriptionId: account.subscriptionId,
             subscriptionStartedAt: account.subscriptionStartedAt,
             subscriptionStatus: account.subscriptionStatus,
+            pastDueSince: account.pastDueSince,
             subscriptionEventAt: account.subscriptionEventAt,
             subscriptionsToEnd: account.subscriptionsToEnd?.length ? account.subscriptionsToEnd : undefined,
         };

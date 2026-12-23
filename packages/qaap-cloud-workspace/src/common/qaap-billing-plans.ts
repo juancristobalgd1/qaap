@@ -13,6 +13,7 @@
  * plans are checked out through the hosted subscription flow.
  */
 
+/** `free` is an account without a cloud plan: the desktop app on its own computer, nothing that runs on our servers. */
 export type QaapBillingPlanId = 'free' | 'starter' | 'pro';
 
 /** The plans sold through the hosted checkout. */
@@ -51,6 +52,8 @@ export interface QaapBillingAccount {
     readonly subscriptionStatus?: string;
     /** Subscriptions a newer purchase replaced that the provider has not confirmed as ended: they would keep billing. */
     readonly subscriptionsToEnd?: readonly string[];
+    /** ISO date of the first failed renewal; the account keeps its access for {@link QAAP_PAST_DUE_GRACE_MS}. */
+    readonly pastDueSince?: string;
     /** Unix seconds of the newest subscription state applied; older, out-of-order deliveries are ignored. */
     readonly subscriptionEventAt?: number;
 }
@@ -103,6 +106,15 @@ export const QAAP_BILLING_PLANS: readonly QaapBillingPlan[] = [
         idlePauseMinutes: 360,
     },
 ];
+
+/** Whop retries a failed renewal for days: the cloud stays open meanwhile. */
+export const QAAP_PAST_DUE_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** Whether the account may use anything that runs on our servers: the web and mobile app, and handoffs from the desktop. */
+export function hasQaapCloudAccess(account: Pick<QaapBillingAccount, 'planId' | 'pastDueSince'>, now = Date.now()): boolean {
+    const pastDue = account.pastDueSince ? Date.parse(account.pastDueSince) : NaN;
+    return account.planId !== 'free' && !(now - pastDue >= QAAP_PAST_DUE_GRACE_MS);
+}
 
 export function isQaapBillingPlanId(value: string): value is QaapBillingPlanId {
     return value === 'free' || isQaapPaidPlanId(value);

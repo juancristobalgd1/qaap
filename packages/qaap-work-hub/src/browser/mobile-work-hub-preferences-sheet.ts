@@ -1856,7 +1856,8 @@ export class MobileWorkHubPreferencesSheet {
             title: nls.localize('qaap/workHubSettings/billing/cancelTitle', 'Cancel plan'),
             msg: nls.localize(
                 'qaap/workHubSettings/billing/cancelMessage',
-                'Cancel your {0} subscription? You keep it until the end of the period you already paid, and you will not be billed again.',
+                'Cancel your {0} subscription? You keep it until the end of the period you already paid, and you will not be billed again. '
+                + 'After that your projects stay saved, and you need a plan to open them in the cloud.',
                 planName,
             ),
             ok: nls.localize('qaap/workHubSettings/billing/cancelConfirm', 'Cancel plan'),
@@ -1982,9 +1983,7 @@ export class MobileWorkHubPreferencesSheet {
             plan.maxActiveRepos < 0
                 ? nls.localize('qaap/workHubSettings/plans/reposUnlimited', 'As many projects as fit')
                 : nls.localize('qaap/workHubSettings/plans/repos', 'Up to {0} active repos', this.formatNumber(plan.maxActiveRepos)),
-            plan.maxConcurrentAgents === 1
-                ? nls.localize('qaap/workHubSettings/plans/oneAgent', '1 agent at a time')
-                : nls.localize('qaap/workHubSettings/plans/agents', '{0} agents in parallel', this.formatNumber(plan.maxConcurrentAgents)),
+            nls.localize('qaap/workHubSettings/plans/agents', '{0} agents in parallel', this.formatNumber(plan.maxConcurrentAgents)),
             `${memory} · ${nls.localize('qaap/workHubSettings/plans/cpu', '{0} vCPU', this.formatNumber(plan.cpuLimit))}`,
         ]) {
             const item = document.createElement('li');
@@ -1999,14 +1998,10 @@ export class MobileWorkHubPreferencesSheet {
         action.type = 'button';
         action.className = 'qaap-plan-card-action';
         // A plan granted before it was sold: the account has it, and may still subscribe to it.
-        const unpaid = isCurrent && plan.priceUsdMonthly > 0 && !data.account.subscriptionId && !!data.checkout?.checkoutEnabled;
+        const unpaid = isCurrent && !data.account.subscriptionId && !!data.checkout?.checkoutEnabled;
         if (isCurrent && !unpaid) {
             action.disabled = true;
             action.textContent = nls.localize('qaap/workHubSettings/plans/currentAction', 'Your current plan');
-        } else if (plan.priceUsdMonthly === 0) {
-            // Nothing to buy: cancelling the paid plan is what leads here.
-            action.disabled = true;
-            action.textContent = nls.localize('qaap/workHubSettings/plans/freeAction', 'What you keep if you cancel');
         } else {
             const upgrade = unpaid || plan.priceUsdMonthly > currentPrice;
             action.classList.toggle('theia-mod-primary', upgrade);
@@ -2109,8 +2104,6 @@ export class MobileWorkHubPreferencesSheet {
         switch (planId) {
             case 'pro':
                 return nls.localize('qaap/workHubSettings/planUsage/pro', 'Pro');
-            case 'free':
-                return nls.localize('qaap/workHubSettings/planUsage/free', 'Free');
             default:
                 return nls.localize('qaap/workHubSettings/planUsage/starter', 'Starter');
         }

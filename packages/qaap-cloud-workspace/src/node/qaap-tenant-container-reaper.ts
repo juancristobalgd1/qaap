@@ -222,6 +222,9 @@ export class QaapTenantContainerReaper implements BackendApplicationContribution
         if (containers.some(container => container.kind === 'backend' && container.running && !container.paused)) {
             return;
         }
+        if (this.billing && !await this.billing.hasCloudAccess(tenantLogin, now)) {
+            return;
+        }
         try {
             await this.docker.ensureTenantBackend(tenantLogin, this.docker.tenantRootForLogin(tenantLogin));
             this.store.setState(tenantLogin, 'active', { idleSince: undefined, stoppedAt: undefined, destroyAfter: undefined, lastError: undefined }, now);

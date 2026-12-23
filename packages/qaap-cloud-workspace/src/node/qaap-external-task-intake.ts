@@ -144,6 +144,9 @@ export class QaapExternalTaskIntake implements QaapGithubWebhookListener {
             }
             return this.log(label, `refused: ${verified.reason}${verified.detail ? ` (${verified.detail})` : ''}`);
         }
+        if (this.docker?.isBackendPerTenantEnabled() && this.billing && !await this.billing.hasCloudAccess(requester.login)) {
+            return this.log(label, 'refused: the requester has no cloud plan');
+        }
         const result = await this.dispatch(requester, { kind: 'launch', requester: requester.login, event });
         return this.log(label, `dispatched: ${result}`);
     }

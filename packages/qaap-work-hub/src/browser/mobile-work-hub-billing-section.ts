@@ -95,8 +95,6 @@ function planLabel(planId: string): string {
     switch (planId) {
         case 'pro':
             return nls.localize('qaap/billingSection/planPro', 'Pro');
-        case 'free':
-            return nls.localize('qaap/billingSection/planFree', 'Free');
         default:
             return nls.localize('qaap/billingSection/planStarter', 'Starter');
     }

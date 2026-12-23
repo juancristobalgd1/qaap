@@ -16,18 +16,15 @@ import { isWorkHubTheiaDialogOpen } from '../common/qaap-work-hub-dialog-utils';
 import { rememberQaapAccountBillingPlanId } from './qaap-workbench-account-menu';
 
 type BillingPlan = QaapBillingApiResponse['catalog']['plans'][number];
-type PaidPlanId = 'starter' | 'pro';
-type BillingPlanId = 'free' | PaidPlanId;
+type BillingPlanId = 'starter' | 'pro';
 
 /** The plans offered; the order is the slider order. */
-const BILLING_PLAN_IDS: readonly BillingPlanId[] = ['free', 'starter', 'pro'];
+const BILLING_PLAN_IDS: readonly BillingPlanId[] = ['starter', 'pro'];
 
 function planDisplayName(planId: string): string {
     switch (planId) {
         case 'pro':
             return nls.localize('qaap/billing/planPro', 'Pro');
-        case 'free':
-            return nls.localize('qaap/billing/planFree', 'Free');
         default:
             return nls.localize('qaap/billing/planStarter', 'Starter');
     }
@@ -37,8 +34,6 @@ function planTagline(planId: string): string {
     switch (planId) {
         case 'pro':
             return nls.localize('qaap/billing/taglinePro', 'For parallel agent work');
-        case 'free':
-            return nls.localize('qaap/billing/taglineFree', 'To try Qaaq on a small project');
         default:
             return nls.localize('qaap/billing/taglineStarter', 'For side projects');
     }
@@ -215,11 +210,7 @@ export class MobileWorkHubBillingSheet {
         headline.className = 'theia-mobile-work-hub-billing-headline';
         const sub = document.createElement('p');
         sub.className = 'theia-mobile-work-hub-billing-subhead';
-        if (afterCheckout && currentPlanId === 'free') {
-            // Back from the checkout, but the purchase has not reached this server yet.
-            headline.textContent = nls.localize('qaap/billing/headlinePending', 'Confirming your payment');
-            sub.textContent = nls.localize('qaap/billing/subheadPending', 'This can take a minute. Open Billing again to see your new plan.');
-        } else if (afterCheckout) {
+        if (afterCheckout) {
             headline.textContent = nls.localize('qaap/billing/headlineAfterCheckout', 'You are on {0}', currentName);
             sub.textContent = nls.localize(
                 'qaap/billing/subheadAfterCheckout',
@@ -229,7 +220,7 @@ export class MobileWorkHubBillingSheet {
             headline.textContent = nls.localize('qaap/billing/headline', 'Pick a plan that matches how you ship');
             sub.textContent = nls.localize(
                 'qaap/billing/subhead',
-                'Paid plans are billed monthly in USD through Whop. Swipe to compare them.',
+                'Both plans are billed monthly in USD through Whop. Swipe to compare them.',
             );
         }
         const byo = document.createElement('p');
@@ -356,9 +347,7 @@ export class MobileWorkHubBillingSheet {
         const repos = plan.maxActiveRepos < 0
             ? nls.localize('qaap/billing/rowReposUnlimited', 'As many projects as fit')
             : nls.localize('qaap/billing/rowRepos', 'Up to {0} active repos', formatCount(plan.maxActiveRepos));
-        const agents = plan.maxConcurrentAgents === 1
-            ? nls.localize('qaap/billing/rowOneAgent', '1 agent at a time')
-            : nls.localize('qaap/billing/rowAgents', '{0} parallel agents', formatCount(plan.maxConcurrentAgents));
+        const agents = nls.localize('qaap/billing/rowAgents', '{0} parallel agents', formatCount(plan.maxConcurrentAgents));
         const idle = plan.idlePauseMinutes >= 60
             ? nls.localize('qaap/billing/rowIdleHours', 'Agents stay on up to {0} h idle', formatCount(plan.idlePauseMinutes / 60))
             : nls.localize('qaap/billing/rowIdleMinutes', 'Pauses after {0} min idle', formatCount(plan.idlePauseMinutes));
@@ -461,7 +450,7 @@ export class MobileWorkHubBillingSheet {
         this.detailHost.append(head, list);
 
         // A paid plan granted before it was sold can still be subscribed to.
-        const unpaid = plan.priceUsdMonthly > 0 && !this.data.account.subscriptionId && !!this.data.checkout?.checkoutEnabled;
+        const unpaid = !this.data.account.subscriptionId && !!this.data.checkout?.checkoutEnabled;
         this.ctaHost.append(this.createCta(plan, isCurrent && !unpaid));
     }
 
@@ -486,16 +475,7 @@ export class MobileWorkHubBillingSheet {
             return wrap;
         }
 
-        if (plan.priceUsdMonthly === 0) {
-            // Nothing to buy: cancelling the paid plan is what leads here.
-            button.disabled = true;
-            button.textContent = nls.localize('qaap/billing/ctaFree', 'No payment needed');
-            hint.textContent = nls.localize('qaap/billing/ctaFreeHint', 'What you keep when a paid plan is cancelled.');
-            wrap.append(button, hint);
-            return wrap;
-        }
-
-        const planId: PaidPlanId = plan.id === 'pro' ? 'pro' : 'starter';
+        const planId: BillingPlanId = plan.id === 'pro' ? 'pro' : 'starter';
         const checkoutEnabled = !!this.data?.checkout?.checkoutEnabled;
         const devEnabled = !!this.data?.checkout?.devActivateEnabled;
         button.classList.add('theia-mod-primary');
@@ -565,7 +545,7 @@ export class MobileWorkHubBillingSheet {
         this.ctaHost.append(wrap);
     }
 
-    protected async handleSubscribe(planId: PaidPlanId, button: HTMLButtonElement): Promise<void> {
+    protected async handleSubscribe(planId: BillingPlanId, button: HTMLButtonElement): Promise<void> {
         if (this.checkoutBusy || !this.data) {
             return;
         }
@@ -646,7 +626,7 @@ export class MobileWorkHubBillingSheet {
     }
 
     protected async runDevActivate(
-        planId: PaidPlanId,
+        planId: BillingPlanId,
         button: HTMLButtonElement,
     ): Promise<void> {
         button.textContent = nls.localize('qaap/billing/ctaActivating', 'Activating…');

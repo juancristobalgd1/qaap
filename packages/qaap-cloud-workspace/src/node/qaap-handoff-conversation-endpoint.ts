@@ -107,6 +107,7 @@ const STATUS_BY_CODE: Readonly<Record<QaapHandoffErrorCode, number>> = {
     already_in_cloud: 409,
     conflict: 409,
     cloud_sign_in_required: 409,
+    plan_required: 402,
     bundle_too_large: 413,
     return_too_large: 413,
     bundle_invalid: 422,
@@ -497,6 +498,7 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
             throw new QaapHandoffError('cloud_sign_in_required', nls.localize('theia/qaap/handoff/signInRequired',
                 'Sign in to Qaaq cloud in the browser once, then try again.'));
         }
+        await this.requireCloudPlan(login);
         const ctx: QaapGithubAuthContext = { kind: 'authenticated', userLogin: login, session, sessionId: `handoff-link:${record.id}` };
         const root = this.auth.userWorkspaceRoot(ctx) ?? resolveUserReposRoot(resolveQaapReposRoot(), login);
         // A live push has its own, smaller limit; everything else is a transfer.
@@ -702,9 +704,16 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
         res.json({ ok: true, deviceName: owned.deviceName, conversationIds: result.conversationIds });
     }
 
+    protected async requireCloudPlan(login: string): Promise<void> {
+        if (this.billing && !await this.billing.hasCloudAccess(login)) {
+            throw new QaapHandoffError('plan_required', nls.localize('theia/qaap/handoff/planRequired', 'Qaaq cloud needs a plan. Choose one on qaaq.dev, then try again.'));
+        }
+    }
+
     /** One small JSON POST to the login's tenant backend with the control plane's assertion (purpose `handoff`). */
     protected async callTenant(login: string, session: { readonly accessToken: string; readonly user: { readonly provider?: string } },
         root: string, tenantPath: string, body: object): Promise<{ status: number; json: unknown }> {
+        await this.requireCloudPlan(login);
         const docker = this.docker!;
         this.activity?.touch(login, 'user');
         const target = await docker.ensureTenantBackend(login, root);

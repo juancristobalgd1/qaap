@@ -71,6 +71,9 @@ function close(server: http.Server): Promise<void> {
     });
 }
 
+/** Whether the account has a cloud plan. */
+let cloudAccess = true;
+
 describe('QaapHandoffConversationEndpoint (control plane forwarding)', () => {
     let restoreEnv: () => void;
     let tenant: http.Server;
@@ -121,7 +124,7 @@ describe('QaapHandoffConversationEndpoint (control plane forwarding)', () => {
             },
             getTenantBackendAssertionSecret: () => SECRET,
         };
-        endpoint.billing = { planToSign: async (login: string) => (login === 'alice' ? 'pro' : undefined) };
+        endpoint.billing = { planToSign: async (login: string) => (login === 'alice' ? 'pro' : undefined), hasCloudAccess: async () => cloudAccess };
         endpoint.service = {};
         const app = express();
         // A global JSON parser, as the real control plane has.
@@ -135,6 +138,19 @@ describe('QaapHandoffConversationEndpoint (control plane forwarding)', () => {
         restoreEnv();
         await close(controlPlane);
         await close(tenant);
+    });
+
+    it('refuses a transfer to an account without a cloud plan before starting anything', async () => {
+        cloudAccess = false;
+        try {
+            const response = await fetch(`${controlPlaneUrl}${QAAP_HANDOFF_IMPORT_PATH}`, {
+                method: 'POST', headers: { authorization: 'Bearer qaap_lnk_valid', 'content-type': QAAP_HANDOFF_FRAMING_CONTENT_TYPE }, body: new Uint8Array([1]),
+            });
+            expect([response.status, (await response.json() as { error: string }).error]).to.deep.equal([402, 'plan_required']);
+            expect([ensured, hits]).to.deep.equal([[], []]);
+        } finally {
+            cloudAccess = true;
+        }
     });
 
     it('streams an import to the token owner\'s tenant with a tenant assertion and without the link token', async () => {
@@ -472,7 +488,7 @@ describe('QaapHandoffConversationEndpoint (move to a device, control plane)', ()
             },
             getTenantBackendAssertionSecret: () => SECRET,
         };
-        endpoint.billing = { planToSign: async (login: string) => (login === 'alice' ? 'pro' : undefined) };
+        endpoint.billing = { planToSign: async (login: string) => (login === 'alice' ? 'pro' : undefined), hasCloudAccess: async () => cloudAccess };
         endpoint.service = {};
         const app = express();
         app.use(json());

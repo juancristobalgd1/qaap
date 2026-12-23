@@ -92,7 +92,7 @@ describe('QaapExternalTaskIntake', () => {
             };
             const requester = { login: 'alice', session: sessions[0], token: 'tok' };
             for (const planId of ['free', undefined]) {
-                fields.billing = { planToSign: async () => planId };
+                fields.billing = { planToSign: async () => planId, hasCloudAccess: async () => true };
                 expect(await fields.dispatch(requester, { event: event() })).to.contain('tenant HTTP 200');
             }
             expect(plans).to.deep.equal(['free', undefined]);
