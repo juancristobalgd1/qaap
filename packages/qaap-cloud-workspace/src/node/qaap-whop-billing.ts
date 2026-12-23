@@ -19,8 +19,8 @@ export const WHOP_API_VERSION_DATE = '2026-12-16-2';
 const WEBHOOK_TOLERANCE_SECONDS = 5 * 60;
 const WHOP_ID_PATTERN = /^[A-Za-z0-9_-]{1,120}$/;
 /** How far back a returning buyer's membership is looked for. */
-/** 100 memberships each: a bound for a cursor that never ends, far above a day of sales. */
-const MAX_MEMBERSHIP_PAGES = 50;
+/** 100 objects each: a bound for a cursor that never ends, far above a day of sales or the payments of one buyer. */
+const MAX_LIST_PAGES = 50;
 const MAX_PDF_BYTES = 10 * 1024 * 1024;
 const CHECKOUT_LOOKUP_MS = 24 * 60 * 60 * 1000;
 const MAX_PAYMENTS = 12;
@@ -341,23 +341,12 @@ export async function fetchWhopMembership(membershipId: string): Promise<QaapWho
     return ownMembership(await whopRequest('GET', `/memberships/${encodeURIComponent(assertWhopId(membershipId))}`));
 }
 
-/** The memberships of this business created in the last days, newest first. */
-export async function fetchRecentWhopMemberships(now = Date.now()): Promise<QaapWhopMembershipState[]> {
-    const query = new URLSearchParams({
-        account_id: whopAccountId() ?? '',
-        created_after: new Date(now - CHECKOUT_LOOKUP_MS).toISOString(),
-        direction: 'desc',
-        first: '100',
-    });
-    const found: QaapWhopMembershipState[] = [];
-    for (let page = 0; page < MAX_MEMBERSHIP_PAGES; page++) {
-        const body = await whopRequest('GET', `/memberships?${query}`);
-        for (const raw of listOf(body)) {
-            const membership = ownMembership(raw);
-            if (membership) {
-                found.push(membership);
-            }
-        }
+/** Every page of a list. */
+async function whopListAll(path: string, query: URLSearchParams): Promise<Record<string, unknown>[]> {
+    const found: Record<string, unknown>[] = [];
+    for (let page = 0; page < MAX_LIST_PAGES; page++) {
+        const body = await whopRequest('GET', `${path}?${query}`);
+        found.push(...listOf(body));
         const pageInfo = asRecord(body.page_info);
         const next = pageInfo?.has_next_page === true ? stringField(pageInfo, 'end_cursor') : undefined;
         if (!next || next === query.get('after')) {
@@ -366,6 +355,19 @@ export async function fetchRecentWhopMemberships(now = Date.now()): Promise<Qaap
         query.set('after', next);
     }
     return found;
+}
+
+/** The memberships of this business created in the last days, newest first. */
+export async function fetchRecentWhopMemberships(now = Date.now()): Promise<QaapWhopMembershipState[]> {
+    const query = new URLSearchParams({
+        account_id: whopAccountId() ?? '',
+        created_after: new Date(now - CHECKOUT_LOOKUP_MS).toISOString(),
+        direction: 'desc',
+        first: '100',
+    });
+    return (await whopListAll('/memberships', query))
+        .map(ownMembership)
+        .filter((membership): membership is QaapWhopMembershipState => membership !== undefined);
 }
 
 /** The membership bought through the checkout `checkoutId` (see {@link createWhopSubscriptionCheckout}), once it exists. */
@@ -459,7 +461,7 @@ function cardSummary(card: Record<string, unknown> | undefined): QaapWhopCardSum
 
 /** Every payment of the owner, those of an earlier plan included. */
 export async function fetchWhopPayments(owner: QaapWhopPaymentOwner): Promise<{ card?: QaapWhopCardSummary; payments: QaapWhopPaymentSummary[] }> {
-    const query = new URLSearchParams({ account_id: whopAccountId() ?? '', first: String(MAX_PAYMENTS), direction: 'desc' });
+    const query = new URLSearchParams({ account_id: whopAccountId() ?? '', first: '100', direction: 'desc' });
     if (owner.customerId) {
         query.set('user_id', assertWhopId(owner.customerId));
     } else if (owner.membershipId) {
@@ -467,7 +469,8 @@ export async function fetchWhopPayments(owner: QaapWhopPaymentOwner): Promise<{ 
     } else {
         return { payments: [] };
     }
-    return mapWhopPayments(await whopRequest('GET', `/payments?${query}`), owner);
+    // All of them: the newest ones may belong to another Qaap account the same buyer pays for.
+    return mapWhopPayments({ data: await whopListAll('/payments', query) }, owner);
 }
 
 /** The receipt of a payment. The caller has checked whose payment it is. */
