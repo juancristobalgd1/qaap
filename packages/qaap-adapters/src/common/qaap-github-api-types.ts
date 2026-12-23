@@ -19,6 +19,8 @@ export const QAAP_BILLING_CONFIRM_CHECKOUT_API_PATH = '/qaap/api/billing/confirm
 export const QAAP_BILLING_CANCEL_API_PATH = '/qaap/api/billing/cancel';
 /** Read-only billing details (renewal date, card on file, invoices) of the signed-in user. */
 export const QAAP_BILLING_DETAILS_API_PATH = '/qaap/api/billing/details';
+/** GET `?id=<payment id>`: the receipt of one of the signed-in user's own payments, as a PDF download. */
+export const QAAP_BILLING_INVOICE_PDF_API_PATH = '/qaap/api/billing/invoice-pdf';
 /** Dev-only plan activate when Whop billing is not configured. */
 export const QAAP_BILLING_DEV_ACTIVATE_API_PATH = '/qaap/api/billing/dev-activate';
 /** Per-project resources (container memory per repository) of the signed-in owner; `repo` is `owner/name`. */

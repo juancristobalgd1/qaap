@@ -1045,6 +1045,10 @@ export interface QaapBillingInvoiceSummary {
     readonly totalAmount: number;
     readonly currency: string;
     readonly status: string;
+    /** Tax included in `totalAmount`, in the same currency. */
+    readonly taxAmount?: number;
+    /** Same-origin address of the PDF receipt; absent when there is none. */
+    readonly pdfPath?: string;
 }
 
 /** Read-only billing details; a part the provider could not supply is absent. */

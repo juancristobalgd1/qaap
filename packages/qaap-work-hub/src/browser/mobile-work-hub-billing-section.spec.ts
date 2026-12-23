@@ -152,7 +152,6 @@ describe('MobileWorkHubBillingSection', () => {
         expect(block.textContent).to.contain('Expires 02/2031');
         expect(block.querySelector('button')).to.equal(null);
         expect(block.querySelector('.qaap-billing-brand')?.textContent).to.equal('Visa');
-        expect(block.querySelector('.theia-mobile-work-hub-settings-card')).to.not.equal(null);
     });
 
     describe('payments', () => {
@@ -166,7 +165,7 @@ describe('MobileWorkHubBillingSection', () => {
             const h = create(billing({ status: 'active', subscriptionId: 'sub_1' }), { invoices });
             await h.section.show();
             const table = h.section.node.querySelector('table')!;
-            expect(Array.from(table.querySelectorAll('th')).map(th => th.textContent)).to.deep.equal(['Date', 'Total', 'Status']);
+            expect(Array.from(table.querySelectorAll('th')).map(th => th.textContent)).to.deep.equal(['Date', 'Total', 'Status', 'Actions']);
             const rows = table.querySelectorAll('tbody tr');
             expect(rows).to.have.length(3);
             expect(rows[0].textContent).to.contain('$12.00');
@@ -175,16 +174,34 @@ describe('MobileWorkHubBillingSection', () => {
             expect(rows[2].textContent).to.contain('Void');
         });
 
-        it('links to Whop for the card and receipts, and only there', async () => {
+        it('links to Whop to change the card, and only there', async () => {
             const h = create(billing({ status: 'active', subscriptionId: 'mem_1' }), { manageUrl: 'https://whop.com/billing/manage/x' });
             await h.section.show();
-            const link = h.section.node.querySelector<HTMLAnchorElement>('.qaap-billing-manage a')!;
+            const link = h.section.node.querySelector<HTMLAnchorElement>('.qaap-billing-payment a')!;
             expect([link.href, link.target, link.rel]).to.deep.equal(['https://whop.com/billing/manage/x', '_blank', 'noopener noreferrer']);
             link.click();
             expect(h.opened).to.deep.equal(['https://whop.com/billing/manage/x']);
             const hostile = create(billing({ status: 'active', subscriptionId: 'mem_1' }), { manageUrl: 'https://whop.com.evil.example/x' });
             await hostile.section.show();
-            expect(hostile.section.node.querySelector('.qaap-billing-manage')).to.equal(null);
+            expect(hostile.section.node.querySelector('.qaap-billing-payment')).to.equal(null);
+        });
+
+        it('says how much tax an invoice includes and downloads it from this server only', async () => {
+            const pdfPath = '/qaap/api/billing/invoice-pdf?id=i1';
+            const h = create(billing({ status: 'active', subscriptionId: 'sub_1' }), {
+                invoices: [
+                    { ...invoices[1], taxAmount: 3.78, pdfPath },
+                    { ...invoices[0], pdfPath: 'https://evil.example/qaap/api/billing/invoice-pdf?id=i1' },
+                    { ...invoices[2] },
+                ],
+            });
+            await h.section.show();
+            const rows = h.section.node.querySelectorAll('tbody tr');
+            const info = rows[0].querySelector('.codicon-info')!;
+            expect(info.getAttribute('aria-label')).to.contain('3.78').and.contain('tax');
+            const link = rows[0].querySelector('a')!;
+            expect([link.getAttribute('href'), link.hasAttribute('download'), link.textContent]).to.deep.equal([pdfPath, true, 'Download PDF']);
+            expect(Array.from(rows).slice(1).map(row => row.querySelector('a, .codicon-info'))).to.deep.equal([null, null]);
         });
 
         it('is hidden for an empty list', async () => {

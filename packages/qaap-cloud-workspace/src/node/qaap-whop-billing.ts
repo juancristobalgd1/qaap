@@ -21,6 +21,7 @@ const WHOP_ID_PATTERN = /^[A-Za-z0-9_-]{1,120}$/;
 /** How far back a returning buyer's membership is looked for. */
 /** 100 memberships each: a bound for a cursor that never ends, far above a day of sales. */
 const MAX_MEMBERSHIP_PAGES = 50;
+const MAX_PDF_BYTES = 10 * 1024 * 1024;
 const CHECKOUT_LOOKUP_MS = 24 * 60 * 60 * 1000;
 const MAX_PAYMENTS = 12;
 
@@ -78,6 +79,8 @@ export interface QaapWhopPaymentSummary {
     readonly currency: string;
     /** `paid`, `unpaid`, `refunded` or `void`. */
     readonly status: string;
+    /** Tax included in `totalAmount`, in the same currency. */
+    readonly taxAmount?: number;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -384,23 +387,38 @@ export async function cancelWhopMembershipNow(membershipId: string): Promise<voi
 // Payments of one membership (read only)
 // ---------------------------------------------------------------------------------------------
 
-export function mapWhopPayments(body: Record<string, unknown>, membershipId: string): { card?: QaapWhopCardSummary; payments: QaapWhopPaymentSummary[] } {
+/** Whose payments to read: ids of the signed-in user's own billing account, never from the request. */
+export interface QaapWhopPaymentOwner {
+    readonly login: string;
+    readonly membershipId?: string;
+    /** Whop's id of the buyer. One buyer can pay for several Qaap accounts. */
+    readonly customerId?: string;
+}
+
+export function mapWhopPayments(body: Record<string, unknown>, owner: QaapWhopPaymentOwner): { card?: QaapWhopCardSummary; payments: QaapWhopPaymentSummary[] } {
     const payments: QaapWhopPaymentSummary[] = [];
     let card: QaapWhopCardSummary | undefined;
     for (const item of listOf(body)) {
-        const total = asRecord(item.total);
+        // What the card was charged, in the buyer's currency; `total` is the same in the price's currency.
+        const charged = asRecord(item.amount_charged);
+        const total = numericField(charged, 'amount') ? charged : asRecord(item.total);
         const id = stringField(item, 'id');
         const currency = (stringField(total, 'currency') ?? stringField(item, 'currency'))?.toUpperCase();
         const totalAmount = numericField(total, 'amount');
         const date = isoDate(stringField(item, 'paid_at') ?? stringField(item, 'created_at'));
-        if (!id || stringField(item, 'membership_id') !== membershipId || !currency || !/^[A-Z]{3}$/.test(currency) || totalAmount === undefined || !date) {
+        const own = (owner.membershipId !== undefined && stringField(item, 'membership_id') === owner.membershipId)
+            || stringField(asRecord(item.metadata), 'qaapLogin') === owner.login;
+        if (!id || !own || !currency || !/^[A-Z]{3}$/.test(currency) || totalAmount === undefined || !date) {
             continue;
         }
         const status = whopPaymentStatus(item);
         if (!status) {
             continue;
         }
-        payments.push({ id, date, totalAmount, currency, status });
+        const taxes = asRecord(item.tax);
+        const tax = [asRecord(taxes?.charged_amount), asRecord(taxes?.amount)].find(entry => stringField(entry, 'currency')?.toUpperCase() === currency);
+        const taxAmount = numericField(tax, 'amount');
+        payments.push({ id, date, totalAmount, currency, status, ...(taxAmount ? { taxAmount } : {}) });
         card ??= status === 'paid' ? cardSummary(asRecord(asRecord(item.payment_instrument)?.card)) : undefined;
     }
     return { card, payments: payments.sort((left, right) => right.date.localeCompare(left.date)).slice(0, MAX_PAYMENTS) };
@@ -439,11 +457,32 @@ function cardSummary(card: Record<string, unknown> | undefined): QaapWhopCardSum
     };
 }
 
-/** The membership id must come from the signed-in user's own billing account. */
-export async function fetchWhopPayments(membershipId: string): Promise<{ card?: QaapWhopCardSummary; payments: QaapWhopPaymentSummary[] }> {
-    const id = assertWhopId(membershipId);
-    const query = new URLSearchParams({ account_id: whopAccountId() ?? '', membership_id: id, first: String(MAX_PAYMENTS), direction: 'desc' });
-    return mapWhopPayments(await whopRequest('GET', `/payments?${query}`), id);
+/** Every payment of the owner, those of an earlier plan included. */
+export async function fetchWhopPayments(owner: QaapWhopPaymentOwner): Promise<{ card?: QaapWhopCardSummary; payments: QaapWhopPaymentSummary[] }> {
+    const query = new URLSearchParams({ account_id: whopAccountId() ?? '', first: String(MAX_PAYMENTS), direction: 'desc' });
+    if (owner.customerId) {
+        query.set('user_id', assertWhopId(owner.customerId));
+    } else if (owner.membershipId) {
+        query.set('membership_id', assertWhopId(owner.membershipId));
+    } else {
+        return { payments: [] };
+    }
+    return mapWhopPayments(await whopRequest('GET', `/payments?${query}`), owner);
+}
+
+/** The receipt of a payment. The caller has checked whose payment it is. */
+export async function fetchWhopPaymentPdf(paymentId: string): Promise<Buffer> {
+    const body = await whopRequest('POST', `/payments/${encodeURIComponent(assertWhopId(paymentId))}/generate_pdf`, {});
+    const address = new URL(stringField(body, 'url') ?? '');
+    if (address.protocol !== 'https:' || !/(^|\.)(whop\.com|amazonaws\.com)$/.test(address.hostname)) {
+        throw new WhopApiError('Unexpected address for the Whop receipt', 502);
+    }
+    const response = await fetch(address, { redirect: 'error', signal: AbortSignal.timeout(WHOP_REQUEST_TIMEOUT_MS) });
+    const pdf = Buffer.from(await response.arrayBuffer());
+    if (!response.ok || pdf.length > MAX_PDF_BYTES || pdf.subarray(0, 5).toString('latin1') !== '%PDF-') {
+        throw new WhopApiError(`The Whop receipt could not be read (${response.status})`, 502);
+    }
+    return pdf;
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -44,6 +44,8 @@ export const QAAP_BILLING_CANCEL_API_PATH = '/qaap/api/billing/cancel';
  * for the account's own customer / subscription. A part the provider cannot supply is absent from the response.
  */
 export const QAAP_BILLING_DETAILS_API_PATH = '/qaap/api/billing/details';
+/** GET `?id=<payment id>`: the receipt of one of the signed-in user's own payments, as a PDF download. */
+export const QAAP_BILLING_INVOICE_PDF_API_PATH = '/qaap/api/billing/invoice-pdf';
 /** Whop webhook (raw body, Standard Webhooks signature) for subscription lifecycle. */
 export const QAAP_BILLING_WEBHOOK_API_PATH = '/qaap/api/billing/webhook';
 /** Dev-only plan activate when Whop billing is not configured. */

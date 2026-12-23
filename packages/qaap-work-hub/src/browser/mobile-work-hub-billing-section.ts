@@ -5,6 +5,7 @@
 
 import { Disposable } from '@theia/core/lib/common/disposable';
 import { nls } from '@theia/core/lib/common/nls';
+import { QAAP_BILLING_INVOICE_PDF_API_PATH } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import type {
     QaapBillingApiResponse,
     QaapBillingCardSummary,
@@ -166,17 +167,13 @@ export class MobileWorkHubBillingSection implements Disposable {
 
     protected render(data: QaapBillingApiResponse, details: QaapBillingDetailsResponse): void {
         const blocks: HTMLElement[] = [this.createPlanBlock(data, details)];
-        const card = this.createPaymentBlock(details.paymentMethod);
+        const card = this.createPaymentBlock(details.paymentMethod, details.manageUrl);
         if (card) {
             blocks.push(card);
         }
         const invoices = this.createInvoicesBlock(details.invoices);
         if (invoices) {
             blocks.push(invoices);
-        }
-        const manage = this.createManageBlock(details.manageUrl);
-        if (manage) {
-            blocks.push(manage);
         }
         // Nothing left to cancel once the end is scheduled.
         const cancel = details.endsAt ? undefined : this.createCancelBlock(data);
@@ -201,24 +198,20 @@ export class MobileWorkHubBillingSection implements Disposable {
         return heading;
     }
 
-    /** A settings card with its heading above it (the plan card has none). */
-    protected createCard(heading: string | undefined, ...children: HTMLElement[]): HTMLElement {
+    protected createBlock(heading: string | undefined, ...children: HTMLElement[]): HTMLElement {
         const block = document.createElement('div');
         block.className = 'qaap-billing-block';
-        const card = document.createElement('div');
-        card.className = 'theia-mobile-work-hub-settings-card qaap-billing-card';
-        card.append(...children);
         if (heading) {
             block.append(this.createHeading(heading));
         }
-        block.append(card);
+        block.append(...children);
         return block;
     }
 
-    /** A card row: text on the left (title, muted lines), the action on the right (below the text on narrow screens). */
+    /** A row: text on the left (title, muted lines), the action on the right (below the text on narrow screens). */
     protected createRow(copy: HTMLElement, leading?: HTMLElement, action?: HTMLElement): HTMLElement {
         const row = document.createElement('div');
-        row.className = 'theia-mobile-work-hub-settings-row qaap-billing-row';
+        row.className = 'qaap-billing-row';
         if (leading) {
             row.append(leading);
         }
@@ -263,6 +256,7 @@ export class MobileWorkHubBillingSection implements Disposable {
                 'Monthly · {0}',
                 formatMobileWorkHubBillingAmount(plan.priceUsdMonthly, 'USD'),
             ), false));
+
         }
         const note = this.planNote(status, live, details);
         if (note) {
@@ -302,7 +296,7 @@ export class MobileWorkHubBillingSection implements Disposable {
                 "Plan changes aren't available on this server.",
             )));
         }
-        const block = this.createCard(undefined, this.createRow(copy, icon, change), ...(picker ? [picker] : []));
+        const block = this.createBlock(undefined, this.createRow(copy, icon, change), ...(picker ? [picker] : []));
         block.classList.add('qaap-billing-plan');
         return block;
     }
@@ -352,26 +346,57 @@ export class MobileWorkHubBillingSection implements Disposable {
         return nls.localize('qaap/billingSection/noSubscription', 'No paid subscription.');
     }
 
-    protected createPaymentBlock(card: QaapBillingCardSummary | undefined): HTMLElement | undefined {
-        if (!card) {
+    /** The card on file. Whop keeps it, so changing it opens Whop's page; without a card only that link is left. */
+    protected createPaymentBlock(card: QaapBillingCardSummary | undefined, manageUrl: string | undefined): HTMLElement | undefined {
+        const update = isMobileWorkHubBillingPageUrl(manageUrl) ? this.createWhopLink(manageUrl) : undefined;
+        if (!card && !update) {
             return undefined;
         }
-        const badge = document.createElement('span');
-        badge.className = 'qaap-billing-brand';
-        badge.textContent = brandLabel(card.brand);
+        const heading = nls.localize('qaap/billingSection/payment', 'Payment');
+        const description = nls.localize('qaap/billingSection/paymentDescription', 'Whop keeps your card and charges it. Qaaq never sees the full number.');
+        const block = document.createElement('div');
+        block.className = 'qaap-billing-block qaap-billing-payment';
+        block.append(this.createHeading(heading), this.createLine(description));
         const copy = document.createElement('div');
-        copy.append(this.createTitle(`${brandLabel(card.brand)} •••• ${card.last4}`));
-        if (card.expiryMonth !== undefined && card.expiryYear !== undefined) {
-            copy.append(this.createLine(nls.localize(
-                'qaap/billingSection/expires',
-                'Expires {0}/{1}',
-                String(card.expiryMonth).padStart(2, '0'),
-                String(card.expiryYear),
-            )));
+        let badge: HTMLElement | undefined;
+        if (card) {
+            badge = document.createElement('span');
+            badge.className = 'qaap-billing-brand';
+            badge.dataset.brand = card.brand?.toLowerCase() ?? '';
+            badge.textContent = brandLabel(card.brand);
+            badge.setAttribute('aria-hidden', 'true');
+            copy.append(this.createTitle(`${brandLabel(card.brand)} •••• ${card.last4}`));
+            if (card.expiryMonth !== undefined && card.expiryYear !== undefined) {
+                copy.append(this.createLine(nls.localize(
+                    'qaap/billingSection/expires',
+                    'Expires {0}/{1}',
+                    String(card.expiryMonth).padStart(2, '0'),
+                    String(card.expiryYear),
+                )));
+            }
+        } else {
+            copy.append(this.createTitle(nls.localize('qaap/billingSection/cardOnWhop', 'Card')));
         }
-        const block = this.createCard(nls.localize('qaap/billingSection/payment', 'Payment'), this.createRow(copy, badge));
-        block.classList.add('qaap-billing-payment');
+        block.append(this.createRow(copy, badge, update));
         return block;
+    }
+
+    protected createWhopLink(url: string): HTMLAnchorElement {
+        const link = document.createElement('a');
+        link.className = 'qaap-billing-button';
+        link.href = url;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = nls.localize('qaap/billingSection/updateCard', 'Update');
+        link.title = nls.localize('qaap/billingSection/updateCardTitle', 'Change your card on Whop');
+        link.setAttribute('aria-label', link.title);
+        link.addEventListener('click', event => {
+            if (this.options.openUrl) {
+                event.preventDefault();
+                this.options.openUrl(url);
+            }
+        });
+        return link;
     }
 
     protected createInvoicesBlock(invoices: readonly QaapBillingInvoiceSummary[] | undefined): HTMLElement | undefined {
@@ -386,6 +411,7 @@ export class MobileWorkHubBillingSection implements Disposable {
             nls.localize('qaap/billingSection/colDate', 'Date'),
             nls.localize('qaap/billingSection/colTotal', 'Total'),
             nls.localize('qaap/billingSection/colStatus', 'Status'),
+            nls.localize('qaap/billingSection/colActions', 'Actions'),
         ];
         const head = table.createTHead().insertRow();
         for (const heading of headings) {
@@ -402,7 +428,7 @@ export class MobileWorkHubBillingSection implements Disposable {
             this.appendInvoiceRow(body, invoice, headings);
         }
         scroll.append(table);
-        const block = this.createCard(nls.localize('qaap/billingSection/payments', 'Payments'), scroll);
+        const block = this.createBlock(nls.localize('qaap/billingSection/invoices', 'Invoices'), scroll);
         block.classList.add('qaap-billing-invoices');
         return block;
     }
@@ -412,8 +438,9 @@ export class MobileWorkHubBillingSection implements Disposable {
         const date = formatDate(invoice.date) ?? invoice.date;
         const cells: Array<string | HTMLElement | undefined> = [
             date,
-            formatMobileWorkHubBillingAmount(invoice.totalAmount, invoice.currency),
+            this.createInvoiceTotal(invoice),
             statusLabel(invoice.status),
+            this.createInvoicePdfLink(invoice, date),
         ];
         cells.forEach((content, index) => {
             const cell = row.insertCell();
@@ -429,31 +456,35 @@ export class MobileWorkHubBillingSection implements Disposable {
         });
     }
 
-    /** Card, receipts and tax details live on Whop's page: a link there instead of a copy here. */
-    protected createManageBlock(manageUrl: string | undefined): HTMLElement | undefined {
-        if (!isMobileWorkHubBillingPageUrl(manageUrl)) {
+    /** The amount charged; when it includes tax, an (i) says how much. */
+    protected createInvoiceTotal(invoice: QaapBillingInvoiceSummary): HTMLElement {
+        const total = document.createElement('span');
+        total.className = 'qaap-billing-total';
+        if (invoice.taxAmount) {
+            const text = nls.localize('qaap/billingSection/taxIncluded', 'Includes {0} of tax', formatMobileWorkHubBillingAmount(invoice.taxAmount, invoice.currency));
+            const info = document.createElement('span');
+            info.className = 'codicon codicon-info';
+            info.title = text;
+            info.setAttribute('role', 'img');
+            info.setAttribute('aria-label', text);
+            total.append(info);
+        }
+        total.append(document.createTextNode(formatMobileWorkHubBillingAmount(invoice.totalAmount, invoice.currency)));
+        return total;
+    }
+
+    /** Only a path of this server's own billing API is ever linked. */
+    protected createInvoicePdfLink(invoice: QaapBillingInvoiceSummary, date: string): HTMLElement | undefined {
+        if (!invoice.pdfPath?.startsWith(`${QAAP_BILLING_INVOICE_PDF_API_PATH}?`)) {
             return undefined;
         }
-        const copy = document.createElement('div');
-        copy.append(
-            this.createTitle(nls.localize('qaap/billingSection/manage', 'Card and receipts')),
-            this.createLine(nls.localize('qaap/billingSection/manageDescription', 'Change your card or download receipts on Whop.')),
-        );
         const link = document.createElement('a');
         link.className = 'qaap-billing-link';
-        link.href = manageUrl;
-        link.target = '_blank';
-        link.rel = 'noopener noreferrer';
-        link.textContent = nls.localize('qaap/billingSection/openWhop', 'Open Whop');
-        link.addEventListener('click', event => {
-            if (this.options.openUrl) {
-                event.preventDefault();
-                this.options.openUrl(manageUrl);
-            }
-        });
-        const block = this.createCard(undefined, this.createRow(copy, undefined, link));
-        block.classList.add('qaap-billing-manage');
-        return block;
+        link.href = invoice.pdfPath;
+        link.download = '';
+        link.textContent = nls.localize('qaap/billingSection/downloadPdf', 'Download PDF');
+        link.setAttribute('aria-label', nls.localize('qaap/billingSection/downloadPdfOf', 'Download the invoice of {0} as a PDF', date));
+        return link;
     }
 
     protected createCancelBlock(data: QaapBillingApiResponse): HTMLElement | undefined {
@@ -476,7 +507,7 @@ export class MobileWorkHubBillingSection implements Disposable {
         button.textContent = nls.localize('qaap/billingSection/cancel', 'Cancel');
         button.setAttribute('aria-label', nls.localize('qaap/billingSection/cancelPlan', 'Cancel plan'));
         button.addEventListener('click', () => void this.handleCancel(button, error, planLabel(data.entitlements.planId)));
-        const block = this.createCard(nls.localize('qaap/billingSection/cancellation', 'Cancellation'), this.createRow(copy, undefined, button), error);
+        const block = this.createBlock(nls.localize('qaap/billingSection/cancellation', 'Cancellation'), this.createRow(copy, undefined, button), error);
         block.classList.add('qaap-billing-cancel');
         return block;
     }
