@@ -5,7 +5,6 @@ import { nls } from '@theia/core/lib/common/nls';
 import { Disposable } from '@theia/core/lib/common/disposable';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import {
-    type QaapAgentConversationDTO,
     type QaapAgentConversationSummaryDTO,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import {
@@ -42,7 +41,7 @@ import {
     renderStickyComposerChangesPill,
     syncStickyComposerRunAppOwner,
 } from './qaap-sticky-composer-activity-stack';
-import { setTranscriptAgentNotice, syncTranscriptAgentNoticeRow } from '@theia/qaap-transcript/lib/browser/qaap-transcript-agent-notice';
+import { syncComposerAgentNoticeShell } from './qaap-composer-agent-notice';
 import { resolveTranscriptComposerHarnessSelection, syncTranscriptPendingHarnessSwitchRow } from '@theia/qaap-transcript/lib/browser/qaap-transcript-harness-switch-row';
 import {
     isIdleComposerFocusStealable,
@@ -71,12 +70,11 @@ export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobilePro
         && host.childElementCount > 0;
     // A harness picked for the next turn shows as "Handoff pending" at the transcript tail. Picking a
     // harness remounts the composer, so every mount re-syncs the marker.
-    const shownConversation = (): QaapAgentConversationDTO | undefined =>
-        ctx.host.transcriptLastConv?.id === summary.id ? ctx.host.transcriptLastConv : undefined;
-    const syncPendingHarnessSwitch = (): void => {
-        syncTranscriptAgentNoticeRow(chatHost, summary.id, shownConversation());
-        syncTranscriptPendingHarnessSwitchRow(chatHost, shownConversation(), resolveTranscriptComposerHarnessSelection(ctx.host, summary.id));
-    };
+    const syncPendingHarnessSwitch = (): void => syncTranscriptPendingHarnessSwitchRow(
+        chatHost,
+        ctx.host.transcriptLastConv?.id === summary.id ? ctx.host.transcriptLastConv : undefined,
+        resolveTranscriptComposerHarnessSelection(ctx.host, summary.id),
+    );
     // Claimed before any await below: the prefs hydration can take seconds, which must not expire the open.
     const focusOnOpen = consumeTaskComposerFocusRequest(summary.id);
     if (composerStable) {
@@ -371,7 +369,6 @@ export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobilePro
         onOpenAgentSheet: isLegacyTheiaChat
             ? () => { /* Legacy Theia chat is not agent-switchable */ }
             : anchor => { ctx.host.transcriptComposerUi.openTranscriptComposerAgentSheet(project, summary, anchor); },
-        showAgentNotice: notice => setTranscriptAgentNotice(chatHost, summary.id, shownConversation(), notice),
         onUseAgent: !isLegacyTheiaChat
             ? agentId => { void ctx.host.transcriptComposerUi.chooseTranscriptComposerAgent(project, summary, agentId); }
             : undefined,
@@ -420,6 +417,7 @@ export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobilePro
         shell.append(legacyBanner);
     }
     shell.append(column);
+    syncComposerAgentNoticeShell(shell);
     host.append(shell);
     restoreStickyComposerTypingState(host);
     syncTranscriptTaskPrConsentBannerExtracted(ctx);

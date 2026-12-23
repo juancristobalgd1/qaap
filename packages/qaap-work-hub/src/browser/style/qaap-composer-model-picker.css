@@ -649,29 +649,47 @@
     flex: 0 0 auto;
 }
 
-/* Why the selected harness cannot take the next message (install, sign in, out of quota) + actions: in the transcript, or above a composer without one. */
+/*
+ * Why the selected harness cannot take the next message (install, sign in, plan limit): one line above the composer card, in
+ * the place of the prompt suggestions.
+ */
 .qaap-composer-harness-hint {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
-    gap: 4px 10px;
-    padding: 6px 10px;
+    gap: 8px;
+    box-sizing: border-box;
+    min-height: 32px;
+    margin-bottom: 6px;
+    padding: 2px 4px 2px 12px;
+    border-radius: 10px;
+    background: var(--theia-editorWidget-background);
     font-size: 12px;
     line-height: 1.4;
     color: var(--theia-descriptionForeground);
+    pointer-events: auto;
 }
 
-/* In the transcript: centred at the end of the messages, or under the welcome, which lets no taps through by itself. */
-.qaap-composer-harness-hint.qaap-transcript-agent-notice {
-    justify-content: center;
-    padding: 12px 10px;
-    text-align: center;
-    pointer-events: auto;
+.theia-mod-show-quick-actions .theia-mobile-projects-sticky-composer.theia-mod-has-agent-notice>.theia-mobile-agent-transcript-empty-actions {
+    display: none;
+}
+
+.qaap-composer-harness-hint-icon.codicon {
+    flex: 0 0 auto;
+    font-size: 14px;
+    color: var(--q-warning, var(--theia-editorWarning-foreground));
+}
+
+.qaap-composer-harness-hint-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .qaap-composer-harness-hint-actions {
     display: inline-flex;
-    flex-wrap: wrap;
+    flex: 0 0 auto;
     align-items: center;
     gap: 10px;
 }
@@ -682,6 +700,7 @@
     background: transparent;
     color: var(--theia-textLink-foreground);
     font: inherit;
+    white-space: nowrap;
     cursor: pointer;
 }
 
@@ -689,5 +708,22 @@
 .qaap-composer-harness-hint-action:focus-visible {
     color: var(--theia-textLink-activeForeground);
     text-decoration: underline;
+    outline: none;
+}
+
+.qaap-composer-harness-hint-close.codicon {
+    flex: 0 0 auto;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+}
+
+.qaap-composer-harness-hint-close.codicon:hover,
+.qaap-composer-harness-hint-close.codicon:focus-visible {
+    color: var(--theia-foreground);
     outline: none;
 }

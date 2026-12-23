@@ -43,7 +43,6 @@ import {
     resolveTranscriptPendingHarnessSwitchRow,
     wrapTranscriptRowWithHarnessSwitch,
 } from './qaap-transcript-harness-switch-row';
-import { resolveTranscriptAgentNoticeRow } from './qaap-transcript-agent-notice';
 import { findQaapClosingReport } from '@theia/qaap-shared-core/lib/common/qaap-transcript-trace-model';
 import { withoutSideChatPreamble } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-side-chat';
 import { isBackgroundJobResumePrompt } from '@theia/qaap-shared-core/lib/common/qaap-agent-background-job';
@@ -354,10 +353,6 @@ export function buildTranscriptVirtualFooterExtracted(ctx: MobileProjectsTranscr
     const repairProposalRow = repairProposal ? createMobileVisualRepairProposalElement(conv, repairProposal) : undefined;
     if (repairProposalRow) {
         footers.push(repairProposalRow);
-    }
-    const agentNotice = resolveTranscriptAgentNoticeRow(conv.id, conv);
-    if (agentNotice) {
-        footers.push(agentNotice);
     }
     // The composer has another harness selected for the next turn: "Handoff pending" closes the list.
     const pendingHarnessSwitch = resolveTranscriptPendingHarnessSwitchRow(

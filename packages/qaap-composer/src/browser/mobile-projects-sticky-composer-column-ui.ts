@@ -3,7 +3,9 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import type { TranscriptAgentNotice } from '@theia/qaap-transcript/lib/browser/qaap-transcript-agent-notice';
+import {
+    createComposerAgentNotice, dismissQuotaNotice, formatQuotaNotice, isQuotaNoticeDismissed, startQuotaNoticeCountdown, type ComposerAgentNoticeAction,
+} from './qaap-composer-agent-notice';
 import { QaapComposerStopClickGuard, resolveQaapComposerSendControl } from '../common/qaap-composer-send-stop';
 import { nls } from '@theia/core/lib/common/nls';
 import { Disposable } from '@theia/core/lib/common/disposable';
@@ -73,15 +75,6 @@ export function syncStickyComposerRunPermissions(
             label,
         );
     }
-}
-
-/** "18:00" today, "25 Dec, 06:00" on another day, in the person's own locale and time zone. */
-export function formatQuotaResetTime(at: number, now = Date.now()): string {
-    const date = new Date(at);
-    const time: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit' };
-    return date.toDateString() === new Date(now).toDateString()
-        ? date.toLocaleTimeString([], time)
-        : date.toLocaleString([], { day: 'numeric', month: 'short', ...time });
 }
 
 export class MobileProjectsStickyComposerColumnUi {
@@ -155,11 +148,6 @@ export class MobileProjectsStickyComposerColumnUi {
         onOpenAgentSheet: (anchor: HTMLButtonElement) => void;
         /** Opens the harness install / sign-in dialog from the composer's inline status hint. */
         onConnectAgent?: (agentId: string) => void;
-        /**
-         * Shows why the chosen agent cannot take the message in the transcript; `undefined` when it can. A composer without a
-         * transcript leaves this out and the notice goes right above its card.
-         */
-        showAgentNotice?: (notice: TranscriptAgentNotice | undefined) => void;
         /** One tap to another agent while the chosen one is out of quota. */
         onUseAgent?: (agentId: string) => void;
         onSubmit: (draft: string) => void;
@@ -404,7 +392,7 @@ export class MobileProjectsStickyComposerColumnUi {
         const agentNotInstalled = !options.agentLocked && !remoteControlled && this.host.stickyComposerAgentsUi.isAgentNotInstalled?.(agentId) === true;
         const agentDisconnected = !options.agentLocked && !remoteControlled && !agentNotInstalled && this.host.stickyComposerAgentsUi.isAgentDisconnected?.(agentId) === true;
         const quotaPause = !options.agentLocked && !remoteControlled && !agentNotInstalled && !agentDisconnected
-            ? this.host.stickyComposerAgentsUi.resolveAgentQuotaPause?.(agentId, options.showAgentNotice !== undefined) : undefined;
+            ? this.host.stickyComposerAgentsUi.resolveAgentQuotaPause?.(agentId, options.surface === 'task') : undefined;
         let lastSendIcon: 'send' | 'stop' | 'sending' | undefined;
         let promptSuggestion: QaapComposerPromptSuggestionController | undefined;
         const stopClickGuard = new QaapComposerStopClickGuard();
@@ -747,64 +735,42 @@ export class MobileProjectsStickyComposerColumnUi {
             this.installComposerPasteHandler(inputPanel, input, options.onDropFiles, options.isAutoConvertLongPasteEnabled);
         }
         wrap.append(card);
-        if (agentNotInstalled || agentDisconnected || quotaPause) {
-            const hint = document.createElement('div');
-            hint.className = 'qaap-composer-harness-hint';
-            hint.setAttribute('role', 'status');
-            const text = document.createElement('span');
-            text.className = 'qaap-composer-harness-hint-text';
-            text.textContent = quotaPause
-                ? nls.localize('qaap/composer/harnessHintOutOfQuota', '{0} is out of quota until {1}.', agentLabel, formatQuotaResetTime(quotaPause.until))
-                : agentNotInstalled
-                ? nls.localize('qaap/composer/harnessHintNotInstalled', '{0} is not installed.', agentLabel)
-                : nls.localize('qaap/composer/harnessHintNotConnected', '{0} is not connected.', agentLabel);
-            hint.append(text);
-            const actions = document.createElement('span');
-            actions.className = 'qaap-composer-harness-hint-actions';
-            if (quotaPause) {
-                const alternative = quotaPause.alternative;
-                if (alternative && options.onUseAgent) {
-                    const useBtn = document.createElement('button');
-                    useBtn.type = 'button';
-                    useBtn.className = 'qaap-composer-harness-hint-action';
-                    useBtn.textContent = nls.localize('qaap/composer/harnessHintUseAgent', 'Use {0}', alternative.label);
-                    bindStickyComposerControlClick(useBtn, ev => {
-                        ev.preventDefault();
-                        ev.stopPropagation();
-                        options.onUseAgent?.(alternative.agentId);
-                    });
-                    actions.append(useBtn);
-                }
-            } else if (options.onConnectAgent) {
-                const connectBtn = document.createElement('button');
-                connectBtn.type = 'button';
-                connectBtn.className = 'qaap-composer-harness-hint-action';
-                connectBtn.textContent = agentNotInstalled
-                    ? nls.localizeByDefault('Install {0}', agentLabel)
-                    : nls.localizeByDefault('Sign in');
-                bindStickyComposerControlClick(connectBtn, ev => {
-                    ev.preventDefault();
-                    ev.stopPropagation();
-                    options.onConnectAgent?.(agentId);
-                });
-                actions.append(connectBtn);
-            }
-            const chooseBtn = document.createElement('button');
-            chooseBtn.type = 'button';
-            chooseBtn.className = 'qaap-composer-harness-hint-action';
-            chooseBtn.textContent = nls.localize('qaap/composer/harnessHintChooseModel', 'Choose another model');
-            bindStickyComposerControlClick(chooseBtn, ev => {
-                this.openComposerControlSheet(ev, input, () => options.onOpenAgentSheet(agentBtn));
+        const chooseModel: ComposerAgentNoticeAction = {
+            label: nls.localize('qaap/composer/harnessHintChooseModel', 'Choose another model'),
+            run: ev => this.openComposerControlSheet(ev, input, () => options.onOpenAgentSheet(agentBtn)),
+        };
+        const runHere = (run: () => void) => (ev: Event): void => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            run();
+        };
+        if (agentNotInstalled || agentDisconnected) {
+            const connect: ComposerAgentNoticeAction = {
+                label: agentNotInstalled ? nls.localizeByDefault('Install {0}', agentLabel) : nls.localizeByDefault('Sign in'),
+                run: runHere(() => options.onConnectAgent?.(agentId)),
+            };
+            wrap.insertBefore(createComposerAgentNotice({
+                icon: 'debug-disconnect',
+                text: agentNotInstalled
+                    ? nls.localize('qaap/composer/harnessHintNotInstalled', '{0} is not installed.', agentLabel)
+                    : nls.localize('qaap/composer/harnessHintNotConnected', '{0} is not connected.', agentLabel),
+                actions: options.onConnectAgent ? [connect, chooseModel] : [chooseModel],
+                bindClick: bindStickyComposerControlClick,
+            }), card);
+        } else if (quotaPause && !isQuotaNoticeDismissed(agentId, quotaPause.until)) {
+            const { until, alternative } = quotaPause;
+            const notice = createComposerAgentNotice({
+                icon: 'dashboard',
+                text: formatQuotaNotice(until),
+                actions: [alternative && options.onUseAgent ? {
+                    label: nls.localize('qaap/composer/harnessHintUseAgent', 'Use {0}', alternative.label),
+                    run: runHere(() => options.onUseAgent?.(alternative.agentId)),
+                } : chooseModel],
+                bindClick: bindStickyComposerControlClick,
+                onDismiss: () => dismissQuotaNotice(agentId, until),
             });
-            actions.append(chooseBtn);
-            hint.append(actions);
-            if (options.showAgentNotice) {
-                options.showAgentNotice({ agentId, outOfQuota: quotaPause !== undefined, element: hint });
-            } else {
-                wrap.insertBefore(hint, card);
-            }
-        } else {
-            options.showAgentNotice?.(undefined);
+            startQuotaNoticeCountdown(notice, until);
+            wrap.insertBefore(notice, card);
         }
         column.append(wrap);
         return column;
