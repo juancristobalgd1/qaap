@@ -24,6 +24,8 @@ export const QAAP_TENANT_TOUCH_PERSIST_INTERVAL_MS = 30_000;
 export interface QaapTenantRuntimeRecord extends QaapTenantRuntimeStatus {
     readonly updatedAt: string;
     readonly lastActivityReason?: QaapTenantActivityReason;
+    /** When the download caches of this idle account were last emptied (see `QaapTenantCacheCleaner`). */
+    readonly cachesClearedAt?: string;
 }
 
 export type QaapTenantRuntimePatch = Partial<Omit<QaapTenantRuntimeRecord, 'tenantLogin' | 'updatedAt'>>;
