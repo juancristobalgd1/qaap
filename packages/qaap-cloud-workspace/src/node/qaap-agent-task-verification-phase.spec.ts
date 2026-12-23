@@ -11,7 +11,7 @@ import {
     verifySuccessfulAgentTask,
     type VerifySuccessfulAgentTaskDeps,
 } from './qaap-agent-task-runner-utils3';
-import { resolveConversationTurnPhase } from './qaap-agent-conversation-store-timeline2';
+import { onTaskChangedExtracted, resolveConversationTurnPhase } from './qaap-agent-conversation-store-timeline2';
 
 const TASK: QaapAgentTask = {
     id: 't1',
@@ -82,6 +82,36 @@ describe('qaap conversation turn phase', () => {
             verificationPhase: { status: 'fixing', attempt: 2, maxAttempts: 2, command: 'npm run lint', startedAt: 5 },
         });
         expect(turnPhase).to.deep.equal({ kind: 'verifying', status: 'fixing', attempt: 2, maxAttempts: 2, startedAt: 5 });
+    });
+
+    it('maps the wait of a queued task, with the limit of the plan', () => {
+        expect(resolveConversationTurnPhase({ state: 'queued', createdAt: 7, waitingFor: { reason: 'plan', limit: 1 } }))
+            .to.deep.equal({ kind: 'waiting', status: 'queued', attempt: 0, maxAttempts: 0, startedAt: 7, waitingFor: 'plan', limit: 1 });
+        expect(resolveConversationTurnPhase({ state: 'queued' })).to.equal(undefined);
+    });
+
+    it('shows the wait on the conversation without settling its turn, and drops it when the agent starts', () => {
+        const conversations = new Map<string, QaapAgentConversation>([['c1', {
+            id: 'c1', cwd: '/repo', agentId: 'claude', title: 'T', status: 'streaming', createdAt: 0, updatedAt: 0,
+            messages: [{ id: 'u1', role: 'user', content: 'go', createdAt: 0, taskId: 't1' }],
+        }]]);
+        const fired: (string | undefined)[] = [];
+        const ctx = {
+            conversations,
+            taskToConversation: new Map([['t1', { conversationId: 'c1', userMessageId: 'u1', turnAgentId: 'claude' }]]),
+            recordTaskLatencyMarks: () => undefined,
+            applyTaskOutcome: () => { throw new Error('a waiting turn must not settle'); },
+            deliverSubtaskMailbox: () => { throw new Error('nothing to deliver yet'); },
+            fire: (event: { conversation: { turnPhase?: { kind: string } } }) => fired.push(event.conversation.turnPhase?.kind),
+        } as never;
+        const task = { id: 't1', state: 'queued', createdAt: 1, waitingFor: { reason: 'project' } };
+        onTaskChangedExtracted(ctx, { type: 'updated', task } as never);
+        onTaskChangedExtracted(ctx, { type: 'updated', task } as never);
+        onTaskChangedExtracted(ctx, { type: 'updated', task: { ...task, id: 'other', parentId: 't1' } } as never);
+        expect(conversations.get('c1')?.turnPhase?.waitingFor).to.equal('project');
+        onTaskChangedExtracted(ctx, { type: 'created', task: { ...task, state: 'running', waitingFor: undefined } } as never);
+        expect(conversations.get('c1')?.turnPhase).to.equal(undefined);
+        expect(fired).to.deep.equal(['waiting', undefined]);
     });
 
     it('drops the phase for settled tasks or tasks without one', () => {

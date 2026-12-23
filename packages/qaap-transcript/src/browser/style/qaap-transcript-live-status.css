@@ -55,6 +55,13 @@
     white-space: normal;
     overflow-wrap: anywhere;
   }
+
+  .theia-mobile-agent-live-status>.qaap-transcript-live-status-upgrade {
+    grid-column: 2;
+    justify-self: start;
+    min-height: 36px;
+    margin-top: 4px;
+  }
 }
 
 .theia-mobile-agent-transcript .theia-mobile-agent-transcript-msg .theia-mobile-agent-live-status,
@@ -74,6 +81,23 @@
   font-variant-numeric: tabular-nums;
   color: color-mix(in srgb, var(--theia-descriptionForeground) 70%, transparent);
   white-space: nowrap;
+}
+
+.qaap-transcript-live-status-upgrade {
+  flex: 0 0 auto;
+  min-height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--theia-foreground) 12%, transparent);
+  color: var(--theia-foreground);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.qaap-transcript-live-status-upgrade:hover {
+  background: color-mix(in srgb, var(--theia-foreground) 18%, transparent);
 }
 
 .theia-mobile-agent-live-status.theia-mod-stalled .qaap-transcript-live-status-meta {

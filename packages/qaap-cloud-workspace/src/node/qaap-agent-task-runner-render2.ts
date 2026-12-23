@@ -699,7 +699,7 @@ export function drainQueuedTasksExtracted(ctx: QaapAgentTaskRunnerContext): void
                 ctx.finishTask(next.id, 'failed', undefined);
                 continue;
             }
-            const running: QaapAgentTask = { ...next, state: 'running', startedAt: Date.now(), queuePosition: undefined };
+            const running: QaapAgentTask = { ...next, state: 'running', startedAt: Date.now(), queuePosition: undefined, waitingFor: undefined };
             ctx.tasks.set(next.id, running);
             ctx.queuedCreateRequests.delete(next.id);
             void ctx.spawnProcessWhenReady(running, request);

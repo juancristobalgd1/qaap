@@ -109,6 +109,43 @@ describe('QaapAgentTaskRunner concurrency quota', () => {
         expect(spawned).to.equal(3);
     });
 
+    it('says why a task waits, announces it once linked, and forgets it when the task starts', async () => {
+        const runner = Object.create(TestableQaapAgentTaskRunner.prototype) as TestableQaapAgentTaskRunner;
+        const tasks = new Map<string, import('../common/qaap-agent-task').QaapAgentTask>();
+        const events: Array<[string, string | undefined]> = [];
+        let globalCap = 9;
+        Object.assign(runner, {
+            tasks,
+            queuedCreateRequests: new Map(),
+            processes: new Map(),
+            onDidChangeTaskEmitter: { fire: (event: { type: string; task: { waitingFor?: { reason: string } } }) => events.push([event.type, event.task.waitingFor?.reason]) },
+            billingStore: { maxConcurrentAgentsForOwner: () => 1, getOrCreateAccount: async () => undefined },
+            maxConcurrentAgents: () => globalCap,
+            resolveAgentModelForRequest: () => undefined,
+            isDirectory: () => true,
+            persist: async () => undefined,
+            spawnProcessWhenReady: async () => undefined,
+        });
+        const first = runner.create({ prompt: 'one', cwd: '/repo' }, 'alice');
+        const sameProject = runner.create({ prompt: 'two', cwd: '/repo' }, 'alice');
+        const otherProject = runner.create({ prompt: 'three', cwd: '/other' }, 'alice');
+        globalCap = 1;
+        const stranger = runner.create({ prompt: 'four', cwd: '/theirs' }, 'bob');
+        expect([first, sameProject, otherProject, stranger].map(task => task.waitingFor)).to.deep.equal([
+            undefined, { reason: 'project' }, { reason: 'plan', limit: 1 }, { reason: 'server' },
+        ]);
+        events.length = 0;
+        await new Promise(resolve => setTimeout(resolve, 500));
+        expect(events).to.deep.equal([['updated', 'project'], ['updated', 'plan'], ['updated', 'server']]);
+        events.length = 0;
+        tasks.set(first.id, { ...first, state: 'completed' });
+        runner.exposeDrainQueuedTasks();
+        expect(tasks.get(sameProject.id)).to.include({ state: 'running', waitingFor: undefined });
+        expect(events).to.deep.equal([['created', undefined]]);
+        // No timer may outlive the test with something to say.
+        tasks.clear();
+    });
+
     it('persists queue order, keeps ownership boundaries, and drains the promoted task first', () => {
         const runner = Object.create(TestableQaapAgentTaskRunner.prototype) as TestableQaapAgentTaskRunner;
         const tasks = new Map<string, import('../common/qaap-agent-task').QaapAgentTask>();

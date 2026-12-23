@@ -239,7 +239,7 @@ export function resolveTranscriptStreamHealthExtracted(ctx: MobileProjectsTransc
             turnStartedAtMs: conv ? resolveTranscriptTurnStartMs(conv.messages) : undefined,
             lastTransportEventAtMs: ctx.host.transcriptLastTransportEventAt,
             segments,
-            verifying: streaming && conv?.turnPhase?.kind === 'verifying',
+            verifying: streaming && !!conv?.turnPhase,
             awaitingUserDecision: streaming && isTurnUserDecisionPending(),
             postPending: !!conv && isTranscriptSendPostPending(conv.id),
         });

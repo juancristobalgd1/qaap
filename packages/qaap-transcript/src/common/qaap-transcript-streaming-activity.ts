@@ -22,7 +22,7 @@ export function resolveTranscriptStreamingActivityFromSegments(
         readonly timedOut?: boolean;
         readonly stallTitle?: string;
         readonly localizeToolTitle?: (label: string) => string;
-        /** Live turn phase from the conversation; `'verifying'` wins over stall/timeout and segments. */
+        /** Live turn phase from the conversation; it wins over stall/timeout and segments. */
         readonly turnPhase?: QaapAgentConversationTurnPhaseDTO;
         /** Pi is retrying the provider after a busy or rate-limited response. */
         readonly providerRetry?: { readonly attempt: number; readonly maxAttempts: number };
@@ -30,6 +30,10 @@ export function resolveTranscriptStreamingActivityFromSegments(
         readonly slowFirstOutput?: boolean;
     },
 ): TranscriptStreamingActivityView {
+    const waiting = resolveTranscriptWaitingActivity(options?.turnPhase);
+    if (waiting) {
+        return waiting;
+    }
     const verifying = resolveTranscriptVerifyingActivity(options?.turnPhase);
     if (verifying) {
         return verifying;
@@ -228,5 +232,34 @@ function extractTranscriptStreamingToolShortArg(argsJson: string): string | unde
             return undefined;
         }
         return clean.length > 56 ? `${clean.slice(0, 53)}…` : clean;
+    }
+}
+
+/** The agent has not started: another task holds the slot. `detail` says which limit it is. */
+export function resolveTranscriptWaitingActivity(turnPhase: QaapAgentConversationTurnPhaseDTO | undefined): TranscriptStreamingActivityView | undefined {
+    if (turnPhase?.kind !== 'waiting') {
+        return undefined;
+    }
+    switch (turnPhase.waitingFor) {
+        case 'plan':
+            return {
+                kind: 'waiting',
+                title: nls.localize('qaap/mobileProjects/transcriptActivityWaitingPlan', 'Waiting for your other task to finish'),
+                detail: turnPhase.limit === undefined || turnPhase.limit === 1
+                    ? nls.localize('qaap/mobileProjects/transcriptActivityWaitingPlanOne', 'your plan runs 1 agent at a time')
+                    : nls.localize('qaap/mobileProjects/transcriptActivityWaitingPlanMany', 'your plan runs {0} agents at a time', turnPhase.limit),
+            };
+        case 'project':
+            return {
+                kind: 'waiting',
+                title: nls.localize('qaap/mobileProjects/transcriptActivityWaitingProject', 'Waiting for another task in this project'),
+                detail: nls.localize('qaap/mobileProjects/transcriptActivityWaitingProjectDetail', 'both would change the same files'),
+            };
+        default:
+            return {
+                kind: 'waiting',
+                title: nls.localize('qaap/mobileProjects/transcriptActivityWaitingServer', 'Waiting for a free place on the server'),
+                detail: nls.localize('qaap/mobileProjects/transcriptActivityWaitingServerDetail', 'it starts by itself'),
+            };
     }
 }
