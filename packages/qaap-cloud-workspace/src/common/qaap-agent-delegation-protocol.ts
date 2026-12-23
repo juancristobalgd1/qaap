@@ -24,19 +24,24 @@
  * - A child report is untrusted model output: it is truncated and wrapped in
  *   {@link QAAP_AGENT_DELEGATION_UNTRUSTED_OPEN}/{@link QAAP_AGENT_DELEGATION_UNTRUSTED_CLOSE}.
  *
- * Everything is behind {@link QAAP_AGENT_DELEGATION_ENV} (off by default).
+ * Everything is behind {@link QAAP_AGENT_DELEGATION_ENV} (on by default in the desktop app, off elsewhere).
  */
+
+import { isQaapDesktopRuntime } from '@theia/qaap-adapters/lib/common/qaap-desktop-runtime';
 
 // ---------------------------------------------------------------------------------------------
 // Feature flag
 // ---------------------------------------------------------------------------------------------
 
-/** Env flag that turns delegation on. Off unless set to `1`, `true`, `on` or `yes`. */
+/** Env flag of delegation: `1`, `true`, `on` or `yes` turns it on, any other value off. Unset, only the desktop app has it on. */
 export const QAAP_AGENT_DELEGATION_ENV = 'QAAP_AGENT_DELEGATION';
 
 /** Whether delegation is enabled in `env`. Takes `env` explicitly so it is usable from common code. */
 export function isQaapAgentDelegationEnabled(env: Readonly<Record<string, string | undefined>>): boolean {
     const value = env[QAAP_AGENT_DELEGATION_ENV]?.trim().toLowerCase();
+    if (!value) {
+        return isQaapDesktopRuntime(env);
+    }
     return value === '1' || value === 'true' || value === 'on' || value === 'yes';
 }
 

@@ -6,6 +6,7 @@
 import { nls } from '@theia/core/lib/common/nls';
 import { PreferenceContribution, PreferenceSchema } from '@theia/core/lib/common/preferences';
 import { injectable } from '@theia/core/shared/inversify';
+import { QAAP_AGENT_HELPERS_PREF } from '@theia/qaap-shared-core/lib/common/qaap-agent-helpers-preference';
 import {
     QAAP_AUTO_APPROVE_READONLY_SHELL_DEFAULT,
     QAAP_AUTO_APPROVE_READONLY_SHELL_PREF,
@@ -22,6 +23,14 @@ export const qaapAgentApprovalPreferenceSchema: PreferenceSchema = {
                 + '`-exec`, `git status`/`log`/`diff`) without asking for approval, even under **Request approval**. '
                 + 'Commands with redirections, substitutions, or any write/exec are still asked for, and destructive '
                 + 'commands are never auto-approved. Off by default: the check is lexical and best-effort, not a sandbox.',
+            ),
+        },
+        [QAAP_AGENT_HELPERS_PREF]: {
+            type: 'boolean',
+            default: true,
+            description: nls.localize(
+                'qaap/preferences/agentHelpers',
+                'Let agents start helpers: other agents that work on parts of a large task at the same time. Each helper uses the quota of its own agent.',
             ),
         },
     },

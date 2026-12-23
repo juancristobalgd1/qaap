@@ -8,6 +8,7 @@
  * auto-allow, and choosing another harness/model for a child (`qaaq_list_agents`, validation).
  */
 
+import { QAAP_AGENT_HELPERS_PREF } from '@theia/qaap-shared-core/lib/common/qaap-agent-helpers-preference';
 import { expect } from 'chai';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -294,6 +295,28 @@ describe('agent delegation on Codex and OpenCode', () => {
             expect(grant.ok && grant.grant.scopes).to.deep.equal(['delegate']);
             // The delegation token is not a gate token: it cannot evaluate tool calls.
             expect(tokens.resolve(env.QAAP_DELEGATION_TOKEN)).to.equal(undefined);
+        });
+
+        it('follows the switch in the owner\'s Settings: off only for an explicit `false`', () => {
+            process.env.QAAP_AGENT_DELEGATION = '1';
+            const wires = (preference: unknown): boolean => {
+                const tokens = new QaapToolGateTokenService();
+                const instance = runner(tokens);
+                const asked: Array<string | undefined> = [];
+                Object.assign(instance, {
+                    preferenceReaderForOwner: (owner?: string) => (name: string) => {
+                        asked.push(owner);
+                        return name === QAAP_AGENT_HELPERS_PREF ? preference : undefined;
+                    },
+                });
+                const env: NodeJS.ProcessEnv = {};
+                instance.applyToolGateEnv(env, codexTask('parent'));
+                instance.applyAgentDelegationEnv(env, codexTask('parent'));
+                const wired = tokens.authorize(env.QAAP_DELEGATION_TOKEN, 'delegate').ok;
+                expect(asked).to.include('alice');
+                return wired;
+            };
+            expect([wires(undefined), wires(true), wires(false)]).to.deep.equal([true, true, false]);
         });
 
         it('wires nothing for a child, with the flag off, or without a gate token', () => {

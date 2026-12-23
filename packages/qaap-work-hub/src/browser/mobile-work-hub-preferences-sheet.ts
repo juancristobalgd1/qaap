@@ -6,6 +6,7 @@
 import { nls } from '@theia/core/lib/common/nls';
 import { QAAP_DESKTOP_SETTINGS_DEFAULTS, type QaapDesktopSettingsService } from '@theia/qaap-adapters/lib/common/qaap-desktop-settings-protocol';
 import type { QaapCodeThemeService } from '@theia/qaap-transcript-overlay/lib/browser/qaap-code-theme-service';
+import { isQaapAgentHelpersPreferenceOn, QAAP_AGENT_HELPERS_PREF } from '@theia/qaap-shared-core/lib/common/qaap-agent-helpers-preference';
 import { QAAP_COMPOSER_AUTO_CONVERT_LONG_PASTE_PREF, QAAP_COMPOSER_LONG_PASTE_THRESHOLD } from '@theia/qaap-shared-core/lib/common/qaap-composer-paste-attachment';
 import { resolveWorkHubDesktopGeneralRows } from './mobile-work-hub-general-options';
 import { PreferenceScope, PreferenceService } from '@theia/core/lib/common/preferences';
@@ -1328,6 +1329,18 @@ export class MobileWorkHubPreferencesSheet {
                 void this.preferenceService?.set(QAAP_COMPOSER_AUTO_CONVERT_LONG_PASTE_PREF, checked);
             }),
         ));
+        const helpersTitle = nls.localize('qaap/workHubSettings/general/agentHelpers', 'Agent helpers');
+        behaviorCard.append(this.createSettingsRow(
+            helpersTitle,
+            nls.localize(
+                'qaap/workHubSettings/general/agentHelpersDescription',
+                'Let an agent split a large task among helpers that work at the same time. Each helper uses the quota of its own agent.',
+            ),
+            this.createToggle(isQaapAgentHelpersPreferenceOn(this.preferenceService?.get(QAAP_AGENT_HELPERS_PREF)), helpersTitle, checked => {
+                // User scope: the backend reads the person's own settings, never a project's.
+                void this.preferenceService?.set(QAAP_AGENT_HELPERS_PREF, checked, PreferenceScope.User);
+            }),
+        ));
         panel.append(behaviorCard);
         this.customContentHost.append(panel);
         void this.appendDesktopGeneralRows(behaviorCard);
@@ -1415,6 +1428,12 @@ export class MobileWorkHubPreferencesSheet {
         this.notificationSettings.setCompletionSound(false);
         void this.preferenceService?.set(PREFERENCE_NAME_DEFAULT_NOTIFICATION_TYPE, NOTIFICATION_TYPE_OS_NOTIFICATION);
         void this.preferenceService?.set(QAAP_COMPOSER_AUTO_CONVERT_LONG_PASTE_PREF, true);
+        // Saved asynchronously: draw the switch again once it is stored, if the section is still open.
+        void this.preferenceService?.set(QAAP_AGENT_HELPERS_PREF, true, PreferenceScope.User).then(() => {
+            if (this.activeSettingsSectionId === 'general') {
+                this.renderCustomSettingsSection('general');
+            }
+        });
         void this.desktopSettings?.set({ ...QAAP_DESKTOP_SETTINGS_DEFAULTS }).catch(() => undefined);
         this.renderCustomSettingsSection('general');
     }
