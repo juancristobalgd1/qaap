@@ -19,6 +19,8 @@ export const WHOP_API_VERSION_DATE = '2026-12-16-2';
 const WEBHOOK_TOLERANCE_SECONDS = 5 * 60;
 const WHOP_ID_PATTERN = /^[A-Za-z0-9_-]{1,120}$/;
 /** How far back a returning buyer's membership is looked for. */
+/** 100 memberships each: a bound for a cursor that never ends, far above a day of sales. */
+const MAX_MEMBERSHIP_PAGES = 50;
 const CHECKOUT_LOOKUP_MS = 24 * 60 * 60 * 1000;
 const MAX_PAYMENTS = 12;
 
@@ -344,9 +346,23 @@ export async function fetchRecentWhopMemberships(now = Date.now()): Promise<Qaap
         direction: 'desc',
         first: '100',
     });
-    return listOf(await whopRequest('GET', `/memberships?${query}`))
-        .map(ownMembership)
-        .filter((membership): membership is QaapWhopMembershipState => membership !== undefined);
+    const found: QaapWhopMembershipState[] = [];
+    for (let page = 0; page < MAX_MEMBERSHIP_PAGES; page++) {
+        const body = await whopRequest('GET', `/memberships?${query}`);
+        for (const raw of listOf(body)) {
+            const membership = ownMembership(raw);
+            if (membership) {
+                found.push(membership);
+            }
+        }
+        const pageInfo = asRecord(body.page_info);
+        const next = pageInfo?.has_next_page === true ? stringField(pageInfo, 'end_cursor') : undefined;
+        if (!next || next === query.get('after')) {
+            break;
+        }
+        query.set('after', next);
+    }
+    return found;
 }
 
 /** The membership bought through the checkout `checkoutId` (see {@link createWhopSubscriptionCheckout}), once it exists. */

@@ -160,6 +160,7 @@ describe('QaapBillingEndpoint with Whop', () => {
     let payments: Record<string, unknown>[];
     let calls: Array<{ method: string; path: string; body?: Record<string, unknown>; headers: Headers }>;
     let failing: (method: string, path: string) => boolean;
+    let pageSize = 100;
 
     const whop = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
         const url = new URL(String(input));
@@ -176,7 +177,11 @@ describe('QaapBillingEndpoint with Whop', () => {
         if (method === 'POST' && route === '/checkout_configurations') {
             return answer({ id: 'ch_1', purchase_url: 'https://sandbox.whop.com/checkout/ch_1' });
         } else if (method === 'GET' && route === '/memberships') {
-            return answer({ data: [...memberships.values()] });
+            // Newest first, `pageSize` at a time, like Whop.
+            const all = [...memberships.values()].reverse();
+            const from = Number(url.searchParams.get('after') ?? 0);
+            const end = from + pageSize;
+            return answer({ data: all.slice(from, end), page_info: { has_next_page: end < all.length, end_cursor: String(end) } });
         } else if (method === 'GET' && route === '/payments') {
             return answer({ data: payments });
         } else if (membership) {
@@ -214,6 +219,7 @@ describe('QaapBillingEndpoint with Whop', () => {
         memberships = new Map();
         payments = [];
         calls = [];
+        pageSize = 100;
         failing = () => false;
         originalFetch = globalThis.fetch;
         globalThis.fetch = whop as typeof fetch;
@@ -450,6 +456,31 @@ describe('QaapBillingEndpoint with Whop', () => {
             }
             expect(plans).to.deep.equal(['pro', 'free', 'pro', 'free']);
             expect(writes()).to.deep.equal([]);
+        });
+
+        it('finds every purchase, however many there are, and leaves each buyer paying for one', async () => {
+            pageSize = 2;
+            buy('mem_a', 'starter');
+            await deliver('membership.activated', { id: 'mem_a' });
+            // Never announced: two more of the same buyer, and one of somebody else.
+            buy('mem_b', 'starter', { day: 2 });
+            buy('mem_ada', 'pro', { day: 2, buyer: 'ada' });
+            buy('mem_c', 'pro', { day: 3 });
+            await running!.reconcile();
+            expect(await store.getOrCreateAccount('octocat')).to.include({ planId: 'pro', subscriptionId: 'mem_c' });
+            expect(await planOf('ada')).to.equal('pro');
+            expect(writes().sort()).to.deep.equal(['POST /memberships/mem_a/cancel', 'POST /memberships/mem_b/cancel']);
+        });
+
+        it('ends an older purchase that turns up after the newer one', async () => {
+            buy('mem_new', 'pro', { day: 3 });
+            await deliver('membership.activated', { id: 'mem_new' });
+            buy('mem_old', 'starter', { day: 2 });
+            await running!.reconcile();
+            expect(writes()).to.deep.equal(['POST /memberships/mem_old/cancel']);
+            const account = await store.getOrCreateAccount('octocat');
+            expect(account).to.include({ planId: 'pro', subscriptionId: 'mem_new' });
+            expect(account.subscriptionsToEnd).to.equal(undefined);
         });
 
         it('changes no plan while Whop does not answer', async () => {

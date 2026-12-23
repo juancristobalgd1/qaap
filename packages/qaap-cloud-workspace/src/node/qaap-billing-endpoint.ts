@@ -139,10 +139,16 @@ export class QaapBillingEndpoint implements BackendApplicationContribution {
                 this.warnReconcile('recent purchases', error);
                 return [];
             });
-            for (const membership of recent) {
-                if (membership.login && membership.status === 'active'
-                    && (await this.store.getOrCreateAccount(membership.login)).subscriptionId !== membership.membershipId) {
-                    await this.applyMembership(membership.login, membership, readAt);
+            // Oldest first, as they were bought: each one replaces, and ends, the one before.
+            for (const membership of [...recent].sort((left, right) => left.createdAt - right.createdAt)) {
+                const { login, membershipId } = membership;
+                if (!login || membership.status !== 'active' || (await this.store.getOrCreateAccount(login)).subscriptionId === membershipId) {
+                    continue;
+                }
+                const account = await this.applyMembership(login, membership, readAt);
+                if (account.subscriptionId && account.subscriptionId !== membershipId && membership.createdAt < (account.subscriptionStartedAt ?? 0)) {
+                    // An older purchase nobody announced, already replaced by a newer one: it would bill next to it.
+                    await this.store.setSubscriptionToEnd(login, membershipId, true);
                 }
             }
             for (const account of await this.store.listSubscribedAccounts()) {
