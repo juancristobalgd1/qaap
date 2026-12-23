@@ -43,12 +43,12 @@ export class QaapProjectMemoryEndpoint implements BackendApplicationContribution
     protected handle(req: Request, res: Response, run: (cwd: string) => QaapProjectMemoryDocument | undefined): void {
         const ctx = this.auth.authenticate(req);
         if (ctx.kind === 'unauthorized') {
-            res.status(401).json({ error: 'Not signed in' });
+            res.status(401).json({ error: nls.localize('theia/qaap-cloud-workspace/projectMemory/signIn', 'Sign in again to see the notes.') });
             return;
         }
         const cwd = (req.body as { cwd?: unknown } | undefined)?.cwd;
         if (typeof cwd !== 'string' || !cwd.trim()) {
-            res.status(400).json({ error: '"cwd" is required.' });
+            res.status(400).json({ error: nls.localize('theia/qaap-cloud-workspace/projectMemory/chooseProject', 'Choose a project.') });
             return;
         }
         const resolved = this.auth.resolveOwnedRepositoryCwd(ctx, cwd);
