@@ -17,7 +17,6 @@ export const DEFAULT_ALLOWED_EVENTS = ['push', 'workflow_dispatch'];
 export const DEFAULT_REQUIRED_STEP = 'Test (headless)';
 export const DEFAULT_FORBIDDEN_SUCCESS_STEP = 'Redundant run';
 
-const IN_PROGRESS_STATUSES = new Set(['queued', 'in_progress', 'waiting', 'pending', 'requested']);
 
 export function parseArgs(argv) {
     const options = {
@@ -100,6 +99,8 @@ function isTerminalFailureConclusion(conclusion) {
     return conclusion !== undefined && conclusion !== null && conclusion !== 'success';
 }
 
+const MAX_FETCH_RETRIES = 4;
+
 export async function verifyCiUnitTests(options) {
     const {
         repo,
@@ -137,8 +138,25 @@ export async function verifyCiUnitTests(options) {
         headers.Authorization = `Bearer ${token}`;
     }
 
-    const fetchJson = async url => {
-        const res = await fetchImpl(url, { headers });
+    // One network blip must not stop a deploy: a request that got no answer, or a 5xx, is asked again. A refusal (4xx) is not.
+    const fetchJson = async (url, attempt = 1) => {
+        const retry = async reason => {
+            log(`[ci-tests] GitHub did not answer (${reason}); retry ${attempt} of ${MAX_FETCH_RETRIES}.`);
+            await sleepImpl(attempt * 5_000);
+            return fetchJson(url, attempt + 1);
+        };
+        let res;
+        try {
+            res = await fetchImpl(url, { headers });
+        } catch (error) {
+            if (attempt > MAX_FETCH_RETRIES) {
+                throw error;
+            }
+            return retry(error?.message ?? String(error));
+        }
+        if (res.status >= 500 && attempt <= MAX_FETCH_RETRIES) {
+            return retry(`HTTP ${res.status}`);
+        }
         if (!res.ok) {
             const text = await res.text().catch(() => '');
             throw new Error(`GitHub API ${res.status} for ${url}: ${text.slice(0, 300)}`);
@@ -202,7 +220,8 @@ export async function verifyCiUnitTests(options) {
 
         const jobByName = new Map(jobs.map(job => [job.name, job]));
         const fastFailures = [];
-        let anyPending = IN_PROGRESS_STATUSES.has(latestRun.status);
+        // Only the required jobs decide: the advisory Windows and macOS legs of the same run can take 20 minutes more.
+        let anyPending = false;
 
         for (const jobName of requiredJobs) {
             const job = jobByName.get(jobName);
@@ -235,7 +254,7 @@ export async function verifyCiUnitTests(options) {
             );
         }
 
-        if (!anyPending && latestRun.status === 'completed') {
+        if (!anyPending) {
             log(`[ci-tests] Verified ${requiredJobs.length} required Linux unit test jobs passed for ${sha.slice(0, 12)} (run #${latestRun.run_number || latestRun.id}, event=${latestRun.event}).`);
             return {
                 runId: latestRun.id,

@@ -276,3 +276,50 @@ test('rejects when one of the required Linux Node jobs is missing', async () => 
         /missing from completed run/
     );
 });
+
+const pushRun = status => ({
+    id: 900, run_number: 90, head_sha: SHA, event: 'push', status, conclusion: status === 'completed' ? 'success' : undefined,
+    repository: { full_name: REPO }, head_repository: { full_name: REPO },
+});
+
+test('passes as soon as the required Linux jobs succeeded, while advisory legs still run', async () => {
+    let slept = 0;
+    const res = await verifyCiUnitTests({
+        repo: REPO, sha: SHA, log: () => {}, sleepImpl: async () => { slept++; },
+        fetchImpl: makeMockFetch({
+            runs: [pushRun('in_progress')],
+            jobsByRunId: { 900: [...DEFAULT_REQUIRED_JOBS.map(name => makeJob(name)), makeJob('Build and Test (windows-2022, node-24.x)', { status: 'in_progress', conclusion: undefined })] },
+        }),
+    });
+    assert.equal(res.runId, 900);
+    assert.equal(slept, 0);
+});
+
+test('keeps waiting while a required job has not finished', async () => {
+    let now = 0;
+    await assert.rejects(verifyCiUnitTests({
+        repo: REPO, sha: SHA, log: () => {}, timeoutMs: 60_000, nowImpl: () => now, sleepImpl: async ms => { now += ms; },
+        fetchImpl: makeMockFetch({
+            runs: [pushRun('in_progress')],
+            jobsByRunId: { 900: [makeJob(DEFAULT_REQUIRED_JOBS[0]), makeJob(DEFAULT_REQUIRED_JOBS[1], { status: 'in_progress', conclusion: undefined })] },
+        }),
+    }), /Timed out/);
+});
+
+test('retries a request that got no answer or a 5xx, but not a refusal', async () => {
+    const answer = makeMockFetch({ runs: [pushRun('completed')], jobsByRunId: { 900: DEFAULT_REQUIRED_JOBS.map(name => makeJob(name)) } });
+    let calls = 0;
+    const flaky = async url => {
+        calls++;
+        if (calls === 1) { throw new TypeError('fetch failed'); }
+        return calls === 2 ? { ok: false, status: 502, text: async () => 'bad gateway' } : answer(url);
+    };
+    const options = { repo: REPO, sha: SHA, log: () => {}, sleepImpl: async () => {} };
+    assert.equal((await verifyCiUnitTests({ ...options, fetchImpl: flaky })).runId, 900);
+    calls = 0;
+    await assert.rejects(verifyCiUnitTests({ ...options, fetchImpl: async () => { calls++; return { ok: false, status: 403, text: async () => 'no' }; } }), /403/);
+    assert.equal(calls, 1);
+    calls = 0;
+    await assert.rejects(verifyCiUnitTests({ ...options, fetchImpl: async () => { calls++; throw new TypeError('fetch failed'); } }), /fetch failed/);
+    assert.equal(calls, 5);
+});

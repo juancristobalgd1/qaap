@@ -7,6 +7,7 @@ import { expect } from 'chai';
 import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 import {
     MOBILE_PROCESS_ACCORDION_DISCARD_CLASS,
+    MOBILE_PROCESS_ACCORDION_NO_UNDO_CLASS,
     MOBILE_PROCESS_ACCORDION_RETRY_ATTEMPT_CLASS,
     syncMobileProcessAccordionState,
     wrapMobileProcessAccordion,
@@ -47,6 +48,17 @@ describe('mobile-process-accordion recovery actions', () => {
             onDiscardChanges: () => undefined,
         });
         expect(!!accordion.querySelector(`.${MOBILE_PROCESS_ACCORDION_DISCARD_CLASS}`)).to.equal(false);
+    });
+
+    it('says when a turn has no undo copy, and why', () => {
+        const badge = (accordion: HTMLElement): HTMLElement | null => accordion.querySelector<HTMLElement>(`.${MOBILE_PROCESS_ACCORDION_NO_UNDO_CLASS}`);
+        const accordion = wrapMobileProcessAccordion(document.createElement('div'), { isWorking: true, isError: false });
+        expect(!!badge(accordion)).to.equal(false);
+        syncMobileProcessAccordionState(accordion, { isWorking: true, isError: false, undoCopyMissing: true });
+        syncMobileProcessAccordionState(accordion, { isWorking: false, isError: false, undoCopyMissing: true });
+        expect(accordion.querySelectorAll(`.${MOBILE_PROCESS_ACCORDION_NO_UNDO_CLASS}`)).to.have.length(1);
+        expect(badge(accordion)?.textContent).to.equal('No undo copy');
+        expect(badge(accordion)?.title).to.contain('cannot be discarded');
     });
 
     it('badges retried turns with their attempt number', () => {

@@ -107,9 +107,21 @@ export function applyBackendInteractionModeToPrompt(prompt: string, _modeId: str
     return prompt;
 }
 
-export function resolveBackendInteractionModeSystemInstruction(modeId: string | undefined): string | undefined {
+/**
+ * The hidden plan-mode instruction. `shell`: the harness reads files through its shell (Codex has no read or search
+ * tool), so it is told which commands work; forbidding the shell made it plan without seeing the code.
+ */
+export function resolveBackendInteractionModeSystemInstruction(modeId: string | undefined, options: { readonly shell?: boolean } = {}): string | undefined {
     if (modeId?.trim().toLowerCase() !== 'plan') {
         return undefined;
+    }
+    if (options.shell) {
+        return nls.localize(
+            'qaap/mobileProjects/planModeShellSystemInstruction',
+            'The user selected Plan mode. Provide a concise Markdown plan with goals, steps, risks, and open questions. '
+            + 'Do not modify files. Read the code first: use the shell only for commands that read, such as rg, grep, ls, find, cat, sed -n, git log and git diff, '
+            + 'with paths inside the project and without variables, command substitution or output redirection. Any other command is refused.',
+        );
     }
     return nls.localize(
         'qaap/mobileProjects/planModeSystemInstruction',

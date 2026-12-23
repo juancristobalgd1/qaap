@@ -38,6 +38,15 @@ describe('qaap-agent-readonly-workspace enforcement table', () => {
 
 describe('qaap-agent-readonly-workspace command flags', () => {
 
+    it('drops the Codex sandbox only where it cannot start and the gate decides instead', () => {
+        const flags = (options: { codexOwnSandboxOff?: boolean; codexGated?: boolean }): string =>
+            applyAgentApprovalPolicyToCommand('codex exec --json', { agentId: 'codex', readOnlyWorkspace: true, ...options });
+        expect(flags({ codexOwnSandboxOff: true, codexGated: true })).to.contain('--sandbox danger-full-access --ask-for-approval never');
+        for (const options of [{}, { codexGated: true }, { codexOwnSandboxOff: true }, { codexOwnSandboxOff: true, codexGated: false }]) {
+            expect(flags(options), JSON.stringify(options)).to.contain('--sandbox read-only').and.not.to.contain('danger-full-access');
+        }
+    });
+
     it('launches QAIQ without any workspace-mutating tool', () => {
         const command = applyAgentApprovalPolicyToCommand(QAIQ_TEMPLATE, {
             agentId: 'qaiq',

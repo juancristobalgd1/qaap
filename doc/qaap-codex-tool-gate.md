@@ -21,3 +21,15 @@ Wiring: `QaapCodexGateOverlayBuilder` (`qaap-codex-gate-overlay.ts`) builds `COD
 spawn (copy of `auth.json`, filtered owner `config.toml`, generated `hooks.json`), `resources/qaap-tool-gate-codex-hook.mjs`
 is the fail-closed hook, and the overlay is deleted when the process closes. A login Codex refreshed during the task is
 written back to the owner's home before deletion, because refresh tokens rotate.
+
+## Read-only (plan) turns
+
+Codex normally enforces a read-only turn with `--sandbox read-only`. That sandbox cannot start inside ours: bubblewrap needs
+user namespaces the tenant container does not have, and Seatbelt cannot nest under the desktop task sandbox. Every command then
+failed, reads included. There, and only while the gate is wired, the turn runs with `--sandbox danger-full-access` and the gate
+is the enforcement: it allows commands the read-only classifier proves, and refuses edits, other commands, subagents and any
+Codex tool it does not know.
+
+This relies on Codex sending every tool to the hook, also the tools a script uses inside `exec` and those of its own subagents.
+`qaap-codex-gate-smoke.slow-spec.ts` proves it with the real binary, with a control run where the gate allows the same call.
+Run it when the pinned Codex version changes.

@@ -17,6 +17,7 @@ import { isQaapAgentMcpCatalogToolCall, resolveQaapAgentMcpDispatchedToolName } 
 import * as fs from 'fs';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
+import { usesCodexToolGateHook } from './qaap-codex-gate-overlay';
 import { injectable } from '@theia/core/shared/inversify';
 import { nls } from '@theia/core/lib/common/nls';
 import { mapQaapToolKind } from '@theia/qaap-shared-core/lib/common/qaap-harness-capabilities';
@@ -124,6 +125,15 @@ export interface QaapToolGateEvaluationEnv {
     /** Raises an approval card (same cards as QAIQ) and waits for the human. */
     readonly ask: (request: QaapQaiqPendingControlRequest, ttlMs: number, signal?: AbortSignal) => Promise<QaapToolGateAskOutcome>;
 }
+
+/**
+ * Codex's own tools that change nothing in the workspace but have no known kind (a namespace is glued to the name).
+ * `write_stdin` only talks to a command this turn started, and a read-only turn only starts commands that read.
+ */
+const CODEX_READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
+    'update_plan', 'view_image', 'write_stdin', 'clocksleep', 'clockcurr_time',
+    'list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource',
+]);
 
 /**
  * The single place that decides whether a tool call runs. P0-1: the QAIQ stdio decision logic moved
@@ -272,6 +282,8 @@ export class QaapToolGateService {
             if (env.readOnlyWorkspace) {
                 const command = typeof toolInput.command === 'string' ? toolInput.command : undefined;
                 const writes = req.toolKind === 'edit' || req.toolKind === 'write'
+                    // Codex may run without its own sandbox: a built-in tool nobody classified is not proven to only read.
+                    || (usesCodexToolGateHook(req.agentId) && req.toolKind === 'other' && !this.isKnownReadOnlyCodexTool(req.rawToolName))
                     || (isShell && !this.isVerifiedReadOnlyShell(command, req.cwd, env));
                 if (writes) {
                     return {
@@ -441,6 +453,12 @@ export class QaapToolGateService {
         }
         return nls.localize('theia/qaap-cloud-workspace/toolGateNativeBackground',
             'Background shells started with run_in_background are killed when your turn ends, and Qaap cannot wake you when they finish. Run the command with `qaaq-bg run -- <command>` instead, then end your turn: Qaap resumes you with its exit code and log tail.');
+    }
+
+    /** MCP tools have their own rules below; any other name must be on the list. */
+    protected isKnownReadOnlyCodexTool(rawToolName: string): boolean {
+        const name = rawToolName.trim().toLowerCase();
+        return name.startsWith('mcp__') || CODEX_READ_ONLY_TOOLS.has(name);
     }
 
     /** Read-only per the classifier AND the git-config and path-containment checks, exactly like QAIQ. */

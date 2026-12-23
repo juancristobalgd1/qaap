@@ -70,6 +70,7 @@ function fakeContext(
         discardCheckpointRef: async (_cwd: string, ref: string) => { discardedRefs.push(ref); },
         persist: async () => undefined,
         fire: (event: unknown) => { fired.push(event); },
+        readGit: async (cwd: string) => cwd === '/repo' ? { status: 0, stdout: 'true\n', stderr: '' } : { status: 128, stdout: '', stderr: 'not a git repository' },
         taskRunner: { waitForProcessExit },
     } as unknown as QaapAgentConversationStoreContext;
     return { ctx, discardedRefs, fired };
@@ -100,6 +101,35 @@ describe('qaap pre-turn checkpoint', () => {
         const { ctx } = fakeContext(conversation(), async () => { throw new Error('not a git repository'); });
         await capturePreTurnCheckpointGate(ctx, 'c1', '/repo', { id: 'u2', content: 'fix it' }, 1_000);
         expect(ctx.conversations.get('c1')?.checkpoints).to.equal(undefined);
+    });
+
+    describe('a turn without its undo copy', () => {
+        const marked = (ctx: QaapAgentConversationStoreContext): unknown => ctx.conversations.get('c1')?.messages.find(message => message.id === 'u2')?.undoCopyMissing;
+        const failed = async (): Promise<undefined> => undefined;
+
+        it('is marked, and open transcripts are told, when the snapshot misses the budget', async () => {
+            const { ctx, fired } = fakeContext(conversation(), () => new Promise(() => undefined));
+            await capturePreTurnCheckpointGate(ctx, 'c1', '/repo', { id: 'u2', content: 'fix it' }, 5);
+            expect(marked(ctx)).to.equal(true);
+            expect(fired).to.have.length(1);
+            expect(fired[0]).to.deep.include({ type: 'message', conversationId: 'c1' });
+        });
+
+        it('is marked when git cannot make the snapshot', async () => {
+            const { ctx } = fakeContext(conversation(), failed);
+            await capturePreTurnCheckpointGate(ctx, 'c1', '/repo', { id: 'u2', content: 'fix it' }, 1_000);
+            expect(marked(ctx)).to.equal(true);
+        });
+
+        it('is not marked in a folder without git, in a plan turn, or when the copy exists', async () => {
+            const noGit = fakeContext(conversation({ cwd: '/plain' }), failed);
+            await capturePreTurnCheckpointGate(noGit.ctx, 'c1', '/plain', { id: 'u2', content: 'fix it' }, 1_000);
+            const plan = fakeContext(conversation({ interactionModeId: 'plan' }), failed);
+            await capturePreTurnCheckpointGate(plan.ctx, 'c1', '/repo', { id: 'u2', content: 'fix it' }, 1_000);
+            const copied = fakeContext(conversation(), async () => ({ ...CHECKPOINT }));
+            await capturePreTurnCheckpointGate(copied.ctx, 'c1', '/repo', { id: 'u2', content: 'fix it' }, 1_000);
+            expect([noGit, plan, copied].map(entry => marked(entry.ctx))).to.deep.equal([undefined, undefined, undefined]);
+        });
     });
 
     it('offers the discard checkpoint only for the latest, settled turn', () => {

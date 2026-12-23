@@ -10,6 +10,8 @@
 
 **Rama `fix/transcript-scroll-flash`:** parpadeo al hacer scroll en tareas largas. Dos causas: la lista virtual pintaba los mensajes con una altura estimada y los recolocaba un fotograma después (unos 960 px), y cada paso nuevo reconstruía toda la línea de pasos. Ahora se mide antes de pintar, el ajuste va a `scrollShift` mientras dura el gesto (sin escribir `scrollTop`) y solo se rehacen los pasos desde el primero que cambió. Medir con `scripts/qaap-mobile-open-perf.mjs --modes fling`.
 
+**Rama `fix/plan-mode-and-undo-copy`:** (1) Codex en modo Plan no podía leer nada en la nube ni en el escritorio: su sandbox (bubblewrap/Seatbelt) no arranca dentro del nuestro y la instrucción le prohibía la terminal. Ahora corre sin su sandbox solo si el Tool Gate decide cada llamada, y el gate niega todo lo que no sea de solo lectura. Probado con el Codex real en `qaap-codex-gate-smoke.slow-spec.ts` (ejecutarlo al subir de versión de Codex). (2) La copia previa a un turno tiene 8 s en vez de 3, y si falta se ve «No undo copy» en la tarea. (3) El gate de despliegue ya no espera a Windows/macOS y reintenta los cortes de red.
+
 **Pendiente:** móvil Android real, cerrar la tapa del Mac, dos PC a la vez. El `/changes` de 13 s visto una vez en producción no se ha reproducido.
 
 ## 2026-12-22 (tarde) — Seguir el desarrollo de Qaap desde Qaaq cloud

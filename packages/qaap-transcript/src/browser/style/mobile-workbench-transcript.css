@@ -4560,7 +4560,8 @@ body.theia-dark .theia-mobile-agent-web-search,
 }
 
 /* "Attempt {0}" badge on a retried turn (see mobile-process-accordion.ts). */
-.theia-mobile-process-accordion-attempt {
+.theia-mobile-process-accordion-attempt,
+.theia-mobile-process-accordion-no-undo {
   flex: 0 0 auto;
   margin-left: 8px;
   padding: 1px 6px;

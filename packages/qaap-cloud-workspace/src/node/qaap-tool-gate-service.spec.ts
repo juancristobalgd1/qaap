@@ -213,3 +213,31 @@ describe('qaap-tool-gate-service native background shells', () => {
         }
     });
 });
+
+/** Codex can run a read-only turn without its own sandbox, so the gate must refuse every tool not known to only read. */
+describe('qaap-tool-gate-service read-only Codex turn', () => {
+    const service = new QaapToolGateService();
+    const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-gate-codex-ro-'));
+    after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+
+    const kindOf = async (rawToolName: string, toolKind: QaapToolGateRequest['toolKind'], input: Record<string, unknown> = {}): Promise<string> => {
+        const decision = await service.evaluate({ agentId: 'codex', toolKind, rawToolName, input, cwd: workspace }, {
+            taskId: 'plan', owner: undefined, workspace, autoApprove: true, readOnlyWorkspace: true, askTtlSec: 0, ask: () => Promise.resolve('approve'),
+            checkGitExecConfig: () => undefined, checkPathsInsideCwd: () => undefined,
+        });
+        return decision.kind;
+    };
+
+    it('allows reading and its harmless tools', async () => {
+        expect(await kindOf('Bash', 'shell', { command: 'rg -n plan src' })).to.equal('allow');
+        expect(await kindOf('Bash', 'shell', { command: "sed -n '1,80p' package.json" })).to.equal('allow');
+        expect(await kindOf('view_image', 'other')).to.equal('allow');
+    });
+
+    it('refuses edits, writing commands, subagents and tools it does not know', async () => {
+        expect(await kindOf('apply_patch', 'edit')).to.equal('deny');
+        expect(await kindOf('Bash', 'shell', { command: 'echo x > a.txt' })).to.equal('deny');
+        expect(await kindOf('collaborationspawn_agent', 'other')).to.equal('deny');
+        expect(await kindOf('some_new_tool', 'other')).to.equal('deny');
+    });
+});

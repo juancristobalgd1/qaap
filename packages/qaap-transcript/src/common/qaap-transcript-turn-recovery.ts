@@ -47,6 +47,12 @@ export function resolveTranscriptTurnRetryAttempt(
     return attempt !== undefined && attempt > 1 ? attempt : undefined;
 }
 
+/** True when the turn that produced `agentMessageId` started without a copy to undo its changes. */
+export function isTranscriptUndoCopyMissing(conv: Pick<QaapAgentConversationDTO, 'messages'> | undefined, agentMessageId: string | undefined): boolean {
+    const userMessageId = conv ? resolveRunUserMessageId(conv.messages, agentMessageId) : undefined;
+    return !!userMessageId && conv?.messages.find(message => message.id === userMessageId)?.undoCopyMissing === true;
+}
+
 /** Optimistic copy used while the retry request waits for the previous process to exit. */
 export function markTranscriptConversationRetryOptimistic(
     conv: QaapAgentConversationDTO,
@@ -65,6 +71,7 @@ export function markTranscriptConversationRetryOptimistic(
         ...lastUser,
         createdAt: now,
         retryAttempt: (lastUser.retryAttempt ?? 1) + 1,
+        undoCopyMissing: undefined,
     };
     return { ...conv, status: 'streaming', updatedAt: now, messages };
 }
