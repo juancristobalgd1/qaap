@@ -193,6 +193,10 @@ export class QaapTenantContainerReaper implements BackendApplicationContribution
             }
             const candidates = [...records.values()].filter(record => byTenant.has(record.tenantLogin));
             this.metrics.recordScan(candidates.length);
+            // Before the idle checks, and over every record: a destroyed runtime can have work waiting too.
+            for (const record of records.values()) {
+                await this.wakeIfDue(record.tenantLogin, byTenant.get(record.tenantLogin) ?? [], now);
+            }
             for (const candidate of candidates) {
                 await this.reconcile(candidate, byTenant.get(candidate.tenantLogin) ?? [], now);
             }
@@ -204,6 +208,27 @@ export class QaapTenantContainerReaper implements BackendApplicationContribution
             console.warn(`[qaap-runtime] reaper scan failed: ${error instanceof Error ? error.message : String(error)}`);
         } finally {
             this.ticking = false;
+        }
+    }
+
+    /** Wakes a sleeping backend that said it would have work now (a task continued when a usage limit resets). */
+    protected async wakeIfDue(tenantLogin: string, containers: readonly QaapManagedTenantContainer[], now: number): Promise<void> {
+        const record = this.store.get(tenantLogin);
+        if (record?.wakeAt === undefined || record.wakeAt > now) {
+            return;
+        }
+        // Once: a backend that is awake, or fails to wake, is not tried again at every sweep.
+        this.store.setState(tenantLogin, record.state, { wakeAt: undefined }, now);
+        if (containers.some(container => container.kind === 'backend' && container.running && !container.paused)) {
+            return;
+        }
+        try {
+            await this.docker.ensureTenantBackend(tenantLogin, this.docker.tenantRootForLogin(tenantLogin));
+            this.store.setState(tenantLogin, 'active', { idleSince: undefined, stoppedAt: undefined, destroyAfter: undefined, lastError: undefined }, now);
+            this.activity.touch(tenantLogin, 'agent', now);
+            console.info(`[qaap-runtime] woke tenant ${tenantLogin} for scheduled work`);
+        } catch (error) {
+            console.warn(`[qaap-runtime] could not wake tenant ${tenantLogin}: ${error instanceof Error ? error.message : String(error)}`);
         }
     }
 
@@ -303,6 +328,10 @@ export class QaapTenantContainerReaper implements BackendApplicationContribution
         const status = await this.docker.probeTenantBackendBusy(tenantLogin);
         if (status) {
             this.unansweredBusyProbes.delete(tenantLogin);
+            const known = this.store.get(tenantLogin);
+            if (known && known.wakeAt !== status.nextWorkAt) {
+                this.store.setState(tenantLogin, known.state, { wakeAt: status.nextWorkAt });
+            }
             // A PR autofix loop waiting for CI keeps the backend awake (bounded by the backend, 2 h after its last push).
             return status.busy || status.unattended ? 'busy' : 'idle';
         }

@@ -200,6 +200,7 @@ export interface QaapPendingUserMessageDTO {
 }
 
 export interface QaapAgentConversationDTO {
+    readonly limitResume?: { readonly at: number; readonly messageId: string; readonly attempt: number; readonly byPerson?: boolean; readonly firedAt?: number };
     readonly id: string;
     readonly cwd: string;
     readonly agentId: string;

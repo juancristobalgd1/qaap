@@ -46,6 +46,7 @@ import type { ComposerGitActionDisplayMetadata } from './qaap-composer-git-actio
 import type { QaapRewindPreviewDTO, QaapRewindRestoreOptions } from './qaap-conversation-rewind-preview';
 import { resolveQaapConversationAgentActivityAt, type QaapConversationActivityMessage } from './qaap-conversation-read-marks';
 import { resolveTaskBaselineCommit } from './qaap-turn-diff-stats';
+import type { QaapLimitResume } from './qaap-limit-resume';
 import { promptSuggestionSummaryField, type QaapPromptSuggestion } from './qaap-prompt-suggestion';
 
 /**
@@ -424,6 +425,8 @@ export interface QaapAgentConversationDTO {
     readonly handoff?: QaapConversationHandoffState;
     /** Computer side only: the remote control marker of a task the phone started here. */
     readonly remoteControl?: QaapRemoteControlMarkerView;
+    /** The failed turn runs again when the usage limit resets. */
+    readonly limitResume?: QaapLimitResume;
     /** As received from the harness (see `QaapAgentConversation.promptSuggestion`); summaries filter it. */
     readonly promptSuggestion?: QaapPromptSuggestion;
     /** Transient, merged from the summary (see {@link QaapAgentConversationSummaryDTO.secretRequestPending}). */
@@ -1769,6 +1772,17 @@ export function resolveRunUserMessageId(
         }
     }
     return undefined;
+}
+
+/** Waits for the usage limit that ended the latest turn to reset, and continues then; or stops waiting. */
+export async function setConversationLimitResume(id: string, enabled: boolean): Promise<QaapAgentConversationDTO> {
+    const response = await fetch(`${QAAP_AGENT_CONVERSATION_API_PATH}/${encodeURIComponent(id)}/limit-resume`, {
+        method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled }),
+    });
+    if (!response.ok) {
+        throw new Error(((await response.json().catch(() => undefined)) as { error?: string } | undefined)?.error ?? `HTTP ${response.status}`);
+    }
+    return response.json() as Promise<QaapAgentConversationDTO>;
 }
 
 export interface QaapRetryConversationOptions {

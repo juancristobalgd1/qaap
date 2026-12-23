@@ -24,6 +24,8 @@ export interface QaapTenantBusyStatus {
      * (doc/qaap-pr-autofix.md). Only the idle reaper honours it; deploys and runtime migrations look at `busy`.
      */
     readonly unattended?: boolean;
+    /** Epoch ms of work that starts by itself later: the backend may sleep until then, and must be awake by then. */
+    readonly nextWorkAt?: number;
 }
 
 export namespace QaapTenantBusyProbe {
@@ -72,6 +74,7 @@ export namespace QaapTenantBusyProbe {
             runningTasks: candidate.runningTasks,
             draining: candidate.draining === true,
             ...(candidate.unattended === true ? { unattended: true } : {}),
+            ...(typeof candidate.nextWorkAt === 'number' && Number.isFinite(candidate.nextWorkAt) ? { nextWorkAt: candidate.nextWorkAt } : {}),
         };
     }
 }

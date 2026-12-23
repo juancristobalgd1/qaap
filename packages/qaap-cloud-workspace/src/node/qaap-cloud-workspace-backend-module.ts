@@ -166,6 +166,7 @@ import { QaapSelfRepairOutboxEndpoint } from './qaap-self-repair-outbox-endpoint
 import { QaapSelfRepairReporter } from './qaap-self-repair-reporter';
 import { QaapSelfRepairDrainer } from './qaap-self-repair-drainer';
 import { QaapProjectMemoryEndpoint } from './qaap-project-memory-endpoint';
+import { QaapAgentLimitResumeService } from './qaap-agent-limit-resume-service';
 import { QaapDefaultBranchSyncEndpoint } from './qaap-default-branch-sync-endpoint';
 import { QaapDefaultBranchSyncPreferenceStore } from './qaap-default-branch-sync-preference-store';
 import { QaapDefaultBranchSyncService } from './qaap-default-branch-sync-service';
@@ -547,6 +548,8 @@ export default new ContainerModule((bind, _unbind, isBound, rebind, _unbindAsync
     bind(BackendApplicationContribution).toService(QaapTaskPullRequestService);
     bind(QaapPullRequestWatchService).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapPullRequestWatchService);
+    bind(QaapAgentLimitResumeService).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapAgentLimitResumeService);
     bind(QaapTaskPlanFanOutService).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapTaskPlanFanOutService);
     // Tasks started from GitHub issues (doc/qaap-external-task-inputs.md), behind QAAP_EXTERNAL_TASKS_GITHUB.

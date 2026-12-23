@@ -88,6 +88,8 @@ export interface QaapTenantRuntimeStatus {
     readonly idleSince?: string;
     readonly stoppedAt?: string;
     readonly destroyAfter?: string;
+    /** Epoch ms when the sleeping runtime has work of its own and is woken. */
+    readonly wakeAt?: number;
     readonly protectedUntil?: string;
     readonly workerContainerId?: string;
     readonly backendContainerId?: string;
