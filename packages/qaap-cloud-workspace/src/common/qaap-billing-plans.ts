@@ -49,6 +49,8 @@ export interface QaapBillingAccount {
     readonly subscriptionStartedAt?: number;
     /** Last subscription status applied (`active`, `past_due`, `canceled`, `pending`). */
     readonly subscriptionStatus?: string;
+    /** Subscriptions a newer purchase replaced that the provider has not confirmed as ended: they would keep billing. */
+    readonly subscriptionsToEnd?: readonly string[];
     /** Unix seconds of the newest subscription state applied; older, out-of-order deliveries are ignored. */
     readonly subscriptionEventAt?: number;
 }
