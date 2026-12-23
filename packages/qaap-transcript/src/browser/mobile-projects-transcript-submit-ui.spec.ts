@@ -55,6 +55,36 @@ describe('mobile-projects-transcript-submit-ui follow-up approval', () => {
         expect(result).to.deep.equal({ autoApprove: true, approvalPolicyId: 'approve-for-me' });
     });
 
+    describe('the notification prompt', () => {
+        /** Runs one send whose POST ends as `outcome` says, and records the order of what happens. */
+        async function send(outcome: 'accepted' | 'refused'): Promise<string[]> {
+            const events: string[] = [];
+            const ui = new MobileProjectsTranscriptSubmitUi({ conversations: { recordSubmitLatencyMark: () => undefined },
+                transcriptHeaderUi: { isPendingNewChatSummary: () => false } } as never);
+            Object.assign(ui, {
+                // A prompt nobody answers: the send must not wait for it.
+                turnSettleNotifier: { maybeRequestPermission: () => { events.push('prompt'); return new Promise<void>(() => undefined); } },
+                submitTranscriptViaBackendConversationInner: async () => {
+                    await Promise.resolve();
+                    events.push(outcome);
+                    if (outcome === 'refused') {
+                        throw new Error('no');
+                    }
+                },
+            });
+            await ui.submitTranscriptViaBackendConversation({ id: 'p1' } as never, summaryWith(true) as never, 'hello', {}).catch(() => events.push('thrown'));
+            return events;
+        }
+
+        it('comes only after the message was accepted, and the send does not wait for its answer', async () => {
+            expect(await send('accepted')).to.deep.equal(['accepted', 'prompt']);
+        });
+
+        it('does not come when the message was refused', async () => {
+            expect(await send('refused')).to.deep.equal(['refused', 'thrown']);
+        });
+    });
+
     it('rolls back optimistic paint and clears the stream clock when a pending-new-chat create fails', async () => {
         const events: string[] = [];
         const host = {

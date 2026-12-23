@@ -9,6 +9,7 @@ import type {
     QaapCloudLinkAccount,
     QaapCloudLinkPending,
     QaapCloudLinkService,
+    QaapCloudLinkStatus,
 } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
 
 /** Where the "Qaaq cloud account" card stands. */
@@ -17,6 +18,8 @@ export type MobileWorkHubCloudLinkState =
     /** `QAAP_CLOUD_HANDOFF` off in the desktop app: the card is not shown at all. */
     | { readonly kind: 'hidden' }
     | { readonly kind: 'storage-unavailable' }
+    /** A link is stored here but cannot be read yet (macOS keychain access not granted, or locked): not "not linked". */
+    | { readonly kind: 'unreadable'; readonly reason: NonNullable<QaapCloudLinkStatus['unreadable']>; readonly notice?: string }
     | { readonly kind: 'not-linked'; readonly notice?: string }
     | { readonly kind: 'starting' }
     | { readonly kind: 'pending'; readonly pending: QaapCloudLinkPending }
@@ -108,6 +111,9 @@ export class MobileWorkHubCloudLinkSection implements Disposable {
             } else if (status.linked) {
                 this.setState({ kind: 'linked', account: status.linked });
                 void this.loadAutoSettings();
+            } else if (status.unreadable) {
+                // A link may exist: offer to check again and to unlink, never the link button (that would link a second time).
+                this.setState({ kind: 'unreadable', reason: status.unreadable });
             } else if (!status.storageAvailable) {
                 this.setState({ kind: 'storage-unavailable' });
             } else {
@@ -202,6 +208,23 @@ export class MobileWorkHubCloudLinkSection implements Disposable {
         await this.options.service.cancelLink().catch(() => undefined);
     }
 
+    /** Unlink from the unreadable state: the link cannot be revoked from here, so the notice says so. */
+    async unlinkUnreadable(): Promise<void> {
+        if (this.state.kind !== 'unreadable') {
+            return;
+        }
+        try {
+            const result = await this.options.service.unlink();
+            if (!this.disposed) {
+                this.setState({ kind: 'not-linked', notice: this.unlinkedNotice(result.revokedRemotely) });
+            }
+        } catch {
+            if (!this.disposed && this.state.kind === 'unreadable') {
+                this.setState({ ...this.state, notice: nls.localize('qaap/handoff/unlinkFailed', 'Could not unlink. Try again.') });
+            }
+        }
+    }
+
     async unlink(): Promise<void> {
         if (this.state.kind !== 'linked') {
             return;
@@ -213,12 +236,7 @@ export class MobileWorkHubCloudLinkSection implements Disposable {
             if (this.disposed) {
                 return;
             }
-            this.setState({
-                kind: 'not-linked',
-                notice: result.revokedRemotely
-                    ? nls.localize('qaap/handoff/unlinked', 'This computer is no longer linked.')
-                    : nls.localize('qaap/handoff/unlinkedLocally', 'Unlinked on this computer. qaaq.dev could not be reached: you can also remove this device from your account on qaaq.dev.'),
-            });
+            this.setState({ kind: 'not-linked', notice: this.unlinkedNotice(result.revokedRemotely) });
         } catch {
             if (!this.disposed) {
                 this.setState({ kind: 'linked', account, notice: nls.localize('qaap/handoff/unlinkFailed', 'Could not unlink. Try again.') });
@@ -320,6 +338,20 @@ export class MobileWorkHubCloudLinkSection implements Disposable {
                 return;
             case 'hidden':
                 return;
+            case 'unreadable': {
+                this.body.append(this.createText(state.reason === 'macos-keychain'
+                    ? nls.localize('qaap/handoff/unreadable/keychain',
+                        'Waiting for keychain permission. In the macOS window, enter your password and choose Always Allow.')
+                    : nls.localize('qaap/handoff/unreadable/other', 'The saved link cannot be read right now.'), 'qaap-cloud-link-notice'));
+                if (state.notice) {
+                    this.body.append(this.createText(state.notice, 'qaap-cloud-link-error'));
+                }
+                const checkAgain = this.createButton(nls.localize('qaap/handoff/unreadable/checkAgain', 'Check again'),
+                    'qaap-cloud-link-check-again', () => this.show(), true);
+                const unlink = this.createButton(nls.localize('qaap/handoff/unlink', 'Unlink'), 'qaap-cloud-link-unlink', () => this.unlinkUnreadable());
+                this.body.append(this.createActions(checkAgain, unlink));
+                return;
+            }
             case 'storage-unavailable':
                 this.body.append(this.createText(nls.localize('qaap/handoff/storageUnavailable',
                     'This computer cannot store the link securely (no system keychain is available), so Qaap will not link it.'), 'qaap-cloud-link-error'));
@@ -397,6 +429,14 @@ export class MobileWorkHubCloudLinkSection implements Disposable {
         const unlink = this.createButton(nls.localize('qaap/handoff/unlink', 'Unlink'), 'qaap-cloud-link-unlink', () => this.unlink());
         unlink.disabled = busy;
         this.body.append(this.createActions(unlink));
+    }
+
+    /** What the user reads after an unlink; `revokedRemotely` false means the cloud may still list this computer. */
+    protected unlinkedNotice(revokedRemotely: boolean): string {
+        return revokedRemotely
+            ? nls.localize('qaap/handoff/unlinked', 'This computer is no longer linked.')
+            : nls.localize('qaap/handoff/unlinkedLocally',
+                'Unlinked on this computer. qaaq.dev could not be reached: you can also remove this device from your account on qaaq.dev.');
     }
 
     /** The configured cloud's host for messages ("staging.qaaq.dev"). */

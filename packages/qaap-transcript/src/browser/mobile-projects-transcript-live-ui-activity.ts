@@ -9,6 +9,7 @@ import {
     type QaapAgentConversationDTO,
     type QaapAgentConversationSummaryDTO,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import { keepComputerQueueOnly } from '@theia/qaap-shared-core/lib/common/qaap-pending-user-messages-merge';
 import { conversationUsesInteractiveApprovals } from '@theia/qaap-shared-core/lib/common/qaap-agent-interactive-approvals';
 import {
     shouldSkipStreamingTranscriptRefetch,
@@ -172,9 +173,10 @@ export async function doRefreshOpenTranscriptConversationExtracted(ctx: MobilePr
             && !options?.forcePoll) {
             return;
         }
-        const cachedSnapshot = options?.forcePoll && !options.bypassCache
+        const cached = options?.forcePoll && !options.bypassCache
             ? ctx.readCachedTranscriptConversation(activeSummary.id)
             : undefined;
+        const cachedSnapshot = cached && keepComputerQueueOnly(cached, ctx.host.conversations?.findSummaryById?.(cached.id)?.handoff?.live);
         const localSnapshot = cachedSnapshot && qaapStopAck.isStopOverlayActive(activeSummary.id)
             ? overlayPendingStopOnConversation(cachedSnapshot)
             : cachedSnapshot;
@@ -208,7 +210,10 @@ export async function doRefreshOpenTranscriptConversationExtracted(ctx: MobilePr
                 // The server reports the run ended: a Stop still pending cannot end a turn that is over.
                 qaapStopAck.reportServerIdle(answered.id);
             }
-            const mergedAnswered = mergeConversationTailWithLoadedOlder(ctx.host.transcriptLastConv, answered);
+            const mergedAnswered = keepComputerQueueOnly(
+                mergeConversationTailWithLoadedOlder(ctx.host.transcriptLastConv, answered),
+                ctx.host.conversations?.findSummaryById?.(answered.id)?.handoff?.live,
+            );
             const full = qaapStopAck.isStopOverlayActive(mergedAnswered.id)
                 ? overlayPendingStopOnConversation(mergedAnswered)
                 : mergedAnswered;

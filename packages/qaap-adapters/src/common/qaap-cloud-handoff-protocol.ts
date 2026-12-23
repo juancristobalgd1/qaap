@@ -194,6 +194,12 @@ export interface QaapCloudLinkStatus {
      * Absent when the cloud answered.
      */
     readonly reachable?: boolean;
+    /**
+     * A link is stored on this computer but cannot be read right now, so neither `linked` nor "not linked" is true. Nothing is sent
+     * to the cloud. `macos-keychain`: macOS has not granted this app keychain access yet (the user enters the password and chooses
+     * Always Allow). `other`: any other reason. Absent when the link can be read or none is stored.
+     */
+    readonly unreadable?: 'macos-keychain' | 'other';
 }
 
 export interface QaapCloudLinkPending {

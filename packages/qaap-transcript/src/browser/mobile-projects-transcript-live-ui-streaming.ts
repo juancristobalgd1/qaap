@@ -9,6 +9,7 @@ import {
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import {
     collectDeliveredUserMessageIds,
+    keepComputerQueueOnly,
     isPendingUserMessageDelivered,
 } from '@theia/qaap-shared-core/lib/common/qaap-pending-user-messages-merge';
 import { conversationUsesInteractiveApprovals } from '@theia/qaap-shared-core/lib/common/qaap-agent-interactive-approvals';
@@ -75,6 +76,7 @@ export function applyTranscriptSseRenderExtracted(ctx: MobileProjectsTranscriptL
             pendingUserMessagesPaused: freshPending?.length ? prevConv.pendingUserMessagesPaused : undefined,
         };
     }
+    renderConv = keepComputerQueueOnly(renderConv, ctx.host.conversations?.findSummaryById?.(renderConv.id)?.handoff?.live);
     if (!chatHost) {
         // Keep memory/cache in sync even while the chat host is briefly detached
         // during Agents Hub remount — so the next paint / final visual poll sees evidence.

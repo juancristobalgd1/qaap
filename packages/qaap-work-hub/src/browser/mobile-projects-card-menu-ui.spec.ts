@@ -389,6 +389,16 @@ describe('MobileProjectsCardMenuUi.toggleCardMenu', () => {
 
     useSuiteJSDOM();
 
+    let originalRequestAnimationFrame: typeof window.requestAnimationFrame;
+
+    beforeEach(() => {
+        originalRequestAnimationFrame = window.requestAnimationFrame;
+    });
+
+    afterEach(() => {
+        window.requestAnimationFrame = originalRequestAnimationFrame;
+    });
+
     it('closes when the same anchor is clicked with a new menu instance', () => {
         window.requestAnimationFrame = ((callback: FrameRequestCallback): number => {
             callback(0);

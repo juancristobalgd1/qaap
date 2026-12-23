@@ -20,6 +20,7 @@ import type {
 } from '@theia/qaap-shared-core/lib/browser/mobile-projects-conversations';
 import {
     collectDeliveredUserMessageIds,
+    keepComputerQueueOnly,
     isPendingUserMessageDelivered,
 } from '@theia/qaap-shared-core/lib/common/qaap-pending-user-messages-merge';
 import {
@@ -542,12 +543,20 @@ export function bindOpenTranscriptThreadStoreExtracted(ctx: MobileProjectsTransc
                     if (liveTurnFieldsChanged) {
                         const open = ctx.host.transcriptLastConv;
                         if (open?.id === conversationId) {
-                            ctx.host.transcriptLastConv = {
+                            const patched: QaapAgentConversationDTO = {
                                 ...open,
                                 turnPhase: summary.turnPhase,
                                 discardCheckpointId: summary.discardCheckpointId,
                                 ...(handoffChanged && summary.handoff ? { handoff: { ...open.handoff, ...summary.handoff } } : {}),
                             };
+                            // The computer says nothing waits any more: its rows go now, whatever event or answer was missed.
+                            const next = keepComputerQueueOnly(patched);
+                            const queueHost = next !== patched ? ctx.resolveActiveTranscriptChatHost() : undefined;
+                            if (queueHost) {
+                                ctx.host.transcriptMessagesUi.renderTranscriptMessages(queueHost, next);
+                                ctx.host.transcriptLastFingerprint = ctx.conversationTranscriptFingerprint(next);
+                            }
+                            ctx.host.transcriptLastConv = next;
                         }
                         ctx.ensureTranscriptConversationRefresh();
                     }
@@ -561,10 +570,11 @@ export function bindOpenTranscriptThreadStoreExtracted(ctx: MobileProjectsTransc
             conversationId,
         );
         const documentDispose = conversations.threadStore.subscribe<QaapAgentConversationDTO | undefined>(
-            document => {
-                if (!document || document.id !== conversationId || !ctx.isActiveTranscriptConversation(conversationId)) {
+            stored => {
+                if (!stored || stored.id !== conversationId || !ctx.isActiveTranscriptConversation(conversationId)) {
                     return;
                 }
+                const document = keepComputerQueueOnly(stored, conversations.threadStore.getSummary?.(conversationId)?.handoff?.live);
                 // Self-echo of the SSE flush that just cached this exact snapshot — it
                 // already rendered and published the fingerprint. Skip without paying
                 // any fingerprint work at all.

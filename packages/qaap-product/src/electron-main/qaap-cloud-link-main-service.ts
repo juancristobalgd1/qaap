@@ -35,6 +35,8 @@ export interface QaapCloudLinkEnvironment {
     readonly tokenFilePath: string;
     /** This computer's name as the user knows it, shown on the approval page and in the device list. */
     readonly hostName: () => string;
+    /** The operating system, to word an unreadable link (macOS keychain access). Defaults to `process.platform`. */
+    readonly platform?: NodeJS.Platform;
     readonly openExternal: (url: string) => Promise<void>;
     readonly fetch?: QaapCloudHandoffFetch;
     readonly now?: () => number;
@@ -81,7 +83,13 @@ export class QaapCloudLinkMainService implements QaapCloudLinkService {
         if (!enabled) {
             return { enabled, storageAvailable, cloudUrl };
         }
-        const stored = this.vault().read();
+        const state = this.vault().readState();
+        if (state.kind === 'unknown') {
+            // The file is there but cannot be decrypted now (keychain access not granted yet, or locked): a link may exist, so this is
+            // not "not linked". The cloud is not asked, and the file is kept for the next check.
+            return { enabled, storageAvailable, cloudUrl, unreadable: this.unreadableReason() };
+        }
+        const stored = state.kind === 'linked' ? state.stored : undefined;
         if (!stored || stored.cloudUrl !== cloudUrl) {
             return { enabled, storageAvailable, cloudUrl };
         }
@@ -121,6 +129,11 @@ export class QaapCloudLinkMainService implements QaapCloudLinkService {
         } catch {
             return { linked: false, unknown: true };
         }
+    }
+
+    /** Why the stored link cannot be read: macOS keychain access is the one the user can grant right now. */
+    protected unreadableReason(): NonNullable<QaapCloudLinkStatus['unreadable']> {
+        return (this.environment.platform ?? process.platform) === 'darwin' ? 'macos-keychain' : 'other';
     }
 
     async startLink(): Promise<QaapCloudLinkPending> {
@@ -213,8 +226,13 @@ export class QaapCloudLinkMainService implements QaapCloudLinkService {
     }
 
     async unlink(): Promise<QaapCloudLinkUnlinkResult> {
-        const stored = this.vault().read();
+        const state = this.vault().readState();
+        const stored = state.kind === 'linked' ? state.stored : undefined;
         this.vault().clear();
+        if (state.kind === 'unknown') {
+            // The token cannot be read, so it cannot be revoked from here: the cloud may still list this computer.
+            return { revokedRemotely: false };
+        }
         if (!stored) {
             return { revokedRemotely: true };
         }

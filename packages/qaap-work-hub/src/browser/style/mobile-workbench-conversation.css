@@ -4215,6 +4215,23 @@ body>.theia-mobile-transcript-files-menu {
   outline-offset: 2px;
 }
 
+/*
+ * Keyboard open on a phone: the visible height shrinks, so the welcome gives up space in a fixed order. The welcome
+ * mark goes first; the chips and the composer never do. On a very short viewport the quick-action strip steps aside
+ * too. Keyboard closed is unchanged: both rules need the keyboard class.
+ */
+@media (max-width: 767px) and (max-height: 480px) {
+  body.theia-mobile-mod-keyboard-open .theia-mobile-agent-transcript-empty-logo {
+    display: none;
+  }
+}
+
+@media (max-width: 767px) and (max-height: 440px) {
+  body.theia-mobile-mod-keyboard-open .theia-mobile-projects-sticky-composer>.theia-mobile-agent-transcript-empty-actions {
+    display: none;
+  }
+}
+
 .theia-mobile-agent-transcript-msg {
   display: flex;
   flex-direction: column;

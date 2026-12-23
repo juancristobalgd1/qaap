@@ -88,6 +88,12 @@ export interface QaapStreamingTurnSnapshot {
     readonly hasLiveTask?: boolean;
     /** When the oldest pending approval was asked. Set while the turn waits on one: only the approval-wait cap applies, counted from here. */
     readonly approvalSinceMs?: number;
+    /**
+     * Time this turn has already spent waiting for approvals (closed episodes, see
+     * `QaapTurnWaitLedger`). The absolute cap counts working time, so this is subtracted from the
+     * elapsed time. Absent means no wait is known, and the cap counts from the start.
+     */
+    readonly waitedMs?: number;
 }
 
 /** A turn the watchdog must pause, and why. */
@@ -121,11 +127,12 @@ export function findExpiredStreamingTurns(
         const elapsedMs = nowMs - turn.streamingSinceMs;
         const idleMs = nowMs - Math.max(turn.streamingSinceMs, turn.lastActivityMs ?? turn.streamingSinceMs);
         const base = { conversationId: turn.conversationId, elapsedMs, idleMs };
+        const workingMs = elapsedMs - Math.max(0, turn.waitedMs ?? 0);
         if (turn.approvalSinceMs !== undefined) {
             if (nowMs - turn.approvalSinceMs >= approvalWaitMinutes * 60 * 1000) {
                 expired.push({ ...base, cause: 'approval_wait', limitMinutes: approvalWaitMinutes });
             }
-        } else if (elapsedMs >= maxMs) {
+        } else if (workingMs >= maxMs) {
             expired.push({ ...base, cause: 'max_duration', limitMinutes: Math.max(MIN_QAAP_MAX_TURN_MINUTES, limits.maxTurnMinutes) });
         } else if (!turn.hasLiveTask && idleMs >= idleLimitMs) {
             expired.push({ ...base, cause: 'idle', limitMinutes: idleMinutes });
@@ -137,6 +144,10 @@ export function findExpiredStreamingTurns(
 /**
  * True when a `'streaming'` turn has already run past the absolute cap. Restart auto-resume checks
  * this so it never relaunches a turn the watchdog would pause on its next sweep.
+ *
+ * It counts wall-clock time from the turn start and does not subtract approval waits: the waited
+ * total lives only in memory (`QaapTurnWaitLedger`) and a restart loses it. So after a restart a
+ * turn that waited for an approval is measured as before, from its start. That is intentional.
  */
 export function hasStreamingTurnReachedCap(
     conv: Pick<QaapAgentConversation, 'status' | 'messages' | 'updatedAt'>,
@@ -166,6 +177,20 @@ export function resolveStreamingSinceMs(
     // Defensive fallback — a streaming conversation should always have a task-linked user message.
     const lastUser = [...conv.messages].reverse().find(message => message.role === 'user');
     return lastUser?.createdAt ?? conv.updatedAt;
+}
+
+/**
+ * Task id of the current turn, from the same user message {@link resolveStreamingSinceMs} reads.
+ * Identifies the turn for the approval-wait ledger. Undefined when the conversation is not streaming
+ * or its turn has no task yet.
+ */
+export function resolveStreamingTurnTaskId(
+    conv: Pick<QaapAgentConversation, 'status' | 'messages'>,
+): string | undefined {
+    if (conv.status !== 'streaming') {
+        return undefined;
+    }
+    return [...conv.messages].reverse().find(message => message.role === 'user' && message.taskId)?.taskId;
 }
 
 /**

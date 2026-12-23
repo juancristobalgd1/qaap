@@ -14,7 +14,7 @@ import {
 import type { MobileProjectsConversations } from '@theia/qaap-shared-core/lib/browser/mobile-projects-conversations';
 import { resolveTaskPullRequestConsentAction, type TaskPullRequestConsentMenuAction } from './qaap-task-pr-consent-banner';
 import { applyQaapCloudHandoffComposerReadOnly, syncQaapCloudHandoffBanner, type QaapRemoteStatusView } from './qaap-cloud-handoff-banner';
-import { isQaapTranscriptRemotePending, resolveQaapTranscriptRemoteStatus } from './mobile-projects-transcript-sticky-composer-ui-remote';
+import { isQaapTranscriptRemotePending, resolveQaapTranscriptRemoteStatus, returnTextToTranscriptComposer } from './mobile-projects-transcript-sticky-composer-ui-remote';
 import { isAgentsHubIdleConversationSummary } from '@theia/qaap-shared-core/lib/common/qaap-agents-hub-landing';
 import {
     isQaapCloudHandoffComposerReadOnly,
@@ -479,6 +479,59 @@ export function resolveTranscriptRemoteComposerExtracted(ctx: MobileProjectsTran
 }
 
 /**
+ * The remote state of the conversation a send or a queue belongs to. The newest lease decides, not the one `summary` was
+ * captured with: a composer built before the move to the computer was known would send to the cloud, which refuses it.
+ */
+export function resolveSubmitRemoteStateExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext,
+    summary: QaapAgentConversationSummaryDTO,): { readonly status?: QaapRemoteStatusView; readonly pending: boolean } {
+    if (isAgentsHubIdleConversationSummary(summary)) {
+        return { pending: false };
+    }
+    if (ctx.host.transcriptComposerSummary?.id === summary.id) {
+        return resolveTranscriptRemoteComposerExtracted(ctx);
+    }
+    const service = ctx.host.cloudHandoff;
+    return { status: resolveQaapTranscriptRemoteStatus(service, summary.handoff), pending: isQaapTranscriptRemotePending(service, summary.handoff) };
+}
+
+/** Puts the attachments and plugins of a queued follow-up back into the composer. True when it had any. */
+function restoreFollowUpContext(ctx: MobileProjectsTranscriptStickyComposerUiContext, entry: TranscriptFollowUpEntry): boolean {
+    const existingRequests = new Set(ctx.host.transcriptComposerContext.map(item => item.request));
+    const restored = (entry.variables ?? [])
+        .filter(request => !existingRequests.has(request))
+        .map(request => createComposerContextEntry(request));
+    ctx.host.transcriptComposerContext = [...restored, ...ctx.host.transcriptComposerContext];
+    for (const plugin of entry.plugins ?? []) {
+        attachComposerPlugin(ctx.host.transcriptComposerContext, plugin);
+    }
+    return restored.length > 0 || !!entry.plugins?.length;
+}
+
+/**
+ * The composer's own queue means nothing for a task on a linked computer: the cloud refuses its messages, and no delivered
+ * message ever matches its rows. It is emptied; a message the server never took returns to the composer with its attachments. True for
+ * such a task.
+ */
+export function releaseLocalQueueOfRemoteTaskExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, summary: QaapAgentConversationSummaryDTO): boolean {
+    const remote = resolveSubmitRemoteStateExtracted(ctx, summary);
+    if (!remote.status && !remote.pending) {
+        return false;
+    }
+    const unsent = ctx.host.transcriptFollowUpQueue.peek(summary.id).filter(entry => !entry.serverSynced);
+    ctx.host.transcriptFollowUpQueue.clear(summary.id);
+    if (unsent.length > 0) {
+        returnTextToTranscriptComposer(ctx, unsent.map(entry => entry.draft).join('\n\n'));
+        // Last one first: each entry goes in front of what is there, so they end up in the order they were written.
+        const restored = [...unsent].reverse().map(entry => restoreFollowUpContext(ctx, entry));
+        if (restored.includes(true)) {
+            // The queue is already empty, so painting the attachments does not come back here.
+            ctx.remountTranscriptStickyComposer();
+        }
+    }
+    return true;
+}
+
+/**
  * Syncs the handoff banner at the top of the transcript and the composer's read-only state with the conversation's
  * lease (and with a transfer this window runs).
  */
@@ -707,6 +760,10 @@ export function isTranscriptFollowUpReadyExtracted(ctx: MobileProjectsTranscript
 
 export async function flushTranscriptFollowUpQueueExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, project: MobileProjectEntry,
     summary: QaapAgentConversationSummaryDTO,): Promise<void> {
+    if (releaseLocalQueueOfRemoteTaskExtracted(ctx, summary)) {
+        ctx.syncTranscriptQueuedFollowUpBubbles(summary);
+        return;
+    }
     if (!ctx.isTranscriptFollowUpReady(summary)) {
         return;
     }
@@ -837,14 +894,7 @@ export function editQueuedFollowUpExtracted(ctx: MobileProjectsTranscriptStickyC
         return;
     }
     ctx.host.transcriptComposerDraft = entry.draft;
-    const existingRequests = new Set(ctx.host.transcriptComposerContext.map(item => item.request));
-    const restored = (entry.variables ?? [])
-        .filter(request => !existingRequests.has(request))
-        .map(request => createComposerContextEntry(request));
-    ctx.host.transcriptComposerContext = [...restored, ...ctx.host.transcriptComposerContext];
-    for (const plugin of entry.plugins ?? []) {
-        attachComposerPlugin(ctx.host.transcriptComposerContext, plugin);
-    }
+    restoreFollowUpContext(ctx, entry);
     ctx.host.transcriptFollowUpQueue.removeAt(summary.id, index);
     const serverPendingId = resolveServerPendingIdForEntry(ctx, summary.id, entry, fallbackPendingId);
     if (serverPendingId && ctx.host.transcriptMessagesUi?.cancelQueuedMessage) {

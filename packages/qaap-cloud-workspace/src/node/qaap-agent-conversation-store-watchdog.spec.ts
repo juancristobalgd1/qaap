@@ -302,4 +302,45 @@ describe('QaapAgentConversationStore turn watchdog', () => {
         expect(runner.cancelledIds).to.deep.equal([]);
         expect(store.get('idle-one')!.status).to.equal('idle');
     });
+
+    it('does not pause a turn right after a four-hour approval wait is answered, with no live task', () => {
+        delete process.env[QAAP_MAX_TURN_MINUTES_ENV];
+        const runner = new TestTaskRunner();
+        const store = new TestConversationStore();
+        store.configureForTest(runner);
+        const start = Date.now();
+        store.seed(streamingConversation('waited', start));
+        const pending: { requestId: string }[] = [];
+        runner.pendingQaiqControlRequests.set('waited-task', pending);
+        enqueueApproval(pending, { requestId: 'ask' }, start + 10 * MINUTE);
+        for (let minute = 11; minute <= 249; minute++) {
+            expect(store.sweep(start + minute * MINUTE)).to.be.false;
+        }
+        pending.splice(0); // the user answers at 250 minutes
+        expect(store.sweep(start + 251 * MINUTE)).to.be.false;
+        expect(runner.cancelledIds).to.deep.equal([]);
+        expect(store.get('waited')!.status).to.equal('streaming');
+    });
+
+    it('caps only the working time after an approval wait: 180 minutes of work, not 180 since the start', () => {
+        delete process.env[QAAP_MAX_TURN_MINUTES_ENV];
+        const runner = new TestTaskRunner();
+        const store = new TestConversationStore();
+        store.configureForTest(runner);
+        const start = Date.now();
+        store.seed(streamingConversation('worked', start));
+        store.trackTask('worked-task', 'worked');
+        const pending: { requestId: string }[] = [];
+        runner.pendingQaiqControlRequests.set('worked-task', pending);
+        enqueueApproval(pending, { requestId: 'ask' }, start + 10 * MINUTE);
+        for (let minute = 11; minute <= 249; minute++) {
+            expect(store.sweep(start + minute * MINUTE)).to.be.false;
+        }
+        pending.splice(0); // answered at 250 minutes; the wait counted 239 minutes
+        for (let minute = 251; minute <= 418; minute++) {
+            expect(store.sweep(start + minute * MINUTE)).to.be.false;
+        }
+        expect(store.sweep(start + 419 * MINUTE)).to.be.true;
+        expect(runner.cancelledIds).to.deep.equal(['worked-task']);
+    });
 });

@@ -29,8 +29,12 @@ const QAAP_REMOTE_LIVE_MESSAGE_ID_MAX = 200;
  */
 export const QAAP_REMOTE_LIVE_MESSAGE_FIELDS = [
     'id', 'role', 'content', 'createdAt', 'clientMessageId', 'traceEvents', 'segments', 'turnVerdict', 'runUserMessageId',
-    'runFinishedAt', 'error', 'turnAgentId', 'turnAgentModel', 'executionLocation',
+    'runFinishedAt', 'error', 'turnAgentId', 'turnAgentModel', 'executionLocation', 'batchedFromMessageIds', 'batchedFromClientMessageIds',
 ] as const;
+
+/** The queued messages one turn answered together: only ids, at most this many. An older computer does not send them. */
+const QAAP_REMOTE_LIVE_BATCHED_FIELDS = ['batchedFromMessageIds', 'batchedFromClientMessageIds'] as const;
+const QAAP_REMOTE_LIVE_BATCHED_MAX = 100;
 
 /** What one accepted live push does to the task's messages. */
 export interface QaapRemoteLiveMerge {
@@ -63,6 +67,17 @@ export function toQaapRemoteLiveStoredMessage(message: QaapHandoffMessageDocumen
     for (const field of QAAP_REMOTE_LIVE_MESSAGE_FIELDS) {
         if (source[field] !== undefined) {
             copy[field] = source[field];
+        }
+    }
+    for (const field of QAAP_REMOTE_LIVE_BATCHED_FIELDS) {
+        const value = copy[field];
+        const ids = Array.isArray(value)
+            ? value.filter(id => typeof id === 'string' && id.length > 0 && id.length <= QAAP_REMOTE_LIVE_MESSAGE_ID_MAX).slice(0, QAAP_REMOTE_LIVE_BATCHED_MAX)
+            : [];
+        if (ids.length > 0) {
+            copy[field] = ids;
+        } else {
+            delete copy[field];
         }
     }
     const stored = { ...copy, executionLocation: copy.executionLocation ?? 'local' } as unknown as QaapAgentMessage;

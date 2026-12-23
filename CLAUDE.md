@@ -23,6 +23,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 3. `npm run build:browser` — only if UI changes need testing in browser
 4. Tras cambios de UI/producto: reiniciar preview y devolver URL al usuario — ver `.cursor/rules/post-task-build-preview.mdc`.
 
+**Scope:** compile and test only the packages you changed (`npx tsc -b packages/<name>`, then `npm test` inside the package). Leave `npm run compile`, full suites and bundles to CI: the cloud workspace has 4 GB and no Playwright installed.
+
+**Branches:** start each task on a new branch from `origin/master`, never on `master`, and never commit `.qaap/`.
+
 **Critical — surface persists across reload:** F5 in the same tab keeps the active surface (IDE or Work Hub) via `sessionStorage` only; a fresh tab defaults to Work Hub; never `localStorage`, URL or layout restore. Canonical rule: `.cursor/rules/work-hub-reload-default.mdc`.
 
 **Critical — a project is NEVER listed twice in the Work Hub sessions sidebar.** One repository = one card, whatever paths its conversations ran in: the desktop clone (`~/.qaap/workspaces/users/<login>/<owner>/<repo>`), the per-user/legacy prod clone, a trailing slash or casing, and **task worktrees** (`parallelBaseCwd` set) all belong to the source project's card; a worktree never gets a `<project>_<n>` card while its source has one. Cards are matched by canonical identity (`qaapProjectCloneIdentities` / `parseQaapWorkspaceRepoRoot`), never by id or literal URI. Code: `mergeConversationCwdProjects` and `mergeSessionsSidebarProjectsExtracted` in `packages/qaap-work-hub/src/browser/mobile-projects-sessions-sidebar-*`; specs in `mobile-projects-sessions-sidebar-conversation-projects.spec.ts` guard it — never weaken them to make a change pass.

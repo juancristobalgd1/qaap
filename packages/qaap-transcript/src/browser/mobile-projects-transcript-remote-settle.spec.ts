@@ -61,16 +61,26 @@ class CloudCopy {
         await this.emit({ type: 'updated', conversation: conversationToSummary(this.conv) } as unknown as ConversationServerEvent);
     }
 
+    /** Holds the next answers back: they were written before what follows. */
+    hold: Promise<void> | undefined;
+
     readonly fetch = async (_url: string, init?: { readonly headers?: Record<string, string> }): Promise<Response> => {
+        const answer = this.answer(init);
+        await this.hold;
+        return answer;
+    };
+
+    protected answer(init?: { readonly headers?: Record<string, string> }): Response {
         const last = this.conv.messages.at(-1);
+        const body = JSON.stringify(this.conv);
         const etag = [this.conv.updatedAt, this.conv.status, this.conv.messages.length, last?.id, last?.content.length, last?.traceEvents?.length,
-            last?.runFinishedAt].join(':');
+            last?.runFinishedAt, this.conv.pendingUserMessages?.length].join(':');
         const fresh = init?.headers?.['If-None-Match'] === etag;
         return {
             ok: !fresh, status: fresh ? 304 : 200, headers: { get: (name: string) => name === 'ETag' ? etag : undefined },
-            json: async () => JSON.parse(JSON.stringify(this.conv)),
+            json: async () => JSON.parse(body),
         } as unknown as Response;
-    };
+    }
 }
 
 describe('transcript of a task on a linked computer, when its turn ends', () => {
@@ -83,6 +93,7 @@ describe('transcript of a task on a linked computer, when its turn ends', () => 
     let host: MobileProjectsTranscriptLiveHost;
     let ui: MobileProjectsTranscriptLiveUi;
     let painted: string[];
+    let paintedQueue: string[];
 
     const settleAsync = (ms = 60): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -93,6 +104,7 @@ describe('transcript of a task on a linked computer, when its turn ends', () => 
         cloud = new CloudCopy(event => dispatchServerPayloadExtracted(conversations as never, event));
         globalThis.fetch = cloud.fetch as unknown as typeof globalThis.fetch;
         painted = [];
+        paintedQueue = [];
         const chatHost = document.createElement('div');
         document.body.append(chatHost);
         const noop = (): void => undefined;
@@ -108,7 +120,10 @@ describe('transcript of a task on a linked computer, when its turn ends', () => 
             projectsService: { getProjectCwd: () => '/repo' },
             conversations,
             transcriptMessagesUi: {
-                renderTranscriptMessages: (_host: HTMLElement, conv: QaapAgentConversationDTO) => { painted.push(conv.status); },
+                renderTranscriptMessages: (_host: HTMLElement, conv: QaapAgentConversationDTO) => {
+                    painted.push(conv.status);
+                    paintedQueue = (conv.pendingUserMessages ?? []).map(item => item.content);
+                },
                 resolveTranscriptMessageHost: () => chatHost,
                 settleVisuallySettledAgentTranscript: noop,
             },
@@ -131,6 +146,7 @@ describe('transcript of a task on a linked computer, when its turn ends', () => 
         host.transcriptOpenSummary = first;
         host.transcriptComposerSummary = first;
         ui = new MobileProjectsTranscriptLiveUi(host);
+        conversations.onDidReceivePendingQueue(event => ui.handleTranscriptPendingQueueEvent(event as never));
         conversations.onDidReceiveMessage(event => ui.handleTranscriptSseMessage(event as never));
 
         await cloud.push(true, { id: 'user-1', role: 'user', content: 'count', createdAt: T0 + 5_000 });
@@ -196,5 +212,44 @@ describe('transcript of a task on a linked computer, when its turn ends', () => 
         await settleAsync(400);
         await polls(3);
         expectSettled();
+    });
+
+    describe('the row of a message queued on the computer', () => {
+        const KIWI = { id: 'q1', content: 'KIWI', createdAt: T0 + 6_000, clientMessageId: 'remote-1' };
+
+        /** The mirror of the computer brings the queue; the phone reads it with its next GET. */
+        async function queueKiwi(): Promise<void> {
+            cloud.conv = { ...cloud.conv, pendingUserMessages: [KIWI], handoff: { ...cloud.conv.handoff!, live: { ...cloud.conv.handoff!.live!, queuedCount: 2 } } };
+            await cloud.mirror(T0 + 20_000);
+            await polls(1);
+            expect(paintedQueue).to.deep.equal(['KIWI']);
+        }
+
+        const drop = (): void => { cloud.conv = { ...cloud.conv, pendingUserMessages: undefined }; };
+
+        it('goes when a computer that sends only the count has run it, although no event names it', async () => {
+            await queueKiwi();
+            drop();
+            await cloud.push(true, { id: 'user-2', role: 'user', content: 'KIWI\n\n---\n\nMANGO', createdAt: T0 + 22_000, clientMessageId: 'remote-2' });
+            await settleAsync(400);
+            expect(paintedQueue).to.deep.equal([]);
+        });
+
+        it('does not come back with an answer the cloud wrote before the message ran', async () => {
+            await queueKiwi();
+            let release: () => void = () => undefined;
+            cloud.hold = new Promise(resolve => { release = resolve; });
+            const stale = ui.refreshOpenTranscriptConversation({ forcePoll: true });
+            await settleAsync();
+            drop();
+            await cloud.push(false, answer('done', T0 + 29_000));
+            cloud.hold = undefined;
+            release();
+            await stale;
+            expect(paintedQueue).to.deep.equal([]);
+            await settleAsync(400);
+            expect(paintedQueue).to.deep.equal([]);
+            expect(host.transcriptLastConv?.pendingUserMessages).to.equal(undefined);
+        });
     });
 });

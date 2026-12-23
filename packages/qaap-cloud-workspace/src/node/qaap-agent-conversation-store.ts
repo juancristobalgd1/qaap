@@ -70,6 +70,7 @@ import { type QaapPreviewVisualValidationResult } from '@theia/qaap-shared-core/
 import { type ComposerGitActionDisplayMetadata, } from '@theia/qaap-shared-core/lib/common/qaap-composer-git-action-display';
 import { oldestApprovalSince } from './qaap-agent-approval-wait';
 import type { QaapExpiredStreamingTurn, QaapTurnWatchdogLimits } from '../common/qaap-agent-turn-watchdog';
+import { QaapTurnWaitLedger } from '../common/qaap-turn-wait-ledger';
 import {
     visualEvidenceDirectory as visualEvidenceDirectoryHelper,
     countVisualRepairAttempts as countVisualRepairAttemptsHelper,
@@ -313,6 +314,8 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
     public turnWatchdogTimer: ReturnType<typeof setInterval> | undefined;
     /** @internal Used by the extracted qaap-agent-conversation-store-* modules. */
     public readonly turnWatchdogPausedTaskIds = new Set<string>();
+    /** Approval-wait totals per running turn, kept in memory: a restart starts them again. */
+    public readonly turnWaitLedger = new QaapTurnWaitLedger();
     /** @internal Used by the extracted qaap-agent-conversation-store-* modules. */
     public readonly streamMetrics = new QaapConversationStreamMetricsCollector('server');
     /** Uncompressed wire payloads keyed by `conversationId:messageId` for compression savings. */
@@ -800,7 +803,7 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
         }
         const stored: QaapAgentConversation = { ...next, status: previous.status };
         this.conversations.set(conversationId, stored);
-        this.fireRemoteLiveQueueChange(previous, stored);
+        this.fireRemoteLiveDrained(previous, stored);
         for (const message of changedMessages) {
             this.fire({ type: 'message', conversationId, cwd: stored.cwd, message });
         }
@@ -810,12 +813,19 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
             messageCount: summary.messageCount, lastMessagePreview: summary.lastMessagePreview, lastMessageRole: summary.lastMessageRole,
             ...(summary.lastTurnCancelled ? { lastTurnCancelled: true } : {}),
         });
+        // After the state that counts them: a client drops the rows of a queue its newest state calls empty.
+        const known = new Set((previous.pendingUserMessages ?? []).map(message => message.id));
+        for (const message of stored.pendingUserMessages ?? []) {
+            if (!known.has(message.id)) {
+                this.fire({ type: 'pending-queued', conversationId, cwd: stored.cwd, message });
+            }
+        }
         this.schedulePersist();
         return stored;
     }
 
-    /** The queue events of a live view: the rows the open transcript paints for messages that wait on the computer. */
-    protected fireRemoteLiveQueueChange(previous: QaapAgentConversation, next: QaapAgentConversation): void {
+    /** Tells the open transcript which messages no longer wait on the computer. */
+    protected fireRemoteLiveDrained(previous: QaapAgentConversation, next: QaapAgentConversation): void {
         const before = previous.pendingUserMessages ?? [];
         const after = next.pendingUserMessages ?? [];
         const drained = before.filter(message => !after.some(item => item.id === message.id));
@@ -825,11 +835,6 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
                 type: 'pending-drained', conversationId: next.id, cwd: next.cwd, drainedCount: drained.length,
                 drainedMessageIds: drained.map(message => message.id), ...(drainedClientMessageIds.length > 0 ? { drainedClientMessageIds } : {}),
             });
-        }
-        for (const message of after) {
-            if (!before.some(item => item.id === message.id)) {
-                this.fire({ type: 'pending-queued', conversationId: next.id, cwd: next.cwd, message });
-            }
         }
     }
 

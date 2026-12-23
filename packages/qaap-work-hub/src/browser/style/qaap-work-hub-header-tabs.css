@@ -465,3 +465,38 @@ body.qaap-electron-macos-inset-titlebar .theia-mobile-work-hub-sessions-sidebar-
 .qaap-empty-welcome-project[hidden] {
   display: none;
 }
+
+/*
+ * Keyboard open on a phone: the visible height is short, so the welcome chips stay on one line and scroll sideways.
+ * A second row would sit under the composer's quick-action strip. Keyboard closed keeps the wrapping row.
+ */
+@media (max-width: 767px) {
+  /* The wrapper is centred by its parent, so it must take the welcome's width or the one-line row widens it. */
+  body.theia-mobile-mod-keyboard-open .qaap-empty-welcome-extras {
+    width: 100%;
+    min-width: 0;
+  }
+
+  body.theia-mobile-mod-keyboard-open .qaap-empty-welcome-workspace-controls {
+    min-width: 0;
+    flex-wrap: nowrap;
+    justify-content: center;
+    justify-content: safe center;
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    touch-action: pan-x;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  body.theia-mobile-mod-keyboard-open .qaap-empty-welcome-workspace-controls::-webkit-scrollbar {
+    display: none;
+  }
+
+  body.theia-mobile-mod-keyboard-open .qaap-empty-welcome-workspace-controls>.qaap-empty-welcome-project {
+    flex: 0 0 auto;
+  }
+}

@@ -32,6 +32,7 @@ import type { QaapAgentStreamAccumulator } from '@theia/qaap-shared-core/lib/com
 import type { QaapCliAgUiStreamEmitter } from '@theia/qaap-shared-core/lib/common/qaap-cli-ag-ui-stream';
 import type { QaapWorkflowNodeOutcome } from '../common/qaap-workflow-ir';
 import type { QaapExpiredStreamingTurn, QaapTurnWatchdogLimits } from '../common/qaap-agent-turn-watchdog';
+import type { QaapTurnWaitLedger } from '../common/qaap-turn-wait-ledger';
 import type { QaapPersistedWorkflowRun, QaapWorkflowRunStore } from './qaap-workflow-run-store';
 import type { QaapAgentTask, QaapAgentTaskEvent, QaapCreateAgentTaskRequest } from '../common/qaap-agent-task';
 import type { QaapAgentTaskRunner } from './qaap-agent-task-runner';
@@ -98,6 +99,8 @@ export interface QaapAgentConversationStoreContext {
     turnWatchdogTimer: ReturnType<typeof setInterval> | undefined;
     /** Tasks the turn watchdog is stopping as `interrupted`; their settle keeps the watchdog's reason. */
     readonly turnWatchdogPausedTaskIds: Set<string>;
+    /** Memory-only approval-wait totals per running turn; the watchdog counts working time with them. */
+    readonly turnWaitLedger: QaapTurnWaitLedger;
     persistFailureLoggedAtMs: number;
     /** Duration of the last completed store write; drives the adaptive streaming persist debounce. */
     lastPersistDurationMs: number | undefined;

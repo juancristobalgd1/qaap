@@ -24,6 +24,7 @@ import {
 import { getQaapDefaultAgentId } from '@theia/qaap-shared-core/lib/common/qaap-default-agent-id';
 import {
     collectDeliveredUserMessageIds,
+    keepComputerQueueOnly,
     mergePendingUserMessagesWithLocalQueue,
     resolveQueuedFollowUpBaseConversation,
 } from '@theia/qaap-shared-core/lib/common/qaap-pending-user-messages-merge';
@@ -74,7 +75,7 @@ import { applyTranscriptComposerPrefsExtracted, applyTranscriptComposerPrefsFrom
 import { remountTranscriptStickyComposerExtracted, submitTranscriptComposerDraftExtracted } from './mobile-projects-transcript-sticky-composer-ui-live-status';
 import { clearComposerPreviewHealthTimerExtracted, enqueueTranscriptFollowUpExtracted, fetchWorkspaceChangedFilesExtracted, hasComposerAgentActivityExtracted, hasComposerCommittableChangesFromGitExtracted, hasComposerFileActivityExtracted, onTranscriptComposerAttachExtracted, openComposerPreviewExtracted, resolveChangedFilesStatsExtracted, resolveComposerActivityFilesForStackExtracted, resolveComposerPreviewRuntimeExtracted, resolveComposerUploadTargetDirExtracted, resolveComposerWorkspaceRootExtracted, resolveTranscriptContextUsageTargetExtracted, resolveTranscriptTheiaChatModelExtracted, resumeComposerPreviewProbeWhenVisibleExtracted, runComposerPreviewHealthCheckExtracted, scheduleComposerPreviewHealthCheckExtracted,scheduleIdleComposerFocusRetentionExtracted, shouldRefetchComposerGitSnapshotExtracted, syncComposerPreviewAvailabilityExtracted, syncTranscriptComposerQuickActionsVisibilityExtracted } from './mobile-projects-transcript-sticky-composer-ui-render';
 import { buildGitActionMetadataExtracted, buildTranscriptComposerActivityOptionsExtracted, refreshComposerPushCreatePrStateIfNeededExtracted, keepAllComposerChangedFilesExtracted, launchComposerDevPreviewExtracted, refreshComposerActivityGitFilesIfNeededExtracted, runComposerCommitActionExtracted, runComposerGitFileActionExtracted, syncComposerGitSnapshotExtracted, undoAllComposerChangedFilesExtracted } from './mobile-projects-transcript-sticky-composer-ui-streaming';
-import { type ComposerGitActionRecordOptions, bindTranscriptTaskPrConsentLiveExtracted, syncTranscriptCloudHandoffExtracted } from './mobile-projects-transcript-sticky-composer-ui-timeline';
+import { type ComposerGitActionRecordOptions, bindTranscriptTaskPrConsentLiveExtracted, releaseLocalQueueOfRemoteTaskExtracted, syncTranscriptCloudHandoffExtracted } from './mobile-projects-transcript-sticky-composer-ui-timeline';
 import { appendRunningGitActionToTranscriptExtracted, applyGitActionTranscriptConversationExtracted, buildComposerActivityFingerprintExtracted, dispatchQueuedFollowUpInParallelExtracted, flushTranscriptFollowUpQueueExtracted, interruptQueuedFollowUpExtracted, isTranscriptFollowUpReadyExtracted, markPendingGitActionFailedExtracted, recordComposerGitActionInTranscriptExtracted, refreshComposerActivityStackExtracted, refreshTranscriptComposerActivityIfNeededExtracted, handleTranscriptQueuedMessageActionExtracted, sendQueuedFollowUpNowExtracted, syncComposerActivityFingerprintExtracted } from './mobile-projects-transcript-sticky-composer-ui-timeline';
 import { mountTranscriptStickyComposerAsyncExtracted } from './mobile-projects-transcript-sticky-composer-ui-tool-pills';
 import type { StickyComposerChangedFileView, TranscriptTurnResultState } from '@theia/qaap-transcript/lib/browser/qaap-transcript-host-contracts';
@@ -586,6 +587,7 @@ export class MobileProjectsTranscriptStickyComposerUi {
      */
     /** @internal Used by the extracted mobile-projects-transcript-sticky-composer-ui-* modules. */
     public syncTranscriptQueuedFollowUpBubbles(summary: QaapAgentConversationSummaryDTO): void {
+        releaseLocalQueueOfRemoteTaskExtracted(this, summary);
         const chatHost = this.host.resolveActiveTranscriptChatHost() ?? this.host.transcriptChatHost;
         // Legacy DOM cleanup (old in-scroller queued bubbles).
         syncTranscriptQueuedBubbles(chatHost, this.host.transcriptFollowUpQueue.peek(summary.id));
@@ -600,7 +602,7 @@ export class MobileProjectsTranscriptStickyComposerUi {
         const deliveredIds = collectDeliveredUserMessageIds(base.messages);
         this.host.transcriptFollowUpQueue.pruneByIds(summary.id, deliveredIds);
         const pendingUserMessages = mergePendingUserMessagesWithLocalQueue(
-            base.pendingUserMessages,
+            keepComputerQueueOnly(base).pendingUserMessages,
             this.host.transcriptFollowUpQueue.peek(summary.id),
             base.messages,
         );
