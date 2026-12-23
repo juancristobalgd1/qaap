@@ -10,6 +10,7 @@ import {
     activeQaapLimitResume, isQaapContinueAfterLimitOn, QAAP_CONTINUE_AFTER_LIMIT_PREF, QAAP_LIMIT_RESUME_AUTO_MAX_MS, resolveQaapLimitResumeAt,
 } from '@theia/qaap-shared-core/lib/common/qaap-limit-resume';
 import { isGoalLoopStateActive } from '../common/qaap-agent-goal-loop';
+import { isQaapPlanCommand } from '@theia/qaap-shared-core/lib/common/qaap-plan-command';
 import type { QaapAgentConversation } from '../common/qaap-agent-conversation';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { conversationHeads } from './qaap-tracked-conversation-map';
@@ -131,7 +132,8 @@ export class QaapAgentLimitResumeService implements BackendApplicationContributi
         this.store.setLimitResume(conversationId, { ...resume, firedAt: now });
         const failed = conv.messages.find(message => message.id === resume.messageId)!;
         try {
-            if (conv.messages.at(-1)?.segments?.some(segment => segment.type === 'tool')) {
+            // A plan is asked for again: "continue" would be a normal message, which leaves Plan mode and may change files.
+            if (!isQaapPlanCommand(failed.content) && conv.messages.at(-1)?.segments?.some(segment => segment.type === 'tool')) {
                 this.store.postUserMessage(conversationId, CONTINUE_PROMPT, failed.turnAgentId, failed.turnAgentModel, undefined, undefined, undefined, undefined, undefined,
                     { ignoreMentionRouting: true });
             } else {

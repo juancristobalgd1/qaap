@@ -67,6 +67,15 @@ describe('QaapAgentLimitResumeService', () => {
         expect(h.runs).to.deep.equal(['claude: Continue where you left off']);
     });
 
+    it('asks for a plan again, so it never leaves Plan mode', async () => {
+        const h = create();
+        const [user, agent] = h.conv().messages;
+        h.set({ messages: [{ ...user, content: '/plan the login page' }, { ...agent, segments: [{ type: 'tool', id: 't', name: 'Read' }] as never }] });
+        h.fail();
+        await h.service.tick(NOW + 4 * HOUR);
+        expect(h.runs).to.deep.equal(['retry c1']);
+    });
+
     it('stops waiting when the person went on with something else', async () => {
         const h = create();
         h.fail();
