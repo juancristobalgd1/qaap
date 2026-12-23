@@ -39,6 +39,8 @@ export const qaapHandoffActivatePath = (conversationId: string): string => `${QA
  * desktop's long poll, which is also its presence → {@link QaapHandoffDeviceRequestsResponse}.
  */
 export const QAAP_HANDOFF_DEVICE_REQUESTS_PATH = `${QAAP_HANDOFF_API_PATH}/device-requests`;
+/** `POST` JSON feedback from a linked desktop (link token): stored under the link's login, see `qaap-feedback-protocol.ts`. */
+export const QAAP_HANDOFF_FEEDBACK_PATH = `${QAAP_HANDOFF_API_PATH}/feedback`;
 /** Longest long poll the cloud honours. */
 export const QAAP_HANDOFF_DEVICE_POLL_MAX_WAIT_SECONDS = 25;
 /** The desktop has this long to pull and acknowledge a request before the cloud restores the conversation. */
@@ -74,6 +76,8 @@ export const QAAP_HANDOFF_TRANSFER_ROUTES: ReadonlyArray<{ readonly method: stri
     // Remote control: the computer's live view and its answers. `remote-command` and `remote-authorize` are never here.
     { method: 'POST', path: new RegExp(`^${QAAP_HANDOFF_CONVERSATIONS_PATH}/${ID_SEGMENT}/device-live$`) },
     { method: 'POST', path: new RegExp(`^${QAAP_HANDOFF_DEVICE_RESULTS_PATH}$`) },
+    // Feedback from the desktop app: the cloud stores it under the link's login (never a tenant).
+    { method: 'POST', path: new RegExp(`^${QAAP_HANDOFF_FEEDBACK_PATH}$`) },
 ];
 
 /** True for a method + path (query ignored) that is one of {@link QAAP_HANDOFF_TRANSFER_ROUTES}. */
@@ -82,6 +86,11 @@ export function isQaapHandoffTransferRoute(method: string | undefined, url: stri
     // Lower-cased: Express matches routes case-insensitively, so every check must too.
     const pathname = (url ?? '').split('?', 1)[0].toLowerCase();
     return QAAP_HANDOFF_TRANSFER_ROUTES.some(route => route.method === verb && route.path.test(pathname));
+}
+
+/** True for the feedback path (query ignored): it carries its own JSON body limit, not the link side's 4 kB. */
+export function isQaapHandoffFeedbackPath(url: string | undefined): boolean {
+    return (url ?? '').split('?', 1)[0].toLowerCase() === QAAP_HANDOFF_FEEDBACK_PATH;
 }
 
 /** True for any path under {@link QAAP_HANDOFF_CONVERSATIONS_PATH} (served by the conversation side, not the link side). */

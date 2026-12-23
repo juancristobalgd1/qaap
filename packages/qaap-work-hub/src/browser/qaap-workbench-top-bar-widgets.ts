@@ -18,7 +18,8 @@ import type { QaapAppearanceModeService } from '@theia/qaap-shared-core/lib/brow
 import { QaapMiniBrowserOpenHandler } from '@theia/qaap-adapters/lib/browser/qaap-mini-browser-open-handler';
 import type { TerminalService } from '@theia/terminal/lib/browser/base/terminal-service';
 import { WorkspaceService } from '@theia/workspace/lib/browser';
-import { renderQaapAccountAvatarVisual } from './qaap-account-avatar-visual';
+import { renderQaapAccountAvatarVisual, resolveQaapAccountMenuProfile } from './qaap-account-avatar-visual';
+import { openQaapFeedbackDialog } from './qaap-feedback-dialog';
 import { buildQaapAccountMenuEntries, createQaapViewModeSwitch, dismissQaapAccountMenu, QAAP_MOBILE_OPEN_DESKTOP_IDE_COMMAND, toggleQaapAccountMenu, type QaapAccountMenuEntry } from './qaap-workbench-account-menu';
 import type { QaapSegmentedFieldController } from '@theia/qaap-shared-core/lib/browser/qaap-mobile-form-ui';
 import { QaapMobileProjectsDashboardCommands } from '@theia/qaap-shared-core/lib/browser/mobile-projects-dashboard-commands';
@@ -513,7 +514,11 @@ export class QaapWorkbenchRightControlsWidget extends Widget {
         // picker (the ▷ dropdown in the tab-bar row), not in the account menu. Keep the
         // avatar menu as the standard account menu; IDE/Agents switching lives in the
         // Work Hub sidebar header and the centered IDE top bar.
-        return buildQaapAccountMenuEntries(signedIn, { appearance: this.appearanceModeService });
+        return buildQaapAccountMenuEntries(signedIn, {
+            appearance: this.appearanceModeService,
+            profile: resolveQaapAccountMenuProfile(),
+            openFeedback: () => openQaapFeedbackDialog(this.commands),
+        });
     }
 
     protected async activatePreviewFromAvatar(): Promise<void> {

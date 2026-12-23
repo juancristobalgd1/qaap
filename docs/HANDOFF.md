@@ -32,6 +32,8 @@
 
 **Rama `feat/storage-only-limit`:** los planes ya no limitan el número de proyectos (`maxActiveRepos: -1`), solo el espacio (10 GB Starter, 30 GB Pro). Cada clon nuevo se compara con una medida de como mucho 1 min; con el espacio lleno, el diálogo habla de GB y no de repositorios (`limitReason` en el job). Ajustes → Billing muestra «3.2 of 10 GB used» (`storageUsedBytes` en `/billing/details`).
 
+**Rama `feat/account-menu-feedback`:** el menú de la cuenta empieza con avatar y nombre, y «Feedback» sustituye a «Usage» (que ya está al pie de la barra lateral). Los mensajes se guardan solo en el control plane (`/qaap/api/feedback`, `QaapFeedbackStore`, 10 por hora y usuario); quien esté en `QAAP_OPERATOR_LOGINS` ve la pestaña «Received» en el mismo diálogo y recibe un push. El autor sale siempre de la sesión. El escritorio reenvía por el enlace con la nube (`/qaap/api/handoff/feedback`); sin enlace pide conectar la cuenta. Falta probar el envío real desde el escritorio enlazado (necesita esta versión en producción).
+
 **Sin causa conocida:** una tarjeta «551 Files Changed» con ficheros internos de git en una conversación en la nube; ya no queda ninguna copia de git en esos worktrees. Si vuelve a salir, mirar los nombres antes de limpiar.
 
 **Pendiente:** móvil Android real, cerrar la tapa del Mac, dos PC a la vez. El `/changes` de 13 s visto una vez en producción no se ha reproducido.

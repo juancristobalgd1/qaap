@@ -11,6 +11,7 @@ import {
     type QaapAuthUser,
 } from '@theia/qaap-adapters/lib/browser/qaap-auth-session';
 import { readQaapDesktopGithubCredential } from '@theia/qaap-adapters/lib/browser/qaap-github-auth-client';
+import type { QaapAccountMenuProfileOptions } from './qaap-workbench-account-menu';
 
 /**
  * The account to show: the Qaap GitHub session, or on the desktop app (local mode, no Qaap session) the GitHub account
@@ -23,6 +24,23 @@ function resolveDisplayedAccountUser(): QaapAuthUser | undefined {
     }
     const credentialUser = readQaapDesktopGithubCredential()?.user;
     return credentialUser?.login ? { ...credentialUser, provider: 'github' } as QaapAuthUser : undefined;
+}
+
+/**
+ * The first row of the account menu: the displayed account (Qaap session, or the desktop GitHub credential), or
+ * `undefined` when nobody is signed in.
+ */
+export function resolveQaapAccountMenuProfile(): QaapAccountMenuProfileOptions | undefined {
+    const user = resolveDisplayedAccountUser();
+    const name = (user?.name || user?.login || '').trim();
+    if (!user || !name) {
+        return undefined;
+    }
+    return {
+        name,
+        login: user.login,
+        renderAvatar: (host: HTMLElement): void => renderQaapAccountAvatarVisual(host),
+    };
 }
 
 export interface QaapAccountAvatarVisualOptions {

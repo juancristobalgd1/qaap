@@ -172,6 +172,9 @@ import { QaapDefaultBranchSyncPreferenceStore } from './qaap-default-branch-sync
 import { QaapDefaultBranchSyncService } from './qaap-default-branch-sync-service';
 import { QaapGitPreferencesEndpoint } from './qaap-git-preferences-endpoint';
 import { QaapGitPreferencesStore } from './qaap-git-preferences-store';
+import { QaapFeedbackEndpoint } from './qaap-feedback-endpoint';
+import { QaapFeedbackService } from './qaap-feedback-service';
+import { QaapFeedbackStore } from './qaap-feedback-store';
 import { QaapWorkHubRoutineEndpoint } from './qaap-work-hub-routine-endpoint';
 import { QaapAgentAutomationsEndpoint } from './qaap-agent-automations-endpoint';
 import { QaapWorkHubRoutineRunner } from './qaap-work-hub-routine-runner';
@@ -691,6 +694,10 @@ export default new ContainerModule((bind, _unbind, isBound, rebind, _unbindAsync
     bind(QaapGitPreferencesStore).toSelf().inSingletonScope();
     bind(QaapGitPreferencesEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapGitPreferencesEndpoint);
+    bind(QaapFeedbackStore).toSelf().inSingletonScope();
+    bind(QaapFeedbackService).toSelf().inSingletonScope();
+    bind(QaapFeedbackEndpoint).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapFeedbackEndpoint);
     bind(QaapWorkHubRoutineEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapWorkHubRoutineEndpoint);
     bind(QaapAgentAutomationsEndpoint).toSelf().inSingletonScope();

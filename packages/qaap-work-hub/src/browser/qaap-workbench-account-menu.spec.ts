@@ -98,22 +98,22 @@ describe('buildQaapAccountMenuEntries', () => {
             expect(settings).to.equal(undefined);
         });
 
-        it('offers the Work Hub Settings sheet (with Usage) on the Work Hub menu when openSettings is provided', async () => {
+        it('offers the Work Hub Settings sheet and Feedback (no Usage) on the Work Hub menu', async () => {
             let opened = 0;
             const hub = buildQaapAccountMenuEntries(true, {
                 workHub: true,
                 openBilling: () => undefined,
                 openSettings: () => { opened++; },
-                openUsage: () => { opened += 10; },
+                openFeedback: () => { opened += 10; },
             });
             expect(hub.filter(e => e.kind === 'action').map(e => e.label)).to.deep.equal([
                 'Command Palette…',
                 'Billing',
-                'Usage',
+                'Feedback',
                 'Settings',
                 'Sign Out',
             ]);
-            await hub.find(e => e.kind === 'action' && e.label === 'Usage')?.run?.();
+            await hub.find(e => e.kind === 'action' && e.label === 'Feedback')?.run?.();
             expect(opened).to.equal(10);
             opened = 0;
             const settings = hub.find(e => e.kind === 'action' && e.label === 'Settings');
@@ -400,5 +400,122 @@ describe('account menu controls', () => {
         buttons[1].click();
         expect(field.getValue()).to.equal('agent');
         expect(selected).to.equal('agent');
+    });
+});
+
+describe('account menu profile row and Feedback entry', () => {
+
+    const profile = {
+        name: 'Ada Lovelace',
+        login: 'ada',
+        renderAvatar: (host: HTMLElement): void => {
+            host.textContent = 'AL';
+        },
+    };
+
+    it('puts the profile first when signed in and passes no profile when signed out', () => {
+        const signedIn = buildQaapAccountMenuEntries(true, { profile });
+        expect(signedIn[0].kind).to.equal('profile');
+        expect(signedIn[0].profile).to.equal(profile);
+        const signedOut = buildQaapAccountMenuEntries(false, { profile });
+        expect(signedOut.some(entry => entry.kind === 'profile')).to.equal(false);
+    });
+
+    it('offers Feedback on the Work Hub and the IDE menu when signed in, and never when signed out', () => {
+        const openFeedback = (): void => undefined;
+        const hub = buildQaapAccountMenuEntries(true, { workHub: true, openFeedback });
+        const ide = buildQaapAccountMenuEntries(true, { openFeedback });
+        const feedback = (entries: ReturnType<typeof buildQaapAccountMenuEntries>): unknown =>
+            entries.find(entry => entry.kind === 'action' && entry.label === 'Feedback');
+        expect(feedback(hub)).to.not.equal(undefined);
+        expect(feedback(ide)).to.not.equal(undefined);
+        expect(feedback(buildQaapAccountMenuEntries(false, { openFeedback }))).to.equal(undefined);
+        expect(feedback(buildQaapAccountMenuEntries(true))).to.equal(undefined);
+    });
+
+    it('no longer lists Usage in the menu', () => {
+        const entries = buildQaapAccountMenuEntries(true, { workHub: true, openBilling: () => undefined, openSettings: () => undefined, openFeedback: () => undefined, profile });
+        expect(entries.some(entry => entry.label === 'Usage')).to.equal(false);
+    });
+
+    describe('rendering', () => {
+        let disableJSDOM: (() => void) | undefined;
+        let previousRequestAnimationFrame: typeof requestAnimationFrame | undefined;
+
+        before(() => {
+            disableJSDOM = enableJSDOM();
+            previousRequestAnimationFrame = globalThis.requestAnimationFrame;
+            const raf = (callback: FrameRequestCallback): number => {
+                callback(0);
+                return 1;
+            };
+            (globalThis as unknown as { requestAnimationFrame: typeof requestAnimationFrame }).requestAnimationFrame = raf;
+            window.requestAnimationFrame = raf;
+        });
+
+        after(() => {
+            dismissQaapAccountMenu();
+            if (previousRequestAnimationFrame) {
+                globalThis.requestAnimationFrame = previousRequestAnimationFrame;
+                window.requestAnimationFrame = previousRequestAnimationFrame;
+            }
+            disableJSDOM?.();
+            disableJSDOM = undefined;
+        });
+
+        afterEach(() => {
+            dismissQaapAccountMenu();
+            document.body.innerHTML = '';
+        });
+
+        const commands = (): CommandRegistry => ({
+            getCommand: (id: string) => ({ id }),
+            isEnabled: () => true,
+            executeCommand: async () => undefined,
+        } as unknown as CommandRegistry);
+
+        const open = (entries: ReturnType<typeof buildQaapAccountMenuEntries>): HTMLElement => {
+            const anchor = document.createElement('button');
+            document.body.append(anchor);
+            openQaapAccountMenu(anchor, commands(), entries);
+            return document.querySelector<HTMLElement>('.theia-qaap-account-menu')!;
+        };
+
+        it('draws the account row with the bold name and the @login line, and no separator element', () => {
+            const menu = open(buildQaapAccountMenuEntries(true, { profile, openFeedback: () => undefined }));
+            const row = menu.querySelector('.theia-qaap-account-menu-profile');
+            expect(row?.getAttribute('role')).to.equal('group');
+            expect(row?.getAttribute('aria-label')).to.equal('Ada Lovelace, @ada');
+            expect(row?.querySelector('.theia-qaap-account-menu-profile-name')?.textContent).to.equal('Ada Lovelace');
+            expect(row?.querySelector('.theia-qaap-account-menu-profile-login')?.textContent).to.equal('@ada');
+            expect(row?.querySelector('.theia-qaap-account-menu-profile-avatar')?.textContent).to.equal('AL');
+            expect(row?.tagName).to.not.equal('BUTTON');
+            expect(menu.querySelectorAll('.theia-qaap-account-menu-separator')).to.have.lengthOf(0);
+            expect(menu.querySelector('[role="separator"]')).to.equal(null);
+            // The row is the first child, before the first menu item.
+            expect(menu.firstElementChild).to.equal(row);
+        });
+
+        it('leaves out the login line when it equals the name or is empty', () => {
+            const menu = open(buildQaapAccountMenuEntries(true, { profile: { name: 'ada', login: 'ada', renderAvatar: () => undefined } }));
+            expect(menu.querySelector('.theia-qaap-account-menu-profile-login')).to.equal(null);
+            expect(menu.querySelector('.theia-qaap-account-menu-profile')?.getAttribute('aria-label')).to.equal('ada');
+        });
+
+        it('shows Feedback as a menu item with its icon and no Usage item', () => {
+            const menu = open(buildQaapAccountMenuEntries(true, { workHub: true, openSettings: () => undefined, openFeedback: () => undefined }));
+            const items = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+            const feedback = items.find(item => item.textContent === 'Feedback');
+            expect(feedback).to.not.equal(undefined);
+            expect(feedback?.querySelector('.codicon-feedback')).to.not.equal(null);
+            expect(items.some(item => item.textContent === 'Usage')).to.equal(false);
+        });
+
+        it('renders a hostile account name as text, never as markup', () => {
+            const hostile = { name: '<img src=x onerror="window.__pwned=1">', login: 'x', renderAvatar: () => undefined };
+            const menu = open(buildQaapAccountMenuEntries(true, { profile: hostile }));
+            expect(menu.querySelector('.theia-qaap-account-menu-profile img:not([aria-hidden])')).to.equal(null);
+            expect(menu.querySelector('.theia-qaap-account-menu-profile-name')?.textContent).to.equal(hostile.name);
+        });
     });
 });

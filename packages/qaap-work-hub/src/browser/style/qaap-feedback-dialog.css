@@ -1,0 +1,351 @@
+/* In-app feedback dialog. Colors come from theme variables only. */
+
+.theia-qaap-feedback-backdrop[hidden] {
+  display: none;
+}
+
+.theia-qaap-feedback-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--theia-editor-background) 60%, transparent);
+}
+
+.theia-qaap-feedback-dialog {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(440px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  border: 1px solid var(--theia-widget-border, transparent);
+  border-radius: 12px;
+  background: var(--theia-editorWidget-background, var(--theia-editor-background));
+  color: var(--theia-foreground);
+  box-shadow: var(--theia-widget-shadow);
+  outline: none;
+  overflow: hidden;
+}
+
+.theia-qaap-feedback-header {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 20px 0;
+}
+
+.theia-qaap-feedback-head-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.theia-qaap-feedback-title {
+  margin: 0;
+  flex: 1 1 auto;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.theia-qaap-feedback-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--theia-descriptionForeground);
+  cursor: pointer;
+}
+
+.theia-qaap-feedback-tabs {
+  display: flex;
+  gap: 16px;
+  border-bottom: 1px solid var(--theia-widget-border, transparent);
+}
+
+.theia-qaap-feedback-tabs[hidden] {
+  display: none;
+}
+
+.theia-qaap-feedback-tab {
+  margin: 0;
+  padding: 6px 0 8px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--theia-descriptionForeground);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.theia-qaap-feedback-tab-active {
+  border-bottom-color: var(--theia-focusBorder);
+  color: var(--theia-foreground);
+  font-weight: 600;
+}
+
+.theia-qaap-feedback-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 16px 20px 20px;
+  overflow-y: auto;
+}
+
+.theia-qaap-feedback-panel[hidden],
+.theia-qaap-feedback-form[hidden],
+.theia-qaap-feedback-success[hidden] {
+  display: none;
+}
+
+.theia-qaap-feedback-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.theia-qaap-feedback-label {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.theia-qaap-feedback-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.theia-qaap-feedback-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--theia-widget-border, transparent);
+  border-radius: 14px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.theia-qaap-feedback-kind:has(input:checked) {
+  border-color: var(--theia-focusBorder);
+  background: color-mix(in srgb, var(--theia-focusBorder) 14%, transparent);
+}
+
+.theia-qaap-feedback-text {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 120px;
+  padding: 8px 10px;
+  border: 1px solid var(--theia-input-border, var(--theia-widget-border, transparent));
+  border-radius: 6px;
+  background: var(--theia-input-background);
+  color: var(--theia-input-foreground);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+  resize: vertical;
+}
+
+.theia-qaap-feedback-text::placeholder {
+  color: var(--theia-input-placeholderForeground);
+}
+
+.theia-qaap-feedback-counter {
+  margin-top: -8px;
+  color: var(--theia-descriptionForeground);
+  font-size: 12px;
+  text-align: right;
+}
+
+.theia-qaap-feedback-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.theia-qaap-feedback-context,
+.theia-qaap-feedback-item-context,
+.theia-qaap-feedback-empty {
+  margin: 0;
+  color: var(--theia-descriptionForeground);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.theia-qaap-feedback-status {
+  margin: 0;
+  min-height: 1.4em;
+  color: var(--theia-errorForeground);
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.theia-qaap-feedback-status:empty {
+  min-height: 0;
+}
+
+.theia-qaap-feedback-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.theia-qaap-feedback-button {
+  min-height: 30px;
+  padding: 0 14px;
+  border: 1px solid var(--theia-button-border, transparent);
+  border-radius: 6px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.theia-qaap-feedback-button[hidden] {
+  display: none;
+}
+
+.theia-qaap-feedback-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.theia-qaap-feedback-button-primary {
+  background: var(--theia-button-background);
+  color: var(--theia-button-foreground);
+}
+
+.theia-qaap-feedback-button-secondary {
+  background: var(--theia-button-secondaryBackground, transparent);
+  color: var(--theia-button-secondaryForeground, var(--theia-foreground));
+  border-color: var(--theia-widget-border, transparent);
+}
+
+.theia-qaap-feedback-success {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 12px 0;
+}
+
+.theia-qaap-feedback-thanks {
+  margin: 0;
+  font-size: 15px;
+}
+
+.theia-qaap-feedback-inbox {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.theia-qaap-feedback-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--theia-widget-border, transparent);
+  border-radius: 8px;
+}
+
+.theia-qaap-feedback-item-done {
+  opacity: 0.55;
+}
+
+.theia-qaap-feedback-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--theia-descriptionForeground);
+}
+
+.theia-qaap-feedback-item-kind {
+  color: var(--theia-foreground);
+  font-weight: 600;
+}
+
+.theia-qaap-feedback-item-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.theia-qaap-feedback-item .theia-qaap-feedback-button {
+  align-self: flex-end;
+}
+
+/* Narrow viewports: a full-screen sheet, 16px side gutters, 16px inputs so iOS does not zoom on focus. */
+@media (max-width: 767px) {
+  .theia-qaap-feedback-backdrop {
+    align-items: stretch;
+    justify-content: stretch;
+    background: var(--theia-editor-background);
+  }
+
+  .theia-qaap-feedback-dialog {
+    width: 100%;
+    max-height: none;
+    height: 100%;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .theia-qaap-feedback-header {
+    padding: 12px 16px 0;
+  }
+
+  .theia-qaap-feedback-body {
+    padding: 16px 16px calc(24px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .theia-qaap-feedback-text,
+  .theia-qaap-feedback-kind {
+    font-size: 16px;
+  }
+}
+
+/* Touch screens: targets of at least 44px. */
+@media (pointer: coarse) {
+  .theia-qaap-feedback-close,
+  .theia-qaap-feedback-tab,
+  .theia-qaap-feedback-kind,
+  .theia-qaap-feedback-check,
+  .theia-qaap-feedback-button {
+    min-height: 44px;
+  }
+
+  .theia-qaap-feedback-close {
+    width: 44px;
+    height: 44px;
+  }
+
+  .theia-qaap-feedback-check input,
+  .theia-qaap-feedback-kind input {
+    width: 20px;
+    height: 20px;
+  }
+}
+
+.theia-qaap-feedback-dialog input[type='radio'],
+.theia-qaap-feedback-dialog input[type='checkbox'] {
+  accent-color: var(--theia-button-background);
+}
