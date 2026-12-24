@@ -950,7 +950,7 @@ body:not(.theia-mobile-mod-has-work-hub-visible.theia-mobile-mod-has-work-hub-vi
   flex-direction: column;
   box-sizing: border-box;
   overflow-y: auto;
-  width: min(400px, calc(100vw - 24px));
+  width: min(460px, calc(100vw - 24px));
   padding: 4px;
   border: 1px solid color-mix(in srgb, var(--theia-foreground) 12%, transparent);
   border-radius: 14px;
@@ -1039,14 +1039,30 @@ body:not(.theia-mobile-mod-has-work-hub-visible.theia-mobile-mod-has-work-hub-vi
   gap: 1px;
   box-sizing: border-box;
   min-width: 0;
-  max-height: 40vh;
+  max-height: 60vh;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 
+.qaap-chat-work-rows > .qaap-work-output {
+  flex: 0 0 auto;
+}
+
+.qaap-chat-work-rows .qaap-work-output-head {
+  border-radius: 10px;
+}
+
+.qaap-chat-work-rows .qaap-work-output-open.codicon {
+  margin-right: 2px;
+}
+
+.qaap-chat-work-rows .qaap-work-output-body {
+  padding-left: 32px;
+}
+
 /* Plain rows here: the list has a frame of its own. What the work changed lines up on the right. */
-.qaap-chat-work-rows > .qaap-transcript-thread-report-row {
+.qaap-chat-work-rows .qaap-transcript-thread-report-row {
   display: flex;
   flex: 0 0 auto;
   width: 100%;
@@ -1057,7 +1073,7 @@ body:not(.theia-mobile-mod-has-work-hub-visible.theia-mobile-mod-has-work-hub-vi
   text-align: left;
 }
 
-.qaap-chat-work-rows > .qaap-transcript-thread-report-row:active {
+.qaap-chat-work-rows .qaap-transcript-thread-report-row:active {
   background: color-mix(in srgb, var(--theia-foreground) 10%, transparent);
 }
 
@@ -1067,7 +1083,8 @@ body:not(.theia-mobile-mod-has-work-hub-visible.theia-mobile-mod-has-work-hub-vi
 }
 
 .qaap-chat-work-rows .qaap-transcript-thread-report-detail {
-  flex: 1 1 auto;
+  /* Its icon says the state too: what it is about goes first. */
+  flex: 1 1000 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1080,7 +1097,7 @@ body:not(.theia-mobile-mod-has-work-hub-visible.theia-mobile-mod-has-work-hub-vi
 }
 
 @media (max-width: 767px) {
-  .qaap-chat-work-rows > .qaap-transcript-thread-report-row {
+  .qaap-chat-work-rows .qaap-transcript-thread-report-row {
     min-height: 44px;
   }
 }

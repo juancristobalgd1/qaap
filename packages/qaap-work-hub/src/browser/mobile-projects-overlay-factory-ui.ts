@@ -34,6 +34,7 @@ export interface MobileProjectsOverlayBundle {
 
 /** Panel surface for lazy overlay UI bundles (parallel, team). */
 export interface MobileProjectsOverlayFactoryHost {
+    readonly transcriptMessagesUi?: { renderMarkdown(host: HTMLElement, markdown: string): void };
     overlayUi: MobileProjectsOverlayBundle | undefined;
     visible: boolean;
     projects: MobileProjectEntry[];
@@ -115,6 +116,7 @@ export class MobileProjectsOverlayFactoryUi {
             taskState: summary => this.host.conversationIndexUi.summaryToTaskView(summary).state,
             projectName: summary => this.host.projects?.find(project =>
                 this.host.conversationIndexUi.conversationsForProject(project).some(candidate => candidate.id === summary.id))?.name,
+            renderMarkdown: (target, markdown) => this.host.transcriptMessagesUi?.renderMarkdown(target, markdown),
             childTasks: parentId => this.host.activeTasks?.getChildTasksForParent(parentId) ?? [],
             openTask: taskId => {
                 const project = this.host.transcriptComposerProject ?? this.host.projectNavigationUi.resolveSelectedProject();

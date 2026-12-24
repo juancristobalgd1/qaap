@@ -31,6 +31,7 @@ export interface QaapChatWorkListDeps {
     /** Tasks started with `qaap-task`, which have no conversation of their own. */
     childTasks(taskId: string): readonly MobileProjectTaskView[];
     openTask(taskId: string): void;
+    renderMarkdown?(host: HTMLElement, markdown: string): void;
 }
 
 interface Work {
@@ -46,6 +47,8 @@ interface Work {
     readonly pullRequest?: string;
     readonly updatedAt: number;
     readonly open: () => void;
+    /** Work with a conversation shows its output in the list. */
+    readonly hasConversation?: boolean;
 }
 
 /** Rows shown at most: what needs the user and what works, then the latest. */
@@ -156,6 +159,9 @@ export class QaapChatWorkList {
                 title: work.title, from: work.from, state: work.state, onOpen: work.open,
                 added: work.added, removed: work.removed, pullRequest: work.pullRequest,
                 ...(work.stateText ? { stateText: work.stateText } : {}),
+                ...(work.hasConversation && this.deps.renderMarkdown ? {
+                    output: { conversationId: work.id, place: 'list', renderMarkdown: (host: HTMLElement, markdown: string) => this.deps.renderMarkdown?.(host, markdown) },
+                } : {}),
                 hint: work.kind === 'thread' ? nls.localize('qaap/threads/open', 'Open the thread') : nls.localize('qaap/chatWork/openSubagent', 'Open the subagent'),
             }));
         }
@@ -192,7 +198,7 @@ export class QaapChatWorkList {
                 from: isThread ? this.deps.projectName(summary) ?? nls.localize('qaap/chatWork/thread', 'Thread') : subagentLabel,
                 ...(asking.has(summary.id) ? { state: 'needs-you' as const } : this.stateOf(this.deps.taskState(summary), isSubagent, summary)),
                 added: summary.linesAdded, removed: summary.linesRemoved, pullRequest: this.pullRequestLabel(summary),
-                open: () => openConversation(summary.id),
+                open: () => openConversation(summary.id), hasConversation: true,
             });
         }
         const leader = resolveLeaderTaskIdFromMessages(conv.messages);

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { nls } from '@theia/core/lib/common/nls';
 import { unwrapShellCommand } from './qaap-shell-command';
 import { QaapTextMemo } from '@theia/qaap-adapters/lib/common/qaap-text-memo';
 import { parseComposerGitActionDisplayMarker } from './qaap-composer-git-action-display';
@@ -449,14 +450,14 @@ export function formatReadToolDetailFromArgs(argsJson?: string): string | undefi
 }
 
 /** What each tool of Qaap's own server for agents does, as the user reads it. */
-const QAAQ_TOOL_LABELS: Readonly<Record<string, string>> = {
-    qaaq_delegate: 'Starting a subagent',
-    qaaq_task_wait: 'Waiting for subagents',
-    qaaq_task_status: 'Checking subagents',
-    qaaq_task_send: 'Writing to a subagent',
-    qaaq_task_cancel: 'Stopping a subagent',
-    qaaq_child_apply: 'Bringing in the changes of a subagent',
-    qaaq_list_agents: 'Checking which agents can help',
+const QAAQ_TOOL_LABELS: Readonly<Record<string, () => string>> = {
+    qaaq_delegate: () => nls.localize('qaap/subagentTool/delegate', 'Starting a subagent'),
+    qaaq_task_wait: () => nls.localize('qaap/subagentTool/wait', 'Waiting for subagents'),
+    qaaq_task_status: () => nls.localize('qaap/subagentTool/status', 'Checking subagents'),
+    qaaq_task_send: () => nls.localize('qaap/subagentTool/send', 'Writing to a subagent'),
+    qaaq_task_cancel: () => nls.localize('qaap/subagentTool/cancel', 'Stopping a subagent'),
+    qaaq_child_apply: () => nls.localize('qaap/subagentTool/apply', 'Bringing in the changes of a subagent'),
+    qaaq_list_agents: () => nls.localize('qaap/subagentTool/listAgents', 'Checking which agents can help'),
 };
 
 /** An MCP tool without the marks of its transport: `mcp__notion__search_pages` is `notion: search pages`. `undefined` for any other tool. */
@@ -466,7 +467,7 @@ export function describeMcpTool(toolName: string): string | undefined {
         return undefined;
     }
     const words = (text: string): string => text.replace(/[_-]+/g, ' ').trim();
-    return /^qaaq(_[0-9a-f]{16})?$/.test(server) ? QAAQ_TOOL_LABELS[tool] ?? words(tool.replace(/^qaaq_/, '')) : `${words(server)}: ${words(tool)}`;
+    return /^qaaq(_[0-9a-f]{16})?$/.test(server) ? QAAQ_TOOL_LABELS[tool]?.() ?? words(tool.replace(/^qaaq_/, '')) : `${words(server)}: ${words(tool)}`;
 }
 
 export function formatToolActivityLabel(toolName: string | undefined | null, argsJson?: string): string {

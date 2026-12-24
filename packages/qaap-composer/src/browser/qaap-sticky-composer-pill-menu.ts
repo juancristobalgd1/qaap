@@ -83,7 +83,8 @@ export class StickyComposerPillMenu {
             window.removeEventListener('resize', place);
         };
         menu.addEventListener('click', event => {
-            if (event.target instanceof Element && event.target.closest('button')) {
+            // A row that opens in place, and what is in it, leave the menu open.
+            if (event.target instanceof Element && event.target.closest('button') && !event.target.closest('button[aria-expanded], .qaap-work-output-panel')) {
                 close();
             }
         });

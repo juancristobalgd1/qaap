@@ -57,7 +57,7 @@ export class MobileProjectsTranscriptMessagesUserUi {
             wrap.setAttribute('data-transcript-row-deferred', '1');
         }
 
-        const threadReport = createTranscriptThreadReport(msg.content);
+        const threadReport = createTranscriptThreadReport(msg.content, (target, markdown) => this.contentUi.renderTranscriptMarkdownImmediate(target, markdown));
         if (threadReport) {
             wrap.classList.add('theia-mod-thread-report');
             wrap.append(threadReport);

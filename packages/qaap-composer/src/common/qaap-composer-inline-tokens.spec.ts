@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import { QaapTeamMention } from '@theia/qaap-shared-core/lib/common/qaap-team-mention';
 import { QAAP_COMPOSER_ICON_PAD, QaapComposerInlineTokens } from './qaap-composer-inline-tokens';
 
 describe('qaap-composer-inline-tokens', () => {
@@ -112,6 +113,13 @@ describe('qaap-composer-inline-tokens', () => {
             const draft = fromSent(`ask ${link} to look`);
             expect(draft).to.equal(`ask ${mentionText(astra.label)} to look`);
             expect(toSentDraft(draft).text).to.equal(`ask ${link} to look`);
+        });
+
+        it('comes back as the same agent when another one has its name in this browser', () => {
+            QaapComposerInlineTokens.resetPicks();
+            rememberPick({ ...astra, agentId: 'opencode' });
+            const [back] = QaapTeamMention.parse(toSentDraft(fromSent(`ask ${link} to look`)).text);
+            expect([back.agentId, back.model?.modelId]).to.deep.equal(['codex', 'gpt-6.3-astra']);
         });
     });
 });

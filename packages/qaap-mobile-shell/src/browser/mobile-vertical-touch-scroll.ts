@@ -181,6 +181,7 @@ export const MOBILE_VERTICAL_SCROLL_SELECTORS = [
     '.theia-Tree',
     '.theia-TreeContainer',
     '.qaap-chat-work-rows',
+    '.qaap-work-output-body',
     '.treeContainer',
     '.body.ps',
     '.ps[tabindex]',
