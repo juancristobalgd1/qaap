@@ -131,20 +131,20 @@ export class MobileProjectsSubtitleUi {
             if (attention.needsYou > 0) {
                 this.host.subtitleEl.textContent = nls.localize(
                     'qaap/mobileProjects/tasksSubtitleNeedsYou',
-                    '{0} need your attention · {1} agents active on the VPS',
+                    '{0} need your attention · {1} agents working',
                     String(attention.needsYou),
                     String(Math.max(attention.running, streamingCount)),
                 );
             } else if (attention.running > 0 || streamingCount > 0) {
                 this.host.subtitleEl.textContent = nls.localize(
                     'qaap/mobileProjects/tasksSubtitleRunning',
-                    '{0} agents working on the VPS',
+                    '{0} agents working',
                     String(Math.max(attention.running, streamingCount)),
                 );
             } else {
                 this.host.subtitleEl.textContent = nls.localize(
                     'qaap/mobileProjects/tasksSubtitle',
-                    'VPS agent work — keeps running when you close the app',
+                    'Agents keep working when you close the app',
                 );
             }
             return;

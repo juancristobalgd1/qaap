@@ -202,7 +202,7 @@ export class MobileAgentTaskComposer {
             ? nls.localize('qaap/mobileAgentComposer/noCwd', 'This project has not been cloned locally yet.')
             : missingCodingAgent
                 ? localizeMissingCodingAgentMessage()
-                : nls.localize('qaap/mobileAgentComposer/shellMode', 'Runs on the VPS without opening this workspace.');
+                : nls.localize('qaap/mobileAgentComposer/shellMode', 'Runs without opening this workspace.');
 
         this.input.disabled = this.busy || !this.cwd;
         this.runBtn.disabled = this.busy || !this.cwd || missingCodingAgent || this.input.value.trim().length === 0;

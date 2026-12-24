@@ -46,7 +46,8 @@ describe('removeProjectConfirmCopy', () => {
                 private: false,
             },
         }));
-        expect(copy.title).to.equal('Remove from this VPS');
+        expect(copy.title).to.equal('Remove project');
+        expect(copy.msg).to.include('not pushed');
         expect(copy.msg).to.include('alice/widget');
         expect(copy.msg).to.include('The GitHub repository is not deleted');
     });

@@ -156,7 +156,7 @@ export class MobileProjectsHubTeamDataUi {
                 hint: summary.status === 'streaming'
                     ? nls.localize(
                         'qaap/mobileProjects/teamApprovalHintStreaming',
-                        'Manual tool approval — enable YOLO or approve on the VPS.',
+                        'Asks before each action.',
                     )
                     : nls.localize(
                         'qaap/mobileProjects/teamApprovalHintIdle',

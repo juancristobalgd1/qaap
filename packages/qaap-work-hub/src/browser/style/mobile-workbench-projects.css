@@ -1064,6 +1064,19 @@ body.theia-mobile-mod-workhub-composer-header .theia-workbench-right-controls .t
   font-size: 16px;
 }
 
+@media (hover: none) {
+  .theia-mobile-projects-card-menu-item > [data-hint]::after {
+    content: attr(data-hint);
+    display: block;
+    max-width: 260px;
+    margin-top: 2px;
+    color: var(--theia-descriptionForeground);
+    font-size: 12px;
+    font-weight: 400;
+    white-space: normal;
+  }
+}
+
 .theia-mobile-projects-card-menu-item:hover:not(:disabled),
 .theia-mobile-projects-card-menu-item:focus-visible:not(:disabled) {
   background: var(--theia-menu-selectionBackground, var(--theia-list-hoverBackground));

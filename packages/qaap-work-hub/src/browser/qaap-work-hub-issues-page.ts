@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { startGithubOAuth } from '@theia/qaap-adapters/lib/browser/qaap-github-auth-client';
+import { HubEmptyStateDom } from './mobile-projects-hub-empty-state-dom';
 import { nls } from '@theia/core/lib/common/nls';
 import type {
     QaapGithubIssueComment,
@@ -32,6 +34,8 @@ export interface QaapWorkHubIssuesPageOptions {
     workOnIssue?(issue: QaapGithubIssueSummary, initialPrompt: string): void | Promise<void>;
     client?: QaapWorkHubIssuesClient;
     now?(): number;
+    /** Test seam; the GitHub sign-in of the app by default. */
+    startSignIn?(): void;
 }
 
 interface IssueViewPreset {
@@ -626,10 +630,12 @@ export class QaapWorkHubIssuesPage {
             return;
         }
         if (!this.signedIn) {
-            const signedOut = document.createElement('p');
-            signedOut.className = 'qaap-work-hub-issues-status';
-            signedOut.textContent = nls.localize('qaap/issues/signInRequired', 'Sign in with GitHub to browse issues across your projects.');
-            host.append(signedOut);
+            host.append(HubEmptyStateDom.createEmptyState({
+                icon: 'codicon-github',
+                title: nls.localize('qaap/workHubAuxPanel/prConnect', 'Connect GitHub'),
+                hint: nls.localize('qaap/issues/signInRequired', 'Sign in with GitHub to browse issues across your projects.'),
+                action: { label: nls.localize('qaap/workHubAuxPanel/prConnectAction', 'Connect GitHub'), onClick: () => (this.options.startSignIn ?? startGithubOAuth)() },
+            }));
             return;
         }
         if (this.loadState === 'error') {

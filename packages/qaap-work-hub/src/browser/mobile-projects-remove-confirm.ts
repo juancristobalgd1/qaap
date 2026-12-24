@@ -10,10 +10,10 @@ import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mob
 export function removeProjectConfirmCopy(project: MobileProjectEntry): { readonly title: string; readonly msg: string } {
     if (project.github) {
         return {
-            title: nls.localize('qaap/mobileProjects/removeFromVps', 'Remove from this VPS'),
+            title: nls.localize('qaap/mobileProjects/removeProject', 'Remove project'),
             msg: nls.localize(
-                'qaap/mobileProjects/removeGithubConfirm',
-                'Remove {0} from this VPS? This deletes the local clone, its tasks, and previews. The GitHub repository is not deleted.',
+                'qaap/mobileProjects/removeGithubProjectConfirm',
+                'Remove {0} from Qaap? Its copy here is deleted, with any change you have not pushed, its tasks and its previews. The GitHub repository is not deleted.',
                 project.github.fullName || `${project.github.owner}/${project.github.name}`,
             ),
         };
@@ -28,7 +28,7 @@ export function removeProjectConfirmCopy(project: MobileProjectEntry): { readonl
     };
 }
 
-/** Confirm dialog for removing a Work Hub project from this VPS / Projects list. */
+/** Confirm dialog for removing a Work Hub project from Qaap. */
 export function createRemoveProjectConfirmDialog(project: MobileProjectEntry): ConfirmDialog {
     return new ConfirmDialog(removeProjectConfirmCopy(project));
 }
