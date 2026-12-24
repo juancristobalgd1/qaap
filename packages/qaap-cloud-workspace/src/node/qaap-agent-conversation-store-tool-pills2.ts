@@ -1,4 +1,5 @@
 // Extracted from qaap-agent-conversation-store.ts
+import { QaapTrackedConversationMap } from './qaap-tracked-conversation-map';
 import { logTurnCreatedExtracted } from './qaap-agent-turn-create-log';
 import { discoveredFallbackModels, suggestedFallbackModelIds } from './qaap-agent-model-fallback-candidates';
 import type { QaapAgentClosingReport } from '../common/qaap-agent-closing-report';
@@ -156,11 +157,27 @@ export function postAutoContinueMessageExtracted(ctx: QaapAgentConversationStore
         );
 }
 
+/** Whether a thread this chat opened or wrote in still has to report back to it. */
+export function isAwaitingOpenedThread(conversations: Map<string, QaapAgentConversation>, conversationId: string): boolean {
+        const all: Iterable<Pick<QaapAgentConversation, 'openedBy'>> = conversations instanceof QaapTrackedConversationMap ? conversations.listSummaries() : conversations.values();
+        for (const { openedBy } of all) {
+            if (openedBy?.awaitingReport && openedBy.conversationId === conversationId) {
+                return true;
+            }
+        }
+        return false;
+}
+
 export function maybeAutoContinueIncompleteTurnExtracted(ctx: QaapAgentConversationStoreContext, conversationId: string,
         conv: QaapAgentConversation,
         userMessageId: string,
         agentMessageId?: string,
         turnAgentId?: string, ): void {
+        // It opened a thread and ended its turn, as it is told to: the thread's end speaks to it (QaapAgentThreadsService).
+        // A textual "keep going" now would make it do the thread's work a second time.
+        if (isAwaitingOpenedThread(ctx.conversations, conversationId)) {
+            return;
+        }
         maybeAutoContinueIncompleteTurnHelper(conversationId, conv, userMessageId, agentMessageId, turnAgentId, {
             resolveLoopBudgetKey: (c, u) => ctx.resolveLoopBudgetKey(c, u),
             countAutoContinueAttempts: (c, u) => ctx.countAutoContinueAttempts(c, u),

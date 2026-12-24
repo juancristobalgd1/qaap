@@ -168,13 +168,14 @@ export const QAAP_AGENT_PREVIEW_READ_OPERATIONS: ReadonlySet<QaapAgentPreviewOpe
  * Name of the toolset in `QAAP_AGENT_MCP_TOOLSETS` (the shim's env) and in the runner's wiring. `user` lists the
  * tools of the user's own MCP servers (`u_<alias>__<tool>`, `qaap-user-mcp-protocol.ts`); its token scope is `mcp`.
  * `automations` exposes `qaaq_create_scheduled_task` and `qaaq_list_scheduled_tasks` for attended human chat turns.
+ * `threads` exposes the `qaaq_thread_*` tools and `qaaq_project_list` for attended human chat turns (`qaap-agent-threads-protocol.ts`).
  * `terminal` exposes `terminal_list`, `terminal_create`, `terminal_write`, `terminal_read`, `terminal_close`.
  * `office` exposes `office_open`, `office_state`, `office_read`, `office_goto`, `office_find` (`qaap-agent-office-protocol.ts`).
  * `secret` exposes `request_secret` (private secret requests, `qaap-agent-secret-protocol.ts`); its token scope is `secret`.
  * `preview` exposes both dev-server lifecycle and browser-driver tools; `preview-server` exposes dev-server lifecycle
  * only when the user disabled the built-in browser driver plugin (leaving browser control free for another plugin).
  */
-export type QaapAgentMcpToolset = 'delegate' | 'preview' | 'preview-dive' | 'preview-server' | 'terminal' | 'user' | 'automations' | 'office' | 'secret' | 'device';
+export type QaapAgentMcpToolset = 'delegate' | 'preview' | 'preview-dive' | 'preview-server' | 'terminal' | 'user' | 'automations' | 'office' | 'secret' | 'device' | 'threads';
 /** Shim env: comma-separated toolsets it lists. Absent means `delegate` only (the shim's original contract). */
 export const QAAP_AGENT_MCP_TOOLSETS_ENV = 'QAAP_AGENT_MCP_TOOLSETS';
 

@@ -46,6 +46,9 @@ import { } from './qaap-work-hub-perf-probe';
 import type { } from '@theia/qaap-shared-core/lib/common/qaap-work-hub-perf-probe';
 import { QaapBoundedLruMap } from '@theia/qaap-shared-core/lib/browser/qaap-bounded-lru-map';
 import {
+    conversationToSummary,
+    getConversation,
+    QAAP_INITIAL_CONVERSATION_MESSAGE_LIMIT,
     QaapAgentConversationDTO,
     QaapAgentConversationSummaryDTO,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
@@ -1968,6 +1971,16 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
         }
         // Not in any loaded project (yet): the notification route searches every project's threads.
         window.dispatchEvent(new CustomEvent(QAAP_NAVIGATE_TO_CONVERSATION_EVENT, { detail: { conversationId } }));
+    }
+
+    /** Opens a conversation by id wherever it works: a copy of its project, or a project whose threads are not loaded. */
+    async openConversationOfAnyFolder(conversationId: string): Promise<void> {
+        const summary = this.findConversationSummaryById(conversationId)
+            ?? await getConversation(conversationId, { limit: QAAP_INITIAL_CONVERSATION_MESSAGE_LIMIT, compact: true }).then(conversationToSummary, () => undefined);
+        const project = summary && await this.resolveUnlistedConversationProject(summary);
+        if (project && summary) {
+            await this.openConversationSummary(project, summary);
+        }
     }
 
     /**

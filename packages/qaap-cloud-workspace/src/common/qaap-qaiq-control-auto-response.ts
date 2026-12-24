@@ -11,6 +11,7 @@ import { commandUsesDefaultToolSet, parseQaiqCoreTools } from './qaap-qaiq-tool-
 import type { QaapQaiqPendingControlRequest } from './qaap-qaiq-stdio-approvals';
 import { isQaapDelegationToolAutoAllowed } from './qaap-agent-delegation-protocol';
 import { isQaapAgentAutomationsToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-automations-protocol';
+import { isQaapAgentThreadsToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-threads-protocol';
 import { isQaapAgentPreviewToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
 import { isQaapAgentOfficeToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-office-protocol';
 import { isQaapAgentTerminalToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-terminal-protocol';
@@ -143,6 +144,8 @@ export function resolveQaiqControlRequestAutoDecision(
         // request_secret only shows the user its private card, which is the user's own decision.
         || isQaapAgentSecretToolCall(policyToolName, options.delegationServer)
         || isQaapAgentAutomationsToolCall(policyToolName, options.delegationServer)
+        // The threads endpoint asks the user itself when a call needs it.
+        || isQaapAgentThreadsToolCall(policyToolName, options.delegationServer)
         // The user's MCP tools: the gateway endpoint that runs the call asks the user itself (one decision, no second card).
         || (options.userMcpTools === true && isQaapUserMcpToolCall(policyToolName, options.delegationServer))) {
         return { action: 'allow' };

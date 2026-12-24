@@ -76,6 +76,8 @@ export function onNavigateToConversationHandler(ctx: MobileProjectsPanelContext,
             return;
         }
     }
+    // A task with a copy of its own works in another folder than its project's.
+    void ctx.openConversationOfAnyFolder(conversationId);
 }
 
 export function ensureAgentsHubExecutionShellRenderedExtracted(ctx: MobileProjectsPanelContext): void {

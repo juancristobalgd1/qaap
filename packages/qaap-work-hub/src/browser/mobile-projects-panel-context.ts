@@ -109,6 +109,7 @@ export type MobileProjectsPanelContextMember =
     | 'openAiConfigurationSheet'
     | 'openBillingSheet'
     | 'openConversationSummary'
+    | 'openConversationOfAnyFolder'
     | 'openHeaderIdeViewPickerMenu'
     | 'openHeaderNewChat'
     | 'openHeaderOverflowMenu'

@@ -20,6 +20,7 @@ import type { MobileProjectsTranscriptMessagesContentUi } from './mobile-project
 import type { MobileProjectsTranscriptMessagesHost } from './mobile-projects-transcript-messages-ui';
 import type { MobileProjectsTranscriptMessagesToolUi } from './mobile-projects-transcript-messages-tool-ui';
 import { createTranscriptGitActionCard } from './qaap-transcript-git-action-ui';
+import { createTranscriptThreadReport } from './qaap-transcript-thread-report';
 import { markTranscriptUserText } from './qaap-transcript-user-mentions';
 import { QaapTranscriptUserMessageMenu } from './qaap-transcript-user-message-menu';
 
@@ -53,6 +54,13 @@ export class MobileProjectsTranscriptMessagesUserUi {
         const defer = !!options?.deferHeavyContent;
         if (defer) {
             wrap.setAttribute('data-transcript-row-deferred', '1');
+        }
+
+        const threadReport = createTranscriptThreadReport(msg.content);
+        if (threadReport) {
+            wrap.classList.add('theia-mod-thread-report');
+            wrap.append(threadReport);
+            return wrap;
         }
 
         const row = document.createElement('div');

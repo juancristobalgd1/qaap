@@ -741,6 +741,17 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
         return next;
     }
 
+    /** Which chat opened a thread or wrote in it last. Not activity of its own: the thread keeps its place in the lists. */
+    setOpenedBy(conversationId: string, openedBy: QaapAgentConversation['openedBy']): void {
+        const conv = this.conversations.get(conversationId);
+        if (conv) {
+            const next: QaapAgentConversation = { ...conv, openedBy };
+            this.conversations.set(conversationId, next);
+            this.fire({ type: 'updated', conversation: toConversationSummary(next) });
+            this.flushPersist();
+        }
+    }
+
     /**
      * Replaces the delegation bookkeeping of a conversation (`delegation` on a child, `delegationParent` on a
      * parent) and persists it at once: the delegation queue and its delivered reports must survive a restart.

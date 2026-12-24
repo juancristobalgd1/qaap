@@ -333,6 +333,7 @@ export function createExtracted(ctx: QaapAgentConversationStoreContext, request:
         ...(request.taskPullRequestEnabled === false ? { taskPullRequestEnabled: false } : {}),
         ...(request.delegation ? { delegation: request.delegation } : {}),
         ...(request.externalTask ? { externalTask: request.externalTask } : {}),
+        ...(request.openedBy ? { openedBy: request.openedBy } : {}),
         ...(() => {
             const agentModel = request.agentModel ?? request.qaiqModel;
             const fitting = ctx.modelForTurnAgent(agentId, agentModel, ownerLogin);

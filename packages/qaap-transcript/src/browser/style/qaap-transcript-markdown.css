@@ -426,3 +426,65 @@ body.qaap-theme-light .theia-mobile-agent-transcript-content .theia-mobile-agent
   font-size: 15px;
   vertical-align: -2px;
 }
+
+/* Threads this chat opened have ended: one line each, drawn as a note of Qaaq and not as a message of the user. */
+.theia-mobile-agent-transcript-user-wrap.theia-mod-thread-report {
+  align-items: stretch;
+}
+
+.qaap-transcript-thread-report {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: 100%;
+}
+
+.qaap-transcript-thread-report-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 1px solid color-mix(in srgb, var(--theia-foreground) 10%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--theia-foreground);
+  font-family: var(--theia-ui-font-family);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.qaap-transcript-thread-report-row:hover {
+  background: color-mix(in srgb, var(--theia-foreground) 6%, transparent);
+}
+
+.qaap-transcript-thread-report-row > .codicon {
+  flex: 0 0 auto;
+  color: var(--theia-descriptionForeground);
+  font-size: 14px;
+}
+
+.qaap-transcript-thread-report-row.theia-mod-finished > .codicon { color: var(--theia-charts-green); }
+.qaap-transcript-thread-report-row.theia-mod-needs-you > .codicon { color: var(--theia-charts-yellow); }
+.qaap-transcript-thread-report-row.theia-mod-failed > .codicon { color: var(--theia-errorForeground); }
+
+.qaap-transcript-thread-report-title {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qaap-transcript-thread-report-detail {
+  flex: 0 0 auto;
+  color: var(--theia-descriptionForeground);
+}
+
+@media (max-width: 767px) {
+  .qaap-transcript-thread-report-row {
+    min-height: 44px;
+  }
+}

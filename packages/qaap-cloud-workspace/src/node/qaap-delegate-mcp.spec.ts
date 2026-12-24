@@ -17,6 +17,7 @@ import * as path from 'path';
 import type { AddressInfo } from 'net';
 import * as protocol from '../common/qaap-agent-delegation-protocol';
 import * as automationsProtocol from '@theia/qaap-shared-core/lib/common/qaap-agent-automations-protocol';
+import * as threadsProtocol from '@theia/qaap-shared-core/lib/common/qaap-agent-threads-protocol';
 import * as previewProtocol from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
 import * as officeProtocol from '@theia/qaap-shared-core/lib/common/qaap-agent-office-protocol';
 import * as secretProtocol from '@theia/qaap-shared-core/lib/common/qaap-agent-secret-protocol';
@@ -76,6 +77,13 @@ describe('qaap-delegate-mcp drift guard', () => {
         expect({ ...(shim.AUTOMATIONS_TOOLS as object) }).to.deep.equal({ ...automationsProtocol.QAAP_AGENT_AUTOMATIONS_TOOLS });
         expect({ ...(shim.AUTOMATIONS_ROUTES as object) }).to.deep.equal({ ...automationsProtocol.QAAP_AGENT_AUTOMATIONS_ROUTES });
         expect(shim.AUTOMATIONS_API_PATH).to.equal(automationsProtocol.QAAP_AGENT_AUTOMATIONS_API_PATH);
+    });
+
+    it('duplicated threads constants equal the threads protocol', async () => {
+        const shim = await importQaapDelegateShim();
+        expect({ ...(shim.THREADS_TOOLS as object) }).to.deep.equal({ ...threadsProtocol.QAAP_AGENT_THREADS_TOOLS });
+        expect({ ...(shim.THREADS_ROUTES as object) }).to.deep.equal({ ...threadsProtocol.QAAP_AGENT_THREADS_ROUTES });
+        expect(shim.THREADS_API_PATH).to.equal(threadsProtocol.QAAP_AGENT_THREADS_API_PATH);
     });
 
     it('duplicated terminal constants equal the terminal protocol', async () => {
@@ -276,6 +284,23 @@ describe('qaap-delegate-mcp over stdio', function (): void {
                 expect(request.headers[protocol.QAAP_AGENT_DELEGATION_TOKEN_HEADER]).to.equal(TOKEN);
             }
             expect((await shim.request('tools/call', { name: 'preview_start', arguments: {} })).error.code).to.equal(-32602);
+        } finally {
+            await shim.close();
+        }
+    });
+
+    it('lists the threads tools with strict schemas and forwards them to their routes, only when the toolset is on', async () => {
+        const shim = startQaapDelegateShim(configuredEnv({ QAAP_AGENT_MCP_TOOLSETS: 'threads' }));
+        try {
+            const listed = (await shim.request('tools/list', {})).result.tools as Array<{ name: string; inputSchema: { additionalProperties: boolean } }>;
+            expect(listed.map(tool => tool.name).sort()).to.deep.equal(Object.keys(threadsProtocol.QAAP_AGENT_THREADS_TOOLS).sort());
+            expect(listed.every(tool => tool.inputSchema.additionalProperties === false)).to.equal(true);
+            for (const [tool, operation] of Object.entries(threadsProtocol.QAAP_AGENT_THREADS_TOOLS)) {
+                handler = respondJson(200, { ok: true });
+                expect((await shim.request('tools/call', { name: tool, arguments: {} })).result.isError, tool).to.equal(undefined);
+                expect(received[received.length - 1].url).to.equal(`${threadsProtocol.QAAP_AGENT_THREADS_API_PATH}${threadsProtocol.QAAP_AGENT_THREADS_ROUTES[operation]}`);
+            }
+            expect((await shim.request('tools/call', { name: 'qaaq_delegate', arguments: {} })).error.code).to.equal(-32602);
         } finally {
             await shim.close();
         }

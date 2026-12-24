@@ -23,7 +23,7 @@ export function isQaapAgentToolsOnDemandEnabled(env: NodeJS.ProcessEnv | Record<
 }
 
 /** A group of MCP toolsets that is hot or cold together (`preview`, `preview-dive` and `preview-server` are `preview`). */
-export type QaapAgentToolCategory = 'preview' | 'office' | 'terminal' | 'automations' | 'delegate' | 'user' | 'secret' | 'device';
+export type QaapAgentToolCategory = 'preview' | 'office' | 'terminal' | 'automations' | 'delegate' | 'user' | 'secret' | 'device' | 'threads';
 
 /** The category of a granted toolset. */
 export function qaapAgentToolCategoryOf(toolset: QaapAgentMcpToolset): QaapAgentToolCategory {
@@ -79,6 +79,12 @@ const DELEGATE_INTENT = new RegExp([
     '\\bdeleg[aá]', '\\bsubagentes?\\b', '\\ben\\s+paralelo\\b', '\\bagentes?\\s+hij',
 ].join('|'), 'i');
 
+/** Work in its own thread or in another project, or a question about one: the threads tools are listed in full on those turns. */
+const THREADS_INTENT = new RegExp([
+    '\\bthreads?\\b', '\\b(?:another|other|separate|new)\\s+(?:project|repo(?:sitory)?|chat|conversation)s?\\b', '\\bmeanwhile\\b', '\\bin\\s+parallel\\b',
+    '\\bhilos?\\b', '\\b(?:otr[oa]s?|nuev[oa]s?)\\s+(?:proyecto|repo(?:sitorio)?|chat|conversaci[óo]n)', '\\bmientras\\s+tanto\\b', '\\ben\\s+paralelo\\b', '\\bpor\\s+separado\\b',
+].join('|'), 'i');
+
 const OFFICE_INTENT = new RegExp([
     '\\.(?:pdf|docx?|xlsx?|pptx?|odt|ods|odp)\\b',
     '\\b(?:pdf|docx|xlsx|pptx|spreadsheets?|slides?|slide\\s*deck|presentations?|word\\s+document|excel|powerpoint|office\\s+viewer)\\b',
@@ -122,6 +128,9 @@ export class QaapAgentToolPlanner {
         }
         if (this.wantsDelegate(signals)) {
             hot.push('delegate');
+        }
+        if (THREADS_INTENT.test(signals.userQuery ?? '')) {
+            hot.push('threads');
         }
         if (this.wantsDevice(signals)) {
             hot.push('device');
