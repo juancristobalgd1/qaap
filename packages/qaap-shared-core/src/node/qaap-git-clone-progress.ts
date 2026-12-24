@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { nls } from '@theia/core/lib/common/nls';
 import type { QaapGithubWorkspaceJobPhase } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 
 /** One progress step reported while a repository workspace is prepared. */
@@ -131,7 +132,7 @@ export function describeRepositoryImportFailure(message: string): string {
             + 'or sign in with GitHub to import private repositories.';
     }
     if (/GitHub repositor(?:y|ies) API failed \(401\)/i.test(text)) {
-        return 'GitHub no longer accepts your sign-in. Sign in to GitHub again, then try again.';
+        return nls.localize('qaap/githubImport/signInExpired', 'GitHub no longer accepts your sign-in. Sign in to GitHub again, then try again.');
     }
     if (/GitHub repositor(?:y|ies) API failed \(403\)|rate limit/i.test(text)) {
         return 'GitHub refused the request (permissions or rate limit). Sign in again with GitHub or try later.';
