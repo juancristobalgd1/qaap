@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { isQaapNotificationKind } from '@theia/qaap-shared-core/lib/common/qaap-notification-kinds';
 import type { QaapPushNotifyRequest } from '../common/qaap-cloud-api-types';
 
 export const QAAP_PUSH_TITLE_MAX_LENGTH = 120;
@@ -36,6 +37,7 @@ export function sanitizeQaapPushRequest(raw: unknown): QaapPushNotifyRequest | u
         conversationId: boundedString(candidate.conversationId, QAAP_PUSH_FIELD_MAX_LENGTH),
         cwd: boundedString(candidate.cwd, QAAP_PUSH_FIELD_MAX_LENGTH),
         url: sanitizeQaapPushUrl(candidate.url),
+        ...(isQaapNotificationKind(candidate.kind) ? { kind: candidate.kind } : {}),
     };
 }
 

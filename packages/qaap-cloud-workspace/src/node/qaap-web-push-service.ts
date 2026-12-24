@@ -3,11 +3,12 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { inject, injectable, postConstruct } from '@theia/core/shared/inversify';
+import { inject, injectable, optional, postConstruct } from '@theia/core/shared/inversify';
 import { isQaapTenantBackendMode } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
 import type { QaapPushNotifyRequest } from '../common/qaap-cloud-api-types';
 import { QaapPushSubscriptionStore, type StoredPushSubscription } from './qaap-push-subscription-store';
 import { QaapPushOutbox } from './qaap-push-outbox';
+import { QaapPushPreferencesStore } from './qaap-push-preferences-store';
 import { sanitizeQaapPushRequest } from './qaap-push-payload';
 
 @injectable()
@@ -18,6 +19,9 @@ export class QaapWebPushService {
 
     @inject(QaapPushOutbox)
     protected readonly outbox: QaapPushOutbox;
+
+    @inject(QaapPushPreferencesStore) @optional()
+    protected readonly preferences: QaapPushPreferencesStore | undefined;
 
     @postConstruct()
     protected init(): void {
@@ -55,6 +59,9 @@ export class QaapWebPushService {
             return { sent: 0, failed: 0 };
         }
         if (!this.isConfigured()) {
+            return { sent: 0, failed: 0 };
+        }
+        if (this.preferences && !this.preferences.allows(request.userLogin, sanitized.kind)) {
             return { sent: 0, failed: 0 };
         }
         const targets = request.userLogin

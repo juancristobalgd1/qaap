@@ -87,6 +87,7 @@ export class QaapWorkHubRoutineRunner {
             autoApprove: resolveRoutineAutoApprove(routine.autoApprove),
         }, routine.ownerLogin);
         this.taskToRoutine.set(task.id, routine.id);
+        this.taskRunner.automationTaskIds?.add(task.id);
         const updated = this.store.markRunStarted(routine.id, task.id);
         return updated ?? routine;
     }
@@ -131,6 +132,7 @@ export class QaapWorkHubRoutineRunner {
             throw new Error('Failed to start routine conversation turn.');
         }
         this.taskToRoutine.set(taskId, routine.id);
+        this.taskRunner.automationTaskIds?.add(taskId);
         const updated = this.store.markRunStarted(routine.id, taskId, conversationId);
         return updated ?? routine;
     }

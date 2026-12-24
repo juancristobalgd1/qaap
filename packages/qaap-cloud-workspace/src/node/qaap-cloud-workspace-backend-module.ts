@@ -160,6 +160,8 @@ import { QaapWorkspaceDirectoryAccessService } from './qaap-workspace-directory-
 import { QaapWorkspaceDirectoryAccess } from '@theia/qaap-shared-core/lib/node/qaap-workspace-directory-access';
 import { QaapTerminalSessionStore } from './qaap-terminal-session-store';
 import { QaapPreviewShareProxyContribution } from './qaap-preview-share-proxy';
+import { QaapAgentAttentionPushService } from './qaap-agent-attention-push-service';
+import { QaapPushPreferencesStore } from './qaap-push-preferences-store';
 import { QaapWebPushService } from './qaap-web-push-service';
 import { QaapPushOutbox } from './qaap-push-outbox';
 import { QaapPushOutboxEndpoint } from './qaap-push-outbox-endpoint';
@@ -431,7 +433,10 @@ export default new ContainerModule((bind, _unbind, isBound, rebind, _unbindAsync
     bind(QaapCloudOrchestrator).toSelf().inSingletonScope();
     bind(QaapDeployRunner).toSelf().inSingletonScope();
     bind(QaapPushSubscriptionStore).toSelf().inSingletonScope();
+    bind(QaapPushPreferencesStore).toSelf().inSingletonScope();
     bind(QaapWebPushService).toSelf().inSingletonScope();
+    bind(QaapAgentAttentionPushService).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapAgentAttentionPushService);
     bind(QaapPushOutbox).toSelf().inSingletonScope();
     bind(QaapPushOutboxEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapPushOutboxEndpoint);

@@ -53,6 +53,7 @@ export class QaapWebPushContribution implements FrontendApplicationContribution 
                         ? 'Check the terminal output and retry.'
                         : 'Check the Dev terminal and retry.'),
                     tag: kind === 'install' ? 'qaap-build-failed' : 'qaap-preview-failed',
+                    kind: 'preview',
                 });
             }
         });
@@ -82,6 +83,7 @@ export class QaapWebPushContribution implements FrontendApplicationContribution 
                 ? 'Check the terminal output and retry.'
                 : 'Check the Dev terminal and retry.'),
             tag: kind === 'install' ? 'qaap-build-failed' : 'qaap-preview-failed',
+            kind: 'preview',
         });
     };
 
@@ -104,6 +106,7 @@ export class QaapWebPushContribution implements FrontendApplicationContribution 
                 ? `${detail.agentName} completed its task.`
                 : 'Your agent completed its task.',
             tag: 'qaap-agent-done',
+            kind: 'finished',
             route: 'conversation',
             conversationId: detail.conversationId,
         });
@@ -129,6 +132,7 @@ export class QaapWebPushContribution implements FrontendApplicationContribution 
                 ? `${detail.agentName} is waiting for you to approve a tool call.`
                 : 'Your agent is waiting for you to approve a tool call.',
             tag: 'qaap-agent-confirm',
+            kind: 'attention',
             route: 'conversation',
             conversationId: detail.conversationId,
         });

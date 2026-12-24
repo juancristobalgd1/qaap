@@ -375,6 +375,7 @@ export class QaapHandoffConversationService {
                 title,
                 body,
                 tag: `qaap-handoff-${conversation.id}`,
+                kind: 'handoff',
                 conversationId: conversation.id,
                 route: 'conversation',
                 cwd: conversation.parallelBaseCwd ?? conversation.cwd,

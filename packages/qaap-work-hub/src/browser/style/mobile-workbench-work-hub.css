@@ -13833,6 +13833,22 @@ body.theia-mod-work-hub-settings-resizing * {
   border-bottom: 0;
 }
 
+/* A list of switches: short rows, so all of them fit on one screen. The area around each switch also takes the tap. */
+.qaap-notification-kinds .theia-mobile-work-hub-settings-row {
+  min-height: 60px;
+  padding-block: 10px;
+}
+
+.qaap-notification-kinds .theia-mobile-work-hub-settings-toggle::before {
+  position: absolute;
+  inset: -10px -8px;
+  content: '';
+}
+
+.qaap-notification-kinds.theia-mod-disabled {
+  opacity: 0.55;
+}
+
 /* Card rows: titles 14px/600, descriptions 13px muted, control centred on the row. */
 .theia-mobile-work-hub-settings-card .theia-mobile-work-hub-settings-row-copy strong {
   font-size: 14px;

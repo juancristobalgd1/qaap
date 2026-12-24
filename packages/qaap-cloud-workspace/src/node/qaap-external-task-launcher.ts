@@ -180,6 +180,7 @@ export class QaapExternalTaskLauncher {
                 title: `Qaap: ${event.owner}/${event.repo}#${event.issueNumber}`,
                 body: describeExternalTaskRefusal(reason, `${event.owner}/${event.repo}`),
                 tag: `qaap-external-task:${event.owner}/${event.repo}#${event.issueNumber}`,
+                kind: 'github-task',
                 userLogin: login,
             });
         } catch (error) {

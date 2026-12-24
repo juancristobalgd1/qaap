@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import type { QaapNotificationKind } from '@theia/qaap-shared-core/lib/common/qaap-notification-kinds';
+
 export const QAAP_CLOUD_API_PATH = '/qaap/api/cloud';
 /** Tenant runtime lifecycle, activity and FinOps control-plane API. */
 export const QAAP_TENANT_RUNTIME_API_PATH = `${QAAP_CLOUD_API_PATH}/runtime`;
@@ -183,6 +185,8 @@ export interface QaapPushNotifyRequest {
     readonly cwd?: string;
     /** Same-origin relative path (`/…`) to open on click; anything else is dropped by the control plane. */
     readonly url?: string;
+    /** Lets the user turn it off; without one it is always delivered. */
+    readonly kind?: QaapNotificationKind;
 }
 
 export interface QaapPushVapidResponse {
