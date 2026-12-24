@@ -217,6 +217,7 @@ export function resolveConversationTurnPhase(task: Pick<QaapAgentTask, 'state' |
         return task.waitingFor && {
             kind: 'waiting', status: 'queued', attempt: 0, maxAttempts: 0, startedAt: task.createdAt ?? 0,
             waitingFor: task.waitingFor.reason, ...(task.waitingFor.limit !== undefined ? { limit: task.waitingFor.limit } : {}),
+            ...(task.waitingFor.upgradable ? { upgradable: true } : {}),
         };
     }
     const phase = task.verificationPhase;

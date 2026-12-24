@@ -45,6 +45,8 @@ export interface QaapAgentTaskWait {
     readonly reason: 'plan' | 'project' | 'server';
     /** With `plan`: how many agents the owner's plan runs at once. */
     readonly limit?: number;
+    /** With `plan`: a larger plan would run more. */
+    readonly upgradable?: boolean;
 }
 
 export interface QaapAgentTask {

@@ -142,8 +142,10 @@ describe('QaapBillingStore', () => {
         await store.getOrCreateAccount('alice');
         expect(store.peekEntitlements('alice')?.planId).to.equal('starter');
         expect(store.maxConcurrentAgentsForOwner('alice')).to.equal(2);
+        expect(store.canRaiseConcurrentAgents('alice')).to.equal(true);
         await store.setPlan('alice', 'pro');
         expect(store.maxConcurrentAgentsForOwner('alice')).to.equal(4);
+        expect(store.canRaiseConcurrentAgents('alice')).to.equal(false);
     });
 
     it('maps a legacy team record to pro and drops its retired credit and runtime meters', async () => {

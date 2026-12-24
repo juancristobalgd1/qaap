@@ -79,6 +79,12 @@ export class QaapBillingStore {
         return Math.min(this.envConcurrentAgentsCeiling(), this.planConcurrentAgentsForOwner(login));
     }
 
+    /** Whether a larger plan would let `login` run more agents at once on this server. */
+    canRaiseConcurrentAgents(login: string | undefined): boolean {
+        return !isQaapDesktopRuntime() && this.planConcurrentAgentsForOwner(login) < this.envConcurrentAgentsCeiling()
+            && this.planConcurrentAgentsForOwner(login) < Math.max(...QAAP_BILLING_PLANS.map(plan => plan.maxConcurrentAgents));
+    }
+
     protected envConcurrentAgentsCeiling(): number {
         const raw = process.env.QAAP_MAX_CONCURRENT_AGENTS_PER_USER?.trim();
         if (raw) {

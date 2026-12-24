@@ -85,8 +85,8 @@ describe('qaap conversation turn phase', () => {
     });
 
     it('maps the wait of a queued task, with the limit of the plan', () => {
-        expect(resolveConversationTurnPhase({ state: 'queued', createdAt: 7, waitingFor: { reason: 'plan', limit: 1 } }))
-            .to.deep.equal({ kind: 'waiting', status: 'queued', attempt: 0, maxAttempts: 0, startedAt: 7, waitingFor: 'plan', limit: 1 });
+        expect(resolveConversationTurnPhase({ state: 'queued', createdAt: 7, waitingFor: { reason: 'plan', limit: 1, upgradable: true } }))
+            .to.deep.equal({ kind: 'waiting', status: 'queued', attempt: 0, maxAttempts: 0, startedAt: 7, waitingFor: 'plan', limit: 1, upgradable: true });
         expect(resolveConversationTurnPhase({ state: 'queued' })).to.equal(undefined);
     });
 

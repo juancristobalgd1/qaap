@@ -184,7 +184,7 @@ export function ensurePinnedTranscriptLiveStatusExtracted(ctx: MobileProjectsTra
             timedOut,
             ...(latestConv.turnPhase?.kind === 'waiting' ? {
                 waitingNote: activity.detail,
-                onUpgrade: latestConv.turnPhase.waitingFor === 'plan' && ctx.host.openBillingSheet ? () => { void ctx.host.openBillingSheet?.(); } : undefined,
+                onUpgrade: latestConv.turnPhase.upgradable && ctx.host.openBillingSheet ? () => { void ctx.host.openBillingSheet?.(); } : undefined,
             } : {}),
         });
         const orbHost = footer.querySelector<HTMLElement>(

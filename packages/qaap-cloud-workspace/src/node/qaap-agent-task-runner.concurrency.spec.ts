@@ -114,12 +114,13 @@ describe('QaapAgentTaskRunner concurrency quota', () => {
         const tasks = new Map<string, import('../common/qaap-agent-task').QaapAgentTask>();
         const events: Array<[string, string | undefined]> = [];
         let globalCap = 9;
+        let upgradable = true;
         Object.assign(runner, {
             tasks,
             queuedCreateRequests: new Map(),
             processes: new Map(),
             onDidChangeTaskEmitter: { fire: (event: { type: string; task: { waitingFor?: { reason: string } } }) => events.push([event.type, event.task.waitingFor?.reason]) },
-            billingStore: { maxConcurrentAgentsForOwner: () => 1, getOrCreateAccount: async () => undefined },
+            billingStore: { maxConcurrentAgentsForOwner: () => 1, canRaiseConcurrentAgents: () => upgradable, getOrCreateAccount: async () => undefined },
             maxConcurrentAgents: () => globalCap,
             resolveAgentModelForRequest: () => undefined,
             isDirectory: () => true,
@@ -132,7 +133,7 @@ describe('QaapAgentTaskRunner concurrency quota', () => {
         globalCap = 1;
         const stranger = runner.create({ prompt: 'four', cwd: '/theirs' }, 'bob');
         expect([first, sameProject, otherProject, stranger].map(task => task.waitingFor)).to.deep.equal([
-            undefined, { reason: 'project' }, { reason: 'plan', limit: 1 }, { reason: 'server' },
+            undefined, { reason: 'project' }, { reason: 'plan', limit: 1, upgradable: true }, { reason: 'server' },
         ]);
         events.length = 0;
         await new Promise(resolve => setTimeout(resolve, 500));
@@ -141,7 +142,16 @@ describe('QaapAgentTaskRunner concurrency quota', () => {
         tasks.set(first.id, { ...first, state: 'completed' });
         runner.exposeDrainQueuedTasks();
         expect(tasks.get(sameProject.id)).to.include({ state: 'running', waitingFor: undefined });
-        expect(events).to.deep.equal([['created', undefined]]);
+        // The one that waited for the plan now waits for the server too: it says so.
+        expect(events[0]).to.deep.equal(['created', undefined]);
+        globalCap = 9;
+        upgradable = false;
+        events.length = 0;
+        runner.exposeDrainQueuedTasks();
+        // The free server took bob's; alice's still waits for her plan, which nothing larger would change.
+        expect(tasks.get(stranger.id)?.state).to.equal('running');
+        expect(tasks.get(otherProject.id)?.waitingFor).to.deep.equal({ reason: 'plan', limit: 1 });
+        expect(events).to.deep.include(['updated', 'plan']);
         // No timer may outlive the test with something to say.
         tasks.clear();
     });

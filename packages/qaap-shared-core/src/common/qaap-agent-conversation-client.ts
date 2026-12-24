@@ -229,6 +229,8 @@ export interface QaapAgentConversationTurnPhaseDTO {
     readonly waitingFor?: 'plan' | 'project' | 'server';
     /** With `waitingFor: 'plan'`: how many agents the plan runs at once. */
     readonly limit?: number;
+    /** With `waitingFor: 'plan'`: a larger plan would run more. */
+    readonly upgradable?: boolean;
 }
 
 export type QaapAgentMessageSegmentDTO =
