@@ -4,7 +4,7 @@
 // *****************************************************************************
 
 import { nls } from '@theia/core/lib/common/nls';
-import { createTranscriptWorkOutput } from './qaap-transcript-work-output';
+import { createTranscriptWorkOutput, createTranscriptWorkOutputIcon } from './qaap-transcript-work-output';
 import type { QaapAgentThreadState } from '@theia/qaap-shared-core/lib/common/qaap-agent-threads-protocol';
 import { parseQaapReportMessage, qaapThreadStateLabel } from '@theia/qaap-shared-core/lib/common/qaap-report-message';
 import { QAAP_NAVIGATE_TO_CONVERSATION_EVENT } from '@theia/qaap-shared-core/lib/browser/qaap-turn-settle-notifier';
@@ -57,10 +57,7 @@ export function createTranscriptWorkRow(work: QaapTranscriptWorkRow): HTMLElemen
         row.append(createResult('qaap-transcript-thread-report-pr', work.pullRequest));
     }
     if (work.output) {
-        const chevron = document.createElement('span');
-        chevron.className = 'codicon codicon-chevron-down qaap-work-output-chevron';
-        chevron.setAttribute('aria-hidden', 'true');
-        row.append(chevron);
+        row.append(createTranscriptWorkOutputIcon(document));
         return createTranscriptWorkOutput(row, { ...work.output, onOpen: work.onOpen });
     }
     row.title = work.hint;

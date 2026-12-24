@@ -160,15 +160,17 @@ describe('QaapChatWorkList', () => {
         expect(openedTasks).to.deep.equal(['t2']);
     });
 
-    it('opens what a subagent answered in the list itself, which stays open; its button opens the conversation', () => {
+    it('opens what a subagent answered over the chat with the list open behind; its button opens the conversation', () => {
         add('helper', 'completed', { parentConversationId: 'chat' });
         list = new QaapChatWorkList({ ...deps, renderMarkdown: (target, markdown) => { target.textContent = markdown; } });
         list.render(chat);
         head()!.click();
         const [row, open] = [...document.querySelectorAll<HTMLElement>('.qaap-composer-pill-menu .qaap-work-output button')];
         row.click();
-        expect(document.querySelector('.qaap-composer-pill-menu .qaap-work-output.theia-mod-open')).to.not.equal(null); // eslint-disable-line no-null/no-null
-        row.click();
+        const view = document.querySelector<HTMLElement>('.qaap-work-output-full')!;
+        view.querySelector('.qaap-work-output-body')!.dispatchEvent(new window.Event('pointerdown', { bubbles: true }));
+        document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        expect([view.isConnected, open.isConnected]).to.deep.equal([false, true]);
         expect(open.title).to.equal('Open in another tab');
         open.click();
         expect(document.querySelector('.qaap-composer-pill-menu')).to.equal(null); // eslint-disable-line no-null/no-null

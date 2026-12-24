@@ -17,7 +17,7 @@ import { createAgentBrandIcon } from '@theia/qaap-shared-core/lib/common/qaap-ag
 import { formatQaiqModelDisplayLabel } from '@theia/qaap-shared-core/lib/common/qaap-qaiq-model-catalog';
 import { QaapTeamMention } from '@theia/qaap-shared-core/lib/common/qaap-team-mention';
 import { resolveAgentDisplayLabel } from '@theia/qaap-agents-ui/lib/browser/qaap-agent-ui';
-import { createTranscriptWorkOutput } from './qaap-transcript-work-output';
+import { createTranscriptWorkOutput, createTranscriptWorkOutputIcon } from './qaap-transcript-work-output';
 import { MOBILE_PROCESS_ACCORDION_CLASS } from './mobile-process-accordion';
 import {
     collectTranscriptDelegationChildren,
@@ -219,13 +219,14 @@ function createTeammate(doc: Document, view: TeammateView, { openChild, renderMa
     chip.append(avatar, part('body', part('who', part('name'), part('title')), part('detail')), part('end', part('usage'), part('state')));
     paintTeammate(chip, view);
     if (openChild) {
-        const chevron = part('chevron');
-        chevron.classList.add('codicon', renderMarkdown ? 'codicon-chevron-down' : 'codicon-chevron-right');
-        chevron.setAttribute('aria-hidden', 'true');
-        chip.append(chevron);
         if (renderMarkdown) {
+            chip.append(createTranscriptWorkOutputIcon(document));
             return createTranscriptWorkOutput(chip, { conversationId: child.childId, place, onOpen: () => openChild(child.childId), renderMarkdown });
         }
+        const chevron = part('chevron');
+        chevron.classList.add('codicon', 'codicon-chevron-right');
+        chevron.setAttribute('aria-hidden', 'true');
+        chip.append(chevron);
         chip.title = nls.localize('theia/qaap/delegation/openHelper', 'Open subagent: {0}', child.title);
         chip.addEventListener('click', event => {
             event.preventDefault();
