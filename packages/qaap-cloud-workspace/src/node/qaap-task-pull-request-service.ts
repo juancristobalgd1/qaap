@@ -64,6 +64,9 @@ import { QaapPullRequestBaseMerger } from './qaap-pull-request-base-merger';
 import { QaapGitTreeMerger } from './qaap-git-tree-merger';
 import { QaapGitPreferencesStore } from './qaap-git-preferences-store';
 import { qaapGitCommitIdentityArgs, resolveQaapGitCommitIdentity } from './qaap-git-commit-identity';
+import { listQaapAgentRunChecks } from '@theia/qaap-shared-core/lib/common/qaap-agent-run-checks';
+import { stripQaapControlMarkersForDisplay } from '@theia/qaap-shared-core/lib/common/qaap-agent-message-content';
+import { findQaapPullRequestProposal, type QaapPullRequestProposal } from '@theia/qaap-shared-core/lib/common/qaap-pull-request-proposal';
 import { conversationHeads } from './qaap-tracked-conversation-map';
 import { isQaapGitDraftPullRequest } from '@theia/qaap-shared-core/lib/common/qaap-git-preferences';
 import { describePullRequestAutofixStop, isPullRequestAutofixEnabled } from '../common/qaap-pull-request-autofix';
@@ -631,7 +634,7 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
             current = { ...current, ...screenshots.state };
             const bodyInput: QaapTaskPullRequestBodyInput = {
                 ...bodyInputBase,
-                title: conv.title,
+                title: this.pullRequestTitle(conv),
                 publicRepository: !current.repoPrivate,
                 diffstat: await this.diffstat(conv.cwd, current.baseMerge?.baseSha ?? current.baseSha, current.headSha),
                 ...(conflict ? { conflict } : {}),
@@ -657,7 +660,7 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                         repo: current.repo,
                         number: current.number,
                         branch: current.branch,
-                        title: buildTaskPullRequestTitle(conv.title, red),
+                        title: buildTaskPullRequestTitle(this.pullRequestTitle(conv), red),
                         state: 'open' as const,
                         draft,
                     },
@@ -946,7 +949,7 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                 if (!(await this.sameTree(cwd, tip, tree))) {
                     const changed = await this.git(cwd, ['diff-tree', '-r', '--name-only', '--no-commit-id', tip, tree]);
                     const paths = changed.status === 0 ? changed.stdout.split('\n').map(line => line.trim()).filter(Boolean) : [];
-                    tip = await this.commitTree(cwd, tree, tip, buildTaskPullRequestCommitMessage(conv.id, paths, this.userSetTitle(conv)), conv.ownerLogin);
+                    tip = await this.commitTree(cwd, tree, tip, buildTaskPullRequestCommitMessage(conv.id, paths, this.userSetTitle(conv) ?? this.proposalOf(conv)?.title), conv.ownerLogin);
                 }
                 lastUserMessageId = turn.userMessage.id;
             }
@@ -1096,13 +1099,47 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
         } : undefined;
     }
 
+    /**
+     * The verdict of the turn that made the change, when the newest ones changed nothing: a question or a background job that ends
+     * after it does not undo its checks.
+     */
+    protected changeVerdict(conv: QaapAgentConversation): Pick<QaapTaskPullRequestBodyInput, 'verification' | 'unfinishedCheck'> {
+        const verdicts = conv.messages.filter(message => message.role === 'user' && message.turnVerdict).map(message => message.turnVerdict!).reverse();
+        for (const { verification, closingReport } of verdicts) {
+            if (verification && verification.status !== 'skipped') {
+                // Out of time says nothing about the change. The turn itself was red for it; the ones after it are not.
+                return verification.status === 'failed' && verification.summary.includes('The command timed out.') && verdicts[0].verification !== verification
+                    ? { unfinishedCheck: verification.command } : { verification };
+            }
+            if (closingReport?.diff?.files !== 0) {
+                return {};
+            }
+        }
+        return {};
+    }
+
+    /** What the pull request is called: the title the user gave the task, else what the agent says it does, else its first words. */
+    protected pullRequestTitle(conv: QaapAgentConversation): string {
+        return this.userSetTitle(conv) ?? this.proposalOf(conv)?.title ?? conv.title.replace(/^@[\w-]+[\s,:]+(?=\S)/, '');
+    }
+
+    /** What the agent says the change does. A turn that only repairs the pull request would describe the repair, so it does not count. */
+    protected proposalOf(conv: QaapAgentConversation): QaapPullRequestProposal | undefined {
+        const repairs = new Set(conv.messages.filter(message => message.pullRequestWake).map(message => message.id));
+        return findQaapPullRequestProposal(conv.messages.filter(message => !message.runUserMessageId || !repairs.has(message.runUserMessageId)));
+    }
+
     protected bodyInput(conv: QaapAgentConversation, verdict: Omit<QaapAgentTurnVerdict, 'settledAt'> | undefined): QaapTaskPullRequestBodyInput {
         const lastAgent = [...conv.messages].reverse().find(message => message.role === 'agent');
         const summary = lastAgent?.content?.trim()
             || (lastAgent?.segments ?? []).filter(segment => segment.type === 'text').map(segment => segment.content ?? '').join('\n').trim();
+        const proposal = this.proposalOf(conv);
+        const agentChecks = listQaapAgentRunChecks(conv.messages);
         return {
-            summary,
-            ...(verdict?.verification ? { verification: verdict.verification } : {}),
+            summary: stripQaapControlMarkersForDisplay(summary),
+            ...(verdict?.verification && verdict.verification.status !== 'skipped' ? { verification: verdict.verification } : this.changeVerdict(conv)),
+            ...(proposal ? { proposal } : {}),
+            ...(agentChecks.length > 0 ? { agentChecks } : {}),
             ...(verdict?.review ? { review: verdict.review } : {}),
             ...(verdict ? { taskState: verdict.taskState } : {}),
             ...(verdict?.blockedNeed ? { blockedNeed: verdict.blockedNeed } : {}),
@@ -1196,7 +1233,8 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
         draft: boolean,
     ): Promise<QaapTaskPullRequest> {
         const section = buildTaskPullRequestEvidenceSection(bodyInput);
-        const title = buildTaskPullRequestTitle(conv.title, red);
+        let title = buildTaskPullRequestTitle(this.pullRequestTitle(conv), red);
+        let publishedTitle = title;
         if (!state.headSha || !state.baseBranch) {
             return state;
         }
@@ -1211,6 +1249,7 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                 ...state,
                 number: record.number,
                 url: record.url,
+                publishedTitle,
                 ...(record.nodeId ? { nodeId: record.nodeId } : {}),
                 ...(record.authorLogin ? { authorLogin: record.authorLogin } : {}),
             }, {});
@@ -1221,6 +1260,11 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
         } else {
             const pullNumber = state.number;
             const existing = await this.withRetry(() => this.github.getPull(token, state.owner, state.repo, pullNumber));
+            // Someone gave it another title on GitHub: only the mark of a red pull request is still ours.
+            if (state.publishedTitle && existing.title && existing.title !== state.publishedTitle) {
+                title = buildTaskPullRequestTitle(existing.title, red);
+                publishedTitle = state.publishedTitle;
+            }
             record = await this.withRetry(() => this.github.updatePull(token, {
                 owner: state.owner, repo: state.repo, number: pullNumber, title, body: mergeTaskPullRequestBody(existing.body, section),
             }));
@@ -1241,6 +1285,7 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
             ...state,
             number: record.number,
             url: record.url,
+            publishedTitle,
             ...(record.nodeId ? { nodeId: record.nodeId } : {}),
             ...(record.authorLogin ? { authorLogin: record.authorLogin } : {}),
         };

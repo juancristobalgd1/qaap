@@ -4,6 +4,8 @@
 // *****************************************************************************
 
 import { nls } from '@theia/core/lib/common/nls';
+import type { QaapAgentRunCheck } from '@theia/qaap-shared-core/lib/common/qaap-agent-run-checks';
+import type { QaapPullRequestProposal } from '@theia/qaap-shared-core/lib/common/qaap-pull-request-proposal';
 import type { QaapAgentTaskReview, QaapAgentTaskState, QaapAgentTaskVerification } from './qaap-agent-task';
 import { redactQaapSecrets } from './qaap-secret-redaction';
 
@@ -46,9 +48,15 @@ export interface QaapTaskPullRequestBodyInput {
     readonly screenshotsOmittedReason?: string;
     /** The conversation title: the neutral summary of a public repository's PR. */
     readonly title?: string;
+    /** What the agent wrote, to be published, that the change does. */
+    readonly proposal?: QaapPullRequestProposal;
+    /** The checks the agent ran itself: shown when Qaap ran none. */
+    readonly agentChecks?: readonly QaapAgentRunCheck[];
+    /** Command of a check of Qaap that did not end in time in an earlier turn, with no change after it. */
+    readonly unfinishedCheck?: string;
     /**
      * A public repository: the body never carries the agent's own words (reply, check output, review
-     * reasoning), only the title, diffstat and the verdicts.
+     * reasoning), only the title, what it wrote to be published ({@link proposal}), the diffstat and the verdicts.
      */
     readonly publicRepository?: boolean;
     /** The branch was rebuilt from its base after a rewind or checkpoint restore. */
@@ -116,7 +124,7 @@ export function buildTaskPullRequestEvidenceSection(input: QaapTaskPullRequestBo
     parts.push(fenced(boundLines(input.diffstat?.trim() ?? '', DIFFSTAT_LINE_LIMIT)
         || nls.localize('qaap/taskPullRequest/noDiff', 'No file changes.')));
     parts.push(`### ${nls.localizeByDefault('Checks')}`);
-    parts.push(describeVerification(input.verification, !!input.publicRepository));
+    parts.push(describeVerification(input));
     parts.push(`### ${nls.localize('qaap/taskPullRequest/reviewer', 'Reviewer verdict')}`);
     parts.push(describeReview(input.review, !!input.publicRepository));
     if (input.blockedNeed || input.conflict || input.baseConflict || input.autofixStopped) {
@@ -163,6 +171,10 @@ export function mergeTaskPullRequestBody(existing: string | undefined, section: 
 
 function describeSummary(input: QaapTaskPullRequestBodyInput): string {
     if (input.publicRepository) {
+        const proposed = publishable(input.proposal?.summary ?? '');
+        if (proposed) {
+            return proposed;
+        }
         const title = oneLine(input.title?.trim() ?? '');
         return title
             ? nls.localize('qaap/taskPullRequest/publicSummary', 'Qaap task: {0}. See the diffstat and checks below.', title)
@@ -193,8 +205,33 @@ function describeBranchNotes(input: QaapTaskPullRequestBodyInput): string | unde
     return notes.length ? notes.join('\n') : undefined;
 }
 
-function describeVerification(verification: QaapAgentTaskVerification | undefined, publicRepository: boolean): string {
+/** Agent text for GitHub: one line that mentions nobody and neither links nor closes an issue. */
+function publishable(text: string): string {
+    return oneLine(text).replace(/<!--|-->/g, '').replace(/([@#])(?=[\w-])/g, '$1\u200b');
+}
+
+function describeAgentCheck(check: QaapAgentRunCheck): string {
+    const what = check.kind === 'lint' ? nls.localize('qaap/taskPullRequest/agentLint', 'lint') : nls.localize('qaap/taskPullRequest/agentTests', 'tests');
+    const where = check.folder ? ` (\`${oneLine(check.folder).replace(/`/g, '')}\`)` : '';
+    const totals = check.kind === 'lint' ? nls.localize('qaap/taskPullRequest/agentLintTotal', '{0} errors', String(check.failed))
+        : [
+            ...(check.passed !== undefined ? [nls.localize('qaap/taskPullRequest/agentPassed', '{0} passed', String(check.passed))] : []),
+            nls.localize('qaap/taskPullRequest/agentFailed', '{0} failed', String(check.failed)),
+        ].join(', ');
+    return `- ${check.failed > 0 ? '❌' : '✅'} ${nls.localize('qaap/taskPullRequest/agentCheck', 'Run by the agent, {0}{1}: {2}', what, where, totals)}`;
+}
+
+function describeVerification(input: QaapTaskPullRequestBodyInput): string {
+    const { verification } = input;
+    const publicRepository = !!input.publicRepository;
     if (!verification || verification.status === 'skipped') {
+        const lines = [
+            ...(input.unfinishedCheck ? [`- 🟡 ${nls.localize('qaap/taskPullRequest/checksUnfinished', 'Did not end in time: {0}', `\`${oneLine(input.unfinishedCheck).replace(/`/g, '\'')}\``)}`] : []),
+            ...(input.agentChecks ?? []).slice(0, 12).map(describeAgentCheck),
+        ];
+        if (lines.length > 0) {
+            return lines.join('\n');
+        }
         return `- ⚪ ${nls.localize('qaap/taskPullRequest/checksSkipped', 'Not run: the turn made no verifiable change or the repository has no checks.')}`;
     }
     const command = `\`${oneLine(verification.command).replace(/`/g, '\'')}\``;

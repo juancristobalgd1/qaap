@@ -257,7 +257,8 @@ export function isLastAgentTurnReviewRejected(
 }
 
 function stripQaapTraceControlMarkers(text: string): string {
-    return text.includes('@@QAAP:') ? text.replace(/@@QAAP:[A-Z0-9_]+@@[ \t]?/g, '') : text;
+    // What the agent proposes for the pull request is for GitHub: its whole line goes, not only the mark.
+    return text.includes('@@QAAP:') ? text.replace(/^[ \t]*@@QAAP:PR@@.*(?:\n|$)/gm, '').replace(/@@QAAP:[A-Z0-9_]+@@[ \t]?/g, '') : text;
 }
 
 /** Closing-outcome headlines that the segment round-trip used to store as `Error: …` assistant text. */

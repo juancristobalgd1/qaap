@@ -1241,6 +1241,7 @@ export interface QaapGithubPullRequestRecord {
     readonly number: number;
     readonly url: string;
     readonly nodeId?: string;
+    readonly title?: string;
     readonly body: string;
     readonly draft: boolean;
     readonly state: 'open' | 'closed';
@@ -1264,6 +1265,7 @@ interface GithubPullRequestRecordResponse {
     number: number;
     html_url: string;
     node_id?: string;
+    title?: string | null;
     body?: string | null;
     draft?: boolean;
     state?: string;
@@ -1283,6 +1285,7 @@ function githubPullRequestRecord(data: GithubPullRequestRecordResponse): QaapGit
         number: data.number,
         url: data.html_url,
         ...(data.node_id ? { nodeId: data.node_id } : {}),
+        ...(data.title ? { title: data.title } : {}),
         body: data.body ?? '',
         draft: data.draft === true,
         state: data.state === 'closed' ? 'closed' : 'open',

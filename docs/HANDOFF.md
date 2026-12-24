@@ -78,6 +78,8 @@
 
 **Prueba real del equipo en producción (24 dic, `fix/team-from-real-use`):** en qaaq.dev, sobre este repo, GPT-6.3-Astra dirigió a GPT-6.2-Sol y Big Pickle: diez hallazgos revisados en 11 min 45 s. Salieron dos fallos del propio equipo. Un nombre `@` escrito antes de que su harness contestara cerraba el menú y Enter enviaba el mensaje a medias: ahora espera («Loading models…») y un nombre escrito a mano vale como elegido. El resumen que OpenCode escribe para sí al llenarse la sesión salía como respuesta: ya no.
 
+**La PR de una tarea dice qué cambia (24 dic, `feat/task-pr-says-what-changed`):** el agente acaba con una línea oculta `@@QAAP:PR@@ título || qué y por qué` (`qaap-pull-request-proposal.ts`), escrita para publicarse: título, resumen y commit salen de ahí, salvo que el usuario haya puesto título a la tarea. Un título cambiado en GitHub ya no se pisa (`publishedTitle`). «Checks» toma el veredicto del turno que hizo el cambio y, si Qaap no comprobó nada, los totales de las pruebas que pasó el agente (`qaap-agent-run-checks.ts`). Probado con Codex en local; en producción, sin probar aún.
+
 **Sin causa conocida:** una tarjeta «551 Files Changed» con ficheros internos de git en una conversación en la nube; ya no queda ninguna copia de git en esos worktrees. Si vuelve a salir, mirar los nombres antes de limpiar.
 
 **Pendiente:** móvil Android real, cerrar la tapa del Mac, dos PC a la vez. El `/changes` de 13 s visto una vez en producción no se ha reproducido.

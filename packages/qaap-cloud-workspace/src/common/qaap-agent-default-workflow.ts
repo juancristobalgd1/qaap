@@ -13,6 +13,7 @@ import {
     SUBAGENT_POLICY_MARKER,
 } from './qaap-agent-subagent-policy';
 import { backgroundJobResumeLanguageSource } from '@theia/qaap-shared-core/lib/common/qaap-agent-background-job';
+import { QAAP_AGENT_PULL_REQUEST_MARKER } from '@theia/qaap-shared-core/lib/common/qaap-pull-request-proposal';
 import { QAAP_AGENT_WATCH_PR_MARKER } from '@theia/qaap-shared-core/lib/common/qaap-pull-request-watch';
 import type { QaapAgentColdToolAccess } from './qaap-agent-tool-plan';
 
@@ -224,6 +225,8 @@ export interface QaapAgentDefaultWorkflowOptions {
      * Absent or false: the block is the same as before.
      */
     readonly taskPullRequestFlow?: boolean;
+    /** The changes of this turn can end in a pull request Qaap opens: the agent says what it does. */
+    readonly pullRequestNote?: boolean;
     /** Latest clean user request, used to attach narrow task-specific contracts. */
     readonly userQuery?: string;
     /** The user can answer `AskUserQuestion` mid-turn (attended Claude Code turn behind the stdio gate). */
@@ -332,6 +335,11 @@ export function buildAgentDefaultWorkflowPromptBlock(options: QaapAgentDefaultWo
         gitLine,
         'Start every task by using Read, Glob, or Grep on the repository — never end a turn with only planning/thinking text.',
         'Implement the change, run the most relevant verification you can find, and summarize the result with changed files and test status.',
+        ...(options.pullRequestNote
+            ? ['If you changed files, end your final message with this line, before any other @@QAAP line. The user does not see it: Qaap puts it on the pull request, '
+                + 'which can be public, so nothing private goes in it. It covers everything this task has changed so far, in the language of the repository\'s commits: '
+                + `\`${QAAP_AGENT_PULL_REQUEST_MARKER} <title in the imperative, at most 72 characters> || <one or two sentences: what changes and why>\``]
+            : []),
         'Do not run git commit, create or switch branches (git checkout -b, git switch -c), push, or open a pull request unless the user explicitly asked for that in this conversation.',
         ...(gitAvailable && options.gitCli
             ? ['When the user explicitly asks to push a branch or open a GitHub pull request, commit on a new non-default feature branch and run `qaaq-git push` or `qaaq-git pr create --title "..." [--body "..."] [--base <branch>] [--draft]` instead of raw `git push` or `gh` (GitHub credentials stay sealed on the Qaap backend).']
