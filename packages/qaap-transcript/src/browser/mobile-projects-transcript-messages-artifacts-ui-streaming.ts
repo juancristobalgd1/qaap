@@ -32,6 +32,7 @@ import {
     syncTranscriptStandaloneTurnProvenance,
 } from './qaap-execution-event-timeline';
 import { ensureSlowTurnHint } from './qaap-slow-turn-hint';
+import { isTranscriptDelegationWaiting } from '../common/qaap-transcript-delegation-core';
 import {
     resolveTranscriptChatHostFromNode,
 } from '../common/qaap-transcript-live-status';
@@ -92,7 +93,8 @@ export function syncRowProcessAccordionExtracted(ctx: MobileProjectsTranscriptMe
         // replaced by a full timeline rebuild mid-stream, and what removes it
         // promptly once the turn settles.
         ensureSlowTurnHint(accordion, {
-            isWorking,
+            // The model is not slow while it waits for its subagents: the card below says how they go.
+            isWorking: isWorking && !isTranscriptDelegationWaiting(segments),
             turnStartMs,
             onStopTurn: ctx.resolveRunStopHandler(conv, message, isWorking) ?? (() => ctx.host.cancelOpenTranscriptStream?.()),
         });

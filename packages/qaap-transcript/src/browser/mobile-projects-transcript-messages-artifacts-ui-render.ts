@@ -35,6 +35,7 @@ import {
     wrapMobileProcessAccordion,
 } from './qaap-execution-event-timeline';
 import { ensureSlowTurnHint } from './qaap-slow-turn-hint';
+import { isTranscriptDelegationWaiting } from '../common/qaap-transcript-delegation-core';
 import { turnFallbackOf, type TurnProvenance } from './mobile-turn-provenance-badge';
 import {
     removeTranscriptLiveStatusElement,
@@ -327,7 +328,8 @@ export function renderMobileExecutionEventTimelineExtracted(ctx: MobileProjectsT
         // Helpers card of this turn, directly after the accordion (idempotent; see qaap-transcript-delegation-ui.ts).
         syncTranscriptDelegationTurnCardForSegments(body, segments, conv, ctx.host);
         ensureSlowTurnHint(accordion, {
-            isWorking,
+            // The model is not slow while it waits for its subagents: the card below says how they go.
+            isWorking: isWorking && !isTranscriptDelegationWaiting(segments),
             turnStartMs,
             onStopTurn: ctx.resolveRunStopHandler(conv, message, isWorking) ?? (() => ctx.host.cancelOpenTranscriptStream?.()),
         });

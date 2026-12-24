@@ -45,7 +45,7 @@ export function deriveConversationTitle(firstUserMessage: string): string {
     if (quickAction) {
         return quickAction;
     }
-    const cleaned = cleanPromptText(resolveConversationTitleSeed(firstUserMessage));
+    const cleaned = withoutLeader(cleanPromptText(resolveConversationTitleSeed(firstUserMessage)));
     if (!cleaned) {
         return '';
     }
@@ -134,6 +134,15 @@ export function resolveConversationTitleSeed(message: string): string {
 /** True for titles persisted before {@link resolveConversationTitleSeed} existed (the raw preamble). */
 export function isComposerAttachmentPreambleTitle(title: string | undefined): boolean {
     return !!title && title.startsWith(ATTACHMENT_PREAMBLE_PREFIX);
+}
+
+/**
+ * "@codex leads: fix the login" is about the login. Every chat of a team starts by naming who leads it, and named after
+ * that they all read the same in the sidebar. A message that says nothing else keeps it.
+ */
+function withoutLeader(text: string): string {
+    const rest = text.replace(/^@[\w.-]+[,:]?\s+(?:dirige|lidera|leads?)\b\s*(?:[.,:;–—-]\s*)?/iu, '');
+    return rest && rest !== text ? rest.charAt(0).toUpperCase() + rest.slice(1) : text;
 }
 
 /** Strip markdown noise and collapse whitespace to a single readable line. */
