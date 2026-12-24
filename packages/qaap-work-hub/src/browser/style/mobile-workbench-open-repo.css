@@ -1072,6 +1072,11 @@ body.theia-mobile-mod-landing.theia-mobile-mod-landing-hub-list .theia-mobile-pr
     background: color-mix(in srgb, var(--theia-editor-background) 80%, transparent);
 }
 
+/* Over the sign-in screen (#qaap-login-host), which starts it too and has the same layer. */
+body.qaap-login-active>.theia-mobile-github-device {
+    z-index: 2147483647;
+}
+
 .theia-mobile-github-device[hidden] {
     display: none;
 }

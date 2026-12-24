@@ -895,6 +895,7 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             betaAccessRequired: betaAccess.isRequired(),
             betaAccessConfigured: betaAccess.isConfigured(),
             githubOAuth: readiness.oauthConfigured,
+            ...(isQaapDesktopRuntime() && readQaapGithubDeviceFlowConfig() ? { githubDeviceSignIn: true } : {}),
             skipAuth: this.auth.isSkipAuthEnabled(),
             productionRuntime: readiness.productionRuntime,
             oauthConfigured: readiness.oauthConfigured,

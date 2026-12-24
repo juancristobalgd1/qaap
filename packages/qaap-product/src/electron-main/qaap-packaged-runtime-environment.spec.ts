@@ -5,7 +5,7 @@
 
 import { expect } from 'chai';
 import * as path from 'path';
-import { applyQaapPackagedRuntimeEnvironment, resolveQaapPackagedRuntimeEnvironment } from './qaap-packaged-runtime-environment';
+import { QAAP_PACKAGED_GITHUB_CLIENT_ID, applyQaapPackagedRuntimeEnvironment, resolveQaapPackagedRuntimeEnvironment } from './qaap-packaged-runtime-environment';
 
 const resourcesPath = path.join('/Applications', 'Qaap.app', 'Contents', 'Resources');
 const pluginsDirectory = path.join(resourcesPath, 'plugins');
@@ -23,6 +23,7 @@ describe('resolveQaapPackagedRuntimeEnvironment', () => {
             QAAP_AGENT_PREVIEW_TOOLS: '1',
             QAAP_CLOUD_HANDOFF: '1',
             QAAP_PLUGINS: '1',
+            QAAP_GITHUB_CLIENT_ID: QAAP_PACKAGED_GITHUB_CLIENT_ID,
             THEIA_DEFAULT_PLUGINS: `local-dir:${pluginsDirectory}`
         });
     });
@@ -46,7 +47,7 @@ describe('resolveQaapPackagedRuntimeEnvironment', () => {
         const additions = resolveQaapPackagedRuntimeEnvironment({
             isPackaged: true,
             resourcesPath,
-            env: { QAAP_DESKTOP: 'true', QAAP_SKIP_AUTH: '0', QAAP_AGENT_PREVIEW_TOOLS: '0', QAAP_CLOUD_HANDOFF: '0', QAAP_PLUGINS: '0', THEIA_DEFAULT_PLUGINS: 'local-dir:/custom' },
+            env: { QAAP_DESKTOP: 'true', QAAP_SKIP_AUTH: '0', QAAP_AGENT_PREVIEW_TOOLS: '0', QAAP_CLOUD_HANDOFF: '0', QAAP_PLUGINS: '0', QAAP_GITHUB_CLIENT_ID: 'own', THEIA_DEFAULT_PLUGINS: 'local-dir:/custom' },
             directoryExists: () => true
         });
         expect(additions).to.deep.equal({});

@@ -58,6 +58,21 @@ describe('QaapDesktopGithubSignInContribution', () => {
         }
     });
 
+    it('desktop: the code comes after the sign-in screen that asked for it, which would cover it', () => {
+        const contribution = create(true);
+        try {
+            request();
+            const node = (contribution as unknown as { dialog: { node: HTMLElement } }).dialog.node;
+            node.hidden = true;
+            const gate = document.createElement('div');
+            document.body.append(gate);
+            request();
+            expect(gate.nextElementSibling).to.equal(node);
+        } finally {
+            contribution.onStop();
+        }
+    });
+
     it('desktop: GitHub\'s page opens in the system browser, never in the app window', () => {
         const contribution = create(true);
         try {

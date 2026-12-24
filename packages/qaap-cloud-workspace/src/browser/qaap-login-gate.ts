@@ -10,6 +10,7 @@ import {
     syncQaapAuthSessionFromServer,
 } from '@theia/qaap-adapters/lib/browser/qaap-github-auth-client';
 import { nls } from '@theia/core/lib/common/nls';
+import { environment } from '@theia/core/lib/common';
 import { placeholderQaapAuthUser, writeQaapAuthSession } from '@theia/qaap-adapters/lib/browser/qaap-auth-session';
 import { QAAP_LOGIN_GITHUB_SVG } from './qaap-login-icons';
 import { readQaapSignedIn } from './qaap-login-storage';
@@ -339,7 +340,7 @@ async function reflectGithubAvailability(host: HTMLElement): Promise<void> {
                 );
             }
         }
-        if (config.githubOAuth === true) {
+        if (config.githubOAuth === true || (config.githubDeviceSignIn === true && environment.electron.is())) {
             return;
         }
         if (!productionRuntime && config.skipAuth === true) {

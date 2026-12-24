@@ -127,7 +127,7 @@ export interface QaapAccountMenuEntriesOptions {
     readonly openCommandSearch?: () => void | Promise<void>;
     /** Active billing plan id (`starter` / `pro`) for the Billing menu label. */
     readonly currentPlanId?: string;
-    /** Light / Dark / System row after Settings. Omitted when the host has no appearance service. */
+    /** Light / Dark / System row before Settings. Omitted when the host has no appearance service. */
     readonly appearance?: QaapAccountMenuAppearanceOptions;
 }
 
@@ -235,8 +235,8 @@ export function buildQaapAccountMenuEntries(
         { kind: 'separator' },
         ...(billing ? [billing] : []),
         ...feedback,
-        ...settings,
         ...(appearance ? [appearance] : []),
+        ...settings,
         ...ideWorkbenchLinks,
         { kind: 'separator' },
         signedIn ? {

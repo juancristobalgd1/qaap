@@ -52,6 +52,8 @@ export class QaapDesktopGithubSignInContribution implements FrontendApplicationC
         if (dialog.isOpen) {
             return;
         }
+        // Last in the page: the sign-in screen has the highest layer there is, so only what comes after it covers it.
+        document.body.append(dialog.node);
         void dialog.open();
     }
 

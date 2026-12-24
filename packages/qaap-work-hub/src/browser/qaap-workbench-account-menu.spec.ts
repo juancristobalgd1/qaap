@@ -205,7 +205,7 @@ describe('account menu theme row entries', () => {
     const layout = (entries: ReturnType<typeof buildQaapAccountMenuEntries>): string[] =>
         entries.map(entry => entry.kind === 'action' ? entry.label ?? '' : entry.kind);
 
-    it('sits after Settings and before the separator and Sign Out on the Work Hub menu', () => {
+    it('sits right before Settings on the Work Hub menu', () => {
         const { options } = fakeAppearance('system');
         const hub = buildQaapAccountMenuEntries(true, {
             workHub: true,
@@ -215,29 +215,29 @@ describe('account menu theme row entries', () => {
         expect(layout(hub)).to.deep.equal([
             'Command Palette…',
             'separator',
-            'Settings',
             'appearance',
+            'Settings',
             'separator',
             'Sign Out',
         ]);
     });
 
-    it('sits after Settings on the IDE menu', () => {
+    it('sits right before Settings on the IDE menu', () => {
         const { options } = fakeAppearance('dark');
         const ide = buildQaapAccountMenuEntries(true, { appearance: options });
         const settings = ide.findIndex(entry => entry.kind === 'action' && entry.label === 'Settings');
-        expect(ide[settings + 1].kind).to.equal('appearance');
-        expect(ide[settings + 1].appearance).to.equal(options);
+        expect(ide[settings - 1].kind).to.equal('appearance');
+        expect(ide[settings - 1].appearance).to.equal(options);
     });
 
-    it('is offered on the signed-out menu after Settings', () => {
+    it('is offered on the signed-out menu before Settings', () => {
         const { options } = fakeAppearance('light');
         const signedOut = buildQaapAccountMenuEntries(false, { appearance: options });
         expect(layout(signedOut)).to.deep.equal([
             'Command Palette…',
             'separator',
-            'Settings',
             'appearance',
+            'Settings',
             'Extensions',
             'Keyboard Shortcuts',
             'separator',
