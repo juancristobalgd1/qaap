@@ -3756,6 +3756,10 @@ body>.theia-mobile-transcript-files-menu {
   -webkit-tap-highlight-color: transparent;
 }
 
+.theia-mobile-parallel-action.theia-mod-danger {
+  color: var(--theia-errorForeground);
+}
+
 /* Isolated Parallel fork sub-section inside a repo's Chats group. */
 .theia-mobile-projects-variant-group {
   margin: 4px 0 8px;

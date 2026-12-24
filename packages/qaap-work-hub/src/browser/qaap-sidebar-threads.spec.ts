@@ -138,6 +138,23 @@ describe('Threads in the sidebar', () => {
         expect(collectSidebarThreads(ui).listedIn('deeper')).to.equal(web);
     });
 
+    it('puts the copies of a chat and the parts of its plan under it too', async () => {
+        add('copy', 'web', 6, { forkedFromId: 'chat', worktreeBranch: 'b' });
+        add('part', 'web', 4, { parentConversationId: 'chat', taskPlanSubtaskId: 's' });
+        add('another strategy', 'web', 2, { forkedFromId: 'chat' });
+        expect(await ids(web)).to.deep.equal(['other', 'another strategy', 'chat', 'there', 'copy', 'here', 'part']);
+    });
+
+    it('leaves the subagents to their chat, except the one that is open, and never loses one', async () => {
+        add('subagent', 'web', 6, { parentConversationId: 'other' });
+        expect(await ids(web)).to.deep.equal(['other', 'chat', 'there', 'here']);
+        host.transcriptOpenSummaryId = 'subagent';
+        expect(await ids(web)).to.deep.equal(['other', 'subagent', 'chat', 'there', 'here']);
+        host.transcriptOpenSummaryId = undefined;
+        paused.add('other');
+        expect(await ids(web)).to.deep.equal(['subagent', 'chat', 'there', 'here']);
+    });
+
     it('finds a thread by its own name', async () => {
         host.query = 'there';
         expect(await ids(api)).to.deep.equal(['there']);

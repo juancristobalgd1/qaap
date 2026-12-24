@@ -589,6 +589,8 @@ describe('QaapAgentConversationEndpoint worktree apply', () => {
         applyError?: string;
         /** Another thread with a running turn directly in this cwd. */
         activeThreadCwd?: string;
+        /** The conversation the fork was made from, in the same folder. */
+        original?: Record<string, unknown>;
     } = {}): {
         endpoint: QaapAgentConversationEndpoint;
         deleted: string[];
@@ -618,6 +620,7 @@ describe('QaapAgentConversationEndpoint worktree apply', () => {
                 conversations,
                 get: (id: string) => id === conv.id ? conversations.get(conv.id) : id === 'c1' ? { id: 'c1', cwd: '/tmp/project' } : undefined,
                 getActiveTaskIdsForConversation: (id: string) => id === other.id ? ['task-2'] : overrides.live ? ['task-1'] : [],
+                listAllGroupedByCwd: () => [{ cwd: conv.cwd, conversations: [conv, ...(overrides.original ? [overrides.original] : [])] }],
                 delete: (id: string) => {
                     deleted.push(id);
                     return true;
@@ -647,6 +650,21 @@ describe('QaapAgentConversationEndpoint worktree apply', () => {
         });
         return { endpoint, deleted, updated, conversations, applied };
     }
+
+    it('never takes the folder from another conversation that works in it, such as the original of a fork', async () => {
+        for (const action of ['none', 'merge', 'keep-branch']) {
+            const h = buildApplyEndpoint({ original: { id: 'c1', cwd: '/tmp/wt' } });
+            const response = fakeRes();
+            await (h.endpoint as unknown as { handleApplyWorktree(req: unknown, res: unknown): Promise<void> })
+                .handleApplyWorktree({ params: { id: 'fork-1' }, body: { action } }, response);
+            expect(response.statusCode, action).to.equal(409);
+            expect(h.applied, action).to.deep.equal([]);
+        }
+        const archived = buildApplyEndpoint({ original: { id: 'c1', cwd: '/tmp/wt', archived: true } });
+        await (archived.endpoint as unknown as { handleApplyWorktree(req: unknown, res: unknown): Promise<void> })
+            .handleApplyWorktree({ params: { id: 'fork-1' }, body: { action: 'none' } }, fakeRes());
+        expect(archived.applied).to.have.length(1);
+    });
 
     it('applies keep-branch and archives the fork conversation under the base repository', async () => {
         const h = buildApplyEndpoint();

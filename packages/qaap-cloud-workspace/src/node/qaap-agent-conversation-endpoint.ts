@@ -2081,6 +2081,14 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             res.status(409).json({ error: 'Wait until the agent finishes before applying this worktree.' });
             return;
         }
+        // A fork works in the folder of its original: closing it here would take the folder and the branch from under the other one.
+        if (this.store.listAllGroupedByCwd().some(group => path.resolve(group.cwd) === path.resolve(conv.cwd)
+            && group.conversations.some(other => other.id !== conv.id && !other.archived))) {
+            res.status(409).json({
+                error: nls.localize('qaap/worktree/sharedFolder', 'Another conversation works in the same folder. Archive it first, then try again.'),
+            });
+            return;
+        }
         const parent = conv.forkedFromId ? this.store.get(conv.forkedFromId) : undefined;
         const baseCwd = conv.parallelBaseCwd ?? parent?.parallelBaseCwd ?? parent?.cwd;
         if (!baseCwd) {

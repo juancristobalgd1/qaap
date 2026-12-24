@@ -281,7 +281,7 @@ function renderCard(card: HTMLElement, state: TaskPlanCardState): void {
     switch (plan.state) {
         case 'drafting':
             children.push(createStatusLine(doc, 'codicon-sync codicon-modifier-spin',
-                nls.localize('qaap/taskPlan/drafting', 'Planning subtasks…')));
+                nls.localize('qaap/taskPlan/drafting', 'Planning the threads…')));
             break;
         case 'awaiting-approval':
             children.push(...createAwaitingContent(card, state));
@@ -359,7 +359,7 @@ function createErrorLine(doc: Document): HTMLElement {
 
 function createAwaitingContent(card: HTMLElement, state: TaskPlanCardState): HTMLElement[] {
     const doc = card.ownerDocument;
-    const header = createHeader(doc, nls.localize('qaap/taskPlan/readyTitle', 'Plan ready · {0} subtasks', String(state.rows.length)));
+    const header = createHeader(doc, nls.localize('qaap/taskPlan/readyTitle', 'Plan ready · {0} threads', String(state.rows.length)));
     const body = doc.createElement('div');
     body.className = `${TRANSCRIPT_TASK_PLAN_CARD_CLASS}-body theia-mod-awaiting-body`;
     if (state.plan.summary) {
@@ -374,7 +374,7 @@ function createAwaitingContent(card: HTMLElement, state: TaskPlanCardState): HTM
         list.append(createEditableRow(card, state, row));
     }
     body.append(list);
-    const add = createButton(doc, 'theia-mod-add', nls.localize('qaap/taskPlan/addSubtask', '+ Add subtask'), () => {
+    const add = createButton(doc, 'theia-mod-add', nls.localize('qaap/taskPlan/addSubtask', '+ Add thread'), () => {
         if (state.rows.length >= QAAP_TASK_PLAN_MAX_SUBTASKS) {
             return;
         }
@@ -433,8 +433,8 @@ function createEditableRow(card: HTMLElement, state: TaskPlanCardState, row: Tas
     title.className = `${TRANSCRIPT_TASK_PLAN_CARD_CLASS}-title-input`;
     title.value = row.title;
     title.maxLength = QAAP_TASK_PLAN_MAX_TITLE_CHARS;
-    title.placeholder = nls.localize('qaap/taskPlan/titlePlaceholder', 'Subtask title');
-    title.setAttribute('aria-label', nls.localize('qaap/taskPlan/titleLabel', 'Subtask title'));
+    title.placeholder = nls.localize('qaap/taskPlan/titlePlaceholder', 'Thread title');
+    title.setAttribute('aria-label', nls.localize('qaap/taskPlan/titleLabel', 'Thread title'));
     title.addEventListener('input', () => {
         row.title = title.value;
         markDirty(card, state, true);
@@ -446,8 +446,8 @@ function createEditableRow(card: HTMLElement, state: TaskPlanCardState, row: Tas
     prompt.value = row.prompt;
     prompt.rows = 2;
     prompt.maxLength = QAAP_TASK_PLAN_MAX_PROMPT_CHARS;
-    prompt.placeholder = nls.localize('qaap/taskPlan/promptPlaceholder', 'Instructions for this subtask');
-    prompt.setAttribute('aria-label', nls.localize('qaap/taskPlan/promptLabel', 'Subtask instructions'));
+    prompt.placeholder = nls.localize('qaap/taskPlan/promptPlaceholder', 'Instructions for this thread');
+    prompt.setAttribute('aria-label', nls.localize('qaap/taskPlan/promptLabel', 'Thread instructions'));
     prompt.addEventListener('input', () => {
         row.prompt = prompt.value;
         markDirty(card, state, true);
@@ -458,8 +458,8 @@ function createEditableRow(card: HTMLElement, state: TaskPlanCardState, row: Tas
     const remove = doc.createElement('button');
     remove.type = 'button';
     remove.className = `${TRANSCRIPT_TASK_PLAN_CARD_CLASS}-remove codicon codicon-close`;
-    remove.setAttribute('aria-label', nls.localize('qaap/taskPlan/removeSubtask', 'Remove subtask'));
-    remove.title = nls.localize('qaap/taskPlan/removeSubtask', 'Remove subtask');
+    remove.setAttribute('aria-label', nls.localize('qaap/taskPlan/removeSubtask', 'Remove thread'));
+    remove.title = nls.localize('qaap/taskPlan/removeSubtask', 'Remove thread');
     remove.addEventListener('click', () => {
         if (state.rows.length <= 1) {
             return;
@@ -477,7 +477,7 @@ function createEditableRow(card: HTMLElement, state: TaskPlanCardState, row: Tas
 /** Non-editable chrome of the awaiting card: header count, button states, countdown, error. */
 function syncAwaitingChrome(card: HTMLElement, state: TaskPlanCardState): void {
     const title = card.querySelector(`.${TRANSCRIPT_TASK_PLAN_CARD_CLASS}-title`);
-    const titleText = nls.localize('qaap/taskPlan/readyTitle', 'Plan ready · {0} subtasks', String(state.rows.length));
+    const titleText = nls.localize('qaap/taskPlan/readyTitle', 'Plan ready · {0} threads', String(state.rows.length));
     if (title && title.textContent !== titleText) {
         title.textContent = titleText;
     }
@@ -691,7 +691,7 @@ function createRunningContent(card: HTMLElement, state: TaskPlanCardState): HTML
     const progress = QaapTaskPlan.progress(plan);
     const header = createHeader(doc, plan.state === 'integrating'
         ? nls.localize('qaap/taskPlan/integrating', 'Integrating results…')
-        : nls.localize('qaap/taskPlan/subtasksProgress', 'Subtasks {0}/{1}', String(progress.done), String(progress.total)));
+        : nls.localize('qaap/taskPlan/subtasksProgress', 'Threads {0}/{1}', String(progress.done), String(progress.total)));
     const body = doc.createElement('div');
     body.className = `${TRANSCRIPT_TASK_PLAN_CARD_CLASS}-body`;
     const list = doc.createElement('ol');
@@ -720,7 +720,7 @@ function createRunningRow(doc: Document, state: TaskPlanCardState, subtask: Qaap
     content.className = `${TRANSCRIPT_TASK_PLAN_CARD_CLASS}-row-main`;
     if (content instanceof HTMLButtonElement && conversationId) {
         content.type = 'button';
-        content.title = nls.localize('qaap/taskPlan/openSubtask', 'Open this subtask');
+        content.title = nls.localize('qaap/taskPlan/openSubtask', 'Open this thread');
         content.addEventListener('click', () => state.deps.openConversation(conversationId));
     }
     const title = doc.createElement('span');

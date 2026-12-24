@@ -32,6 +32,8 @@ interface Work {
     readonly title: string;
     readonly from: string;
     readonly state: QaapAgentThreadState;
+    /** It finished, but the checks of its work are red. */
+    readonly checksFail?: boolean;
     readonly updatedAt: number;
     readonly open: () => void;
 }
@@ -53,14 +55,15 @@ export class QaapChatWorkList {
 
     render(chatHost: HTMLElement, conv: QaapAgentConversationDTO): void {
         const existing = chatHost.querySelector<HTMLElement>(':scope > .qaap-chat-work');
-        const works = this.collect(conv);
+        // In the order of the rows, so that a change of order alone is a change too.
+        const works = this.collect(conv).sort((left, right) => ORDER[left.state] - ORDER[right.state] || right.updatedAt - left.updatedAt);
         if (works.length === 0) {
             existing?.remove();
             return;
         }
         const expanded = this.expanded.has(conv.id);
         // Called on every tick of the chat: an unchanged list keeps its nodes, its focus and its hover.
-        const print = JSON.stringify([conv.id, expanded, works.map(({ id, title, from, state }) => [id, title, from, state])]);
+        const print = JSON.stringify([conv.id, expanded, works.map(({ id, title, from, state, checksFail }) => [id, title, from, state, checksFail])]);
         if (existing?.dataset.print === print) {
             return;
         }
@@ -126,17 +129,17 @@ export class QaapChatWorkList {
     protected createRows(works: readonly Work[]): HTMLElement {
         const list = document.createElement('div');
         list.className = 'qaap-chat-work-rows';
-        const sorted = [...works].sort((left, right) => ORDER[left.state] - ORDER[right.state] || right.updatedAt - left.updatedAt);
-        for (const work of sorted.slice(0, MAX_ROWS)) {
+        for (const work of works.slice(0, MAX_ROWS)) {
             list.append(createTranscriptWorkRow({
                 title: work.title, from: work.from, state: work.state, onOpen: work.open,
+                ...(work.checksFail ? { stateText: nls.localize('qaap/mobileProjects/teamStateChecksFailing', 'Checks failing') } : {}),
                 hint: work.kind === 'thread' ? nls.localize('qaap/threads/open', 'Open the thread') : nls.localize('qaap/chatWork/openSubagent', 'Open the subagent'),
             }));
         }
-        if (sorted.length > MAX_ROWS) {
+        if (works.length > MAX_ROWS) {
             const more = document.createElement('span');
             more.className = 'qaap-chat-work-more';
-            more.textContent = nls.localize('qaap/chatWork/more', 'and {0} earlier ones', String(sorted.length - MAX_ROWS));
+            more.textContent = nls.localize('qaap/chatWork/more', 'and {0} earlier ones', String(works.length - MAX_ROWS));
             list.append(more);
         }
         return list;
@@ -160,7 +163,7 @@ export class QaapChatWorkList {
             works.push({
                 id: summary.id, kind: isThread ? 'thread' : 'subagent', title: summary.title, updatedAt: summary.updatedAt,
                 from: isThread ? this.deps.projectName(summary) ?? nls.localize('qaap/chatWork/thread', 'Thread') : subagentLabel,
-                state: asking.has(summary.id) ? 'needs-you' : this.stateOf(this.deps.taskState(summary), summary),
+                ...(asking.has(summary.id) ? { state: 'needs-you' as const } : this.stateOf(this.deps.taskState(summary), summary)),
                 open: () => openConversation(summary.id),
             });
         }
@@ -170,20 +173,22 @@ export class QaapChatWorkList {
             if (!subagentFolders.has(task.cwd)) {
                 works.push({
                     id: task.id, kind: 'subagent', title: task.title, from: subagentLabel, updatedAt: task.finishedAt ?? task.createdAt,
-                    state: this.stateOf(task.state), open: () => this.deps.openTask(task.id),
+                    ...this.stateOf(task.state), open: () => this.deps.openTask(task.id),
                 });
             }
         }
         return works;
     }
 
-    protected stateOf(taskState: string, summary?: Summary): QaapAgentThreadState {
+    protected stateOf(taskState: string, summary?: Summary): Pick<Work, 'state' | 'checksFail'> {
         switch (resolveQaapAgentTaskVisualStatus({ state: taskState }, summary).id) {
-            case 'running': case 'queued': return 'working';
-            case 'blocked': return 'needs-you';
-            case 'failed': case 'interrupted': return 'failed';
-            case 'cancelled': return 'stopped';
-            default: return 'finished';
+            // `background`: its answer is there, and its task still finishes.
+            case 'running': case 'queued': case 'background': return { state: 'working' };
+            case 'blocked': return { state: 'needs-you' };
+            case 'failed': case 'interrupted': return { state: 'failed' };
+            case 'warnings': return { state: 'failed', checksFail: true };
+            case 'cancelled': return { state: 'stopped' };
+            default: return { state: 'finished' };
         }
     }
 }

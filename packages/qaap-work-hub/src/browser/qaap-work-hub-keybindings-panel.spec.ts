@@ -123,7 +123,7 @@ describe('QaapWorkHubKeybindingsPanel', () => {
         ], commands);
         expect(groupTitles(harness.host)).to.deep.equal(['Composer', 'Work Hub']);
         expect(registryRowLabels(harness.host)).to.deep.equal(['Chat: Maximize Chat', 'Qaap: Add selection to agent']);
-        expect(rowLabels(harness.host)).to.include.members(['Send message', 'New line', 'Send in parallel', 'Interrupt agent', 'Select model', 'Previous prompt', 'Search transcript', 'Close']);
+        expect(rowLabels(harness.host)).to.include.members(['Send message', 'New line', 'Send without waiting', 'Interrupt agent', 'Select model', 'Previous prompt', 'Search transcript', 'Close']);
         expect(harness.host.textContent).to.not.contain('Accept Inline Suggestion');
         expect(harness.host.textContent).to.not.contain('Format Document');
         expect(harness.host.textContent).to.not.contain('Unlisted Qaap Command');
@@ -151,9 +151,9 @@ describe('QaapWorkHubKeybindingsPanel', () => {
         expect(rowLabels(harness.host)).to.deep.equal(['Chat: Maximize Chat']);
         expect(groupTitles(harness.host)).to.deep.equal(['Work Hub']);
 
-        search!.value = 'parallel';
+        search!.value = 'without waiting';
         search!.dispatchEvent(inputEvent());
-        expect(rowLabels(harness.host)).to.deep.equal(['Send in parallel']);
+        expect(rowLabels(harness.host)).to.deep.equal(['Send without waiting']);
         expect(groupTitles(harness.host)).to.deep.equal(['Composer']);
 
         search!.value = 'format';

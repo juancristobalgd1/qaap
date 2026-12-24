@@ -178,7 +178,7 @@ export class QaapWorkHubKeybindingsPanel {
         return [
             { label: nls.localize('qaap/settings/keybindings/composerSend', 'Send message'), keys: ['Enter'] },
             { label: nls.localize('qaap/settings/keybindings/composerNewLine', 'New line'), keys: ['Shift', 'Enter'] },
-            { label: nls.localize('qaap/settings/keybindings/composerParallel', 'Send in parallel'), keys: ['Alt', 'Enter'] },
+            { label: nls.localize('qaap/settings/keybindings/composerParallel', 'Send without waiting'), keys: ['Alt', 'Enter'] },
             { label: nls.localize('qaap/settings/keybindings/composerInterrupt', 'Interrupt agent'), keys: [mod, 'Enter'] },
             { label: nls.localize('qaap/settings/keybindings/composerModel', 'Select model'), keys: [mod, '1–9'] },
             { label: nls.localize('qaap/settings/keybindings/composerHistory', 'Previous prompt'), keys: ['↑'] },

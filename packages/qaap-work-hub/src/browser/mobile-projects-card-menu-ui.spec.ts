@@ -136,6 +136,31 @@ describe('MobileProjectsCardMenuUi.buildConversationMenu', () => {
 
     useSuiteJSDOM();
 
+    it('offers to use or discard the changes of a copy of a task, not while it works, and of nothing else', () => {
+        const chosen: string[] = [];
+        const ui = new MobileProjectsCardMenuUi({
+            conversationIndexUi: {
+                resolveConversationFlags: () => ({ priority: false, paused: false }), findSummaryById: () => undefined,
+                conversationsForProject: () => [{ id: 'original', cwd: '/shared' }],
+            },
+            ensureOverlayUi: () => ({ parallel: { openVariantChooseSheet: (summary: { id: string }) => chosen.push(summary.id) } }),
+        } as unknown as MobileProjectsCardMenuHost);
+        const item = (extra: object): HTMLButtonElement | undefined => {
+            const menu = ui.buildConversationMenu(project({ id: 'alpha' }), {
+                id: 'c1', title: 'T', cwd: '/w', agentId: 'codex', status: 'idle', createdAt: 1, updatedAt: 2, messageCount: 2, worktreeBranch: 'b', ...extra,
+            } as never);
+            return [...menu.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('Use or discard its changes'));
+        };
+        item({ forkedFromId: 'chat' })!.click();
+        expect(chosen).to.deep.equal(['c1']);
+        expect(item({ forkedFromId: 'chat', status: 'streaming' })?.disabled).to.equal(true);
+        expect(item({ forkedFromId: 'chat', cwd: '/shared' })).to.equal(undefined);
+        expect(item({ openedFromId: 'chat' })).to.equal(undefined);
+        expect(item({ parentConversationId: 'chat' })).to.equal(undefined);
+        expect(item({ forkedFromId: 'chat', worktreeBranch: undefined })).to.equal(undefined);
+        expect(item({})).to.equal(undefined);
+    });
+
     it('offers Retry for self-reported stop failures even when status is idle', () => {
         const target = project({ id: 'alpha' });
         let retried = false;

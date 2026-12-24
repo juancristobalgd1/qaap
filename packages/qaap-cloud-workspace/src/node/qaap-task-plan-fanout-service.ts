@@ -184,7 +184,7 @@ export class QaapTaskPlanFanOutService implements BackendApplicationContribution
             subtasks: request.subtasks.map(row => ({ title: String(row?.title ?? ''), prompt: String(row?.prompt ?? '') })),
         });
         if (draft.subtasks.length === 0) {
-            throw new QaapTaskPlanError(nls.localize('qaap/taskPlan/errorNoSubtask', 'A plan needs at least one subtask.'), 400);
+            throw new QaapTaskPlanError(nls.localize('qaap/taskPlan/errorNoSubtask', 'A plan needs at least one thread.'), 400);
         }
         const previous = new Map(plan.subtasks.map(subtask => [subtask.id, subtask]));
         const subtasks: QaapTaskPlanSubtask[] = draft.subtasks.map((row, index) => {
@@ -216,7 +216,7 @@ export class QaapTaskPlanFanOutService implements BackendApplicationContribution
             return this.runSingle(conversationId);
         }
         if (!this.worktrees) {
-            throw new QaapTaskPlanError(nls.localize('qaap/taskPlan/errorNoWorktrees', 'Parallel subtasks need git worktrees, which this server does not provide.'), 503);
+            throw new QaapTaskPlanError(nls.localize('qaap/taskPlan/errorNoWorktrees', 'The threads of a plan need git worktrees, which this server does not provide.'), 503);
         }
         const running = this.save(conv.id, { ...plan, state: 'running', autoRunAt: undefined, updatedAt: Date.now() });
         this.scheduleEvaluate(conversationId);
@@ -640,7 +640,7 @@ export class QaapTaskPlanFanOutService implements BackendApplicationContribution
             return;
         }
         if (!plan.subtasks.some(subtask => subtask.state === 'done')) {
-            this.save(conversationId, { ...plan, state: 'failed', error: 'No subtask finished successfully.', updatedAt: Date.now() });
+            this.save(conversationId, { ...plan, state: 'failed', error: 'No thread finished successfully.', updatedAt: Date.now() });
             return;
         }
         if (!this.isQuiescent(conv)) {

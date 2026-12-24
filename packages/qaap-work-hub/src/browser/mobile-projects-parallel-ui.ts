@@ -113,7 +113,7 @@ export class MobileProjectsParallelUi {
         icon.className = 'codicon codicon-repo-forked';
         icon.setAttribute('aria-hidden', 'true');
         const text = document.createElement('span');
-        text.textContent = nls.localize('qaap/mobileProjects/isolatedForkGroup', 'Parallel · {0}', String(summaries.length));
+        text.textContent = nls.localize('qaap/mobileProjects/isolatedForkGroup', 'Copies · {0}', String(summaries.length));
         label.append(icon, text);
         const discard = document.createElement('button');
         discard.type = 'button';
@@ -186,7 +186,7 @@ export class MobileProjectsParallelUi {
         const header = document.createElement('header');
         header.className = 'theia-mobile-agent-log-header';
         const title = document.createElement('h2');
-        title.textContent = nls.localize('qaap/mobileProjects/parallelChooseAction', 'Keep {0}?', this.parallelAgentLabel(summary.agentId));
+        title.textContent = nls.localize('qaap/mobileProjects/worktreeChangesTitle', 'Changes of "{0}"', summary.title);
         const close = document.createElement('button');
         close.type = 'button';
         close.className = 'theia-mobile-agent-log-close codicon codicon-close';
@@ -195,22 +195,40 @@ export class MobileProjectsParallelUi {
         const body = document.createElement('div');
         body.className = 'theia-mobile-parallel-body';
         const actions: Array<{ id: QaapWorktreeApplyAction; label: string }> = [
-            { id: 'keep-branch', label: nls.localize('qaap/mobileProjects/parallelKeepBranch', 'Keep its branch (safe)') },
             { id: 'merge', label: nls.localize('qaap/mobileProjects/parallelMerge', 'Merge into current branch') },
-            { id: 'none', label: nls.localize('qaap/mobileProjects/parallelNoGit', 'Just close (no git change)') },
+            { id: 'keep-branch', label: nls.localize('qaap/mobileProjects/worktreeKeepBranch', 'Keep them in their branch') },
+            { id: 'none', label: nls.localize('qaap/mobileProjects/worktreeDiscard', 'Discard them') },
         ];
         for (const action of actions) {
             const btn = document.createElement('button');
             btn.type = 'button';
-            btn.className = 'theia-mobile-parallel-action';
+            btn.className = `theia-mobile-parallel-action${action.id === 'none' ? ' theia-mod-danger' : ''}`;
             btn.textContent = action.label;
-            btn.addEventListener('click', () => { void this.performParallelChoose(summary, action.id); });
+            btn.addEventListener('click', () => { void (action.id === 'none' ? this.discardWorktree(summary) : this.performParallelChoose(summary, action.id)); });
             body.append(btn);
         }
         sheet.append(header, body);
         root.append(backdrop, sheet);
         document.body.append(root);
         this.sheetRoot = root;
+    }
+
+    /** Deletes the branch with everything the copy changed, so it asks first. */
+    protected async discardWorktree(summary: QaapAgentConversationSummaryDTO): Promise<void> {
+        this.closeSheet();
+        if (await this.confirmDiscard(nls.localize('qaap/mobileProjects/worktreeDiscardConfirm',
+            'Its branch and every change in it are deleted. This cannot be undone. The conversation is archived.'))) {
+            await this.performParallelChoose(summary, 'none');
+        }
+    }
+
+    protected async confirmDiscard(msg: string): Promise<boolean> {
+        return await new ConfirmDialog({
+            title: nls.localize('qaap/mobileProjects/worktreeDiscardTitle', 'Discard the changes?'),
+            msg,
+            ok: nls.localize('qaap/mobileProjects/parallelDiscard', 'Discard'),
+            cancel: nls.localize('qaap/mobileProjects/parallelCancel', 'Back'),
+        }).open() === true;
     }
 
     protected async performParallelChoose(summary: QaapAgentConversationSummaryDTO, action: QaapWorktreeApplyAction): Promise<void> {
@@ -229,7 +247,7 @@ export class MobileProjectsParallelUi {
                 ? nls.localize('qaap/mobileProjects/parallelMerged', 'Merged {0}', result.branch ?? '')
                 : action === 'keep-branch'
                     ? nls.localize('qaap/mobileProjects/parallelKept', 'Kept branch {0}', result.branch ?? '')
-                    : nls.localize('qaap/mobileProjects/parallelClosed', 'Done');
+                    : nls.localize('qaap/mobileProjects/worktreeDiscarded', 'Changes discarded');
             MobileSnackbar.show(msg, { kind: 'success', duration: 2200 });
             this.closeSheet();
             this.deps.onRunsChanged();
@@ -260,15 +278,8 @@ export class MobileProjectsParallelUi {
     }
 
     protected async discardIsolatedForks(summaries: readonly QaapAgentConversationSummaryDTO[]): Promise<void> {
-        const confirmed = await new ConfirmDialog({
-            title: nls.localize('qaap/mobileProjects/isolatedForkDiscardTitle', 'Discard parallel forks'),
-            msg: nls.localize(
-                'qaap/mobileProjects/isolatedForkDiscardConfirm',
-                'Discard these parallel worktrees? Branches and chats will be removed. The original session stays.',
-            ),
-            ok: nls.localize('qaap/mobileProjects/parallelDiscard', 'Discard'),
-            cancel: nls.localize('qaap/mobileProjects/parallelCancel', 'Back'),
-        }).open();
+        const confirmed = await this.confirmDiscard(nls.localize('qaap/mobileProjects/isolatedForkDiscardConfirm',
+            'The branches of these copies and every change in them are deleted. This cannot be undone. The original chat stays.'));
         if (!confirmed) {
             return;
         }
@@ -288,7 +299,7 @@ export class MobileProjectsParallelUi {
         if (errors.length > 0) {
             MobileSnackbar.show(errors[0]!, { kind: 'warning' });
         } else {
-            MobileSnackbar.show(nls.localize('qaap/mobileProjects/isolatedForkDiscarded', 'Parallel forks discarded'), { kind: 'success', duration: 1800 });
+            MobileSnackbar.show(nls.localize('qaap/mobileProjects/isolatedForkDiscarded', 'Copies discarded'), { kind: 'success', duration: 1800 });
         }
         this.deps.onRunsChanged();
     }
