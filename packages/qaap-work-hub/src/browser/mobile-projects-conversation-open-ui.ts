@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { requestTaskComposerFocusOnOpen } from '@theia/qaap-composer/lib/browser/qaap-task-open-composer-focus';
+import { isQaapMainChat } from '@theia/qaap-shared-core/lib/common/qaap-main-chat';
 import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import type { MobileProjectsConversations } from '@theia/qaap-shared-core/lib/browser/mobile-projects-conversations';
 import type { MobileProjectsExecutionSurfaceTabsUi } from './mobile-projects-execution-surface-tabs-ui';
@@ -76,7 +77,10 @@ export class MobileProjectsConversationOpenUi {
         requestTaskComposerFocusOnOpen(summary.id);
         this.host.delegate.onEnterWorkHubConversation?.();
         if (this.host.homeMode && !this.host.isProjectDetailView()) {
-            this.host.agentsHubSelectedProjectId = project.id;
+            if (!isQaapMainChat(summary)) {
+                // The main chat is in no project: the next new task stays in the one that was selected.
+                this.host.agentsHubSelectedProjectId = project.id;
+            }
             if (this.host.hubView !== 'tasks') {
                 this.host.selectHubLandingView('tasks', undefined, { force: true });
             }

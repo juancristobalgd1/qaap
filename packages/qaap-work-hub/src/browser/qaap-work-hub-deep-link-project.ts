@@ -5,9 +5,10 @@
 
 import { FileUri } from '@theia/core/lib/common/file-uri';
 import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import { isQaapMainChat } from '@theia/qaap-shared-core/lib/common/qaap-main-chat';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import { qaapCloneRootIdentity, qaapProjectCloneIdentities } from '@theia/qaap-shared-core/lib/common/qaap-project-clone-identity';
-import { conversationWorktreeSourceCwd, mergeConversationCwdProjects } from './mobile-projects-sessions-sidebar-conversation-projects';
+import { conversationWorktreeSourceCwd, createMainChatProject, mergeConversationCwdProjects } from './mobile-projects-sessions-sidebar-conversation-projects';
 
 const nonEmpty = (value: string | undefined): string | undefined => {
     const trimmed = value?.trim();
@@ -38,6 +39,9 @@ export function resolveWorkHubDeepLinkProject(
     options: { readonly cwd?: string; readonly projectCwd?: (project: MobileProjectEntry) => string | undefined } = {},
 ): MobileProjectEntry | undefined {
     const conversationCwd = nonEmpty(summary.cwd) ?? nonEmpty(options.cwd);
+    if (conversationCwd && isQaapMainChat(summary)) {
+        return createMainChatProject(conversationCwd);
+    }
     const sourceCwd = nonEmpty(conversationWorktreeSourceCwd(summary));
     if (!conversationCwd && !sourceCwd) {
         return projects.find(project => project.isCurrent) ?? projects[0];

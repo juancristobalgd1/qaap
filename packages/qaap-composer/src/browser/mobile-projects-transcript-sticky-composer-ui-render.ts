@@ -397,6 +397,7 @@ export function syncTranscriptComposerQuickActionsVisibilityExtracted(ctx: Mobil
             createdAt: summary.createdAt,
             updatedAt: summary.updatedAt,
             messages: [],
+            ...(summary.origin ? { origin: summary.origin } : {}),
         };
         // Once this project's preview is verified the composer offers View Preview: the quick-action
         // "Starting preview…" chip must go with it, even while the request flags are still set (they

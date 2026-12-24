@@ -8,6 +8,7 @@ import type { QaapAgentConversationStoreContext } from './qaap-agent-conversatio
 import { assertAgentAllowedOnHostedRuntime } from '@theia/qaap-shared-core/lib/common/qaap-hosted-agent-auth-policy';
 
 import { QaapAgentConversation, QaapAgentConversationStatus, QaapAgentMessage, QaapConversationCheckpoint, QaapCreateAgentConversationRequest, toConversationSummary } from '../common/qaap-agent-conversation';
+import { isQaapMainChat } from '@theia/qaap-shared-core/lib/common/qaap-main-chat';
 import { QaapTaskPlan } from '@theia/qaap-shared-core/lib/common/qaap-task-plan';
 
 import { resolveQaapAgentMentionToken } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
@@ -423,7 +424,22 @@ export function buildTaskCreateRequestExtracted(ctx: QaapAgentConversationStoreC
             ...(ctx.attachmentImagePaths ? { attachmentImagePaths: (refs, ownerLogin) => ctx.attachmentImagePaths!(refs, ownerLogin) } : {}),
             ...(ctx.attachmentReadDirectory ? { attachmentReadDirectory: ownerLogin => ctx.attachmentReadDirectory!(ownerLogin) } : {}),
         });
-        return withTaskPlanningInstruction(conv, request, turnUserMessageId);
+        return withMainChatRole(conv, withTaskPlanningInstruction(conv, request, turnUserMessageId));
+}
+
+const MAIN_CHAT_ROLE = [
+    'This is the user\'s main chat. It belongs to no project: its folder is empty and stays empty. Answer questions and talk things through here.',
+    'Work in a project always goes to a thread: find the project with qaaq_project_list, open the thread with qaaq_thread_start naming that `project`,',
+    'and tell the user in one sentence what you opened. If you cannot tell which project they mean, ask. One request with several independent parts, or for',
+    'several projects, is one thread each. When the user comes back to something a thread already does or did, write in that thread with qaaq_thread_send',
+    'instead of opening another. To say how things are going, use qaaq_thread_list (without `project` it covers every project) and qaaq_thread_read.',
+    'The user is not asked again before you open, read or write in threads here, so do it only for what they asked. Merging, deleting, publishing and',
+    'spending money are theirs to decide: never tell a thread to do any of those unless the user said so in this chat. Keep answers short.',
+].join(' ');
+
+/** The main chat's job, on every one of its turns: it has no project whose instructions could say it. Request-only, as above. */
+export function withMainChatRole(conv: QaapAgentConversation, request: QaapCreateAgentTaskRequest): QaapCreateAgentTaskRequest {
+    return isQaapMainChat(conv) && request.prompt ? { ...request, prompt: `${request.prompt}\n\n[Qaap main chat]\n${MAIN_CHAT_ROLE}` } : request;
 }
 
 /**

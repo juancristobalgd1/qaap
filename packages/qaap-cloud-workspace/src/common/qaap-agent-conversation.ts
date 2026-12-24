@@ -47,8 +47,8 @@ import type { QaapRemoteLiveView } from '@theia/qaap-adapters/lib/common/qaap-re
 import type { QaapLimitResume } from '@theia/qaap-shared-core/lib/common/qaap-limit-resume';
 import { promptSuggestionSummaryField, type QaapPromptSuggestion } from '@theia/qaap-shared-core/lib/common/qaap-prompt-suggestion';
 
-/** Where a conversation came from when it is not a plain thread: only a side chat today. */
-export type QaapAgentConversationOrigin = 'side-chat';
+/** What a conversation is when it is not a plain thread: a side chat, or the user's main chat (`qaap-main-chat.ts`). */
+export type QaapAgentConversationOrigin = 'side-chat' | 'main-chat';
 
 /** HTTP base path for the persistent agent-conversation endpoints. */
 export const QAAP_AGENT_CONVERSATION_API_PATH = '/qaap/api/agent-conversations';

@@ -131,6 +131,8 @@ import {
     shouldFollowQaapUrlWorkspaceChange,
     shouldRestoreConversationForUrlWorkspace,
 } from './qaap-work-hub-url-workspace';
+import { createMainChatProject, findMainChatSummary } from './mobile-projects-sessions-sidebar-conversation-projects';
+import { isQaapMainChat, openQaapMainChat } from '@theia/qaap-shared-core/lib/common/qaap-main-chat';
 import { resolveWorkHubDeepLinkProject } from './qaap-work-hub-deep-link-project';
 import {
     QAAP_WORK_HUB_AUTOMATIONS_ACTIVE_CLASS,
@@ -2195,6 +2197,19 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
         void this.commands.executeCommand(QAAP_PLUGINS_OPEN_MARKETPLACE_COMMAND_ID, { view: 'browse' });
     }
 
+    /** Opens the user's main chat, made the first time. It is in no project, so it brings its own card. */
+    async openMainChat(): Promise<void> {
+        this.closeAutomationsPage();
+        this.closeIssuesPage();
+        this.closePullRequestDetail();
+        try {
+            const summary = findMainChatSummary(this.conversations?.listAllSummaries() ?? []) ?? conversationToSummary(await openQaapMainChat());
+            await this.openConversationSummary(createMainChatProject(summary.cwd), summary);
+        } catch (error) {
+            this.messageService?.error(nls.localize('qaap/mainChat/openFailed', 'Could not open the main chat: {0}', error instanceof Error ? error.message : String(error)));
+        }
+    }
+
     /** Hides the plugin marketplace page, wherever it is on screen. */
     closePluginsPage(): void {
         getQaapPluginsPageController()?.hide();
@@ -2758,6 +2773,14 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     }
 
     createEmptyWelcomeHints(): HTMLElement | undefined {
+        if (isQaapMainChat(this.transcriptController.state.transcriptOpenSummary)) {
+            // In no project, so there is none to choose: it says what it is for instead.
+            const intro = document.createElement('p');
+            intro.className = 'qaap-main-chat-intro';
+            intro.textContent = nls.localize('qaap/mainChat/intro',
+                'Talk here about any of your projects. When something needs real work, a thread opens in its project and you hear about it here.');
+            return intro;
+        }
         const project = this.hubHeaderUi.resolveHeaderProject();
         const hints = this.createEmptyWelcomeHintChips(Boolean(project));
         if (!project) {

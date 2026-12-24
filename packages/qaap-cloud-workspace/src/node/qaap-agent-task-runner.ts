@@ -55,6 +55,7 @@ import {
 import type { QaapTurnLatencyMark } from '@theia/qaap-shared-core/lib/common/qaap-agent-stream-metrics';
 import { QaapDevPreviewPortRegistry } from '@theia/qaap-shared-core/lib/node/qaap-dev-preview-port-registry';
 import { type QaapQaiqInteractionFlagOptions } from '@theia/qaap-shared-core/lib/common/qaap-qaiq-interaction-flags';
+import { isQaapMainChatFolder } from '@theia/qaap-shared-core/lib/common/qaap-main-chat';
 import type { QaapPreferenceReader } from '@theia/qaap-shared-core/lib/common/qaap-qaiq-byok-provider-registry';
 import { QaapTenantSpawnService } from './qaap-tenant-spawn-service';
 import { QaapTaskSandbox, QaapTaskSandboxService } from './qaap-task-sandbox';
@@ -2756,7 +2757,9 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
      */
     protected wantsAgentDelegation(task: QaapAgentDelegationTaskFields): boolean {
         if (!isQaapAgentDelegationEnabled(process.env) || task.delegationRole !== 'parent' || task.readOnlyWorkspace
-            || !this.toolGateTokens || !this.helperApiUrl || !this.ownerAllowsAgentHelpers(task.ownerLogin)) {
+            || !this.toolGateTokens || !this.helperApiUrl || !this.ownerAllowsAgentHelpers(task.ownerLogin)
+            // Its folder is empty: work goes to a thread in a project.
+            || isQaapMainChatFolder(task.cwd)) {
             return false;
         }
         // Runtime entry: an ACP flavor (Grok) gets `acp-stdio` delegation only with its flag on.
@@ -2769,7 +2772,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
     }
 
     /** The owner's Settings switch. A preference that cannot be read counts as not set, which is on. */
-    protected ownerAllowsAgentHelpers(ownerLogin: string | undefined): boolean {
+    ownerAllowsAgentHelpers(ownerLogin: string | undefined): boolean {
         try {
             return isQaapAgentHelpersPreferenceOn(this.preferenceReaderForOwner(ownerLogin)(QAAP_AGENT_HELPERS_PREF));
         } catch {
@@ -3163,6 +3166,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
                 officeDocument: (request.attachmentPromptLines ?? []).some(line => /\.(?:pdf|docx?|xlsx?|pptx?)\b/i.test(line))
                     || (request.pluginIds ?? []).some(id => /office|pdf|document|spreadsheet|presentation/i.test(id)),
                 delegatedBefore: conversationId !== undefined && this.conversationDelegated(conversationId),
+                mainChat: isQaapMainChatFolder(task.cwd),
                 nativeToolSearch: this.claudeToolSearchApplies({ ...task, agentId }, process.env),
             });
         } catch (error) {

@@ -409,6 +409,16 @@ body.qaap-electron-macos-inset-titlebar .theia-mobile-work-hub-sessions-sidebar-
   margin-top: 4px;
 }
 
+.qaap-main-chat-intro {
+  max-width: 34em;
+  margin: 6px 0 0;
+  color: var(--theia-descriptionForeground);
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: center;
+  text-wrap: balance;
+}
+
 .qaap-empty-welcome-workspace-controls {
   display: flex;
   flex-wrap: wrap;

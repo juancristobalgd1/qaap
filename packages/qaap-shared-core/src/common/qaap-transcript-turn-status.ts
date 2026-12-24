@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { isQaapMainChat } from './qaap-main-chat';
 import type { QaapAgentConversationDTO, QaapAgentConversationSummaryDTO, QaapAgentMessageDTO } from './qaap-agent-conversation-client';
 import { hasActiveQaapTraceWork, resolveQaapTranscriptTrace } from './qaap-transcript-trace-model';
 
@@ -230,6 +231,10 @@ export function resolveTranscriptComposerQuickActionsMode(
     cached: Pick<QaapAgentConversationDTO, 'id' | 'messages'> | undefined,
     previewStarting: boolean,
 ): TranscriptComposerQuickActionsMode {
+    if (isQaapMainChat(conv)) {
+        // They act on a project, and the main chat is in none.
+        return 'hidden';
+    }
     if (shouldShowTranscriptEmptyQuickActions(conv, cached)) {
         return 'full';
     }

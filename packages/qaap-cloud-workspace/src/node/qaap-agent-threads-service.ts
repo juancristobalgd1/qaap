@@ -25,6 +25,7 @@ import {
     type QaapAgentThreadState,
     type QaapAgentThreadView,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-threads-protocol';
+import { isQaapMainChat } from '@theia/qaap-shared-core/lib/common/qaap-main-chat';
 import { QaapGithubAuthGuard } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
 import { QaapProjectSessionStore } from '@theia/qaap-shared-core/lib/node/qaap-project-session-store';
 import type { QaapAgentConversation, QaapAgentConversationEvent, QaapAgentConversationSummary } from '../common/qaap-agent-conversation';
@@ -170,6 +171,9 @@ export class QaapAgentThreadsService {
             // The user already let this chat work in each of these.
             return { threads: this.views(this.threadsOfOwner(chat).filter(thread => thread.openedBy?.conversationId === chat.id), chat) };
         }
+        if (!request.project && isQaapMainChat(chat)) {
+            return { threads: this.views(this.threadsOfOwner(chat), chat) };
+        }
         const project = this.requireProject(chat, request.project);
         await this.authorize(caller, chat, project, nls.localize('qaap/agentThreads/list', 'See the threads'), { project: project.id }, false, signal);
         return { threads: this.views(this.threadsOfOwner(chat).filter(thread => this.projectCwd(thread) === project.cwd
@@ -271,13 +275,14 @@ export class QaapAgentThreadsService {
     /**
      * The one decision about a call (the tool gate lets these tools through). Another project always asks, full access included:
      * what the chat reads in its own project must not be able to reach the user's other ones. In its own project a chat asks
-     * only to start or write, and only when it asks before every action anyway.
+     * only to start or write, and only when it asks before every action anyway. The main chat has no project of its own and every
+     * project is its business, so it asks like a chat does in its own project.
      */
     protected async authorize(
         caller: QaapAgentThreadsCaller, chat: QaapAgentConversation, project: Project,
         action: string, details: Record<string, unknown>, writes: boolean, signal: AbortSignal | undefined,
     ): Promise<void> {
-        const elsewhere = project.cwd !== this.projectCwd(chat);
+        const elsewhere = project.cwd !== this.projectCwd(chat) && !isQaapMainChat(chat);
         const asksAlways = chat.autoApprove === false || chat.approvalPolicyId === 'request-approval';
         if (elsewhere ? this.grants.get(chat.id)?.has(project.cwd) && !(writes && asksAlways) : !(writes && asksAlways)) {
             return;
@@ -287,7 +292,8 @@ export class QaapAgentThreadsService {
         }
         const requestId = `thread-${randomUUID()}`;
         const outcome = await this.asks.ask(caller.taskId, {
-            requestId, toolUseId: requestId, toolName: elsewhere ? nls.localize('qaap/agentThreads/inProject', '{0} in {1}', action, project.id) : action, toolInput: details,
+            requestId, toolUseId: requestId, toolInput: details,
+            toolName: elsewhere || isQaapMainChat(chat) ? nls.localize('qaap/agentThreads/inProject', '{0} in {1}', action, project.id) : action,
         }, QAAP_AGENT_THREADS_ASK_TTL_SEC * 1000, signal, { conversationScope: elsewhere });
         if (outcome === 'approve-conversation' && elsewhere) {
             const granted = this.grants.get(chat.id) ?? new Set<string>();
@@ -321,7 +327,7 @@ export class QaapAgentThreadsService {
         }
         const cwd = this.projectCwd(thread);
         const opened = thread.openedBy?.conversationId === chat.id;
-        if (projectId === undefined && !opened && cwd !== this.projectCwd(chat)) {
+        if (projectId === undefined && !opened && cwd !== this.projectCwd(chat) && !isQaapMainChat(chat)) {
             // Says nothing about the thread itself: a guessed id must not reveal another project.
             throw new QaapAgentThreadsError('not-found', 'There is no such thread in this project. Pass "project" when it is in another one.');
         }
@@ -334,6 +340,9 @@ export class QaapAgentThreadsService {
 
     protected requireProject(chat: QaapAgentConversation, id: string | undefined): Project {
         if (id === undefined) {
+            if (isQaapMainChat(chat)) {
+                throw new QaapAgentThreadsError('needs-project', 'This chat belongs to no project: name one in "project". Call qaaq_project_list for the names.');
+            }
             return this.projectOf(this.projectsOf(chat), this.projectCwd(chat));
         }
         const wanted = id.trim().toLowerCase();
@@ -359,7 +368,9 @@ export class QaapAgentThreadsService {
                 byCwd.set(cwd, name ?? path.basename(cwd));
             }
         };
-        add(this.projectCwd(chat));
+        if (!isQaapMainChat(chat)) {
+            add(this.projectCwd(chat));
+        }
         for (const thread of this.threadsOfOwner(chat)) {
             add(this.projectCwd(thread));
         }
@@ -401,10 +412,10 @@ export class QaapAgentThreadsService {
         return conversation.parallelBaseCwd ?? conversation.cwd;
     }
 
-    /** The user's own conversations: no helpers, no subtasks, no side chats, nothing archived. */
+    /** The user's own conversations: no helpers, no subtasks, no side chats, not the main chat, nothing archived. */
     protected threadsOfOwner(chat: QaapAgentConversation): QaapAgentConversationSummary[] {
         return this.store.list(undefined)
-            .filter(summary => !summary.archived && !summary.delegation && !summary.parentConversationId && summary.origin !== 'side-chat'
+            .filter(summary => !summary.archived && !summary.delegation && !summary.parentConversationId && !summary.origin
                 && this.sameOwner(this.store.conversations.getOwnerLogin(summary.id), chat.ownerLogin));
     }
 

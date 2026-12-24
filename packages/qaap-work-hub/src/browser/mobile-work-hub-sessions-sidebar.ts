@@ -25,6 +25,7 @@ import { QAAP_NEW_TASK_ICON_CLASS } from './qaap-new-task-icon';
 import { createLucideCalendarClockIcon } from '@theia/qaap-adapters/lib/browser/qaap-lucide-icons';
 import { UsageDialog } from './usage-dialog';
 import type { QaapSidebarNoticeService } from '@theia/qaap-shared-core/lib/browser/qaap-sidebar-notice-service';
+import { mainChatLabel, QaapMainChatNavEntry, type QaapMainChatNavHost } from './qaap-main-chat-nav-entry';
 import { QaapSidebarNoticeButton } from './qaap-sidebar-notice-button';
 import { isQaapPluginsMarketplaceEnabled } from '@theia/qaap-composer/lib/common/qaap-plugins-marketplace-entry';
 
@@ -85,6 +86,8 @@ export interface MobileWorkHubSessionsSidebarDelegate {
     renderSessionList(host: HTMLElement): void;
     renderPullRequestList?(host: HTMLElement): void;
     onNewChat(): void;
+    /** Without it the sidebar has no main chat row. */
+    mainChat?: QaapMainChatNavHost;
     onClose(): void;
     /** The IDE / Work Hub switch shown in the head (desktop, sessions mode) where the app name used to be. */
     createViewModeSwitch?(): HTMLElement | undefined;
@@ -146,6 +149,7 @@ export interface MobileWorkHubSettingsSidebarOptions {
 export class MobileWorkHubSessionsSidebar {
     protected visible = false;
     protected sidebarMode: 'sessions' | 'pullRequests' | 'settings' = 'sessions';
+    protected mainChat: QaapMainChatNavEntry | undefined;
     protected automationsNavButton: HTMLButtonElement | undefined;
     protected scrollTouchDispose: Disposable = Disposable.NULL;
     protected dismissHintTimer: number | undefined;
@@ -506,6 +510,7 @@ export class MobileWorkHubSessionsSidebar {
         this.nav.className = 'theia-mobile-work-hub-sessions-sidebar-nav';
         this.nav.setAttribute('aria-label', nls.localize('qaap/sessionsSidebar/navLabel', 'Sidebar shortcuts'));
         this.nav.append(
+            ...this.createMainChatNavButton(),
             this.createNavButton(
                 QAAP_NEW_TASK_ICON_CLASS,
                 nls.localize('qaap/sessionsSidebar/newTask', 'New task'),
@@ -919,6 +924,7 @@ export class MobileWorkHubSessionsSidebar {
 
     protected showSessionsModeWithoutRefresh(): void {
         this.sidebarMode = 'sessions';
+        void this.mainChat?.refreshAvailability();
         this.settingsOptions = undefined;
         this.root.classList.remove('theia-mod-settings');
         this.root.classList.remove('theia-mod-pull-requests');
@@ -1213,6 +1219,7 @@ export class MobileWorkHubSessionsSidebar {
     }
 
     refreshList(options?: { force?: boolean }): void {
+        this.mainChat?.sync();
         const pullRequests = this.sidebarMode === 'pullRequests';
         if (pullRequests && this.isListScrollGestureActive()) {
             // Pull request refreshes (inbox polling, search pages) are always forced and replace
@@ -1449,6 +1456,15 @@ export class MobileWorkHubSessionsSidebar {
     }
 
     /** "Automations" under "New task": opens scheduled tasks in the center column (calendar-clock icon). */
+    protected createMainChatNavButton(): HTMLButtonElement[] {
+        if (!this.delegate.mainChat) {
+            return [];
+        }
+        this.mainChat = new QaapMainChatNavEntry(this.createNavButton('codicon-comment', mainChatLabel()), this.delegate.mainChat,
+            () => this.hideForMobileOverlay());
+        return [this.mainChat.button];
+    }
+
     protected createAutomationsNavButton(): HTMLButtonElement[] {
         if (!this.delegate.onAutomations) {
             return [];

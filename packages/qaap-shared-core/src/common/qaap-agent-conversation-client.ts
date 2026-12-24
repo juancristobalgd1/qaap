@@ -173,7 +173,7 @@ export interface QaapAgentConversationSummaryDTO {
     /** Subtask child conversation: the conversation whose plan created it. */
     readonly parentConversationId?: string;
     /** Set on a side chat: a quick conversation opened beside another one (`doc/qaap-side-chat.md`). */
-    readonly origin?: 'side-chat';
+    readonly origin?: 'side-chat' | 'main-chat';
     /** Set on a side chat: the conversation it was opened from. Not the plan-fan-out link (`parentConversationId`). */
     readonly sideChatParentId?: string;
     readonly taskPlanSubtaskId?: string;
@@ -407,7 +407,7 @@ export interface QaapAgentConversationDTO {
     /** Subtask child conversation: the conversation whose plan created it. */
     readonly parentConversationId?: string;
     /** Set on a side chat: a quick conversation opened beside another one (`doc/qaap-side-chat.md`). */
-    readonly origin?: 'side-chat';
+    readonly origin?: 'side-chat' | 'main-chat';
     /** Set on a side chat: the conversation it was opened from. Not the plan-fan-out link (`parentConversationId`). */
     readonly sideChatParentId?: string;
     readonly taskPlanSubtaskId?: string;

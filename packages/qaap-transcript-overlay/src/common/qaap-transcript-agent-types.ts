@@ -66,6 +66,7 @@ export interface QaapAgentContextUsage {
 }
 
 export interface QaapAgentConversationSummaryDTO {
+    readonly origin?: 'side-chat' | 'main-chat';
     readonly id: string;
     readonly source?: 'qaap-agent' | 'theia-chat';
     readonly cwd: string;

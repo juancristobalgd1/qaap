@@ -3,7 +3,7 @@ import { FileUri } from '@theia/core/lib/common/file-uri';
 // Extracted from mobile-projects-sessions-sidebar-ui.ts
 
 import type { SessionsSidebarConversationEntry } from './mobile-projects-sessions-sidebar-ui';
-import { conversationWorktreeSourceCwd, mergeConversationCwdProjects, worktreeSourceCwdOf } from './mobile-projects-sessions-sidebar-conversation-projects';
+import { conversationWorktreeSourceCwd, findMainChatSummary, mergeConversationCwdProjects, worktreeSourceCwdOf } from './mobile-projects-sessions-sidebar-conversation-projects';
 import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import { MobileWorkHubSessionsSidebar, isDesktopSessionsSidebarLayout } from './mobile-work-hub-sessions-sidebar';
@@ -142,6 +142,12 @@ export function ensureWorkHubSessionsSidebarExtracted(ctx: MobileProjectsSession
                 ctx.bindSessionsSidebarThreadStoreSubscriptions();
             },
             onNewChat: () => { void ctx.onWorkHubSessionsSidebarNewChat(); },
+            mainChat: ctx.host.openMainChat ? {
+                summary: () => findMainChatSummary(ctx.host.conversations?.threadStore?.listAllSummaries?.() ?? []),
+                isOpen: summary => ctx.host.transcriptOpenSummaryId === summary.id,
+                isUnread: summary => ctx.host.conversationIndexUi.isConversationUnread(summary),
+                open: () => ctx.host.openMainChat!(),
+            } : undefined,
             createViewModeSwitch: () => {
                 // The Work Hub is showing (this sidebar is its own), so Work Hub is the selected side.
                 const control = createQaapViewModeSwitch({

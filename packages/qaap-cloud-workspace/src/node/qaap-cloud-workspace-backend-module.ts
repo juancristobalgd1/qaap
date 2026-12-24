@@ -183,6 +183,8 @@ import { QaapFeedbackStore } from './qaap-feedback-store';
 import { QaapWorkHubRoutineEndpoint } from './qaap-work-hub-routine-endpoint';
 import { QaapAgentThreadsEndpoint } from './qaap-agent-threads-endpoint';
 import { QaapAgentThreadsService } from './qaap-agent-threads-service';
+import { QaapMainChatEndpoint } from './qaap-main-chat-endpoint';
+import { QaapMainChatService } from './qaap-main-chat-service';
 import { QaapAgentAutomationsEndpoint } from './qaap-agent-automations-endpoint';
 import { QaapWorkHubRoutineRunner } from './qaap-work-hub-routine-runner';
 import { QaapWorkHubRoutineScheduler } from './qaap-work-hub-routine-scheduler';
@@ -721,6 +723,9 @@ export default new ContainerModule((bind, _unbind, isBound, rebind, _unbindAsync
     bind(QaapAgentThreadsService).toSelf().inSingletonScope();
     bind(QaapAgentThreadsEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapAgentThreadsEndpoint);
+    bind(QaapMainChatService).toSelf().inSingletonScope();
+    bind(QaapMainChatEndpoint).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapMainChatEndpoint);
     bind(QaapResearchStore).toSelf().inSingletonScope();
     bind(QaapResearchRunner).toSelf().inSingletonScope();
     // Eagerly instantiated (via the BackendApplicationContribution provider) so its @postConstruct

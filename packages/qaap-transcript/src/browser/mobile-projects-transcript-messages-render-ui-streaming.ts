@@ -22,6 +22,7 @@ import {
     freezeTranscriptReadPosition,
     restoreTranscriptReadPosition,
 } from './qaap-transcript-read-position';
+import { isQaapMainChat } from '@theia/qaap-shared-core/lib/common/qaap-main-chat';
 import { type QaapAgentConversationDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { QAAP_DAILY_WELCOME_PHRASES, qaapDailyWelcomePhraseIndex } from '../common/qaap-daily-welcome-phrase';
 
@@ -265,7 +266,7 @@ export function renderTranscriptMessagesExtracted(ctx: MobileProjectsTranscriptM
             messageHost.replaceChildren();
             messageHost.classList.toggle('theia-mod-empty-chat', true);
             messageHost.append(ctx.createTranscriptEmptyWelcome());
-            ctx.host.transcriptComposerHost?.classList.toggle('theia-mod-show-quick-actions', true);
+            ctx.host.transcriptComposerHost?.classList.toggle('theia-mod-show-quick-actions', !isQaapMainChat(conv));
             ctx.host.transcriptLastRenderedConversationId = conv.id;
             ctx.host.transcriptLastRenderedMessageId = undefined;
             const project = ctx.host.transcriptOpenProject;

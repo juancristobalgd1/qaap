@@ -10,6 +10,7 @@ import {
 import {
     readStoredAgentModel,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
+import { isQaapMainChat } from '@theia/qaap-shared-core/lib/common/qaap-main-chat';
 import { warmAgentTurnPath } from '@theia/qaap-shared-core/lib/common/qaap-agent-turn-warm';
 import {
     agentSupportsApprovalPolicy,
@@ -410,7 +411,9 @@ export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobilePro
             ? nls.localize('qaap/mobileProjects/stickyComposerNewTask', 'Delegate a task…')
             : isLegacyTheiaChat
                 ? nls.localize('qaap/mobileProjects/transcriptLegacyTheiaPlaceholder', 'Start a new agent session…')
-                : nls.localize('qaap/mobileProjects/transcriptTaskPlaceholder', 'Follow up on this task…'),
+                : isQaapMainChat(summary)
+                    ? nls.localize('qaap/mainChat/placeholder', 'Ask, or say what you need done…')
+                    : nls.localize('qaap/mobileProjects/transcriptTaskPlaceholder', 'Follow up on this task…'),
         transcriptOverlay: !ctx.host.agentsHubShellActive,
     });
     if (isLegacyTheiaChat) {

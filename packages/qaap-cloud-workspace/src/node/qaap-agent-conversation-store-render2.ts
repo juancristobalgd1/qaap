@@ -1,4 +1,5 @@
 // Extracted from qaap-agent-conversation-store.ts
+import { isQaapMainChat } from '@theia/qaap-shared-core/lib/common/qaap-main-chat';
 import { isQaapPlanCommand, withoutQaapPlanCommand } from '@theia/qaap-shared-core/lib/common/qaap-plan-command';
 import { assertQaapConversationWritableHere } from './qaap-handoff-conversation-guard';
 import { isTaskPullRequestFlowActive } from './qaap-task-pull-request-flow';
@@ -326,8 +327,8 @@ export function createExtracted(ctx: QaapAgentConversationStoreContext, request:
         ...(request.toolApprovalRules ? { toolApprovalRules: request.toolApprovalRules } : {}),
         ...(request.taskPlan ? { taskPlan: request.taskPlan } : {}),
         ...(request.parentConversationId ? { parentConversationId: request.parentConversationId } : {}),
-        // Only the side chat origin is kept; the parent is a reference, never a plan-fan-out link.
-        ...(request.origin === 'side-chat' ? { origin: 'side-chat' as const } : {}),
+        // The endpoint lets only a side chat through. Its parent is a reference, never a plan-fan-out link.
+        ...(request.origin ? { origin: request.origin } : {}),
         ...(request.origin === 'side-chat' && request.sideChatParentId ? { sideChatParentId: request.sideChatParentId } : {}),
         ...(request.taskPlanSubtaskId ? { taskPlanSubtaskId: request.taskPlanSubtaskId } : {}),
         ...(request.taskPullRequestEnabled === false ? { taskPullRequestEnabled: false } : {}),
@@ -1004,7 +1005,7 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
         ...conv,
         ...patchConversationAutoApprove(conv, autoApproveOverride, approvalPolicyId),
         agentId: turnAgentId,
-        title: conv.messages.length === 0 ? ctx.deriveTitle(withoutQaapPlanCommand(content)) : conv.title,
+        title: conv.messages.length === 0 && !isQaapMainChat(conv) ? ctx.deriveTitle(withoutQaapPlanCommand(content)) : conv.title,
         status: 'streaming',
         updatedAt: Date.now(),
         messages,

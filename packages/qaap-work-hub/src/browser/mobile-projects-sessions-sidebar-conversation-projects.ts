@@ -5,13 +5,32 @@
 
 import { FileUri } from '@theia/core/lib/common/file-uri';
 import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import { isQaapMainChat } from '@theia/qaap-shared-core/lib/common/qaap-main-chat';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import { resolveQaapWorktreeLabelsByCwd } from '@theia/qaap-shared-core/lib/common/qaap-worktree-label';
 import { qaapProjectRemovalIdentity } from '@theia/qaap-shared-core/lib/common/qaap-project-removal-identity';
 import { qaapCloneRootIdentity, qaapProjectCloneIdentities } from '@theia/qaap-shared-core/lib/common/qaap-project-clone-identity';
+import { mainChatLabel } from './qaap-main-chat-nav-entry';
 
 /** Id of the synthetic sidebar project that stands for a conversation cwd. */
 export const conversationCwdProjectId = (cwd: string): string => `ws:${FileUri.create(cwd).toString()}`;
+
+/** The card that stands for a folder without a project of its own in the catalog. */
+const createCwdProject = (cwd: string, name?: string): MobileProjectEntry => {
+    const uri = FileUri.create(cwd);
+    return {
+        id: conversationCwdProjectId(cwd), name: name ?? uri.path.base, uri,
+        color: 'var(--theia-descriptionForeground)', branch: '', status: 'idle',
+        task: '', progress: 0, agents: [], lastActive: '', tokens: '—', cost: '—', pinned: false, isCurrent: false
+    };
+};
+
+/** What the main chat is opened under. It is in no project, so this card is never in a list. */
+export const createMainChatProject = (cwd: string): MobileProjectEntry => createCwdProject(cwd, mainChatLabel());
+
+/** The user's main chat among the loaded conversations. The oldest, like the server's choice. */
+export const findMainChatSummary = (summaries: readonly QaapAgentConversationSummaryDTO[]): QaapAgentConversationSummaryDTO | undefined =>
+    summaries.filter(summary => isQaapMainChat(summary) && !summary.archived).sort((left, right) => left.createdAt - right.createdAt)[0];
 
 // Trailing separators are dropped: `…/repo/` and `…/repo` are the same folder.
 const uriKey = (uri: { toString(): string } | undefined): string | undefined => uri?.toString().toLowerCase().replace(/\/+$/, '');
@@ -106,7 +125,7 @@ export const resolveConversationProjectSources = (summaries: readonly QaapAgentC
  *        cwd (or worktree source, `parallelBaseCwd`) is in such a clone never bring its card back, and a
  *        catalog or cached card of a worktree checked out from such a clone is dropped.
  *
- * Archived conversations never add a card: the hub does not list them, and the server archives the
+ * The main chat is in no project and never adds a card. Archived conversations never add a card: the hub does not list them, and the server archives the
  * conversations of a removed project, whose card they would otherwise bring back.
  *
  * A cwd is covered by a catalog card when both resolve to the same canonical `github:owner/repo`
@@ -217,7 +236,7 @@ export const mergeConversationCwdProjects = (
     const seen = new Set(merged.map(project => uriKey(project.uri)).filter((key): key is string => !!key));
     for (const summary of summaries) {
         const sourceCwd = projectSources.sourceOf(summary);
-        if (!summary.cwd || summary.archived || inRemovedProject(summary.cwd) || inRemovedProject(sourceCwd)) {
+        if (!summary.cwd || summary.archived || isQaapMainChat(summary) || inRemovedProject(summary.cwd) || inRemovedProject(sourceCwd)) {
             continue;
         }
         const uri = FileUri.create(summary.cwd);
@@ -230,11 +249,7 @@ export const mergeConversationCwdProjects = (
             continue;
         }
         seen.add(key);
-        merged.push({
-            id, name: labelFor(uri) ?? uri.path.base, uri, ...(sourceCwd ? { worktreeSourceCwd: sourceCwd } : {}),
-            color: 'var(--theia-descriptionForeground)', branch: '', status: 'idle',
-            task: '', progress: 0, agents: [], lastActive: '', tokens: '—', cost: '—', pinned: false, isCurrent: false
-        });
+        merged.push({ ...createCwdProject(summary.cwd, labelFor(uri)), ...(sourceCwd ? { worktreeSourceCwd: sourceCwd } : {}) });
     }
     // Final pass over the whole list (a source card may have been synthesized above): drop every worktree card whose
     // source project has a card. A project is never listed twice.

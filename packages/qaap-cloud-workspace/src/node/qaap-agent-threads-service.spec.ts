@@ -251,4 +251,33 @@ describe('QaapAgentThreadsService', () => {
         threads.end(thread.threadId, 'completed', 'Done');
         expect(threads.posted[0].text).to.contain('Still working, you will be told when they end: Colours.');
     });
+
+    describe('from the main chat', () => {
+
+        beforeEach(() => { threads.add('chat', '/p/.qaaq/main-chat', { ownerLogin: 'ana', origin: 'main-chat' }); });
+
+        it('works in every project of the user without a card, and is in none itself', async () => {
+            expect(threads.projects(caller).projects).to.deep.equal([{ project: 'api', current: false }, { project: 'web', current: false }]);
+            expect(await refusal(() => threads.start(caller, { prompt: 'Fix' }))).to.equal('needs-project');
+            expect((await threads.start(caller, { prompt: 'Fix', project: 'api' })).thread).to.include({ project: 'api', openedHere: true });
+            expect((await threads.list(caller, {})).threads.map(thread => thread.project)).to.have.members(['api', 'api', 'web']);
+            expect((await threads.read(caller, { threadId: 'api' })).thread.project).to.equal('api');
+            await threads.send(caller, { threadId: 'web', message: 'Use blue' });
+            expect(threads.cards).to.deep.equal([]);
+            expect(await refusal(() => threads.read(caller, { threadId: 'bobs' }))).to.equal('not-found');
+        });
+
+        it('still asks before each start and message when the user chose to be asked before everything', async () => {
+            threads.patch('chat', { approvalPolicyId: 'request-approval' });
+            await threads.start(caller, { prompt: 'Fix', project: 'api' });
+            await threads.list(caller, {});
+            expect(threads.cards.map(card => card.name)).to.deep.equal(['Open a thread in api']);
+        });
+
+        it('cannot be reached from another chat', async () => {
+            const other = { ...caller, conversationId: 'web' };
+            expect(threads.projects(other).projects.map(project => project.project)).to.deep.equal(['api', 'web']);
+            expect(await refusal(() => threads.read(other, { threadId: 'chat' }))).to.equal('not-found');
+        });
+    });
 });

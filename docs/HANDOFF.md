@@ -52,6 +52,8 @@
 
 **Hilos del agente (24 dic, orquestador PR 1 de 2):** un chat abre, lista, lee y escribe en otros hilos (`qaaq_thread_*`, `qaaq_project_list`; contrato en `qaap-agent-threads-protocol.ts`, servicio `qaap-agent-threads-service.ts`). Solo en turnos que empezó una persona; otro proyecto pide permiso siempre, también con acceso total. El hilo guarda `openedBy` y al terminar avisa una vez al chat (`awaitingReport`), que entonces no se auto-continúa. Usa el mismo interruptor que los ayudantes (`QAAP_AGENT_DELEGATION` y Ajustes). **Falta (PR 2):** el chat principal fijo arriba en la barra lateral, que no pertenezca a un proyecto.
 
+**Chat principal (24 dic, `feat/main-chat`, sobre #883):** una conversación por usuario con `origin: 'main-chat'`, sin proyecto, fijada arriba en la barra lateral. `POST /qaap/api/main-chat` la devuelve o la crea en `<repos del usuario>/.qaaq/main-chat` (carpeta vacía; el punto la deja fuera de los listados de repositorios). `mergeConversationCwdProjects` nunca le da tarjeta. Su encargo viaja en cada turno (`withMainChatRole`). Abre, lee y escribe en hilos sin tarjeta de permiso salvo con «preguntar siempre»; los hilos heredan los permisos del chat. Aparece y desaparece con los ayudantes (`QAAP_AGENT_DELEGATION` y el interruptor de Ajustes). Archivarla empieza una nueva. Es una por servidor: la del Mac y la de la nube son distintas.
+
 **Sin causa conocida:** una tarjeta «551 Files Changed» con ficheros internos de git en una conversación en la nube; ya no queda ninguna copia de git en esos worktrees. Si vuelve a salir, mirar los nombres antes de limpiar.
 
 **Pendiente:** móvil Android real, cerrar la tapa del Mac, dos PC a la vez. El `/changes` de 13 s visto una vez en producción no se ha reproducido.

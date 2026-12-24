@@ -17,6 +17,7 @@ import {
     QaapAgentConversationIsolation,
     QaapAgentConversationSummaryDTO,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import { isQaapMainChat } from '@theia/qaap-shared-core/lib/common/qaap-main-chat';
 import { formatConversationForClipboard } from '@theia/qaap-shared-core/lib/common/qaap-conversation-clipboard-text';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import { isDesktopSessionsSidebarLayout } from './mobile-work-hub-sessions-sidebar';
@@ -295,7 +296,9 @@ export function shouldEmbedSessionsSidebarInPanelExtracted(ctx: MobileProjectsPa
 export async function openConversationSummaryExtracted(ctx: MobileProjectsPanelContext, project: MobileProjectEntry,
     summary: QaapAgentConversationSummaryDTO,): Promise<void> {
     await ctx.conversationOpenUi.openConversationSummary(project, summary);
-    ctx.sessionsSidebarUi.syncFocusedProjectToActiveProject(project);
+    if (!isQaapMainChat(summary)) {
+        ctx.sessionsSidebarUi.syncFocusedProjectToActiveProject(project);
+    }
 }
 
 export async function submitBackgroundAgentTaskExtracted(ctx: MobileProjectsPanelContext, project: MobileProjectEntry,
