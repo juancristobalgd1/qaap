@@ -33,6 +33,8 @@ export interface QaapTranscriptWorkRow {
     /** The project of a thread, or what it is. */
     readonly from: string;
     readonly state: QaapAgentThreadState;
+    /** Says more than the state does, in its place. */
+    readonly stateText?: string;
     readonly hint: string;
     readonly onOpen: () => void;
 }
@@ -51,7 +53,7 @@ export function createTranscriptWorkRow(work: QaapTranscriptWorkRow): HTMLElemen
     title.textContent = work.title;
     const detail = document.createElement('span');
     detail.className = 'qaap-transcript-thread-report-detail';
-    detail.textContent = `${work.from} · ${stateLabel(work.state)}`;
+    detail.textContent = `${work.from} · ${work.stateText ?? stateLabel(work.state)}`;
     row.append(icon, title, detail);
     row.addEventListener('click', work.onOpen);
     return row;

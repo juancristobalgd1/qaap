@@ -113,6 +113,14 @@ describe('QaapChatWorkList', () => {
         expect(openedTasks).to.deep.equal(['t2']);
     });
 
+    it('says when the work ended with its checks red', () => {
+        add('thread', 'completed_with_warnings', { openedFromId: 'chat' });
+        tasks = [{ id: 't1', title: 'qaap-task', cwd: '/w', state: 'completed_with_warnings', createdAt: 2 }] as MobileProjectTaskView[];
+        list.render(host, chat);
+        head()!.click();
+        expect(rows()).to.deep.equal(['qaap-task|Subagent · Checks failing', 'thread|web · Checks failing']);
+    });
+
     it('shows the latest twenty', () => {
         for (let index = 0; index < 23; index++) {
             add(`t${index}`, 'completed', { openedFromId: 'chat' });
