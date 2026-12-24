@@ -69,11 +69,17 @@ describe('parseMobileTurnClosingReport', () => {
 
 describe('createMobileTurnClosingReportElement', () => {
     it('renders a row without a status role and with a decorative icon', () => {
-        const row = createMobileTurnClosingReportElement('Done.\nChecks: passing (npm test).');
+        const row = createMobileTurnClosingReportElement('Completed with warnings.\nChecks: failing (npm test).')!;
         expect(row.classList.contains(MOBILE_TURN_CLOSING_REPORT_CLASS)).to.equal(true);
-        expect(row.classList.contains('theia-mod-done')).to.equal(true);
+        expect(row.classList.contains('theia-mod-warning')).to.equal(true);
         expect(row.hasAttribute('role')).to.equal(false);
         const icon = row.querySelector('.codicon');
         expect(icon?.getAttribute('aria-hidden')).to.equal('true');
+    });
+
+    it('adds nothing under a finished turn or a question, except checks that failed', () => {
+        expect(createMobileTurnClosingReportElement('Done.\nChecks: passing (npm test).')).to.equal(undefined);
+        expect(createMobileTurnClosingReportElement('Blocked — needs your input: Which one?\nChecks: not run.')).to.equal(undefined);
+        expect(createMobileTurnClosingReportElement('Blocked — needs your input: Which one?\nChecks: failing (npm test).')!.textContent).to.equal('Checks: failing (npm test)');
     });
 });

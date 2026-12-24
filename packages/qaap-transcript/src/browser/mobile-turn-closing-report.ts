@@ -59,9 +59,15 @@ const TONE_ICONS: Record<MobileTurnClosingTone, string> = {
     done: 'codicon-pass',
 };
 
-/** A quiet one-line closing row under the answer, in place of a raw "Error: …" text block. */
-export function createMobileTurnClosingReportElement(report: string): HTMLElement {
+/**
+ * A quiet one-line closing row under the answer, in place of a raw "Error: …" text block. `undefined` when it would add nothing:
+ * the turn is done, or it ends with a question, which the answer above already asks.
+ */
+export function createMobileTurnClosingReportElement(report: string): HTMLElement | undefined {
     const { tone, title, details } = parseMobileTurnClosingReport(report);
+    if (tone === 'done' || tone === 'blocked' && details.length === 0) {
+        return undefined;
+    }
     const row = document.createElement('div');
     row.className = `${MOBILE_TURN_CLOSING_REPORT_CLASS} theia-mod-${tone}`;
     const icon = document.createElement('span');
@@ -70,7 +76,7 @@ export function createMobileTurnClosingReportElement(report: string): HTMLElemen
     const label = document.createElement('span');
     label.className = `${MOBILE_TURN_CLOSING_REPORT_CLASS}-title`;
     label.textContent = title;
-    row.append(icon, label);
+    row.append(icon, ...(tone === 'blocked' ? [] : [label]));
     if (details.length > 0) {
         const detail = document.createElement('span');
         detail.className = `${MOBILE_TURN_CLOSING_REPORT_CLASS}-details`;
