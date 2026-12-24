@@ -13,6 +13,7 @@ import {
     resolveQaapTenantUserRoot,
     safeUserIdSegment,
 } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
+import { isQaapDesktopRuntime } from '@theia/qaap-adapters/lib/common/qaap-desktop-runtime';
 import { QaapBillingStore } from './qaap-billing-store';
 import { QAAP_AGENT_CLI_STORAGE_DIRNAME } from './qaap-agent-cli-prefix';
 import {
@@ -54,7 +55,8 @@ export class QaapTenantStorageQuotaService {
     /** Async verdict: measures when the cached size is stale. `false` when the plan or the size is unknown. */
     async isOverStorageLimit(ownerLogin: string, maxAgeMs = QAAP_TENANT_STORAGE_MEASURE_TTL_MS): Promise<boolean> {
         const key = this.keyOf(ownerLogin);
-        if (!key || !this.billing) {
+        // The desktop app keeps projects on the user's own disk: there is no plan to fill.
+        if (!key || !this.billing || isQaapDesktopRuntime()) {
             return false;
         }
         let storageGb: number;
@@ -73,7 +75,7 @@ export class QaapTenantStorageQuotaService {
      */
     peekOverStorageLimit(ownerLogin: string | undefined): boolean {
         const key = this.keyOf(ownerLogin);
-        if (!key) {
+        if (!key || isQaapDesktopRuntime()) {
             return false;
         }
         const measured = this.measurements.get(key);

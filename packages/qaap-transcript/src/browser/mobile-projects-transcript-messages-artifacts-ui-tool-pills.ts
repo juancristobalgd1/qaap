@@ -182,6 +182,10 @@ export function ensurePinnedTranscriptLiveStatusExtracted(ctx: MobileProjectsTra
             activityKind: activity.kind,
             stalled,
             timedOut,
+            ...(latestConv.turnPhase?.kind === 'waiting' ? {
+                waitingNote: activity.detail,
+                onUpgrade: latestConv.turnPhase.upgradable && ctx.host.openBillingSheet ? () => { void ctx.host.openBillingSheet?.(); } : undefined,
+            } : {}),
         });
         const orbHost = footer.querySelector<HTMLElement>(
             `.${TRANSCRIPT_LIVE_STATUS_LOGO_CLASS}.${QAAP_THINKING_ORB_INDICATOR_CLASS}`,

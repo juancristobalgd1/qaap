@@ -63,6 +63,7 @@ import { MobileWorkHubCloudLinkSection, type MobileWorkHubCloudLinkSectionOption
 import { MobileWorkHubLinkedDevicesSection, type MobileWorkHubLinkedDevicesSource } from './mobile-work-hub-linked-devices-section';
 import { MobileWorkHubUserMcpSection } from './mobile-work-hub-user-mcp-section';
 import { MobileWorkHubCodeThemeCard } from './mobile-work-hub-code-theme-card';
+import { createQaapDesktopPlanBlock } from './qaap-desktop-plan-block';
 import { MobileWorkHubBillingSection } from './mobile-work-hub-billing-section';
 import { MobileWorkHubEnvVarsSection, toMobileWorkHubEnvVarsProjects } from './mobile-work-hub-env-vars-section';
 import { MobileWorkHubMemorySection, toMobileWorkHubMemoryProjects } from './mobile-work-hub-memory-section';
@@ -1838,6 +1839,12 @@ export class MobileWorkHubPreferencesSheet {
     protected renderPlanUsageSection(): void {
         const panel = this.createCustomPanel();
         this.billingSection?.dispose();
+        if (environment.electron.is()) {
+            this.billingSection = undefined;
+            panel.append(createQaapDesktopPlanBlock());
+            this.customContentHost.replaceChildren(panel);
+            return;
+        }
         this.billingSection = new MobileWorkHubBillingSection({
             loadBilling: () => fetchQaapBilling(),
             loadDetails: () => fetchQaapBillingDetails(),

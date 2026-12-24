@@ -106,4 +106,17 @@ describe('qaap-transcript-streaming-activity provider retry and slow start', () 
         expect(view.kind).to.equal('writing');
         expect(view.title).to.equal('Working');
     });
+
+    it('names what a waiting turn waits for, even when it looks stalled', () => {
+        const waiting = (waitingFor: 'plan' | 'project' | 'server', limit?: number): string[] => {
+            const view = resolveTranscriptStreamingActivityFromSegments([], {
+                stalled: true, timedOut: true, turnPhase: { kind: 'waiting', status: 'queued', attempt: 0, maxAttempts: 0, startedAt: 0, waitingFor, limit },
+            });
+            return [view.kind, view.title, view.detail];
+        };
+        expect(waiting('plan', 1)).to.deep.equal(['waiting', 'Waiting for your other task to finish', 'your plan runs 1 agent at a time']);
+        expect(waiting('plan', 2)[2]).to.equal('your plan runs 2 agents at a time');
+        expect(waiting('project')[1]).to.equal('Waiting for another task in this project');
+        expect(waiting('server')[1]).to.equal('Waiting for another task to finish');
+    });
 });

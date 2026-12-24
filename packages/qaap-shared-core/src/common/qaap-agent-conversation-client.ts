@@ -213,17 +213,24 @@ export interface QaapAgentConversationSummaryDTO {
 }
 
 /**
- * Live phase of the in-flight turn the agent output cannot reveal: the runner's automatic
- * post-turn verification. Mirrors the backend `QaapAgentConversationTurnPhase`.
+ * Live phase of the in-flight turn the agent output cannot reveal: the wait for a free slot, or the
+ * runner's automatic post-turn verification. Mirrors the backend `QaapAgentConversationTurnPhase`.
  */
 export interface QaapAgentConversationTurnPhaseDTO {
-    readonly kind: 'verifying';
-    /** `'running'`: repo checks execute; `'fixing'`: an automatic fix turn repairs a red check. */
-    readonly status: 'running' | 'fixing';
+    /** `'waiting'`: the agent has not started, the turn waits for a free slot. */
+    readonly kind: 'verifying' | 'waiting';
+    /** `'running'`: repo checks execute; `'fixing'`: an automatic fix turn repairs a red check; `'queued'`: waiting. */
+    readonly status: 'running' | 'fixing' | 'queued';
     /** Fix attempt number (0 during the first verification pass). */
     readonly attempt: number;
     readonly maxAttempts: number;
     readonly startedAt: number;
+    /** What a waiting turn waits for: another task of this user (their plan's limit), of this project, or the server. */
+    readonly waitingFor?: 'plan' | 'project' | 'server';
+    /** With `waitingFor: 'plan'`: how many agents the plan runs at once. */
+    readonly limit?: number;
+    /** With `waitingFor: 'plan'`: a larger plan would run more. */
+    readonly upgradable?: boolean;
 }
 
 export type QaapAgentMessageSegmentDTO =

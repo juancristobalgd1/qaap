@@ -256,17 +256,25 @@ export interface QaapAgentMessage {
 
 /**
  * Live, non-terminal phase of the in-flight turn that the agent output alone cannot reveal —
- * today only the runner's automatic post-turn verification (repo checks + bounded fix turns).
+ * the wait for a free slot before the agent starts, and the runner's automatic post-turn verification (repo checks +
+ * bounded fix turns).
  * Cleared as soon as the turn settles.
  */
 export interface QaapAgentConversationTurnPhase {
-    readonly kind: 'verifying';
-    /** `'running'`: repo checks execute; `'fixing'`: an automatic fix turn repairs a red check. */
-    readonly status: 'running' | 'fixing';
+    /** `'waiting'`: the agent has not started, the turn waits for a free slot. */
+    readonly kind: 'verifying' | 'waiting';
+    /** `'running'`: repo checks execute; `'fixing'`: an automatic fix turn repairs a red check; `'queued'`: waiting. */
+    readonly status: 'running' | 'fixing' | 'queued';
     /** Fix attempt number (0 during the first verification pass). */
     readonly attempt: number;
     readonly maxAttempts: number;
     readonly startedAt: number;
+    /** What a waiting turn waits for: another task of this user (their plan's limit), of this project, or the server. */
+    readonly waitingFor?: 'plan' | 'project' | 'server';
+    /** With `waitingFor: 'plan'`: how many agents the plan runs at once. */
+    readonly limit?: number;
+    /** With `waitingFor: 'plan'`: a larger plan would run more. */
+    readonly upgradable?: boolean;
 }
 
 export interface QaapContextCompaction {

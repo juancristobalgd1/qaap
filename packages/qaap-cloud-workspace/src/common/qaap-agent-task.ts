@@ -40,6 +40,15 @@ export type QaapAgentTaskState =
     | 'cancelled';
 
 /** A background task running independently of any browser tab. */
+/** What a queued task waits for (see `QaapAgentConversationTurnPhase.waitingFor`). */
+export interface QaapAgentTaskWait {
+    readonly reason: 'plan' | 'project' | 'server';
+    /** With `plan`: how many agents the owner's plan runs at once. */
+    readonly limit?: number;
+    /** With `plan`: a larger plan would run more. */
+    readonly upgradable?: boolean;
+}
+
 export interface QaapAgentTask {
     readonly id: string;
     readonly title: string;
@@ -69,6 +78,8 @@ export interface QaapAgentTask {
      * does not silently undo a user's queue arrangement. Only queued tasks expose this field.
      */
     readonly queuePosition?: number;
+    /** Why a queued task waits; absent once it runs. */
+    readonly waitingFor?: QaapAgentTaskWait;
     /**
      * Id of the task that spawned this one — set when an agent calls the `qaap-task` helper.
      * Lets the UI render sub-tasks under their parent.

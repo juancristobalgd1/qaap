@@ -111,6 +111,24 @@ describe('QaapBillingStore', () => {
         expect(entitlements.memoryOptionsGb).to.deep.equal([2, 4]);
     });
 
+    it('applies no plan limit in the desktop app, only the operator ceiling', async () => {
+        const saved = process.env.QAAP_DESKTOP;
+        process.env.QAAP_DESKTOP = '1';
+        try {
+            const store = makeStore(filePath);
+            await store.setPlan('alice', 'starter');
+            expect(store.maxConcurrentAgentsForOwner('alice')).to.equal(Number.POSITIVE_INFINITY);
+            process.env.QAAP_MAX_CONCURRENT_AGENTS_PER_USER = '3';
+            expect(store.maxConcurrentAgentsForOwner('alice')).to.equal(3);
+        } finally {
+            if (saved === undefined) {
+                delete process.env.QAAP_DESKTOP;
+            } else {
+                process.env.QAAP_DESKTOP = saved;
+            }
+        }
+    });
+
     it('honours the operator concurrency ceiling below the plan cap', async () => {
         process.env.QAAP_MAX_CONCURRENT_AGENTS_PER_USER = '3';
         const store = makeStore(filePath);
@@ -124,8 +142,10 @@ describe('QaapBillingStore', () => {
         await store.getOrCreateAccount('alice');
         expect(store.peekEntitlements('alice')?.planId).to.equal('starter');
         expect(store.maxConcurrentAgentsForOwner('alice')).to.equal(2);
+        expect(store.canRaiseConcurrentAgents('alice')).to.equal(true);
         await store.setPlan('alice', 'pro');
         expect(store.maxConcurrentAgentsForOwner('alice')).to.equal(4);
+        expect(store.canRaiseConcurrentAgents('alice')).to.equal(false);
     });
 
     it('maps a legacy team record to pro and drops its retired credit and runtime meters', async () => {

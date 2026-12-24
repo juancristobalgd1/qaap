@@ -6,7 +6,7 @@ import type { QaapAgentCommandBuildResult, QaapAgentTaskRunnerContext } from './
 import { QaapAgentQueuePolicy } from './qaap-agent-queue-policy';
 import { QaapTaskWorktreeContainment } from './qaap-task-worktree-containment';
 import { QaapDesktopTaskSandbox } from './qaap-desktop-task-sandbox';
-import { overOwnerOrRepoCapExtracted, sharedWorkingTreeBusyExtracted } from './qaap-agent-task-runner-render2';
+import { overOwnerOrRepoCapExtracted, resolveTaskWait, sharedWorkingTreeBusyExtracted } from './qaap-agent-task-runner-render2';
 import { QaapAgentStorageUnavailableError } from './qaap-agent-storage-unavailable-error';
 import { QaapPlanLimit } from '@theia/qaap-adapters/lib/common/qaap-plan-limit';
 import { qaapMissingCwdError } from './qaap-missing-cwd-error';
@@ -247,6 +247,7 @@ export function createExtracted(ctx: QaapAgentTaskRunnerContext, request: QaapCr
             createdAt,
             ...(atCapacity ? {} : { startedAt: createdAt }),
             ...(nextQueuePosition !== undefined ? { queuePosition: nextQueuePosition } : {}),
+            ...(atCapacity ? { waitingFor: resolveTaskWait(ctx, { ownerLogin, cwd }, sharedWorkingTreeQueued) } : {}),
             parentId,
             autoApprove,
             ...(request.readOnlyWorkspace || planMode ? { readOnlyWorkspace: true } : {}),
@@ -284,12 +285,27 @@ export function createExtracted(ctx: QaapAgentTaskRunnerContext, request: QaapCr
         }
         if (atCapacity) {
             ctx.queuedCreateRequests.set(id, request);
+            announceQueuedTask(ctx, id);
         } else {
             void ctx.spawnProcessWhenReady(task, request);
         }
         void ctx.persist();
         ctx.onDidChangeTaskEmitter.fire({ type: 'created', task });
         return task;
+}
+
+/** The caller links the task to its conversation after `create` returns; a wait shorter than this is not worth showing. */
+const QUEUED_ANNOUNCE_DELAYS_MS: readonly number[] = [400, 3000];
+
+function announceQueuedTask(ctx: QaapAgentTaskRunnerContext, id: string): void {
+        for (const delay of QUEUED_ANNOUNCE_DELAYS_MS) {
+            setTimeout(() => {
+                const task = ctx.tasks.get(id);
+                if (task?.state === 'queued') {
+                    ctx.onDidChangeTaskEmitter.fire({ type: 'updated', task });
+                }
+            }, delay).unref?.();
+        }
 }
 
 /**

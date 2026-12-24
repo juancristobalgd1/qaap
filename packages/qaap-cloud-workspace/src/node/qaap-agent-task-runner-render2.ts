@@ -16,6 +16,7 @@ import * as path from 'path';
 import {
     type QaapQaiqModelOption,
     type QaapAgentTask,
+    type QaapAgentTaskWait,
     type QaapAgentTaskCwdGroup,
     type QaapAgentTaskDetail,
     type QaapCreateAgentTaskRequest,
@@ -675,6 +676,36 @@ export function sharedWorkingTreeBusyExtracted(ctx: QaapAgentTaskRunnerContext, 
         return false;
 }
 
+/** What a queued task waits for. The project first: with its files busy, a larger plan would not start it any sooner. */
+export function resolveTaskWait(ctx: QaapAgentTaskRunnerContext, task: Pick<QaapAgentTask, 'ownerLogin' | 'cwd'>, workingTreeBusy: boolean): QaapAgentTaskWait {
+        if (workingTreeBusy || ctx.repoAtConcurrencyCap(task.cwd)) {
+            return { reason: 'project' };
+        }
+        if (ctx.ownerAtConcurrencyCap(task.ownerLogin)) {
+            return {
+                reason: 'plan',
+                limit: ctx.billingStore?.maxConcurrentAgentsForOwner?.(task.ownerLogin) ?? ctx.maxConcurrentAgentsPerUser(),
+                ...(ctx.billingStore?.canRaiseConcurrentAgents?.(task.ownerLogin) ? { upgradable: true } : {}),
+            };
+        }
+        return { reason: 'server' };
+}
+
+/** Another task's end can leave a queued one waiting for something else: what it says must follow. */
+function refreshQueuedTaskWaits(ctx: QaapAgentTaskRunnerContext): void {
+        for (const task of [...ctx.tasks.values()]) {
+            if (task.state !== 'queued') {
+                continue;
+            }
+            const waitingFor = resolveTaskWait(ctx, task, task.sharedWorkingTree === true && sharedWorkingTreeBusyExtracted(ctx, task.ownerLogin, task.cwd, task.id));
+            if (JSON.stringify(waitingFor) !== JSON.stringify(task.waitingFor)) {
+                const updated: QaapAgentTask = { ...task, waitingFor };
+                ctx.tasks.set(task.id, updated);
+                ctx.onDidChangeTaskEmitter.fire({ type: 'updated', task: updated });
+            }
+        }
+}
+
 export function drainQueuedTasksExtracted(ctx: QaapAgentTaskRunnerContext): void {
         if (ctx.recoveryState === 'loading' || ctx.recoveryState === 'failed' || ctx.storageWriteFailed
             || ctx.isDrainingForDeploy?.() === true) {
@@ -691,7 +722,7 @@ export function drainQueuedTasksExtracted(ctx: QaapAgentTaskRunnerContext): void
                     && !(task.sharedWorkingTree === true && sharedWorkingTreeBusyExtracted(ctx, task.ownerLogin, task.cwd, task.id)))
                 .sort(compareQueuedTasks)[0];
             if (!next) {
-                return;
+                break;
             }
             console.warn(formatTaskStartLog('drain', next.id)); // [qaap-task-start] origin of every queued start
             const request = ctx.queuedCreateRequests.get(next.id);
@@ -699,13 +730,14 @@ export function drainQueuedTasksExtracted(ctx: QaapAgentTaskRunnerContext): void
                 ctx.finishTask(next.id, 'failed', undefined);
                 continue;
             }
-            const running: QaapAgentTask = { ...next, state: 'running', startedAt: Date.now(), queuePosition: undefined };
+            const running: QaapAgentTask = { ...next, state: 'running', startedAt: Date.now(), queuePosition: undefined, waitingFor: undefined };
             ctx.tasks.set(next.id, running);
             ctx.queuedCreateRequests.delete(next.id);
             void ctx.spawnProcessWhenReady(running, request);
             void ctx.persist();
             ctx.onDidChangeTaskEmitter.fire({ type: 'created', task: running });
         }
+        refreshQueuedTaskWaits(ctx);
 }
 
 export function listForCwdExtracted(ctx: QaapAgentTaskRunnerContext, cwd: string | undefined): QaapAgentTask[] {
