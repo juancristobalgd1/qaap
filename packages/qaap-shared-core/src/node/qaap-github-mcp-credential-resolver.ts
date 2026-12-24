@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { injectable, inject } from '@theia/core/shared/inversify';
+import { injectable, inject, optional } from '@theia/core/shared/inversify';
 import { execFile } from 'child_process';
 import { createHash } from 'crypto';
 import * as fs from 'fs';
@@ -12,6 +12,7 @@ import { isQaapDesktopRuntime } from '@theia/qaap-adapters/lib/common/qaap-deskt
 import { isQaapHostedEnvironment } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
 import { isQaapTenantBackendMode } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
 import { readQaapTenantOwnerLogin } from '../common/qaap-secret-placeholder';
+import { QaapDesktopGithubSignOutStore } from './qaap-desktop-github-sign-out-store';
 import { QaapGithubOwnerTokenCache } from './qaap-github-owner-token-cache';
 import { QaapGithubSessionStore } from './qaap-github-session-store';
 
@@ -20,7 +21,7 @@ import { QaapGithubSessionStore } from './qaap-github-session-store';
  *
  * - `tenant`: a per-tenant backend; only the owner's token from the request-scoped owner cache.
  * - `desktop`: the local desktop app (`QAAP_DESKTOP=1`, never on a hosted backend); environment variables,
- *   then the `gh` CLI, then a stored OAuth session.
+ *   then the `gh` CLI, then a stored OAuth session; only the latter once the user signed out.
  * - `local`: explicit local web development (`QAAP_LOCAL_DEV=1`, set by `npm run start:browser`, or
  *   `QAAP_CLOUD_MODE=local`); only a stored OAuth session of exactly one login.
  * - `none`: everything else, in particular a hosted backend without an owner or a backend whose runtime is
@@ -75,6 +76,9 @@ export class QaapGithubMcpCredentialResolver {
 
     @inject(QaapGithubSessionStore)
     protected readonly sessionStore: QaapGithubSessionStore;
+
+    @inject(QaapDesktopGithubSignOutStore) @optional()
+    protected readonly signOutStore: QaapDesktopGithubSignOutStore | undefined;
 
     protected memo: Promise<QaapGithubMcpCredential | undefined> | undefined;
 
@@ -151,6 +155,14 @@ export class QaapGithubMcpCredentialResolver {
         return createHash('sha256').update(token).digest('hex');
     }
 
+    /** Desktop: the user signed out of GitHub, or in again. Signed out, the account of the machine (`gh`, `GH_TOKEN`) is not used. */
+    setDesktopSignedOut(signedOut: boolean): void {
+        if (this.mode() === 'desktop') {
+            this.signOutStore?.setSignedOut(signedOut);
+            this.invalidate();
+        }
+    }
+
     /** Forgets the memoized credential, for example after GitHub rejected it or the user signed in again. */
     invalidate(): void {
         this.memo = undefined;
@@ -222,6 +234,9 @@ export class QaapGithubMcpCredentialResolver {
                 return token ? { token, source: 'owner-token-cache' } : undefined;
             }
             case 'desktop': {
+                if (this.signOutStore?.isSignedOut()) {
+                    return this.sessionToken(true);
+                }
                 for (const name of ['GH_TOKEN', 'GITHUB_TOKEN']) {
                     const token = env[name]?.trim();
                     if (token) {

@@ -57,6 +57,7 @@ import {
 import { nls } from '@theia/core/lib/common/nls';
 import {
     clearQaapAuthSession,
+    readQaapAccountUser,
     readQaapSignedIn,
     writeQaapAuthSession,
     type QaapAuthProvider,
@@ -1206,6 +1207,7 @@ export async function signOutQaapAuth(): Promise<void> {
         /* still clear local session */
     }
     invalidateQaapAuthConfigCache();
+    qaapDesktopGithubCredential = undefined;
     clearQaapAuthSession();
     if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('qaap-mobile-projects-cache-clear'));
@@ -1220,6 +1222,14 @@ let qaapDesktopGithubCredential: QaapAuthSessionGithubCredential | undefined;
  */
 export function readQaapDesktopGithubCredential(): QaapAuthSessionGithubCredential | undefined {
     return qaapDesktopGithubCredential;
+}
+
+/**
+ * Whether the app shows a GitHub account: the one the user signed in with, or on the desktop the one of `gh` / `GH_TOKEN`.
+ * Either can be signed out of. Local mode without any has nobody signed in.
+ */
+export function isQaapGithubAccountConnected(): boolean {
+    return !!readQaapAccountUser() || !!qaapDesktopGithubCredential;
 }
 
 /**

@@ -422,7 +422,7 @@ describe('account menu profile row and Feedback entry', () => {
         },
     };
 
-    it('puts the profile first, also that of the GitHub CLI while signed out of Qaap', () => {
+    it('puts the profile first', () => {
         for (const signedIn of [true, false]) {
             const entries = buildQaapAccountMenuEntries(signedIn, { profile });
             expect(entries[0].kind).to.equal('profile');

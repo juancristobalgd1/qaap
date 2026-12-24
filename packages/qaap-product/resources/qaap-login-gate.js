@@ -1976,7 +1976,8 @@
     }
 
     // `?signin=1` (set after sign-out and by the landing page's "Sign in") is an explicit request
-    // for the sign-in screen: never auto-enter local dev mode over it. Not in the desktop app, which needs no account:
+    // for the sign-in screen: never auto-enter local dev mode over it. Not in the desktop app, which needs no account (nor in
+    // a browser page of its backend, `githubDeviceSignIn`):
     // after a sign-out it goes on in local mode, where the account menu signs in with a code in the system browser.
     var explicitSignInRequested = !/ Electron\//.test(window.navigator.userAgent) && /[?&]signin(=|&|$)/.test(window.location.search);
 
@@ -2178,7 +2179,7 @@
                     return undefined;
                 }
                 noteServerMobileEntry(config);
-                if (config && config.skipAuth && explicitSignInRequested) {
+                if (config && config.skipAuth && explicitSignInRequested && !config.githubDeviceSignIn) {
                     return 'manual';
                 }
                 if (config && config.skipAuth) {
