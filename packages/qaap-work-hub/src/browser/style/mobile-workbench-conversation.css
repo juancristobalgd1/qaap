@@ -11147,8 +11147,7 @@ button.theia-mobile-projects-sticky-composer-context-usage-btn {
   border-top-right-radius: var(--qaap-codex-shell-radius) !important;
 }
 
-.theia-mobile-projects-sticky-composer-card.theia-mod-codex .theia-mobile-sticky-composer-activity-head-row,
-.theia-mobile-projects-sticky-composer-card.theia-mod-codex .theia-mobile-sticky-composer-activity-section.theia-mod-files .theia-mobile-projects-sticky-composer-context-head {
+.theia-mobile-projects-sticky-composer-card.theia-mod-codex .theia-mobile-sticky-composer-activity-head-row {
   min-height: 32px;
 }
 
@@ -11174,24 +11173,6 @@ button.theia-mobile-projects-sticky-composer-context-usage-btn {
 .theia-mobile-projects-sticky-composer-card.theia-mod-codex .theia-mobile-sticky-composer-activity-review {
   min-height: 24px;
   padding: 3px 10px;
-}
-
-.theia-mobile-projects-sticky-composer-card.theia-mod-codex .theia-mobile-projects-sticky-composer-context-head-label {
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.05em;
-}
-
-.theia-mobile-projects-sticky-composer-card.theia-mod-codex .theia-mobile-projects-sticky-composer-context-count {
-  min-width: 16px;
-  height: 16px;
-  padding: 0 5px;
-  font-size: 10px;
-}
-
-.theia-mobile-projects-sticky-composer-card.theia-mod-codex .theia-mobile-projects-sticky-composer-context-clear-all {
-  font-size: 11px;
-  padding: 2px 4px;
 }
 
 .theia-mobile-projects-sticky-composer-card.theia-mod-codex .theia-mobile-projects-sticky-composer-context-chips {

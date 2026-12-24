@@ -3591,122 +3591,11 @@ body.theia-mobile-mod-sessions-sidebar-open .theia-mobile-projects.theia-mod-hom
   animation: qaap-sticky-context-strip-in 180ms ease-out;
 }
 
-.theia-mobile-projects-sticky-composer-context-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  min-width: 0;
-}
-
-.theia-mobile-projects-sticky-composer-context-head-main {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.theia-mobile-projects-sticky-composer-context-files-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border: none;
-  background: transparent;
-  color: inherit;
-  margin: 0;
-  padding: 0;
-  cursor: pointer;
-  border-radius: 6px;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.theia-mobile-projects-sticky-composer-context-files-toggle:hover,
-.theia-mobile-projects-sticky-composer-context-files-toggle:focus-visible {
-  color: var(--theia-foreground);
-  outline: none;
-}
-
-.theia-mobile-projects-sticky-composer-context-files-toggle .codicon {
-  font-size: 12px;
-  opacity: 0.8;
-  transition: transform 120ms ease;
-}
-
-.theia-mobile-projects-sticky-composer-context-files-toggle.theia-mod-collapsed .codicon {
-  transform: rotate(-90deg);
-}
-
-.theia-mobile-projects-sticky-composer-context-head-label {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--theia-descriptionForeground);
-}
-
-.theia-mobile-projects-sticky-composer-context-count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 6px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1;
-  color: var(--theia-foreground);
-  background: color-mix(in srgb, var(--theia-foreground) 10%, transparent);
-}
-
-.theia-mobile-projects-sticky-composer-context-clear-all {
-  flex: 0 0 auto;
-  border: none;
-  background: transparent;
-  color: var(--theia-descriptionForeground);
-  font-size: 12px;
-  font-weight: 500;
-  padding: 4px 6px;
-  border-radius: 8px;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-  transition: color 120ms ease, background 120ms ease, transform 120ms ease;
-}
-
-.theia-mobile-projects-sticky-composer-context-clear-all:hover,
-.theia-mobile-projects-sticky-composer-context-clear-all:focus-visible {
-  color: var(--theia-foreground);
-  background: color-mix(in srgb, var(--theia-foreground) 8%, transparent);
-  outline: none;
-}
-
-.theia-mobile-projects-sticky-composer-context-clear-all:active {
-  transform: translateY(0.5px) scale(0.98);
-}
-
 .theia-mobile-projects-sticky-composer-context-body {
   display: flex;
   flex-direction: column;
   gap: 8px;
   min-width: 0;
-}
-
-/* Author display:flex overrides the UA [hidden] rule — keep collapsed attachments out of layout. */
-.theia-mobile-projects-sticky-composer-context-body[hidden] {
-  display: none !important;
-}
-
-.theia-mobile-projects-sticky-composer-context-strip.theia-mod-attachments-collapsed,
-.theia-mobile-projects-sticky-composer-context-strip.theia-mod-files-collapsed {
-  gap: 0;
-}
-
-.theia-mobile-projects-sticky-composer-context-head-actions {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
 }
 
 .theia-mobile-sticky-composer-activity-section.theia-mod-files.theia-mod-changes-pill {
@@ -5522,18 +5411,6 @@ body.qaap-theme-light .qaap-working-agents-popover-row-status.theia-mod-shimmer 
   transition: gap 160ms ease, padding 160ms ease;
 }
 
-.theia-mobile-sticky-composer-activity-section.theia-mod-files .theia-mobile-projects-sticky-composer-context-strip.theia-mod-changed-files.theia-mod-files-collapsed {
-  padding-bottom: 4px;
-}
-
-.theia-mobile-sticky-composer-activity-section.theia-mod-files.theia-mod-stats-only .theia-mobile-projects-sticky-composer-context-head-main {
-  gap: 8px;
-}
-
-.theia-mobile-projects-sticky-composer-context-files-toggle .theia-mobile-sticky-composer-activity-inline-stats {
-  margin-left: 4px;
-}
-
 .theia-mobile-sticky-composer-changed-files-list {
   display: flex;
   flex-direction: column;
@@ -6175,7 +6052,6 @@ body.qaap-theme-light .qaap-working-agents-popover-row-status.theia-mod-shimmer 
 @media (prefers-reduced-motion: reduce) {
 
   .theia-mobile-projects-sticky-composer-card,
-  .theia-mobile-projects-sticky-composer-context-clear-all,
   .theia-mobile-projects-sticky-composer-context-chip,
   .theia-mobile-projects-sticky-composer-context-chip-remove {
     transition: none;

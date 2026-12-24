@@ -219,8 +219,6 @@ export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobilePro
             ctx.remountTranscriptStickyComposer();
         },
         formatContextChip: item => ctx.host.stickyComposerContextUi.formatComposerContextEntry(item),
-        filesExpanded: ctx.host.transcriptComposerFilesExpanded,
-        onFilesExpandedChange: expanded => { ctx.host.transcriptComposerFilesExpanded = expanded; },
         getDraft: () => ctx.host.transcriptComposerDraft,
         setDraft: value => {
             ctx.host.transcriptComposerDraft = value;

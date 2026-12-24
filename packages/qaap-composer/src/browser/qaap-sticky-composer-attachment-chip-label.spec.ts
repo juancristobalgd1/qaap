@@ -75,7 +75,6 @@ describe('composer attachment chip label', () => {
                 items,
                 formatChip: item => contextUi.formatComposerContextEntry(item),
                 onRemoveItem: () => undefined,
-                onClearAll: () => undefined,
             });
             document.body.append(strip);
             expect(strip.textContent).to.not.contain('imageContext');
