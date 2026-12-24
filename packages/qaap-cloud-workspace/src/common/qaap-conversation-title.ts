@@ -29,7 +29,7 @@ const CLAUSE_MAX = 56;
 /** Trailing filler words trimmed from a plain word-boundary cut so titles do not dangle. */
 const TRAILING_STOPWORDS: ReadonlySet<string> = new Set([
     'and', 'or', 'to', 'the', 'a', 'an', 'with', 'for', 'of', 'in', 'on', 'at', 'by',
-    'then', 'that', 'this', 'y', 'o', 'de', 'la', 'el', 'los', 'las', 'con', 'para',
+    'then', 'that', 'this', 'y', 'o', 'que', 'de', 'la', 'el', 'los', 'las', 'con', 'para',
 ]);
 
 /** Clause connectors (surrounded by spaces) that make a good cut point. */

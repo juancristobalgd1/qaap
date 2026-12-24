@@ -53,6 +53,7 @@ import { promptSuggestionSummaryField, type QaapPromptSuggestion } from './qaap-
  * HTTP helpers for the persistent VPS agent-conversation API.
  * Keep {@link QAAP_AGENT_CONVERSATION_API_PATH} in sync with `@theia/qaap-cloud-workspace`.
  */
+export { withNewConversationMessage } from '@theia/qaap-transcript-overlay/lib/common/qaap-transcript-sse-delta';
 export const QAAP_AGENT_CONVERSATION_API_PATH = '/qaap/api/agent-conversations';
 
 // ─── Delivery modes ──────────────────────────────────────────────────────────
@@ -278,6 +279,11 @@ export interface QaapAgentMessageDTO {
     readonly visualRepairSourceAgentMessageId?: string;
     /** Agent evidence message carrying a pending "Fix with agent" repair proposal. */
     readonly visualRepairProposedAt?: number;
+    /**
+     * A message the agent read while its turn already ran (the id is of the message that started the turn). It stands
+     * before the reply of that turn, which answers both.
+     */
+    readonly joinedTurnOfMessageId?: string;
     /** Correlates a persisted user row with the client-only optimistic row it confirms. */
     readonly clientMessageId?: string;
     /** IDs of pending messages merged into this batched user turn. */

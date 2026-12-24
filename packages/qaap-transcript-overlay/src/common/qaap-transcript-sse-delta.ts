@@ -178,6 +178,16 @@ export function appendOptimisticPendingUserMessage(
     return [...trimmed, pending];
 }
 
+/** Adds a new message at the end, or before the reply of the turn it joined (see `joinedTurnOfMessageId`). */
+export function withNewConversationMessage<T extends { readonly role: string; readonly runUserMessageId?: string; readonly joinedTurnOfMessageId?: string }>(
+    messages: readonly T[], message: T,
+): T[] {
+    const reply = message.joinedTurnOfMessageId
+        ? messages.findIndex(entry => entry.role === 'agent' && entry.runUserMessageId === message.joinedTurnOfMessageId)
+        : -1;
+    return reply < 0 ? [...messages, message] : [...messages.slice(0, reply), message, ...messages.slice(reply)];
+}
+
 /** Merge one live SSE message into the in-memory conversation snapshot. */
 export function applyConversationMessageDelta(
     conv: QaapAgentConversationDTO,
@@ -257,7 +267,7 @@ export function applyConversationMessageDelta(
         ) {
             messages = conv.messages.slice(0, -1).concat(message);
         } else {
-            messages = conv.messages.concat(message);
+            messages = withNewConversationMessage(conv.messages, message);
         }
     }
     let pendingUserMessages = conv.pendingUserMessages;

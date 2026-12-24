@@ -50,6 +50,10 @@ export class FakeStore {
     listAllGroupedByCwd(): { conversations: ReturnType<typeof toConversationSummary>[] }[] {
         return [{ conversations: [...this.conversations.values()].map(conv => toConversationSummary(conv)) }];
     }
+    acceptPendingInLiveTurn(id: string, messageIds: readonly string[]): void {
+        const conv = this.conversations.get(id)!;
+        this.conversations.set(id, { ...conv, pendingUserMessages: conv.pendingUserMessages?.filter(message => !messageIds.includes(message.id)) });
+    }
     /** Nobody is asked for permission here. */
     pendingApprovalSince(): number | undefined {
         return undefined;

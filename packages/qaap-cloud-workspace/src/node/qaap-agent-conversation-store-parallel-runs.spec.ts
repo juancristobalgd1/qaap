@@ -321,6 +321,23 @@ describe('QaapAgentConversationStore delivery mode: queue (default)', function (
             .to.include('queued message');
     });
 
+    it('moves what the agent read while it waited into its running turn, and does not send it again', async () => {
+        const { store, runner } = createStore();
+        const first = store.postUserMessage('c1', 'first').messages.find(message => message.role === 'user')!;
+        store.postUserMessage('c1', 'changed my mind');
+        store.postUserMessage('c1', 'and one more');
+        const [read, unread] = store.get('c1')!.pendingUserMessages!;
+        store.acceptPendingInLiveTurn('c1', [read.id]);
+        expect(store.get('c1')!.pendingUserMessages!.map(message => message.id)).to.deep.equal([unread.id]);
+        expect(store.get('c1')!.messages.filter(message => message.role === 'user').map(message => [message.content, message.taskId]))
+            .to.deep.equal([['first', 'task-1'], ['changed my mind', 'task-1']]);
+        expect(store.get('c1')!.messages.find(message => message.content === 'changed my mind')!.joinedTurnOfMessageId).to.equal(first.id);
+        store.acceptPendingInLiveTurn('c1', [unread.id]);
+        await store.settleRun('c1', first.id, 'task-1');
+        await waitForPendingDrain();
+        expect(runner.createdIds).to.deep.equal(['task-1']);
+    });
+
     it('keeps a peer write that lands while the async turn git (stats/checkpoint) is running', async () => {
         const { store } = createStore();
         const conv1 = store.postUserMessage('c1', 'first');

@@ -19,6 +19,7 @@ import type {
     QaapAgentMessage,
     QaapConversationDelegation,
     QaapCreateAgentConversationRequest,
+    QaapPendingUserMessage,
 } from '../common/qaap-agent-conversation';
 import { canEnforceReadOnlyWorkspace } from '../common/qaap-agent-readonly-workspace';
 import type { QaapCreateAgentTaskQaiqModel } from '../common/qaap-agent-task';
@@ -353,7 +354,7 @@ export class QaapAgentDelegationService {
         const watched = this.watchedIds(ctx, parent, request.childIds);
         const mode = request.mode ?? 'any';
         const timeoutMs = resolveQaapDelegationWaitSec(request.timeoutSec, this.harnessCapSec()) * 1000;
-        const satisfied = (): boolean => this.isSatisfied(watched, mode);
+        const satisfied = (): boolean => this.isSatisfied(watched, mode) || this.pendingUserMessagesOf(parent.id).length > 0;
         this.waitingParents.set(parent.id, (this.waitingParents.get(parent.id) ?? 0) + 1);
         try {
             if (!satisfied()) {
@@ -374,9 +375,17 @@ export class QaapAgentDelegationService {
                     pending.push(this.statusOf(conv));
                 }
             }
+            const written = this.pendingUserMessagesOf(parent.id);
+            const userMessages = written.filter(message => this.fitsInLiveTurn(parent, message)).map(({ id, content }) => ({ id, content }));
+            if (deliverOnReturn && !signal?.aborted) {
+                this.markUserMessagesRead(ctx, userMessages.map(message => message.id));
+            }
             const background = this.backgroundJobsOf(parent.id);
-            const note = [this.silentChildrenNote(pending), background.note].filter(Boolean).join(' ');
-            return { finished, pending, timedOut: !satisfied(), totals: this.totals(ctx, parent), ...background, ...(note ? { note } : {}) };
+            const note = [this.userMessagesNote(userMessages.length, written.length), this.silentChildrenNote(pending), background.note].filter(Boolean).join(' ');
+            return {
+                finished, pending, timedOut: !satisfied(), totals: this.totals(ctx, parent),
+                ...(userMessages.length ? { userMessages } : {}), ...background, ...(note ? { note } : {}),
+            };
         } finally {
             const left = (this.waitingParents.get(parent.id) ?? 1) - 1;
             if (left > 0) {
@@ -386,6 +395,37 @@ export class QaapAgentDelegationService {
                 // A child that ended right as the wait gave up must still reach the parent.
                 this.scheduleWake(parent.id);
             }
+        }
+    }
+
+    /** What the user queued for the agent that leads. Reports that Qaap itself queues can wait until its turn ends. */
+    protected pendingUserMessagesOf(parentId: string): readonly QaapPendingUserMessage[] {
+        const parent = this.store.get(parentId);
+        return parent?.pendingUserMessagesPaused ? [] : (parent?.pendingUserMessages ?? []).filter(message => !message.content.startsWith('[qaaq]'));
+    }
+
+    /** Files, plugins, another agent or another model need a turn of their own. */
+    protected fitsInLiveTurn(parent: QaapAgentConversation, message: QaapPendingUserMessage): boolean {
+        return !message.pluginIds?.length && !message.attachments?.length
+            && (!message.turnAgentId || message.turnAgentId === parent.agentId)
+            && (!message.turnAgentModel || !parent.agentModel || message.turnAgentModel.modelId === parent.agentModel.modelId);
+    }
+
+    protected userMessagesNote(inTurn: number, total: number): string | undefined {
+        if (total === 0) {
+            return undefined;
+        }
+        return inTurn === total
+            ? 'The user wrote `userMessages` while you waited: it is their newest instruction and goes before the earlier ones. Your subagents have not read it. '
+                + 'If it changes their work, stop them with qaaq_task_cancel and give them the new one with qaaq_task_send; otherwise go on waiting.'
+            : 'The user sent a new message that you can only read in a new turn. End this one now, with a short account of where you are: your subagents keep running and their reports reach you.';
+    }
+
+    /** The agent that leads has read these messages of the user: they join its running turn and leave the queue. */
+    markUserMessagesRead(ctx: QaapDelegationCallerContext, messageIds: readonly string[]): void {
+        const parent = this.store.get(ctx.parentConversationId);
+        if (parent && messageIds.length && this.sameOwner(parent.ownerLogin, ctx.ownerLogin)) {
+            this.store.acceptPendingInLiveTurn(parent.id, messageIds);
         }
     }
 
@@ -1465,6 +1505,10 @@ export class QaapAgentDelegationService {
                 void this.retireParent(event.conversationId);
             }
             this.forget(event.conversationId);
+            return;
+        }
+        if (event.type === 'pending-queued' && this.waitingParents.has(event.conversationId)) {
+            this.notifyWaiters();
             return;
         }
         if (event.type !== 'created' && event.type !== 'updated') {
