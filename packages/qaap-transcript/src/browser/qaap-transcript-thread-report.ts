@@ -4,12 +4,17 @@
 // *****************************************************************************
 
 import { nls } from '@theia/core/lib/common/nls';
+import { parseQaapAgentHelperReport } from '@theia/qaap-shared-core/lib/common/qaap-agent-helper-report';
 import { parseQaapAgentThreadReport, type QaapAgentThreadState } from '@theia/qaap-shared-core/lib/common/qaap-agent-threads-protocol';
 import { QAAP_NAVIGATE_TO_CONVERSATION_EVENT } from '@theia/qaap-shared-core/lib/browser/qaap-turn-settle-notifier';
 
 const STATE_ICON: Readonly<Record<QaapAgentThreadState, string>> = {
     'finished': 'codicon-pass', 'needs-you': 'codicon-question', 'failed': 'codicon-error', 'stopped': 'codicon-circle-slash',
     'working': 'codicon-sync', 'idle': 'codicon-circle-large-outline',
+};
+
+const HELPER_STATE: Readonly<Record<string, QaapAgentThreadState>> = {
+    'completed': 'finished', 'blocked': 'needs-you', 'failed': 'failed', 'cancelled': 'stopped',
 };
 
 function stateLabel(state: QaapAgentThreadState): string {
@@ -24,11 +29,16 @@ function stateLabel(state: QaapAgentThreadState): string {
 }
 
 /**
- * The message that tells a chat its threads ended is written by Qaaq for the agent, not by the user: it is drawn as one line
- * per thread that opens it, not as a bubble of the user. `undefined` for any other message.
+ * The message that tells a chat its threads or its helpers ended is written by Qaaq for the agent, not by the user: it is
+ * drawn as one line per conversation that opens it, not as a bubble of the user. `undefined` for any other message.
  */
 export function createTranscriptThreadReport(content: string): HTMLElement | undefined {
-    const threads = parseQaapAgentThreadReport(content);
+    const threads = parseQaapAgentThreadReport(content)?.map(({ threadId, title, state, project }) => ({
+        id: threadId, title, state, from: project, hint: nls.localize('qaap/threads/open', 'Open the thread'),
+    })) ?? parseQaapAgentHelperReport(content)?.map(({ helperId, title, state }) => ({
+        id: helperId, title, state: HELPER_STATE[state] ?? 'working',
+        from: nls.localize('qaap/threads/helper', 'Helper'), hint: nls.localize('qaap/threads/openHelper', 'Open what the helper did'),
+    }));
     if (!threads) {
         return undefined;
     }
@@ -38,7 +48,7 @@ export function createTranscriptThreadReport(content: string): HTMLElement | und
         const row = document.createElement('button');
         row.type = 'button';
         row.className = `qaap-transcript-thread-report-row theia-mod-${thread.state}`;
-        row.title = nls.localize('qaap/threads/open', 'Open the thread');
+        row.title = thread.hint;
         const icon = document.createElement('span');
         icon.className = `codicon ${STATE_ICON[thread.state]}`;
         icon.setAttribute('aria-hidden', 'true');
@@ -47,9 +57,9 @@ export function createTranscriptThreadReport(content: string): HTMLElement | und
         title.textContent = thread.title;
         const detail = document.createElement('span');
         detail.className = 'qaap-transcript-thread-report-detail';
-        detail.textContent = `${thread.project} · ${stateLabel(thread.state)}`;
+        detail.textContent = `${thread.from} · ${stateLabel(thread.state)}`;
         row.append(icon, title, detail);
-        row.addEventListener('click', () => window.dispatchEvent(new CustomEvent(QAAP_NAVIGATE_TO_CONVERSATION_EVENT, { detail: { conversationId: thread.threadId } })));
+        row.addEventListener('click', () => window.dispatchEvent(new CustomEvent(QAAP_NAVIGATE_TO_CONVERSATION_EVENT, { detail: { conversationId: thread.id } })));
         list.append(row);
     }
     return list;
