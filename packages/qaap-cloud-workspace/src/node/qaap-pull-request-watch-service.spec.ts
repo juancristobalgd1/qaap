@@ -951,6 +951,22 @@ describe('QaapPullRequestWatchService autofix', () => {
             expect(watchOf(forever.h).autofix?.state).to.equal('needs-you');
         });
 
+        it('keeps the tenant awake until what the agent settled is pushed, within two hours', async () => {
+            const c = await conflicting();
+            c.h.checks = [{ name: 'test', status: 'completed', conclusion: 'success' }];
+            // Long after the last push.
+            c.h.clock += 24 * 60 * 60_000;
+            await poll(c);
+            finishTurn(c.h);
+            c.finished = new Error('fetch failed');
+            await poll(c);
+            expect(c.h.service.hasUnattendedAutofixWork(c.h.clock)).to.equal(true);
+            expect(c.h.service.hasUnattendedAutofixWork(c.h.clock + 2 * 60 * 60_000)).to.equal(false);
+            c.finished = { kind: 'pushed', kept: [] };
+            await poll(c);
+            expect(c.h.service.hasUnattendedAutofixWork(c.h.clock)).to.equal(false);
+        });
+
         it('pushes nothing of a turn that failed or was stopped', async () => {
             for (const how of ['failed', 'cancelled', 'cancelled, with another turn since']) {
                 const c = await conflicting();
