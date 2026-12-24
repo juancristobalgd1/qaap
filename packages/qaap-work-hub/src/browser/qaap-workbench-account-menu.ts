@@ -116,7 +116,7 @@ export interface QaapAccountMenuEntriesOptions {
      * Settings row: the IDE preferences command would open behind the hub.
      */
     readonly openSettings?: () => void | Promise<void>;
-    /** Open the in-app feedback dialog. Shown only when signed in, on the Work Hub and the IDE menu. */
+    /** Open the in-app feedback dialog, on the Work Hub and the IDE menu. */
     readonly openFeedback?: () => void | Promise<void>;
     /** The signed-in account for the first row (see `resolveQaapAccountMenuProfile`). Omitted when signed out. */
     readonly profile?: QaapAccountMenuProfileOptions;
@@ -222,20 +222,6 @@ export function buildQaapAccountMenuEntries(
         }]
         : [];
     const profile: QaapAccountMenuEntry[] = options?.profile ? [{ kind: 'profile', profile: options.profile }] : [];
-    if (!signedIn) {
-        return [
-            {
-                kind: 'action',
-                label: nls.localize('qaap/accountMenu/signInGithub', 'Sign in with GitHub'),
-                iconClass: 'codicon-github',
-                commandId: QAAP_AUTH_SIGN_IN_GITHUB_COMMAND,
-            },
-            { kind: 'separator' },
-            ...(billing ? [billing] : []),
-            ...settings,
-            ...(appearance ? [appearance] : []),
-        ];
-    }
     return [
         ...profile,
         {
@@ -253,11 +239,16 @@ export function buildQaapAccountMenuEntries(
         ...(appearance ? [appearance] : []),
         ...ideWorkbenchLinks,
         { kind: 'separator' },
-        {
+        signedIn ? {
             kind: 'action',
             label: nls.localize('qaap/accountMenu/signOut', 'Sign Out'),
             iconClass: 'codicon-sign-out',
             commandId: QAAP_AUTH_SIGN_OUT_COMMAND,
+        } : {
+            kind: 'action',
+            label: nls.localize('qaap/accountMenu/signInGithub', 'Sign in with GitHub'),
+            iconClass: 'codicon-github',
+            commandId: QAAP_AUTH_SIGN_IN_GITHUB_COMMAND,
         },
     ];
 }

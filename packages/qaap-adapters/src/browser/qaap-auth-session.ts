@@ -101,6 +101,15 @@ export function readQaapAuthUser(): QaapAuthUser | undefined {
     return provider ? placeholderQaapAuthUser(provider) : undefined;
 }
 
+/**
+ * The account the user signed in with. Local mode (the desktop app) stores a stand-in session so that the app opens
+ * without signing in: its `gitlab` user is nobody's account, and there is nothing to sign out of.
+ */
+export function readQaapAccountUser(): QaapAuthUser | undefined {
+    const user = readQaapAuthUser();
+    return user?.provider === 'gitlab' ? undefined : user;
+}
+
 /** Placeholder profile until real OAuth returns GitHub/GitLab user metadata. */
 export function placeholderQaapAuthUser(provider: QaapAuthProvider): QaapAuthUser {
     if (provider === 'gitlab') {

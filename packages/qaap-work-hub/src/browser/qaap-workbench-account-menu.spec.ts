@@ -182,6 +182,11 @@ describe('buildQaapAccountMenuEntries', () => {
             entries = buildQaapAccountMenuEntries(false);
         });
 
+        it('offers to sign in where a signed-in menu offers to sign out, and the rest alike', () => {
+            const labels = (list: typeof entries): (string | undefined)[] => list.filter(entry => entry.kind === 'action').map(entry => entry.label);
+            expect(labels(entries)).to.deep.equal(labels(buildQaapAccountMenuEntries(true)).map(label => label === 'Sign Out' ? 'Sign in with GitHub' : label));
+        });
+
         it('does not include Work Hub overview', () => {
             const found = entries.some(e => e.commandId === QAAP_WORK_HUB_OVERVIEW_COMMAND);
             expect(found).to.equal(false);
@@ -229,10 +234,14 @@ describe('account menu theme row entries', () => {
         const { options } = fakeAppearance('light');
         const signedOut = buildQaapAccountMenuEntries(false, { appearance: options });
         expect(layout(signedOut)).to.deep.equal([
-            'Sign in with GitHub',
+            'Command Palette…',
             'separator',
             'Settings',
             'appearance',
+            'Extensions',
+            'Keyboard Shortcuts',
+            'separator',
+            'Sign in with GitHub',
         ]);
     });
 
@@ -413,15 +422,16 @@ describe('account menu profile row and Feedback entry', () => {
         },
     };
 
-    it('puts the profile first when signed in and passes no profile when signed out', () => {
-        const signedIn = buildQaapAccountMenuEntries(true, { profile });
-        expect(signedIn[0].kind).to.equal('profile');
-        expect(signedIn[0].profile).to.equal(profile);
-        const signedOut = buildQaapAccountMenuEntries(false, { profile });
-        expect(signedOut.some(entry => entry.kind === 'profile')).to.equal(false);
+    it('puts the profile first, also that of the GitHub CLI while signed out of Qaap', () => {
+        for (const signedIn of [true, false]) {
+            const entries = buildQaapAccountMenuEntries(signedIn, { profile });
+            expect(entries[0].kind).to.equal('profile');
+            expect(entries[0].profile).to.equal(profile);
+        }
+        expect(buildQaapAccountMenuEntries(false).some(entry => entry.kind === 'profile')).to.equal(false);
     });
 
-    it('offers Feedback on the Work Hub and the IDE menu when signed in, and never when signed out', () => {
+    it('offers Feedback on the Work Hub and the IDE menu of a host that has it, signed in or in local mode', () => {
         const openFeedback = (): void => undefined;
         const hub = buildQaapAccountMenuEntries(true, { workHub: true, openFeedback });
         const ide = buildQaapAccountMenuEntries(true, { openFeedback });
@@ -429,7 +439,7 @@ describe('account menu profile row and Feedback entry', () => {
             entries.find(entry => entry.kind === 'action' && entry.label === 'Feedback');
         expect(feedback(hub)).to.not.equal(undefined);
         expect(feedback(ide)).to.not.equal(undefined);
-        expect(feedback(buildQaapAccountMenuEntries(false, { openFeedback }))).to.equal(undefined);
+        expect(feedback(buildQaapAccountMenuEntries(false, { openFeedback }))).to.not.equal(undefined);
         expect(feedback(buildQaapAccountMenuEntries(true))).to.equal(undefined);
     });
 

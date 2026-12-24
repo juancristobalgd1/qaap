@@ -6,8 +6,7 @@
 import { nls } from '@theia/core/lib/common/nls';
 import {
     qaapAuthUserInitials,
-    readQaapAuthUser,
-    readQaapSignedIn,
+    readQaapAccountUser,
     type QaapAuthUser,
 } from '@theia/qaap-adapters/lib/browser/qaap-auth-session';
 import { readQaapDesktopGithubCredential } from '@theia/qaap-adapters/lib/browser/qaap-github-auth-client';
@@ -18,7 +17,7 @@ import type { QaapAccountMenuProfileOptions } from './qaap-workbench-account-men
  * behind `gh` / `GH_TOKEN`, so the avatar is the user's own there too.
  */
 function resolveDisplayedAccountUser(): QaapAuthUser | undefined {
-    const user = readQaapAuthUser();
+    const user = readQaapAccountUser();
     if (user) {
         return user;
     }
@@ -54,22 +53,8 @@ export function renderQaapAccountAvatarVisual(
     options: QaapAccountAvatarVisualOptions = {}
 ): void {
     const { titleTarget } = options;
-    const signedInTitle = nls.localize('qaap/accountMenu/title', 'Account');
-    const signInTitle = nls.localize('qaap/accountMenu/signInGithub', 'Sign in with GitHub');
 
     avatarContainer.replaceChildren();
-    const desktopUser = readQaapAuthUser() ? undefined : resolveDisplayedAccountUser();
-    const signedIn = readQaapSignedIn() || !!desktopUser;
-    if (!signedIn) {
-        const icon = document.createElement('span');
-        icon.className = 'codicon codicon-account theia-workbench-account-fallback-icon';
-        icon.setAttribute('aria-hidden', 'true');
-        avatarContainer.appendChild(icon);
-        if (titleTarget) {
-            titleTarget.title = signInTitle;
-        }
-        return;
-    }
     const user = resolveDisplayedAccountUser();
     if (!user) {
         const icon = document.createElement('span');
@@ -77,7 +62,7 @@ export function renderQaapAccountAvatarVisual(
         icon.setAttribute('aria-hidden', 'true');
         avatarContainer.appendChild(icon);
         if (titleTarget) {
-            titleTarget.title = signedInTitle;
+            titleTarget.title = nls.localize('qaap/accountMenu/signInGithub', 'Sign in with GitHub');
         }
         return;
     }
