@@ -40,6 +40,16 @@ interface OpencodeStreamEvent {
     readonly error?: { readonly name?: string; readonly data?: { readonly message?: string }; readonly message?: string };
 }
 
+/**
+ * When a session fills up, OpenCode has the model write a summary for itself and prints it like any answer. It has the headings of
+ * OpenCode's own template; the user, and the agent that waits for this one, would read it as what was answered.
+ */
+export function isOpencodeCompactionSummary(text: string): boolean {
+    return /^\s*## (?:Objective|Goal)\s*$/m.test(text.split('\n', 3).join('\n'))
+        && /^## (?:Work State|Next Move|Next Steps|Accomplished)\s*$/mi.test(text)
+        && /^## Relevant Files\b/mi.test(text);
+}
+
 /** Matches OpenCode default (non-json) CLI tool lines, e.g. `→ Read path` or `$ npm test`. */
 const OPENCODE_FORMATTED_TOOL_LINE = /^(?:→|✱|⎔|⚙|⌁|\$)\s+/u;
 
@@ -131,7 +141,7 @@ export class QaapOpencodeStreamAccumulator {
         }
         switch (envelope.type) {
             case 'text':
-                if (envelope.part?.text?.trim()) {
+                if (envelope.part?.text?.trim() && !isOpencodeCompactionSummary(envelope.part.text)) {
                     this.appendText(envelope.part.text, envelope.part.id);
                 }
                 break;

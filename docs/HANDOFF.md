@@ -76,6 +76,8 @@
 
 **La salida de un ayudante, en su fila (24 dic, `feat/work-output-in-place`):** pulsar la fila de un ayudante o hilo (tarjeta «Team», lista de la píldora y avisos del chat) la abre ahí mismo con sus pasos en vivo o su respuesta (`qaap-transcript-work-output.ts`); el botón de la derecha abre la conversación en otra pestaña. Las tareas de `qaap-task`, sin conversación, se abren como antes. Probado con un equipo real de Codex, en escritorio y con ancho de móvil.
 
+**Prueba real del equipo en producción (24 dic, `fix/team-from-real-use`):** en qaaq.dev, sobre este repo, GPT-6.3-Astra dirigió a GPT-6.2-Sol y Big Pickle: diez hallazgos revisados en 11 min 45 s. Salieron dos fallos del propio equipo. Un nombre `@` escrito antes de que su harness contestara cerraba el menú y Enter enviaba el mensaje a medias: ahora espera («Loading models…») y un nombre escrito a mano vale como elegido. El resumen que OpenCode escribe para sí al llenarse la sesión salía como respuesta: ya no.
+
 **Sin causa conocida:** una tarjeta «551 Files Changed» con ficheros internos de git en una conversación en la nube; ya no queda ninguna copia de git en esos worktrees. Si vuelve a salir, mirar los nombres antes de limpiar.
 
 **Pendiente:** móvil Android real, cerrar la tapa del Mac, dos PC a la vez. El `/changes` de 13 s visto una vez en producción no se ha reproducido.

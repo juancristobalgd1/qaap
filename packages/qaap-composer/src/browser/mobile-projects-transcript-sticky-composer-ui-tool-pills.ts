@@ -386,6 +386,7 @@ export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobilePro
             submitComposerFollowUp(draft, sent, 'interrupt');
         },
         getMentionOptions: () => ctx.host.stickyComposerContextUi.resolveComposerMentionOptions(ctx.host.transcriptComposerBackendAgents, false),
+        isMentionLoading: () => ctx.host.stickyComposerContextUi.isMentionLoading(),
         getMentionAgentIds: () => ctx.host.transcriptComposerBackendAgents.map(agent => agent.id),
         getVariableOptions: () => ctx.host.stickyComposerContextUi.resolveComposerPullRequestOptions(ctx.host.transcriptComposerProject),
         getPullRequestState: pullRequestNumber =>
