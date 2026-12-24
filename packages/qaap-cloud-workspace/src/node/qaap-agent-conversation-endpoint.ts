@@ -519,6 +519,12 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             }
             this.handleStopPullRequestWatch(req, res);
         });
+        app.post(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/pull-request-watch/merge-when-ready`, (req, res) => {
+            if (!this.getConversationIfOwned(req, res, req.params.id)) {
+                return;
+            }
+            this.handleMergeWhenReady(req, res);
+        });
         app.post(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/pull-request-watch/autofix/retry`, QaapAsyncRoute.wrap('qaap-agent-conversation', async (req, res) => {
             if (!this.getConversationIfOwned(req, res, req.params.id)) {
                 return;
@@ -1872,6 +1878,24 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
         } catch (error) {
             const status = error instanceof QaapPullRequestWatchError ? error.status : 400;
             res.status(status).json({ error: error instanceof Error ? error.message : String(error) });
+        }
+    }
+
+    /** "Merge when ready" of the task's pull request, on or off. */
+    protected handleMergeWhenReady(req: Request, res: Response): void {
+        if (!this.pullRequestWatches) {
+            res.status(503).json({ error: 'Pull request watching is not available on this server.' });
+            return;
+        }
+        const enabled = (req.body as { enabled?: unknown } | undefined)?.enabled;
+        if (typeof enabled !== 'boolean') {
+            res.status(400).json({ error: 'Expected enabled: true or false.' });
+            return;
+        }
+        try {
+            res.json(this.pullRequestWatches.setMergeWhenReady(req.params.id, enabled));
+        } catch (error) {
+            res.status(error instanceof QaapPullRequestWatchError ? error.status : 400).json({ error: error instanceof Error ? error.message : String(error) });
         }
     }
 

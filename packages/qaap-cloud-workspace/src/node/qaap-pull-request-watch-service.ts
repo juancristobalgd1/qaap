@@ -27,6 +27,7 @@ import {
 } from '@theia/qaap-shared-core/lib/common/qaap-pull-request-watch';
 import {
     createGithubIssueComment,
+    mergeGithubPullRequest,
     fetchGithubActionsJobLogTail,
     fetchGithubCheckRunAnnotations,
     fetchGithubCollaboratorPermission,
@@ -119,6 +120,7 @@ export interface QaapPullRequestWatchGithub {
     getAnnotations(token: string, owner: string, repo: string, checkRunId: number): Promise<readonly QaapGithubCheckRunAnnotation[]>;
     getJobLogTail(token: string, owner: string, repo: string, jobId: number): Promise<QaapGithubJobLogTail>;
     createComment(token: string, owner: string, repo: string, issueNumber: number, body: string): Promise<void>;
+    merge(token: string, owner: string, repo: string, pullNumber: number, sha: string): Promise<{ readonly merged: boolean; readonly message: string }>;
 }
 
 const DEFAULT_GITHUB: QaapPullRequestWatchGithub = {
@@ -132,6 +134,7 @@ const DEFAULT_GITHUB: QaapPullRequestWatchGithub = {
     createComment: async (token, owner, repo, issueNumber, body) => {
         await createGithubIssueComment(token, owner, repo, issueNumber, body);
     },
+    merge: (token, owner, repo, number, sha) => mergeGithubPullRequest(token, { owner, repo, number, sha }),
 };
 
 /** Resolves `QAAP_PR_WATCH_INTERVAL_MS`, floored at {@link QAAP_PR_WATCH_MIN_INTERVAL_MS}. */
@@ -490,6 +493,32 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
         return updated;
     }
 
+    /**
+     * "Merge when ready" of the task's pull request. It belongs to that one pull request: the next one starts with it off,
+     * since in many projects a merge is a release.
+     */
+    setMergeWhenReady(conversationId: string, enabled: boolean): QaapAgentConversation {
+        const watch = this.store.get(conversationId)?.pullRequestWatch;
+        if (!watch || watch.state !== 'watching' || watch.mode !== 'autofix') {
+            throw new QaapPullRequestWatchError(409, nls.localize('qaap/prMerge/notWatched', 'Qaap can only merge the pull request it opened for this task, while it watches it.'));
+        }
+        const number = String(watch.number);
+        const updated = this.store.recordPullRequestWatch(conversationId, { ...watch, mergeWhenReady: enabled || undefined }, {
+            traceNote: enabled
+                ? nls.localize('qaap/prMerge/noticeOn', 'Qaap will merge pull request #{0} once every check passes.', number)
+                : nls.localize('qaap/prMerge/noticeOff', 'Qaap will not merge pull request #{0}: that is up to you.', number),
+            traceNotice: true,
+            persistNow: true,
+        });
+        if (!updated) {
+            throw new QaapPullRequestWatchError(404, 'Conversation not found.');
+        }
+        if (enabled && this.sweepTimer) {
+            void this.pollConversation(conversationId, this.now(), true);
+        }
+        return updated;
+    }
+
     /** "Retry autofix": the loop starts over (attempts at zero) and the current red CI is reported again. */
     async retryAutofix(conversationId: string): Promise<QaapAgentConversation> {
         const conv = this.store.get(conversationId);
@@ -572,6 +601,8 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
         return checks === 'pending'
             || ((checks === undefined || checks === 'none') && now - (autofix.headSeenAt ?? watch.startedAt) < QAAP_PR_AUTOFIX_CHECKS_GRACE_MS)
             || (watch.pendingEvents?.length ?? 0) > 0
+            // One more green poll and it is merged.
+            || (!!watch.mergeWhenReady && checks === 'passed' && (autofix.passedStreak ?? 0) < 2)
             || autofix.humanEventAt !== undefined;
     }
 
@@ -749,6 +780,7 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
                 }
             } else if (currentWatch.mode === 'autofix') {
                 await this.handleAutofixPoll(fresh, baseNext, trusted.events, trusted.ignored, pull, token, now);
+                await this.mergeIfReady(conversationId, pull, reviews, token, now);
             } else {
                 this.handleWatchPoll(fresh, baseNext, trusted.events, trusted.ignored, now);
             }
@@ -889,7 +921,9 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
             }
             if (passedStreak >= 2 && headSha && autofix.readyNotifiedFor !== headSha && !pull.draft && !autofix.conflict && autofix.state === 'active') {
                 autofix = { ...autofix, readyNotifiedFor: headSha };
-                this.notifyOwner(conv, current, nls.localize('qaap/prAutofix/pushReady', 'Checks passed: ready to merge.'));
+                if (!current.mergeWhenReady) {
+                    this.notifyOwner(conv, current, nls.localize('qaap/prAutofix/pushReady', 'Checks passed: ready to merge.'));
+                }
             }
         } else if (checks === 'failed' || checks === 'pending') {
             autofix = { ...autofix, passedStreak: 0 };
@@ -956,6 +990,78 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
         }
         this.recordWatch(conversationId, current, outcome.watch, { ...this.notesOption(outcome.notes), ...(outcome.persistNow ? { persistNow: true } : {}) });
         await this.notifyStopIfNeeded(conversationId, outcome.watch, failedCheckNames, token);
+    }
+
+    /**
+     * Merges the task's pull request when the user asked for it and nothing is left: every check green on two polls of the
+     * commit Qaap pushed, GitHub itself says it can be merged, nobody with write access asks for changes, and the agent has
+     * nothing to do on it. The merge names that commit, so one pushed meanwhile is never merged unseen.
+     */
+    protected async mergeIfReady(
+        conversationId: string, pull: QaapGithubPullRequestRecord, reviews: readonly QaapPullRequestWatchReview[], token: string, now: number,
+    ): Promise<void> {
+        const ready = (): { conv: QaapAgentConversation; watch: QaapPullRequestWatch; headSha: string } | undefined => {
+            const conv = this.store.get(conversationId);
+            const watch = conv?.pullRequestWatch;
+            const autofix = watch?.autofix;
+            const headSha = pull.headSha;
+            return conv && watch?.state === 'watching' && watch.mode === 'autofix' && watch.mergeWhenReady && autofix?.state === 'active' && headSha
+                && watch.lastSeen.checks === 'passed' && (autofix.passedStreak ?? 0) >= 2 && !autofix.conflict && autofix.humanEventAt === undefined
+                && !watch.pendingEvents?.length && watch.lastSeen.headSha === headSha && conv.taskPullRequest?.headSha === headSha
+                && !pull.draft && pull.mergeable === true && (pull.mergeableState === 'clean' || pull.mergeableState === 'has_hooks')
+                && this.isAutofixEligible(conv, watch, pull) && this.isQuiescent(conv) && this.isSettled(conv)
+                ? { conv, watch, headSha } : undefined;
+        };
+        const first = ready();
+        if (!first || await this.hasChangesRequested(token, first.watch, reviews, now)) {
+            return;
+        }
+        // The user may have turned it off, or written to the agent, while the reviewers were looked up.
+        const last = ready();
+        if (!last) {
+            return;
+        }
+        const { owner, repo, number } = last.watch;
+        const label = String(number);
+        let failure: string | undefined;
+        try {
+            const result = await this.github.merge(token, owner, repo, number, last.headSha);
+            failure = result.merged ? undefined : result.message;
+        } catch (error) {
+            failure = error instanceof Error ? error.message : String(error);
+        }
+        if (failure && /head branch was modified/i.test(failure)) {
+            // Someone pushed in between: the next polls judge the new commit.
+            return;
+        }
+        const watch = this.store.get(conversationId)?.pullRequestWatch;
+        if (!watch || watch.number !== number || watch.state !== 'watching') {
+            return;
+        }
+        const note = failure
+            ? nls.localize('qaap/prMerge/noticeFailed', 'Qaap could not merge pull request #{0}: {1} Merging it is up to you.', label, failure)
+            : nls.localize('qaap/prMerge/noticeMerged', 'Every check passed: Qaap merged pull request #{0}.', label);
+        this.store.recordPullRequestWatch(conversationId, { ...watch, mergeWhenReady: undefined }, { traceNote: note, traceNotice: true, persistNow: true });
+        this.notifyOwner(last.conv, watch, note);
+        // Seen as merged (and its worktree cleaned) on the next sweep, not in five minutes.
+        this.lastPolledAt.set(conversationId, 0);
+    }
+
+    /** Whether the last word of someone with write access is "changes requested". */
+    protected async hasChangesRequested(token: string, watch: QaapPullRequestWatch, reviews: readonly QaapPullRequestWatchReview[], now: number): Promise<boolean> {
+        const latest = new Map<string, QaapPullRequestWatchReview>();
+        for (const review of [...reviews].sort((left, right) => left.id - right.id)) {
+            if (/^(approved|changes_requested|dismissed)$/i.test(review.state)) {
+                latest.set(review.author.toLowerCase(), review);
+            }
+        }
+        for (const review of latest.values()) {
+            if (/^changes_requested$/i.test(review.state)
+                && (['OWNER', 'MEMBER', 'COLLABORATOR'].includes(review.authorAssociation ?? '') || await this.writeAccess(token, watch, review, now))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

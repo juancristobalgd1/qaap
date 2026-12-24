@@ -35,6 +35,7 @@ describe('QaapComposerPullRequestPill', () => {
         pill = new QaapComposerPullRequestPill({
             composers: () => [host, undefined], current: () => current,
             open: own => done.push(`open ${own.number}`), stop: id => done.push(`stop ${id}`), retry: id => done.push(`retry ${id}`), signIn: () => done.push('sign in'),
+            setMergeWhenReady: (id, enabled) => done.push(`merge ${id} ${enabled}`),
         });
     });
 
@@ -86,6 +87,18 @@ describe('QaapComposerPullRequestPill', () => {
         pill.render();
         button()!.click();
         expect(labels()).to.deep.equal(['View pull request']);
+    });
+
+    it('switches "Merge when ready" where Qaap may merge', () => {
+        for (const enabled of [false, true]) {
+            current = { chatId: 'c', status: status({ stage: 'checking', mergeWhenReady: enabled }) };
+            pill.render();
+            button()!.click();
+            expect(labels()).to.deep.equal(['View pull request', 'Merge when ready', 'Stop watching']);
+            expect(items()[1].getAttribute('aria-checked')).to.equal(String(enabled));
+            items()[1].click();
+        }
+        expect(done).to.deep.equal(['merge c true', 'merge c false']);
     });
 
     it('closes the menu of an offer once it is a pull request, and that of another chat', () => {

@@ -112,6 +112,8 @@ export interface QaapPullRequestWatch {
     /** Omitted means `watch`. */
     readonly mode?: QaapPullRequestWatchMode;
     readonly autofix?: QaapPullRequestAutofixState;
+    /** The user asked Qaap to merge this pull request by itself once everything passes (task pull requests only, off by default). */
+    readonly mergeWhenReady?: boolean;
     readonly lastSeen: QaapPullRequestWatchLastSeen;
     /**
      * Events detected while the agent was busy (or out of wake budget), delivered on the next quiet sweep.
@@ -145,6 +147,7 @@ export interface QaapPullRequestWatchSummary {
     /** The last poll saw a merge conflict with the base branch. */
     readonly conflict?: boolean;
     readonly autofix?: QaapPullRequestAutofixSummary;
+    readonly mergeWhenReady?: boolean;
     /** The owner's GitHub token is missing: the watch waits for the next sign-in. */
     readonly pausedForToken?: boolean;
 }
@@ -185,6 +188,7 @@ export function summarizePullRequestWatch(watch: QaapPullRequestWatch | undefine
                 ...(watch.autofix.ignoredUntrusted ? { ignoredUntrusted: watch.autofix.ignoredUntrusted } : {}),
             },
         } : {}),
+        ...(watch.mode === 'autofix' && watch.mergeWhenReady ? { mergeWhenReady: true } : {}),
         ...(watch.pausedForToken ? { pausedForToken: true } : {}),
     };
 }

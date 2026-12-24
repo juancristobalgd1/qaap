@@ -45,6 +45,7 @@ interface TestHarness {
     readonly service: QaapPullRequestWatchService;
     readonly conversations: Map<string, QaapAgentConversation>;
     readonly posted: PostedWake[];
+    readonly merges: string[];
     readonly prComments: { readonly number: number; readonly body: string }[];
     readonly onDidChange: Emitter<QaapAgentConversationEvent>;
     token: string | undefined;
@@ -84,6 +85,7 @@ function createHarness(initial: QaapAgentConversation = makeConversation()): Tes
     const conversations = new Map<string, QaapAgentConversation>([[initial.id, initial]]);
     const posted: PostedWake[] = [];
     const prComments: { number: number; body: string }[] = [];
+    const merges: string[] = [];
     const onDidChange = new Emitter<QaapAgentConversationEvent>();
     const activeTasks = new Set<string>();
     const state: {
@@ -202,6 +204,10 @@ function createHarness(initial: QaapAgentConversation = makeConversation()): Tes
         createComment: async (_token, _owner, _repo, number, body) => {
             prComments.push({ number, body });
         },
+        merge: async (_token, _owner, _repo, number, sha) => {
+            merges.push(`${number}@${sha}`);
+            return { merged: true, message: 'merged' };
+        },
     };
 
     const service = Object.create(QaapPullRequestWatchService.prototype) as QaapPullRequestWatchService;
@@ -223,6 +229,7 @@ function createHarness(initial: QaapAgentConversation = makeConversation()): Tes
         conversations,
         posted,
         prComments,
+        merges,
         onDidChange,
         activeTasks,
         get token(): string | undefined { return state.token; },
@@ -774,6 +781,83 @@ describe('QaapPullRequestWatchService autofix', () => {
         await poll();
         expect(bodies).to.deep.equal(['Checks passed: ready to merge.']);
         expect(toConversationSummary(h.conversations.get('conv-1')!).pullRequestWatch?.checks).to.equal('passed');
+    });
+
+    describe('merge when ready', () => {
+
+        /** Everything green and mergeable; the switch as given. */
+        async function green(enabled = true): Promise<TestHarness> {
+            const h = await armed();
+            if (enabled) {
+                h.service.setMergeWhenReady('conv-1', true);
+            }
+            h.checks = [{ name: 'test', status: 'completed', conclusion: 'success' }];
+            h.pull = { ...h.pull, mergeable: true, mergeableState: 'clean' };
+            return h;
+        }
+
+        async function poll(h: TestHarness, times = 1): Promise<void> {
+            for (let index = 0; index < times; index++) {
+                h.clock += 6 * 60_000;
+                await h.service.sweep(h.clock);
+            }
+        }
+
+        it('is off until the user turns it on, for that pull request only', async () => {
+            const h = await green(false);
+            await poll(h, 4);
+            expect(h.merges).to.deep.equal([]);
+            expect(toConversationSummary(h.conversations.get('conv-1')!).pullRequestWatch?.mergeWhenReady).to.equal(undefined);
+            const manual = createHarness();
+            await manual.service.startWatch('conv-1');
+            expect(() => manual.service.setMergeWhenReady('conv-1', true)).to.throw(/opened for this task/);
+        });
+
+        it('merges the checked commit after two green polls, once', async () => {
+            const h = await green();
+            await poll(h);
+            expect(h.merges).to.deep.equal([]);
+            await poll(h);
+            expect(h.merges).to.deep.equal(['42@sha-1']);
+            expect(watchOf(h).mergeWhenReady).to.equal(undefined);
+            await poll(h, 2);
+            expect(h.merges).to.have.length(1);
+        });
+
+        const refusals: [string, (h: TestHarness) => void][] = [
+            ['a check fails', h => { h.checks = red(); }],
+            ['GitHub waits for a review', h => { h.pull = { ...h.pull, mergeableState: 'blocked' }; }],
+            ['GitHub has not worked out whether it can', h => { h.pull = { ...h.pull, mergeable: undefined, mergeableState: 'unknown' }; }],
+            ['it is a draft', h => { h.pull = { ...h.pull, draft: true }; }],
+            ['its head is not what Qaap pushed', h => { h.pull = { ...h.pull, headSha: 'sha-x' }; }],
+            ['someone else opened it', h => { h.pull = { ...h.pull, authorLogin: 'mallory' }; }],
+            ['a collaborator asks for changes', h => { h.reviews = [{ id: 1, author: 'bob', state: 'APPROVED' }, { id: 2, author: 'bob', state: 'CHANGES_REQUESTED', authorAssociation: 'COLLABORATOR' }]; }],
+            ['the agent works', h => { h.activeTasks.add('conv-1'); }],
+            ['work waits to be pushed', h => { h.settled = false; }],
+            ['the user turned it off again', h => { h.service.setMergeWhenReady('conv-1', false); }],
+        ];
+        for (const [reason, change] of refusals) {
+            it(`does not merge while ${reason}`, async () => {
+                const h = await green();
+                change(h);
+                await poll(h, 4);
+                expect(h.merges).to.deep.equal([]);
+            });
+        }
+
+        it('says why it could not and leaves it to the user, but waits when a commit arrived meanwhile', async () => {
+            const h = await green();
+            const github = (h.service as unknown as { github: QaapPullRequestWatchGithub }).github;
+            let answer = 'Head branch was modified. Review and try the merge again.';
+            github.merge = async () => { throw new Error(answer); };
+            await poll(h, 2);
+            expect(watchOf(h).mergeWhenReady).to.equal(true);
+            answer = 'Merge commits are not allowed.';
+            await poll(h);
+            expect(watchOf(h).mergeWhenReady).to.equal(undefined);
+            const notes = JSON.stringify(h.conversations.get('conv-1')!.messages.map(message => message.traceEvents));
+            expect(notes).to.contain('could not merge pull request #42: Merge commits are not allowed.');
+        });
     });
 
     it('stays a plain watch when QAAP_PR_AUTOFIX is off', async () => {
