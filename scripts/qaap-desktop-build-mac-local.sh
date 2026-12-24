@@ -55,8 +55,8 @@ if (( $(free_mb) < 10000 )); then
     echo "Only $(free_mb) MB free under ${TEMP}; need ~10 GB. Free some space first (a restart also empties the swap files)." >&2
     exit 1
 fi
-if ! gh release view "${TAG}" >/dev/null 2>&1; then
-    echo "Release ${TAG} does not exist yet: push the tag first so the workflow creates the draft." >&2
+if ! git ls-remote --exit-code --tags origin "${TAG}" >/dev/null; then
+    echo "Tag ${TAG} is not on GitHub: push it first, so the workflow creates the draft release." >&2
     exit 1
 fi
 
@@ -162,6 +162,11 @@ for arch in "${ARCHS[@]}"; do
     files=("Qaap-mac-${arch}.dmg" "Qaap-mac-${arch}.dmg.blockmap")
     # As in CI, the update feed of macOS is the one of the x64 build.
     [[ "${arch}" == x64 ]] && files+=(latest-mac.yml)
+    # The workflow creates the draft, and it can wait for a runner longer than this build takes.
+    for _ in $(seq 120); do
+        gh release view "${TAG}" >/dev/null 2>&1 && break
+        sleep 30
+    done
     step "Uploading ${files[*]}"
     (cd examples/electron/build/installers && gh release upload "${TAG}" "${files[@]}" --clobber)
 done
