@@ -771,6 +771,51 @@ describe('qaap-git-review-endpoint push-branch (Move to cloud of a branch GitHub
     });
 });
 
+describe('qaap-git-review-endpoint PR readiness of a task worktree (Dot: no "Push & create PR")', function (): void {
+    this.timeout(20_000);
+
+    class ReadinessEndpoint extends QaapGitReviewEndpoint {
+        readiness(root: string): ReturnType<QaapGitReviewEndpoint['readPrReadiness']> {
+            return this.readPrReadiness(root);
+        }
+    }
+
+    let tmp: string;
+    const run = (cwd: string, args: string[]): string => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+
+    beforeEach(() => {
+        tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-git-pr-readiness-')));
+    });
+
+    afterEach(() => {
+        fs.rmSync(tmp, { recursive: true, force: true });
+    });
+
+    it('is ready for a clean task branch one commit ahead of origin/main, read from the task worktree', async () => {
+        const origin = path.join(tmp, 'origin.git');
+        const clone = path.join(tmp, 'clone');
+        const worktree = path.join(tmp, 'worktrees', 'task-b');
+        execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin]);
+        execFileSync('git', ['clone', '-q', origin, clone]);
+        run(clone, ['config', 'user.email', 'spec@qaap.test']);
+        run(clone, ['config', 'user.name', 'qaap spec']);
+        fs.writeFileSync(path.join(clone, 'a.txt'), 'a\n');
+        run(clone, ['add', 'a.txt']);
+        run(clone, ['commit', '-qm', 'base']);
+        run(clone, ['push', '-q', 'origin', 'main']);
+        run(clone, ['remote', 'set-head', 'origin', 'main']);
+        run(clone, ['worktree', 'add', '-q', '-b', 'qa/dot-domino-b', worktree, 'origin/main']);
+        fs.writeFileSync(path.join(worktree, 'b.txt'), 'b\n');
+        run(worktree, ['add', 'b.txt']);
+        run(worktree, ['commit', '-qm', 'task commit']);
+
+        const endpoint = new ReadinessEndpoint();
+        expect(await endpoint.readiness(worktree)).to.deep.equal({ canCreatePr: true, aheadCount: 1, defaultBranch: 'main' });
+        // The project root (on main, clean) is not ready: reading it instead of the worktree would hide the action.
+        expect(await endpoint.readiness(clone)).to.deep.include({ canCreatePr: false });
+    });
+});
+
 describe('QaapGitReviewEndpoint repository check when git cannot run', () => {
     class FailingGitRoot extends QaapGitReviewEndpoint {
         constructor(protected readonly failure: unknown, protected readonly output = 'true\n') {
