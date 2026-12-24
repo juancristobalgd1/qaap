@@ -9,6 +9,7 @@ import { assertAgentAllowedOnHostedRuntime } from '@theia/qaap-shared-core/lib/c
 
 import { QaapAgentConversation, QaapAgentConversationStatus, QaapAgentMessage, QaapConversationCheckpoint, QaapCreateAgentConversationRequest, toConversationSummary } from '../common/qaap-agent-conversation';
 import { isQaapConversationWritableHere } from './qaap-handoff-conversation-guard';
+import { isLastTurnCancelled } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { QaapTaskPlan } from '@theia/qaap-shared-core/lib/common/qaap-task-plan';
 
 import { resolveQaapAgentMentionToken } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
@@ -175,7 +176,8 @@ export function isToldInAnotherConversation(conversations: Pick<Map<string, Qaap
             return false;
         }
         const verdict = [...chat.messages].reverse().find(message => message.role === 'user')?.turnVerdict?.taskState;
-        return chat.status === 'streaming' || (verdict !== 'blocked' && verdict !== 'failed' && verdict !== 'cancelled');
+        // A stopped turn leaves its mark on the messages and no verdict.
+        return chat.status === 'streaming' || ((verdict === undefined || verdict === 'completed' || verdict === 'completed_with_warnings') && !isLastTurnCancelled(chat));
 }
 
 /** Whether this chat has opened threads, or is the last one that wrote in some. */

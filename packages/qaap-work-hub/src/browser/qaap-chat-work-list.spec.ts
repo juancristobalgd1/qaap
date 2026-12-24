@@ -100,7 +100,7 @@ describe('QaapChatWorkList', () => {
     });
 
     it('lists the tasks that have no conversation, and never a subagent twice', () => {
-        add('helper', 'completed', { parentConversationId: 'chat' });
+        add('helper', 'completed', { parentConversationId: 'chat', worktreeBranch: 'b' });
         tasks = [
             { id: 't1', title: 'behind the subagent', cwd: '/w/helper', state: 'completed', createdAt: 1 },
             { id: 't2', title: 'qaap-task', cwd: '/w', state: 'failed', createdAt: 2 },
@@ -111,6 +111,17 @@ describe('QaapChatWorkList', () => {
         expect(rows()).to.deep.equal(['qaap-task|Subagent · Failed', 'helper|Subagent · Finished']);
         host.querySelector<HTMLElement>('.qaap-transcript-thread-report-row')!.click();
         expect(openedTasks).to.deep.equal(['t2']);
+    });
+
+    it('does not take another task for the one of a subagent that only reads, in the same folder', () => {
+        add('reader', 'completed', { parentConversationId: 'chat', cwd: '/w' });
+        tasks = [
+            { id: 't1', title: 'reader', cwd: '/w', state: 'completed', createdAt: 1 },
+            { id: 't2', title: 'qaap-task', cwd: '/w', state: 'running', createdAt: 2 },
+        ] as MobileProjectTaskView[];
+        list.render(host, chat);
+        head()!.click();
+        expect(rows()).to.deep.equal(['qaap-task|Subagent · Working', 'reader|Subagent · Finished']);
     });
 
     it('says when the work ended with its checks red', () => {

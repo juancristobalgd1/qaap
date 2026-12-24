@@ -224,6 +224,8 @@ describe('QaapAgentThreadsService', () => {
             threads.patch('chat', { messages: [{ ...chat.messages[0], turnVerdict: { taskState } }] as never });
             expect(told(), taskState).to.equal(false);
         }
+        threads.patch('chat', { messages: [chat.messages[0], { id: 'a', role: 'agent', content: '', traceEvents: [{ type: 'run_cancelled' }] }].map((message, index) => index ? message : { ...message, turnVerdict: undefined }) as never });
+        expect(told(), 'stopped, without a verdict').to.equal(false);
         threads.patch('chat', { messages: chat.messages, archived: true });
         expect(told()).to.equal(false);
         threads.patch('chat', { archived: undefined, handoff: { state: 'cloud', pendingDevice: {} } as never });
