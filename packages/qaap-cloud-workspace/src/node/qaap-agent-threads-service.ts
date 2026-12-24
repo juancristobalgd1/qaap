@@ -8,6 +8,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { inject, injectable, optional, postConstruct } from '@theia/core/shared/inversify';
 import { FileUri } from '@theia/core/lib/common/file-uri';
+import { nls } from '@theia/core/lib/common/nls';
 import {
     QAAP_AGENT_THREADS_ASK_TTL_SEC,
     QAAP_AGENT_THREADS_MAX_ACTIVE,
@@ -96,6 +97,8 @@ export class QaapAgentThreadsService {
     protected readonly lastOutcome = new Map<string, QaapGoalLoopTurnSettlement['outcome']>();
     /** Threads being created, per chat: they count before they exist. */
     protected readonly starting = new Map<string, number>();
+    /** Starts under way by chat, project and prompt, so the same one asked twice at once opens one thread. */
+    protected readonly startsUnderWay = new Map<string, Promise<QaapAgentThreadStartResponse>>();
 
     @postConstruct()
     protected init(): void {
@@ -119,6 +122,20 @@ export class QaapAgentThreadsService {
         const chat = this.requireChat(caller);
         const project = this.requireProject(chat, request.project);
         const prompt = neutralizeQaapAgentMentions(request.prompt);
+        const key = JSON.stringify([chat.id, project.cwd, prompt.trim()]);
+        const underWay = this.startsUnderWay.get(key);
+        if (underWay) {
+            return { ...await underWay, alreadyOpen: true };
+        }
+        const starting = this.startThread(caller, chat, project, prompt, request, signal).finally(() => this.startsUnderWay.delete(key));
+        this.startsUnderWay.set(key, starting);
+        return starting;
+    }
+
+    protected async startThread(
+        caller: QaapAgentThreadsCaller, chat: QaapAgentConversation, project: Project, prompt: string,
+        request: QaapAgentThreadStartRequest, signal: AbortSignal | undefined,
+    ): Promise<QaapAgentThreadStartResponse> {
         const open = this.threadsOpenedBy(chat).filter(thread => !this.isQuiet(thread));
         const same = open.find(thread => this.projectCwd(thread) === project.cwd
             && thread.messages.find(message => message.role === 'user')?.content.trim() === prompt.trim());
@@ -133,7 +150,7 @@ export class QaapAgentThreadsService {
         this.starting.set(chat.id, starting + 1);
         try {
             const { agentId, agentModel } = this.chooseAgent(chat, request);
-            await this.authorize(caller, chat, project, 'Open a thread', {
+            await this.authorize(caller, chat, project, nls.localize('qaap/agentThreads/open', 'Open a thread'), {
                 project: project.id, agent: agentId, ...(request.title ? { title: request.title } : {}), prompt: request.prompt,
             }, true, signal);
             return await this.create(chat, project, prompt, request.title, agentId, agentModel);
@@ -154,7 +171,7 @@ export class QaapAgentThreadsService {
             return { threads: this.views(this.threadsOfOwner(chat).filter(thread => thread.openedBy?.conversationId === chat.id), chat) };
         }
         const project = this.requireProject(chat, request.project);
-        await this.authorize(caller, chat, project, 'See the threads', { project: project.id }, false, signal);
+        await this.authorize(caller, chat, project, nls.localize('qaap/agentThreads/list', 'See the threads'), { project: project.id }, false, signal);
         return { threads: this.views(this.threadsOfOwner(chat).filter(thread => this.projectCwd(thread) === project.cwd
             && (!request.openedHere || thread.openedBy?.conversationId === chat.id)), chat) };
     }
@@ -163,7 +180,7 @@ export class QaapAgentThreadsService {
         const chat = this.requireChat(caller);
         const { thread, project } = this.requireThread(chat, request.threadId, request.project);
         if (thread.openedBy?.conversationId !== chat.id) {
-            await this.authorize(caller, chat, project, 'Read a thread', { project: project.id, thread: thread.title }, false, signal);
+            await this.authorize(caller, chat, project, nls.localize('qaap/agentThreads/read', 'Read a thread'), { project: project.id, thread: thread.title }, false, signal);
         }
         const messages = thread.messages.filter(message => message.content.trim()).slice(-(request.messages ?? 4));
         return {
@@ -181,7 +198,7 @@ export class QaapAgentThreadsService {
         if (!isQaapConversationWritableHere(thread)) {
             throw new QaapAgentThreadsError('invalid-request', 'That thread runs on another computer: write in it there.');
         }
-        await this.authorize(caller, chat, project, 'Write in a thread', { project: project.id, thread: thread.title, message: request.message }, true, signal);
+        await this.authorize(caller, chat, project, nls.localize('qaap/agentThreads/write', 'Write in a thread'), { project: project.id, thread: thread.title, message: request.message }, true, signal);
         const queued = !this.isQuiet(this.requireThread(chat, thread.id, project.id).thread);
         try {
             this.store.postUserMessage(thread.id, neutralizeQaapAgentMentions(request.message), undefined, undefined, undefined, undefined,
@@ -270,7 +287,7 @@ export class QaapAgentThreadsService {
         }
         const requestId = `thread-${randomUUID()}`;
         const outcome = await this.asks.ask(caller.taskId, {
-            requestId, toolUseId: requestId, toolName: elsewhere ? `${action} in ${project.id}` : action, toolInput: details,
+            requestId, toolUseId: requestId, toolName: elsewhere ? nls.localize('qaap/agentThreads/inProject', '{0} in {1}', action, project.id) : action, toolInput: details,
         }, QAAP_AGENT_THREADS_ASK_TTL_SEC * 1000, signal, { conversationScope: elsewhere });
         if (outcome === 'approve-conversation' && elsewhere) {
             const granted = this.grants.get(chat.id) ?? new Set<string>();
@@ -442,7 +459,10 @@ export class QaapAgentThreadsService {
     }
 
     protected isQuiet(thread: QaapAgentConversation): boolean {
-        return thread.status !== 'streaming' && (thread.pendingUserMessages?.length ?? 0) === 0 && this.store.getActiveTaskIdsForConversation(thread.id).length === 0;
+        const lastUser = [...thread.messages].reverse().find(message => message.role === 'user');
+        // What is queued behind a stop or a question to the user does not run by itself.
+        const queued = (thread.pendingUserMessages?.length ?? 0) > 0 && !thread.pendingUserMessagesPaused && lastUser?.turnVerdict?.taskState !== 'blocked';
+        return thread.status !== 'streaming' && !queued && this.store.getActiveTaskIdsForConversation(thread.id).length === 0;
     }
 
     // ─── Telling the chat ─────────────────────────────────────────────────────────────────────
@@ -532,8 +552,15 @@ export class QaapAgentThreadsService {
                     '',
                 ];
             }),
+            ...this.stillWorking(chat),
             'Tell the user in a few words what each one did, what it needs from them, or why it stopped. Do not do their work again.',
         ].join('\n');
+    }
+
+    /** So the chat does not take a thread that has not ended yet for a missing one. */
+    protected stillWorking(chat: QaapAgentConversation): string[] {
+        const working = this.awaiting(chat.id).filter(thread => !this.isQuiet(thread));
+        return working.length > 0 ? [`Still working, you will be told when they end: ${working.map(thread => sanitizeQaapDelegationLabel(thread.title)).join('; ')}.`] : [];
     }
 
     protected describe(error: unknown): string {

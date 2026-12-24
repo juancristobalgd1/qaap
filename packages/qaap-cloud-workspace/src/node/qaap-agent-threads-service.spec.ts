@@ -225,4 +225,30 @@ describe('QaapAgentThreadsService', () => {
         expect(threads.posted[threads.posted.length - 1].text).to.contain('### Web work (web): needs-you');
         expect(await refusal(() => threads.send(caller, { threadId: 'chat', message: 'me' }))).to.equal('not-found');
     });
+
+    it('opens one thread when the same work is asked for twice at once', async () => {
+        const [first, second] = await Promise.all([threads.start(caller, { prompt: 'Fix the login' }), threads.start(caller, { prompt: 'Fix the login ' })]);
+        expect(second).to.deep.include({ alreadyOpen: true });
+        expect(second.thread.threadId).to.equal(first.thread.threadId);
+        expect(threads.worktreesMade).to.have.length(1);
+    });
+
+    it('hears of a thread that asked something or was stopped, though messages wait behind it', async () => {
+        for (const [taskState, paused] of [['blocked', false], ['cancelled', true]] as const) {
+            threads = new Harness();
+            const { thread } = await threads.start(caller, { prompt: 'Fix' });
+            threads.patch(thread.threadId, { pendingUserMessages: [{ id: 'q', content: 'And bold' }], pendingUserMessagesPaused: paused } as never);
+            expect(threads.end(thread.threadId, taskState, 'Which one?'), taskState).to.equal(true);
+        }
+        const { thread: busy } = await threads.start(caller, { prompt: 'Other' });
+        threads.patch(busy.threadId, { pendingUserMessages: [{ id: 'q', content: 'And bold' }] } as never);
+        expect(threads.end(busy.threadId, 'completed', 'Done')).to.equal(false);
+    });
+
+    it('names the threads that are still working when it tells of the ones that ended', async () => {
+        const { thread } = await threads.start(caller, { prompt: 'Fix', title: 'Login' });
+        await threads.start(caller, { prompt: 'Other', title: 'Colours' });
+        threads.end(thread.threadId, 'completed', 'Done');
+        expect(threads.posted[0].text).to.contain('Still working, you will be told when they end: Colours.');
+    });
 });
