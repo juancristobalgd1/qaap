@@ -131,7 +131,8 @@ cuenta como "turno sin cambios" y el PR vuelve al usuario.
   agente pero **no gastan intento**: hay una persona en el bucle, así que el contador vuelve a 0. Antes se
   espera a que pasen 2 min sin comentarios nuevos (`QAAP_PR_AUTOFIX_SETTLE_MS`), para agrupar los
   comentarios sueltos de una misma revisión.
-- **No despiertan al agente:** las aprobaciones, "all checks passed" y los conflictos.
+- **No despiertan al agente:** las aprobaciones y "all checks passed". Los conflictos sí, con su propio
+  camino (ver "Conflictos de merge").
 
 ## Extracto del fallo
 
@@ -176,7 +177,7 @@ Lo que no cabe se cuenta ("…and N more"), nunca se corta a media valla.
     de los checks que fallan y ningún texto del agente.
 - **`approval-required`** solo deja el aviso en el transcript: no hubo ningún intento, así que ni push, ni
   comentario público, ni PR en rojo.
-- **Reanudar.** Retry desde la fila del transcript. También se reanuda solo si el CI vuelve a verde, si llega
+- **Reanudar.** Retry desde el menú del botón del PR. También se reanuda solo si el CI vuelve a verde, si llega
   una review de un colaborador o si una persona escribe en Qaap. `lifetime-limit` solo se levanta con Retry.
 
 ## Interruptor por conversación
@@ -185,8 +186,9 @@ Lo que no cabe se cuenta ("…and N more"), nunca se corta a media valla.
   PR when done" apagado, el autofix también lo está.
 - En el menú de la tarea aparece "Fix CI and reviews automatically" en cuanto el servidor armó el autofix, así
   que nunca se ve con el flag apagado.
-- La fila del transcript muestra el estado: "Autofix · #N · attempt 1/3", "Needs you · …" o "Paused · Sign in
-  to GitHub…". Tiene los botones Details, Retry y Stop.
+- El botón del PR en el compositor muestra el estado (`resolveQaapPullRequestStatus`): "Checking", "Fixing 1/3",
+  "Ready to merge", "Needs you"… Su menú tiene Retry y "Merge when ready" (apagado de fábrica, solo para ese PR).
+- El número de intentos se elige en Settings → Git (`autofixMaxAttempts`, de 1 a 10; 3 de fábrica).
 - Stop apaga el interruptor de esa conversación (`stopReason: 'autofix-off'`), y encenderlo vuelve a armar el
   autofix.
 - No hace falta un consentimiento nuevo: sin el consentimiento de PR (`task-pr-consent`) no hay PR que
@@ -264,21 +266,28 @@ Por eso la respuesta de `/busy` lleva un campo aparte, `unattended`.
   contar fallos y se reanuda en el siguiente inicio de sesión. Antes, un backend reiniciado mataba el watch a
   los 3 sondeos. Un 401 hace lo mismo y además olvida el token.
 
-## Conflictos de merge (solo aviso en este corte)
+## Conflictos de merge
 
-Un conflicto con la base deja un aviso en el transcript, manda un push y pone el PR en rojo
-(`baseConflict`). No despierta al agente. Con conflicto, los workflows `pull_request` de Actions ni siquiera
-se ejecutan.
+`startConflictAttempt` / `finishConflictAttempt` (watch) y `prepareBaseMerge` / `finishBaseMerge` (PR de la tarea).
 
-Que lo resuelva el agente queda para otra PR. La propuesta inicial (merge commit con padres `[tip, base]`)
-no funciona con el modelo actual, por tres motivos:
+1. **Git fusiona todo lo que puede** (`QaapPullRequestBaseMerger.attempt`, `merge-tree` sin tocar la copia de trabajo). Si no
+   queda nada en conflicto, Qaap sube el merge sin gastar un intento ni un turno.
+2. **El agente recibe solo los ficheros en conflicto**, con sus marcas, en `.qaap/merge/<n>/`. No puede deshacer trabajo de la
+   rama base fuera de ellos. Es un intento más, con el mismo tope que el CI.
+3. **Qaap une lo que dejó** al merge de Git y sube un commit con dos padres, nunca forzado. Si alguien subió algo mientras
+   tanto, no se sube nada.
+4. **La copia de trabajo recibe lo resuelto** (`bringIn`), sin perder sus otras ediciones: así la siguiente edición de esas
+   líneas no choca. El resto de lo que trajo la base no está ahí; desde entonces
+   cada turno lo dice (`pullRequestMergedBasePreamble`), para que el agente no reescriba lo que falta.
 
-- los checkpoints no tienen padres;
-- el checkout del agente no es la rama del PR;
-- `merge-tree(pre, tip, post)` podría revertir trabajo de upstream en silencio.
+Va al usuario sin turno: binarios, borrado en un lado, enlaces, más de 20 ficheros, nombres que no se pueden escribir tal cual,
+una cabeza que Qaap no subió, o una conversación que pide permiso para cada herramienta. Va al usuario tras el turno: marcas
+que quedan, un turno fallido o parado. Un fallo de red se reintenta en el sondeo siguiente.
 
-La versión buena: `git worktree add` de la cabeza del PR en un directorio aparte, merge de la base ahí, turno
-del agente con ese cwd y push de ese SHA.
+- `taskPullRequest.baseSha` sigue siendo el corte original y `baseMerge` guarda el último merge: deshacer algo posterior parte
+  de él; deshacer algo anterior reconstruye desde el corte, y el conflicto se resuelve otra vez.
+- Con un conflicto abierto, los checks verdes no reinician el contador (son de antes).
+- Los ficheros se escriben sin `--prefix`, porque Git sigue enlaces en un prefijo. Al leer solo se aceptan ficheros normales.
 
 ## Piezas
 
@@ -301,15 +310,17 @@ del agente con ese cwd y push de ese SHA.
   - Retry.
 - `qaap-cloud-workspace/node/qaap-task-pull-request-service.ts`: `isSettled`, `forgetOwnerToken` y el PR en
   rojo vía `autofixBodyInput`.
-- `qaap-transcript` (fila del watch) y `qaap-work-hub` (menú de la tarea).
+- `qaap-cloud-workspace/node/qaap-pull-request-base-merger.ts`: el merge de la rama base.
+- `qaap-composer` (botón del PR) y `qaap-work-hub` (ajustes).
 
 ## Verificación y egress
 
 - **E2E local:** `node scripts/qaap-pr-autofix-e2e.mjs` levanta el backend real con `QAAP_PR_AUTOFIX=1`, un `claude`
-  falso, un remoto git local y un stub de GitHub con CI. Comprueba dos escenarios, 17 aserciones:
+  falso, un remoto git local y un stub de GitHub con CI. Comprueba tres escenarios:
   - CI rojo en el commit de Qaap → turno con intento 1/N y extracto con anotación y cola del log, leída por la
     redirección sin token → push → verde, sin más turnos ni comentario;
-  - CI siempre rojo → N turnos → "Needs you", etiqueta `qaap: needs attention` y un solo comentario con marcador.
+  - CI siempre rojo → N turnos → "Needs you", etiqueta `qaap: needs attention` y un solo comentario con marcador;
+  - conflicto con `main` → el agente lo resuelve → merge subido → otra edición de esa línea → "Merge when ready" lo fusiona.
 - **Egress del log en producción.** GitHub redirige el log del job a `productionresultssaN.blob.core.windows.net`
   (comprobado: `productionresultssa16`). La allowlist de Squid deja fuera a propósito S3 y Azure Blob, y un comodín
   `productionresultssa*` podría casar con una cuenta que no sea de GitHub y que registre cualquiera. Por eso no se
@@ -319,7 +330,6 @@ del agente con ese cwd y push de ese SHA.
 
 ## Fuera de este corte
 
-- Que el agente resuelva los conflictos (ver arriba).
 - Webhook como acelerador del sondeo.
 - ETag/peticiones condicionales para ahorrar cuota.
 - Enlace a la tarea en el comentario del PR: no existe hoy un constructor de URL pública de una

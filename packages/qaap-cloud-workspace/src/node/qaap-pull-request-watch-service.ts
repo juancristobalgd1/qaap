@@ -50,6 +50,7 @@ import { isGoalLoopActive } from '../common/qaap-agent-goal-loop';
 import {
     buildCiCheckExcerpt,
     buildPullRequestAutofixStopComment,
+    buildPullRequestConflictMessage,
     buildPullRequestWakeMessage,
     classifyPullRequestWatchAuthor,
     cleanCiLogTail,
@@ -66,7 +67,7 @@ import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import type { QaapPullRequestWatchRecordOptions } from './qaap-agent-conversation-store-pr-watch';
 import { QaapConversationWorktreeService } from './qaap-conversation-worktree';
 import { QaapGitPreferencesStore } from './qaap-git-preferences-store';
-import { QaapTaskPullRequestService } from './qaap-task-pull-request-service';
+import { QaapTaskPullRequestService, type QaapPullRequestBaseMergeOutcome, type QaapPullRequestBaseMergePreparation } from './qaap-task-pull-request-service';
 import { QaapWebPushService } from './qaap-web-push-service';
 import { conversationHeads, type QaapAgentConversationHead } from './qaap-tracked-conversation-map';
 
@@ -95,6 +96,8 @@ const QAAP_PR_AUTOFIX_CHECKS_GRACE_MS = 15 * 60_000;
 const QAAP_PR_AUTOFIX_HOT_AFTER_PUSH_MS = 10 * 60_000;
 /** How long a collaborator permission answer is reused. */
 const PERMISSION_CACHE_MS = 10 * 60_000;
+/** Polls on which a settled conflict that could not be pushed for a passing reason is pushed again. */
+const QAAP_PR_CONFLICT_PUSH_RETRIES = 5;
 /** A task pull request last updated longer ago is not armed by itself (turning the flag on never wakes old PRs). */
 export const QAAP_PR_AUTOFIX_ARM_MAX_AGE_MS = 24 * 60 * 60_000;
 /** A task pull request updated within this window is "fresh": CI already red on it is still acted on when armed. */
@@ -540,7 +543,9 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
                 attempts: 0,
                 botAttempts: 0,
                 lifetimeAttempts: autofix.stopReason === 'lifetime-limit' ? 0 : autofix.lifetimeAttempts,
-                lastAttemptMessageId: undefined,
+                lastAttemptMessageId: autofix.baseMerge ? autofix.lastAttemptMessageId : undefined,
+                conflictTakenFor: undefined,
+                conflictHandedBack: undefined,
                 passedStreak: 0,
             },
             // Empty (not absent: absent means "a watch saved before this field" and counts a red head as reported).
@@ -779,7 +784,12 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
                     this.notifyOwner(fresh, currentWatch, notes.join(' '));
                 }
             } else if (currentWatch.mode === 'autofix') {
+                if (await this.finishConflictAttempt(fresh, now)) {
+                    // The head just moved: the next poll judges it.
+                    return;
+                }
                 await this.handleAutofixPoll(fresh, baseNext, trusted.events, trusted.ignored, pull, token, now);
+                await this.startConflictAttempt(conversationId, pull, now);
                 await this.mergeIfReady(conversationId, pull, reviews, token, now);
             } else {
                 this.handleWatchPoll(fresh, baseNext, trusted.events, trusted.ignored, now);
@@ -902,13 +912,10 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
         if (baseNext.lastSeen.mergeable === false) {
             if (!autofix.conflict) {
                 autofix = { ...autofix, conflict: { ...(headSha ? { headSha } : {}), ...(pull.baseSha ? { baseSha: pull.baseSha } : {}), at: now } };
-                notes.push(nls.localize('qaap/prAutofix/noticeConflict',
-                    'Pull request #{0} has a merge conflict with its base branch. Resolve it on GitHub, or ask the agent here.',
-                    String(current.number)));
-                this.notifyOwner(conv, current, nls.localize('qaap/prAutofix/pushConflict', 'Merge conflict: it needs you.'));
+                notes.push(nls.localize('qaap/prAutofix/noticeConflict', 'Pull request #{0} has a merge conflict with its base branch.', String(current.number)));
             }
         } else if (baseNext.lastSeen.mergeable === true && autofix.conflict) {
-            autofix = { ...autofix, conflict: undefined };
+            autofix = { ...autofix, conflict: undefined, conflictHandedBack: undefined };
         }
 
         const checks = baseNext.lastSeen.checks;
@@ -916,7 +923,8 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
             const passedStreak = Math.min((autofix.passedStreak ?? 0) + 1, 2);
             autofix = { ...autofix, passedStreak };
             // Two green polls in a row (late workflows can still appear after the first) reset the attempts.
-            if (passedStreak >= 2 && (autofix.attempts > 0 || this.isResumableStop(autofix))) {
+            // Not while there is a conflict: these checks are of before it, and say nothing of how settling it goes.
+            if (passedStreak >= 2 && !autofix.conflict && !autofix.baseMerge && (autofix.attempts > 0 || this.isResumableStop(autofix))) {
                 autofix = this.resumeAutofix(autofix);
             }
             if (passedStreak >= 2 && headSha && autofix.readyNotifiedFor !== headSha && !pull.draft && pull.mergeableState !== 'blocked'
@@ -991,6 +999,184 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
         }
         this.recordWatch(conversationId, current, outcome.watch, { ...this.notesOption(outcome.notes), ...(outcome.persistNow ? { persistNow: true } : {}) });
         await this.notifyStopIfNeeded(conversationId, outcome.watch, failedCheckNames, token);
+    }
+
+    /**
+     * Has a conflict with the base branch settled, once per pair of commits: by Git alone when it can, else by the agent, as
+     * one more attempt. Anything the agent cannot settle by editing a file goes to the user.
+     */
+    protected async startConflictAttempt(conversationId: string, pull: QaapGithubPullRequestRecord, now: number): Promise<void> {
+        const pair = `${pull.headSha ?? ''}:${pull.baseSha ?? ''}`;
+        const open = (): { conv: QaapAgentConversation; watch: QaapPullRequestWatch; autofix: QaapPullRequestAutofixState } | undefined => {
+            const conv = this.store.get(conversationId);
+            const watch = conv?.pullRequestWatch;
+            const autofix = watch?.autofix;
+            return conv && watch?.state === 'watching' && watch.mode === 'autofix' && autofix?.state === 'active' && autofix.conflict
+                && autofix.conflictTakenFor !== pair && !autofix.baseMerge && !autofix.lastAttemptMessageId && !watch.pendingEvents?.length
+                && pull.headSha && this.isAutofixEligible(conv, watch, pull)
+                && this.isQuiescent(conv) && this.isSettled(conv)
+                ? { conv, watch, autofix } : undefined;
+        };
+        const first = open();
+        const baseBranch = pull.baseRef ?? first?.conv.taskPullRequest?.baseBranch;
+        if (!first || !baseBranch || !this.taskPullRequests) {
+            return;
+        }
+        const number = String(first.watch.number);
+        const record = (autofix: Partial<QaapPullRequestAutofixState>, note?: string, extra: Partial<QaapPullRequestWatch> = {}): void => {
+            const live = this.store.get(conversationId)?.pullRequestWatch;
+            if (live?.autofix && live.state === 'watching' && live.number === first.watch.number) {
+                this.store.recordPullRequestWatch(conversationId, { ...live, ...extra, autofix: { ...live.autofix, ...autofix } },
+                    { ...(note ? { traceNote: note, traceNotice: true } : {}), persistNow: true });
+            }
+        };
+        const handBack = (reason: string): void => {
+            const note = nls.localize('qaap/prConflict/handBack', 'The conflict of pull request #{0} needs you: {1}', number, reason);
+            const again = first.autofix.conflictHandedBack === note;
+            record({ conflictTakenFor: pair, conflictHandedBack: note }, again ? undefined : note);
+            if (!again) {
+                this.notifyOwner(first.conv, first.watch, note);
+            }
+        };
+        if (first.conv.taskPullRequest?.headSha !== pull.headSha) {
+            // Qaap's own push can land around the read of GitHub: only a head seen on an earlier poll, with nothing pushed since
+            // this one began, is of someone else.
+            if (first.autofix.headSeenAt !== now && (first.conv.taskPullRequest?.updatedAt ?? 0) < now) {
+                handBack(nls.localize('qaap/prConflict/foreign', 'someone else pushed to its branch, and this workspace does not have that.'));
+            }
+            return;
+        }
+        if (first.conv.autoApprove === false || first.conv.approvalPolicyId === 'request-approval') {
+            handBack(nls.localize('qaap/prConflict/approval', 'this conversation asks before every tool, so nobody would answer.'));
+            return;
+        }
+        if (first.autofix.lifetimeAttempts >= QAAP_PR_AUTOFIX_LIFETIME_ATTEMPTS || first.autofix.attempts >= first.autofix.maxAttempts) {
+            record(this.stopAutofix(first.autofix, first.autofix.attempts >= first.autofix.maxAttempts ? 'max-attempts' : 'lifetime-limit', now));
+            return;
+        }
+        const recentWakes = (first.watch.recentWakes ?? []).filter(at => now - at < QAAP_PR_WATCH_WAKE_WINDOW_MS);
+        if (recentWakes.length >= QAAP_PR_WATCH_MAX_WAKES_PER_HOUR || this.activeAutofixTurns(first.conv) >= resolvePullRequestAutofixMaxActive()) {
+            return;
+        }
+        this.autofixWakeReservations.add(conversationId);
+        let prepared: QaapPullRequestBaseMergePreparation;
+        try {
+            prepared = await this.taskPullRequests.prepareBaseMerge(conversationId, baseBranch);
+        } catch (error) {
+            const reason = error instanceof Error ? error.message : String(error);
+            if (this.taskPullRequests.isRetryable(error)) {
+                record({}, undefined, { lastError: reason });
+            } else {
+                handBack(reason);
+            }
+            return;
+        } finally {
+            this.autofixWakeReservations.delete(conversationId);
+        }
+        if (prepared.kind === 'pushed') {
+            record({ conflictTakenFor: pair }, nls.localize('qaap/prConflict/mergedAlone', 'Qaap merged {0} into pull request #{1}: Git could settle it by itself.', baseBranch, number));
+            return;
+        }
+        if (prepared.kind === 'unsupported') {
+            handBack(prepared.tooMany
+                ? nls.localize('qaap/prConflict/tooMany', 'it is in {0} files.', String(prepared.files.length))
+                : nls.localize('qaap/prConflict/unsupported', 'it is not text that can be merged ({0}).', prepared.files.slice(0, 5).join(', ')));
+            return;
+        }
+        const last = open();
+        if (!last) {
+            // The user wrote, or stopped it, while the files were prepared: the next poll starts over.
+            return;
+        }
+        const attempt = last.autofix.attempts + 1;
+        // Durable before the turn starts, so a restart never replays it uncounted.
+        record({
+            attempts: attempt, lifetimeAttempts: last.autofix.lifetimeAttempts + 1, lastAttemptAt: now, lastAttemptKind: 'conflict', lastAttemptHeadSha: prepared.headSha,
+            lastAttemptMessageId: undefined, conflictTakenFor: pair, baseMerge: { branch: baseBranch, baseSha: prepared.baseSha, headSha: prepared.headSha },
+        }, undefined, { recentWakes: [...recentWakes, now] });
+        const posted = this.postWake(this.store.get(conversationId) ?? last.conv, buildPullRequestConflictMessage({
+            number: last.watch.number, attempt, maxAttempts: last.autofix.maxAttempts, baseBranch, baseSha: prepared.baseSha, directory: prepared.directory, files: prepared.files,
+        }), { mode: 'autofix', attempt });
+        const wake = posted && [...posted.messages].reverse().find(message => message.role === 'user' && message.pullRequestWake);
+        // Not started: taken again on the next poll, as one more attempt, so that the limit still ends it.
+        record(wake ? { lastAttemptMessageId: wake.id } : { baseMerge: undefined, conflictTakenFor: undefined });
+    }
+
+    /**
+     * Once the turn that settled a conflict is over, has the result pushed. `true` when it dealt with that turn, whatever came
+     * of it: a commit on the branch, another try after the pull request moved, or a question for the user.
+     */
+    protected async finishConflictAttempt(conv: QaapAgentConversation, now: number): Promise<boolean> {
+        const watch = conv.pullRequestWatch;
+        const autofix = watch?.autofix;
+        if (!watch || !autofix?.baseMerge || !this.taskPullRequests) {
+            return false;
+        }
+        const { baseMerge, lastAttemptMessageId } = autofix;
+        if (!this.isAttemptOver(conv) || lastAttemptMessageId && !this.attemptTurnFinished(conv, lastAttemptMessageId)) {
+            return false;
+        }
+        if (!lastAttemptMessageId) {
+            // Qaap stopped between counting the attempt and starting its turn: the agent never had the files.
+            this.store.recordPullRequestWatch(conv.id, { ...watch, autofix: { ...autofix, baseMerge: undefined, conflictTakenFor: undefined } }, { persistNow: true });
+            return true;
+        }
+        const number = String(watch.number);
+        let outcome: QaapPullRequestBaseMergeOutcome | undefined;
+        let failure: string | undefined;
+        let retry = false;
+        // What a turn left half done is never pushed, even without a marker.
+        const cut = this.wasTurnCut(conv, lastAttemptMessageId);
+        try {
+            outcome = cut ? undefined : await this.taskPullRequests.finishBaseMerge(conv.id, baseMerge.branch, baseMerge);
+        } catch (error) {
+            failure = error instanceof Error ? error.message : String(error);
+            retry = this.taskPullRequests.isRetryable(error) && (baseMerge.failures ?? 0) < QAAP_PR_CONFLICT_PUSH_RETRIES;
+        }
+        const live = this.store.get(conv.id)?.pullRequestWatch;
+        if (!live?.autofix || !this.isCurrentWatch(live, watch)) {
+            return true;
+        }
+        if (retry) {
+            this.store.recordPullRequestWatch(conv.id, {
+                ...live, lastPolledAt: now, lastError: failure, autofix: { ...live.autofix, baseMerge: { ...baseMerge, failures: (baseMerge.failures ?? 0) + 1 } },
+            }, { persistNow: true });
+            return true;
+        }
+        let next: QaapPullRequestAutofixState = { ...live.autofix, baseMerge: undefined, lastAttemptMessageId: undefined, lastAttemptEndedAt: now };
+        let note: string;
+        if (outcome?.kind === 'pushed') {
+            next = { ...next, conflict: undefined, conflictHandedBack: undefined };
+            note = nls.localize('qaap/prConflict/settled', 'The conflict of pull request #{0} with {1} is settled and pushed. Its checks run again.', number, baseMerge.branch)
+                + (outcome.kept.length ? ` ${nls.localize('qaap/prConflict/kept', 'This workspace keeps its own text of {0}, which has other edits.', outcome.kept.join(', '))}` : '');
+        } else if (outcome?.kind === 'stale') {
+            next = { ...next, conflictTakenFor: undefined };
+            note = nls.localize('qaap/prConflict/stale', 'Pull request #{0} changed while its conflict was being settled: Qaap starts over.', number);
+        } else {
+            next = this.stopAutofix(next, 'no-change', now);
+            note = cut
+                ? nls.localize('qaap/prConflict/cut', 'The turn that settled the conflict of pull request #{0} did not finish: nothing of it was pushed.', number)
+                : outcome?.kind === 'unresolved'
+                ? nls.localize('qaap/prConflict/unresolved', 'The agent left part of the conflict of pull request #{0} for you to decide.', number)
+                : outcome?.kind === 'foreign'
+                ? nls.localize('qaap/prConflict/pushedMeanwhile', 'Someone else pushed to pull request #{0} while its conflict was being settled: nothing was pushed over it.', number)
+                : nls.localize('qaap/prConflict/failed', 'The settled conflict of pull request #{0} could not be pushed: {1}', number, failure ?? '');
+            this.notifyOwner(conv, live, note);
+        }
+        this.store.recordPullRequestWatch(conv.id, { ...live, autofix: { ...next, ...(next.stoppedAt ? { notifiedStopAt: next.stoppedAt } : {}) } },
+            { traceNote: note, traceNotice: true, persistNow: true });
+        return true;
+    }
+
+    /** Whether the turn of a wake failed or was stopped, also when the user has had other turns since. */
+    protected wasTurnCut(conv: QaapAgentConversation, wakeMessageId: string): boolean {
+        const from = conv.messages.findIndex(message => message.id === wakeMessageId) + 1;
+        const next = conv.messages.findIndex((message, index) => index >= from && message.role === 'user');
+        if (next < 0 && conv.status === 'failed') {
+            return true;
+        }
+        const replies = conv.messages.slice(from, next < 0 ? undefined : next).filter(message => message.role === 'agent');
+        return replies.length === 0 || replies.some(message => !!message.error || !!message.traceEvents?.some(event => event.type === 'run_cancelled'));
     }
 
     /**
@@ -1268,10 +1454,9 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
     }
 
     protected resumeAutofix(autofix: QaapPullRequestAutofixState): QaapPullRequestAutofixState {
-        if (!this.isResumableStop(autofix)) {
-            return { ...autofix, attempts: 0 };
-        }
-        return { ...autofix, attempts: 0, state: 'active', stopReason: undefined };
+        // A conflict that was given up is taken again: what the user wrote may settle it.
+        const next = { ...autofix, attempts: 0, conflictTakenFor: undefined };
+        return this.isResumableStop(autofix) ? { ...next, state: 'active', stopReason: undefined } : next;
     }
 
     protected stopAutofix(autofix: QaapPullRequestAutofixState, stopReason: QaapPullRequestAutofixStopReason, now: number): QaapPullRequestAutofixState {

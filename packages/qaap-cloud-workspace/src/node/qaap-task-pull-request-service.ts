@@ -60,6 +60,7 @@ import { VISUAL_EVIDENCE_DIR } from './qaap-agent-conversation-store-constants';
 import { runGitAsync, type QaapGitRunResult } from './qaap-agent-conversation-store-git';
 import type { QaapTaskPullRequestRecordOptions } from './qaap-agent-conversation-store-task-pr';
 import { QaapTaskPullRequestConsentStore } from './qaap-task-pull-request-consent-store';
+import { QaapPullRequestBaseMerger } from './qaap-pull-request-base-merger';
 import { QaapGitTreeMerger } from './qaap-git-tree-merger';
 import { QaapGitPreferencesStore } from './qaap-git-preferences-store';
 import { qaapGitCommitIdentityArgs, resolveQaapGitCommitIdentity } from './qaap-git-commit-identity';
@@ -111,6 +112,29 @@ const DEFAULT_GITHUB: QaapTaskPullRequestGithub = {
     setDraft: (token, nodeId, draft) => setGithubPullRequestDraft(token, nodeId, draft),
     isPrivate: async (token, owner, repo) => (await fetchGithubRepository(token, owner, repo)).private,
 };
+
+/** Where the files of a conflict wait for the agent, relative to the top of the repository. Under `.qaap/`, which no pull request gets. */
+export function baseMergeDirectory(pullNumber: number): string {
+    return `.qaap/merge/${pullNumber}`;
+}
+
+/** What {@link QaapTaskPullRequestService.prepareBaseMerge} left to do. */
+export type QaapPullRequestBaseMergePreparation =
+    | { readonly kind: 'pushed' }
+    | { readonly kind: 'unsupported'; readonly files: readonly string[]; readonly tooMany?: boolean }
+    | { readonly kind: 'agent'; readonly directory: string; readonly files: readonly string[]; readonly baseSha: string; readonly headSha: string };
+
+/** `foreign`: someone else pushed to the branch meanwhile. `kept`: files of the workspace that keep their own text. */
+export type QaapPullRequestBaseMergeOutcome =
+    | { readonly kind: 'pushed'; readonly kept: readonly string[] }
+    | { readonly kind: 'unresolved' | 'stale' | 'foreign' };
+
+interface QaapBaseMergeContext {
+    readonly conv: QaapAgentConversation;
+    readonly pr: QaapTaskPullRequest & { readonly number: number; readonly headSha: string };
+    readonly destination: QaapTaskPullRequestDestination;
+    readonly token: string;
+}
 
 /** Qaap's own per-project files (preview config, evidence, local state) under `.qaap/`: never a PR-worthy change. */
 export function isQaapOwnProjectFile(file: string): boolean {
@@ -516,7 +540,9 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
         /** The turns built in this run have not reached the remote branch yet. */
         let unpushedTurns = false;
         try {
-            let startTip: string | undefined = rebuild ? current.baseSha : undefined;
+            // What was undone is newer than the last merge of the base: that merge, and what it had, stay.
+            const keptMerge = rebuild && state && this.isBaseMergeKept(conv, state) ? state.baseMerge : undefined;
+            let startTip: string | undefined = rebuild ? keptMerge?.headSha ?? current.baseSha : undefined;
             // A branch opened after a merged or closed pull request is cut from the base's current remote head: the
             // checkout's own origin ref can be behind what was merged since (the merged change is already in the base).
             const freshBase = state && isTaskPullRequestFinished(state) && !!current.divergence?.previousState && !current.headSha
@@ -543,7 +569,7 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                     supersedes = current.number;
                     current = {
                         ...current, branch: this.nextBranch(current.branch, freshBranch), number: undefined, url: undefined, nodeId: undefined, authorLogin: undefined,
-                        headSha: undefined, lastUserMessageId: undefined,
+                        headSha: undefined, lastUserMessageId: undefined, baseMerge: undefined,
                     };
                     replay = this.collectNewTurns(conv, undefined);
                     startTip = current.baseSha;
@@ -554,8 +580,8 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                 }
             }
             if (rebuild) {
-                replay = turns;
-                current = { ...current, lastUserMessageId: undefined, rebuiltAt: Date.now() };
+                replay = keptMerge ? this.collectNewTurns(conv, keptMerge.lastUserMessageId) : turns;
+                current = { ...current, lastUserMessageId: keptMerge?.lastUserMessageId, baseMerge: keptMerge, rebuiltAt: Date.now() };
             }
             let built = await this.buildBranchHead(conv, current, replay, startTip);
             let staleBaseNote: string | undefined;
@@ -607,7 +633,7 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                 ...bodyInputBase,
                 title: conv.title,
                 publicRepository: !current.repoPrivate,
-                diffstat: await this.diffstat(conv.cwd, current.baseSha, current.headSha),
+                diffstat: await this.diffstat(conv.cwd, current.baseMerge?.baseSha ?? current.baseSha, current.headSha),
                 ...(conflict ? { conflict } : {}),
                 screenshots: screenshots.links,
                 ...(screenshots.omittedReason ? { screenshotsOmittedReason: screenshots.omittedReason } : {}),
@@ -809,7 +835,7 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                     bundleFile,
                     bundleRoot: reposRoot,
                     objectsDirectory,
-                    haves: [state.headSha, state.baseSha].filter((sha): sha is string => !!sha),
+                    haves: [state.headSha, state.baseSha, state.baseMerge?.baseSha].filter((sha): sha is string => !!sha),
                 }));
                 await this.git(conv.cwd, ['fetch', '--quiet', '--no-tags', bundleFile, `+${ref}:${localRef}`]);
             } finally {
@@ -822,6 +848,14 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
     /** Capture time of the newest checkpoint restore (the undo snapshot carries `restoredFrom`). */
     protected latestRestoreAt(conv: QaapAgentConversation): number {
         return Math.max(0, ...(conv.checkpoints ?? []).filter(checkpoint => !!checkpoint.restoredFrom).map(checkpoint => checkpoint.capturedAt));
+    }
+
+    /** Whether everything the last merge of the base was made on is still there: nothing older than it was undone. */
+    protected isBaseMergeKept(conv: QaapAgentConversation, { baseMerge }: QaapTaskPullRequest): boolean {
+        const checkpoints = conv.checkpoints ?? [];
+        return !!baseMerge?.lastUserMessageId && conv.messages.some(message => message.id === baseMerge.lastUserMessageId)
+            && checkpoints.every(undo => !undo.restoredFrom || undo.capturedAt < baseMerge.at
+                || checkpoints.some(target => target.commit === undo.restoredFrom && target.capturedAt >= baseMerge.at));
     }
 
     protected record(conversationId: string, taskPullRequest: QaapTaskPullRequest, options: QaapTaskPullRequestRecordOptions): void {
@@ -895,18 +929,20 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
             let lastUserMessageId = state.lastUserMessageId;
             let conflict: string | undefined;
             for (const turn of turns) {
-                if (await this.sameTree(cwd, turn.pre.commit, turn.post.commit)) {
+                // Qaap's own `.qaap/` files (`.qaap/preview.json`…) never reach the pull request: the branch keeps its own. Taken out
+                // of both sides first, as an edit of one the branch does not have would be a conflict.
+                const pre = await this.withoutQaapChanges(conv, tip, turn.pre.commit);
+                const post = await this.withoutQaapChanges(conv, tip, turn.post.commit);
+                if (await this.sameTree(cwd, pre, post)) {
                     lastUserMessageId = turn.userMessage.id;
                     continue;
                 }
-                const merged = await this.treeMerger.merge(cwd, turn.pre.commit, tip, turn.post.commit);
+                const merged = await this.treeMerger.merge(cwd, pre, tip, post);
                 if (merged.kind === 'conflict') {
                     conflict = this.conflictSummary(merged.conflicts);
                     break;
                 }
-                const mergedTree = merged.tree;
-                // Qaap's own `.qaap/` files (`.qaap/preview.json`…) never reach the pull request: the branch keeps its own.
-                const tree = await this.withQaapOwnFilesOf(cwd, tip, mergedTree);
+                const tree = merged.tree;
                 if (!(await this.sameTree(cwd, tip, tree))) {
                     const changed = await this.git(cwd, ['diff-tree', '-r', '--name-only', '--no-commit-id', tip, tree]);
                     const paths = changed.status === 0 ? changed.stdout.split('\n').map(line => line.trim()).filter(Boolean) : [];
@@ -965,6 +1001,12 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
         throw new Error(nls.localize('qaap/taskPullRequest/noBase', 'the checkout has no origin default branch to open the pull request against'));
     }
 
+    /** `commit` with the `.qaap` of `tip`: itself, or a commit of that tree (`merge-tree` takes trees only since Git 2.45). */
+    protected async withoutQaapChanges(conv: QaapAgentConversation, tip: string, commit: string): Promise<string> {
+        const tree = await this.withQaapOwnFilesOf(conv.cwd, tip, commit);
+        return tree === commit ? commit : this.commitTree(conv.cwd, tree, [], 'Qaap turn', conv.ownerLogin);
+    }
+
     /**
      * `tree` with its top-level `.qaap` entry replaced by the one of `tip` (or dropped when `tip` has none), so a turn's
      * changes to Qaap's own files never reach the branch. Only the root tree is rewritten (`git mktree`); `tree` itself
@@ -999,12 +1041,12 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
     }
 
     /** A commit on the task branch: the user's commit author when set, else `QAAP_GIT_USER_*`, else Qaap's default. */
-    protected async commitTree(cwd: string, tree: string, parent: string, message: string, ownerLogin?: string): Promise<string> {
+    protected async commitTree(cwd: string, tree: string, parent: string | readonly string[], message: string, ownerLogin?: string): Promise<string> {
         const identity = resolveQaapGitCommitIdentity(this.gitPreferences?.get(ownerLogin), {
             name: process.env.QAAP_GIT_USER_NAME?.trim() || 'Qaap',
             email: process.env.QAAP_GIT_USER_EMAIL?.trim() || 'qaap@local',
         });
-        const result = await this.git(cwd, [...qaapGitCommitIdentityArgs(identity), 'commit-tree', tree, '-p', parent, '-m', message]);
+        const result = await this.git(cwd, [...qaapGitCommitIdentityArgs(identity), 'commit-tree', tree, ...[parent].flat().flatMap(sha => ['-p', sha]), '-m', message]);
         const sha = result.stdout.trim();
         if (result.status !== 0 || !/^[0-9a-f]{40,64}$/.test(sha)) {
             throw new Error(`git commit-tree failed: ${result.stderr.trim().slice(0, 300)}`);
@@ -1436,6 +1478,119 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
         const repo = path.basename(remote, '.git');
         const owner = path.basename(path.dirname(remote));
         return { owner, repo, localRemote: remote };
+    }
+
+    /** Merges of the base branch into a task's pull request, whose conflicts the agent settles. */
+    protected readonly baseMerger = new QaapPullRequestBaseMerger(
+        (cwd, args, env, timeoutMs, input) => this.store.mutatingGit(cwd, args, env, timeoutMs, input),
+        (cwd, args, env, timeoutMs) => this.store.mutatingGitBuffer(cwd, args, timeoutMs, env),
+    );
+
+    /**
+     * Starts settling the conflict of the task's pull request with its base branch: what Git merges by itself is pushed at
+     * once; otherwise the conflicting files wait for the agent in a folder of the workspace, which never reaches the branch.
+     * Runs in the conversation's queue, so never while a turn of it is being pushed.
+     */
+    prepareBaseMerge(conversationId: string, baseBranch: string): Promise<QaapPullRequestBaseMergePreparation> {
+        return this.enqueue(conversationId, async () => {
+            const context = await this.baseMergeContext(conversationId);
+            const { conv, pr, destination, token } = context;
+            const ref = `refs/heads/${baseBranch}`;
+            const baseSha = await this.withRetry(() => this.readRemoteHead(destination, token, ref, conv.cwd));
+            if (!baseSha || !await this.fetchRemoteHead(conv, destination, token, ref, baseSha, pr)) {
+                throw new Error(nls.localize('qaap/taskPullRequest/baseUnreadable', 'the branch {0} could not be read from GitHub', baseBranch));
+            }
+            return this.store.runSerializedGit(conv.cwd, async () => {
+                const attempt = await this.baseMerger.attempt(conv.cwd, pr.headSha, baseSha);
+                if (attempt.kind === 'unsupported') {
+                    return attempt;
+                }
+                if (attempt.kind === 'merged') {
+                    await this.pushBaseMerge(context, attempt.tree, baseBranch, baseSha);
+                    return { kind: 'pushed' };
+                }
+                const directory = baseMergeDirectory(pr.number);
+                await this.baseMerger.write(conv.cwd, attempt, directory);
+                return { kind: 'agent', directory, files: attempt.conflicts.map(conflict => conflict.path), baseSha, headSha: pr.headSha };
+            });
+        });
+    }
+
+    /**
+     * Joins what the agent settled to the rest of the merge and pushes it, on top of whatever its turn changed besides. When it
+     * cannot be pushed it throws, and what the agent settled stays for another try.
+     */
+    finishBaseMerge(
+        conversationId: string, baseBranch: string, prepared: { readonly baseSha: string; readonly headSha: string },
+    ): Promise<QaapPullRequestBaseMergeOutcome> {
+        return this.enqueue(conversationId, async () => {
+            const context = await this.baseMergeContext(conversationId);
+            const { conv, pr, destination, token } = context;
+            const directory = baseMergeDirectory(pr.number);
+            const remoteHead = await this.withRetry(() => this.readRemoteHead(destination, token, `refs/heads/${pr.branch}`, conv.cwd));
+            return this.store.runSerializedGit(conv.cwd, async (): Promise<QaapPullRequestBaseMergeOutcome> => {
+                const outcome = async (): Promise<QaapPullRequestBaseMergeOutcome> => {
+                    if (remoteHead !== pr.headSha) {
+                        return { kind: 'foreign' };
+                    }
+                    const resolution = await this.baseMerger.resolve(conv.cwd, pr.headSha, prepared.baseSha, prepared.headSha, directory);
+                    if (resolution.kind !== 'merged') {
+                        return { kind: resolution.kind };
+                    }
+                    const head = await this.pushBaseMerge(context, resolution.tree, baseBranch, prepared.baseSha);
+                    // It is on the branch whatever happens here: a workspace that keeps its text only makes a later edit harder to join.
+                    // Nor under a turn that began while it was pushed.
+                    const now = this.store.get(conversationId);
+                    const kept = now && this.isQuiescent(now)
+                        ? await this.baseMerger.bringIn(conv.cwd, pr.headSha, head, resolution.settled).catch(() => resolution.settled) : resolution.settled;
+                    return { kind: 'pushed', kept };
+                };
+                const result = await outcome();
+                await this.baseMerger.clear(conv.cwd, directory).catch(() => undefined);
+                return result;
+            });
+        });
+    }
+
+    protected async baseMergeContext(conversationId: string): Promise<QaapBaseMergeContext> {
+        const conv = this.store.get(conversationId);
+        const pr = conv?.taskPullRequest;
+        const destination = conv && await this.resolveDestination(conv);
+        await this.prepareOwnerToken(conv?.ownerLogin);
+        const token = conv && this.resolveToken(conv);
+        if (!conv || !pr?.number || !pr.headSha || isTaskPullRequestFinished(pr) || !destination || !token
+            || `${destination.owner}/${destination.repo}`.toLowerCase() !== `${pr.owner}/${pr.repo}`.toLowerCase()) {
+            throw new Error(nls.localize('qaap/taskPullRequest/noOpenPullRequest', 'the task has no open pull request Qaap can push to'));
+        }
+        return { conv, pr: { ...pr, number: pr.number, headSha: pr.headSha }, destination, token };
+    }
+
+    /** A merge commit of the branch and its base. Never forced: a push that arrived meanwhile wins. */
+    protected async pushBaseMerge({ conv, pr, destination, token }: QaapBaseMergeContext, tree: string, baseBranch: string, baseSha: string): Promise<string> {
+        const head = await this.commitTree(conv.cwd, tree, [pr.headSha, baseSha], `Merge ${baseBranch} into ${pr.branch}`, conv.ownerLogin);
+        await this.withRetry(() => this.pushCommit(destination, token, head, `refs/heads/${pr.branch}`, conv.cwd));
+        await this.git(conv.cwd, ['update-ref', `refs/qaap/task-pr/${conv.id}`, head]);
+        const latest = this.store.get(conv.id)?.taskPullRequest ?? pr;
+        // `baseSha` stays where the branch was cut: an undo of work older than this merge starts from there again.
+        const at = Date.now();
+        this.record(conv.id, {
+            ...latest, headSha: head, baseBranch, updatedAt: at,
+            baseMerge: { headSha: head, baseSha, at, ...(latest.lastUserMessageId ? { lastUserMessageId: latest.lastUserMessageId } : {}) },
+        }, {});
+        return head;
+    }
+
+    /** Runs `job` after what the conversation's queue holds; its failure is the caller's, not the queue's. */
+    protected enqueue<T>(conversationId: string, job: () => Promise<T>): Promise<T> {
+        const result = (this.chains.get(conversationId) ?? Promise.resolve()).then(job).finally(() => {
+            // Before the caller goes on: it asks at once whether the queue is empty.
+            if (this.chains.get(conversationId) === link) {
+                this.chains.delete(conversationId);
+            }
+        });
+        const link: Promise<void> = result.then(() => undefined, () => undefined);
+        this.chains.set(conversationId, link);
+        return result;
     }
 
     /** Three-way tree merges that also work on git < 2.40 (no `merge-tree --merge-base`); the support probe is cached. */

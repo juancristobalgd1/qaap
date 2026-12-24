@@ -4,11 +4,13 @@
 // Starts the built browser backend (examples/browser/lib/backend/main.js) in skip-auth local mode with
 // QAAP_PR_AUTOFIX=1, an isolated HOME, a fake `claude` on PATH, a local bare repository as the project's
 // `origin` and a local GitHub REST stub (QAAP_GITHUB_API_BASE_URL) that also serves CI: check runs per
-// commit, annotations and an Actions job log behind a redirect to a "blob" host. Two scenarios:
+// commit, annotations and an Actions job log behind a redirect to a "blob" host. Three scenarios:
 //
 // A. Red, then fixed: CI fails on the commit Qaap pushed; the watch wakes the agent with attempt 1/N and a
 //    fenced excerpt (annotation + log tail, fetched through the redirect without the token); the fix turn
 //    pushes a new commit; CI goes green on it and the loop stays active with no stop comment.
+// C. Conflict: main changes the line the task changed; the agent settles the file Qaap leaves it, Qaap pushes the merge, and
+//    with "Merge when ready" on merges the pull request once it is green.
 // B. Always red: every commit fails; after QAAP_PR_AUTOFIX_MAX_ATTEMPTS fix turns the loop stops with
 //    "Needs you": the PR gets the `qaap: needs attention` label and exactly one marked comment.
 //
@@ -35,6 +37,13 @@ printf '%s\\n' "$line" >> "$STATE/prompts"
 echo run >> "$STATE/runs"
 runs="$(wc -l < "$STATE/runs" | tr -d ' ')"
 printf 'export const run = %s;\\n' "$runs" > "change-$runs.ts"
+# Scenario C: both sides change colours.txt; the wake about the conflict names a folder with the file to settle.
+last="\${line##*USER: }"
+if [[ "$last" == *"scenario-c-task"* && "$last" != *"conflicts with its base branch"* ]]; then printf 'top\\nblue\\nend\\n' > colours.txt; fi
+if [[ "$last" == *"scenario-c-again"* && "$last" != *"conflicts with its base branch"* ]]; then sed 's/blue/navy/' colours.txt > colours.tmp && mv colours.tmp colours.txt; fi
+if [[ "$last" == *"conflicts with its base branch"* ]]; then
+  for file in .qaap/merge/*/colours.txt; do cp "$file" "$STATE/conflict"; printf 'top\\nblue and red\\nend\\n' > "$file"; done
+fi
 emit() { printf '%s\\n' "$1"; }
 emit '{"type":"system","subtype":"init","cwd":"'"$(pwd)"'","session_id":"pr-autofix-e2e","tools":[],"model":"mock/pr-autofix-e2e"}'
 emit '{"type":"assistant","message":{"content":[{"type":"text","text":"Changed the code."}]}}'
@@ -71,7 +80,8 @@ async function waitFor(what, timeoutMs, probe) {
  * GitHub REST stub with CI. `ci(sha)` decides each commit's check run: `{ conclusion }` or `undefined` (running).
  * The job log redirects to `/blob/...` on the same server, which must be fetched without the token.
  */
-function startGithubStub(remoteHead) {
+function startGithubStub(remoteHead, conflicts) {
+    const merges = [];
     const requests = [];
     const pulls = new Map();
     const comments = [];
@@ -113,6 +123,7 @@ function startGithubStub(remoteHead) {
                 const pull = {
                     number, html_url: `https://github.com/${match[1]}/${match[2]}/pull/${number}`, node_id: `PR_${number}`,
                     body: body.body, title: body.title, draft: !!body.draft, state: 'open', head: body.head, base: body.base,
+                    user: { login: '_dev' },
                 };
                 pulls.set(number, pull);
                 return send(201, pull);
@@ -127,9 +138,10 @@ function startGithubStub(remoteHead) {
                 }
                 const full = `${match[1]}/${match[2]}`;
                 const headRef = typeof pull.head === 'string' ? pull.head : pull.head?.ref;
+                const conflict = !pull.merged && conflicts(headRef);
                 return send(200, {
                     ...pull,
-                    merged: false, mergeable: true, mergeable_state: 'clean', updated_at: new Date().toISOString(),
+                    merged: !!pull.merged, mergeable: !conflict, mergeable_state: conflict ? 'dirty' : 'clean', updated_at: new Date().toISOString(),
                     // GitHub sets the author to the token's user: the conversation owner (`_dev` in skip-auth mode).
                     user: { login: '_dev' },
                     head: { ref: headRef, sha: remoteHead(headRef), repo: { full_name: full } },
@@ -161,6 +173,16 @@ function startGithubStub(remoteHead) {
                 res.end();
                 return;
             }
+            if ((match = /^\/repos\/[^/]+\/[^/]+\/pulls\/(\d+)\/merge$/.exec(url.pathname)) && req.method === 'PUT') {
+                const pull = pulls.get(Number(match[1]));
+                const headRef = typeof pull.head === 'string' ? pull.head : pull.head?.ref;
+                if (body?.sha !== remoteHead(headRef)) {
+                    return send(409, { message: 'Head branch was modified. Review and try the merge again.' });
+                }
+                Object.assign(pull, { merged: true, state: 'closed' });
+                merges.push({ number: Number(match[1]), sha: body.sha });
+                return send(200, { merged: true, message: 'Pull Request successfully merged', sha: body.sha });
+            }
             if (/^\/repos\/[^/]+\/[^/]+\/pulls\/\d+\/(reviews|comments)$/.test(url.pathname) && req.method === 'GET') {
                 return send(200, []);
             }
@@ -181,7 +203,7 @@ function startGithubStub(remoteHead) {
         });
     });
     return new Promise(done => server.listen(0, '127.0.0.1', () => done({
-        server, requests, pulls, comments, labels, port: server.address().port,
+        server, requests, pulls, comments, labels, merges, port: server.address().port,
         setCi(fn) { ci = fn; },
     })));
 }
@@ -206,6 +228,7 @@ async function main() {
     execFileSync('git', ['init', '--bare', '-q', '-b', 'main', remote]);
     execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: seed });
     writeFileSync(join(seed, 'README.md'), 'pr autofix e2e\n');
+    writeFileSync(join(seed, 'colours.txt'), 'top\ngrey\nend\n');
     execFileSync('git', [...gitId, 'add', '-A'], { cwd: seed });
     execFileSync('git', [...gitId, 'commit', '-qm', 'init'], { cwd: seed });
     execFileSync('git', ['push', '-q', remote, 'main'], { cwd: seed });
@@ -217,7 +240,17 @@ async function main() {
         }
     };
 
-    const stub = await startGithubStub(remoteHead);
+    /** Whether the branch conflicts with main, as GitHub would find out. */
+    const conflicts = ref => {
+        try {
+            execFileSync('git', ['--git-dir', remote, 'merge-tree', '--write-tree', `refs/heads/${ref}`, 'refs/heads/main'], { stdio: 'ignore' });
+            return false;
+        } catch {
+            return true;
+        }
+    };
+
+    const stub = await startGithubStub(remoteHead, conflicts);
     const base = `http://127.0.0.1:${options.port}`;
     const env = {
         ...process.env,
@@ -356,6 +389,49 @@ async function main() {
             [bComments.length === 1 && bComments[0].body.includes('<!-- qaap:pr-autofix -->'), `B: one marked stop comment (${bComments.length})`],
             [bLabels.includes('qaap: needs attention'), `B: PR labelled "qaap: needs attention" (${bLabels.join(', ')})`],
             [JSON.stringify(bAfter?.messages ?? []).includes('It needs you now'), 'B: transcript tells the owner'],
+        );
+
+        // ── C. Someone changes the same line on main: the agent settles the conflict, then Qaap merges the pull request. ──
+        stub.setCi(() => ({ conclusion: 'success' }));
+        const c = await startTask('scenario-c', 'scenario-c-task: make the colours blue.');
+        console.log(`C: conversation ${c.id}, PR #${c.number}; main changes the same line`);
+        writeFileSync(join(seed, 'colours.txt'), 'top\nred\nend\n');
+        writeFileSync(join(seed, 'upstream.txt'), 'upstream\n');
+        execFileSync('git', [...gitId, 'add', '-A'], { cwd: seed });
+        execFileSync('git', [...gitId, 'commit', '-qm', 'red'], { cwd: seed });
+        execFileSync('git', ['push', '-q', remote, 'main'], { cwd: seed });
+        const upstream = remoteHead('main');
+        const cSettled = await waitFor('C: the conflict to be settled and pushed', 180_000, async () => {
+            const conv = await getConv(c.id);
+            const head = remoteHead(c.branch);
+            return head && head !== c.firstHead && !conflicts(c.branch) && conv?.taskPullRequest?.headSha === head ? conv : undefined;
+        });
+        const cHead = remoteHead(c.branch);
+        const inRemote = (...args) => execFileSync('git', ['--git-dir', remote, ...args], { encoding: 'utf8' });
+        const files = inRemote('ls-tree', '-r', '--name-only', cHead);
+        await api('POST', `${CONVERSATIONS}/${c.id}/messages`, { content: 'scenario-c-again: make it navy.' });
+        await waitFor('C: the later edit of the settled line to be pushed', 120_000, async () => {
+            const conv = await getConv(c.id);
+            const head = remoteHead(c.branch);
+            return head !== cHead && conv?.taskPullRequest?.headSha === head ? conv : undefined;
+        });
+        const cAgain = execFileSync('git', ['--git-dir', remote, 'show', `refs/heads/${c.branch}:colours.txt`], { encoding: 'utf8' });
+        const switched = await api('POST', `${CONVERSATIONS}/${c.id}/pull-request-watch/merge-when-ready`, { enabled: true });
+        const cMerged = await waitFor('C: the merge', 120_000, async () => {
+            const conv = await getConv(c.id);
+            return conv?.pullRequestWatch?.stopReason === 'merged' ? conv : undefined;
+        });
+        checks.push(
+            [readFileSync(join(state, 'conflict'), 'utf8').includes('<<<<<<<'), 'C: the agent got the file with its markers'],
+            [inRemote('show', `${cHead}:colours.txt`) === 'top\nblue and red\nend\n', 'C: the branch has what the agent settled'],
+            [files.includes('upstream.txt') && !files.includes('.qaap'), 'C: with the rest of main, and nothing of Qaap'],
+            [inRemote('rev-list', '--parents', '-1', cHead).trim().split(' ')[2] === upstream
+                && inRemote('merge-base', c.firstHead, cHead).trim() === c.firstHead, 'C: as a merge of both, never forced'],
+            [wakes(cSettled).length === 1 && wakes(cSettled)[0].content.includes('attempt 1/'), `C: in one attempt (${wakes(cSettled).length})`],
+            [cAgain === 'top\nnavy and red\nend\n', `C: a later edit of that line follows the merge (${JSON.stringify(cAgain)})`],
+            [switched.status === 200, `C: "Merge when ready" accepted (${switched.status})`],
+            [stub.merges.length === 1 && stub.merges[0].number === c.number && stub.merges[0].sha === remoteHead(c.branch), `C: merged once, the checked commit (${JSON.stringify(stub.merges)})`],
+            [cMerged.taskPullRequest?.state === 'merged', `C: the task knows (${cMerged.taskPullRequest?.state})`],
         );
 
         for (const [passed, label] of checks) {

@@ -1272,6 +1272,97 @@ describe('QaapTaskPullRequestService', function (): void {
         expect(branchFiles()).to.deep.equal(['README.md', 'a.ts']);
         expect(fake.records.at(-1)!.pr.restoreSeenAt).to.equal(undo.capturedAt);
     });
+
+    describe('settling a conflict with the base branch', () => {
+
+        const waiting = (): string => path.join(repo, '.qaap/merge/7/README.md');
+        const branch = (file: string): string => git(remote, ['show', `refs/heads/qaap/task/c1:${file}`]);
+        const readme = (): string => fs.readFileSync(path.join(repo, 'README.md'), 'utf8');
+
+        /** Someone changes the base on GitHub, not in the checkout. */
+        function changeBase(files: Record<string, string>): string {
+            const other = path.join(work, 'someone');
+            git(work, ['clone', '-q', remote, other]);
+            for (const [file, content] of Object.entries(files)) {
+                fs.writeFileSync(path.join(other, file), content);
+            }
+            git(other, ['add', '-A']);
+            git(other, ['commit', '-qm', 'theirs']);
+            git(other, ['push', '-q', 'origin', 'HEAD:main']);
+            return git(other, ['rev-parse', 'HEAD']).trim();
+        }
+
+        async function settled(): Promise<string> {
+            turn('u1', 't1', () => fs.writeFileSync(path.join(repo, 'README.md'), 'blue\n'));
+            fake.tasks = [task('t1'), task('t2'), task('t3')];
+            await service.sync('c1');
+            const base = changeBase({ 'README.md': 'red\n', 'theirs.ts': 'theirs\n' });
+            const prepared = await service.prepareBaseMerge('c1', 'main');
+            // The watch asks this in the very next step.
+            expect(service.isSettled('c1')).to.equal(true);
+            expect(prepared).to.include({ kind: 'agent', baseSha: base });
+            // The turn that settles it is one of the task, with its snapshots.
+            turn('w1', 't1', () => fs.writeFileSync(waiting(), 'blue and red\n'));
+            await service.sync('c1');
+            expect(fake.records.at(-1)!.pr).to.include({ lastUserMessageId: 'w1', lastError: undefined });
+            expect(await service.finishBaseMerge('c1', 'main', prepared as { baseSha: string; headSha: string })).to.deep.equal({ kind: 'pushed', kept: [] });
+            // The snapshots of this spec count; the merge has the time.
+            clock = Math.max(clock, fake.conv.taskPullRequest!.baseMerge!.at + 1);
+            return base;
+        }
+
+        it('pushes the merge, and the next edit of the same line follows it', async () => {
+            const base = await settled();
+            expect(branch('README.md') + branch('theirs.ts')).to.equal('blue and red\ntheirs\n');
+            expect(git(remote, ['merge-base', 'main', 'qaap/task/c1']).trim()).to.equal(base);
+            expect(fs.existsSync(waiting())).to.equal(false);
+            expect(readme()).to.equal('blue and red\n');
+            turn('u2', 't2', () => fs.writeFileSync(path.join(repo, 'README.md'), 'navy and red\n'));
+            await service.sync('c1');
+            expect(branch('README.md') + branch('theirs.ts')).to.equal('navy and red\ntheirs\n');
+            expect(fake.records.at(-1)!.pr.lastError).to.equal(undefined);
+        });
+
+        it('undoes a later turn on top of the merge, and an older one without it', async () => {
+            await settled();
+            turn('u2', 't2', () => fs.writeFileSync(path.join(repo, 'README.md'), 'navy and red\n'));
+            turn('u3', 't3', () => fs.writeFileSync(path.join(repo, 'c.ts'), 'c\n'));
+            await service.sync('c1');
+            const restore = async (id: string, content: string): Promise<void> => {
+                const target = fake.conv.checkpoints!.find(checkpoint => checkpoint.id === id)!;
+                fs.rmSync(path.join(repo, 'c.ts'), { force: true });
+                fs.writeFileSync(path.join(repo, 'README.md'), content);
+                fake.conv = { ...fake.conv, checkpoints: [...fake.conv.checkpoints!, { ...snapshot(repo, `undo-${id}`, 'u3'), restoredFrom: target.commit }] };
+                await service.sync('c1');
+                expect(fake.records.at(-1)!.pr.lastError, id).to.equal(undefined);
+            };
+            await restore('u2-post', 'navy and red\n');
+            expect(branch('README.md')).to.equal('navy and red\n');
+            expect(branchFiles()).to.deep.equal(['README.md', 'theirs.ts']);
+            await restore('u1-post', 'blue\n');
+            expect(branch('README.md')).to.equal('blue\n');
+            expect(branchFiles()).to.deep.equal(['README.md']);
+            expect(fake.conv.taskPullRequest?.baseMerge).to.equal(undefined);
+        });
+
+        it('keeps what the agent settled when the push fails, and pushes over nobody', async () => {
+            turn('u1', 't1', () => fs.writeFileSync(path.join(repo, 'README.md'), 'blue\n'));
+            fake.tasks = [task('t1')];
+            await service.sync('c1');
+            changeBase({ 'README.md': 'red\n' });
+            const prepared = await service.prepareBaseMerge('c1', 'main') as { baseSha: string; headSha: string };
+            fs.writeFileSync(waiting(), 'both\n');
+            service.pushFailure = 'rejected';
+            const failure = await service.finishBaseMerge('c1', 'main', prepared).then(() => undefined, (error: Error) => error.message);
+            expect(failure).to.equal('rejected');
+            expect(fs.readFileSync(waiting(), 'utf8')).to.equal('both\n');
+            expect(readme()).to.equal('blue\n');
+            service.pushFailure = undefined;
+            git(remote, ['update-ref', 'refs/heads/qaap/task/c1', 'refs/heads/main']);
+            expect(await service.finishBaseMerge('c1', 'main', prepared)).to.deep.equal({ kind: 'foreign' });
+            expect(branch('README.md')).to.equal('red\n');
+        });
+    });
 });
 
 /** A stand-in for the desktop `gh` / `GH_TOKEN` resolver: a fixed mode and token, counting invalidations. */

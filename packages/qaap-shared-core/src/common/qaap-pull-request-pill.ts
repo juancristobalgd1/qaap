@@ -56,11 +56,12 @@ export function resolveQaapPullRequestStatus(source: Source | undefined): QaapPu
         if (watching && autofix?.state === 'needs-you') {
             return 'needs-you';
         }
-        if (ownWatch?.conflict || autofix?.conflict || !ownWatch && ownLink?.mergeable === false) {
-            return 'conflict';
-        }
-        if (watching && autofix && autofix.attempts > 0 && checks !== 'passed') {
+        const conflict = ownWatch?.conflict || autofix?.conflict || !ownWatch && ownLink?.mergeable === false;
+        if (watching && autofix && autofix.attempts > 0 && (conflict || checks !== 'passed')) {
             return 'fixing';
+        }
+        if (conflict) {
+            return 'conflict';
         }
         switch (checks) {
             case 'failed': return 'failed';

@@ -20,6 +20,7 @@ import type { QaapCreateAgentTaskRequest } from '../common/qaap-agent-task';
 import { agentSupportsModelPicker } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
 import { formatQaapAgentAttachmentPromptLine, type QaapAgentAttachmentRef } from '@theia/qaap-shared-core/lib/common/qaap-agent-attachment-contract';
 import { isExplicitAutoApprovePolicy } from '../common/qaap-agent-auto-approve';
+import { pullRequestMergedBasePreamble } from '../common/qaap-pull-request-autofix';
 import {
     createComposerGitActionDisplayMarker,
     type ComposerGitActionDisplayMetadata,
@@ -150,7 +151,10 @@ export function buildTaskCreateRequest(
         ...(requestConv.autoApprove === false && !isExplicitAutoApprovePolicy(requestConv.approvalPolicyId)
             ? { autoApprove: false }
             : {}),
-        ...(requestConv.contextPreamble ? { contextPreamble: requestConv.contextPreamble } : {}),
+        ...(() => {
+            const preamble = [requestConv.contextPreamble, pullRequestMergedBasePreamble(requestConv.taskPullRequest)].filter(Boolean).join('\n\n');
+            return preamble ? { contextPreamble: preamble } : {};
+        })(),
         ...qaapDelegationRoleFor(requestConv, lastUser?.id),
         ...qaapSecretAttendanceFor(requestConv, lastUser?.id),
         ...(requestConv.interactionModeId ? { interactionModeId: requestConv.interactionModeId } : {}),
