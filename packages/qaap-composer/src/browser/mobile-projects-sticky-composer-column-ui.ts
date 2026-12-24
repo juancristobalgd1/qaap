@@ -173,6 +173,8 @@ export class MobileProjectsStickyComposerColumnUi {
         inputPlaceholder?: string;
         /** Label above the input for a draft that was restored, not sent (see qaap-composer-restored-draft). */
         getMentionOptions?: () => readonly StickyComposerTokenOption[];
+        /** The models of the `@` menu are still loading. */
+        isMentionLoading?: () => boolean;
         /** The `#` menu: the project's pull requests. */
         getVariableOptions?: () => readonly StickyComposerTokenOption[];
         /** Harness ids a hand-typed `@claude` may name. */
@@ -605,6 +607,7 @@ export class MobileProjectsStickyComposerColumnUi {
                 attachScrollFades: scroller => attachQaapScrollEdgeFades(scroller),
                 variableButtonTitle: nls.localize('qaap/mobileProjects/stickyComposerPullRequest', 'Reference a pull request (#)'),
                 subscribeOptionsChanged: options.subscribeTokenOptionsChanged,
+                isMentionLoading: options.isMentionLoading,
                 onOpenPullRequest: options.onOpenPullRequest,
             });
             modelLabelListeners.add(input, Disposable.create(() => mentionUi.dispose()));
@@ -640,7 +643,8 @@ export class MobileProjectsStickyComposerColumnUi {
             options.setDraft('');
             updateSend();
             try {
-                const sent = QaapComposerInlineTokens.toSentDraft(draft, new Set(options.getMentionAgentIds?.()));
+                const models = draft.includes('@') ? options.getMentionOptions?.().flatMap(option => option.model && option.mention ? [option.mention] : []) ?? [] : [];
+                const sent = QaapComposerInlineTokens.toSentDraft(QaapComposerInlineTokens.withTypedMentions(draft, models), new Set(options.getMentionAgentIds?.()));
                 handler(sent.text, sent);
             } finally {
                 window.setTimeout(() => {

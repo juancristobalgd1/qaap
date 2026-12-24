@@ -115,6 +115,13 @@ describe('qaap-composer-inline-tokens', () => {
             expect(toSentDraft(draft).text).to.equal(`ask ${link} to look`);
         });
 
+        it('takes names written by hand or pasted, the longest one, and nothing that only looks like one', () => {
+            const picks = [{ ...astra, label: 'GPT-6', model: { ...astra.model, modelId: 'gpt-6' } }, astra, neon];
+            const sent = toSentDraft(QaapComposerInlineTokens.withTypedMentions('@gemini neon (low) ask @gpt-6.3-astra. Not @GPT-6.4, me@GPT-6 or `@GPT-6`', picks));
+            expect(sent.mention).to.deep.equal(neon);
+            expect(sent.text).to.equal(`@antigravity ask ${link}. Not @GPT-6.4, me@GPT-6 or \`@GPT-6\``);
+        });
+
         it('comes back as the same agent when another one has its name in this browser', () => {
             QaapComposerInlineTokens.resetPicks();
             rememberPick({ ...astra, agentId: 'opencode' });

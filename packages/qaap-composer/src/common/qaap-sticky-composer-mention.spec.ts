@@ -108,6 +108,9 @@ describe('qaap-sticky-composer-mention', () => {
 
         let input: HTMLTextAreaElement;
         let opened: number[];
+        let offered: StickyComposerMentionAgent[];
+        let loading: boolean;
+        let loaded: () => void;
         let dispose: () => void;
 
         const labels = (): string[] => [...document.querySelectorAll('.theia-mobile-projects-sticky-composer-mention-option-label')].map(node => node.textContent!);
@@ -124,6 +127,8 @@ describe('qaap-sticky-composer-mention', () => {
             QaapComposerInlineTokens.resetPicks();
             window.localStorage?.clear();
             opened = [];
+            offered = agents;
+            loading = false;
             const inputWrap = document.createElement('div');
             input = document.createElement('textarea');
             inputWrap.append(input);
@@ -131,7 +136,12 @@ describe('qaap-sticky-composer-mention', () => {
             const ui = attachStickyComposerMentionUi({
                 inputWrap,
                 input,
-                getMentionOptions: () => buildStickyComposerMentionOptions(agents, undefined),
+                getMentionOptions: () => buildStickyComposerMentionOptions(offered, undefined),
+                isMentionLoading: () => loading,
+                subscribeOptionsChanged: listener => {
+                    loaded = listener;
+                    return { dispose: () => undefined };
+                },
                 getVariableOptions: () => buildStickyComposerPullRequestOptions(
                     { kind: 'ready', pullRequests: [{ number: 872, title: 'Reconcile', state: 'merged' }] }, { owner: 'o', name: 'r' }),
                 onDraftChange: () => undefined,
@@ -180,6 +190,27 @@ describe('qaap-sticky-composer-mention', () => {
             expect(labels(), 'the whole name').to.deep.equal(['Gemini Neon']);
             type('ask @gemini to look');
             expect(document.querySelector<HTMLElement>('.theia-mobile-projects-sticky-composer-mention-popover')!.hidden).to.equal(true);
+        });
+
+        it('waits for a name whose harness has not answered yet, and Enter does not send half of it', () => {
+            const popover = (): HTMLElement => document.querySelector<HTMLElement>('.theia-mobile-projects-sticky-composer-mention-popover')!;
+            const enter = (): boolean => input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+            offered = agents.map(agent => ({ ...agent, models: undefined }));
+            loading = true;
+            input.focus();
+            type('ask @gemini');
+            expect(popover().textContent).to.contain('Loading models');
+            expect(enter(), 'held').to.equal(false);
+            offered = agents;
+            loaded();
+            expect(labels()).to.deep.equal(['Gemini Neon']);
+            key('Escape');
+            loaded();
+            expect(popover().hidden, 'closed by the user').to.equal(true);
+            loading = false;
+            type('ask @nobody');
+            expect(popover().hidden).to.equal(true);
+            expect(enter(), 'nothing to wait for').to.equal(true);
         });
 
         it('sends to a harness its first model when none was chosen for it', () => {

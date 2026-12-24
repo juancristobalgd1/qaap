@@ -434,6 +434,10 @@ export class MobileProjectsStickyComposerContextUi {
         return ready.length > 0 ? ready : backendAgents;
     }
 
+    isMentionLoading(): boolean {
+        return !!this.mentionModelsLoading;
+    }
+
     /** Asks each harness for its models, one after another as the model picker does; the open menu repaints with each answer. */
     protected loadMentionModels(agentIds: readonly string[]): void {
         const sheets = this.host.stickyComposerSheetsUi;
@@ -450,7 +454,10 @@ export class MobileProjectsStickyComposerContextUi {
                 this.fireTokenOptionsChanged();
             }
         };
-        void load().finally(() => { this.mentionModelsLoading = false; });
+        void load().finally(() => {
+            this.mentionModelsLoading = false;
+            this.fireTokenOptionsChanged();
+        });
     }
     resolveComposerSkillOptions(): StickyComposerTokenOption[] {
         return buildStickyComposerSkillOptions(this.host.getComposerSkills?.() ?? []);

@@ -5,6 +5,7 @@
 
 import type { QaapAgUiEvent } from './qaap-ag-ui-transcript-adapter';
 import { normalizeQaiqToolName } from './qaap-qaiq-stream';
+import { isOpencodeCompactionSummary } from './qaap-opencode-stream';
 import type { QaapCliAgUiStreamEmitter } from './qaap-cli-ag-ui-stream';
 
 interface OpencodeToolPart {
@@ -68,7 +69,7 @@ export class QaapOpencodeAgUiStreamEmitter implements QaapCliAgUiStreamEmitter {
         }
         switch (envelope.type) {
             case 'text':
-                return envelope.part?.text?.trim() ? this.appendText(envelope.part.text, envelope.part.id) : [];
+                return envelope.part?.text?.trim() && !isOpencodeCompactionSummary(envelope.part.text) ? this.appendText(envelope.part.text, envelope.part.id) : [];
             case 'reasoning':
                 return envelope.part?.text?.trim() ? this.appendThought(envelope.part.text) : [];
             case 'tool_use':

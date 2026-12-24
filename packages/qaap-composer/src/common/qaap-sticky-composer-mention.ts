@@ -300,6 +300,8 @@ export function attachStickyComposerMentionUi(options: {
     onOpenPullRequest?: (pullRequest: StickyComposerPullRequestTarget) => void;
     /** Options that load later (the `#` pull requests) call back here; the open menu repaints with them. */
     subscribeOptionsChanged?: (listener: () => void) => { dispose(): void };
+    /** The harnesses are still being asked for their models: a name that is not in the `@` menu can still come. */
+    isMentionLoading?: () => boolean;
 }): StickyComposerTokenUi {
     const {
         inputWrap,
@@ -320,7 +322,10 @@ export function attachStickyComposerMentionUi(options: {
         attachScrollFades,
         onOpenPullRequest,
         subscribeOptionsChanged,
+        isMentionLoading,
     } = options;
+    /** The user closed the menu of this token: options that load later do not bring it back. */
+    let dismissed = false;
     inputWrap.classList.add('theia-mod-mention-host');
 
     const mentionBtn = document.createElement('button');
@@ -614,7 +619,17 @@ export function attachStickyComposerMentionUi(options: {
         for (const token of found.slice(0, searching ? MAX_FILTERED_ROWS : undefined)) {
             list.append(createOption(token, searching));
         }
+        if (found.length === 0 && isWaitingForModels(active)) {
+            const loading = createHeading(nls.localize('qaap/composer/mentionLoading', 'Loading models…'));
+            loading.classList.add('theia-mod-loading');
+            loading.setAttribute('role', 'status');
+            list.append(loading);
+        }
     };
+
+    /** Only the word being typed waits: with a space after it, it is text. */
+    const isWaitingForModels = (active: ReturnType<typeof findActiveComposerToken>): boolean =>
+        active?.trigger === '@' && !/\s/.test(active.query) && (isMentionLoading?.() ?? false);
 
     const createHeading = (text: string): HTMLElement => {
         const heading = document.createElement('div');
@@ -816,12 +831,17 @@ export function attachStickyComposerMentionUi(options: {
         onDraftChange(applied.value);
         input.setSelectionRange(applied.caret, applied.caret);
         afterInputChange?.();
+        dismissed = true;
         hide();
         input.focus();
     };
 
     const refresh = (): void => {
         if (popover.hidden) {
+            // A name typed before its harness answered found nothing and closed the menu.
+            if (!dismissed && input.ownerDocument.activeElement === input && findActive(input.selectionStart ?? input.value.length)?.trigger === '@') {
+                show();
+            }
             return;
         }
         const focused = list.querySelector<HTMLElement>('.theia-mobile-projects-sticky-composer-mention-option.theia-mod-focused');
@@ -875,6 +895,7 @@ export function attachStickyComposerMentionUi(options: {
 
     const onInput = (): void => {
         forcedTrigger = undefined;
+        dismissed = false;
         const caret = input.selectionStart ?? input.value.length;
         const active = findActive(caret);
         if (active || slashPluginPanel) {
@@ -910,6 +931,7 @@ export function attachStickyComposerMentionUi(options: {
                 positionPopover();
                 return;
             }
+            dismissed = true;
             hide();
             return;
         }
@@ -925,6 +947,10 @@ export function attachStickyComposerMentionUi(options: {
             ),
         ];
         if (!buttons.length) {
+            if (ev.key === 'Enter' && isWaitingForModels(findActive(input.selectionStart ?? input.value.length))) {
+                // Sent now, the message would go out in the middle of a name.
+                ev.preventDefault();
+            }
             return;
         }
         const current = buttons.findIndex(btn => btn.classList.contains('theia-mod-focused'));
