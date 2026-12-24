@@ -184,13 +184,13 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
         ? undefined
         : mention?.model ?? (selectedAgentId === options.resolvedPinnedId
             ? ctx.host.transcriptComposerUi.resolveTranscriptComposerAgentModel(selectedAgentId, chipCwd)
-            : readStoredAgentModel(chipCwd, selectedAgentId));
+            : readStoredAgentModel(chipCwd, selectedAgentId) ?? mention?.firstModel);
     // The composer's model belongs to the chip's agent; an @mention of another agent carries that agent's stored pick.
     const composerModel = isNewTask
         ? newTaskAgentModel
         : mention?.model ?? (selectedAgentId === options.resolvedPinnedId
             ? ctx.host.transcriptComposerAgentModel
-            : readStoredAgentModel(sendCwd, selectedAgentId));
+            : readStoredAgentModel(sendCwd, selectedAgentId) ?? mention?.firstModel);
     // A harness whose CLI is not installed on this workspace cannot run even a Free model:
     // hold the send, keep the draft in the composer, and open Connect (Install) right away.
     const openSignIn = selectedAgentId ? () => { void ctx.host.openAgentSignInTerminal?.(selectedAgentId); } : undefined;

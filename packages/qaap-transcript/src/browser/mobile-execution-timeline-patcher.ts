@@ -58,6 +58,7 @@ import {
     mobileToolGroupStateLabel,
     mobileToolGroupSummaryAriaLabel,
     mobileToolStateIconClass,
+    plainNarrative,
     syncMobileNarrativeToggle,
 } from './mobile-execution-event-renderer';
 import { MOBILE_EXECUTION_TIMELINE_CLASS, createMobileExecutionEventTimeline } from './qaap-execution-event-timeline';
@@ -160,11 +161,11 @@ function patchMobileExecutionEventSection(
         if (!narrativeEl) {
             narrativeEl = document.createElement('p');
             narrativeEl.className = 'theia-mobile-execution-event-narrative theia-mod-agent';
-            narrativeEl.textContent = next.narrative;
+            narrativeEl.textContent = plainNarrative(next.narrative);
             section.prepend(narrativeEl);
             syncMobileNarrativeToggle(narrativeEl);
         } else if (prev.narrative !== next.narrative) {
-            narrativeEl.textContent = next.narrative;
+            narrativeEl.textContent = plainNarrative(next.narrative);
             syncMobileNarrativeToggle(narrativeEl);
         }
     }

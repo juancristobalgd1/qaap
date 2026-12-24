@@ -211,7 +211,7 @@ export class QaapCodexStreamAccumulator {
             }
             return;
         }
-        if (isCodexToolItem(itemType)) {
+        if (isCodexToolItem(itemType) && !isCodexUnnamedToolItem(itemType, item)) {
             const name = classifyCodexToolName(itemType, item);
             const args = buildCodexToolArgs(itemType, item);
             this.upsertTool(itemId, name, args, false);
@@ -235,7 +235,7 @@ export class QaapCodexStreamAccumulator {
             }
             return;
         }
-        if (isCodexToolItem(itemType)) {
+        if (isCodexToolItem(itemType) && !isCodexUnnamedToolItem(itemType, item)) {
             const name = classifyCodexToolName(itemType, item);
             const args = buildCodexToolArgs(itemType, item);
             const result = extractCodexToolResult(itemType, item);
@@ -348,6 +348,11 @@ function isCodexToolItem(itemType: string): boolean {
         || itemType === 'mcp_tool_call'
         || itemType === 'web_search'
         || itemType === 'tool_call';
+}
+
+/** Since 0.180 Codex announces each call also as a bare `tool_call` (`exec`), with nothing in it: the call itself follows as an item of its own. */
+function isCodexUnnamedToolItem(itemType: string, item: { readonly tool?: string; readonly command?: string; readonly text?: string; readonly output?: string }): boolean {
+    return itemType === 'tool_call' && (!item.tool?.trim() || item.tool === 'exec') && ![item.command, item.text, item.output].some(value => typeof value === 'string' && value.trim());
 }
 
 function isCodexCollabItem(itemType: string): boolean {

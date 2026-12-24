@@ -9,13 +9,15 @@
 // into the event-based timeline tree: narrative events with grouped tool
 // children. Extracted from qaap-execution-event-timeline.ts.
 
+import { resolveTranscriptDelegationToolKind } from '../common/qaap-transcript-delegation-core';
 import { formatQaapTranscriptDeviceToolDetail, parseQaapTranscriptDeviceToolOperation } from '../common/qaap-transcript-device-tool';
 import { nls } from '@theia/core/lib/common/nls';
 import type { QaapAgentMessageSegmentDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
-import { extractToolArgFilePath, formatReadToolDetailFromArgs } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-list-metrics';
+import { describeMcpTool, extractToolArgFilePath, formatReadToolDetailFromArgs } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-list-metrics';
 import { classifyTranscriptToolActivityKind, extractTranscriptTaskSummary } from '../common/qaap-agent-transcript-segments';
 import { isTranscriptSubagentToolName } from '../common/qaap-transcript-activity-nesting';
 import { parseQaapTranscriptPreviewToolOperation } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
+import { unwrapShellCommand } from '@theia/qaap-shared-core/lib/common/qaap-shell-command';
 import { isAgentToolResultFailure } from '@theia/qaap-shared-core/lib/common/qaap-transcript-content-display';
 import { isTranscriptToolCallRejected } from '../common/qaap-transcript-tool-rejection';
 import {
@@ -184,6 +186,14 @@ function describeMobileTool(segment: Extract<QaapAgentMessageSegmentDTO, { type:
             narrative: nls.localize('qaap/transcript/previewToolNarrative', 'Running the app preview.'),
         };
     }
+    if (resolveTranscriptDelegationToolKind(segment.name) || /^(?:mcp__)?qaaq(?:_[0-9a-f]{16})?_+qaaq_list_agents$/.test(segment.name)) {
+        return {
+            kind: 'other',
+            icon: 'codicon-organization',
+            verb: nls.localize('qaap/transcript/teamToolVerb', 'Team'),
+            narrative: nls.localize('qaap/transcript/teamToolNarrative', "I'm working with other agents."),
+        };
+    }
     if (isTranscriptWebSearchTool(segment.name)) {
         return {
             kind: 'explore',
@@ -281,7 +291,7 @@ function extractToolDetail(segment: Extract<QaapAgentMessageSegmentDTO, { type: 
     if (filePath) {
         return fileBasename(filePath);
     }
-    return segment.name;
+    return describeMcpTool(segment.name) ?? segment.name;
 }
 
 function extractCommand(args: string | undefined): string | undefined {
@@ -293,7 +303,7 @@ function extractCommand(args: string | undefined): string | undefined {
         if (typeof parsed === 'object' && parsed !== null) {
             const command = parsed.command ?? parsed.cmd ?? parsed.input;
             if (typeof command === 'string') {
-                return command;
+                return unwrapShellCommand(command.trim());
             }
         }
     } catch {

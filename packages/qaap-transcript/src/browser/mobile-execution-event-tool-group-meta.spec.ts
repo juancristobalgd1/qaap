@@ -215,4 +215,10 @@ describe('mobile execution trace: tool group meta shows what ran', () => {
         expect(formatMobileEventSummary(event)).to.equal('denied');
         expect(describeMobileToolGroupMeta(event).command).to.equal(false);
     });
+
+    it('names commands and MCP tools without the marks of the harness', () => {
+        expect(firstEvent([bash('t1', "/bin/zsh -lc 'cat README.md'")]).tools[0].detail).to.equal('cat README.md');
+        const team = firstEvent([{ type: 'tool', toolUseId: 't2', name: 'mcp__qaaq_a341a52d538e589f__qaaq_list_agents', args: '{}', finished: true, result: 'ok' }]);
+        expect(team.tools[0].detail).to.equal('Checking which agents can help');
+    });
 });

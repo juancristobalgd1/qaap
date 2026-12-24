@@ -16,39 +16,14 @@ import type { QaapAgentMessageSegmentDTO } from '@theia/qaap-shared-core/lib/com
 
 export type ToolUmbrella = 'explore' | 'modify';
 
+import { unwrapShellCommand } from '@theia/qaap-shared-core/lib/common/qaap-shell-command';
+
 export type ToolDetailKind = 'read' | 'search' | 'command' | 'edit' | 'create' | 'other';
 
 /* --- Shell command unwrapping (from CloudCode tool-detail-classify.ts) ------ */
 
 const READ_PROGRAMS = new Set(['bat', 'cat', 'head', 'less', 'more', 'sed', 'tail', 'view']);
 const SEARCH_PROGRAMS = new Set(['ack', 'ag', 'egrep', 'fgrep', 'find', 'grep', 'ripgrep', 'rg']);
-
-export function unwrapShellCommand(cmd: string): string {
-    let current = cmd;
-    for (let i = 0; i < 4; i++) {
-        const envMatch = current.match(/^env(?:\s+\w+=\S+)+\s+([\s\S]*)$/);
-        if (envMatch) {
-            current = envMatch[1]!.trim();
-            continue;
-        }
-        const shellMatch = current.match(
-            /^(?:\/[\w/]*\/)?(?:bash|sh|zsh)(?:\s+-[a-z]+)*\s+(['"])([\s\S]*)\1\s*$/,
-        );
-        if (shellMatch) {
-            current = shellMatch[2]!.trim();
-            continue;
-        }
-        const shellNoQuote = current.match(
-            /^(?:\/[\w/]*\/)?(?:bash|sh|zsh)\s+-[a-z]*c\s+([\s\S]*)$/,
-        );
-        if (shellNoQuote) {
-            current = shellNoQuote[1]!.trim().replace(/^['"]|['"]$/g, '');
-            continue;
-        }
-        break;
-    }
-    return current || cmd;
-}
 
 function tokenizeShell(cmd: string): string[] {
     return cmd.match(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\S+/g) ?? [];

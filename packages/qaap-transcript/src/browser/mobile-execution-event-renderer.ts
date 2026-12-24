@@ -200,6 +200,11 @@ const MOBILE_NARRATIVE_CLAMP_MIN_CHARS = 200;
 const MOBILE_NARRATIVE_CLAMP_MIN_LINES = 4;
 const MOBILE_NARRATIVE_TOGGLE_CLASS = 'theia-mobile-execution-event-narrative-toggle';
 
+/** What an agent says between steps is one quiet paragraph, not a document: the marks of Markdown would only show. */
+export function plainNarrative(text: string): string {
+    return text.replace(/\*\*([^*\n]+)\*\*/g, '$1').replace(/`([^`\n]+)`/g, '$1').replace(/^#{1,6}\s+/gm, '');
+}
+
 /**
  * Clamps a long agent narrative to three lines and adds a "Show more" / "Show less" disclosure
  * right after it. Short narratives get no toggle and no clamp. Idempotent: call it again after
@@ -255,7 +260,7 @@ export function createMobileExecutionEventElement(
     if (event.narrativeSource !== 'synthetic') {
         const narrative = document.createElement('p');
         narrative.className = 'theia-mobile-execution-event-narrative theia-mod-agent';
-        narrative.textContent = event.narrative;
+        narrative.textContent = plainNarrative(event.narrative);
         section.append(narrative);
         syncMobileNarrativeToggle(narrative);
     }

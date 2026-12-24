@@ -69,6 +69,11 @@ describe('QaapCodexAgUiStreamEmitter', () => {
         expect(events.some(event => event.type === 'TOOL_CALL_RESULT' && event.toolCallId === 'item_4' && event.result === 'tool failed')).to.equal(true);
     });
 
+    it('leaves out the bare tool_call Codex 0.180 announces next to the call itself', () => {
+        const emitter = new QaapCodexAgUiStreamEmitter();
+        expect(emitter.push('{"type":"item.started","item":{"id":"a","type":"tool_call","tool":"exec","status":"in_progress"}}\n{"type":"item.completed","item":{"id":"a","type":"tool_call","tool":"exec","status":"completed"}}\n')).to.deep.equal([]);
+    });
+
     it('maps codex msg.text stream chunks to TEXT_MESSAGE events', () => {
         const emitter = new QaapCodexAgUiStreamEmitter();
         const events = emitter.push('{"type":"message","msg":{"type":"text","content":"Hi"}}\n');

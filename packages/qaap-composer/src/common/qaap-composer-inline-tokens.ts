@@ -25,6 +25,8 @@ export interface QaapComposerMentionPick {
     readonly agentId: string;
     /** Absent for a harness: the turn runs with that harness's current model. */
     readonly model?: QaapCreateAgentTaskQaiqModel;
+    /** For a harness: the model it runs when none was ever chosen for it here. */
+    readonly firstModel?: QaapCreateAgentTaskQaiqModel;
 }
 
 export type QaapComposerPullRequestState = 'open' | 'closed' | 'merged';
@@ -139,6 +141,12 @@ export namespace QaapComposerInlineTokens {
             /* full or blocked storage: the pick still works until the page is reloaded */
         }
         return pick;
+    }
+
+    /** What was picked, the last one first. */
+    export function recentPicks(): QaapComposerMentionPick[] {
+        loadPicks();
+        return [...picks.values()].reverse();
     }
 
     /** Test seam. */
