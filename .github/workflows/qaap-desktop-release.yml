@@ -107,7 +107,7 @@ jobs:
   # GitHub's macOS arm64 runners often cancel jobs for lack of capacity ("not acquired by Runner of type hosted").
   # When the arm64 installer is missing after the first pass, retry once on another arm64 image. It is not built on
   # the Intel runner on purpose: the installer ships native modules as installed (npmRebuild: false), so an x64 host
-  # would package x64 binaries into the arm64 app. Last resort: scripts/qaap-desktop-build-mac-arm64-local.sh.
+  # would package x64 binaries into the arm64 app. Last resort: scripts/qaap-desktop-build-mac-local.sh.
   check-mac-arm64:
     name: Check macOS arm64 installer
     needs: [prepare, build]
@@ -164,7 +164,7 @@ jobs:
           missing=0
           for file in Qaap-mac-arm64.dmg Qaap-mac-x64.dmg Qaap-win-x64.exe Qaap-linux-x86_64.AppImage Qaap-linux-x86_64.deb; do
             if ! grep -qx "${file}" <<<"${assets}"; then
-              echo "::error::Missing installer ${file}; the release stays a draft. Re-run the failed jobs or use scripts/qaap-desktop-build-mac-arm64-local.sh for macOS arm64."
+              echo "::error::Missing installer ${file}; the release stays a draft. Re-run the failed jobs or use scripts/qaap-desktop-build-mac-local.sh for macOS."
               missing=1
             fi
           done
