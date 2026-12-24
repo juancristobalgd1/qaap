@@ -24,6 +24,7 @@ export interface QaapComposerPullRequestPillDeps {
     /** Each reports its own failure. */
     stop(chatId: string): void;
     retry(chatId: string): void;
+    setMergeWhenReady(chatId: string, enabled: boolean): void;
     signIn(): void;
 }
 
@@ -139,6 +140,15 @@ export class QaapComposerPullRequestPill {
                 label: nls.localize('qaap/pullRequestPill/retry', 'Try to fix it again'), iconClass: 'codicon-refresh', onSelect: () => this.deps.retry(chatId),
             });
         }
+        if (status.mergeWhenReady !== undefined) {
+            const enabled = status.mergeWhenReady;
+            items.push({
+                label: nls.localize('qaap/pullRequestPill/mergeWhenReady', 'Merge when ready'),
+                detail: nls.localize('qaap/pullRequestPill/mergeWhenReadyDetail', 'Qaap merges it by itself once every check passes. Only this one.'),
+                checked: enabled,
+                onSelect: () => this.deps.setMergeWhenReady(chatId, !enabled),
+            });
+        }
         if (status.watching) {
             items.push({
                 label: nls.localize('qaap/pullRequestPill/stop', 'Stop watching'), iconClass: 'codicon-debug-stop', onSelect: () => this.deps.stop(chatId),
@@ -154,7 +164,7 @@ export class QaapComposerPullRequestPill {
             case 'fixing': return nls.localize('qaap/pullRequestPill/explainFixing', 'The agent is fixing what failed.');
             case 'failed': return nls.localize('qaap/pullRequestPill/explainFailed', 'Some checks failed.');
             case 'review': return nls.localize('qaap/pullRequestPill/explainReview', 'All checks passed. The repository asks for a review or another rule before merging.');
-            case 'ready': return nls.localize('qaap/pullRequestPill/explainReady', 'All checks passed. Merging is up to you.');
+            case 'ready': return status.mergeWhenReady ? nls.localize('qaap/pullRequestPill/explainMerging', 'All checks passed. Qaap is about to merge it.') : nls.localize('qaap/pullRequestPill/explainReady', 'All checks passed. Merging is up to you.');
             case 'conflict': return nls.localize('qaap/pullRequestPill/explainConflict', 'It has a conflict with its base branch.');
             case 'needs-you': return nls.localize('qaap/pullRequestPill/explainNeedsYou', 'The automatic fixes stopped. It needs you.');
             case 'sign-in': return nls.localize('qaap/pullRequestPill/explainSignIn', 'Qaap cannot follow it until you sign in to GitHub again.');

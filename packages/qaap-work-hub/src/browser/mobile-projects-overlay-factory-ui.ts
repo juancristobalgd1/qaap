@@ -19,7 +19,7 @@ import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mob
 import { MobileProjectsParallelUi } from './mobile-projects-parallel-ui';
 import { QaapComposerPullRequestPill, type QaapComposerPullRequest } from '@theia/qaap-composer/lib/browser/qaap-composer-pull-request-pill';
 import type { QaapPullRequestStatus } from '@theia/qaap-shared-core/lib/common/qaap-pull-request-pill';
-import { retryPullRequestAutofix, stopPullRequestWatch } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import { retryPullRequestAutofix, setPullRequestMergeWhenReady, stopPullRequestWatch } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import { startGithubOAuth } from '@theia/qaap-adapters/lib/browser/qaap-github-auth-client';
 import { QaapChatWorkList } from './qaap-chat-work-list';
@@ -155,6 +155,7 @@ export class MobileProjectsOverlayFactoryUi {
                 open: status => this.host.showPullRequest(status),
                 stop: chatId => this.reportFailure(stopPullRequestWatch(chatId), detail => nls.localize('qaap/pullRequestPill/stopFailed', 'Could not stop watching the pull request: {0}', detail)),
                 retry: chatId => this.reportFailure(retryPullRequestAutofix(chatId), detail => nls.localize('qaap/pullRequestPill/retryFailed', 'Could not try again: {0}', detail)),
+                setMergeWhenReady: (chatId, enabled) => this.reportFailure(setPullRequestMergeWhenReady(chatId, enabled), detail => nls.localize('qaap/pullRequestPill/mergeFailed', 'Could not change “Merge when ready”: {0}', detail)),
                 signIn: () => startGithubOAuth(),
             }),
             teamHub,

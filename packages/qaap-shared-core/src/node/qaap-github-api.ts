@@ -1020,7 +1020,8 @@ const GITHUB_MERGE_RECHECK_TIMEOUT_MS = 15_000;
  */
 export async function mergeGithubPullRequest(
     accessToken: string,
-    input: { owner: string; repo: string; number: number }
+    /** `sha`: merge only while this is still the head (GitHub refuses otherwise). */
+    input: { owner: string; repo: string; number: number; sha?: string }
 ): Promise<QaapGithubMergePullRequestResponse> {
     const pullUrl = `${resolveGithubApiBaseUrl()}/repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}/pulls/${input.number}`;
     const mergeMethod = await resolveGithubMergeMethod(accessToken, input.owner, input.repo);
@@ -1034,6 +1035,7 @@ export async function mergeGithubPullRequest(
             },
             body: JSON.stringify({
                 merge_method: mergeMethod,
+                ...(input.sha ? { sha: input.sha } : {}),
                 commit_title: `Merge pull request #${input.number}`,
             }),
         });

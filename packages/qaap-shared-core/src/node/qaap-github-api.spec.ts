@@ -341,6 +341,9 @@ describe('GitHub API wrappers with a stubbed fetch', () => {
         await mergeGithubPullRequest('token', MERGE_INPUT);
         expect(counts.settings).to.equal(1);
         expect(bodies.map(body => JSON.parse(body).merge_method)).to.deep.equal(['squash', 'squash']);
+        // Only a caller that names a commit limits the merge to it.
+        await mergeGithubPullRequest('token', { ...MERGE_INPUT, sha: 'abc' });
+        expect(bodies.map(body => JSON.parse(body).sha)).to.deep.equal([undefined, undefined, 'abc']);
     });
 
     it('falls back to merge without caching when the settings cannot be read', async () => {

@@ -64,6 +64,8 @@
 
 **El PR como un solo botón (24 dic, `feat/pr-pill`, sobre #898; plan de 3 pasos aprobado por el usuario):** la tarjeta «Create a pull request…?» y la fila «Waiting · Watching…» ya no existen. `QaapComposerPullRequestPill` va de «Create PR» (solo esta tarea / siempre en este proyecto) a «#12 · Checking / Fixing 1/3 / Ready to merge / Needs you / Merged» (`resolveQaapPullRequestStatus`). El menú de cambios queda en Create PR, Commit & Push, Commit y Discard; un commit en la rama por defecto de un repo con remoto va a una rama nueva (`branchOffDefault`). Ajustes → Git: intentos antes de preguntar (1–10, 3 de fábrica). Aviso al móvil cuando el PR queda listo. Paso 2: fusionar cuando esté lista (apagado de fábrica); paso 3: el agente resuelve conflictos. Estados probados en local con datos inyectados; no con un PR real.
 
+**Fusionar cuando esté lista (24 dic, `feat/merge-when-ready`, paso 2):** interruptor en el menú del botón del PR (`mergeWhenReady` en el watch; solo el PR de la tarea y solo ese; apagado de fábrica). `mergeIfReady` fusiona el commit exacto que subió Qaap tras dos consultas en verde, con `mergeable_state` limpio, sin cambios pedidos por colaboradores y con el agente parado; si GitHub se niega, se apaga y avisa. No probado con un PR real.
+
 **Sin causa conocida:** una tarjeta «551 Files Changed» con ficheros internos de git en una conversación en la nube; ya no queda ninguna copia de git en esos worktrees. Si vuelve a salir, mirar los nombres antes de limpiar.
 
 **Pendiente:** móvil Android real, cerrar la tapa del Mac, dos PC a la vez. El `/changes` de 13 s visto una vez en producción no se ha reproducido.

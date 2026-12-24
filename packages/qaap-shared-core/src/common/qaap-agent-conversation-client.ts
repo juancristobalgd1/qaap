@@ -1593,6 +1593,20 @@ export async function retryPullRequestAutofix(id: string): Promise<QaapAgentConv
     return response.json() as Promise<QaapAgentConversationDTO>;
 }
 
+/** "Merge when ready": Qaap merges the task's pull request by itself once everything passes, or leaves that to the user. */
+export async function setPullRequestMergeWhenReady(id: string, enabled: boolean): Promise<QaapAgentConversationDTO> {
+    const response = await fetch(`${QAAP_AGENT_CONVERSATION_API_PATH}/${encodeURIComponent(id)}/pull-request-watch/merge-when-ready`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled }),
+    });
+    if (!response.ok) {
+        throw await QaapUserFacingErrors.fromResponse(response);
+    }
+    return response.json() as Promise<QaapAgentConversationDTO>;
+}
+
 export async function stopPullRequestWatch(id: string): Promise<QaapAgentConversationDTO> {
     const response = await fetch(`${QAAP_AGENT_CONVERSATION_API_PATH}/${encodeURIComponent(id)}/pull-request-watch`, {
         method: 'DELETE',

@@ -21,6 +21,8 @@ export interface QaapPullRequestStatus {
     readonly watching: boolean;
     /** Automatic fixes stopped and can start over. */
     readonly canRetry: boolean;
+    /** Qaap may merge it by itself: whether the user turned that on. Absent where it cannot. */
+    readonly mergeWhenReady?: boolean;
 }
 
 type Source = Pick<QaapAgentConversationSummaryDTO, 'pullRequestWatch' | 'taskPullRequest' | 'linkedPullRequest'>;
@@ -73,6 +75,7 @@ export function resolveQaapPullRequestStatus(source: Source | undefined): QaapPu
         ...(stage === 'fixing' && autofix ? { attempt: { current: autofix.attempts, max: autofix.maxAttempts } } : {}),
         watching: watching && !!ownWatch,
         canRetry: watching && autofix?.state === 'needs-you',
+        ...(watching && ownWatch?.mode === 'autofix' ? { mergeWhenReady: !!ownWatch.mergeWhenReady } : {}),
     };
 }
 
