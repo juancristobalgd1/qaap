@@ -105,6 +105,8 @@ export interface QaapAgentConversationSummaryDTO {
     readonly lastMessageError?: string;
     /** The latest turn ended because someone pressed Stop / Cancel run — not a finish, not a failure. */
     readonly lastTurnCancelled?: boolean;
+    /** The latest turn ended with a question or a need only the user can answer. */
+    readonly lastTurnBlocked?: boolean;
     readonly workspacePath?: string;
     readonly sessionId?: string;
     /** User-flagged "high priority" — sorts at the top of the project list. */
@@ -684,6 +686,17 @@ export function isLastTurnCancelled(conv: {
     return last?.role === 'agent' && !!last.traceEvents?.some(event => event.type === 'run_cancelled');
 }
 
+/** Whether the latest turn ended by asking the user for something: its verdict is on its user message. */
+export function isLastTurnBlocked(conv: {
+    readonly status: string;
+    readonly messages: readonly { readonly role: string; readonly turnVerdict?: { readonly taskState: string } }[];
+}): boolean {
+    if (conv.status === 'failed' || conv.status === 'streaming') {
+        return false;
+    }
+    return [...conv.messages].reverse().find(message => message.role === 'user')?.turnVerdict?.taskState === 'blocked';
+}
+
 /** Bounded, whitespace-collapsed copy of a message's failure reason for summary rows. */
 export function excerptConversationMessageError(error: string): string {
     const clean = error.replace(/\s+/g, ' ').trim();
@@ -746,6 +759,7 @@ export function conversationToSummary(conv: QaapAgentConversationDTO): QaapAgent
         ...agentActivityField(conv, status),
         ...(last?.error?.trim() && !lastTurnSucceeded ? { lastMessageError: excerptConversationMessageError(last.error) } : {}),
         ...(isLastTurnCancelled({ status, messages: conv.messages }) ? { lastTurnCancelled: true } : {}),
+        ...(isLastTurnBlocked({ status, messages: conv.messages }) ? { lastTurnBlocked: true } : {}),
         priority: conv.priority,
         paused: conv.paused,
         archived: conv.archived,

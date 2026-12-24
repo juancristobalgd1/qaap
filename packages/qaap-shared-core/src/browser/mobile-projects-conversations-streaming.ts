@@ -152,6 +152,7 @@ export function dispatchServerPayloadExtracted(ctx: MobileProjectsConversationsC
                     lastMessagePreview: payload.lastMessagePreview,
                     lastMessageRole: payload.lastMessageRole,
                     lastTurnCancelled: payload.lastTurnCancelled,
+                    lastTurnBlocked: payload.lastTurnBlocked,
                 }, payload.live);
                 const result = ctx.upsert(next);
                 ctx.emitConversationChange({

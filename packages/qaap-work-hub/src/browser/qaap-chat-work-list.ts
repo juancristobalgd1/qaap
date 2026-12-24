@@ -34,6 +34,9 @@ interface Work {
     readonly state: QaapAgentThreadState;
     /** It finished, but the checks of its work are red. */
     readonly checksFail?: boolean;
+    readonly added?: number;
+    readonly removed?: number;
+    readonly pullRequest?: string;
     readonly updatedAt: number;
     readonly open: () => void;
 }
@@ -63,7 +66,7 @@ export class QaapChatWorkList {
         }
         const expanded = this.expanded.has(conv.id);
         // Called on every tick of the chat: an unchanged list keeps its nodes, its focus and its hover.
-        const print = JSON.stringify([conv.id, expanded, works.map(({ id, title, from, state, checksFail }) => [id, title, from, state, checksFail])]);
+        const print = JSON.stringify([conv.id, expanded, works.map(({ id, title, from, state, checksFail, added, removed, pullRequest }) => [id, title, from, state, checksFail, added, removed, pullRequest])]);
         if (existing?.dataset.print === print) {
             return;
         }
@@ -132,6 +135,7 @@ export class QaapChatWorkList {
         for (const work of works.slice(0, MAX_ROWS)) {
             list.append(createTranscriptWorkRow({
                 title: work.title, from: work.from, state: work.state, onOpen: work.open,
+                added: work.added, removed: work.removed, pullRequest: work.pullRequest,
                 ...(work.checksFail ? { stateText: nls.localize('qaap/mobileProjects/teamStateChecksFailing', 'Checks failing') } : {}),
                 hint: work.kind === 'thread' ? nls.localize('qaap/threads/open', 'Open the thread') : nls.localize('qaap/chatWork/openSubagent', 'Open the subagent'),
             }));
@@ -164,6 +168,7 @@ export class QaapChatWorkList {
                 id: summary.id, kind: isThread ? 'thread' : 'subagent', title: summary.title, updatedAt: summary.updatedAt,
                 from: isThread ? this.deps.projectName(summary) ?? nls.localize('qaap/chatWork/thread', 'Thread') : subagentLabel,
                 ...(asking.has(summary.id) ? { state: 'needs-you' as const } : this.stateOf(this.deps.taskState(summary), summary)),
+                added: summary.linesAdded, removed: summary.linesRemoved, pullRequest: this.pullRequestLabel(summary),
                 open: () => openConversation(summary.id),
             });
         }
@@ -178,6 +183,18 @@ export class QaapChatWorkList {
             }
         }
         return works;
+    }
+
+    protected pullRequestLabel(summary: Summary): string | undefined {
+        const number = summary.linkedPullRequest?.number ?? summary.taskPullRequest?.number;
+        if (!number) {
+            return undefined;
+        }
+        switch (summary.linkedPullRequest?.state) {
+            case 'merged': return nls.localize('qaap/chatWork/pullRequestMerged', '#{0} merged', String(number));
+            case 'closed': return nls.localize('qaap/chatWork/pullRequestClosed', '#{0} closed', String(number));
+            default: return `#${number}`;
+        }
     }
 
     protected stateOf(taskState: string, summary?: Summary): Pick<Work, 'state' | 'checksFail'> {

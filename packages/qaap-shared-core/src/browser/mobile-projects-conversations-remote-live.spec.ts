@@ -44,7 +44,7 @@ describe('remote_live server event', () => {
         dispatchServerPayloadExtracted(contextWith(summaries, changes) as never, remoteLive() as never);
         expect(summaries.get('c1')).to.deep.equal({
             id: 'c1', title: 'Release', status: 'streaming', updatedAt: 30, messageCount: 7, lastMessagePreview: 'Counting', lastMessageRole: 'agent',
-            lastTurnCancelled: undefined, handoff: { ...MOVED, live: LIVE },
+            lastTurnCancelled: undefined, lastTurnBlocked: undefined, handoff: { ...MOVED, live: LIVE },
         });
         expect(changes).to.have.length(1);
         expect(changes[0]).to.deep.include({ kind: 'updated', conversationId: 'c1', cwd: '/repo' });

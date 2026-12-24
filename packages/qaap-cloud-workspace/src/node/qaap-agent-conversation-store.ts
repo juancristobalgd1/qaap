@@ -824,6 +824,7 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
             type: 'remote_live', conversationId, cwd: stored.cwd, live, title: summary.title, updatedAt: summary.updatedAt,
             messageCount: summary.messageCount, lastMessagePreview: summary.lastMessagePreview, lastMessageRole: summary.lastMessageRole,
             ...(summary.lastTurnCancelled ? { lastTurnCancelled: true } : {}),
+            ...(summary.lastTurnBlocked ? { lastTurnBlocked: true } : {}),
         });
         // After the state that counts them: a client drops the rows of a queue its newest state calls empty.
         const known = new Set((previous.pendingUserMessages ?? []).map(message => message.id));

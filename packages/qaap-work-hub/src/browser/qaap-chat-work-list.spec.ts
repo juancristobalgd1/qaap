@@ -124,6 +124,17 @@ describe('QaapChatWorkList', () => {
         expect(rows()).to.deep.equal(['qaap-task|Subagent · Working', 'reader|Subagent · Finished']);
     });
 
+    it('says what the work changed and its pull request, and follows them', () => {
+        add('thread', 'completed', { openedFromId: 'chat', linesAdded: 12, linesRemoved: 0 });
+        add('landed', 'completed', { openedFromId: 'chat', updatedAt: -1, linkedPullRequest: { owner: 'a', repo: 'b', number: 7, state: 'merged' } });
+        list.render(host, chat);
+        head()!.click();
+        expect(rows()).to.deep.equal(['thread|web · Finished|+12|−0', 'landed|web · Finished|#7 merged']);
+        summaries[0] = { ...summaries[0], taskPullRequest: { owner: 'a', repo: 'b', number: 9 } as never };
+        list.render(host, chat);
+        expect(rows()[0]).to.equal('thread|web · Finished|+12|−0|#9');
+    });
+
     it('says when the work ended with its checks red', () => {
         add('thread', 'completed_with_warnings', { openedFromId: 'chat' });
         tasks = [{ id: 't1', title: 'qaap-task', cwd: '/w', state: 'completed_with_warnings', createdAt: 2 }] as MobileProjectTaskView[];

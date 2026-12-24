@@ -435,9 +435,18 @@ export class QaapAgentThreadsService {
             state: this.stateOf(thread),
             agent: thread.agentId,
             ...(thread.worktreeBranch ? { branch: thread.worktreeBranch } : {}),
+            ...(thread.gitDiffAdded || thread.gitDiffRemoved ? { changes: `+${thread.gitDiffAdded ?? 0} -${thread.gitDiffRemoved ?? 0}` } : {}),
+            ...this.pullRequestOf(thread),
             ...(thread.openedBy?.conversationId === chat.id ? { openedHere: true } : {}),
             updatedAt: new Date(thread.updatedAt).toISOString(),
         };
+    }
+
+    protected pullRequestOf(thread: QaapAgentConversation): Pick<QaapAgentThreadView, 'pullRequest'> {
+        const { linkedPullRequest: linked, taskPullRequest: own } = thread;
+        const number = linked?.number ?? own?.number;
+        const at = linked?.number ? linked : own;
+        return number && at ? { pullRequest: `#${number}${linked?.state && linked.state !== 'open' ? ` (${linked.state})` : ''} https://github.com/${at.owner}/${at.repo}/pull/${number}` } : {};
     }
 
     protected stateOf(thread: QaapAgentConversation): QaapAgentThreadState {
@@ -548,7 +557,7 @@ export class QaapAgentThreadsService {
                 const view = this.viewOf(thread, chat);
                 const reply = [...thread.messages].reverse().find(message => message.role === 'agent');
                 return [
-                    `${formatQaapAgentThreadReportEntry(view)}${view.branch ? `, branch ${view.branch}` : ''}`,
+                    `${formatQaapAgentThreadReportEntry(view)}${view.branch ? `, branch ${view.branch}` : ''}${view.changes ? `, changes ${view.changes}` : ''}${view.pullRequest ? `, pull request ${view.pullRequest}` : ''}`,
                     wrapQaapUntrustedChildReport(reply?.content.trim() || reply?.error?.trim() || 'It left no answer.', REPORT_MAX_CHARS).summary,
                     '',
                 ];

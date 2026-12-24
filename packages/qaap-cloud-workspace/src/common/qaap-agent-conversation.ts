@@ -10,7 +10,7 @@ import type { QaapTurnUsage } from './qaap-turn-usage';
 import type { QaapAgentAttachmentRef } from '@theia/qaap-shared-core/lib/common/qaap-agent-attachment-contract';
 import type { QaapProviderRetryStatus } from '@theia/qaap-shared-core/lib/common/qaap-pi-json-stream';
 import { buildConversationListMetrics } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-list-metrics';
-import { agentActivityField, excerptConversationMessageError, isLastTurnCancelled } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import { agentActivityField, excerptConversationMessageError, isLastTurnBlocked, isLastTurnCancelled } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import type { QaapAgentConversationIsolation, QaapAgentModelFallbackReason } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { resolveMessagePreviewText } from '@theia/qaap-shared-core/lib/common/qaap-agent-message-content';
 import { sideChatVisibleTitle } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-side-chat';
@@ -582,6 +582,8 @@ export interface QaapAgentConversationSummary {
     readonly lastMessageError?: string;
     /** The latest turn ended because someone pressed Stop / Cancel run — not a finish, not a failure. */
     readonly lastTurnCancelled?: boolean;
+    /** The latest turn ended with a question or a need only the user can answer. */
+    readonly lastTurnBlocked?: boolean;
     /** Role of the most recent message, so the UI can render "you said…" vs. "agent replied…". */
     readonly lastMessageRole?: QaapAgentMessageRole;
     /**
@@ -949,6 +951,7 @@ export type QaapAgentConversationEvent =
         readonly lastMessageRole?: QaapAgentMessageRole;
         /** The last turn was stopped; absent when it was not. */
         readonly lastTurnCancelled?: boolean;
+        readonly lastTurnBlocked?: boolean;
     };
 
 /**
@@ -1156,6 +1159,7 @@ export function toConversationSummary(conv: QaapAgentConversation): QaapAgentCon
         ...agentActivityField(conv, status),
         ...(last?.error?.trim() && !lastTurnSucceeded ? { lastMessageError: excerptConversationMessageError(last.error) } : {}),
         ...(isLastTurnCancelled({ status, messages: conv.messages }) ? { lastTurnCancelled: true } : {}),
+        ...(isLastTurnBlocked({ status, messages: conv.messages }) ? { lastTurnBlocked: true } : {}),
         priority: conv.priority || undefined,
         paused: conv.paused || undefined,
         archived: conv.archived || undefined,

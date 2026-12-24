@@ -20,6 +20,11 @@ export interface QaapTranscriptWorkRow {
     readonly state: QaapAgentThreadState;
     /** Says more than the state does, in its place. */
     readonly stateText?: string;
+    /** Lines it changed so far. */
+    readonly added?: number;
+    readonly removed?: number;
+    /** The pull request of its work, by number and with its state when it is not open any more. */
+    readonly pullRequest?: string;
     readonly hint: string;
     readonly onOpen: () => void;
 }
@@ -40,8 +45,21 @@ export function createTranscriptWorkRow(work: QaapTranscriptWorkRow): HTMLElemen
     detail.className = 'qaap-transcript-thread-report-detail';
     detail.textContent = `${work.from} · ${work.stateText ?? qaapThreadStateLabel(work.state)}`;
     row.append(icon, title, detail);
+    if (work.added || work.removed) {
+        row.append(createResult('theia-qaap-diff-stats-added', `+${work.added ?? 0}`), createResult('theia-qaap-diff-stats-removed', `−${work.removed ?? 0}`));
+    }
+    if (work.pullRequest) {
+        row.append(createResult('qaap-transcript-thread-report-pr', work.pullRequest));
+    }
     row.addEventListener('click', work.onOpen);
     return row;
+}
+
+function createResult(className: string, text: string): HTMLElement {
+    const result = document.createElement('span');
+    result.className = `qaap-transcript-thread-report-result ${className}`;
+    result.textContent = text;
+    return result;
 }
 
 export function openConversation(conversationId: string): void {
