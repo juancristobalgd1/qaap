@@ -457,7 +457,9 @@ export class AcpStreamTranslator {
     /** The closing `result` line of the turn. */
     result(stopReason, usage, errorText) {
         const lines = [...this.flushText()];
-        const parsed = isPlainObject(usage) ? usage : {};
+        const hasUsage = isPlainObject(usage)
+            && Number.isSafeInteger(usage.inputTokens) && usage.inputTokens >= 0
+            && Number.isSafeInteger(usage.outputTokens) && usage.outputTokens >= 0;
         const number = value => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0);
         const isError = stopReason !== 'end_turn';
         lines.push({
@@ -467,12 +469,12 @@ export class AcpStreamTranslator {
             stop_reason: stopReason,
             // The text already streamed; repeating it here would duplicate it in the transcript.
             result: errorText ?? '',
-            usage: {
-                input_tokens: number(parsed.inputTokens),
-                output_tokens: number(parsed.outputTokens) + number(parsed.thoughtTokens),
-                cache_read_input_tokens: number(parsed.cachedReadTokens),
-                cache_creation_input_tokens: number(parsed.cachedWriteTokens),
-            },
+            ...(hasUsage ? { usage: {
+                input_tokens: number(usage.inputTokens),
+                output_tokens: number(usage.outputTokens) + number(usage.thoughtTokens),
+                cache_read_input_tokens: number(usage.cachedReadTokens),
+                cache_creation_input_tokens: number(usage.cachedWriteTokens),
+            } } : {}),
             ...(this.costUsd !== undefined ? { total_cost_usd: this.costUsd } : {}),
         });
         return lines;

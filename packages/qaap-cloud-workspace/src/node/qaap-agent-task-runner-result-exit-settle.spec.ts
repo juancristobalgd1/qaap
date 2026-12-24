@@ -45,7 +45,7 @@ describe('qaap-agent-task-runner result-exit settle', () => {
      * A Claude Code turn as the runner sees it: the child prints its final `result`, then keeps running. Qaap ends it
      * after the grace period with SIGTERM (`kills`); the test then plays the CLI exiting with `exitCodeAfterKill`.
      */
-    function createHarness(command: string): {
+    function createHarness(command: string, agentId = 'claude'): {
         readonly child: FakeChild;
         readonly task: QaapAgentTask;
         readonly ctx: QaapAgentTaskRunnerContext;
@@ -65,7 +65,7 @@ describe('qaap-agent-task-runner result-exit settle', () => {
             title: 'Result then exit settle test',
             command,
             cwd: logDir,
-            agentId: 'claude',
+            agentId,
             state: 'running',
             conversationalTurn: true,
             createdAt: Date.now(),
@@ -89,10 +89,10 @@ describe('qaap-agent-task-runner result-exit settle', () => {
             logPath: (id: string) => path.join(logDir, `${id}.log`),
             persist: () => Promise.resolve(),
             recordTaskLatencyMark: () => undefined,
-            resolveTaskAgentId: () => 'claude',
+            resolveTaskAgentId: () => agentId,
             enforceAgentIsolationPolicy: () => undefined,
             ensureAgentCwdOwnershipAsync: async () => undefined,
-            buildChildEnv: () => ({ ...process.env }),
+            buildChildEnv: () => ({}),
             applyToolGateEnv: () => undefined,
             toolGateWired: () => false,
             resolveAgentSpawnIdentity: () => ({}),
@@ -160,5 +160,22 @@ describe('qaap-agent-task-runner result-exit settle', () => {
         expect(harness.settled).to.have.lengthOf(1);
         expect(harness.settled[0].state).to.equal('failed');
         expect(harness.kills).to.have.lengthOf(0);
+    });
+
+    it('saves Codex usage on the task when the process closes', async () => {
+        clock = sinon.useFakeTimers({ shouldAdvanceTime: false });
+        const harness = createHarness('codex exec --json hi', 'codex');
+        await spawnProcessExtracted(harness.ctx, harness.task);
+
+        harness.child.stdout.emit('data', '{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":3,'
+            + '"cache_write_input_tokens":0,"output_tokens":2,"reasoning_output_tokens":1}}\n');
+        clock.tick(QAAP_AGENT_EXIT_AFTER_RESULT_GRACE_MS);
+        expect(harness.kills).to.be.empty;
+        expect(harness.settled).to.be.empty;
+
+        harness.child.exitCode = 0;
+        harness.child.emit('close', 0);
+        expect(harness.settled).to.deep.equal([{ id: harness.task.id, state: 'completed', code: 0 }]);
+        expect(harness.ctx.tasks.get(harness.task.id)?.usage).to.deep.equal({ inputTokens: 10, outputTokens: 2, source: 'none' });
     });
 });

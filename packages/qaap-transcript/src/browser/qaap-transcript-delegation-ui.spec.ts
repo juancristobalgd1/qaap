@@ -193,6 +193,22 @@ describe('qaap-transcript-delegation-ui', () => {
     });
 
     describe('createTranscriptDelegationTurnCard', () => {
+        for (const { title, usages, expected } of [
+            { title: 'sums known input and output tokens', usages: [{ inputTokens: 900, outputTokens: 100 }, { inputTokens: 1000, outputTokens: 500 }], expected: '2.5k tokens' },
+            { title: 'sums partial usage without requiring every helper to report tokens', usages: [{ outputTokens: 950 }, undefined], expected: '950 tokens' },
+            { title: 'shows a known zero', usages: [{ inputTokens: 0 }, undefined], expected: '0 tokens' },
+            { title: 'hides tokens when no helper reports them', usages: [undefined, undefined], expected: undefined },
+            { title: 'keeps tokens alongside the total cost', usages: [{ inputTokens: 900, costUsd: 0.1 }, { outputTokens: 100, costUsd: 0.2 }], expected: '1.0k tokens · $0.30' },
+        ]) {
+            it(title, () => {
+                const calls = usages.map((usage, index) => delegateCall(`t${index}`, `c${index}`, 'running', usage));
+                const card = createTranscriptDelegationTurnCard(document, calls.map(delegationSegment), { calls })!;
+                const progress = 'Team · 0 of 2 done';
+                expect(card.querySelector(`.${TRANSCRIPT_DELEGATION_SUMMARY_CLASS}`)?.textContent)
+                    .to.equal(expected === undefined ? progress : `${progress} · ${expected}`);
+            });
+        }
+
         it('lists the helpers this message started or continued, deduped, in first-appearance order', () => {
             const sent: TranscriptDelegationToolCall = {
                 toolUseId: 't3',
@@ -212,6 +228,28 @@ describe('qaap-transcript-delegation-ui', () => {
             expect(card.getAttribute('aria-label')).to.equal('Team');
             expect(chips(card).map(chip => chip.dataset.childId)).to.deep.equal(['c1', 'c2']);
             expect(card.querySelector(`.${TRANSCRIPT_DELEGATION_SUMMARY_CLASS}`)?.textContent).to.equal('Team · 0 of 2 done');
+        });
+
+        it('updates the token total in place from the latest snapshots without counting a helper twice', () => {
+            const first = delegateCall('t1', 'c1', 'running', { inputTokens: 100 });
+            const second = delegateCall('t2', 'c2');
+            const segments = [first, second, first].map(delegationSegment);
+            const body = document.createElement('div');
+            const accordion = document.createElement('div');
+            accordion.className = 'theia-mobile-process-accordion';
+            body.append(accordion);
+            const card = createTranscriptDelegationTurnCard(document, segments, { calls: [first, second] })!;
+            syncTranscriptDelegationTurnCard(body, card);
+            const heading = card.querySelector(`.${TRANSCRIPT_DELEGATION_SUMMARY_CLASS}`)!;
+            expect(heading.textContent).to.equal('Team · 0 of 2 done · 100 tokens');
+            const latest = statusCall('t3', [
+                { childId: 'c1', state: 'running', usage: { inputTokens: 900, outputTokens: 100 } },
+                { childId: 'c2', state: 'running', usage: { outputTokens: 500 } },
+            ]);
+            syncTranscriptDelegationTurnCard(body,
+                createTranscriptDelegationTurnCard(document, segments, { calls: [first, second, latest] }));
+            expect(body.querySelector(`.${TRANSCRIPT_DELEGATION_SUMMARY_CLASS}`)).to.equal(heading);
+            expect(heading.textContent).to.equal('Team · 0 of 2 done · 1.5k tokens');
         });
 
         it('shows each helper with the newest state from the conversation calls', () => {

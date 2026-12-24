@@ -45,6 +45,15 @@ describe('qaap-turn-usage', () => {
 
         it('ignores other Codex events', () => {
             expect(parseQaapCodexTurnUsage('{"type":"item.completed","item":{}}')).to.equal(undefined);
+            expect(parseQaapCodexTurnUsage('{"type":"turn.failed","error":{}}')).to.equal(undefined);
+        });
+
+        it('distinguishes missing or invalid usage from reported zero counts', () => {
+            for (const usage of [undefined, {}, { input_tokens: 12 }, { input_tokens: 12, output_tokens: -1 }]) {
+                expect(parseQaapCodexTurnUsage(JSON.stringify({ type: 'turn.completed', usage }))).to.equal(undefined);
+            }
+            expect(parseQaapCodexTurnUsage('{"type":"turn.completed","usage":{"input_tokens":0,"output_tokens":0}}'))
+                .to.deep.equal({ inputTokens: 0, outputTokens: 0, source: 'none' });
         });
     });
 
