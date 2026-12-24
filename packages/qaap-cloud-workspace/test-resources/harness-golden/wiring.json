@@ -165,7 +165,7 @@
       "untrustedFolderArgs": [],
       "trustedFolderArgs": [],
       "untrustedFolderEnv": null,
-      "delegateMcp": null,
+      "delegateMcp": "antigravity-mcp-config",
       "usage": "none",
       "costSource": "none",
       "toolKinds": [

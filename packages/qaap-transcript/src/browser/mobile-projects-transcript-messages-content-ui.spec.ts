@@ -115,6 +115,12 @@ describe('MobileProjectsTranscriptMessagesContentUi', () => {
         expect(workerCalls).to.equal(0);
     });
 
+    it('shows the name of a linked local file, never the link', () => {
+        const ui = new MobileProjectsTranscriptMessagesContentUi({} as never);
+        expect(ui.cleanTranscriptDisplayText('See [LICENSE](file:///w/LICENSE), [`a.ts`](file:///w/src/a.ts#L3) and [docs](https://x.dev).'))
+            .to.equal('See `LICENSE`, `a.ts` and [docs](https://x.dev).');
+    });
+
     it('keeps the same message streaming blocks visible until its settled worker result arrives', () => {
         const host = document.createElement('div');
         const row = document.createElement('div');

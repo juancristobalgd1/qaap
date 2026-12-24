@@ -258,6 +258,7 @@ describe('agent delegation on Codex and OpenCode', () => {
             expect(resolveQaapHarnessCapabilities('codex').delegateMcp).to.equal('codex-config');
             expect(resolveQaapHarnessCapabilities('opencode').delegateMcp).to.equal('opencode-config');
             expect(resolveQaapHarnessCapabilities('pi').delegateMcp).to.equal('pi-extension');
+            expect(resolveQaapHarnessCapabilities('antigravity').delegateMcp).to.equal('antigravity-mcp-config');
             for (const agentId of ['qaiq', 'gemini', 'copilot', 'grok']) {
                 expect(resolveQaapHarnessCapabilities(agentId).delegateMcp ?? 'none', agentId).to.equal('none');
             }

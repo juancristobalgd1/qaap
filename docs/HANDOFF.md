@@ -82,6 +82,8 @@
 
 **Dirigir gasta menos (24 dic, `perf/long-chats`):** `qaaq_list_agents` devolvía 31 KB (todos los modelos, con sangría) cada vez que un agente dirigía, y eso viajaba también al abrir el chat. Ahora, 12 modelos por harness sin sangría (~2 KB) y `agent` pide todos los de uno. Medido: transformar un chat de 400 turnos cuesta 0,02 ms, así que «procesar solo la página pedida» no merece la pena; abrir un chat largo es red (385 KB, 89 comprimidos).
 
+**Gemini puede dirigir un equipo (24 dic, `feat/gemini-leads`):** `agy` recibe las herramientas `qaaq_*` por la misma vía que las de vista previa (`antigravity-mcp-config`), con permiso solo para las de su tarea. No donde el backend es «hosted» (una sola configuración MCP para todos). Probado en local: Gemini Neon con GPT-6.1-Sol y Big Pickle a la vez, 77 s. Falta: `agy` en modo texto no informa de sus herramientas, así que el chat no enseña la tarjeta «Team» (sí la píldora «2 subagents»).
+
 **Sin causa conocida:** una tarjeta «551 Files Changed» con ficheros internos de git en una conversación en la nube; ya no queda ninguna copia de git en esos worktrees. Si vuelve a salir, mirar los nombres antes de limpiar.
 
 **Pendiente:** móvil Android real, cerrar la tapa del Mac, dos PC a la vez. El `/changes` de 13 s visto una vez en producción no se ha reproducido.
