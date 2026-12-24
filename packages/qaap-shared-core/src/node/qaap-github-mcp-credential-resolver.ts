@@ -21,7 +21,7 @@ import { QaapGithubSessionStore } from './qaap-github-session-store';
  *
  * - `tenant`: a per-tenant backend; only the owner's token from the request-scoped owner cache.
  * - `desktop`: the local desktop app (`QAAP_DESKTOP=1`, never on a hosted backend); environment variables,
- *   then the `gh` CLI, then a stored OAuth session; only the latter once the user signed out.
+ *   then the `gh` CLI, then a stored OAuth session; nothing once the user signed out.
  * - `local`: explicit local web development (`QAAP_LOCAL_DEV=1`, set by `npm run start:browser`, or
  *   `QAAP_CLOUD_MODE=local`); only a stored OAuth session of exactly one login.
  * - `none`: everything else, in particular a hosted backend without an owner or a backend whose runtime is
@@ -235,7 +235,8 @@ export class QaapGithubMcpCredentialResolver {
             }
             case 'desktop': {
                 if (this.signOutStore?.isSignedOut()) {
-                    return this.sessionToken(true);
+                    // Nor another stored session, for example of another browser: the next sign-in lifts this.
+                    return undefined;
                 }
                 for (const name of ['GH_TOKEN', 'GITHUB_TOKEN']) {
                     const token = env[name]?.trim();
