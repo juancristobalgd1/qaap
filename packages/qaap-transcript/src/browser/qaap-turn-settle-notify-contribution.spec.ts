@@ -35,10 +35,13 @@ describe('isToldInAnotherConversation (finished-turn notification)', () => {
         expect(isToldInAnotherConversation(thread, [thread, make('chat', { status: 'streaming' })], false)).to.equal(false);
     });
 
-    it('never announces a subagent or a part of a plan on its own, and always an ordinary task', () => {
+    it('announces a subagent or a part of a plan only when its task is not told, and always an ordinary task', () => {
         const helper = make('helper', { parentConversationId: 'chat' });
         expect(isToldInAnotherConversation(helper, [helper, make('chat')], false)).to.equal(true);
         expect(isToldInAnotherConversation(helper, [helper], false)).to.equal(false);
+        for (const end of [{ lastTurnBlocked: true }, { lastTurnCancelled: true }, { status: 'failed' }] as const) {
+            expect(isToldInAnotherConversation(helper, [helper, make('chat', end)], false), JSON.stringify(end)).to.equal(false);
+        }
         expect(isToldInAnotherConversation(make('task'), [make('task'), make('chat', { status: 'streaming' })], false)).to.equal(false);
     });
 });

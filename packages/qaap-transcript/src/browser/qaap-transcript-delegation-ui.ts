@@ -278,19 +278,30 @@ export function syncTranscriptDelegationTurnCard(body: HTMLElement, card: HTMLEl
     }
 }
 
+type LiveDelegationSummary = Pick<QaapAgentConversationSummaryDTO, 'status' | 'lastMessageRole' | 'lastTurnBlocked' | 'lastTurnCancelled'>;
+
 /**
  * How a subagent is doing, from its live summary. One that is idle after an answer has finished; one that is idle without any has
  * not started yet.
  */
 export function liveDelegationStatus(
-    summary: Pick<QaapAgentConversationSummaryDTO, 'status' | 'lastMessageRole'> | undefined,
+    summary: LiveDelegationSummary | undefined,
 ): TranscriptDelegationLiveStatus | undefined {
-    return summary?.status === 'idle' && summary.lastMessageRole === 'agent' ? 'settled' : summary?.status;
+    if (summary?.status !== 'idle' && summary?.status !== 'settled') {
+        return summary?.status;
+    }
+    if (summary.lastTurnBlocked) {
+        return 'blocked';
+    }
+    if (summary.lastTurnCancelled) {
+        return 'cancelled';
+    }
+    return summary.lastMessageRole === 'agent' ? 'settled' : summary.status;
 }
 
 /** Subagents end after the turn that started them was drawn: brings the chips on screen up to date, in place. */
 export function refreshTranscriptDelegationChips(
-    root: ParentNode, summaryOf: (childId: string) => Pick<QaapAgentConversationSummaryDTO, 'status' | 'lastMessageRole'> | undefined,
+    root: ParentNode, summaryOf: (childId: string) => LiveDelegationSummary | undefined,
 ): void {
     for (const shown of ['running', 'queued'] as const) {
         for (const chip of Array.from(root.querySelectorAll<HTMLElement>(`.${TRANSCRIPT_DELEGATION_CHIP_CLASS}-${shown}[data-child-id]`))) {

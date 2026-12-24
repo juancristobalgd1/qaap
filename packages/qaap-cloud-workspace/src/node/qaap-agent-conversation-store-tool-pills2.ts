@@ -164,17 +164,14 @@ export function postAutoContinueMessageExtracted(ctx: QaapAgentConversationStore
 
 /**
  * Whether the user hears of this turn's end from another conversation, so that it needs no notification of its own: the parts of
- * a plan and subagents end in the task that started them, and a thread in the chat that waits for it. A chat that asked the user
- * something, failed, was stopped or moved to another computer keeps the news to itself (`QaapAgentThreadsService.report`), and
- * then the thread speaks.
+ * a plan and subagents end in the task that started them, and a thread in the chat that waits for it. One that asked the user
+ * something, failed, was stopped or moved to another computer is not told (`QaapAgentThreadsService.report`,
+ * `QaapAgentDelegationService.evaluateWake`), and then the work speaks for itself.
  */
 export function isToldInAnotherConversation(conversations: Pick<Map<string, QaapAgentConversation>, 'get'>, conversationId: string): boolean {
         const conv = conversations.get(conversationId);
         const parent = conv?.parentConversationId ? conversations.get(conv.parentConversationId) : undefined;
-        if (parent) {
-            return !parent.archived;
-        }
-        const chat = conv?.openedBy?.awaitingReport ? conversations.get(conv.openedBy.conversationId) : undefined;
+        const chat = parent ?? (conv?.openedBy?.awaitingReport ? conversations.get(conv.openedBy.conversationId) : undefined);
         if (!chat || chat.archived || !isQaapConversationWritableHere(chat)) {
             return false;
         }

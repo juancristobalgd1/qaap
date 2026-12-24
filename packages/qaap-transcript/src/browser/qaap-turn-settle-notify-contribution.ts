@@ -26,7 +26,8 @@ export function isToldInAnotherConversation(
 ): boolean {
     const parent = summary.parentConversationId ? all.find(candidate => candidate.id === summary.parentConversationId) : undefined;
     if (parent) {
-        return !parent.archived;
+        // One that asked the user something, failed or was stopped is not told: the work speaks for itself.
+        return !parent.archived && (parent.status === 'streaming' || !(parent.status === 'failed' || parent.lastTurnBlocked || parent.lastTurnCancelled));
     }
     if (!awaited || !summary.openedBy) {
         return false;

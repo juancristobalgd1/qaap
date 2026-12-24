@@ -236,6 +236,12 @@ describe('QaapAgentThreadsService', () => {
         expect(told()).to.equal(false);
         threads.add('helper', '/w/9', { ownerLogin: 'ana', parentConversationId: 'web' });
         expect([told('helper'), told('web'), told('none')]).to.deep.equal([true, false, false]);
+        const web = threads.conversations.get('web')!;
+        for (const [taskState, expected] of [['blocked', false], ['failed', false], ['completed', true]] as const) {
+            threads.patch('web', { messages: [{ id: 'u', role: 'user', content: 'Go', turnVerdict: { taskState } }] as never });
+            expect(told('helper'), `subagent of a task ended ${taskState}`).to.equal(expected);
+        }
+        threads.patch('web', { messages: web.messages });
     });
 
     it('names its threads to the agent when the user writes, not when it is told of them', async () => {

@@ -171,11 +171,11 @@ export function collectTranscriptDelegationChildren(calls: readonly TranscriptDe
 }
 
 /** Live conversation status of a child, as the thread store reports it (`streaming` = its agent is working). */
-export type TranscriptDelegationLiveStatus = 'idle' | 'streaming' | 'settled' | 'failed';
+export type TranscriptDelegationLiveStatus = 'idle' | 'streaming' | 'settled' | 'failed' | 'blocked' | 'cancelled';
 
 /**
  * State shown on a chip. A terminal snapshot is authoritative. Otherwise the live conversation status wins
- * (`streaming` is running, `settled` is completed, `failed` is failed); without either, the snapshot or queued.
+ * (`streaming` is running, `settled` is completed, `failed`, `blocked` and `cancelled` are themselves); without either, the snapshot or queued.
  */
 export function resolveTranscriptDelegationChipState(
     snapshot: TranscriptDelegationChild | undefined,
@@ -187,8 +187,8 @@ export function resolveTranscriptDelegationChipState(
     if (live === 'streaming') {
         return 'running';
     }
-    if (live === 'failed') {
-        return 'failed';
+    if (live === 'failed' || live === 'blocked' || live === 'cancelled') {
+        return live;
     }
     if (live === 'settled') {
         return 'completed';

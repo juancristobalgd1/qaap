@@ -349,7 +349,17 @@ describe('qaap-transcript-delegation-ui', () => {
             expect(liveDelegationStatus({ status: 'idle', lastMessageRole: 'agent' })).to.equal('settled');
             expect(liveDelegationStatus({ status: 'idle', lastMessageRole: 'user' })).to.equal('idle');
             expect(liveDelegationStatus({ status: 'streaming', lastMessageRole: 'agent' })).to.equal('streaming');
+            expect(liveDelegationStatus({ status: 'idle', lastMessageRole: 'agent', lastTurnBlocked: true })).to.equal('blocked');
+            expect(liveDelegationStatus({ status: 'idle', lastMessageRole: 'agent', lastTurnCancelled: true })).to.equal('cancelled');
             expect(liveDelegationStatus(undefined)).to.equal(undefined);
+        });
+
+        it('is not shown as done when it asked the user something', () => {
+            const root = document.createElement('div');
+            const child = { childId: 'c1', title: 'Count files', state: 'running' } as never;
+            root.append(createTranscriptDelegationChip(document, child, 'running'));
+            refreshTranscriptDelegationChips(root, () => ({ status: 'idle', lastMessageRole: 'agent', lastTurnBlocked: true }));
+            expect(root.innerHTML).to.equal(createTranscriptDelegationChip(document, child, 'blocked').outerHTML);
         });
 
         it('has its chip brought up to date in place', () => {
