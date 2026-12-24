@@ -28,6 +28,8 @@ export class MobileWorkHubNotificationsSection {
     /** Saves run one after another: the last switch touched wins. */
     protected saving: Promise<void> = Promise.resolve();
     protected lastChange = 0;
+    /** What the account has, as far as this device knows: a save that fails goes back to it. */
+    protected saved: readonly QaapNotificationKind[];
     /** Switches moved here; everything else in a save is what the account has. */
     protected readonly changes = new Map<QaapNotificationKind, boolean>();
     protected loading: Promise<void> | undefined;
@@ -36,6 +38,7 @@ export class MobileWorkHubNotificationsSection {
 
     constructor(protected readonly options: MobileWorkHubNotificationsSectionOptions) {
         this.disabled = [...options.knownDisabled];
+        this.saved = this.disabled;
         this.node.className = 'theia-mobile-work-hub-settings-card qaap-notification-kinds';
         for (const kind of options.kinds ?? QAAP_NOTIFICATION_KINDS) {
             const { title, description } = describeKind(kind);
@@ -49,6 +52,7 @@ export class MobileWorkHubNotificationsSection {
         this.loading = this.options.loadDisabled().catch(() => undefined).then(disabled => {
             if (disabled) {
                 this.loaded = true;
+                this.saved = disabled;
                 // A switch moved meanwhile is newer than this answer; the others are the account's.
                 this.disabled = QAAP_NOTIFICATION_KINDS.filter(kind => this.changes.has(kind) ? !this.changes.get(kind) : disabled.includes(kind));
                 this.draw();
@@ -82,12 +86,19 @@ export class MobileWorkHubNotificationsSection {
                 }
                 const wanted = this.disabled;
                 await this.options.saveDisabled(wanted);
-            } catch {
+                this.saved = wanted;
                 if (change === this.lastChange) {
-                    this.changes.delete(kind);
-                    this.disabled = QAAP_NOTIFICATION_KINDS.filter(entry => entry === kind ? on : this.disabled.includes(entry));
-                    this.draw();
+                    this.changes.clear();
                 }
+            } catch {
+                if (change !== this.lastChange) {
+                    // The save of the newer switch carries this one too.
+                    return;
+                }
+                // Every switch moved since the last good save goes back, not only the last one.
+                this.changes.clear();
+                this.disabled = [...this.saved];
+                this.draw();
                 this.options.onError(nls.localize('qaap/notificationsSection/saveFailed', "Couldn't save the change. Try again."));
             }
         });

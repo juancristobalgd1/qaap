@@ -292,6 +292,21 @@ describe('MobileProjectsPullRequestDetailUi floating comment and review popover'
             expect(scroll.querySelector('.theia-mobile-work-hub-pull-request-notice')?.textContent).to.equal(refusal);
         });
 
+        it('keeps the text the edit started from when somebody changes the description meanwhile', async () => {
+            const original = host.pullRequestDetail!.description;
+            ui.render();
+            editButton().click();
+            const editor = scroll.querySelector<HTMLTextAreaElement>('.theia-mobile-work-hub-pull-request-description-editor')!;
+            editor.value = 'Mine';
+            editor.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+            host.pullRequestDetail = makePullRequest({ description: 'Theirs' });
+            ui.refresh();
+            editButton().click();
+            await settle();
+            expect(written).to.have.length(1);
+            expect(written[0]).to.include({ body: 'Mine', previousBody: original });
+        });
+
         it('never offers invented text as the description, nor an edit before the whole text arrived', () => {
             host.pullRequestDetail = makePullRequest({ description: undefined, partial: true });
             ui.render();

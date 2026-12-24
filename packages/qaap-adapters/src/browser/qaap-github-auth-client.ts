@@ -692,7 +692,11 @@ export async function writeQaapGithubPullRequest(request: QaapGithubPullRequestW
         'GitHub took too long to answer; it may still have been published. Check the pull request before sending it again.'
     ));
     if (!response.ok) {
-        const body = await response.json().catch(() => ({})) as { error?: string };
+        const body = await response.json().catch(() => ({})) as { error?: string; code?: string };
+        if (body.code === 'description_changed') {
+            throw new Error(nls.localize('qaap/githubWrite/descriptionChanged',
+                'The description changed on GitHub meanwhile, so yours was not saved. Copy your text, reopen the pull request and edit it again.'));
+        }
         throw QaapUserFacingErrors.fromBody(JSON.stringify(body), response.status, undefined, `GitHub did not accept it (${response.status})`);
     }
 }

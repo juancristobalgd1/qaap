@@ -92,6 +92,19 @@ describe('MobileWorkHubNotificationsSection', () => {
         expect(h.errors).to.have.length(1);
     });
 
+    it('puts back every switch a failed save carried, not only the last one', async () => {
+        let answer!: (kinds: QaapNotificationKind[]) => void;
+        const h = create({ loadDisabled: () => new Promise(resolve => { answer = resolve; }), saveDisabled: async () => { throw new Error('offline'); } });
+        const loading = h.section.load();
+        await h.flip('Automations');
+        await h.flip('Finished tasks');
+        answer(['pull-request']);
+        await loading;
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(h.off()).to.deep.equal(['Pull requests']);
+        expect(h.errors).to.have.length(1);
+    });
+
     it('puts the switch back and says so when it could not be saved', async () => {
         const h = create({ saveDisabled: async () => { throw new Error('offline'); } });
         await h.flip('Finished tasks');

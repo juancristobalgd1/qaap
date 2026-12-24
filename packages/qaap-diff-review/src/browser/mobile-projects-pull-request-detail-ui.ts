@@ -75,6 +75,8 @@ export class MobileProjectsPullRequestDetailUi {
     protected renderedPullRequest: string | undefined;
     /** The description was changed here; a refresh must not put GitHub's text back over it. */
     protected descriptionEdited = false;
+    /** GitHub's text when the edit started: a refresh meanwhile must not make somebody else's change look like the starting point. */
+    protected descriptionBaseline = '';
     protected savingDescription = false;
     /** The comment or review on its way to GitHub. */
     protected publishing = false;
@@ -548,6 +550,7 @@ export class MobileProjectsPullRequestDetailUi {
                 return;
             }
             this.descriptionEditing = true;
+            this.descriptionBaseline = pullRequest.description ?? '';
             this.notice = '';
             this.render();
         });
@@ -756,12 +759,12 @@ export class MobileProjectsPullRequestDetailUi {
     }
 
     protected async saveDescription(pullRequest: QaapGithubPullRequestSummary): Promise<void> {
-        const previousBody = pullRequest.description ?? '';
+        const previousBody = this.descriptionBaseline;
         const body = this.description.trim();
         if (this.savingDescription) {
             return;
         }
-        if (body === previousBody.trim()) {
+        if (body === previousBody.replace(/\r\n/g, '\n').trim()) {
             this.descriptionEditing = false;
             this.descriptionEdited = false;
             this.render();

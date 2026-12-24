@@ -1574,7 +1574,7 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
                 const normalize = (text: string): string => text.replace(/\r\n/g, '\n').trim();
                 const current = await fetchGithubPullRequestRecord(token, owner, repo, number);
                 if (normalize(current.body) !== normalize(request.previousBody)) {
-                    res.status(409).json({ error: 'The description changed on GitHub meanwhile, so yours was not saved. Copy your text, reopen the pull request and edit it again.' });
+                    res.status(409).json({ error: 'The description changed on GitHub', code: 'description_changed' });
                     return;
                 }
                 await updateGithubPullRequest(token, { owner, repo, number, body });
