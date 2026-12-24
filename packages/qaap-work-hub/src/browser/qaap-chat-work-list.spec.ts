@@ -60,6 +60,12 @@ describe('QaapChatWorkList', () => {
         expect(head()).to.equal(undefined);
     });
 
+    it('does not call finished what ended by asking the user', () => {
+        add('asks', 'needs-input', { openedFromId: 'chat' });
+        list.render(host, chat);
+        expect(headText()).to.equal('1 thread · 1 waiting for you');
+    });
+
     it('says in one line what there is and how it goes, over the messages', () => {
         add('done', 'completed', { openedFromId: 'chat' });
         add('far', 'running', { openedFromId: 'chat' });

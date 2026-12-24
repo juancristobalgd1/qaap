@@ -5,7 +5,7 @@
 
 import { expect } from 'chai';
 import { QaapTurnSettleNotifier } from './qaap-turn-settle-notifier';
-import { QAAP_WORK_HUB_SYSTEM_NOTIFICATIONS_KEY } from './qaap-work-hub-notification-settings';
+import { QAAP_WORK_HUB_DISABLED_NOTIFICATION_KINDS_KEY, QAAP_WORK_HUB_SYSTEM_NOTIFICATIONS_KEY } from './qaap-work-hub-notification-settings';
 
 describe('QaapTurnSettleNotifier', () => {
     const store = new Map<string, string>();
@@ -72,6 +72,14 @@ describe('QaapTurnSettleNotifier', () => {
         } finally {
             FakeNotification.permission = 'granted';
         }
+    });
+
+    it('follows the switch of questions, not of finished tasks, for a turn that asked something', () => {
+        store.set(QAAP_WORK_HUB_DISABLED_NOTIFICATION_KINDS_KEY, JSON.stringify(['finished']));
+        new QaapTurnSettleNotifier().notifyTurnSettled('c-asks', { title: 'Task', outcome: 'blocked' });
+        expect(constructed).to.equal(1);
+        new QaapTurnSettleNotifier().notifyTurnSettled('c-done', { title: 'Task', outcome: 'completed' });
+        expect(constructed).to.equal(1);
     });
 
     it('re-arms notifications for a subsequent turn after resetNotified', () => {

@@ -110,9 +110,9 @@ describe('QaapAgentFinishedToastContribution', () => {
         });
 
         // Helper to set summary status and fire change.
-        (contribution as unknown as { setSummary: (id: string, status: QaapAgentConversationSummaryDTO['status']) => void })
-            .setSummary = (id: string, status: QaapAgentConversationSummaryDTO['status']) => {
-                summaries.set(id, makeSummary(id, status));
+        (contribution as unknown as { setSummary: (id: string, status: QaapAgentConversationSummaryDTO['status'], extra?: object) => void })
+            .setSummary = (id: string, status: QaapAgentConversationSummaryDTO['status'], extra?: object) => {
+                summaries.set(id, { ...makeSummary(id, status), ...extra });
             };
 
         contribution.onStart();
@@ -124,6 +124,15 @@ describe('QaapAgentFinishedToastContribution', () => {
             (MobileSnackbar as unknown as { show: typeof MobileSnackbar.show }).show = originalShow;
         }
         MobileSnackbar.dismiss();
+    });
+
+    it('says that the agent needs an answer, not that it finished, when it ended asking', () => {
+        const { setSummary } = contribution as unknown as { setSummary: (id: string, status: string, extra?: object) => void };
+        setSummary('c1', 'streaming');
+        fireChange('c1');
+        setSummary('c1', 'idle', { lastTurnBlocked: true });
+        fireChange('c1');
+        expect(snackbarMessages).to.deep.equal([{ message: 'Agent needs your answer: Test task', kind: 'warning', actionLabel: 'Open' }]);
     });
 
     it('shows a success toast with "Open" action when a background agent finishes (streaming → idle)', () => {

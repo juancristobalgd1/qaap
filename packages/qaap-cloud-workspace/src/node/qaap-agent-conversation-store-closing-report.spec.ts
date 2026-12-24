@@ -4,7 +4,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import type { QaapAgentConversation } from '../common/qaap-agent-conversation';
+import { toConversationSummary, type QaapAgentConversation } from '../common/qaap-agent-conversation';
 import { buildAgentClosingReport } from '../common/qaap-agent-closing-report';
 import { appendClosingReportTrace } from './qaap-agent-conversation-store-helpers';
 import { recordTurnVerdict } from './qaap-agent-conversation-store-activity2';
@@ -47,6 +47,14 @@ describe('conversation store closing report', () => {
             'Changes: 1 file, +2 −0 lines.',
         ].join('\n'));
         expect(next.messages.find(message => message.id === 'a1')?.error).to.equal(undefined);
+    });
+
+    it('tells in the summary that the last turn asked the user for something, until they answer', () => {
+        const asked = recordTurnVerdict(conversation(), 'u1', { state: 'completed' }, 'Which DB?', 9);
+        expect(toConversationSummary(asked).lastTurnBlocked).to.equal(true);
+        expect(toConversationSummary({ ...asked, messages: [...asked.messages, { id: 'u2', role: 'user', content: 'SQLite', createdAt: 10 }] }).lastTurnBlocked).to.equal(undefined);
+        expect(toConversationSummary({ ...asked, status: 'streaming' }).lastTurnBlocked).to.equal(undefined);
+        expect(toConversationSummary(recordTurnVerdict(conversation(), 'u1', { state: 'completed' }, undefined, 9)).lastTurnBlocked).to.equal(undefined);
     });
 
     it('persists the report on the turn verdict so it outlives the task', () => {

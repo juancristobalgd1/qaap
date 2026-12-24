@@ -134,6 +134,22 @@ export function readVisualVerificationExtracted(ctx: QaapAgentConversationStoreC
         }
 }
 
+/** Outcomes of the tasks whose reply is being stored, by store: what a task ended with is known only then. */
+const settlingTasks = new WeakMap<QaapAgentConversationStoreContext, Map<string, Promise<unknown>>>();
+
+function rememberSettlingTask(ctx: QaapAgentConversationStoreContext, taskId: string, outcome: Promise<unknown>): void {
+        const settling = settlingTasks.get(ctx) ?? new Map<string, Promise<unknown>>();
+        settlingTasks.set(ctx, settling);
+        settling.set(taskId, outcome);
+        const forget = (): void => { settling.delete(taskId); };
+        outcome.then(forget, forget);
+}
+
+/** How the turn of a task that just ended is being recorded, while it is. */
+export function settlingTaskOutcome(ctx: QaapAgentConversationStoreContext, taskId: string): Promise<unknown> | undefined {
+        return settlingTasks.get(ctx)?.get(taskId);
+}
+
 export function onTaskChangedExtracted(ctx: QaapAgentConversationStoreContext, event: QaapAgentTaskEvent): void {
         if (event.type === 'reordered') {
             return;
@@ -167,7 +183,9 @@ export function onTaskChangedExtracted(ctx: QaapAgentConversationStoreContext, e
             // The graph settle is DEFERRED until the outcome flow finishes: a retriable failure
             // must become the run's `retry:model` edge (which steals the claim below), never a
             // premature terminal report racing the decision.
-            void ctx.applyTaskOutcome(ref, task).then(
+            const outcome = ctx.applyTaskOutcome(ref, task);
+            rememberSettlingTask(ctx, task.id, outcome);
+            void outcome.then(
                 outcome => ctx.settleChatTurnRun(task, outcome),
                 error => {
                     // Materialization must not strand the control-plane run. Fall back to the raw

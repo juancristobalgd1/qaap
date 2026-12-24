@@ -584,6 +584,22 @@ export async function notifyCompletionExtracted(ctx: QaapAgentTaskRunnerContext,
         }
         const kind = ctx.automationTaskIds?.delete(task.id) ? 'automation' as const : 'finished' as const;
         const link = { route: 'conversation' as const, conversationId, cwd: task.cwd, userLogin: task.ownerLogin, kind };
+        const asks = task.state === 'completed' || task.state === 'completed_with_warnings' ? ctx.taskAsksUser?.(task.id) : undefined;
+        if (asks && await asks) {
+            try {
+                await ctx.webPush.notify({
+                    title: nls.localize('theia/qaap/attentionPush/questionTitle', 'An agent has a question for you'),
+                    // Not the question: a locked screen would show it.
+                    body: nls.localize('theia/qaap/attentionPush/body', '{0} is waiting for you.', task.title.length > 80 ? `${task.title.slice(0, 77)}…` : task.title),
+                    tag: `qaap-agent-task-${task.id}`,
+                    ...link,
+                    kind: 'attention',
+                });
+            } catch {
+                /* push failure must not crash the runner */
+            }
+            return;
+        }
         if (task.state === 'completed_with_warnings') {
             try {
                 await ctx.webPush.notify({

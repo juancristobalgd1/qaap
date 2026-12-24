@@ -159,6 +159,7 @@ export interface QaapAgentTaskRunnerContext {
     /** Whether the task's conversation runs a task pull request flow (Qaap commits the turn): see `isTaskPullRequestFlowActive`. */
     taskPullRequestFlowForTask?: (taskId: string) => boolean;
     suppressCompletionPushForConversation?: (conversationId: string) => boolean;
+    taskAsksUser?: (taskId: string) => Promise<boolean> | undefined;
     suppressCompletionPushForTask?: (task: QaapAgentTask) => boolean | Promise<boolean>;
 
     // ─── Lifecycle / persistence / helper CLI ───────────────────────────────

@@ -3630,6 +3630,8 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
      * conversation turn that spawned it, so completion pushes can deep-link into that session.
      */
     conversationIdForTask?: (taskId: string) => string | undefined;
+    /** Whether the task's turn ended by asking the user for something, known once its reply is stored. Set by the conversation store. */
+    taskAsksUser?: (taskId: string) => Promise<boolean> | undefined;
     /** Whether the conversation opened threads before. Set by the conversation store. */
     conversationOpenedThreads?: (conversationId: string) => boolean;
     /** Whether the task's conversation runs a task pull request flow (Qaap commits the turn): see `isTaskPullRequestFlowActive`. */

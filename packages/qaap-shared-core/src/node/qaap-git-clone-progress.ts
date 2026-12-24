@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { nls } from '@theia/core/lib/common/nls';
 import type { QaapGithubWorkspaceJobPhase } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 
 /** One progress step reported while a repository workspace is prepared. */
@@ -126,11 +127,14 @@ export function describeRepositoryImportFailure(message: string): string {
     if (/cancelled/i.test(text)) {
         return 'Import cancelled.';
     }
-    if (/repository not found|GitHub repository API failed \(404\)|could not read Username|Authentication failed|terminal prompts disabled/i.test(text)) {
+    if (/repository not found|GitHub repositor(?:y|ies) API failed \(404\)|could not read Username|Authentication failed|terminal prompts disabled/i.test(text)) {
         return 'GitHub repository not found, or you do not have access to it. Check the URL, '
             + 'or sign in with GitHub to import private repositories.';
     }
-    if (/GitHub repository API failed \((?:401|403)\)|rate limit/i.test(text)) {
+    if (/GitHub repositor(?:y|ies) API failed \(401\)/i.test(text)) {
+        return nls.localize('qaap/githubImport/signInExpired', 'GitHub no longer accepts your sign-in. Sign in to GitHub again, then try again.');
+    }
+    if (/GitHub repositor(?:y|ies) API failed \(403\)|rate limit/i.test(text)) {
         return 'GitHub refused the request (permissions or rate limit). Sign in again with GitHub or try later.';
     }
     if (/Could not resolve host|Failed to connect|Connection (?:timed out|reset|refused)|unable to access|early EOF|RPC failed|GitHub repository request timed out/i.test(text)) {
