@@ -52,6 +52,8 @@
 
 **Hilos del agente (24 dic, orquestador PR 1 de 2):** un chat abre, lista, lee y escribe en otros hilos (`qaaq_thread_*`, `qaaq_project_list`; contrato en `qaap-agent-threads-protocol.ts`, servicio `qaap-agent-threads-service.ts`). Solo en turnos que empezó una persona; otro proyecto pide permiso siempre, también con acceso total. El hilo guarda `openedBy` y al terminar avisa una vez al chat (`awaitingReport`), que entonces no se auto-continúa. Usa el mismo interruptor que los ayudantes (`QAAP_AGENT_DELEGATION` y Ajustes). **Falta (PR 2):** el chat principal fijo arriba en la barra lateral, que no pertenezca a un proyecto.
 
+**Hilos bajo su chat (24 dic, `feat/threads-under-chat`, sobre #883):** como en Claude Code, no hay un «chat principal» aparte (la #884 lo tenía y se cerró a petición del usuario): cualquier chat de «New task» abre hilos. El hilo guarda `openedFromId` (quién lo abrió, no cambia; `openedBy` es quién espera su resultado y sí cambia) y la barra lateral lo lista bajo ese chat, aunque trabaje en otro proyecto, con flecha para plegar (`qaap-sidebar-threads.ts`). Vuelve a su proyecto si el chat se archiva, se borra o no está en la lista, al buscar y al fijarlo. `conversationsForProject` no cambia: borrar un proyecto sigue afectando solo a sus conversaciones.
+
 **Sin causa conocida:** una tarjeta «551 Files Changed» con ficheros internos de git en una conversación en la nube; ya no queda ninguna copia de git en esos worktrees. Si vuelve a salir, mirar los nombres antes de limpiar.
 
 **Pendiente:** móvil Android real, cerrar la tapa del Mac, dos PC a la vez. El `/changes` de 13 s visto una vez en producción no se ha reproducido.

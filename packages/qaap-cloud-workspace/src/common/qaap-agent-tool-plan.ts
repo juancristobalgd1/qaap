@@ -63,6 +63,8 @@ export interface QaapAgentToolSignals {
     readonly officeDocument?: boolean;
     /** This conversation already delegated to a child agent. */
     readonly delegatedBefore?: boolean;
+    /** This conversation opened threads, so the user may be talking about one of them. */
+    readonly threadsOpened?: boolean;
     /** The harness defers MCP tool schemas itself (Claude Code Tool Search). */
     readonly nativeToolSearch?: boolean;
 }
@@ -129,7 +131,7 @@ export class QaapAgentToolPlanner {
         if (this.wantsDelegate(signals)) {
             hot.push('delegate');
         }
-        if (THREADS_INTENT.test(signals.userQuery ?? '')) {
+        if (signals.threadsOpened || THREADS_INTENT.test(signals.userQuery ?? '')) {
             hot.push('threads');
         }
         if (this.wantsDevice(signals)) {

@@ -1,3 +1,4 @@
+import { collectSidebarThreads } from './qaap-sidebar-threads';
 import type { MobileProjectsPanelContext } from './mobile-projects-panel-context';
 import type { MobileProjectsHeaderOverflowMenuItem } from './mobile-projects-panel-types';
 // Extracted from mobile-projects-panel.ts
@@ -295,7 +296,8 @@ export function shouldEmbedSessionsSidebarInPanelExtracted(ctx: MobileProjectsPa
 export async function openConversationSummaryExtracted(ctx: MobileProjectsPanelContext, project: MobileProjectEntry,
     summary: QaapAgentConversationSummaryDTO,): Promise<void> {
     await ctx.conversationOpenUi.openConversationSummary(project, summary);
-    ctx.sessionsSidebarUi.syncFocusedProjectToActiveProject(project);
+    // A thread is listed under its chat: opening it must not move the sidebar to the project it works in.
+    ctx.sessionsSidebarUi.syncFocusedProjectToActiveProject(collectSidebarThreads(ctx.sessionsSidebarUi).listedIn(summary.id) ?? project);
 }
 
 export async function submitBackgroundAgentTaskExtracted(ctx: MobileProjectsPanelContext, project: MobileProjectEntry,

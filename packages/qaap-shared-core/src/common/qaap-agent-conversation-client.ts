@@ -172,6 +172,8 @@ export interface QaapAgentConversationSummaryDTO {
     readonly taskPlan?: QaapTaskPlan;
     /** Subtask child conversation: the conversation whose plan created it. */
     readonly parentConversationId?: string;
+    /** The chat whose agent opened this conversation as a thread: it is listed under it. */
+    readonly openedFromId?: string;
     /** Set on a side chat: a quick conversation opened beside another one (`doc/qaap-side-chat.md`). */
     readonly origin?: 'side-chat';
     /** Set on a side chat: the conversation it was opened from. Not the plan-fan-out link (`parentConversationId`). */
@@ -406,6 +408,8 @@ export interface QaapAgentConversationDTO {
     readonly taskPlan?: QaapTaskPlan;
     /** Subtask child conversation: the conversation whose plan created it. */
     readonly parentConversationId?: string;
+    /** The chat whose agent opened this conversation as a thread: it is listed under it. */
+    readonly openedFromId?: string;
     /** Set on a side chat: a quick conversation opened beside another one (`doc/qaap-side-chat.md`). */
     readonly origin?: 'side-chat';
     /** Set on a side chat: the conversation it was opened from. Not the plan-fan-out link (`parentConversationId`). */
@@ -762,6 +766,7 @@ export function conversationToSummary(conv: QaapAgentConversationDTO): QaapAgent
         ...backgroundJobsSummaryField(conv.backgroundJobs, conv.messages),
         ...(conv.taskPlan ? { taskPlan: conv.taskPlan } : {}),
         ...(conv.parentConversationId ? { parentConversationId: conv.parentConversationId } : {}),
+        ...(conv.openedFromId ? { openedFromId: conv.openedFromId } : {}),
         ...(conv.origin ? { origin: conv.origin } : {}),
         ...(conv.sideChatParentId ? { sideChatParentId: conv.sideChatParentId } : {}),
         ...(conv.taskPlanSubtaskId ? { taskPlanSubtaskId: conv.taskPlanSubtaskId } : {}),

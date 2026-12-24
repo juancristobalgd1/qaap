@@ -3,6 +3,7 @@ import { FileUri } from '@theia/core/lib/common/file-uri';
 // Extracted from mobile-projects-sessions-sidebar-ui.ts
 
 import type { SessionsSidebarConversationEntry } from './mobile-projects-sessions-sidebar-ui';
+import { collectSidebarThreads, decorateSidebarThreadRow, expandSidebarThreads } from './qaap-sidebar-threads';
 import { conversationWorktreeSourceCwd, mergeConversationCwdProjects, worktreeSourceCwdOf } from './mobile-projects-sessions-sidebar-conversation-projects';
 import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
@@ -260,9 +261,10 @@ export function buildSessionsSidebarStructureFingerprintExtracted(ctx: MobilePro
         : (ctx.focusedProjectId ? projects.find(p => p.id === ctx.focusedProjectId) : undefined);
     const pinnedGroups = focusedProject ? [] : ctx.collectSessionsSidebarPinnedGroups(projects, query);
     const visibleProjectGroupIds: string[] = [];
+    const threads = collectSidebarThreads(ctx);
     const targetProjects = focusedProject ? [focusedProject] : projects;
     for (const project of targetProjects) {
-        let conversations = [...ctx.host.conversationIndexUi.conversationsForProject(project)]
+        let conversations = [...ctx.host.conversationIndexUi.conversationsForProject(project)].filter(summary => !threads.isNested(summary.id))
             .filter(summary => focusedProject ? true : !ctx.isSessionsSidebarPinnedConversation(summary))
             .sort((a, b) => ctx.host.conversationIndexUi.compareConversationOrder(a, b));
         if (query) {
@@ -380,6 +382,7 @@ export function tryPatchSessionsSidebarListExtracted(ctx: MobileProjectsSessions
             },
         );
         nextRow.setAttribute(QAAP_SESSIONS_SIDEBAR_ROW_FP_ATTR, nextFingerprint);
+        decorateSidebarThreadRow(nextRow, entry.summary, collectSidebarThreads(ctx), () => ctx.refreshWorkHubSessionsSidebarList(true));
         existingRow.replaceWith(nextRow);
         patchedAny = true;
     }
@@ -436,9 +439,12 @@ export function collectSessionsSidebarConversationEntriesExtracted(ctx: MobilePr
     const onActivate = (): void => {
         ctx.host.sessionsSidebar?.hideForMobileOverlay();
     };
+    const threads = collectSidebarThreads(ctx);
+    const projectOfRow = (listed: MobileProjectEntry, summary: QaapAgentConversationSummaryDTO): MobileProjectEntry =>
+        threads.isNested(summary.id) ? threads.projectOf(summary.id) ?? listed : listed;
     const entries: SessionsSidebarConversationEntry[] = [];
     if (focusedProject) {
-        const allForProject = [...ctx.host.conversationIndexUi.conversationsForProject(focusedProject)]
+        const allForProject = [...ctx.host.conversationIndexUi.conversationsForProject(focusedProject)].filter(summary => !threads.isNested(summary.id))
             .filter(summary => !ctx.host.conversationIndexUi.resolveConversationFlags(summary).paused);
         const pinnedForProject = allForProject
             .filter(summary => ctx.isSessionsSidebarPinnedConversation(summary))
@@ -460,9 +466,9 @@ export function collectSessionsSidebarConversationEntriesExtracted(ctx: MobilePr
                 partitioned.roots,
                 true,
             );
-            for (const summary of expandConversationSlots(visible, partitioned.forksByParentId)) {
+            for (const summary of expandSidebarThreads(expandConversationSlots(visible, partitioned.forksByParentId), threads)) {
                 const failedDuplicateCount = collapsed.hiddenFailedByKeptId.get(summary.id) ?? 0;
-                entries.push({ project: focusedProject, summary, pinned: false, parentIds, failedDuplicateCount, onActivate });
+                entries.push({ project: projectOfRow(focusedProject, summary), summary, pinned: false, parentIds, failedDuplicateCount, onActivate });
             }
         }
         if (ctx.focusedProjectSettledExpanded) {
@@ -487,13 +493,13 @@ export function collectSessionsSidebarConversationEntriesExtracted(ctx: MobilePr
             partitioned.roots,
             bypassConversationLimit,
         );
-        for (const summary of expandConversationSlots(visible, partitioned.forksByParentId)) {
+        for (const summary of expandSidebarThreads(expandConversationSlots(visible, partitioned.forksByParentId), threads)) {
             const failedDuplicateCount = collapsed.hiddenFailedByKeptId.get(summary.id) ?? 0;
-            entries.push({ project, summary, pinned: true, parentIds, failedDuplicateCount, onActivate });
+            entries.push({ project: projectOfRow(project, summary), summary, pinned: true, parentIds, failedDuplicateCount, onActivate });
         }
     }
     for (const project of projects) {
-        let conversations = [...ctx.host.conversationIndexUi.conversationsForProject(project)]
+        let conversations = [...ctx.host.conversationIndexUi.conversationsForProject(project)].filter(summary => !threads.isNested(summary.id))
             .filter(summary => !ctx.isSessionsSidebarPinnedConversation(summary))
             .sort((a, b) => ctx.host.conversationIndexUi.compareConversationOrder(a, b));
         if (query) {
@@ -513,9 +519,9 @@ export function collectSessionsSidebarConversationEntriesExtracted(ctx: MobilePr
             partitioned.roots,
             bypassConversationLimit,
         );
-        for (const summary of expandConversationSlots(visible, partitioned.forksByParentId)) {
+        for (const summary of expandSidebarThreads(expandConversationSlots(visible, partitioned.forksByParentId), threads)) {
             const failedDuplicateCount = collapsed.hiddenFailedByKeptId.get(summary.id) ?? 0;
-            entries.push({ project, summary, pinned: false, parentIds, failedDuplicateCount, onActivate });
+            entries.push({ project: projectOfRow(project, summary), summary, pinned: false, parentIds, failedDuplicateCount, onActivate });
         }
     }
     return entries;
