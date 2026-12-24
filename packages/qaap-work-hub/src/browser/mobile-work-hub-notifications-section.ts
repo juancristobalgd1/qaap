@@ -27,7 +27,12 @@ export class MobileWorkHubNotificationsSection {
     protected readonly inputs = new Map<QaapNotificationKind, HTMLInputElement>();
     /** Saves run one after another: the last switch touched wins. */
     protected saving: Promise<void> = Promise.resolve();
-    protected touched = false;
+    protected lastChange = 0;
+    /** Switches moved here; everything else in a save is what the account has. */
+    protected readonly changes = new Map<QaapNotificationKind, boolean>();
+    protected loading: Promise<void> | undefined;
+    /** The account answered: only then is a save the account's own list plus the change. */
+    protected loaded = false;
 
     constructor(protected readonly options: MobileWorkHubNotificationsSectionOptions) {
         this.disabled = [...options.knownDisabled];
@@ -40,13 +45,16 @@ export class MobileWorkHubNotificationsSection {
         }
     }
 
-    async load(): Promise<void> {
-        const disabled = await this.options.loadDisabled().catch(() => undefined);
-        // A switch moved meanwhile is newer than this answer.
-        if (disabled && !this.touched) {
-            this.disabled = [...disabled];
-            this.draw();
-        }
+    load(): Promise<void> {
+        this.loading = this.options.loadDisabled().catch(() => undefined).then(disabled => {
+            if (disabled) {
+                this.loaded = true;
+                // A switch moved meanwhile is newer than this answer; the others are the account's.
+                this.disabled = QAAP_NOTIFICATION_KINDS.filter(kind => this.changes.has(kind) ? !this.changes.get(kind) : disabled.includes(kind));
+                this.draw();
+            }
+        });
+        return this.loading;
     }
 
     /** With notifications off on this device the switches still belong to the account, but say nothing here. */
@@ -56,17 +64,27 @@ export class MobileWorkHubNotificationsSection {
     }
 
     protected set(kind: QaapNotificationKind, on: boolean): void {
-        this.touched = true;
+        this.changes.set(kind, on);
         this.disabled = QAAP_NOTIFICATION_KINDS.filter(entry => entry === kind ? !on : this.disabled.includes(entry));
-        const wanted = this.disabled;
+        const change = ++this.lastChange;
         this.saving = this.saving.then(async () => {
-            if (wanted !== this.disabled) {
-                return;
-            }
             try {
+                // Saving what this device remembers, before the account answered, would overwrite its other switches.
+                await this.loading;
+                if (!this.loaded) {
+                    await this.load();
+                }
+                if (change !== this.lastChange) {
+                    return;
+                }
+                if (!this.loaded) {
+                    throw new Error('The account preferences could not be read');
+                }
+                const wanted = this.disabled;
                 await this.options.saveDisabled(wanted);
             } catch {
-                if (wanted === this.disabled) {
+                if (change === this.lastChange) {
+                    this.changes.delete(kind);
                     this.disabled = QAAP_NOTIFICATION_KINDS.filter(entry => entry === kind ? on : this.disabled.includes(entry));
                     this.draw();
                 }

@@ -71,6 +71,27 @@ describe('MobileWorkHubNotificationsSection', () => {
         expect(h.off()).to.deep.equal(['Automations']);
     });
 
+    it('keeps the account\'s other switches when one is moved before the account answered', async () => {
+        let answer!: (kinds: QaapNotificationKind[]) => void;
+        const h = create({ loadDisabled: () => new Promise(resolve => { answer = resolve; }) });
+        const loading = h.section.load();
+        await h.flip('Automations');
+        expect(h.saved).to.deep.equal([]);
+        answer(['pull-request']);
+        await loading;
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(h.saved).to.deep.equal([['automation', 'pull-request']]);
+    });
+
+    it('saves nothing when the account never answers', async () => {
+        const h = create({ loadDisabled: async () => undefined });
+        await h.section.load();
+        await h.flip('Automations');
+        expect(h.saved).to.deep.equal([]);
+        expect(h.off()).to.deep.equal([]);
+        expect(h.errors).to.have.length(1);
+    });
+
     it('puts the switch back and says so when it could not be saved', async () => {
         const h = create({ saveDisabled: async () => { throw new Error('offline'); } });
         await h.flip('Finished tasks');
