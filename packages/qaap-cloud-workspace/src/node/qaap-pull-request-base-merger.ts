@@ -35,6 +35,9 @@ const OBJECT_ID = /^[0-9a-f]{40,64}$/;
 const CONFLICT_MARKER = /^(<{7}|>{7})( |\r?$)/m;
 /** Lines of Git that text can also have of its own (`=======` underlines a title): left over only when neither side had one. */
 const AMBIGUOUS_MARKERS: readonly RegExp[] = [/^={7}\r?$/m, /^\|{7}( |\r?$)/m];
+/** In the folder of the files to settle: no attribute of the repository for its own path may change them (line endings, LFS). */
+const RAW_ATTRIBUTES = '* -text -eol -filter -ident -working-tree-encoding\n';
+const ATTRIBUTES_FILE = '.gitattributes';
 /** Names that cannot be written as they are in a message to the agent. */
 // eslint-disable-next-line no-control-regex
 const UNQUOTABLE_NAME = /[\u0000-\u001f\u007f`]|\s{2}|^\s|\s$/;
@@ -67,6 +70,7 @@ export class QaapPullRequestBaseMerger extends QaapGitTreeMerger {
             const own = stages.get(2);
             const other = stages.get(3);
             const editable = !!own && !!other && own.mode === other.mode && REGULAR_FILE_MODES.has(own.mode) && !UNQUOTABLE_NAME.test(file)
+                && file !== ATTRIBUTES_FILE && !file.endsWith(`/${ATTRIBUTES_FILE}`)
                 && CONFLICT_MARKER.test(await this.readText(cwd, `${tree}:${file}`) ?? '');
             if (editable) {
                 conflicts.push({ path: file, mode: own.mode, ours: own.sha, theirs: other.sha });
@@ -90,12 +94,16 @@ export class QaapPullRequestBaseMerger extends QaapGitTreeMerger {
         const top = await this.topLevel(cwd);
         await this.clear(cwd, directory);
         await this.withIndex(cwd, async env => {
-            const entries: string[] = [];
+            const attributes = `${directory}/${ATTRIBUTES_FILE}`;
+            const raw = (await this.expect(top, ['hash-object', '-w', '--stdin'], env, RAW_ATTRIBUTES)).trim();
+            const entries = [`100644 ${raw}\t${attributes}\0`];
             for (const { path, mode } of attempt.conflicts) {
                 const blob = (await this.expect(top, ['rev-parse', '--verify', `${attempt.tree}:${path}`])).trim();
                 entries.push(`${mode} ${blob}\t${directory}/${path}\0`);
             }
             await this.expect(top, ['update-index', '-z', '--index-info'], env, entries.join(''));
+            // First, as it rules how the others are written.
+            await this.expect(top, ['checkout-index', '-z', '--stdin'], env, `${attributes}\0`);
             await this.expect(top, ['checkout-index', '-z', '--stdin'], env, attempt.conflicts.map(({ path }) => `${directory}/${path}\0`).join(''));
         });
     }
@@ -114,7 +122,9 @@ export class QaapPullRequestBaseMerger extends QaapGitTreeMerger {
         const settled: string[] = [];
         const unresolved: string[] = [];
         for (const { path, mode, ours: own, theirs: other } of current.conflicts) {
-            const blob = await this.plainBlob(top, `${directory}/${path}`);
+            const file = `${directory}/${path}`;
+            const hashed = await this.plainBlob(top, file) ? await this.run(top, ['hash-object', '-w', '--no-filters', '--', file]) : undefined;
+            const blob = hashed?.status === 0 ? hashed.stdout.trim() : undefined;
             const text = blob && await this.readText(top, blob);
             if (text === undefined || CONFLICT_MARKER.test(text) || await this.hasLeftover(top, text, own, other)) {
                 unresolved.push(path);
