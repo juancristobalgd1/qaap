@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { describeQaapReportMessage } from './qaap-report-message';
 import { nls } from '@theia/core/lib/common/nls';
 import type { QaapAgentConversationDTO, QaapAgentMessageDTO, QaapAgentMessageSegmentDTO } from './qaap-agent-conversation-client';
 import { resolveTranscriptUserMessageView } from './qaap-agent-message-content';
@@ -67,6 +68,10 @@ export function formatUserMessageForClipboard(message: QaapAgentMessageDTO): str
 }
 
 export function formatConversationMessageForClipboard(message: QaapAgentMessageDTO): string {
+    const report = message.role === 'user' ? describeQaapReportMessage(message.content) : undefined;
+    if (report) {
+        return `[${report}]`;
+    }
     const body = message.role === 'user'
         ? formatUserMessageForClipboard(message)
         : formatAgentMessageForClipboard(message);

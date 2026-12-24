@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { describeQaapReportMessage } from './qaap-report-message';
 import type { QaapAgentMessageDTO } from './qaap-agent-conversation-client';
 import {
     isQaapAgentAttachmentImageMime,
@@ -256,6 +257,10 @@ function resolveTranscriptUserDisplay(text: string): Pick<TranscriptUserMessageV
 export function resolveMessagePreviewText(message: MessagePreviewLike | undefined): string {
     if (!message) {
         return '';
+    }
+    const report = message.role === 'user' ? describeQaapReportMessage(message.content ?? undefined) : undefined;
+    if (report) {
+        return report;
     }
     const normalized = normalizeAgentMessageContentForDisplay(message.content);
     const trimmed = normalized.trim();
