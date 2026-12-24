@@ -7,7 +7,7 @@ import { nls } from '@theia/core/lib/common/nls';
 import type { QaapAgentConversationSummaryDTO } from './qaap-agent-conversation-client';
 
 /** What the pull request of a chat is doing, in the one word the user needs. */
-export type QaapPullRequestStage = 'open' | 'checking' | 'failed' | 'fixing' | 'ready' | 'conflict' | 'needs-you' | 'sign-in' | 'merged' | 'closed';
+export type QaapPullRequestStage = 'open' | 'checking' | 'failed' | 'fixing' | 'review' | 'ready' | 'conflict' | 'needs-you' | 'sign-in' | 'merged' | 'closed';
 
 export interface QaapPullRequestStatus {
     readonly owner: string;
@@ -63,7 +63,7 @@ export function resolveQaapPullRequestStatus(source: Source | undefined): QaapPu
         switch (checks) {
             case 'failed': return 'failed';
             case 'pending': return 'checking';
-            case 'passed': return ownLink?.draft || ownTask?.state === 'draft-needs-attention' ? 'open' : 'ready';
+            case 'passed': return ownWatch?.draft || ownLink?.draft || ownTask?.state === 'draft-needs-attention' ? 'open' : ownWatch?.blocked ? 'review' : 'ready';
             default: return 'open';
         }
     })();
@@ -82,6 +82,7 @@ export function qaapPullRequestStageLabel(status: Pick<QaapPullRequestStatus, 's
         case 'checking': return nls.localize('qaap/pullRequestPill/checking', 'Checking');
         case 'failed': return nls.localize('qaap/pullRequestPill/failed', 'Checks failed');
         case 'fixing': return nls.localize('qaap/pullRequestPill/fixing', 'Fixing {0}/{1}', String(status.attempt?.current ?? 1), String(status.attempt?.max ?? 1));
+        case 'review': return nls.localize('qaap/pullRequestPill/review', 'Needs a review');
         case 'ready': return nls.localize('qaap/pullRequestPill/ready', 'Ready to merge');
         case 'conflict': return nls.localize('qaap/pullRequestPill/conflict', 'Conflict');
         case 'needs-you': return nls.localize('qaap/pullRequestPill/needsYou', 'Needs you');

@@ -96,7 +96,11 @@ describe('QaapComposerPullRequestPill', () => {
         pill.render();
         expect(items()).to.have.length(0);
         button()!.click();
-        current = { chatId: 'd', status: status() };
+        current = { chatId: 'c', status: status({ repo: 'api' }) };
+        pill.render();
+        expect(items(), 'the same number in another repository').to.have.length(0);
+        button()!.click();
+        current = { chatId: 'd', status: status({ repo: 'api' }) };
         pill.render();
         expect(items()).to.have.length(0);
     });

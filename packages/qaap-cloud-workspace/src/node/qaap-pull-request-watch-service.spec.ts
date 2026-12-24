@@ -773,7 +773,11 @@ describe('QaapPullRequestWatchService autofix', () => {
         await poll();
         await poll();
         expect(bodies).to.deep.equal(['Checks passed: ready to merge.']);
-        expect(toConversationSummary(h.conversations.get('conv-1')!).pullRequestWatch?.checks).to.equal('passed');
+        const summary = (): object => toConversationSummary(h.conversations.get('conv-1')!).pullRequestWatch!;
+        expect(summary()).to.include({ checks: 'passed' }).and.not.have.any.keys('draft', 'blocked');
+        h.pull = { ...h.pull, draft: true, mergeableState: 'blocked' };
+        await poll();
+        expect(summary()).to.include({ draft: true, blocked: true });
     });
 
     it('stays a plain watch when QAAP_PR_AUTOFIX is off', async () => {

@@ -27,6 +27,9 @@ describe('resolveQaapPullRequestStatus', () => {
         expect(shown(watch({ checks: 'pending', autofix: { ...autofix, attempts: 2 } }))).to.equal('#12 Fixing 2/3');
         expect(shown(watch({ checks: 'passed', autofix: { ...autofix, attempts: 2 } }))).to.equal('#12 Ready to merge');
         expect(shown(watch({ checks: 'passed', conflict: true }))).to.equal('#12 Conflict');
+        expect(shown(watch({ checks: 'passed', draft: true }))).to.equal('#12 -');
+        expect(shown(watch({ checks: 'passed', blocked: true }))).to.equal('#12 Needs a review');
+        expect(shown(watch({ checks: 'pending', blocked: true }))).to.equal('#12 Checking');
         expect(shown(watch({ checks: 'failed', autofix: { ...autofix, state: 'needs-you', stopReason: 'max-attempts' } }))).to.equal('#12 Needs you');
         expect(shown(watch({ checks: 'passed', pausedForToken: true }))).to.equal('#12 Sign in to GitHub');
         expect(shown(watch({ state: 'stopped', stopReason: 'merged', checks: 'passed' }))).to.equal('#12 Merged');

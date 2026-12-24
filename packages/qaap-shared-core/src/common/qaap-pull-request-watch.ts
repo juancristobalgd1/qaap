@@ -33,6 +33,9 @@ export interface QaapPullRequestWatchLastSeen {
     readonly baseSha?: string;
     /** `false` when the last poll saw a merge conflict; absent while GitHub was computing it. */
     readonly mergeable?: boolean;
+    readonly draft?: boolean;
+    /** GitHub does not let it be merged although it has no conflict: a review or another rule is missing. */
+    readonly blocked?: boolean;
     /**
      * Head commit whose failed checks were already reported (a failed fetch reading as "no checks" never re-reports
      * them). Empty: nothing reported (Retry); absent: a watch saved before this field.
@@ -144,6 +147,8 @@ export interface QaapPullRequestWatchSummary {
     readonly checks?: QaapPullRequestWatchChecksState;
     /** The last poll saw a merge conflict with the base branch. */
     readonly conflict?: boolean;
+    readonly draft?: boolean;
+    readonly blocked?: boolean;
     readonly autofix?: QaapPullRequestAutofixSummary;
     /** The owner's GitHub token is missing: the watch waits for the next sign-in. */
     readonly pausedForToken?: boolean;
@@ -175,6 +180,8 @@ export function summarizePullRequestWatch(watch: QaapPullRequestWatch | undefine
         ...(watch.mode === 'notify' ? { mode: 'notify' as const } : {}),
         ...(watch.lastSeen.checks ? { checks: watch.lastSeen.checks } : {}),
         ...(watch.lastSeen.mergeable === false ? { conflict: true } : {}),
+        ...(watch.lastSeen.draft ? { draft: true } : {}),
+        ...(watch.lastSeen.blocked ? { blocked: true } : {}),
         ...(watch.mode === 'autofix' && watch.autofix ? {
             autofix: {
                 state: watch.autofix.state,
