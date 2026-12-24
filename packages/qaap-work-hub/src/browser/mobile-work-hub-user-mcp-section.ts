@@ -15,8 +15,8 @@ import {
     QaapUserMcpServerView,
 } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
 import { QaapUserMcpPresentation, QaapUserMcpRowAction, QaapUserMcpView } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-view';
-import { QaapRecommendedMcp, QaapRecommendedMcpEntry } from '../common/qaap-recommended-mcp-catalog';
-import { createQaapMcpMark, resolveQaapMcpIconId } from './qaap-recommended-mcp-logos';
+import { QaapRecommendedMcp, QaapRecommendedMcpEntry } from '@theia/qaap-composer/lib/common/qaap-recommended-mcp-catalog';
+import { createQaapMcpMark, resolveQaapMcpIconId } from '@theia/qaap-composer/lib/browser/qaap-recommended-mcp-logos';
 import { UserMcpMenuPanel } from './mobile-work-hub-user-mcp-menu-panel';
 
 export interface MobileWorkHubUserMcpSectionOptions {

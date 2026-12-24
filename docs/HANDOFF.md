@@ -70,6 +70,8 @@
 
 **Skills, plugins y MCP dentro del texto (24 dic, `feat/composer-inline-plugins`):** en el compositor ya no son fichas encima, sino icono + nombre en el texto (`qaap-composer-inline-tokens.ts`); un Borrar los quita enteros y deja de enviarlos (`qaap-composer-inline-context.ts`; deshacer los devuelve). Un servidor MCP borrado del texto se apaga en esa conversación. Tampoco hay cabeceras sobre los adjuntos ni «Pull request» en el menú de vistas (#902).
 
+**Entrar en un MCP desde el ordenador (24 dic, `fix/mcp-sign-in-local`):** el proveedor devolvía a `127.0.0.1:3000` fuera cual fuera el puerto, así que un MCP con inicio de sesión no terminaba nunca en local ni en la app de escritorio. Ahora usa el puerto real, y en Electron el receptor fijo de `ai-mcp` (28932). Un cliente registrado con otra dirección se registra de nuevo. El menú del compositor lleva los iconos de Settings → MCP. Falta verlo en la app de escritorio empaquetada.
+
 **Sin causa conocida:** una tarjeta «551 Files Changed» con ficheros internos de git en una conversación en la nube; ya no queda ninguna copia de git en esos worktrees. Si vuelve a salir, mirar los nombres antes de limpiar.
 
 **Pendiente:** móvil Android real, cerrar la tapa del Mac, dos PC a la vez. El `/changes` de 13 s visto una vez en producción no se ha reproducido.

@@ -20,7 +20,7 @@ import type {
     QaapUserMcpStatus,
 } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
 import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
-import { QAAP_RECOMMENDED_MCP_CATALOG } from '../common/qaap-recommended-mcp-catalog';
+import { QAAP_RECOMMENDED_MCP_CATALOG } from '@theia/qaap-composer/lib/common/qaap-recommended-mcp-catalog';
 import { MobileWorkHubUserMcpSection, MobileWorkHubUserMcpSectionOptions } from './mobile-work-hub-user-mcp-section';
 
 disableImportJSDOM();

@@ -6367,6 +6367,28 @@ body.theia-mobile-mod-has-transcript-overlay.theia-mobile-mod-has-transcript-ove
   color: var(--theia-foreground);
 }
 
+/* The mark of Settings → MCP, at the size of this list and of the text of the composer. */
+.theia-mobile-mcp-attach-server-icon.theia-mod-mark .qaap-user-mcp-mark,
+.theia-mod-token-plugin-icon > .qaap-user-mcp-mark {
+  flex: 0 0 auto;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  padding: 3px;
+  border-radius: 6px;
+}
+
+.theia-mod-token-plugin-icon > .qaap-user-mcp-mark {
+  padding: 0;
+  background: transparent;
+}
+
+.theia-mobile-mcp-attach-server-icon.theia-mod-mark .qaap-user-mcp-mark svg,
+.theia-mod-token-plugin-icon > .qaap-user-mcp-mark svg {
+  width: 100%;
+  height: 100%;
+}
+
 .theia-mobile-mcp-attach-server-icon.theia-mod-branded {
   background: #fff;
   color: inherit;

@@ -591,7 +591,9 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
                 || autofix.state !== 'active' || watch.pausedForToken || !isQaapConversationWritableHere(conv)) {
                 continue;
             }
-            if (now - (autofix.headSeenAt ?? watch.startedAt) > QAAP_PR_AUTOFIX_BUSY_CEILING_MS || !this.resolveToken(conv)) {
+            // A conflict can come long after the last push: what the agent settled of it counts from its attempt.
+            const since = Math.max(autofix.headSeenAt ?? watch.startedAt, autofix.baseMerge ? autofix.lastAttemptAt ?? 0 : 0);
+            if (now - since > QAAP_PR_AUTOFIX_BUSY_CEILING_MS || !this.resolveToken(conv)) {
                 continue;
             }
             if (this.isAutofixWaitingOnGithub(watch, autofix, now)) {
@@ -608,6 +610,8 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
             || (watch.pendingEvents?.length ?? 0) > 0
             // One more green poll and it is merged.
             || (!!watch.mergeWhenReady && checks === 'passed' && (autofix.passedStreak ?? 0) < 2)
+            // Settled by the agent, not pushed yet.
+            || autofix.baseMerge !== undefined
             || autofix.humanEventAt !== undefined;
     }
 

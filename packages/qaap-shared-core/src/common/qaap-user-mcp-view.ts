@@ -56,7 +56,9 @@ export namespace QaapUserMcpView {
                 };
             case 'connecting':
                 return {
-                    label: nls.localize('qaap/userMcp/state/connecting', 'Connecting…'),
+                    label: status.detail === QaapUserMcpStatusDetail.AWAITING_SIGN_IN
+                        ? nls.localize('qaap/userMcp/state/awaitingSignIn', 'Sign-in not finished')
+                        : nls.localize('qaap/userMcp/state/connecting', 'Connecting…'),
                     tone: 'pending',
                     detail: status.detail === QaapUserMcpStatusDetail.AWAITING_SIGN_IN
                         ? nls.localize('qaap/userMcp/awaitingSignIn', 'Finish signing in on the page that opened, then come back.')
