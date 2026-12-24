@@ -50,7 +50,7 @@ import {
 } from './mobile-projects-transcript-messages-artifacts-helpers';
 import { resolveTranscriptDiscardCheckpointId, isTranscriptUndoCopyMissing, resolveTranscriptTurnRetryAttempt } from '../common/qaap-transcript-turn-recovery';
 import { createMobileStoppedTurnLineElement, isPlainStopText } from './mobile-stopped-turn-line';
-import { createMobileTurnClosingReportElement, parseMobileTurnClosingReport } from './mobile-turn-closing-report';
+import { createMobileTurnClosingReportElement } from './mobile-turn-closing-report';
 import { MOBILE_TURN_RESULT_CLASS } from './mobile-turn-result-footer';
 import { createMobilePreviewToolCardElement, findLatestPreviewToolResultInSegments, type MobilePreviewToolCardCallbacks } from './mobile-preview-tool-card';
 import {
@@ -258,10 +258,9 @@ export function createTranscriptAgentSegmentsRowExtracted(ctx: MobileProjectsTra
         // stay quiet; failures have their own dialog above; turns with changes already carry warning
         // verdicts inside the Files Changed card.
         const closingReport = !streaming && !error ? findQaapClosingReport(options?.message) : undefined;
-        if (closingReport
-            && parseMobileTurnClosingReport(closingReport).tone !== 'done'
-            && !body.querySelector(`.${MOBILE_TURN_RESULT_CLASS}-verdict`)) {
-            body.append(createMobileTurnClosingReportElement(closingReport));
+        const closingRow = closingReport && createMobileTurnClosingReportElement(closingReport);
+        if (closingRow && !body.querySelector(`.${MOBILE_TURN_RESULT_CLASS}-verdict`)) {
+            body.append(closingRow);
         }
         row.append(body);
         // Child Markdown blocks may have rendered synchronously before the row was
