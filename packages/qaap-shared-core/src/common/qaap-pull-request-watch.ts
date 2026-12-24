@@ -76,8 +76,8 @@ export interface QaapPullRequestAutofixState {
     readonly lastAttemptAt?: number;
     /** The wake message of the last attempt (its turn is what the next poll judges). */
     readonly lastAttemptMessageId?: string;
-    /** `ci`: a failed CI run; `review`: a review or comment from someone with write access. */
-    readonly lastAttemptKind?: 'ci' | 'review';
+    /** `ci`: a failed CI run; `review`: a review or comment from someone with write access; `conflict`: with the base branch. */
+    readonly lastAttemptKind?: 'ci' | 'review' | 'conflict';
     /** Pull request head when the last attempt was made. */
     readonly lastAttemptHeadSha?: string;
     readonly stoppedAt?: number;
@@ -94,6 +94,12 @@ export interface QaapPullRequestAutofixState {
     readonly ignoredUntrusted?: number;
     /** Set while GitHub reports a merge conflict with the base branch. */
     readonly conflict?: { readonly headSha?: string; readonly baseSha?: string; readonly at: number };
+    /** The merge of the base branch whose conflicts the agent settles now: its base, and the pull request's head it was made on. */
+    readonly baseMerge?: { readonly branch: string; readonly baseSha: string; readonly headSha: string; readonly failures?: number };
+    /** `head:base` of the last conflict Qaap acted on, so that each is taken once. */
+    readonly conflictTakenFor?: string;
+    /** Why the user was last told that the conflict needs them, so that each move of the base does not say it again. */
+    readonly conflictHandedBack?: string;
     /** Latest poll time of a trusted review or comment that has not woken the agent yet (settle window). */
     readonly humanEventAt?: number;
     /** When the last attempt's turn was seen finished (the owner's `@qaap` written during a turn is ignored). */

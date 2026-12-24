@@ -787,6 +787,226 @@ describe('QaapPullRequestWatchService autofix', () => {
         expect(summary()).to.include({ draft: true, blocked: true });
     });
 
+    describe('a conflict with the base branch', () => {
+
+        interface Conflict { readonly h: TestHarness; readonly calls: string[]; prepared: object | Error; finished: object | Error }
+
+        async function conflicting(): Promise<Conflict> {
+            const h = await armed();
+            const state: Conflict = {
+                h, calls: [], finished: { kind: 'pushed', kept: [] },
+                prepared: { kind: 'agent', directory: '.qaap/merge/42', files: ['src/a.ts'], baseSha: 'base-9', headSha: 'sha-1' },
+            };
+            const answer = async (value: unknown): Promise<unknown> => {
+                if (value instanceof Error) {
+                    throw value;
+                }
+                return value;
+            };
+            Object.assign((h.service as unknown as { taskPullRequests: object }).taskPullRequests, {
+                prepareBaseMerge: (_id: string, base: string) => { state.calls.push(`prepare ${base}`); return answer(state.prepared); },
+                isRetryable: (error: Error) => /fetch failed/.test(error.message),
+                finishBaseMerge: (_id: string, base: string) => { state.calls.push(`finish ${base}`); return answer(state.finished); },
+            });
+            h.checks = [];
+            h.pull = { ...h.pull, mergeable: false, mergeableState: 'dirty', baseRef: 'main', baseSha: 'base-1' };
+            return state;
+        }
+
+        async function poll({ h }: Conflict): Promise<void> {
+            h.clock += 6 * 60_000;
+            await h.service.sweep(h.clock);
+        }
+
+        const notes = ({ h }: Conflict): string => JSON.stringify(h.conversations.get('conv-1')!.messages.map(message => message.traceEvents));
+
+        it('goes to the agent as one attempt, with the files and the folder, and the result is pushed', async () => {
+            const c = await conflicting();
+            await poll(c);
+            expect(c.calls).to.deep.equal(['prepare main']);
+            expect(c.h.posted).to.have.length(1);
+            expect(c.h.posted[0].content).to.include('attempt 1/3').and.include('- .qaap/merge/42/src/a.ts').and.include('git show base-9:<path>');
+            expect(watchOf(c.h).autofix).to.include({ attempts: 1, lifetimeAttempts: 1, lastAttemptKind: 'conflict' });
+            // Still working: nothing is taken from it.
+            await poll(c);
+            expect(c.calls).to.deep.equal(['prepare main']);
+            finishTurn(c.h);
+            await poll(c);
+            expect(c.calls).to.deep.equal(['prepare main', 'finish main']);
+            expect(watchOf(c.h).autofix).to.include({ state: 'active', conflict: undefined, baseMerge: undefined });
+            expect(notes(c)).to.contain('is settled and pushed');
+        });
+
+        it('is taken once per pair of commits', async () => {
+            const c = await conflicting();
+            c.prepared = { kind: 'pushed' };
+            await poll(c);
+            await poll(c);
+            expect(c.calls).to.deep.equal(['prepare main']);
+            expect(c.h.posted).to.have.length(0);
+            c.h.pull = { ...c.h.pull, baseSha: 'base-2' };
+            await poll(c);
+            expect(c.calls).to.have.length(2);
+        });
+
+        it('starts over when the pull request moved, and stops at the attempts of the user', async () => {
+            const c = await conflicting();
+            c.finished = { kind: 'stale' };
+            for (let round = 0; round < 5; round++) {
+                await poll(c);
+                if (c.h.conversations.get('conv-1')!.status === 'streaming') {
+                    finishTurn(c.h);
+                }
+                await poll(c);
+            }
+            expect(c.h.posted).to.have.length(3);
+            expect(watchOf(c.h).autofix).to.include({ state: 'needs-you', stopReason: 'max-attempts' });
+        });
+
+        for (const [name, change, expected] of [
+            ['markers are left', (c: Conflict): void => { c.finished = { kind: 'unresolved' }; }, 'for you to decide'],
+            ['someone else pushed', (c: Conflict): void => { c.finished = { kind: 'foreign' }; }, 'nothing was pushed over it'],
+            ['the push fails', (c: Conflict): void => { c.finished = new Error('no route'); }, 'could not be pushed: no route'],
+        ] as const) {
+            it(`goes to the user when ${name}`, async () => {
+                const c = await conflicting();
+                change(c);
+                await poll(c);
+                finishTurn(c.h);
+                await poll(c);
+                expect(watchOf(c.h).autofix?.state).to.equal('needs-you');
+                expect(notes(c)).to.contain(expected);
+            });
+        }
+
+        it('goes to the user when no edit can settle it, or the base cannot be read, without a turn', async () => {
+            for (const [prepared, expected] of [
+                [{ kind: 'unsupported', files: ['logo.png'] }, 'not text that can be merged (logo.png)'],
+                [{ kind: 'unsupported', files: ['a', 'b'], tooMany: true }, 'it is in 2 files'],
+                [new Error('main could not be read'), 'main could not be read'],
+            ] as const) {
+                const c = await conflicting();
+                c.prepared = prepared;
+                await poll(c);
+                await poll(c);
+                expect(c.calls).to.have.length(1);
+                expect(c.h.posted).to.have.length(0);
+                expect(notes(c)).to.contain(expected);
+            }
+        });
+
+        it('keeps the limit of attempts while old green checks are there and the base moves', async () => {
+            const c = await conflicting();
+            c.finished = { kind: 'stale' };
+            c.h.checks = [{ name: 'test', status: 'completed', conclusion: 'success' }];
+            for (let round = 0; round < 12; round++) {
+                c.h.pull = { ...c.h.pull, baseSha: `base-${round}` };
+                await poll(c);
+                if (c.h.conversations.get('conv-1')!.status === 'streaming') {
+                    finishTurn(c.h);
+                }
+            }
+            expect(c.h.posted).to.have.length(3);
+            expect(watchOf(c.h).autofix).to.include({ state: 'needs-you', stopReason: 'max-attempts' });
+        });
+
+        it('is taken again when the user asks to retry', async () => {
+            const c = await conflicting();
+            c.finished = { kind: 'unresolved' };
+            await poll(c);
+            finishTurn(c.h);
+            await poll(c);
+            await poll(c);
+            expect(c.h.posted).to.have.length(1);
+            await c.h.service.retryAutofix('conv-1');
+            await new Promise(resolve => setTimeout(resolve, 5));
+            await poll(c);
+            expect(c.h.posted).to.have.length(2);
+        });
+
+        it('waits out a passing failure: of the base before the turn, and of the push after it', async () => {
+            const c = await conflicting();
+            const prepared = c.prepared;
+            c.prepared = new Error('fetch failed');
+            await poll(c);
+            expect(watchOf(c.h).lastError).to.equal('fetch failed');
+            c.prepared = prepared;
+            await poll(c);
+            finishTurn(c.h);
+            c.finished = new Error('fetch failed');
+            await poll(c);
+            expect(watchOf(c.h).autofix).to.include({ state: 'active' });
+            c.finished = { kind: 'pushed', kept: ['src/a.ts'] };
+            await poll(c);
+            expect(c.calls).to.deep.equal(['prepare main', 'prepare main', 'finish main', 'finish main']);
+            expect(c.h.posted).to.have.length(1);
+            expect(notes(c)).to.contain('keeps its own text of src/a.ts');
+            const forever = await conflicting();
+            forever.finished = new Error('fetch failed');
+            await poll(forever);
+            finishTurn(forever.h);
+            for (let index = 0; index < 8; index++) {
+                await poll(forever);
+            }
+            expect(watchOf(forever.h).autofix?.state).to.equal('needs-you');
+        });
+
+        it('pushes nothing of a turn that failed or was stopped', async () => {
+            for (const how of ['failed', 'cancelled']) {
+                const c = await conflicting();
+                await poll(c);
+                finishTurn(c.h);
+                const conv = c.h.conversations.get('conv-1')!;
+                const last = conv.messages.length - 1;
+                c.h.conversations.set('conv-1', how === 'failed' ? { ...conv, status: 'failed' } : {
+                    ...conv, messages: conv.messages.map((message, index) => index === last
+                        ? { ...message, traceEvents: [{ type: 'run_cancelled', message: '' }] as unknown as typeof message.traceEvents } : message),
+                });
+                await poll(c);
+                expect(c.calls, how).to.deep.equal(['prepare main']);
+                expect(watchOf(c.h).autofix?.state, how).to.equal('needs-you');
+                expect(notes(c), how).to.contain('nothing of it was pushed');
+            }
+        });
+
+        it('starts over when Qaap stopped before the turn began', async () => {
+            const c = await conflicting();
+            await poll(c);
+            const conv = c.h.conversations.get('conv-1')!;
+            finishTurn(c.h);
+            const after = c.h.conversations.get('conv-1')!;
+            c.h.conversations.set('conv-1', { ...after, messages: conv.messages.filter(message => !message.pullRequestWake),
+                pullRequestWatch: { ...watchOf(c.h), autofix: { ...watchOf(c.h).autofix!, lastAttemptMessageId: undefined } } });
+            await poll(c);
+            await poll(c);
+            expect(c.calls).to.deep.equal(['prepare main', 'prepare main']);
+            expect(watchOf(c.h).autofix).to.include({ state: 'active', attempts: 2 });
+        });
+
+        it('tells the user once when someone else pushed to the branch, however much the base moves', async () => {
+            const c = await conflicting();
+            c.h.pull = { ...c.h.pull, headSha: 'theirs' };
+            for (let round = 0; round < 4; round++) {
+                c.h.pull = { ...c.h.pull, baseSha: `base-${round}` };
+                await poll(c);
+            }
+            expect(c.calls).to.deep.equal([]);
+            expect(notes(c).split('someone else pushed to its branch')).to.have.length(2);
+        });
+
+        it('waits for the user where every tool asks, and while the agent works', async () => {
+            const asking = await conflicting();
+            const conv = asking.h.conversations.get('conv-1')!;
+            asking.h.conversations.set('conv-1', { ...conv, autoApprove: false });
+            await poll(asking);
+            const busy = await conflicting();
+            busy.h.activeTasks.add('conv-1');
+            await poll(busy);
+            expect([...asking.calls, ...busy.calls]).to.deep.equal([]);
+            expect(notes(asking)).to.contain('asks before every tool');
+        });
+    });
+
     describe('merge when ready', () => {
 
         /** Everything green and mergeable; the switch as given. */

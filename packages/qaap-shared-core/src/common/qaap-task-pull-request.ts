@@ -27,6 +27,8 @@ export interface QaapTaskPullRequest {
     readonly baseSha?: string;
     /** Last commit pushed to {@link branch}. */
     readonly headSha?: string;
+    /** The last merge of the base branch Qaap pushed: its commit, the base's, and what of the task it already had. */
+    readonly baseMerge?: { readonly headSha: string; readonly baseSha: string; readonly at: number; readonly lastUserMessageId?: string };
     /**
      * - `open`: the PR is green and up to date.
      * - `draft-needs-attention`: red verification/review, blocked turn or conflict; lands in "Needs you".
