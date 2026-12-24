@@ -43,6 +43,7 @@ import {
     readTranscriptPullRequestChip,
     type TranscriptPullRequestRepo,
 } from './qaap-transcript-pull-request-chips';
+import { decorateTranscriptUserMentions } from './qaap-transcript-user-mentions';
 import { enhanceTranscriptMarkdownRichContent } from './qaap-transcript-rich-content-ui';
 import { patchTranscriptStreamingTailHtml } from './qaap-transcript-streaming-tail-patch';
 import { enhanceTranscriptCaptureDirectives } from './qaap-transcript-capture-pending-ui';
@@ -437,6 +438,7 @@ export class MobileProjectsTranscriptMessagesContentUi {
             if (html.includes('#') || html.includes('github.com/')) {
                 decorateTranscriptPullRequestChips(container, this.resolveTranscriptGithubRepo());
             }
+            decorateTranscriptUserMentions(host, container);
         };
         // Capture directives depend on their connected message row (closed/awaiting
         // state and sibling evidence). Comparing against a decorated detached tree

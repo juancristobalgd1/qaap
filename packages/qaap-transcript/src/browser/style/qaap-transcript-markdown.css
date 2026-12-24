@@ -407,3 +407,22 @@ body.qaap-theme-light .theia-mobile-agent-transcript-content .theia-mobile-agent
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* Harness mentions and attached file names in a sent message, as the composer paints them. */
+.theia-mobile-agent-transcript-content .qaap-transcript-user-mention {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.theia-mobile-agent-transcript-content .qaap-transcript-user-mention.theia-mod-agent {
+  color: var(--theia-charts-blue, var(--theia-textLink-foreground));
+}
+
+.theia-mobile-agent-transcript-content .qaap-transcript-user-mention > .theia-qaap-agent-brand-icon.theia-mod-sm,
+.theia-mobile-agent-transcript-content .qaap-transcript-user-mention > .codicon {
+  width: 15px;
+  height: 15px;
+  margin-right: 4px;
+  font-size: 15px;
+  vertical-align: -2px;
+}
