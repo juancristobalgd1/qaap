@@ -44,6 +44,8 @@
 
 **Cachés de cuentas dormidas (`QaapTenantCacheCleaner`):** el control plane vacía `.qaap-agent-storage/cache` (5–7 GB por usuario) de las cuentas paradas y sin uso desde hace 14 días. Lo hace un contenedor breve, sin red y con solo la carpeta de ese usuario montada, porque los archivos son de otro uid. No toca proyectos, conversaciones, sesiones ni agentes instalados. Ensayado en el VPS con una carpeta inventada y enlaces trampa.
 
+**Notificaciones (Ajustes → Notifications):** un interruptor por tipo (`QaapNotificationKind`), guardado por cuenta en el control plane (`QaapPushPreferencesStore`) y aplicado en `QaapWebPushService.notify`. Un aviso nuevo debe llevar `kind`. `QaapAgentAttentionPushService` avisa desde el servidor cuando un agente espera una pregunta, un permiso o un secreto. No hay avisos por correo (Qaaq no envía correo). Escritorio: solo «Finished tasks» (sin web push) y sin límites de plan.
+
 **Sin causa conocida:** una tarjeta «551 Files Changed» con ficheros internos de git en una conversación en la nube; ya no queda ninguna copia de git en esos worktrees. Si vuelve a salir, mirar los nombres antes de limpiar.
 
 **Pendiente:** móvil Android real, cerrar la tapa del Mac, dos PC a la vez. El `/changes` de 13 s visto una vez en producción no se ha reproducido.
