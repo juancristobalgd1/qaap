@@ -138,6 +138,17 @@ describe('composer MCP menu: user MCP servers', () => {
         expect(container.querySelector('.theia-mobile-mcp-attach-toggle')!.getAttribute('aria-checked')).to.equal('false');
     });
 
+    it('tells the composer of each switch, and of one the backend refused', async () => {
+        const views = [view(1, 'connected')];
+        const told: [string, boolean][] = [];
+        const container = render(views, {
+            ...context(views), onDidSwitch: (server, attached) => { told.push([server.name, attached]); }, syncAttachments: async () => { throw new Error('refused'); },
+        });
+        container.querySelector<HTMLButtonElement>('.theia-mobile-mcp-attach-toggle')!.click();
+        await flush();
+        expect(told).to.deep.equal([['Server 1', true], ['Server 1', false]]);
+    });
+
     it('takes the attachments the backend reports when the menu opens (the backend is the authority)', async () => {
         const ctx = context([view(1, 'connected')]);
         ctx.store.setAttached(SCOPE, id(7), true);

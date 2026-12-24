@@ -11,6 +11,9 @@ import type { QaapCreateAgentTaskQaiqModel } from '@theia/qaap-shared-core/lib/c
  */
 export const QAAP_COMPOSER_ICON_PAD = '\u2007\u2007';
 
+/** After the `/` of a picked skill, which is narrower than an `@`: a figure space and a narrow one that does not break the line. */
+export const QAAP_COMPOSER_SKILL_GAP = '\u2007\u202f';
+
 /** After the `@` of a picked mention: with the `@` it makes room for the icon, and it marks that the mention was picked. */
 export const QAAP_COMPOSER_MENTION_GAP = '\u2007';
 
@@ -25,7 +28,7 @@ export interface QaapComposerMentionPick {
 
 export type QaapComposerPullRequestState = 'open' | 'closed' | 'merged';
 
-export type QaapComposerInlineSegmentKind = 'text' | 'agent' | 'pull-request' | 'file' | 'skill' | 'command' | 'code' | 'link';
+export type QaapComposerInlineSegmentKind = 'text' | 'agent' | 'pull-request' | 'file' | 'plugin' | 'mcp' | 'skill' | 'command' | 'code' | 'link';
 
 export interface QaapComposerInlineSegment {
     readonly kind: QaapComposerInlineSegmentKind;
@@ -37,6 +40,8 @@ export interface QaapComposerInlineSegment {
     readonly pick?: QaapComposerMentionPick;
     readonly pullRequestNumber?: number;
     readonly fileName?: string;
+    /** The skill, plugin or MCP server the token names. */
+    readonly name?: string;
 }
 
 /** What the composer knows when it reads its draft. */
@@ -45,6 +50,9 @@ export interface QaapComposerInlineTokenSource {
     readonly agentIds?: ReadonlySet<string>;
     /** Names of the files attached to this message. */
     readonly fileNames?: readonly string[];
+    /** Names of the plugins and MCP servers that go with this message. */
+    readonly pluginNames?: readonly string[];
+    readonly mcpNames?: readonly string[];
     readonly skillNames?: ReadonlySet<string>;
     readonly slashCommandNames?: ReadonlySet<string>;
 }
@@ -150,6 +158,11 @@ export namespace QaapComposerInlineTokens {
         return `${QAAP_COMPOSER_ICON_PAD}${fileName}`;
     }
 
+    /** A picked skill: `/name` with room for its icon over the `/`. */
+    export function skillText(skillName: string): string {
+        return `/${QAAP_COMPOSER_SKILL_GAP}${skillName}`;
+    }
+
     function endsWord(text: string, index: number): boolean {
         return index >= text.length || !/[\p{L}\p{N}_]/u.test(text.charAt(index));
     }
@@ -177,6 +190,7 @@ export namespace QaapComposerInlineTokens {
     const TYPED_AGENT = /@[a-z][\w-]*/iy;
     const PULL_REQUEST = /#\d+/y;
     const SLASH_TOKEN = /\/[a-z0-9]+(?:-[a-z0-9]+)*/y;
+    const PICKED_SKILL = /[\p{L}\p{N}_][\p{L}\p{N}_-]*(?:[.:][\p{L}\p{N}_-]+)*/yu;
     const INLINE_CODE = /`[^`\n]+`/y;
     const LINK = /https?:\/\/[^\s<>"'`)\]]+/y;
 
@@ -205,7 +219,16 @@ export namespace QaapComposerInlineTokens {
                 };
             }
             const fileName = longestNameAt(text, body, source.fileNames ?? []);
-            return fileName ? { kind: 'file', text: fileText(fileName), start: index, marked: true, fileName } : undefined;
+            if (fileName) {
+                return { kind: 'file', text: fileText(fileName), start: index, marked: true, fileName };
+            }
+            for (const [kind, names] of [['plugin', source.pluginNames], ['mcp', source.mcpNames]] as const) {
+                const name = longestNameAt(text, body, names ?? []);
+                if (name) {
+                    return { kind, text: fileText(name), start: index, marked: true, name };
+                }
+            }
+            return undefined;
         }
         if (char === '#') {
             const number = startsWord(text, index) ? stickyMatch(PULL_REQUEST, text, index) : undefined;
@@ -214,6 +237,10 @@ export namespace QaapComposerInlineTokens {
                 : undefined;
         }
         if (char === '/') {
+            const picked = text.startsWith(QAAP_COMPOSER_SKILL_GAP, index + 1) ? stickyMatch(PICKED_SKILL, text, index + 1 + QAAP_COMPOSER_SKILL_GAP.length) : undefined;
+            if (picked) {
+                return { kind: 'skill', text: skillText(picked), start: index, marked: true, name: picked };
+            }
             const token = stickyMatch(SLASH_TOKEN, text, index);
             const name = token?.slice(1).toLowerCase();
             if (!token || !name) {
@@ -269,6 +296,9 @@ export namespace QaapComposerInlineTokens {
     export function toSentDraft(draft: string, agentIds?: ReadonlySet<string>): QaapComposerSentDraft {
         let mention: QaapComposerMentionPick | undefined;
         const text = parse(draft, { agentIds }).map(segment => {
+            if (segment.kind === 'skill' && segment.marked) {
+                return `/${segment.name}`;
+            }
             if (segment.kind !== 'agent' || !segment.pick) {
                 return segment.text;
             }
@@ -278,13 +308,19 @@ export namespace QaapComposerInlineTokens {
         return { text: withoutPads(text).trim(), source: draft, ...(mention ? { mention } : {}) };
     }
 
-    /** The picked token that ends at `caret`: Backspace removes it whole, never one letter of a name. */
+    /**
+     * The picked token that ends at `caret`: Backspace removes it whole, never one letter of a name. A skill, plugin or server
+     * goes at the first press, together with the space written after it.
+     */
     export function markedTokenEndingAt(
         draft: string,
         caret: number,
         source: QaapComposerInlineTokenSource,
     ): { readonly start: number; readonly end: number } | undefined {
-        const token = parse(draft, source).find(segment => segment.marked && segment.start + segment.text.length === caret);
+        const token = parse(draft, source).find(segment => {
+            const after = caret - segment.start - segment.text.length;
+            return segment.marked && (after === 0 || after === 1 && !!segment.name && draft.charAt(caret - 1) === ' ' && /^(\s|$)/.test(draft.slice(caret)));
+        });
         return token ? { start: token.start, end: caret } : undefined;
     }
 
@@ -297,7 +333,12 @@ export namespace QaapComposerInlineTokens {
         return { value: before + inserted + after, caret: at + inserted.length };
     }
 
-    /** Takes the last mention of an attached file out of the draft, with the space that followed it. */
+    /** Whether the draft has the token of this file, plugin or server. */
+    export function has(draft: string, name: string): boolean {
+        return parse(draft, { fileNames: [name] }).some(segment => segment.kind === 'file');
+    }
+
+    /** Takes the last mention of an attached file (or plugin, or server) out of the draft, with the space that followed it. */
     export function removeFile(draft: string, fileName: string): string {
         const token = parse(draft, { fileNames: [fileName] }).filter(segment => segment.kind === 'file').pop();
         if (!token) {

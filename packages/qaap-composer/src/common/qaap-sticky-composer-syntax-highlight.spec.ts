@@ -153,4 +153,32 @@ describe('qaap-sticky-composer-syntax-highlight', () => {
         expect(backspaceAt(input.value.length)).to.deep.equal([input.value.length, input.value.length]);
         ui.dispose();
     });
+
+    it('paints a skill, a plugin and a server as an icon and a name, and one Backspace takes each out', () => {
+        const inputEditor = document.createElement('div');
+        const input = document.createElement('textarea');
+        inputEditor.append(input);
+        document.body.append(inputEditor);
+        const { skillText, fileText } = QaapComposerInlineTokens;
+        input.value = `do ${skillText('plugin-creator')} with ${fileText('Jupyter Notebook')} and ${fileText('Linear')} `;
+        const ui = attachStickyComposerSyntaxHighlight({
+            inputEditor, input, getMcpNames: () => ['Linear'],
+            getPlugins: () => [{ name: 'Jupyter Notebook', iconUrl: '/icon.png' }],
+            createPluginIcon: iconUrl => Object.assign(document.createElement('img'), { src: iconUrl }),
+        });
+        const highlight = inputEditor.querySelector('.theia-mobile-projects-sticky-composer-input-highlight')!;
+        expect(highlight.textContent).to.equal(input.value);
+        expect([...highlight.querySelectorAll('.theia-mod-token-skill')].map(token => token.lastChild!.textContent)).to.deep.equal(['plugin-creator', 'Jupyter Notebook', 'Linear']);
+        expect(highlight.querySelector('.theia-mod-token-skill .codicon-book')).to.not.equal(null);
+        expect(highlight.querySelector('.theia-mod-token-mcp .codicon-plug')).to.not.equal(null);
+        const image = highlight.querySelector('.theia-mod-token-plugin img');
+        expect(image?.getAttribute('src')).to.equal('/icon.png');
+        ui.refresh();
+        expect(highlight.querySelector('.theia-mod-token-plugin img')).to.equal(image);
+
+        input.setSelectionRange(input.value.length, input.value.length);
+        input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Backspace' }));
+        expect(input.value.slice(input.selectionStart, input.selectionEnd)).to.equal(`${fileText('Linear')} `);
+        ui.dispose();
+    });
 });

@@ -40,7 +40,9 @@ import {
     composerEntryFileName,
     writeComposerInput,
 } from './qaap-sticky-composer-context-ui';
-import type { StickyComposerContextEntry } from '@theia/qaap-shared-core/lib/common/qaap-composer-context-entry';
+import { composerInlineContext, type StickyComposerContextEntry } from '@theia/qaap-shared-core/lib/common/qaap-composer-context-entry';
+import { attachComposerInlineContext } from './qaap-composer-inline-context';
+import { getQaapPluginsMarketplaceEntry } from '../common/qaap-plugins-marketplace-entry';
 import type { AIVariableResolutionRequest } from '@theia/ai-core';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import { bindStickyComposerControlClick } from '../common/qaap-sticky-composer-control-click';
@@ -199,7 +201,8 @@ export class MobileProjectsStickyComposerColumnUi {
         // The handoff sync compares this with the lease to remount the composer when a task moves to or from a computer.
         column.dataset.qaapRemoteControlled = options.isRemoteControlled?.() === true ? 'true' : 'false';
         const contextItems = options.getContext();
-        if (contextItems.length > 0) {
+        const hasAttachments = contextItems.some(entry => !composerInlineContext(entry));
+        if (hasAttachments) {
             column.classList.add('theia-mod-has-context');
         }
 
@@ -219,7 +222,7 @@ export class MobileProjectsStickyComposerColumnUi {
         attachBtn.innerHTML = '<span class="codicon codicon-add" aria-hidden="true"></span>';
         attachBtn.setAttribute('aria-haspopup', 'menu');
         attachBtn.setAttribute('aria-expanded', 'false');
-        if (contextItems.length > 0) {
+        if (hasAttachments) {
             attachBtn.classList.add('theia-mod-has-context');
         }
         bindStickyComposerControlClick(attachBtn, ev => {
@@ -527,6 +530,7 @@ export class MobileProjectsStickyComposerColumnUi {
         const inputEditor = document.createElement('div');
         inputEditor.className = 'theia-mobile-projects-sticky-composer-input-editor';
         inputEditor.append(input);
+        modelLabelListeners.add(input, attachComposerInlineContext({ input, getContext: options.getContext, setDraft: options.setDraft }));
         const syntaxHighlight = options.getSkillNames || options.getSlashMenuSections || options.getMentionOptions || options.getVariableOptions
             ? attachStickyComposerSyntaxHighlight({
                 inputEditor,
@@ -538,6 +542,10 @@ export class MobileProjectsStickyComposerColumnUi {
                         .map(entry => entry.label)) ?? [],
                 getAgentIds: options.getMentionAgentIds,
                 getFileNames: () => options.getContext().flatMap(entry => composerEntryFileName(entry) ?? []),
+                getPlugins: () => options.getContext().flatMap(entry => entry.plugin ?? []),
+                getMcpNames: () => options.getContext().flatMap(entry => entry.mcp?.name ?? []),
+                createPluginIcon: iconUrl => getQaapPluginsMarketplaceEntry()?.createPluginIcon?.(iconUrl, 'theia-mod-token-plugin-image')
+                    ?? Object.assign(document.createElement('span'), { className: 'codicon codicon-extensions' }),
                 getPullRequestState: options.getPullRequestState,
             })
             : undefined;
@@ -743,7 +751,7 @@ export class MobileProjectsStickyComposerColumnUi {
         if (options.changesPill) {
             wrap.append(options.changesPill);
         }
-        if (contextItems.length > 0) {
+        if (hasAttachments) {
             card.classList.add('theia-mod-has-context');
             card.append(renderStickyComposerContextStrip({
                 items: contextItems,

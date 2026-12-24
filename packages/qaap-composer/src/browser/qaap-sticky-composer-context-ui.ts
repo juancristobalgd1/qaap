@@ -12,6 +12,7 @@ import type { LabelProvider } from '@theia/core/lib/browser';
 import { installMobileHorizontalTouchScroll } from '@theia/qaap-mobile-shell/lib/browser/mobile-horizontal-touch-scroll';
 import { isImageAttachmentFileName } from '../common/qaap-sticky-composer-attachment-utils';
 import {
+    composerInlineContext,
     composerAttachmentIdFromRequest,
     isPendingComposerContextArg,
     type StickyComposerContextEntry,
@@ -53,14 +54,6 @@ export function resolveStickyComposerContextEntry(
     entry: StickyComposerContextEntry,
     labelProvider?: LabelProvider,
 ): StickyComposerContextChipView {
-    if (entry.plugin) {
-        return {
-            title: entry.plugin.name,
-            iconClasses: 'codicon codicon-extensions',
-            kind: 'plugin',
-            attachmentKind: 'context',
-        };
-    }
     if (entry.attachment) {
         return resolveComposerAttachmentChip(entry, entry.attachment);
     }
@@ -111,7 +104,7 @@ export function resolveStickyComposerContextEntry(
 
 /** The name an attached file is mentioned by in the draft; `undefined` for context that is not a file (a plugin, a quote). */
 export function composerEntryFileName(entry: StickyComposerContextEntry): string | undefined {
-    if (entry.plugin) {
+    if (composerInlineContext(entry)) {
         return undefined;
     }
     const name = entry.displayName?.trim() || entry.attachment?.name.trim();
@@ -565,20 +558,7 @@ function renderContextChipRow(
         const icon = document.createElement('span');
         icon.className = `theia-mobile-projects-sticky-composer-context-chip-icon ${view.iconClasses}`;
         icon.setAttribute('aria-hidden', 'true');
-        const pluginIcon = entry.item.plugin?.iconUrl;
-        if (pluginIcon && (pluginIcon.startsWith('/qaap/api/plugins/icons/') || /^https:\/\//i.test(pluginIcon))) {
-            const image = document.createElement('img');
-            image.className = 'theia-mobile-projects-sticky-composer-context-chip-icon';
-            image.alt = '';
-            image.width = 16;
-            image.height = 16;
-            image.referrerPolicy = 'no-referrer';
-            image.src = pluginIcon;
-            image.addEventListener('error', () => image.replaceWith(icon), { once: true });
-            chip.append(image);
-        } else {
-            chip.append(icon);
-        }
+        chip.append(icon);
 
         const body = document.createElement('div');
         body.className = 'theia-mobile-projects-sticky-composer-context-chip-body';
@@ -662,11 +642,11 @@ export function renderStickyComposerContextStrip(options: {
     const strip = document.createElement('div');
     strip.className = 'theia-mobile-projects-sticky-composer-context-strip';
 
-    const entries: ContextStripEntry[] = options.items.map((item, index) => ({
+    const entries: ContextStripEntry[] = options.items.flatMap((item, index) => composerInlineContext(item) ? [] : [{
         item,
         index,
         view: options.formatChip(item),
-    }));
+    }]);
     const imageEntries = entries.filter(entry => entry.view.attachmentKind === 'image');
     const fileEntries = entries.filter(entry => entry.view.attachmentKind === 'file');
     const otherEntries = entries.filter(entry => entry.view.attachmentKind === 'context');

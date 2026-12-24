@@ -68,6 +68,8 @@
 
 **El agente resuelve los conflictos (24 dic, `feat/pr-conflicts`, paso 3):** Git fusiona lo que puede; el agente solo recibe los ficheros en conflicto en `.qaap/merge/<n>/`, y Qaap une el resultado y sube un commit de merge. Cuenta como un intento. Diseño en `doc/qaap-pr-autofix.md`. Una revisión independiente encontró 8 fallos antes de fusionar (el turno nunca salía, ediciones posteriores bloqueadas, deshacer roto…), todos con prueba. Escenario completo en `scripts/qaap-pr-autofix-e2e.mjs` (GitHub y agente simulados, git real). No probado con un PR real.
 
+**Skills, plugins y MCP dentro del texto (24 dic, `feat/composer-inline-plugins`):** en el compositor ya no son fichas encima, sino icono + nombre en el texto (`qaap-composer-inline-tokens.ts`); un Borrar los quita enteros y deja de enviarlos (`qaap-composer-inline-context.ts`; deshacer los devuelve). Un servidor MCP borrado del texto se apaga en esa conversación. Tampoco hay cabeceras sobre los adjuntos ni «Pull request» en el menú de vistas (#902).
+
 **Sin causa conocida:** una tarjeta «551 Files Changed» con ficheros internos de git en una conversación en la nube; ya no queda ninguna copia de git en esos worktrees. Si vuelve a salir, mirar los nombres antes de limpiar.
 
 **Pendiente:** móvil Android real, cerrar la tapa del Mac, dos PC a la vez. El `/changes` de 13 s visto una vez en producción no se ha reproducido.
