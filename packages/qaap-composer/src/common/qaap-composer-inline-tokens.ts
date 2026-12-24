@@ -11,8 +11,8 @@ import type { QaapCreateAgentTaskQaiqModel } from '@theia/qaap-shared-core/lib/c
  */
 export const QAAP_COMPOSER_ICON_PAD = '\u2007\u2007';
 
-/** After the `/` of a picked skill, which is narrower than an `@`: a figure space and a narrow one that does not break the line. */
-export const QAAP_COMPOSER_SKILL_GAP = '\u2007\u202f';
+/** After the `/` of a picked skill, which is narrower than an `@`: a figure space and narrow ones that do not break the line. */
+export const QAAP_COMPOSER_SKILL_GAP = '\u2007\u202f\u202f\u202f';
 
 /** After the `@` of a picked mention: with the `@` it makes room for the icon, and it marks that the mention was picked. */
 export const QAAP_COMPOSER_MENTION_GAP = '\u2007';
