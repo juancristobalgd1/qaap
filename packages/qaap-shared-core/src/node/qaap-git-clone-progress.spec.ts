@@ -95,6 +95,14 @@ describe('summarizeGitFailure', () => {
 
 describe('describeRepositoryImportFailure', () => {
 
+    it('asks to sign in again when GitHub refuses the stored sign-in, whichever request it refused', () => {
+        for (const request of ['repository', 'repositories']) {
+            expect(describeRepositoryImportFailure(`GitHub ${request} API failed (401)`)).to.contain('Sign in to GitHub again');
+            expect(describeRepositoryImportFailure(`GitHub ${request} API failed (403)`)).to.contain('GitHub refused the request');
+            expect(describeRepositoryImportFailure(`GitHub ${request} API failed (404)`)).to.contain('not found');
+        }
+    });
+
     it('explains a missing or private repository', () => {
         expect(describeRepositoryImportFailure('remote: Repository not found.\nfatal: repository not found'))
             .to.contain('not found, or you do not have access');
