@@ -365,11 +365,16 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
             ? pr.headSha : undefined);
     }
 
+    /** The user's choice in Settings, else the deployment's. */
+    protected maxAttemptsFor(conv: Pick<QaapAgentConversation, 'ownerLogin'>): number {
+        return this.gitPreferences?.get(conv.ownerLogin).autofixMaxAttempts ?? resolvePullRequestAutofixMaxAttempts();
+    }
+
     protected armAutofix(
         conv: QaapAgentConversation, owner: string, repo: string, number: number, upgrade?: QaapPullRequestWatch,
         alreadyReported?: string | boolean,
     ): void {
-        const maxAttempts = resolvePullRequestAutofixMaxAttempts();
+        const maxAttempts = this.maxAttemptsFor(conv);
         const reportedHead = alreadyReported === true ? conv.taskPullRequest?.headSha : alreadyReported || undefined;
         const watch: QaapPullRequestWatch = upgrade
             ? { ...upgrade, mode: 'autofix', autofix: createPullRequestAutofixState(maxAttempts) }
@@ -717,7 +722,7 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
             const baseNext: QaapPullRequestWatch = {
                 ...currentWatch,
                 url,
-                lastSeen: diff.lastSeen,
+                lastSeen: { ...diff.lastSeen, ...(pull.draft ? { draft: true } : {}), ...(pull.mergeableState === 'blocked' ? { blocked: true } : {}) },
                 lastPolledAt: now,
                 lastError: undefined,
                 consecutiveFailures: 0,
@@ -853,7 +858,11 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
         }
         const notes: string[] = [];
         const headSha = pull.headSha;
-        let autofix: QaapPullRequestAutofixState = current.autofix ?? createPullRequestAutofixState(resolvePullRequestAutofixMaxAttempts());
+        let autofix: QaapPullRequestAutofixState = current.autofix ?? createPullRequestAutofixState(this.maxAttemptsFor(conv));
+        if (autofix.maxAttempts !== this.maxAttemptsFor(conv)) {
+            // Changed in Settings since the loop was armed.
+            autofix = { ...autofix, maxAttempts: this.maxAttemptsFor(conv) };
+        }
         if (headSha && headSha !== autofix.headSha) {
             autofix = { ...autofix, headSha, headSeenAt: now, passedStreak: 0 };
         }
@@ -877,6 +886,11 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
             // Two green polls in a row (late workflows can still appear after the first) reset the attempts.
             if (passedStreak >= 2 && (autofix.attempts > 0 || this.isResumableStop(autofix))) {
                 autofix = this.resumeAutofix(autofix);
+            }
+            if (passedStreak >= 2 && headSha && autofix.readyNotifiedFor !== headSha && !pull.draft && pull.mergeableState !== 'blocked'
+                && !autofix.conflict && autofix.state === 'active') {
+                autofix = { ...autofix, readyNotifiedFor: headSha };
+                this.notifyOwner(conv, current, nls.localize('qaap/prAutofix/pushReady', 'Checks passed: ready to merge.'));
             }
         } else if (checks === 'failed' || checks === 'pending') {
             autofix = { ...autofix, passedStreak: 0 };

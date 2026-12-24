@@ -132,7 +132,7 @@ describe('qaap-sticky-composer-push-create-pr', () => {
 
             const button = host!.querySelector<HTMLButtonElement>('.theia-mobile-sticky-composer-next-action.theia-mod-push-create-pr');
             expect(button).to.exist;
-            expect(button!.textContent).to.equal('Push & create PR');
+            expect(button!.textContent).to.equal('Create PR');
             expect(host!.querySelector('.theia-mod-run')).to.equal(null);
             expect(host!.querySelector('.theia-mobile-sticky-composer-commit-group')).to.equal(null);
             button!.click();

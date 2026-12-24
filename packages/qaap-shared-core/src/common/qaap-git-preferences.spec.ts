@@ -80,6 +80,11 @@ describe('Git preferences contract', () => {
         it('validates the pull request mode, the autofix default and the retention', () => {
             expect(errorOf({ pullRequestMode: 'ready' })).to.contain('pullRequestMode');
             expect(errorOf({ autofixByDefault: 'yes' })).to.contain('autofixByDefault');
+            for (const attempts of [0, 11, 2.5, '3']) {
+                expect(errorOf({ autofixMaxAttempts: attempts }), String(attempts)).to.contain('1 to 10');
+            }
+            expect(errorOf({ autofixMaxAttempts: 5 })).to.equal(undefined);
+            expect(errorOf({ autofixMaxAttempts: null })).to.equal(undefined);
             expect(errorOf({ worktreeRetentionDays: 5 })).to.contain('worktreeRetentionDays');
             expect(errorOf({ worktreeRetentionDays: '7' })).to.contain('worktreeRetentionDays');
             expect(errorOf({ worktreeRetentionDays: 0 })).to.equal(undefined);

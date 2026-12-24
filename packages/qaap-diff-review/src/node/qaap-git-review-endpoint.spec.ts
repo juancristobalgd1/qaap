@@ -654,6 +654,25 @@ describe('qaap-git-review-endpoint commit-workflow without a remote', function (
         expect(git(['status', '--short']).trim()).to.equal('M index.js');
     });
 
+    it('puts work done on the default branch on a new one, only in a repository with a remote', async () => {
+        const endpoint = new CommitWorkflowEndpoint();
+        const start = git(['branch', '--show-current']).trim();
+        const commit = async (message: string): Promise<Record<string, unknown>> => {
+            fs.appendFileSync(path.join(repo, 'index.js'), `// ${message}\n`);
+            return (await endpoint.runCommitWorkflow({ root: repo, action: 'commit', message, branchOffDefault: 'qaap/colours' })).json;
+        };
+        expect((await commit('local only')).branch).to.equal(start);
+        git(['branch', '-M', 'main']);
+        git(['remote', 'add', 'origin', path.join(repo, 'nowhere.git')]);
+        const before = git(['rev-parse', 'main']).trim();
+        expect((await commit('first')).branch).to.equal('qaap/colours');
+        expect(git(['rev-parse', 'main']).trim()).to.equal(before);
+        // On a branch of its own already: the next commit stays there.
+        expect((await commit('second')).branch).to.equal('qaap/colours');
+        git(['checkout', '-q', 'main']);
+        expect((await commit('third')).branch).to.equal('qaap/colours-2');
+    });
+
     it('returns a clear 422 message for commit-push when no remote is configured', async () => {
         const endpoint = new CommitWorkflowEndpoint();
         const result = await endpoint.runCommitWorkflow({

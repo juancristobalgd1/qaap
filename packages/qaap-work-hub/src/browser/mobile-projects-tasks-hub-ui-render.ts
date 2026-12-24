@@ -32,7 +32,6 @@ import {
 import { syncStickyComposerStepPillInRoots } from '@theia/qaap-composer/lib/browser/qaap-sticky-composer-step-pill';
 import { syncStickyComposerGoalLoopPillInRoots } from '@theia/qaap-composer/lib/browser/qaap-sticky-composer-goal-loop-pill';
 import { syncOpenTranscriptTaskPlanCard } from '@theia/qaap-transcript/lib/browser/qaap-transcript-task-plan-card';
-import { syncOpenTranscriptPullRequestWatchRow } from '@theia/qaap-transcript/lib/browser/qaap-transcript-pull-request-watch-row';
 import { syncOpenTranscriptBackgroundJobsRow } from '@theia/qaap-transcript/lib/browser/qaap-transcript-background-jobs-row';
 import { resolveGoalLoopPillLabel } from '@theia/qaap-shared-core/lib/common/qaap-agent-goal-loop-labels';
 import {
@@ -505,17 +504,18 @@ export function updateGoalLoopChromeExtracted(ctx: MobileProjectsTasksHubUiConte
             [ctx.host.stickyComposerHost, ctx.host.transcriptComposerHost],
             { label: resolveGoalLoopPillLabel(summary) },
         );
-        // Re-mount the task plan card, PR watch and background-jobs rows when a Work Hub re-render replaced the transcript chat host.
+        // Re-mount the task plan card and the background-jobs row when a Work Hub re-render replaced the transcript chat host.
         const activeChatHost = ctx.host.transcriptLiveUi?.resolveActiveTranscriptChatHost();
         syncOpenTranscriptTaskPlanCard(ctx.host, activeChatHost);
-        syncOpenTranscriptPullRequestWatchRow(ctx.host, activeChatHost);
         syncOpenTranscriptBackgroundJobsRow(ctx.host, activeChatHost);
         const openConversation = ctx.host.transcriptLastConv;
         if (activeChatHost && openConversation) {
             refreshTranscriptDelegationChips(activeChatHost, id => ctx.host.conversations?.threadStore.getSummary(id));
         }
         // Threads and subagents go on while the chat itself is quiet. A new chat has none, whatever chat was open before.
-        ctx.host.ensureOverlayUi().chatWork?.render(openConversation?.id === conversationId ? openConversation : undefined);
+        const overlays = ctx.host.ensureOverlayUi();
+        overlays.pullRequest?.render();
+        overlays.chatWork?.render(openConversation?.id === conversationId ? openConversation : undefined);
 }
 
 export function resolveActiveConversationTodoStepProgressExtracted(ctx: MobileProjectsTasksHubUiContext): ReturnType<typeof resolveTodoStepProgress> {

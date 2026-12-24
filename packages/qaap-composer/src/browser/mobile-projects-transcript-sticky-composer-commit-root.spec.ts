@@ -129,11 +129,11 @@ describe('mobile-projects-transcript-sticky-composer commit root for a worktree 
         expect(commit!.body).to.not.have.property('baseCommit');
     });
 
-    it('Approve & Commit on a GitHub project offers "Push & create PR", which calls the push-pull-request route', async () => {
+    it('Commit on a GitHub project offers "Create PR", which calls the push-pull-request route', async () => {
         const githubProject = { ...project, github: { owner: 'alice', name: 'DOMINIQ', fullName: 'alice/DOMINIQ', htmlUrl: '', private: true } } as MobileProjectEntry;
         await streamingModule.runComposerCommitActionExtracted(createCtx(), githubProject, worktreeSummary(), 'commit');
         const committed = toasts.find(toast => toast.options.kind === 'success');
-        expect(committed?.options.actionLabel).to.equal('Push & create PR');
+        expect(committed?.options.actionLabel).to.equal('Create PR');
         expect(posts.some(post => post.url.endsWith('/push-pull-request')), 'no PR before the tap').to.equal(false);
 
         committed!.options.onAction!();

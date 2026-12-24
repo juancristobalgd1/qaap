@@ -9,8 +9,10 @@ import type { QaapAgentApprovalRequestDTO } from '@theia/qaap-shared-core/lib/co
 import type { QaapAgentConversationDTO, QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { resolveLeaderTaskIdFromMessages } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-tree';
 import { resolveQaapAgentTaskVisualStatus } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-visual-status';
+import { qaapPullRequestStageLabel, resolveQaapPullRequestStatus } from '@theia/qaap-shared-core/lib/common/qaap-pull-request-pill';
 import type { QaapAgentThreadState } from '@theia/qaap-shared-core/lib/common/qaap-agent-threads-protocol';
 import { CHAT_WORK_PILL_CLASS, ensureStickyComposerPillRow, pruneStickyComposerPillsOnlyHost } from '@theia/qaap-composer/lib/browser/qaap-sticky-composer-step-pill';
+import { createStickyComposerPill, createStickyComposerPillIcon, StickyComposerPillMenu } from '@theia/qaap-composer/lib/browser/qaap-sticky-composer-pill-menu';
 import { createTranscriptWorkRow, openConversation } from '@theia/qaap-transcript/lib/browser/qaap-transcript-thread-report';
 
 type Summary = QaapAgentConversationSummaryDTO;
@@ -50,37 +52,23 @@ interface Work {
 const MAX_ROWS = 20;
 const ORDER: Readonly<Record<QaapAgentThreadState, number>> = { 'needs-you': 0, 'working': 1, 'failed': 2, 'stopped': 2, 'finished': 2, 'idle': 2 };
 
-interface OpenMenu {
-    readonly chatId: string;
-    readonly menu: HTMLElement;
-    readonly close: () => void;
-    readonly place: () => void;
-}
-
 /**
  * What other agents do for the open chat, as a pill over its composer: the threads its agent opened and its subagents, in one
  * place. The pill says how they go and opens a list with a row each. Nothing while there are none.
  */
 export class QaapChatWorkList {
 
-    protected open: OpenMenu | undefined;
+    protected readonly menu = new StickyComposerPillMenu(() => nls.localize('qaap/chatWork/label', 'Threads and subagents'), menu => this.fillMenu(menu));
 
     constructor(protected readonly deps: QaapChatWorkListDeps) { }
 
     /** Brings the pill of `conv` up to date; without a chat there is none. */
     render(conv: QaapAgentConversationDTO | undefined): void {
-        // In the order of the rows, so that a change of order alone is a change too.
-        const works = conv ? this.collect(conv).sort((left, right) => ORDER[left.state] - ORDER[right.state] || right.updatedAt - left.updatedAt) : [];
-        if (this.open && (this.open.chatId !== conv?.id || works.length === 0)) {
-            this.open.close();
-        }
+        const works = conv ? this.collectInOrder(conv) : [];
         for (const root of this.deps.composers()) {
             root?.querySelectorAll<HTMLElement>('.theia-mobile-projects-sticky-composer-inner').forEach(wrap => this.renderPill(wrap, conv, works));
         }
-        if (this.open) {
-            this.fillMenu(this.open.menu, works);
-            this.open.place();
-        }
+        this.menu.refresh(works.length > 0 ? conv?.id : undefined);
     }
 
     protected renderPill(wrap: HTMLElement, conv: QaapAgentConversationDTO | undefined, works: readonly Work[]): void {
@@ -97,19 +85,12 @@ export class QaapChatWorkList {
         if (!row) {
             return;
         }
-        const pill = existing ?? document.createElement('button');
-        if (!existing) {
-            pill.type = 'button';
-            pill.className = `theia-mobile-sticky-composer-next-action ${CHAT_WORK_PILL_CLASS}`;
-            pill.setAttribute('aria-haspopup', 'menu');
-            pill.setAttribute('aria-expanded', 'false');
-            pill.addEventListener('click', event => {
-                event.preventDefault();
-                event.stopPropagation();
-                this.toggleMenu(pill);
-            });
-        }
-        pill.dataset.chat = conv.id;
+        const pill = existing ?? createStickyComposerPill(CHAT_WORK_PILL_CLASS, own => {
+            const open = this.deps.openChat();
+            if (open) {
+                this.menu.toggle(own, open.id);
+            }
+        });
         const print = JSON.stringify([this.countLabel(works), ...this.countStates(works)]);
         // Called on every tick of the chat: an unchanged pill keeps its nodes.
         if (pill.dataset.print !== print) {
@@ -122,9 +103,7 @@ export class QaapChatWorkList {
     }
 
     protected fillPill(pill: HTMLButtonElement, works: readonly Work[]): void {
-        const icon = document.createElement('span');
-        icon.className = 'codicon codicon-organization';
-        icon.setAttribute('aria-hidden', 'true');
+        const icon = createStickyComposerPillIcon('codicon-organization');
         const count = document.createElement('span');
         count.textContent = this.countLabel(works);
         pill.replaceChildren(icon, count);
@@ -148,62 +127,9 @@ export class QaapChatWorkList {
         return [works.filter(work => work.state === 'needs-you').length, works.filter(work => work.state === 'working').length];
     }
 
-    /** Over the pill, and outside its row, which scrolls sideways and would clip it. */
-    protected toggleMenu(pill: HTMLButtonElement): void {
-        const wasOpen = pill.getAttribute('aria-expanded') === 'true';
-        this.open?.close();
+    protected fillMenu(menu: HTMLElement): void {
         const conv = this.deps.openChat();
-        if (wasOpen || !conv || conv.id !== pill.dataset.chat) {
-            return;
-        }
-        const menu = document.createElement('div');
-        menu.className = 'qaap-chat-work-menu';
-        menu.setAttribute('role', 'group');
-        menu.setAttribute('aria-label', nls.localize('qaap/chatWork/label', 'Threads and subagents'));
-        const place = (): void => {
-            const anchor = pill.getBoundingClientRect();
-            const margin = 8;
-            menu.style.maxHeight = `${Math.max(120, anchor.top - 2 * margin)}px`;
-            menu.style.left = `${Math.max(margin, Math.min(anchor.left, window.innerWidth - margin - menu.offsetWidth))}px`;
-            menu.style.bottom = `${window.innerHeight - anchor.top + margin}px`;
-        };
-        const onPointerDown = (event: Event): void => {
-            if (!(event.target instanceof Node) || !menu.contains(event.target) && !pill.contains(event.target)) {
-                close();
-            }
-        };
-        const onKeyDown = (event: KeyboardEvent): void => {
-            if (event.key === 'Escape') {
-                event.stopPropagation();
-                close();
-                pill.focus({ preventScroll: true });
-            }
-        };
-        const close = (): void => {
-            this.open = undefined;
-            menu.remove();
-            pill.setAttribute('aria-expanded', 'false');
-            document.removeEventListener('pointerdown', onPointerDown, true);
-            document.removeEventListener('keydown', onKeyDown, true);
-            window.removeEventListener('resize', place);
-        };
-        // A row leads to its thread: the list has done its job.
-        menu.addEventListener('click', event => {
-            if (event.target instanceof Element && event.target.closest('button')) {
-                close();
-            }
-        });
-        document.addEventListener('pointerdown', onPointerDown, true);
-        document.addEventListener('keydown', onKeyDown, true);
-        window.addEventListener('resize', place);
-        pill.setAttribute('aria-expanded', 'true');
-        document.body.append(menu);
-        this.open = { chatId: conv.id, menu, close, place };
-        this.fillMenu(menu, this.collect(conv).sort((left, right) => ORDER[left.state] - ORDER[right.state] || right.updatedAt - left.updatedAt));
-        place();
-    }
-
-    protected fillMenu(menu: HTMLElement, works: readonly Work[]): void {
+        const works = conv ? this.collectInOrder(conv) : [];
         const print = JSON.stringify(works.map(({ updatedAt: _updatedAt, ...shown }) => shown));
         // An unchanged list keeps its nodes, its focus and its scroll.
         if (menu.dataset.print !== print) {
@@ -240,6 +166,10 @@ export class QaapChatWorkList {
             list.append(more);
         }
         return list;
+    }
+
+    protected collectInOrder(conv: QaapAgentConversationDTO): Work[] {
+        return this.collect(conv).sort((left, right) => ORDER[left.state] - ORDER[right.state] || right.updatedAt - left.updatedAt);
     }
 
     protected collect(conv: QaapAgentConversationDTO): Work[] {
@@ -279,15 +209,8 @@ export class QaapChatWorkList {
     }
 
     protected pullRequestLabel(summary: Summary): string | undefined {
-        const number = summary.linkedPullRequest?.number ?? summary.taskPullRequest?.number;
-        if (!number) {
-            return undefined;
-        }
-        switch (summary.linkedPullRequest?.state) {
-            case 'merged': return nls.localize('qaap/chatWork/pullRequestMerged', '#{0} merged', String(number));
-            case 'closed': return nls.localize('qaap/chatWork/pullRequestClosed', '#{0} closed', String(number));
-            default: return `#${number}`;
-        }
+        const status = resolveQaapPullRequestStatus(summary);
+        return status && [`#${status.number}`, qaapPullRequestStageLabel(status)].filter(Boolean).join(' ');
     }
 
     protected stateOf(taskState: string, isSubagent: boolean, summary?: Summary): Pick<Work, 'state' | 'stateText'> {

@@ -409,6 +409,27 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
         return undefined;
     }
 
+    /**
+     * The new branch a commit goes to when the checkout is on the default branch of a repository that has a remote: work
+     * for others to review never lands on it directly. `undefined` keeps the current branch (a local project included).
+     */
+    protected async branchOffDefault(root: string, wanted: string | undefined): Promise<string | undefined> {
+        if (!wanted || !(await this.git(root, ['remote']).catch(() => '')).trim()) {
+            return undefined;
+        }
+        const [current, defaultBranch] = await Promise.all([this.readCurrentBranch(root), this.readDefaultBranch(root)]);
+        if (!current || current !== defaultBranch) {
+            return undefined;
+        }
+        const taken = new Set((await this.git(root, ['for-each-ref', '--format=%(refname:short)', 'refs/heads', 'refs/remotes'])).split(/\r?\n/)
+            .map(ref => ref.trim().replace(/^origin\//, '')));
+        let name = wanted;
+        for (let suffix = 2; taken.has(name); suffix++) {
+            name = `${wanted}-${suffix}`;
+        }
+        return name;
+    }
+
     /** Count of commits on HEAD not reachable from the default branch (local ref, else origin/<ref>). */
     protected async countCommitsAhead(root: string, defaultBranch: string): Promise<number> {
         for (const base of [defaultBranch, `origin/${defaultBranch}`]) {
@@ -529,7 +550,7 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
         }
         const action = req.body?.action as QaapGitCommitWorkflowAction | undefined;
         const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
-        const branchName = this.sanitizeBranchName(req.body?.branchName);
+        const requestedBranch = this.sanitizeBranchName(req.body?.branchName);
         if (!action || !this.isCommitWorkflowAction(action)) {
             res.status(400).json({ error: 'Missing or invalid "action" in request body.' });
             return;
@@ -538,7 +559,7 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
             res.status(400).json({ error: 'Missing or invalid "message" in request body.' });
             return;
         }
-        if (this.requiresNewBranch(action) && !branchName) {
+        if (this.requiresNewBranch(action) && !requestedBranch) {
             res.status(400).json({ error: 'Missing or invalid "branchName" for this action.' });
             return;
         }
@@ -555,6 +576,7 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
             // A task commit is checked before the branch is created, so a refusal (409) leaves nothing behind.
             const plan = baseCommit ? await this.planTaskCommit(root, baseCommit) : undefined;
             await this.ensureGitIdentity(root);
+            const branchName = requestedBranch ?? await this.branchOffDefault(root, this.sanitizeBranchName(req.body?.branchOffDefault));
             if (branchName) {
                 await this.git(root, ['checkout', '-b', branchName]);
             }

@@ -111,6 +111,23 @@ describe('MobileWorkHubGitSection', () => {
         section.dispose();
     });
 
+    it('offers one to ten attempts, three unless the server or the user says otherwise, while the fixes are on', async () => {
+        const { section, updates } = create(response());
+        await section.show();
+        const attempts = select(section, 'qaap-git-settings-attempts');
+        expect(attempts.options).to.have.length(10);
+        expect(attempts.value).to.equal('3');
+        attempts.value = '5';
+        attempts.dispatchEvent(new window.Event('change'));
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(updates).to.deep.equal([{ autofixMaxAttempts: 5 }]);
+        expect(attempts.value).to.equal('5');
+        autofixSwitch(section).click();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(attempts.closest<HTMLElement>('.qaap-git-settings-row')!.hidden).to.equal(true);
+        section.dispose();
+    });
+
     it('shows the defaults when nothing is set: ready for review, autofix on, the server retention', async () => {
         const { section } = create(response({}, { worktreeRetentionDays: 7 }));
         await section.show();

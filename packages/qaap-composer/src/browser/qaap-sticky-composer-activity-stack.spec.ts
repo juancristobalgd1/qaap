@@ -229,12 +229,11 @@ describe('qaap-sticky-composer-activity-stack', () => {
             expect(reviewCalled).to.equal(true);
         });
 
-        it('renders the Changes split-button menu with Accept and Discard actions', () => {
+        it('renders the Changes split-button menu with Discard, set apart', () => {
             const actions: string[] = [];
             const host = renderStickyComposerChangesPill({
                 diffStats: { added: 3, removed: 1 },
                 onReview: () => undefined,
-                onKeepAll: () => { actions.push('accept'); },
                 onUndoAll: () => { actions.push('discard'); },
             });
             document.body.append(host!);
@@ -249,24 +248,20 @@ describe('qaap-sticky-composer-activity-stack', () => {
             menuBtn!.click();
             expect(dropdown!.hidden).to.equal(false);
             const items = Array.from(dropdown!.querySelectorAll<HTMLButtonElement>('.theia-mobile-sticky-composer-commit-dropdown-item'));
-            expect(items.map(item => item.textContent)).to.deep.equal(['Accept', 'Discard']);
+            expect(items.map(item => item.textContent)).to.deep.equal(['Discard']);
+            expect(items[0].classList.contains('theia-mod-danger')).to.equal(true);
 
             items[0].click();
-            expect(actions).to.deep.equal(['accept']);
+            expect(actions).to.deep.equal(['discard']);
             expect(dropdown!.hidden).to.equal(true);
-
-            menuBtn!.click();
-            items[1].click();
-            expect(actions).to.deep.equal(['accept', 'discard']);
         });
 
-        it('keeps Accept/Discard reachable even while the agent is (or looks) still working', () => {
+        it('keeps Discard reachable even while the agent is (or looks) still working', () => {
             // Regression: a stale agentWorking signal after a finished turn (backend idle, composer
             // summary/DOM lagging) must not lock the user out of managing changes already on disk.
             const workingHost = renderStickyComposerChangesPill({
                 diffStats: { added: 3, removed: 1 },
                 onReview: () => undefined,
-                onKeepAll: () => undefined,
                 onUndoAll: () => undefined,
                 agentWorking: true,
             });
@@ -274,11 +269,10 @@ describe('qaap-sticky-composer-activity-stack', () => {
             expect(workingHost!.querySelector<HTMLButtonElement>('.theia-mobile-sticky-composer-commit-menu')!.disabled)
                 .to.equal(false);
 
-            // A running bulk Accept/Discard is the one thing that still disables the menu.
+            // A running bulk Discard is the one thing that still disables the menu.
             const bulkBusyHost = renderStickyComposerChangesPill({
                 diffStats: { added: 3, removed: 1 },
                 onReview: () => undefined,
-                onKeepAll: () => undefined,
                 onUndoAll: () => undefined,
                 changedFilesBulkBusy: true,
             });
@@ -287,7 +281,7 @@ describe('qaap-sticky-composer-activity-stack', () => {
                 .to.equal(true);
         });
 
-        it('renders no Changes menu chevron without Accept/Discard handlers', () => {
+        it('renders no Changes menu chevron without anything to do', () => {
             const host = renderStickyComposerChangesPill({
                 diffStats: { added: 3, removed: 1 },
                 onReview: () => undefined,
@@ -333,97 +327,33 @@ describe('qaap-sticky-composer-activity-stack', () => {
 
             const items = Array.from(dropdown!.querySelectorAll<HTMLButtonElement>('.theia-mobile-sticky-composer-commit-dropdown-item'));
             expect(items.map(item => item.textContent)).to.deep.equal([
-                'Commit',
-                'Create Branch & Commit',
-                'Create Branch, Commit & Push',
                 'Commit & Push',
-                'Commit & Create PR',
+                'Commit',
             ]);
             items[0].click();
-            expect(actions).to.deep.equal(['commit']);
+            expect(actions).to.deep.equal(['commit-push']);
             menuBtn!.click();
             items[1].click();
-            expect(actions).to.deep.equal(['commit', 'create-branch-commit']);
+            expect(actions).to.deep.equal(['commit-push', 'commit']);
             expect(dropdown!.hidden).to.equal(true);
         });
 
-        it('puts Create PR & watch CI in the Changes menu, before Accept and Discard', () => {
-            const anchors: HTMLElement[] = [];
-            const host = renderStickyComposerChangesPill({
-                diffStats: { added: 4, removed: 2 },
-                onReview: () => undefined,
-                onCommitAction: () => undefined,
-                hasCommittableChanges: true,
-                onKeepAll: () => undefined,
-                onUndoAll: () => undefined,
-                taskPrConsent: { repository: 'acme/demo', key: 't1|acme/demo', onSelect: anchor => { anchors.push(anchor); }, respond: async () => undefined },
-            });
-            document.body.append(host!);
-            const menuBtn = host!.querySelector<HTMLButtonElement>('.theia-mobile-sticky-composer-commit-menu')!;
-            menuBtn.click();
-            const dropdown = document.querySelector<HTMLElement>('.theia-mobile-sticky-composer-commit-dropdown.theia-mod-portal:not([hidden])')!;
-            const items = Array.from(dropdown.querySelectorAll<HTMLButtonElement>('.theia-mobile-sticky-composer-commit-dropdown-item'));
-            expect(items.map(item => item.textContent)).to.deep.equal([
-                'Commit',
-                'Create Branch & Commit',
-                'Create Branch, Commit & Push',
-                'Commit & Push',
-                'Commit & Create PR',
-                'Create PR & watch CI',
-                'Accept',
-                'Discard',
-            ]);
-            items[5].click();
-            expect(anchors).to.deep.equal([menuBtn]);
-            // No separate PR button anywhere in the row.
-            expect(host!.querySelector('.theia-mod-task-pr')).to.equal(null);
-        });
-
-        it('adds Create PR & watch CI to Commit options after review, and shows the inline card above the row', () => {
-            const consent = { repository: 'acme/demo', key: 't1|acme/demo', onSelect: () => undefined, respond: async () => undefined };
-            const committed = renderStickyComposerChangesPill({
-                hasFileActivity: true,
-                onCommitAction: () => undefined,
-                hasCommittableChanges: true,
-                taskPrConsent: consent,
-            });
-            document.body.append(committed!);
-            const items = Array.from(committed!.querySelectorAll<HTMLButtonElement>(
-                '.theia-mobile-sticky-composer-commit-group .theia-mobile-sticky-composer-commit-dropdown-item'));
-            expect(items.map(item => item.textContent)).to.include('Create PR & watch CI');
-            expect(committed!.querySelector('.theia-mod-task-pr')).to.equal(null);
-
-            const clean = renderStickyComposerChangesPill({ taskPrConsent: consent });
-            document.body.append(clean!);
-            const card = clean!.querySelector<HTMLElement>('.theia-mobile-sticky-composer-task-pr-card');
-            expect(card?.dataset.consentKey).to.equal('t1|acme/demo');
-            expect(Array.from(card!.querySelectorAll('button')).map(button => button.textContent))
-                .to.deep.equal(['Create PR & watch CI', 'Not now']);
-            expect(card!.querySelector('.theia-mod-primary')?.textContent).to.equal('Create PR & watch CI');
-            // The card sits above the row on its own line (the host stacks), and the row chip is gone.
-            expect(clean!.firstElementChild).to.equal(card);
-            expect(clean!.classList.contains('theia-mod-task-pr-card')).to.equal(true);
-            expect(clean!.querySelector('.theia-mod-task-pr')).to.equal(null);
-        });
-
-        it('answers the inline card through the consent path and leaves once recorded', async () => {
-            const answers: boolean[] = [];
-            const consent = { repository: 'acme/demo', key: 't1|acme/demo', onSelect: () => undefined, respond: async (allow: boolean) => { answers.push(allow); } };
-            const host = renderStickyComposerChangesPill({ taskPrConsent: consent })!;
+        it('leads the menu with Create PR while there is one to open, and re-renders when that changes', () => {
+            let created = 0;
+            const base = {
+                diffStats: { added: 4, removed: 2 }, onReview: () => undefined, onCommitAction: () => undefined, hasCommittableChanges: true, onUndoAll: () => undefined,
+            };
+            const withPullRequest = { ...base, onCreatePullRequest: () => { created++; } };
+            const host = renderStickyComposerChangesPill(withPullRequest)!;
             document.body.append(host);
-            host.querySelector<HTMLButtonElement>('.theia-mobile-sticky-composer-task-pr-card button')!.click();
-            await new Promise(resolve => setTimeout(resolve, 0));
-            expect(answers).to.deep.equal([true]);
-            expect(host.querySelector('.theia-mobile-sticky-composer-task-pr-card')).to.equal(null);
-        });
-
-        it('re-renders when the PR question appears or is answered', () => {
-            const base = { diffStats: { added: 1, removed: 0 }, onReview: () => undefined, onKeepAll: () => undefined };
-            const consent = { repository: 'acme/demo', key: 't1|acme/demo', onSelect: () => undefined, respond: async () => undefined };
-            expect(buildStickyComposerChangesPillFingerprint(base))
-                .to.not.equal(buildStickyComposerChangesPillFingerprint({ ...base, taskPrConsent: consent }));
-            const host = renderStickyComposerChangesPill(base)!;
-            expect(patchStickyComposerChangesPillHost(host, { ...base, taskPrConsent: consent })).to.equal(false);
+            host.querySelector<HTMLButtonElement>('.theia-mobile-sticky-composer-commit-menu')!.click();
+            const items = Array.from(document.querySelectorAll<HTMLButtonElement>(
+                '.theia-mobile-sticky-composer-commit-dropdown.theia-mod-portal:not([hidden]) .theia-mobile-sticky-composer-commit-dropdown-item'));
+            expect(items.map(item => item.textContent)).to.deep.equal(['Create PR', 'Commit & Push', 'Commit', 'Discard']);
+            items[0].click();
+            expect(created).to.equal(1);
+            expect(buildStickyComposerChangesPillFingerprint(base)).to.not.equal(buildStickyComposerChangesPillFingerprint(withPullRequest));
+            expect(patchStickyComposerChangesPillHost(host, base)).to.equal(false);
         });
 
         it('hides Approve & Commit in Plan mode while preserving the existing commit options menu', () => {
@@ -664,7 +594,6 @@ describe('qaap-sticky-composer-activity-stack', () => {
             const host = renderStickyComposerChangesPill({
                 hasFileActivity: true,
                 onReview: () => undefined,
-                onKeepAll: () => undefined,
                 onUndoAll: () => undefined,
                 onCommitAction: () => undefined,
                 hasCommittableChanges: true,
@@ -692,7 +621,6 @@ describe('qaap-sticky-composer-activity-stack', () => {
                 changedFiles: [{ path: 'a.ts', kind: 'edited', added: 3, removed: 1 }],
                 diffStats: { added: 3, removed: 1 },
                 onReview: () => undefined,
-                onKeepAll: () => undefined,
                 onUndoAll: () => undefined,
                 onCommitAction: () => undefined,
                 hasCommittableChanges: true,
@@ -706,7 +634,6 @@ describe('qaap-sticky-composer-activity-stack', () => {
                 changedFiles: [],
                 diffStats: undefined,
                 onReview: () => undefined,
-                onKeepAll: () => undefined,
                 onUndoAll: () => undefined,
                 onCommitAction: () => undefined,
                 hasCommittableChanges: true,

@@ -33,6 +33,9 @@ export interface QaapPullRequestWatchLastSeen {
     readonly baseSha?: string;
     /** `false` when the last poll saw a merge conflict; absent while GitHub was computing it. */
     readonly mergeable?: boolean;
+    readonly draft?: boolean;
+    /** GitHub does not let it be merged although it has no conflict: a review or another rule is missing. */
+    readonly blocked?: boolean;
     /**
      * Head commit whose failed checks were already reported (a failed fetch reading as "no checks" never re-reports
      * them). Empty: nothing reported (Retry); absent: a watch saved before this field.
@@ -85,6 +88,8 @@ export interface QaapPullRequestAutofixState {
     readonly headSeenAt?: number;
     /** Consecutive polls that saw all checks green on {@link headSha} (two reset the attempts). */
     readonly passedStreak?: number;
+    /** Head commit the user was told is ready to merge (once per commit). */
+    readonly readyNotifiedFor?: string;
     /** Reviews and comments not passed to the agent because their author has no write access. */
     readonly ignoredUntrusted?: number;
     /** Set while GitHub reports a merge conflict with the base branch. */
@@ -140,6 +145,10 @@ export interface QaapPullRequestWatchSummary {
     readonly stopReason?: QaapPullRequestWatch['stopReason'];
     readonly mode?: QaapPullRequestWatchMode;
     readonly checks?: QaapPullRequestWatchChecksState;
+    /** The last poll saw a merge conflict with the base branch. */
+    readonly conflict?: boolean;
+    readonly draft?: boolean;
+    readonly blocked?: boolean;
     readonly autofix?: QaapPullRequestAutofixSummary;
     /** The owner's GitHub token is missing: the watch waits for the next sign-in. */
     readonly pausedForToken?: boolean;
@@ -168,7 +177,11 @@ export function summarizePullRequestWatch(watch: QaapPullRequestWatch | undefine
         startedBy: watch.startedBy,
         ...(watch.stopReason ? { stopReason: watch.stopReason } : {}),
         ...(watch.mode === 'autofix' ? { mode: 'autofix' as const } : {}),
-        ...(watch.mode === 'notify' ? { mode: 'notify' as const, checks: watch.lastSeen.checks } : {}),
+        ...(watch.mode === 'notify' ? { mode: 'notify' as const } : {}),
+        ...(watch.lastSeen.checks ? { checks: watch.lastSeen.checks } : {}),
+        ...(watch.lastSeen.mergeable === false ? { conflict: true } : {}),
+        ...(watch.lastSeen.draft ? { draft: true } : {}),
+        ...(watch.lastSeen.blocked ? { blocked: true } : {}),
         ...(watch.mode === 'autofix' && watch.autofix ? {
             autofix: {
                 state: watch.autofix.state,

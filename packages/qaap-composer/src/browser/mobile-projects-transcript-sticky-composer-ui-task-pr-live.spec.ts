@@ -12,7 +12,7 @@ import {
     bindTranscriptTaskPrConsentLiveExtracted,
     syncTranscriptTaskPrConsentBannerExtracted,
 } from './mobile-projects-transcript-sticky-composer-ui-timeline';
-import { resetTaskPullRequestConsentAnswers } from './qaap-task-pr-consent-banner';
+import { resetTaskPullRequestConsentAnswers } from './qaap-task-pr-consent';
 
 /**
  * Live task pull request state reaches the open composer from the summary's own `updated` event: the turn has already

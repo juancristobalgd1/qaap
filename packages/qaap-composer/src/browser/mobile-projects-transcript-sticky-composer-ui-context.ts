@@ -55,7 +55,6 @@ export type MobileProjectsTranscriptStickyComposerUiContextMember =
     | 'isTranscriptFollowUpReady'
     | 'isTranscriptStickyComposerAgentBeamIdle'
     | 'isTranscriptStickyComposerAgentWorking'
-    | 'keepAllComposerChangedFiles'
     | 'lastComposerActivityFingerprint'
     | 'lastComposerChangesPillFingerprint'
     | 'launchComposerDevPreview'

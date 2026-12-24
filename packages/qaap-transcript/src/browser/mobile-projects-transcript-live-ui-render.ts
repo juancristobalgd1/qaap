@@ -41,7 +41,6 @@ import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mob
 import { TRANSCRIPT_SSE_COALESCE_RAF } from './mobile-projects-transcript-live-ui';
 import { markTranscriptConversationRetryOptimistic } from '../common/qaap-transcript-turn-recovery';
 import { syncOpenTranscriptTaskPlanCard } from './qaap-transcript-task-plan-card';
-import { syncOpenTranscriptPullRequestWatchRow } from './qaap-transcript-pull-request-watch-row';
 import { syncOpenTranscriptBackgroundJobsRow } from './qaap-transcript-background-jobs-row';
 import { noteTranscriptSecretCardDocumentExtracted } from './mobile-projects-transcript-live-ui-timeline';
 
@@ -563,7 +562,6 @@ export function bindOpenTranscriptThreadStoreExtracted(ctx: MobileProjectsTransc
                 }
                 const activeChatHost = ctx.resolveActiveTranscriptChatHost();
                 syncOpenTranscriptTaskPlanCard(ctx.host, activeChatHost);
-                syncOpenTranscriptPullRequestWatchRow(ctx.host, activeChatHost);
                 syncOpenTranscriptBackgroundJobsRow(ctx.host, activeChatHost);
             },
             snapshot => snapshot.summariesById.get(conversationId),

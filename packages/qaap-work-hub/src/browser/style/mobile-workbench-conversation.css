@@ -943,17 +943,93 @@ body:not(.theia-mobile-mod-has-work-hub-visible.theia-mobile-mod-has-work-hub-vi
   background: var(--theia-charts-yellow);
 }
 
-.qaap-chat-work-menu {
+.qaap-composer-pill-menu {
   position: fixed;
   z-index: 2147483003;
   display: flex;
+  flex-direction: column;
   box-sizing: border-box;
+  overflow-y: auto;
   width: min(400px, calc(100vw - 24px));
   padding: 4px;
   border: 1px solid color-mix(in srgb, var(--theia-foreground) 12%, transparent);
   border-radius: 14px;
   background: color-mix(in srgb, var(--theia-editor-background) 94%, var(--theia-foreground) 6%);
   box-shadow: 0 12px 32px var(--theia-widget-shadow);
+}
+
+.qaap-composer-pill-menu-item {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--theia-foreground);
+  font-family: var(--theia-ui-font-family);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.qaap-composer-pill-menu-item:hover,
+.qaap-composer-pill-menu-item:focus-visible {
+  background: color-mix(in srgb, var(--theia-foreground) 7%, transparent);
+  outline: none;
+}
+
+.qaap-composer-pill-menu-item > .codicon {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: var(--theia-descriptionForeground);
+  font-size: 14px;
+}
+
+.qaap-composer-pill-menu-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.qaap-composer-pill-menu-detail {
+  color: var(--theia-descriptionForeground);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.qaap-pull-request-pill[data-stage='ready'] > .codicon {
+  color: var(--theia-charts-green);
+}
+
+.qaap-pull-request-pill[data-stage='merged'] > .codicon {
+  color: var(--theia-charts-purple);
+}
+
+.qaap-pull-request-pill[data-stage='failed'] > .codicon {
+  color: var(--theia-errorForeground);
+}
+
+.qaap-pull-request-pill[data-stage='conflict'] > .codicon,
+.qaap-pull-request-pill[data-stage='needs-you'] > .codicon,
+.qaap-pull-request-pill[data-stage='sign-in'] > .codicon {
+  color: var(--theia-charts-yellow);
+}
+
+@media (max-width: 767px) {
+  .qaap-composer-pill-menu-item {
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qaap-pull-request-pill .codicon-modifier-spin {
+    animation: none;
+  }
 }
 
 .qaap-chat-work-rows {

@@ -1,6 +1,7 @@
 import type { MobileProjectsTranscriptStickyComposerUiContext } from './mobile-projects-transcript-sticky-composer-ui-context';
 // Extracted from mobile-projects-transcript-sticky-composer-ui.ts
 
+import { isTaskPullRequestFinished } from '@theia/qaap-shared-core/lib/common/qaap-task-pull-request';
 import { resolveComposerModelAfterFallback } from './qaap-composer-model-after-fallback';
 import { qaapPreviewNewVersionNotices } from '@theia/qaap-transcript/lib/browser/qaap-preview-new-version';
 import { nls } from '@theia/core/lib/common/nls';
@@ -111,36 +112,6 @@ export async function undoAllComposerChangedFilesExtracted(ctx: MobileProjectsTr
     } catch {
         MobileSnackbar.show(
             nls.localize('qaap/mobileProjects/stickyComposerUndoAllFailed', 'Could not discard all changes'),
-            { kind: 'warning', duration: 2800 },
-        );
-    } finally {
-        ctx.composerChangedFilesBulkBusy = false;
-        ctx.refreshComposerActivityStack();
-    }
-}
-
-export async function keepAllComposerChangedFilesExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, project: MobileProjectEntry,
-    summary: QaapAgentConversationSummaryDTO,): Promise<void> {
-    if (ctx.composerChangedFilesBulkBusy) {
-        return;
-    }
-    ctx.composerChangedFilesBulkBusy = true;
-    ctx.refreshComposerActivityStack();
-    try {
-        const files = await ctx.fetchWorkspaceChangedFiles(project, summary);
-        if (files.length === 0) {
-            return;
-        }
-        await ctx.runComposerGitFileAction(project, summary, 'stage', files);
-        await ctx.syncComposerGitSnapshot(project, summary);
-        ctx.refreshComposerActivityStack();
-        MobileSnackbar.show(
-            nls.localize('qaap/mobileProjects/stickyComposerKeepAllDone', 'All changes kept'),
-            { kind: 'success', duration: 1800 },
-        );
-    } catch {
-        MobileSnackbar.show(
-            nls.localize('qaap/mobileProjects/stickyComposerKeepAllFailed', 'Could not keep all changes'),
             { kind: 'warning', duration: 2800 },
         );
     } finally {
@@ -310,7 +281,6 @@ export function buildTranscriptComposerActivityOptionsExtracted(ctx: MobileProje
             }
             : undefined,
         previewHasNewVersion: previewChips.showViewPreview && qaapPreviewNewVersionNotices.has(summary.id),
-        onKeepAll: () => { void ctx.keepAllComposerChangedFiles(project, summary); },
         onUndoAll: () => { void ctx.undoAllComposerChangedFiles(project, summary); },
         changedFilesBulkBusy: ctx.composerChangedFilesBulkBusy,
         onCommitAction: (ctx.host.commitMessageAi || ctx.host.quickInputService)
@@ -319,12 +289,29 @@ export function buildTranscriptComposerActivityOptionsExtracted(ctx: MobileProje
         commitBusy: ctx.composerCommitBusy || ctx.composerChangedFilesBulkBusy,
         cloudMove: resolveTranscriptComposerCloudMoveExtracted(ctx, agentWorking),
         pushCreatePr: resolveComposerPushCreatePrHandlerExtracted(ctx, project, summary, agentWorking),
-        taskPrConsent: resolveTranscriptTaskPrConsentExtracted(ctx),
+        onCreatePullRequest: resolveComposerCreatePullRequestExtracted(ctx, project, summary),
     };
 }
 
 /**
- * The "Push & create PR" handler for the activity row, or `undefined` while the action must stay hidden: a
+ * "Create PR" in the Changes menu, or `undefined` where there is nothing to open: a local project, or work whose pull
+ * request is open already (its later commits go to the same one). A finished task publishes through its own flow,
+ * which writes the evidence and is watched; anything else is committed, pushed and opened from here.
+ */
+export function resolveComposerCreatePullRequestExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, project: MobileProjectEntry,
+    summary: QaapAgentConversationSummaryDTO): (() => void) | undefined {
+    const latest = ctx.host.conversations?.findSummaryById(summary.id) ?? summary;
+    if (!project.github || latest.linkedPullRequest?.state === 'open' || latest.taskPullRequest?.number && !isTaskPullRequestFinished(latest.taskPullRequest)) {
+        return undefined;
+    }
+    const consent = resolveTranscriptTaskPrConsentExtracted(ctx);
+    return consent
+        ? () => { consent.allow('task').catch(() => undefined); }
+        : () => { void ctx.runComposerCommitAction(project, summary, 'commit-create-pr'); };
+}
+
+/**
+ * The "Create PR" handler for the activity row, or `undefined` while the action must stay hidden: a
  * running turn may still commit, and a dirty tree or a non-GitHub project keeps the existing commit menu.
  */
 export function resolveComposerPushCreatePrHandlerExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, project: MobileProjectEntry,
@@ -528,20 +515,8 @@ export async function runComposerCommitActionExtracted(ctx: MobileProjectsTransc
         if (!message) {
             return;
         }
-        const needsBranch = action === 'create-branch-commit' || action === 'create-branch-commit-push';
-        let branchName: string | undefined;
-        if (needsBranch) {
-            branchName = (await showWorkHubInputDialog({
-                title: nls.localize('qaap/mobileProjects/newBranchTitle', 'Create branch'),
-                value: generated?.branchName,
-                placeholder: nls.localize('qaap/mobileProjects/newBranchPlaceholder', 'feature/my-change'),
-                prompt: nls.localize('qaap/mobileProjects/newBranchPrompt', 'Name for the new branch'),
-                confirmLabel: nls.localize('qaap/mobileProjects/newBranchConfirm', 'Create branch'),
-            }))?.trim();
-            if (!branchName) {
-                return;
-            }
-        }
+        // On the default branch the server puts the commit on this new one; on any other it stays where it is.
+        const branchOffDefault = generated?.branchName?.trim() || `qaap/${summary.id.slice(0, 8)}`;
         const pendingGitActionId = ctx.appendRunningGitActionToTranscript(summary, action);
         // Not the mount-time summary's baseline: an earlier commit of this task may have moved it forward.
         const taskBaseCommit = resolveComposerTaskBaseline(summary, ctx.host.transcriptLastConv);
@@ -551,7 +526,7 @@ export async function runComposerCommitActionExtracted(ctx: MobileProjectsTransc
             credentials: 'include',
             // The task baseline makes the server commit only the task's changes: pre-task dirt and what the
             // user already staged stay out. Without it the server commits the whole working tree.
-            body: JSON.stringify({ root: cwd, action, branchName, message, ...(baseCommit ? { baseCommit } : {}) }),
+            body: JSON.stringify({ root: cwd, action, branchOffDefault, message, ...(baseCommit ? { baseCommit } : {}) }),
         });
         let response = await postCommitWorkflow(taskBaseCommit);
         if (response.status === 409 && taskBaseCommit) {
@@ -601,9 +576,9 @@ export async function runComposerCommitActionExtracted(ctx: MobileProjectsTransc
         void ctx.syncComposerGitSnapshot(project, summary)
             .then(() => ctx.refreshComposerActivityStack())
             .catch(() => undefined);
-        // "Approve & Commit" and "Create Branch & Commit" stay on this machine: say so, and offer the push + PR
+        // "Commit" stays on this machine: say so, and offer the push + PR
         // right there (a QA round looked for the commit on GitHub and reported it missing).
-        const localOnly = (action === 'commit' || action === 'create-branch-commit') && !result.pushedTo;
+        const localOnly = action === 'commit' && !result.pushedTo;
         // Pushing and opening the pull request needs the project's GitHub repository; a local project's toast has no action.
         const canPushToGithub = !!project.github;
         const createPr = action === 'commit-create-pr';
@@ -619,7 +594,7 @@ export async function runComposerCommitActionExtracted(ctx: MobileProjectsTransc
                 ? {
                     kind: 'success',
                     duration: 8000,
-                    actionLabel: nls.localize('qaap/mobileProjects/stickyComposerPushCreatePr', 'Push & create PR'),
+                    actionLabel: nls.localize('qaap/mobileProjects/createPullRequest', 'Create PR'),
                     onAction: () => {
                         void pushAndCreateQaapPullRequest(cwd, summary.id);
                     },

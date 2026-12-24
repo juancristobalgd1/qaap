@@ -23,6 +23,8 @@ const STEP_PILL_LABEL_CLASS = 'theia-mobile-sticky-composer-step-pill-label';
 const GOAL_LOOP_PILL_SELECTOR = '.theia-mobile-sticky-composer-goal-loop-pill';
 /** Threads and subagents of the open chat (`qaap-chat-work-list.ts` of the Work Hub), in the same strip. */
 export const CHAT_WORK_PILL_CLASS = 'qaap-chat-work-pill';
+/** Pull request of the open chat (`qaap-composer-pull-request-pill.ts`), in the same strip. */
+export const PULL_REQUEST_PILL_CLASS = 'qaap-pull-request-pill';
 
 interface StepMenuSession {
     readonly pill: HTMLButtonElement;
@@ -372,11 +374,21 @@ export function transferStepPillToHost(fromHost: HTMLElement, toHost: HTMLElemen
     }
 }
 
-/** Preserve the goal loop pill, and the one of threads and subagents, across Changes-row remounts, like the Step pill. */
+/** Preserve the goal loop pill, and those of threads and subagents and of the pull request, across Changes-row remounts, like the Step pill. */
 export function transferGoalLoopPillToHost(fromHost: HTMLElement, toHost: HTMLElement): void {
+    const row = toHost.querySelector('.theia-mobile-sticky-composer-changes-pill-row');
+    const pullRequest = fromHost.querySelector(`.${PULL_REQUEST_PILL_CLASS}`);
+    if (row && pullRequest) {
+        const changes = row.querySelector(':scope > .theia-mobile-sticky-composer-changes-group');
+        if (changes) {
+            changes.after(pullRequest);
+        } else {
+            row.prepend(pullRequest);
+        }
+    }
     const work = fromHost.querySelector(`.${CHAT_WORK_PILL_CLASS}`);
-    if (work) {
-        toHost.querySelector('.theia-mobile-sticky-composer-changes-pill-row')?.prepend(work);
+    if (row && work) {
+        row.prepend(work);
     }
     const pill = fromHost.querySelector(GOAL_LOOP_PILL_SELECTOR);
     const toRow = toHost.querySelector('.theia-mobile-sticky-composer-changes-pill-row');
@@ -481,7 +493,7 @@ export function pruneStickyComposerPillsOnlyHost(wrap: HTMLElement): void {
     }
     const row = host.querySelector('.theia-mobile-sticky-composer-changes-pill-row');
     const hasWorking = !!row?.querySelector(`.${WORKING_CONTROL_CLASS}, .theia-mobile-sticky-composer-working-pill`);
-    const hasStep = !!row?.querySelector(`.${STEP_PILL_CLASS}, ${GOAL_LOOP_PILL_SELECTOR}, .${CHAT_WORK_PILL_CLASS}, .${TRANSCRIPT_BG_JOBS_PILL_CLASS}`);
+    const hasStep = !!row?.querySelector(`.${STEP_PILL_CLASS}, ${GOAL_LOOP_PILL_SELECTOR}, .${CHAT_WORK_PILL_CLASS}, .${PULL_REQUEST_PILL_CLASS}, .${TRANSCRIPT_BG_JOBS_PILL_CLASS}`);
     if (!hasWorking && !hasStep) {
         host.remove();
     }

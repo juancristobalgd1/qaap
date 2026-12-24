@@ -79,6 +79,7 @@ export function stageTranscriptPreviewReadyUrlExtracted(ctx: MobileProjectsPanel
 export function ensureOverlayUiExtracted(ctx: MobileProjectsPanelContext): {
     parallel: MobileProjectsParallelUi;
     chatWork: QaapChatWorkList;
+    pullRequest: import('@theia/qaap-composer/lib/browser/qaap-composer-pull-request-pill').QaapComposerPullRequestPill;
     teamHub: MobileProjectsTeamHubUi;
 } {
     return ctx.overlayFactoryUi.ensureOverlayUi();
