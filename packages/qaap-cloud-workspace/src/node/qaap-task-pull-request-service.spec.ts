@@ -63,6 +63,7 @@ interface GithubCall {
 class FakeGithub implements QaapTaskPullRequestGithub {
     readonly calls: GithubCall[] = [];
     body = '';
+    title = '';
     draft = false;
     /** What GitHub reports for the pull request now (merged or closed on GitHub, whatever the local state says). */
     observed: { state: 'open' | 'closed'; merged: boolean } = { state: 'open', merged: false };
@@ -79,6 +80,7 @@ class FakeGithub implements QaapTaskPullRequestGithub {
             throw failure;
         }
         this.body = input.body;
+        this.title = input.title;
         this.draft = input.draft;
         return this.record();
     }
@@ -92,6 +94,7 @@ class FakeGithub implements QaapTaskPullRequestGithub {
     async updatePull(token: string, input: Parameters<QaapTaskPullRequestGithub['updatePull']>[1]): Promise<QaapGithubPullRequestRecord> {
         this.calls.push({ method: 'updatePull', args: [token, input] });
         this.body = input.body;
+        this.title = input.title;
         return this.record();
     }
     async addLabel(token: string, owner: string, repo: string, pullNumber: number, label: string): Promise<void> {
@@ -110,7 +113,7 @@ class FakeGithub implements QaapTaskPullRequestGithub {
     }
     protected record(): QaapGithubPullRequestRecord {
         return {
-            number: 7, url: 'https://github.com/acme/demo/pull/7', nodeId: 'PR_node', authorLogin: 'octo-desk', body: this.body, draft: this.draft,
+            number: 7, url: 'https://github.com/acme/demo/pull/7', nodeId: 'PR_node', authorLogin: 'octo-desk', title: this.title, body: this.body, draft: this.draft,
             state: this.observed.state, merged: this.observed.merged,
         };
     }
@@ -394,6 +397,30 @@ describe('QaapTaskPullRequestService', function (): void {
         expect(patch.body.startsWith('Human intro')).to.equal(true);
         expect(patch.body.split(QAAP_TASK_PR_EVIDENCE_START)).to.have.length(2);
         expect(fake.records.at(-1)!.pr).to.include({ headSha: head, lastUserMessageId: 'u2' });
+    });
+
+    it('is called what the agent says it does, keeps the title a person gives it, and the checks of the turn that made the change', async () => {
+        const prompt = '@codex lead: I want to know what to improve';
+        const verdict = (files: number, extra = {}): object => ({ taskState: 'completed', settledAt: 1, closingReport: { state: 'completed', headline: '', details: [], diff: { files, added: 0, removed: 0 } }, ...extra });
+        const settle = (index: number, turnVerdict: object, said: string): void => {
+            const messages = fake.conv.messages.map((message, at) => at === index ? { ...message, content: prompt, turnVerdict: turnVerdict as QaapAgentConversation['messages'][number]['turnVerdict'] } : message);
+            messages.splice(index + 1, 0, { id: `a${index}`, role: 'agent', content: said, createdAt: 1, runUserMessageId: messages[index].id } as never);
+            fake.conv = { ...fake.conv, title: prompt, messages };
+        };
+        turn('u1', 't1', () => fs.writeFileSync(path.join(repo, 'feature.ts'), 'export const x = 1;\n'));
+        settle(0, verdict(1, { verification: { status: 'passed', command: 'npm test', attempts: 0 } }), 'Done.\n@@QAAP:PR@@ Keep the draft of a blocked send || It was lost.');
+        await service.sync('c1');
+        expect(github.title).to.equal('Keep the draft of a blocked send');
+        expect(git(remote, ['log', '-1', '--format=%s', 'refs/heads/qaap/task/c1']).trim()).to.equal('Qaap task: Keep the draft of a blocked send');
+
+        github.title = 'Mine';
+        for (const [index, id] of [[2, 'u2'], [4, 'u3']] as const) {
+            turn(id, `t-${id}`, () => fs.writeFileSync(path.join(repo, 'feature.ts'), `export const x = '${id}';\n`));
+            settle(index, verdict(0), 'Nothing else.\n@@QAAP:PR@@ Another title || x');
+            await service.sync('c1');
+            expect(github.title).to.equal('Mine');
+        }
+        expect(github.body).to.contain('Passed: `npm test`');
     });
 
     it('asks the owner to sign in again when there is no token, once, without pushing', async () => {

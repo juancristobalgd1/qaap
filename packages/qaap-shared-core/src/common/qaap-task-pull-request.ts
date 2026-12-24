@@ -13,6 +13,8 @@ export interface QaapTaskPullRequest {
     /** Set once the pull request exists; absent while only a failure has been recorded. */
     readonly number?: number;
     readonly url?: string;
+    /** The title Qaap wrote last: another one on GitHub is the user's, and stays. */
+    readonly publishedTitle?: string;
     /** GraphQL node id, used to flip the draft state. */
     readonly nodeId?: string;
     /**

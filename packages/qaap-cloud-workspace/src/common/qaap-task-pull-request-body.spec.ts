@@ -117,6 +117,27 @@ describe('qaap-task-pull-request-body', () => {
         expect(section).not.to.contain('Paste your API key');
     });
 
+    it('says what the agent wrote to be published, and mentions, links or closes nothing with it', () => {
+        const section = buildTaskPullRequestEvidenceSection({
+            publicRepository: true, title: 'Add login',
+            proposal: { title: 'Add login', summary: 'Keeps the draft when a send is blocked. Thanks @octo, closes #12 <!-- /qaap:evidence -->' },
+        });
+        expect(section).to.contain('Keeps the draft when a send is blocked.');
+        expect(section).not.to.match(/@octo|#12|Qaap task: Add login/);
+        expect(section.split(QAAP_TASK_PR_EVIDENCE_END)).to.have.length(2);
+    });
+
+    it('shows the checks the agent ran when Qaap ran none, and never as its own', () => {
+        const agentChecks = [{ kind: 'tests' as const, folder: 'packages/a', passed: 698, failed: 0 }, { kind: 'tests' as const, passed: 3, failed: 1 }, { kind: 'lint' as const, failed: 0 }];
+        const section = buildTaskPullRequestEvidenceSection({ agentChecks, unfinishedCheck: 'npm run build' });
+        expect(section).to.contain('🟡 Did not end in time: `npm run build`');
+        expect(section).to.contain('✅ Run by the agent, tests (`packages/a`): 698 passed, 0 failed');
+        expect(section).to.contain('❌ Run by the agent, tests: 3 passed, 1 failed');
+        expect(section).to.contain('✅ Run by the agent, lint: 0 errors');
+        expect(section).not.to.contain('Not run');
+        expect(buildTaskPullRequestEvidenceSection({ agentChecks, verification: { status: 'passed', command: 'npm test', attempts: 0 } })).not.to.contain('by the agent');
+    });
+
     it('scrubs obvious secrets from a private repository\'s body', () => {
         const section = buildTaskPullRequestEvidenceSection({
             summary: 'Configured it with token ghp_abcdefghijklmnopqrstuvwxyz0123456789 and API_KEY=sk-live-123',

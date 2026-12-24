@@ -1,3 +1,4 @@
+import { isTaskPullRequestEnvEnabled } from './qaap-task-pull-request-flow';
 import { QAAP_HARNESS_ADAPTER_REGISTRY } from './harness/qaap-harness-adapter-registry';
 import { lazyPreferenceReader } from './qaap-agent-task-runner-utils2';
 import { formatTaskStartLog } from './qaap-agent-conversation-persist-policy';
@@ -492,6 +493,7 @@ export function buildAgentCommandExtracted(ctx: QaapAgentTaskRunnerContext, prom
                 gitAvailable,
                 userQuery,
                 ...(taskPullRequestFlow ? { taskPullRequestFlow: true } : {}),
+                ...(gitAvailable && !readOnlyWorkspace && isTaskPullRequestEnvEnabled() ? { pullRequestNote: true } : {}),
                 ...(agentQuestions ? { agentQuestions: true } : {}),
                 ...(previewTransport !== 'none' ? { previewTools: previewTransport } : {}),
                 ...(!previewBrowserTools ? { previewBrowserTools: false } : {}),
