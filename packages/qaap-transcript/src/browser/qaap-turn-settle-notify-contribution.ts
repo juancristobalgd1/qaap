@@ -129,10 +129,10 @@ export class QaapTurnSettleNotifyContribution implements FrontendApplicationCont
         // not on the summary (see isFailedRunSummary's doc comment), so a clean user-cancelled
         // turn cannot be distinguished from a normal completion at this layer — it is reported
         // as 'completed' rather than over-engineering a fetch of the full document just for this.
-        const outcome = isFailedRunSummary(latest) ? 'failed' : 'completed';
+        const outcome = isFailedRunSummary(latest) ? 'failed' : latest.lastTurnBlocked ? 'blocked' : 'completed';
         // Work Hub turns run on the backend, so the IDE chat's `qaap-agent-completed` event never
         // fires for them: chime here (the sound honours the Completion Sound setting itself).
-        this.completionSound.play(outcome === 'failed' ? 'attention' : 'completed');
+        this.completionSound.play(outcome === 'completed' ? 'completed' : 'attention');
         // Route activation to the Work Hub panel via a window event: this summary-layer
         // contribution has no reference to the panel/navigation UI, so a direct callback isn't
         // available. The panel listens for `QAAP_NAVIGATE_TO_CONVERSATION_EVENT` and opens the

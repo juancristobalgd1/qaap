@@ -84,18 +84,21 @@ export class QaapAgentFinishedToastContribution implements FrontendApplicationCo
         }
 
         const isFailed = currentStatus === 'failed';
-        const kind: 'success' | 'warning' = isFailed ? 'warning' : 'success';
+        const needsYou = !isFailed && summary.lastTurnBlocked;
+        const kind: 'success' | 'warning' = isFailed || needsYou ? 'warning' : 'success';
         const message = isFailed
             ? nls.localize(
                 'qaap/mobileProjects/agentFinishedFailed',
                 'Agent failed: {0}',
                 summary.title,
             )
-            : nls.localize(
-                'qaap/mobileProjects/agentFinished',
-                'Agent finished: {0}',
-                summary.title,
-            );
+            : needsYou
+                ? nls.localize('qaap/mobileProjects/agentNeedsYou', 'Agent needs your answer: {0}', summary.title)
+                : nls.localize(
+                    'qaap/mobileProjects/agentFinished',
+                    'Agent finished: {0}',
+                    summary.title,
+                );
         const actionLabel = nls.localize('qaap/mobileProjects/agentFinishedOpen', 'Open');
 
         MobileSnackbar.show(message, {

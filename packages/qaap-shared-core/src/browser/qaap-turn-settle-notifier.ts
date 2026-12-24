@@ -15,7 +15,7 @@ import { QaapWorkHubNotificationSettings } from './qaap-work-hub-notification-se
 export const QAAP_NAVIGATE_TO_CONVERSATION_EVENT = 'qaap-navigate-to-conversation';
 
 /** Terminal state of a background agent turn, as observable from the conversation summary layer. */
-export type QaapTurnSettleOutcome = 'completed' | 'failed' | 'stopped';
+export type QaapTurnSettleOutcome = 'completed' | 'failed' | 'stopped' | 'blocked';
 
 export interface QaapTurnSettleNotifyOptions {
     /** Conversation title (already summarized) — used verbatim as the notification title. */
@@ -52,7 +52,7 @@ export class QaapTurnSettleNotifier {
      * has not already been announced this session.
      */
     notifyTurnSettled(conversationId: string, options: QaapTurnSettleNotifyOptions): void {
-        if (!this.settings.systemNotifications || !this.settings.allows('finished')) {
+        if (!this.settings.systemNotifications || !this.settings.allows(options.outcome === 'blocked' ? 'attention' : 'finished')) {
             return;
         }
         if (this.notifiedConversationIds.has(conversationId)) {
@@ -111,6 +111,8 @@ function resolveTurnSettleBody(outcome: QaapTurnSettleOutcome): string {
             return nls.localize('qaap/turnSettle/taskFailed', 'Task failed');
         case 'stopped':
             return nls.localize('qaap/turnSettle/taskStopped', 'Task stopped');
+        case 'blocked':
+            return nls.localize('qaap/turnSettle/taskBlocked', 'Waiting for your answer');
         case 'completed':
         default:
             return nls.localize('qaap/turnSettle/taskCompleted', 'Task completed');

@@ -201,7 +201,7 @@ export class QaapChatWorkList {
         switch (resolveQaapAgentTaskVisualStatus({ state: taskState }, summary).id) {
             // `background`: its answer is there, and its task still finishes.
             case 'running': case 'queued': case 'background': return { state: 'working' };
-            case 'blocked': return { state: 'needs-you' };
+            case 'blocked': case 'needs-you': return { state: 'needs-you' };
             case 'failed': case 'interrupted': return { state: 'failed' };
             case 'warnings': return { state: 'failed', checksFail: true };
             case 'cancelled': return { state: 'stopped' };

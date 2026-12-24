@@ -7,6 +7,8 @@ import { expect } from 'chai';
 import type { ChildProcess } from 'child_process';
 import type { QaapAgentTask, QaapAgentTaskState } from '../common/qaap-agent-task';
 import type { QaapAgentTaskRunnerContext } from './qaap-agent-task-runner-context';
+import type { QaapAgentConversationStoreContext } from './qaap-agent-conversation-store-context';
+import { onTaskChangedExtracted, settlingTaskOutcome } from './qaap-agent-conversation-store-timeline2';
 import { cancelExtracted, type QaapAgentTaskPauseCause } from './qaap-agent-task-runner-streaming2';
 import { expireIdleAgentTask } from './qaap-agent-task-runner-timeline2';
 import { notifyCompletionExtracted } from './qaap-agent-task-runner-tool-pills2';
@@ -14,6 +16,7 @@ import { notifyCompletionExtracted } from './qaap-agent-task-runner-tool-pills2'
 interface PushPayload {
     readonly title: string;
     readonly body: string;
+    readonly kind?: string;
 }
 
 interface PauseHarness {
@@ -103,5 +106,46 @@ describe('agent task runner paused-task push copy', () => {
         expect(pushes).to.have.length(1);
         expect(pushes[0].body).to.contain('without output');
         expect(taskPauseCauses.size).to.equal(0);
+    });
+});
+
+describe('push of a turn that ended by asking the user', () => {
+    const finish = async (state: QaapAgentTaskState, asks: Promise<boolean> | undefined): Promise<PushPayload[]> => {
+        const { ctx, pushes } = pauseHarness();
+        ctx.taskAsksUser = () => asks;
+        await notifyCompletionExtracted(ctx, { ...ctx.tasks.get('paused-task')!, state, finishedAt: 2 });
+        return pushes;
+    };
+
+    it('says that the agent has a question, without the question, instead of "Task finished"', async () => {
+        for (const state of ['completed', 'completed_with_warnings'] as const) {
+            const pushes = await finish(state, Promise.resolve(true));
+            expect(pushes).to.have.length(1);
+            expect(pushes[0]).to.include({ title: 'An agent has a question for you', body: 'Refactor billing is waiting for you.', kind: 'attention' });
+        }
+    });
+
+    it('keeps "Task finished" for a turn that asked nothing, and a failure for one that failed', async () => {
+        expect((await finish('completed', Promise.resolve(false)))[0].title).to.equal('Task finished');
+        expect((await finish('completed', undefined))[0].title).to.equal('Task finished');
+        expect((await finish('failed', Promise.resolve(true)))[0].title).to.equal('Task failed');
+    });
+
+    it('knows how the turn ended from the moment the task ends until its reply is stored', async () => {
+        let store!: (outcome: string) => void;
+        const ctx = {
+            taskToConversation: new Map([['t1', { conversationId: 'c1', userMessageId: 'u1' }]]),
+            conversations: new Map(),
+            recordTaskLatencyMarks: () => undefined,
+            applyTaskOutcome: () => new Promise<string>(resolve => { store = resolve; }),
+            settleChatTurnRun: () => undefined,
+        } as unknown as QaapAgentConversationStoreContext;
+        onTaskChangedExtracted(ctx, { type: 'completed', task: { id: 't1', state: 'completed', createdAt: 1 } as QaapAgentTask });
+        const outcome = settlingTaskOutcome(ctx, 't1');
+        expect(outcome).to.not.equal(undefined);
+        store('blocked');
+        expect(await outcome).to.equal('blocked');
+        await Promise.resolve();
+        expect(settlingTaskOutcome(ctx, 't1')).to.equal(undefined);
     });
 });

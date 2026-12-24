@@ -1,5 +1,6 @@
 // Extracted from qaap-agent-conversation-store.ts
 import { hasOpenedThreads, isToldInAnotherConversation } from './qaap-agent-conversation-store-tool-pills2';
+import { settlingTaskOutcome } from './qaap-agent-conversation-store-timeline2';
 import { isQaapPlanCommand, withoutQaapPlanCommand } from '@theia/qaap-shared-core/lib/common/qaap-plan-command';
 import { assertQaapConversationWritableHere } from './qaap-handoff-conversation-guard';
 import { isTaskPullRequestFlowActive } from './qaap-task-pull-request-flow';
@@ -154,6 +155,7 @@ export function initExtracted(ctx: QaapAgentConversationStoreContext): void {
     ctx.taskRunner.onDidReceivePromptSuggestion?.(event => recordConversationPromptSuggestion(ctx, event));
     // Let completion pushes deep-link into the conversation session that spawned the task.
     ctx.taskRunner.conversationIdForTask = (taskId: string) => ctx.taskToConversation.get(taskId)?.conversationId;
+    ctx.taskRunner.taskAsksUser = (taskId: string) => settlingTaskOutcome(ctx, taskId)?.then(outcome => outcome === 'blocked', () => false);
     ctx.taskRunner.conversationOpenedThreads = (conversationId: string) => hasOpenedThreads(ctx.conversations, conversationId);
     // The agent prompt says whether Qaap commits this turn (task pull request flow) or the user does.
     ctx.taskRunner.taskPullRequestFlowForTask = (taskId: string) => {

@@ -311,7 +311,8 @@ export class MobileProjectsConversationIndexUi {
         if (conversation.status === 'failed') {
             return 'failed';
         }
-        return 'completed';
+        // It ended by asking the user for something: not a finish.
+        return conversation.lastTurnBlocked ? 'needs-input' : 'completed';
     }
 
     fallbackTasksFromProject(project: MobileProjectEntry): MobileProjectTaskView[] {
