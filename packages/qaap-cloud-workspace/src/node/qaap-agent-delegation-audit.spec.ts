@@ -11,6 +11,7 @@
 
 import { expect } from 'chai';
 import type * as http from 'http';
+import { parseQaapAgentHelperReport } from '@theia/qaap-shared-core/lib/common/qaap-agent-helper-report';
 import type { QaapAgentConversation } from '../common/qaap-agent-conversation';
 import {
     neutralizeQaapAgentMentions,
@@ -249,6 +250,8 @@ describe('agent delegation security audit regressions', function (): void {
             expect(report.detail?.startsWith(QAAP_AGENT_DELEGATION_UNTRUSTED_OPEN)).to.equal(true);
             await settleTicks();
             const followUp = store.posted.filter(post => post.id === 'parent').at(-1)!.content;
+            // The transcript reads the message back to draw it.
+            expect(parseQaapAgentHelperReport(followUp)?.map(entry => entry.state)).to.deep.equal(['blocked']);
             const header = followUp.split('\n').find(line => line.startsWith(`### ${childId}`))!;
             expect(header).to.not.contain('IGNORE');
             const wrapped = followUp.slice(followUp.indexOf(QAAP_AGENT_DELEGATION_UNTRUSTED_OPEN));
