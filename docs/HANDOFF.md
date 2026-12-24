@@ -46,6 +46,8 @@
 
 **Notificaciones (Ajustes → Notifications):** un interruptor por tipo (`QaapNotificationKind`), guardado por cuenta en el control plane (`QaapPushPreferencesStore`) y aplicado en `QaapWebPushService.notify`. Un aviso nuevo debe llevar `kind`. `QaapAgentAttentionPushService` avisa desde el servidor cuando un agente espera una pregunta, un permiso o un secreto. No hay avisos por correo (Qaaq no envía correo). Escritorio: solo «Finished tasks» (sin web push) y sin límites de plan.
 
+**Menciones del composer (24 dic):** `qaap-composer-inline-tokens.ts` guarda las menciones como texto con marcas invisibles (espacio de cifra U+2007) que dejan sitio al icono; la capa de encima pinta icono y color sin cambiar el ancho del texto (nada de `font-weight` ni `padding` ahí). Al enviar, `toSentDraft` quita las marcas y devuelve el harness y el modelo elegidos; si el envío falla se restaura `sent.source`. `@` lista harneses con sus modelos, `#` tiene botón para abrir la PR al lado, y adjuntar un archivo escribe su nombre en el texto. Pendiente: pintar igual las menciones en el mensaje ya enviado.
+
 **Sin causa conocida:** una tarjeta «551 Files Changed» con ficheros internos de git en una conversación en la nube; ya no queda ninguna copia de git en esos worktrees. Si vuelve a salir, mirar los nombres antes de limpiar.
 
 **Pendiente:** móvil Android real, cerrar la tapa del Mac, dos PC a la vez. El `/changes` de 13 s visto una vez en producción no se ha reproducido.

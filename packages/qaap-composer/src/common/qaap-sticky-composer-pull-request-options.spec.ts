@@ -5,6 +5,7 @@
 
 import { expect } from 'chai';
 import { applyStickyComposerToken, filterTokenOptions } from './qaap-sticky-composer-mention';
+import { QaapComposerInlineTokens } from './qaap-composer-inline-tokens';
 import { buildStickyComposerPullRequestOptions, STICKY_COMPOSER_PULL_REQUEST_LIMIT } from './qaap-sticky-composer-pull-request-options';
 
 describe('qaap-sticky-composer-pull-request-options', () => {
@@ -27,10 +28,12 @@ describe('qaap-sticky-composer-pull-request-options', () => {
         expect(ready.every(option => option.trigger === '#' && !option.disabled)).to.equal(true);
     });
 
-    it('inserts `#687 ` into the draft', () => {
+    it('inserts `#687 ` into the draft, with room for its icon', () => {
         const applied = applyStickyComposerToken('look at #68', 'look at #68'.length, ready[0]);
-        expect(applied.value).to.equal('look at #687 ');
-        expect(applied.caret).to.equal('look at #687 '.length);
+        const expected = `look at ${QaapComposerInlineTokens.pullRequestText(687)} `;
+        expect(applied.value).to.equal(expected);
+        expect(applied.caret).to.equal(expected.length);
+        expect(QaapComposerInlineTokens.toSentDraft(applied.value).text).to.equal('look at #687');
     });
 
     it('filters by number prefix and by any part of the title', () => {

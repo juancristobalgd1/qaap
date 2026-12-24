@@ -11974,6 +11974,11 @@ body.theia-mobile-mod-has-transcript-overlay.theia-mobile-mod-has-transcript-ove
     backdrop-filter: blur(20px) saturate(150%);
   }
 
+  /* This menu opens over the suggestion buttons: same tint, on a solid base, so they never read through its rows. */
+  .theia-mobile-projects-sticky-composer-mention-popover {
+    background: linear-gradient(var(--qaap-composer-menu-glass-bg), var(--qaap-composer-menu-glass-bg)), var(--theia-editor-background);
+  }
+
   /* Attach menu keeps its own hairline border (set in mobile-workbench-work-hub.css) and only takes the glass fill. */
   .theia-mobile-projects-sticky-composer-attach-menu {
     background: var(--qaap-composer-menu-glass-bg);

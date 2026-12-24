@@ -10,13 +10,21 @@ import {
     applyStickyComposerToken,
     buildStickyComposerMentionOptions,
     buildStickyComposerSkillOptions,
+    type StickyComposerPullRequestTarget,
     type StickyComposerTokenOption,
 } from '../common/qaap-sticky-composer-mention';
 import { buildStickyComposerSlashSections, type StickyComposerSlashSection } from '../common/qaap-sticky-composer-slash-menu';
 import { isQaapPluginsMarketplaceEnabled } from '../common/qaap-plugins-marketplace-entry';
 import { isAgentsHubIdleConversationSummary } from '@theia/qaap-shared-core/lib/common/qaap-agents-hub-landing';
 import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
-import { applyComposerContextEntryPreview, resolveStickyComposerContextEntry, type StickyComposerContextChipView } from './qaap-sticky-composer-context-ui';
+import {
+    applyComposerContextEntryPreview,
+    composerEntryFileName,
+    resolveStickyComposerContextEntry,
+    writeComposerInput,
+    type StickyComposerContextChipView,
+} from './qaap-sticky-composer-context-ui';
+import { QaapComposerInlineTokens, type QaapComposerPullRequestState } from '../common/qaap-composer-inline-tokens';
 import {
     attachComposerPlugin,
     composerAttachmentIdFromRequest,
@@ -28,7 +36,7 @@ import {
     revokeComposerContextPreview,
     type StickyComposerContextEntry,
 } from '@theia/qaap-shared-core/lib/common/qaap-composer-context-entry';
-import { type QaapAgentTaskAgentOption } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
+import { listQaapComposerPickerAgents, type QaapAgentTaskAgentOption, type QaapQaiqModelOption } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
 import type { MobileComposerAttachHandlers } from './qaap-mobile-composer-device-attach';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
@@ -43,6 +51,9 @@ import {
 
 /** A project's pull request list is reused this long before the `#` menu asks GitHub again. */
 const PULL_REQUEST_LIST_TTL_MS = 60_000;
+
+/** A harness's models are reused this long before the `@` menu asks for them again. */
+const MENTION_MODELS_TTL_MS = 5 * 60_000;
 
 /**
  * Surfaces a failed device attachment. Logs the real error (there is no console on mobile) and shows
@@ -81,6 +92,11 @@ export interface MobileProjectsStickyComposerContextHost {
     transcriptOpenSummary?: QaapAgentConversationSummaryDTO;
     transcriptComposerSummary?: QaapAgentConversationSummaryDTO;
     transcriptComposerProject?: MobileProjectEntry;
+    stickyComposerHost?: HTMLElement;
+    transcriptComposerHost?: HTMLElement;
+    stickyComposerSheetsUi?: Pick<import('./mobile-projects-sticky-composer-sheets-ui').MobileProjectsStickyComposerSheetsUi, 'resolveModelsForAgentPickerSafe'>;
+    /** Shows exactly that pull request next to the chat (a sheet on phones). */
+    openPullRequestInPanel?(pullRequest: StickyComposerPullRequestTarget): boolean;
     transcriptStickyComposerUi: MobileProjectsTranscriptStickyComposerUi;
     stickyComposerRenderUi: import('./mobile-projects-sticky-composer-render-ui').MobileProjectsStickyComposerRenderUi;
     stickyComposerAgentsUi: import('./mobile-projects-sticky-composer-agents-ui').MobileProjectsStickyComposerAgentsUi;
@@ -90,6 +106,9 @@ export class MobileProjectsStickyComposerContextUi {
     /** `#` menu pull requests per repository (`owner/name`, lower case). */
     protected readonly pullRequestLists = new Map<string, { state: StickyComposerPullRequestListState; loadedAt: number }>();
     protected readonly tokenOptionListeners = new Set<() => void>();
+    /** `@` menu models per harness id. */
+    protected readonly mentionModels = new Map<string, { readonly models: readonly QaapQaiqModelOption[]; readonly loadedAt: number }>();
+    protected mentionModelsLoading = false;
 
     constructor(protected readonly host: MobileProjectsStickyComposerContextHost) { }
 
@@ -108,13 +127,31 @@ export class MobileProjectsStickyComposerContextUi {
         if (!fullName) {
             return buildStickyComposerPullRequestOptions({ kind: 'no-repository' });
         }
+        const [owner, name] = fullName.split('/');
         const key = fullName.toLowerCase();
         const cached = this.pullRequestLists.get(key);
         const stale = !cached || (cached.state.kind !== 'loading' && Date.now() - cached.loadedAt > PULL_REQUEST_LIST_TTL_MS);
         if (stale) {
             this.loadPullRequests(fullName, key, cached?.state.kind === 'ready' ? cached.state : undefined);
         }
-        return buildStickyComposerPullRequestOptions(this.pullRequestLists.get(key)?.state ?? { kind: 'loading' });
+        return buildStickyComposerPullRequestOptions(this.pullRequestLists.get(key)?.state ?? { kind: 'loading' }, { owner, name });
+    }
+
+    /** State of a pull request named in the draft, for its colour and icon; asks GitHub at most as often as the `#` menu. */
+    resolveComposerPullRequestState(project: MobileProjectEntry | undefined, pullRequestNumber: number): QaapComposerPullRequestState | undefined {
+        return this.resolveComposerPullRequestOptions(project).find(option => option.pullRequest?.number === pullRequestNumber)?.pullRequestState;
+    }
+
+    openComposerPullRequest(pullRequest: StickyComposerPullRequestTarget): void {
+        if (this.host.openPullRequestInPanel?.(pullRequest) !== true) {
+            window.open(pullRequest.url, '_blank', 'noopener');
+        }
+    }
+
+    protected fireTokenOptionsChanged(): void {
+        for (const listener of [...this.tokenOptionListeners]) {
+            listener();
+        }
     }
 
     /** `owner/name` of the project's GitHub repository: its GitHub metadata, else its clone path (local workspaces). */
@@ -146,9 +183,7 @@ export class MobileProjectsStickyComposerContextUi {
                 : nls.localize('qaap/composer/pullRequests/failed', 'Pull requests could not be loaded'),
         }) as const).then(state => {
             this.pullRequestLists.set(key, { state, loadedAt: Date.now() });
-            for (const listener of [...this.tokenOptionListeners]) {
-                listener();
-            }
+            this.fireTokenOptionsChanged();
         });
     }
 
@@ -167,7 +202,9 @@ export class MobileProjectsStickyComposerContextUi {
             return;
         }
         for (const request of variables) {
-            this.host.stickyComposerContext.push(createComposerContextEntry(request));
+            const entry = createComposerContextEntry(request);
+            this.mentionAttachedFile('sticky', entry);
+            this.host.stickyComposerContext.push(entry);
         }
         this.host.stickyComposerRenderUi.renderStickyComposer();
     }
@@ -194,6 +231,7 @@ export class MobileProjectsStickyComposerContextUi {
                 this.host.stickyComposerRenderUi.renderStickyComposer();
             },
             appendOptimistic: entry => {
+                this.mentionAttachedFile('sticky', entry);
                 this.host.stickyComposerContext.push(entry);
                 this.host.stickyComposerRenderUi.renderStickyComposer();
             },
@@ -210,6 +248,7 @@ export class MobileProjectsStickyComposerContextUi {
                 if (index < 0) {
                     return;
                 }
+                this.unmentionAttachedFile('sticky', this.host.stickyComposerContext[index]);
                 revokeComposerContextPreview(this.host.stickyComposerContext[index]);
                 this.host.stickyComposerContext.splice(index, 1);
                 this.host.stickyComposerRenderUi.renderStickyComposer();
@@ -240,6 +279,7 @@ export class MobileProjectsStickyComposerContextUi {
                 this.host.transcriptStickyComposerUi.remountTranscriptStickyComposer();
             },
             appendOptimistic: entry => {
+                this.mentionAttachedFile('transcript', entry);
                 this.host.transcriptComposerContext.push(entry);
                 this.host.transcriptStickyComposerUi.remountTranscriptStickyComposer();
             },
@@ -256,6 +296,7 @@ export class MobileProjectsStickyComposerContextUi {
                 if (index < 0) {
                     return;
                 }
+                this.unmentionAttachedFile('transcript', this.host.transcriptComposerContext[index]);
                 revokeComposerContextPreview(this.host.transcriptComposerContext[index]);
                 this.host.transcriptComposerContext.splice(index, 1);
                 this.host.transcriptStickyComposerUi.remountTranscriptStickyComposer();
@@ -263,6 +304,33 @@ export class MobileProjectsStickyComposerContextUi {
             },
         };
     }
+    protected liveComposerInput(composer: 'sticky' | 'transcript'): HTMLTextAreaElement | undefined {
+        const host = composer === 'sticky' ? this.host.stickyComposerHost : this.host.transcriptComposerHost;
+        const input = host?.querySelector<HTMLTextAreaElement>('.theia-mobile-projects-sticky-composer-input');
+        return input?.isConnected ? input : undefined;
+    }
+
+    /** Names a file just attached in the text, at the caret, so the message can refer to it («what is wrong in image.png»). */
+    protected mentionAttachedFile(composer: 'sticky' | 'transcript', entry: StickyComposerContextEntry): void {
+        const fileName = composerEntryFileName(entry);
+        const input = this.liveComposerInput(composer);
+        if (!fileName || !input) {
+            return;
+        }
+        const next = QaapComposerInlineTokens.insertToken(input.value, input.selectionStart ?? input.value.length, QaapComposerInlineTokens.fileText(fileName));
+        writeComposerInput(input, next.value, next.caret);
+    }
+
+    /** The upload failed: its name leaves the text with it. */
+    protected unmentionAttachedFile(composer: 'sticky' | 'transcript', entry: StickyComposerContextEntry): void {
+        const fileName = composerEntryFileName(entry);
+        const input = this.liveComposerInput(composer);
+        const value = fileName && input ? QaapComposerInlineTokens.removeFile(input.value, fileName) : undefined;
+        if (input && value !== undefined && value !== input.value) {
+            writeComposerInput(input, value, Math.min(input.selectionStart ?? value.length, value.length));
+        }
+    }
+
     hasPendingComposerAttachments(): boolean {
         return hasPendingComposerContextEntries(this.host.stickyComposerContext)
             || hasPendingComposerContextEntries(this.host.transcriptComposerContext);
@@ -332,10 +400,38 @@ export class MobileProjectsStickyComposerContextUi {
         coderOnly = false,
     ): StickyComposerTokenOption[] {
         const coder = this.host.stickyComposerAgentsUi.getOfferableCoderAgent();
+        const agents = coderOnly ? [] : this.mentionableAgents(backendAgents);
+        this.loadMentionModels(agents.map(agent => agent.id));
         return buildStickyComposerMentionOptions(
-            coderOnly ? [] : backendAgents,
+            agents.map(agent => ({ id: agent.id, label: agent.label, models: this.mentionModels.get(agent.id)?.models })),
             coder ? { name: coder.name } : undefined,
         );
+    }
+
+    /** The harnesses a turn can run with now; all of them while none is known to be ready. */
+    protected mentionableAgents(backendAgents: readonly QaapAgentTaskAgentOption[]): readonly QaapAgentTaskAgentOption[] {
+        const agents = listQaapComposerPickerAgents(backendAgents, this.host.stickyComposerAgentsUi.getDisabledHarnessIds?.() ?? []);
+        const ready = agents.filter(agent => agent.available && agent.connectionState !== 'disconnected');
+        return ready.length > 0 ? ready : backendAgents;
+    }
+
+    /** Asks each harness for its models, one after another as the model picker does; the open menu repaints with each answer. */
+    protected loadMentionModels(agentIds: readonly string[]): void {
+        const sheets = this.host.stickyComposerSheetsUi;
+        const stale = agentIds.filter(id => Date.now() - (this.mentionModels.get(id)?.loadedAt ?? 0) > MENTION_MODELS_TTL_MS);
+        if (!sheets || this.mentionModelsLoading || stale.length === 0) {
+            return;
+        }
+        this.mentionModelsLoading = true;
+        const load = async (): Promise<void> => {
+            for (const id of stale) {
+                const { models, loadFailed } = await sheets.resolveModelsForAgentPickerSafe(id);
+                // A failed answer keeps the last list, and waits like a good one instead of being asked again at each repaint.
+                this.mentionModels.set(id, { models: loadFailed ? this.mentionModels.get(id)?.models ?? [] : models, loadedAt: Date.now() });
+                this.fireTokenOptionsChanged();
+            }
+        };
+        void load().finally(() => { this.mentionModelsLoading = false; });
     }
     resolveComposerSkillOptions(): StickyComposerTokenOption[] {
         return buildStickyComposerSkillOptions(this.host.getComposerSkills?.() ?? []);

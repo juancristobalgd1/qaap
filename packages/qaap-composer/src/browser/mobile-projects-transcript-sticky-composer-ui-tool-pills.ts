@@ -21,6 +21,7 @@ import {
 import { buildAgentsHubIdleConversationSummary, isAgentsHubIdleConversationSummary } from '@theia/qaap-shared-core/lib/common/qaap-agents-hub-landing';
 import { matchesMobileNarrowViewport } from '@theia/core/lib/browser/shell/mobile-layout-state';
 import { consumeTaskComposerFocusRequest, focusTaskComposerOnOpen, unclaimTaskComposerFocusRequest } from './qaap-task-open-composer-focus';
+import type { QaapComposerSentDraft } from '../common/qaap-composer-inline-tokens';
 import { resolveComposerSubmitTarget } from '../common/qaap-composer-submit-target';
 import { resolveComposerStopTarget } from '../common/qaap-composer-stop-target';
 import { qaapStopAck } from '@theia/qaap-shared-core/lib/browser/qaap-stop-ack';
@@ -145,12 +146,12 @@ export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobilePro
     }
     const activityOptions = ctx.buildTranscriptComposerActivityOptions(project, summary);
     syncStickyComposerRunAppOwner(host, activityOptions);
-    const submitComposerFollowUp = (draft: string, forceDeliveryMode?: 'parallel' | 'interrupt'): void => {
+    const submitComposerFollowUp = (draft: string, sent?: QaapComposerSentDraft, forceDeliveryMode?: 'parallel' | 'interrupt'): void => {
         // The conversation lives in Qaaq cloud (or is moving): this computer takes no turns until it is brought back.
         if (isTranscriptComposerHandoffLockedExtracted(ctx, summary)) {
             // Reached only if the lease changed between the composer's own check and here: put the text back.
-            ctx.host.transcriptComposerDraft = draft;
-            showRestoredComposerDraft(host, draft);
+            ctx.host.transcriptComposerDraft = sent?.source ?? draft;
+            showRestoredComposerDraft(host, ctx.host.transcriptComposerDraft);
             syncTranscriptCloudHandoffExtracted(ctx);
             const remoteStatus = resolveQaapTranscriptRemoteStatus(ctx.host.cloudHandoff, summary.handoff);
             MobileSnackbar.show(remoteStatus
@@ -195,6 +196,7 @@ export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobilePro
             showApprovalPolicy,
             isLegacyTheiaChat,
             forceDeliveryMode,
+            sent,
         });
     };
     const column = ctx.host.stickyComposerColumnUi.buildStickyComposerColumn({
@@ -376,17 +378,21 @@ export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobilePro
             ? agentId => { void ctx.host.openAgentSignInTerminal?.(agentId); }
             : undefined,
         sendLabel: nls.localize('qaap/mobileProjects/transcriptSend', 'Send'),
-        onSubmit: draft => {
-            submitComposerFollowUp(draft);
+        onSubmit: (draft, sent) => {
+            submitComposerFollowUp(draft, sent);
         },
-        onSubmitParallel: draft => {
-            submitComposerFollowUp(draft, 'parallel');
+        onSubmitParallel: (draft, sent) => {
+            submitComposerFollowUp(draft, sent, 'parallel');
         },
-        onSubmitInterrupt: draft => {
-            submitComposerFollowUp(draft, 'interrupt');
+        onSubmitInterrupt: (draft, sent) => {
+            submitComposerFollowUp(draft, sent, 'interrupt');
         },
         getMentionOptions: () => ctx.host.stickyComposerContextUi.resolveComposerMentionOptions(ctx.host.transcriptComposerBackendAgents, false),
+        getMentionAgentIds: () => ctx.host.transcriptComposerBackendAgents.map(agent => agent.id),
         getVariableOptions: () => ctx.host.stickyComposerContextUi.resolveComposerPullRequestOptions(ctx.host.transcriptComposerProject),
+        getPullRequestState: pullRequestNumber =>
+            ctx.host.stickyComposerContextUi.resolveComposerPullRequestState(ctx.host.transcriptComposerProject, pullRequestNumber),
+        onOpenPullRequest: pullRequest => ctx.host.stickyComposerContextUi.openComposerPullRequest(pullRequest),
         subscribeTokenOptionsChanged: listener => ctx.host.stickyComposerContextUi.onDidChangeTokenOptions(listener),
         getSkillOptions: ctx.host.getComposerSkills
             ? () => ctx.host.stickyComposerContextUi.resolveComposerSkillOptions()

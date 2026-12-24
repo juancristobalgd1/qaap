@@ -206,7 +206,7 @@ export const MOBILE_VERTICAL_SCROLL_SELECTORS = [
     '.theia-mobile-transcript-tab-icon-select-menu',
     '.qaap-model-picker-rows',
     '.qaap-chat-context-usage-sheet-body',
-    '.theia-mobile-projects-sticky-composer-mention-popover',
+    '.theia-mobile-projects-sticky-composer-mention-scroll',
     '.theia-mobile-projects-sticky-composer-plugin-picker-body',
     '.theia-mobile-mcp-attach-scroll',
     '.qaap-plugins-body',
