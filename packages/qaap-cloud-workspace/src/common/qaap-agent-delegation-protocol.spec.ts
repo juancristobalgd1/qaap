@@ -83,6 +83,16 @@ describe('qaap-agent-delegation-protocol', () => {
             });
         });
 
+        it('accepts every model name the catalogs show, and nothing a shell would read', () => {
+            const parse = (model: string): boolean => parseQaapDelegateRequest({ prompt: 'x', model }).ok;
+            for (const model of ['gpt-6.2-sol', 'Gemini Neon (Medium)', 'opencode/big-pickle', 'openrouter/~google/gemini-pro-latest', 'opus[1m]']) {
+                expect(parse(model), model).to.equal(true);
+            }
+            for (const model of ['', ' x', '$(id)', 'a;b', 'a`b`', "a'b", 'a"b', 'a|b', 'a&b', 'a>b', 'a\nb', 'a$b', 'a\\b']) {
+                expect(parse(model), model).to.equal(false);
+            }
+        });
+
         it('rejects bodies that try to steer owner, cwd or paths, and malformed fields', () => {
             const rejected: unknown[] = [
                 undefined, [], 'x', {},
