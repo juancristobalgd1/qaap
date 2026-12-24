@@ -397,6 +397,7 @@ export class QaapWorkHubAuxPullRequestView implements Disposable {
             closePullRequestDetail: () => this.onBackToBranch?.(),
             refreshInboxPullRequests: async () => this.requestLoad(true),
             onPullRequestMerged: () => this.requestLoad(true),
+            reloadPullRequest: async () => this.requestLoad(true),
         };
         const ui = new MobileProjectsPullRequestDetailUi(host);
         element.append(ui.getTopbar(), scroll);

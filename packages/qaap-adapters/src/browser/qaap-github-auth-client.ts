@@ -25,6 +25,7 @@ import {
     type QaapAuthSessionGithubCredential,
     type QaapGithubCreateRepositoryRequest,
     type QaapGithubMergePullRequestRequest,
+    type QaapGithubPullRequestWriteRequest,
     type QaapGithubMergePullRequestResponse,
     type QaapGithubOpenRepositoryResponse,
     type QaapGithubOpenRepositoryRequest,
@@ -678,6 +679,22 @@ export async function mergeQaapGithubPullRequest(request: QaapGithubMergePullReq
         throw QaapUserFacingErrors.fromBody(JSON.stringify(body), response.status, undefined, `Failed to merge pull request (${response.status})`);
     }
     return body as QaapGithubMergePullRequestResponse;
+}
+
+/** Publishes a comment, a review or a new description on GitHub. Rejects with GitHub's own reason when it refuses. */
+export async function writeQaapGithubPullRequest(request: QaapGithubPullRequestWriteRequest): Promise<void> {
+    const response = await fetchQaapOrTimeoutError(`${QAAP_GITHUB_API_PATH}/pull-requests/write`, qaapAuthenticatedFetchInit({
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(request),
+    }), QAAP_GITHUB_LIST_TIMEOUT_MS, () => nls.localize(
+        'qaap/githubWrite/timedOut',
+        'GitHub took too long to answer; it may still have been published. Check the pull request before sending it again.'
+    ));
+    if (!response.ok) {
+        const body = await response.json().catch(() => ({})) as { error?: string };
+        throw QaapUserFacingErrors.fromBody(JSON.stringify(body), response.status, undefined, `GitHub did not accept it (${response.status})`);
+    }
 }
 
 /**

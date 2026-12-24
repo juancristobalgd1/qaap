@@ -5,15 +5,17 @@
 
 import {
     mergeQaapGithubPullRequest,
+    writeQaapGithubPullRequest,
 } from '@theia/qaap-adapters/lib/browser/qaap-github-auth-client';
 import type {
     QaapGithubPullRequestCheck,
     QaapGithubPullRequestFile,
     QaapGithubPullRequestSummary,
     QaapGithubPullRequestTimelineEvent,
+    QaapGithubPullRequestWriteRequest,
 } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import { nls } from '@theia/core/lib/common/nls';
-import { formatPullRequestDiffStat, hasPullRequestDiffStat } from '@theia/qaap-shared-core/lib/common/qaap-pull-request-diff-stat';
+import { hasPullRequestDiffStat } from '@theia/qaap-shared-core/lib/common/qaap-pull-request-diff-stat';
 import * as markdownit from '@theia/core/shared/markdown-it';
 
 export interface MobileProjectsPullRequestDetailHost {
@@ -28,7 +30,14 @@ export interface MobileProjectsPullRequestDetailHost {
     refreshInboxPullRequests(projects?: import('@theia/qaap-shared-core/lib/browser/mobile-projects-types').MobileProjectEntry[], force?: boolean): Promise<void>;
     /** Lets the all-pull-requests navigator flip the merged PR's state without a full reload. */
     onPullRequestMerged?(pullRequest: QaapGithubPullRequestSummary): void;
+    /** Asks GitHub for the pull request again, after something was published on it. */
+    reloadPullRequest?(pullRequest: QaapGithubPullRequestSummary): Promise<void>;
+    /** Publishes on GitHub; replaced in tests. */
+    writePullRequest?(request: QaapGithubPullRequestWriteRequest): Promise<void>;
 }
+
+/** GitHub's clock and this one may differ by this much when a published entry is matched with the timeline's. */
+const PUBLISHED_CLOCK_SKEW_MS = 5 * 60_000;
 
 export type MobileProjectsPullRequestDetailTab = 'summary' | 'timeline' | 'code';
 type PullRequestDetailTab = MobileProjectsPullRequestDetailTab;
@@ -48,15 +57,12 @@ export class MobileProjectsPullRequestDetailUi {
     protected descriptionEditing = false;
     protected descriptionExpanded = true;
     protected checksExpanded = true;
-    protected activityExpanded = true;
     protected mergeConfirming = false;
     protected merging = false;
     protected merged = false;
-    protected reviewerRequested = false;
     protected notice = '';
     protected description = '';
     protected commentDraft = '';
-    protected comments: string[] = [];
     protected localTimelineEntries: QaapGithubPullRequestTimelineEvent[] = [];
     protected commentDialogOpen = false;
     protected commentDialogMode: PullRequestCommentDialogMode = 'comment';
@@ -69,6 +75,10 @@ export class MobileProjectsPullRequestDetailUi {
     protected renderedPullRequest: string | undefined;
     /** The description was changed here; a refresh must not put GitHub's text back over it. */
     protected descriptionEdited = false;
+    protected savingDescription = false;
+    /** The comment or review on its way to GitHub. */
+    protected publishing = false;
+    protected publishError = '';
 
     constructor(protected readonly host: MobileProjectsPullRequestDetailHost) { }
 
@@ -149,9 +159,9 @@ export class MobileProjectsPullRequestDetailUi {
             this.expandedFiles.clear();
             this.descriptionEditing = false;
             this.descriptionEdited = false;
-            this.description = pullRequest.description?.trim() || this.defaultDescription(pullRequest);
+            this.description = pullRequest.description?.trim() ?? '';
+            this.publishError = '';
             this.commentDraft = '';
-            this.comments = [];
             this.localTimelineEntries = [];
             this.commentDialogOpen = false;
             this.commentDialogMode = 'comment';
@@ -162,9 +172,12 @@ export class MobileProjectsPullRequestDetailUi {
             this.notice = '';
         }
 
+        if (!this.descriptionEditing && pullRequest.description?.replace(/\r\n/g, '\n').trim() === this.description.trim()) {
+            this.descriptionEdited = false;
+        }
         if (!this.descriptionEditing && !this.descriptionEdited) {
             // The list opens a pull request with what it knows; its own text arrives with the detail.
-            this.description = pullRequest.description?.trim() || this.defaultDescription(pullRequest);
+            this.description = pullRequest.description?.trim() ?? '';
         }
         this.merged = this.merged || pullRequest.state === 'merged';
         this.renderedPullRequest = JSON.stringify(pullRequest);
@@ -529,11 +542,17 @@ export class MobileProjectsPullRequestDetailUi {
         );
         edit.addEventListener('click', event => {
             event.stopPropagation();
-            this.descriptionEditing = !this.descriptionEditing;
             this.descriptionExpanded = true;
-            this.notice = this.descriptionEditing ? '' : nls.localize('qaap/pullRequests/descriptionSaved', 'Description updated.');
+            if (this.descriptionEditing) {
+                void this.saveDescription(pullRequest);
+                return;
+            }
+            this.descriptionEditing = true;
+            this.notice = '';
             this.render();
         });
+        // A list entry does not hold the whole text yet: editing it could lose the rest.
+        edit.disabled = this.savingDescription || pullRequest.partial === true;
         content.append(this.createCollapsibleSection(
             nls.localize('qaap/pullRequests/description', 'Description'),
             this.descriptionExpanded,
@@ -541,7 +560,7 @@ export class MobileProjectsPullRequestDetailUi {
                 this.descriptionExpanded = expanded;
                 this.render();
             },
-            this.createDescriptionContent(),
+            this.createDescriptionContent(pullRequest),
             edit,
         ));
         content.append(this.createCollapsibleSection(
@@ -576,9 +595,7 @@ export class MobileProjectsPullRequestDetailUi {
             }
         }
         if (people.size === 0) {
-            reviewerValue.append(this.createMuted(this.reviewerRequested
-                ? nls.localize('qaap/pullRequests/reviewerRequested', 'Requested')
-                : nls.localize('qaap/pullRequests/none', 'None')));
+            reviewerValue.append(this.createMuted(nls.localize('qaap/pullRequests/none', 'None')));
         }
         for (const person of people.values()) {
             const chip = document.createElement('span');
@@ -648,7 +665,7 @@ export class MobileProjectsPullRequestDetailUi {
         const events: QaapGithubPullRequestTimelineEvent[] = [
             { kind: 'other', actor: pullRequest.author, actorAvatarUrl: pullRequest.authorAvatarUrl, text: undefined },
             ...(pullRequest.timeline ?? []),
-            ...this.localTimelineEntries,
+            ...this.unconfirmedTimelineEntries(pullRequest),
         ];
         for (const event of events) {
             const item = document.createElement('li');
@@ -683,6 +700,15 @@ export class MobileProjectsPullRequestDetailUi {
             list.append(item);
         }
         return list;
+    }
+
+    /** What was just published and GitHub's timeline does not list yet. */
+    protected unconfirmedTimelineEntries(pullRequest: QaapGithubPullRequestSummary): QaapGithubPullRequestTimelineEvent[] {
+        const confirmed = (local: QaapGithubPullRequestTimelineEvent): boolean => (pullRequest.timeline ?? []).some(event =>
+            event.kind === local.kind && event.reviewState === local.reviewState && (event.text ?? '') === (local.text ?? '').slice(0, 2000).trim()
+            && Date.parse(event.createdAt ?? '') >= Date.parse(local.createdAt ?? '') - PUBLISHED_CLOCK_SKEW_MS);
+        this.localTimelineEntries = this.localTimelineEntries.filter(local => !confirmed(local));
+        return this.localTimelineEntries;
     }
 
     protected timelineIcon(event: QaapGithubPullRequestTimelineEvent): string {
@@ -721,60 +747,56 @@ export class MobileProjectsPullRequestDetailUi {
         }
     }
 
-    protected createMetadata(pullRequest: QaapGithubPullRequestSummary): HTMLElement {
-        const metadata = document.createElement('div');
-        metadata.className = 'theia-mobile-work-hub-pull-request-metadata';
-        metadata.append(
-            this.createMetadataRow('codicon-git-branch', nls.localize('qaap/pullRequests/branch', 'Branch'), `${pullRequest.branch}  ›  ${pullRequest.base}`),
-            this.createReviewerRow(),
-            this.createMetadataRow('codicon-comment-discussion', nls.localize('qaap/pullRequests/comments', 'Comments'), nls.localize('qaap/pullRequests/commentCount', '{0} comments', String(this.comments.length))),
-            this.createMetadataRow('codicon-check', nls.localize('qaap/pullRequests/ci', 'Checks'), this.checkLabel(pullRequest)),
-            this.createMetadataRow('codicon-git-pull-request', nls.localize('qaap/pullRequests/status', 'Status'), this.statusLabel(pullRequest)),
-        );
-        return metadata;
+    protected async write(request: QaapGithubPullRequestWriteRequest): Promise<void> {
+        await (this.host.writePullRequest?.(request) ?? writeQaapGithubPullRequest(request));
     }
 
-    protected createMetadataRow(iconClass: string, labelText: string, valueText: string): HTMLElement {
-        const row = document.createElement('div');
-        row.className = 'theia-mobile-work-hub-pull-request-metadata-row';
-        const icon = document.createElement('span');
-        icon.className = `codicon ${iconClass}`;
-        icon.setAttribute('aria-hidden', 'true');
-        const label = document.createElement('span');
-        label.className = 'theia-mobile-work-hub-pull-request-metadata-label';
-        label.textContent = labelText;
-        const value = document.createElement('span');
-        value.className = 'theia-mobile-work-hub-pull-request-metadata-value';
-        value.textContent = valueText;
-        row.append(icon, label, value);
-        return row;
+    protected isShowing(pullRequest: QaapGithubPullRequestSummary): boolean {
+        return `${pullRequest.owner}/${pullRequest.repo}#${pullRequest.number}` === this.renderedPullRequestKey && this.host.pullRequestDetail !== undefined;
     }
 
-    protected createReviewerRow(): HTMLElement {
-        const row = document.createElement('div');
-        row.className = 'theia-mobile-work-hub-pull-request-metadata-row';
-        const icon = document.createElement('span');
-        icon.className = 'codicon codicon-account';
-        icon.setAttribute('aria-hidden', 'true');
-        const label = document.createElement('span');
-        label.className = 'theia-mobile-work-hub-pull-request-metadata-label';
-        label.textContent = nls.localize('qaap/pullRequests/reviewers', 'Reviewers');
-        const request = this.createButton(
-            this.reviewerRequested
-                ? nls.localize('qaap/pullRequests/reviewerRequested', 'Requested')
-                : nls.localize('qaap/pullRequests/requestReviewer', '+ Request'),
-            'theia-mobile-work-hub-pull-request-request-reviewer',
-        );
-        request.addEventListener('click', () => {
-            this.reviewerRequested = true;
-            this.notice = nls.localize('qaap/pullRequests/reviewerNotice', 'Reviewer request added.');
+    protected async saveDescription(pullRequest: QaapGithubPullRequestSummary): Promise<void> {
+        const previousBody = pullRequest.description ?? '';
+        const body = this.description.trim();
+        if (this.savingDescription) {
+            return;
+        }
+        if (body === previousBody.trim()) {
+            this.descriptionEditing = false;
+            this.descriptionEdited = false;
             this.render();
-        });
-        row.append(icon, label, request);
-        return row;
+            return;
+        }
+        this.savingDescription = true;
+        this.notice = nls.localize('qaap/pullRequests/descriptionSaving', 'Saving on GitHub…');
+        this.render();
+        let failure: string | undefined;
+        try {
+            await this.write({ action: 'description', owner: pullRequest.owner, repo: pullRequest.repo, number: pullRequest.number, body, previousBody });
+        } catch (error) {
+            failure = this.describeFailure(error);
+        }
+        this.savingDescription = false;
+        if (!this.isShowing(pullRequest)) {
+            return;
+        }
+        if (failure) {
+            // The editor stays open with the text in it.
+            this.notice = failure;
+            this.render();
+            return;
+        }
+        this.descriptionEditing = false;
+        this.notice = nls.localize('qaap/pullRequests/descriptionSaved', 'Description updated.');
+        this.render();
+        await this.host.reloadPullRequest?.(pullRequest);
     }
 
-    protected createDescriptionContent(): HTMLElement {
+    protected describeFailure(error: unknown): string {
+        return error instanceof Error && error.message ? error.message : nls.localize('qaap/pullRequests/publishFailed', 'GitHub did not accept it. Try again.');
+    }
+
+    protected createDescriptionContent(pullRequest: QaapGithubPullRequestSummary): HTMLElement {
         const body = document.createElement('div');
         body.className = 'theia-mobile-work-hub-pull-request-description';
         // Edit / Save lives in the section header (pencil); this only renders the text or the editor.
@@ -782,13 +804,18 @@ export class MobileProjectsPullRequestDetailUi {
             const textarea = document.createElement('textarea');
             textarea.className = 'theia-mobile-work-hub-pull-request-description-editor';
             textarea.value = this.description;
-            textarea.rows = 5;
+            textarea.disabled = this.savingDescription;
+            textarea.rows = Math.min(20, Math.max(5, this.description.split('\n').length + 1));
             textarea.setAttribute('aria-label', nls.localize('qaap/pullRequests/descriptionEditor', 'Pull request description'));
             textarea.addEventListener('input', () => {
                 this.description = textarea.value;
                 this.descriptionEdited = true;
             });
             body.append(textarea);
+        } else if (!this.description) {
+            body.append(this.createMuted(pullRequest.partial
+                ? nls.localize('qaap/pullRequests/descriptionLoading', 'Loading…')
+                : nls.localize('qaap/pullRequests/noDescription', 'No description.')));
         } else {
             const text = document.createElement('div');
             text.className = 'theia-mobile-work-hub-pull-request-description-text';
@@ -882,80 +909,67 @@ export class MobileProjectsPullRequestDetailUi {
         return progress;
     }
 
-    protected createActivityContent(pullRequest: QaapGithubPullRequestSummary): HTMLElement {
-        const activity = document.createElement('div');
-        activity.className = 'theia-mobile-work-hub-pull-request-activity';
-        const entries = [
-            nls.localize('qaap/pullRequests/activityOpened', '@{0} opened this pull request', pullRequest.author),
-            nls.localize('qaap/pullRequests/activityBranch', 'Changes pushed to {0}', pullRequest.branch),
-        ];
-        for (const comment of this.comments) {
-            entries.push(nls.localize('qaap/pullRequests/activityComment', 'You commented: {0}', comment));
-        }
-        for (const entry of entries) {
-            const item = document.createElement('div');
-            item.className = 'theia-mobile-work-hub-pull-request-activity-item';
-            item.textContent = entry;
-            activity.append(item);
-        }
-
-        return activity;
-    }
-
     protected disposePopoverListeners(): void {
         this.popoverListenersCleanup?.();
         this.popoverListenersCleanup = undefined;
     }
 
     protected canSubmitCommentDialog(): boolean {
+        if (this.publishing) {
+            return false;
+        }
         if (this.commentDialogMode === 'review' && this.reviewVerdict === 'approve') {
             return true;
         }
         return this.commentDraft.trim().length > 0;
     }
 
-    protected submitCommentDialog(): void {
-        if (!this.canSubmitCommentDialog()) {
+    /** Publishes the comment or review on GitHub; a refusal keeps the dialog open with the text and says why. */
+    protected async submitCommentDialog(): Promise<void> {
+        const pullRequest = this.host.pullRequestDetail;
+        if (!pullRequest || !this.canSubmitCommentDialog()) {
             return;
         }
-        const value = this.commentDraft.trim();
-        const you = nls.localize('qaap/pullRequests/you', 'You');
-        const createdAt = new Date().toISOString();
-        if (this.commentDialogMode === 'review') {
-            const reviewState: QaapGithubPullRequestTimelineEvent['reviewState'] = this.reviewVerdict === 'approve'
-                ? 'approved'
-                : this.reviewVerdict === 'request_changes'
-                    ? 'changes_requested'
-                    : 'commented';
-            this.localTimelineEntries.push({
-                kind: 'reviewed',
-                actor: you,
-                reviewState,
-                text: value || undefined,
-                createdAt,
-            });
-            if (value) {
-                this.comments.push(value);
-            }
-            this.notice = this.reviewVerdict === 'approve'
-                ? nls.localize('qaap/pullRequests/reviewApprovedAdded', 'Approval added to the timeline.')
-                : this.reviewVerdict === 'request_changes'
-                    ? nls.localize('qaap/pullRequests/reviewChangesAdded', 'Change request added to the timeline.')
-                    : nls.localize('qaap/pullRequests/reviewCommentAdded', 'Review comment added to the timeline.');
-            this.reviewVerdict = 'comment';
-        } else {
-            this.comments.push(value);
-            this.localTimelineEntries.push({
-                kind: 'commented',
-                actor: you,
-                text: value,
-                createdAt,
-            });
-            this.notice = nls.localize('qaap/pullRequests/commentAdded', 'Comment added to the activity.');
+        const body = this.commentDraft.trim();
+        const review = this.commentDialogMode === 'review';
+        const verdict = this.reviewVerdict;
+        const target = { owner: pullRequest.owner, repo: pullRequest.repo, number: pullRequest.number, body };
+        this.publishing = true;
+        this.publishError = '';
+        this.render();
+        let failure: string | undefined;
+        try {
+            await this.write(review ? { ...target, action: 'review', verdict } : { ...target, action: 'comment' });
+        } catch (error) {
+            failure = this.describeFailure(error);
         }
+        this.publishing = false;
+        if (!this.isShowing(pullRequest)) {
+            return;
+        }
+        if (failure) {
+            this.publishError = failure;
+            this.commentDialogOpen = true;
+            this.pendingCommentFocus = true;
+            this.render();
+            return;
+        }
+        this.localTimelineEntries.push({
+            kind: review ? 'reviewed' : 'commented',
+            actor: nls.localize('qaap/pullRequests/you', 'You'),
+            ...(review ? { reviewState: verdict === 'approve' ? 'approved' as const : verdict === 'request_changes' ? 'changes_requested' as const : 'commented' as const } : {}),
+            text: body || undefined,
+            createdAt: new Date().toISOString(),
+        });
+        this.notice = !review ? nls.localize('qaap/pullRequests/commentPublished', 'Comment published on GitHub.')
+            : verdict === 'approve' ? nls.localize('qaap/pullRequests/reviewApproved', 'Pull request approved on GitHub.')
+                : verdict === 'request_changes' ? nls.localize('qaap/pullRequests/reviewChangesRequested', 'Changes requested on GitHub.')
+                    : nls.localize('qaap/pullRequests/reviewPublished', 'Review published on GitHub.');
+        this.reviewVerdict = 'comment';
         this.commentDraft = '';
         this.commentDialogOpen = false;
         this.render();
+        await this.host.reloadPullRequest?.(pullRequest);
     }
 
     /** Floating bottom-right comment trigger button with an anchored Comment / Review popover dialog. */
@@ -1077,13 +1091,14 @@ export class MobileProjectsPullRequestDetailUi {
             : nls.localize('qaap/pullRequests/commentPlaceholder', 'Leave a comment');
         textarea.value = this.commentDraft;
         textarea.rows = 3;
+        textarea.disabled = this.publishing;
         textarea.setAttribute('aria-label', textarea.placeholder);
 
         const submit = document.createElement('button');
         submit.type = 'button';
         submit.className = 'qaap-pr-popover-submit';
         const submitIcon = document.createElement('span');
-        submitIcon.className = `codicon ${this.commentDialogMode === 'review' ? 'codicon-check' : 'codicon-send'}`;
+        submitIcon.className = `codicon ${this.publishing ? 'codicon-loading codicon-modifier-spin' : this.commentDialogMode === 'review' ? 'codicon-check' : 'codicon-send'}`;
         submitIcon.setAttribute('aria-hidden', 'true');
         const submitLabel = document.createElement('span');
         submitLabel.textContent = this.commentDialogMode === 'review'
@@ -1094,7 +1109,7 @@ export class MobileProjectsPullRequestDetailUi {
             submit.disabled = !this.canSubmitCommentDialog();
         };
         syncSubmitDisabled();
-        submit.addEventListener('click', () => this.submitCommentDialog());
+        submit.addEventListener('click', () => void this.submitCommentDialog());
 
         textarea.addEventListener('input', () => {
             this.commentDraft = textarea.value;
@@ -1103,7 +1118,7 @@ export class MobileProjectsPullRequestDetailUi {
         textarea.addEventListener('keydown', event => {
             if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
                 event.preventDefault();
-                this.submitCommentDialog();
+                void this.submitCommentDialog();
             }
         });
 
@@ -1146,6 +1161,14 @@ export class MobileProjectsPullRequestDetailUi {
                 verdicts.append(option);
             }
             dialog.append(verdicts);
+        }
+
+        if (this.publishError) {
+            const error = document.createElement('p');
+            error.className = 'qaap-pr-popover-error';
+            error.setAttribute('role', 'alert');
+            error.textContent = this.publishError;
+            dialog.append(error);
         }
 
         const actions = document.createElement('div');
@@ -1230,21 +1253,6 @@ export class MobileProjectsPullRequestDetailUi {
         empty.className = 'theia-mobile-work-hub-pull-request-empty-code';
         empty.textContent = nls.localize('qaap/pullRequests/noCodePreview', 'No code preview is available.');
         return empty;
-    }
-
-    protected createBranchSummary(pullRequest: QaapGithubPullRequestSummary): HTMLElement {
-        const branch = document.createElement('div');
-        branch.className = 'theia-mobile-work-hub-pull-request-branch-summary';
-        const icon = document.createElement('span');
-        icon.className = 'codicon codicon-git-branch';
-        icon.setAttribute('aria-hidden', 'true');
-        const text = document.createElement('span');
-        text.textContent = `${pullRequest.branch}  ›  ${pullRequest.base}`;
-        const stats = document.createElement('span');
-        stats.className = 'theia-mobile-work-hub-pull-request-branch-stats';
-        stats.textContent = formatPullRequestDiffStat(pullRequest) ?? '';
-        branch.append(icon, text, stats);
-        return branch;
     }
 
     protected createCollapsibleSection(
@@ -1360,15 +1368,6 @@ export class MobileProjectsPullRequestDetailUi {
             && pullRequest.partial !== true;
     }
 
-    protected defaultDescription(pullRequest: QaapGithubPullRequestSummary): string {
-        return nls.localize(
-            'qaap/pullRequests/defaultDescription',
-            'Changes proposed in {0} for {1}. Review the files and checks below before merging.',
-            pullRequest.branch,
-            pullRequest.title,
-        );
-    }
-
     protected stateModifier(pullRequest: QaapGithubPullRequestSummary): 'merged' | 'closed' | 'draft' | 'open' {
         return this.merged || pullRequest.state === 'merged' ? 'merged' : pullRequest.state === 'closed' ? 'closed' : pullRequest.draft ? 'draft' : 'open';
     }
@@ -1389,19 +1388,6 @@ export class MobileProjectsPullRequestDetailUi {
             case 'draft': return nls.localize('qaap/pullRequests/badgeDraft', 'Draft');
             default: return nls.localize('qaap/pullRequests/badgeOpen', 'Open');
         }
-    }
-
-    protected statusLabel(pullRequest: QaapGithubPullRequestSummary): string {
-        if (this.merged || pullRequest.state === 'merged') {
-            return nls.localize('qaap/pullRequests/statusMerged', 'Merged');
-        }
-        if (pullRequest.state === 'closed') {
-            return nls.localize('qaap/pullRequests/statusClosed', 'Closed');
-        }
-        if (pullRequest.draft) {
-            return nls.localize('qaap/pullRequests/statusDraft', 'Draft');
-        }
-        return nls.localize('qaap/pullRequests/statusReady', 'Ready for review');
     }
 
     protected checkLabel(pullRequest: QaapGithubPullRequestSummary): string {

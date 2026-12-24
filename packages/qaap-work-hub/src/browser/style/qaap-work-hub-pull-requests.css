@@ -2052,6 +2052,14 @@ a.qaap-pr-check:hover .qaap-pr-check-name {
   color: var(--theia-errorForeground, #f85149);
 }
 
+.qaap-pr-popover-error {
+  margin: 0;
+  color: var(--theia-errorForeground);
+  font-size: 12.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
 .qaap-pr-popover-actions {
   display: flex;
   align-items: center;

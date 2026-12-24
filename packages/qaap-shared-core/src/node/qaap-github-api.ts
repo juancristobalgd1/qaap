@@ -13,6 +13,7 @@ import {
     type QaapGithubPullRequestLabel,
     type QaapGithubPullRequestPerson,
     type QaapGithubPullRequestReview,
+    type QaapGithubPullRequestReviewVerdict,
     type QaapGithubPullRequestTimelineEvent,
     type QaapGithubPullRequestLine,
     type QaapGithubPullRequestSummary,
@@ -1245,7 +1246,10 @@ async function githubJsonRequest<T>(accessToken: string, method: string, url: st
         data = undefined;
     }
     if (!response.ok) {
-        const message = (data as { message?: string } | undefined)?.message;
+        const failure = data as { message?: string; errors?: unknown } | undefined;
+        // "Unprocessable Entity" says nothing; the reason ("Can not approve your own pull request") comes as plain text in `errors`.
+        const reasons = Array.isArray(failure?.errors) ? failure.errors.filter((entry): entry is string => typeof entry === 'string') : [];
+        const message = reasons.join(' ') || failure?.message;
         throw new GithubApiError(message || `GitHub ${what} failed (${response.status})`, response.status, isGithubRateLimitResponse(response));
     }
     return data as T;
@@ -1287,6 +1291,21 @@ export async function updateGithubPullRequest(
         ...(input.body !== undefined ? { body: input.body } : {}),
     }, 'update pull request');
     return githubPullRequestRecord(data);
+}
+
+const GITHUB_REVIEW_EVENTS: Record<QaapGithubPullRequestReviewVerdict, string> = {
+    approve: 'APPROVE', comment: 'COMMENT', request_changes: 'REQUEST_CHANGES',
+};
+
+/** `POST /repos/{owner}/{repo}/pulls/{number}/reviews`: a finished review on the current head. */
+export async function createGithubPullRequestReview(
+    accessToken: string,
+    input: { owner: string; repo: string; number: number; verdict: QaapGithubPullRequestReviewVerdict; body: string },
+): Promise<void> {
+    await githubJsonRequest(accessToken, 'POST', `${githubRepoPath(input.owner, input.repo)}/pulls/${input.number}/reviews`, {
+        event: GITHUB_REVIEW_EVENTS[input.verdict],
+        ...(input.body ? { body: input.body } : {}),
+    }, 'review pull request');
 }
 
 /** `POST /repos/{owner}/{repo}/issues/{number}/labels` (pull requests are issues). */

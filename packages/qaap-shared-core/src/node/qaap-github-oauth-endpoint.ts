@@ -24,6 +24,8 @@ import {
     QAAP_GITHUB_OAUTH_START_PATH,
     type QaapGithubCreateRepositoryRequest,
     type QaapGithubMergePullRequestRequest,
+    type QaapGithubPullRequestWriteRequest,
+    QAAP_GITHUB_BODY_MAX_LENGTH,
     type QaapGithubOpenRepositoryRequest,
     type QaapGithubOpenRepositoryResponse,
     type QaapGithubRepositorySummary,
@@ -64,7 +66,11 @@ import {
     fetchGithubRepositories,
     fetchGithubRepository,
     fetchGithubUser,
+    createGithubIssueComment,
+    createGithubPullRequestReview,
+    fetchGithubPullRequestRecord,
     mergeGithubPullRequest,
+    updateGithubPullRequest,
     searchGithubIssues,
 } from './qaap-github-api';
 import { seedEmptyRepository } from './qaap-github-seed-empty-repository';
@@ -309,6 +315,7 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         app.get(`${QAAP_GITHUB_API_PATH}/pull-requests/by-branch`, QaapAsyncRoute.wrap('qaap-github-oauth', (req, res) => this.handleGithubPullRequestByBranch(req, res)));
         app.get(`${QAAP_GITHUB_API_PATH}/pull-requests/repository`, QaapAsyncRoute.wrap('qaap-github-oauth', (req, res) => this.handleGithubRepositoryPullRequests(req, res)));
         app.post(`${QAAP_GITHUB_API_PATH}/pull-requests/merge`, QaapAsyncRoute.wrap('qaap-github-oauth', (req, res) => this.handleMergeGithubPullRequest(req, res)));
+        app.post(`${QAAP_GITHUB_API_PATH}/pull-requests/write`, QaapAsyncRoute.wrap('qaap-github-oauth', (req, res) => this.handleWriteGithubPullRequest(req, res)));
         app.get(`${QAAP_GITHUB_API_PATH}/issues`, QaapAsyncRoute.wrap('qaap-github-oauth', (req, res) => this.handleSearchGithubIssues(req, res)));
         app.get(`${QAAP_GITHUB_API_PATH}/issues/detail`, QaapAsyncRoute.wrap('qaap-github-oauth', (req, res) => this.handleGithubIssueDetail(req, res)));
         app.get(`${QAAP_GITHUB_API_PATH}/project-sessions`, (req, res) => this.handleProjectSessions(req, res));
@@ -1535,6 +1542,87 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             const message = err instanceof Error ? err.message : 'Failed to merge pull request';
             res.status(502).json({ error: message });
         }
+    }
+
+    /**
+     * Publishes a comment, a review or a new description, as the signed-in user. Unlike merging, it is not limited to the
+     * user's projects: the pull requests they were asked to review are usually in someone else's. GitHub decides who may.
+     */
+    protected async handleWriteGithubPullRequest(req: Request, res: Response): Promise<void> {
+        const auth = await this.authenticateGithub(req);
+        if (auth.kind === 'unauthorized') {
+            res.status(401).json({ error: 'Not signed in' });
+            return;
+        }
+        if (auth.kind === 'skip') {
+            res.status(503).json({ error: 'GitHub sign-in required' });
+            return;
+        }
+        const request = this.parsePullRequestWrite(req.body);
+        if (typeof request === 'string') {
+            res.status(400).json({ error: request });
+            return;
+        }
+        const { owner, repo, number, body } = request;
+        const token = auth.session.accessToken;
+        try {
+            if (request.action === 'comment') {
+                await createGithubIssueComment(token, owner, repo, number, body);
+            } else if (request.action === 'review') {
+                await createGithubPullRequestReview(token, { owner, repo, number, verdict: request.verdict, body });
+            } else {
+                const normalize = (text: string): string => text.replace(/\r\n/g, '\n').trim();
+                const current = await fetchGithubPullRequestRecord(token, owner, repo, number);
+                if (normalize(current.body) !== normalize(request.previousBody)) {
+                    res.status(409).json({ error: 'The description changed on GitHub meanwhile, so yours was not saved. Copy your text, reopen the pull request and edit it again.' });
+                    return;
+                }
+                await updateGithubPullRequest(token, { owner, repo, number, body });
+            }
+            this.pullRequestSearch.invalidateUser(auth.session.user.login);
+            res.json({ published: true });
+        } catch (err) {
+            const status = (err as { status?: number }).status;
+            if (status === 401) {
+                this.reportDesktopCredentialRejected(auth);
+                res.status(401).json({ error: 'GitHub session expired', signedIn: false });
+                return;
+            }
+            const refused = status === 403 || status === 404 || status === 422;
+            res.status(refused ? status : 502).json({ error: err instanceof Error ? err.message : 'GitHub did not accept it' });
+        }
+    }
+
+    /** The checked request, or the reason it is refused. */
+    protected parsePullRequestWrite(input: unknown): QaapGithubPullRequestWriteRequest | string {
+        const raw = (input ?? {}) as { [key: string]: unknown };
+        let owner: string | undefined;
+        let repo: string | undefined;
+        try {
+            owner = this.cleanGithubPathSegment(typeof raw.owner === 'string' ? raw.owner : undefined);
+            repo = this.cleanGithubPathSegment(typeof raw.repo === 'string' ? raw.repo : undefined);
+        } catch {
+            return 'Invalid pull request';
+        }
+        const number = Number(raw.number);
+        if (!owner || !repo || !Number.isInteger(number) || number <= 0) {
+            return 'Invalid pull request';
+        }
+        const body = typeof raw.body === 'string' ? raw.body.trim() : '';
+        if (body.length > QAAP_GITHUB_BODY_MAX_LENGTH) {
+            return 'The text is longer than GitHub allows';
+        }
+        const target = { owner, repo, number, body };
+        if (raw.action === 'description' && typeof raw.previousBody === 'string') {
+            return { ...target, action: 'description', previousBody: raw.previousBody };
+        }
+        if (raw.action === 'review' && (raw.verdict === 'approve' || raw.verdict === 'comment' || raw.verdict === 'request_changes')) {
+            return body || raw.verdict === 'approve' ? { ...target, action: 'review', verdict: raw.verdict } : 'Write something first';
+        }
+        if (raw.action === 'comment') {
+            return body ? { ...target, action: 'comment' } : 'Write something first';
+        }
+        return 'Invalid request';
     }
 
     protected async handleOpenGithubRepository(req: Request, res: Response): Promise<void> {

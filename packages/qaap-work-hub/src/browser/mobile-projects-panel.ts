@@ -1676,6 +1676,11 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
         }
     }
 
+    /** Called by the detail view after it published a comment, a review or a description. */
+    protected reloadPullRequest(pullRequest: QaapGithubPullRequestSummary): Promise<void> {
+        return this.pullRequestsSidebarUi.refreshPullRequest(pullRequest);
+    }
+
     /** Called by the detail view after a successful merge so the all-PRs navigator reflects it. */
     protected onPullRequestMerged(pullRequest: QaapGithubPullRequestSummary): void {
         this.pullRequestsSidebarUi.markPullRequestMerged(pullRequest);

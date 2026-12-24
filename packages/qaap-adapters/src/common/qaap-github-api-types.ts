@@ -371,6 +371,24 @@ export interface QaapGithubMergePullRequestResponse {
     sha?: string;
 }
 
+export type QaapGithubPullRequestReviewVerdict = 'approve' | 'comment' | 'request_changes';
+
+/** Something the user writes on a pull request from Qaaq; it is published on GitHub as them. */
+export type QaapGithubPullRequestWriteRequest = {
+    readonly owner: string;
+    readonly repo: string;
+    readonly number: number;
+    readonly body: string;
+} & (
+    | { readonly action: 'comment' }
+    | { readonly action: 'review'; readonly verdict: QaapGithubPullRequestReviewVerdict }
+    /** `previousBody`: the text the edit started from; a description changed on GitHub meanwhile is not overwritten. */
+    | { readonly action: 'description'; readonly previousBody: string }
+);
+
+/** GitHub's limit for a comment, a review and a description. */
+export const QAAP_GITHUB_BODY_MAX_LENGTH = 65_536;
+
 /** State filter for the Work Hub Issues navigator. */
 export type QaapGithubIssueStateFilter = 'open' | 'closed' | 'all';
 
