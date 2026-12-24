@@ -100,7 +100,7 @@ export interface MobileProjectsPanelLifecycleHost {
     chatServiceSummariesUi: import('./mobile-projects-chat-service-summaries-ui').MobileProjectsChatServiceSummariesUi;
     disposeTranscriptTerminalSlides(): void;
     detachDiffReviewWidget(): void;
-    ensureOverlayUi(): { team: { renderTeamSection(host: HTMLElement, conv: QaapAgentConversationDTO): void } };
+    ensureOverlayUi(): { chatWork: { render(host: HTMLElement, conv: QaapAgentConversationDTO): void } };
     hubQueryUi: import('@theia/qaap-shared-core/lib/browser/mobile-projects-hub-query-ui').MobileProjectsHubQueryUi;
     refreshDiffHubView(): Promise<void>;
     refreshTasksHubApprovals(forceRender?: boolean): void;
@@ -344,7 +344,7 @@ export class MobileProjectsPanelLifecycleUi {
         if (this.host.activeTasks) {
             this.host.activeTasksDispose = this.host.activeTasks.onDidChange(() => {
                 if (this.host.visible && this.host.transcriptSheet && this.host.transcriptChatHost && this.host.transcriptLastConv) {
-                    this.host.ensureOverlayUi().team.renderTeamSection(this.host.transcriptChatHost, this.host.transcriptLastConv);
+                    this.host.ensureOverlayUi().chatWork.render(this.host.transcriptChatHost, this.host.transcriptLastConv);
                 }
                 if (this.host.visible && this.host.hubQueryUi.isTasksHubView()) {
                     if (this.host.shouldSkipFullRenderListOnConversationTick()) {

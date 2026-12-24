@@ -112,7 +112,14 @@ const SECRET_CARD_POLL_MAX_MS = 1500;
  * `request_secret` card (which autonomous / full-access runs show too).
  */
 function transcriptNeedsApprovalPoll(ctx: MobileProjectsTranscriptLiveUiContext, conv: QaapAgentConversationDTO): boolean {
-    return conversationUsesInteractiveApprovals(conv) || conversationAwaitsSecretCard(conv) || transcriptSecretCardWaiting(ctx, conv);
+    return conversationUsesInteractiveApprovals(conv) || conversationAwaitsSecretCard(conv) || transcriptSecretCardWaiting(ctx, conv)
+        || transcriptThreadsMayAsk(ctx, conv);
+}
+
+/** Whether a thread this chat opened may ask the user something: one works, or its card is on screen and has to go when it is answered elsewhere. */
+export function transcriptThreadsMayAsk(ctx: Pick<MobileProjectsTranscriptLiveUiContext, 'host'>, conv: QaapAgentConversationDTO): boolean {
+    return ctx.host.cachedAgentApprovals.some(approval => approval.fromThread && approval.parentConversationId === conv.id)
+        || !!ctx.host.conversations?.listAllSummaries?.().some(summary => summary.openedFromId === conv.id && summary.status === 'streaming');
 }
 
 /**
@@ -214,9 +221,10 @@ export async function refreshTranscriptApprovalsExtracted(ctx: MobileProjectsTra
         } finally {
             const hostState = approvalPollStateByHost.get(ctx.host) ?? INITIAL_APPROVAL_POLL_STATE;
             approvalPollStateByHost.set(ctx.host, recordApprovalPollOutcome(hostState, outcome));
-            // A parked helper keeps the poll going even when this (parent) conversation is idle.
+            // A parked helper, or a thread that works, keeps the poll going even when this (parent) conversation is idle.
             if (ctx.host.transcriptLastConv
-                && (ctx.host.transcriptLastConv.status === 'streaming' || ctx.host.transcriptLastConv.secretRequestPending === true)
+                && (ctx.host.transcriptLastConv.status === 'streaming' || ctx.host.transcriptLastConv.secretRequestPending === true
+                    || transcriptThreadsMayAsk(ctx, ctx.host.transcriptLastConv))
                 && transcriptNeedsApprovalPoll(ctx, ctx.host.transcriptLastConv)) {
                 ctx.scheduleTranscriptApprovalRefresh();
             }
@@ -259,6 +267,7 @@ export function ensureTranscriptLiveControllerExtracted(ctx: MobileProjectsTrans
                     }
                 },
                 onApprovalRefresh: () => ctx.scheduleTranscriptApprovalRefresh(),
+                onConversationsChange: () => ctx.scheduleTranscriptApprovalRefresh(),
                 onStatusSettled: () => ctx.syncTranscriptConversationSettledChrome(),
                 conversationsOnDidChange: ctx.host.conversations?.onDidChange ?? TheiaEvent.None,
             });
@@ -298,7 +307,7 @@ export function restoreOptimisticallyDismissedTranscriptApprovalExtracted(
     }
     ctx.lastInlineApprovalSyncKey = undefined;
     const latestConv = ctx.host.transcriptLastConv;
-    if (latestConv && latestConv.id === approval.conversationId) {
+    if (latestConv && (latestConv.id === approval.conversationId || latestConv.id === approval.parentConversationId)) {
         ctx.syncTranscriptPendingApproval(latestConv);
     }
 }
@@ -362,6 +371,7 @@ export function syncTranscriptPendingApprovalExtracted(ctx: MobileProjectsTransc
                 onApproveConversation: () => submitDecision('approve-conversation'),
                 onReject: () => submitDecision('reject'),
                 onSecretSettled: onSettled,
+                openConversationId: conv.id,
                 listedApprovalIds: new Set(ctx.host.cachedAgentApprovals.map(item => item.id)),
                 onAnswer: async answers => {
                     if (!pending) {

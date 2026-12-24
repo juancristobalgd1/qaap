@@ -23,6 +23,8 @@ export interface TranscriptApprovalCardHandlers {
     readonly onReject: (event: Event) => void;
     /** Adds the "Allow for this conversation" button (cards the backend can remember an approval for). */
     readonly onApproveConversation?: (event: Event) => void;
+    /** That conversation is a thread, and the card may be on screen in its chat: the button says which one it means. */
+    readonly conversationIsThread?: boolean;
 }
 
 /**
@@ -115,7 +117,9 @@ export function buildTranscriptApprovalCard(
         const allowConversation = document.createElement('button');
         allowConversation.type = 'button';
         allowConversation.className = TRANSCRIPT_APPROVAL_CARD_ALLOW_CONVERSATION_CLASS;
-        allowConversation.textContent = nls.localize('qaap/mobileProjects/transcriptApprovalAllowConversation', 'Allow for this conversation');
+        allowConversation.textContent = handlers.conversationIsThread
+            ? nls.localize('qaap/threads/allowForThread', 'Allow for this thread')
+            : nls.localize('qaap/mobileProjects/transcriptApprovalAllowConversation', 'Allow for this conversation');
         allowConversation.addEventListener('click', handlers.onApproveConversation);
         actions.append(allowConversation);
     }

@@ -19,7 +19,7 @@ const WORK_HUB_TRANSCRIPT_BRIDGE_METHODS = [
     'closeAgentsHubSession',
     'teardownAgentsHubShell',
     'refreshHubBottomBar',
-    'renderTeamSectionInTranscript',
+    'renderChatWorkInTranscript',
     'renderInlineApproval',
     'createAgentsHubRecentsBlock',
     'createAgentsHubQuickActionsBlock',

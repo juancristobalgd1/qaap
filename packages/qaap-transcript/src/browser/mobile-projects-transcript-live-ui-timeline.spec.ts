@@ -5,7 +5,7 @@
 
 import { expect } from 'chai';
 import type { QaapAgentApprovalRequestDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-approval-client';
-import { clearStaleSecretPendingFlag } from './mobile-projects-transcript-live-ui-timeline';
+import { clearStaleSecretPendingFlag, transcriptThreadsMayAsk } from './mobile-projects-transcript-live-ui-timeline';
 
 describe('clearStaleSecretPendingFlag (approval poll)', () => {
     const NOW = Date.now();
@@ -52,5 +52,18 @@ describe('clearStaleSecretPendingFlag (approval poll)', () => {
         const ctx = contextWith(conv);
         clearStaleSecretPendingFlag(ctx as never, []);
         expect(ctx.host.transcriptLastConv).to.equal(conv);
+    });
+});
+
+describe('transcriptThreadsMayAsk (approval poll)', () => {
+
+    it('keeps asking for cards while a thread of the open chat works, or its card is still on screen', () => {
+        const chat = { id: 'chat' } as never;
+        const ctx = (summaries: object[], cachedAgentApprovals: object[] = []): never =>
+            ({ host: { cachedAgentApprovals, conversations: { listAllSummaries: () => summaries } } }) as never;
+        expect(transcriptThreadsMayAsk(ctx([{ openedFromId: 'chat', status: 'streaming' }]), chat)).to.equal(true);
+        expect(transcriptThreadsMayAsk(ctx([{ openedFromId: 'chat', status: 'idle' }, { openedFromId: 'x', status: 'streaming' }]), chat)).to.equal(false);
+        expect(transcriptThreadsMayAsk(ctx([], [{ fromThread: true, parentConversationId: 'chat' }]), chat)).to.equal(true);
+        expect(transcriptThreadsMayAsk({ host: { cachedAgentApprovals: [] } } as never, chat)).to.equal(false);
     });
 });

@@ -47,6 +47,8 @@ export interface QaapAgentApprovalRequestDTO {
      * `conversationId` stays the helper's (submit and cancel resolve against its task); the parent shows the card too.
      */
     readonly parentConversationId?: string;
+    /** The conversation is a thread that `parentConversationId` opened: any kind of card is shown there too, naming the thread. */
+    readonly fromThread?: boolean;
     readonly taskId?: string;
     readonly cwd: string;
     readonly agentId: string;

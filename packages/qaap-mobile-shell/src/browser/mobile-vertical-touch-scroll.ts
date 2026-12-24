@@ -180,6 +180,7 @@ export function installMobileVerticalTouchScroll(element: HTMLElement): Disposab
 export const MOBILE_VERTICAL_SCROLL_SELECTORS = [
     '.theia-Tree',
     '.theia-TreeContainer',
+    '.qaap-chat-work-rows',
     '.treeContainer',
     '.body.ps',
     '.ps[tabindex]',

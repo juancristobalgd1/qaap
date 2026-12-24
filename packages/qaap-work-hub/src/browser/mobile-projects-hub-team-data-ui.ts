@@ -49,6 +49,7 @@ export class MobileProjectsHubTeamDataUi {
             status: QaapAgentConversationSummaryDTO['status'];
             paused?: boolean;
             forkedFromId?: string;
+            openedFromId?: string;
             activityLabel?: string;
             turnProgressCurrent?: number;
             turnProgressTotal?: number;
@@ -72,6 +73,7 @@ export class MobileProjectsHubTeamDataUi {
                     status: summary.status,
                     paused: summary.paused,
                     forkedFromId: summary.forkedFromId,
+                    openedFromId: summary.openedFromId,
                     activityLabel: summary.activityLabel,
                     turnProgressCurrent: summary.turnProgressCurrent,
                     turnProgressTotal: summary.turnProgressTotal,
@@ -102,7 +104,7 @@ export class MobileProjectsHubTeamDataUi {
         const seenConversationIds = new Set<string>();
         for (const approval of this.host.cachedAgentApprovals) {
             // A delegated helper's secret card is the parent's business: it lands on the parent's row when the parent is listed.
-            const parentMember = approval.kind === 'secret' && approval.parentConversationId
+            const parentMember = approval.kind === 'secret' && approval.parentConversationId && !approval.fromThread
                 ? memberByConversationId.get(approval.parentConversationId)
                 : undefined;
             const member = parentMember

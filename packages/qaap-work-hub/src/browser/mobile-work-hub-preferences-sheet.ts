@@ -1430,12 +1430,12 @@ export class MobileWorkHubPreferencesSheet {
                 void this.preferenceService?.set(QAAP_CONTINUE_AFTER_LIMIT_PREF, checked, PreferenceScope.User);
             }),
         ));
-        const helpersTitle = nls.localize('qaap/workHubSettings/general/agentHelpers', 'Agent helpers');
+        const helpersTitle = nls.localize('qaap/workHubSettings/general/agentHelpers', 'Threads and subagents');
         behaviorCard.append(this.createSettingsRow(
             helpersTitle,
             nls.localize(
                 'qaap/workHubSettings/general/agentHelpersDescription',
-                'Let an agent split a large task among helpers that work at the same time. Each helper uses the quota of its own agent.',
+                'Let an agent open threads for long work, and split a large task among subagents that work at the same time. Each one uses the quota of its own agent.',
             ),
             this.createToggle(isQaapAgentHelpersPreferenceOn(this.preferenceService?.get(QAAP_AGENT_HELPERS_PREF)), helpersTitle, checked => {
                 // User scope: the backend reads the person's own settings, never a project's.

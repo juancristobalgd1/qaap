@@ -252,23 +252,23 @@ export interface TranscriptDelegationToolLabel {
 export function resolveTranscriptDelegationToolLabel(kind: TranscriptDelegationToolKind | undefined, waitCount = 0): TranscriptDelegationToolLabel | undefined {
     switch (kind) {
         case 'delegate':
-            return { key: 'theia/qaap/delegation/toolDelegate', defaultText: 'Started a helper', args: [] };
+            return { key: 'theia/qaap/delegation/toolDelegate', defaultText: 'Started a subagent', args: [] };
         case 'send':
-            return { key: 'theia/qaap/delegation/toolSend', defaultText: 'Continued a helper', args: [] };
+            return { key: 'theia/qaap/delegation/toolSend', defaultText: 'Continued a subagent', args: [] };
         case 'wait':
             if (waitCount === 1) {
-                return { key: 'theia/qaap/delegation/toolWaitOne', defaultText: 'Waiting for 1 helper', args: [] };
+                return { key: 'theia/qaap/delegation/toolWaitOne', defaultText: 'Waiting for 1 subagent', args: [] };
             }
             if (waitCount > 1) {
-                return { key: 'theia/qaap/delegation/toolWaitCount', defaultText: 'Waiting for {0} helpers', args: [String(waitCount)] };
+                return { key: 'theia/qaap/delegation/toolWaitCount', defaultText: 'Waiting for {0} subagents', args: [String(waitCount)] };
             }
-            return { key: 'theia/qaap/delegation/toolWaitAll', defaultText: 'Waiting for helpers', args: [] };
+            return { key: 'theia/qaap/delegation/toolWaitAll', defaultText: 'Waiting for subagents', args: [] };
         case 'status':
-            return { key: 'theia/qaap/delegation/toolStatus', defaultText: 'Checking helpers', args: [] };
+            return { key: 'theia/qaap/delegation/toolStatus', defaultText: 'Checking subagents', args: [] };
         case 'cancel':
-            return { key: 'theia/qaap/delegation/toolCancel', defaultText: 'Cancelled a helper', args: [] };
+            return { key: 'theia/qaap/delegation/toolCancel', defaultText: 'Cancelled a subagent', args: [] };
         case 'childApply':
-            return { key: 'theia/qaap/delegation/toolApply', defaultText: 'Applied helper changes', args: [] };
+            return { key: 'theia/qaap/delegation/toolApply', defaultText: 'Applied subagent changes', args: [] };
         default:
             return undefined;
     }

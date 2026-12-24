@@ -33,7 +33,7 @@ export interface WorkHubTranscriptBridge {
     closeAgentsHubSession(): void;
     teardownAgentsHubShell(): void;
     refreshHubBottomBar(): void;
-    renderTeamSectionInTranscript(host: HTMLElement, conv: QaapAgentConversationDTO): void;
+    renderChatWorkInTranscript(host: HTMLElement, conv: QaapAgentConversationDTO): void;
     renderInlineApproval(host: HTMLElement, conv: QaapAgentConversationDTO): void;
     createAgentsHubRecentsBlock(project: MobileProjectEntry): HTMLElement;
     createAgentsHubQuickActionsBlock(): HTMLElement;

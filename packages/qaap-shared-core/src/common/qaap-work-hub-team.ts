@@ -57,6 +57,8 @@ export interface WorkHubTeamConversationInput {
     readonly paused?: boolean;
     /** When set, this conversation is a fork/subagent of another conversation. */
     readonly forkedFromId?: string;
+    /** The chat whose agent opened this conversation as a thread: it counts as that chat's work. */
+    readonly openedFromId?: string;
     readonly activityLabel?: string;
     readonly turnProgressCurrent?: number;
     readonly turnProgressTotal?: number;
@@ -98,7 +100,7 @@ export function collectAgentMembers(input: CollectAgentMembersInput): WorkHubTea
             cwd,
             agentId: conv.agentId,
             state: 'streaming',
-            parentId: conv.forkedFromId,
+            parentId: conv.forkedFromId ?? conv.openedFromId,
             childCount: 0,
             progressCurrent: conv.turnProgressCurrent,
             progressTotal: conv.turnProgressTotal,
@@ -182,7 +184,7 @@ export function buildTeamTree(members: readonly WorkHubTeamMember[]): WorkHubTea
 /**
  * Restrict Team rows to one conversation "section": the conversation itself plus everything that
  * transitively descends from it — isolated worktree forks / subagent conversations (`parentId` is
- * the `forkedFromId`), a VPS leader task backing the conversation (its `id` equals the
+ * the `forkedFromId`), the threads it opened (`openedFromId`), a VPS leader task backing the conversation (its `id` equals the
  * conversation id) and subtasks at any depth. Agents of other conversations — even in the same
  * project — are excluded, so the per-conversation "N Working" pill and its expand list never
  * reflect global activity. Ancestors of the open conversation are not part of its section.

@@ -356,7 +356,7 @@ describe('qaap transcript agent secret card framing', () => {
         const frame = card.querySelector<HTMLElement>(`.${TRANSCRIPT_SECRET_HELPER_FRAME_CLASS}`);
         expect(frame).to.not.equal(null);
         expect(frame!.textContent).to.equal(
-            'A helper agent (claude, worktree t3/fix-auth) is asking: "Fix <img src=x> auth". Qaaq never asks for your Qaaq or GitHub login.'
+            'A subagent (claude, worktree t3/fix-auth) is asking: "Fix <img src=x> auth". Qaaq never asks for your Qaaq or GitHub login.'
         );
         expect(frame!.querySelector('img')).to.equal(null);
         expect(card.firstElementChild).to.equal(frame);
@@ -368,7 +368,7 @@ describe('qaap transcript agent secret card framing', () => {
         const card = buildTranscriptSecretCard({ ...SECRET, fromHelper: true } as FramedSecret, handlers);
         const frame = card.querySelector<HTMLElement>(`.${TRANSCRIPT_SECRET_HELPER_FRAME_CLASS}`);
         expect(frame).to.not.equal(null);
-        expect(frame!.textContent).to.equal('A helper agent is asking. Qaaq never asks for your Qaaq or GitHub login.');
+        expect(frame!.textContent).to.equal('A subagent is asking. Qaaq never asks for your Qaaq or GitHub login.');
         expect(card.firstElementChild).to.equal(frame);
     });
 
@@ -380,13 +380,13 @@ describe('qaap transcript agent secret card framing', () => {
     it('leaves out the missing agent or worktree instead of printing a blank', () => {
         const onlyAgent = buildTranscriptSecretCard({ ...SECRET, requesterTitle: 'Deploy', requesterAgent: 'codex' } as FramedSecret, handlers);
         expect(onlyAgent.querySelector(`.${TRANSCRIPT_SECRET_HELPER_FRAME_CLASS}`)!.textContent)
-            .to.equal('A helper agent (codex) is asking: "Deploy". Qaaq never asks for your Qaaq or GitHub login.');
+            .to.equal('A subagent (codex) is asking: "Deploy". Qaaq never asks for your Qaaq or GitHub login.');
         const onlyBranch = buildTranscriptSecretCard({ ...SECRET, requesterTitle: 'Deploy', requesterBranch: 'feat' } as FramedSecret, handlers);
         expect(onlyBranch.querySelector(`.${TRANSCRIPT_SECRET_HELPER_FRAME_CLASS}`)!.textContent)
-            .to.equal('A helper agent (worktree feat) is asking: "Deploy". Qaaq never asks for your Qaaq or GitHub login.');
+            .to.equal('A subagent (worktree feat) is asking: "Deploy". Qaaq never asks for your Qaaq or GitHub login.');
         const bare = buildTranscriptSecretCard({ ...SECRET, requesterTitle: 'Deploy' }, handlers);
         expect(bare.querySelector(`.${TRANSCRIPT_SECRET_HELPER_FRAME_CLASS}`)!.textContent)
-            .to.equal('A helper agent is asking: "Deploy". Qaaq never asks for your Qaaq or GitHub login.');
+            .to.equal('A subagent is asking: "Deploy". Qaaq never asks for your Qaaq or GitHub login.');
     });
 
     it('adds the command line when the card was raised by a command the agent ran', () => {

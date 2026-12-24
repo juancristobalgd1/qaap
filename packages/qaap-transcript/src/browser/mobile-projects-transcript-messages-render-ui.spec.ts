@@ -97,7 +97,7 @@ describe('MobileProjectsTranscriptMessagesRenderUi', () => {
                 block.className = 'theia-mobile-agent-transcript-empty-actions';
                 return block;
             },
-            renderTeamSectionInTranscript: () => undefined,
+            renderChatWorkInTranscript: () => undefined,
             renderInlineApproval: () => undefined,
         } as unknown as WorkHubTranscriptBridge;
         const contentUi = new MobileProjectsTranscriptMessagesContentUi(host as never);

@@ -35,6 +35,14 @@ describe('resolveTranscriptInlineApproval', () => {
         ], 'conv-1');
         expect(pending?.id).to.equal('a2');
     });
+
+    it('shows the card of a thread in its chat, after what the chat itself asks', () => {
+        const card = (id: string, conversationId: string, createdAt: number, extra: Partial<QaapAgentApprovalRequestDTO> = {}): QaapAgentApprovalRequestDTO =>
+            ({ id, conversationId, cwd: '/repo', agentId: 'codex', conversationTitle: 'T', kind: 'tool', summary: 's', createdAt, ...extra });
+        const threads = [card('t1', 'thread', 90, { parentConversationId: 'chat', fromThread: true }), card('other', 'x', 99)];
+        expect(resolveTranscriptInlineApproval(threads, 'chat')?.id).to.equal('t1');
+        expect(resolveTranscriptInlineApproval([...threads, card('own', 'chat', 10)], 'chat')?.id).to.equal('own');
+    });
 });
 
 describe('resolveTranscriptApprovalQueryCwd', () => {

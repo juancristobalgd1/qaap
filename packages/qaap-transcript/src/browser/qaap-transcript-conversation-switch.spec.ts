@@ -75,7 +75,7 @@ describe('qaap-transcript-conversation-switch', () => {
         const workHub = {
             isAgentsHubLanding: () => true,
             shouldEmbedAgentsHubRecentsInWorkspaceTranscript: () => false,
-            renderTeamSectionInTranscript: () => undefined,
+            renderChatWorkInTranscript: () => undefined,
             renderInlineApproval: () => undefined,
         } as unknown as WorkHubTranscriptBridge;
         const contentUi = new MobileProjectsTranscriptMessagesContentUi(host as never);

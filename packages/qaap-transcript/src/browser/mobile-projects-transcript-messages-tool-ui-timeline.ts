@@ -238,7 +238,7 @@ export function resolveLobeToolTitleOptionsExtracted(ctx: MobileProjectsTranscri
                 apiName: localizeTranscriptDelegationLabel(delegationLabel),
                 loading: !options.finished,
                 params: [],
-                pluginTitle: nls.localize('theia/qaap/delegation/pluginTitle', 'Helpers'),
+                pluginTitle: nls.localize('theia/qaap/delegation/pluginTitle', 'Subagents'),
                 remainingParamsCount: 0,
             };
         }

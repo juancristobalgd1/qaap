@@ -9,6 +9,11 @@
  */
 export const MIN_WORKING_PILL_LIVE_COUNT = 2;
 
+/** One is enough when it works in another conversation than the open one. */
+export function minWorkingPillLiveCount(worksElsewhere: boolean | undefined): number {
+    return worksElsewhere ? 1 : MIN_WORKING_PILL_LIVE_COUNT;
+}
+
 /** Inputs that decide what a single "N Working" pill displays. */
 export interface WorkingPillDisplayCountInput {
     /** Live working agents in the pill's scope (global hub, or one conversation section). */
@@ -19,6 +24,8 @@ export interface WorkingPillDisplayCountInput {
     readonly reading: boolean;
     /** Empty / new chat surface — the pill never shows there. */
     readonly suppressForEmptyComposer: boolean;
+    /** One of them works in another conversation than the open one (a thread, a fork): nothing else on screen tells of it. */
+    readonly worksElsewhere?: boolean;
     /** A composer surface that can host the pill is mounted (or the hub home is active). */
     readonly surfaceMounted: boolean;
 }
@@ -34,7 +41,7 @@ export function resolveWorkingPillDisplayCount(input: WorkingPillDisplayCountInp
     }
     const live = input.suppressedAfterStopAll ? 0 : Math.max(0, input.liveCount);
     const reading = input.reading && !input.suppressedAfterStopAll;
-    if (live < MIN_WORKING_PILL_LIVE_COUNT && !reading) {
+    if (live < minWorkingPillLiveCount(input.worksElsewhere) && !reading) {
         return 0;
     }
     if (!input.surfaceMounted && !reading) {

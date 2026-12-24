@@ -111,7 +111,7 @@ describe('turn-provenance badge (end-to-end: seal -> wire -> render)', () => {
             isAgentsHubLanding: () => true,
             shouldEmbedAgentsHubRecentsInWorkspaceTranscript: () => false,
             createAgentsHubQuickActionsBlock: () => document.createElement('div'),
-            renderTeamSectionInTranscript: () => undefined,
+            renderChatWorkInTranscript: () => undefined,
             renderInlineApproval: () => undefined,
         } as unknown as WorkHubTranscriptBridge;
         const contentUi = new MobileProjectsTranscriptMessagesContentUi(host as never);

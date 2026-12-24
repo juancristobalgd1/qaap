@@ -310,19 +310,19 @@ export function buildTranscriptSecretCard(secret: QaapSecretCardDTO, handlers: T
 function helperFrameText(requester: SecretCardRequesterFields, title: string | undefined): string {
     if (!title) {
         // The title sanitized to nothing: still a helper's card, framed without naming it.
-        return nls.localize('theia/qaap/agentSecretHelperFrameNoTitle', 'A helper agent is asking. Qaaq never asks for your Qaaq or GitHub login.');
+        return nls.localize('theia/qaap/agentSecretHelperFrameNoTitle', 'A subagent is asking. Qaaq never asks for your Qaaq or GitHub login.');
     }
     const agent = requester.requesterAgent?.trim();
     const branch = requester.requesterBranch?.trim();
     let who: string;
     if (agent && branch) {
-        who = nls.localize('theia/qaap/agentSecretHelperWhoAgentBranch', 'A helper agent ({0}, worktree {1})', agent, branch);
+        who = nls.localize('theia/qaap/agentSecretHelperWhoAgentBranch', 'A subagent ({0}, worktree {1})', agent, branch);
     } else if (agent) {
-        who = nls.localize('theia/qaap/agentSecretHelperWhoAgent', 'A helper agent ({0})', agent);
+        who = nls.localize('theia/qaap/agentSecretHelperWhoAgent', 'A subagent ({0})', agent);
     } else if (branch) {
-        who = nls.localize('theia/qaap/agentSecretHelperWhoBranch', 'A helper agent (worktree {0})', branch);
+        who = nls.localize('theia/qaap/agentSecretHelperWhoBranch', 'A subagent (worktree {0})', branch);
     } else {
-        who = nls.localize('theia/qaap/agentSecretHelperWho', 'A helper agent');
+        who = nls.localize('theia/qaap/agentSecretHelperWho', 'A subagent');
     }
     return nls.localize('theia/qaap/agentSecretHelperFrame',
         '{0} is asking: "{1}". Qaaq never asks for your Qaaq or GitHub login.', who, title);
