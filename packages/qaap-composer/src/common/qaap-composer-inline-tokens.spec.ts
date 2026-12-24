@@ -32,6 +32,17 @@ describe('qaap-composer-inline-tokens', () => {
         expect(toSentDraft(`${mentionText('GPT 5.6')} go`).mention?.agentId).to.equal('opencode');
     });
 
+    it('writes a second model of the same name with its harness, and leaves the first mention alone', () => {
+        const first = mentionText('GPT 5.6 Sol');
+        const other = { label: 'GPT 5.6 Sol', agentId: 'opencode', model: { ...sol, modelId: 'zen/sol' } };
+        const second = rememberPick(other, 'OpenCode');
+        expect(second.label).to.equal('GPT 5.6 Sol · OpenCode');
+        expect(rememberPick(other, 'OpenCode').label).to.equal('GPT 5.6 Sol · OpenCode');
+        expect(rememberPick({ ...other, model: { ...sol, modelId: 'go/sol' } }, 'OpenCode').label).to.equal('GPT 5.6 Sol · opencode/openai/go/sol');
+        expect(toSentDraft(first).mention?.model?.modelId).to.equal('gpt-5.6-sol');
+        expect(toSentDraft(mentionText(second.label)).mention?.model?.modelId).to.equal('zen/sol');
+    });
+
     it('sends plain text without the marks, and keeps the draft for a send that fails', () => {
         const draft = `${fileText('image.png')} is wrong,see${pullRequestText(8)}`;
         expect(toSentDraft(draft)).to.deep.equal({ text: 'image.png is wrong,see #8', source: draft });

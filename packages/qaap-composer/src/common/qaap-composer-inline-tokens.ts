@@ -91,9 +91,33 @@ export namespace QaapComposerInlineTokens {
         }
     }
 
-    /** Remembers what a picked label stands for, so a draft kept over a reload still sends to the right model. */
-    export function rememberPick(pick: QaapComposerMentionPick): void {
+    function isSamePick(left: QaapComposerMentionPick, right: QaapComposerMentionPick): boolean {
+        return left.agentId === right.agentId && left.model?.modelId === right.model?.modelId
+            && left.model?.provider === right.model?.provider && left.model?.vendor === right.model?.vendor;
+    }
+
+    /**
+     * The label a pick is written with. A label another harness or provider already stands for gets a suffix (`GPT 5.6 Sol · Codex`):
+     * a draft holds only the label, so an earlier mention must never change its meaning.
+     */
+    function uniqueLabel(wanted: QaapComposerMentionPick, agentLabel: string): string {
+        const candidates = [wanted.label, `${wanted.label} · ${agentLabel}`, `${wanted.label} · ${wanted.agentId}`];
+        if (wanted.model) {
+            candidates.push(`${wanted.label} · ${wanted.agentId}/${wanted.model.vendor}/${wanted.model.modelId}`);
+        }
+        return candidates.find(label => {
+            const taken = picks.get(label.toLowerCase());
+            return !taken || isSamePick(taken, wanted);
+        }) ?? candidates[candidates.length - 1];
+    }
+
+    /**
+     * Remembers what a picked label stands for, so a draft kept over a reload still sends to the right model. Answers the pick
+     * with the label to write.
+     */
+    export function rememberPick(wanted: QaapComposerMentionPick, agentLabel = wanted.agentId): QaapComposerMentionPick {
         loadPicks();
+        const pick = { ...wanted, label: uniqueLabel(wanted, agentLabel) };
         const key = pick.label.toLowerCase();
         picks.delete(key);
         picks.set(key, pick);
@@ -105,6 +129,7 @@ export namespace QaapComposerInlineTokens {
         } catch {
             /* full or blocked storage: the pick still works until the page is reloaded */
         }
+        return pick;
     }
 
     /** Test seam. */

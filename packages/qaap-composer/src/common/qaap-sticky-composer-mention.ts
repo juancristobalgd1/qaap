@@ -699,11 +699,10 @@ export function attachStickyComposerMentionUi(options: {
         if (token.disabled) {
             return;
         }
-        if (token.mention) {
-            QaapComposerInlineTokens.rememberPick(token.mention);
-        }
+        const pick = token.mention && QaapComposerInlineTokens.rememberPick(token.mention, token.model ? token.description : undefined);
+        const written = pick ? { ...token, insertText: `${QaapComposerInlineTokens.mentionText(pick.label)} ` } : token;
         const caret = input.selectionStart ?? input.value.length;
-        const applied = applyStickyComposerToken(input.value, caret, token);
+        const applied = applyStickyComposerToken(input.value, caret, written);
         input.value = applied.value;
         onDraftChange(applied.value);
         input.setSelectionRange(applied.caret, applied.caret);
