@@ -16,8 +16,8 @@ describe('withoutFileNameLinks', () => {
     });
 
     it('still links addresses, with their scheme or without, and what the author linked', () => {
-        expect(links('See example.com, example.org/x.md, https://hackmd.md and [the guide](guide.md)')).to.deep.equal([
-            'http://example.com', 'http://example.org/x.md', 'https://hackmd.md', 'guide.md']);
+        expect(links('See example.com, example.org/x.md, https://hackmd.md, http://docs.rs, <http://perl.pl>, [the guide](guide.md) and [docs](http://docs.rs)')).to.deep.equal([
+            'http://example.com', 'http://example.org/x.md', 'https://hackmd.md', 'http://docs.rs', 'http://perl.pl', 'guide.md', 'http://docs.rs']);
         expect(links('[x](javascript:alert(1))')).to.deep.equal([]);
     });
 });
