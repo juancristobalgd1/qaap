@@ -22,11 +22,17 @@ interface CheckedMessage {
 const TEST_COMMAND = /\b(?:mocha|jest|vitest|pytest|(?:npm|pnpm|yarn|bun|lerna)\s+(?:run\s+)?test\w*|lerna run test|node --test|go test|cargo test)\b/;
 const LINT_COMMAND = /\b(?:eslint|(?:npm|pnpm|yarn|bun)\s+run\s+lint)\b/;
 const EDIT_TOOL = /^(?:edit|multiedit|write|apply_patch|str_replace|create)/i;
+/** A shell command that writes files: an in-place edit, a script, a redirection to a file of the project, or Git putting other content there. */
+const SHELL_WRITE = new RegExp([
+    /\bsed\s+(?:-\w+\s+)*-\w*i/, /\bperl\s+-\w*i/, /\btee\s+(?!\/)/, /\b(?:python3?|node|ruby)\b[^|;&]*<</, /\b(?:mv|cp|rm|patch|apply_patch)\s/, /--fix\b/,
+    /\bgit\s+(?:apply|checkout|restore|reset|stash|merge|rebase|cherry-pick|pull)\b/, /(?:^|[^\d&>=-])>{1,2}\s*(?![&/>\s])[\w."'$]/,
+].map(pattern => pattern.source).join('|'));
 const FOLDER = /(?:^|[\s;&|"'(])cd\s+["']?((?!\/|\.\.)[\w@][\w@./-]*)/;
 
 /**
  * The checks an agent ran over its turns, the last result of each. One test run again on its own does not stand for the whole
- * suite, unless it fails. An edit made with a tool that says so drops the results before it: they are of other code.
+ * suite, unless it fails. A change of files drops the results before it, and a run that ends without totals the one it repeats:
+ * nothing old is shown as the state of the code.
  */
 export function listQaapAgentRunChecks(messages: readonly CheckedMessage[]): QaapAgentRunCheck[] {
     const checks = new Map<string, QaapAgentRunCheck>();
@@ -42,9 +48,20 @@ export function listQaapAgentRunChecks(messages: readonly CheckedMessage[]): Qaa
                 }
                 continue;
             }
-            const check = readCheck(commandOf(event.args), event.result);
-            if (check) {
-                const key = `${check.kind}|${check.folder ?? ''}`;
+            const command = commandOf(event.args);
+            if (SHELL_WRITE.test(command)) {
+                checks.clear();
+            }
+            const kind = TEST_COMMAND.test(command) ? 'tests' : LINT_COMMAND.test(command) ? 'lint' : undefined;
+            if (!kind) {
+                continue;
+            }
+            const folder = folderOf(command);
+            const key = `${kind}|${folder ?? ''}`;
+            const check = readCheck(kind, folder, event.result ?? '');
+            if (!check) {
+                checks.delete(key);
+            } else {
                 const before = checks.get(key);
                 if (!before || check.failed > 0 || check.kind === 'lint' || totalOf(check) >= totalOf(before)) {
                     checks.delete(key);
@@ -68,19 +85,20 @@ function commandOf(args: string | undefined): string {
     }
 }
 
-function readCheck(command: string, result: string | undefined): QaapAgentRunCheck | undefined {
-    if (!command || !result) {
-        return undefined;
-    }
+function folderOf(command: string): string | undefined {
     const folder = FOLDER.exec(command)?.[1].replace(/\/+$/, '');
-    const where = folder && !folder.split('/').includes('..') ? { folder } : {};
-    if (TEST_COMMAND.test(command)) {
+    return folder && !folder.split('/').includes('..') ? folder : undefined;
+}
+
+function readCheck(kind: QaapAgentRunCheck['kind'], folder: string | undefined, result: string): QaapAgentRunCheck | undefined {
+    const where = folder ? { folder } : {};
+    if (kind === 'tests') {
         const passed = lastNumber(result, /(\d+)\s+(?:passing|passed)\b/g) ?? lastNumber(result, /^# pass (\d+)/gm);
         const failed = lastNumber(result, /(\d+)\s+(?:failing|failed)\b/g) ?? lastNumber(result, /^# fail (\d+)/gm);
         return passed === undefined && failed === undefined ? undefined
             : { kind: 'tests', ...where, ...(passed !== undefined ? { passed } : {}), failed: failed ?? 0 };
     }
-    const errors = LINT_COMMAND.test(command) ? lastNumber(result, /\((\d+) errors?, \d+ warnings?\)/g) : undefined;
+    const errors = lastNumber(result, /\((\d+) errors?, \d+ warnings?\)/g);
     return errors === undefined ? undefined : { kind: 'lint', ...where, failed: errors };
 }
 

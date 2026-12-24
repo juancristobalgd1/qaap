@@ -41,12 +41,24 @@ describe('qaap-agent-run-checks', () => {
             ran(tests, '  6 passing (1s)\n  1 failing'), ran(tests, '  698 passing (17s)'), ran(tests, '  7 passing (207ms)'),
             { ...ran('', '', 'Edit'), args: '{"file_path":"/w/.qaap/merge/9/a.ts"}' } as QaapTranscriptTraceEventDTO,
             ran('cd ../../etc && npm test', 'Tests:       2 failed, 5 passed, 7 total'),
-            ran('npx eslint a.ts', '\u2716 33 problems (0 errors, 33 warnings)'), ran('cat notes.txt', '12 passing'), ran('npm test -- --help', 'usage'),
+            ran('npx eslint a.ts', '\u2716 33 problems (0 errors, 33 warnings)'), ran('cat notes.txt', '12 passing'), ran('npx tsc -b 2>&1 >/dev/null; echo $? > /tmp/code', ''),
         ];
         expect(listQaapAgentRunChecks([{ role: 'agent', traceEvents: events }])).to.deep.equal([
             { kind: 'tests', folder: 'packages/qaap-composer', passed: 698, failed: 0 },
             { kind: 'tests', passed: 5, failed: 2 },
             { kind: 'lint', failed: 0 },
         ]);
+    });
+
+    it('never shows a result older than the code or than a run that did not end', () => {
+        const checksOf = (...events: QaapTranscriptTraceEventDTO[]): number[] =>
+            listQaapAgentRunChecks([{ role: 'agent', traceEvents: events }]).map(check => check.passed ?? 0);
+        const green = ran('npm test', '10 passing');
+        for (const command of ["sed -i 's/a/b/' src/a.ts", 'echo x > src/a.ts', "python3 - <<'PY'\nopen('a','w')\nPY", 'git checkout -- src/a.ts', 'npx eslint --fix src', 'cat a | tee b.ts']) {
+            expect(checksOf(green, ran(command, '')), command).to.deep.equal([]);
+        }
+        expect(checksOf(green, ran('npm test', 'Error: Cannot find module'))).to.deep.equal([]);
+        expect(checksOf(green, ran("sed -i 's/a/b/' a.ts && npm test", '3 passing')), 'changed, then checked').to.deep.equal([3]);
+        expect(checksOf(green, ran('git status --short; rg "=> x" src', ''), ran('ls 2>/dev/null', ''))).to.deep.equal([10]);
     });
 });
