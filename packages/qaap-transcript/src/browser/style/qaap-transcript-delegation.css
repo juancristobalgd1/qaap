@@ -222,7 +222,7 @@
   font-size: 14px;
 }
 
-/* Any row of another agent's work that opens in place (qaap-transcript-work-output.ts). */
+/* Any row of another agent's work that opens over the chat (qaap-transcript-work-output.ts). */
 .qaap-work-output {
   box-sizing: border-box;
   min-width: 0;
@@ -278,52 +278,76 @@
   outline-offset: -2px;
 }
 
-.qaap-work-output .qaap-transcript-thread-report-row > .qaap-work-output-chevron.codicon {
+.qaap-work-output .qaap-work-output-head .qaap-work-output-icon.codicon {
+  flex: 0 0 auto;
+  align-self: center;
   color: var(--q-muted, var(--theia-descriptionForeground));
+  font-size: 14px;
 }
 
-.qaap-work-output-chevron.codicon,
-.qaap-work-output .theia-mobile-agent-delegation-chip-chevron.codicon {
-  transition: transform 0.22s ease;
+.qaap-work-output-head:hover .qaap-work-output-icon.codicon {
+  color: var(--q-text, var(--theia-foreground));
 }
 
-.qaap-work-output.theia-mod-open .qaap-work-output-chevron.codicon,
-.qaap-work-output.theia-mod-open .theia-mobile-agent-delegation-chip-chevron.codicon {
-  transform: rotate(180deg);
+/* The output of a row over the whole chat. Its place comes from the code: the center column; all of the screen on a phone. */
+.qaap-work-output-full {
+  position: fixed;
+  inset: 0;
+  /* Over the menu of a pill (2147483003), where its row can be. */
+  z-index: 2147483004;
+  overflow: hidden;
+  background: var(--q-bg, var(--theia-editor-background));
+  color: var(--q-text, var(--theia-foreground));
+  font-family: var(--theia-ui-font-family);
+}
+
+.qaap-work-output-full-frame {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.qaap-work-output-full .qaap-work-output-head {
+  flex: 0 0 auto;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--q-line, var(--theia-widget-border));
+}
+
+.qaap-work-output-full .qaap-work-output-head:hover {
+  background: transparent;
+}
+
+.qaap-work-output-full .qaap-work-output-head > button:first-child {
+  display: flex;
+  min-height: 36px;
+  border: 0;
+  border-radius: 8px;
+  text-align: start;
 }
 
 /* Its first lines are in the output below. */
-.qaap-work-output.theia-mod-open .theia-mobile-agent-delegation-chip-detail {
+.qaap-work-output-full .theia-mobile-agent-delegation-chip-detail {
   display: none;
 }
 
-.qaap-work-output-panel {
-  display: grid;
-  grid-template-rows: 0fr;
-  opacity: 0;
-  transition: grid-template-rows 0.26s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.2s ease;
-}
-
-.qaap-work-output.theia-mod-open > .qaap-work-output-panel {
-  grid-template-rows: 1fr;
-  opacity: 1;
-}
-
-.qaap-work-output-clip {
-  min-height: 0;
-  overflow: hidden;
+.qaap-work-output-full .qaap-work-output-icon.codicon {
+  margin-left: auto;
 }
 
 .qaap-work-output-body {
   box-sizing: border-box;
+  flex: 1 1 auto;
   min-height: 0;
-  max-height: min(360px, 50vh);
-  padding: 6px 14px 12px 42px;
+  /* Lines as long as those of the chat, with the scrollbar at the edge. */
+  padding: 20px max(24px, calc((100% - 760px) / 2)) 32px;
+  outline: none;
+  overscroll-behavior: contain;
   overflow-x: hidden;
   overflow-y: auto;
   color: var(--q-text, var(--theia-foreground));
-  font-size: var(--q-text-meta, 13px);
-  line-height: 20px;
+  font-size: 14px;
+  line-height: 22px;
   overflow-wrap: anywhere;
 }
 
@@ -383,8 +407,20 @@
     margin: 0;
   }
 
+  .qaap-work-output-full-frame {
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+  }
+
+  .qaap-work-output-full .qaap-work-output-head {
+    padding: 4px;
+  }
+
+  .qaap-work-output-full .qaap-work-output-head > button:first-child {
+    min-height: 44px;
+  }
+
   .qaap-work-output-body {
-    padding-left: 14px;
+    padding: 14px 14px calc(24px + env(safe-area-inset-bottom));
   }
 
   .theia-mobile-agent-delegation-chip-who {
@@ -404,12 +440,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .qaap-work-output-panel,
-  .qaap-work-output-chevron.codicon,
-  .qaap-work-output .theia-mobile-agent-delegation-chip-chevron.codicon {
-    transition: none;
-  }
-
   .theia-mobile-agent-delegation-chip-running .theia-mobile-agent-delegation-chip-state::before {
     animation: none;
   }

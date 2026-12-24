@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { isTranscriptWorkOutputOpen, TRANSCRIPT_WORK_OUTPUT_FULL_CLASS } from '@theia/qaap-transcript/lib/browser/qaap-transcript-work-output';
+
 /** One choice of the menu of a pill. */
 export interface StickyComposerPillMenuItem {
     readonly label: string;
@@ -63,12 +65,15 @@ export class StickyComposerPillMenu {
             menu.style.bottom = `${window.innerHeight - anchor.top + margin}px`;
         };
         const onPointerDown = (event: Event): void => {
+            if (event.target instanceof Element && event.target.closest(`.${TRANSCRIPT_WORK_OUTPUT_FULL_CLASS}`)) {
+                return;
+            }
             if (!(event.target instanceof Node) || !menu.contains(event.target) && !pill.contains(event.target)) {
                 close();
             }
         };
         const onKeyDown = (event: KeyboardEvent): void => {
-            if (event.key === 'Escape') {
+            if (event.key === 'Escape' && !isTranscriptWorkOutputOpen()) {
                 event.stopPropagation();
                 close();
                 pill.focus({ preventScroll: true });
@@ -83,8 +88,8 @@ export class StickyComposerPillMenu {
             window.removeEventListener('resize', place);
         };
         menu.addEventListener('click', event => {
-            // A row that opens in place, and what is in it, leave the menu open.
-            if (event.target instanceof Element && event.target.closest('button') && !event.target.closest('button[aria-expanded], .qaap-work-output-panel')) {
+            // The output of a row opens over the chat and comes back to it.
+            if (event.target instanceof Element && event.target.closest('button') && !event.target.closest('button[aria-expanded]')) {
                 close();
             }
         });

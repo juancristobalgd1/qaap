@@ -82,6 +82,8 @@
 
 **Gemini puede dirigir un equipo (24 dic, `feat/gemini-leads`):** `agy` recibe las herramientas `qaaq_*` por la misma vía que las de vista previa (`antigravity-mcp-config`), con permiso solo para las de su tarea. No donde el backend es «hosted» (una sola configuración MCP para todos). Probado en local: Gemini Neon con GPT-6.1-Sol y Big Pickle a la vez, 77 s. Falta: `agy` en modo texto no informa de sus herramientas, así que el chat no enseña la tarjeta «Team» (sí la píldora «2 subagents»).
 
+**Salida de un subagente a tamaño completo (24 dic):** la fila ya no se despliega debajo de sí misma. Su icono de maximizar abre la salida sobre toda la zona del chat (toda la pantalla en el móvil), y el mismo botón o Escape la devuelven a su fila. Código: `qaap-transcript-work-output.ts`; el menú de las píldoras no se cierra mientras está abierta. Falta mirarlo con una tarjeta «Team» real en producción.
+
 **Sin causa conocida:** una tarjeta «551 Files Changed» con ficheros internos de git en una conversación en la nube; ya no queda ninguna copia de git en esos worktrees. Si vuelve a salir, mirar los nombres antes de limpiar.
 
 **Pendiente:** móvil Android real, cerrar la tapa del Mac, dos PC a la vez. El `/changes` de 13 s visto una vez en producción no se ha reproducido.

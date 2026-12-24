@@ -500,10 +500,6 @@ body.qaap-theme-light .theia-mobile-agent-transcript-content .theia-mobile-agent
   overflow: hidden;
 }
 
-.qaap-transcript-thread-report > .qaap-work-output.theia-mod-open {
-  width: 100%;
-}
-
 .qaap-work-output .qaap-transcript-thread-report-row {
   border: none;
 }

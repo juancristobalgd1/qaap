@@ -9,7 +9,7 @@ import {
     QAAP_AGENTS_HUB_QUICK_ACTIONS,
     QAAP_AGENTS_HUB_RECENT_LIMIT,
 } from '@theia/qaap-shared-core/lib/common/qaap-agents-hub-landing';
-import { refreshTranscriptWorkOutputs } from '@theia/qaap-transcript/lib/browser/qaap-transcript-work-output';
+import { refreshTranscriptWorkOutput } from '@theia/qaap-transcript/lib/browser/qaap-transcript-work-output';
 import { refreshTranscriptDelegationChips } from '@theia/qaap-transcript/lib/browser/qaap-transcript-delegation-ui';
 import { bindStickyComposerControlClick } from '@theia/qaap-composer/lib/common/qaap-sticky-composer-control-click';
 import { type WorkHubTeamMember } from '@theia/qaap-shared-core/lib/common/qaap-work-hub-team';
@@ -517,7 +517,7 @@ export function updateGoalLoopChromeExtracted(ctx: MobileProjectsTasksHubUiConte
         const overlays = ctx.host.ensureOverlayUi();
         overlays.pullRequest?.render();
         overlays.chatWork?.render(openConversation?.id === conversationId ? openConversation : undefined);
-        refreshTranscriptWorkOutputs(document, id => ctx.host.conversations?.threadStore.getSummary(id));
+        refreshTranscriptWorkOutput(id => ctx.host.conversations?.threadStore.getSummary(id));
 }
 
 export function resolveActiveConversationTodoStepProgressExtracted(ctx: MobileProjectsTasksHubUiContext): ReturnType<typeof resolveTodoStepProgress> {
