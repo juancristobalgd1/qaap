@@ -76,7 +76,7 @@ describe('QaapPullRequestBaseMerger', function (): void {
         await merger.write(repo, attempt, DIRECTORY);
         const waiting = path.join(repo, DIRECTORY, 'src/my colours.ts');
         expect(fs.readFileSync(waiting, 'utf8')).to.match(/<{7} [\s\S]*blue[\s\S]*={7}[\s\S]*red[\s\S]*>{7} /);
-        expect(fs.readdirSync(path.join(repo, DIRECTORY))).to.deep.equal(['src']);
+        expect(fs.readdirSync(path.join(repo, DIRECTORY))).to.deep.equal(['.gitattributes', 'src']);
         // The workspace and the real index are as they were.
         expect(fs.readFileSync(path.join(repo, 'src/my colours.ts'), 'utf8')).to.equal('one\nblue\nthree\n');
         expect(git('diff', '--cached', '--name-only')).to.equal('');
@@ -110,22 +110,23 @@ describe('QaapPullRequestBaseMerger', function (): void {
         expect(await merger.resolve(repo, same, theirs, ours, DIRECTORY)).to.deep.equal({ kind: 'stale' });
     });
 
-    it('leaves the line endings of a file with its own attributes alone', async () => {
-        for (const branch of ['task', 'main']) {
-            commit(branch, { '.gitattributes': '* text=auto eol=crlf\nvendor/** -text\n', 'vendor/a.txt': 'one\ntwo\n' });
-        }
-        git('checkout', '-q', 'task');
-        git('merge', '-q', '-s', 'ours', '--allow-unrelated-histories', '-m', 'same', 'main');
-        const ours = commit('task', { 'vendor/a.txt': 'one\nblue\n' });
-        const theirs = commit('main', { 'vendor/a.txt': 'one\nred\n' });
-        const attempt = await merger.attempt(repo, ours, theirs) as Extract<QaapBaseMergeAttempt, { kind: 'conflict' }>;
-        await merger.write(repo, attempt, DIRECTORY);
-        const waiting = path.join(repo, DIRECTORY, 'vendor/a.txt');
-        const eol = fs.readFileSync(waiting, 'utf8').includes('\r\n') ? '\r\n' : '\n';
-        fs.writeFileSync(waiting, ['one', 'both', ''].join(eol));
-        const settled = await merger.resolve(repo, ours, theirs, ours, DIRECTORY);
-        expect(settled.kind === 'merged' && show(settled.tree, 'vendor/a.txt')).to.equal('one\nboth\n');
-    });
+    for (const eol of ['\n', '\r\n']) {
+        it(`keeps ${JSON.stringify(eol)} in a file whose attributes are not those of the folder`, async () => {
+            const text = (word: string): string => ['one', word, ''].join(eol);
+            commit('main', { '.gitattributes': '* text=auto eol=crlf\nvendor/** -text\n', 'vendor/a.txt': text('two') });
+            git('branch', '-f', 'task', 'main');
+            const ours = commit('task', { 'vendor/a.txt': text('blue') });
+            const theirs = commit('main', { 'vendor/a.txt': text('red') });
+            const attempt = await merger.attempt(repo, ours, theirs) as Extract<QaapBaseMergeAttempt, { kind: 'conflict' }>;
+            await merger.write(repo, attempt, DIRECTORY);
+            const waiting = path.join(repo, DIRECTORY, 'vendor/a.txt');
+            const written = fs.readFileSync(waiting, 'utf8');
+            expect(written).to.contain(`${eol}blue${eol}`);
+            fs.writeFileSync(waiting, text('both'));
+            const settled = await merger.resolve(repo, ours, theirs, ours, DIRECTORY);
+            expect(settled.kind === 'merged' && show(settled.tree, 'vendor/a.txt')).to.equal(text('both'));
+        });
+    }
 
     it('needs nobody when Git can merge it all', async () => {
         const ours = commit('task', { 'mine.ts': 'mine\n' });
