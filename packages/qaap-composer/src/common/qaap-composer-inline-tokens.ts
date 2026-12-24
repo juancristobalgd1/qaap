@@ -353,8 +353,10 @@ export namespace QaapComposerInlineTokens {
             return draft;
         }
         const typed = new RegExp(`(^|[\\s(])@(${labels.join('|')})(?![\\w-]|\\.\\w)`, 'gi');
-        return parse(draft).map(segment => segment.kind !== 'text' ? segment.text : segment.text.replace(typed,
+        const mark = (text: string): string => parse(text).map(segment => segment.kind !== 'text' ? segment.text : segment.text.replace(typed,
             (_match, before: string, label: string) => `${before}${mentionText(rememberPick(byLabel.get(label.toLowerCase())!).label)}`)).join('');
+        // Odd parts are fenced blocks (an open one runs to the end): code stays as it was pasted.
+        return draft.split(/(^[ \t]*(?:```|~~~)[\s\S]*?(?:^[ \t]*(?:```|~~~)[ \t]*$|$(?![\s\S])))/m).map((part, index) => index % 2 ? part : mark(part)).join('');
     }
 
     /** A message that was sent, back in the composer: its teammates are mentions again. */
