@@ -185,6 +185,26 @@ export async function detectEmptyAgentTurnForTaskExtracted(ctx: QaapAgentTaskRun
         }
 }
 
+/** Longest a verification waits for the agent's background jobs: one that never ends must not hold the turn. */
+const VERIFY_BACKGROUND_JOBS_WAIT_MS = 10 * 60_000;
+const VERIFY_BACKGROUND_JOBS_POLL_MS = 3_000;
+
+/** The jobs end and only then the checks run, without the verification slot meanwhile: other tasks may need it. */
+async function waitForBackgroundJobsOf(ctx: QaapAgentTaskRunnerContext, taskId: string): Promise<void> {
+    const busy = (): boolean => ctx.isTaskStillRunning(taskId) && ctx.hasBackgroundJobsForTask?.(taskId) === true;
+    if (!busy()) {
+        return;
+    }
+    ctx.releaseVerificationPass();
+    try {
+        for (const until = Date.now() + VERIFY_BACKGROUND_JOBS_WAIT_MS; busy() && Date.now() < until;) {
+            await new Promise(resolve => setTimeout(resolve, VERIFY_BACKGROUND_JOBS_POLL_MS));
+        }
+    } finally {
+        await ctx.acquireVerificationPass();
+    }
+}
+
 export async function verifySuccessfulAgentTaskExtracted(ctx: QaapAgentTaskRunnerContext, task: QaapAgentTask): Promise<QaapAgentTaskVerification | undefined> {
         return verifySuccessfulAgentTaskHelper(task, {
             buildChildEnv: t => ctx.buildChildEnv(t),
@@ -210,6 +230,7 @@ export async function verifySuccessfulAgentTaskExtracted(ctx: QaapAgentTaskRunne
             changedSensitiveFiles: t => ctx.changedSensitiveFiles(t),
             revertWorktreeChanges: (t, changes) => revertOutOfScopeChangesExtracted(ctx, t, changes),
             onVerificationPhase: (t, phase) => setTaskVerificationPhaseExtracted(ctx, t.id, phase),
+            waitForBackgroundJobs: t => waitForBackgroundJobsOf(ctx, t.id),
         });
 }
 

@@ -156,6 +156,7 @@ export interface QaapAgentTaskRunnerContext {
     /** Running tasks an automation started: their outcome is notified as one. */
     readonly automationTaskIds?: Set<string>;
     conversationIdForTask?: (taskId: string) => string | undefined;
+    hasBackgroundJobsForTask?: (taskId: string) => boolean;
     /** Whether the task's conversation runs a task pull request flow (Qaap commits the turn): see `isTaskPullRequestFlowActive`. */
     taskPullRequestFlowForTask?: (taskId: string) => boolean;
     suppressCompletionPushForConversation?: (conversationId: string) => boolean;

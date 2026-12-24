@@ -23,6 +23,7 @@ import { QAAP_AGENT_ATTACHMENT_MAX_MESSAGE_BYTES, QAAP_AGENT_ATTACHMENT_MAX_PER_
 import { QAAP_DEFAULT_DELIVERY_MODE, QaapAgentConversation, QaapAgentConversationStatus, QaapAgentConversationSummary, QaapAgentMessage, QaapCreateAgentConversationRequest, QaapLinkConversationsByBranchRequest, QaapMessageDeliveryMode, QaapPendingUserMessage, toConversationSummary } from '../common/qaap-agent-conversation';
 
 import { agentSupportsModelPicker, QAIQ_AGENT_ID, SHELL_AGENT_ID } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
+import { hasActiveBackgroundJob } from '@theia/qaap-shared-core/lib/common/qaap-agent-background-job';
 import { isLastTurnCancelled } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 
 import { DEFAULT_QAAP_CONTEXT_WINDOW } from '@theia/qaap-shared-core/lib/common/qaap-agent-context-usage';
@@ -155,6 +156,8 @@ export function initExtracted(ctx: QaapAgentConversationStoreContext): void {
     ctx.taskRunner.onDidReceivePromptSuggestion?.(event => recordConversationPromptSuggestion(ctx, event));
     // Let completion pushes deep-link into the conversation session that spawned the task.
     ctx.taskRunner.conversationIdForTask = (taskId: string) => ctx.taskToConversation.get(taskId)?.conversationId;
+    ctx.taskRunner.hasBackgroundJobsForTask = (taskId: string) =>
+        hasActiveBackgroundJob(ctx.conversations.get(ctx.taskToConversation.get(taskId)?.conversationId ?? '')?.backgroundJobs);
     ctx.taskRunner.taskAsksUser = (taskId: string) => settlingTaskOutcome(ctx, taskId)?.then(outcome => outcome === 'blocked', () => false);
     ctx.taskRunner.conversationOpenedThreads = (conversationId: string) => hasOpenedThreads(ctx.conversations, conversationId);
     // The agent prompt says whether Qaap commits this turn (task pull request flow) or the user does.
