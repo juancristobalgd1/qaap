@@ -238,6 +238,17 @@ describe('QaapAgentThreadsService', () => {
         expect([told('helper'), told('web'), told('none')]).to.deep.equal([true, false, false]);
     });
 
+    it('tells the chat what a thread changed and its pull request', async () => {
+        const { thread } = await threads.start(caller, { prompt: 'Fix', title: 'Login' });
+        threads.patch(thread.threadId, { gitDiffAdded: 12, gitDiffRemoved: 3, taskPullRequest: { owner: 'acme', repo: 'web', number: 9 } as never });
+        expect((await threads.list(caller, { openedHere: true })).threads[0]).to.include({ changes: '+12 -3', pullRequest: '#9 https://github.com/acme/web/pull/9' });
+        threads.end(thread.threadId, 'completed', 'Done');
+        expect(threads.posted[0].text).to.contain('changes +12 -3, pull request #9 https://github.com/acme/web/pull/9');
+        expect(parseQaapAgentThreadReport(threads.posted[0].text)).to.have.length(1);
+        threads.patch(thread.threadId, { linkedPullRequest: { owner: 'acme', repo: 'web', number: 9, state: 'merged' } });
+        expect((await threads.list(caller, { openedHere: true })).threads[0].pullRequest).to.contain('#9 (merged) ');
+    });
+
     it('writes in a thread and hears the answer, and says when it has to wait its turn', async () => {
         const sent = await threads.send(caller, { threadId: 'web', message: 'Use blue @claude' });
         expect(sent.queued).to.equal(undefined);

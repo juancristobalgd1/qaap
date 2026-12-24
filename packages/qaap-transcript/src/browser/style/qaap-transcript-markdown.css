@@ -483,6 +483,16 @@ body.qaap-theme-light .theia-mobile-agent-transcript-content .theia-mobile-agent
   color: var(--theia-descriptionForeground);
 }
 
+.qaap-transcript-thread-report-result {
+  flex: 0 0 auto;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.qaap-transcript-thread-report-pr {
+  color: var(--theia-textLink-foreground);
+}
+
 @media (max-width: 767px) {
   .qaap-transcript-thread-report-row {
     min-height: 44px;

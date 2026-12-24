@@ -76,6 +76,10 @@ export interface QaapAgentThreadView {
     readonly state: QaapAgentThreadState;
     readonly agent: string;
     readonly branch?: string;
+    /** Lines its work changed, `+12 -3`. */
+    readonly changes?: string;
+    /** Its pull request: the number, and the address when it is known. */
+    readonly pullRequest?: string;
     /** This chat opened it. */
     readonly openedHere?: boolean;
     readonly updatedAt: string;

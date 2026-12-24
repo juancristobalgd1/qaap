@@ -1091,6 +1091,7 @@ const THREADS_TOOL_DEFINITIONS = Object.freeze([
             'Open a thread: a conversation of its own, with its own agent and its own copy of the project, that the user sees in the sidebar and can',
             'enter at any time. For long independent work, or work in another project. Returns at once; you are told here when it ends, so do not',
             'wait for it. It does not see this chat: put everything it needs in `prompt`. Never open two threads for the same work.',
+            'To the user, call it by its title, never by its id.',
         ].join(' '),
         inputSchema: {
             type: 'object',
@@ -1130,7 +1131,10 @@ const THREADS_TOOL_DEFINITIONS = Object.freeze([
     },
     {
         name: 'qaaq_thread_send',
-        description: 'Write in a thread on the user\'s behalf: a change they want, or an answer it needs. If it is working, the message runs next. You are told here when it ends.',
+        description: [
+            'Write in a thread on the user\'s behalf: an answer it needs, or a change to something it did. Always use this for such a change: the files of a',
+            'thread are in its own copy of the project, so never edit them yourself. If it is working, the message runs next. You are told here when it ends.',
+        ].join(' '),
         inputSchema: {
             type: 'object',
             properties: {
