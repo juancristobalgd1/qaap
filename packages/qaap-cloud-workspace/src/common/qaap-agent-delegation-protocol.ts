@@ -428,8 +428,16 @@ export function qaapDelegationSensitiveFiles(files: readonly string[]): string[]
     return files.filter(file => SENSITIVE_PATH_PATTERNS.some(pattern => pattern.test(file.replace(/\\/g, '/'))));
 }
 
-/** `qaaq_list_agents`: the harnesses and models a child may run with, for this account. Takes no arguments. */
-export type QaapListAgentsRequest = Record<string, never>;
+/**
+ * `qaaq_list_agents`: the harnesses and models a child may run with, for this account. The answer is read by a model that pays for
+ * it, and some harnesses offer a hundred models: `agent` asks for all those of one.
+ */
+export interface QaapListAgentsRequest {
+    readonly agent?: string;
+}
+
+/** Models listed per harness when none is named. */
+export const QAAP_LIST_AGENTS_MODELS_MAX = 12;
 
 /** One harness a child could run with, and why it can or cannot be chosen now. */
 export interface QaapDelegationAgentOption {
@@ -442,8 +450,10 @@ export interface QaapDelegationAgentOption {
     readonly reason?: 'not-connected' | 'cannot-ask';
     /** Whether it can run a `readonly` child (read-only is enforceable for it). */
     readonly readonly: boolean;
-    /** Models for `qaaq_delegate.model`; empty when the harness picks its own. */
-    readonly models: readonly { readonly model: string; readonly label: string }[];
+    /** Values for `qaaq_delegate.model`; empty when the harness picks its own. The first ones, unless the request names this harness. */
+    readonly models: readonly string[];
+    /** How many more it has. */
+    readonly moreModels?: number;
     /** The harness you (the parent) run on. */
     readonly current: boolean;
 }
@@ -636,8 +646,14 @@ export function parseQaapTaskCancelRequest(body: unknown): QaapDelegationParseRe
 }
 
 export function parseQaapListAgentsRequest(body: unknown): QaapDelegationParseResult<QaapListAgentsRequest> {
-    const record = asPlainObject(body ?? {}, []);
-    return typeof record === 'string' ? fail(record) : { ok: true, value: {} };
+    const record = asPlainObject(body ?? {}, ['agent']);
+    if (typeof record === 'string') {
+        return fail(record);
+    }
+    if (record.agent === undefined) {
+        return { ok: true, value: {} };
+    }
+    return typeof record.agent === 'string' && ID_PATTERN.test(record.agent) ? { ok: true, value: { agent: record.agent } } : fail('"agent" is not a valid id.');
 }
 
 export function parseQaapChildApplyRequest(body: unknown): QaapDelegationParseResult<QaapChildApplyRequest> {

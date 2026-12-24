@@ -40,6 +40,9 @@ const TRIM_SEPARATOR = '\n…\n';
  */
 const PARSED_RESULT_TOOL_PATTERN = /edit|write|create|patch|replace|update|modify|apply|delete|agent|task|todo|plan|question|secret|skill|web.?search|qaa[pq]|preview_|device_|notebook/i;
 
+/** Parsed by nobody, though its name says so: the list of agents and models is long. */
+const LISTING_TOOL_PATTERN = /qaaq_list_agents$/;
+
 const trimmedEvents = new WeakMap<QaapTranscriptTraceEventDTO, string | false>();
 
 function cutText(text: string, head: number, tail: number): string {
@@ -74,7 +77,7 @@ function resolveTrimmedText(event: QaapTranscriptTraceEventDTO): string | false 
         const preview = cutText(event.content, THOUGHT_HEAD_CHARS, 0);
         return keepsDerivedFacts(event.content, preview) && preview;
     }
-    if (event.type !== 'tool_call' || !event.result || event.result.length <= QAAP_TRIM_MIN_CHARS || PARSED_RESULT_TOOL_PATTERN.test(event.name)) {
+    if (event.type !== 'tool_call' || !event.result || event.result.length <= QAAP_TRIM_MIN_CHARS || PARSED_RESULT_TOOL_PATTERN.test(event.name) && !LISTING_TOOL_PATTERN.test(event.name)) {
         return false;
     }
     const preview = cutText(event.result, TOOL_RESULT_HEAD_CHARS, TOOL_RESULT_TAIL_CHARS);

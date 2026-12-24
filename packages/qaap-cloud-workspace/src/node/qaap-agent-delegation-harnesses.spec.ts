@@ -484,9 +484,18 @@ describe('agent delegation on Codex and OpenCode', () => {
             expect(agents.map(agent => agent.agent)).to.not.include('shell');
             const codex = agents.find(agent => agent.agent === 'codex')!;
             expect(codex.selectable).to.equal(true);
-            expect(codex.models).to.deep.equal([{ model: 'gpt-5.5', label: 'GPT-5.5' }]);
+            expect(codex.models).to.deep.equal(['gpt-5.5']);
             expect(agents.find(agent => agent.agent === 'pi')).to.include({ selectable: false, reason: 'not-connected' });
             expect(agents.find(agent => agent.agent === 'claude')!.current).to.equal(true);
+        });
+
+        it('lists the first models of a harness with many, and all of them when it is asked for', () => {
+            const ids = Array.from({ length: 40 }, (_, index) => `m-${index}`);
+            store.taskRunner.listModelsForAgent = (agentId: string) => (agentId === 'codex' ? ids : []).map(modelId => ({ provider: 'openai', vendor: 'v', modelId, label: modelId })) as never;
+            const { service } = makeService(store);
+            const short = service.listAgents(CTX).agents.find(agent => agent.agent === 'codex')!;
+            expect([short.models.length, short.moreModels]).to.deep.equal([12, 28]);
+            expect(service.listAgents(CTX, { agent: 'codex' }).agents.map(agent => [agent.agent, agent.models.length, agent.moreModels])).to.deep.equal([['codex', 40, undefined]]);
         });
 
         it('starts a child on another connected harness with one of its listed models', async () => {

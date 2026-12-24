@@ -41,6 +41,8 @@ import {
     type QaapChildApplyFailure,
     type QaapChildApplyRequest,
     type QaapDelegationAgentOption,
+    QAAP_LIST_AGENTS_MODELS_MAX,
+    type QaapListAgentsRequest,
     type QaapListAgentsResponse,
     type QaapChildApplyResponse,
     type QaapDelegateRequest,
@@ -422,8 +424,17 @@ export class QaapAgentDelegationService {
     }
 
     /** `qaaq_list_agents`: the harnesses (and models) a child of this parent may run with. */
-    listAgents(ctx: QaapDelegationCallerContext): QaapListAgentsResponse {
-        return { agents: this.agentOptions(this.requireParent(ctx)) };
+    listAgents(ctx: QaapDelegationCallerContext, request: QaapListAgentsRequest = {}): QaapListAgentsResponse {
+        const agents = this.agentOptions(this.requireParent(ctx));
+        const named = request.agent?.toLowerCase();
+        return {
+            agents: named ? agents.filter(option => option.agent.toLowerCase() === named)
+                : agents.map(option => option.models.length <= QAAP_LIST_AGENTS_MODELS_MAX ? option : {
+                    ...option,
+                    models: option.models.slice(0, QAAP_LIST_AGENTS_MODELS_MAX),
+                    moreModels: option.models.length - QAAP_LIST_AGENTS_MODELS_MAX,
+                }),
+        };
     }
 
     /**
@@ -444,7 +455,7 @@ export class QaapAgentDelegationService {
                 const models = agent.available
                     ? runner.listModelsForAgent(agent.id, parent.ownerLogin)
                         .filter(model => model.available !== false)
-                        .map(model => ({ model: model.modelId, label: model.label }))
+                        .map(model => model.modelId)
                     : [];
                 return {
                     agent: agent.id,

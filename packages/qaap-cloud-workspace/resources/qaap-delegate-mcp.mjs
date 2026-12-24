@@ -344,13 +344,18 @@ const TOOL_DEFINITIONS = Object.freeze([
     {
         name: 'qaaq_list_agents',
         description: [
-            'List the agent harnesses and models a child can run with: which are connected and selectable now, which can run',
-            'readonly children, and which one you run on. Use it before choosing `agent` or `model` in qaaq_delegate, for',
-            'example to send a review to another model.',
+            'List the agent harnesses and models a child can run with: which are selectable now, which can run readonly children, and',
+            'which one you run on. Not needed for an agent and model the user already named.',
         ].join(' '),
         inputSchema: {
             type: 'object',
-            properties: {},
+            properties: {
+                agent: {
+                    type: 'string',
+                    pattern: ID_PATTERN,
+                    description: 'One harness, to get all its models.',
+                },
+            },
             additionalProperties: false,
         },
     },
@@ -1940,7 +1945,8 @@ export function createQaapDelegateServer(options = {}) {
                 const meta = typeof payload.screenshotId === 'string' ? { deviceId: payload.deviceId, screenshotId: payload.screenshotId } : { deviceId: payload.deviceId };
                 return { content: [{ type: 'text', text: JSON.stringify(meta, null, 2) }, { type: 'image', data: payload.image.data, mimeType: payload.image.mimeType || 'image/png' }] };
             }
-            return toolResult(payload !== undefined ? JSON.stringify(payload, null, 2) : text);
+            // Read by a model that pays for every space.
+            return toolResult(payload !== undefined ? JSON.stringify(payload) : text);
         } catch (error) {
             if (entry.clientCancelled) {
                 log(`${name} cancelled by the client`);

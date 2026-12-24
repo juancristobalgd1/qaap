@@ -69,7 +69,7 @@ export class QaapAgentDelegationEndpoint implements BackendApplicationContributi
             cancel: { parse: parseQaapTaskCancelRequest, run: (ctx, request) => this.delegation.cancel(ctx, request) },
             childApply: { parse: parseQaapChildApplyRequest, run: (ctx, request) => this.delegation.childApply(ctx, request) },
             send: { parse: parseQaapTaskSendRequest, run: (ctx, request) => this.delegation.send(ctx, request) },
-            listAgents: { parse: parseQaapListAgentsRequest, run: ctx => this.delegation.listAgents(ctx) },
+            listAgents: { parse: parseQaapListAgentsRequest, run: (ctx, request) => this.delegation.listAgents(ctx, request) },
         };
         for (const operation of Object.keys(routes) as QaapAgentDelegationOperation[]) {
             app.post(`${QAAP_AGENT_DELEGATION_API_PATH}${QAAP_AGENT_DELEGATION_ROUTES[operation]}`, json({ limit: DELEGATION_BODY_LIMIT }), (req, res) => {
