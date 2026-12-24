@@ -20,6 +20,7 @@ import {
     githubPullRequestTestsFromChecks,
     fetchGithubUser,
     fetchGithubPullRequestReviews,
+    fetchGithubPullRequestDiff,
     fetchGithubPullRequestTimeline,
     GithubApiError,
     exchangeGithubCode,
@@ -621,6 +622,29 @@ describe('pull request detail extras (checks, reviews, timeline)', () => {
         ])) as typeof fetch;
         const reviews = await fetchGithubPullRequestReviews('token', 'o', 'r', 1);
         expect(reviews.map(review => `${review.login}:${review.state}`)).to.deep.equal(['ana:approved', 'bo:changes_requested']);
+    });
+
+    it('reads every changed file with its whole diff, both line numbers and the renamed path', async () => {
+        const patch = '@@ -1,3 +1,3 @@ function a()\n one\n--- two\n+++ 2\n three\n\\ No newline at end of file';
+        const asked: string[] = [];
+        globalThis.fetch = (async (input: RequestInfo | URL) => {
+            const page = new URL(String(input)).searchParams.get('page');
+            asked.push(page!);
+            return json(page === '1'
+                ? Array.from({ length: 100 }, (_, index) => ({ filename: `f${index}`, status: 'added', additions: 1, deletions: 0, patch: '@@ -0,0 +1 @@\n+x' }))
+                : [{ filename: 'new.ts', previous_filename: 'old.ts', status: 'renamed', additions: 1, deletions: 1, patch }, { filename: 'logo.png', status: 'modified', additions: 0, deletions: 0 }]);
+        }) as typeof fetch;
+        const { files, truncated } = await fetchGithubPullRequestDiff('token', 'o', 'r', 1);
+        expect(asked).to.deep.equal(['1', '2']);
+        expect(truncated).to.equal(undefined);
+        expect(files).to.have.length(102);
+        expect(files[100]).to.deep.equal({
+            path: 'new.ts', previousPath: 'old.ts', status: 'renamed', adds: 1, dels: 1, lines: [
+                { t: 'hunk', o: 1, n: 1, s: 'function a()' }, { t: 'ctx', o: 1, n: 1, s: 'one' },
+                { t: 'del', o: 2, s: '-- two' }, { t: 'add', n: 2, s: '++ 2' }, { t: 'ctx', o: 3, n: 3, s: 'three' },
+            ],
+        });
+        expect(files[101].lines).to.deep.equal([]);
     });
 
     it('maps timeline events and drops unknown ones', async () => {

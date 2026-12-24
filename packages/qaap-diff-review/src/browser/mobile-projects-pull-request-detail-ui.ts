@@ -4,19 +4,23 @@
 // *****************************************************************************
 
 import {
+    fetchQaapGithubPullRequestFiles,
     mergeQaapGithubPullRequest,
     writeQaapGithubPullRequest,
 } from '@theia/qaap-adapters/lib/browser/qaap-github-auth-client';
 import type {
     QaapGithubPullRequestCheck,
-    QaapGithubPullRequestFile,
+    QaapGithubPullRequestFilesResponse,
     QaapGithubPullRequestSummary,
     QaapGithubPullRequestTimelineEvent,
     QaapGithubPullRequestWriteRequest,
 } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
+import { QAAP_GITHUB_TIMELINE_TEXT_LIMIT } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import { nls } from '@theia/core/lib/common/nls';
 import { hasPullRequestDiffStat } from '@theia/qaap-shared-core/lib/common/qaap-pull-request-diff-stat';
-import * as markdownit from '@theia/core/shared/markdown-it';
+import { renderGithubMarkdown } from './qaap-github-markdown';
+import { QaapPullRequestCodeView } from './qaap-pull-request-code-view';
+import { QaapPullRequestTimelineView } from './qaap-pull-request-timeline-view';
 
 export interface MobileProjectsPullRequestDetailHost {
     pullRequestDetail: QaapGithubPullRequestSummary | undefined;
@@ -32,6 +36,8 @@ export interface MobileProjectsPullRequestDetailHost {
     onPullRequestMerged?(pullRequest: QaapGithubPullRequestSummary): void;
     /** Asks GitHub for the pull request again, after something was published on it. */
     reloadPullRequest?(pullRequest: QaapGithubPullRequestSummary): Promise<void>;
+    /** The changed files; replaced in tests. */
+    loadPullRequestFiles?(pullRequest: QaapGithubPullRequestSummary): Promise<QaapGithubPullRequestFilesResponse>;
     /** Publishes on GitHub; replaced in tests. */
     writePullRequest?(request: QaapGithubPullRequestWriteRequest): Promise<void>;
 }
@@ -51,9 +57,10 @@ const CHECK_STATE_ORDER: readonly PullRequestCheckState[] = ['failed', 'running'
 /** Main-content pull-request detail surface opened from the sidebar navigator. */
 export class MobileProjectsPullRequestDetailUi {
 
-    protected readonly descriptionMarkdown = markdownit({ linkify: true });
     protected activeTab: PullRequestDetailTab = 'summary';
-    protected readonly expandedFiles = new Set<string>();
+    protected readonly codeView = new QaapPullRequestCodeView(pullRequest => this.host.loadPullRequestFiles?.(pullRequest)
+        ?? fetchQaapGithubPullRequestFiles(pullRequest.owner, pullRequest.repo, pullRequest.number));
+    protected readonly openedCommits = new Set<string>();
     protected descriptionEditing = false;
     protected descriptionExpanded = true;
     protected checksExpanded = true;
@@ -158,7 +165,7 @@ export class MobileProjectsPullRequestDetailUi {
         if (key !== this.renderedPullRequestKey) {
             this.renderedPullRequestKey = key;
             this.activeTab = 'summary';
-            this.expandedFiles.clear();
+            this.openedCommits.clear();
             this.descriptionEditing = false;
             this.descriptionEdited = false;
             this.description = pullRequest.description?.trim() ?? '';
@@ -198,7 +205,8 @@ export class MobileProjectsPullRequestDetailUi {
         }
         root.append(this.createTabBar(pullRequest));
         if (this.activeTab === 'code') {
-            root.append(this.createCodeView(pullRequest));
+            this.codeView.show(pullRequest);
+            root.append(this.codeView.element);
         } else if (this.activeTab === 'timeline') {
             root.append(this.createTimelineView(pullRequest));
         } else {
@@ -663,91 +671,26 @@ export class MobileProjectsPullRequestDetailUi {
 
     /** Timeline tab: GitHub's issue timeline (commits, comments, reviews, labels, merges), oldest first. */
     protected createTimelineView(pullRequest: QaapGithubPullRequestSummary): HTMLElement {
-        const list = document.createElement('ol');
-        list.className = 'qaap-pr-timeline';
         const events: QaapGithubPullRequestTimelineEvent[] = [
             { kind: 'other', actor: pullRequest.author, actorAvatarUrl: pullRequest.authorAvatarUrl, text: undefined },
             ...(pullRequest.timeline ?? []),
             ...this.unconfirmedTimelineEntries(pullRequest),
         ];
-        for (const event of events) {
-            const item = document.createElement('li');
-            item.className = `qaap-pr-timeline-item theia-mod-${event.kind}`;
-            const marker = document.createElement('span');
-            marker.className = `qaap-pr-timeline-marker codicon ${this.timelineIcon(event)}`;
-            marker.setAttribute('aria-hidden', 'true');
-            const body = document.createElement('div');
-            body.className = 'qaap-pr-timeline-body';
-            const line = document.createElement('div');
-            line.className = 'qaap-pr-timeline-line';
-            if (event.actor) {
-                const actor = document.createElement('strong');
-                actor.textContent = event.actor;
-                line.append(actor, document.createTextNode(' '));
-            }
-            line.append(document.createTextNode(this.timelineVerb(event)));
-            if (event.createdAt) {
-                const when = document.createElement('span');
-                when.className = 'qaap-pr-muted';
-                when.textContent = ` · ${this.formatRelativeTime(event.createdAt)}`;
-                line.append(when);
-            }
-            body.append(line);
-            if (event.text && (event.kind === 'commented' || event.kind === 'reviewed')) {
-                const bubble = document.createElement('div');
-                bubble.className = 'qaap-pr-timeline-bubble theia-mobile-work-hub-pull-request-description-text';
-                bubble.innerHTML = this.descriptionMarkdown.render(event.text);
-                body.append(bubble);
-            }
-            item.append(marker, body);
-            list.append(item);
-        }
-        return list;
+        return QaapPullRequestTimelineView.create({
+            events,
+            openedCommits: this.openedCommits,
+            createAvatar: (login, url) => this.createAvatar(login, url),
+            formatTime: iso => this.formatCompactRelativeTime(iso),
+        });
     }
 
     /** What was just published and GitHub's timeline does not list yet. */
     protected unconfirmedTimelineEntries(pullRequest: QaapGithubPullRequestSummary): QaapGithubPullRequestTimelineEvent[] {
         const confirmed = (local: QaapGithubPullRequestTimelineEvent): boolean => (pullRequest.timeline ?? []).some(event =>
-            event.kind === local.kind && event.reviewState === local.reviewState && (event.text ?? '') === (local.text ?? '').slice(0, 2000).trim()
+            event.kind === local.kind && event.reviewState === local.reviewState && (event.text ?? '') === (local.text ?? '').slice(0, QAAP_GITHUB_TIMELINE_TEXT_LIMIT)
             && Date.parse(event.createdAt ?? '') >= Date.parse(local.createdAt ?? '') - PUBLISHED_CLOCK_SKEW_MS);
         this.localTimelineEntries = this.localTimelineEntries.filter(local => !confirmed(local));
         return this.localTimelineEntries;
-    }
-
-    protected timelineIcon(event: QaapGithubPullRequestTimelineEvent): string {
-        switch (event.kind) {
-            case 'committed': case 'head_ref_force_pushed': return 'codicon-git-commit';
-            case 'commented': return 'codicon-comment';
-            case 'reviewed': return event.reviewState === 'approved' ? 'codicon-pass' : event.reviewState === 'changes_requested' ? 'codicon-request-changes' : 'codicon-eye';
-            case 'labeled': case 'unlabeled': return 'codicon-tag';
-            case 'merged': return 'codicon-git-merge';
-            case 'closed': return 'codicon-circle-slash';
-            case 'reopened': case 'ready_for_review': return 'codicon-git-pull-request';
-            case 'review_requested': return 'codicon-person-add';
-            case 'renamed': return 'codicon-edit';
-            default: return 'codicon-git-pull-request';
-        }
-    }
-
-    protected timelineVerb(event: QaapGithubPullRequestTimelineEvent): string {
-        switch (event.kind) {
-            case 'committed': return nls.localize('qaap/pullRequests/tlCommitted', 'committed {0}', event.text ?? '');
-            case 'commented': return nls.localize('qaap/pullRequests/tlCommented', 'commented');
-            case 'reviewed': return event.reviewState === 'approved' ? nls.localize('qaap/pullRequests/tlApproved', 'approved these changes')
-                : event.reviewState === 'changes_requested' ? nls.localize('qaap/pullRequests/tlChanges', 'requested changes')
-                    : nls.localize('qaap/pullRequests/tlReviewed', 'reviewed');
-            case 'labeled': return nls.localize('qaap/pullRequests/tlLabeled', 'added the {0} label', event.text ?? '');
-            case 'unlabeled': return nls.localize('qaap/pullRequests/tlUnlabeled', 'removed the {0} label', event.text ?? '');
-            case 'merged': return nls.localize('qaap/pullRequests/tlMerged', 'merged this pull request');
-            case 'closed': return nls.localize('qaap/pullRequests/tlClosed', 'closed this pull request');
-            case 'reopened': return nls.localize('qaap/pullRequests/tlReopened', 'reopened this pull request');
-            case 'review_requested': return nls.localize('qaap/pullRequests/tlReviewRequested', 'requested a review');
-            case 'ready_for_review': return nls.localize('qaap/pullRequests/tlReady', 'marked this ready for review');
-            case 'convert_to_draft': return nls.localize('qaap/pullRequests/tlDraft', 'converted this to a draft');
-            case 'head_ref_force_pushed': return nls.localize('qaap/pullRequests/tlForcePushed', 'force-pushed the branch');
-            case 'renamed': return nls.localize('qaap/pullRequests/tlRenamed', 'changed the title to {0}', event.text ?? '');
-            default: return nls.localize('qaap/pullRequests/tlOpened', 'opened this pull request');
-        }
     }
 
     protected async write(request: QaapGithubPullRequestWriteRequest): Promise<void> {
@@ -822,7 +765,7 @@ export class MobileProjectsPullRequestDetailUi {
         } else {
             const text = document.createElement('div');
             text.className = 'theia-mobile-work-hub-pull-request-description-text';
-            text.innerHTML = this.descriptionMarkdown.render(this.description);
+            renderGithubMarkdown(text, this.description);
             body.append(text);
         }
         return body;
@@ -1181,83 +1124,6 @@ export class MobileProjectsPullRequestDetailUi {
         return dialog;
     }
 
-    protected createCodeView(pullRequest: QaapGithubPullRequestSummary): HTMLElement {
-        const code = document.createElement('div');
-        code.className = 'theia-mobile-work-hub-pull-request-code';
-        const intro = document.createElement('p');
-        intro.className = 'theia-mobile-work-hub-pull-request-code-summary';
-        intro.textContent = hasPullRequestDiffStat(pullRequest) && Number.isFinite(pullRequest.files)
-            ? nls.localize(
-                'qaap/pullRequests/codeSummary',
-                '{0} files changed · +{1} -{2}',
-                String(pullRequest.files),
-                String(pullRequest.adds),
-                String(pullRequest.dels),
-            )
-            : nls.localize('qaap/pullRequests/codeSummaryUnknown', 'Changes are not loaded yet');
-        code.append(intro);
-        if (pullRequest.filesPreview.length === 0) {
-            code.append(this.createEmptyCodeState());
-            return code;
-        }
-        for (const file of pullRequest.filesPreview) {
-            code.append(this.createFilePreview(file));
-        }
-        return code;
-    }
-
-    protected createFilePreview(file: QaapGithubPullRequestFile): HTMLElement {
-        const section = document.createElement('section');
-        section.className = 'theia-mobile-work-hub-pull-request-file';
-        const header = document.createElement('button');
-        header.type = 'button';
-        header.className = 'theia-mobile-work-hub-pull-request-file-header';
-        const chevron = document.createElement('span');
-        chevron.className = `codicon ${this.expandedFiles.has(file.f) ? 'codicon-chevron-down' : 'codicon-chevron-right'}`;
-        chevron.setAttribute('aria-hidden', 'true');
-        const name = document.createElement('span');
-        name.className = 'theia-mobile-work-hub-pull-request-file-name';
-        name.textContent = file.f;
-        const stats = document.createElement('span');
-        stats.className = 'theia-mobile-work-hub-pull-request-file-stats';
-        stats.textContent = `+${file.adds} -${file.dels}`;
-        header.append(chevron, name, stats);
-        header.setAttribute('aria-expanded', String(this.expandedFiles.has(file.f)));
-        header.addEventListener('click', () => {
-            if (this.expandedFiles.has(file.f)) {
-                this.expandedFiles.delete(file.f);
-            } else {
-                this.expandedFiles.add(file.f);
-            }
-            this.render();
-        });
-        section.append(header);
-        if (this.expandedFiles.has(file.f)) {
-            const lines = document.createElement('div');
-            lines.className = 'theia-mobile-work-hub-pull-request-diff';
-            for (const line of file.preview) {
-                const row = document.createElement('div');
-                row.className = `theia-mobile-work-hub-pull-request-diff-line theia-mod-${line.t}`;
-                const number = document.createElement('span');
-                number.className = 'theia-mobile-work-hub-pull-request-diff-number';
-                number.textContent = String(line.n);
-                const text = document.createElement('code');
-                text.textContent = `${line.t === 'add' ? '+' : line.t === 'del' ? '-' : ' '} ${line.s}`;
-                row.append(number, text);
-                lines.append(row);
-            }
-            section.append(lines);
-        }
-        return section;
-    }
-
-    protected createEmptyCodeState(): HTMLElement {
-        const empty = document.createElement('div');
-        empty.className = 'theia-mobile-work-hub-pull-request-empty-code';
-        empty.textContent = nls.localize('qaap/pullRequests/noCodePreview', 'No code preview is available.');
-        return empty;
-    }
-
     protected createCollapsibleSection(
         titleText: string,
         expanded: boolean,
@@ -1400,24 +1266,5 @@ export class MobileProjectsPullRequestDetailUi {
             case 'pending': return nls.localize('qaap/pullRequests/checksPending', 'Checks in progress');
             default: return nls.localize('qaap/pullRequests/checksUnknown', 'No CI checks reported');
         }
-    }
-
-    protected formatRelativeTime(updatedAt: string): string {
-        const timestamp = Date.parse(updatedAt);
-        if (!Number.isFinite(timestamp)) {
-            return nls.localize('qaap/pullRequests/justNowDetail', 'recently');
-        }
-        const minutes = Math.max(0, Math.floor((Date.now() - timestamp) / 60_000));
-        if (minutes < 1) {
-            return nls.localize('qaap/pullRequests/justNowDetail', 'just now');
-        }
-        if (minutes < 60) {
-            return nls.localize('qaap/pullRequests/minutesAgoDetail', '{0} minutes ago', String(minutes));
-        }
-        const hours = Math.floor(minutes / 60);
-        if (hours < 24) {
-            return nls.localize('qaap/pullRequests/hoursAgoDetail', '{0} hours ago', String(hours));
-        }
-        return nls.localize('qaap/pullRequests/daysAgoDetail', '{0} days ago', String(Math.floor(hours / 24)));
     }
 }

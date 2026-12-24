@@ -60,6 +60,7 @@ import {
     exchangeGithubCode,
     fetchGithubIssueDetail,
     fetchGithubPullRequestDetail,
+    fetchGithubPullRequestDiff,
     fetchGithubPullRequestNumberForBranch,
     fetchGithubRepositoryPullRequestRefs,
     fetchGithubPullRequests,
@@ -312,6 +313,7 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         app.get(`${QAAP_GITHUB_API_PATH}/pull-requests`, QaapAsyncRoute.wrap('qaap-github-oauth', (req, res) => this.handleGithubPullRequests(req, res)));
         app.get(`${QAAP_GITHUB_API_PATH}/pull-requests/search`, QaapAsyncRoute.wrap('qaap-github-oauth', (req, res) => this.handleSearchGithubPullRequests(req, res)));
         app.get(`${QAAP_GITHUB_API_PATH}/pull-requests/detail`, QaapAsyncRoute.wrap('qaap-github-oauth', (req, res) => this.handleGithubPullRequestDetail(req, res)));
+        app.get(`${QAAP_GITHUB_API_PATH}/pull-requests/files`, QaapAsyncRoute.wrap('qaap-github-oauth', (req, res) => this.handleGithubPullRequestDetail(req, res, true)));
         app.get(`${QAAP_GITHUB_API_PATH}/pull-requests/by-branch`, QaapAsyncRoute.wrap('qaap-github-oauth', (req, res) => this.handleGithubPullRequestByBranch(req, res)));
         app.get(`${QAAP_GITHUB_API_PATH}/pull-requests/repository`, QaapAsyncRoute.wrap('qaap-github-oauth', (req, res) => this.handleGithubRepositoryPullRequests(req, res)));
         app.post(`${QAAP_GITHUB_API_PATH}/pull-requests/merge`, QaapAsyncRoute.wrap('qaap-github-oauth', (req, res) => this.handleMergeGithubPullRequest(req, res)));
@@ -1188,8 +1190,8 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         }
     }
 
-    /** Full detail (branches, stats, files) for a pull request surfaced by the search listing. */
-    protected async handleGithubPullRequestDetail(req: Request, res: Response): Promise<void> {
+    /** Full detail (branches, stats, checks) of a pull request, or with `files` every changed file with its diff. */
+    protected async handleGithubPullRequestDetail(req: Request, res: Response, files = false): Promise<void> {
         const auth = await this.authenticateGithub(req);
         if (auth.kind === 'unauthorized') {
             res.status(401).json({ error: 'Not signed in' });
@@ -1214,6 +1216,10 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             return;
         }
         try {
+            if (files) {
+                res.json(await fetchGithubPullRequestDiff(auth.session.accessToken, owner, repo, number));
+                return;
+            }
             const pullRequest = await fetchGithubPullRequestDetail(auth.session.accessToken, owner, repo, number);
             res.json({ pullRequest });
         } catch (err) {
