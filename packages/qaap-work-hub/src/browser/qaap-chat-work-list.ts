@@ -149,7 +149,7 @@ export class QaapChatWorkList {
         const asking = new Set(this.deps.approvals().map(approval => approval.conversationId));
         const subagentLabel = nls.localize('qaap/chatWork/subagent', 'Subagent');
         const works: Work[] = [];
-        const subagentFolders = new Set<string>();
+        const subagents: Summary[] = [];
         for (const summary of this.deps.summaries()) {
             const isThread = summary.openedFromId === conv.id;
             // The subtasks of a plan have a card of their own.
@@ -158,7 +158,7 @@ export class QaapChatWorkList {
                 continue;
             }
             if (isSubagent) {
-                subagentFolders.add(summary.cwd);
+                subagents.push(summary);
             }
             works.push({
                 id: summary.id, kind: isThread ? 'thread' : 'subagent', title: summary.title, updatedAt: summary.updatedAt,
@@ -169,8 +169,8 @@ export class QaapChatWorkList {
         }
         const leader = resolveLeaderTaskIdFromMessages(conv.messages);
         for (const task of leader ? this.deps.childTasks(leader) : []) {
-            // The task behind a subagent that is listed already.
-            if (!subagentFolders.has(task.cwd)) {
+            // The task behind a subagent that is listed already: it alone works in a copy, and one that only reads shares the folder.
+            if (!subagents.some(subagent => subagent.cwd === task.cwd && (subagent.worktreeBranch || subagent.title === task.title))) {
                 works.push({
                     id: task.id, kind: 'subagent', title: task.title, from: subagentLabel, updatedAt: task.finishedAt ?? task.createdAt,
                     ...this.stateOf(task.state), open: () => this.deps.openTask(task.id),

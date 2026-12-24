@@ -3,11 +3,12 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { withoutFileNameLinks } from '@theia/qaap-shared-core/lib/common/qaap-markdown-file-names';
 import * as DOMPurify from '@theia/core/shared/dompurify';
 import * as markdownit from '@theia/core/shared/markdown-it';
 
 /** GitHub text mixes markdown and HTML (`<details>`, badges in `<sub>`), and a single line break is a line break. */
-const markdown = markdownit({ html: true, linkify: true, breaks: true });
+const markdown = withoutFileNameLinks(markdownit({ html: true, linkify: true, breaks: true }));
 
 type Purifier = Pick<typeof DOMPurify, 'sanitize' | 'isSupported'>;
 

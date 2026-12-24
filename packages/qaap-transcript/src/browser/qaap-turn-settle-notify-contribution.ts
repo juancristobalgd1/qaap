@@ -15,6 +15,27 @@ import { QaapCompletionSound } from '@theia/qaap-shared-core/lib/browser/qaap-co
 import { QaapTurnSettleNotifier, QAAP_NAVIGATE_TO_CONVERSATION_EVENT } from '@theia/qaap-shared-core/lib/browser/qaap-turn-settle-notifier';
 
 /**
+ * Whether the user hears of this turn's end from another conversation: the task of a subagent or of a part of a plan, or the chat
+ * that waits for a thread. Asked some seconds after the end: by then that chat was told (it no longer waits), or it works and is
+ * told next. One that keeps waiting (it asked the user something, or is archived or on another computer) lets the thread notify.
+ *
+ * @param awaited a chat waited for the turn that ended. Not when the user went on in the thread by themselves.
+ */
+export function isToldInAnotherConversation(
+    summary: QaapAgentConversationSummaryDTO, all: readonly QaapAgentConversationSummaryDTO[], awaited: boolean,
+): boolean {
+    const parent = summary.parentConversationId ? all.find(candidate => candidate.id === summary.parentConversationId) : undefined;
+    if (parent) {
+        return !parent.archived;
+    }
+    if (!awaited || !summary.openedBy) {
+        return false;
+    }
+    const chat = all.find(candidate => candidate.id === summary.openedBy!.conversationId);
+    return !!chat && !chat.archived && (!summary.openedBy.awaitingReport || (chat.status === 'streaming' && !chat.handoff));
+}
+
+/**
  * Watches conversation summaries — the same live feed the Work Hub cards subscribe to — for a
  * streaming turn settling, and fires a Web Notification when it does. Deliberately hooked at the
  * summary layer (rather than the transcript widget) so it works even when no transcript view is
@@ -34,6 +55,8 @@ export class QaapTurnSettleNotifyContribution implements FrontendApplicationCont
     protected readonly priorStatus = new Map<string, QaapAgentConversationSummaryDTO['status']>();
     /** Wall-clock start of each conversation's current streaming phase (see recordModelTurnLatency). */
     protected readonly streamingSince = new Map<string, number>();
+    /** Threads whose running turn a chat waits for. Read while it runs: the chat stops waiting as soon as it is told. */
+    protected readonly awaitedByChat = new Set<string>();
     /** Pending settle confirmations — a conversation's status can flicker to idle between messages. */
     protected readonly pendingSettle = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -55,6 +78,9 @@ export class QaapTurnSettleNotifyContribution implements FrontendApplicationCont
             const previous = this.priorStatus.get(summary.id);
             this.priorStatus.set(summary.id, summary.status);
             if (summary.status === 'streaming') {
+                if (summary.openedBy?.awaitingReport) {
+                    this.awaitedByChat.add(summary.id);
+                }
                 // A settle followed by more streaming within the confirmation
                 // window is a mid-turn status flicker, not a real settlement —
                 // cancel the pending confirmation and KEEP the original
@@ -94,6 +120,10 @@ export class QaapTurnSettleNotifyContribution implements FrontendApplicationCont
             return;
         }
         this.recordModelTurnLatency(latest);
+        const awaited = this.awaitedByChat.delete(latest.id);
+        if (isToldInAnotherConversation(latest, this.conversations.listAllSummaries(), awaited)) {
+            return;
+        }
         // The `run_cancelled` marker is only carried on the full conversation's trace events,
         // not on the summary (see isFailedRunSummary's doc comment), so a clean user-cancelled
         // turn cannot be distinguished from a normal completion at this layer — it is reported

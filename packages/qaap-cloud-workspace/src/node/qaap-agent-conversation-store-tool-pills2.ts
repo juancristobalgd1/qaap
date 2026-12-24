@@ -8,6 +8,8 @@ import type { QaapAgentConversationStoreContext } from './qaap-agent-conversatio
 import { assertAgentAllowedOnHostedRuntime } from '@theia/qaap-shared-core/lib/common/qaap-hosted-agent-auth-policy';
 
 import { QaapAgentConversation, QaapAgentConversationStatus, QaapAgentMessage, QaapConversationCheckpoint, QaapCreateAgentConversationRequest, toConversationSummary } from '../common/qaap-agent-conversation';
+import { isQaapConversationWritableHere } from './qaap-handoff-conversation-guard';
+import { isLastTurnCancelled } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { QaapTaskPlan } from '@theia/qaap-shared-core/lib/common/qaap-task-plan';
 
 import { resolveQaapAgentMentionToken } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
@@ -155,6 +157,27 @@ export function postAutoContinueMessageExtracted(ctx: QaapAgentConversationStore
             undefined,
             { autoContinueRootMessageId: rootUserMessageId },
         );
+}
+
+/**
+ * Whether the user hears of this turn's end from another conversation, so that it needs no notification of its own: the parts of
+ * a plan and subagents end in the task that started them, and a thread in the chat that waits for it. A chat that asked the user
+ * something, failed, was stopped or moved to another computer keeps the news to itself (`QaapAgentThreadsService.report`), and
+ * then the thread speaks.
+ */
+export function isToldInAnotherConversation(conversations: Pick<Map<string, QaapAgentConversation>, 'get'>, conversationId: string): boolean {
+        const conv = conversations.get(conversationId);
+        const parent = conv?.parentConversationId ? conversations.get(conv.parentConversationId) : undefined;
+        if (parent) {
+            return !parent.archived;
+        }
+        const chat = conv?.openedBy?.awaitingReport ? conversations.get(conv.openedBy.conversationId) : undefined;
+        if (!chat || chat.archived || !isQaapConversationWritableHere(chat)) {
+            return false;
+        }
+        const verdict = [...chat.messages].reverse().find(message => message.role === 'user')?.turnVerdict?.taskState;
+        // A stopped turn leaves its mark on the messages and no verdict.
+        return chat.status === 'streaming' || ((verdict === undefined || verdict === 'completed' || verdict === 'completed_with_warnings') && !isLastTurnCancelled(chat));
 }
 
 /** Whether this chat has opened threads, or is the last one that wrote in some. */

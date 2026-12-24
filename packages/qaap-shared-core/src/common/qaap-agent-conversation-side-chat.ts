@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { parseQaapReportMessage } from './qaap-report-message';
+
 /** Where a conversation came from when it is not a plain thread: only a side chat today. */
 type SideChatOrigin = 'side-chat';
 
@@ -136,7 +138,7 @@ export function sideChatVisibleTitle(title: string, firstUserContent?: string): 
  */
 export function buildSideChatContextPreamble(source: QaapSideChatContextSource, limit = QAAP_SIDE_CHAT_CONTEXT_CHAR_LIMIT): string | undefined {
     const turns = source.messages.map(message => ({ role: message.role, text: message.role === 'user' ? stripSideChatPreamble(message.text) : message.text }));
-    const lastUser = [...turns].reverse().find(message => message.role === 'user' && message.text.trim());
+    const lastUser = [...turns].reverse().find(message => message.role === 'user' && message.text.trim() && !parseQaapReportMessage(message.text));
     const lastAgent = [...turns].reverse().find(message => message.role === 'agent' && message.text.trim());
     if (!lastUser && !lastAgent) {
         return undefined;

@@ -174,6 +174,8 @@ export interface QaapAgentConversationSummaryDTO {
     readonly parentConversationId?: string;
     /** The chat whose agent opened this conversation as a thread: it is listed under it. */
     readonly openedFromId?: string;
+    /** The chat that hears how this conversation's work ends: the last one whose agent opened it or wrote in it. */
+    readonly openedBy?: { readonly conversationId: string; readonly awaitingReport?: boolean };
     /** Set on a side chat: a quick conversation opened beside another one (`doc/qaap-side-chat.md`). */
     readonly origin?: 'side-chat';
     /** Set on a side chat: the conversation it was opened from. Not the plan-fan-out link (`parentConversationId`). */
@@ -410,6 +412,8 @@ export interface QaapAgentConversationDTO {
     readonly parentConversationId?: string;
     /** The chat whose agent opened this conversation as a thread: it is listed under it. */
     readonly openedFromId?: string;
+    /** The chat that hears how this conversation's work ends: the last one whose agent opened it or wrote in it. */
+    readonly openedBy?: { readonly conversationId: string; readonly awaitingReport?: boolean };
     /** Set on a side chat: a quick conversation opened beside another one (`doc/qaap-side-chat.md`). */
     readonly origin?: 'side-chat';
     /** Set on a side chat: the conversation it was opened from. Not the plan-fan-out link (`parentConversationId`). */
@@ -767,6 +771,7 @@ export function conversationToSummary(conv: QaapAgentConversationDTO): QaapAgent
         ...(conv.taskPlan ? { taskPlan: conv.taskPlan } : {}),
         ...(conv.parentConversationId ? { parentConversationId: conv.parentConversationId } : {}),
         ...(conv.openedFromId ? { openedFromId: conv.openedFromId } : {}),
+        ...(conv.openedBy ? { openedBy: conv.openedBy } : {}),
         ...(conv.origin ? { origin: conv.origin } : {}),
         ...(conv.sideChatParentId ? { sideChatParentId: conv.sideChatParentId } : {}),
         ...(conv.taskPlanSubtaskId ? { taskPlanSubtaskId: conv.taskPlanSubtaskId } : {}),

@@ -9,6 +9,7 @@ import {
     QAAP_AGENTS_HUB_QUICK_ACTIONS,
     QAAP_AGENTS_HUB_RECENT_LIMIT,
 } from '@theia/qaap-shared-core/lib/common/qaap-agents-hub-landing';
+import { refreshTranscriptDelegationChips } from '@theia/qaap-transcript/lib/browser/qaap-transcript-delegation-ui';
 import { bindStickyComposerControlClick } from '@theia/qaap-composer/lib/common/qaap-sticky-composer-control-click';
 import { type WorkHubTeamMember } from '@theia/qaap-shared-core/lib/common/qaap-work-hub-team';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
@@ -511,6 +512,7 @@ export function updateGoalLoopChromeExtracted(ctx: MobileProjectsTasksHubUiConte
         syncOpenTranscriptBackgroundJobsRow(ctx.host, activeChatHost);
         const openConversation = ctx.host.transcriptLastConv;
         if (activeChatHost && openConversation) {
+            refreshTranscriptDelegationChips(activeChatHost, id => ctx.host.conversations?.threadStore.getSummary(id));
             // Threads and subagents go on while the chat itself is quiet.
             ctx.host.ensureOverlayUi().chatWork?.render(activeChatHost, openConversation);
         }

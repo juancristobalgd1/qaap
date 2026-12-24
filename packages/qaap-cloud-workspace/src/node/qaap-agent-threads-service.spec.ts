@@ -6,7 +6,7 @@
 import { expect } from 'chai';
 import { parseQaapAgentThreadReport } from '@theia/qaap-shared-core/lib/common/qaap-agent-threads-protocol';
 import type { QaapAgentConversation, QaapAgentMessage, QaapCreateAgentConversationRequest } from '../common/qaap-agent-conversation';
-import { hasOpenedThreads, isAwaitingOpenedThread } from './qaap-agent-conversation-store-tool-pills2';
+import { hasOpenedThreads, isAwaitingOpenedThread, isToldInAnotherConversation } from './qaap-agent-conversation-store-tool-pills2';
 import { QaapAgentThreadsError, QaapAgentThreadsService, type QaapAgentThreadsCaller } from './qaap-agent-threads-service';
 import { QaapToolGateAskBroker, type QaapToolGateAskAction } from './qaap-tool-gate-ask-broker';
 
@@ -213,6 +213,29 @@ describe('QaapAgentThreadsService', () => {
         }
         threads.patch('chat', { messages: chat.messages });
         expect(threads['report']('chat')).to.equal(true);
+    });
+
+    it('notifies the end of a thread on its own only when its chat keeps the news to itself', async () => {
+        const { thread } = await threads.start(caller, { prompt: 'Fix' });
+        const told = (id = thread.threadId): boolean => isToldInAnotherConversation(threads.conversations, id);
+        expect(told()).to.equal(true);
+        const chat = threads.conversations.get('chat')!;
+        for (const taskState of ['blocked', 'cancelled', 'failed']) {
+            threads.patch('chat', { messages: [{ ...chat.messages[0], turnVerdict: { taskState } }] as never });
+            expect(told(), taskState).to.equal(false);
+        }
+        threads.patch('chat', { messages: [chat.messages[0], { id: 'a', role: 'agent', content: '', traceEvents: [{ type: 'run_cancelled' }] }].map((message, index) => index ? message : { ...message, turnVerdict: undefined }) as never });
+        expect(told(), 'stopped, without a verdict').to.equal(false);
+        threads.patch('chat', { messages: chat.messages, archived: true });
+        expect(told()).to.equal(false);
+        threads.patch('chat', { archived: undefined, handoff: { state: 'cloud', pendingDevice: {} } as never });
+        expect(told()).to.equal(false);
+        threads.patch('chat', { handoff: undefined });
+        threads.end(thread.threadId, 'completed', 'Done');
+        // Told once: what the user asks there next is theirs to hear of.
+        expect(told()).to.equal(false);
+        threads.add('helper', '/w/9', { ownerLogin: 'ana', parentConversationId: 'web' });
+        expect([told('helper'), told('web'), told('none')]).to.deep.equal([true, false, false]);
     });
 
     it('writes in a thread and hears the answer, and says when it has to wait its turn', async () => {

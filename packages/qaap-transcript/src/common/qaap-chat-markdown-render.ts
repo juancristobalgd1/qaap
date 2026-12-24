@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { withoutFileNameLinks } from '@theia/qaap-shared-core/lib/common/qaap-markdown-file-names';
 import * as DOMPurify from '@theia/core/shared/dompurify';
 import * as markdownit from '@theia/core/shared/markdown-it';
 import * as markdownitemoji from '@theia/core/shared/markdown-it-emoji';
@@ -23,7 +24,7 @@ export type QaapChatMarkdownRenderMode = 'plain' | 'worker' | 'sync';
 
 export function getSharedChatMarkdownIt(): ReturnType<typeof markdownit> {
     if (!sharedMarkdownIt) {
-        sharedMarkdownIt = markdownit({ linkify: true }).use(markdownitemoji.full);
+        sharedMarkdownIt = withoutFileNameLinks(markdownit({ linkify: true }).use(markdownitemoji.full));
     }
     return sharedMarkdownIt;
 }

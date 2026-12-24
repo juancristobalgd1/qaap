@@ -4,29 +4,14 @@
 // *****************************************************************************
 
 import { nls } from '@theia/core/lib/common/nls';
-import { parseQaapAgentHelperReport } from '@theia/qaap-shared-core/lib/common/qaap-agent-helper-report';
-import { parseQaapAgentThreadReport, type QaapAgentThreadState } from '@theia/qaap-shared-core/lib/common/qaap-agent-threads-protocol';
+import type { QaapAgentThreadState } from '@theia/qaap-shared-core/lib/common/qaap-agent-threads-protocol';
+import { parseQaapReportMessage, qaapThreadStateLabel } from '@theia/qaap-shared-core/lib/common/qaap-report-message';
 import { QAAP_NAVIGATE_TO_CONVERSATION_EVENT } from '@theia/qaap-shared-core/lib/browser/qaap-turn-settle-notifier';
 
 const STATE_ICON: Readonly<Record<QaapAgentThreadState, string>> = {
     'finished': 'codicon-pass', 'needs-you': 'codicon-question', 'failed': 'codicon-error', 'stopped': 'codicon-circle-slash',
     'working': 'codicon-sync codicon-modifier-spin', 'idle': 'codicon-circle-large-outline',
 };
-
-const HELPER_STATE: Readonly<Record<string, QaapAgentThreadState>> = {
-    'completed': 'finished', 'blocked': 'needs-you', 'failed': 'failed', 'cancelled': 'stopped',
-};
-
-function stateLabel(state: QaapAgentThreadState): string {
-    switch (state) {
-        case 'finished': return nls.localize('qaap/threads/finished', 'Finished');
-        case 'needs-you': return nls.localize('qaap/threads/needsYou', 'Needs you');
-        case 'failed': return nls.localize('qaap/threads/failed', 'Failed');
-        case 'stopped': return nls.localize('qaap/threads/stopped', 'Stopped');
-        case 'working': return nls.localize('qaap/threads/working', 'Working');
-        default: return nls.localize('qaap/threads/idle', 'Idle');
-    }
-}
 
 export interface QaapTranscriptWorkRow {
     readonly title: string;
@@ -53,7 +38,7 @@ export function createTranscriptWorkRow(work: QaapTranscriptWorkRow): HTMLElemen
     title.textContent = work.title;
     const detail = document.createElement('span');
     detail.className = 'qaap-transcript-thread-report-detail';
-    detail.textContent = `${work.from} · ${work.stateText ?? stateLabel(work.state)}`;
+    detail.textContent = `${work.from} · ${work.stateText ?? qaapThreadStateLabel(work.state)}`;
     row.append(icon, title, detail);
     row.addEventListener('click', work.onOpen);
     return row;
@@ -68,11 +53,10 @@ export function openConversation(conversationId: string): void {
  * drawn as one line per conversation that opens it, not as a bubble of the user. `undefined` for any other message.
  */
 export function createTranscriptThreadReport(content: string): HTMLElement | undefined {
-    const threads = parseQaapAgentThreadReport(content)?.map(({ threadId, title, state, project }) => ({
-        id: threadId, title, state, from: project, hint: nls.localize('qaap/threads/open', 'Open the thread'),
-    })) ?? parseQaapAgentHelperReport(content)?.map(({ helperId, title, state }) => ({
-        id: helperId, title, state: HELPER_STATE[state] ?? 'working',
-        from: nls.localize('qaap/threads/helper', 'Subagent'), hint: nls.localize('qaap/threads/openHelper', 'Open the subagent'),
+    const threads = parseQaapReportMessage(content)?.map(({ conversationId, title, state, project }) => ({
+        id: conversationId, title, state,
+        from: project ?? nls.localize('qaap/threads/helper', 'Subagent'),
+        hint: project ? nls.localize('qaap/threads/open', 'Open the thread') : nls.localize('qaap/threads/openHelper', 'Open the subagent'),
     }));
     if (!threads) {
         return undefined;

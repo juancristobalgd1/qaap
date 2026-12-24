@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { withoutFileNameLinks } from '@theia/qaap-shared-core/lib/common/qaap-markdown-file-names';
 import { environment } from '@theia/core/lib/common';
 import { Emitter, Event as TheiaEvent } from '@theia/core/lib/common/event';
 import { CommandRegistry } from '@theia/core/lib/common/command';
@@ -366,7 +367,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     protected static readonly CONVERSATIONS_COLLAPSED_LIMIT = MOBILE_PROJECTS_CONVERSATIONS_COLLAPSED_LIMIT;
 
     /** Max automatic verify→fix loops before the closed loop gives up (avoids runaway turns/cost). */
-    protected readonly transcriptMarkdownIt = markdownit({ linkify: true }).use(markdownitemoji.full);
+    protected readonly transcriptMarkdownIt = withoutFileNameLinks(markdownit({ linkify: true }).use(markdownitemoji.full));
 
     /** @internal Used by the extracted mobile-projects-panel-* modules. */
     /** The center column as the plugin marketplace page's host. It resolves only while this panel is on screen. */

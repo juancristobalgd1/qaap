@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { withoutFileNameLinks } from '@theia/qaap-shared-core/lib/common/qaap-markdown-file-names';
 import * as markdownit from '@theia/core/shared/markdown-it';
 import * as markdownitemoji from '@theia/core/shared/markdown-it-emoji';
 import { parseHTML } from 'linkedom';
@@ -17,7 +18,7 @@ const { window } = parseHTML('<!DOCTYPE html><html><body></body></html>');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const createDOMPurify = require('dompurify') as (window: Window) => ReturnType<typeof require>;
 const DOMPurify = createDOMPurify(window as unknown as Window);
-const markdownIt = markdownit({ linkify: true }).use(markdownitemoji.full);
+const markdownIt = withoutFileNameLinks(markdownit({ linkify: true }).use(markdownitemoji.full));
 
 /**
  * Accumulated frozen-prefix HTML per live stream, so each streaming tick parses only the newly

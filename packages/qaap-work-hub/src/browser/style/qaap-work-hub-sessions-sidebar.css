@@ -1231,8 +1231,13 @@
 /* ── Threads under the chat that opened them ── */
 
 .theia-mobile-work-hub-sessions-sidebar-list .theia-mobile-projects-task-row.theia-mod-thread {
-  width: calc(100% - 32px);
-  margin-left: 32px;
+  width: calc(100% - 44px);
+  margin-left: 44px;
+}
+
+/* The arrow has the start of the row: a chat that works has its own mark there too. */
+.theia-mobile-work-hub-sessions-sidebar-list .theia-mobile-projects-task-row.theia-mod-sidebar-compact.theia-mod-has-threads .theia-mobile-projects-task-item {
+  padding-left: 18px;
 }
 
 /* In the free space before the title: the right edge belongs to the time and the row's actions. */

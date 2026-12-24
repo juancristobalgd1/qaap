@@ -554,7 +554,7 @@ export class QaapAgentThreadsService {
                 ];
             }),
             ...this.stillWorking(chat),
-            'Tell the user in a few words what each one did, what it needs from them, or why it stopped. Do not do their work again.',
+            'Tell the user in a few words what each one did, what it needs from them, or why it stopped. Name them by title, never by id. Do not do their work again.',
         ].join('\n');
     }
 

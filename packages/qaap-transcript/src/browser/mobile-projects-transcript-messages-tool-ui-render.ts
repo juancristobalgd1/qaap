@@ -35,6 +35,7 @@ import {
 } from '../common/qaap-transcript-web-search-core';
 import { createTranscriptWebSearchCard } from './qaap-transcript-web-search-ui';
 import {
+    liveDelegationStatus,
     createTranscriptDelegationToolCard,
     listTranscriptDelegationCalls,
     openTranscriptDelegationChild,
@@ -699,7 +700,7 @@ export function createTranscriptSegmentDetailsExtracted(ctx: MobileProjectsTrans
                 const threadStore = ctx.host.conversations?.threadStore;
                 const delegationCard = createTranscriptDelegationToolCard(document, segment, {
                     calls: listTranscriptDelegationCalls(conversation?.messages),
-                    liveStatus: childId => threadStore?.getSummary(childId)?.status,
+                    liveStatus: childId => liveDelegationStatus(threadStore?.getSummary(childId)),
                     openChild: childId => { void openTranscriptDelegationChild(ctx.host, childId).catch(() => undefined); },
                 });
                 if (delegationCard) {
