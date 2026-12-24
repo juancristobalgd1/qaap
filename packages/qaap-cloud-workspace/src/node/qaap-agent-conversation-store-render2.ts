@@ -156,8 +156,9 @@ export function initExtracted(ctx: QaapAgentConversationStoreContext): void {
     ctx.taskRunner.onDidReceivePromptSuggestion?.(event => recordConversationPromptSuggestion(ctx, event));
     // Let completion pushes deep-link into the conversation session that spawned the task.
     ctx.taskRunner.conversationIdForTask = (taskId: string) => ctx.taskToConversation.get(taskId)?.conversationId;
-    ctx.taskRunner.hasBackgroundJobsForTask = (taskId: string) =>
-        hasActiveBackgroundJob(ctx.conversations.get(ctx.taskToConversation.get(taskId)?.conversationId ?? '')?.backgroundJobs);
+    // A watcher waits for something outside (a CI run, a deploy), for hours if need be: it takes nothing from the checks.
+    ctx.taskRunner.hasBackgroundJobsForTask = (taskId: string) => hasActiveBackgroundJob(
+        ctx.conversations.get(ctx.taskToConversation.get(taskId)?.conversationId ?? '')?.backgroundJobs?.filter(job => job.kind !== 'watch'));
     ctx.taskRunner.taskAsksUser = (taskId: string) => settlingTaskOutcome(ctx, taskId)?.then(outcome => outcome === 'blocked', () => false);
     ctx.taskRunner.conversationOpenedThreads = (conversationId: string) => hasOpenedThreads(ctx.conversations, conversationId);
     // The agent prompt says whether Qaap commits this turn (task pull request flow) or the user does.

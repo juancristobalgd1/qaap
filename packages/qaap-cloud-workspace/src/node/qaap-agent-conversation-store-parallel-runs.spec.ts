@@ -321,6 +321,19 @@ describe('QaapAgentConversationStore delivery mode: queue (default)', function (
             .to.include('queued message');
     });
 
+    it('tells the runner about the background jobs of a task, but not about its watchers', () => {
+        const { store, runner } = createStore();
+        (store as unknown as { init(): void }).init();
+        store.postUserMessage('c1', 'first');
+        const withJob = (job: { state: 'running' | 'succeeded'; kind?: 'watch' }): boolean => {
+            store.conversations.set('c1', { ...store.get('c1')!, backgroundJobs: [{ id: 'bg-1', command: 'x', startedAt: 1, logPath: '/l', ...job }] });
+            return runner.hasBackgroundJobsForTask!('task-1');
+        };
+        expect(withJob({ state: 'running' })).to.equal(true);
+        expect(withJob({ state: 'succeeded' })).to.equal(false);
+        expect(withJob({ state: 'running', kind: 'watch' })).to.equal(false);
+    });
+
     it('keeps a peer write that lands while the async turn git (stats/checkpoint) is running', async () => {
         const { store } = createStore();
         const conv1 = store.postUserMessage('c1', 'first');
