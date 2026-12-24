@@ -4081,6 +4081,11 @@ body>.theia-mobile-transcript-files-menu {
 }
 
 /* First-step suggestions under the welcome line: quiet text chips, clickable although the welcome itself is not. */
+.theia-mobile-agent-transcript-empty-hints[hidden],
+.theia-mobile-agent-transcript-empty-hint[hidden] {
+  display: none !important;
+}
+
 .theia-mobile-agent-transcript-empty-hints {
   display: flex;
   flex-wrap: wrap;

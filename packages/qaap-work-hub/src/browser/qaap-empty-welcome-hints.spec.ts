@@ -8,13 +8,15 @@ import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 const disableJSDOM = enableJSDOM();
 
 import { expect } from 'chai';
-import { createQaapEmptyWelcomeHints, resolveEmptyWelcomeHintIds } from './qaap-empty-welcome-hints';
+import { createQaapEmptyWelcomeHints, resolveEmptyWelcomeHintIds, syncQaapEmptyWelcomeHints } from './qaap-empty-welcome-hints';
 
 disableJSDOM();
 
 describe('qaap-empty-welcome-hints', () => {
 
     let restoreDOM: () => void;
+    const visible = (group: HTMLElement): (string | undefined)[] =>
+        [...group.querySelectorAll<HTMLElement>('button')].filter(chip => !chip.hidden).map(chip => chip.dataset.welcomeHint);
 
     beforeEach(() => {
         restoreDOM = enableJSDOM();
@@ -35,7 +37,7 @@ describe('qaap-empty-welcome-hints', () => {
         expect(createQaapEmptyWelcomeHints(true, {
             openProject: () => undefined,
             connectGithub: () => undefined,
-        }, true)).to.equal(undefined);
+        }, true).hidden).to.equal(true);
     });
 
     it('renders one chip per hint and runs the matching existing action on click', () => {
@@ -56,7 +58,17 @@ describe('qaap-empty-welcome-hints', () => {
             openProject: () => undefined,
             connectGithub: () => undefined,
         })!;
-        expect(group.querySelector('[data-welcome-hint="connectGithub"]')).to.equal(null);
-        expect(group.querySelectorAll('button')).to.have.length(1);
+        expect(visible(group)).to.deep.equal(['openProject']);
+        expect(group.hidden).to.equal(false);
+    });
+
+    it('stops asking for GitHub when the account arrives after the chat was drawn', () => {
+        const group = createQaapEmptyWelcomeHints(false, { openProject: () => undefined, connectGithub: () => undefined }, true);
+        document.body.replaceChildren(group);
+        expect(visible(group)).to.deep.equal(['connectGithub']);
+        syncQaapEmptyWelcomeHints(document, true);
+        expect([visible(group), group.hidden]).to.deep.equal([[], true]);
+        syncQaapEmptyWelcomeHints(document, false);
+        expect([visible(group), group.hidden]).to.deep.equal([['connectGithub'], false]);
     });
 });

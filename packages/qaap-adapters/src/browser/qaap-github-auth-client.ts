@@ -1215,6 +1215,8 @@ export async function signOutQaapAuth(): Promise<void> {
 }
 
 let qaapDesktopGithubCredential: QaapAuthSessionGithubCredential | undefined;
+/** Whether the server already said if there is a GitHub account; until then nobody should be asked to connect one. */
+let qaapGithubAccountRead = false;
 
 /**
  * Desktop without a Qaap GitHub session: the source and GitHub user of the user's own credential (gh,
@@ -1232,11 +1234,16 @@ export function isQaapGithubAccountConnected(): boolean {
     return !!readQaapAccountUser() || !!qaapDesktopGithubCredential;
 }
 
+/** Whether to ask for a GitHub account: there is none, and that is known. The app opens before the server answers. */
+export function isQaapGithubAccountMissing(): boolean {
+    return qaapGithubAccountRead && !isQaapGithubAccountConnected();
+}
+
 /**
  * Reads the desktop GitHub credential from `/auth/session` without touching the stored Qaap session. The desktop app
  * runs in local (skip-auth) mode, where the startup never syncs the session, so without this the Profile and every
  * other surface that follows the credential showed "Not signed in" although `gh` was signed in. Fires
- * `qaap-auth-session-changed` when the GitHub account changed; resolves with the current credential.
+ * `qaap-auth-session-changed` when the GitHub account changed or is first known to be missing; resolves with the current credential.
  */
 export async function refreshQaapDesktopGithubCredential(): Promise<QaapAuthSessionGithubCredential | undefined> {
     const session = await fetchQaapAuthSession().catch(() => undefined);
@@ -1244,7 +1251,10 @@ export async function refreshQaapDesktopGithubCredential(): Promise<QaapAuthSess
         return qaapDesktopGithubCredential;
     }
     const next = session.signedIn && session.githubCredential?.user?.login ? session.githubCredential : undefined;
-    const changed = next?.user.login !== qaapDesktopGithubCredential?.user.login
+    const firstRead = !qaapGithubAccountRead && session.signedIn;
+    qaapGithubAccountRead ||= session.signedIn;
+    const changed = firstRead && !next && !readQaapAccountUser()
+        || next?.user.login !== qaapDesktopGithubCredential?.user.login
         || next?.user.avatarUrl !== qaapDesktopGithubCredential?.user.avatarUrl;
     qaapDesktopGithubCredential = next;
     if (changed && typeof window !== 'undefined') {
@@ -1257,6 +1267,7 @@ export async function refreshQaapDesktopGithubCredential(): Promise<QaapAuthSess
 export async function syncQaapAuthSessionFromServer(config?: QaapAuthConfigResponse): Promise<boolean> {
     const resolvedConfig = config ?? await fetchQaapAuthConfig().catch(() => ({ skipAuth: false, githubOAuth: false }));
     const session = await fetchQaapAuthSession();
+    qaapGithubAccountRead ||= session.signedIn;
     qaapDesktopGithubCredential = session.signedIn && session.githubCredential?.user?.login ? session.githubCredential : undefined;
     if (!session.signedIn || !session.user) {
         if (!resolvedConfig.skipAuth) {
