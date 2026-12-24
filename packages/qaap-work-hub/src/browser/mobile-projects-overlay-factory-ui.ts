@@ -17,12 +17,18 @@ import type { WorkHubTeamMember } from '@theia/qaap-shared-core/lib/common/qaap-
 import type { MobileProjectsActiveTasks, MobileProjectTaskView } from '@theia/qaap-shared-core/lib/browser/mobile-projects-active-tasks';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import { MobileProjectsParallelUi } from './mobile-projects-parallel-ui';
+import { QaapComposerPullRequestPill, type QaapComposerPullRequest } from '@theia/qaap-composer/lib/browser/qaap-composer-pull-request-pill';
+import type { QaapPullRequestStatus } from '@theia/qaap-shared-core/lib/common/qaap-pull-request-pill';
+import { retryPullRequestAutofix, stopPullRequestWatch } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
+import { startGithubOAuth } from '@theia/qaap-adapters/lib/browser/qaap-github-auth-client';
 import { QaapChatWorkList } from './qaap-chat-work-list';
 import { MobileProjectsTeamHubUi } from './mobile-projects-team-hub-ui';
 
 export interface MobileProjectsOverlayBundle {
     parallel: MobileProjectsParallelUi;
     chatWork: QaapChatWorkList;
+    pullRequest: QaapComposerPullRequestPill;
     teamHub: MobileProjectsTeamHubUi;
 }
 
@@ -38,6 +44,9 @@ export interface MobileProjectsOverlayFactoryHost {
     transcriptChatHost: HTMLElement | undefined;
     /** The elements that hold a composer: the hub's and the open chat's. */
     chatComposerHosts(): readonly (HTMLElement | undefined)[];
+    /** The pull request of the open chat, or the offer to open one. */
+    openChatPullRequest(): QaapComposerPullRequest | undefined;
+    showPullRequest(status: QaapPullRequestStatus): void;
     messageService: MessageService | undefined;
 
     applyActiveTasksRefresh(): Promise<void>;
@@ -140,9 +149,21 @@ export class MobileProjectsOverlayFactoryUi {
         this.host.overlayUi = {
             parallel,
             chatWork,
+            pullRequest: new QaapComposerPullRequestPill({
+                composers: () => this.host.chatComposerHosts(),
+                current: () => this.host.openChatPullRequest(),
+                open: status => this.host.showPullRequest(status),
+                stop: chatId => this.reportFailure(stopPullRequestWatch(chatId), detail => nls.localize('qaap/pullRequestPill/stopFailed', 'Could not stop watching the pull request: {0}', detail)),
+                retry: chatId => this.reportFailure(retryPullRequestAutofix(chatId), detail => nls.localize('qaap/pullRequestPill/retryFailed', 'Could not try again: {0}', detail)),
+                signIn: () => startGithubOAuth(),
+            }),
             teamHub,
         };
         return this.host.overlayUi;
+    }
+
+    protected reportFailure(request: Promise<unknown>, describe: (detail: string) => string): void {
+        request.catch(error => MobileSnackbar.show(describe(error instanceof Error ? error.message : String(error)), { kind: 'warning' }));
     }
 
     /** Dismiss a Team Hub approval card immediately on click and roll back cleanly on failure. */

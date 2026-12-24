@@ -117,6 +117,7 @@ export interface MobileProjectsTasksHubHost {
     renderSubtitle(): void;
     ensureOverlayUi(): {
         chatWork?: Pick<import('./qaap-chat-work-list').QaapChatWorkList, 'render'>;
+        pullRequest?: Pick<import('@theia/qaap-composer/lib/browser/qaap-composer-pull-request-pill').QaapComposerPullRequestPill, 'render'>;
         teamHub: {
             renderSections(
                 host: HTMLElement,

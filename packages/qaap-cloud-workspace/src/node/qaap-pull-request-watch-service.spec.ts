@@ -741,6 +741,41 @@ describe('QaapPullRequestWatchService autofix', () => {
         expect(notice).to.include('up to 3 attempts');
     });
 
+    it('tries as often as the user chose in Settings, also when they change it while the loop runs', async () => {
+        let autofixMaxAttempts: number | undefined = 5;
+        const h = createHarness(taskConversation());
+        Object.assign(h.service, { gitPreferences: { get: () => ({ autofixMaxAttempts }) } });
+        h.onDidChange.fire({ type: 'updated', conversation: toConversationSummary(h.conversations.get('conv-1')!) });
+        expect(watchOf(h).autofix?.maxAttempts).to.equal(5);
+        autofixMaxAttempts = 2;
+        await h.service.sweep(h.clock);
+        expect(watchOf(h).autofix?.maxAttempts).to.equal(2);
+        autofixMaxAttempts = undefined;
+        h.clock += 60_000;
+        await h.service.sweep(h.clock);
+        expect(watchOf(h).autofix?.maxAttempts).to.equal(3);
+    });
+
+    it('tells the owner once per commit that the pull request is ready to merge, never a draft', async () => {
+        const bodies: string[] = [];
+        const h = await armed();
+        Object.assign(h.service, { push: { notify: async (payload: { body: string }) => { bodies.push(payload.body); } } });
+        h.checks = [{ name: 'test', status: 'completed', conclusion: 'success' }];
+        h.pull = { ...h.pull, draft: true };
+        const poll = async (): Promise<void> => {
+            h.clock += 6 * 60_000;
+            await h.service.sweep(h.clock);
+        };
+        await poll();
+        await poll();
+        expect(bodies).to.deep.equal([]);
+        h.pull = { ...h.pull, draft: false };
+        await poll();
+        await poll();
+        expect(bodies).to.deep.equal(['Checks passed: ready to merge.']);
+        expect(toConversationSummary(h.conversations.get('conv-1')!).pullRequestWatch?.checks).to.equal('passed');
+    });
+
     it('stays a plain watch when QAAP_PR_AUTOFIX is off', async () => {
         delete process.env.QAAP_PR_AUTOFIX;
         const h = createHarness(taskConversation());

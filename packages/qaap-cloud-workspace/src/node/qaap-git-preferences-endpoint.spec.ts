@@ -117,7 +117,7 @@ describe('QaapGitPreferencesEndpoint', () => {
         expect(res.statusCode).to.equal(200);
         expect(res.body).to.deep.equal({
             preferences: { pullRequestMode: 'draft' },
-            capabilities: { autofix: true, taskPullRequests: true, worktreeRetentionDays: 14 },
+            capabilities: { autofix: true, autofixMaxAttempts: 3, taskPullRequests: true, worktreeRetentionDays: 14 },
         });
     });
 
@@ -126,14 +126,14 @@ describe('QaapGitPreferencesEndpoint', () => {
         endpointFor(memoryStore(), 'ada').get({}, res);
         expect(res.body).to.deep.equal({
             preferences: {},
-            capabilities: { autofix: false, taskPullRequests: true, worktreeRetentionDays: 7 },
+            capabilities: { autofix: false, autofixMaxAttempts: 3, taskPullRequests: true, worktreeRetentionDays: 7 },
         });
         process.env.QAAP_TASK_PR = '0';
         process.env.QAAP_WORKTREE_GC_DAYS = '0';
         const off = response();
         endpointFor(memoryStore(), 'ada').get({}, off);
         expect((off.body as { capabilities: unknown }).capabilities).to.deep.equal({
-            autofix: false, taskPullRequests: false, worktreeRetentionDays: 0,
+            autofix: false, autofixMaxAttempts: 3, taskPullRequests: false, worktreeRetentionDays: 0,
         });
     });
 

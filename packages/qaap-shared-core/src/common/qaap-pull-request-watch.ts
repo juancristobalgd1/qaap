@@ -85,6 +85,8 @@ export interface QaapPullRequestAutofixState {
     readonly headSeenAt?: number;
     /** Consecutive polls that saw all checks green on {@link headSha} (two reset the attempts). */
     readonly passedStreak?: number;
+    /** Head commit the user was told is ready to merge (once per commit). */
+    readonly readyNotifiedFor?: string;
     /** Reviews and comments not passed to the agent because their author has no write access. */
     readonly ignoredUntrusted?: number;
     /** Set while GitHub reports a merge conflict with the base branch. */
@@ -140,6 +142,8 @@ export interface QaapPullRequestWatchSummary {
     readonly stopReason?: QaapPullRequestWatch['stopReason'];
     readonly mode?: QaapPullRequestWatchMode;
     readonly checks?: QaapPullRequestWatchChecksState;
+    /** The last poll saw a merge conflict with the base branch. */
+    readonly conflict?: boolean;
     readonly autofix?: QaapPullRequestAutofixSummary;
     /** The owner's GitHub token is missing: the watch waits for the next sign-in. */
     readonly pausedForToken?: boolean;
@@ -168,7 +172,9 @@ export function summarizePullRequestWatch(watch: QaapPullRequestWatch | undefine
         startedBy: watch.startedBy,
         ...(watch.stopReason ? { stopReason: watch.stopReason } : {}),
         ...(watch.mode === 'autofix' ? { mode: 'autofix' as const } : {}),
-        ...(watch.mode === 'notify' ? { mode: 'notify' as const, checks: watch.lastSeen.checks } : {}),
+        ...(watch.mode === 'notify' ? { mode: 'notify' as const } : {}),
+        ...(watch.lastSeen.checks ? { checks: watch.lastSeen.checks } : {}),
+        ...(watch.lastSeen.mergeable === false ? { conflict: true } : {}),
         ...(watch.mode === 'autofix' && watch.autofix ? {
             autofix: {
                 state: watch.autofix.state,

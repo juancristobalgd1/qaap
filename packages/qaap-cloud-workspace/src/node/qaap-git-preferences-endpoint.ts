@@ -15,7 +15,7 @@ import {
     type QaapGitPreferencesResponse,
 } from '@theia/qaap-shared-core/lib/common/qaap-git-preferences';
 import { QaapGithubAuthGuard, type QaapGithubAuthContext } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
-import { isPullRequestAutofixEnabled } from '../common/qaap-pull-request-autofix';
+import { isPullRequestAutofixEnabled, resolvePullRequestAutofixMaxAttempts } from '../common/qaap-pull-request-autofix';
 import { isTaskPullRequestEnvEnabled } from './qaap-task-pull-request-flow';
 import { resolveQaapWorktreeGcDays } from './qaap-git-preferences-policy';
 import { QaapGitPreferencesStore } from './qaap-git-preferences-store';
@@ -72,6 +72,7 @@ export class QaapGitPreferencesEndpoint implements BackendApplicationContributio
     protected capabilities(): QaapGitPreferencesCapabilities {
         return {
             autofix: isPullRequestAutofixEnabled(),
+            autofixMaxAttempts: resolvePullRequestAutofixMaxAttempts(),
             taskPullRequests: isTaskPullRequestEnvEnabled(),
             worktreeRetentionDays: resolveQaapWorktreeGcDays(),
         };

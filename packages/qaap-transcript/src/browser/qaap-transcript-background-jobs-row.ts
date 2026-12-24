@@ -26,8 +26,7 @@ import {
  * The list (formerly always a transcript row) while `qaaq-bg` background jobs run
  * (`Running in the background: npm install · 3 min · Stop`, one line per job). A stop shows `Stopping…` at once
  * (button disabled) and, once the process is gone, a muted `Background job bg-3 stopped` trace that stays until the
- * user writes again (the summary carries jobs stopped since the last user message). Same seam as the PR watch row
- * (`qaap-transcript-pull-request-watch-row.ts`): a sibling of `.theia-mobile-agent-transcript` inside
+ * user writes again (the summary carries jobs stopped since the last user message). A sibling of `.theia-mobile-agent-transcript` inside
  * `.theia-mobile-agent-transcript-real-chat`, so message re-renders never wipe it. Elapsed time is computed
  * client-side and refreshed every {@link TRANSCRIPT_BG_JOBS_REFRESH_MS}.
  */

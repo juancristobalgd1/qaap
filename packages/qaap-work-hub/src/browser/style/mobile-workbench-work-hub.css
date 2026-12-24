@@ -5437,6 +5437,27 @@ body.qaap-theme-light .qaap-working-agents-popover-row-status.theia-mod-shimmer 
   outline: none;
 }
 
+.theia-mobile-sticky-composer-commit-dropdown-item.theia-mod-danger {
+  color: var(--theia-errorForeground);
+}
+
+/* Set apart: it is the one that loses work. */
+.theia-mobile-sticky-composer-commit-dropdown-item.theia-mod-danger:not(:first-child) {
+  position: relative;
+  margin-top: 9px;
+}
+
+.theia-mobile-sticky-composer-commit-dropdown-item.theia-mod-danger:not(:first-child)::before {
+  content: '';
+  position: absolute;
+  top: -5px;
+  right: 4px;
+  left: 4px;
+  height: 1px;
+  background: color-mix(in srgb, var(--theia-foreground) 10%, transparent);
+  pointer-events: none;
+}
+
 .theia-mobile-sticky-composer-commit-dropdown-item:active {
   background: color-mix(in srgb, var(--theia-foreground) 12%, transparent);
 }

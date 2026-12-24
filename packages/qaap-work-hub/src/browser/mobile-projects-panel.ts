@@ -29,6 +29,9 @@ import { MobileProjectsActiveTasks, MobileProjectTaskView } from '@theia/qaap-sh
 import { MobileProjectsConversations } from '@theia/qaap-shared-core/lib/browser/mobile-projects-conversations';
 import { MobileProjectsConversationFlags } from '@theia/qaap-shared-core/lib/browser/mobile-projects-conversation-flags';
 import { MobileProjectsParallelUi } from './mobile-projects-parallel-ui';
+import type { QaapComposerPullRequest, QaapComposerPullRequestPill } from '@theia/qaap-composer/lib/browser/qaap-composer-pull-request-pill';
+import { resolveQaapPullRequestStatus, type QaapPullRequestStatus } from '@theia/qaap-shared-core/lib/common/qaap-pull-request-pill';
+import { isAgentsHubIdleConversationSummary } from '@theia/qaap-shared-core/lib/common/qaap-agents-hub-landing';
 import { QaapChatWorkList } from './qaap-chat-work-list';
 import { MobileProjectsTeamHubUi, type WorkHubApprovalItem } from './mobile-projects-team-hub-ui';
 import { QaapBackgroundContextProvider } from '@theia/qaap-shared-core/lib/browser/qaap-background-context-provider';
@@ -702,6 +705,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     protected overlayUi: {
         parallel: MobileProjectsParallelUi;
         chatWork: QaapChatWorkList;
+        pullRequest: QaapComposerPullRequestPill;
         teamHub: MobileProjectsTeamHubUi;
     } | undefined;
     /** Monotonic counter that disambiguates each AIChatInputWidget instance from the WidgetManager cache. */
@@ -2746,6 +2750,21 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
         this.ensureOverlayUi().chatWork.render(conv);
     }
 
+    openChatPullRequest(): QaapComposerPullRequest | undefined {
+        const open = this.transcriptOverlayHost.transcriptComposerSummary;
+        if (!open || isAgentsHubIdleConversationSummary(open)) {
+            return undefined;
+        }
+        const create = this.transcriptStickyComposerUi.resolveTaskPullRequestConsent();
+        // Work that waits to be published comes before an older pull request that is finished.
+        return create ? { chatId: open.id, create } : { chatId: open.id, status: resolveQaapPullRequestStatus(this.conversations?.findSummaryById(open.id) ?? open) };
+    }
+
+    showPullRequest(status: QaapPullRequestStatus): void {
+        const { owner, repo, number, url } = status;
+        this.openPullRequestInPanel({ owner, repo, number, url });
+    }
+
     chatComposerHosts(): (HTMLElement | undefined)[] {
         return [this.stickyComposerHost, this.transcriptOverlayHost.transcriptComposerHost];
     }
@@ -3070,6 +3089,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     public ensureOverlayUi(): {
         parallel: MobileProjectsParallelUi;
         chatWork: QaapChatWorkList;
+        pullRequest: QaapComposerPullRequestPill;
         teamHub: MobileProjectsTeamHubUi;
     } {
         return ensureOverlayUiExtracted(this);

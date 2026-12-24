@@ -22,6 +22,8 @@ export type QaapGitWorktreeRetentionDays = 0 | 7 | 14 | 30;
 
 export const QAAP_GIT_WORKTREE_RETENTION_VALUES: readonly QaapGitWorktreeRetentionDays[] = [0, 7, 14, 30];
 
+export const QAAP_GIT_AUTOFIX_MAX_ATTEMPTS = 10;
+
 export const QAAP_GIT_COMMIT_AUTHOR_NAME_MAX_LENGTH = 100;
 export const QAAP_GIT_COMMIT_AUTHOR_EMAIL_MAX_LENGTH = 254;
 
@@ -29,6 +31,8 @@ export interface QaapGitPreferences {
     readonly pullRequestMode?: QaapGitPullRequestMode;
     /** Autofix choice for a task's pull request when its conversation has no explicit choice of its own. */
     readonly autofixByDefault?: boolean;
+    /** Automatic fixes of a pull request in a row before it goes back to the user (1 to {@link QAAP_GIT_AUTOFIX_MAX_ATTEMPTS}). */
+    readonly autofixMaxAttempts?: number;
     readonly commitAuthorName?: string;
     readonly commitAuthorEmail?: string;
     readonly worktreeRetentionDays?: QaapGitWorktreeRetentionDays;
@@ -37,6 +41,7 @@ export interface QaapGitPreferences {
 export const QAAP_GIT_PREFERENCE_FIELDS: readonly (keyof QaapGitPreferences)[] = [
     'pullRequestMode',
     'autofixByDefault',
+    'autofixMaxAttempts',
     'commitAuthorName',
     'commitAuthorEmail',
     'worktreeRetentionDays',
@@ -46,6 +51,8 @@ export const QAAP_GIT_PREFERENCE_FIELDS: readonly (keyof QaapGitPreferences)[] =
 export interface QaapGitPreferencesCapabilities {
     /** `QAAP_PR_AUTOFIX` is on, so the autofix choice has an effect. */
     readonly autofix: boolean;
+    /** The deployment's own attempts (`QAAP_PR_AUTOFIX_MAX_ATTEMPTS`), used while the user chose none. */
+    readonly autofixMaxAttempts?: number;
     /** Task pull requests are on (`QAAP_TASK_PR`), so the pull request options have an effect. */
     readonly taskPullRequests: boolean;
     /** The worktree GC's own retention in days (`QAAP_WORKTREE_GC_DAYS`); `0` means the GC is off. */
@@ -124,6 +131,16 @@ export function parseQaapGitPreferencesUpdate(body: unknown): QaapGitPreferences
             return { ok: false, error: nls.localize('theia/qaap/gitPreferences/autofixByDefault', '"autofixByDefault" must be true or false.') };
         }
         patch.autofixByDefault = raw.autofixByDefault;
+    }
+    if (raw.autofixMaxAttempts !== undefined) {
+        const attempts = raw.autofixMaxAttempts;
+        if (attempts !== null && !(typeof attempts === 'number' && Number.isInteger(attempts) && attempts >= 1 && attempts <= QAAP_GIT_AUTOFIX_MAX_ATTEMPTS)) {
+            return {
+                ok: false,
+                error: nls.localize('theia/qaap/gitPreferences/autofixMaxAttempts', '"autofixMaxAttempts" must be a whole number from 1 to {0}.', String(QAAP_GIT_AUTOFIX_MAX_ATTEMPTS)),
+            };
+        }
+        patch.autofixMaxAttempts = attempts;
     }
     if (raw.worktreeRetentionDays !== undefined) {
         if (raw.worktreeRetentionDays !== null

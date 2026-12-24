@@ -30,7 +30,7 @@ describe('QaapChatWorkList', () => {
     const add = (id: string, state: string, extra: Partial<QaapAgentConversationSummaryDTO>): void => {
         summaries.push({ id, title: id, cwd: `/w/${id}`, status: state === 'running' ? 'streaming' : 'idle', updatedAt: summaries.length, state, ...extra } as never);
     };
-    const rows = (): string[] => [...document.querySelectorAll('.qaap-chat-work-menu .qaap-transcript-thread-report-row')]
+    const rows = (): string[] => [...document.querySelectorAll('.qaap-composer-pill-menu .qaap-transcript-thread-report-row')]
         .map(row => [...row.children].map(child => child.textContent).filter(Boolean).join('|'));
     const head = (): HTMLElement | undefined => host.querySelector<HTMLElement>('.qaap-chat-work-pill') ?? undefined;
     const headText = (): string => [...head()!.children].map(child => child.textContent).filter(Boolean).join(' · ');
@@ -154,7 +154,7 @@ describe('QaapChatWorkList', () => {
         expect(headText()).to.equal('2 subagents');
         head()!.click();
         expect(rows()).to.deep.equal(['qaap-task|Subagent · Failed', 'helper|Subagent · Finished']);
-        document.querySelector<HTMLElement>('.qaap-chat-work-menu .qaap-transcript-thread-report-row')!.click();
+        document.querySelector<HTMLElement>('.qaap-composer-pill-menu .qaap-transcript-thread-report-row')!.click();
         expect(openedTasks).to.deep.equal(['t2']);
     });
 
@@ -174,7 +174,7 @@ describe('QaapChatWorkList', () => {
         add('landed', 'completed', { openedFromId: 'chat', updatedAt: -1, linkedPullRequest: { owner: 'a', repo: 'b', number: 7, state: 'merged' } });
         list.render(chat);
         head()!.click();
-        expect(rows()).to.deep.equal(['thread|web · Finished|+12', 'landed|web · Finished|#7 merged']);
+        expect(rows()).to.deep.equal(['thread|web · Finished|+12', 'landed|web · Finished|#7 Merged']);
         summaries[0] = { ...summaries[0], taskPullRequest: { owner: 'a', repo: 'b', number: 9 } as never };
         list.render(chat);
         expect(rows()[0]).to.equal('thread|web · Finished|+12|#9');

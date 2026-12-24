@@ -12,7 +12,7 @@ import {
     type QaapMessageDeliveryMode,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import type { MobileProjectsConversations } from '@theia/qaap-shared-core/lib/browser/mobile-projects-conversations';
-import { resolveTaskPullRequestConsentAction, type TaskPullRequestConsentMenuAction } from './qaap-task-pr-consent-banner';
+import { resolveTaskPullRequestConsentAction, type TaskPullRequestConsentAction } from './qaap-task-pr-consent';
 import { applyQaapCloudHandoffComposerReadOnly, syncQaapCloudHandoffBanner, type QaapRemoteStatusView } from './qaap-cloud-handoff-banner';
 import { isQaapTranscriptRemotePending, resolveQaapTranscriptRemoteStatus, returnTextToTranscriptComposer } from './mobile-projects-transcript-sticky-composer-ui-remote';
 import { isAgentsHubIdleConversationSummary } from '@theia/qaap-shared-core/lib/common/qaap-agents-hub-landing';
@@ -213,7 +213,7 @@ const lastTaskPrConsentKeyByContext = new WeakMap<object, string>();
  * (see {@link resolveTaskPullRequestConsentAction}); `undefined` once answered or when there is nothing to ask.
  */
 export function resolveTranscriptTaskPrConsentExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext,
-    latest?: TranscriptTaskPrState,): TaskPullRequestConsentMenuAction | undefined {
+    latest?: TranscriptTaskPrState,): TaskPullRequestConsentAction | undefined {
     const mounted = ctx.host.transcriptComposerSummary;
     if (!mounted) {
         return undefined;
@@ -233,17 +233,15 @@ export function resolveTranscriptTaskPrConsentExtracted(ctx: MobileProjectsTrans
     const proposal = linked?.number && linked.state === 'open' ? undefined : state.taskPullRequest;
     return resolveTaskPullRequestConsentAction({
         summary: { id: mounted.id, taskPullRequest: proposal, taskPullRequestEnabled: state.taskPullRequestEnabled },
-        respond: async allow => {
+        allow: async scope => {
             try {
-                const full = await respondTaskPullRequestConsent(mounted.id, allow, `${proposal!.owner}/${proposal!.repo}`);
+                const full = await respondTaskPullRequestConsent(mounted.id, true, scope === 'task' ? `${proposal!.owner}/${proposal!.repo}` : undefined);
                 const summary = ctx.host.transcriptOpenSummary?.id === mounted.id ? ctx.host.transcriptOpenSummary : mounted;
                 latestTaskPrStateByContext.set(ctx, full);
                 ctx.host.conversations?.recordSnapshot(conversationToSummary(full));
                 ctx.applyGitActionTranscriptConversation(summary, full);
-                if (allow) {
-                    MobileSnackbar.show(nls.localize('qaap/mobileProjects/taskPrOpening', 'Opening the pull request…'),
-                        { kind: 'success', duration: 2200 });
-                }
+                MobileSnackbar.show(nls.localize('qaap/mobileProjects/taskPrOpening', 'Opening the pull request…'),
+                    { kind: 'success', duration: 2200 });
             } catch (error) {
                 ctx.host.messageService?.error(nls.localize(
                     'qaap/mobileProjects/taskPrConsentFailed',
@@ -259,7 +257,7 @@ export function resolveTranscriptTaskPrConsentExtracted(ctx: MobileProjectsTrans
 }
 
 /**
- * Keeps "Create PR & watch CI" in the Changes menu in step with the task pull request: re-renders the activity
+ * Keeps "Create PR" of the composer in step with the task pull request: re-renders the activity
  * stack when the question appears, changes repository or is answered (here or from the task card menu).
  */
 /** Live `updated` subscription per composer, bound to the conversations service it listens to. */

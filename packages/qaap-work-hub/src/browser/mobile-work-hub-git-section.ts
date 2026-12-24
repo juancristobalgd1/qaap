@@ -5,8 +5,10 @@
 
 import { Disposable } from '@theia/core/lib/common/disposable';
 import { nls } from '@theia/core/lib/common/nls';
+import { QAAP_PR_AUTOFIX_DEFAULT_MAX_ATTEMPTS } from '@theia/qaap-shared-core/lib/common/qaap-pull-request-watch';
 import {
     applyQaapGitPreferencesPatch,
+    QAAP_GIT_AUTOFIX_MAX_ATTEMPTS,
     qaapWorktreeRetentionChoices,
     type QaapGitPreferences,
     type QaapGitPreferencesCapabilities,
@@ -60,6 +62,8 @@ export class MobileWorkHubGitSection implements Disposable {
     protected modeSelect: HTMLSelectElement | undefined;
     protected autofixRow: HTMLElement | undefined;
     protected autofixToggle: HTMLButtonElement | undefined;
+    protected attemptsRow: HTMLElement | undefined;
+    protected attemptsSelect: HTMLSelectElement | undefined;
     protected nameInput: HTMLInputElement | undefined;
     protected emailInput: HTMLInputElement | undefined;
     protected commitError: HTMLElement | undefined;
@@ -196,6 +200,22 @@ export class MobileWorkHubGitSection implements Disposable {
         // A switch keeps its label on the left and the switch at the right on a phone too (see qaap-default-branch-sync-settings.css).
         this.autofixRow.classList.add('qaap-git-settings-row-switch');
         this.pullRequestBody.append(this.autofixRow);
+
+        const attemptsLabel = this.createLabel('qaap-git-settings-attempts-label',
+            nls.localize('theia/qaap-work-hub/gitSettings/autofixAttempts', 'Attempts before asking you'));
+        const attempts = document.createElement('select');
+        attempts.id = 'qaap-git-settings-attempts';
+        attempts.className = 'theia-mobile-work-hub-settings-select qaap-git-settings-select';
+        for (let count = 1; count <= QAAP_GIT_AUTOFIX_MAX_ATTEMPTS; count++) {
+            attempts.append(this.createOption(String(count), String(count)));
+        }
+        attemptsLabel.htmlFor = attempts.id;
+        attempts.title = nls.localize('theia/qaap-work-hub/gitSettings/autofixAttemptsHint',
+            'How many times in a row the agent tries to fix a pull request by itself. Each attempt uses tokens.');
+        attempts.addEventListener('change', () => void this.changeAttempts(attempts));
+        this.attemptsSelect = attempts;
+        this.attemptsRow = this.createRow(attemptsLabel, attempts);
+        this.pullRequestBody.append(this.attemptsRow);
     }
 
     protected buildCommitsBody(): void {
@@ -257,6 +277,12 @@ export class MobileWorkHubGitSection implements Disposable {
         if (this.autofixToggle) {
             this.applySwitchState(this.autofixToggle, preferences.autofixByDefault ?? true);
         }
+        if (this.attemptsRow) {
+            this.attemptsRow.hidden = !capabilities.autofix || preferences.autofixByDefault === false;
+        }
+        if (this.attemptsSelect) {
+            this.attemptsSelect.value = String(preferences.autofixMaxAttempts ?? capabilities.autofixMaxAttempts ?? QAAP_PR_AUTOFIX_DEFAULT_MAX_ATTEMPTS);
+        }
         this.worktreesGroup.hidden = capabilities.worktreeRetentionDays === 0;
         if (this.retentionSelect) {
             this.retentionSelect.value = String(preferences.worktreeRetentionDays ?? capabilities.worktreeRetentionDays);
@@ -297,6 +323,10 @@ export class MobileWorkHubGitSection implements Disposable {
         const message = await this.save({ autofixByDefault: next }, this.preferences);
         toggle.disabled = false;
         this.setStatus(message);
+    }
+
+    protected async changeAttempts(select: HTMLSelectElement): Promise<void> {
+        this.setStatus(await this.save({ autofixMaxAttempts: Number(select.value) }, this.preferences));
     }
 
     protected async changeRetention(select: HTMLSelectElement): Promise<void> {
