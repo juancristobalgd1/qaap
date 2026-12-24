@@ -109,6 +109,28 @@ export function resolveStickyComposerContextEntry(
     return view;
 }
 
+/** The name an attached file is mentioned by in the draft; `undefined` for context that is not a file (a plugin, a quote). */
+export function composerEntryFileName(entry: StickyComposerContextEntry): string | undefined {
+    if (entry.plugin) {
+        return undefined;
+    }
+    const name = entry.displayName?.trim() || entry.attachment?.name.trim();
+    if (name) {
+        return name;
+    }
+    const arg = entry.request.arg?.trim();
+    return entry.request.variable.name === FILE_VARIABLE_NAME && arg && !isPendingComposerContextArg(arg) && !composerAttachmentIdFromRequest(entry.request)
+        ? arg.split(/[\\/]/).pop() || undefined
+        : undefined;
+}
+
+/** Writes `value` into a live composer input the way typing does, so its listeners keep draft, highlight and Send in step. */
+export function writeComposerInput(input: HTMLTextAreaElement, value: string, caret: number): void {
+    input.value = value;
+    input.setSelectionRange(caret, caret);
+    input.dispatchEvent(new (input.ownerDocument.defaultView ?? window).Event('input', { bubbles: true }));
+}
+
 /**
  * A finished attachment chip: its name from the stored ref, and for an image the blob thumbnail the pending chip showed.
  * The request carries only the attachment id, so the path-based chip resolution never applies to it.

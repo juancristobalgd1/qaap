@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import type { AIVariableResolutionRequest } from '@theia/ai-core';
+import type { QaapCreateAgentTaskQaiqModel } from './qaap-transcript-agent-types';
 
 export interface TranscriptFollowUpImagePreview {
     readonly src: string;
@@ -14,6 +15,8 @@ export interface TranscriptFollowUpImagePreview {
 export interface TranscriptFollowUpEntry {
     readonly draft: string;
     readonly selectedAgentId?: string;
+    /** Set when the message chose its model with an `@` mention; else it runs with the composer's model when it is sent. */
+    readonly agentModel?: QaapCreateAgentTaskQaiqModel;
     readonly modeId?: string;
     readonly autoApprove?: boolean;
     readonly approvalPolicyId?: string;

@@ -44,6 +44,8 @@ import { QaapPreviewSupervisor } from './qaap-preview-supervisor';
 import { QaapPushSubscriptionStore } from './qaap-push-subscription-store';
 import { QaapTerminalSessionStore } from './qaap-terminal-session-store';
 import { QaapPreviewShareProxyContribution } from './qaap-preview-share-proxy';
+import { QAAP_PUSH_PREFERENCES_PATH, parseQaapNotificationKinds } from '@theia/qaap-shared-core/lib/common/qaap-notification-kinds';
+import { QaapPushPreferencesStore } from './qaap-push-preferences-store';
 import { QaapWebPushService } from './qaap-web-push-service';
 import { resolveQaapPublicOrigin } from '@theia/qaap-shared-core/lib/node/qaap-github-oauth-config';
 import { QaapGithubAuthGuard, type QaapGithubAuthContext } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
@@ -63,6 +65,9 @@ export class QaapCloudWorkspaceEndpoint implements BackendApplicationContributio
 
     @inject(QaapPushSubscriptionStore)
     protected readonly pushSubscriptions: QaapPushSubscriptionStore;
+
+    @inject(QaapPushPreferencesStore)
+    protected readonly pushPreferences: QaapPushPreferencesStore;
 
     @inject(QaapWebPushService)
     protected readonly webPush: QaapWebPushService;
@@ -99,6 +104,8 @@ export class QaapCloudWorkspaceEndpoint implements BackendApplicationContributio
         app.post(`${QAAP_CLOUD_API_PATH}/deploy/run`, QaapAsyncRoute.wrap('qaap-cloud-workspace', (req, res) => this.handleDeployRun(req, res)));
         app.get(`${QAAP_CLOUD_API_PATH}/push/vapid`, QaapAsyncRoute.wrap('qaap-cloud-workspace', (req, res) => this.handlePushVapid(req, res)));
         app.post(`${QAAP_CLOUD_API_PATH}/push/subscribe`, QaapAsyncRoute.wrap('qaap-cloud-workspace', (req, res) => this.handlePushSubscribe(req, res)));
+        app.get(QAAP_PUSH_PREFERENCES_PATH, QaapAsyncRoute.wrap('qaap-cloud-workspace', (req, res) => this.handlePushPreferences(req, res)));
+        app.put(QAAP_PUSH_PREFERENCES_PATH, QaapAsyncRoute.wrap('qaap-cloud-workspace', (req, res) => this.handlePushPreferences(req, res)));
         app.post(`${QAAP_CLOUD_API_PATH}/push/notify`, QaapAsyncRoute.wrap('qaap-cloud-workspace', (req, res) => this.handlePushNotify(req, res)));
         app.get(`${QAAP_CLOUD_API_PATH}/cdp-status`, QaapAsyncRoute.wrap('qaap-cloud-workspace', (req, res) => this.handleCdpStatus(req, res)));
         this.shareProxy.configure(app);
@@ -221,6 +228,29 @@ export class QaapCloudWorkspaceEndpoint implements BackendApplicationContributio
         res.json({ ok: true });
     }
 
+    /** The signed-in account's own switches: the login always comes from the session. */
+    protected async handlePushPreferences(req: Request, res: Response): Promise<void> {
+        const ctx = this.requireAuth(req, res);
+        if (!ctx) {
+            return;
+        }
+        const login = this.auth.resolveUserLogin(ctx);
+        if (!login) {
+            res.status(401).json({ error: 'Not signed in' });
+            return;
+        }
+        if (req.method === 'PUT') {
+            const disabled = (req.body as { disabled?: unknown } | undefined)?.disabled;
+            if (!Array.isArray(disabled)) {
+                res.status(400).json({ error: 'disabled must be a list' });
+                return;
+            }
+            res.json(this.pushPreferences.set(login, parseQaapNotificationKinds(disabled)));
+            return;
+        }
+        res.json(this.pushPreferences.get(login));
+    }
+
     protected async handlePushNotify(req: Request, res: Response): Promise<void> {
         const ctx = this.requireAuth(req, res);
         if (!ctx) {
@@ -242,6 +272,7 @@ export class QaapCloudWorkspaceEndpoint implements BackendApplicationContributio
             route: body.route,
             conversationId: body.conversationId,
             cwd: body.cwd,
+            kind: body.kind,
         });
         res.json(stats);
     }

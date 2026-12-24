@@ -135,6 +135,7 @@ export class QaapExternalTaskNotifier implements BackendApplicationContribution 
                 title: `Qaap: ${origin.owner}/${origin.repo}#${origin.issueNumber}`,
                 body,
                 tag: `qaap-external-task:${conversationId}`,
+                kind: 'github-task',
                 userLogin: origin.requester,
                 route: 'conversation',
                 conversationId,

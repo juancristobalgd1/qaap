@@ -11,6 +11,7 @@ import { WindowBlinkService } from '@theia/ai-core/lib/browser/window-blink-serv
 import { QaapBootstrapStateChange, QaapProjectBootstrapService } from './qaap-project-bootstrap-service';
 import { qaapBootstrapFailureKind } from './qaap-project-bootstrap-types';
 import { QAAP_NAVIGATE_TO_CONVERSATION_EVENT } from './qaap-turn-settle-notifier';
+import type { QaapNotificationKind } from '../common/qaap-notification-kinds';
 import { QaapWorkHubNotificationSettings } from './qaap-work-hub-notification-settings';
 import { QaapCompletionSound } from './qaap-completion-sound';
 
@@ -82,6 +83,7 @@ export class QaapPushNotificationContribution implements FrontendApplicationCont
         this.completionSound.play('attention');
         void this.blink.blinkWindow(agentName);
         this.showSystemNotification(
+            'attention',
             nls.localize('qaap/push/agentNeedsConfirmation', 'Agent needs your confirmation'),
             agentName
                 ? nls.localize('qaap/push/agentNeedsConfirmationBody', '{0} is waiting for you to approve a tool call.', agentName)
@@ -98,6 +100,7 @@ export class QaapPushNotificationContribution implements FrontendApplicationCont
                 : '⚠ ' + nls.localize('qaap/blink/previewFailed', '{0} — preview failed', app);
         }
         this.showSystemNotification(
+            'preview',
             kind === 'install'
                 ? nls.localize('qaap/push/buildFailed', 'Build failed')
                 : nls.localize('qaap/push/previewFailed', 'Preview failed'),
@@ -107,8 +110,8 @@ export class QaapPushNotificationContribution implements FrontendApplicationCont
         );
     }
 
-    protected showSystemNotification(title: string, body: string, conversationId?: string): void {
-        if (!this.notificationSettings.systemNotifications) {
+    protected showSystemNotification(kind: QaapNotificationKind, title: string, body: string, conversationId?: string): void {
+        if (!this.notificationSettings.systemNotifications || !this.notificationSettings.allows(kind)) {
             return;
         }
         if (typeof Notification === 'undefined' || Notification.permission !== 'granted') {

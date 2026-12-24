@@ -53,4 +53,24 @@ describe('QaapWorkHubNotificationSettings', () => {
         settings.setCompletionSound(true);
         expect(fired).to.equal(2);
     });
+
+    it('takes the switches another device moved when the page starts, and keeps the known ones when the account cannot answer', async () => {
+        const scope = globalThis as { document?: unknown; fetch?: unknown };
+        const { document: originalDocument, fetch: originalFetch } = scope;
+        class Started extends QaapWorkHubNotificationSettings {
+            refresh(): Promise<void> { return this.refreshDisabledKinds(); }
+        }
+        try {
+            scope.document = { visibilityState: 'visible', addEventListener: (): void => undefined };
+            scope.fetch = async () => ({ ok: true, json: async () => ({ disabled: ['finished'] }) });
+            await new Started().refresh();
+            expect(new QaapWorkHubNotificationSettings().allows('finished')).to.equal(false);
+            scope.fetch = async () => { throw new Error('offline'); };
+            await new Started().refresh();
+            expect(new QaapWorkHubNotificationSettings().allows('finished')).to.equal(false);
+        } finally {
+            scope.document = originalDocument;
+            scope.fetch = originalFetch;
+        }
+    });
 });

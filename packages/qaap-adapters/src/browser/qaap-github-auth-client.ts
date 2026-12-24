@@ -25,6 +25,8 @@ import {
     type QaapAuthSessionGithubCredential,
     type QaapGithubCreateRepositoryRequest,
     type QaapGithubMergePullRequestRequest,
+    type QaapGithubPullRequestFilesResponse,
+    type QaapGithubPullRequestWriteRequest,
     type QaapGithubMergePullRequestResponse,
     type QaapGithubOpenRepositoryResponse,
     type QaapGithubOpenRepositoryRequest,
@@ -678,6 +680,38 @@ export async function mergeQaapGithubPullRequest(request: QaapGithubMergePullReq
         throw QaapUserFacingErrors.fromBody(JSON.stringify(body), response.status, undefined, `Failed to merge pull request (${response.status})`);
     }
     return body as QaapGithubMergePullRequestResponse;
+}
+
+/** Every changed file of a pull request with its whole diff. Rejects with a readable message. */
+export async function fetchQaapGithubPullRequestFiles(owner: string, repo: string, number: number): Promise<QaapGithubPullRequestFilesResponse> {
+    const params = new URLSearchParams({ owner, repo, number: String(number) });
+    const response = await fetchQaapOrTimeoutError(`${QAAP_GITHUB_API_PATH}/pull-requests/files?${params.toString()}`, qaapAuthenticatedFetchInit(),
+        QAAP_GITHUB_PULL_REQUESTS_TIMEOUT_MS, () => nls.localize('qaap/githubPullRequests/filesTimedOut', 'Loading the changes took too long.'));
+    const body = await response.json().catch(() => ({})) as Partial<QaapGithubPullRequestFilesResponse> & { error?: string };
+    if (!response.ok || !body.files) {
+        throw new Error(body.error ?? nls.localize('qaap/githubPullRequests/filesFailed', 'The changes could not be loaded ({0}).', response.status));
+    }
+    return { files: body.files, truncated: body.truncated };
+}
+
+/** Publishes a comment, a review or a new description on GitHub. Rejects with GitHub's own reason when it refuses. */
+export async function writeQaapGithubPullRequest(request: QaapGithubPullRequestWriteRequest): Promise<void> {
+    const response = await fetchQaapOrTimeoutError(`${QAAP_GITHUB_API_PATH}/pull-requests/write`, qaapAuthenticatedFetchInit({
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(request),
+    }), QAAP_GITHUB_LIST_TIMEOUT_MS, () => nls.localize(
+        'qaap/githubWrite/timedOut',
+        'GitHub took too long to answer; it may still have been published. Check the pull request before sending it again.'
+    ));
+    if (!response.ok) {
+        const body = await response.json().catch(() => ({})) as { error?: string; code?: string };
+        if (body.code === 'description_changed') {
+            throw new Error(nls.localize('qaap/githubWrite/descriptionChanged',
+                'The description changed on GitHub meanwhile, so yours was not saved. Copy your text, reopen the pull request and edit it again.'));
+        }
+        throw QaapUserFacingErrors.fromBody(JSON.stringify(body), response.status, undefined, `GitHub did not accept it (${response.status})`);
+    }
 }
 
 /**

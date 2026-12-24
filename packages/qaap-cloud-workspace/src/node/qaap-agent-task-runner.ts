@@ -3606,6 +3606,9 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         release();
     }
 
+    /** Running tasks an automation started: their outcome is notified as one. */
+    readonly automationTaskIds = new Set<string>();
+
     /**
      * Optional resolver wired by the conversation store: maps a finished task back to the
      * conversation turn that spawned it, so completion pushes can deep-link into that session.

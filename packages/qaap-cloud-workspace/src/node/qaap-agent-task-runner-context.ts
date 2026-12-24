@@ -153,6 +153,8 @@ export interface QaapAgentTaskRunnerContext {
     storageWriteFailed: boolean;
     activeVerificationPasses: number;
     verificationPassWaiters: Array<() => void>;
+    /** Running tasks an automation started: their outcome is notified as one. */
+    readonly automationTaskIds?: Set<string>;
     conversationIdForTask?: (taskId: string) => string | undefined;
     /** Whether the task's conversation runs a task pull request flow (Qaap commits the turn): see `isTaskPullRequestFlowActive`. */
     taskPullRequestFlowForTask?: (taskId: string) => boolean;

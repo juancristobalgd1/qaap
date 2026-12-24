@@ -137,6 +137,7 @@ export class QaapAgentGoalLoopRunner implements BackendApplicationContribution {
             title,
             body,
             tag: `qaap-goal-loop-${event.conversationId}`,
+            kind: phase === 'completed' ? 'finished' : 'attention',
             route: 'conversation',
             conversationId: event.conversationId,
             cwd: event.cwd,

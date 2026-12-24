@@ -36,6 +36,7 @@ describe('Qaap push notification routing', () => {
                 route: 'conversation',
                 conversationId: 'conversation-42',
                 cwd: '/workspace/project',
+                kind: 'finished',
                 userLogin: 'another-user',
             },
         }, response);
@@ -48,6 +49,7 @@ describe('Qaap push notification routing', () => {
             route: 'conversation',
             conversationId: 'conversation-42',
             cwd: '/workspace/project',
+            kind: 'finished',
         });
         expect(responseBody).to.deep.equal({ sent: 1, failed: 0 });
     });

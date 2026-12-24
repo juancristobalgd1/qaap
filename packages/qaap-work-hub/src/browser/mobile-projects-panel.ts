@@ -115,6 +115,7 @@ import { MobileProjectsProjectActionsUi, type MobileProjectsProjectActionsHost }
 import { MobileProjectsInboxPrUi, type MobileProjectsInboxPrHost } from './mobile-projects-inbox-pr-ui';
 import { MobileProjectsPullRequestsSidebarUi, type MobileProjectsPullRequestsSidebarHost } from './mobile-projects-pull-requests-sidebar-ui';
 import { MobileProjectsPullRequestDetailUi, type MobileProjectsPullRequestDetailHost } from '@theia/qaap-diff-review/lib/browser/mobile-projects-pull-request-detail-ui';
+import { QaapPullRequestDetailPoller } from '@theia/qaap-diff-review/lib/browser/qaap-pull-request-detail-poller';
 import { MobileProjectsCardMenuUi, type MobileProjectsCardMenuHost } from './mobile-projects-card-menu-ui';
 import { QAAP_WORK_HUB_CHAT_VIEW_PANEL_CLASS, QaapWorkHubConversationTabs, type QaapConversationTabsAction } from './qaap-work-hub-conversation-tabs';
 import {
@@ -667,6 +668,15 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     public readonly inboxPrUi = new MobileProjectsInboxPrUi(this as unknown as MobileProjectsInboxPrHost);
     protected readonly pullRequestsSidebarUi = new MobileProjectsPullRequestsSidebarUi(this as unknown as MobileProjectsPullRequestsSidebarHost);
     protected readonly pullRequestDetailUi = new MobileProjectsPullRequestDetailUi(this as unknown as MobileProjectsPullRequestDetailHost);
+    /** Keeps the open pull request's checks current; asks nothing while the panel is hidden. */
+    protected readonly pullRequestDetailPoller = new QaapPullRequestDetailPoller({
+        current: () => this.pullRequestDetail,
+        refresh: async pullRequest => {
+            if (this.visible) {
+                await this.pullRequestsSidebarUi.refreshPullRequest(pullRequest);
+            }
+        },
+    });
     protected readonly cardMenuUi = new MobileProjectsCardMenuUi(this as unknown as MobileProjectsCardMenuHost);
     protected readonly projectRowsUi = new MobileProjectsProjectRowsUi(this as unknown as MobileProjectsProjectRowsHost);
     protected readonly hubTeamDataUi = new MobileProjectsHubTeamDataUi(this as unknown as MobileProjectsHubTeamDataHost);
@@ -1637,6 +1647,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     protected openPullRequestDetail(pullRequest: QaapGithubPullRequestSummary): void {
         void ensurePullRequestsSurfaceCss();
         this.pullRequestDetail = pullRequest;
+        this.pullRequestDetailPoller.sync();
         if (shouldKeepSessionsSidebarOpenAfterNavigation()) {
             this.sessionsSidebar?.refreshList({ force: true });
         } else {
@@ -1654,9 +1665,20 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
             return;
         }
         this.pullRequestDetail = pullRequest;
-        if (this.visible) {
-            this.render();
+        this.pullRequestDetailPoller.sync();
+        if (!this.visible) {
+            return;
         }
+        if (current.partial) {
+            this.render();
+        } else {
+            this.pullRequestDetailUi.refresh();
+        }
+    }
+
+    /** Called by the detail view after it published a comment, a review or a description. */
+    protected reloadPullRequest(pullRequest: QaapGithubPullRequestSummary): Promise<void> {
+        return this.pullRequestsSidebarUi.refreshPullRequest(pullRequest);
     }
 
     /** Called by the detail view after a successful merge so the all-PRs navigator reflects it. */
@@ -1679,6 +1701,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
         const restorePullRequestSidebar = !shouldKeepSessionsSidebarOpenAfterNavigation();
         const sidebar = this.sessionsSidebar;
         this.pullRequestDetail = undefined;
+        this.pullRequestDetailPoller.stop();
         if (restorePullRequestSidebar && sidebar && !sidebar.isVisible()) {
             sidebar.show();
             sidebar.showPullRequests();

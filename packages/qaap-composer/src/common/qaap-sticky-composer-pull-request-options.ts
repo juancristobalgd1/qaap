@@ -5,6 +5,7 @@
 
 import { nls } from '@theia/core/lib/common/nls';
 import type { StickyComposerTokenOption } from './qaap-sticky-composer-mention';
+import { QaapComposerInlineTokens } from './qaap-composer-inline-tokens';
 
 /** A pull request the `#` menu offers. */
 export interface StickyComposerPullRequestRef {
@@ -30,9 +31,12 @@ function placeholder(id: string, label: string): StickyComposerTokenOption {
 
 /**
  * Options of the composer's `#` menu: the project's pull requests (`#687 feat(preview): …`), newest first. Picking one
- * inserts `#687 ` into the draft. A state without pull requests answers one disabled row that says why.
+ * inserts `#687 ` into the draft, with room for its icon; with `repository`, each row can also open its pull request. A state without pull requests answers one disabled row that says why.
  */
-export function buildStickyComposerPullRequestOptions(state: StickyComposerPullRequestListState): StickyComposerTokenOption[] {
+export function buildStickyComposerPullRequestOptions(
+    state: StickyComposerPullRequestListState,
+    repository?: { readonly owner: string; readonly name: string },
+): StickyComposerTokenOption[] {
     switch (state.kind) {
         case 'no-repository':
             return [placeholder('pr-no-repository', nls.localize('qaap/composer/pullRequests/noRepository', 'This project has no GitHub repository'))];
@@ -54,6 +58,15 @@ export function buildStickyComposerPullRequestOptions(state: StickyComposerPullR
                     label: `#${pullRequest.number}`,
                     trigger: '#' as const,
                     insertBody: `${pullRequest.number} `,
+                    insertText: `${QaapComposerInlineTokens.pullRequestText(pullRequest.number)} `,
+                    ...(repository ? {
+                        pullRequest: {
+                            owner: repository.owner,
+                            repo: repository.name,
+                            number: pullRequest.number,
+                            url: `https://github.com/${repository.owner}/${repository.name}/pull/${pullRequest.number}`,
+                        },
+                    } : {}),
                     description: pullRequest.title,
                     searchText: pullRequest.title,
                     pullRequestState: pullRequest.state ?? 'open',

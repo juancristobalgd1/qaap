@@ -64,6 +64,8 @@ import { MobileWorkHubLinkedDevicesSection, type MobileWorkHubLinkedDevicesSourc
 import { MobileWorkHubUserMcpSection } from './mobile-work-hub-user-mcp-section';
 import { MobileWorkHubCodeThemeCard } from './mobile-work-hub-code-theme-card';
 import { createQaapDesktopPlanBlock } from './qaap-desktop-plan-block';
+import { fetchDisabledQaapNotificationKinds, saveDisabledQaapNotificationKinds } from '@theia/qaap-shared-core/lib/browser/qaap-notification-preferences-client';
+import { MobileWorkHubNotificationsSection } from './mobile-work-hub-notifications-section';
 import { MobileWorkHubBillingSection } from './mobile-work-hub-billing-section';
 import { MobileWorkHubEnvVarsSection, toMobileWorkHubEnvVarsProjects } from './mobile-work-hub-env-vars-section';
 import { MobileWorkHubMemorySection, toMobileWorkHubMemoryProjects } from './mobile-work-hub-memory-section';
@@ -110,6 +112,7 @@ const MIN_WORK_HUB_SETTINGS_SIDEBAR_WIDTH = 180;
 const MAX_WORK_HUB_SETTINGS_SIDEBAR_WIDTH = 420;
 const CUSTOM_SETTINGS_SECTIONS = new Set([
     'general',
+    'notifications',
     'profile',
     'cloud-devices',
     'appearance',
@@ -183,6 +186,7 @@ const WORK_HUB_SETTINGS_SECTIONS: readonly WorkHubSettingsSection[] = [
         id: 'general', label: nls.localize('qaap/workHubSettings/general', 'General'), icon: 'settings-gear', query: '',
         group: nls.localize('qaap/workHubSettings/groupApp', 'App'),
     },
+    { id: 'notifications', label: nls.localize('qaap/workHubSettings/notifications', 'Notifications'), icon: 'bell', query: 'push alerts sound' },
     { id: 'appearance', label: nls.localize('qaap/workHubSettings/appearance', 'Appearance'), icon: 'symbol-color', query: 'workbench' },
     { id: PROJECTS_SECTION_ID, label: nls.localize('qaap/workHubSettings/projects', 'Projects'), icon: 'folder-library', query: '' },
     { id: 'keybindings', label: nls.localize('qaap/workHubSettings/keybindings', 'Keybindings'), icon: 'keyboard', query: '' },
@@ -1194,6 +1198,9 @@ export class MobileWorkHubPreferencesSheet {
             case 'keybindings':
                 this.renderKeybindingsSection();
                 break;
+            case 'notifications':
+                this.renderNotificationsSection();
+                break;
             case 'general':
             default:
                 this.renderGeneralSection();
@@ -1314,13 +1321,34 @@ export class MobileWorkHubPreferencesSheet {
         void this.remoteServersSection.show();
     }
 
-    protected renderGeneralSection(): void {
+    /** What this device shows, and what the account wants to hear about. */
+    protected renderNotificationsSection(): void {
         const panel = this.createCustomPanel();
+        const kinds = new MobileWorkHubNotificationsSection({
+            // The desktop app has no web push: only what its own window notices.
+            ...(environment.electron.is() ? { kinds: ['finished'] as const } : {}),
+            knownDisabled: this.notificationSettings.disabledKinds,
+            loadDisabled: async () => {
+                const disabled = await fetchDisabledQaapNotificationKinds();
+                if (disabled) {
+                    this.notificationSettings.rememberDisabledKinds(disabled);
+                }
+                return disabled;
+            },
+            saveDisabled: async wanted => {
+                const disabled = await saveDisabledQaapNotificationKinds(wanted);
+                this.notificationSettings.rememberDisabledKinds(disabled);
+                return disabled;
+            },
+            createRow: (title, description, control) => this.createSettingsRow(title, description, control),
+            createToggle: (checked, label, onChange) => this.createToggle(checked, label, onChange),
+            onError: message => MobileSnackbar.show(message, { kind: 'warning', duration: 4000 }),
+        });
         panel.append(this.createCustomHeading(
-            nls.localize('qaap/workHubSettings/general/notifications', 'Notifications'),
+            nls.localize('qaap/workHubSettings/notifications/device', 'On this device'),
         ));
 
-        const notificationsCard = this.createSettingsCard();
+        const notificationsCard = this.createSettingsCard('qaap-notification-kinds');
         const blockedNote = document.createElement('p');
         blockedNote.className = 'theia-mobile-work-hub-settings-note';
         // The switch is Qaap's own choice; the browser permission can still block delivery. Say what to do about it,
@@ -1343,6 +1371,7 @@ export class MobileWorkHubPreferencesSheet {
                 void this.setSystemNotificationsEnabled(checked).then(() => {
                     blockedNote.hidden = !(checked && this.isNotificationPermissionDenied());
                 });
+                kinds.setEnabled(checked);
             }),
         );
         // The note belongs to this row: render it under the description, not as a separate row.
@@ -1365,6 +1394,17 @@ export class MobileWorkHubPreferencesSheet {
             }),
         ));
         panel.append(notificationsCard);
+        kinds.setEnabled(this.notificationSettings.systemNotifications);
+        panel.append(
+            this.createCustomHeading(nls.localize('qaap/workHubSettings/notifications/kinds', 'Notify me about')),
+            kinds.node,
+        );
+        this.customContentHost.replaceChildren(panel);
+        void kinds.load();
+    }
+
+    protected renderGeneralSection(): void {
+        const panel = this.createCustomPanel();
         panel.append(this.createCustomHeading(nls.localize('qaap/workHubSettings/general/behavior', 'Behavior')));
         const behaviorCard = this.createSettingsCard();
         behaviorCard.append(this.createSettingsRow(
@@ -1531,9 +1571,6 @@ export class MobileWorkHubPreferencesSheet {
     }
 
     protected restoreGeneralDefaults(): void {
-        this.notificationSettings.setSystemNotifications(true);
-        this.notificationSettings.setCompletionSound(false);
-        void this.preferenceService?.set(PREFERENCE_NAME_DEFAULT_NOTIFICATION_TYPE, NOTIFICATION_TYPE_OS_NOTIFICATION);
         void this.preferenceService?.set(QAAP_COMPOSER_AUTO_CONVERT_LONG_PASTE_PREF, true);
         // Saved asynchronously: draw the switches again once they are stored, if the section is still open.
         void this.preferenceService?.set(QAAP_CONTINUE_AFTER_LIMIT_PREF, true, PreferenceScope.User);

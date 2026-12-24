@@ -52,7 +52,7 @@ export class QaapTurnSettleNotifier {
      * has not already been announced this session.
      */
     notifyTurnSettled(conversationId: string, options: QaapTurnSettleNotifyOptions): void {
-        if (!this.settings.systemNotifications) {
+        if (!this.settings.systemNotifications || !this.settings.allows('finished')) {
             return;
         }
         if (this.notifiedConversationIds.has(conversationId)) {

@@ -20,6 +20,7 @@ import type { MobileProjectsTranscriptMessagesContentUi } from './mobile-project
 import type { MobileProjectsTranscriptMessagesHost } from './mobile-projects-transcript-messages-ui';
 import type { MobileProjectsTranscriptMessagesToolUi } from './mobile-projects-transcript-messages-tool-ui';
 import { createTranscriptGitActionCard } from './qaap-transcript-git-action-ui';
+import { markTranscriptUserText } from './qaap-transcript-user-mentions';
 import { QaapTranscriptUserMessageMenu } from './qaap-transcript-user-message-menu';
 
 export class MobileProjectsTranscriptMessagesUserUi {
@@ -83,6 +84,7 @@ export class MobileProjectsTranscriptMessagesUserUi {
         const contentEl = document.createElement('div');
         contentEl.className = 'theia-mobile-agent-transcript-content';
         const displayContent = messageView.displayText;
+        markTranscriptUserText(contentEl, [...imagePreviews.map(preview => preview.fileName), ...contextChips.filter(chip => chip.kind === 'file').map(chip => chip.title)]);
         if (messageView.gitActionInvocation) {
             contentEl.classList.add('theia-mod-user-git-action');
             contentEl.append(createTranscriptGitActionCard(messageView.gitActionInvocation));

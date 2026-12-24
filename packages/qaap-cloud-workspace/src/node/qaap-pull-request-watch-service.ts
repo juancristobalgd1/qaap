@@ -1233,6 +1233,7 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
         void this.push.notify({
             title: `Qaap: ${watch.owner}/${watch.repo}#${watch.number}`,
             body,
+            kind: 'pull-request',
             tag: watch.mode === 'notify' ? `qaap-pr-watch:${conv.id}` : `qaap-pr-autofix:${conv.id}`,
             ...(conv.ownerLogin ? { userLogin: conv.ownerLogin } : {}),
             route: 'conversation',

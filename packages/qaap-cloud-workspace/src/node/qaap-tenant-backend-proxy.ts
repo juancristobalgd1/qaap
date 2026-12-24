@@ -6,6 +6,7 @@
 import * as crypto from 'crypto';
 import * as http from 'http';
 import type { Duplex } from 'stream';
+import { QAAP_PUSH_PREFERENCES_PATH } from '@theia/qaap-shared-core/lib/common/qaap-notification-kinds';
 import { nls } from '@theia/core/lib/common/nls';
 import { injectable, inject, optional } from '@theia/core/shared/inversify';
 import { WsRequestValidator } from '@theia/core/lib/node/ws-request-validators';
@@ -1196,6 +1197,7 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
             || pathname === QAAP_PUSH_VAPID_PATH
             || pathname === QAAP_PUSH_SUBSCRIBE_PATH
             || pathname === QAAP_PUSH_NOTIFY_PATH
+            || pathname === QAAP_PUSH_PREFERENCES_PATH
             // GitHub delivers webhooks to the control plane, whose inbox hub streams them.
             || pathname === `${QAAP_GITHUB_API_PATH}/webhook`
             || pathname.startsWith(`${QAAP_GITHUB_API_PATH}/inbox/`);

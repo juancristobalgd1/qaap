@@ -6,6 +6,7 @@
 
 import { expect } from 'chai';
 import { attachStickyComposerSyntaxHighlight } from './qaap-sticky-composer-syntax-highlight';
+import { QaapComposerInlineTokens } from './qaap-composer-inline-tokens';
 import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
 
 describe('qaap-sticky-composer-syntax-highlight', () => {
@@ -114,5 +115,42 @@ describe('qaap-sticky-composer-syntax-highlight', () => {
         ui.dispose();
         expect(input.classList.contains('theia-mod-highlight-input')).to.equal(false);
         expect(input.spellcheck).to.equal(true);
+    });
+
+    it('paints mentions, pull requests and files with their icon and keeps the text of the textarea', () => {
+        QaapComposerInlineTokens.rememberPick({ label: 'Gemini Neon', agentId: 'antigravity' });
+        const inputEditor = document.createElement('div');
+        const input = document.createElement('textarea');
+        inputEditor.append(input);
+        document.body.append(inputEditor);
+        input.value = `${QaapComposerInlineTokens.mentionText('Gemini Neon')} see ${QaapComposerInlineTokens.pullRequestText(872)} and `
+            + `${QaapComposerInlineTokens.fileText('image.png')} <b>`;
+        const ui = attachStickyComposerSyntaxHighlight({
+            inputEditor, input, getFileNames: () => ['image.png'], getPullRequestState: () => 'merged',
+        });
+        const highlight = inputEditor.querySelector('.theia-mobile-projects-sticky-composer-input-highlight')!;
+        expect(highlight.textContent).to.equal(input.value);
+        expect(highlight.querySelector('.theia-mod-token-agent .theia-qaap-agent-brand-icon')).to.not.equal(null);
+        expect(highlight.querySelector('.theia-mod-token-pull-request.theia-mod-pr-merged .codicon-git-merge')).to.not.equal(null);
+        expect(highlight.querySelector('.theia-mod-token-file .codicon-file-media')).to.not.equal(null);
+        ui.dispose();
+    });
+
+    it('selects a whole mention on Backspace, and leaves ordinary text alone', () => {
+        const inputEditor = document.createElement('div');
+        const input = document.createElement('textarea');
+        inputEditor.append(input);
+        document.body.append(inputEditor);
+        const token = QaapComposerInlineTokens.pullRequestText(872);
+        input.value = `see ${token} ok`;
+        const ui = attachStickyComposerSyntaxHighlight({ inputEditor, input });
+        const backspaceAt = (caret: number): [number, number] => {
+            input.setSelectionRange(caret, caret);
+            input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Backspace' }));
+            return [input.selectionStart, input.selectionEnd];
+        };
+        expect(backspaceAt(4 + token.length)).to.deep.equal([4, 4 + token.length]);
+        expect(backspaceAt(input.value.length)).to.deep.equal([input.value.length, input.value.length]);
+        ui.dispose();
     });
 });

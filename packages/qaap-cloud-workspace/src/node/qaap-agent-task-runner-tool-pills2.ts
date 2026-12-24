@@ -582,7 +582,8 @@ export async function notifyCompletionExtracted(ctx: QaapAgentTaskRunnerContext,
         if (suppressed === true || (suppressed instanceof Promise && await suppressed)) {
             return;
         }
-        const link = { route: 'conversation' as const, conversationId, cwd: task.cwd, userLogin: task.ownerLogin };
+        const kind = ctx.automationTaskIds?.delete(task.id) ? 'automation' as const : 'finished' as const;
+        const link = { route: 'conversation' as const, conversationId, cwd: task.cwd, userLogin: task.ownerLogin, kind };
         if (task.state === 'completed_with_warnings') {
             try {
                 await ctx.webPush.notify({

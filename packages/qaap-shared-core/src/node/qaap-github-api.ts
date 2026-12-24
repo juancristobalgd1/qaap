@@ -13,6 +13,11 @@ import {
     type QaapGithubPullRequestLabel,
     type QaapGithubPullRequestPerson,
     type QaapGithubPullRequestReview,
+    type QaapGithubDiffLine,
+    type QaapGithubPullRequestDiffFile,
+    type QaapGithubPullRequestFilesResponse,
+    QAAP_GITHUB_TIMELINE_TEXT_LIMIT,
+    type QaapGithubPullRequestReviewVerdict,
     type QaapGithubPullRequestTimelineEvent,
     type QaapGithubPullRequestLine,
     type QaapGithubPullRequestSummary,
@@ -106,6 +111,8 @@ interface GithubOrgResponse {
 
 interface GithubPullFileResponse {
     filename: string;
+    previous_filename?: string;
+    status?: string;
     additions: number;
     deletions: number;
     patch?: string;
@@ -898,7 +905,7 @@ export async function fetchGithubPullRequestReviews(accessToken: string, owner: 
     return [...latest.values()];
 }
 
-/** The issue timeline (newest 100 events), mapped to a compact shape; unknown event types become `other`. */
+/** The issue timeline (its newest events), mapped to a compact shape; unknown event types become `other`. */
 export async function fetchGithubPullRequestTimeline(accessToken: string, owner: string, repo: string, number: number): Promise<QaapGithubPullRequestTimelineEvent[]> {
     type RawEvent = {
         event?: string; created_at?: string; submitted_at?: string; body?: string | null; state?: string; html_url?: string | null;
@@ -908,8 +915,8 @@ export async function fetchGithubPullRequestTimeline(accessToken: string, owner:
         committer?: { date?: string | null } | null;
         message?: string; label?: { name?: string | null } | null; rename?: { to?: string | null } | null;
     };
-    const events = await githubGetJson<RawEvent[]>(
-        accessToken, `${resolveGithubApiBaseUrl()}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues/${number}/timeline?per_page=100`);
+    // Oldest first on GitHub's side: the first page alone would never show what is new in a long pull request.
+    const events = await githubGetNewestPages<RawEvent>(accessToken, `${githubRepoPath(owner, repo)}/issues/${number}/timeline`, 'read pull request timeline');
     const known = new Set(['commented', 'committed', 'reviewed', 'labeled', 'unlabeled', 'merged', 'closed', 'reopened',
         'review_requested', 'ready_for_review', 'convert_to_draft', 'head_ref_force_pushed', 'renamed']);
     const result: QaapGithubPullRequestTimelineEvent[] = [];
@@ -928,7 +935,8 @@ export async function fetchGithubPullRequestTimeline(accessToken: string, owner:
             actor: person?.login ?? (kind === 'committed' ? event.author?.name ?? undefined : undefined),
             actorAvatarUrl: person?.avatar_url ?? undefined,
             createdAt: event.created_at ?? event.submitted_at ?? event.author?.date ?? event.committer?.date ?? undefined,
-            text: text?.trim() ? text.trim().slice(0, 2000) : undefined,
+            text: text?.trim() ? text.trim().slice(0, QAAP_GITHUB_TIMELINE_TEXT_LIMIT) : undefined,
+            ...(text && text.trim().length > QAAP_GITHUB_TIMELINE_TEXT_LIMIT ? { textTruncated: true } : {}),
             reviewState: kind === 'reviewed' ? GITHUB_REVIEW_STATES[(event.state ?? '').toUpperCase()] : undefined,
             url: event.html_url ?? undefined,
         });
@@ -1103,6 +1111,64 @@ export async function fetchGithubPullRequestFiles(
     }));
 }
 
+const GITHUB_DIFF_FILES_PER_PAGE = 100;
+/** 300 files is more than anyone reads here; past that the pull request is read on GitHub. */
+const GITHUB_DIFF_MAX_PAGES = 3;
+const GITHUB_DIFF_MAX_LINES_PER_FILE = 3000;
+const GITHUB_DIFF_MAX_LINES = 30_000;
+
+/** Every changed file of a pull request with its diff, for the Code tab. */
+export async function fetchGithubPullRequestDiff(accessToken: string, owner: string, repo: string, number: number): Promise<QaapGithubPullRequestFilesResponse> {
+    const files: QaapGithubPullRequestDiffFile[] = [];
+    let linesLeft = GITHUB_DIFF_MAX_LINES;
+    for (let page = 1; page <= GITHUB_DIFF_MAX_PAGES; page++) {
+        const batch = await githubGetJson<GithubPullFileResponse[]>(accessToken,
+            `${githubRepoPath(owner, repo)}/pulls/${number}/files?per_page=${GITHUB_DIFF_FILES_PER_PAGE}&page=${page}`);
+        for (const file of batch) {
+            const parsed = parseGithubDiff(file.patch, Math.min(GITHUB_DIFF_MAX_LINES_PER_FILE, linesLeft));
+            linesLeft -= parsed.lines.length;
+            files.push({
+                path: file.filename,
+                ...(file.previous_filename ? { previousPath: file.previous_filename } : {}),
+                status: file.status === 'added' || file.status === 'removed' || file.status === 'renamed' ? file.status : 'modified',
+                adds: file.additions,
+                dels: file.deletions,
+                lines: parsed.lines,
+                ...(parsed.truncated ? { truncated: true } : {}),
+            });
+        }
+        if (batch.length < GITHUB_DIFF_FILES_PER_PAGE) {
+            return { files };
+        }
+    }
+    return { files, truncated: true };
+}
+
+function parseGithubDiff(patch: string | undefined, limit: number): { readonly lines: QaapGithubDiffLine[]; readonly truncated: boolean } {
+    const lines: QaapGithubDiffLine[] = [];
+    let oldLine = 0;
+    let newLine = 0;
+    for (const line of patch ? patch.split('\n') : []) {
+        if (lines.length >= limit) {
+            return { lines, truncated: true };
+        }
+        const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@ ?(.*)$/.exec(line);
+        if (hunk) {
+            oldLine = Number(hunk[1]);
+            newLine = Number(hunk[2]);
+            lines.push({ t: 'hunk', o: oldLine, n: newLine, s: hunk[3] });
+        } else if (line.startsWith('+')) {
+            lines.push({ t: 'add', n: newLine++, s: line.slice(1) });
+        } else if (line.startsWith('-')) {
+            lines.push({ t: 'del', o: oldLine++, s: line.slice(1) });
+        } else if (!line.startsWith('\\')) {
+            // A leading backslash is git's own note ("No newline at end of file"), not a line of the file.
+            lines.push({ t: 'ctx', o: oldLine++, n: newLine++, s: line.slice(1) });
+        }
+    }
+    return { lines, truncated: false };
+}
+
 function parseGithubPatch(patch: string | undefined): QaapGithubPullRequestLine[] {
     if (!patch) {
         return [];
@@ -1245,7 +1311,10 @@ async function githubJsonRequest<T>(accessToken: string, method: string, url: st
         data = undefined;
     }
     if (!response.ok) {
-        const message = (data as { message?: string } | undefined)?.message;
+        const failure = data as { message?: string; errors?: unknown } | undefined;
+        // "Unprocessable Entity" says nothing; the reason ("Can not approve your own pull request") comes as plain text in `errors`.
+        const reasons = Array.isArray(failure?.errors) ? failure.errors.filter((entry): entry is string => typeof entry === 'string') : [];
+        const message = reasons.join(' ') || failure?.message;
         throw new GithubApiError(message || `GitHub ${what} failed (${response.status})`, response.status, isGithubRateLimitResponse(response));
     }
     return data as T;
@@ -1287,6 +1356,21 @@ export async function updateGithubPullRequest(
         ...(input.body !== undefined ? { body: input.body } : {}),
     }, 'update pull request');
     return githubPullRequestRecord(data);
+}
+
+const GITHUB_REVIEW_EVENTS: Record<QaapGithubPullRequestReviewVerdict, string> = {
+    approve: 'APPROVE', comment: 'COMMENT', request_changes: 'REQUEST_CHANGES',
+};
+
+/** `POST /repos/{owner}/{repo}/pulls/{number}/reviews`: a finished review on the current head. */
+export async function createGithubPullRequestReview(
+    accessToken: string,
+    input: { owner: string; repo: string; number: number; verdict: QaapGithubPullRequestReviewVerdict; body: string },
+): Promise<void> {
+    await githubJsonRequest(accessToken, 'POST', `${githubRepoPath(input.owner, input.repo)}/pulls/${input.number}/reviews`, {
+        event: GITHUB_REVIEW_EVENTS[input.verdict],
+        ...(input.body ? { body: input.body } : {}),
+    }, 'review pull request');
 }
 
 /** `POST /repos/{owner}/{repo}/issues/{number}/labels` (pull requests are issues). */

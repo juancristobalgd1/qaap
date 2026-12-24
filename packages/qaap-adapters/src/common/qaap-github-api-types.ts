@@ -241,6 +241,36 @@ export interface QaapGithubPullRequestFile {
     preview: QaapGithubPullRequestLine[];
 }
 
+/** One row of a file's diff; a `hunk` row carries the function or class its lines are in. */
+export interface QaapGithubDiffLine {
+    readonly t: 'add' | 'del' | 'ctx' | 'hunk';
+    /** Line number before the change (absent for added lines). */
+    readonly o?: number;
+    /** Line number after the change (absent for removed lines). */
+    readonly n?: number;
+    readonly s: string;
+}
+
+export interface QaapGithubPullRequestDiffFile {
+    readonly path: string;
+    /** Where a renamed file was. */
+    readonly previousPath?: string;
+    readonly status: 'added' | 'removed' | 'renamed' | 'modified';
+    readonly adds: number;
+    readonly dels: number;
+    /** Empty when GitHub sends no text: a binary file, a rename alone, or a diff that is too large. */
+    readonly lines: readonly QaapGithubDiffLine[];
+    /** The rest of this file is only on GitHub. */
+    readonly truncated?: boolean;
+}
+
+/** Every changed file of a pull request, for its Code tab. */
+export interface QaapGithubPullRequestFilesResponse {
+    readonly files: readonly QaapGithubPullRequestDiffFile[];
+    /** There are more files than were read. */
+    readonly truncated?: boolean;
+}
+
 export interface QaapGithubPullRequestSummary {
     owner: string;
     repo: string;
@@ -315,6 +345,9 @@ export interface QaapGithubPullRequestCheck {
     readonly annotationsCount?: number;
 }
 
+/** A comment longer than this is cut in the timeline. */
+export const QAAP_GITHUB_TIMELINE_TEXT_LIMIT = 6000;
+
 export interface QaapGithubPullRequestTimelineEvent {
     readonly kind: 'commented' | 'committed' | 'reviewed' | 'labeled' | 'unlabeled' | 'merged' | 'closed' | 'reopened'
         | 'review_requested' | 'ready_for_review' | 'convert_to_draft' | 'head_ref_force_pushed' | 'renamed' | 'other';
@@ -323,6 +356,8 @@ export interface QaapGithubPullRequestTimelineEvent {
     readonly createdAt?: string;
     /** Comment / review body, commit message headline, label name or new title. */
     readonly text?: string;
+    /** `text` was cut at {@link QAAP_GITHUB_TIMELINE_TEXT_LIMIT}; the rest is at `url`. */
+    readonly textTruncated?: boolean;
     readonly reviewState?: QaapGithubPullRequestReview['state'];
     readonly url?: string;
 }
@@ -370,6 +405,24 @@ export interface QaapGithubMergePullRequestResponse {
     message: string;
     sha?: string;
 }
+
+export type QaapGithubPullRequestReviewVerdict = 'approve' | 'comment' | 'request_changes';
+
+/** Something the user writes on a pull request from Qaaq; it is published on GitHub as them. */
+export type QaapGithubPullRequestWriteRequest = {
+    readonly owner: string;
+    readonly repo: string;
+    readonly number: number;
+    readonly body: string;
+} & (
+    | { readonly action: 'comment' }
+    | { readonly action: 'review'; readonly verdict: QaapGithubPullRequestReviewVerdict }
+    /** `previousBody`: the text the edit started from; a description changed on GitHub meanwhile is not overwritten. */
+    | { readonly action: 'description'; readonly previousBody: string }
+);
+
+/** GitHub's limit for a comment, a review and a description. */
+export const QAAP_GITHUB_BODY_MAX_LENGTH = 65_536;
 
 /** State filter for the Work Hub Issues navigator. */
 export type QaapGithubIssueStateFilter = 'open' | 'closed' | 'all';

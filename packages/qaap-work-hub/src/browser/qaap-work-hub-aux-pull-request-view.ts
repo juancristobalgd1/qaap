@@ -8,6 +8,7 @@ import { nls } from '@theia/core/lib/common/nls';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import { lookupQaapGithubPullRequest, startGithubOAuth, type QaapGithubPullRequestLookup } from '@theia/qaap-adapters/lib/browser/qaap-github-auth-client';
 import type { QaapGithubPullRequestSummary } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
+import { pullRequestRefreshDelay, QAAP_PULL_REQUEST_RUNNING_REFRESH_MS } from '@theia/qaap-diff-review/lib/browser/qaap-pull-request-detail-poller';
 import { MobileProjectsPullRequestDetailUi, type MobileProjectsPullRequestDetailHost } from '@theia/qaap-diff-review/lib/browser/mobile-projects-pull-request-detail-ui';
 import { HubEmptyStateDom } from './mobile-projects-hub-empty-state-dom';
 import {
@@ -173,6 +174,11 @@ export class QaapWorkHubAuxPullRequestView implements Disposable {
         }
     }
 
+    protected refreshDelay(): number {
+        const pullRequest = this.result?.kind === 'found' ? this.result.pullRequest : undefined;
+        return Math.min(this.refreshMs, pullRequest && pullRequestRefreshDelay(pullRequest) || this.refreshMs);
+    }
+
     protected isPollable(): boolean {
         if (this.result?.kind !== 'found') {
             return false;
@@ -200,8 +206,11 @@ export class QaapWorkHubAuxPullRequestView implements Disposable {
                 this.updatePolling();
                 return;
             }
-            this.requestLoad(false);
-        }, this.refreshMs);
+            // A running check is asked for sooner than an idle pull request.
+            if (Date.now() - this.lastAttemptAt >= this.refreshDelay() - 1000) {
+                this.requestLoad(false);
+            }
+        }, Math.min(this.refreshMs, QAAP_PULL_REQUEST_RUNNING_REFRESH_MS));
     }
 
     /**
@@ -252,7 +261,11 @@ export class QaapWorkHubAuxPullRequestView implements Disposable {
     protected render(): void {
         // The full detail names its pull request in its own top row (owner/repo #N and the back arrow).
         const banner = this.result?.kind === 'found' ? undefined : this.createPinnedBanner();
-        this.scroll.replaceChildren(...(banner ? [banner, this.buildContent()] : [this.buildContent()]));
+        const content = banner ? [banner, this.buildContent()] : [this.buildContent()];
+        // The detail element is the same across refreshes: taking it out and back would lose where the reader had scrolled to.
+        if (content.length !== this.scroll.childNodes.length || content.some((node, index) => node !== this.scroll.childNodes[index])) {
+            this.scroll.replaceChildren(...content);
+        }
     }
 
     /** The "specific pull request" mode: says which one is shown and offers the way back to the branch's. */
@@ -352,7 +365,7 @@ export class QaapWorkHubAuxPullRequestView implements Disposable {
     protected createDetail(pr: QaapGithubPullRequestSummary): HTMLElement {
         const { ui, host, element } = this.ensureDetailSurface();
         host.pullRequestDetail = pr;
-        ui.render();
+        ui.refresh();
         // Back leaves a specific pull request for the branch's one; with nothing to go back to, it is hidden.
         element.classList.toggle('qaap-mod-no-back', !this.onBackToBranch);
         const footer = element.querySelector(':scope > .qaap-work-hub-aux-pr-footer');
@@ -384,6 +397,7 @@ export class QaapWorkHubAuxPullRequestView implements Disposable {
             closePullRequestDetail: () => this.onBackToBranch?.(),
             refreshInboxPullRequests: async () => this.requestLoad(true),
             onPullRequestMerged: () => this.requestLoad(true),
+            reloadPullRequest: async () => this.requestLoad(true),
         };
         const ui = new MobileProjectsPullRequestDetailUi(host);
         element.append(ui.getTopbar(), scroll);

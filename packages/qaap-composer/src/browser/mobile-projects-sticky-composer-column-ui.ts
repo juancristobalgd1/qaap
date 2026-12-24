@@ -15,9 +15,15 @@ import type { QaapComposerSurface } from '../common/qaap-composer-surface';
 import {
     attachStickyComposerMentionUi,
     type StickyComposerTokenOption,
+    type StickyComposerPullRequestTarget,
 } from '../common/qaap-sticky-composer-mention';
 import type { StickyComposerSlashSection } from '../common/qaap-sticky-composer-slash-menu';
 import { registerComposerImprovePromptAction } from './qaap-composer-improve-prompt-action';
+import {
+    QaapComposerInlineTokens,
+    type QaapComposerPullRequestState,
+    type QaapComposerSentDraft,
+} from '../common/qaap-composer-inline-tokens';
 import { attachStickyComposerSyntaxHighlight } from '../common/qaap-sticky-composer-syntax-highlight';
 import { formatQaiqModelSelectionLabel } from '@theia/qaap-shared-core/lib/common/qaap-qaiq-model-catalog';
 import { populateAgentToolbarButton } from '@theia/qaap-agents-ui/lib/browser/qaap-agent-ui';
@@ -31,6 +37,8 @@ import { resolveComposerEnterDeliveryOverride } from '@theia/qaap-transcript-ove
 import {
     renderStickyComposerContextStrip,
     type StickyComposerContextChipView,
+    composerEntryFileName,
+    writeComposerInput,
 } from './qaap-sticky-composer-context-ui';
 import type { StickyComposerContextEntry } from '@theia/qaap-shared-core/lib/common/qaap-composer-context-entry';
 import type { AIVariableResolutionRequest } from '@theia/ai-core';
@@ -150,11 +158,12 @@ export class MobileProjectsStickyComposerColumnUi {
         onConnectAgent?: (agentId: string) => void;
         /** One tap to another agent while the chosen one is out of quota. */
         onUseAgent?: (agentId: string) => void;
-        onSubmit: (draft: string) => void;
+        /** `sent`: the draft before its mentions were resolved, and the harness and model the last `@` mention chose. */
+        onSubmit: (draft: string, sent?: QaapComposerSentDraft) => void;
         /** Alt+Enter submit — bypasses the queue and dispatches as a parallel run. */
-        onSubmitParallel?: (draft: string) => void;
+        onSubmitParallel?: (draft: string, sent?: QaapComposerSentDraft) => void;
         /** Cmd/Ctrl+Enter submit — cancels the running agent and sends immediately. */
-        onSubmitInterrupt?: (draft: string) => void;
+        onSubmitInterrupt?: (draft: string, sent?: QaapComposerSentDraft) => void;
         onSubmitBlocked?: () => void;
         afterInputChange?: () => void;
         sendLabel?: string;
@@ -165,6 +174,12 @@ export class MobileProjectsStickyComposerColumnUi {
         getMentionOptions?: () => readonly StickyComposerTokenOption[];
         /** The `#` menu: the project's pull requests. */
         getVariableOptions?: () => readonly StickyComposerTokenOption[];
+        /** Harness ids a hand-typed `@claude` may name. */
+        getMentionAgentIds?: () => readonly string[];
+        /** State of a pull request named in the draft (its colour and icon). */
+        getPullRequestState?: (pullRequestNumber: number) => QaapComposerPullRequestState | undefined;
+        /** The side button of a `#` row: shows that pull request next to the chat. */
+        onOpenPullRequest?: (pullRequest: StickyComposerPullRequestTarget) => void;
         /** Options that load later repaint the open menu. */
         subscribeTokenOptionsChanged?: (listener: () => void) => { dispose(): void };
         getSkillOptions?: () => readonly StickyComposerTokenOption[];
@@ -503,7 +518,7 @@ export class MobileProjectsStickyComposerColumnUi {
             options.onImprovePrompt({
                 input,
                 improveBtn,
-                getPrompt: () => input.value,
+                getPrompt: () => QaapComposerInlineTokens.toSentDraft(input.value).text,
                 setDraft: value => {
                     options.setDraft(value);
                 },
@@ -514,7 +529,7 @@ export class MobileProjectsStickyComposerColumnUi {
         const inputEditor = document.createElement('div');
         inputEditor.className = 'theia-mobile-projects-sticky-composer-input-editor';
         inputEditor.append(input);
-        const syntaxHighlight = options.getSkillNames || options.getSlashMenuSections
+        const syntaxHighlight = options.getSkillNames || options.getSlashMenuSections || options.getMentionOptions || options.getVariableOptions
             ? attachStickyComposerSyntaxHighlight({
                 inputEditor,
                 input,
@@ -523,8 +538,16 @@ export class MobileProjectsStickyComposerColumnUi {
                     .flatMap(section => section.entries
                         .filter(entry => entry.kind !== 'skill')
                         .map(entry => entry.label)) ?? [],
+                getAgentIds: options.getMentionAgentIds,
+                getFileNames: () => options.getContext().flatMap(entry => composerEntryFileName(entry) ?? []),
+                getPullRequestState: options.getPullRequestState,
             })
             : undefined;
+        if (syntaxHighlight && options.subscribeTokenOptionsChanged) {
+            // A draft restored before the pull requests loaded gets their colours when they arrive.
+            const subscription = options.subscribeTokenOptionsChanged(() => syntaxHighlight.refresh());
+            modelLabelListeners.add(input, Disposable.create(() => subscription.dispose()));
+        }
 
         if (options.getPromptSuggestion) {
             const getPromptSuggestion = options.getPromptSuggestion;
@@ -573,6 +596,7 @@ export class MobileProjectsStickyComposerColumnUi {
                 attachScrollFades: scroller => attachQaapScrollEdgeFades(scroller),
                 variableButtonTitle: nls.localize('qaap/mobileProjects/stickyComposerPullRequest', 'Reference a pull request (#)'),
                 subscribeOptionsChanged: options.subscribeTokenOptionsChanged,
+                onOpenPullRequest: options.onOpenPullRequest,
             });
             modelLabelListeners.add(input, Disposable.create(() => mentionUi.dispose()));
         }
@@ -581,7 +605,7 @@ export class MobileProjectsStickyComposerColumnUi {
         let lastSubmitAt = 0;
         let lastSubmitDraft = '';
         const submitCooldownMs = 600;
-        const dispatchSubmit = (handler: (draft: string) => void): void => {
+        const dispatchSubmit = (handler: (draft: string, sent?: QaapComposerSentDraft) => void): void => {
             const draft = input.value.trim();
             const now = Date.now();
             if (!draft || !options.canSubmit || (options.isSubmitBlocked?.() ?? false) || (options.hasPendingAttachments?.() ?? false)) {
@@ -607,7 +631,8 @@ export class MobileProjectsStickyComposerColumnUi {
             options.setDraft('');
             updateSend();
             try {
-                handler(draft);
+                const sent = QaapComposerInlineTokens.toSentDraft(draft, new Set(options.getMentionAgentIds?.()));
+                handler(sent.text, sent);
             } finally {
                 window.setTimeout(() => {
                     submitInFlight = false;
@@ -615,7 +640,7 @@ export class MobileProjectsStickyComposerColumnUi {
             }
         };
         const submit = (): void => {
-            dispatchSubmit(draft => options.onSubmit(draft));
+            dispatchSubmit((draft, sent) => options.onSubmit(draft, sent));
         };
         input.addEventListener('keydown', ev => {
             if (promptSuggestion?.handleKeydown(ev)) {
@@ -634,12 +659,12 @@ export class MobileProjectsStickyComposerColumnUi {
             const override = resolveComposerEnterDeliveryOverride(ev);
             if (override === 'parallel') {
                 ev.preventDefault();
-                dispatchSubmit(draft => (options.onSubmitParallel ?? options.onSubmit)(draft));
+                dispatchSubmit((draft, sent) => (options.onSubmitParallel ?? options.onSubmit)(draft, sent));
                 return;
             }
             if (override === 'interrupt') {
                 ev.preventDefault();
-                dispatchSubmit(draft => (options.onSubmitInterrupt ?? options.onSubmit)(draft));
+                dispatchSubmit((draft, sent) => (options.onSubmitInterrupt ?? options.onSubmit)(draft, sent));
                 return;
             }
             // Shift+Enter → native newline. Alt+Enter handled above as parallel.
@@ -654,7 +679,7 @@ export class MobileProjectsStickyComposerColumnUi {
             if (!options.onSubmitInterrupt) {
                 return;
             }
-            dispatchSubmit(draft => options.onSubmitInterrupt!(draft));
+            dispatchSubmit((draft, sent) => options.onSubmitInterrupt!(draft, sent));
         });
         bindStickyComposerControlClick(sendBtn, ev => {
             ev.preventDefault();
@@ -704,6 +729,17 @@ export class MobileProjectsStickyComposerColumnUi {
         inputPanel.append(inputBody, runPermissions, controlsRow, borderBeamBloom);
         stage.append(inputPanel);
 
+        /** A file taken off the message takes its name out of the text. */
+        const removeFileMentions = (entries: readonly StickyComposerContextEntry[]): void => {
+            const value = entries.reduce((draft, entry) => {
+                const fileName = composerEntryFileName(entry);
+                return fileName ? QaapComposerInlineTokens.removeFile(draft, fileName) : draft;
+            }, input.value);
+            if (value !== input.value) {
+                writeComposerInput(input, value, value.length);
+            }
+        };
+
         const card = document.createElement('div');
         card.className = 'theia-mobile-projects-sticky-composer-card theia-mod-codex';
         if (options.changesPill) {
@@ -714,8 +750,14 @@ export class MobileProjectsStickyComposerColumnUi {
             card.append(renderStickyComposerContextStrip({
                 items: contextItems,
                 formatChip: options.formatContextChip,
-                onRemoveItem: index => { options.removeContextItem(index); },
-                onClearAll: () => { options.clearContext(); },
+                onRemoveItem: index => {
+                    removeFileMentions(options.getContext().slice(index, index + 1));
+                    options.removeContextItem(index);
+                },
+                onClearAll: () => {
+                    removeFileMentions(options.getContext());
+                    options.clearContext();
+                },
                 filesExpanded: options.filesExpanded,
                 onFilesExpandedChange: options.onFilesExpandedChange,
                 resolveAttachmentPreview: this.host.resolveAttachmentPreview,

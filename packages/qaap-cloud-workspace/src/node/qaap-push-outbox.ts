@@ -38,6 +38,7 @@ export class QaapPushOutbox {
             conversationId: request.conversationId,
             cwd: request.cwd,
             url: request.url,
+            ...(request.kind ? { kind: request.kind } : {}),
         };
         this.entries.push({ at: now, request: copy });
         if (this.entries.length > QAAP_PUSH_OUTBOX_CAPACITY) {

@@ -1,5 +1,6 @@
 import { QAAP_COMPOSER_SUBMIT_MODE_ID } from '../common/qaap-composer-until-done';
 import { resolveComposerEffortLevel } from '../common/qaap-composer-effort';
+import type { QaapComposerSentDraft } from '../common/qaap-composer-inline-tokens';
 import type { MobileProjectsTranscriptStickyComposerUiContext } from './mobile-projects-transcript-sticky-composer-ui-context';
 import { returnTextToTranscriptComposer, sendQaapRemoteFollowUp } from './mobile-projects-transcript-sticky-composer-ui-remote';
 import { releaseLocalQueueOfRemoteTaskExtracted, resolveSubmitRemoteStateExtracted } from './mobile-projects-transcript-sticky-composer-ui-timeline';
@@ -93,14 +94,17 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
         readonly isLegacyTheiaChat: boolean;
         /** When set, bypass the queue and dispatch directly with this delivery mode. */
         readonly forceDeliveryMode?: 'queue' | 'parallel' | 'interrupt';
+        /** The draft before its mentions were resolved, and the harness and model the last `@` mention chose. */
+        readonly sent?: QaapComposerSentDraft;
     },): Promise<void> {
     // A task on a linked computer takes the follow-up there: the phone's catalog and model choice say nothing about the
     // computer, so this comes before the model and installed-agent checks below.
     if (submitDraftToComputer(ctx, draft, summary)) {
         return;
     }
+    const mention = options.sent?.mention;
     const contextSnapshot = [...ctx.host.transcriptComposerContext];
-    const selectedAgentId = resolveExplicitAgentForSubmit(draft, {
+    const selectedAgentId = mention?.agentId ?? resolveExplicitAgentForSubmit(draft, {
         pinnedChatAgentId: options.resolvedPinnedId,
     }) ?? options.resolvedPinnedId;
     const requests = composerContextRequests(contextSnapshot);
@@ -137,7 +141,7 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
             ...ctx.host.transcriptComposerContext,
         ];
         ctx.host.transcriptComposerDraft = mergeFailedComposerDraft(
-            draft,
+            options.sent?.source ?? draft,
             ctx.host.transcriptComposerDraft,
         );
         if (isAgentsHubIdleConversationSummary(summary)) {
@@ -178,15 +182,15 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
     const chipCwd = isNewTask ? ctx.host.projectsService?.getProjectCwd(project) ?? summary.cwd : undefined;
     const newTaskAgentModel = !isNewTask
         ? undefined
-        : selectedAgentId === options.resolvedPinnedId
+        : mention?.model ?? (selectedAgentId === options.resolvedPinnedId
             ? ctx.host.transcriptComposerUi.resolveTranscriptComposerAgentModel(selectedAgentId, chipCwd)
-            : readStoredAgentModel(chipCwd, selectedAgentId);
+            : readStoredAgentModel(chipCwd, selectedAgentId));
     // The composer's model belongs to the chip's agent; an @mention of another agent carries that agent's stored pick.
     const composerModel = isNewTask
         ? newTaskAgentModel
-        : selectedAgentId === options.resolvedPinnedId
+        : mention?.model ?? (selectedAgentId === options.resolvedPinnedId
             ? ctx.host.transcriptComposerAgentModel
-            : readStoredAgentModel(sendCwd, selectedAgentId);
+            : readStoredAgentModel(sendCwd, selectedAgentId));
     // A harness whose CLI is not installed on this workspace cannot run even a Free model:
     // hold the send, keep the draft in the composer, and open Connect (Install) right away.
     const openSignIn = selectedAgentId ? () => { void ctx.host.openAgentSignInTerminal?.(selectedAgentId); } : undefined;
@@ -251,7 +255,7 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
     ctx.host.transcriptComposerContext = ctx.host.transcriptComposerContext.filter(entry => !contextSnapshot.includes(entry));
     // Persist the user's confirmed harness + model on the project root (even when sending from an
     // ephemeral worktree) so fresh tabs / "New chat" open onto their active Codex/Claude choice.
-    if (projectCwd && selectedAgentId && selectedAgentId === options.resolvedPinnedId) {
+    if (projectCwd && selectedAgentId && selectedAgentId === options.resolvedPinnedId && !mention?.model) {
         writeStoredAgent(projectCwd, selectedAgentId);
         if (sendModel?.modelId && agentSupportsModelPicker(selectedAgentId)) {
             writeStoredAgentModel(projectCwd, selectedAgentId, sendModel);
@@ -282,6 +286,8 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
             plugins: contextSnapshot.flatMap(item => item.plugin ? [item.plugin] : []),
             imagePreviews,
             deliveryMode,
+            // A mentioned harness or model stays with the follow-up while it waits; otherwise it runs with the chip's model of then.
+            ...(mention?.model || selectedAgentId !== options.resolvedPinnedId ? { agentModel: sendModel } : {}),
         };
         const refreshComposerAfterCapture = (): void => {
             clearComposerDraft();

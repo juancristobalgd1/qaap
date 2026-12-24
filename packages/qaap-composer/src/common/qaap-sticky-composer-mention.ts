@@ -4,8 +4,9 @@
 // *****************************************************************************
 
 import type { AIVariable } from '@theia/ai-core';
+import { nls } from '@theia/core/lib/common/nls';
 import { appendAgentBrandIcon } from '@theia/qaap-shared-core/lib/common/qaap-agent-branding';
-import { QaapAgentTaskAgentOption, THEIA_CODER_AGENT_ID } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
+import { type QaapQaiqModelOption, THEIA_CODER_AGENT_ID } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
 import {
     filterStickyComposerSlashSections,
     type StickyComposerSlashActionId,
@@ -24,6 +25,7 @@ import {
     type StickyComposerPluginPickerMode,
 } from './qaap-sticky-composer-plugin-picker';
 import { bindStickyComposerControlClick } from './qaap-sticky-composer-control-click';
+import { QaapComposerInlineTokens, type QaapComposerMentionPick } from './qaap-composer-inline-tokens';
 
 export type StickyComposerTriggerChar = '@' | '#' | '/';
 
@@ -40,28 +42,75 @@ export interface StickyComposerTokenOption {
     readonly searchText?: string;
     /** `#` pull request rows: colours the pull request icon by state. */
     readonly pullRequestState?: 'open' | 'closed' | 'merged';
+    /** `#` pull request rows: the pull request the row's side button opens. */
+    readonly pullRequest?: StickyComposerPullRequestTarget;
+    /** What a pick writes instead of the trigger and {@link insertBody}, ending in the space that closes it. */
+    readonly insertText?: string;
+    /** `@` rows: the harness (and model) the mention stands for. */
+    readonly mention?: QaapComposerMentionPick;
+    /** `@` model rows: listed under their harness; {@link overflow} ones stay folded until asked for or searched. */
+    readonly model?: boolean;
+    readonly overflow?: boolean;
 }
 
+/** The pull request a `#` row points at. */
+export interface StickyComposerPullRequestTarget {
+    readonly owner: string;
+    readonly repo: string;
+    readonly number: number;
+    readonly url: string;
+}
+
+/** Rows a search shows at most: a harness such as OpenCode can list hundreds of models. */
+const MAX_FILTERED_ROWS = 60;
+
+/** A harness of the `@` menu with the models it can run. */
+export interface StickyComposerMentionAgent {
+    readonly id: string;
+    readonly label: string;
+    readonly models?: readonly QaapQaiqModelOption[];
+}
+
+/** Models shown under each harness before "Show N more". */
+const VISIBLE_MODELS_PER_AGENT = 4;
+
+function mentionOption(id: string, mention: QaapComposerMentionPick, extra: Partial<StickyComposerTokenOption> = {}): StickyComposerTokenOption {
+    return {
+        id,
+        label: mention.label,
+        trigger: '@',
+        insertBody: `${mention.agentId} `,
+        insertText: `${QaapComposerInlineTokens.mentionText(mention.label)} `,
+        mention,
+        ...extra,
+    };
+}
+
+/** The `@` menu: each harness, then the models it can run now. */
 export function buildStickyComposerMentionOptions(
-    backendAgents: readonly QaapAgentTaskAgentOption[],
+    backendAgents: readonly StickyComposerMentionAgent[],
     coderAgent: { readonly name: string } | undefined,
 ): StickyComposerTokenOption[] {
     const options: StickyComposerTokenOption[] = [];
     if (coderAgent) {
-        options.push({
-            id: THEIA_CODER_AGENT_ID,
-            label: coderAgent.name,
-            trigger: '@',
-            insertBody: `${THEIA_CODER_AGENT_ID} `,
-        });
+        options.push(mentionOption(THEIA_CODER_AGENT_ID, { label: coderAgent.name, agentId: THEIA_CODER_AGENT_ID }));
     }
     for (const agent of backendAgents) {
-        options.push({
-            id: agent.id,
-            label: agent.label,
-            trigger: '@',
-            insertBody: `${agent.id} `,
-        });
+        options.push(mentionOption(agent.id, { label: agent.label, agentId: agent.id }));
+        const models = (agent.models ?? []).filter(model => model.available !== false);
+        for (const [index, model] of models.entries()) {
+            const label = (model.label?.trim() || model.modelId).replace(/(^|\/)~+/g, '$1');
+            options.push(mentionOption(`${agent.id}::${model.modelId}`, {
+                label,
+                agentId: agent.id,
+                model: { provider: model.provider, vendor: model.vendor, modelId: model.modelId },
+            }, {
+                description: agent.label,
+                searchText: `${agent.label} ${label} ${model.modelId}`,
+                model: true,
+                overflow: index >= VISIBLE_MODELS_PER_AGENT,
+            }));
+        }
     }
     return options;
 }
@@ -105,8 +154,10 @@ export function findActiveTokenQuery(
     trigger: StickyComposerTriggerChar,
 ): { readonly start: number; readonly query: string } | undefined {
     const safeCaret = Math.max(0, Math.min(caret, value.length));
+    // Model names carry dots (`@gpt-5.6`).
+    const queryChar = trigger === '@' ? /[\w.-]/ : /[\w-]/;
     let wordStart = safeCaret;
-    while (wordStart > 0 && /[\w-]/.test(value.charAt(wordStart - 1))) {
+    while (wordStart > 0 && queryChar.test(value.charAt(wordStart - 1))) {
         wordStart--;
     }
     const triggerIndex = wordStart - 1;
@@ -159,6 +210,13 @@ export function applyStickyComposerToken(
     option: StickyComposerTokenOption,
 ): { readonly value: string; readonly caret: number } {
     const active = findActiveTokenQuery(value, caret, option.trigger);
+    if (option.insertText) {
+        const start = active?.start ?? Math.max(0, Math.min(caret, value.length));
+        return {
+            value: value.slice(0, start) + option.insertText + value.slice(active ? caret : start),
+            caret: start + option.insertText.length,
+        };
+    }
     if (active) {
         // Mirror ChatView language completion: keep trigger and replace only the query.
         const replaceStart = active.start + 1;
@@ -202,6 +260,8 @@ export function attachStickyComposerMentionUi(options: {
     variableButtonTitle?: string;
     /** Injected by the browser caller so the popover shows edge fades only while it is open. */
     attachScrollFades?: StickyComposerScrollFadesAttach;
+    /** The side button of a `#` row: opens exactly that pull request next to the chat, without mentioning it. */
+    onOpenPullRequest?: (pullRequest: StickyComposerPullRequestTarget) => void;
     /** Options that load later (the `#` pull requests) call back here; the open menu repaints with them. */
     subscribeOptionsChanged?: (listener: () => void) => { dispose(): void };
 }): StickyComposerTokenUi {
@@ -222,6 +282,7 @@ export function attachStickyComposerMentionUi(options: {
         mentionButtonTitle,
         variableButtonTitle,
         attachScrollFades,
+        onOpenPullRequest,
         subscribeOptionsChanged,
     } = options;
     inputWrap.classList.add('theia-mod-mention-host');
@@ -255,20 +316,26 @@ export function attachStickyComposerMentionUi(options: {
 
     const list = document.createElement('div');
     list.className = 'theia-mobile-projects-sticky-composer-mention-list';
-    popover.append(list);
+    // The rows scroll inside the popover, so the edge fades never let the page show through its background.
+    const scroller = document.createElement('div');
+    scroller.className = 'theia-mobile-projects-sticky-composer-mention-scroll';
+    scroller.append(list);
+    popover.append(scroller);
     document.body.append(popover);
 
     let dismissTimer: ReturnType<typeof setTimeout> | undefined;
     let pickingFromPopover = false;
     let forcedTrigger: StickyComposerTriggerChar | undefined;
     const expandedSlashSections = new Set<string>();
+    /** Harnesses whose folded models are shown while the menu is open. */
+    const expandedModelAgents = new Set<string>();
     let slashPluginPanel: StickyComposerPluginPickerMode | undefined;
     let scrollFades: { dispose(): void } | undefined;
 
     /** Fades are attached on open and detached on close, so a hidden popover carries no fade classes. */
     const openScrollFades = (): void => {
         if (!scrollFades && attachScrollFades) {
-            scrollFades = attachScrollFades(popover);
+            scrollFades = attachScrollFades(scroller);
         }
     };
     const closeScrollFades = (): void => {
@@ -320,6 +387,7 @@ export function attachStickyComposerMentionUi(options: {
         inputWrap.classList.remove('theia-mod-mention-popover-open');
         forcedTrigger = undefined;
         expandedSlashSections.clear();
+        expandedModelAgents.clear();
         slashPluginPanel = undefined;
         list.className = 'theia-mobile-projects-sticky-composer-mention-list';
         setExpanded(false);
@@ -496,8 +564,12 @@ export function attachStickyComposerMentionUi(options: {
         }
         popover.classList.remove('theia-mod-slash-menu');
         list.className = 'theia-mobile-projects-sticky-composer-mention-list';
-        const filtered = filterTokenOptions(optionsForTrigger(active.trigger), active.query);
-        for (const token of filtered) {
+        const all = optionsForTrigger(active.trigger);
+        const searching = active.query.trim().length > 0;
+        const filtered = searching
+            ? filterTokenOptions(all, active.query).slice(0, MAX_FILTERED_ROWS)
+            : all.filter(option => !option.overflow || expandedModelAgents.has(option.mention?.agentId ?? ''));
+        for (const [index, token] of filtered.entries()) {
             const btn = document.createElement('button');
             btn.type = 'button';
             btn.className = 'theia-mobile-projects-sticky-composer-mention-option';
@@ -507,7 +579,8 @@ export function attachStickyComposerMentionUi(options: {
             const main = document.createElement('span');
             main.className = 'theia-mobile-projects-sticky-composer-mention-option-main';
             if (token.trigger === '@') {
-                appendAgentBrandIcon(main, token.id, 'sm');
+                appendAgentBrandIcon(main, token.mention?.agentId ?? token.id, 'sm');
+                btn.classList.toggle('theia-mod-model', token.model === true);
             } else if (token.trigger === '/') {
                 const icon = document.createElement('span');
                 icon.className = 'codicon codicon-book theia-mobile-projects-sticky-composer-mention-option-icon';
@@ -534,6 +607,8 @@ export function attachStickyComposerMentionUi(options: {
                 continue;
             }
             const hint = document.createElement('span');
+            // Under its harness a model needs no harness name; among search results it does.
+            hint.hidden = token.model === true && !searching;
             hint.className = 'theia-mobile-projects-sticky-composer-mention-option-hint';
             hint.textContent = token.description?.trim() || `${token.trigger}${token.insertBody.trimEnd()}`;
             btn.title = token.description?.trim() ? `${token.label} ${token.description.trim()}` : token.label;
@@ -548,8 +623,62 @@ export function attachStickyComposerMentionUi(options: {
                     pickingFromPopover = true;
                 },
             });
-            list.append(btn);
+            const pullRequest = token.pullRequest;
+            list.append(pullRequest && onOpenPullRequest ? createPullRequestRow(btn, token.label, pullRequest) : btn);
+            // The harness's last visible model is followed by the button that shows the folded ones.
+            const agentId = token.mention?.agentId;
+            if (!searching && agentId && !expandedModelAgents.has(agentId) && filtered[index + 1]?.mention?.agentId !== agentId) {
+                const folded = all.filter(option => option.overflow && option.mention?.agentId === agentId).length;
+                if (folded > 0) {
+                    list.append(createMoreModelsButton(agentId, folded));
+                }
+            }
         }
+    };
+
+    /** A `#` row with its side button: the row mentions the pull request, the button opens it next to the chat. */
+    const createPullRequestRow = (option: HTMLElement, label: string, pullRequest: StickyComposerPullRequestTarget): HTMLElement => {
+        const row = document.createElement('div');
+        row.className = 'theia-mobile-projects-sticky-composer-mention-row';
+        row.setAttribute('role', 'presentation');
+        const open = document.createElement('button');
+        open.type = 'button';
+        open.className = 'theia-mobile-projects-sticky-composer-mention-aside';
+        open.tabIndex = -1;
+        const title = nls.localize('qaap/composer/pullRequests/openAside', 'Open {0} in the side panel', label);
+        open.title = title;
+        open.setAttribute('aria-label', title);
+        const icon = document.createElement('span');
+        icon.className = 'codicon codicon-layout-sidebar-right-off';
+        icon.setAttribute('aria-hidden', 'true');
+        open.append(icon);
+        bindStickyComposerControlClick(open, ev => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            pickingFromPopover = false;
+            hide();
+            onOpenPullRequest?.(pullRequest);
+        }, { onPressStart: () => { pickingFromPopover = true; } });
+        row.append(option, open);
+        return row;
+    };
+
+    const createMoreModelsButton = (agentId: string, folded: number): HTMLElement => {
+        const more = document.createElement('button');
+        more.type = 'button';
+        more.className = 'theia-mobile-projects-sticky-composer-mention-more';
+        more.textContent = nls.localize('qaap/composer/mention/moreModels', 'Show {0} more', String(folded));
+        bindStickyComposerControlClick(more, ev => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            const scrollTop = scroller.scrollTop;
+            expandedModelAgents.add(agentId);
+            renderList();
+            scroller.scrollTop = scrollTop;
+            pickingFromPopover = false;
+            input.focus();
+        }, { onPressStart: () => { pickingFromPopover = true; } });
+        return more;
     };
 
     const show = (): void => {
@@ -570,8 +699,10 @@ export function attachStickyComposerMentionUi(options: {
         if (token.disabled) {
             return;
         }
+        const pick = token.mention && QaapComposerInlineTokens.rememberPick(token.mention, token.model ? token.description : undefined);
+        const written = pick ? { ...token, insertText: `${QaapComposerInlineTokens.mentionText(pick.label)} ` } : token;
         const caret = input.selectionStart ?? input.value.length;
-        const applied = applyStickyComposerToken(input.value, caret, token);
+        const applied = applyStickyComposerToken(input.value, caret, written);
         input.value = applied.value;
         onDraftChange(applied.value);
         input.setSelectionRange(applied.caret, applied.caret);
@@ -651,6 +782,12 @@ export function attachStickyComposerMentionUi(options: {
         }, 120);
     };
 
+    const focusOption = (buttons: readonly HTMLButtonElement[], next: number): void => {
+        buttons.forEach((btn, i) => btn.classList.toggle('theia-mod-focused', i === next));
+        // The list is taller than the popover once it holds models: the focused row must stay in view.
+        buttons[next]?.scrollIntoView?.({ block: 'nearest' });
+    };
+
     const onKeyDown = (ev: KeyboardEvent): void => {
         if (ev.key === 'Escape' && !popover.hidden) {
             ev.preventDefault();
@@ -681,12 +818,10 @@ export function attachStickyComposerMentionUi(options: {
         const current = buttons.findIndex(btn => btn.classList.contains('theia-mod-focused'));
         if (ev.key === 'ArrowDown') {
             ev.preventDefault();
-            const next = current < 0 ? 0 : Math.min(current + 1, buttons.length - 1);
-            buttons.forEach((btn, i) => btn.classList.toggle('theia-mod-focused', i === next));
+            focusOption(buttons, current < 0 ? 0 : Math.min(current + 1, buttons.length - 1));
         } else if (ev.key === 'ArrowUp') {
             ev.preventDefault();
-            const next = current < 0 ? buttons.length - 1 : Math.max(current - 1, 0);
-            buttons.forEach((btn, i) => btn.classList.toggle('theia-mod-focused', i === next));
+            focusOption(buttons, current < 0 ? buttons.length - 1 : Math.max(current - 1, 0));
         } else if (ev.key === 'Enter' || ev.key === 'Tab') {
             const focused = buttons.find(btn => btn.classList.contains('theia-mod-focused')) ?? buttons[0];
             if (focused) {

@@ -494,7 +494,8 @@ export class MobileProjectsStickyComposerRenderUi {
             onConnectAgent: !isChatSurface && this.host.openAgentSignInTerminal
                 ? agentId => { void this.host.openAgentSignInTerminal?.(agentId, project); }
                 : undefined,
-            onSubmit: draft => {
+            onSubmit: (draft, sent) => {
+                const mention = sent?.mention;
                 if (this.host.stickyComposerContextUi.hasPendingComposerAttachments()) {
                     this.host.stickyComposerContextUi.notifyPendingComposerAttachments();
                     return;
@@ -513,12 +514,12 @@ export class MobileProjectsStickyComposerRenderUi {
                     : this.host.stickyComposerAgentsUi.resolveStickyComposerDisplayedAgentId(project);
                 const selectedAgentId = isChatSurface
                     ? THEIA_CODER_AGENT_ID
-                    : resolveExplicitAgentForSubmit(draft, {
+                    : mention?.agentId ?? resolveExplicitAgentForSubmit(draft, {
                         pinnedChatAgentId: resolvedPinnedId,
                     }) ?? resolvedPinnedId;
                 if (!isChatSurface && this.host.stickyComposerAgentsUi.isAgentNotInstalled(selectedAgentId)) {
                     if (!this.readStickyComposerDraft(project).trim()) {
-                        this.writeStickyComposerDraft(project, draft);
+                        this.writeStickyComposerDraft(project, sent?.source ?? draft);
                     }
                     this.renderStickyComposer();
                     if (this.host.openAgentSignInTerminal) {
@@ -528,6 +529,10 @@ export class MobileProjectsStickyComposerRenderUi {
                     }
                     return;
                 }
+                // A model picked in the `@` menu runs this turn; else the chip's model, or the mentioned harness's stored one.
+                const submitModel = mention?.model ?? (selectedAgentId === resolvedPinnedId
+                    ? this.host.stickyComposerAgentsUi.resolveStickyComposerAgentModel(selectedAgentId, project, cwd)
+                    : readStoredAgentModel(cwd, selectedAgentId));
                 const context = this.host.stickyComposerContext;
                 const variables = composerContextRequests(context);
                 const pluginIds = composerPluginIds(context);
@@ -561,21 +566,18 @@ export class MobileProjectsStickyComposerRenderUi {
                     toolApprovalRules: showApprovalPolicy
                         ? this.host.stickyComposerToolApprovalRules
                         : undefined,
-                    // The model the chip shows for the chip's agent; an @mention of another agent sends that agent's stored pick.
-                    agentModel: selectedAgentId === resolvedPinnedId
-                        ? this.host.stickyComposerAgentsUi.resolveStickyComposerAgentModel(selectedAgentId, project, cwd)
-                        : readStoredAgentModel(cwd, selectedAgentId),
+                    agentModel: submitModel,
                     agentModelAgentId: selectedAgentId,
                     openModelPicker: () => { this.host.stickyComposerSheetsUi.openStickyComposerAgentSheet(project); },
                     openSignIn: this.host.openAgentSignInTerminal
                         ? () => { void this.host.openAgentSignInTerminal?.(selectedAgentId, project); }
                         : undefined,
-                    effort: resolveComposerEffortLevel(cwd, selectedAgentId, readStoredAgentModel(cwd, selectedAgentId)?.modelId),
+                    effort: resolveComposerEffortLevel(cwd, selectedAgentId, (mention?.model ?? readStoredAgentModel(cwd, selectedAgentId))?.modelId),
                 });
                 const restoreDraft = (): void => {
                     // Nothing was sent (not ready, model held, cancelled): give the prompt back unless the user typed anew.
                     if (!this.readStickyComposerDraft(project).trim()) {
-                        this.writeStickyComposerDraft(project, draft);
+                        this.writeStickyComposerDraft(project, sent?.source ?? draft);
                     }
                     for (const entry of context) {
                         if (entry.plugin) {
@@ -606,7 +608,10 @@ export class MobileProjectsStickyComposerRenderUi {
             },
             afterInputChange: () => { /* sticky draft persisted in setDraft */ },
             getMentionOptions: () => this.host.stickyComposerContextUi.resolveComposerMentionOptions(this.host.stickyComposerBackendAgents, isChatSurface),
+            getMentionAgentIds: () => isChatSurface ? [] : this.host.stickyComposerBackendAgents.map(agent => agent.id),
             getVariableOptions: () => this.host.stickyComposerContextUi.resolveComposerPullRequestOptions(project),
+            getPullRequestState: pullRequestNumber => this.host.stickyComposerContextUi.resolveComposerPullRequestState(project, pullRequestNumber),
+            onOpenPullRequest: pullRequest => this.host.stickyComposerContextUi.openComposerPullRequest(pullRequest),
             subscribeTokenOptionsChanged: listener => this.host.stickyComposerContextUi.onDidChangeTokenOptions(listener),
             getSkillOptions: this.host.getComposerSkills
                 ? () => this.host.stickyComposerContextUi.resolveComposerSkillOptions()
