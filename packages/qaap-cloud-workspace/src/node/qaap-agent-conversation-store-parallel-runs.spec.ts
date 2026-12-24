@@ -4,7 +4,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import type { QaapAgentConversation } from '../common/qaap-agent-conversation';
+import { resolveQaapTurnRootId, type QaapAgentConversation } from '../common/qaap-agent-conversation';
 import { QaapAgentConversationSseBatcher } from '../common/qaap-agent-conversation-sse-batcher';
 import { MAX_CONCURRENT_CONVERSATION_RUNS, QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { QAAP_COALESCE_WINDOW_MS } from './qaap-agent-conversation-store-constants';
@@ -336,6 +336,8 @@ describe('QaapAgentConversationStore delivery mode: queue (default)', function (
         await store.settleRun('c1', first.id, 'task-1');
         await waitForPendingDrain();
         expect(runner.createdIds).to.deep.equal(['task-1']);
+        const messages = store.get('c1')!.messages;
+        expect(resolveQaapTurnRootId(messages, unread.id), 'it belongs to the turn it joined').to.equal(first.id);
     });
 
     it('keeps a peer write that lands while the async turn git (stats/checkpoint) is running', async () => {

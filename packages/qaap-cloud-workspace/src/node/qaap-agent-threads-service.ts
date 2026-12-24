@@ -27,7 +27,9 @@ import {
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-threads-protocol';
 import { QaapGithubAuthGuard } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
 import { QaapProjectSessionStore } from '@theia/qaap-shared-core/lib/node/qaap-project-session-store';
-import type { QaapAgentConversation, QaapAgentConversationEvent, QaapAgentConversationSummary } from '../common/qaap-agent-conversation';
+import {
+    resolveQaapTurnRootId, type QaapAgentConversation, type QaapAgentConversationEvent, type QaapAgentConversationSummary,
+} from '../common/qaap-agent-conversation';
 import { neutralizeQaapAgentMentions, sanitizeQaapDelegationLabel, wrapQaapUntrustedChildReport } from '../common/qaap-agent-delegation-protocol';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import type { QaapGoalLoopTurnSettlement } from './qaap-agent-conversation-store-constants';
@@ -540,7 +542,7 @@ export class QaapAgentThreadsService {
         ended.forEach(thread => this.store.setOpenedBy(thread.id, { conversationId: chatId }));
         try {
             this.store.postUserMessage(chatId, text, chat.agentId, undefined, undefined, undefined, undefined, undefined, undefined,
-                { autoContinueRootMessageId: lastUser.autoContinueRootMessageId ?? lastUser.id, noMentionRouting: true });
+                { autoContinueRootMessageId: resolveQaapTurnRootId(chat.messages, lastUser.id), noMentionRouting: true });
         } catch (error) {
             ended.forEach(thread => this.store.setOpenedBy(thread.id, { conversationId: chatId, awaitingReport: true }));
             throw error;

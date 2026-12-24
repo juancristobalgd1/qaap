@@ -13,13 +13,14 @@ import { QaapBackgroundWorkGate } from '@theia/qaap-shared-core/lib/node/qaap-ba
 import { createHash, randomBytes } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import type {
-    QaapAgentConversation,
-    QaapAgentConversationEvent,
-    QaapAgentMessage,
-    QaapConversationDelegation,
-    QaapCreateAgentConversationRequest,
-    QaapPendingUserMessage,
+import {
+    resolveQaapTurnRootId,
+    type QaapAgentConversation,
+    type QaapAgentConversationEvent,
+    type QaapAgentMessage,
+    type QaapConversationDelegation,
+    type QaapCreateAgentConversationRequest,
+    type QaapPendingUserMessage,
 } from '../common/qaap-agent-conversation';
 import { canEnforceReadOnlyWorkspace } from '../common/qaap-agent-readonly-workspace';
 import type { QaapCreateAgentTaskQaiqModel } from '../common/qaap-agent-task';
@@ -401,14 +402,15 @@ export class QaapAgentDelegationService {
     /** What the user queued for the agent that leads. Reports that Qaap itself queues can wait until its turn ends. */
     protected pendingUserMessagesOf(parentId: string): readonly QaapPendingUserMessage[] {
         const parent = this.store.get(parentId);
-        return parent?.pendingUserMessagesPaused ? [] : (parent?.pendingUserMessages ?? []).filter(message => !message.content.startsWith('[qaaq]'));
+        // With several runs at once nobody can tell which one a message is for: it waits its turn.
+        return parent?.pendingUserMessagesPaused || this.store.getActiveTaskIdsForConversation(parentId).length > 1 ? [] : (parent?.pendingUserMessages ?? []).filter(message => !message.content.startsWith('[qaaq]'));
     }
 
     /** Files, plugins, another agent or another model need a turn of their own. */
     protected fitsInLiveTurn(parent: QaapAgentConversation, message: QaapPendingUserMessage): boolean {
         return !message.pluginIds?.length && !message.attachments?.length
             && (!message.turnAgentId || message.turnAgentId === parent.agentId)
-            && (!message.turnAgentModel || !parent.agentModel || message.turnAgentModel.modelId === parent.agentModel.modelId);
+            && (!message.turnAgentModel || message.turnAgentModel.modelId === parent.agentModel?.modelId);
     }
 
     protected userMessagesNote(inTurn: number, total: number): string | undefined {
@@ -1327,7 +1329,7 @@ export class QaapAgentDelegationService {
             return false;
         }
         const lastUser = [...parent.messages].reverse().find(message => message.role === 'user');
-        const root = lastUser ? lastUser.autoContinueRootMessageId ?? lastUser.id : undefined;
+        const root = lastUser ? resolveQaapTurnRootId(parent.messages, lastUser.id) : undefined;
         if (!root) {
             return false;
         }
@@ -1545,7 +1547,7 @@ export class QaapAgentDelegationService {
         }
         this.stopAllChildren(conversationId);
         const lastUser = [...parent.messages].reverse().find(message => message.role === 'user');
-        const root = lastUser ? lastUser.autoContinueRootMessageId ?? lastUser.id : undefined;
+        const root = lastUser ? resolveQaapTurnRootId(parent.messages, lastUser.id) : undefined;
         if (root) {
             const current = this.store.get(conversationId) ?? parent;
             const accounting = current.delegationParent ?? { followUps: {} };
@@ -1899,7 +1901,7 @@ export class QaapAgentDelegationService {
         if (!turnId) {
             return undefined;
         }
-        return parent.messages.find(message => message.id === turnId)?.autoContinueRootMessageId ?? turnId;
+        return resolveQaapTurnRootId(parent.messages, turnId);
     }
 
     /** The children started under `ctx`'s root human turn (every child when the turn is unknown). */

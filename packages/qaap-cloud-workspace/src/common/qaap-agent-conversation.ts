@@ -262,6 +262,16 @@ export interface QaapAgentMessage {
 }
 
 /**
+ * The human message a turn goes back to: through the turn that a message joined while it ran, and through the turns Qaap
+ * itself continued.
+ */
+export function resolveQaapTurnRootId(messages: readonly QaapAgentMessage[], messageId: string): string {
+    const message = messages.find(candidate => candidate.id === messageId);
+    const start = message?.joinedTurnOfMessageId ? messages.find(candidate => candidate.id === message.joinedTurnOfMessageId) ?? message : message;
+    return start?.autoContinueRootMessageId ?? start?.id ?? messageId;
+}
+
+/**
  * Live, non-terminal phase of the in-flight turn that the agent output alone cannot reveal —
  * the wait for a free slot before the agent starts, and the runner's automatic post-turn verification (repo checks +
  * bounded fix turns).
