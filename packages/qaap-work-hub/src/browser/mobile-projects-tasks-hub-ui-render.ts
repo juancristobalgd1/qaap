@@ -509,6 +509,11 @@ export function updateGoalLoopChromeExtracted(ctx: MobileProjectsTasksHubUiConte
         syncOpenTranscriptTaskPlanCard(ctx.host, activeChatHost);
         syncOpenTranscriptPullRequestWatchRow(ctx.host, activeChatHost);
         syncOpenTranscriptBackgroundJobsRow(ctx.host, activeChatHost);
+        const openConversation = ctx.host.transcriptLastConv;
+        if (activeChatHost && openConversation) {
+            // Threads and subagents go on while the chat itself is quiet.
+            ctx.host.ensureOverlayUi().chatWork?.render(activeChatHost, openConversation);
+        }
 }
 
 export function resolveActiveConversationTodoStepProgressExtracted(ctx: MobileProjectsTasksHubUiContext): ReturnType<typeof resolveTodoStepProgress> {

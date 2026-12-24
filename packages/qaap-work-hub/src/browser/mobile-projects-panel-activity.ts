@@ -7,7 +7,7 @@ import {
     MobileProjectEntry,
 } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import { MobileProjectsParallelUi } from './mobile-projects-parallel-ui';
-import { MobileProjectsTeamUi } from './mobile-projects-team-ui';
+import { QaapChatWorkList } from './qaap-chat-work-list';
 import { MobileProjectsTeamHubUi } from './mobile-projects-team-hub-ui';
 import { normalizeQaapPreviewConversationId } from '@theia/qaap-shared-core/lib/common/qaap-preview-identity';
 import {
@@ -78,7 +78,7 @@ export function stageTranscriptPreviewReadyUrlExtracted(ctx: MobileProjectsPanel
 
 export function ensureOverlayUiExtracted(ctx: MobileProjectsPanelContext): {
     parallel: MobileProjectsParallelUi;
-    team: MobileProjectsTeamUi;
+    chatWork: QaapChatWorkList;
     teamHub: MobileProjectsTeamHubUi;
 } {
     return ctx.overlayFactoryUi.ensureOverlayUi();

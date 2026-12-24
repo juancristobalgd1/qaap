@@ -167,6 +167,7 @@
   .qaap-lh-thinking-content,
   .qaap-agent-hooks-review-list,
   .qaap-work-hub-conversation-tab-menu,
+  .qaap-chat-work-rows,
   .qaap-device-inventory,
   .qaap-device-apps-list {
     overflow-y: auto !important;

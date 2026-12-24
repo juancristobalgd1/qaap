@@ -54,6 +54,8 @@
 
 **Hilos bajo su chat (24 dic, `feat/threads-under-chat`, sobre #883):** como en Claude Code, no hay un «chat principal» aparte (la #884 lo tenía y se cerró a petición del usuario): cualquier chat de «New task» abre hilos. El hilo guarda `openedFromId` (quién lo abrió, no cambia; `openedBy` es quién espera su resultado y sí cambia) y la barra lateral lo lista bajo ese chat, aunque trabaje en otro proyecto, con flecha para plegar (`qaap-sidebar-threads.ts`). Vuelve a su proyecto si el chat se archiva, se borra o no está en la lista, al buscar y al fijarlo. `conversationsForProject` no cambia: borrar un proyecto sigue afectando solo a sus conversaciones.
 
+**Hilos y subagentes en su chat (24 dic, #888 y `feat/chat-work-list`):** el servidor lista las tarjetas de un hilo también para el chat que lo abrió (`fromThread`), el contador «N Working» cuenta sus hilos, y `QaapChatWorkList` sustituye al bloque «Team» de la conversación. En pantalla solo hay dos nombres: *thread* (conversación propia) y *subagent* (trabajo interno); en el código sigue `helper`/`delegation`. Queda la tercera parte: copias en paralelo y subtareas de los planes bajo su chat en la barra lateral.
+
 **Sin causa conocida:** una tarjeta «551 Files Changed» con ficheros internos de git en una conversación en la nube; ya no queda ninguna copia de git en esos worktrees. Si vuelve a salir, mirar los nombres antes de limpiar.
 
 **Pendiente:** móvil Android real, cerrar la tapa del Mac, dos PC a la vez. El `/changes` de 13 s visto una vez en producción no se ha reproducido.

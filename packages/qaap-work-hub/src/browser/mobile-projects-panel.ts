@@ -28,7 +28,7 @@ import { MobileProjectsActiveTasks, MobileProjectTaskView } from '@theia/qaap-sh
 import { MobileProjectsConversations } from '@theia/qaap-shared-core/lib/browser/mobile-projects-conversations';
 import { MobileProjectsConversationFlags } from '@theia/qaap-shared-core/lib/browser/mobile-projects-conversation-flags';
 import { MobileProjectsParallelUi } from './mobile-projects-parallel-ui';
-import { MobileProjectsTeamUi } from './mobile-projects-team-ui';
+import { QaapChatWorkList } from './qaap-chat-work-list';
 import { MobileProjectsTeamHubUi, type WorkHubApprovalItem } from './mobile-projects-team-hub-ui';
 import { QaapBackgroundContextProvider } from '@theia/qaap-shared-core/lib/browser/qaap-background-context-provider';
 import type { QaapWorkHubProjectSkillRoots } from './qaap-work-hub-project-skill-roots';
@@ -700,7 +700,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     protected projectDetailTabStrip: HTMLElement | undefined;
     protected overlayUi: {
         parallel: MobileProjectsParallelUi;
-        team: MobileProjectsTeamUi;
+        chatWork: QaapChatWorkList;
         teamHub: MobileProjectsTeamHubUi;
     } | undefined;
     /** Monotonic counter that disambiguates each AIChatInputWidget instance from the WidgetManager cache. */
@@ -2741,8 +2741,8 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
         this.notifyWorkspaceHubBottomBarRefresh();
     }
 
-    renderTeamSectionInTranscript(host: HTMLElement, conv: QaapAgentConversationDTO): void {
-        this.ensureOverlayUi().team.renderTeamSection(host, conv);
+    renderChatWorkInTranscript(host: HTMLElement, conv: QaapAgentConversationDTO): void {
+        this.ensureOverlayUi().chatWork.render(host, conv);
     }
 
     renderInlineApproval(host: HTMLElement, conv: QaapAgentConversationDTO): void {
@@ -3064,7 +3064,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     /** @internal Used by the extracted mobile-projects-panel-* modules. */
     public ensureOverlayUi(): {
         parallel: MobileProjectsParallelUi;
-        team: MobileProjectsTeamUi;
+        chatWork: QaapChatWorkList;
         teamHub: MobileProjectsTeamHubUi;
     } {
         return ensureOverlayUiExtracted(this);

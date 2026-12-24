@@ -84,7 +84,7 @@ export function attachTranscriptScrollChromeExtracted(ctx: MobileProjectsTranscr
                 },
             }),
         );
-        ctx.workHub.renderTeamSectionInTranscript(host, conv);
+        ctx.workHub.renderChatWorkInTranscript(host, conv);
         ctx.workHub.renderInlineApproval(host, conv);
         ctx.host.transcriptHeaderUi.refreshTranscriptExecutionChrome();
         if (resolveTranscriptEffectiveStatus(conv) === 'streaming') {

@@ -87,8 +87,8 @@ export function localizeTranscriptDelegationState(state: TranscriptDelegationChi
 /** "1 helper" / "3 helpers", with " · $X" appended when the total cost is known. */
 export function formatTranscriptDelegationSummaryText(totals: TranscriptDelegationTotals): string {
     const count = totals.count === 1
-        ? nls.localize('theia/qaap/delegation/summaryOne', '1 helper')
-        : nls.localize('theia/qaap/delegation/summaryMany', '{0} helpers', String(totals.count));
+        ? nls.localize('theia/qaap/delegation/summaryOne', '1 subagent')
+        : nls.localize('theia/qaap/delegation/summaryMany', '{0} subagents', String(totals.count));
     const cost = formatTranscriptDelegationCost(totals.costUsd);
     return cost ? `${count} · ${cost}` : count;
 }
@@ -151,7 +151,7 @@ export function createTranscriptDelegationChip(
     const label = [child.title, stateText, meta.textContent, usage.textContent].filter(Boolean).join(', ');
     chip.setAttribute('aria-label', label);
     chip.title = openChild
-        ? nls.localize('theia/qaap/delegation/openHelper', 'Open helper: {0}', child.title)
+        ? nls.localize('theia/qaap/delegation/openHelper', 'Open subagent: {0}', child.title)
         : child.title;
     if (openChild) {
         chip.addEventListener('click', event => {
@@ -182,7 +182,7 @@ export function createTranscriptDelegationToolCard(
     const latest = collectTranscriptDelegationChildren(options.calls);
     const card = doc.createElement('section');
     card.className = TRANSCRIPT_DELEGATION_CARD_CLASS;
-    card.setAttribute('aria-label', nls.localize('theia/qaap/delegation/cardLabel', 'Helpers'));
+    card.setAttribute('aria-label', nls.localize('theia/qaap/delegation/cardLabel', 'Subagents'));
 
     const firstDelegation = options.calls.find(candidate => isTranscriptDelegationChildChipKind(resolveTranscriptDelegationToolKind(candidate.name)));
     const showSummary = options.showSummary ?? firstDelegation?.toolUseId === call.toolUseId;
@@ -242,7 +242,7 @@ export function createTranscriptDelegationTurnCard(
     const children = Array.from(own.values(), ownChild => latest.get(ownChild.childId) ?? ownChild);
     const card = doc.createElement('section');
     card.className = `${TRANSCRIPT_DELEGATION_CARD_CLASS} ${TRANSCRIPT_DELEGATION_TURN_CARD_CLASS}`;
-    card.setAttribute('aria-label', nls.localize('theia/qaap/delegation/cardLabel', 'Helpers'));
+    card.setAttribute('aria-label', nls.localize('theia/qaap/delegation/cardLabel', 'Subagents'));
     const summary = createTranscriptDelegationSummary(doc, children);
     if (summary) {
         card.append(summary);

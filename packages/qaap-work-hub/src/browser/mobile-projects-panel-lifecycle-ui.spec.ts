@@ -97,7 +97,7 @@ describe('mobile-projects-panel-lifecycle-ui live refresh', () => {
             disposeTranscriptTerminalSlides: () => undefined,
             detachDiffReviewWidget: () => undefined,
             ensureOverlayUi: () => ({
-                team: { renderTeamSection: () => undefined },
+                chatWork: { render: () => undefined },
             }),
             hubQueryUi: {
                 isTasksHubView: () => true,

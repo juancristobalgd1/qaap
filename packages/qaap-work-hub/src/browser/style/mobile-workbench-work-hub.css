@@ -11718,10 +11718,6 @@ body.theia-mobile-mod-workhub-no-bottom-chrome .theia-mobile-projects.theia-mod-
   color: var(--theia-descriptionForeground);
 }
 
-.theia-mobile-transcript-team-meta .theia-qaap-agent-task-verify-badge {
-  margin-left: 6px;
-}
-
 .theia-mobile-projects-task-message-count {
   font-variant-numeric: tabular-nums;
   opacity: 0.75;

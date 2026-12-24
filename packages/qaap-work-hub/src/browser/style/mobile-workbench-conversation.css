@@ -923,102 +923,90 @@ body:not(.theia-mobile-mod-has-work-hub-visible.theia-mobile-mod-has-work-hub-vi
   display: none !important;
 }
 
-/* Team block — sub-tasks spawned by the leader via qaap-task. */
-.theia-mobile-transcript-team {
+/* Threads and subagents of the open chat: one line over its messages, and a row each when open. */
+.qaap-chat-work {
   flex: 0 0 auto;
-  padding: 10px 16px 0;
-  border-bottom: 1px solid var(--theia-panel-border, rgba(255, 255, 255, 0.08));
-}
-
-.theia-mobile-transcript-team-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding-bottom: 8px;
-}
-
-.theia-mobile-transcript-team-label {
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--theia-descriptionForeground);
-}
-
-.theia-mobile-transcript-team-count {
-  font-family: var(--monaco-monospace-font, monospace);
-  font-size: 11px;
-  color: var(--theia-descriptionForeground);
-}
-
-.theia-mobile-transcript-team-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding-bottom: 10px;
+  align-items: flex-start;
+  gap: 4px;
+  /* The column of the messages: centred when the chat is wide. */
+  padding: 4px max(52px, calc((100% - 760px) / 2)) 8px;
 }
 
-.theia-mobile-transcript-team-row {
-  display: flex;
+.qaap-chat-work-head {
+  display: inline-flex;
   align-items: center;
-  gap: 10px;
-  padding: 6px 0 6px 4px;
-  width: 100%;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 28px;
+  margin-left: -4px;
+  padding: 2px 8px 2px 4px;
   border: none;
-  background: transparent;
-  color: inherit;
-  text-align: left;
-}
-
-button.theia-mobile-transcript-team-row {
-  cursor: pointer;
   border-radius: 8px;
-  padding: 8px 6px;
-}
-
-button.theia-mobile-transcript-team-row:hover,
-button.theia-mobile-transcript-team-row:focus-visible {
-  background: color-mix(in srgb, var(--theia-foreground) 6%, transparent);
-}
-
-.theia-mobile-transcript-team-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex: 0 0 auto;
-  background: var(--theia-descriptionForeground);
-}
-
-.theia-mobile-transcript-team-dot.theia-mod-running {
-  background: var(--theia-charts-green, #4caf7c);
-  box-shadow: 0 0 0 3px rgba(76, 175, 124, 0.2);
-}
-
-.theia-mobile-transcript-team-dot.theia-mod-done {
-  background: var(--theia-charts-green, #4caf7c);
-}
-
-.theia-mobile-transcript-team-dot.theia-mod-failed {
-  background: var(--theia-errorForeground, #f14c4c);
-}
-
-.theia-mobile-transcript-team-body {
-  flex: 1;
-  min-width: 0;
-}
-
-.theia-mobile-transcript-team-title {
-  font-size: 13px;
-  font-weight: 500;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.theia-mobile-transcript-team-meta {
-  font-size: 11px;
+  background: transparent;
   color: var(--theia-descriptionForeground);
-  margin-top: 2px;
+  font-family: var(--theia-ui-font-family);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.qaap-chat-work-head:hover {
+  background: color-mix(in srgb, var(--theia-foreground) 6%, transparent);
+  color: var(--theia-foreground);
+}
+
+.qaap-chat-work-head:focus-visible {
+  outline: 1px solid var(--theia-focusBorder);
+  outline-offset: -1px;
+}
+
+.qaap-chat-work-head > .codicon {
+  font-size: 12px;
+}
+
+.qaap-chat-work-state::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 50%;
+  vertical-align: middle;
+  background: var(--theia-charts-green);
+}
+
+.qaap-chat-work-state.theia-mod-needs-you::before {
+  background: var(--theia-charts-yellow);
+}
+
+.qaap-chat-work-rows {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  box-sizing: border-box;
+  width: 100%;
+  max-height: 40vh;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.qaap-chat-work-more {
+  padding: 2px 12px;
+  color: var(--theia-descriptionForeground);
+  font-size: 12px;
+}
+
+@media (max-width: 767px) {
+  .qaap-chat-work {
+    padding-inline: 12px;
+  }
+
+  .qaap-chat-work-head {
+    min-height: 44px;
+  }
 }
 
 /* Changes tab — Cursor-style unified diff for working-tree changes. */

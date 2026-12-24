@@ -116,6 +116,7 @@ export interface MobileProjectsTasksHubHost {
     countTasksAttention(): { needsYou: number; running: number };
     renderSubtitle(): void;
     ensureOverlayUi(): {
+        chatWork?: Pick<import('./qaap-chat-work-list').QaapChatWorkList, 'render'>;
         teamHub: {
             renderSections(
                 host: HTMLElement,

@@ -50,7 +50,7 @@ describe('createTranscriptThreadReport', () => {
         ].join('\n');
         const note = createTranscriptThreadReport(message)!;
         expect([...note.querySelectorAll('button')].map(row => [...row.children].map(child => child.textContent).join('|')))
-            .to.deep.equal(['|Say "hi": now|Helper · Finished', '|Tests|Helper · Needs you']);
+            .to.deep.equal(['|Say "hi": now|Subagent · Finished', '|Tests|Subagent · Needs you']);
         expect(createTranscriptThreadReport(QAAP_AGENT_HELPER_REPORT_PREFIX)).to.equal(undefined);
     });
 

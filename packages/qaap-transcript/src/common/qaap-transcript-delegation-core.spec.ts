@@ -192,17 +192,17 @@ describe('qaap-transcript-delegation-core', () => {
             expect(countTranscriptDelegationWaitChildIds('{"childIds":["a","b"]}')).to.equal(2);
             expect(countTranscriptDelegationWaitChildIds('{"mode":"any"}')).to.equal(0);
             expect(countTranscriptDelegationWaitChildIds('not json')).to.equal(0);
-            expect(resolveTranscriptDelegationToolLabel('wait', 2)).to.deep.include({ defaultText: 'Waiting for {0} helpers', args: ['2'] });
-            expect(resolveTranscriptDelegationToolLabel('wait', 1)).to.deep.include({ defaultText: 'Waiting for 1 helper' });
-            expect(resolveTranscriptDelegationToolLabel('wait', 0)).to.deep.include({ defaultText: 'Waiting for helpers' });
+            expect(resolveTranscriptDelegationToolLabel('wait', 2)).to.deep.include({ defaultText: 'Waiting for {0} subagents', args: ['2'] });
+            expect(resolveTranscriptDelegationToolLabel('wait', 1)).to.deep.include({ defaultText: 'Waiting for 1 subagent' });
+            expect(resolveTranscriptDelegationToolLabel('wait', 0)).to.deep.include({ defaultText: 'Waiting for subagents' });
         });
 
         it('labels apply and the other delegation tools, and nothing else', () => {
-            expect(resolveTranscriptDelegationToolLabel('send')).to.deep.include({ defaultText: 'Continued a helper' });
-            expect(resolveTranscriptDelegationToolLabel('childApply')).to.deep.include({ defaultText: 'Applied helper changes' });
-            expect(resolveTranscriptDelegationToolLabel('cancel')).to.deep.include({ defaultText: 'Cancelled a helper' });
-            expect(resolveTranscriptDelegationToolLabel('status')).to.deep.include({ defaultText: 'Checking helpers' });
-            expect(resolveTranscriptDelegationToolLabel('delegate')).to.deep.include({ defaultText: 'Started a helper' });
+            expect(resolveTranscriptDelegationToolLabel('send')).to.deep.include({ defaultText: 'Continued a subagent' });
+            expect(resolveTranscriptDelegationToolLabel('childApply')).to.deep.include({ defaultText: 'Applied subagent changes' });
+            expect(resolveTranscriptDelegationToolLabel('cancel')).to.deep.include({ defaultText: 'Cancelled a subagent' });
+            expect(resolveTranscriptDelegationToolLabel('status')).to.deep.include({ defaultText: 'Checking subagents' });
+            expect(resolveTranscriptDelegationToolLabel('delegate')).to.deep.include({ defaultText: 'Started a subagent' });
             expect(resolveTranscriptDelegationToolLabel(undefined)).to.equal(undefined);
         });
     });

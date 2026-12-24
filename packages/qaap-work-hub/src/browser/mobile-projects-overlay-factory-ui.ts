@@ -17,12 +17,12 @@ import type { WorkHubTeamMember } from '@theia/qaap-shared-core/lib/common/qaap-
 import type { MobileProjectsActiveTasks, MobileProjectTaskView } from '@theia/qaap-shared-core/lib/browser/mobile-projects-active-tasks';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import { MobileProjectsParallelUi } from './mobile-projects-parallel-ui';
-import { MobileProjectsTeamUi } from './mobile-projects-team-ui';
+import { QaapChatWorkList } from './qaap-chat-work-list';
 import { MobileProjectsTeamHubUi } from './mobile-projects-team-hub-ui';
 
 export interface MobileProjectsOverlayBundle {
     parallel: MobileProjectsParallelUi;
-    team: MobileProjectsTeamUi;
+    chatWork: QaapChatWorkList;
     teamHub: MobileProjectsTeamHubUi;
 }
 
@@ -57,7 +57,7 @@ export interface MobileProjectsOverlayFactoryHost {
     selectHubLandingView(view: import('@theia/qaap-shared-core/lib/browser/mobile-projects-types').MobileProjectsHubView): void;
     toggleConversationAutoApproveById(conversationId: string): Promise<void>;
     renderList(): void;
-    conversations?: Pick<import('@theia/qaap-shared-core/lib/browser/mobile-projects-conversations').MobileProjectsConversations, 'recordSnapshot'>;
+    conversations?: Pick<import('@theia/qaap-shared-core/lib/browser/mobile-projects-conversations').MobileProjectsConversations, 'recordSnapshot' | 'listAllSummaries'>;
     transcriptSheetUi?: Pick<import('./mobile-projects-transcript-sheet-ui').MobileProjectsTranscriptSheetUi, 'closeTranscriptSheet'>;
     projectRowsUi: import('./mobile-projects-project-rows-ui').MobileProjectsProjectRowsUi;
 }
@@ -96,9 +96,14 @@ export class MobileProjectsOverlayFactoryUi {
                 });
             },
         });
-        const team = new MobileProjectsTeamUi({
-            getChildTasks: parentId => this.host.activeTasks?.getChildTasksForParent(parentId) ?? [],
-            onSubtaskClick: taskId => {
+        const chatWork = new QaapChatWorkList({
+            summaries: () => this.host.conversations?.listAllSummaries() ?? [],
+            approvals: () => this.host.cachedAgentApprovals ?? [],
+            taskState: summary => this.host.conversationIndexUi.summaryToTaskView(summary).state,
+            projectName: summary => this.host.projects?.find(project =>
+                this.host.conversationIndexUi.conversationsForProject(project).some(candidate => candidate.id === summary.id))?.name,
+            childTasks: parentId => this.host.activeTasks?.getChildTasksForParent(parentId) ?? [],
+            openTask: taskId => {
                 const project = this.host.transcriptComposerProject ?? this.host.projectNavigationUi.resolveSelectedProject();
                 if (project) {
                     void this.host.showTaskLog(project, taskId);
@@ -130,7 +135,7 @@ export class MobileProjectsOverlayFactoryUi {
         });
         this.host.overlayUi = {
             parallel,
-            team,
+            chatWork,
             teamHub,
         };
         return this.host.overlayUi;
