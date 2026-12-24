@@ -813,7 +813,9 @@ export class MobileProjectsTranscriptMessagesContentUi {
         const text = content ?? '';
         return collapseExactRepeatedText(text
             .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '')
-            .replace(/\u001b\][^\u0007]*(?:\u0007|\u001b\\)/g, ''));
+            .replace(/\u001b\][^\u0007]*(?:\u0007|\u001b\\)/g, '')
+            // Gemini links the files it names. A page cannot follow `file:`, and the renderer would show the whole link as text.
+            .replace(/\[(`?)([^\]\n`]+)\1\]\(file:\/\/[^)\s]*\)/g, '`$2`'));
     }
 
 }

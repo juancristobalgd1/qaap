@@ -34,10 +34,10 @@ export type QaapWhenAskUnsupported = 'runs-unchecked' | 'refuses';
  * overlay. `opencode-config`: an `mcp` entry in the inline `OPENCODE_CONFIG_CONTENT`, which names only a 0600
  * token file (never the token itself). `pi-extension`: Pi has built-in MCP support but reads servers only from
  * `mcp.json` files, so a Qaap extension (`-e`) registers the server for the session with `pi.registerMcpServer`
- * from a 0600 per-task config file. `none`: the harness gets no delegation tools.
+ * from a 0600 per-task config file. `antigravity-mcp-config`: as for {@link QaapPreviewMcpTransport}. `none`: the harness gets no delegation tools.
  */
 export type QaapDelegateMcpTransport = 'claude-mcp-config' | 'codex-config' | 'opencode-config' | 'pi-extension'
-    | 'acp-stdio' | 'acp-http' | 'acp-mcp-over-acp' | 'none';
+    | 'antigravity-mcp-config' | 'acp-stdio' | 'acp-http' | 'acp-mcp-over-acp' | 'none';
 
 /**
  * How a harness receives Qaap's preview MCP server (`preview_start`, `preview_status`, ...).
@@ -52,8 +52,7 @@ export type QaapPreviewMcpTransport =
     | QaapDelegateMcpTransport
     | 'copilot-mcp-config'
     | 'grok-config'
-    | 'cursor-plugin-dir'
-    | 'antigravity-mcp-config';
+    | 'cursor-plugin-dir';
 
 /** Where the cost of a turn comes from. `none` when Qaap cannot show a cost for the harness. */
 export type QaapCostSource = 'reported' | 'price-table' | 'estimate' | 'none';
@@ -256,7 +255,8 @@ const QAAP_HARNESS_CAPABILITY_ENTRIES: readonly QaapHarnessCapabilities[] = [
     // entries keep them covered by the registry spec, so a future gate is a deliberate change here.
     // Each still declares its native preview MCP transport so every harness can use Qaap's preview MCP.
     { ...createDefaultHarnessCapabilities('cursor'), previewMcp: 'cursor-plugin-dir' },
-    { ...createDefaultHarnessCapabilities('antigravity'), previewMcp: 'antigravity-mcp-config' },
+    // Antigravity can lead a team: the ones it starts are gated by their own harness, under the policy of the conversation.
+    { ...createDefaultHarnessCapabilities('antigravity'), previewMcp: 'antigravity-mcp-config', delegateMcp: 'antigravity-mcp-config' },
     { ...createDefaultHarnessCapabilities('copilot'), previewMcp: 'copilot-mcp-config' },
     { ...createDefaultHarnessCapabilities('grok'), previewMcp: 'grok-config' },
 ];

@@ -2761,7 +2761,8 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         }
         // Runtime entry: an ACP flavor (Grok) gets `acp-stdio` delegation only with its flag on.
         const transport = resolveQaapRuntimeHarnessCapabilities(this.resolveTaskAgentId(task as QaapAgentTask)).delegateMcp ?? 'none';
-        if (transport === 'none') {
+        if (transport === 'none' || transport === 'antigravity-mcp-config' && isQaapHostedEnvironment()) {
+            // Hosted `agy` shares its one MCP configuration between users (see `agentPreviewToolsTransport`).
             return false;
         }
         const sandbox = this.agentSandboxFor(task.cwd);
@@ -2770,8 +2771,9 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
 
     /** Whether `agentId` can start others with the `qaaq_*` tools for this owner (the conditions of its turn are checked at its start). */
     offersAgentHelpers(agentId: string, ownerLogin: string | undefined): boolean {
+        const transport = resolveQaapRuntimeHarnessCapabilities(agentId).delegateMcp ?? 'none';
         return isQaapAgentDelegationEnabled(process.env) && !!this.toolGateTokens && !!this.helperApiUrl && this.ownerAllowsAgentHelpers(ownerLogin)
-            && (resolveQaapRuntimeHarnessCapabilities(agentId).delegateMcp ?? 'none') !== 'none';
+            && transport !== 'none' && !(transport === 'antigravity-mcp-config' && isQaapHostedEnvironment());
     }
 
     /** The owner's Settings switch. A preference that cannot be read counts as not set, which is on. */

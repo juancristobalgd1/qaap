@@ -40,6 +40,7 @@ import {
     QAAP_AGENT_DELEGATION_PI_CONFIG_ENV,
     QAAP_AGENT_DELEGATION_TOKEN_ENV,
     QAAP_AGENT_DELEGATION_TOKEN_FILE_ENV,
+    QAAP_AGENT_DELEGATION_TOOLS,
     QAAP_AGENT_DELEGATION_URL_ENV,
     QAAP_AGENT_DELEGATION_WAIT_MAX_SEC,
 } from '../common/qaap-agent-delegation-protocol';
@@ -1526,6 +1527,13 @@ export function resolveAntigravityCliSettingsPath(env: NodeJS.ProcessEnv = proce
     return path.join(env.HOME?.trim() || os.homedir(), '.gemini', 'antigravity-cli', 'settings.json');
 }
 
+/** The tools of a turn that headless agy may call: its preview tools, and those that start and follow other agents. */
+export function qaapAgyAllowedToolNames(toolsets: readonly QaapAgentMcpToolset[] | undefined): string[] {
+    // A turn with nothing but delegation leaves its toolsets out.
+    const delegates = !toolsets?.length || toolsets.includes('delegate');
+    return [...qaapAgyPreviewToolNames(toolsets), ...(delegates ? Object.keys(QAAP_AGENT_DELEGATION_TOOLS) : [])];
+}
+
 /** Preview tools the shim lists for `toolsets` (same selection as `qaap-delegate-mcp.mjs`). */
 export function qaapAgyPreviewToolNames(toolsets: readonly QaapAgentMcpToolset[] | undefined): string[] {
     const set = new Set(toolsets ?? []);
@@ -1568,7 +1576,7 @@ function shellCommandHead(command: string): string {
 
 /**
  * Headless `agy -p` auto-denies MCP tools without an allow rule. Writes a per-task, session-only settings overlay
- * (`--settings <file>`, never saved by agy) that allows exactly `mcp(<this task's server>/<preview tool>)`, and inserts
+ * (`--settings <file>`, never saved by agy) that allows exactly `mcp(<this task's server>/<tool>)` ({@link qaapAgyAllowedToolNames}), and inserts
  * that flag right after the `agy` executable. The user's own `permissions` from the CLI settings file are copied into
  * the overlay so they stay in force whether agy merges or replaces that key; the user's settings files are never
  * written. The file lives in the task's delegation config dir and goes away with it.
@@ -1582,7 +1590,7 @@ export function resolveQaapAgyPreviewPermissions(
     placement: Pick<QaapDelegationPlacement, 'baseDir'> = {},
     cliSettingsPath: string = resolveAntigravityCliSettingsPath(),
 ): QaapAgyPreviewPermissionsOutcome {
-    const tools = qaapAgyPreviewToolNames(wiring.toolsets);
+    const tools = qaapAgyAllowedToolNames(wiring.toolsets);
     if (!tools.length) {
         return { command, applied: false, reason: 'no-preview-tools' };
     }
