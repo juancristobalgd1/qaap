@@ -90,7 +90,7 @@
 
 **Cambiar de idea con el equipo trabajando (24 dic):** `qaaq_task_wait` devuelve al momento lo que el usuario escribe (`userMessages` + `note`) y el mensaje sale de la cola para entrar en el turno que corre (`acceptPendingInLiveTurn`). Lleva `joinedTurnOfMessageId` y va antes de la respuesta de ese turno, también en los que Claude lee por stdin. Con archivos, plugins, otro agente u otro modelo hace falta un turno nuevo: la nota pide cerrar el actual.
 
-**Seis pruebas reales del orquestador (24 dic):** superadas 1, 2, 4 y 6 (#921 la hizo un equipo solo, en 22 min). La 3 (cambio de idea) está probada en local, no en qaaq.dev. La 5 no abrió PR: la batería completa de cloud-workspace da 237 fallos dentro del entorno del agente en el VPS (adjuntos, delegación, CLI real) y en el Mac pasa; causa sin mirar. T3 Code hizo la tarea de la 1 en 2 min 37 s en el Mac; falta medir Qaaq en la misma máquina.
+**Seis pruebas reales del orquestador (24 dic):** superadas 1, 2, 4 y 6 (#921 la hizo un equipo solo, en 22 min). La 3 (cambio de idea) está probada en local, no en qaaq.dev. La 5 no abrió PR: la batería completa de cloud-workspace da 237 fallos dentro del entorno del agente en el VPS (adjuntos, delegación, CLI real) y en el Mac pasa; heredaban la configuración y las carpetas del servidor, y `qaap-spec-worktrees-root.ts` las aísla cuando hay `QAAP_BUILD_SHA`: de 237 fallos a 2, y esos dos ya pasan sueltos. T3 Code hizo la tarea de la 1 en 2 min 37 s en el Mac; falta medir Qaaq en la misma máquina.
 
 **Sin causa conocida:** una tarjeta «551 Files Changed» con ficheros internos de git en una conversación en la nube; ya no queda ninguna copia de git en esos worktrees. Si vuelve a salir, mirar los nombres antes de limpiar.
 
