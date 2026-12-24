@@ -753,7 +753,7 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
             const baseNext: QaapPullRequestWatch = {
                 ...currentWatch,
                 url,
-                lastSeen: diff.lastSeen,
+                lastSeen: { ...diff.lastSeen, ...(pull.draft ? { draft: true } : {}), ...(pull.mergeableState === 'blocked' ? { blocked: true } : {}) },
                 lastPolledAt: now,
                 lastError: undefined,
                 consecutiveFailures: 0,
@@ -919,7 +919,8 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
             if (passedStreak >= 2 && (autofix.attempts > 0 || this.isResumableStop(autofix))) {
                 autofix = this.resumeAutofix(autofix);
             }
-            if (passedStreak >= 2 && headSha && autofix.readyNotifiedFor !== headSha && !pull.draft && !autofix.conflict && autofix.state === 'active') {
+            if (passedStreak >= 2 && headSha && autofix.readyNotifiedFor !== headSha && !pull.draft && pull.mergeableState !== 'blocked'
+                && !autofix.conflict && autofix.state === 'active') {
                 autofix = { ...autofix, readyNotifiedFor: headSha };
                 if (!current.mergeWhenReady) {
                     this.notifyOwner(conv, current, nls.localize('qaap/prAutofix/pushReady', 'Checks passed: ready to merge.'));

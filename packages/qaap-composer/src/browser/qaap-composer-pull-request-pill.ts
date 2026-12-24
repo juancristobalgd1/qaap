@@ -30,7 +30,7 @@ export interface QaapComposerPullRequestPillDeps {
 
 const STAGE_ICON: Readonly<Record<QaapPullRequestStage, string>> = {
     'open': 'codicon-git-pull-request', 'checking': 'codicon-sync codicon-modifier-spin', 'fixing': 'codicon-sync codicon-modifier-spin',
-    'ready': 'codicon-pass', 'failed': 'codicon-error', 'conflict': 'codicon-warning', 'needs-you': 'codicon-question', 'sign-in': 'codicon-github',
+    'review': 'codicon-eye', 'ready': 'codicon-pass', 'failed': 'codicon-error', 'conflict': 'codicon-warning', 'needs-you': 'codicon-question', 'sign-in': 'codicon-github',
     'merged': 'codicon-git-merge', 'closed': 'codicon-git-pull-request-closed',
 };
 
@@ -55,7 +55,8 @@ export class QaapComposerPullRequestPill {
 
     /** The menu of an offer is not the menu of the pull request that came of it. */
     protected menuKey(model: QaapComposerPullRequest): string {
-        return `${model.chatId}#${model.status?.number ?? 'create'}`;
+        const { status } = model;
+        return `${model.chatId}#${status ? `${status.owner}/${status.repo}#${status.number}` : 'create'}`;
     }
 
     protected renderPill(wrap: HTMLElement, model: QaapComposerPullRequest | undefined): void {
@@ -162,6 +163,7 @@ export class QaapComposerPullRequestPill {
             case 'checking': return nls.localize('qaap/pullRequestPill/explainChecking', 'Its checks are running.');
             case 'fixing': return nls.localize('qaap/pullRequestPill/explainFixing', 'The agent is fixing what failed.');
             case 'failed': return nls.localize('qaap/pullRequestPill/explainFailed', 'Some checks failed.');
+            case 'review': return nls.localize('qaap/pullRequestPill/explainReview', 'All checks passed. The repository asks for a review or another rule before merging.');
             case 'ready': return status.mergeWhenReady ? nls.localize('qaap/pullRequestPill/explainMerging', 'All checks passed. Qaap is about to merge it.') : nls.localize('qaap/pullRequestPill/explainReady', 'All checks passed. Merging is up to you.');
             case 'conflict': return nls.localize('qaap/pullRequestPill/explainConflict', 'It has a conflict with its base branch.');
             case 'needs-you': return nls.localize('qaap/pullRequestPill/explainNeedsYou', 'The automatic fixes stopped. It needs you.');
