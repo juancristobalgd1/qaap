@@ -63,11 +63,18 @@ describe('startGithubOAuth', () => {
         expect(warn.calledOnce).to.equal(true);
     });
 
-    it('web: unchanged, navigates to the OAuth start route', () => {
+    it('web: navigates to the OAuth start route when no handler takes it', () => {
         electron.returns(false);
+        handled = false;
         startGithubOAuth();
-        expect(requests).to.equal(0);
         expect(assigned).to.have.length(1);
         expect(assigned[0]).to.match(/oauth/i);
+    });
+
+    it('web page of the desktop backend: its handler takes it, and the page stays', () => {
+        electron.returns(false);
+        startGithubOAuth();
+        expect(requests).to.equal(1);
+        expect(assigned).to.deep.equal([]);
     });
 });

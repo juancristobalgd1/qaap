@@ -1177,14 +1177,16 @@ export const QAAP_DESKTOP_GITHUB_SIGN_IN_EVENT = 'qaap-desktop-github-sign-in';
 /**
  * Starts "Sign in with GitHub". Web: navigates to the OAuth start route (the callback brings the page back).
  * Desktop (Electron): never navigates the app window, which would drop its state and load GitHub inside the
- * app; it asks the desktop sign-in handler instead, which completes the sign-in in the system browser.
+ * app; it asks the desktop sign-in handler instead, which completes the sign-in in the system browser. The same handler
+ * takes it in a browser page of the desktop backend, which has no web OAuth.
  */
 export function startGithubOAuth(): void {
+    const request = new window.CustomEvent(QAAP_DESKTOP_GITHUB_SIGN_IN_EVENT, { cancelable: true });
+    if (!window.dispatchEvent(request)) {
+        return;
+    }
     if (environment.electron.is()) {
-        const request = new window.CustomEvent(QAAP_DESKTOP_GITHUB_SIGN_IN_EVENT, { cancelable: true });
-        if (window.dispatchEvent(request)) {
-            console.warn('[qaap] GitHub sign-in is not available in this desktop window: no sign-in handler is installed.');
-        }
+        console.warn('[qaap] GitHub sign-in is not available in this desktop window: no sign-in handler is installed.');
         return;
     }
     QaapGithubOAuthNavigation.assign(QAAP_GITHUB_OAUTH_START_PATH);

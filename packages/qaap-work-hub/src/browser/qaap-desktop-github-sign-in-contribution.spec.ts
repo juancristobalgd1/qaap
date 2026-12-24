@@ -17,9 +17,13 @@ describe('QaapDesktopGithubSignInContribution', () => {
     class TestContribution extends QaapDesktopGithubSignInContribution {
         desktop = true;
         opens = 0;
+        config = { githubOAuth: true, githubDeviceSignIn: false };
         external: Array<{ url: string; external?: boolean }> = [];
         protected override isDesktop(): boolean {
             return this.desktop;
+        }
+        protected override fetchConfig(): Promise<{ githubOAuth: boolean; githubDeviceSignIn: boolean }> {
+            return Promise.resolve(this.config);
         }
         protected override createDialog(): QaapGithubDeviceSignInDialog {
             const dialog = super.createDialog();
@@ -82,6 +86,23 @@ describe('QaapDesktopGithubSignInContribution', () => {
             expect(contribution.external).to.deep.equal([{ url: 'https://github.com/login/device', external: true }]);
         } finally {
             contribution.onStop();
+        }
+    });
+
+    it('web: takes the request only on the desktop backend, which has no web OAuth', async () => {
+        for (const [githubOAuth, githubDeviceSignIn, taken] of [[false, true, true], [true, true, false], [false, false, false]]) {
+            const contribution = new TestContribution();
+            contribution.desktop = false;
+            contribution.config = { githubOAuth, githubDeviceSignIn };
+            contribution.onStart();
+            await Promise.resolve();
+            await Promise.resolve();
+            try {
+                expect(request(), JSON.stringify(contribution.config)).to.equal(!taken);
+                expect(contribution.opens).to.equal(taken ? 1 : 0);
+            } finally {
+                contribution.onStop();
+            }
         }
     });
 

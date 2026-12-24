@@ -3,7 +3,6 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { environment } from '@theia/core/lib/common';
 import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 
 let disableJSDOM = enableJSDOM();
@@ -126,17 +125,15 @@ describe('QaapLoginGate GitHub sign-in return', () => {
         expect(status()).to.equal(message);
     }
 
-    it('lets the desktop app sign in with a code though the server has no web OAuth, and only the desktop app', async () => {
-        for (const desktop of [true, false]) {
+    it('offers GitHub when the server signs in with a code though it has no web OAuth', async () => {
+        for (const githubDeviceSignIn of [true, false]) {
             dismissQaapLoginGate();
             invalidateQaapAuthConfigCache();
-            fetchStub.callsFake(async () => new Response(JSON.stringify({ githubOAuth: false, githubDeviceSignIn: true, skipAuth: true }),
+            fetchStub.callsFake(async () => new Response(JSON.stringify({ githubOAuth: false, githubDeviceSignIn, skipAuth: true }),
                 { status: 200, headers: { 'content-type': 'application/json' } }));
-            const electron = sinon.stub(environment.electron, 'is').returns(desktop);
             presentQaapLoginGate();
             await flush();
-            electron.restore();
-            expect(button().disabled, `desktop: ${desktop}`).to.equal(!desktop);
+            expect(button().disabled, `by code: ${githubDeviceSignIn}`).to.equal(!githubDeviceSignIn);
         }
     });
 
