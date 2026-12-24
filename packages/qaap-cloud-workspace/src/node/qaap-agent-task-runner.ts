@@ -3163,6 +3163,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
                 officeDocument: (request.attachmentPromptLines ?? []).some(line => /\.(?:pdf|docx?|xlsx?|pptx?)\b/i.test(line))
                     || (request.pluginIds ?? []).some(id => /office|pdf|document|spreadsheet|presentation/i.test(id)),
                 delegatedBefore: conversationId !== undefined && this.conversationDelegated(conversationId),
+                threadsOpened: conversationId !== undefined && this.conversationOpenedThreads?.(conversationId) === true,
                 nativeToolSearch: this.claudeToolSearchApplies({ ...task, agentId }, process.env),
             });
         } catch (error) {
@@ -3629,6 +3630,8 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
      * conversation turn that spawned it, so completion pushes can deep-link into that session.
      */
     conversationIdForTask?: (taskId: string) => string | undefined;
+    /** Whether the conversation opened threads before. Set by the conversation store. */
+    conversationOpenedThreads?: (conversationId: string) => boolean;
     /** Whether the task's conversation runs a task pull request flow (Qaap commits the turn): see `isTaskPullRequestFlowActive`. */
     taskPullRequestFlowForTask?: (taskId: string) => boolean;
 

@@ -1228,6 +1228,54 @@
   color: var(--q-muted, var(--theia-descriptionForeground));
 }
 
+/* ── Threads under the chat that opened them ── */
+
+.theia-mobile-work-hub-sessions-sidebar-list .theia-mobile-projects-task-row.theia-mod-thread {
+  width: calc(100% - 32px);
+  margin-left: 32px;
+}
+
+/* In the free space before the title: the right edge belongs to the time and the row's actions. */
+.qaap-sidebar-threads-toggle {
+  position: absolute;
+  z-index: 2;
+  top: 50%;
+  left: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--theia-descriptionForeground);
+  cursor: pointer;
+  transform: translateY(-50%);
+}
+
+.qaap-sidebar-threads-toggle.codicon {
+  font-size: 13px;
+}
+
+/* A finger needs more than the arrow. */
+.qaap-sidebar-threads-toggle::after {
+  content: "";
+  position: absolute;
+  inset: -10px -4px;
+}
+
+.qaap-sidebar-threads-toggle:hover {
+  background: color-mix(in srgb, var(--theia-foreground) 8%, transparent);
+  color: var(--theia-foreground);
+}
+
+.qaap-sidebar-threads-toggle:focus-visible {
+  outline: 1px solid var(--theia-focusBorder);
+  outline-offset: -1px;
+}
+
 /* ── Minimal session rows (Claude-style single line) ── */
 
 .theia-mobile-work-hub-sessions-sidebar-list .theia-mobile-projects-task-row {

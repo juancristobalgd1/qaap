@@ -157,6 +157,18 @@ export function postAutoContinueMessageExtracted(ctx: QaapAgentConversationStore
         );
 }
 
+/** Whether this chat has opened threads, or is the last one that wrote in some. */
+export function hasOpenedThreads(conversations: Map<string, QaapAgentConversation>, conversationId: string): boolean {
+        const all: Iterable<Pick<QaapAgentConversation, 'openedBy' | 'openedFromId'>> = conversations instanceof QaapTrackedConversationMap
+            ? conversations.listSummaries() : conversations.values();
+        for (const { openedBy, openedFromId } of all) {
+            if (openedFromId === conversationId || openedBy?.conversationId === conversationId) {
+                return true;
+            }
+        }
+        return false;
+}
+
 /** Whether a thread this chat opened or wrote in still has to report back to it. */
 export function isAwaitingOpenedThread(conversations: Map<string, QaapAgentConversation>, conversationId: string): boolean {
         const all: Iterable<Pick<QaapAgentConversation, 'openedBy'>> = conversations instanceof QaapTrackedConversationMap ? conversations.listSummaries() : conversations.values();

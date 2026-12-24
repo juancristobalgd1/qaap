@@ -1,4 +1,5 @@
 // Extracted from qaap-agent-conversation-store.ts
+import { hasOpenedThreads } from './qaap-agent-conversation-store-tool-pills2';
 import { isQaapPlanCommand, withoutQaapPlanCommand } from '@theia/qaap-shared-core/lib/common/qaap-plan-command';
 import { assertQaapConversationWritableHere } from './qaap-handoff-conversation-guard';
 import { isTaskPullRequestFlowActive } from './qaap-task-pull-request-flow';
@@ -153,6 +154,7 @@ export function initExtracted(ctx: QaapAgentConversationStoreContext): void {
     ctx.taskRunner.onDidReceivePromptSuggestion?.(event => recordConversationPromptSuggestion(ctx, event));
     // Let completion pushes deep-link into the conversation session that spawned the task.
     ctx.taskRunner.conversationIdForTask = (taskId: string) => ctx.taskToConversation.get(taskId)?.conversationId;
+    ctx.taskRunner.conversationOpenedThreads = (conversationId: string) => hasOpenedThreads(ctx.conversations, conversationId);
     // The agent prompt says whether Qaap commits this turn (task pull request flow) or the user does.
     ctx.taskRunner.taskPullRequestFlowForTask = (taskId: string) => {
         const conversationId = ctx.taskToConversation.get(taskId)?.conversationId;
@@ -334,6 +336,7 @@ export function createExtracted(ctx: QaapAgentConversationStoreContext, request:
         ...(request.delegation ? { delegation: request.delegation } : {}),
         ...(request.externalTask ? { externalTask: request.externalTask } : {}),
         ...(request.openedBy ? { openedBy: request.openedBy } : {}),
+        ...(request.openedFromId ? { openedFromId: request.openedFromId } : {}),
         ...(() => {
             const agentModel = request.agentModel ?? request.qaiqModel;
             const fitting = ctx.modelForTurnAgent(agentId, agentModel, ownerLogin);

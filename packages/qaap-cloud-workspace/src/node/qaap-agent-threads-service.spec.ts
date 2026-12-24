@@ -6,7 +6,7 @@
 import { expect } from 'chai';
 import { parseQaapAgentThreadReport } from '@theia/qaap-shared-core/lib/common/qaap-agent-threads-protocol';
 import type { QaapAgentConversation, QaapAgentMessage, QaapCreateAgentConversationRequest } from '../common/qaap-agent-conversation';
-import { isAwaitingOpenedThread } from './qaap-agent-conversation-store-tool-pills2';
+import { hasOpenedThreads, isAwaitingOpenedThread } from './qaap-agent-conversation-store-tool-pills2';
 import { QaapAgentThreadsError, QaapAgentThreadsService, type QaapAgentThreadsCaller } from './qaap-agent-threads-service';
 import { QaapToolGateAskBroker, type QaapToolGateAskAction } from './qaap-tool-gate-ask-broker';
 
@@ -120,7 +120,7 @@ describe('QaapAgentThreadsService', () => {
         expect(threads.renamed).to.deep.equal(['Login']);
         expect(isAwaitingOpenedThread(threads.conversations, 'chat')).to.equal(true);
         expect(threads.worktreesMade).to.deep.equal(['/p/web']);
-        expect(threads.conversations.get(thread.threadId)).to.deep.include({ parallelBaseCwd: '/p/web', openedBy: { conversationId: 'chat', awaitingReport: true } });
+        expect(threads.conversations.get(thread.threadId)).to.deep.include({ parallelBaseCwd: '/p/web', openedBy: { conversationId: 'chat', awaitingReport: true }, openedFromId: 'chat' });
         expect(threads.cards).to.deep.equal([]);
     });
 
@@ -219,6 +219,10 @@ describe('QaapAgentThreadsService', () => {
         const sent = await threads.send(caller, { threadId: 'web', message: 'Use blue @claude' });
         expect(sent.queued).to.equal(undefined);
         expect(threads.posted[0].id).to.equal('web');
+        // The user's own conversation stays where it was: the chat wrote in it, but did not open it.
+        expect(threads.conversations.get('web')?.openedFromId).to.equal(undefined);
+        expect(hasOpenedThreads(threads.conversations, 'chat')).to.equal(true);
+        expect(hasOpenedThreads(threads.conversations, 'api')).to.equal(false);
         expect(threads.posted[0].text).to.not.contain(' @claude');
         expect((await threads.send(caller, { threadId: 'web', message: 'And bold' })).queued).to.equal(true);
         expect(threads.end('web', 'blocked', 'Which blue?')).to.equal(true);

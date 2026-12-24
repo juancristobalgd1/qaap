@@ -255,6 +255,7 @@ export class QaapAgentThreadsService {
                 ...(chat.approvalPolicyId ? { approvalPolicyId: chat.approvalPolicyId } : {}),
                 ...(chat.toolApprovalRules ? { toolApprovalRules: chat.toolApprovalRules } : {}),
                 openedBy: { conversationId: chat.id, awaitingReport: true },
+                openedFromId: chat.id,
             }, chat.ownerLogin);
             if (title) {
                 // A name of its own, so the automatic title does not replace it.

@@ -1,3 +1,4 @@
+import { collectSidebarThreads, decorateSidebarThreadRow, expandSidebarThreads } from './qaap-sidebar-threads';
 import type { MobileProjectsSessionsSidebarUiContext } from './mobile-projects-sessions-sidebar-ui-context';
 // Extracted from mobile-projects-sessions-sidebar-ui.ts
 
@@ -440,7 +441,8 @@ export function renderWorkHubSessionsSidebarListExtracted(ctx: MobileProjectsSes
         }
         if (focusedProject) {
             const focusedHead = createSessionsSidebarProjectsHeadExtracted(ctx, false, focusedProject);
-            const allForProject = [...ctx.host.conversationIndexUi.conversationsForProject(focusedProject)]
+            const threads = collectSidebarThreads(ctx);
+            const allForProject = [...ctx.host.conversationIndexUi.conversationsForProject(focusedProject)].filter(summary => !threads.isNested(summary.id))
                 .filter(summary => !ctx.host.conversationIndexUi.resolveConversationFlags(summary).paused);
             const pinnedForProject = allForProject
                 .filter(summary => ctx.isSessionsSidebarPinnedConversation(summary))
@@ -495,8 +497,9 @@ export function renderWorkHubSessionsSidebarListExtracted(ctx: MobileProjectsSes
         const list = document.createElement('div');
         list.className = 'theia-mobile-work-hub-sessions-sidebar-projects-list';
         let visibleCount = 0;
+        const threads = collectSidebarThreads(ctx);
         for (const project of projects) {
-            let conversations = [...ctx.host.conversationIndexUi.conversationsForProject(project)]
+            let conversations = [...ctx.host.conversationIndexUi.conversationsForProject(project)].filter(summary => !threads.isNested(summary.id))
                 .filter(summary => !ctx.isSessionsSidebarPinnedConversation(summary))
                 .sort((a, b) => ctx.host.conversationIndexUi.compareConversationOrder(a, b));
             if (query) {
@@ -695,9 +698,11 @@ export function collapseSessionsSidebarFailedDuplicates(
         return { conversations: [...conversations], hiddenFailedByKeptId: new Map<string, number>() };
     }
     const openId = ctx.host.transcriptOpenSummaryId;
+    const threads = collectSidebarThreads(ctx);
     return collapseOlderFailedDuplicateTitles(conversations, {
         hideSupersededBySuccess: true,
-        ...(openId ? { keepIds: new Set([openId]) } : {}),
+        // A failed chat with threads under it stays: they would go with it.
+        keepIds: new Set([...(openId ? [openId] : []), ...conversations.filter(summary => threads.under(summary.id).length > 0).map(summary => summary.id)]),
     });
 }
 
@@ -728,6 +733,9 @@ export function appendSessionsSidebarConversationItemsExtracted(ctx: MobileProje
             }
         }
         const parallel = ctx.host.ensureOverlayUi?.()?.parallel;
+        const threads = collectSidebarThreads(ctx);
+        const decorate = (row: HTMLElement, summary: QaapAgentConversationSummaryDTO): HTMLElement =>
+            decorateSidebarThreadRow(row, summary, threads, () => ctx.refreshWorkHubSessionsSidebarList(true));
         const openConversation = (summary: QaapAgentConversationSummaryDTO): void => {
             ctx.beginSessionsSidebarConversationActivation(summary.id);
             onActivate();
@@ -743,12 +751,12 @@ export function appendSessionsSidebarConversationItemsExtracted(ctx: MobileProje
         };
         for (const summary of visible) {
             const task = ctx.host.conversationIndexUi.summaryToTaskView(summary);
-            listHost.append(ctx.host.projectRowsUi.createTaskItem(project, task, activeInfo, summary, parentIds, {
+            listHost.append(decorate(ctx.host.projectRowsUi.createTaskItem(project, task, activeInfo, summary, parentIds, {
                 onActivate: () => openConversation(summary),
                 compact: true,
                 failedDuplicateCount: collapsed.hiddenFailedByKeptId.get(summary.id) ?? 0,
                 selection: selectionFor(summary),
-            }));
+            }), summary));
             const forks = partitioned.forksByParentId.get(summary.id);
             if (forks?.length) {
                 if (parallel) {
@@ -767,6 +775,14 @@ export function appendSessionsSidebarConversationItemsExtracted(ctx: MobileProje
                         }));
                     }
                 }
+            }
+            for (const thread of [summary, ...forks ?? []].flatMap(row => expandSidebarThreads([row], threads).slice(1))) {
+                const threadProject = threads.projectOf(thread.id) ?? project;
+                listHost.append(decorate(ctx.host.projectRowsUi.createTaskItem(threadProject, ctx.host.conversationIndexUi.summaryToTaskView(thread),
+                    ctx.host.conversationIndexUi.activeInfoForProject(threadProject), thread, parentIds, {
+                        onActivate: () => openConversation(thread),
+                        compact: true,
+                    }), thread));
             }
         }
         if (clearMode) {
