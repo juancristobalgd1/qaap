@@ -7,11 +7,13 @@ import { expect } from 'chai';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { QAAP_AGENT_DELEGATION_TOOLS } from '../common/qaap-agent-delegation-protocol';
 import {
     QAAP_AGY_OWNER_PID_ENV,
     applyQaapAgyPreviewMcp,
     applyQaapAgyPreviewPermissions,
     isStaleQaapAgyServerEntry,
+    qaapAgyAllowedToolNames,
     qaapAgyPreviewToolNames,
     releaseQaapDelegationMcpConfigFile,
     resolveQaapAgyPreviewPermissions,
@@ -48,6 +50,13 @@ describe('applyQaapAgyPreviewPermissions', () => {
         expect(fs.existsSync(userSettings), 'never creates or writes the user settings file').to.equal(false);
     });
 
+    it('allows the tools that start other agents only to a turn that has them', () => {
+        const delegate = Object.keys(QAAP_AGENT_DELEGATION_TOOLS);
+        expect(qaapAgyAllowedToolNames(undefined), 'a turn with nothing else leaves its toolsets out').to.deep.equal(delegate);
+        expect(qaapAgyAllowedToolNames(['delegate', 'preview-server'])).to.include.members(['preview_start', ...delegate]);
+        expect(qaapAgyAllowedToolNames(['preview', 'office']).filter(tool => delegate.includes(tool))).to.deep.equal([]);
+    });
+
     it('keeps the user\'s own permissions in the overlay and leaves the user file byte-identical', () => {
         const original = JSON.stringify({ colorScheme: 'dark', permissions: { allow: ['read_file(*)'], deny: ['run_command(rm *)'], ask: ['write_file(*)'] } });
         fs.writeFileSync(userSettings, original);
@@ -71,8 +80,8 @@ describe('applyQaapAgyPreviewPermissions', () => {
         expect(fs.existsSync(file)).to.equal(false);
     });
 
-    it('leaves the command alone without preview tools, with its own --settings, or for a quoted mention', () => {
-        expect(applyQaapAgyPreviewPermissions('agy -p \'x\'', 't-agy', { mcpServerName: SERVER, toolsets: ['delegate'] },
+    it('leaves the command alone without tools to allow, with its own --settings, or for a quoted mention', () => {
+        expect(applyQaapAgyPreviewPermissions('agy -p \'x\'', 't-agy', { mcpServerName: SERVER, toolsets: ['office'] },
             undefined, quote, { baseDir: tmp }, userSettings)).to.equal('agy -p \'x\'');
         expect(applyQaapAgyPreviewPermissions('agy --settings /a.json -p \'x\'', 't-agy', { mcpServerName: SERVER, toolsets: ['preview'] },
             undefined, quote, { baseDir: tmp }, userSettings)).to.equal('agy --settings /a.json -p \'x\'');
