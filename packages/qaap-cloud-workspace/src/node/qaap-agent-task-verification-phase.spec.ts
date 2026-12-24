@@ -51,6 +51,26 @@ describe('qaap agent task verification phase', () => {
         expect(phases[0].maxAttempts).to.equal(QAAP_AGENT_VERIFY_MAX_ATTEMPTS);
     });
 
+    it('runs no check beside the background jobs of the agent', async () => {
+        const order: string[] = [];
+        const waiting = { waitForBackgroundJobs: async () => { order.push('jobs'); }, runVerificationScripts: async () => { order.push('checks'); return undefined; } };
+        await verifySuccessfulAgentTask(TASK, deps(waiting, []));
+        expect(order).to.deep.equal(['jobs', 'checks']);
+    });
+
+    it('does not ask the agent to fix a build that ran out of time, but does for a test that hangs', async () => {
+        const fixes = async (command: string): Promise<number> => {
+            let turns = 0;
+            await verifySuccessfulAgentTask(TASK, deps({
+                runVerificationScripts: async () => ({ command, result: { ...RED, timedOut: true } }),
+                runAgentVerificationFixTurn: async () => { turns++; return { ...RED, exitCode: 0 }; },
+            }, []));
+            return turns;
+        };
+        expect(await fixes('npm run build')).to.equal(0);
+        expect(await fixes('npm run test')).to.be.greaterThan(0);
+    });
+
     it('never announces a phase when verification is skipped (no edits / no scripts)', async () => {
         const phases: QaapAgentTaskVerificationPhase[] = [];
         await verifySuccessfulAgentTask(TASK, deps({ hasEditedFilesForVerification: async () => false }, phases));

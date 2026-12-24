@@ -881,6 +881,8 @@ export interface VerifySuccessfulAgentTaskDeps {
     changedSensitiveFiles?(task: QaapAgentTask): readonly string[];
     /** Put the given paths back to how they were before the fix turn; returns the paths restored. */
     revertWorktreeChanges(task: QaapAgentTask, changes: readonly QaapWorktreeChange[]): readonly string[];
+    /** Resolves when the agent's own background jobs (`qaaq-bg`) are over: a check beside them takes their files and their time. */
+    waitForBackgroundJobs?(task: QaapAgentTask): Promise<void>;
     /**
      * Live progress hook: called once the loop is about to run repo scripts and again before/after
      * each fix turn so the runner can surface "automatic verification in progress" while the task
@@ -956,7 +958,7 @@ export async function verifySuccessfulAgentTask(
     deps: VerifySuccessfulAgentTaskDeps,
 ): Promise<QaapAgentTaskVerification | undefined> {
     const env = deps.buildChildEnv(task);
-    const startedAt = Date.now();
+    let startedAt = Date.now();
     if (!await deps.hasEditedFilesForVerification(task, env)) {
         return undefined;
     }
@@ -1000,6 +1002,9 @@ export async function verifySuccessfulAgentTask(
     let attempts = 0;
     let lastCommand = '';
     let lastFailure: QaapGenericCommandResult | undefined;
+    await deps.waitForBackgroundJobs?.(task);
+    // The time of the checks starts here, not while they waited.
+    startedAt = Date.now();
     deps.onVerificationPhase?.(task, { status: 'running', attempt: 0, maxAttempts: QAAP_AGENT_VERIFY_MAX_ATTEMPTS, startedAt });
     // A script that already passed on the exact same worktree state is not run again: a fix turn
     // that changed nothing cannot have turned it red, and a full build or typecheck is costly.
@@ -1102,6 +1107,10 @@ export async function verifySuccessfulAgentTask(
             };
         }
         if (attempts >= QAAP_AGENT_VERIFY_MAX_ATTEMPTS || Date.now() - startedAt >= QAAP_AGENT_VERIFY_WALL_CLOCK_MS) {
+            break;
+        }
+        // A build that ran out of time says nothing about the change, so there is nothing to give the agent. A test that hangs does.
+        if (failed.result.timedOut && !isRerunnableVerificationScript(failed.command)) {
             break;
         }
         attempts++;
