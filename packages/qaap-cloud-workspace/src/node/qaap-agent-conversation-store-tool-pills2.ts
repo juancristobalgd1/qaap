@@ -1,4 +1,7 @@
 // Extracted from qaap-agent-conversation-store.ts
+import * as path from 'path';
+import { parseQaapReportMessage } from '@theia/qaap-shared-core/lib/common/qaap-report-message';
+import { isQaapAgentDelegationEnabled, sanitizeQaapDelegationLabel } from '../common/qaap-agent-delegation-protocol';
 import { QaapTrackedConversationMap } from './qaap-tracked-conversation-map';
 import { logTurnCreatedExtracted } from './qaap-agent-turn-create-log';
 import { discoveredFallbackModels, suggestedFallbackModelIds } from './qaap-agent-model-fallback-candidates';
@@ -458,7 +461,40 @@ export function buildTaskCreateRequestExtracted(ctx: QaapAgentConversationStoreC
             ...(ctx.attachmentImagePaths ? { attachmentImagePaths: (refs, ownerLogin) => ctx.attachmentImagePaths!(refs, ownerLogin) } : {}),
             ...(ctx.attachmentReadDirectory ? { attachmentReadDirectory: ownerLogin => ctx.attachmentReadDirectory!(ownerLogin) } : {}),
         });
-        return withTaskPlanningInstruction(conv, request, turnUserMessageId);
+        return withThreadsOfChat(conv, withTaskPlanningInstruction(conv, request, turnUserMessageId), ctx.conversations);
+}
+
+/** Threads named to the agent on each turn at most: the latest ones. */
+const MAX_THREADS_IN_PROMPT = 8;
+
+/**
+ * Names the threads of a chat to its agent when the user writes: they often mean one of them ("make it green"), and an agent
+ * that only knows the tools does the change itself, next to the thread's. Request-only, like the plan instruction, and not on
+ * the turn that reports them.
+ */
+export function withThreadsOfChat(
+    conv: QaapAgentConversation, request: QaapCreateAgentTaskRequest, conversations: Map<string, QaapAgentConversation>,
+): QaapCreateAgentTaskRequest {
+    const lastUser = [...conv.messages].reverse().find(message => message.role === 'user');
+    if (!request.prompt || !isQaapAgentDelegationEnabled(process.env) || parseQaapReportMessage(lastUser?.content)) {
+        return request;
+    }
+    const all: Iterable<Pick<QaapAgentConversation, 'id' | 'title' | 'status' | 'archived' | 'updatedAt' | 'openedBy' | 'cwd' | 'parallelBaseCwd'>> =
+        conversations instanceof QaapTrackedConversationMap ? conversations.listSummaries() : conversations.values();
+    const threads = [...all].filter(thread => thread.openedBy?.conversationId === conv.id && !thread.archived)
+        .sort((left, right) => right.updatedAt - left.updatedAt).slice(0, MAX_THREADS_IN_PROMPT);
+    if (threads.length === 0) {
+        return request;
+    }
+    return {
+        ...request,
+        prompt: [
+            request.prompt, '', '[Qaap threads of this chat]',
+            ...threads.map(thread => `- "${sanitizeQaapDelegationLabel(thread.title)}" in ${path.basename(thread.parallelBaseCwd ?? thread.cwd)}, `
+                + `${thread.status === 'streaming' ? 'working' : 'not working now'}, threadId ${thread.id}`),
+            'When the user wants something changed in what one of them did or does, tell that thread with qaaq_thread_send. Do not do it here: its files are in its own copy.',
+        ].join('\n'),
+    };
 }
 
 /**
