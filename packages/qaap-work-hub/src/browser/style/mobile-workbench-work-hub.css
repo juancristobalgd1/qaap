@@ -14568,6 +14568,10 @@ body.theia-mod-work-hub-settings-resizing * {
   color: var(--theia-descriptionForeground);
 }
 
+.theia-button.theia-mobile-work-hub-settings-section-retry {
+  margin: 0 var(--q-space-8);
+}
+
 .theia-mobile-work-hub-settings-activity-card {
   --qaap-activity-cell: var(--q-space-5, 10px);
   --qaap-activity-gap: var(--q-space-1, 2px);

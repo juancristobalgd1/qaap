@@ -189,6 +189,16 @@ describe('QaapWorkHubIssuesPage', () => {
         expect(page.node.querySelector('.qaap-work-hub-issues-source-btn .codicon-folder')).to.not.equal(null);
     });
 
+    it('offers the sign-in itself when there is no GitHub account', async () => {
+        client.nextSearchResponse = { issues: [], page: 1, hasMore: false, totalCount: 0, signedIn: false };
+        let started = 0;
+        page = new QaapWorkHubIssuesPage({ resolveHost: () => host, resolveHeaderTabsSlot: () => headerTabsSlot, listProjects: () => [], client, startSignIn: () => { started++; } });
+        page.show();
+        await flushPromises();
+        [...page.node.querySelectorAll('button')].find(button => button.textContent === 'Connect GitHub')!.click();
+        expect(started).to.equal(1);
+    });
+
     it('renders issue rows, opens inline detail with comments, and triggers Work on issue', async () => {
         const issue = makeIssue();
         client.nextSearchResponse = {

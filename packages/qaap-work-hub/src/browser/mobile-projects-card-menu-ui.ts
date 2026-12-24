@@ -27,6 +27,8 @@ export interface MobileProjectsCardMenuItemOptions {
     disabled?: boolean;
     danger?: boolean;
     title?: string;
+    /** The title says what choosing it does, which a touch screen has to show too. */
+    explain?: boolean;
     onSelect: () => void;
 }
 
@@ -196,7 +198,7 @@ export class MobileProjectsCardMenuUi {
             title: !canRemove
                 ? nls.localize('qaap/mobileProjects/removeCurrentDisabled', 'Cannot remove the active workspace')
                 : project.github
-                    ? nls.localize('qaap/mobileProjects/removeGithubHint', 'Remove this app from the VPS. The GitHub repository is not deleted.')
+                    ? nls.localize('qaap/mobileProjects/removeGithubProjectHint', 'The GitHub repository is not deleted.')
                     : undefined,
             onSelect: () => { void this.host.onRemoveProject(project); },
         });
@@ -491,6 +493,11 @@ export class MobileProjectsCardMenuUi {
         item.disabled = !!options.disabled;
         if (options.title) {
             item.title = options.title;
+            // A touch screen never shows a tooltip: what the label alone does not explain goes under it (see the stylesheet).
+            const label = item.lastElementChild;
+            if (label instanceof HTMLElement && (options.disabled || options.explain)) {
+                label.dataset.hint = options.title;
+            }
         }
         item.addEventListener('click', ev => {
             ev.stopPropagation();
@@ -510,6 +517,7 @@ export class MobileProjectsCardMenuUi {
         const enabled = this.externalTaskOptIns.isEnabled(github.owner, github.name);
         this.appendCardMenuItem(menu, {
             label: nls.localize('qaap/mobileProjects/githubIssueTasks', 'Start tasks from GitHub issues'),
+            explain: true,
             iconClass: enabled ? 'codicon-check' : 'codicon-circle-large-outline',
             title: enabled
                 ? nls.localize('qaap/mobileProjects/githubIssueTasksOnTitle',
@@ -532,6 +540,7 @@ export class MobileProjectsCardMenuUi {
                 ? nls.localize('qaap/mobileProjects/stopTrustingFolder', 'Stop trusting folder')
                 : nls.localize('qaap/mobileProjects/trustFolder', 'Trust folder'),
             iconClass: trusted ? 'codicon-workspace-untrusted' : 'codicon-workspace-trusted',
+            explain: true,
             title: trusted
                 ? nls.localize('qaap/mobileProjects/stopTrustingFolderTitle', 'Agents stop loading this repository\'s own agent settings, extensions and MCP servers.')
                 : nls.localize('qaap/mobileProjects/trustFolderTitle', 'Agents may load this repository\'s own agent settings, extensions and MCP servers.'),

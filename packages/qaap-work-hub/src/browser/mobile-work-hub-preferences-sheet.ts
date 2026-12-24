@@ -1147,8 +1147,13 @@ export class MobileWorkHubPreferencesSheet {
                 const error = document.createElement('p');
                 error.className = 'theia-mobile-work-hub-settings-section-error';
                 error.setAttribute('role', 'alert');
-                error.textContent = nls.localize('qaap/workHubSettings/sectionUnavailable', 'This section could not be opened. Reload Qaap and try again.');
-                this.customContentHost.replaceChildren(error);
+                error.textContent = nls.localize('qaap/workHubSettings/sectionFailed', 'This section could not be opened.');
+                const retry = document.createElement('button');
+                retry.type = 'button';
+                retry.className = 'theia-button secondary theia-mobile-work-hub-settings-section-retry';
+                retry.textContent = nls.localizeByDefault('Retry');
+                retry.addEventListener('click', () => { void this.showEmbeddedSettingsSection(sectionId, widgetId); });
+                this.customContentHost.replaceChildren(error, retry);
             }
         }
     }

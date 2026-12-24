@@ -75,6 +75,8 @@ describe('MobileProjectsCardMenuUi.buildProjectOptionsMenu', () => {
                 'Remove',
                 'Clear all tasks',
             ]);
+            // Why an option is off, for a screen without tooltips; nothing under the ones that need no words.
+            expect([...menu.querySelectorAll<HTMLElement>('[data-hint]')].map(label => `${label.textContent}: ${label.dataset.hint}`)).to.deep.equal(['Clear all tasks: No tasks to clear']);
             expect(items[0]?.querySelector('.codicon-add')).to.equal(null);
 
             window.matchMedia = (query: string): MediaQueryList => ({

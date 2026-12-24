@@ -487,7 +487,7 @@ export class MobileOnboardingTutorialContribution implements FrontendApplication
                 title: nls.localize('qaap/mobileOnboarding/workHub/ideSwitch/title', 'Need the full editor?'),
                 body: nls.localize(
                     'qaap/mobileOnboarding/workHub/ideSwitch/body',
-                    'Open the avatar menu and flip the IDE | Agents switch to enter the classic IDE. Your agents keep running here in Work Hub while you edit.'
+                    'Open the menu and tap IDE at the top. Your agents keep working while you edit.'
                 ),
                 placement: 'center',
             },
