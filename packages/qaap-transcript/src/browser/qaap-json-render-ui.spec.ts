@@ -58,14 +58,44 @@ describe('parseQaapUiSpec', () => {
             type: 'Stack',
             children: [
                 { type: 'Progress', props: { value: 150 } },
-                { type: 'Heading', props: { text: 'x', level: 7 } },
-                { type: 'Badge', props: { text: 'x', tone: 'neon' } },
+                { type: 'KeyValue', props: { items: ['no pair'] } },
+                { type: 'Table', props: { columns: ['x'], rows: 'none' } },
                 { type: 'Divider', children: ['not allowed on a leaf'] },
             ],
         })) as Extract<QaapUiNode, { kind: 'Stack' }>;
         expect(root.children.map(child => typeof child === 'object' ? child.kind : child)).to.deep.equal([
             'Unsupported', 'Unsupported', 'Unsupported', 'Unsupported',
         ]);
+    });
+
+    it('shows key and value pairs however the agent wrote them (a chat of December 2026 had none of five shown)', () => {
+        const branch = { kind: 'KeyValue', items: [{ label: 'Branch', value: 'main' }] };
+        for (const written of [
+            { props: { label: 'Branch', value: 'main' } },
+            { props: { key: 'Branch', value: 'main' } },
+            { label: 'Branch', value: 'main' },
+            { props: { items: [{ key: 'Branch', value: 'main' }] } },
+            { props: { items: [['Branch', 'main']] } },
+            { props: { items: { Branch: 'main' } } },
+            { props: { data: { Branch: 'main' } } },
+            { props: { Branch: 'main' } },
+        ]) {
+            expect(parseAsChild({ type: 'KeyValue', ...written }), JSON.stringify(written)).to.deep.equal(branch);
+        }
+        expect(parseAsChild({ type: 'KeyValue', props: { items: [{ name: 'Green', value: true }, { name: 'Tests', value: 12 }] } }))
+            .to.deep.equal({ kind: 'KeyValue', items: [{ label: 'Green', value: 'true' }, { label: 'Tests', value: '12' }] });
+    });
+
+    it('shows the other components when only a name or a look is off', () => {
+        expect(parseAsChild({ type: 'Heading', props: { text: 'x', level: 7 } })).to.deep.equal({ kind: 'Heading', level: 3, text: 'x' });
+        expect(parseAsChild({ type: 'Badge', props: { label: 'x', variant: 'error' } })).to.deep.equal({ kind: 'Badge', text: 'x', tone: 'danger' });
+        expect(parseAsChild({ type: 'Badge', props: { text: 'x', tone: 'neon' } })).to.deep.equal({ kind: 'Badge', text: 'x', tone: 'default' });
+        expect(parseAsChild({ type: 'Text', children: ['a', 'b'] })).to.deep.equal({ kind: 'Text', text: 'ab', tone: 'default' });
+        expect(parseAsChild({ type: 'Alert', props: { title: 'T', message: 'm' } })).to.deep.equal({ kind: 'Alert', tone: 'default', title: 'T', text: 'm' });
+        expect(parseAsChild({ type: 'List', props: { items: [1, { text: 'two' }] } })).to.deep.equal({ kind: 'List', items: ['1', 'two'], ordered: false });
+        expect(parseAsChild({ type: 'Progress', props: { value: '80%' } })).to.deep.equal({ kind: 'Progress', value: 80, label: undefined });
+        expect(parseAsChild({ type: 'Table', props: { columns: [{ key: 'n', label: 'Name' }, { key: 'ok', label: 'OK' }], rows: [{ n: 'a', ok: true }, { n: 'b' }] } }))
+            .to.deep.equal({ kind: 'Table', columns: ['Name', 'OK'], rows: [['a', 'true'], ['b', '']] });
     });
 
     it('treats a string child as a text paragraph', () => {

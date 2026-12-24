@@ -2742,8 +2742,12 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
         this.notifyWorkspaceHubBottomBarRefresh();
     }
 
-    renderChatWorkInTranscript(host: HTMLElement, conv: QaapAgentConversationDTO): void {
-        this.ensureOverlayUi().chatWork.render(host, conv);
+    renderChatWorkInTranscript(_host: HTMLElement, conv: QaapAgentConversationDTO): void {
+        this.ensureOverlayUi().chatWork.render(conv);
+    }
+
+    chatComposerHosts(): (HTMLElement | undefined)[] {
+        return [this.stickyComposerHost, this.transcriptOverlayHost.transcriptComposerHost];
     }
 
     renderInlineApproval(host: HTMLElement, conv: QaapAgentConversationDTO): void {

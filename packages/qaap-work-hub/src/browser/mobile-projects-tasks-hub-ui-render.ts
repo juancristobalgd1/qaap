@@ -513,9 +513,9 @@ export function updateGoalLoopChromeExtracted(ctx: MobileProjectsTasksHubUiConte
         const openConversation = ctx.host.transcriptLastConv;
         if (activeChatHost && openConversation) {
             refreshTranscriptDelegationChips(activeChatHost, id => ctx.host.conversations?.threadStore.getSummary(id));
-            // Threads and subagents go on while the chat itself is quiet.
-            ctx.host.ensureOverlayUi().chatWork?.render(activeChatHost, openConversation);
         }
+        // Threads and subagents go on while the chat itself is quiet. A new chat has none, whatever chat was open before.
+        ctx.host.ensureOverlayUi().chatWork?.render(openConversation?.id === conversationId ? openConversation : undefined);
 }
 
 export function resolveActiveConversationTodoStepProgressExtracted(ctx: MobileProjectsTasksHubUiContext): ReturnType<typeof resolveTodoStepProgress> {

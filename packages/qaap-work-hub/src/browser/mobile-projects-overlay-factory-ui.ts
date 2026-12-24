@@ -36,6 +36,8 @@ export interface MobileProjectsOverlayFactoryHost {
     transcriptComposerProject: MobileProjectEntry | undefined;
     transcriptLastConv: import('@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client').QaapAgentConversationDTO | undefined;
     transcriptChatHost: HTMLElement | undefined;
+    /** The elements that hold a composer: the hub's and the open chat's. */
+    chatComposerHosts(): readonly (HTMLElement | undefined)[];
     messageService: MessageService | undefined;
 
     applyActiveTasksRefresh(): Promise<void>;
@@ -97,6 +99,8 @@ export class MobileProjectsOverlayFactoryUi {
             },
         });
         const chatWork = new QaapChatWorkList({
+            composers: () => this.host.chatComposerHosts(),
+            openChat: () => this.host.transcriptLastConv,
             summaries: () => this.host.conversations?.listAllSummaries() ?? [],
             approvals: () => this.host.cachedAgentApprovals ?? [],
             taskState: summary => this.host.conversationIndexUi.summaryToTaskView(summary).state,
