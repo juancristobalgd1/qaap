@@ -1,0 +1,56 @@
+// *****************************************************************************
+// Copyright (C) 2026 Theia contributors and Qaap product fork.
+// SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+// *****************************************************************************
+
+import { nls } from '@theia/core/lib/common/nls';
+import { parseQaapAgentThreadReport, type QaapAgentThreadState } from '@theia/qaap-shared-core/lib/common/qaap-agent-threads-protocol';
+import { QAAP_NAVIGATE_TO_CONVERSATION_EVENT } from '@theia/qaap-shared-core/lib/browser/qaap-turn-settle-notifier';
+
+const STATE_ICON: Readonly<Record<QaapAgentThreadState, string>> = {
+    'finished': 'codicon-pass', 'needs-you': 'codicon-question', 'failed': 'codicon-error', 'stopped': 'codicon-circle-slash',
+    'working': 'codicon-sync', 'idle': 'codicon-circle-large-outline',
+};
+
+function stateLabel(state: QaapAgentThreadState): string {
+    switch (state) {
+        case 'finished': return nls.localize('qaap/threads/finished', 'Finished');
+        case 'needs-you': return nls.localize('qaap/threads/needsYou', 'Needs you');
+        case 'failed': return nls.localize('qaap/threads/failed', 'Failed');
+        case 'stopped': return nls.localize('qaap/threads/stopped', 'Stopped');
+        case 'working': return nls.localize('qaap/threads/working', 'Working');
+        default: return nls.localize('qaap/threads/idle', 'Idle');
+    }
+}
+
+/**
+ * The message that tells a chat its threads ended is written by Qaaq for the agent, not by the user: it is drawn as one line
+ * per thread that opens it, not as a bubble of the user. `undefined` for any other message.
+ */
+export function createTranscriptThreadReport(content: string): HTMLElement | undefined {
+    const threads = parseQaapAgentThreadReport(content);
+    if (!threads) {
+        return undefined;
+    }
+    const list = document.createElement('div');
+    list.className = 'qaap-transcript-thread-report';
+    for (const thread of threads) {
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = `qaap-transcript-thread-report-row theia-mod-${thread.state}`;
+        row.title = nls.localize('qaap/threads/open', 'Open the thread');
+        const icon = document.createElement('span');
+        icon.className = `codicon ${STATE_ICON[thread.state]}`;
+        icon.setAttribute('aria-hidden', 'true');
+        const title = document.createElement('span');
+        title.className = 'qaap-transcript-thread-report-title';
+        title.textContent = thread.title;
+        const detail = document.createElement('span');
+        detail.className = 'qaap-transcript-thread-report-detail';
+        detail.textContent = `${thread.project} · ${stateLabel(thread.state)}`;
+        row.append(icon, title, detail);
+        row.addEventListener('click', () => window.dispatchEvent(new CustomEvent(QAAP_NAVIGATE_TO_CONVERSATION_EVENT, { detail: { conversationId: thread.threadId } })));
+        list.append(row);
+    }
+    return list;
+}

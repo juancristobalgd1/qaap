@@ -5,6 +5,7 @@
 
 import { isQaapDelegationToolAutoAllowed } from '../common/qaap-agent-delegation-protocol';
 import { isQaapAgentAutomationsToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-automations-protocol';
+import { isQaapAgentThreadsToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-threads-protocol';
 import { isQaapAgentPreviewToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
 import { isQaapAgentOfficeToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-office-protocol';
 import {
@@ -385,6 +386,10 @@ export class QaapToolGateService {
         }
         // Scheduled-task tools of the task's own server (only granted to attended writable human chat turns).
         if (!forceAsk && !env.strictReadOnly && !env.readOnlyWorkspace && isQaapAgentAutomationsToolCall(policyToolName, env.delegationServer)) {
+            return { kind: 'allow', source: 'policy', ...(updatedInput ? { updatedInput } : {}) };
+        }
+        // The threads tools (same turns as above): their endpoint makes the one decision and asks the user when another project is involved.
+        if (!forceAsk && !env.strictReadOnly && !env.readOnlyWorkspace && isQaapAgentThreadsToolCall(policyToolName, env.delegationServer)) {
             return { kind: 'allow', source: 'policy', ...(updatedInput ? { updatedInput } : {}) };
         }
         // The user's MCP tools of the task's own server: the gateway endpoint that runs the call makes the one decision

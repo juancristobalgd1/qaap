@@ -328,6 +328,13 @@ export interface QaapAgentTurnVerdict {
     readonly settledAt: number;
 }
 
+/** The chat that opened a thread, or wrote in it last (`qaap-agent-threads-service.ts`). */
+export interface QaapConversationOpener {
+    readonly conversationId: string;
+    /** The work it asked for has not been reported back yet. */
+    readonly awaitingReport?: boolean;
+}
+
 /**
  * Set on a child created by `qaaq_delegate` (see `qaap-agent-delegation-protocol.ts`). Absent on every
  * other conversation, so existing records stay valid.
@@ -488,6 +495,8 @@ export interface QaapAgentConversation {
     readonly taskPlanSubtaskId?: string;
     /** Set when the task was started from outside the app (a GitHub issue): doc/qaap-external-task-inputs.md. */
     readonly externalTask?: QaapExternalTaskOrigin;
+    /** Set on a thread another chat opened or wrote in (`qaaq_thread_start` / `qaaq_thread_send`): that chat, and whether it still has to hear how this ended. */
+    readonly openedBy?: QaapConversationOpener;
     /** Set on a child started by `qaaq_delegate`: its parent turn, isolation and base commit. */
     readonly delegation?: QaapConversationDelegation;
     /** Set on a parent once it delegated: follow-up accounting (see `qaap-agent-delegation-service.ts`). */
@@ -651,6 +660,8 @@ export interface QaapAgentConversationSummary {
     readonly taskPlanSubtaskId?: string;
     /** Set when the task was started from outside the app (a GitHub issue): doc/qaap-external-task-inputs.md. */
     readonly externalTask?: QaapExternalTaskOrigin;
+    /** Set on a thread another chat opened or wrote in (`qaaq_thread_start` / `qaaq_thread_send`): that chat, and whether it still has to hear how this ended. */
+    readonly openedBy?: QaapConversationOpener;
     /** Set when the thread ran `git` or is tied to a PR — used by the Work Hub inbox filter. */
     readonly hasGitOperation?: boolean;
     readonly contextUsage?: QaapAgentContextUsage;
@@ -770,6 +781,8 @@ export interface QaapCreateAgentConversationRequest {
     readonly taskPullRequestEnabled?: boolean;
     /** Server-side only (the HTTP endpoint drops it): the external origin of the task. */
     readonly externalTask?: QaapExternalTaskOrigin;
+    /** Set on a thread another chat opened or wrote in (`qaaq_thread_start` / `qaaq_thread_send`): that chat, and whether it still has to hear how this ended. */
+    readonly openedBy?: QaapConversationOpener;
     /** Server-side only (the HTTP endpoint drops it): set by the delegation service on its children. */
     readonly delegation?: QaapConversationDelegation;
 }
@@ -1078,6 +1091,8 @@ function buildConversationSummaryStamp(conv: QaapAgentConversation): string {
         conv.remoteControl?.lastMessageAt ?? '',
         conv.remoteControl?.lastPushedAt ?? '',
         conv.externalTask?.deliveryId ?? '',
+        conv.openedBy?.conversationId ?? '',
+        conv.openedBy?.awaitingReport ? 1 : 0,
         conv.taskPlan?.updatedAt ?? '',
         conv.contextUsage?.inputTokens ?? '',
         conv.contextUsage?.outputTokens ?? '',
@@ -1163,6 +1178,7 @@ export function toConversationSummary(conv: QaapAgentConversation): QaapAgentCon
         ...(conv.sideChatParentId ? { sideChatParentId: conv.sideChatParentId } : {}),
         ...(conv.taskPlanSubtaskId ? { taskPlanSubtaskId: conv.taskPlanSubtaskId } : {}),
         ...(conv.externalTask ? { externalTask: conv.externalTask } : {}),
+        ...(conv.openedBy ? { openedBy: conv.openedBy } : {}),
         ...(conv.handoff ? { handoff: { state: conv.handoff.state, epoch: conv.handoff.epoch, ...(conv.handoff.lastSyncAt ? { lastSyncAt: conv.handoff.lastSyncAt } : {}),
             ...(conv.handoff.auto ? { auto: conv.handoff.auto } : {}), ...(conv.handoff.mirrorAt ? { mirrorAt: conv.handoff.mirrorAt } : {}),
             ...(conv.handoff.pendingDevice ? { pendingDevice: conv.handoff.pendingDevice } : {}),

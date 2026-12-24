@@ -2799,6 +2799,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         const wantsOffice = this.wantsAgentOfficeTools(task);
         const wantsTerminal = this.wantsAgentTerminalTools(task);
         const wantsAutomations = this.wantsAgentAutomationsTools(task);
+        const wantsThreads = this.wantsAgentThreadsTools(task);
         const wantsSecret = this.wantsAgentSecretTools(task);
         const wantsDevice = this.wantsAgentDeviceTools(task);
         const wantsUser = this.wantsUserMcpTools(task);
@@ -2819,6 +2820,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
             ...(wantsOffice ? ['office' as const] : []),
             ...(wantsTerminal ? ['terminal' as const] : []),
             ...(wantsAutomations ? ['automations' as const] : []),
+            ...(wantsThreads ? ['threads' as const] : []),
             ...(wantsSecret ? ['secret' as const] : []),
             ...(wantsDevice ? ['device' as const] : []),
             ...(wantsUser ? ['user' as const] : []),
@@ -2869,7 +2871,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         }
         // `toolsets` is omitted for a delegation-only turn so its shim config stays exactly as before (unless the catalog
         // needs it: an on-demand turn whose only toolset is cold).
-        const wiringToolsets = hotToolsets || toolsets.includes('preview') || toolsets.includes('preview-dive') || toolsets.includes('preview-server') || toolsets.includes('office') || toolsets.includes('terminal') || toolsets.includes('user') || toolsets.includes('automations') || toolsets.includes('secret') || toolsets.includes('device') ? { toolsets } : {};
+        const wiringToolsets = hotToolsets || toolsets.includes('preview') || toolsets.includes('preview-dive') || toolsets.includes('preview-server') || toolsets.includes('office') || toolsets.includes('terminal') || toolsets.includes('user') || toolsets.includes('automations') || toolsets.includes('threads') || toolsets.includes('secret') || toolsets.includes('device') ? { toolsets } : {};
         const userMcpGuidance = wantsUser ? this.userMcpAgent?.guidance(task.id) : undefined;
         const externalBrowserMcp = wantsPreview ? this.browserDrivers?.resolveExternalMcpServer(task.ownerLogin) : undefined;
         return {
@@ -3366,7 +3368,20 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
      * GitHub issue triggers, delegated children, or read-only turns) on harnesses with an MCP transport.
      */
     protected wantsAgentAutomationsTools(task: QaapAgentDelegationTaskFields): boolean {
-        if (!this.routineStore || !this.toolGateTokens || !this.helperApiUrl
+        return !!this.routineStore && this.isAttendedToolTurn(task);
+    }
+
+    /**
+     * Whether this turn may open and use threads (`qaaq_thread_*`): the same turns as the scheduled tasks, while agents may
+     * work with other agents at all (server flag and the owner's switch in Settings).
+     */
+    protected wantsAgentThreadsTools(task: QaapAgentDelegationTaskFields): boolean {
+        return isQaapAgentDelegationEnabled(process.env) && this.ownerAllowsAgentHelpers(task.ownerLogin) && this.isAttendedToolTurn(task);
+    }
+
+    /** A writable turn a person started in a chat, on a harness that can be given MCP tools. */
+    protected isAttendedToolTurn(task: QaapAgentDelegationTaskFields): boolean {
+        if (!this.toolGateTokens || !this.helperApiUrl
             || task.startedByPerson !== true || task.delegationRole === 'child' || task.readOnlyWorkspace) {
             return false;
         }

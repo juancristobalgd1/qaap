@@ -1882,6 +1882,13 @@ export class QaapAgentDelegationService {
         return (owner?.trim().toLowerCase() || undefined) === (other?.trim().toLowerCase() || undefined);
     }
 
+    /** The harness and model for a thread `parent` opens: the same rules as for a child, so it never gets around the chat's approvals. */
+    chooseAgent(parent: QaapAgentConversation, agent: string | undefined, model: string | undefined): { readonly agentId: string; readonly agentModel?: QaapCreateAgentTaskQaiqModel } {
+        const agentId = this.resolveAgent(parent, agent);
+        const agentModel = this.resolveModel(parent, model, agentId);
+        return { agentId, ...(agentModel ? { agentModel } : {}) };
+    }
+
     /**
      * The child's harness. Never `shell` (its message runs as a raw command, outside the tool gate). Under
      * request-approval, never a harness that cannot ask (it would run every tool unchecked), so delegating
