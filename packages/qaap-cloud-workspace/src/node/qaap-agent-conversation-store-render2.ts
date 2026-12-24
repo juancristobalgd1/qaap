@@ -1,5 +1,5 @@
 // Extracted from qaap-agent-conversation-store.ts
-import { hasOpenedThreads } from './qaap-agent-conversation-store-tool-pills2';
+import { hasOpenedThreads, isToldInAnotherConversation } from './qaap-agent-conversation-store-tool-pills2';
 import { isQaapPlanCommand, withoutQaapPlanCommand } from '@theia/qaap-shared-core/lib/common/qaap-plan-command';
 import { assertQaapConversationWritableHere } from './qaap-handoff-conversation-guard';
 import { isTaskPullRequestFlowActive } from './qaap-task-pull-request-flow';
@@ -160,9 +160,10 @@ export function initExtracted(ctx: QaapAgentConversationStoreContext): void {
         const conversationId = ctx.taskToConversation.get(taskId)?.conversationId;
         return isTaskPullRequestFlowActive(conversationId ? ctx.conversations.get(conversationId) : undefined);
     };
-    // A goal loop sends one push when it ends; per-turn completion pushes stay quiet meanwhile.
+    // A goal loop sends one push when it ends; per-turn completion pushes stay quiet meanwhile. So do threads and subagents
+    // whose end the user hears of in their chat.
     ctx.taskRunner.suppressCompletionPushForConversation = (conversationId: string) =>
-        isGoalLoopActive(ctx.conversations.get(conversationId));
+        isGoalLoopActive(ctx.conversations.get(conversationId)) || isToldInAnotherConversation(ctx.conversations, conversationId);
     ctx.startTurnWatchdog();
 }
 

@@ -157,6 +157,25 @@ export function postAutoContinueMessageExtracted(ctx: QaapAgentConversationStore
         );
 }
 
+/**
+ * Whether the user hears of this turn's end from another conversation, so that it needs no notification of its own: the parts of
+ * a plan and subagents end in the task that started them, and a thread in the chat that waits for it. A chat that asked the user
+ * something, failed or was stopped keeps the news to itself (`QaapAgentThreadsService.report`), and then the thread speaks.
+ */
+export function isToldInAnotherConversation(conversations: Pick<Map<string, QaapAgentConversation>, 'get'>, conversationId: string): boolean {
+        const conv = conversations.get(conversationId);
+        const parent = conv?.parentConversationId ? conversations.get(conv.parentConversationId) : undefined;
+        if (parent) {
+            return !parent.archived;
+        }
+        const chat = conv?.openedBy?.awaitingReport ? conversations.get(conv.openedBy.conversationId) : undefined;
+        if (!chat || chat.archived) {
+            return false;
+        }
+        const verdict = [...chat.messages].reverse().find(message => message.role === 'user')?.turnVerdict?.taskState;
+        return chat.status === 'streaming' || (verdict !== 'blocked' && verdict !== 'failed' && verdict !== 'cancelled');
+}
+
 /** Whether this chat has opened threads, or is the last one that wrote in some. */
 export function hasOpenedThreads(conversations: Map<string, QaapAgentConversation>, conversationId: string): boolean {
         const all: Iterable<Pick<QaapAgentConversation, 'openedBy' | 'openedFromId'>> = conversations instanceof QaapTrackedConversationMap

@@ -15,6 +15,23 @@ import { QaapCompletionSound } from '@theia/qaap-shared-core/lib/browser/qaap-co
 import { QaapTurnSettleNotifier, QAAP_NAVIGATE_TO_CONVERSATION_EVENT } from '@theia/qaap-shared-core/lib/browser/qaap-turn-settle-notifier';
 
 /**
+ * Whether the user hears of this turn's end from another conversation: the task of a subagent or of a part of a plan, or the chat
+ * that was told of a thread. Asked some seconds after the end, when that chat is already answering or has answered; one that was
+ * not told (it waits for the user, or it is archived) has not moved since, and the thread notifies.
+ */
+export function isToldInAnotherConversation(
+    summary: QaapAgentConversationSummaryDTO, all: readonly QaapAgentConversationSummaryDTO[],
+): boolean {
+    const parent = summary.parentConversationId ? all.find(candidate => candidate.id === summary.parentConversationId) : undefined;
+    if (parent) {
+        return !parent.archived;
+    }
+    const chat = summary.openedBy ? all.find(candidate => candidate.id === summary.openedBy!.conversationId) : undefined;
+    return !!chat && !chat.archived && (chat.status === 'streaming'
+        || (chat.lastAgentActivityAt ?? 0) >= (summary.lastAgentActivityAt ?? summary.updatedAt));
+}
+
+/**
  * Watches conversation summaries — the same live feed the Work Hub cards subscribe to — for a
  * streaming turn settling, and fires a Web Notification when it does. Deliberately hooked at the
  * summary layer (rather than the transcript widget) so it works even when no transcript view is
@@ -94,6 +111,9 @@ export class QaapTurnSettleNotifyContribution implements FrontendApplicationCont
             return;
         }
         this.recordModelTurnLatency(latest);
+        if (isToldInAnotherConversation(latest, this.conversations.listAllSummaries())) {
+            return;
+        }
         // The `run_cancelled` marker is only carried on the full conversation's trace events,
         // not on the summary (see isFailedRunSummary's doc comment), so a clean user-cancelled
         // turn cannot be distinguished from a normal completion at this layer — it is reported
