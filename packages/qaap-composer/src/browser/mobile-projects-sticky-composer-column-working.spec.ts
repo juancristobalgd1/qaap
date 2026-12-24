@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { attachComposerPlugin, type StickyComposerContextEntry } from '@theia/qaap-shared-core/lib/common/qaap-composer-context-entry';
 import { expect } from 'chai';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -27,7 +28,7 @@ describe('sticky composer working effect', () => {
         disableJSDOM();
     });
 
-    function buildColumn(working: boolean, beamIdle = false): HTMLElement {
+    function buildColumn(working: boolean, beamIdle = false, context: StickyComposerContextEntry[] = []): HTMLElement {
         const host = {
             stickyComposerAgentsUi: {
                 isAgentDisconnected: () => false,
@@ -38,7 +39,7 @@ describe('sticky composer working effect', () => {
         } as unknown as MobileProjectsStickyComposerColumnHost;
         const options = {
             project: { id: 'p', uri: 'file:///p' },
-            getContext: () => [],
+            getContext: () => context,
             clearContext: () => undefined,
             removeContextItem: () => undefined,
             formatContextChip: () => ({ label: '', title: '' }),
@@ -66,6 +67,19 @@ describe('sticky composer working effect', () => {
         const panel = buildColumn(true, true).querySelector('.theia-mobile-projects-sticky-composer-input-panel');
         expect(panel?.classList.contains('theia-mod-agent-working')).to.equal(false);
         expect(panel?.classList.contains('theia-mod-agent-working-idle')).to.equal(true);
+    });
+
+    it('gives Stop back as soon as the last plugin is deleted from the text', () => {
+        const context: StickyComposerContextEntry[] = [];
+        attachComposerPlugin(context, { id: 'demo@mkt', name: 'Demo' });
+        const column = buildColumn(true, false, context);
+        const send = column.querySelector<HTMLButtonElement>('.theia-mobile-projects-sticky-composer-send')!;
+        expect(send.classList.contains('theia-mod-stop')).to.equal(false);
+        const input = column.querySelector('textarea')!;
+        input.value = '';
+        input.dispatchEvent(new window.InputEvent('input', { inputType: 'deleteContentBackward', bubbles: true }));
+        expect(context).to.have.length(0);
+        expect(send.classList.contains('theia-mod-stop')).to.equal(true);
     });
 
     it('carries no working class when no turn runs', () => {

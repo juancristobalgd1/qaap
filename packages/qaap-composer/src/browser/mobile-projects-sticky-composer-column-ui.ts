@@ -498,6 +498,8 @@ export class MobileProjectsStickyComposerColumnUi {
             }
             promptSuggestion?.sync();
         };
+        // First: the controls depend on what still goes with the message.
+        modelLabelListeners.add(input, attachComposerInlineContext({ input, getContext: options.getContext, setDraft: options.setDraft }));
         input.addEventListener('input', () => {
             options.setDraft(input.value);
             options.afterInputChange?.();
@@ -531,7 +533,6 @@ export class MobileProjectsStickyComposerColumnUi {
         const inputEditor = document.createElement('div');
         inputEditor.className = 'theia-mobile-projects-sticky-composer-input-editor';
         inputEditor.append(input);
-        modelLabelListeners.add(input, attachComposerInlineContext({ input, getContext: options.getContext, setDraft: options.setDraft }));
         const syntaxHighlight = options.getSkillNames || options.getSlashMenuSections || options.getMentionOptions || options.getVariableOptions
             ? attachStickyComposerSyntaxHighlight({
                 inputEditor,
