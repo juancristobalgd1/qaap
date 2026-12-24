@@ -36,7 +36,6 @@ describe('qaap-sticky-composer-context-ui', () => {
                 items,
                 formatChip: item => resolveStickyComposerContextEntry(item),
                 onRemoveItem: index => { items.splice(index, 1); },
-                onClearAll: () => undefined,
             });
             expect(composerPluginIds(items)).to.deep.equal(['demo@mkt']);
             expect(composerContextRequests(items)).to.deep.equal([]);
@@ -269,61 +268,30 @@ describe('qaap-sticky-composer-context-ui', () => {
 
         before(() => {
             disableJSDOM = enableJSDOM();
-            const style = document.createElement('style');
-            style.textContent = `
-                .theia-mobile-projects-sticky-composer-context-body {
-                    display: flex;
-                }
-                .theia-mobile-projects-sticky-composer-context-body[hidden] {
-                    display: none !important;
-                }
-            `;
-            document.head.append(style);
         });
 
         after(() => {
             disableJSDOM();
         });
 
-        it('collapses attachment previews when the header toggle is clicked', () => {
+        it('shows what is attached, each with its remove button, and no heading over it', () => {
             const request = ImageContextVariable.createRequest({
                 name: 'screenshot.png',
                 mimeType: 'image/png',
                 data: btoa('img'),
             });
             const entry: StickyComposerContextEntry = { id: 'img-1', request };
-            let expanded = true;
+            let removed = -1;
 
             const strip = renderStickyComposerContextStrip({
                 items: [entry],
                 formatChip: resolveStickyComposerContextEntry,
-                onRemoveItem: () => undefined,
-                onClearAll: () => undefined,
-                filesExpanded: expanded,
-                onFilesExpandedChange: value => { expanded = value; },
+                onRemoveItem: index => { removed = index; },
             });
-            document.body.append(strip);
-
-            const toggle = strip.querySelector<HTMLButtonElement>(
-                '.theia-mobile-projects-sticky-composer-context-files-toggle',
-            );
-            const body = strip.querySelector<HTMLElement>(
-                '.theia-mobile-projects-sticky-composer-context-body',
-            );
-            expect(toggle).to.exist;
-            expect(body).to.exist;
-            expect(toggle!.getAttribute('aria-expanded')).to.equal('true');
-            expect(body!.hidden).to.equal(false);
-            expect(window.getComputedStyle(body!).display).to.equal('flex');
-
-            toggle!.click();
-
-            expect(expanded).to.equal(false);
-            expect(toggle!.getAttribute('aria-expanded')).to.equal('false');
-            expect(toggle!.classList.contains('theia-mod-collapsed')).to.equal(true);
-            expect(strip.classList.contains('theia-mod-attachments-collapsed')).to.equal(true);
-            expect(body!.hidden).to.equal(true);
-            expect(window.getComputedStyle(body!).display).to.equal('none');
+            expect(strip.textContent).to.not.match(/attached|Context|Clear all/i);
+            expect(strip.children).to.have.length(1);
+            strip.querySelector<HTMLButtonElement>('.theia-mobile-projects-sticky-composer-context-remove')!.click();
+            expect(removed).to.equal(0);
         });
     });
 });

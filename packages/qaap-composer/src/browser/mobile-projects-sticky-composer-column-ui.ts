@@ -108,8 +108,6 @@ export class MobileProjectsStickyComposerColumnUi {
         clearContext: () => void;
         removeContextItem: (index: number) => void;
         formatContextChip: (item: StickyComposerContextEntry) => StickyComposerContextChipView;
-        filesExpanded?: boolean;
-        onFilesExpandedChange?: (expanded: boolean) => void;
         changesPill?: HTMLElement;
         getDraft: () => string;
         setDraft: (value: string) => void;
@@ -754,12 +752,6 @@ export class MobileProjectsStickyComposerColumnUi {
                     removeFileMentions(options.getContext().slice(index, index + 1));
                     options.removeContextItem(index);
                 },
-                onClearAll: () => {
-                    removeFileMentions(options.getContext());
-                    options.clearContext();
-                },
-                filesExpanded: options.filesExpanded,
-                onFilesExpandedChange: options.onFilesExpandedChange,
                 resolveAttachmentPreview: this.host.resolveAttachmentPreview,
             }));
         }

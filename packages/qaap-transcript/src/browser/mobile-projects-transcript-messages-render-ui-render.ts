@@ -36,7 +36,7 @@ import {
     shouldDeferTranscriptRowHeavyContent,
 } from './qaap-transcript-row-defer';
 import { normalizeAgentConversationFailures, type QaapAgentConversationDTO, type QaapAgentMessageDTO, type QaapAgentMessageSegmentDTO} from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
-import { createMobileTurnClosingReportElement, parseMobileTurnClosingReport } from './mobile-turn-closing-report';
+import { createMobileTurnClosingReportElement } from './mobile-turn-closing-report';
 import {
     resolveTranscriptComposerHarnessSelection,
     resolveTranscriptHarnessSwitchAt,
@@ -259,8 +259,9 @@ export function createTranscriptMessageRowAtIndexExtracted(ctx: MobileProjectsTr
         );
         // A text-only turn still surfaces blocked/warning closing reports; clean "done" turns stay quiet.
         const closingReport = msg.role === 'agent' && !streamingTail ? findQaapClosingReport(msg) : undefined;
-        if (closingReport && parseMobileTurnClosingReport(closingReport).tone !== 'done') {
-            row.append(createMobileTurnClosingReportElement(closingReport));
+        const closingRow = closingReport && createMobileTurnClosingReportElement(closingReport);
+        if (closingRow) {
+            row.append(closingRow);
         }
     }
     if (msg.role === 'agent' && !isTranscriptHandoffNoticeOnlyMessage(msg)) {

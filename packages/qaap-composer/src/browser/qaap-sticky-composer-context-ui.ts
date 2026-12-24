@@ -387,25 +387,6 @@ interface ContextStripEntry {
     view: StickyComposerContextChipView;
 }
 
-function buildAttachmentHeadLabel(imageCount: number, fileCount: number): string {
-    const parts: string[] = [];
-    if (imageCount > 0) {
-        parts.push(nls.localize(
-            'qaap/mobileProjects/stickyComposerImagesCount',
-            '{0} image(s)',
-            String(imageCount),
-        ));
-    }
-    if (fileCount > 0) {
-        parts.push(nls.localize(
-            'qaap/mobileProjects/stickyComposerFilesCountShort',
-            '{0} file(s)',
-            String(fileCount),
-        ));
-    }
-    return parts.join(' · ');
-}
-
 function createContextRemoveButton(onRemove: () => void): HTMLButtonElement {
     const remove = document.createElement('button');
     remove.type = 'button';
@@ -676,9 +657,6 @@ export function renderStickyComposerContextStrip(options: {
     items: readonly StickyComposerContextEntry[];
     formatChip: (item: StickyComposerContextEntry) => StickyComposerContextChipView;
     onRemoveItem: (index: number) => void;
-    onClearAll: () => void;
-    filesExpanded?: boolean;
-    onFilesExpandedChange?: (expanded: boolean) => void;
     resolveAttachmentPreview?: (item: AIVariableResolutionRequest) => Promise<string | undefined>;
 }): HTMLElement {
     const strip = document.createElement('div');
@@ -693,92 +671,10 @@ export function renderStickyComposerContextStrip(options: {
     const fileEntries = entries.filter(entry => entry.view.attachmentKind === 'file');
     const otherEntries = entries.filter(entry => entry.view.attachmentKind === 'context');
     const attachmentCount = imageEntries.length + fileEntries.length;
-    const attachmentsOnly = attachmentCount > 0 && otherEntries.length === 0;
-
-    let attachmentsExpanded = options.filesExpanded ?? true;
-    let attachmentBodyHost: HTMLElement | undefined;
-    let attachmentsToggle: HTMLButtonElement | undefined;
-
-    const syncAttachmentsExpanded = (): void => {
-        attachmentsToggle?.setAttribute('aria-expanded', attachmentsExpanded ? 'true' : 'false');
-        attachmentsToggle?.classList.toggle('theia-mod-collapsed', !attachmentsExpanded);
-        strip.classList.toggle('theia-mod-attachments-collapsed', attachmentsOnly && !attachmentsExpanded);
-        options.onFilesExpandedChange?.(attachmentsExpanded);
-        if (attachmentBodyHost) {
-            attachmentBodyHost.hidden = !attachmentsExpanded;
-        }
-    };
-
-    const head = document.createElement('div');
-    head.className = 'theia-mobile-projects-sticky-composer-context-head';
-
-    const headMain = document.createElement('div');
-    headMain.className = 'theia-mobile-projects-sticky-composer-context-head-main';
-
-    if (attachmentsOnly && attachmentCount > 0) {
-        const toggle = document.createElement('button');
-        toggle.type = 'button';
-        toggle.className = 'theia-mobile-projects-sticky-composer-context-files-toggle';
-        attachmentsToggle = toggle;
-
-        const chevron = document.createElement('span');
-        chevron.className = 'codicon codicon-chevron-down';
-        chevron.setAttribute('aria-hidden', 'true');
-
-        const text = document.createElement('span');
-        text.className = 'theia-mobile-projects-sticky-composer-context-head-label';
-        text.textContent = attachmentCount === 1 && imageEntries.length === 1 && fileEntries.length === 0
-            ? nls.localize('qaap/mobileProjects/stickyComposerAttachmentSingleImage', '1 image attached')
-            : attachmentCount === 1 && fileEntries.length === 1 && imageEntries.length === 0
-                ? nls.localize('qaap/mobileProjects/stickyComposerAttachmentSingleFile', '1 file attached')
-                : nls.localize(
-                    'qaap/mobileProjects/stickyComposerAttachmentsHeading',
-                    'Attachments · {0}',
-                    buildAttachmentHeadLabel(imageEntries.length, fileEntries.length),
-                );
-
-        toggle.append(chevron, text);
-        bindStickyComposerControlClick(toggle, ev => {
-            ev.preventDefault();
-            ev.stopPropagation();
-            attachmentsExpanded = !attachmentsExpanded;
-            syncAttachmentsExpanded();
-        });
-        headMain.append(toggle);
-    } else {
-        const label = document.createElement('span');
-        label.className = 'theia-mobile-projects-sticky-composer-context-head-label';
-        label.textContent = attachmentCount > 0
-            ? nls.localize('qaap/mobileProjects/stickyComposerContextWithAttachments', 'Context & attachments')
-            : nls.localize('qaap/mobileProjects/stickyComposerContextHeading', 'Context');
-
-        const count = document.createElement('span');
-        count.className = 'theia-mobile-projects-sticky-composer-context-count';
-        count.textContent = String(options.items.length);
-        count.setAttribute('aria-label', nls.localize(
-            'qaap/mobileProjects/stickyComposerContextCount',
-            '{0} context item(s)',
-            String(options.items.length),
-        ));
-        headMain.append(label, count);
-    }
-
-    const clearAll = document.createElement('button');
-    clearAll.type = 'button';
-    clearAll.className = 'theia-mobile-projects-sticky-composer-context-clear-all';
-    clearAll.textContent = nls.localize('qaap/mobileProjects/stickyComposerContextClear', 'Clear all');
-    bindStickyComposerControlClick(clearAll, ev => {
-        ev.stopPropagation();
-        options.onClearAll();
-    });
-
-    head.append(headMain, clearAll);
-    strip.append(head);
 
     if (imageEntries.length > 0 || fileEntries.length > 0 || otherEntries.length > 0) {
         const body = document.createElement('div');
         body.className = 'theia-mobile-projects-sticky-composer-context-body';
-        attachmentBodyHost = body;
 
         if (imageEntries.length > 0 || fileEntries.length > 0) {
             body.append(renderAttachmentCarousel(
@@ -793,9 +689,6 @@ export function renderStickyComposerContextStrip(options: {
         }
 
         strip.append(body);
-        if (attachmentsOnly) {
-            syncAttachmentsExpanded();
-        }
     }
 
     if (attachmentCount > 0) {

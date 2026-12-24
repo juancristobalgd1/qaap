@@ -475,7 +475,6 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     protected stickyComposerDraft = '';
     /** @internal Used by the extracted mobile-projects-panel-* modules. */
     public stickyComposerContext: StickyComposerContextEntry[] = [];
-    protected stickyComposerFilesExpanded = true;
     /** @internal Used by the extracted mobile-projects-panel-* modules. */
     public stickyComposerPinnedAgentId: string | undefined;
     /** @internal Used by the extracted mobile-projects-panel-* modules. */

@@ -153,7 +153,7 @@ describe('qaap-work-hub-aux-panel', () => {
         expect(document.body.classList.contains('qaap-mod-work-hub-aux-panel-open')).to.equal(true);
         expect(tabKinds(panel)).to.deep.equal(['launcher']);
         const names = Array.from(panel.element.querySelectorAll('.qaap-work-hub-aux-panel-launcher-name')).map(name => name.textContent);
-        expect(names).to.deep.equal(['Browser', 'Changes', 'Files', 'Terminal', 'Pull request', 'Side chat']);
+        expect(names).to.deep.equal(['Browser', 'Changes', 'Files', 'Terminal', 'Side chat']);
 
         panel.toggle();
         expect(panel.isOpen).to.equal(false);
@@ -300,7 +300,7 @@ describe('qaap-work-hub-aux-panel', () => {
         expect(off.panel.element.querySelector('.qaap-work-hub-aux-panel-launcher-plugins-link')).to.be.null;
         expect(off.panel.element.querySelector('.qaap-work-hub-aux-panel-launcher-track')).to.be.null;
         expect(off.panel.element.querySelector('.qaap-work-hub-aux-panel-plugins')).to.be.null;
-        expect(off.panel.element.querySelectorAll('button.qaap-work-hub-aux-panel-launcher-item')).to.have.length(6);
+        expect(off.panel.element.querySelectorAll('button.qaap-work-hub-aux-panel-launcher-item')).to.have.length(5);
     });
 
     it('renders each plugin as one button with no Open pill, labelled "Open <name>"', async () => {
@@ -665,9 +665,9 @@ describe('qaap-work-hub-aux-panel', () => {
         });
         const { panel, shown } = createHarness({ pullRequest: reviewedTarget, pullRequestView: view });
         panel.show();
-        const item = launcherOpen(panel, 'pull-request');
-        expect(item.disabled).to.equal(false);
-        item.click();
+        // Not offered as an empty view: a pull request opens it.
+        expect(launcherOpen(panel, 'pull-request')).to.equal(null);
+        panel.openPullRequest({ owner: 'acme', repo: 'app', number: 7 });
         // Surfaces are not involved: the view renders itself.
         expect(shown).to.deep.equal([]);
         expect(panel.element.dataset.view).to.equal('pull-request');
@@ -700,15 +700,6 @@ describe('qaap-work-hub-aux-panel', () => {
         expect(looked[1]).to.deep.include({ owner: 'acme', repo: 'app', branch: 'qaap/task/7' });
         expect(view.element.querySelector('.qaap-work-hub-aux-pr-pinned')).to.equal(null);
         view.dispose();
-    });
-
-    it('disables the pull request row when no project is open', () => {
-        const { panel } = createHarness({ canShow: false });
-        panel.show();
-        const prItem = launcherOpen(panel, 'pull-request');
-        expect(prItem.disabled).to.equal(true);
-        expect(prItem.title).to.equal('Requires an open project with a Git repository.');
-        expect(prItem.getAttribute('aria-description')).to.equal('Requires an open project with a Git repository.');
     });
 
     it('shows a hint instead of views while no task is open', () => {

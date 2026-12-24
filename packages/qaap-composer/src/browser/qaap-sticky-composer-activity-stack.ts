@@ -315,17 +315,6 @@ export function patchStickyComposerChangesPillHost(
             return false;
         }
         labelChangesPill(pill, fileCount, stats);
-        let count = pill.querySelector<HTMLElement>(':scope > .theia-mobile-sticky-composer-changes-pill-count');
-        if (fileCount > 0) {
-            if (!count) {
-                count = document.createElement('span');
-                count.className = 'theia-mobile-sticky-composer-changes-pill-count';
-                pill.prepend(count);
-            }
-            count.textContent = String(fileCount);
-        } else {
-            count?.remove();
-        }
         let statsInline = pill.querySelector<HTMLElement>(':scope > .theia-mobile-sticky-composer-activity-inline-stats');
         if (!statsInline) {
             statsInline = document.createElement('span');
@@ -451,6 +440,15 @@ function fillDiffStatsInline(
 function labelChangesPill(pill: HTMLButtonElement, fileCount: number, stats: { readonly added?: number; readonly removed?: number } | undefined): void {
     pill.title = buildChangesPillAriaLabel(fileCount, stats);
     pill.setAttribute('aria-label', pill.title);
+    let count = pill.querySelector<HTMLElement>(':scope > .theia-mobile-sticky-composer-changes-pill-count');
+    if (!count) {
+        count = document.createElement('span');
+        count.className = 'theia-mobile-sticky-composer-changes-pill-count';
+        pill.prepend(count);
+    }
+    count.textContent = fileCount === 1 ? nls.localize('qaap/mobileProjects/changesPillFile', '1 file')
+        : fileCount > 1 ? nls.localize('qaap/mobileProjects/changesPillFiles', '{0} files', String(fileCount))
+            : nls.localizeByDefault('Changes');
 }
 
 function buildChangesPillAriaLabel(
@@ -501,13 +499,6 @@ function renderStickyComposerChangedFilesSection(options: StickyComposerActivity
         pill.type = 'button';
         pill.className = 'theia-mobile-sticky-composer-changes-pill';
         labelChangesPill(pill, fileCount, stats);
-        if (fileCount > 0) {
-            const count = document.createElement('span');
-            count.className = 'theia-mobile-sticky-composer-changes-pill-count';
-            count.textContent = String(fileCount);
-            pill.append(count);
-        }
-        pill.append(createNextActionIcon('codicon-file'));
         appendDiffStatsInline(pill, stats, options.diffStatsScope, options.diffStatsBaselineCommit);
         pill.addEventListener('click', ev => {
             ev.preventDefault();

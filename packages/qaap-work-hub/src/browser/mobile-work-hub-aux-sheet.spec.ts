@@ -220,7 +220,7 @@ describe('mobile-work-hub-aux-sheet entry points', () => {
         document.body.replaceChildren();
     });
 
-    it('adds Side chat and Pull request to the mobile views dropdown and opens the sheet on the picked tab', () => {
+    it('adds Side chat, and no empty Pull request, to the mobile views dropdown and opens the sheet on the picked tab', () => {
         mockViewport(true);
         const ui = createUi();
         const strip = ui.buildExecutionViewTabStrip('messages', () => undefined);
@@ -229,27 +229,19 @@ describe('mobile-work-hub-aux-sheet entry points', () => {
         const { menu } = openViewsMenu(strip);
         const labels = Array.from(menu.querySelectorAll('.theia-mobile-transcript-tab-icon-select-option-label'))
             .map(label => label.textContent);
-        expect(labels).to.deep.equal(['Browser', 'Changes', 'Files', 'Terminal', 'Side chat', 'Pull request']);
+        expect(labels).to.deep.equal(['Browser', 'Changes', 'Files', 'Terminal', 'Side chat']);
 
         const sideChatBtn = menu.querySelector<HTMLButtonElement>('[data-aux-tab="side-chat"]')!;
-        const pullRequestBtn = menu.querySelector<HTMLButtonElement>('[data-aux-tab="pull-request"]')!;
         expect(sideChatBtn.disabled).to.equal(false);
-        expect(pullRequestBtn.disabled).to.equal(false);
 
         sideChatBtn.click();
         const sheet = ui.resolveMobileAuxSheet()!;
         expect(sheet.isOpen).to.equal(true);
         expect(sheet.activeTab).to.equal('side-chat');
         expect(menu.hidden).to.equal(true);
-
-        sheet.close();
-        const reopened = openViewsMenu(strip);
-        reopened.menu.querySelector<HTMLButtonElement>('[data-aux-tab="pull-request"]')!.click();
-        expect(sheet.isOpen).to.equal(true);
-        expect(sheet.activeTab).to.equal('pull-request');
     });
 
-    it('disables Side chat and Pull request in the views dropdown when no conversation is open', () => {
+    it('disables Side chat in the views dropdown when no conversation is open', () => {
         mockViewport(true);
         const noConversation = createUi({ transcriptOpenSummary: undefined });
         const strip = noConversation.buildExecutionViewTabStrip('messages', () => undefined);
@@ -257,13 +249,9 @@ describe('mobile-work-hub-aux-sheet entry points', () => {
 
         const { menu } = openViewsMenu(strip);
         const sideChatBtn = menu.querySelector<HTMLButtonElement>('[data-aux-tab="side-chat"]')!;
-        const pullRequestBtn = menu.querySelector<HTMLButtonElement>('[data-aux-tab="pull-request"]')!;
         expect(sideChatBtn.disabled).to.equal(true);
         expect(sideChatBtn.getAttribute('aria-disabled')).to.equal('true');
-        expect(pullRequestBtn.disabled).to.equal(true);
-        expect(pullRequestBtn.getAttribute('aria-disabled')).to.equal('true');
         sideChatBtn.click();
-        pullRequestBtn.click();
         expect(noConversation.resolveMobileAuxSheet()?.isOpen).to.equal(false);
 
         // The synthetic idle landing summary also counts as having no open conversation.
@@ -274,9 +262,8 @@ describe('mobile-work-hub-aux-sheet entry points', () => {
         } as unknown as MobileProjectsExecutionSurfaceTabsHost['transcriptOpenSummary'];
         const idleOpen = openViewsMenu(strip);
         expect(idleOpen.menu.querySelector<HTMLButtonElement>('[data-aux-tab="side-chat"]')!.disabled).to.equal(true);
-        expect(idleOpen.menu.querySelector<HTMLButtonElement>('[data-aux-tab="pull-request"]')!.disabled).to.equal(true);
 
-        // Opening a real conversation enables both options the next time the menu opens.
+        // Opening a real conversation enables it the next time the menu opens.
         noConversation.closeExecutionTabOverflowMenu();
         noConversation.host.transcriptOpenSummary = {
             id: 'conv-live',
@@ -284,7 +271,6 @@ describe('mobile-work-hub-aux-sheet entry points', () => {
         } as unknown as MobileProjectsExecutionSurfaceTabsHost['transcriptOpenSummary'];
         const liveOpen = openViewsMenu(strip);
         expect(liveOpen.menu.querySelector<HTMLButtonElement>('[data-aux-tab="side-chat"]')!.disabled).to.equal(false);
-        expect(liveOpen.menu.querySelector<HTMLButtonElement>('[data-aux-tab="pull-request"]')!.disabled).to.equal(false);
     });
 
     it('a pull request chip opens the sheet on the Pull request tab with that pull request', () => {

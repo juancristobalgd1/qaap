@@ -1335,7 +1335,7 @@ describe('MobileProjectsTranscriptMessagesRenderUi', () => {
         chatHost.remove();
     });
 
-    it('closes a settled text-only turn with its blocked report instead of a raw error line', () => {
+    it('ends a turn that asks something with the question alone, no raw error and no row about it', () => {
         const { renderUi } = createRenderUi();
         const chatHost = document.createElement('div');
         chatHost.className = 'theia-mobile-agent-transcript-real-chat';
@@ -1356,10 +1356,8 @@ describe('MobileProjectsTranscriptMessagesRenderUi', () => {
         const row = renderUi.resolveTranscriptMessageHost(chatHost).querySelector<HTMLElement>('[data-transcript-message-id="agent-1"]');
 
         expect(row, 'the agent row is mounted').to.not.equal(null);
-        const report = row!.querySelector<HTMLElement>('.theia-mobile-turn-closing-report');
-        expect(report, 'the closing report is rendered').to.not.equal(null);
-        expect(report!.textContent).to.contain('Needs your input');
-        expect(report!.textContent).to.not.contain('Which database?');
+        expect(row!.querySelector('.theia-mobile-turn-closing-report')).to.equal(null);
+        expect(row!.textContent).to.not.contain('Needs your input');
         expect(row!.textContent).to.not.contain('Error:');
         chatHost.remove();
     });

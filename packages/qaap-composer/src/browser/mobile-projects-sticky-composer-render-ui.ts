@@ -102,7 +102,6 @@ export interface MobileProjectsStickyComposerRenderHost extends ComposerSheetSlo
     transcriptComposerProject: MobileProjectEntry | undefined;
     transcriptComposerSummary: QaapAgentConversationSummaryDTO | undefined;
     stickyComposerContext: StickyComposerContextEntry[];
-    stickyComposerFilesExpanded: boolean;
     stickyComposerDraft: string;
     stickyComposerSurface: QaapComposerSurface;
     stickyComposerApprovalPolicyId: QaapAgentApprovalPolicyId | undefined;
@@ -466,8 +465,6 @@ export class MobileProjectsStickyComposerRenderUi {
                 this.renderStickyComposer();
             },
             formatContextChip: item => this.host.stickyComposerContextUi.formatComposerContextEntry(item),
-            filesExpanded: this.host.stickyComposerFilesExpanded,
-            onFilesExpandedChange: expanded => { this.host.stickyComposerFilesExpanded = expanded; },
             getDraft: () => this.readStickyComposerDraft(project),
             setDraft: value => { this.writeStickyComposerDraft(project, value); },
             resolveAgentLabel: () => this.host.stickyComposerAgentsUi.resolveStickyComposerAgentLabel(project),

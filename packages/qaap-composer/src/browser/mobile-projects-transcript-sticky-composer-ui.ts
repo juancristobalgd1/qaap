@@ -105,7 +105,6 @@ export interface MobileProjectsTranscriptStickyComposerHost {
     transcriptComposerProject: MobileProjectEntry | undefined;
     transcriptComposerSummary: QaapAgentConversationSummaryDTO | undefined;
     transcriptComposerContext: StickyComposerContextEntry[];
-    transcriptComposerFilesExpanded: boolean;
     transcriptComposerChangedFilesExpandedById: Map<string, boolean>;
     transcriptComposerDraft: string;
     transcriptComposerSendRefresh: (() => void) | undefined;

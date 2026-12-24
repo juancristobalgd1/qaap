@@ -186,6 +186,7 @@ describe('QaapWorkHubIssuesPage', () => {
         await flushPromises();
         expect(client.searchCalls[client.searchCalls.length - 1].repositories).to.deep.equal(['acme/api']);
         expect(page.node.querySelector('.qaap-work-hub-issues-source-btn')!.textContent).to.equal('api');
+        expect(page.node.querySelector('.qaap-work-hub-issues-source-btn .codicon-folder')).to.not.equal(null);
     });
 
     it('renders issue rows, opens inline detail with comments, and triggers Work on issue', async () => {

@@ -55,7 +55,6 @@ export const TRANSCRIPT_OVERLAY_STATE_KEYS = [
     'transcriptComposerProject',
     'transcriptComposerSummary',
     'transcriptComposerContext',
-    'transcriptComposerFilesExpanded',
 
     'transcriptComposerChangedFilesExpandedById',
     'transcriptComposerPinnedAgentId',
@@ -164,7 +163,6 @@ export class TranscriptOverlayState {
     transcriptComposerProject: MobileProjectEntry | undefined;
     transcriptComposerSummary: QaapAgentConversationSummaryDTO | undefined;
     transcriptComposerContext: StickyComposerContextEntry[] = [];
-    transcriptComposerFilesExpanded = true;
     readonly transcriptComposerChangedFilesExpandedById = new Map<string, boolean>();
     transcriptComposerPinnedAgentId: string | undefined;
     transcriptComposerAgentModel: QaapCreateAgentTaskQaiqModel | undefined;
