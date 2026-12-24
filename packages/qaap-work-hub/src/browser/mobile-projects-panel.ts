@@ -884,7 +884,8 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     protected readonly onAuthSessionChanged = (): void => {
         this.panelLifecycleUi.updateAccountAvatar();
         this.sessionsSidebar?.updateAccountAvatar();
-        syncQaapEmptyWelcomeHints(this.root, !isQaapGithubAccountMissing());
+        // The full-screen chat of a phone hangs from the body, not from this panel.
+        syncQaapEmptyWelcomeHints(document, !isQaapGithubAccountMissing());
         onAuthSessionChangedHandler(this);
     };
 
