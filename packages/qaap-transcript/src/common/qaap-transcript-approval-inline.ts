@@ -14,9 +14,11 @@ export function resolveTranscriptInlineApproval(
     approvals: readonly QaapAgentApprovalRequestDTO[],
     conversationId: string,
 ): QaapAgentApprovalRequestDTO | undefined {
+    const isFromThread = (approval: QaapAgentApprovalRequestDTO): boolean => !!approval.fromThread && approval.conversationId !== conversationId;
     return approvals
         .filter(approval => approval.conversationId === conversationId || approval.parentConversationId === conversationId)
-        .sort((a, b) => b.createdAt - a.createdAt)[0];
+        // A thread works on its own, so it waits behind what keeps this conversation from going on.
+        .sort((a, b) => Number(isFromThread(a)) - Number(isFromThread(b)) || b.createdAt - a.createdAt)[0];
 }
 
 /** The actual pending approval for one tool call, if the backend reported one. */

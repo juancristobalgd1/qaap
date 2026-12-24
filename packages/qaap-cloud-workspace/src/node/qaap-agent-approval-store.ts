@@ -21,6 +21,7 @@ import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { QaapAgentTaskRunner } from './qaap-agent-task-runner';
 import { QaapAgentSecretService } from './qaap-agent-secret-service';
 import { QaapToolGateAskBroker, type QaapToolGateAskAction } from './qaap-tool-gate-ask-broker';
+import type { QaapAgentConversationSummary } from '../common/qaap-agent-conversation';
 import type { QaapAgentQuestionAnswer } from '../common/qaap-agent-question';
 
 interface ParsedApprovalId {
@@ -62,8 +63,13 @@ export class QaapAgentApprovalStore {
         await this.conversationStore.whenReady();
         const resolvedCwd = cwd?.trim() ? cwd : undefined;
         const byId = new Map<string, QaapAgentApprovalRequest>();
-        for (const group of this.conversationStore.listAllGroupedByCwd()) {
-            if (resolvedCwd && group.cwd !== resolvedCwd) {
+        const groups = this.conversationStore.listAllGroupedByCwd();
+        const chats = this.chatsOfThreads(ctx, groups);
+        for (const group of groups) {
+            // A thread's cards are also its chat's: they are listed where the chat works.
+            const listed = resolvedCwd && group.cwd !== resolvedCwd
+                ? group.conversations.filter(summary => chats.get(summary.id)?.cwd === resolvedCwd) : group.conversations;
+            if (listed.length === 0) {
                 continue;
             }
             // Only expose approvals for workspaces the caller owns — the store aggregates
@@ -71,7 +77,7 @@ export class QaapAgentApprovalStore {
             if (!this.auth.ownsWorkspacePath(ctx, group.cwd)) {
                 continue;
             }
-            for (const summary of group.conversations) {
+            for (const summary of listed) {
                 const taskId = this.conversationStore.getActiveTaskIdForConversation(summary.id);
                 // Approvals only exist for conversations with a running task; skipping idle rows
                 // avoids hydrating and materializing the entire conversation history on every poll.
@@ -128,7 +134,25 @@ export class QaapAgentApprovalStore {
             }
         }
         this.listHelperSecretCards(ctx, resolvedCwd, byId);
-        return [...byId.values()].sort((a, b) => b.createdAt - a.createdAt);
+        return [...byId.values()].map(item => {
+            const chat = item.parentConversationId ? undefined : chats.get(item.conversationId);
+            return chat ? { ...item, parentConversationId: chat.id, fromThread: true } : item;
+        }).sort((a, b) => b.createdAt - a.createdAt);
+    }
+
+    /** The chat of each thread, by thread id, for the chats that are still there and in a workspace the caller owns. */
+    protected chatsOfThreads(
+        ctx: QaapGithubAuthContext, groups: ReturnType<QaapAgentConversationStore['listAllGroupedByCwd']>,
+    ): Map<string, QaapAgentConversationSummary> {
+        const summaries = groups.flatMap(group => group.conversations);
+        const chats = new Map<string, QaapAgentConversationSummary>();
+        for (const thread of summaries) {
+            const chat = thread.openedFromId ? summaries.find(summary => summary.id === thread.openedFromId) : undefined;
+            if (chat && !chat.archived && this.auth.ownsWorkspacePath(ctx, chat.cwd)) {
+                chats.set(thread.id, chat);
+            }
+        }
+        return chats;
     }
 
     /**

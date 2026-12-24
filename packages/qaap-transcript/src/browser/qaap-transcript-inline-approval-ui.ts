@@ -10,6 +10,7 @@ import {
     type QaapAgentApprovalRequestDTO,
     type QaapAgentQuestionAnswerDTO,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-approval-client';
+import { QAAP_NAVIGATE_TO_CONVERSATION_EVENT } from '@theia/qaap-shared-core/lib/browser/qaap-turn-settle-notifier';
 import { buildTranscriptQuestionCard } from './qaap-transcript-question-card-ui';
 import { getTranscriptSecretCard, pruneTranscriptSecretCards } from './qaap-transcript-secret-card-ui';
 import {
@@ -57,7 +58,7 @@ export function buildTranscriptPendingApprovalBar(
         onApprove: () => { handlers.onApprove(); },
         onReject: () => { handlers.onReject(); },
         ...(pending.allowConversation && onApproveConversation
-            ? { onApproveConversation: () => { onApproveConversation(); } }
+            ? { onApproveConversation: () => { onApproveConversation(); }, conversationIsThread: pending.fromThread === true }
             : {}),
     });
 }
@@ -77,6 +78,23 @@ export function clearTranscriptPendingApprovalBar(composerHost: HTMLElement | un
     removeTranscriptPendingApprovalHosts(composerHost);
 }
 
+/** Over a thread's card in the chat that opened it: which thread asks, and the way to it. */
+function createThreadSource(pending: QaapAgentApprovalRequestDTO): HTMLElement {
+    const source = document.createElement('button');
+    source.type = 'button';
+    source.className = 'qaap-transcript-thread-approval-source';
+    source.title = nls.localize('qaap/threads/open', 'Open the thread');
+    const text = document.createElement('span');
+    text.textContent = nls.localize('qaap/threads/asks', 'Thread: {0}', pending.conversationTitle);
+    const icon = document.createElement('span');
+    icon.className = 'codicon codicon-chevron-right';
+    icon.setAttribute('aria-hidden', 'true');
+    source.append(text, icon);
+    source.addEventListener('click', () => window.dispatchEvent(
+        new CustomEvent(QAAP_NAVIGATE_TO_CONVERSATION_EVENT, { detail: { conversationId: pending.conversationId } })));
+    return source;
+}
+
 /** Mount pending approval above the codex composer lip so it stays visible on mobile. */
 export function mountTranscriptPendingApprovalBar(
     composerHost: HTMLElement | undefined,
@@ -94,6 +112,8 @@ export function mountTranscriptPendingApprovalBar(
          * keep their element, and so their typed values, across polls. Omitted: only `pending` counts as listed.
          */
         readonly listedApprovalIds?: ReadonlySet<string>;
+        /** The conversation on screen; the card of another one, a thread of it, says so. */
+        readonly openConversationId?: string;
     },
 ): void {
     // Keep the secret card element of a still-listed approval (typed values live in it); the rest is rebuilt below.
@@ -112,6 +132,9 @@ export function mountTranscriptPendingApprovalBar(
     const host = document.createElement('div');
     host.className = TRANSCRIPT_PENDING_APPROVAL_HOST_CLASS;
     const onAnswer = handlers.onAnswer;
+    if (pending.fromThread && pending.conversationId !== handlers.openConversationId) {
+        host.append(createThreadSource(pending));
+    }
     if (pending.kind === 'secret') {
         // Explicit branch: a secret is provided or cancelled, never allowed or rejected. No card, no bar.
         const secretCard = getTranscriptSecretCard(composerHost, pending, {

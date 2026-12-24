@@ -13,7 +13,7 @@ import { bindStickyComposerControlClick } from '@theia/qaap-composer/lib/common/
 import { type WorkHubTeamMember } from '@theia/qaap-shared-core/lib/common/qaap-work-hub-team';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import { syncStickyComposerWorkingPillInRoots } from '@theia/qaap-composer/lib/browser/qaap-sticky-composer-working-pill';
-import { MIN_WORKING_PILL_LIVE_COUNT, resolveWorkingPillDisplayCount } from '../common/qaap-working-pill-count';
+import { minWorkingPillLiveCount, resolveWorkingPillDisplayCount } from '../common/qaap-working-pill-count';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import {
     closeWorkingAgentsPopover,
@@ -384,6 +384,8 @@ export function updateWorkingPillChromeExtracted(ctx: MobileProjectsTasksHubUiCo
         // Per-section count: agents working in the open conversation plus its forks/subagents
         // and VPS subtasks only. The hub home pill (no conversation open) keeps the global count.
         const sectionCount = sectionId !== undefined ? ctx.countWorkingAgentsForTranscriptPill() : 0;
+        const worksElsewhere = sectionCount > 0 && ctx.collectTeamMembersForTranscriptSection().some(member =>
+            member.kind === 'conversation' && member.state === 'streaming' && member.conversationId !== sectionId);
         const reading = isWorkingAgentsExpandPinnedOpen() && !suppressedAfterStopAll;
         const transcriptPill = findWorkingPill(transcriptRoot);
         const readingInSection = reading && sectionId !== undefined
@@ -393,7 +395,7 @@ export function updateWorkingPillChromeExtracted(ctx: MobileProjectsTasksHubUiCo
         // often drops the working count to 0 (streaming → idle); only ✕ / Escape / Stop All
         // / pill toggle may close in that case. Empty/new chat surfaces always hide the pill.
         const activeLiveCount = suppressedAfterStopAll ? 0 : (sectionId !== undefined ? sectionCount : rawCount);
-        if (suppressForEmptyComposer || (activeLiveCount < MIN_WORKING_PILL_LIVE_COUNT && !reading)) {
+        if (suppressForEmptyComposer || (activeLiveCount < minWorkingPillLiveCount(worksElsewhere) && !reading)) {
             closeWorkingAgentsPopover(true);
         }
         // Keep chrome alive while home/transcript composers exist, or while an expand session
@@ -415,6 +417,7 @@ export function updateWorkingPillChromeExtracted(ctx: MobileProjectsTasksHubUiCo
             suppressedAfterStopAll,
             reading: readingInSection,
             suppressForEmptyComposer,
+            worksElsewhere,
             surfaceMounted: composerMounted,
         });
         // When the conversation composer is mounted into the home host (Agents Hub shell),

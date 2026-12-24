@@ -60,6 +60,20 @@ describe('scopeTeamMembersToConversation', () => {
         expect(ids(scopeTeamMembersToConversation(members, 'root'))).to.deep.equal(['fork-1', 'fork-1-1', 'root']);
     });
 
+    it('counts the threads a chat opened as its work, also while the chat itself is idle and in another project', () => {
+        const members = collectAgentMembers({
+            conversations: [
+                { ...conversation('chat', '/srv/shop'), status: 'idle' },
+                { ...conversation('thread', '/srv/api/.worktrees/api_1'), openedFromId: 'chat' },
+                { ...conversation('done', '/srv/api/.worktrees/api_2'), openedFromId: 'chat', status: 'idle' },
+                conversation('other', '/srv/other'),
+            ],
+            tasks: [],
+        });
+        expect(ids(scopeTeamMembersToConversation(members, 'chat'))).to.deep.equal(['thread']);
+        expect(ids(scopeTeamMembersToConversation(members, 'thread'))).to.deep.equal(['thread']);
+    });
+
     it('does not pull in the parent or siblings when a fork itself is open', () => {
         const members = collectAgentMembers({
             conversations: [

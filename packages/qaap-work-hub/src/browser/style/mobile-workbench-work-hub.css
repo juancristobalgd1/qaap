@@ -3460,6 +3460,44 @@ body.theia-mobile-mod-sessions-sidebar-open .theia-mobile-projects.theia-mod-hom
   z-index: 12;
 }
 
+.qaap-transcript-thread-approval-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  margin: 0 0 4px;
+  padding: 4px 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--theia-descriptionForeground);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.qaap-transcript-thread-approval-source > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qaap-transcript-thread-approval-source .codicon {
+  flex: 0 0 auto;
+  font-size: 12px;
+}
+
+.qaap-transcript-thread-approval-source:hover {
+  background: color-mix(in srgb, var(--theia-foreground) 8%, transparent);
+  color: var(--theia-foreground);
+}
+
+.qaap-transcript-thread-approval-source:focus-visible {
+  outline: 1px solid var(--theia-focusBorder);
+  outline-offset: -1px;
+}
+
 .theia-mobile-sticky-composer-pending-approval-host .theia-mobile-agent-approval-card.theia-mod-inline {
   margin: 0;
   box-shadow: 0 8px 24px color-mix(in srgb, var(--theia-widget-shadow, #000) 42%, transparent);

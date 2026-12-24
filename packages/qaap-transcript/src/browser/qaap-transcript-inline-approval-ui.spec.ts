@@ -51,6 +51,21 @@ describe('qaap-transcript-inline-approval-ui', () => {
         createdAt: Date.now(),
     };
 
+    it('names the thread that asks when its card is shown in the chat that opened it', () => {
+        const mount = (openConversationId: string): HTMLElement => {
+            const composerHost = document.createElement('div');
+            composerHost.innerHTML = '<div class="theia-mobile-projects-sticky-composer-column"></div>';
+            mountTranscriptPendingApprovalBar(composerHost, { ...pending, parentConversationId: 'chat', fromThread: true, allowConversation: true }, {
+                onApprove: () => undefined, onReject: () => undefined, onApproveConversation: () => undefined, openConversationId,
+            });
+            return composerHost;
+        };
+        const inChat = mount('chat');
+        expect(inChat.querySelector('.qaap-transcript-thread-approval-source')?.textContent).to.equal('Thread: Test task');
+        expect(inChat.querySelector(`.${TRANSCRIPT_APPROVAL_CARD_ALLOW_CONVERSATION_CLASS}`)?.textContent).to.equal('Allow for this thread');
+        expect(mount('conv-1').querySelector('.qaap-transcript-thread-approval-source')).to.equal(null);
+    });
+
     it('mounts pending approval above the composer column', () => {
         const composerHost = document.createElement('div');
         composerHost.className = 'theia-mobile-projects-sticky-composer';

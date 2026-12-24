@@ -27,6 +27,11 @@ export interface QaapAgentApprovalRequest {
      * still answered by {@link conversationId} (the helper's). Set only when the caller owns both workspaces.
      */
     readonly parentConversationId?: string;
+    /**
+     * The conversation is a thread, and {@link parentConversationId} is the chat whose agent opened it: any kind of card is
+     * shown there too, naming the thread.
+     */
+    readonly fromThread?: boolean;
     readonly taskId?: string;
     readonly cwd: string;
     readonly agentId: string;

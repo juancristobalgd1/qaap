@@ -39,6 +39,8 @@ export interface QaapTranscriptLiveControllerDeps {
     readonly refreshConversation: (options?: QaapTranscriptLiveRefreshOptions) => Promise<void>;
     readonly renderConversation: (conv: QaapAgentConversationDTO) => void;
     readonly onApprovalRefresh: () => void;
+    /** Any conversation changed while this one is on screen: a thread of it may have started. Called often, so it must be cheap. */
+    readonly onConversationsChange?: () => void;
     readonly onStatusSettled?: () => void;
     readonly conversationsOnDidChange: Event<void>;
 }
@@ -137,6 +139,7 @@ export class QaapTranscriptLiveController implements Disposable {
             if (!this.isDocumentVisible()) {
                 return;
             }
+            this.deps.onConversationsChange?.();
             const summary = this.deps.findSummaryById(conversationId);
             if (summary) {
                 this.handleSummaryUpdated(summary);

@@ -105,3 +105,59 @@ describe('QaapAgentApprovalStore.list: worktree task conversations', () => {
         await outcome;
     });
 });
+
+describe('QaapAgentApprovalStore.list: the cards of a thread', () => {
+
+    const chat = { id: 'chat', cwd: '/p/web', agentId: 'claude', title: 'Chat', messages: [] };
+    let thread: Record<string, unknown>;
+    let chatArchived: boolean;
+    let mine: (cwd: string) => boolean;
+    let broker: QaapToolGateAskBroker;
+    let store: QaapAgentApprovalStore;
+
+    beforeEach(() => {
+        thread = { id: 'thread', cwd: '/w/1', agentId: 'claude', title: 'Login', messages: [], openedFromId: 'chat' };
+        chatArchived = false;
+        mine = () => true;
+        broker = new QaapToolGateAskBroker();
+        store = Object.create(QaapAgentApprovalStore.prototype) as QaapAgentApprovalStore;
+        Object.assign(store, {
+            gateAsks: broker,
+            auth: { ownsWorkspacePath: (_ctx: unknown, cwd: string) => mine(cwd) },
+            conversationStore: {
+                whenReady: async () => undefined,
+                listAllGroupedByCwd: () => [
+                    { cwd: '/p/web', conversations: [{ ...chat, archived: chatArchived }] },
+                    { cwd: '/w/1', conversations: [thread, { id: 'neighbour', cwd: '/w/1' }] },
+                ],
+                get: (id: string) => id === 'chat' ? chat : id === 'thread' ? thread : { ...thread, id, openedFromId: undefined },
+                getActiveTaskIdForConversation: (id: string) => id === 'chat' ? undefined : `task-${id}`,
+            },
+            taskRunner: { getApprovalChannel: () => 'none' },
+        });
+        void broker.ask('task-thread', request, 5_000);
+        void broker.ask('task-neighbour', request, 5_000);
+    });
+
+    afterEach(() => { broker.cancelTask('task-thread'); broker.cancelTask('task-neighbour'); });
+
+    it('are listed for the chat that opened it, answered by the thread, and say so', async () => {
+        const items = await store.list(ctx, '/p/web');
+        expect(items.map(({ conversationId, parentConversationId, fromThread, conversationTitle }) => ({ conversationId, parentConversationId, fromThread, conversationTitle })))
+            .to.deep.equal([{ conversationId: 'thread', parentConversationId: 'chat', fromThread: true, conversationTitle: 'Login' }]);
+    });
+
+    it('stay its own when the chat is gone, archived or in a workspace of somebody else', async () => {
+        thread.openedFromId = 'deleted';
+        expect(await store.list(ctx, '/p/web')).to.deep.equal([]);
+        thread.openedFromId = 'chat';
+        chatArchived = true;
+        expect(await store.list(ctx, '/p/web')).to.deep.equal([]);
+        chatArchived = false;
+        mine = cwd => cwd !== '/p/web';
+        expect(await store.list(ctx, '/p/web')).to.deep.equal([]);
+        expect((await store.list(ctx, '/w/1')).map(item => item.parentConversationId)).to.deep.equal([undefined, undefined]);
+        mine = cwd => cwd === '/p/web';
+        expect(await store.list(ctx, '/p/web')).to.deep.equal([]);
+    });
+});

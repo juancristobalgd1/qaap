@@ -23,6 +23,11 @@ describe('resolveWorkingPillDisplayCount', () => {
         expect(resolveWorkingPillDisplayCount({ ...base, liveCount: 1 })).to.equal(0);
     });
 
+    it('shows a lone one that works in another conversation, such as a thread of an idle chat', () => {
+        expect(resolveWorkingPillDisplayCount({ ...base, liveCount: 1, worksElsewhere: true })).to.equal(1);
+        expect(resolveWorkingPillDisplayCount({ ...base, liveCount: 0, worksElsewhere: true })).to.equal(0);
+    });
+
     it('keeps a lone task visible while its expand is being read', () => {
         expect(resolveWorkingPillDisplayCount({ ...base, liveCount: 1, reading: true })).to.equal(1);
     });
