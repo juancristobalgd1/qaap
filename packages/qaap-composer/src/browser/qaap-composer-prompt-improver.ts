@@ -5,6 +5,7 @@
 
 import { inject, injectable, optional } from '@theia/core/shared/inversify';
 import { CancellationTokenSource } from '@theia/core/lib/common/cancellation';
+import { nls } from '@theia/core/lib/common/nls';
 import { generateUuid } from '@theia/core/lib/common/uuid';
 import {
     FrontendLanguageModelRegistry,
@@ -50,6 +51,12 @@ export class QaapComposerPromptImprover {
         return COMPOSER_PROMPT_IMPROVE_TIMEOUT_MS;
     }
 
+    protected throwIfCancelled(tokenSource: CancellationTokenSource, abort: AbortController): void {
+        if (tokenSource.token.isCancellationRequested || abort.signal.aborted) {
+            throw new ComposerPromptImproveCancelledError();
+        }
+    }
+
     cancelActive(): void {
         this.activeCancel?.cancel();
         this.activeCancel = undefined;
@@ -60,7 +67,7 @@ export class QaapComposerPromptImprover {
     async improve(request: ImproveComposerPromptRequest): Promise<string> {
         const trimmed = request.prompt.trim();
         if (!trimmed) {
-            throw new Error('Composer prompt is empty');
+            throw new Error(nls.localize('qaap/composer/promptImprove/emptyPrompt', 'Composer prompt is empty'));
         }
         this.cancelActive();
         const tokenSource = new CancellationTokenSource();
@@ -82,14 +89,12 @@ export class QaapComposerPromptImprover {
             const operation = (async (): Promise<string> => {
                 const backend = await this.tryImproveViaBackend(request, abort.signal);
                 if (backend) {
-                    if (tokenSource.token.isCancellationRequested || abort.signal.aborted) {
-                        throw new ComposerPromptImproveCancelledError();
-                    }
+                    this.throwIfCancelled(tokenSource, abort);
                     return backend;
                 }
                 const model = await this.pickModel(request.agentModel);
                 if (!model || !this.languageModelService) {
-                    throw new Error('No language model is ready for prompt improvement');
+                    throw new Error(nls.localize('qaap/composer/promptImprove/noModelReady', 'No language model is ready for prompt improvement'));
                 }
                 const response = await this.languageModelService.sendRequest(model, {
                     messages: [{
@@ -102,12 +107,10 @@ export class QaapComposerPromptImprover {
                     agentId: COMPOSER_PROMPT_IMPROVER_AGENT_ID,
                     cancellationToken: tokenSource.token,
                 });
-                if (tokenSource.token.isCancellationRequested || abort.signal.aborted) {
-                    throw new ComposerPromptImproveCancelledError();
-                }
+                this.throwIfCancelled(tokenSource, abort);
                 const improved = sanitizeImprovedComposerPrompt(await getTextOfResponse(response));
                 if (!improved) {
-                    throw new Error('The model returned an empty prompt');
+                    throw new Error(nls.localize('qaap/composer/promptImprove/emptyModelResponse', 'The model returned an empty prompt'));
                 }
                 return improved;
             })();
@@ -116,9 +119,7 @@ export class QaapComposerPromptImprover {
             if (timedOut) {
                 throw new ComposerPromptImproveTimeoutError();
             }
-            if (tokenSource.token.isCancellationRequested || abort.signal.aborted) {
-                throw new ComposerPromptImproveCancelledError();
-            }
+            this.throwIfCancelled(tokenSource, abort);
             throw error;
         } finally {
             window.clearTimeout(timeout);
@@ -152,7 +153,8 @@ export class QaapComposerPromptImprover {
                 throw new ComposerPromptImproveCancelledError();
             }
             if (!response.ok) {
-                throw await QaapUserFacingErrors.fromResponse(response, `Prompt improvement failed (${response.status}).`);
+                throw await QaapUserFacingErrors.fromResponse(response,
+                    nls.localize('qaap/composer/promptImprove/serverFailure', 'Prompt improvement failed ({0}).', response.status));
             }
             const payload = await response.json() as QaapImproveComposerPromptResponseBody;
             if (signal.aborted) {
@@ -160,7 +162,7 @@ export class QaapComposerPromptImprover {
             }
             const improved = sanitizeImprovedComposerPrompt(payload.improved ?? '');
             if (!improved) {
-                throw new Error('Agent returned an empty prompt');
+                throw new Error(nls.localize('qaap/composer/promptImprove/emptyAgentResponse', 'Agent returned an empty prompt'));
             }
             return improved;
         } catch (error) {
