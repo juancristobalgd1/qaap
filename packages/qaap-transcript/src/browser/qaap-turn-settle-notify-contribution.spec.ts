@@ -17,21 +17,28 @@ describe('isToldInAnotherConversation (finished-turn notification)', () => {
         ({ id, title: id, cwd: '/w', agentId: 'codex', status: 'idle', createdAt: 0, updatedAt: 100, lastAgentActivityAt: 100, messageCount: 2, ...extra }) as QaapAgentConversationSummaryDTO;
     const thread = make('thread', { openedFromId: 'chat', openedBy: { conversationId: 'chat' } });
 
-    it('leaves the end of a thread to its chat while that one answers, or once it has', () => {
-        expect(isToldInAnotherConversation(thread, [thread, make('chat', { status: 'streaming', lastAgentActivityAt: 50 })])).to.equal(true);
-        expect(isToldInAnotherConversation(thread, [thread, make('chat', { lastAgentActivityAt: 108 })])).to.equal(true);
+    const waiting = { ...thread, openedBy: { conversationId: 'chat', awaitingReport: true } };
+
+    it('leaves the end of a thread to its chat once it was told, or while it works and is told next', () => {
+        expect(isToldInAnotherConversation(thread, [thread, make('chat')], true)).to.equal(true);
+        expect(isToldInAnotherConversation(waiting, [waiting, make('chat', { status: 'streaming' })], true)).to.equal(true);
     });
 
-    it('lets the thread speak when its chat was not told: it waits for the user, or is archived or gone', () => {
-        expect(isToldInAnotherConversation(thread, [thread, make('chat', { lastAgentActivityAt: 50 })])).to.equal(false);
-        expect(isToldInAnotherConversation(thread, [thread, make('chat', { status: 'streaming', archived: true })])).to.equal(false);
-        expect(isToldInAnotherConversation(thread, [thread])).to.equal(false);
+    it('lets the thread speak when its chat keeps waiting, or is on another computer, archived or gone', () => {
+        expect(isToldInAnotherConversation(waiting, [waiting, make('chat')], true)).to.equal(false);
+        expect(isToldInAnotherConversation(waiting, [waiting, make('chat', { status: 'streaming', handoff: { state: 'cloud' } as never })], true)).to.equal(false);
+        expect(isToldInAnotherConversation(thread, [thread, make('chat', { archived: true })], true)).to.equal(false);
+        expect(isToldInAnotherConversation(thread, [thread], true)).to.equal(false);
+    });
+
+    it('lets the thread speak when the user went on in it by themselves, whatever its chat does', () => {
+        expect(isToldInAnotherConversation(thread, [thread, make('chat', { status: 'streaming' })], false)).to.equal(false);
     });
 
     it('never announces a subagent or a part of a plan on its own, and always an ordinary task', () => {
         const helper = make('helper', { parentConversationId: 'chat' });
-        expect(isToldInAnotherConversation(helper, [helper, make('chat', { lastAgentActivityAt: 0 })])).to.equal(true);
-        expect(isToldInAnotherConversation(helper, [helper])).to.equal(false);
-        expect(isToldInAnotherConversation(make('task'), [make('task'), make('chat', { status: 'streaming' })])).to.equal(false);
+        expect(isToldInAnotherConversation(helper, [helper, make('chat')], false)).to.equal(true);
+        expect(isToldInAnotherConversation(helper, [helper], false)).to.equal(false);
+        expect(isToldInAnotherConversation(make('task'), [make('task'), make('chat', { status: 'streaming' })], false)).to.equal(false);
     });
 });

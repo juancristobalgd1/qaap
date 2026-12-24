@@ -226,7 +226,9 @@ describe('QaapAgentThreadsService', () => {
         }
         threads.patch('chat', { messages: chat.messages, archived: true });
         expect(told()).to.equal(false);
-        threads.patch('chat', { archived: undefined });
+        threads.patch('chat', { archived: undefined, handoff: { state: 'cloud', pendingDevice: {} } as never });
+        expect(told()).to.equal(false);
+        threads.patch('chat', { handoff: undefined });
         threads.end(thread.threadId, 'completed', 'Done');
         // Told once: what the user asks there next is theirs to hear of.
         expect(told()).to.equal(false);
