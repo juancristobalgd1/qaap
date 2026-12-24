@@ -208,7 +208,7 @@ export class MobileOpenRepositoryDialog {
         this.busyRow.className = 'theia-mobile-open-repo-busy';
         this.busyRow.hidden = true;
         const busyIcon = document.createElement('span');
-        busyIcon.className = 'codicon codicon-loading codicon-mod-spin';
+        busyIcon.className = 'codicon codicon-loading codicon-modifier-spin';
         busyIcon.setAttribute('aria-hidden', 'true');
         this.busyText = document.createElement('span');
         this.busyText.className = 'theia-mobile-open-repo-busy-text';

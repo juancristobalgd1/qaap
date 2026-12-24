@@ -164,4 +164,57 @@ describe('MobileProjectsPullRequestDetailUi floating comment and review popover'
         ui.render();
         expect(scroll.querySelector('.qaap-pr-comment-popover')).to.equal(null);
     });
+
+    describe('checks', () => {
+        const checks: QaapGithubPullRequestSummary['checks'] = [
+            { name: 'lint', status: 'completed', conclusion: 'success' },
+            { name: 'e2e', status: 'in_progress', url: 'https://github.com/o/r/runs/1' },
+            { name: 'windows', status: 'queued' },
+            { name: 'unit', status: 'completed', conclusion: 'failure', outputTitle: '2 tests failed' },
+            { name: 'macos', status: 'completed', conclusion: 'cancelled' },
+            { name: 'docs', status: 'completed', conclusion: 'skipped' },
+        ];
+        const rows = (): string[] => [...scroll.querySelectorAll('.qaap-pr-check')].map(row =>
+            `${row.querySelector('.qaap-pr-check-name')!.textContent}:${row.querySelector('.qaap-pr-check-state')!.textContent}`);
+
+        it('tells queued from running, spins only what runs, and puts what needs a look first', () => {
+            host.pullRequestDetail = makePullRequest({ tests: 'pending', checks });
+            ui.render();
+            expect(rows()).to.deep.equal(['macos:Cancelled', 'unit:Failed', 'e2e:Running', 'windows:Queued', 'lint:Passed', 'docs:Skipped']);
+            const spinning = [...scroll.querySelectorAll('.qaap-pr-check .codicon-loading.codicon-modifier-spin')];
+            expect(spinning.map(icon => icon.closest('.qaap-pr-check')!.querySelector('.qaap-pr-check-name')!.textContent)).to.deep.equal(['e2e']);
+            expect(scroll.querySelector('.theia-mod-queued .qaap-pr-queued-ring')).to.not.equal(null);
+            expect(scroll.querySelector('.qaap-pr-check-detail')?.textContent).to.equal('2 tests failed');
+            expect(scroll.querySelector('.qaap-pr-checks-rollup')?.textContent).to.equal('2 failing · 1 running · 1 queued');
+            expect(scroll.querySelector('.qaap-pr-checks-bar')?.getAttribute('aria-valuenow')).to.equal('4');
+        });
+
+        it('refreshes in place: nothing when nothing changed, and only the checks while someone writes', () => {
+            host.pullRequestDetail = makePullRequest({ tests: 'pending', checks });
+            ui.render();
+            const page = scroll.querySelector('.qaap-pr');
+            host.pullRequestDetail = makePullRequest({ tests: 'pending', checks });
+            ui.refresh();
+            expect(scroll.querySelector('.qaap-pr')).to.equal(page);
+
+            ui.openChat();
+            const textarea = scroll.querySelector<HTMLTextAreaElement>('.qaap-pr-popover-textarea')!;
+            textarea.value = 'half a sentence';
+            host.pullRequestDetail = makePullRequest({ tests: 'passing', checks: [checks![0]] });
+            ui.refresh();
+            expect(rows()).to.deep.equal(['lint:Passed']);
+            expect(scroll.querySelector('.qaap-pr-popover-textarea')).to.equal(textarea);
+            expect(textarea.value).to.equal('half a sentence');
+        });
+
+        it('shows the state of the pull request, and the description that arrives with its detail', () => {
+            host.pullRequestDetail = makePullRequest({ description: undefined, partial: true });
+            ui.render();
+            expect(scroll.querySelector('.qaap-pr-state')?.textContent).to.equal('Open');
+            host.pullRequestDetail = makePullRequest({ description: 'The real text', state: 'merged' });
+            ui.refresh();
+            expect(scroll.querySelector('.qaap-pr-state')?.textContent).to.equal('Merged');
+            expect(scroll.querySelector('.theia-mobile-work-hub-pull-request-description-text')?.textContent).to.contain('The real text');
+        });
+    });
 });

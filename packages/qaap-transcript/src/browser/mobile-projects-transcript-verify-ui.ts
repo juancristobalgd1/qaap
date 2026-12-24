@@ -348,7 +348,7 @@ export class MobileProjectsTranscriptVerifyUi {
                     || (checksReady && !checksAvailable && !checksLoadError);
                 const runIcon = document.createElement('i');
                 runIcon.className = this.host.verifyRunning
-                    ? 'codicon codicon-loading codicon-mod-spin'
+                    ? 'codicon codicon-loading codicon-modifier-spin'
                     : 'codicon codicon-play';
                 runIcon.setAttribute('aria-hidden', 'true');
                 const runText = document.createElement('span');

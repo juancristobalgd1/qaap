@@ -134,9 +134,9 @@
   line-height: 1;
 }
 
-.theia-mobile-work-hub-pull-request-status.theia-mod-open { color: #6bd48a; }
-.theia-mobile-work-hub-pull-request-status.theia-mod-draft { color: #b0a7ff; }
-.theia-mobile-work-hub-pull-request-status.theia-mod-merged { color: #c39af5; }
+.theia-mobile-work-hub-pull-request-status.theia-mod-open { color: var(--theia-charts-green); }
+.theia-mobile-work-hub-pull-request-status.theia-mod-draft { color: var(--theia-descriptionForeground); }
+.theia-mobile-work-hub-pull-request-status.theia-mod-merged { color: var(--theia-charts-purple); }
 
 .theia-mobile-work-hub-pull-request-content {
   display: flex;
@@ -211,7 +211,7 @@
 }
 
 /* All-PRs navigator: state chips, repo name, state badge and "Load more" footer. */
-.theia-mobile-work-hub-pull-request-status.theia-mod-closed { color: #f07178; }
+.theia-mobile-work-hub-pull-request-status.theia-mod-closed { color: var(--theia-errorForeground); }
 
 .theia-mobile-work-hub-pull-requests-state-chips {
   display: flex;
@@ -270,10 +270,10 @@
   line-height: 15px;
 }
 
-.theia-mobile-work-hub-pull-request-badge.theia-mod-open { color: #6bd48a; }
-.theia-mobile-work-hub-pull-request-badge.theia-mod-draft { color: #b0a7ff; }
-.theia-mobile-work-hub-pull-request-badge.theia-mod-merged { color: #c39af5; }
-.theia-mobile-work-hub-pull-request-badge.theia-mod-closed { color: #f07178; }
+.theia-mobile-work-hub-pull-request-badge.theia-mod-open { color: var(--theia-charts-green); }
+.theia-mobile-work-hub-pull-request-badge.theia-mod-draft { color: var(--theia-descriptionForeground); }
+.theia-mobile-work-hub-pull-request-badge.theia-mod-merged { color: var(--theia-charts-purple); }
+.theia-mobile-work-hub-pull-request-badge.theia-mod-closed { color: var(--theia-errorForeground); }
 
 .theia-mobile-work-hub-pull-requests-footer {
   display: flex;
@@ -397,13 +397,13 @@
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  color: #6bd48a;
+  color: var(--theia-charts-green);
   font-size: 16px;
   line-height: 1;
 }
 
 .theia-mobile-work-hub-pull-request-header-status.theia-mod-merged {
-  color: #c39af5;
+  color: var(--theia-charts-purple);
 }
 
 .theia-mobile-work-hub-pull-request-header-leading > strong {
@@ -662,14 +662,14 @@ body:not(.theia-mobile-mod-desktop-ide).theia-mobile-mod-sessions-sidebar-open .
   height: 34px;
   margin-top: 4px;
   border-radius: 50%;
-  background: color-mix(in srgb, #6bd48a 14%, transparent);
-  color: #6bd48a;
+  background: color-mix(in srgb, var(--theia-charts-green) 14%, transparent);
+  color: var(--theia-charts-green);
   font-size: 19px;
 }
 
 .theia-mobile-work-hub-pull-request-detail-status.theia-mod-merged {
-  background: color-mix(in srgb, #c39af5 16%, transparent);
-  color: #c39af5;
+  background: color-mix(in srgb, var(--theia-charts-purple) 16%, transparent);
+  color: var(--theia-charts-purple);
 }
 
 .theia-mobile-work-hub-pull-request-heading h2 {
@@ -703,7 +703,7 @@ body:not(.theia-mobile-mod-desktop-ide).theia-mobile-mod-sessions-sidebar-open .
 
 .theia-mobile-work-hub-pull-request-branch-stats {
   margin-left: auto;
-  color: #6bd48a;
+  color: var(--theia-charts-green);
   font-size: 12px;
 }
 
@@ -898,7 +898,7 @@ body:not(.theia-mobile-mod-desktop-ide).theia-mobile-mod-sessions-sidebar-open .
   color: var(--theia-descriptionForeground, #9f9b95);
 }
 
-.theia-mobile-work-hub-pull-request-checks .codicon-pass { color: #6bd48a; }
+.theia-mobile-work-hub-pull-request-checks .codicon-pass { color: var(--theia-charts-green); }
 .theia-mobile-work-hub-pull-request-checks .codicon-error { color: #f17070; }
 
 .theia-mobile-work-hub-pull-request-activity {
@@ -990,7 +990,7 @@ body:not(.theia-mobile-mod-desktop-ide).theia-mobile-mod-sessions-sidebar-open .
 
 .theia-mobile-work-hub-pull-request-file-stats {
   margin-left: auto;
-  color: #6bd48a;
+  color: var(--theia-charts-green);
   font-size: 12px;
 }
 
@@ -1133,15 +1133,26 @@ body:not(.theia-mobile-mod-desktop-ide).theia-mobile-mod-sessions-sidebar-open .
   line-height: 1;
 }
 
+/* Same solid button as the other main actions of the app, readable in both themes. */
 .qaap-pr-primary-action,
 .qaap-pr-primary-action:hover:not(:disabled) {
-  /* The accent blue (some themes paint buttons black on a black background). */
-  background: var(--theia-focusBorder, var(--theia-textLink-foreground));
-  color: #ffffff;
+  flex: 0 0 auto;
+  gap: 6px;
+  width: auto;
+  padding: 0 12px;
+  background: var(--theia-foreground);
+  color: var(--theia-editor-background);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.qaap-pr-primary-action:hover:not(:disabled) {
+  opacity: 0.88;
 }
 
 .qaap-pr-primary-action.theia-mod-merged {
-  background: color-mix(in srgb, var(--theia-charts-purple, #a371f7) 80%, transparent);
+  background: color-mix(in srgb, var(--theia-charts-purple, #a371f7) 22%, transparent);
+  color: var(--theia-charts-purple, #a371f7);
   opacity: 1;
 }
 
@@ -1384,24 +1395,115 @@ body:not(.theia-mobile-mod-desktop-ide).theia-mobile-mod-sessions-sidebar-open .
   line-height: 1;
 }
 
-.qaap-pr-checks-rollup.theia-mod-pending .codicon,
+.qaap-pr-checks-rollup.theia-mod-pending > :first-child,
+.qaap-pr-check.theia-mod-running > :is(.qaap-pr-check-icon, .qaap-pr-check-state),
 .qaap-pr-check-icon.theia-mod-pending {
-  color: var(--theia-charts-orange, #d29922);
+  color: var(--theia-charts-yellow, #d29922);
 }
 
 .qaap-pr-checks-rollup.theia-mod-passing .codicon,
+.qaap-pr-check.theia-mod-passed > .qaap-pr-check-icon,
 .qaap-pr-check-icon.theia-mod-passing {
   color: var(--theia-gitDecoration-addedResourceForeground, #3fb950);
 }
 
 .qaap-pr-checks-rollup.theia-mod-failing .codicon,
+.qaap-pr-check.theia-mod-failed > :is(.qaap-pr-check-icon, .qaap-pr-check-state),
 .qaap-pr-check-icon.theia-mod-failing {
   color: var(--theia-errorForeground, #f85149);
 }
 
-.qaap-pr-check-icon.theia-mod-skipped {
+.qaap-pr-check:is(.theia-mod-skipped, .theia-mod-queued) > .qaap-pr-check-icon {
   color: var(--theia-descriptionForeground);
 }
+
+.qaap-pr-check.theia-mod-skipped .qaap-pr-check-name {
+  color: var(--theia-descriptionForeground);
+}
+
+/* Queued: a dashed ring that turns slowly. The icon box is a grid cell, so the ring is drawn inside it. */
+.qaap-pr-queued-ring::before {
+  content: '';
+  display: block;
+  box-sizing: border-box;
+  width: 13px;
+  height: 13px;
+  border: 1.5px dashed currentColor;
+  border-radius: 50%;
+  animation: qaap-pr-queued-turn 8s linear infinite;
+}
+
+@keyframes qaap-pr-queued-turn {
+  to { transform: rotate(360deg); }
+}
+
+.qaap-pr-checks-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 0 0 8px;
+  font-size: 12px;
+}
+
+.qaap-pr-checks-progress > .qaap-pr-muted {
+  white-space: normal;
+}
+
+.qaap-pr-checks-bar {
+  display: flex;
+  gap: 2px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+}
+
+.qaap-pr-checks-bar > span {
+  flex: 1 1 0;
+  min-width: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--theia-foreground) 14%, transparent);
+}
+
+.qaap-pr-checks-bar > .theia-mod-passed { background: var(--theia-gitDecoration-addedResourceForeground, #3fb950); }
+.qaap-pr-checks-bar > .theia-mod-failed { background: var(--theia-errorForeground, #f85149); }
+
+.qaap-pr-checks-bar > .theia-mod-running {
+  background: var(--theia-charts-yellow, #d29922);
+  animation: qaap-pr-running-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes qaap-pr-running-pulse {
+  50% { opacity: 0.4; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qaap-pr-queued-ring::before,
+  .qaap-pr-checks-bar > .theia-mod-running {
+    animation: none;
+  }
+}
+
+.qaap-pr-state.theia-mobile-work-hub-pull-request-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  font-size: 11.5px;
+}
+
+.qaap-pr-state .codicon {
+  font-size: 12px;
+}
+
+.theia-mobile-work-hub-pull-request-checks-mark {
+  flex: 0 0 auto;
+  margin-left: auto;
+  font-size: 13px;
+}
+
+.theia-mobile-work-hub-pull-request-checks-mark.theia-mod-pending { color: var(--theia-charts-yellow, #d29922); }
+.theia-mobile-work-hub-pull-request-checks-mark.theia-mod-failing { color: var(--theia-errorForeground, #f85149); }
+.theia-mobile-work-hub-pull-request-checks-mark.theia-mod-passing { color: var(--theia-gitDecoration-addedResourceForeground, #3fb950); }
 
 .qaap-pr-summary {
   display: flex;
@@ -1610,6 +1712,21 @@ a.qaap-pr-check:hover .qaap-pr-check-name {
   justify-content: center;
   font-size: 15px;
   line-height: 1;
+}
+
+.qaap-pr-check-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+
+.qaap-pr-check-detail {
+  overflow: hidden;
+  color: var(--theia-descriptionForeground);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .qaap-pr-check-name {

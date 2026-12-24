@@ -440,7 +440,7 @@ export class MobileProjectsPullRequestsSidebarUi {
     protected openPullRequest(pullRequest: QaapGithubPullRequestSummary): void {
         this.host.openPullRequestDetail(pullRequest);
         // Every summary (list or search) lacks the checks, reviews and timeline the detail shows: fetch them on open.
-        void this.hydratePullRequest(pullRequest);
+        void this.refreshPullRequest(pullRequest);
     }
 
     /**
@@ -471,7 +471,7 @@ export class MobileProjectsPullRequestsSidebarUi {
     }
 
     /** Summaries lack checks, reviews and the timeline (search results also branches, stats and files); fetch them once the PR is opened. */
-    protected async hydratePullRequest(pullRequest: QaapGithubPullRequestSummary): Promise<void> {
+    async refreshPullRequest(pullRequest: QaapGithubPullRequestSummary): Promise<void> {
         const fetchDetail = this.host.fetchPullRequestDetail?.bind(this.host) ?? fetchQaapGithubPullRequestDetail;
         const full = await fetchDetail(pullRequest.owner, pullRequest.repo, pullRequest.number).catch(() => undefined);
         if (!full) {
@@ -662,7 +662,7 @@ export class MobileProjectsPullRequestsSidebarUi {
         if (list.loading) {
             const loading = this.createFooterNote(nls.localize('qaap/pullRequests/loadingMore', 'Loading…'));
             const icon = document.createElement('span');
-            icon.className = 'codicon codicon-loading codicon-mod-spin';
+            icon.className = 'codicon codicon-loading codicon-modifier-spin';
             icon.setAttribute('aria-hidden', 'true');
             loading.prepend(icon);
             footer.append(loading);
@@ -883,6 +883,10 @@ export class MobileProjectsPullRequestsSidebarUi {
                 : nls.localize('qaap/pullRequests/statsShort', '#{0} · @{1}', String(pullRequest.number), pullRequest.author);
         }
         statsRow.append(badge, stats);
+        const checks = this.createChecksMark(pullRequest);
+        if (checks) {
+            statsRow.append(checks);
+        }
         content.append(titleRow, meta, statsRow);
         item.append(status, content);
         item.setAttribute('aria-label', harness
@@ -904,6 +908,22 @@ export class MobileProjectsPullRequestsSidebarUi {
                 pullRequest.repo,
             ));
         return item;
+    }
+
+    /** How the checks of an open pull request stand, once they are known. */
+    protected createChecksMark(pullRequest: QaapGithubPullRequestSummary): HTMLElement | undefined {
+        if (pullRequest.tests === 'unknown' || pullRequest.state === 'merged' || pullRequest.state === 'closed') {
+            return undefined;
+        }
+        const mark = document.createElement('span');
+        const [icon, label] = pullRequest.tests === 'pending' ? ['codicon-loading codicon-modifier-spin', nls.localize('qaap/pullRequests/checksPending', 'Checks in progress')]
+            : pullRequest.tests === 'failing' ? ['codicon-error', nls.localize('qaap/pullRequests/checksFailing', 'Checks failing')]
+                : ['codicon-pass', nls.localize('qaap/pullRequests/checksPassing', 'All checks passing')];
+        mark.className = `theia-mobile-work-hub-pull-request-checks-mark theia-mod-${pullRequest.tests} codicon ${icon}`;
+        mark.title = label;
+        mark.setAttribute('role', 'img');
+        mark.setAttribute('aria-label', label);
+        return mark;
     }
 
     protected createStatus(iconClass: string, titleText: string, bodyText: string): HTMLElement {

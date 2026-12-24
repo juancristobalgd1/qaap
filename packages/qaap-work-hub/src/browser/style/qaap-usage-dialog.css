@@ -1,6 +1,7 @@
 /* Usage dialog (sidebar footer). Colors come from theme variables only. */
 
-.theia-qaap-usage-provider-claude { --usage-provider-color: var(--theia-charts-orange); }
+/* The theme's orange is a highlight at a third of its opacity: only its hue is used. */
+.theia-qaap-usage-provider-claude { --usage-provider-color: rgb(from var(--theia-charts-orange) r g b); }
 .theia-qaap-usage-provider-codex { --usage-provider-color: var(--theia-charts-blue); }
 .theia-qaap-usage-provider-opencode { --usage-provider-color: var(--theia-charts-green); }
 .theia-qaap-usage-provider-pi { --usage-provider-color: var(--theia-charts-purple); }
@@ -400,7 +401,7 @@
 .theia-qaap-usage-type-cacheWrite .theia-qaap-usage-type-swatch,
 .theia-qaap-usage-type-cacheWrite.theia-qaap-usage-type-segment { background: var(--theia-charts-purple); color: var(--theia-charts-purple); }
 .theia-qaap-usage-type-output .theia-qaap-usage-type-swatch,
-.theia-qaap-usage-type-output.theia-qaap-usage-type-segment { background: var(--theia-charts-orange); color: var(--theia-charts-orange); }
+.theia-qaap-usage-type-output.theia-qaap-usage-type-segment { background: rgb(from var(--theia-charts-orange) r g b); color: rgb(from var(--theia-charts-orange) r g b); }
 .theia-qaap-usage-type-reasoning .theia-qaap-usage-type-swatch,
 .theia-qaap-usage-type-reasoning.theia-qaap-usage-type-segment { background: var(--theia-charts-yellow); color: var(--theia-charts-yellow); }
 

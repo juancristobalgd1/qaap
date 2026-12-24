@@ -48,6 +48,8 @@
 
 **Menciones del composer (24 dic):** `qaap-composer-inline-tokens.ts` guarda las menciones como texto con marcas invisibles (espacio de cifra U+2007) que dejan sitio al icono; la capa de encima pinta icono y color sin cambiar el ancho del texto (nada de `font-weight` ni `padding` ahí). Al enviar, `toSentDraft` quita las marcas y devuelve el harness y el modelo elegidos; si el envío falla se restaura `sent.source`. `@` lista harneses con sus modelos, `#` tiene botón para abrir la PR al lado, y adjuntar un archivo escribe su nombre en el texto. En el mensaje enviado las pinta `qaap-transcript-user-mentions.ts` (el harness, no el modelo: el mensaje guardado solo lleva `@id`).
 
+**Vista de PR (24 dic):** los checks distinguen en cola / en marcha / cancelado, se refrescan solos (`qaap-pull-request-detail-poller.ts`: 20 s con checks en marcha, 60 s si no; en pausa con la página oculta) y `refresh()` no toca lo que se está escribiendo. `--theia-charts-orange` tiene un 33 % de opacidad: no usarlo para texto ni iconos. **Pendiente:** comentar, aprobar y editar la descripción desde esa vista solo cambia la pantalla; no llega a GitHub.
+
 **Sin causa conocida:** una tarjeta «551 Files Changed» con ficheros internos de git en una conversación en la nube; ya no queda ninguna copia de git en esos worktrees. Si vuelve a salir, mirar los nombres antes de limpiar.
 
 **Pendiente:** móvil Android real, cerrar la tapa del Mac, dos PC a la vez. El `/changes` de 13 s visto una vez en producción no se ha reproducido.

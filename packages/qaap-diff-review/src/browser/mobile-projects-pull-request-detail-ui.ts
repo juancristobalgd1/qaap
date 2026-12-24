@@ -35,6 +35,10 @@ type PullRequestDetailTab = MobileProjectsPullRequestDetailTab;
 export type PullRequestCommentDialogMode = 'comment' | 'review';
 export type PullRequestReviewVerdict = 'approve' | 'comment' | 'request_changes';
 
+type PullRequestCheckState = 'failed' | 'running' | 'queued' | 'passed' | 'skipped';
+/** What needs a look first, then what is still moving, then what is done. */
+const CHECK_STATE_ORDER: readonly PullRequestCheckState[] = ['failed', 'running', 'queued', 'passed', 'skipped'];
+
 /** Main-content pull-request detail surface opened from the sidebar navigator. */
 export class MobileProjectsPullRequestDetailUi {
 
@@ -61,6 +65,10 @@ export class MobileProjectsPullRequestDetailUi {
     protected popoverListenersCleanup: (() => void) | undefined;
     protected readonly topbarEl = document.createElement('div');
     protected renderedPullRequestKey = '';
+    /** The data last drawn: a refresh that brings nothing new leaves the page (and its running spinners) alone. */
+    protected renderedPullRequest: string | undefined;
+    /** The description was changed here; a refresh must not put GitHub's text back over it. */
+    protected descriptionEdited = false;
 
     constructor(protected readonly host: MobileProjectsPullRequestDetailHost) { }
 
@@ -140,6 +148,7 @@ export class MobileProjectsPullRequestDetailUi {
             this.activeTab = 'summary';
             this.expandedFiles.clear();
             this.descriptionEditing = false;
+            this.descriptionEdited = false;
             this.description = pullRequest.description?.trim() || this.defaultDescription(pullRequest);
             this.commentDraft = '';
             this.comments = [];
@@ -152,6 +161,13 @@ export class MobileProjectsPullRequestDetailUi {
             this.mergeConfirming = false;
             this.notice = '';
         }
+
+        if (!this.descriptionEditing && !this.descriptionEdited) {
+            // The list opens a pull request with what it knows; its own text arrives with the detail.
+            this.description = pullRequest.description?.trim() || this.defaultDescription(pullRequest);
+        }
+        this.merged = this.merged || pullRequest.state === 'merged';
+        this.renderedPullRequest = JSON.stringify(pullRequest);
 
         const root = document.createElement('div');
         root.className = 'theia-mobile-work-hub-pull-request-detail qaap-pr';
@@ -183,6 +199,29 @@ export class MobileProjectsPullRequestDetailUi {
     }
 
     /**
+     * Shows newer data of the pull request on screen. While someone is writing only the checks move, so the text and the
+     * caret stay where they are.
+     */
+    refresh(): void {
+        const pullRequest = this.host.pullRequestDetail;
+        const root = this.host.scroll.querySelector('.qaap-pr');
+        if (!pullRequest || !root || `${pullRequest.owner}/${pullRequest.repo}#${pullRequest.number}` !== this.renderedPullRequestKey) {
+            this.render();
+            return;
+        }
+        if (JSON.stringify(pullRequest) === this.renderedPullRequest) {
+            return;
+        }
+        if (this.commentDialogOpen || this.descriptionEditing) {
+            this.renderTopbar(pullRequest);
+            root.querySelector('.qaap-pr-checks-rollup')?.replaceWith(this.createChecksRollup(pullRequest));
+            root.querySelector('.qaap-pr-checks')?.replaceWith(this.createChecksContent(pullRequest));
+            return;
+        }
+        this.render();
+    }
+
+    /**
      * Header (its back · owner/repo #N ↗ · merge row is the hub header's, see {@link getTopbar}): the title; author avatar, "updated …" and a copyable
      * `gh pr checkout N`; then base ← head with the file count and the line stats.
      */
@@ -201,7 +240,13 @@ export class MobileProjectsPullRequestDetailUi {
         byline.className = 'qaap-pr-byline';
         const person = document.createElement('span');
         person.className = 'qaap-pr-person';
-        person.append(this.createAvatar(pullRequest.author, pullRequest.authorAvatarUrl));
+        const badge = document.createElement('span');
+        badge.className = `theia-mobile-work-hub-pull-request-badge qaap-pr-state theia-mod-${this.stateModifier(pullRequest)}`;
+        const badgeIcon = document.createElement('span');
+        badgeIcon.className = `codicon ${this.stateIconClass(pullRequest)}`;
+        badgeIcon.setAttribute('aria-hidden', 'true');
+        badge.append(badgeIcon, this.stateLabel(pullRequest));
+        person.append(badge, this.createAvatar(pullRequest.author, pullRequest.authorAvatarUrl));
         const author = document.createElement('span');
         author.className = 'qaap-pr-author';
         author.textContent = pullRequest.author;
@@ -294,8 +339,12 @@ export class MobileProjectsPullRequestDetailUi {
         const merge = this.createIconButton(
             this.merged ? nls.localize('qaap/pullRequests/merged', 'Merged') : nls.localize('qaap/pullRequests/merge', 'Merge'),
             'qaap-pr-icon-button qaap-pr-primary-action',
-            this.merged ? 'codicon-git-merge' : 'codicon-git-pull-request',
+            'codicon-git-merge',
         );
+        const mergeLabel = document.createElement('span');
+        mergeLabel.className = 'qaap-pr-primary-action-label';
+        mergeLabel.textContent = merge.title;
+        merge.append(mergeLabel);
         merge.classList.toggle('theia-mod-merged', this.merged);
         merge.disabled = this.merged || this.merging || !this.canMerge(pullRequest);
         merge.addEventListener('click', () => {
@@ -384,27 +433,19 @@ export class MobileProjectsPullRequestDetailUi {
         icon.setAttribute('aria-hidden', 'true');
         const label = document.createElement('span');
         if (checks.length === 0) {
-            icon.className = `codicon ${this.checkIconClass(pullRequest.tests)}`;
+            icon.className = this.checkIconClass(pullRequest.tests);
             rollup.classList.add(`theia-mod-${pullRequest.tests}`);
             label.textContent = this.checkLabel(pullRequest);
         } else {
-            const running = checks.filter(check => check.status !== 'completed').length;
-            const failing = checks.filter(check => check.status === 'completed' && this.checkFailed(check)).length;
-            if (running > 0) {
-                icon.className = 'codicon codicon-circle-large-outline';
-                rollup.classList.add('theia-mod-pending');
-                label.textContent = nls.localize('qaap/pullRequests/checksRunning', '{0} of {1} running', String(running), String(checks.length));
-            } else if (failing > 0) {
-                icon.className = 'codicon codicon-error';
-                rollup.classList.add('theia-mod-failing');
-                label.textContent = nls.localize('qaap/pullRequests/checksFailing', '{0} of {1} failing', String(failing), String(checks.length));
-            } else {
-                icon.className = 'codicon codicon-pass';
-                rollup.classList.add('theia-mod-passing');
-                label.textContent = checks.length === 1
+            const counts = this.countChecks(checks);
+            const tone = counts.failed > 0 ? 'failed' : counts.running > 0 ? 'running' : counts.queued > 0 ? 'queued' : 'passed';
+            icon.className = this.checkStateIconClass(tone);
+            rollup.classList.add(tone === 'failed' ? 'theia-mod-failing' : tone === 'passed' ? 'theia-mod-passing' : 'theia-mod-pending');
+            label.textContent = tone === 'passed'
+                ? checks.length === 1
                     ? nls.localize('qaap/pullRequests/checkPassedOne', 'Check passed')
-                    : nls.localize('qaap/pullRequests/checksPassed', 'All {0} checks passed', String(checks.length));
-            }
+                    : nls.localize('qaap/pullRequests/checksPassed', 'All {0} checks passed', String(checks.length))
+                : this.describeCheckCounts(counts, false);
         }
         rollup.append(icon, label);
         return rollup;
@@ -414,8 +455,67 @@ export class MobileProjectsPullRequestDetailUi {
         return check.conclusion === 'failure' || check.conclusion === 'timed_out' || check.conclusion === 'cancelled' || check.conclusion === 'action_required';
     }
 
+    protected checkState(check: QaapGithubPullRequestCheck): PullRequestCheckState {
+        if (check.status !== 'completed') {
+            return check.status === 'queued' ? 'queued' : 'running';
+        }
+        return this.checkFailed(check) ? 'failed' : check.conclusion === 'skipped' || check.conclusion === 'neutral' || check.conclusion === 'stale' ? 'skipped' : 'passed';
+    }
+
+    protected countChecks(checks: readonly QaapGithubPullRequestCheck[]): Record<PullRequestCheckState, number> {
+        const counts: Record<PullRequestCheckState, number> = { failed: 0, running: 0, queued: 0, passed: 0, skipped: 0 };
+        for (const check of checks) {
+            counts[this.checkState(check)]++;
+        }
+        return counts;
+    }
+
+    /** `1 failing · 2 running · 4 queued`, then what is done when `finished` is asked for. */
+    protected describeCheckCounts(counts: Record<PullRequestCheckState, number>, finished: boolean): string {
+        const parts: string[] = [];
+        const add = (count: number, text: (count: string) => string): void => {
+            if (count > 0) {
+                parts.push(text(String(count)));
+            }
+        };
+        add(counts.failed, count => nls.localize('qaap/pullRequests/countFailing', '{0} failing', count));
+        add(counts.running, count => nls.localize('qaap/pullRequests/countRunning', '{0} running', count));
+        add(counts.queued, count => nls.localize('qaap/pullRequests/countQueued', '{0} queued', count));
+        if (finished) {
+            add(counts.passed, count => nls.localize('qaap/pullRequests/countPassed', '{0} passed', count));
+            add(counts.skipped, count => nls.localize('qaap/pullRequests/countSkipped', '{0} skipped', count));
+        }
+        return parts.join(' · ');
+    }
+
+    protected checkStateIconClass(state: PullRequestCheckState): string {
+        switch (state) {
+            case 'running': return 'codicon codicon-loading codicon-modifier-spin';
+            // Waiting for a machine: a dashed ring that turns slowly, so it never reads as work being done.
+            case 'queued': return 'qaap-pr-queued-ring';
+            case 'failed': return 'codicon codicon-error';
+            case 'skipped': return 'codicon codicon-circle-slash';
+            default: return 'codicon codicon-pass';
+        }
+    }
+
+    protected checkStateLabel(check: QaapGithubPullRequestCheck, state: PullRequestCheckState): string {
+        switch (state) {
+            case 'running': return nls.localize('qaap/pullRequests/checkRunning', 'Running');
+            case 'queued': return nls.localize('qaap/pullRequests/checkQueued', 'Queued');
+            case 'skipped': return nls.localize('qaap/pullRequests/checkSkipped', 'Skipped');
+            case 'failed':
+                return check.conclusion === 'cancelled' ? nls.localize('qaap/pullRequests/checkCancelled', 'Cancelled')
+                    : check.conclusion === 'timed_out' ? nls.localize('qaap/pullRequests/checkTimedOut', 'Timed out')
+                        : check.conclusion === 'action_required' ? nls.localize('qaap/pullRequests/checkActionRequired', 'Needs action')
+                            : nls.localize('qaap/pullRequests/checkFailed', 'Failed');
+            default: return nls.localize('qaap/pullRequests/checkPassed', 'Passed');
+        }
+    }
+
     protected checkIconClass(tests: QaapGithubPullRequestSummary['tests']): string {
-        return tests === 'passing' ? 'codicon-pass' : tests === 'failing' ? 'codicon-error' : 'codicon-circle-large-outline';
+        return tests === 'passing' ? 'codicon codicon-pass' : tests === 'failing' ? 'codicon codicon-error'
+            : tests === 'pending' ? 'codicon codicon-loading codicon-modifier-spin' : 'codicon codicon-circle-large-outline';
     }
 
     protected createSummaryView(pullRequest: QaapGithubPullRequestSummary): HTMLElement {
@@ -686,6 +786,7 @@ export class MobileProjectsPullRequestDetailUi {
             textarea.setAttribute('aria-label', nls.localize('qaap/pullRequests/descriptionEditor', 'Pull request description'));
             textarea.addEventListener('input', () => {
                 this.description = textarea.value;
+                this.descriptionEdited = true;
             });
             body.append(textarea);
         } else {
@@ -706,7 +807,7 @@ export class MobileProjectsPullRequestDetailUi {
             const row = document.createElement('div');
             row.className = 'qaap-pr-check';
             const icon = document.createElement('span');
-            icon.className = `qaap-pr-check-icon codicon ${this.checkIconClass(pullRequest.tests)} theia-mod-${pullRequest.tests}`;
+            icon.className = `qaap-pr-check-icon ${this.checkIconClass(pullRequest.tests)} theia-mod-${pullRequest.tests}`;
             icon.setAttribute('aria-hidden', 'true');
             const name = document.createElement('span');
             name.className = 'qaap-pr-check-name';
@@ -715,35 +816,70 @@ export class MobileProjectsPullRequestDetailUi {
             list.append(row);
             return list;
         }
-        const order = (check: QaapGithubPullRequestCheck): number => check.status !== 'completed' ? 0 : this.checkFailed(check) ? 1 : 2;
-        for (const check of [...checks].sort((left, right) => order(left) - order(right) || left.name.localeCompare(right.name))) {
+        const counts = this.countChecks(checks);
+        list.append(this.createChecksProgress(counts, checks.length));
+        for (const check of [...checks].sort((left, right) => CHECK_STATE_ORDER.indexOf(this.checkState(left)) - CHECK_STATE_ORDER.indexOf(this.checkState(right))
+            || left.name.localeCompare(right.name))) {
+            const checkState = this.checkState(check);
             const row = document.createElement(check.url ? 'a' : 'div');
-            row.className = 'qaap-pr-check';
+            row.className = `qaap-pr-check theia-mod-${checkState}`;
             if (check.url && row instanceof HTMLAnchorElement) {
                 row.href = check.url;
                 row.target = '_blank';
                 row.rel = 'noreferrer';
             }
-            const running = check.status !== 'completed';
-            const failed = !running && this.checkFailed(check);
-            const skipped = !running && (check.conclusion === 'skipped' || check.conclusion === 'neutral');
             const icon = document.createElement('span');
-            icon.className = `qaap-pr-check-icon codicon ${running ? 'codicon-circle-large-outline theia-mod-pending'
-                : failed ? 'codicon-error theia-mod-failing' : skipped ? 'codicon-circle-slash theia-mod-skipped' : 'codicon-pass theia-mod-passing'}`;
+            icon.className = `qaap-pr-check-icon ${this.checkStateIconClass(checkState)}`;
             icon.setAttribute('aria-hidden', 'true');
+            const text = document.createElement('span');
+            text.className = 'qaap-pr-check-text';
             const name = document.createElement('span');
             name.className = 'qaap-pr-check-name';
             name.textContent = check.name;
+            name.title = check.name;
+            text.append(name);
+            // Why it failed, in the check's own words, without opening GitHub.
+            const reason = checkState === 'failed' ? check.outputTitle?.trim() : undefined;
+            if (reason) {
+                const detail = document.createElement('span');
+                detail.className = 'qaap-pr-check-detail';
+                detail.textContent = reason;
+                detail.title = reason;
+                text.append(detail);
+            }
             const state = document.createElement('span');
             state.className = 'qaap-pr-check-state';
-            state.textContent = running ? nls.localize('qaap/pullRequests/checkRunning', 'Running')
-                : failed ? nls.localize('qaap/pullRequests/checkFailed', 'Failed')
-                    : skipped ? nls.localize('qaap/pullRequests/checkSkipped', 'Skipped')
-                        : nls.localize('qaap/pullRequests/checkPassed', 'Passed');
-            row.append(icon, name, state);
+            state.textContent = this.checkStateLabel(check, checkState);
+            row.append(icon, text, state);
             list.append(row);
         }
         return list;
+    }
+
+    /** The counts of every state over a bar with one part per state; the running part moves. */
+    protected createChecksProgress(counts: Record<PullRequestCheckState, number>, total: number): HTMLElement {
+        const progress = document.createElement('div');
+        progress.className = 'qaap-pr-checks-progress';
+        const summary = document.createElement('span');
+        summary.className = 'qaap-pr-muted';
+        summary.textContent = this.describeCheckCounts(counts, true);
+        const bar = document.createElement('div');
+        bar.className = 'qaap-pr-checks-bar';
+        bar.setAttribute('role', 'progressbar');
+        bar.setAttribute('aria-label', nls.localize('qaap/pullRequests/checksProgress', 'Finished checks'));
+        bar.setAttribute('aria-valuemin', '0');
+        bar.setAttribute('aria-valuemax', String(total));
+        bar.setAttribute('aria-valuenow', String(total - counts.running - counts.queued));
+        for (const state of ['passed', 'failed', 'skipped', 'running', 'queued'] as const) {
+            if (counts[state] > 0) {
+                const part = document.createElement('span');
+                part.className = `theia-mod-${state}`;
+                part.style.flexGrow = String(counts[state]);
+                bar.append(part);
+            }
+        }
+        progress.append(summary, bar);
+        return progress;
     }
 
     protected createActivityContent(pullRequest: QaapGithubPullRequestSummary): HTMLElement {
@@ -1231,6 +1367,28 @@ export class MobileProjectsPullRequestDetailUi {
             pullRequest.branch,
             pullRequest.title,
         );
+    }
+
+    protected stateModifier(pullRequest: QaapGithubPullRequestSummary): 'merged' | 'closed' | 'draft' | 'open' {
+        return this.merged || pullRequest.state === 'merged' ? 'merged' : pullRequest.state === 'closed' ? 'closed' : pullRequest.draft ? 'draft' : 'open';
+    }
+
+    protected stateIconClass(pullRequest: QaapGithubPullRequestSummary): string {
+        switch (this.stateModifier(pullRequest)) {
+            case 'merged': return 'codicon-git-merge';
+            case 'closed': return 'codicon-git-pull-request-closed';
+            case 'draft': return 'codicon-git-pull-request-draft';
+            default: return 'codicon-git-pull-request';
+        }
+    }
+
+    protected stateLabel(pullRequest: QaapGithubPullRequestSummary): string {
+        switch (this.stateModifier(pullRequest)) {
+            case 'merged': return nls.localize('qaap/pullRequests/badgeMerged', 'Merged');
+            case 'closed': return nls.localize('qaap/pullRequests/badgeClosed', 'Closed');
+            case 'draft': return nls.localize('qaap/pullRequests/badgeDraft', 'Draft');
+            default: return nls.localize('qaap/pullRequests/badgeOpen', 'Open');
+        }
     }
 
     protected statusLabel(pullRequest: QaapGithubPullRequestSummary): string {
