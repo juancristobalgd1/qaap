@@ -951,8 +951,8 @@ export async function pickMobileContextVariable(
             ...mcpOptions,
             userMcp: {
                 ...userMcp,
-                onDidSwitch: ({ id, name }, attached) => handlers?.setComposerMcp?.(
-                    { id, name, setAttached: value => { switchUserMcpServer(userMcp, id, value, () => undefined); } }, attached),
+                onDidSwitch: ({ id, name, target }, attached) => handlers?.setComposerMcp?.(
+                    { id, name, url: target, setAttached: value => { switchUserMcpServer(userMcp, id, value, () => undefined); } }, attached),
             },
         }
         : mcpOptions;

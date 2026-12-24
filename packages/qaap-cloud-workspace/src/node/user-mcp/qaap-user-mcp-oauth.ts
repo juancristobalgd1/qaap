@@ -11,7 +11,7 @@ import { MCPOAuthCallbackService } from '@theia/ai-mcp/lib/node/mcp-oauth-callba
 import { MCPOAuthClientProvider } from '@theia/ai-mcp/lib/node/mcp-oauth-client-provider';
 import { MCPOAuthClientProviderFactory } from '@theia/ai-mcp/lib/node/mcp-oauth-client-provider-factory';
 import { deriveCredentialScope } from '@theia/ai-mcp/lib/node/mcp-oauth-keystore';
-import type { OAuthClientMetadata } from '@modelcontextprotocol/sdk/shared/auth.js';
+import type { OAuthClientInformationMixed, OAuthClientMetadata } from '@modelcontextprotocol/sdk/shared/auth.js';
 
 /** Product name shown on the authorization server's consent page (dynamic client registration `client_name`). */
 export const QAAP_USER_MCP_OAUTH_CLIENT_NAME = 'Qaaq';
@@ -26,9 +26,9 @@ const MAX_AUTHORIZATION_URL_LENGTH = 8192;
  *
  * The public origin is `QAAP_OAUTH_PUBLIC_URL` (the explicit URL of the Qaap app; the orchestrator hands it to
  * every tenant backend), else `QAAP_PUBLIC_HOST` (only the control plane has it). Without either (local
- * development) it is the loopback address of this backend; {@link isQaapUserMcpCallbackPublic} tells the two apart.
+ * development, the desktop) it is the loopback address of this backend, on the port it really listens on; {@link isQaapUserMcpCallbackPublic} tells the two apart.
  */
-export function resolveQaapUserMcpCallbackUrl(env: NodeJS.ProcessEnv = process.env): string {
+export function resolveQaapUserMcpCallbackUrl(env: NodeJS.ProcessEnv = process.env, listeningPort?: number): string {
     const explicit = env.QAAP_OAUTH_PUBLIC_URL?.trim();
     if (explicit) {
         try {
@@ -56,7 +56,7 @@ export function resolveQaapUserMcpCallbackUrl(env: NodeJS.ProcessEnv = process.e
             // Fall through to the local default.
         }
     }
-    const port = Number.parseInt(env.PORT ?? '', 10);
+    const port = listeningPort ?? Number.parseInt(env.PORT ?? '', 10);
     return `http://127.0.0.1:${Number.isInteger(port) && port > 0 ? port : 3000}${MCP_OAUTH_CALLBACK_PATH}`;
 }
 
@@ -166,6 +166,17 @@ export class QaapUserMcpAuthorizationCapture implements MCPOAuthFrontendDelegate
 export class QaapUserMcpOAuthClientProvider extends MCPOAuthClientProvider {
     override get clientMetadata(): OAuthClientMetadata {
         return { ...super.clientMetadata, client_name: QAAP_USER_MCP_OAUTH_CLIENT_NAME };
+    }
+
+    /**
+     * A client registered for another address (this backend had another port) cannot sign in from here: the provider refuses the
+     * redirect. For a sign-in it is registered again; a silent refresh keeps the client its tokens belong to.
+     */
+    override async clientInformation(): Promise<OAuthClientInformationMixed | undefined> {
+        const client = await super.clientInformation();
+        const redirects = client && 'redirect_uris' in client ? client.redirect_uris : undefined;
+        return this.interactive && !this.config.clientId && Array.isArray(redirects) && redirects.length > 0 && !redirects.some(uri => String(uri) === this.callbackUrl)
+            ? undefined : client;
     }
 }
 

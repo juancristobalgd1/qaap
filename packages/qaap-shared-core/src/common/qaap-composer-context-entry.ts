@@ -24,7 +24,7 @@ export interface StickyComposerContextEntry {
     displayName?: string;
     plugin?: { readonly id: string; readonly name: string; readonly iconUrl?: string };
     /** A server of the user switched on for the conversation while this message is written; `setAttached` is that switch. */
-    mcp?: { readonly id: string; readonly name: string; readonly setAttached: (attached: boolean) => void };
+    mcp?: { readonly id: string; readonly name: string; readonly url?: string; readonly setAttached: (attached: boolean) => void };
     /** Set once an attachment is uploaded outside the project: the chip keeps the ref and sends only its id. */
     attachment?: QaapAgentAttachmentRef;
 }

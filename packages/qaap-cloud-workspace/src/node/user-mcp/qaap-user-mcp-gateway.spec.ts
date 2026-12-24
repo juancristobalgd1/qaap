@@ -16,7 +16,7 @@ import { MCPOAuthCallbackResponder } from '@theia/ai-mcp/lib/node/mcp-oauth-call
 import { MCPOAuthCallbackBackendContribution } from '@theia/ai-mcp/lib/node/mcp-oauth-callback-backend-contribution';
 import { parseQaapSecretKeys, QaapSecretCipher } from '@theia/qaap-persistence/lib/node/qaap-secret-cipher';
 import { QaapSqliteConnectionRegistry } from '@theia/qaap-persistence/lib/node/qaap-sqlite-store';
-import { QaapUserMcpStatus, QaapUserMcpStatusDetail } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
+import { QaapUserMcpConnectResult, QaapUserMcpStatus, QaapUserMcpStatusDetail } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
 import { QaapUserMcpGateway, QaapUserMcpGatewayError, QaapUserMcpGatewayOptions, QaapUserMcpStatusChange } from './qaap-user-mcp-gateway';
 import { QaapUserMcpRegistry, QaapUserMcpRegistryError } from './qaap-user-mcp-registry';
 import { FakeOAuthMcpServer } from './test/fake-oauth-mcp-server';
@@ -122,6 +122,33 @@ describe('QaapUserMcpGateway', function (): void {
         await fake.stop();
         connections.closeUnder(tmpDir);
         fs.rmSync(tmpDir, { recursive: true, force: true });
+    });
+
+    describe("sign-in on the user's own computer", () => {
+        const redirectOf = (result: QaapUserMcpConnectResult): string | null | undefined =>
+            result.kind === 'authorization' ? new URL(result.authorizationUrl).searchParams.get('redirect_uri') : undefined;
+
+        it('comes back to the port this backend listens on, also when the client was registered for another', async () => {
+            const server = addServer();
+            const elsewhere = gatewayWith({ callbackUrl: 'http://127.0.0.1:3000/mcp/oauth/callback' });
+            expect(redirectOf(await elsewhere.connect('alice', server.id))).to.equal('http://127.0.0.1:3000/mcp/oauth/callback');
+            await elsewhere.dispose();
+
+            const gateway = gatewayWith({ callbackUrl: undefined });
+            gateway.onStart(callbackServer);
+            const result = await gateway.connect('alice', server.id);
+            expect(redirectOf(result)).to.equal(callbackUrl);
+            expect(fake.registrations.map(registration => registration.redirectUris)).to.deep.equal([['http://127.0.0.1:3000/mcp/oauth/callback'], [callbackUrl]]);
+            await fetch(await fake.approve((result as { authorizationUrl: string }).authorizationUrl));
+            await waitFor(async () => (await gateway.status('alice', server.id)).state === 'connected', 'the server to connect');
+        });
+
+        it('comes back to the address the desktop app opens for it', async () => {
+            const server = addServer();
+            const gateway = gatewayWith({ callbackUrl: undefined, callbackEndpoint: { getRedirectUrl: async () => 'http://127.0.0.1:28932/mcp/oauth/callback' } });
+            gateway.onStart(callbackServer);
+            expect(redirectOf(await gateway.connect('alice', server.id))).to.equal('http://127.0.0.1:28932/mcp/oauth/callback');
+        });
     });
 
     describe('hosted sign-in', () => {

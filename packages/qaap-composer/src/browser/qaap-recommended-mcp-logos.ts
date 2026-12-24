@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { MCP_PLUGIN_ICON_SVGS } from '@theia/qaap-composer/lib/common/qaap-mcp-plugin-icon-assets';
-import { resolveMcpPluginIconAssetKey } from '@theia/qaap-composer/lib/common/qaap-mcp-plugin-icons';
+import { MCP_PLUGIN_ICON_SVGS } from '../common/qaap-mcp-plugin-icon-assets';
+import { resolveMcpPluginIconAssetKey } from '../common/qaap-mcp-plugin-icons';
 import { QAAP_RECOMMENDED_MCP_CATALOG, QaapRecommendedMcp } from '../common/qaap-recommended-mcp-catalog';
 
 /**

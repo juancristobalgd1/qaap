@@ -58,7 +58,7 @@ function createIconSlot(text: string, icon: HTMLElement): HTMLElement {
 function renderSegment(
     segment: QaapComposerInlineSegment,
     getPullRequestState: ((pullRequestNumber: number) => QaapComposerPullRequestState | undefined) | undefined,
-    createPluginIcon: (name: string) => HTMLElement,
+    createNamedIcon: (kind: 'plugin' | 'mcp', name: string) => HTMLElement,
 ): Node {
     if (segment.kind === 'text') {
         return document.createTextNode(segment.text);
@@ -84,7 +84,7 @@ function renderSegment(
         token.append(createIconSlot(QAAP_COMPOSER_ICON_PAD, icon), segment.text.slice(QAAP_COMPOSER_ICON_PAD.length));
         return token;
     } else if (segment.name) {
-        const icon = segment.kind === 'plugin' ? createPluginIcon(segment.name) : createCodicon(segment.kind === 'mcp' ? 'codicon-plug' : 'codicon-book');
+        const icon = segment.kind === 'plugin' || segment.kind === 'mcp' ? createNamedIcon(segment.kind, segment.name) : createCodicon('codicon-book');
         token.append(createIconSlot(segment.text.slice(0, -segment.name.length), icon), segment.name);
         return token;
     }
@@ -113,6 +113,7 @@ export function attachStickyComposerSyntaxHighlight(options: {
     getPlugins?: () => readonly { readonly name: string; readonly iconUrl?: string }[];
     getMcpNames?: () => readonly string[];
     createPluginIcon?: (iconUrl: string | undefined) => HTMLElement;
+    createMcpIcon?: (name: string) => HTMLElement;
     getPullRequestState?: (pullRequestNumber: number) => QaapComposerPullRequestState | undefined;
 }): StickyComposerSyntaxHighlightUi {
     const { inputEditor, input } = options;
@@ -137,24 +138,27 @@ export function attachStickyComposerSyntaxHighlight(options: {
     });
 
     /** Kept between repaints: a new image for each letter typed would blink. */
-    const pluginIcons = new Map<string, HTMLElement>();
+    const namedIcons = new Map<string, HTMLElement>();
     const refresh = (): void => {
         const used = new Set<string>();
-        const createPluginIcon = (name: string): HTMLElement => {
-            const slotted = pluginIcons.get(name);
+        const createNamedIcon = (kind: 'plugin' | 'mcp', name: string): HTMLElement => {
+            const key = `${kind}:${name}`;
+            const slotted = namedIcons.get(key);
             if (slotted) {
                 // An image that failed has put its fallback in the holder.
-                return used.has(name) ? slotted.cloneNode(true) as HTMLElement : (used.add(name), slotted);
+                return used.has(key) ? slotted.cloneNode(true) as HTMLElement : (used.add(key), slotted);
             }
             const holder = document.createElement('span');
             holder.className = 'theia-mod-token-plugin-icon';
-            holder.append(options.createPluginIcon?.(options.getPlugins?.().find(plugin => plugin.name === name)?.iconUrl) ?? createCodicon('codicon-extensions'));
-            pluginIcons.set(name, holder);
-            used.add(name);
+            holder.append(kind === 'mcp'
+                ? options.createMcpIcon?.(name) ?? createCodicon('codicon-plug')
+                : options.createPluginIcon?.(options.getPlugins?.().find(plugin => plugin.name === name)?.iconUrl) ?? createCodicon('codicon-extensions'));
+            namedIcons.set(key, holder);
+            used.add(key);
             return holder;
         };
         const segments = input.value ? QaapComposerInlineTokens.parse(input.value, tokenSource()) : [];
-        highlight.replaceChildren(...segments.map(segment => renderSegment(segment, options.getPullRequestState, createPluginIcon)));
+        highlight.replaceChildren(...segments.map(segment => renderSegment(segment, options.getPullRequestState, createNamedIcon)));
         highlight.scrollTop = input.scrollTop;
     };
 

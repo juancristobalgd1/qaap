@@ -7,6 +7,9 @@ import { createHash } from 'node:crypto';
 import type { BackendApplicationContribution } from '@theia/core/lib/node';
 import { Emitter, Event } from '@theia/core/lib/common/event';
 import { MCPServerDescription, MCPServerStatus, RemoteMCPServerDescription } from '@theia/ai-mcp/lib/common/mcp-server-manager';
+import type * as http from 'http';
+import type * as https from 'https';
+import type { MCPOAuthCallbackEndpoint } from '@theia/ai-mcp/lib/node/mcp-oauth-callback-endpoint';
 import { MCPOAuthCallbackService, MCP_OAUTH_CALLBACK_TIMEOUT } from '@theia/ai-mcp/lib/node/mcp-oauth-callback-service';
 import { deriveCredentialScope, mcpOAuthAccount, MCP_OAUTH_KEYSTORE_SERVICE, parseStoredTokens } from '@theia/ai-mcp/lib/node/mcp-oauth-keystore';
 import { isQaapTenantBackendMode, QAAP_TENANT_LOGIN_ENV } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
@@ -74,6 +77,8 @@ export interface QaapUserMcpGatewayOptions {
     readonly callbackService: MCPOAuthCallbackService;
     /** Default: `https://<QAAP_PUBLIC_HOST>/mcp/oauth/callback`. */
     readonly callbackUrl?: string;
+    /** The desktop app's own address for these redirects: its backend refuses a page without the app's token. */
+    readonly callbackEndpoint?: MCPOAuthCallbackEndpoint;
     /** Default: hosted or per-tenant backends are strict (https only, public hosts only). */
     readonly strict?: boolean;
     /** The network call under the guard; `globalThis.fetch` unless a test replaces it. */
@@ -161,7 +166,11 @@ export class QaapUserMcpGateway implements BackendApplicationContribution {
 
     protected readonly registry: QaapUserMcpRegistry;
     protected readonly callbackService: MCPOAuthCallbackService;
-    protected readonly callbackUrl: string;
+    protected callbackUrl: string;
+    protected readonly callbackEndpoint: MCPOAuthCallbackEndpoint | undefined;
+    /** `true` when the address was given, not worked out from where this backend listens. */
+    protected readonly callbackFixed: boolean;
+    protected httpServer: Pick<http.Server | https.Server, 'address'> | undefined;
     protected readonly strict: boolean;
     protected readonly guard: QaapUserMcpEgressGuard;
     protected readonly prober: QaapUserMcpProbe;
@@ -182,6 +191,8 @@ export class QaapUserMcpGateway implements BackendApplicationContribution {
         this.registry = options.registry;
         this.callbackService = options.callbackService;
         this.callbackUrl = options.callbackUrl ?? resolveQaapUserMcpCallbackUrl();
+        this.callbackEndpoint = options.callbackEndpoint;
+        this.callbackFixed = options.callbackUrl !== undefined || isQaapUserMcpCallbackPublic(this.callbackUrl);
         this.strict = options.strict ?? isQaapHostedOrTenantBackendRuntime();
         this.guard = options.guard ?? new QaapUserMcpEgressGuard({ strict: this.strict, fetch: options.fetch });
         this.requireProxy = options.requireProxy ?? (this.strict && !QaapUserMcpGateway.proxyConfigured());
@@ -196,7 +207,8 @@ export class QaapUserMcpGateway implements BackendApplicationContribution {
     // ---- lifecycle -------------------------------------------------------------------------------------------
 
     /** Reconnects the tenant's stored servers (silently) so agents find them ready after a restart. */
-    onStart(): void {
+    onStart(server?: http.Server | https.Server): void {
+        this.httpServer = server;
         if (this.tenantLogin && process.env[QAAP_USER_MCP_AUTOSTART_ENV]?.trim() !== '0') {
             void this.restore(this.tenantLogin).catch(error =>
                 console.warn(`[qaap-user-mcp] could not restore the stored servers: ${QaapUserMcpGateway.describeError(error)}`));
@@ -319,9 +331,27 @@ export class QaapUserMcpGateway implements BackendApplicationContribution {
         return result;
     }
 
+    /** Where the provider sends the user back to, on the user's own computer: known only once this backend listens. */
+    protected async locateCallback(): Promise<void> {
+        if (this.callbackFixed || this.strict) {
+            return;
+        }
+        const address = this.httpServer?.address();
+        this.callbackUrl = this.callbackEndpoint
+            ? await this.callbackEndpoint.getRedirectUrl()
+            : resolveQaapUserMcpCallbackUrl(process.env, address && typeof address === 'object' ? address.port : undefined);
+    }
+
     protected async beginInteractive(entry: GatewayEntry, server: QaapUserMcpServer, generation: number): Promise<QaapUserMcpConnectResult> {
         // A stale attempt (expired sign-in, failed start) is cancelled before the new one starts.
         await this.closeConnection(entry);
+        try {
+            await this.locateCallback();
+        } catch (error) {
+            // Another app of this computer has the port the provider comes back to.
+            console.warn(`[qaap-user-mcp] no address for the sign-in: ${QaapUserMcpGateway.describeError(error)}`);
+            return { kind: 'unavailable', status: { id: server.id, state: 'error', detail: QaapUserMcpGateway.describeError(error), updatedAt: this.now() } };
+        }
         if (this.launchCancelled(entry, generation)) {
             // A Disconnect, sign-out or removal came in while the old connection was closing: this Connect is void.
             return { kind: 'unavailable', status: await this.statusOf(entry.owner, server) };

@@ -9,6 +9,7 @@ import type { QaapUserMcpConnectFlow } from '@theia/qaap-shared-core/lib/browser
 import type { QaapUserMcpClient } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-client';
 import type { QaapUserMcpService } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-service';
 import { QAAP_USER_MCP_MAX_ATTACHED_SERVERS, type QaapUserMcpServerView } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
+import { createQaapMcpMark, resolveQaapMcpIconId } from './qaap-recommended-mcp-logos';
 import { QaapUserMcpView } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-view';
 
 /**
@@ -29,7 +30,7 @@ export interface MobileUserMcpAttachContext {
     /** Reads what the backend has attached to this composer's conversation, to replace the local copy. */
     readonly loadAttachments?: (scope: string) => Promise<readonly string[] | undefined>;
     /** A switch of this menu changed, also when the backend refused it and it went back. */
-    readonly onDidSwitch?: (server: { readonly id: string; readonly name: string }, attached: boolean) => void;
+    readonly onDidSwitch?: (server: { readonly id: string; readonly name: string; readonly target?: string }, attached: boolean) => void;
     /** Opens Settings → MCP, where servers are added, allowed and removed. */
     readonly openSettings?: () => void | Promise<void>;
 }
@@ -117,9 +118,9 @@ function createUserMcpRow(view: QaapUserMcpServerView, context: MobileUserMcpAtt
     item.dataset.serverId = server.id;
 
     const icon = document.createElement('span');
-    icon.className = 'theia-mobile-mcp-attach-server-icon theia-mod-generic';
+    icon.className = 'theia-mobile-mcp-attach-server-icon theia-mod-mark';
     icon.setAttribute('aria-hidden', 'true');
-    icon.textContent = (server.name.trim().charAt(0) || '?').toUpperCase();
+    icon.append(createQaapMcpMark(resolveQaapMcpIconId({ name: server.name, url: server.target }), server.name));
     const status = document.createElement('span');
     status.className = 'theia-mobile-mcp-attach-server-status';
     status.classList.add(presentation.tone === 'ok' ? 'theia-mod-running' : presentation.tone === 'error' ? 'theia-mod-errored' : 'theia-mod-idle');
@@ -152,7 +153,7 @@ function createUserMcpRow(view: QaapUserMcpServerView, context: MobileUserMcpAtt
     }
     item.append(icon, text);
 
-    if (presentation.actions.includes('connect') && view.status.state === 'needs-sign-in') {
+    if (presentation.actions.includes('connect') && (view.status.state === 'needs-sign-in' || view.status.state === 'connecting')) {
         item.append(createSignInButton(view, context, rerender));
     } else {
         item.append(createAttachSwitch(view, attached || alwaysOn, presentation.attachable, context, rerender, alwaysOn));

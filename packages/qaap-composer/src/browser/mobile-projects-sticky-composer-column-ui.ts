@@ -41,6 +41,7 @@ import {
     writeComposerInput,
 } from './qaap-sticky-composer-context-ui';
 import { composerInlineContext, type StickyComposerContextEntry } from '@theia/qaap-shared-core/lib/common/qaap-composer-context-entry';
+import { createQaapMcpMark, resolveQaapMcpIconId } from './qaap-recommended-mcp-logos';
 import { attachComposerInlineContext } from './qaap-composer-inline-context';
 import { getQaapPluginsMarketplaceEntry } from '../common/qaap-plugins-marketplace-entry';
 import type { AIVariableResolutionRequest } from '@theia/ai-core';
@@ -546,6 +547,7 @@ export class MobileProjectsStickyComposerColumnUi {
                 getMcpNames: () => options.getContext().flatMap(entry => entry.mcp?.name ?? []),
                 createPluginIcon: iconUrl => getQaapPluginsMarketplaceEntry()?.createPluginIcon?.(iconUrl, 'theia-mod-token-plugin-image')
                     ?? Object.assign(document.createElement('span'), { className: 'codicon codicon-extensions' }),
+                createMcpIcon: name => createQaapMcpMark(resolveQaapMcpIconId({ name, url: options.getContext().find(entry => entry.mcp?.name === name)?.mcp?.url }), name),
                 getPullRequestState: options.getPullRequestState,
             })
             : undefined;

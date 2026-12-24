@@ -68,6 +68,7 @@ import { QaapDeviceRequestPoller } from './qaap-device-request-poller';
 import { QaapRemoteControlService } from './qaap-remote-control-service';
 import { QaapRemoteLivePublisher } from './qaap-remote-live-publisher';
 import { QaapAutoCloudHandoffSettingsStore } from './qaap-auto-cloud-handoff-settings-store';
+import { MCPOAuthCallbackEndpoint } from '@theia/ai-mcp/lib/node/mcp-oauth-callback-endpoint';
 import { MCPOAuthCallbackService } from '@theia/ai-mcp/lib/node/mcp-oauth-callback-service';
 import { QaapUserMcpAgentEndpoint } from './user-mcp/qaap-user-mcp-agent-endpoint';
 import { QaapUserMcpAgentService } from './user-mcp/qaap-user-mcp-agent-service';
@@ -675,6 +676,7 @@ export default new ContainerModule((bind, _unbind, isBound, rebind, _unbindAsync
     bind(QaapUserMcpGateway).toDynamicValue(({ container }) => new QaapUserMcpGateway({
         registry: container.get(QaapUserMcpRegistry),
         callbackService: container.get(MCPOAuthCallbackService),
+        ...(container.isBound(MCPOAuthCallbackEndpoint) ? { callbackEndpoint: container.get<MCPOAuthCallbackEndpoint>(MCPOAuthCallbackEndpoint) } : {}),
     })).inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapUserMcpGateway);
     bind(QaapUserMcpSettingsMigration).toDynamicValue(({ container }) => new QaapUserMcpSettingsMigration({

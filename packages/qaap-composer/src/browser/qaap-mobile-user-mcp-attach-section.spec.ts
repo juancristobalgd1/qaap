@@ -138,6 +138,16 @@ describe('composer MCP menu: user MCP servers', () => {
         expect(container.querySelector('.theia-mobile-mcp-attach-toggle')!.getAttribute('aria-checked')).to.equal('false');
     });
 
+    it('has the mark of Settings, and offers to finish a sign-in that did not end', () => {
+        const waiting = view(1, 'connecting', 'Notion', 'https://mcp.notion.com/mcp');
+        const views = [{ ...waiting, status: { ...waiting.status, detail: 'awaiting-sign-in' } }, view(2, 'connecting')];
+        const [notion, other] = Array.from(render(views, context(views)).querySelectorAll('.theia-mobile-mcp-attach-remote-row'));
+        expect(notion.querySelector('.qaap-user-mcp-mark svg')).to.not.equal(null);
+        expect(notion.querySelector('.theia-mobile-mcp-attach-server-hint')!.textContent).to.equal('Sign-in not finished');
+        expect(notion.querySelector('.theia-mobile-mcp-attach-signin')!.textContent).to.equal('Sign in');
+        expect(other.querySelector('.theia-mobile-mcp-attach-signin')).to.equal(null);
+    });
+
     it('tells the composer of each switch, and of one the backend refused', async () => {
         const views = [view(1, 'connected')];
         const told: [string, boolean][] = [];
