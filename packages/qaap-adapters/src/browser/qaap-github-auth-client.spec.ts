@@ -11,8 +11,11 @@ import {
     deleteQaapGithubRepository,
     fetchQaapGithubPullRequests,
     fetchQaapProjectSessions,
+    invalidateQaapAuthSessionCache,
+    isQaapGithubAccountMissing,
     openQaapGithubRepository,
     QaapApiRequestError,
+    refreshQaapDesktopGithubCredential,
     startQaapGithubWorkspaceJob,
 } from './qaap-github-auth-client';
 import { resetGithubPullRequestsBackoff } from './qaap-github-pull-requests-backoff';
@@ -168,5 +171,27 @@ describe('qaap-github-auth-client API error mapping', () => {
         expect(apiError.status).to.equal(403);
         expect(apiError.message).to.equal('Your Starter plan allows 3 active repositories.');
         expect(apiError.details).to.equal(body);
+    });
+});
+
+describe('qaap-github-auth-client GitHub account', () => {
+    const originalFetch = globalThis.fetch;
+    afterEach(() => {
+        globalThis.fetch = originalFetch;
+        invalidateQaapAuthSessionCache();
+    });
+
+    it('is missing only once the server said that there is none', async () => {
+        const read = async (response: Response): Promise<boolean> => {
+            invalidateQaapAuthSessionCache();
+            globalThis.fetch = (async () => response) as typeof fetch;
+            await refreshQaapDesktopGithubCredential();
+            return isQaapGithubAccountMissing();
+        };
+        const user = { provider: 'gitlab', login: 'gitlab-user', name: 'GitLab' };
+        expect(isQaapGithubAccountMissing(), 'nothing read yet').to.equal(false);
+        expect(await read(new Response('', { status: 500 })), 'the server failed').to.equal(false);
+        expect(await read(Response.json({ signedIn: true, user })), 'local mode without an account').to.equal(true);
+        expect(await read(Response.json({ signedIn: true, user, githubCredential: { source: 'gh', user: { login: 'a', name: 'A' } } }))).to.equal(false);
     });
 });

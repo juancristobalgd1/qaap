@@ -95,14 +95,14 @@ import { type QaapSegmentedFieldController } from '@theia/qaap-shared-core/lib/b
 import { buildQaapAccountMenuEntries, QAAP_AUTH_SIGN_IN_GITHUB_COMMAND, toggleQaapAccountMenu } from './qaap-workbench-account-menu';
 import { resolveQaapAccountMenuProfile } from './qaap-account-avatar-visual';
 import { openQaapFeedbackDialog } from './qaap-feedback-dialog';
-import { createQaapEmptyWelcomeHints } from './qaap-empty-welcome-hints';
+import { createQaapEmptyWelcomeHints, syncQaapEmptyWelcomeHints } from './qaap-empty-welcome-hints';
 import { QAAP_PROJECT_SWITCHER_COMMAND } from './qaap-project-switcher-contribution';
 import { readQaapAuthUser } from '@theia/qaap-adapters/lib/browser/qaap-auth-session';
 import { QaapWorkHubShellSnapshotWriter } from '@theia/qaap-adapters/lib/browser/qaap-work-hub-shell-snapshot';
 import type { AnnotationComposerSessionControls } from '@theia/qaap-adapters/lib/browser/qaap-preview-annotation-popover';
 import { } from '@theia/qaap-composer/lib/browser/qaap-preview-annotation-composer-session';
 import type { QaapGithubPullRequestSummary } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
-import { isQaapGithubAccountConnected, lookupQaapGithubPullRequest } from '@theia/qaap-adapters/lib/browser/qaap-github-auth-client';
+import { isQaapGithubAccountConnected, isQaapGithubAccountMissing, lookupQaapGithubPullRequest } from '@theia/qaap-adapters/lib/browser/qaap-github-auth-client';
 import { MobileProjectsExecutionSurfaceTabsUi, resolveWorkHubAuxPanelForSettingsToggle, type MobileProjectsExecutionSurfaceTabsHost } from './mobile-projects-execution-surface-tabs-ui';
 import { QaapWorkHubPreviewLiveClient } from './qaap-work-hub-preview-live-client';
 import { openMarketplacePluginApp } from './mobile-work-hub-aux-sheet';
@@ -884,6 +884,8 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     protected readonly onAuthSessionChanged = (): void => {
         this.panelLifecycleUi.updateAccountAvatar();
         this.sessionsSidebar?.updateAccountAvatar();
+        // The full-screen chat of a phone hangs from the body, not from this panel.
+        syncQaapEmptyWelcomeHints(document, !isQaapGithubAccountMissing());
         onAuthSessionChangedHandler(this);
     };
 
@@ -2887,7 +2889,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     }
 
     protected createEmptyWelcomeHintChips(hasOpenProject: boolean): HTMLElement | undefined {
-        return createQaapEmptyWelcomeHints(isQaapGithubAccountConnected(), {
+        return createQaapEmptyWelcomeHints(!isQaapGithubAccountMissing(), {
             // The Work Hub's own project picker (Project / Branch / Run in), anchored on the header project
             // button; the quick-pick switcher only when the header has no project to anchor on.
             openProject: () => {

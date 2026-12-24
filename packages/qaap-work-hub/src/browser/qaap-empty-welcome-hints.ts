@@ -5,6 +5,8 @@
 
 import { nls } from '@theia/core';
 
+const GROUP_CLASS = 'theia-mobile-agent-transcript-empty-hints';
+
 export type QaapEmptyWelcomeHintId = 'openProject' | 'connectGithub';
 
 export interface QaapEmptyWelcomeHintActions {
@@ -34,17 +36,13 @@ function emptyWelcomeHintLabel(id: QaapEmptyWelcomeHintId): string {
     }
 }
 
-/** Builds the hint row; each chip runs an existing Work Hub action, nothing new is reloaded. */
-export function createQaapEmptyWelcomeHints(signedIn: boolean, actions: QaapEmptyWelcomeHintActions, hasOpenProject = false): HTMLElement | undefined {
-    const hintIds = resolveEmptyWelcomeHintIds(signedIn, hasOpenProject);
-    if (hintIds.length === 0) {
-        return undefined;
-    }
+/** Builds the hint row; each chip runs an existing Work Hub action, nothing new is reloaded. {@link syncQaapEmptyWelcomeHints} keeps it right. */
+export function createQaapEmptyWelcomeHints(signedIn: boolean, actions: QaapEmptyWelcomeHintActions, hasOpenProject = false): HTMLElement {
     const group = document.createElement('div');
-    group.className = 'theia-mobile-agent-transcript-empty-hints';
+    group.className = GROUP_CLASS;
     group.setAttribute('role', 'group');
     group.setAttribute('aria-label', nls.localize('qaap/welcomeHints/aria', 'Getting started'));
-    for (const id of hintIds) {
+    for (const id of resolveEmptyWelcomeHintIds(false, hasOpenProject)) {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'theia-mobile-agent-transcript-empty-hint';
@@ -53,5 +51,19 @@ export function createQaapEmptyWelcomeHints(signedIn: boolean, actions: QaapEmpt
         button.addEventListener('click', () => actions[id]());
         group.append(button);
     }
+    syncGroup(group, signedIn);
     return group;
+}
+
+/** The account is often known only after the chat was drawn, and it can change while it is on screen. */
+export function syncQaapEmptyWelcomeHints(root: ParentNode, signedIn: boolean): void {
+    root.querySelectorAll<HTMLElement>(`.${GROUP_CLASS}`).forEach(group => syncGroup(group, signedIn));
+}
+
+function syncGroup(group: HTMLElement, signedIn: boolean): void {
+    const chips = [...group.querySelectorAll<HTMLElement>('[data-welcome-hint]')];
+    for (const chip of chips) {
+        chip.hidden = signedIn && chip.dataset.welcomeHint === 'connectGithub';
+    }
+    group.hidden = chips.every(chip => chip.hidden);
 }
