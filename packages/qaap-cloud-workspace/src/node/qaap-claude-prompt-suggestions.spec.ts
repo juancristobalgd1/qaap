@@ -77,7 +77,7 @@ describe('qaap-claude-prompt-suggestions', () => {
             dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-claude-ps-'));
         });
         afterEach(() => {
-            fs.rmSync(dir, { recursive: true, force: true });
+            fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         });
         const install = (version: string): string => {
             const pkg = path.join(dir, version, 'node_modules', '@anthropic-ai', 'claude-code');
@@ -132,7 +132,7 @@ describe('qaap-claude-prompt-suggestions', () => {
         afterEach(() => {
             clock?.restore();
             clock = undefined;
-            fs.rmSync(logDir, { recursive: true, force: true });
+            fs.rmSync(logDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
         });
 
         function createPostResultHarness(): {
