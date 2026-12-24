@@ -169,7 +169,9 @@ describe('QaapAgentDelegationEndpoint', function (): void {
         expect(response.status).to.equal(200);
         const agents = response.body.agents as { agent: string; selectable: boolean }[];
         expect(agents.some(agent => agent.agent === 'codex' && agent.selectable)).to.equal(true);
-        expect((await post(harness, '/list-agents', { agent: 'x' }, parentToken)).status).to.equal(400);
+        expect((await post(harness, '/list-agents', { agent: 'codex' }, parentToken)).body.agents).to.have.length(1);
+        expect((await post(harness, '/list-agents', { agent: '../x' }, parentToken)).status).to.equal(400);
+        expect((await post(harness, '/list-agents', { other: 'x' }, parentToken)).status).to.equal(400);
     });
 
     it('maps the per-turn limit to 429', async () => {

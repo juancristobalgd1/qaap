@@ -80,6 +80,8 @@
 
 **La PR de una tarea dice qué cambia (24 dic, `feat/task-pr-says-what-changed`):** el agente acaba con una línea oculta `@@QAAP:PR@@ título || qué y por qué` (`qaap-pull-request-proposal.ts`), escrita para publicarse: título, resumen y commit salen de ahí, salvo que el usuario haya puesto título a la tarea. Un título cambiado en GitHub ya no se pisa (`publishedTitle`). «Checks» toma el veredicto del turno que hizo el cambio y, si Qaap no comprobó nada, los totales de las pruebas que pasó el agente (`qaap-agent-run-checks.ts`). Probado con Codex en local; en producción, sin probar aún.
 
+**Dirigir gasta menos (24 dic, `perf/long-chats`):** `qaaq_list_agents` devolvía 31 KB (todos los modelos, con sangría) cada vez que un agente dirigía, y eso viajaba también al abrir el chat. Ahora, 12 modelos por harness sin sangría (~2 KB) y `agent` pide todos los de uno. Medido: transformar un chat de 400 turnos cuesta 0,02 ms, así que «procesar solo la página pedida» no merece la pena; abrir un chat largo es red (385 KB, 89 comprimidos).
+
 **Sin causa conocida:** una tarjeta «551 Files Changed» con ficheros internos de git en una conversación en la nube; ya no queda ninguna copia de git en esos worktrees. Si vuelve a salir, mirar los nombres antes de limpiar.
 
 **Pendiente:** móvil Android real, cerrar la tapa del Mac, dos PC a la vez. El `/changes` de 13 s visto una vez en producción no se ha reproducido.
