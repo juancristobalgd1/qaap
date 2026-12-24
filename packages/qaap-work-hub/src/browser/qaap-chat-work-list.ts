@@ -53,7 +53,8 @@ export class QaapChatWorkList {
 
     render(chatHost: HTMLElement, conv: QaapAgentConversationDTO): void {
         const existing = chatHost.querySelector<HTMLElement>(':scope > .qaap-chat-work');
-        const works = this.collect(conv);
+        // In the order of the rows, so that a change of order alone is a change too.
+        const works = this.collect(conv).sort((left, right) => ORDER[left.state] - ORDER[right.state] || right.updatedAt - left.updatedAt);
         if (works.length === 0) {
             existing?.remove();
             return;
@@ -126,17 +127,16 @@ export class QaapChatWorkList {
     protected createRows(works: readonly Work[]): HTMLElement {
         const list = document.createElement('div');
         list.className = 'qaap-chat-work-rows';
-        const sorted = [...works].sort((left, right) => ORDER[left.state] - ORDER[right.state] || right.updatedAt - left.updatedAt);
-        for (const work of sorted.slice(0, MAX_ROWS)) {
+        for (const work of works.slice(0, MAX_ROWS)) {
             list.append(createTranscriptWorkRow({
                 title: work.title, from: work.from, state: work.state, onOpen: work.open,
                 hint: work.kind === 'thread' ? nls.localize('qaap/threads/open', 'Open the thread') : nls.localize('qaap/chatWork/openSubagent', 'Open the subagent'),
             }));
         }
-        if (sorted.length > MAX_ROWS) {
+        if (works.length > MAX_ROWS) {
             const more = document.createElement('span');
             more.className = 'qaap-chat-work-more';
-            more.textContent = nls.localize('qaap/chatWork/more', 'and {0} earlier ones', String(sorted.length - MAX_ROWS));
+            more.textContent = nls.localize('qaap/chatWork/more', 'and {0} earlier ones', String(works.length - MAX_ROWS));
             list.append(more);
         }
         return list;
@@ -179,7 +179,8 @@ export class QaapChatWorkList {
 
     protected stateOf(taskState: string, summary?: Summary): QaapAgentThreadState {
         switch (resolveQaapAgentTaskVisualStatus({ state: taskState }, summary).id) {
-            case 'running': case 'queued': return 'working';
+            // `background`: its answer is there, and its task still finishes.
+            case 'running': case 'queued': case 'background': return 'working';
             case 'blocked': return 'needs-you';
             case 'failed': case 'interrupted': return 'failed';
             case 'cancelled': return 'stopped';

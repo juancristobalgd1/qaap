@@ -85,6 +85,20 @@ describe('QaapChatWorkList', () => {
         expect(head()).to.equal(undefined);
     });
 
+    it('follows a change of order alone, and one that still finishes counts as working', () => {
+        add('a', 'completed', { openedFromId: 'chat', updatedAt: 1 });
+        add('b', 'completed', { openedFromId: 'chat', updatedAt: 2 });
+        list.render(host, chat);
+        head()!.click();
+        expect(rows()).to.deep.equal(['b|web · Finished', 'a|web · Finished']);
+        summaries[0] = { ...summaries[0], updatedAt: 3 };
+        list.render(host, chat);
+        expect(rows()).to.deep.equal(['a|web · Finished', 'b|web · Finished']);
+        summaries[1] = { ...summaries[1], status: 'settled' };
+        list.render(host, chat);
+        expect(rows()).to.deep.equal(['b|web · Working', 'a|web · Finished']);
+    });
+
     it('lists the tasks that have no conversation, and never a subagent twice', () => {
         add('helper', 'completed', { parentConversationId: 'chat' });
         tasks = [

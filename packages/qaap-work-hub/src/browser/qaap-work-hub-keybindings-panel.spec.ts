@@ -151,7 +151,7 @@ describe('QaapWorkHubKeybindingsPanel', () => {
         expect(rowLabels(harness.host)).to.deep.equal(['Chat: Maximize Chat']);
         expect(groupTitles(harness.host)).to.deep.equal(['Work Hub']);
 
-        search!.value = 'parallel';
+        search!.value = 'without waiting';
         search!.dispatchEvent(inputEvent());
         expect(rowLabels(harness.host)).to.deep.equal(['Send without waiting']);
         expect(groupTitles(harness.host)).to.deep.equal(['Composer']);
