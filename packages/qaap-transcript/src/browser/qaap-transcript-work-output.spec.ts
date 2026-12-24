@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import * as sinon from 'sinon';
 import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 import type { QaapAgentConversationDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { createTranscriptWorkOutput, readTranscriptWorkOutput, refreshTranscriptWorkOutputs } from './qaap-transcript-work-output';
@@ -40,6 +41,50 @@ describe('qaap-transcript-work-output', () => {
         expect(readTranscriptWorkOutput(conversation('idle', { segments })).parts).to.deep.equal([{ kind: 'text', text: '**All green**' }]);
         expect(readTranscriptWorkOutput(conversation('failed', { error: 'Quota reached' })).parts).to.deep.equal([{ kind: 'error', text: 'Quota reached' }]);
         expect(readTranscriptWorkOutput({ status: 'streaming', messages: [] }).parts[0].kind).to.equal('note');
+    });
+
+    it('retries a failed refresh with backoff even when the summary stays the same', async () => {
+        const clock = sinon.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        const row = document.createElement('button');
+        const wrap = createTranscriptWorkOutput(row, {
+            conversationId: 'retry', place: 'spec', onOpen: () => undefined, renderMarkdown: (host, markdown) => { host.textContent = markdown; },
+        });
+        document.body.replaceChildren(wrap);
+        let reads = 0;
+        globalThis.fetch = async () => {
+            reads++;
+            if (reads === 2 || reads === 3 || reads >= 5) {
+                throw new Error('offline');
+            }
+            return Response.json(conversation('idle', { content: reads === 1 ? 'old' : 'new' }));
+        };
+        const refresh = (updatedAt = 2): void => refreshTranscriptWorkOutputs(document, () => ({ status: 'idle', updatedAt }));
+        try {
+            row.click();
+            await clock.tickAsync(1000);
+            refresh();
+            await clock.tickAsync(1000);
+            expect(reads).to.equal(3);
+            refresh();
+            await clock.tickAsync(1999);
+            expect(reads).to.equal(3);
+            expect(wrap.textContent).to.contain('old');
+            await clock.tickAsync(1);
+            expect(wrap.textContent).to.contain('new');
+            refresh();
+            await clock.tickAsync(1000);
+            expect(reads).to.equal(4);
+            refresh(3);
+            await clock.tickAsync(0);
+            wrap.querySelector<HTMLButtonElement>('.qaap-work-output-retry')!.click();
+            await clock.tickAsync(0);
+            expect(reads).to.equal(6);
+            row.click();
+            await clock.tickAsync(60000);
+            expect(reads).to.equal(6);
+        } finally {
+            clock.restore();
+        }
     });
 
     it('opens in place, keeps open when it is drawn again, and opens the conversation only from its button', async () => {

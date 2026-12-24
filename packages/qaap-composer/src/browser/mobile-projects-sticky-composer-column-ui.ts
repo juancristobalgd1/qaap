@@ -159,8 +159,6 @@ export class MobileProjectsStickyComposerColumnUi {
         onConnectAgent?: (agentId: string) => void;
         /** One tap to another agent while the chosen one is out of quota. */
         onUseAgent?: (agentId: string) => void;
-        /** `sent`: the draft before its mentions were resolved, and the harness and model the last `@` mention chose. */
-        onSubmit: (draft: string, sent?: QaapComposerSentDraft) => void;
         /** Alt+Enter submit — bypasses the queue and dispatches as a parallel run. */
         onSubmitParallel?: (draft: string, sent?: QaapComposerSentDraft) => void;
         /** Cmd/Ctrl+Enter submit — cancels the running agent and sends immediately. */
@@ -198,7 +196,15 @@ export class MobileProjectsStickyComposerColumnUi {
         getPromptSuggestion?: () => QaapComposerPromptSuggestionSource | undefined;
         /** Calls `listener` when that suggestion may have changed (released with the input). */
         subscribePromptSuggestion?: (listener: () => void) => Disposable;
-    }): HTMLElement {
+    } & ({
+        /** `sent` carries the original draft and the agent and model selected by the last mention. */
+        onSubmit: (draft: string, sent?: QaapComposerSentDraft) => void;
+        onSubmitWithValidation?: never;
+    } | {
+        onSubmit?: never;
+        /** Call accept after synchronous validation and before starting the task. */
+        onSubmitWithValidation: (draft: string, sent: QaapComposerSentDraft, accept: () => void) => void;
+    })): HTMLElement {
         const column = document.createElement('div');
         column.className = 'theia-mobile-projects-sticky-composer-column';
         // The handoff sync compares this with the lease to remount the composer when a task moves to or from a computer.
@@ -617,7 +623,7 @@ export class MobileProjectsStickyComposerColumnUi {
         let lastSubmitAt = 0;
         let lastSubmitDraft = '';
         const submitCooldownMs = 600;
-        const dispatchSubmit = (handler: (draft: string, sent?: QaapComposerSentDraft) => void): void => {
+        const dispatchSubmit = (handler = options.onSubmit): void => {
             const draft = input.value.trim();
             const now = Date.now();
             if (!draft || !options.canSubmit || (options.isSubmitBlocked?.() ?? false) || (options.hasPendingAttachments?.() ?? false)) {
@@ -629,32 +635,39 @@ export class MobileProjectsStickyComposerColumnUi {
             if (submitInFlight || (draft === lastSubmitDraft && now - lastSubmitAt < submitCooldownMs)) {
                 return;
             }
-            submitInFlight = true;
-            promptSuggestion?.noteSubmit();
-            lastSubmitAt = now;
-            stopClickGuard.noteSend(now);
-            lastSubmitDraft = draft;
-            recordStickyComposerPromptSubmission(input, draft);
-            if (syntaxHighlight) {
-                syntaxHighlight.syncInputValue('');
-            } else {
-                input.value = '';
-            }
-            options.setDraft('');
-            updateSend();
+            const models = draft.includes('@') ? options.getMentionOptions?.().flatMap(option => option.model && option.mention ? [option.mention] : []) ?? [] : [];
+            const sent = QaapComposerInlineTokens.toSentDraft(QaapComposerInlineTokens.withTypedMentions(draft, models), new Set(options.getMentionAgentIds?.()));
+            const accept = (): void => {
+                submitInFlight = true;
+                promptSuggestion?.noteSubmit();
+                lastSubmitAt = now;
+                stopClickGuard.noteSend(now);
+                lastSubmitDraft = draft;
+                recordStickyComposerPromptSubmission(input, draft);
+                if (syntaxHighlight) {
+                    syntaxHighlight.syncInputValue('');
+                } else {
+                    input.value = '';
+                }
+                options.setDraft('');
+                updateSend();
+            };
             try {
-                const models = draft.includes('@') ? options.getMentionOptions?.().flatMap(option => option.model && option.mention ? [option.mention] : []) ?? [] : [];
-                const sent = QaapComposerInlineTokens.toSentDraft(QaapComposerInlineTokens.withTypedMentions(draft, models), new Set(options.getMentionAgentIds?.()));
-                handler(sent.text, sent);
+                if (handler) {
+                    accept();
+                    handler(sent.text, sent);
+                } else {
+                    options.onSubmitWithValidation?.(sent.text, sent, accept);
+                }
             } finally {
-                window.setTimeout(() => {
-                    submitInFlight = false;
-                }, submitCooldownMs);
+                if (submitInFlight) {
+                    window.setTimeout(() => {
+                        submitInFlight = false;
+                    }, submitCooldownMs);
+                }
             }
         };
-        const submit = (): void => {
-            dispatchSubmit((draft, sent) => options.onSubmit(draft, sent));
-        };
+        const submit = (): void => dispatchSubmit();
         input.addEventListener('keydown', ev => {
             if (promptSuggestion?.handleKeydown(ev)) {
                 return;
@@ -672,12 +685,12 @@ export class MobileProjectsStickyComposerColumnUi {
             const override = resolveComposerEnterDeliveryOverride(ev);
             if (override === 'parallel') {
                 ev.preventDefault();
-                dispatchSubmit((draft, sent) => (options.onSubmitParallel ?? options.onSubmit)(draft, sent));
+                dispatchSubmit(options.onSubmitParallel);
                 return;
             }
             if (override === 'interrupt') {
                 ev.preventDefault();
-                dispatchSubmit((draft, sent) => (options.onSubmitInterrupt ?? options.onSubmit)(draft, sent));
+                dispatchSubmit(options.onSubmitInterrupt);
                 return;
             }
             // Shift+Enter → native newline. Alt+Enter handled above as parallel.
@@ -692,7 +705,7 @@ export class MobileProjectsStickyComposerColumnUi {
             if (!options.onSubmitInterrupt) {
                 return;
             }
-            dispatchSubmit((draft, sent) => options.onSubmitInterrupt!(draft, sent));
+            dispatchSubmit(options.onSubmitInterrupt);
         });
         bindStickyComposerControlClick(sendBtn, ev => {
             ev.preventDefault();
