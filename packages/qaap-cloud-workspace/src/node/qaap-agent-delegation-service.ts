@@ -30,6 +30,7 @@ import {
     isQaapAgentDelegationEnabled,
     QAAP_AGENT_DELEGATION_MAX_CONCURRENT_ENV,
     QAAP_AGENT_DELEGATION_SUMMARY_MAX_CHARS,
+    QAAP_AGENT_DELEGATION_SILENT_CHILD_SEC,
     QAAP_AGENT_DELEGATION_TITLE_MAX_CHARS,
     QAAP_AGENT_DELEGATION_WAIT_CAP_ENV,
     isQaapDelegatedChildTerminal,
@@ -62,6 +63,7 @@ import {
     type QaapTaskWaitBackgroundJob,
     type QaapTaskWaitResponse,
 } from '../common/qaap-agent-delegation-protocol';
+import { resolveLastTurnActivityMs } from '../common/qaap-agent-turn-watchdog';
 import { sumQaapTurnUsage, type QaapTurnUsage } from '../common/qaap-turn-usage';
 import { isQaapConversationWritableHere } from './qaap-handoff-conversation-guard';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
@@ -372,7 +374,9 @@ export class QaapAgentDelegationService {
                     pending.push(this.statusOf(conv));
                 }
             }
-            return { finished, pending, timedOut: !satisfied(), totals: this.totals(ctx, parent), ...this.backgroundJobsOf(parent.id) };
+            const background = this.backgroundJobsOf(parent.id);
+            const note = [this.silentChildrenNote(pending), background.note].filter(Boolean).join(' ');
+            return { finished, pending, timedOut: !satisfied(), totals: this.totals(ctx, parent), ...background, ...(note ? { note } : {}) };
         } finally {
             const left = (this.waitingParents.get(parent.id) ?? 1) - 1;
             if (left > 0) {
@@ -383,6 +387,19 @@ export class QaapAgentDelegationService {
                 this.scheduleWake(parent.id);
             }
         }
+    }
+
+    /**
+     * What to do about children that stopped giving signs of life. Without it the parent only reads "running" and waits
+     * for one that hangs until the idle limit of the task, with the rest of the team done long before.
+     */
+    protected silentChildrenNote(pending: readonly QaapDelegatedChildStatus[]): string | undefined {
+        const silent = pending.filter(child => child.silentForSec !== undefined);
+        if (silent.length === 0) {
+            return undefined;
+        }
+        return `No sign of life from ${silent.map(child => `${child.childId} (${Math.round(child.silentForSec! / 60)} min)`).join(', ')}: it may be stuck. `
+            + 'Unless you gave it a long command to run, stop it with qaaq_task_cancel, finish with what you have, and tell the user which part is missing.';
     }
 
     /**
@@ -1678,6 +1695,7 @@ export class QaapAgentDelegationService {
         const view = this.viewOf(conv);
         const usage = this.usageOf(conv);
         const startedAt = conv.messages.find(message => message.role === 'user')?.createdAt;
+        const silentForSec = view.state === 'running' ? this.silentForSec(conv) : 0;
         return {
             childId: conv.id,
             title: sanitizeQaapDelegationLabel(conv.title),
@@ -1689,7 +1707,17 @@ export class QaapAgentDelegationService {
             ...(usage ? { usage } : {}),
             ...(startedAt !== undefined ? { startedAt } : {}),
             ...(view.finishedAt !== undefined ? { finishedAt: view.finishedAt } : {}),
+            ...(silentForSec >= QAAP_AGENT_DELEGATION_SILENT_CHILD_SEC ? { silentForSec } : {}),
         };
+    }
+
+    /** How long a running child has shown no sign of life. One that waits for the user's permission is not silent. */
+    protected silentForSec(conv: QaapAgentConversation): number {
+        const activityMs = resolveLastTurnActivityMs(conv);
+        if (activityMs === undefined || this.store.pendingApprovalSince(conv, activityMs) !== undefined) {
+            return 0;
+        }
+        return Math.floor((Date.now() - activityMs) / 1000);
     }
 
     /** The report of a terminal child, else `undefined`. */

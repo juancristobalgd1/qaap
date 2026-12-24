@@ -10,6 +10,7 @@ import {
     QAAP_AGENT_DELEGATION_UNTRUSTED_CLOSE,
     QAAP_AGENT_DELEGATION_UNTRUSTED_OPEN,
     type QaapDelegateRequest,
+    type QaapTaskWaitResponse,
 } from '../common/qaap-agent-delegation-protocol';
 import type { QaapTurnUsage } from '../common/qaap-turn-usage';
 import { QaapAgentDelegationError, QaapAgentDelegationService, type QaapDelegationCallerContext } from './qaap-agent-delegation-service';
@@ -190,6 +191,21 @@ describe('QaapAgentDelegationService', function (): void {
         expect(response.timedOut).to.equal(true);
         expect(response.finished).to.deep.equal([]);
         expect(response.pending.map(child => child.state)).to.deep.equal(['running']);
+    });
+
+    it('tells the parent when a running child has gone silent', async () => {
+        const only = (await service.delegate(CTX, delegateRequest('stuck'))).child.childId;
+        const ask = async (silentSec: number): Promise<QaapTaskWaitResponse> => {
+            const at = Date.now() - silentSec * 1000;
+            const child = store.conversations.get(only)!;
+            store.conversations.set(only, { ...child, updatedAt: at, messages: child.messages.map(message => ({ ...message, createdAt: at })) });
+            return service.wait(CTX, { childIds: [only], timeoutSec: 1 });
+        };
+        const slow = await ask(60);
+        expect([slow.pending[0].silentForSec, slow.note]).to.deep.equal([undefined, undefined]);
+        const stuck = await ask(600);
+        expect(stuck.pending[0].silentForSec).to.be.within(600, 605);
+        expect(stuck.note).to.contain(`${only} (10 min)`).and.contain('qaaq_task_cancel');
     });
 
     it('wait with no children returns at once and lists running qaaq-bg jobs with an end-your-turn note', async () => {
