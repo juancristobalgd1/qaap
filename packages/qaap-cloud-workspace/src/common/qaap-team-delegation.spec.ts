@@ -4,7 +4,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import { appendTeamDelegationToPrompt, buildTeamDelegationPromptBlock } from './qaap-team-delegation';
+import { appendTeamDelegationToPrompt, buildNamedTeamPromptBlock, buildTeamDelegationPromptBlock } from './qaap-team-delegation';
 
 describe('buildTeamDelegationPromptBlock', () => {
     it('lists available agents except shell', () => {
@@ -32,5 +32,19 @@ describe('appendTeamDelegationToPrompt', () => {
 
     it('leaves shell commands unchanged', () => {
         expect(appendTeamDelegationToPrompt('npm test', 'shell', ['qaiq'])).to.equal('npm test');
+    });
+});
+
+describe('buildNamedTeamPromptBlock', () => {
+    const astra = { label: 'GPT-6.3-Astra', agentId: 'codex', model: { provider: 'openai' as const, vendor: 'codex', modelId: 'gpt-6.3-astra' } };
+
+    it('names each agent once, with what qaaq_delegate needs', () => {
+        const block = buildNamedTeamPromptBlock([astra, { label: 'Claude Code', agentId: 'claude' }, astra]);
+        expect(block.match(/^- .*$/gm)).to.deep.equal(['- "GPT-6.3-Astra": agent "codex", model "gpt-6.3-astra"', '- "Claude Code": agent "claude"']);
+    });
+
+    it('has the agent say so when it cannot start them', () => {
+        const block = buildNamedTeamPromptBlock([astra], false);
+        expect(block).to.contain('GPT-6.3-Astra').and.contain('Say so first').and.not.contain('qaaq_delegate');
     });
 });

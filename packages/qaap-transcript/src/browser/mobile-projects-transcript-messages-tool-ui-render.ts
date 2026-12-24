@@ -35,10 +35,8 @@ import {
 } from '../common/qaap-transcript-web-search-core';
 import { createTranscriptWebSearchCard } from './qaap-transcript-web-search-ui';
 import {
-    liveDelegationStatus,
     createTranscriptDelegationToolCard,
-    listTranscriptDelegationCalls,
-    openTranscriptDelegationChild,
+    createTranscriptDelegationTurnCardOptions,
 } from './qaap-transcript-delegation-ui';
 import { isTranscriptDelegationChildChipKind, resolveTranscriptDelegationToolKind } from '../common/qaap-transcript-delegation-core';
 
@@ -696,13 +694,7 @@ export function createTranscriptSegmentDetailsExtracted(ctx: MobileProjectsTrans
                 });
             }
             if (isTranscriptDelegationChildChipKind(resolveTranscriptDelegationToolKind(segment.name))) {
-                const conversation = ctx.host.transcriptLastConv;
-                const threadStore = ctx.host.conversations?.threadStore;
-                const delegationCard = createTranscriptDelegationToolCard(document, segment, {
-                    calls: listTranscriptDelegationCalls(conversation?.messages),
-                    liveStatus: childId => liveDelegationStatus(threadStore?.getSummary(childId)),
-                    openChild: childId => { void openTranscriptDelegationChild(ctx.host, childId).catch(() => undefined); },
-                });
+                const delegationCard = createTranscriptDelegationToolCard(document, segment, createTranscriptDelegationTurnCardOptions(ctx.host, undefined));
                 if (delegationCard) {
                     return delegationCard;
                 }

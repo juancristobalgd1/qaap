@@ -143,11 +143,49 @@ describe('qaap-sticky-composer-mention', () => {
 
         afterEach(() => dispose());
 
-        it('lists each harness with the models it can run, folding a long list', () => {
+        const focused = (): string | null | undefined => document.querySelector('.theia-mod-focused .theia-mobile-projects-sticky-composer-mention-option-label')?.textContent;
+        const key = (name: string): void => { input.dispatchEvent(new window.KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true })); };
+
+        it('shows every agent at a glance and unfolds the models of one, by click or by arrow', () => {
             type('@');
-            expect(labels()).to.deep.equal(['Antigravity', 'Gemini Neon', 'Codex', 'GPT a', 'GPT b', 'GPT c', 'GPT d']);
-            press('.theia-mobile-projects-sticky-composer-mention-more');
-            expect(labels().slice(-2)).to.deep.equal(['GPT e', 'GPT f']);
+            expect(labels()).to.deep.equal(['Antigravity', 'Codex']);
+            expect([...document.querySelectorAll('.theia-mobile-projects-sticky-composer-mention-models')].map(node => node.textContent)).to.deep.equal(['1 model', '6 models']);
+            expect(focused(), 'what Enter picks').to.equal('Antigravity');
+            press('.theia-mobile-projects-sticky-composer-mention-models');
+            expect(labels()).to.deep.equal(['Antigravity', 'Gemini Neon', 'Codex']);
+            key('ArrowLeft');
+            expect(labels()).to.deep.equal(['Antigravity', 'Codex']);
+            key('ArrowDown');
+            key('ArrowRight');
+            expect(labels()).to.have.length(8);
+            expect(focused()).to.equal('Codex');
+        });
+
+        it('offers first who was mentioned last', () => {
+            type('@neon');
+            key('Enter');
+            type('@');
+            expect(labels()).to.deep.equal(['Gemini Neon', 'Antigravity', 'Codex']);
+            expect([...document.querySelectorAll('.theia-mobile-projects-sticky-composer-mention-heading')].map(node => node.textContent)).to.deep.equal(['Recent', 'Agents']);
+            key('Enter');
+            expect(QaapComposerInlineTokens.toSentDraft(input.value).mention?.model?.modelId).to.equal('neon');
+        });
+
+        it('takes a name of several words, and lets go when it is no longer one', () => {
+            type('ask @gemini n');
+            expect(labels()).to.deep.equal(['Gemini Neon']);
+            key('Enter');
+            expect(input.value).to.equal(`ask ${QaapComposerInlineTokens.mentionText('Gemini Neon')} `);
+            type('ask @gemini neon');
+            expect(labels(), 'the whole name').to.deep.equal(['Gemini Neon']);
+            type('ask @gemini to look');
+            expect(document.querySelector<HTMLElement>('.theia-mobile-projects-sticky-composer-mention-popover')!.hidden).to.equal(true);
+        });
+
+        it('sends to a harness its first model when none was chosen for it', () => {
+            type('@codex');
+            key('Enter');
+            expect(QaapComposerInlineTokens.toSentDraft(input.value).mention).to.deep.include({ agentId: 'codex', firstModel: { provider: 'openai', vendor: 'v', modelId: 'gpt-a' } });
         });
 
         it('finds a folded model, and every model of a harness by its name', () => {

@@ -52,6 +52,12 @@ describe('QaapOpencodeStreamAccumulator', () => {
         ]);
     });
 
+    it('keeps two parts of text apart', () => {
+        const acc = new QaapOpencodeStreamAccumulator();
+        acc.push('{"type":"text","part":{"id":"p1","type":"text","text":"I will read it."}}\n{"type":"text","part":{"id":"p2","type":"text","text":"It is fine."}}\n');
+        expect(acc.getSegments()).to.deep.equal([{ type: 'text', content: 'I will read it.\n\nIt is fine.' }]);
+    });
+
     it('parses tool_use and text JSON events', () => {
         const acc = new QaapOpencodeStreamAccumulator();
         acc.push([

@@ -43,6 +43,8 @@ export interface TranscriptDelegationChild {
     readonly state: TranscriptDelegationChildState;
     readonly agent?: string;
     readonly model?: string;
+    /** The model it was started with, when another one had to take over (its quota ran out). */
+    readonly askedModel?: string;
     readonly costUsd?: number;
     readonly inputTokens?: number;
     readonly outputTokens?: number;
@@ -161,6 +163,7 @@ export function collectTranscriptDelegationChildren(calls: readonly TranscriptDe
             byId.set(child.childId, previous ? {
                 ...previous,
                 ...child,
+                ...(replaced(previous, child) ? { askedModel: previous.askedModel ?? previous.model } : {}),
                 costUsd: child.costUsd ?? previous.costUsd,
                 inputTokens: child.inputTokens ?? previous.inputTokens,
                 outputTokens: child.outputTokens ?? previous.outputTokens,
@@ -168,6 +171,11 @@ export function collectTranscriptDelegationChildren(calls: readonly TranscriptDe
         }
     }
     return byId;
+}
+
+function replaced(previous: TranscriptDelegationChild, child: TranscriptDelegationChild): boolean {
+    const asked = previous.askedModel ?? previous.model;
+    return !!asked && !!child.model && child.model !== asked;
 }
 
 /** Live conversation status of a child, as the thread store reports it (`streaming` = its agent is working). */

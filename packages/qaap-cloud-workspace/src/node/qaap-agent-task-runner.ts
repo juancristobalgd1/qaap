@@ -2768,6 +2768,12 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         return !sandbox || !!sandbox.sharedRoot;
     }
 
+    /** Whether `agentId` can start others with the `qaaq_*` tools for this owner (the conditions of its turn are checked at its start). */
+    offersAgentHelpers(agentId: string, ownerLogin: string | undefined): boolean {
+        return isQaapAgentDelegationEnabled(process.env) && !!this.toolGateTokens && !!this.helperApiUrl && this.ownerAllowsAgentHelpers(ownerLogin)
+            && (resolveQaapRuntimeHarnessCapabilities(agentId).delegateMcp ?? 'none') !== 'none';
+    }
+
     /** The owner's Settings switch. A preference that cannot be read counts as not set, which is on. */
     protected ownerAllowsAgentHelpers(ownerLogin: string | undefined): boolean {
         try {

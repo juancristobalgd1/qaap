@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { describeMcpTool } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-list-metrics';
 import { nls } from '@theia/core/lib/common/nls';
 import type { QaapAgentConversationTurnPhaseDTO, QaapAgentMessageSegmentDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { formatToolActivityLabel } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-list-metrics';
@@ -205,6 +206,10 @@ function extractLatestThinkingSnippet(segments: readonly QaapAgentMessageSegment
 function resolveTranscriptStreamingToolDetail(
     segment: Extract<QaapAgentMessageSegmentDTO, { type: 'tool' }>,
 ): string {
+    const mcp = describeMcpTool(segment.name ?? '');
+    if (mcp) {
+        return mcp;
+    }
     const name = (segment.name ?? 'tool').replace(/_/g, ' ');
     const shortArgs = extractTranscriptStreamingToolShortArg(segment.args);
     return shortArgs

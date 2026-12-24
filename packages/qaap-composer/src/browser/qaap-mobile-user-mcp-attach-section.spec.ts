@@ -106,13 +106,13 @@ describe('composer MCP menu: user MCP servers', () => {
         const views = [view(1, 'connected')];
         const ctx = context(views);
         const container = render(views, ctx);
-        const toggle = container.querySelector<HTMLButtonElement>('.theia-mobile-mcp-attach-toggle')!;
+        const toggle = container.querySelector<HTMLButtonElement>('button.theia-mobile-mcp-attach-remote-row')!;
         expect(toggle.getAttribute('aria-checked')).to.equal('false');
 
         toggle.click();
 
         expect(ctx.store.idsFor(SCOPE)).to.deep.equal([id(1)]);
-        const repainted = container.querySelector<HTMLButtonElement>('.theia-mobile-mcp-attach-toggle')!;
+        const repainted = container.querySelector<HTMLButtonElement>('button.theia-mobile-mcp-attach-remote-row')!;
         expect(repainted.getAttribute('aria-checked')).to.equal('true');
         repainted.click();
         expect(ctx.store.idsFor(SCOPE)).to.deep.equal([]);
@@ -123,8 +123,8 @@ describe('composer MCP menu: user MCP servers', () => {
         const ctx = context(views);
         const synced: Array<[string, readonly string[]]> = [];
         const container = render(views, { ...ctx, syncAttachments: async (scope, ids) => { synced.push([scope, [...ids]]); } });
-        container.querySelector<HTMLButtonElement>('.theia-mobile-mcp-attach-toggle')!.click();
-        container.querySelector<HTMLButtonElement>('.theia-mobile-mcp-attach-toggle')!.click();
+        container.querySelector<HTMLButtonElement>('button.theia-mobile-mcp-attach-remote-row')!.click();
+        container.querySelector<HTMLButtonElement>('button.theia-mobile-mcp-attach-remote-row')!.click();
         expect(synced).to.deep.equal([[SCOPE, [id(1)]], [SCOPE, []]]);
     });
 
@@ -132,10 +132,10 @@ describe('composer MCP menu: user MCP servers', () => {
         const views = [view(1, 'connected')];
         const ctx = context(views);
         const container = render(views, { ...ctx, syncAttachments: async () => { throw new Error('refused'); } });
-        container.querySelector<HTMLButtonElement>('.theia-mobile-mcp-attach-toggle')!.click();
+        container.querySelector<HTMLButtonElement>('button.theia-mobile-mcp-attach-remote-row')!.click();
         await flush();
         expect(ctx.store.idsFor(SCOPE)).to.deep.equal([]);
-        expect(container.querySelector('.theia-mobile-mcp-attach-toggle')!.getAttribute('aria-checked')).to.equal('false');
+        expect(container.querySelector('button.theia-mobile-mcp-attach-remote-row')!.getAttribute('aria-checked')).to.equal('false');
     });
 
     it('has the mark of Settings, and offers to finish a sign-in that did not end', () => {
@@ -148,15 +148,24 @@ describe('composer MCP menu: user MCP servers', () => {
         expect(other.querySelector('.theia-mobile-mcp-attach-signin')).to.equal(null);
     });
 
+    it('does not call a server that is signed in and idle unconnected', () => {
+        const views = [view(1, 'disconnected')];
+        const row = render(views, context(views)).querySelector<HTMLButtonElement>('button.theia-mobile-mcp-attach-remote-row')!;
+        expect(row.disabled).to.equal(false);
+        expect(row.querySelector('.theia-mobile-mcp-attach-server-hint')!.textContent).to.equal('Connects when used');
+    });
+
     it('tells the composer of each switch, and of one the backend refused', async () => {
         const views = [view(1, 'connected')];
         const told: [string, boolean][] = [];
+        let closed = 0;
         const container = render(views, {
-            ...context(views), onDidSwitch: (server, attached) => { told.push([server.name, attached]); }, syncAttachments: async () => { throw new Error('refused'); },
+            ...context(views), closeMenu: () => { closed++; }, onDidSwitch: (server, attached) => { told.push([server.name, attached]); }, syncAttachments: async () => { throw new Error('refused'); },
         });
-        container.querySelector<HTMLButtonElement>('.theia-mobile-mcp-attach-toggle')!.click();
+        container.querySelector<HTMLButtonElement>('button.theia-mobile-mcp-attach-remote-row')!.click();
         await flush();
         expect(told).to.deep.equal([['Server 1', true], ['Server 1', false]]);
+        expect(closed, 'one click is all it takes').to.equal(1);
     });
 
     it('takes the attachments the backend reports when the menu opens (the backend is the authority)', async () => {
@@ -172,7 +181,7 @@ describe('composer MCP menu: user MCP servers', () => {
         });
         await flush();
         expect(ctx.store.idsFor(SCOPE)).to.deep.equal([id(1)]);
-        expect(menuBody.querySelector('.theia-mobile-mcp-attach-toggle')!.getAttribute('aria-checked')).to.equal('true');
+        expect(menuBody.querySelector('button.theia-mobile-mcp-attach-remote-row')!.getAttribute('aria-checked')).to.equal('true');
     });
 
     it('another conversation does not see the switch', () => {
@@ -180,13 +189,13 @@ describe('composer MCP menu: user MCP servers', () => {
         const ctx = context(views);
         ctx.store.setAttached(QaapUserMcpAttachmentStore.conversationScope('other'), id(1), true);
         const container = render(views, ctx);
-        expect(container.querySelector('.theia-mobile-mcp-attach-toggle')!.getAttribute('aria-checked')).to.equal('false');
+        expect(container.querySelector('button.theia-mobile-mcp-attach-remote-row')!.getAttribute('aria-checked')).to.equal('false');
     });
 
     it('a server that is blocked, in error or in need of attention cannot be switched on', () => {
         const views = [view(1, 'error'), view(2, 'egress-blocked'), view(3, 'needs-attention'), view(4, 'disabled')];
         const container = render(views, context(views));
-        for (const toggle of Array.from(container.querySelectorAll<HTMLButtonElement>('.theia-mobile-mcp-attach-toggle'))) {
+        for (const toggle of Array.from(container.querySelectorAll<HTMLButtonElement>('button.theia-mobile-mcp-attach-remote-row'))) {
             expect(toggle.disabled).to.equal(true);
         }
     });
@@ -195,19 +204,18 @@ describe('composer MCP menu: user MCP servers', () => {
         const views = [view(1, 'error')];
         const ctx = context(views);
         ctx.store.setAttached(SCOPE, id(1), true);
-        const toggle = render(views, ctx).querySelector<HTMLButtonElement>('.theia-mobile-mcp-attach-toggle')!;
+        const toggle = render(views, ctx).querySelector<HTMLButtonElement>('button.theia-mobile-mcp-attach-remote-row')!;
         expect(toggle.disabled).to.equal(false);
         toggle.click();
         expect(ctx.store.idsFor(SCOPE)).to.deep.equal([]);
     });
 
-    it('a server "always available" in Settings is on in every conversation: its switch shows on, is locked and says so', () => {
+    it('a server "always available" in Settings is on in every conversation: its row is checked, cannot be clicked and says so', () => {
         const base = view(1, 'connected');
         const views: QaapUserMcpServerView[] = [{ ...base, server: { ...base.server, attachMode: 'always' } }];
-        const row = render(views, context(views)).querySelector<HTMLElement>('.theia-mobile-mcp-attach-remote-row')!;
-        const toggle = row.querySelector<HTMLButtonElement>('.theia-mobile-mcp-attach-toggle')!;
-        expect(toggle.getAttribute('aria-checked')).to.equal('true');
-        expect(toggle.disabled).to.equal(true);
+        const row = render(views, context(views)).querySelector<HTMLButtonElement>('button.theia-mobile-mcp-attach-remote-row')!;
+        expect(row.getAttribute('aria-checked')).to.equal('true');
+        expect(row.disabled).to.equal(true);
         const hints = Array.from(row.querySelectorAll('.theia-mobile-mcp-attach-server-hint')).map(hint => hint.textContent);
         expect(hints).to.include('Always on (Settings)');
     });
@@ -216,7 +224,7 @@ describe('composer MCP menu: user MCP servers', () => {
         const views = [view(1, 'needs-sign-in')];
         const ctx = context(views);
         const container = render(views, ctx);
-        expect(container.querySelector('.theia-mobile-mcp-attach-toggle')).to.equal(null);
+        expect(container.querySelector('button.theia-mobile-mcp-attach-remote-row')).to.equal(null);
 
         const button = container.querySelector<HTMLButtonElement>('.theia-mobile-mcp-attach-signin')!;
         expect(button.textContent).to.equal('Sign in');

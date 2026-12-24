@@ -530,7 +530,7 @@ export class MobileProjectsStickyComposerRenderUi {
                 // A model picked in the `@` menu runs this turn; else the chip's model, or the mentioned harness's stored one.
                 const submitModel = mention?.model ?? (selectedAgentId === resolvedPinnedId
                     ? this.host.stickyComposerAgentsUi.resolveStickyComposerAgentModel(selectedAgentId, project, cwd)
-                    : readStoredAgentModel(cwd, selectedAgentId));
+                    : readStoredAgentModel(cwd, selectedAgentId) ?? mention?.firstModel);
                 const context = this.host.stickyComposerContext;
                 const variables = composerContextRequests(context);
                 const pluginIds = composerPluginIds(context);

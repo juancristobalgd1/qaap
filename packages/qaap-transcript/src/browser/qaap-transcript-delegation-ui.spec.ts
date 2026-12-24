@@ -10,7 +10,6 @@ import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mob
 import type { QaapTranscriptTraceEventDTO } from '@theia/qaap-shared-core/lib/common/qaap-transcript-trace-model';
 import type { TranscriptDelegationToolCall } from '../common/qaap-transcript-delegation-core';
 import {
-    createTranscriptDelegationChip,
     refreshTranscriptDelegationChips,
     liveDelegationStatus,
     createTranscriptDelegationToolCard,
@@ -93,7 +92,7 @@ describe('qaap-transcript-delegation-ui', () => {
             const call = delegateCall('t1', 'c1', 'running');
             const card = createTranscriptDelegationToolCard(document, call, {
                 calls: [call],
-                liveStatus: id => id === 'c1' ? 'settled' : undefined,
+                summaryOf: id => id === 'c1' ? { status: 'settled' } : undefined,
             })!;
             expect(chips(card)[0].textContent).to.contain('Done');
         });
@@ -116,7 +115,7 @@ describe('qaap-transcript-delegation-ui', () => {
             const card = createTranscriptDelegationToolCard(document, sent, { calls: [sent] })!;
             expect(chips(card)).to.have.length(1);
             expect(chips(card)[0].dataset.childId).to.equal('c1');
-            expect(chips(card)[0].textContent).to.contain('Running');
+            expect(chips(card)[0].textContent).to.contain('Working');
         });
 
         it('returns nothing while the call has no result, or for a non-delegation tool', () => {
@@ -126,25 +125,28 @@ describe('qaap-transcript-delegation-ui', () => {
             expect(createTranscriptDelegationToolCard(document, other, { calls: [other] })).to.equal(undefined);
         });
 
-        it('shows the conversation summary once, on the first delegation call', () => {
-            const first = delegateCall('t1', 'c1', 'completed', { inputTokens: 1, outputTokens: 1, costUsd: 0.1, source: 'reported' });
-            const second = delegateCall('t2', 'c2', 'running');
-            const calls = [first, second];
-            const firstCard = createTranscriptDelegationToolCard(document, first, { calls })!;
-            const secondCard = createTranscriptDelegationToolCard(document, second, { calls })!;
-            expect(firstCard.querySelector('.theia-mobile-agent-delegation-summary')?.textContent).to.equal('2 subagents');
-            expect(secondCard.querySelector('.theia-mobile-agent-delegation-summary')).to.equal(null); // eslint-disable-line no-null/no-null
+        it('says who works, on what, and what it does or answered', () => {
+            const child = delegateCall('t1', 'c1', 'running');
+            const summary = { status: 'streaming', activityLabel: 'Reading README.md', agentId: 'claude' } as const;
+            const card = (live: Parameters<typeof refreshTranscriptDelegationChips>[1]): HTMLElement =>
+                createTranscriptDelegationToolCard(document, child, { calls: [child], summaryOf: live, nameOf: () => 'Sonnet' })!;
+            const part = (root: HTMLElement, name: string): string | null | undefined => root.querySelector(`.${TRANSCRIPT_DELEGATION_CHIP_CLASS}-${name}`)?.textContent;
+            const live = card(() => summary);
+            expect(['name', 'title', 'state', 'detail'].map(name => part(live, name))).to.deep.equal(['Sonnet', 'Helper c1', 'Working', 'Reading README.md']);
+            expect(live.querySelector('.theia-qaap-agent-brand-icon')).to.not.equal(null);
+            const done = card(() => ({
+                status: 'idle', lastMessageRole: 'agent', lastMessagePreview: '**Done.** See [the file](x.md): `README` is fine', lastTurnDurationMs: 64_000, linesAdded: 3, linesRemoved: 1,
+            }));
+            expect(['state', 'detail', 'usage'].map(name => part(done, name))).to.deep.equal(['Done', 'Done. See the file: README is fine', '+3 −1 · 1m 4s']);
+            const failed = card(() => ({ status: 'failed', lastMessageError: 'Quota reached' }));
+            expect(['state', 'detail'].map(name => part(failed, name))).to.deep.equal(['Failed', 'Quota reached']);
         });
 
-        it('shows the total cost only when every child is priced', () => {
-            const priced = delegateCall('t1', 'c1', 'completed', { inputTokens: 1, outputTokens: 1, costUsd: 0.1, source: 'reported' });
-            const unpriced = delegateCall('t2', 'c2', 'completed');
-            const pricedCard = createTranscriptDelegationToolCard(document, priced, { calls: [priced, unpriced] })!;
-            expect(pricedCard.querySelector('.theia-mobile-agent-delegation-summary')?.textContent).to.equal('2 subagents');
-
-            const allPriced = delegateCall('t2', 'c2', 'completed', { inputTokens: 1, outputTokens: 1, costUsd: 0.25, source: 'reported' });
-            const totalCard = createTranscriptDelegationToolCard(document, priced, { calls: [priced, allPriced] })!;
-            expect(totalCard.querySelector('.theia-mobile-agent-delegation-summary')?.textContent).to.equal('2 subagents · $0.35');
+        it('names both models when another one had to take over', () => {
+            const started = delegateCall('t1', 'c1');
+            const later = statusCall('t2', [{ childId: 'c1', state: 'completed', agent: 'claude', model: 'haiku' }]);
+            const card = createTranscriptDelegationToolCard(document, started, { calls: [started, later, statusCall('t3', [{ childId: 'c1', state: 'completed', model: 'haiku' }])] })!;
+            expect(card.querySelector(`.${TRANSCRIPT_DELEGATION_CHIP_CLASS}-name`)?.textContent).to.equal('sonnet → haiku');
         });
 
         it('calls openChild with the child id when a chip is tapped', () => {
@@ -169,15 +171,13 @@ describe('qaap-transcript-delegation-ui', () => {
                 openChild: () => undefined,
             })!;
             expect(card.tagName).to.equal('SECTION');
-            expect(card.getAttribute('aria-label')).to.equal('Subagents');
-            const summary = card.querySelector('.theia-mobile-agent-delegation-summary');
-            expect(summary?.getAttribute('aria-live')).to.equal('polite');
+            expect(card.getAttribute('aria-label')).to.equal('Team');
 
             const [chip] = chips(card);
             expect(chip.tagName).to.equal('BUTTON');
             expect(chip.type).to.equal('button');
             expect(chip.getAttribute('aria-busy')).to.equal('true');
-            expect(chip.getAttribute('aria-label')).to.equal('Helper c1, Running, claude · sonnet, $0.04');
+            expect(chip.getAttribute('aria-label')).to.equal('sonnet, Helper c1, Working, $0.04');
             expect(chip.title).to.equal('Open subagent: Helper c1');
             const chevron = chip.querySelector(`.${TRANSCRIPT_DELEGATION_CHIP_CLASS}-chevron`);
             expect(chevron).to.not.equal(null); // eslint-disable-line no-null/no-null
@@ -188,7 +188,7 @@ describe('qaap-transcript-delegation-ui', () => {
             const [doneChip] = chips(doneCard);
             expect(doneChip.getAttribute('aria-busy')).to.equal(null); // eslint-disable-line no-null/no-null
             expect(doneChip.getAttribute('aria-label')).to.contain('Done');
-            expect(doneChip.title).to.equal('Helper c2');
+            expect(doneChip.title, 'nothing to open').to.equal('');
         });
     });
 
@@ -209,9 +209,9 @@ describe('qaap-transcript-delegation-ui', () => {
             const card = createTranscriptDelegationTurnCard(document, segments, { calls: [] })!;
             expect(card.classList.contains(TRANSCRIPT_DELEGATION_CARD_CLASS)).to.equal(true);
             expect(card.classList.contains(TRANSCRIPT_DELEGATION_TURN_CARD_CLASS)).to.equal(true);
-            expect(card.getAttribute('aria-label')).to.equal('Subagents');
+            expect(card.getAttribute('aria-label')).to.equal('Team');
             expect(chips(card).map(chip => chip.dataset.childId)).to.deep.equal(['c1', 'c2']);
-            expect(card.querySelector(`.${TRANSCRIPT_DELEGATION_SUMMARY_CLASS}`)?.textContent).to.equal('2 subagents');
+            expect(card.querySelector(`.${TRANSCRIPT_DELEGATION_SUMMARY_CLASS}`)?.textContent).to.equal('Team · 0 of 2 done');
         });
 
         it('shows each helper with the newest state from the conversation calls', () => {
@@ -354,24 +354,32 @@ describe('qaap-transcript-delegation-ui', () => {
             expect(liveDelegationStatus(undefined)).to.equal(undefined);
         });
 
-        it('is not shown as done when it asked the user something', () => {
+        const team = (): HTMLElement => {
+            const calls = [delegateCall('t1', 'c1'), delegateCall('t2', 'c2')];
+            return createTranscriptDelegationTurnCard(document, calls.map(delegationSegment), { calls, openChild: () => undefined })!;
+        };
+
+        it('says it when one ended by asking something', () => {
+            const card = team();
             const root = document.createElement('div');
-            const child = { childId: 'c1', title: 'Count files', state: 'running' } as never;
-            root.append(createTranscriptDelegationChip(document, child, 'running'));
-            refreshTranscriptDelegationChips(root, () => ({ status: 'idle', lastMessageRole: 'agent', lastTurnBlocked: true }));
-            expect(root.innerHTML).to.equal(createTranscriptDelegationChip(document, child, 'blocked').outerHTML);
+            root.append(card);
+            refreshTranscriptDelegationChips(root, () => ({ status: 'idle', lastMessageRole: 'agent', lastTurnBlocked: true, lastMessagePreview: 'Which one?' }));
+            expect(chips(card)[0].textContent).to.contain('Needs input').and.contain('Which one?');
         });
 
-        it('has its chip brought up to date in place', () => {
+        it('is brought up to date in place, with how far the team is', () => {
+            const card = team();
             const root = document.createElement('div');
-            const child = { childId: 'c1', title: 'Count files', state: 'running' } as never;
-            const chip = createTranscriptDelegationChip(document, child, 'running', () => undefined);
-            root.append(chip, createTranscriptDelegationChip(document, { childId: 'c2', title: 'Other', state: 'running' } as never, 'running'));
+            root.append(card);
+            const [chip] = chips(card);
+            const heading = card.querySelector(`.${TRANSCRIPT_DELEGATION_SUMMARY_CLASS}`)!;
+            expect(heading.textContent).to.equal('Team · 0 of 2 done');
             refreshTranscriptDelegationChips(root, id => ({ status: id === 'c1' ? 'idle' : 'streaming', lastMessageRole: 'agent' }));
-            expect(root.firstElementChild).to.equal(chip);
-            const done = createTranscriptDelegationChip(document, child, 'completed', () => undefined);
-            expect(chip.outerHTML).to.equal(done.outerHTML);
-            expect(root.lastElementChild?.getAttribute('aria-busy')).to.equal('true');
+            expect(chips(card)[0]).to.equal(chip);
+            expect(chip.classList.contains(`${TRANSCRIPT_DELEGATION_CHIP_CLASS}-completed`) && !chip.classList.contains(`${TRANSCRIPT_DELEGATION_CHIP_CLASS}-running`)).to.equal(true);
+            expect(chip.hasAttribute('aria-busy')).to.equal(false);
+            expect(chips(card)[1].getAttribute('aria-busy')).to.equal('true');
+            expect(heading.textContent).to.equal('Team · 1 of 2 done');
         });
     });
 });

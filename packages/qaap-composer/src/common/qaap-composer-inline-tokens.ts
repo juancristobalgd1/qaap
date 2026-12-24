@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import type { QaapCreateAgentTaskQaiqModel } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
+import { SHELL_AGENT_ID, THEIA_CODER_AGENT_ID, type QaapCreateAgentTaskQaiqModel } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
+import { QaapTeamMention } from '@theia/qaap-shared-core/lib/common/qaap-team-mention';
 
 /**
  * Room for an icon before a `#872` or a file name. The composer is a textarea with a painted copy on top, so an icon can
@@ -24,6 +25,8 @@ export interface QaapComposerMentionPick {
     readonly agentId: string;
     /** Absent for a harness: the turn runs with that harness's current model. */
     readonly model?: QaapCreateAgentTaskQaiqModel;
+    /** For a harness: the model it runs when none was ever chosen for it here. */
+    readonly firstModel?: QaapCreateAgentTaskQaiqModel;
 }
 
 export type QaapComposerPullRequestState = 'open' | 'closed' | 'merged';
@@ -57,7 +60,7 @@ export interface QaapComposerInlineTokenSource {
     readonly slashCommandNames?: ReadonlySet<string>;
 }
 
-/** The draft as it is sent, plus the harness and model its last mention chose. */
+/** The draft as it is sent, plus the harness and model of the mention that answers it. */
 export interface QaapComposerSentDraft {
     readonly text: string;
     /** The draft as it was in the composer: what a send that fails gives back. */
@@ -138,6 +141,12 @@ export namespace QaapComposerInlineTokens {
             /* full or blocked storage: the pick still works until the page is reloaded */
         }
         return pick;
+    }
+
+    /** What was picked, the last one first. */
+    export function recentPicks(): QaapComposerMentionPick[] {
+        loadPicks();
+        return [...picks.values()].reverse();
     }
 
     /** Test seam. */
@@ -290,22 +299,49 @@ export namespace QaapComposerInlineTokens {
     }
 
     /**
-     * The draft as the agent gets it: no marks, and each mention as the id the backend routes by (`@antigravity`). The last
-     * mention chooses the turn, as it does for a mention typed by hand.
+     * Who answers: the agent named first in the message, or the only one, named at its end (`fix this @Claude`). Nobody else is:
+     * one named in between is asked for by who answers (`ask @GPT to review it`).
+     */
+    function leadOf(segments: readonly QaapComposerInlineSegment[]): QaapComposerInlineSegment | undefined {
+        const agents = segments.filter(segment => segment.kind === 'agent' && segment.pick);
+        // Neither can work for another agent: their mention sends them the message, as always.
+        const alone = [...agents].reverse().find(segment => segment.pick!.agentId === SHELL_AGENT_ID || segment.pick!.agentId === THEIA_CODER_AGENT_ID);
+        if (alone) {
+            return alone;
+        }
+        const words = segments.filter(segment => segment.text.trim());
+        return words[0]?.kind === 'agent' ? agents[0]
+            : agents.length === 1 && (words[words.length - 1] === agents[0]) ? agents[0] : undefined;
+    }
+
+    /**
+     * The draft as the agent gets it: no marks, the mention of who answers as the id the backend routes by (`@antigravity`), and
+     * the others as teammates ({@link QaapTeamMention}).
      */
     export function toSentDraft(draft: string, agentIds?: ReadonlySet<string>): QaapComposerSentDraft {
-        let mention: QaapComposerMentionPick | undefined;
-        const text = parse(draft, { agentIds }).map(segment => {
+        const segments = parse(draft, { agentIds });
+        const lead = leadOf(segments);
+        const text = segments.map(segment => {
             if (segment.kind === 'skill' && segment.marked) {
                 return `/${segment.name}`;
             }
             if (segment.kind !== 'agent' || !segment.pick) {
                 return segment.text;
             }
-            mention = segment.pick;
+            if (segment !== lead && lead?.pick?.agentId !== SHELL_AGENT_ID && lead?.pick?.agentId !== THEIA_CODER_AGENT_ID) {
+                return QaapTeamMention.format(segment.pick);
+            }
             return segment.marked ? `@${segment.pick.agentId}` : segment.text;
         }).join('');
-        return { text: withoutPads(text).trim(), source: draft, ...(mention ? { mention } : {}) };
+        return { text: withoutPads(text).trim(), source: draft, ...(lead?.pick ? { mention: lead.pick } : {}) };
+    }
+
+    /** A message that was sent, back in the composer: its teammates are mentions again. */
+    export function fromSent(text: string): string {
+        for (const teammate of QaapTeamMention.parse(text)) {
+            rememberPick(teammate);
+        }
+        return QaapTeamMention.replace(text, mentionText(''));
     }
 
     /**

@@ -329,7 +329,7 @@ export function renderMobileMcpAttachView(options: RenderMobileMcpAttachViewOpti
         renderRows();
     };
 
-    const userMcp = mcpOptions.userMcp;
+    const userMcp = mcpOptions.userMcp && { ...mcpOptions.userMcp, closeMenu: onCloseMenu };
     const renderRows = (): void => {
         scroll.replaceChildren();
         const filtered = filterMcpAttachRows(rows, filterQuery);

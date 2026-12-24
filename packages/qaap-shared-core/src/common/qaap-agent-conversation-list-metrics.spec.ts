@@ -628,4 +628,15 @@ describe('buildConversationListMetrics memoization', () => {
         expect(streaming.turnStartedAt).to.equal(1);
         expect(idle.turnStartedAt).to.be.undefined;
     });
+
+    it('names an MCP tool without the marks of its transport', () => {
+        expect(formatToolActivityLabel('mcp__qaaq_fee9f87e9aa56881__qaaq_task_wait', '{"childIds":["a"]}')).to.equal('Waiting for subagents');
+        expect(formatToolActivityLabel('qaaq_fee9f87e9aa56881_preview_start')).to.equal('preview start');
+        expect(formatToolActivityLabel('mcp__notion__search_pages', '{"query":"x"}')).to.equal('notion: search pages');
+    });
+
+    it('names what a step did, without the shell or the folder of the copy it ran in', () => {
+        expect(formatToolActivityLabel('Bash', JSON.stringify({ command: "/bin/zsh -lc 'git status --short'" }))).to.equal('Ran command: git status --short');
+        expect(formatToolActivityLabel('Edit', JSON.stringify({ path: '/w/3655e20f/AYUDA.md' }))).to.equal('Edited file: AYUDA.md');
+    });
 });

@@ -108,6 +108,9 @@ export class QaapCodexAgUiStreamEmitter implements QaapCliAgUiStreamEmitter {
             return events;
         }
         const itemType = item.type ?? item.item_type ?? '';
+        if (isCodexUnnamedToolItem(itemType, item)) {
+            return events;
+        }
         const itemId = item.id ?? `codex-${this.seq + 1}`;
         if (eventType === 'item.started' || (eventType === 'item.updated' && item.status === 'in_progress')) {
             events.push(...this.consumeItemStarted(itemId, itemType, item));
@@ -266,6 +269,11 @@ function isCodexToolItem(itemType: string): boolean {
         || itemType === 'mcp_tool_call'
         || itemType === 'web_search'
         || itemType === 'tool_call';
+}
+
+/** Since 0.180 Codex announces each call also as a bare `tool_call` (`exec`), with nothing in it: the call itself follows as an item of its own. */
+function isCodexUnnamedToolItem(itemType: string, item: CodexStreamItem): boolean {
+    return itemType === 'tool_call' && ['exec', undefined].includes(readCodexText(item.tool)) && !readCodexText(item.command) && !readCodexText(item.text) && !extractCodexToolResult(itemType, item);
 }
 
 function isCodexCollabItem(itemType: string): boolean {

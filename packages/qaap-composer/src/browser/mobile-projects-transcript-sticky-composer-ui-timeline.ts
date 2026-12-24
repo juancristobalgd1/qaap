@@ -1,3 +1,4 @@
+import { QaapComposerInlineTokens } from '../common/qaap-composer-inline-tokens';
 import type { MobileProjectsTranscriptStickyComposerUiContext } from './mobile-projects-transcript-sticky-composer-ui-context';
 // Extracted from mobile-projects-transcript-sticky-composer-ui.ts
 
@@ -891,7 +892,7 @@ export function editQueuedFollowUpExtracted(ctx: MobileProjectsTranscriptStickyC
     if (!entry) {
         return;
     }
-    ctx.host.transcriptComposerDraft = entry.draft;
+    ctx.host.transcriptComposerDraft = QaapComposerInlineTokens.fromSent(entry.draft);
     restoreFollowUpContext(ctx, entry);
     ctx.host.transcriptFollowUpQueue.removeAt(summary.id, index);
     const serverPendingId = resolveServerPendingIdForEntry(ctx, summary.id, entry, fallbackPendingId);
@@ -954,7 +955,7 @@ export async function handleTranscriptQueuedMessageActionExtracted(ctx: MobilePr
         await messagesUi?.cancelQueuedMessage(conversationId, pending.id);
         return;
     }
-    ctx.host.transcriptComposerDraft = pending.content;
+    ctx.host.transcriptComposerDraft = QaapComposerInlineTokens.fromSent(pending.content);
     for (const id of pending.pluginIds ?? []) {
         const name = id.split('@')[0].replace(/[-_]+/g, ' ');
         attachComposerPlugin(ctx.host.transcriptComposerContext, { id, name });

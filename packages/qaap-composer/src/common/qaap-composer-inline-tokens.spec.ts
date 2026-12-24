@@ -48,10 +48,10 @@ describe('qaap-composer-inline-tokens', () => {
         expect(toSentDraft(draft)).to.deep.equal({ text: 'image.png is wrong,see #8', source: draft });
     });
 
-    it('lets the last mention choose the turn, typed or picked', () => {
-        const draft = `${mentionText('GPT 5.6 Sol')} then @claude`;
-        expect(toSentDraft(draft, new Set(['claude'])).mention?.agentId).to.equal('claude');
-        expect(toSentDraft(draft).mention?.agentId).to.equal('codex');
+    it('lets the first mention choose the turn, typed or picked', () => {
+        const agentIds = new Set(['codex', 'claude']);
+        expect(QaapComposerInlineTokens.toSentDraft('@codex plan it with @claude please', agentIds).mention?.agentId).to.equal('codex');
+        expect(QaapComposerInlineTokens.toSentDraft('fix this @claude', agentIds).mention?.agentId).to.equal('claude');
     });
 
     it('sends an unknown mention as it reads', () => {
@@ -77,5 +77,41 @@ describe('qaap-composer-inline-tokens', () => {
 
     it('leaves no icon room behind', () => {
         expect(toSentDraft(`a${QAAP_COMPOSER_ICON_PAD}b`).text).to.equal('a b');
+    });
+
+    describe('a message to several agents', () => {
+        const neon = { label: 'Gemini Neon (Low)', agentId: 'antigravity' };
+        const astra = { label: 'GPT-6.3-Astra', agentId: 'codex', model: { provider: 'openai' as const, vendor: 'codex', modelId: 'gpt-6.3-astra' } };
+        const link = '[GPT-6.3-Astra](qaaq-agent:codex/openai/codex/gpt-6.3-astra)';
+        const { mentionText, rememberPick, toSentDraft, fromSent } = QaapComposerInlineTokens;
+        beforeEach(() => { rememberPick(neon); rememberPick(astra); });
+
+        it('goes to the one named first, and the others are its team', () => {
+            const sent = toSentDraft(`${mentionText(neon.label)} pídele a ${mentionText(astra.label)} que revise`);
+            expect(sent.mention).to.deep.equal(neon);
+            expect(sent.text).to.equal(`@antigravity pídele a ${link} que revise`);
+        });
+
+        it('stays with the current agent when none is named first', () => {
+            const sent = toSentDraft(`pídele a ${mentionText(astra.label)} que revise`);
+            expect(sent.mention).to.equal(undefined);
+            expect(sent.text).to.equal(`pídele a ${link} que revise`);
+        });
+
+        it('goes to the only one named, at the end', () => {
+            expect(toSentDraft(`fix this ${mentionText(astra.label)} `)).to.deep.include({ text: 'fix this @codex', mention: astra });
+        });
+
+        it('can name the same agent for several parts', () => {
+            const sent = toSentDraft(`${mentionText(astra.label)} the API, ${mentionText(astra.label)} the tests`);
+            expect(sent.text).to.equal(`@codex the API, ${link} the tests`);
+        });
+
+        it('is a draft with mentions again when it comes back', () => {
+            QaapComposerInlineTokens.resetPicks();
+            const draft = fromSent(`ask ${link} to look`);
+            expect(draft).to.equal(`ask ${mentionText(astra.label)} to look`);
+            expect(toSentDraft(draft).text).to.equal(`ask ${link} to look`);
+        });
     });
 });

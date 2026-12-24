@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { unwrapShellCommand } from './qaap-shell-command';
 import { QaapTextMemo } from '@theia/qaap-adapters/lib/common/qaap-text-memo';
 import { parseComposerGitActionDisplayMarker } from './qaap-composer-git-action-display';
 import type { QaapGitCommitWorkflowAction } from './qaap-git-review';
@@ -47,6 +48,7 @@ export interface QaapAgentConversationListMetricsInput {
         readonly role: 'user' | 'agent';
         readonly content: string;
         readonly createdAt: number;
+        readonly runFinishedAt?: number;
         readonly traceEvents?: ReadonlyArray<QaapTranscriptTraceEventDTO>;
         readonly segments?: ReadonlyArray<QaapAgentMessageSegment>;
     }>;
@@ -446,6 +448,27 @@ export function formatReadToolDetailFromArgs(argsJson?: string): string | undefi
     }
 }
 
+/** What each tool of Qaap's own server for agents does, as the user reads it. */
+const QAAQ_TOOL_LABELS: Readonly<Record<string, string>> = {
+    qaaq_delegate: 'Starting a subagent',
+    qaaq_task_wait: 'Waiting for subagents',
+    qaaq_task_status: 'Checking subagents',
+    qaaq_task_send: 'Writing to a subagent',
+    qaaq_task_cancel: 'Stopping a subagent',
+    qaaq_child_apply: 'Bringing in the changes of a subagent',
+    qaaq_list_agents: 'Checking which agents can help',
+};
+
+/** An MCP tool without the marks of its transport: `mcp__notion__search_pages` is `notion: search pages`. `undefined` for any other tool. */
+export function describeMcpTool(toolName: string): string | undefined {
+    const [, server, tool] = /^mcp__(.+?)__(.+)$/.exec(toolName) ?? /^(qaaq_[0-9a-f]{16})_(.+)$/.exec(toolName) ?? [];
+    if (!server) {
+        return undefined;
+    }
+    const words = (text: string): string => text.replace(/[_-]+/g, ' ').trim();
+    return /^qaaq(_[0-9a-f]{16})?$/.test(server) ? QAAQ_TOOL_LABELS[tool] ?? words(tool.replace(/^qaaq_/, '')) : `${words(server)}: ${words(tool)}`;
+}
+
 export function formatToolActivityLabel(toolName: string | undefined | null, argsJson?: string): string {
     const safeToolName = toolName ?? '';
     const name = safeToolName.trim().toLowerCase();
@@ -462,9 +485,10 @@ export function formatToolActivityLabel(toolName: string | undefined | null, arg
                     : undefined;
             if (filePath) {
                 const parts = filePath.split('/').filter(Boolean);
-                detail = parts.slice(-2).join('/');
+                // The folder of a task's own copy (`3655e20f`) says nothing.
+                detail = parts.slice(-2).filter((part, index, shown) => index === shown.length - 1 || !/^[0-9a-f]{8}$/.test(part)).join('/');
             } else if (typeof args.command === 'string' && args.command.trim()) {
-                const cmd = args.command.trim();
+                const cmd = unwrapShellCommand(args.command.trim());
                 detail = cmd.length > 40 ? `${cmd.slice(0, 37)}…` : cmd;
             } else if (typeof args.pattern === 'string' && args.pattern.trim()) {
                 const pat = args.pattern.trim();
@@ -476,6 +500,10 @@ export function formatToolActivityLabel(toolName: string | undefined | null, arg
         } catch { /* partial or non-JSON args — fall back to generic label */ }
     }
 
+    const mcp = describeMcpTool(safeToolName.trim());
+    if (mcp) {
+        return mcp;
+    }
     if (!name) {
         return detail ? `Working on ${detail}` : 'Working';
     }
@@ -654,6 +682,11 @@ function resolveStreamingActivityLabel(
     if (activeTool) {
         return formatToolActivityLabel(activeTool.name, activeTool.args);
     }
+    // Between two steps the last one says more than nothing: many harnesses report a step only once it is over.
+    const last = segments[segments.length - 1];
+    if (last.type === 'tool') {
+        return formatToolActivityLabel(last.name, last.args);
+    }
     const thinking = segments.some(segment =>
         segment.type === 'thinking' && segment.content.trim().length > 0);
     const hasText = segments.some(segment =>
@@ -693,5 +726,6 @@ function resolveLastTurnDurationMs(
     if (!lastUser || !lastAgent || lastAgent.createdAt < lastUser.createdAt) {
         return undefined;
     }
-    return Math.max(0, lastAgent.createdAt - lastUser.createdAt);
+    // Its message is created with the first thing it says; the turn goes on until its run ends.
+    return Math.max(0, (lastAgent.runFinishedAt ?? lastAgent.createdAt) - lastUser.createdAt);
 }

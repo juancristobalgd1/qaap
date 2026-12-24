@@ -1154,7 +1154,7 @@ export function toConversationSummary(conv: QaapAgentConversation): QaapAgentCon
         createdAt: conv.createdAt,
         updatedAt: conv.updatedAt,
         messageCount: conv.messages.length,
-        lastMessagePreview: last ? excerpt(resolveMessagePreviewText(last)) : undefined,
+        lastMessagePreview: last ? excerpt(finalTextOf(last) ?? resolveMessagePreviewText(last)) : undefined,
         lastMessageRole: last?.role,
         ...agentActivityField(conv, status),
         ...(last?.error?.trim() && !lastTurnSucceeded ? { lastMessageError: excerptConversationMessageError(last.error) } : {}),
@@ -1244,6 +1244,16 @@ export function toConversationSummary(conv: QaapAgentConversation): QaapAgentCon
 
 export { DEFAULT_QAAP_CONTEXT_WINDOW };
 export type { QaapAgentContextUsage };
+
+/** The answer that ends a turn, without what the agent said while it worked, which runs into it in the message's text. */
+function finalTextOf(message: QaapAgentMessage): string | undefined {
+    if (message.role !== 'agent') {
+        return undefined;
+    }
+    const texts = (message.traceEvents ?? []).flatMap(event => event.type === 'assistant_text' && event.content?.trim() ? [event.content.trim()] : []);
+    const last = texts[texts.length - 1];
+    return texts.length > 1 && message.content.trimEnd().endsWith(last) ? last : undefined;
+}
 
 function excerpt(text: string): string {
     const clean = text.replace(/\s+/g, ' ').trim();

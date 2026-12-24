@@ -61,6 +61,7 @@ export class QaapOpencodeStreamAccumulator {
     /** True when at least one line was a valid OpenCode JSON event. */
     protected jsonEvents = 0;
     protected turnUsage: QaapAgentContextUsage | undefined;
+    protected lastTextPartId: string | undefined;
     /** Output tokens summed over every `step_finish` of the turn. */
     protected outputTokensTotal = 0;
 
@@ -131,7 +132,7 @@ export class QaapOpencodeStreamAccumulator {
         switch (envelope.type) {
             case 'text':
                 if (envelope.part?.text?.trim()) {
-                    this.appendText(envelope.part.text);
+                    this.appendText(envelope.part.text, envelope.part.id);
                 }
                 break;
             case 'reasoning':
@@ -218,17 +219,21 @@ export class QaapOpencodeStreamAccumulator {
         this.upsertTool(toolUseId, name, args, finished, result);
     }
 
-    protected appendText(text: string): void {
+    /** `partId`: OpenCode prints each part once it is complete, so another one is another paragraph. */
+    protected appendText(text: string, partId?: string): void {
         if (!text) {
             return;
         }
         const lastIndex = this.segments.length - 1;
         const last = this.segments[lastIndex];
         if (last?.type === 'text' && lastIndex !== this.errorNoticeSegmentIndex) {
-            this.segments[lastIndex] = { type: 'text', content: last.content + text };
+            const separate = partId !== undefined && this.lastTextPartId !== undefined && partId !== this.lastTextPartId;
+            this.segments[lastIndex] = { type: 'text', content: last.content + (separate ? '\n\n' : '') + text };
+            this.lastTextPartId = partId;
             return;
         }
         this.segments.push({ type: 'text', content: text });
+        this.lastTextPartId = partId;
     }
 
     protected appendThinking(text: string): void {

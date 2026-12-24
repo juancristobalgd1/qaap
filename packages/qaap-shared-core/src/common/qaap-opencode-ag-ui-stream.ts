@@ -33,6 +33,7 @@ export class QaapOpencodeAgUiStreamEmitter implements QaapCliAgUiStreamEmitter {
 
     protected buffer = '';
     protected liveTextId: string | undefined;
+    protected lastTextPartId: string | undefined;
     protected liveThoughtId: string | undefined;
     protected readonly startedTools = new Set<string>();
     protected readonly completedTools = new Set<string>();
@@ -67,7 +68,7 @@ export class QaapOpencodeAgUiStreamEmitter implements QaapCliAgUiStreamEmitter {
         }
         switch (envelope.type) {
             case 'text':
-                return envelope.part?.text?.trim() ? this.appendText(envelope.part.text) : [];
+                return envelope.part?.text?.trim() ? this.appendText(envelope.part.text, envelope.part.id) : [];
             case 'reasoning':
                 return envelope.part?.text?.trim() ? this.appendThought(envelope.part.text) : [];
             case 'tool_use':
@@ -125,12 +126,17 @@ export class QaapOpencodeAgUiStreamEmitter implements QaapCliAgUiStreamEmitter {
         return events;
     }
 
-    protected appendText(text: string): QaapAgUiEvent[] {
+    /** `partId`: OpenCode prints each part once it is complete, so another one is another message. */
+    protected appendText(text: string, partId?: string): QaapAgUiEvent[] {
         if (!text) {
             return [];
         }
         this.endLiveThought();
         const events: QaapAgUiEvent[] = [];
+        if (partId !== undefined && this.lastTextPartId !== undefined && partId !== this.lastTextPartId) {
+            events.push(...this.endLiveText());
+        }
+        this.lastTextPartId = partId;
         if (!this.liveTextId) {
             this.liveTextId = this.nextId('text');
             events.push({ type: 'TEXT_MESSAGE_START', messageId: this.liveTextId });

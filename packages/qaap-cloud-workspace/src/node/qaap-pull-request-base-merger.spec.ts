@@ -44,6 +44,8 @@ describe('QaapPullRequestBaseMerger', function (): void {
         repo = path.join(root, 'repo');
         fs.mkdirSync(repo);
         git('init', '-q', '-b', 'main');
+        // Git for Windows checks files out with CRLF by default, which is not what these tests are about.
+        git('config', 'core.autocrlf', 'false');
         commitFirst();
         merger = new QaapPullRequestBaseMerger(
             (cwd, args, env, timeoutMs, input) => runGitAsync('git', args, { cwd, env: env ?? process.env, timeoutMs: timeoutMs ?? 10_000, input }),

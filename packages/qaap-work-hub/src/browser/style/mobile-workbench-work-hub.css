@@ -6348,6 +6348,38 @@ body.theia-mobile-mod-has-transcript-overlay.theia-mobile-mod-has-transcript-ove
   padding: 8px 12px;
 }
 
+button.theia-mobile-mcp-attach-server-row {
+  width: calc(100% - 8px);
+  min-height: 44px;
+  margin: 0 4px;
+  padding: 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--theia-foreground);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button.theia-mobile-mcp-attach-server-row:hover:not(:disabled),
+button.theia-mobile-mcp-attach-server-row:focus-visible {
+  background: var(--theia-list-hoverBackground);
+  outline: none;
+}
+
+button.theia-mobile-mcp-attach-server-row:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.theia-mobile-mcp-attach-check {
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+}
+
 .theia-mobile-mcp-attach-server-icon {
   position: relative;
   display: inline-flex;
@@ -7743,37 +7775,62 @@ body.qaap-theme-dark .theia-qaap-agent-brand-icon.theia-mod-theme-adaptive .thei
   color: var(--theia-foreground);
 }
 
-/* `@` menu: the models of a harness, listed under it. */
-.theia-mobile-projects-sticky-composer-mention-option.theia-mod-model {
-  padding: 7px 12px 7px 34px;
+/* `@` menu: who was mentioned last, then each agent with its models folded. */
+.theia-mobile-projects-sticky-composer-mention-heading {
+  padding: 8px 12px 4px;
+  color: var(--theia-descriptionForeground);
+  font-size: 12px;
+  font-weight: 500;
 }
 
-.theia-mobile-projects-sticky-composer-mention-option.theia-mod-model .theia-mobile-projects-sticky-composer-mention-option-main {
+.theia-mobile-projects-sticky-composer-mention-option[data-token-trigger='@'] {
+  min-height: 36px;
+  padding: 6px 12px;
+}
+
+.theia-mobile-projects-sticky-composer-mention-option[data-token-trigger='@'] .theia-mobile-projects-sticky-composer-mention-option-main {
   overflow: hidden;
 }
 
-.theia-mobile-projects-sticky-composer-mention-option.theia-mod-model .theia-mobile-projects-sticky-composer-mention-option-label {
-  font-size: 13px;
-  font-weight: 400;
+.theia-mobile-projects-sticky-composer-mention-option[data-token-trigger='@'] .theia-mobile-projects-sticky-composer-mention-option-label {
+  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.theia-mobile-projects-sticky-composer-mention-more {
-  padding: 7px 12px 7px 34px;
+.theia-mobile-projects-sticky-composer-mention-option.theia-mod-nested {
+  padding-inline-start: 40px;
+}
+
+.theia-mobile-projects-sticky-composer-mention-option.theia-mod-nested .theia-mobile-projects-sticky-composer-mention-option-label {
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.theia-mobile-projects-sticky-composer-mention-models {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  padding: 0 12px;
   border: none;
   border-radius: 8px;
   background: transparent;
   color: var(--theia-descriptionForeground);
   font-size: 12px;
-  text-align: left;
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
 
-.theia-mobile-projects-sticky-composer-mention-more:hover {
-  background: color-mix(in srgb, var(--theia-foreground) 6%, transparent);
+.theia-mobile-projects-sticky-composer-mention-models .codicon {
+  font-size: 14px;
+}
+
+.theia-mobile-projects-sticky-composer-mention-models:hover {
+  background: color-mix(in srgb, var(--theia-foreground) 10%, transparent);
   color: var(--theia-foreground);
 }
 
@@ -7783,8 +7840,8 @@ body.qaap-theme-dark .theia-qaap-agent-brand-icon.theia-mod-theme-adaptive .thei
     height: 44px;
   }
 
-  .theia-mobile-projects-sticky-composer-mention-option.theia-mod-model,
-  .theia-mobile-projects-sticky-composer-mention-more {
+  .theia-mobile-projects-sticky-composer-mention-option[data-token-trigger='@'],
+  .theia-mobile-projects-sticky-composer-mention-models {
     min-height: 44px;
   }
 }
