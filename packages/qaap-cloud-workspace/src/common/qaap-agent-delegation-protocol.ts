@@ -561,8 +561,13 @@ export function sanitizeQaapDelegationLabel(text: string, maxChars: number = QAA
 
 export type QaapDelegationParseResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: string };
 
-/** Slot/model ids: conservative charset so nothing path- or shell-like reaches the runner. */
+/** Slot ids: conservative charset so nothing path- or shell-like reaches the runner. */
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$/;
+/**
+ * Model ids as the catalogs name them: `Gemini Neon (Medium)`, `openrouter/~google/gemini-pro-latest`, `opus[1m]`. The service then
+ * takes only one that the account has, so the pattern has just to keep quotes and shell operators out.
+ */
+const MODEL_PATTERN = /^[A-Za-z0-9~][A-Za-z0-9._:/@~+()[\] -]{0,127}$/;
 /** Child ids are conversation ids. */
 const CHILD_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 
@@ -583,7 +588,7 @@ export function parseQaapDelegateRequest(body: unknown): QaapDelegationParseResu
     }
     for (const key of ['agent', 'model'] as const) {
         const value = record[key];
-        if (value !== undefined && (typeof value !== 'string' || !ID_PATTERN.test(value))) {
+        if (value !== undefined && (typeof value !== 'string' || !(key === 'model' ? MODEL_PATTERN : ID_PATTERN).test(value))) {
             return fail(`"${key}" is not a valid id.`);
         }
     }
