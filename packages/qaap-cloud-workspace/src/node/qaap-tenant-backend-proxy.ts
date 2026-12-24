@@ -3,8 +3,10 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import * as crypto from 'crypto';
 import * as http from 'http';
 import type { Duplex } from 'stream';
+import { nls } from '@theia/core/lib/common/nls';
 import { injectable, inject, optional } from '@theia/core/shared/inversify';
 import { WsRequestValidator } from '@theia/core/lib/node/ws-request-validators';
 import { BrowserConnectionToken, BROWSER_TOKEN_COOKIE_NAME } from '@theia/core/lib/node/hosting/browser-connection-token';
@@ -25,6 +27,8 @@ import { QAAP_HANDOFF_API_PATH, QAAP_HANDOFF_PAGE_PATH } from '@theia/qaap-adapt
 import { QAAP_FEEDBACK_API_PATH } from '@theia/qaap-shared-core/lib/common/qaap-feedback-protocol';
 import { QAAP_TENANT_EGRESS_HOSTS_PATH } from '@theia/qaap-shared-core/lib/common/qaap-tenant-egress-client';
 import { QaapBillingStore } from './qaap-billing-store';
+import { QaapCloudPlanPage } from './qaap-cloud-plan-page';
+import { fetchWhopMembership } from './qaap-whop-billing';
 import { QAAP_BILLING_API_PATH, QAAP_PUSH_NOTIFY_PATH, QAAP_PUSH_SUBSCRIBE_PATH, QAAP_PUSH_VAPID_PATH, QAAP_TENANT_RUNTIME_API_PATH, QAAP_TENANT_UPDATE_API_PATH, type QaapTenantActivityReason } from '../common/qaap-cloud-api-types';
 import { parseQaapPreviewHostLabel, resolveQaapPreviewBaseDomain } from '@theia/qaap-shared-core/lib/node/qaap-preview-host';
 import { QAAP_PREVIEW_ROUTE_HEADER, parseQaapPreviewRoutes, type QaapPreviewRoute } from '@theia/qaap-shared-core/lib/common/qaap-preview-route';
@@ -113,6 +117,8 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
 
     @inject(QaapBillingStore) @optional()
     protected readonly billing: QaapBillingStore | undefined;
+
+    protected readonly planPage = new QaapCloudPlanPage();
 
     @inject(QaapBackgroundWorkGate) @optional()
     protected readonly workGate: QaapBackgroundWorkGate | undefined;
@@ -221,6 +227,9 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
         context: QaapAuthenticatedContext,
         dispatchOriginal: (request: http.IncomingMessage, response: http.ServerResponse) => void,
     ): Promise<void> {
+        if (await this.refuseWithoutPlan(request, response, context.userLogin, request.url, () => dispatchOriginal(request, response))) {
+            return;
+        }
         const origin = await this.staticOriginFor(request, response, context, request.url);
         if (origin === 'control-plane') {
             CONTROL_PLANE_STATIC_REQUESTS.add(request);
@@ -228,6 +237,48 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
             return;
         }
         await this.routeRequestToTenant(request, response, context.userLogin, context.session);
+    }
+
+    /**
+     * Everything behind this proxy runs on our servers and needs a cloud plan. Without one no backend is started: a page
+     * navigation gets the plans, any other request a 402. The public pages stay reachable, for the free desktop app.
+     */
+    protected async refuseWithoutPlan(
+        request: http.IncomingMessage,
+        response: http.ServerResponse,
+        userLogin: string,
+        rawUrl: string | undefined,
+        servePublic: () => void,
+    ): Promise<boolean> {
+        if (!this.billing || await this.billing.hasCloudAccess(userLogin)) {
+            return false;
+        }
+        const pathname = (rawUrl ?? '/').split('?', 1)[0];
+        if (request.method === 'GET' && (pathname.startsWith('/landing/') || pathname === '/qaap/desktop-downloads.json')) {
+            CONTROL_PLANE_STATIC_REQUESTS.add(request);
+            servePublic();
+            return true;
+        }
+        if (request.method !== 'GET' || !(request.headers.accept ?? '').includes('text/html')) {
+            this.writeJson(response, 402, { error: 'plan_required', message: nls.localize('theia/qaap/cloudPlan/required', 'Qaaq in the cloud needs a plan.') });
+            return true;
+        }
+        const account = await this.billing.getOrCreateAccount(userLogin);
+        const nonce = crypto.randomBytes(16).toString('base64');
+        const overdue = account.planId !== 'free' && account.subscriptionId
+            // Whop may not answer: the page is still worth showing.
+            ? { planId: account.planId, manageUrl: (await fetchWhopMembership(account.subscriptionId).catch(() => undefined))?.manageUrl } : undefined;
+        const html = this.planPage.render({ login: userLogin, ended: account.provider === 'whop', overdue }, nonce);
+        response.writeHead(402, {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Content-Length': Buffer.byteLength(html),
+            'Cache-Control': 'no-store',
+            'Content-Security-Policy': this.planPage.contentSecurityPolicy(nonce),
+            'Referrer-Policy': 'same-origin',
+            'X-Content-Type-Options': 'nosniff',
+        });
+        response.end(html);
+        return true;
     }
 
     /**
@@ -415,6 +466,11 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
                 return;
             }
         }
+        if (this.billing && !await this.billing.hasCloudAccess(tenantLogin)) {
+            // Visitors are not told about the owner's plan.
+            this.writeJson(response, 404, { error: 'Not found' });
+            return;
+        }
         this.activity.touch(tenantLogin, 'preview');
         const deadline = Date.now() + this.getTenantProxyIdleTimeoutMs();
         try {
@@ -568,6 +624,9 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
             next();
             return;
         }
+        if (await this.refuseWithoutPlan(req, res, context.userLogin, req.originalUrl || req.url, next)) {
+            return;
+        }
         // Same static split as the early router; `originalUrl` because `serveGzipped` may already
         // have rewritten `req.url` to the `.gz` sibling.
         if (await this.staticOriginFor(req, res, context, req.originalUrl || req.url) === 'control-plane') {
@@ -640,6 +699,7 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
             const publicRoute = this.publicPreviewRouteFor(request);
             const publicTenant = publicRoute ? this.previewRoutes.resolve(publicRoute.kind, publicRoute.id) : undefined;
             if (publicRoute && publicTenant) {
+                // The owner's plan, never the visitor's.
                 void this.proxyPublicPreviewWebSocket(request, socket, head, publicRoute, publicTenant);
                 return;
             }
@@ -678,6 +738,10 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
             this.rejectUpgrade(socket, 403, 'Forbidden');
             return;
         }
+        if (this.billing && !await this.billing.hasCloudAccess(userLogin)) {
+            this.rejectUpgrade(socket, 402, 'Payment Required');
+            return;
+        }
         await this.proxyWebSocket(request, socket, head, userLogin, session, originalListeners, server);
     }
 
@@ -690,6 +754,10 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
         tenantLogin: string,
     ): Promise<void> {
         socket.on('error', () => socket.destroy());
+        if (this.billing && !await this.billing.hasCloudAccess(tenantLogin)) {
+            socket.destroy();
+            return;
+        }
         try {
             const target = await this.docker.ensureTenantBackend(tenantLogin, this.docker.tenantRootForLogin(tenantLogin));
             const headers = this.publicPreviewHeaders(request.headers, target, route);

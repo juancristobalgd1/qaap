@@ -73,7 +73,7 @@ const LOCAL_RESUME_AFTER_LOST_CONTACT_MESSAGE = 'This computer lost contact with
 /** Failures that will not go away by waiting: the conversation is left alone until its repository state changes. */
 const INELIGIBLE_CODES: ReadonlySet<QaapHandoffErrorCode> = new Set<QaapHandoffErrorCode>([
     'no_remote_base', 'no_remote', 'not_github_remote', 'secrets_in_unpushed_commits', 'bundle_too_large', 'bundle_invalid',
-    'snapshot_failed', 'repository_unavailable', 'conflict', 'cloud_sign_in_required',
+    'snapshot_failed', 'repository_unavailable', 'conflict', 'cloud_sign_in_required', 'plan_required',
 ]);
 
 interface ArmedConversation {

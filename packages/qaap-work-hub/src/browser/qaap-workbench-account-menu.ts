@@ -125,7 +125,7 @@ export interface QaapAccountMenuEntriesOptions {
      * runs this instead of the IDE quick-command palette (which is not the product palette on the hub).
      */
     readonly openCommandSearch?: () => void | Promise<void>;
-    /** Active billing plan id (`free` / `starter` / `pro`) for the Billing menu label. */
+    /** Active billing plan id (`starter` / `pro`) for the Billing menu label. */
     readonly currentPlanId?: string;
     /** Light / Dark / System row after Settings. Omitted when the host has no appearance service. */
     readonly appearance?: QaapAccountMenuAppearanceOptions;
@@ -142,9 +142,6 @@ function billingPlanMenuLabel(planId: string | undefined): string {
     const id = (planId || '').toLowerCase();
     if (id === 'pro') {
         return nls.localize('qaap/accountMenu/billingPro', 'Billing · Pro');
-    }
-    if (id === 'free') {
-        return nls.localize('qaap/accountMenu/billingFree', 'Billing · Free');
     }
     if (id === 'starter') {
         return nls.localize('qaap/accountMenu/billingStarter', 'Billing · Starter');

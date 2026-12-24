@@ -61,16 +61,19 @@ describe('QaapBillingStore', () => {
         });
     });
 
-    it('starts new accounts on Free once the paid plans can be bought, and keeps the ones that exist', async () => {
+    it('gives new accounts no cloud plan where plans are sold, keeps the ones that exist, and always lets operators in', async () => {
         const store = makeStore(filePath);
         await store.getOrCreateAccount('early');
         const whop = { WHOP_API_KEY: 'k', WHOP_ACCOUNT_ID: 'biz_1', WHOP_VARIANT_STARTER_MONTHLY: 'plan_s', WHOP_VARIANT_PRO_MONTHLY: 'plan_p' };
-        const saved = Object.keys(whop).map(key => [key, process.env[key]] as const);
+        const saved = [...Object.keys(whop), 'QAAP_OPERATOR_LOGINS'].map(key => [key, process.env[key]] as const);
         Object.assign(process.env, whop);
         try {
             expect(store.maxConcurrentAgentsForOwner('new')).to.equal(1);
             expect((await store.getEntitlements('new')).planId).to.equal('free');
             expect((await store.getEntitlements('early')).planId).to.equal('starter');
+            expect([await store.hasCloudAccess('new'), await store.hasCloudAccess('early')]).to.deep.equal([false, true]);
+            process.env.QAAP_OPERATOR_LOGINS = 'boss, New';
+            expect([await store.hasCloudAccess('new'), await store.hasCloudAccess('stranger')]).to.deep.equal([true, false]);
             process.env.QAAP_BILLING_DEFAULT_PLAN = 'pro';
             expect((await store.getEntitlements('invited')).planId).to.equal('pro');
         } finally {
@@ -165,22 +168,19 @@ describe('QaapBillingStore', () => {
     describe('subscription lifecycle', () => {
         const active = { status: 'active' as const, planId: 'pro' as const, subscriptionId: 'sub_1', customerId: 'cus_1' };
 
-        it('drops a past_due subscription to Free and restores Pro when it is active again', async () => {
+        it('keeps the cloud open for a week while a renewal fails, and closes it until it is paid', async () => {
             const store = makeStore(filePath);
+            const start = Date.parse('2026-12-01T00:00:00Z');
+            const day = 24 * 60 * 60 * 1000;
             await store.applySubscription('alice', { ...active, eventCreated: 100 });
-            expect((await store.getEntitlements('alice')).planId).to.equal('pro');
-
-            const pastDue = await store.applySubscription('alice', { status: 'past_due', subscriptionId: 'sub_1', eventCreated: 200 });
-            expect(pastDue.applied).to.equal(true);
-            expect(pastDue.account.planId).to.equal('free');
-            expect(pastDue.account.subscriptionId).to.equal('sub_1');
-            expect(pastDue.account.subscriptionStatus).to.equal('past_due');
-            expect((await store.getEntitlements('alice')).planId).to.equal('free');
-
-            const recovered = await store.applySubscription('alice', { status: 'active', subscriptionId: 'sub_1', eventCreated: 300 });
-            expect(recovered.account.planId).to.equal('free', 'no planId in the state: an active subscription keeps the current plan');
-            const withPlan = await store.applySubscription('alice', { ...active, eventCreated: 301 });
-            expect(withPlan.account.planId).to.equal('pro');
+            await store.applySubscription('alice', { status: 'past_due', subscriptionId: 'sub_1', eventCreated: 200 }, new Date(start));
+            // Whop says it again at every retry: the week counts from the first failure.
+            const again = await store.applySubscription('alice', { status: 'past_due', subscriptionId: 'sub_1', eventCreated: 300 }, new Date(start + 5 * day));
+            expect(again.account).to.include({ planId: 'pro', subscriptionId: 'sub_1', subscriptionStatus: 'past_due', pastDueSince: '2026-12-01T00:00:00.000Z' });
+            expect([await store.hasCloudAccess('alice', start + 6 * day), await store.hasCloudAccess('alice', start + 7 * day)]).to.deep.equal([true, false]);
+            const paid = await store.applySubscription('alice', { ...active, eventCreated: 400 });
+            expect(paid.account.pastDueSince).to.equal(undefined);
+            expect(await store.hasCloudAccess('alice', start + 30 * day)).to.equal(true);
         });
 
         it('keeps the current plan on a pending state', async () => {
@@ -191,11 +191,12 @@ describe('QaapBillingStore', () => {
             expect(pending.account.planId).to.equal('pro');
         });
 
-        it('falls back to Free and clears the subscription id when canceled', async () => {
+        it('ends the cloud plan and clears the subscription id when canceled', async () => {
             const store = makeStore(filePath);
             await store.applySubscription('alice', { ...active, eventCreated: 100 });
             const canceled = await store.applySubscription('alice', { status: 'canceled', subscriptionId: 'sub_1', eventCreated: 200 });
             expect(canceled.account.planId).to.equal('free');
+            expect(await store.hasCloudAccess('alice')).to.equal(false);
             expect(canceled.account.subscriptionId).to.equal(undefined);
             expect(canceled.account.subscriptionStatus).to.equal('canceled');
         });

@@ -375,7 +375,10 @@ export class QaapDockerOrchestrator {
             stoppedAt: undefined,
             destroyAfter: undefined,
         });
-        const operation = (): Promise<QaapTenantBackendTarget> => this.createOrValidateTenantBackend(tenant, tenantRootHostPath, { interruptRunningTurns });
+        const operation = async (): Promise<QaapTenantBackendTarget> => {
+            await this.tenantResourceSizing?.requireCloudPlan?.(tenant);
+            return this.createOrValidateTenantBackend(tenant, tenantRootHostPath, { interruptRunningTurns });
+        };
         const promise = this.boundTenantEnsure(
             interruptRunningTurns
                 ? this.runTenantBackendEnsureAfterCurrent(key, operation)

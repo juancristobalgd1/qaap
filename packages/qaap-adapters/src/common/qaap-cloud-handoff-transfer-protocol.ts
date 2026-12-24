@@ -521,6 +521,8 @@ export type QaapHandoffErrorCode =
     | 'busy'
     | 'not_found'
     | 'cloud_sign_in_required'
+    /** The cloud needs a paid plan; the desktop app alone does not. */
+    | 'plan_required'
     | 'repository_unavailable'
     | 'already_in_cloud'
     | 'not_owner'

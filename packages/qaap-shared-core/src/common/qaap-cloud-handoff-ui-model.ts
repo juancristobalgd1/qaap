@@ -264,6 +264,8 @@ export function describeQaapCloudHandoffFailure(failure: QaapCloudHandoffFailure
                 listPaths(failure.paths, failure.message));
         case 'cloud_sign_in_required':
             return nls.localize('qaap/handoff/error/cloudSignIn', 'Sign in to qaaq.dev with GitHub in your browser, then try again.');
+        case 'plan_required':
+            return nls.localize('qaap/handoff/error/planRequired', 'Qaaq cloud needs a plan. Choose one on qaaq.dev, then try again. Your work stays on this computer.');
         case 'not_linked':
             return nls.localize('qaap/handoff/error/notLinked', 'Link this computer to your qaaq.dev account first (Settings → Profile → Qaaq cloud account).');
         case 'busy':

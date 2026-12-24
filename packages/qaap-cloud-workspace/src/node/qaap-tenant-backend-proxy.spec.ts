@@ -538,6 +538,8 @@ describe('QaapTenantBackendProxyContribution', () => {
             /** Files of the control plane's `lib/frontend`; enables the static split when set. */
             staticFiles?: string[];
             predictedBuild?: string;
+            /** The billing store; without one nobody needs a plan. */
+            billing?: object;
             /** Receives the target of the test's tenant server. */
             ensureTenantBackend?: (target: typeof TARGET) => Promise<unknown>;
             warmCalls?: unknown[][];
@@ -586,6 +588,7 @@ describe('QaapTenantBackendProxyContribution', () => {
                 logSecurityEvent: () => undefined,
             };
             proxy.activity = { touch: () => undefined, beginOperation: () => () => undefined };
+            proxy.billing = options.billing;
             proxy.wsRequestValidator = { allowWsUpgrade: async () => options.wsAllowed ?? true };
             proxy.docker = {
                 isBackendPerTenantEnabled: () => options.perTenant ?? true,
@@ -628,6 +631,37 @@ describe('QaapTenantBackendProxyContribution', () => {
                 req.end();
             });
         }
+
+        it('shows the plans to an account without one, and never starts a backend for it', async () => {
+            let ensured = 0;
+            let access = false;
+            const warmCalls: unknown[][] = [];
+            await withTenantAndFront((_req, res) => res.end('tenant'), {
+                authenticated: true, staticFiles: ['index.html', 'bundle.js'], warmCalls,
+                ensureTenantBackend: async target => { ensured++; return target; },
+                billing: { hasCloudAccess: async () => access, getOrCreateAccount: async () => ({ provider: 'whop' }), peekEntitlements: () => ({ planId: 'free' }) },
+            }, async ({ port, originalHits }) => {
+                const page = await request(port, '/?x=1', { accept: 'text/html,*/*' });
+                expect(page.status).to.equal(402);
+                expect(page.headers['cache-control']).to.equal('no-store');
+                expect(page.body).to.contain('Your plan has ended').and.contain('data-plan="starter"').and.contain('data-plan="pro"').and.not.contain('data-plan="free"');
+                const nonce = /<script nonce="([^"]+)">/.exec(page.body)![1];
+                expect(page.headers['content-security-policy']).to.contain(`script-src 'nonce-${nonce}'`);
+                for (const path of ['/bundle.js', '/socket.io/?EIO=4&transport=polling', '/qaap/api/agent-tasks', '/qaap-dev/3000/']) {
+                    const answer = await request(port, path);
+                    expect([path, answer.status, JSON.parse(answer.body).error]).to.deep.equal([path, 402, 'plan_required']);
+                }
+                expect((await request(port, '/', { accept: 'text/html' }, 'POST')).status).to.equal(402);
+                expect([ensured, warmCalls, originalHits]).to.deep.equal([0, [], []]);
+                // The way to the free desktop app, to sign out and to pay stay open.
+                for (const path of ['/landing/index.html', '/qaap/desktop-downloads.json', '/qaap/api/auth/session', '/qaap/api/billing']) {
+                    expect((await request(port, path)).body).to.equal('control-plane');
+                }
+                access = true;
+                expect((await request(port, '/qaap/api/agent-tasks')).body).to.equal('tenant');
+                expect(ensured).to.equal(1);
+            });
+        });
 
         it('sends Socket.IO polling of a signed-in tenant to its backend with the tenant token and origin', async () => {
             const seen: Seen[] = [];

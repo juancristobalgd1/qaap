@@ -395,7 +395,7 @@ describe('QaapBillingEndpoint with Whop', () => {
             expect(calls).to.have.length(reads);
         });
 
-        it('drops to Free while a renewal fails and when the subscription ends, and back when it is paid', async () => {
+        it('keeps the plan while a renewal fails and ends it with the subscription', async () => {
             const membership = buy('mem_1', 'pro');
             await deliver('membership.activated', { id: 'mem_1' });
             const plans: string[] = [];
@@ -404,7 +404,7 @@ describe('QaapBillingEndpoint with Whop', () => {
                 await deliver(index === 0 ? 'payment.failed' : 'membership.updated', index === 0 ? { id: 'pay_1', membership_id: 'mem_1' } : { id: 'mem_1' }, { id: `msg_${index + 2}` });
                 plans.push(await planOf());
             }
-            expect(plans).to.deep.equal(['free', 'pro', 'free']);
+            expect(plans).to.deep.equal(['pro', 'pro', 'free']);
         });
 
         it('ignores purchases that did not come from this server', async () => {
@@ -465,7 +465,7 @@ describe('QaapBillingEndpoint with Whop', () => {
                 await running!.reconcile();
                 plans.push(await planOf());
             }
-            expect(plans).to.deep.equal(['pro', 'free', 'pro', 'free']);
+            expect(plans).to.deep.equal(['pro', 'pro', 'pro', 'free']);
             expect(writes()).to.deep.equal([]);
         });
 

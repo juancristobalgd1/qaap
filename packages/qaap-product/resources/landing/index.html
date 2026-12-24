@@ -1111,17 +1111,17 @@ footer { border-top: 1px solid var(--line); }
         </div>
         <div class="plans">
             <div class="plan reveal">
-                <div class="plan-name">Free</div>
+                <div class="plan-name">Desktop</div>
                 <div class="price">$0<small> / month</small></div>
-                <p>To try agents on a small project.</p>
+                <p>Agents on your own computer.</p>
                 <ul>
-                    <li>2 GB RAM · 1 vCPU workspace</li>
-                    <li>2 GB storage</li>
-                    <li>As many projects as fit</li>
-                    <li>1 agent at a time</li>
-                    <li>Pauses after 15 minutes idle</li>
+                    <li>Runs on your Mac, Windows or Linux</li>
+                    <li>Your projects stay on your disk</li>
+                    <li>Bring your own AI</li>
+                    <li>No web or phone app</li>
+                    <li>No work in the cloud</li>
                 </ul>
-                <a class="btn btn-outline" href="/?signin=1">Start free</a>
+                <a class="btn btn-outline" id="qaap-plan-desktop-download" href="#top">Get the desktop app</a>
             </div>
             <div class="plan reveal">
                 <div class="plan-name">Starter</div>
@@ -1163,7 +1163,7 @@ footer { border-top: 1px solid var(--line); }
             <details><summary>Do I need my own AI subscription or API key?</summary><p>Yes. Qaap is bring-your-own-AI: sign in to the agents with the plans you already pay for, or add an API key. Your plan covers the workspace — compute, storage and parallel agents — never the tokens.</p></details>
             <details><summary>Is my code safe?</summary><p>Each account runs in its own isolated container, agents only see the repositories you connect, and commands that need it ask for your approval first. You can revoke GitHub access at any time.</p></details>
             <details><summary>Does it work on my phone?</summary><p>Yes — Qaap is designed for the phone first. Open qaaq.dev in your mobile browser and add it to your home screen to use it like an app.</p></details>
-            <details><summary>How does billing work?</summary><p>Start free. When you need more room or more agents, choose Starter or Pro, pay monthly through a secure hosted checkout, and change or cancel your plan anytime from Settings → Plan.</p></details>
+            <details><summary>How does billing work?</summary><p>The desktop app is free on your own computer. For the cloud, the web app and your phone, choose Starter or Pro, pay monthly through a secure hosted checkout, and change or cancel your plan anytime from Settings → Plan.</p></details>
         </div>
     </section>
 
@@ -1238,6 +1238,8 @@ footer { border-top: 1px solid var(--line); }
                 .then(function (res) { return res.ok ? res.json() : {}; })
                 .then(function (links) {
                     if (!links || typeof links[platform] !== 'string') { return; }
+                    var planBtn = document.getElementById('qaap-plan-desktop-download');
+                    if (planBtn) { planBtn.href = links[platform]; planBtn.textContent = 'Download for ' + labels[platform]; }
                     var heroBtn = document.getElementById('qaap-hero-desktop-download');
                     if (heroBtn) {
                         heroBtn.href = links[platform];

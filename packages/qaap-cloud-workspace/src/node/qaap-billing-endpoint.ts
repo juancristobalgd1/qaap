@@ -211,7 +211,8 @@ export class QaapBillingEndpoint implements BackendApplicationContribution {
             account,
             entitlements: entitlementsFor(account),
             catalog: {
-                plans: QAAP_BILLING_PLANS,
+                // Only what can be bought: without a plan there is no cloud to show it in.
+                plans: QAAP_BILLING_PLANS.filter(plan => isQaapPaidPlanId(plan.id)),
             },
             checkout: {
                 checkoutEnabled,

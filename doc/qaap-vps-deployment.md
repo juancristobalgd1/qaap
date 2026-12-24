@@ -642,9 +642,11 @@ still require a rehearsed operator procedure.
 
 Settings → Billing subscribes to **Starter ($4.99 / month)** or **Pro ($12 / month)** on Whop's hosted checkout. Qaap
 never pays for model usage (bring-your-own AI), so the plans only size the workspace; the limits are in
-`packages/qaap-cloud-workspace/src/common/qaap-billing-plans.ts`. New accounts start on **Free**
-(2 GB, one agent at a time) once Whop is configured, and on Starter on a server where nobody could upgrade;
-`QAAP_BILLING_DEFAULT_PLAN` overrides both. Accounts that already exist keep their plan. The tools and download caches
+`packages/qaap-cloud-workspace/src/common/qaap-billing-plans.ts`. **The cloud needs a plan**
+once Whop is configured: a new account sees the plans instead of the app, no backend is started for it, and handoffs
+from the desktop app and GitHub tasks are refused. Free is only the desktop app on its own computer. On a server without
+checkout, new accounts get Starter; `QAAP_BILLING_DEFAULT_PLAN` overrides both. Accounts that already exist keep their
+plan and `QAAP_OPERATOR_LOGINS` always get in. The tools and download caches
 the agents install for themselves do not count as used storage. The download caches of an
 account are emptied after 14 days without use; projects, conversations, sign-ins and installed agents stay.
 
@@ -674,8 +676,8 @@ It prints the variables above (never the API key) and the running container take
 
 ### Rules
 
-- `active` and `trialing` grant the plan of the price. `past_due` and `unresolved` drop to Free until Whop reports
-  the membership active again. `canceled`, `expired` and `completed` drop to Free.
+- `active` and `trialing` grant the plan of the price. `past_due` and `unresolved` keep the plan for 7 days
+  while Whop retries the payment; then the cloud closes until it is paid. `canceled`, `expired` and `completed` end the cloud plan; the projects stay on disk.
 - **Cancel** stops the renewal: the plan stays until the paid period ends.
 - Changing plan buys the new one and ends the old membership at once. If ending it fails, it is tried again until it works.
 - Every 6 hours each subscription is read again, in case a webhook was lost.
@@ -688,7 +690,7 @@ It prints the variables above (never the API key) and the running container take
 
 1. Subscribe with card `4242 4242 4242 4242`: the return page and `GET /qaap/api/billing` show the plan.
 2. Cancel: Billing says until when the plan lasts.
-3. `4000 0000 0000 0341` pays once and fails on renewal: the account drops to Free.
+3. `4000 0000 0000 0341` pays once and fails on renewal: the account keeps its access for 7 days.
 
 `QAAP_BILLING_DEV_CHECKOUT` must stay unset on a public server.
 
