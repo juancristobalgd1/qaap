@@ -20,7 +20,7 @@ import { isQaapWorkspaceContainerPath, QAAP_CONTAINER_CWD_ERROR } from '@theia/q
 
 import { isGoalLoopActive } from '../common/qaap-agent-goal-loop';
 import { QAAP_AGENT_ATTACHMENT_MAX_MESSAGE_BYTES, QAAP_AGENT_ATTACHMENT_MAX_PER_MESSAGE, type QaapAgentAttachmentRef } from '@theia/qaap-shared-core/lib/common/qaap-agent-attachment-contract';
-import { QAAP_DEFAULT_DELIVERY_MODE, QaapAgentConversation, QaapAgentConversationStatus, QaapAgentConversationSummary, QaapAgentMessage, QaapCreateAgentConversationRequest, QaapLinkConversationsByBranchRequest, QaapMessageDeliveryMode, QaapPendingUserMessage, toConversationSummary } from '../common/qaap-agent-conversation';
+import { QAAP_DEFAULT_DELIVERY_MODE, QaapAgentConversation, QaapAgentConversationStatus, QaapAgentConversationSummary, QaapAgentMessage, QaapCreateAgentConversationRequest, QaapLinkConversationsByBranchRequest, QaapMessageDeliveryMode, QaapPendingUserMessage, toConversationSummary, withJoinedQaapInstructions } from '../common/qaap-agent-conversation';
 
 import { agentSupportsModelPicker, QAIQ_AGENT_ID, SHELL_AGENT_ID } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
 import { isLastTurnCancelled, withNewConversationMessage } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
@@ -1216,6 +1216,9 @@ export async function retryExtracted(ctx: QaapAgentConversationStoreContext, id:
     if (failedIndex < 0) {
         throw new Error('No failed message to retry.');
     }
+    // A message that joined the turn is retried with it: the turn starts at the one it joined.
+    const startIndex = conv.messages.findIndex(message => message.id === conv.messages[failedIndex].joinedTurnOfMessageId);
+    failedIndex = startIndex < 0 ? failedIndex : startIndex;
     const requestedAgentId = options?.agentId?.trim() || undefined;
     if (requestedAgentId && !ctx.isKnownAgentId(requestedAgentId)) {
         throw new Error(`Unknown agent: ${requestedAgentId}`);
@@ -1242,7 +1245,7 @@ export async function retryExtracted(ctx: QaapAgentConversationStoreContext, id:
     // fallback harness/model override (e.g. 1-click "Continue with <other harness>" on quota limit).
     return ctx.postUserMessage(
         id,
-        failedMessage.content,
+        withJoinedQaapInstructions(conv.messages, failedMessage),
         targetAgentId,
         targetAgentModel,
         undefined,

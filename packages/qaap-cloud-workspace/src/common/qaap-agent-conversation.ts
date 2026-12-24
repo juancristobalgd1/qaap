@@ -261,6 +261,11 @@ export interface QaapAgentMessage {
     readonly undoCopyMissing?: boolean;
 }
 
+/** What a turn was asked: its message and what the user added while it ran, for a turn that is started again. */
+export function withJoinedQaapInstructions(messages: readonly QaapAgentMessage[], message: QaapAgentMessage): string {
+    return [message, ...messages.filter(candidate => candidate.joinedTurnOfMessageId === message.id)].map(({ content }) => content).join('\n\n');
+}
+
 /**
  * The human message a turn goes back to: through the turn that a message joined while it ran, and through the turns Qaap
  * itself continued.

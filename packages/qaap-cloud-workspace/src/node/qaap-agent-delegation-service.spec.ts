@@ -215,6 +215,8 @@ describe('QaapAgentDelegationService', function (): void {
 
         write('with that model', { turnAgentModel: { provider: 'openai', vendor: 'codex', modelId: 'another' } });
         expect((await service.wait(CTX, { childIds: [only], timeoutSec: 30 })).userMessages, 'the turn runs on another model').to.equal(undefined);
+        write('and then this');
+        expect((await service.wait(CTX, { childIds: [only], timeoutSec: 30 })).userMessages, 'never before an earlier one').to.equal(undefined);
         store.activeTasks.set('parent', ['t1', 't2']);
         expect((await service.wait(CTX, { childIds: [only], timeoutSec: 1 })).timedOut, 'two runs: it is not clear whose it is').to.equal(true);
         store.activeTasks.delete('parent');
@@ -222,7 +224,7 @@ describe('QaapAgentDelegationService', function (): void {
         const withFile = await service.wait(CTX, { childIds: [only], timeoutSec: 30 });
         expect(withFile.userMessages).to.equal(undefined);
         expect(withFile.note).to.contain('End this one now');
-        expect(store.conversations.get('parent')!.pendingUserMessages).to.have.length(3);
+        expect(store.conversations.get('parent')!.pendingUserMessages).to.have.length(4);
     });
 
     it('tells the parent when a running child has gone silent', async () => {

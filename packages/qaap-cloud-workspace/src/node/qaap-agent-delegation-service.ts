@@ -377,7 +377,9 @@ export class QaapAgentDelegationService {
                 }
             }
             const written = this.pendingUserMessagesOf(parent.id);
-            const userMessages = written.filter(message => this.fitsInLiveTurn(parent, message)).map(({ id, content }) => ({ id, content }));
+            // In the order they were written: what follows one that needs its own turn may be about it.
+            const stop = written.findIndex(message => !this.fitsInLiveTurn(parent, message));
+            const userMessages = written.slice(0, stop < 0 ? undefined : stop).map(({ id, content }) => ({ id, content }));
             if (deliverOnReturn && !signal?.aborted) {
                 this.markUserMessagesRead(ctx, userMessages.map(message => message.id));
             }
@@ -417,7 +419,7 @@ export class QaapAgentDelegationService {
         if (total === 0) {
             return undefined;
         }
-        return inTurn === total
+        return inTurn > 0
             ? 'The user wrote `userMessages` while you waited: it is their newest instruction and goes before the earlier ones. Your subagents have not read it. '
                 + 'If it changes their work, stop them with qaaq_task_cancel and give them the new one with qaaq_task_send; otherwise go on waiting.'
             : 'The user sent a new message that you can only read in a new turn. End this one now, with a short account of where you are: your subagents keep running and their reports reach you.';

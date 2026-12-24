@@ -340,6 +340,17 @@ describe('QaapAgentConversationStore delivery mode: queue (default)', function (
         expect(resolveQaapTurnRootId(messages, unread.id), 'it belongs to the turn it joined').to.equal(first.id);
     });
 
+    it('retries a turn with what the user added while it ran', async () => {
+        const { store } = createStore();
+        const first = store.postUserMessage('c1', 'write the report').messages.find(message => message.role === 'user')!;
+        store.postUserMessage('c1', 'only one page');
+        store.acceptPendingInLiveTurn('c1', [store.get('c1')!.pendingUserMessages![0].id]);
+        await store.settleRun('c1', first.id, 'task-1');
+        await store.retry('c1', { force: true });
+        expect(store.get('c1')!.messages.filter(message => message.role === 'user').map(message => message.content))
+            .to.deep.equal(['write the report\n\nonly one page']);
+    });
+
     it('keeps a peer write that lands while the async turn git (stats/checkpoint) is running', async () => {
         const { store } = createStore();
         const conv1 = store.postUserMessage('c1', 'first');
