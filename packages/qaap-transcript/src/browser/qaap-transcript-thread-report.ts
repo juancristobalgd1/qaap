@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { nls } from '@theia/core/lib/common/nls';
+import { createTranscriptWorkOutput } from './qaap-transcript-work-output';
 import type { QaapAgentThreadState } from '@theia/qaap-shared-core/lib/common/qaap-agent-threads-protocol';
 import { parseQaapReportMessage, qaapThreadStateLabel } from '@theia/qaap-shared-core/lib/common/qaap-report-message';
 import { QAAP_NAVIGATE_TO_CONVERSATION_EVENT } from '@theia/qaap-shared-core/lib/browser/qaap-turn-settle-notifier';
@@ -27,6 +28,8 @@ export interface QaapTranscriptWorkRow {
     readonly pullRequest?: string;
     readonly hint: string;
     readonly onOpen: () => void;
+    /** Its conversation: the row then opens in place what its agent answered, and a button beside it opens the conversation. */
+    readonly output?: { readonly conversationId: string; readonly place: string; readonly renderMarkdown: (host: HTMLElement, markdown: string) => void };
 }
 
 /** One line for work another agent does for this chat: what it is, how it goes, and the way to it. */
@@ -34,7 +37,6 @@ export function createTranscriptWorkRow(work: QaapTranscriptWorkRow): HTMLElemen
     const row = document.createElement('button');
     row.type = 'button';
     row.className = `qaap-transcript-thread-report-row theia-mod-${work.state}`;
-    row.title = work.hint;
     const icon = document.createElement('span');
     icon.className = `codicon ${STATE_ICON[work.state]}`;
     icon.setAttribute('aria-hidden', 'true');
@@ -54,6 +56,14 @@ export function createTranscriptWorkRow(work: QaapTranscriptWorkRow): HTMLElemen
     if (work.pullRequest) {
         row.append(createResult('qaap-transcript-thread-report-pr', work.pullRequest));
     }
+    if (work.output) {
+        const chevron = document.createElement('span');
+        chevron.className = 'codicon codicon-chevron-down qaap-work-output-chevron';
+        chevron.setAttribute('aria-hidden', 'true');
+        row.append(chevron);
+        return createTranscriptWorkOutput(row, { ...work.output, onOpen: work.onOpen });
+    }
+    row.title = work.hint;
     row.addEventListener('click', work.onOpen);
     return row;
 }
@@ -73,7 +83,9 @@ export function openConversation(conversationId: string): void {
  * The message that tells a chat its threads or its helpers ended is written by Qaaq for the agent, not by the user: it is
  * drawn as one line per conversation that opens it, not as a bubble of the user. `undefined` for any other message.
  */
-export function createTranscriptThreadReport(content: string): HTMLElement | undefined {
+export function createTranscriptThreadReport(
+    content: string, renderMarkdown?: (host: HTMLElement, markdown: string) => void,
+): HTMLElement | undefined {
     const threads = parseQaapReportMessage(content)?.map(({ conversationId, title, state, project }) => ({
         id: conversationId, title, state,
         from: project ?? nls.localize('qaap/threads/helper', 'Subagent'),
@@ -86,7 +98,10 @@ export function createTranscriptThreadReport(content: string): HTMLElement | und
     list.className = 'qaap-transcript-thread-report';
     for (const thread of threads) {
         const { id } = thread;
-        list.append(createTranscriptWorkRow({ ...thread, onOpen: () => openConversation(id) }));
+        list.append(createTranscriptWorkRow({
+            ...thread, onOpen: () => openConversation(id),
+            ...(renderMarkdown ? { output: { conversationId: id, place: 'report', renderMarkdown } } : {}),
+        }));
     }
     return list;
 }

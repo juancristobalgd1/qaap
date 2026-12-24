@@ -10,7 +10,7 @@ import { expect } from 'chai';
 import type { MobileProjectTaskView } from '@theia/qaap-shared-core/lib/browser/mobile-projects-active-tasks';
 import type { QaapAgentApprovalRequestDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-approval-client';
 import type { QaapAgentConversationDTO, QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
-import { QaapChatWorkList } from './qaap-chat-work-list';
+import { QaapChatWorkList, type QaapChatWorkListDeps } from './qaap-chat-work-list';
 disableJSDOM();
 
 describe('QaapChatWorkList', () => {
@@ -26,6 +26,7 @@ describe('QaapChatWorkList', () => {
     let openedTasks: string[];
     let host: HTMLElement;
     let list: QaapChatWorkList;
+    let deps: QaapChatWorkListDeps;
 
     const add = (id: string, state: string, extra: Partial<QaapAgentConversationSummaryDTO>): void => {
         summaries.push({ id, title: id, cwd: `/w/${id}`, status: state === 'running' ? 'streaming' : 'idle', updatedAt: summaries.length, state, ...extra } as never);
@@ -43,7 +44,7 @@ describe('QaapChatWorkList', () => {
         host = document.createElement('div');
         host.innerHTML = '<div class="theia-mobile-projects-sticky-composer-inner"><div class="theia-mobile-projects-sticky-composer-card"></div></div>';
         document.body.append(host);
-        list = new QaapChatWorkList({
+        deps = {
             composers: () => [host, undefined],
             openChat: () => chat,
             summaries: () => summaries,
@@ -52,7 +53,8 @@ describe('QaapChatWorkList', () => {
             projectName: summary => summary.id === 'far' ? 'api' : 'web',
             childTasks: id => id === 'turn' ? tasks : [],
             openTask: id => openedTasks.push(id),
-        });
+        };
+        list = new QaapChatWorkList(deps);
     });
 
     afterEach(() => {
@@ -156,6 +158,20 @@ describe('QaapChatWorkList', () => {
         expect(rows()).to.deep.equal(['qaap-task|Subagent · Failed', 'helper|Subagent · Finished']);
         document.querySelector<HTMLElement>('.qaap-composer-pill-menu .qaap-transcript-thread-report-row')!.click();
         expect(openedTasks).to.deep.equal(['t2']);
+    });
+
+    it('opens what a subagent answered in the list itself, which stays open; its button opens the conversation', () => {
+        add('helper', 'completed', { parentConversationId: 'chat' });
+        list = new QaapChatWorkList({ ...deps, renderMarkdown: (target, markdown) => { target.textContent = markdown; } });
+        list.render(chat);
+        head()!.click();
+        const [row, open] = [...document.querySelectorAll<HTMLElement>('.qaap-composer-pill-menu .qaap-work-output button')];
+        row.click();
+        expect(document.querySelector('.qaap-composer-pill-menu .qaap-work-output.theia-mod-open')).to.not.equal(null); // eslint-disable-line no-null/no-null
+        row.click();
+        expect(open.title).to.equal('Open in another tab');
+        open.click();
+        expect(document.querySelector('.qaap-composer-pill-menu')).to.equal(null); // eslint-disable-line no-null/no-null
     });
 
     it('does not take another task for the one of a subagent that only reads, in the same folder', () => {

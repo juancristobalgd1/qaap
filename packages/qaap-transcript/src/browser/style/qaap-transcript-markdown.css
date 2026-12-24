@@ -493,6 +493,21 @@ body.qaap-theme-light .theia-mobile-agent-transcript-content .theia-mobile-agent
   color: var(--theia-textLink-foreground);
 }
 
+/* A row that opens in place is one frame with what it opens. */
+.qaap-transcript-thread-report > .qaap-work-output {
+  border: 1px solid color-mix(in srgb, var(--theia-foreground) 10%, transparent);
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.qaap-transcript-thread-report > .qaap-work-output.theia-mod-open {
+  width: 100%;
+}
+
+.qaap-work-output .qaap-transcript-thread-report-row {
+  border: none;
+}
+
 @media (max-width: 767px) {
   .qaap-transcript-thread-report-row {
     min-height: 44px;

@@ -34,6 +34,8 @@ export class QaapDirtyWorkspaceDialog extends AbstractDialog<QaapDirtyWorkspaceC
         message.textContent = branchChoice ? nls.localize('qaap/chatBranch/message',
             'Qaap could not safely switch branches. Continue on the current branch or start in an isolated folder from the default branch?') : total === 0
             ? nls.localize('qaap/workspaceDirty/editor', 'The editor has unsaved changes. Start in a clean worktree or continue here.')
+            : total === 1 ? nls.localize('qaap/workspaceDirty/oneFile',
+                'A file was changed outside this task. Start in a clean worktree to keep it out of this task\'s changes, or continue here.')
             : nls.localize(
             'qaap/workspaceDirty/body',
             '{0} files were changed outside this task. Start in a clean worktree to keep them out of this task\'s changes, or continue here.',

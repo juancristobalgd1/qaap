@@ -17,6 +17,7 @@ import { createAgentBrandIcon } from '@theia/qaap-shared-core/lib/common/qaap-ag
 import { formatQaiqModelDisplayLabel } from '@theia/qaap-shared-core/lib/common/qaap-qaiq-model-catalog';
 import { QaapTeamMention } from '@theia/qaap-shared-core/lib/common/qaap-team-mention';
 import { resolveAgentDisplayLabel } from '@theia/qaap-agents-ui/lib/browser/qaap-agent-ui';
+import { createTranscriptWorkOutput } from './qaap-transcript-work-output';
 import { MOBILE_PROCESS_ACCORDION_CLASS } from './mobile-process-accordion';
 import {
     collectTranscriptDelegationChildren,
@@ -55,6 +56,7 @@ export interface TranscriptDelegationOpenHost {
     readonly transcriptOpenProject?: MobileProjectEntry;
     openConversationSummary?(project: MobileProjectEntry, summary: QaapAgentConversationSummaryDTO): Promise<void>;
     readonly conversations?: { readonly threadStore: { getSummary(id: string): QaapAgentConversationSummaryDTO | undefined } };
+    readonly transcriptMessagesUi?: { renderMarkdown?(host: HTMLElement, markdown: string): void };
 }
 
 /** Conversation-wide input of a delegation card. */
@@ -67,6 +69,8 @@ export interface TranscriptDelegationCardOptions {
     readonly nameOf?: (child: TranscriptDelegationChild) => string | undefined;
     /** Opens a child conversation. Omit to render the chips as read-only. */
     readonly openChild?: (childId: string) => void;
+    /** With it a row opens in place what its subagent answered, and a button beside it opens the child. */
+    readonly renderMarkdown?: (host: HTMLElement, markdown: string) => void;
 }
 
 const STATE_LABELS: Readonly<Record<TranscriptDelegationChildState, { readonly key: string; readonly text: string }>> = {
@@ -192,8 +196,8 @@ function paintTeammate(chip: HTMLElement, view: TeammateView): void {
     chip.setAttribute('aria-label', [view.name, view.child.title, label, usage].filter(Boolean).join(', '));
 }
 
-/** One teammate: its icon and name, what it was asked, how it is doing, and what it does or answered. A click opens its work. */
-function createTeammate(doc: Document, view: TeammateView, openChild?: (childId: string) => void): HTMLButtonElement {
+/** One teammate: its icon and name, what it was asked, how it is doing, and what it does or answered. A click shows its work. */
+function createTeammate(doc: Document, view: TeammateView, { openChild, renderMarkdown }: TranscriptDelegationCardOptions, place: string): HTMLElement {
     const { child } = view;
     const chip = doc.createElement('button');
     chip.type = 'button';
@@ -216,9 +220,12 @@ function createTeammate(doc: Document, view: TeammateView, openChild?: (childId:
     paintTeammate(chip, view);
     if (openChild) {
         const chevron = part('chevron');
-        chevron.classList.add('codicon', 'codicon-chevron-right');
+        chevron.classList.add('codicon', renderMarkdown ? 'codicon-chevron-down' : 'codicon-chevron-right');
         chevron.setAttribute('aria-hidden', 'true');
         chip.append(chevron);
+        if (renderMarkdown) {
+            return createTranscriptWorkOutput(chip, { conversationId: child.childId, place, onOpen: () => openChild(child.childId), renderMarkdown });
+        }
         chip.title = nls.localize('theia/qaap/delegation/openHelper', 'Open subagent: {0}', child.title);
         chip.addEventListener('click', event => {
             event.preventDefault();
@@ -254,7 +261,7 @@ function createTeam(doc: Document, children: readonly TranscriptDelegationChild[
     }
     const rows = doc.createElement('div');
     rows.className = TRANSCRIPT_DELEGATION_CHIP_ROW_CLASS;
-    rows.append(...children.map(child => createTeammate(doc, viewOf(child, options), options.openChild)));
+    rows.append(...children.map(child => createTeammate(doc, viewOf(child, options), options, className)));
     card.append(rows);
     paintProgress(card);
     return card;
@@ -397,6 +404,7 @@ export function createTranscriptDelegationTurnCardOptions(
         summaryOf: childId => threadStore?.getSummary(childId),
         nameOf: child => named.find(({ agentId, model }) => agentId === child.agent && (model?.modelId ?? child.model) === child.model)?.label,
         openChild: childId => { void openTranscriptDelegationChild(host, childId).catch(() => undefined); },
+        ...(host.transcriptMessagesUi?.renderMarkdown ? { renderMarkdown: (target, markdown) => host.transcriptMessagesUi?.renderMarkdown?.(target, markdown) } : {}),
     };
 }
 

@@ -272,6 +272,10 @@ export class MobileProjectsTranscriptMessagesUi {
         return this.contentUi.cleanTranscriptDisplayText(content);
     }
 
+    renderMarkdown(host: HTMLElement, markdown: string): void {
+        this.contentUi.renderTranscriptMarkdownImmediate(host, markdown);
+    }
+
     /**
      * Files and line counts read from every tool call of a settled conversation. The composer asks several times
      * while a conversation opens (stack, git refresh, fingerprint, banners) and each answer scans all tool output.

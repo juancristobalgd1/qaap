@@ -75,7 +75,8 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-.theia-mobile-agent-delegation-chip + .theia-mobile-agent-delegation-chip {
+.theia-mobile-agent-delegation-chip + .theia-mobile-agent-delegation-chip,
+.theia-mobile-agent-delegation-chips > .qaap-work-output + .qaap-work-output {
   border-top: 1px solid color-mix(in srgb, var(--q-line, var(--theia-widget-border, var(--theia-panel-border))) 60%, transparent);
 }
 
@@ -221,10 +222,169 @@
   font-size: 14px;
 }
 
+/* Any row of another agent's work that opens in place (qaap-transcript-work-output.ts). */
+.qaap-work-output {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.qaap-work-output-head {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.qaap-work-output .qaap-work-output-head > button:first-child {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+}
+
+/* The row and the button beside it light up as one. */
+.qaap-work-output-head:hover {
+  background: var(--q-line-soft, var(--theia-list-hoverBackground));
+}
+
+.qaap-work-output .qaap-work-output-head > button:first-child:hover {
+  background: transparent;
+}
+
+.qaap-work-output-open.codicon {
+  appearance: none;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  margin: 0 6px 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--q-muted, var(--theia-descriptionForeground));
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.qaap-work-output-open.codicon:hover {
+  background: var(--q-line-soft, var(--theia-list-hoverBackground));
+  color: var(--q-text, var(--theia-foreground));
+}
+
+.qaap-work-output-open.codicon:focus-visible {
+  outline: 2px solid var(--theia-focusBorder);
+  outline-offset: -2px;
+}
+
+.qaap-work-output .qaap-transcript-thread-report-row > .qaap-work-output-chevron.codicon {
+  color: var(--q-muted, var(--theia-descriptionForeground));
+}
+
+.qaap-work-output-chevron.codicon,
+.qaap-work-output .theia-mobile-agent-delegation-chip-chevron.codicon {
+  transition: transform 0.22s ease;
+}
+
+.qaap-work-output.theia-mod-open .qaap-work-output-chevron.codicon,
+.qaap-work-output.theia-mod-open .theia-mobile-agent-delegation-chip-chevron.codicon {
+  transform: rotate(180deg);
+}
+
+/* Its first lines are in the output below. */
+.qaap-work-output.theia-mod-open .theia-mobile-agent-delegation-chip-detail {
+  display: none;
+}
+
+.qaap-work-output-panel {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 0.26s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.2s ease;
+}
+
+.qaap-work-output.theia-mod-open > .qaap-work-output-panel {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.qaap-work-output-clip {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.qaap-work-output-body {
+  box-sizing: border-box;
+  min-height: 0;
+  max-height: min(360px, 50vh);
+  padding: 6px 14px 12px 42px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  color: var(--q-text, var(--theia-foreground));
+  font-size: var(--q-text-meta, 13px);
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.qaap-work-output-part table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-wrap: normal;
+}
+
+.qaap-work-output-part th,
+.qaap-work-output-part td {
+  text-align: start;
+  word-break: normal;
+}
+
+.qaap-work-output-part td code {
+  white-space: nowrap;
+}
+
+.qaap-work-output-part + .qaap-work-output-part {
+  margin-top: 6px;
+}
+
+.qaap-work-output-part.theia-mod-step,
+.qaap-work-output-part.theia-mod-note {
+  color: var(--q-muted, var(--theia-descriptionForeground));
+}
+
+.qaap-work-output-part.theia-mod-step {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qaap-work-output-part.theia-mod-error {
+  color: var(--q-danger, var(--theia-errorForeground));
+}
+
+.qaap-work-output-part > :first-child {
+  margin-top: 0;
+}
+
+.qaap-work-output-part > :last-child {
+  margin-bottom: 0;
+}
+
 /* Narrow viewport (767px, matches MOBILE_NARROW_VIEWPORT_MEDIA_QUERY): what it was asked goes under its name. */
 @media (max-width: 767px) {
   .theia-mobile-agent-delegation-chip {
     min-height: 44px;
+  }
+
+  .qaap-work-output-open.codicon {
+    width: 44px;
+    height: 44px;
+    margin: 0;
+  }
+
+  .qaap-work-output-body {
+    padding-left: 14px;
   }
 
   .theia-mobile-agent-delegation-chip-who {
@@ -244,6 +404,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .qaap-work-output-panel,
+  .qaap-work-output-chevron.codicon,
+  .qaap-work-output .theia-mobile-agent-delegation-chip-chevron.codicon {
+    transition: none;
+  }
+
   .theia-mobile-agent-delegation-chip-running .theia-mobile-agent-delegation-chip-state::before {
     animation: none;
   }
