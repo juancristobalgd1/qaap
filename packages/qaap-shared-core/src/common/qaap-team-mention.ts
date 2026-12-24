@@ -42,9 +42,11 @@ export namespace QaapTeamMention {
         return replace(text, `@${QAAP_TEAMMATE_JOINER}`);
     }
 
-    /** Each teammate as `prefix` and its label (the composer has a prefix of its own). */
-    export function replace(text: string, prefix: string): string {
-        return text.includes(SCHEME) ? text.replace(TEAMMATE, (_link, label: string) => `${prefix}${label}`) : text;
+    /** Each teammate as `prefix` and its label, or as what `write` answers for it. */
+    export function replace(text: string, write: string | ((teammate: QaapTeammate) => string)): string {
+        return text.includes(SCHEME)
+            ? text.replace(TEAMMATE, (link: string, label: string) => typeof write === 'string' ? `${write}${label}` : write(parse(link)[0]))
+            : text;
     }
 
     function decode(part: string | undefined): string {

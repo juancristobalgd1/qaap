@@ -102,17 +102,24 @@ export function createTranscriptWorkOutput(row: HTMLButtonElement, options: Tran
     states.set(wrap, { options, body });
 
     const key = `${options.place}|${options.conversationId}`;
+    const show = (): boolean => {
+        const known = opened.get(key);
+        if (wrap.isConnected && opened.has(key)) {
+            if (known) {
+                paint(body, known, options);
+            }
+            load(wrap);
+        }
+        return wrap.isConnected;
+    };
     const setOpen = (open: boolean): void => {
         wrap.classList.toggle('theia-mod-open', open);
         row.setAttribute('aria-expanded', String(open));
         panel.toggleAttribute('inert', !open);
         if (open) {
-            const known = opened.get(key);
-            opened.set(key, known);
-            if (known) {
-                paint(body, known, options);
-            }
-            load(wrap);
+            opened.set(key, opened.get(key));
+            // The caller has placed it by then, or thrown it away: a turn that streams draws its rows on every tick to compare them.
+            queueMicrotask(() => show() || setTimeout(show, 300));
         } else {
             opened.delete(key);
         }

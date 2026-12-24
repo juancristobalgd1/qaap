@@ -338,10 +338,8 @@ export namespace QaapComposerInlineTokens {
 
     /** A message that was sent, back in the composer: its teammates are mentions again. */
     export function fromSent(text: string): string {
-        for (const teammate of QaapTeamMention.parse(text)) {
-            rememberPick(teammate);
-        }
-        return QaapTeamMention.replace(text, mentionText(''));
+        // The label can belong to another agent in this browser: the draft gets the one that stands for this teammate.
+        return QaapTeamMention.replace(text, teammate => mentionText(rememberPick(teammate).label));
     }
 
     /**

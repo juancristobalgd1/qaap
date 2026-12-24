@@ -70,11 +70,17 @@ describe('qaap-transcript-work-output', () => {
 
         const again = draw();
         expect(again.classList.contains('theia-mod-open')).to.equal(true);
+        await Promise.resolve();
         expect(parts(again), 'at once, before the server answers').to.deep.equal(['Looking.', 'Ran command: npm test']);
         await settle();
 
         answer = conversation('idle', { segments });
         const reads = requested.length;
+        for (let tick = 0; tick < 5; tick++) {
+            createTranscriptWorkOutput(document.createElement('button'), { conversationId: 'c-1', place: 'spec', onOpen: () => undefined, renderMarkdown: () => undefined });
+        }
+        await settle();
+        expect(requested.length, 'a row that is never placed reads nothing').to.equal(reads);
         refreshTranscriptWorkOutputs(document, () => ({ status: 'idle', updatedAt: 2 }));
         refreshTranscriptWorkOutputs(document, () => ({ status: 'idle', updatedAt: 2 }));
         await settle(1100);
