@@ -140,6 +140,8 @@ export interface QaapAgentMessageDTO {
     readonly role: 'user' | 'agent';
     readonly content: string;
     /** Correlates a persisted user row with the client-only optimistic row it confirms. */
+    /** See the same field of the conversation client: a message that joined a running turn stands before its reply. */
+    readonly joinedTurnOfMessageId?: string;
     readonly clientMessageId?: string;
     /** IDs of pending messages merged into this batched user turn. */
     readonly batchedFromMessageIds?: readonly string[];

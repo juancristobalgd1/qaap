@@ -4,7 +4,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import type { QaapAgentConversation } from '../common/qaap-agent-conversation';
+import { resolveQaapTurnRootId, type QaapAgentConversation } from '../common/qaap-agent-conversation';
 import { QaapAgentConversationSseBatcher } from '../common/qaap-agent-conversation-sse-batcher';
 import { MAX_CONCURRENT_CONVERSATION_RUNS, QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { QAAP_COALESCE_WINDOW_MS } from './qaap-agent-conversation-store-constants';
@@ -319,6 +319,36 @@ describe('QaapAgentConversationStore delivery mode: queue (default)', function (
         // The drained message is now in the transcript.
         expect(store.get('c1')!.messages.filter(m => m.role === 'user').map(m => m.content))
             .to.include('queued message');
+    });
+
+    it('moves what the agent read while it waited into its running turn, and does not send it again', async () => {
+        const { store, runner } = createStore();
+        const first = store.postUserMessage('c1', 'first').messages.find(message => message.role === 'user')!;
+        store.postUserMessage('c1', 'changed my mind');
+        store.postUserMessage('c1', 'and one more');
+        const [read, unread] = store.get('c1')!.pendingUserMessages!;
+        store.acceptPendingInLiveTurn('c1', [read.id]);
+        expect(store.get('c1')!.pendingUserMessages!.map(message => message.id)).to.deep.equal([unread.id]);
+        expect(store.get('c1')!.messages.filter(message => message.role === 'user').map(message => [message.content, message.taskId]))
+            .to.deep.equal([['first', 'task-1'], ['changed my mind', 'task-1']]);
+        expect(store.get('c1')!.messages.find(message => message.content === 'changed my mind')!.joinedTurnOfMessageId).to.equal(first.id);
+        store.acceptPendingInLiveTurn('c1', [unread.id]);
+        await store.settleRun('c1', first.id, 'task-1');
+        await waitForPendingDrain();
+        expect(runner.createdIds).to.deep.equal(['task-1']);
+        const messages = store.get('c1')!.messages;
+        expect(resolveQaapTurnRootId(messages, unread.id), 'it belongs to the turn it joined').to.equal(first.id);
+    });
+
+    it('retries a turn with what the user added while it ran', async () => {
+        const { store } = createStore();
+        const first = store.postUserMessage('c1', 'write the report').messages.find(message => message.role === 'user')!;
+        store.postUserMessage('c1', 'only one page');
+        store.acceptPendingInLiveTurn('c1', [store.get('c1')!.pendingUserMessages![0].id]);
+        await store.settleRun('c1', first.id, 'task-1');
+        await store.retry('c1', { force: true });
+        expect(store.get('c1')!.messages.filter(message => message.role === 'user').map(message => message.content))
+            .to.deep.equal(['write the report\n\nonly one page']);
     });
 
     it('keeps a peer write that lands while the async turn git (stats/checkpoint) is running', async () => {

@@ -338,7 +338,9 @@ export interface QaapTaskWaitResponse {
      * blocks on them, and their end resumes the agent automatically (see {@link QaapTaskWaitResponse.note}).
      */
     readonly backgroundJobs?: readonly QaapTaskWaitBackgroundJob[];
-    /** Guidance for the agent: a child that seems stuck, or background jobs that run (end the turn instead of waiting or polling). */
+    /** What the user wrote while the agent waited: the wait returns at once so that it can act on it. */
+    readonly userMessages?: readonly { readonly id: string; readonly content: string }[];
+    /** Guidance for the agent: what the user wrote, a child that seems stuck, or background jobs that run (end the turn instead of waiting or polling). */
     readonly note?: string;
 }
 

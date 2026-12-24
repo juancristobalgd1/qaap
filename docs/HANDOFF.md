@@ -88,6 +88,8 @@
 
 **Orquestador, primeras pruebas reales en producción (24 dic):** la ronda de seguimiento de un ayudante (`qaaq_task_send`) no llevaba `delegationRole: 'child'`: contaba como una tarea más del usuario y, con el plan lleno, dos equipos se quedaron esperando a ayudantes que no podían empezar. Ahora el mensaje lleva `delegatedFollowUp`; los ayudantes salen de la cola antes que un equipo nuevo y, si solo quedan agentes que esperan, uno corre por encima del límite del servidor (`serverAtCapacity`). El que dirige sabe si un ayudante espera turno (`queued`) o lleva 4 min mudo (`silentForSec` + `note`). Falta repetir las pruebas con esto desplegado.
 
+**Cambiar de idea con el equipo trabajando (24 dic):** `qaaq_task_wait` devuelve al momento lo que el usuario escribe (`userMessages` + `note`) y el mensaje sale de la cola para entrar en el turno que corre (`acceptPendingInLiveTurn`). Lleva `joinedTurnOfMessageId` y va antes de la respuesta de ese turno, también en los que Claude lee por stdin. Con archivos, plugins, otro agente u otro modelo hace falta un turno nuevo: la nota pide cerrar el actual.
+
 **Sin causa conocida:** una tarjeta «551 Files Changed» con ficheros internos de git en una conversación en la nube; ya no queda ninguna copia de git en esos worktrees. Si vuelve a salir, mirar los nombres antes de limpiar.
 
 **Pendiente:** móvil Android real, cerrar la tapa del Mac, dos PC a la vez. El `/changes` de 13 s visto una vez en producción no se ha reproducido.
