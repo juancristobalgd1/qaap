@@ -25,7 +25,7 @@ import { PreferencesSearchbarWidget } from '@theia/preferences/lib/browser/views
 import {
     type QaapAuthUser,
     qaapAuthUserInitials,
-    readQaapAuthUser,
+    readQaapAccountUser,
 } from '@theia/qaap-adapters/lib/browser/qaap-auth-session';
 import {
     cancelQaapBillingSubscription,
@@ -1618,12 +1618,7 @@ export class MobileWorkHubPreferencesSheet {
     protected renderProfileSection(): void {
         const panel = this.createCustomPanel();
         const desktopCredential = environment.electron.is() ? readQaapDesktopGithubCredential() : undefined;
-        const authUser = readQaapAuthUser();
-        // Desktop runs in local mode with a placeholder (non-GitHub) user: the GitHub credential describes the account.
-        const identityInfo = resolveWorkHubProfileIdentity(
-            desktopCredential && authUser?.provider !== 'github' ? undefined : authUser,
-            desktopCredential,
-        );
+        const identityInfo = resolveWorkHubProfileIdentity(readQaapAccountUser(), desktopCredential);
         const overview = new MobileWorkHubProfileOverview({
             name: identityInfo.name,
             detail: identityInfo.detail,

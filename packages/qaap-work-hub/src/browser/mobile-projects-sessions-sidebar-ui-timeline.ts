@@ -14,7 +14,7 @@ import {
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-model-selection';
 import { requestTaskComposerFocusOnOpen } from '@theia/qaap-composer/lib/browser/qaap-task-open-composer-focus';
 import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
-import { readQaapSignedIn } from '@theia/qaap-adapters/lib/browser/qaap-auth-session';
+import { readQaapAccountUser } from '@theia/qaap-adapters/lib/browser/qaap-auth-session';
 import { buildQaapAccountMenuEntries, QAAP_MOBILE_IDE_HEADER_VIEW_ACTIVATE, QAAP_MOBILE_OPEN_DESKTOP_IDE_COMMAND, toggleQaapAccountMenu } from './qaap-workbench-account-menu';
 import { resolveQaapAccountMenuProfile } from './qaap-account-avatar-visual';
 import { openQaapFeedbackDialog } from './qaap-feedback-dialog';
@@ -308,7 +308,7 @@ export function onSessionsSidebarAccountClickExtracted(ctx: MobileProjectsSessio
     toggleQaapAccountMenu(
         anchor,
         ctx.host.commands,
-        buildQaapAccountMenuEntries(readQaapSignedIn(), {
+        buildQaapAccountMenuEntries(!!readQaapAccountUser(), {
             workHub: true,
             // The desktop app is free: there is no plan to show or change there.
             openBilling: environment.electron.is() ? undefined : () => ctx.host.openBillingSheet?.(),

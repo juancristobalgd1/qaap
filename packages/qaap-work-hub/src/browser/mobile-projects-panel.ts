@@ -94,12 +94,12 @@ import { resolveQaapAccountMenuProfile } from './qaap-account-avatar-visual';
 import { openQaapFeedbackDialog } from './qaap-feedback-dialog';
 import { createQaapEmptyWelcomeHints } from './qaap-empty-welcome-hints';
 import { QAAP_PROJECT_SWITCHER_COMMAND } from './qaap-project-switcher-contribution';
-import { readQaapAuthUser, readQaapSignedIn } from '@theia/qaap-adapters/lib/browser/qaap-auth-session';
+import { readQaapAccountUser, readQaapAuthUser } from '@theia/qaap-adapters/lib/browser/qaap-auth-session';
 import { QaapWorkHubShellSnapshotWriter } from '@theia/qaap-adapters/lib/browser/qaap-work-hub-shell-snapshot';
 import type { AnnotationComposerSessionControls } from '@theia/qaap-adapters/lib/browser/qaap-preview-annotation-popover';
 import { } from '@theia/qaap-composer/lib/browser/qaap-preview-annotation-composer-session';
 import type { QaapGithubPullRequestSummary } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
-import { lookupQaapGithubPullRequest } from '@theia/qaap-adapters/lib/browser/qaap-github-auth-client';
+import { lookupQaapGithubPullRequest, readQaapDesktopGithubCredential } from '@theia/qaap-adapters/lib/browser/qaap-github-auth-client';
 import { MobileProjectsExecutionSurfaceTabsUi, resolveWorkHubAuxPanelForSettingsToggle, type MobileProjectsExecutionSurfaceTabsHost } from './mobile-projects-execution-surface-tabs-ui';
 import { QaapWorkHubPreviewLiveClient } from './qaap-work-hub-preview-live-client';
 import { openMarketplacePluginApp } from './mobile-work-hub-aux-sheet';
@@ -888,7 +888,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
         toggleQaapAccountMenu(
             this.accountBtn,
             this.commands,
-            buildQaapAccountMenuEntries(readQaapSignedIn(), {
+            buildQaapAccountMenuEntries(!!readQaapAccountUser(), {
                 workHub: true,
                 openBilling: environment.electron.is() ? undefined : () => this.openBillingSheet?.(),
                 openSettings: () => {
@@ -2865,7 +2865,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     }
 
     protected createEmptyWelcomeHintChips(hasOpenProject: boolean): HTMLElement | undefined {
-        return createQaapEmptyWelcomeHints(readQaapSignedIn(), {
+        return createQaapEmptyWelcomeHints(!!readQaapAccountUser() || !!readQaapDesktopGithubCredential(), {
             // The Work Hub's own project picker (Project / Branch / Run in), anchored on the header project
             // button; the quick-pick switcher only when the header has no project to anchor on.
             openProject: () => {

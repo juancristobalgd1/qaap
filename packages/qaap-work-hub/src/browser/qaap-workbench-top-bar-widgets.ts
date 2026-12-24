@@ -13,7 +13,7 @@ import { CompoundMenuNode, MAIN_MENU_BAR } from '@theia/core/lib/common/menu/men
 import { MenuModelRegistry } from '@theia/core/lib/common/menu/menu-model-registry';
 import { collapseLeftPanelIfMobileOneColumn, matchesMobileOneColumnLayout, MOBILE_ONE_COLUMN_LAYOUT_MEDIA_QUERY } from '@theia/core/lib/browser/shell/mobile-layout-state';
 import { Menu as LuminoMenu } from '@lumino/widgets';
-import { readQaapSignedIn } from '@theia/qaap-adapters/lib/browser/qaap-auth-session';
+import { readQaapAccountUser } from '@theia/qaap-adapters/lib/browser/qaap-auth-session';
 import type { QaapAppearanceModeService } from '@theia/qaap-shared-core/lib/browser/qaap-appearance-mode-service';
 import { QaapMiniBrowserOpenHandler } from '@theia/qaap-adapters/lib/browser/qaap-mini-browser-open-handler';
 import type { TerminalService } from '@theia/terminal/lib/browser/base/terminal-service';
@@ -506,7 +506,7 @@ export class QaapWorkbenchRightControlsWidget extends Widget {
         this.runIfEnabled(WORKBENCH_AI_CHAT_TOGGLE);
     };
     protected readonly onAccountClick = (): void => {
-        const signedIn = readQaapSignedIn();
+        const signedIn = !!readQaapAccountUser();
         toggleQaapAccountMenu(this.accountBtn, this.commands, this.buildAccountMenuEntries(signedIn));
     };
     protected buildAccountMenuEntries(signedIn: boolean): QaapAccountMenuEntry[] {
