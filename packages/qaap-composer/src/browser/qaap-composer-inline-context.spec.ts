@@ -56,6 +56,17 @@ describe('attachComposerInlineContext', () => {
         expect(switches).to.deep.equal([false, true]);
     });
 
+    it('takes back a server the backend refused to switch off, once', () => {
+        const { input, context, switches, type, write } = setUp('run ');
+        const server = context.find(entry => entry.mcp)!.mcp!;
+        type(`run ${fileText('Jupyter Notebook')} `);
+        attachComposerMcp(context, server);
+        write(`${input.value}${fileText('Linear')} `);
+        type(`${input.value}now`);
+        expect(context.filter(entry => entry.mcp)).to.have.length(1);
+        expect(switches).to.deep.equal([false]);
+    });
+
     it('keeps it when Qaap rewrites the text, and lets it go when Qaap clears it', () => {
         const { input, context, write } = setUp('run ');
         write('a better prompt');

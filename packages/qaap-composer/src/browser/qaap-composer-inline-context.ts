@@ -61,8 +61,10 @@ export function attachComposerInlineContext({ input, getContext, setDraft }: Qaa
         for (const [key, entry] of removed) {
             if (isWritten(entry)) {
                 removed.delete(key);
-                context.push(entry);
-                entry.mcp?.setAttached(true);
+                if (!context.some(other => composerInlineContext(other)?.id === composerInlineContext(entry)!.id)) {
+                    context.push(entry);
+                    entry.mcp?.setAttached(true);
+                }
             }
         }
     };
