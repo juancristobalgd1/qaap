@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { QaapTeamMention } from '@theia/qaap-shared-core/lib/common/qaap-team-mention';
 import { nls } from '@theia/core/lib/common/nls';
 import { ConfirmDialog } from '@theia/core/lib/browser';
 import { conversationToSummary, rewindConversationToMessage, type QaapAgentConversationDTO, type QaapAgentMessageDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
@@ -92,7 +93,8 @@ export class MobileProjectsTranscriptMessagesUserUi {
         const contentEl = document.createElement('div');
         contentEl.className = 'theia-mobile-agent-transcript-content';
         const displayContent = messageView.displayText;
-        markTranscriptUserText(contentEl, [...imagePreviews.map(preview => preview.fileName), ...contextChips.filter(chip => chip.kind === 'file').map(chip => chip.title)]);
+        markTranscriptUserText(contentEl, [...imagePreviews.map(preview => preview.fileName), ...contextChips.filter(chip => chip.kind === 'file').map(chip => chip.title)],
+            QaapTeamMention.parse(msg.content));
         if (messageView.gitActionInvocation) {
             contentEl.classList.add('theia-mod-user-git-action');
             contentEl.append(createTranscriptGitActionCard(messageView.gitActionInvocation));
@@ -512,6 +514,9 @@ export class MobileProjectsTranscriptMessagesUserUi {
         if (!summary || this.host.transcriptOpenSummaryId !== conv.id) {
             return;
         }
+        // Its teammates stay mentions: the composer knows them by this mark.
+        const draft = this.contentUi.cleanTranscriptDisplayText(
+            resolveTranscriptUserMessageView({ ...msg, content: QaapTeamMention.replace(msg.content, '@\u2007') }).displayText).trim();
         const plainText = this.contentUi.cleanTranscriptDisplayText(resolveTranscriptUserMessageView(msg).displayText).trim();
         if (!plainText) {
             return;
@@ -565,7 +570,7 @@ export class MobileProjectsTranscriptMessagesUserUi {
             if (this.host.transcriptChatHost) {
                 this.renderMessages(this.host.transcriptChatHost, updated);
             }
-            this.host.transcriptComposerDraft = plainText;
+            this.host.transcriptComposerDraft = draft;
             this.restoreRewoundAttachmentChips(msg.attachments);
             this.host.transcriptStickyComposerUi.remountTranscriptStickyComposer();
             this.focusTranscriptComposerInput();

@@ -106,11 +106,11 @@ describe('user MCP servers in a composer that has no conversation yet', () => {
                 onCloseMenu: () => undefined,
             });
             await flush();
-            menuBody.querySelector<HTMLButtonElement>('.theia-mobile-mcp-attach-toggle')!.click();
+            menuBody.querySelector<HTMLButtonElement>('button.theia-mobile-mcp-attach-remote-row')!.click();
             await flush();
 
             // The switch stays on, in the project scope: this is what the create request reads.
-            expect(menuBody.querySelector('.theia-mobile-mcp-attach-toggle')!.getAttribute('aria-checked')).to.equal('true');
+            expect(menuBody.querySelector('button.theia-mobile-mcp-attach-remote-row')!.getAttribute('aria-checked')).to.equal('true');
             expect(store.idsFor('project:p1')).to.deep.equal([ID]);
             expect(puts).to.deep.equal([]);
             expect(gets).to.deep.equal([]);
@@ -185,7 +185,7 @@ describe('user MCP servers in a composer that has no conversation yet', () => {
 
             expect(hint(menuBody)).to.equal('Connected');
             expect(menuBody.querySelector('.theia-mobile-mcp-attach-signin')).to.equal(null);
-            expect(menuBody.querySelector('.theia-mobile-mcp-attach-toggle')).to.not.equal(null);
+            expect(menuBody.querySelector('button.theia-mobile-mcp-attach-remote-row')).to.not.equal(null);
         });
 
         it('a menu opened AFTER the sign-in finished (no stream was open meanwhile) shows the new state', async () => {

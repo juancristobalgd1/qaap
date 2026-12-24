@@ -1,4 +1,6 @@
 // Extracted from qaap-agent-conversation-store.ts
+import { QaapTeamMention } from '@theia/qaap-shared-core/lib/common/qaap-team-mention';
+import { buildNamedTeamPromptBlock } from '../common/qaap-team-delegation';
 import { logTurnCreatedExtracted } from './qaap-agent-turn-create-log';
 import { composeSideChatPrompt } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-side-chat';
 import type { QaapAgentConversationStoreContext } from './qaap-agent-conversation-store-context';
@@ -71,8 +73,12 @@ export function messageContentWithAttachmentLines(ctx: QaapAgentConversationStor
 }
 
 export function buildPromptExtracted(ctx: QaapAgentConversationStoreContext, sourceConv: QaapAgentConversation, turnAgentId = sourceConv.agentId): string {
-    const skipDelegation = isTeamSynthesisUserMessage(sourceConv.messages[sourceConv.messages.length - 1].content);
-    const conv: QaapAgentConversation = sourceConv.messages.some(message => message.role === 'user' && message.attachments?.length)
+    const lastContent = sourceConv.messages[sourceConv.messages.length - 1].content;
+    // With the qaaq tools (their own guidance rides with them) the older `qaap-task` command would only compete with them.
+    const helpers = ctx.taskRunner?.offersAgentHelpers?.(turnAgentId, sourceConv.ownerLogin) === true;
+    const skipDelegation = helpers || isTeamSynthesisUserMessage(lastContent);
+    const team = !sourceConv.delegation && turnAgentId !== 'shell' ? QaapTeamMention.parse(lastContent) : [];
+    const withAttachments: QaapAgentConversation = sourceConv.messages.some(message => message.role === 'user' && message.attachments?.length)
         ? {
             ...sourceConv,
             messages: sourceConv.messages.map(message => message.role === 'user' && message.attachments?.length
@@ -80,6 +86,11 @@ export function buildPromptExtracted(ctx: QaapAgentConversationStoreContext, sou
                 : message),
         }
         : sourceConv;
+    // Agents read the names, as the user does; who they are is in the block of the team.
+    const conv: QaapAgentConversation = {
+        ...withAttachments,
+        messages: withAttachments.messages.map(message => message.role === 'user' ? { ...message, content: QaapTeamMention.plain(message.content) } : message),
+    };
     const lastUser = conv.messages[conv.messages.length - 1];
     const compaction = conv.contextCompaction?.status === 'complete' && conv.contextCompaction.summary?.trim()
         ? conv.contextCompaction
@@ -98,9 +109,8 @@ export function buildPromptExtracted(ctx: QaapAgentConversationStoreContext, sou
         : formatQaapProjectClosingRulesBlock(
             readProjectVerifyConfigSyncForCwd(conv.cwd)?.closingRules,
         );
-    const appendClosingRules = (text: string): string => closingRulesBlock
-        ? `${text}\n\n${closingRulesBlock}`
-        : text;
+    const appendClosingRules = (text: string): string =>
+        [text, closingRulesBlock, team.length > 0 ? buildNamedTeamPromptBlock(team, helpers) : undefined].filter(Boolean).join('\n\n');
     if (history.length === 0) {
         const prompt = compaction
             ? `${ctx.contextPreambleWithCompaction(conv.contextPreamble, compaction.summary!)}\n\nNow respond to the latest user message:\n\nUSER: ${latestUser}`

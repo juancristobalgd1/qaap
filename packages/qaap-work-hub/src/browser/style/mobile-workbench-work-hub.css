@@ -6348,6 +6348,38 @@ body.theia-mobile-mod-has-transcript-overlay.theia-mobile-mod-has-transcript-ove
   padding: 8px 12px;
 }
 
+button.theia-mobile-mcp-attach-server-row {
+  width: calc(100% - 8px);
+  min-height: 44px;
+  margin: 0 4px;
+  padding: 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--theia-foreground);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button.theia-mobile-mcp-attach-server-row:hover:not(:disabled),
+button.theia-mobile-mcp-attach-server-row:focus-visible {
+  background: var(--theia-list-hoverBackground);
+  outline: none;
+}
+
+button.theia-mobile-mcp-attach-server-row:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.theia-mobile-mcp-attach-check {
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+}
+
 .theia-mobile-mcp-attach-server-icon {
   position: relative;
   display: inline-flex;

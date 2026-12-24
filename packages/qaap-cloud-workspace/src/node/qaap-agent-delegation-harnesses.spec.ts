@@ -44,6 +44,9 @@ describe('agent delegation on Codex and OpenCode', () => {
             expect(toml).to.contain('env_vars = ["QAAP_DELEGATION_URL", "QAAP_DELEGATION_TOKEN"]');
             expect(toml).to.contain(`tool_timeout_sec = ${QAAP_CODEX_DELEGATION_TOOL_TIMEOUT_SEC}`);
             expect(QAAP_CODEX_DELEGATION_TOOL_TIMEOUT_SEC).to.be.at.least(600);
+            // Codex 0.180 refuses them otherwise; the gate still decides on each call.
+            expect(toml).to.contain('default_tools_approval_mode = "approve"');
+            expect(render('model = "x"', false)).to.not.contain('default_tools_approval_mode');
             expect(toml).to.contain('developer_instructions = "Delegate with qaaq."');
             expect(toml).to.contain('model = "gpt-5.5"');
             expect(toml).to.not.contain(SECRET);

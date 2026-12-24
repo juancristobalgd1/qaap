@@ -98,6 +98,11 @@ export interface QaapCodexDelegationMcp {
 
 /** Owner `[mcp_servers.qaaq*]` tables are dropped when delegation is injected: none may pose as Qaap's server. */
 const QAAP_CODEX_DELEGATION_SERVER_PREFIX = 'qaaq';
+/**
+ * Since Codex 0.180 an MCP tool that is not declared read-only asks for approval, and with `approval_policy = "never"` it is refused
+ * without asking. The hook of this overlay already sends each call to the Qaap gate, which asks the user when the policy says so.
+ */
+export const QAAP_CODEX_MCP_TOOLS_DECIDED_BY_GATE = 'default_tools_approval_mode = "approve"';
 /** Codex's MCP tool-call timeout for the shim: the longest `qaaq_task_wait` (540 s) plus slack. */
 export const QAAP_CODEX_DELEGATION_TOOL_TIMEOUT_SEC = 600;
 
@@ -427,6 +432,7 @@ export class QaapCodexGateOverlayBuilder {
                 ...QaapCodexGateOverlayBuilder.shimEnvTable(mcp),
                 'startup_timeout_sec = 20',
                 `tool_timeout_sec = ${QAAP_CODEX_DELEGATION_TOOL_TIMEOUT_SEC}`,
+                QAAP_CODEX_MCP_TOOLS_DECIDED_BY_GATE,
                 '',
             );
             for (const ext of mcp.externalMcpServers ?? []) {
@@ -438,6 +444,7 @@ export class QaapCodexGateOverlayBuilder {
                     `command = ${JSON.stringify(ext.command)}`,
                     `args = [${ext.args.map(arg => JSON.stringify(arg)).join(', ')}]`,
                     'startup_timeout_sec = 20',
+                    QAAP_CODEX_MCP_TOOLS_DECIDED_BY_GATE,
                     '',
                 );
             }

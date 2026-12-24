@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { QaapTeamMention } from './qaap-team-mention';
 import { describeQaapReportMessage } from './qaap-report-message';
 import type { QaapAgentMessageDTO } from './qaap-agent-conversation-client';
 import {
@@ -265,7 +266,7 @@ export function resolveMessagePreviewText(message: MessagePreviewLike | undefine
     const normalized = normalizeAgentMessageContentForDisplay(message.content);
     const trimmed = normalized.trim();
     if (trimmed && trimmed !== '…') {
-        return trimmed;
+        return message.role === 'user' ? QaapTeamMention.plain(trimmed) : trimmed;
     }
     for (const segment of [...resolveAgentMessageSegments(message as QaapAgentMessageDTO)].reverse()) {
         if (segment.type === 'text' && segment.content?.trim()) {

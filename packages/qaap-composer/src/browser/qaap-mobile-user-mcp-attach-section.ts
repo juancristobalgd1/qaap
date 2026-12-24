@@ -31,6 +31,8 @@ export interface MobileUserMcpAttachContext {
     readonly loadAttachments?: (scope: string) => Promise<readonly string[] | undefined>;
     /** A switch of this menu changed, also when the backend refused it and it went back. */
     readonly onDidSwitch?: (server: { readonly id: string; readonly name: string; readonly target?: string }, attached: boolean) => void;
+    /** Closes the menu once a server was picked. */
+    readonly closeMenu?: () => void;
     /** Opens Settings → MCP, where servers are added, allowed and removed. */
     readonly openSettings?: () => void | Promise<void>;
 }
@@ -83,8 +85,8 @@ export function filterUserMcpViews(views: readonly QaapUserMcpServerView[], quer
 }
 
 /**
- * Appends the "Remote servers" section: one row per server of the gateway with the per-conversation switch.
- * A server that has to sign in offers a Sign in button instead of the switch (its click opens the provider's
+ * Appends the "Remote servers" section: one row per server of the gateway; a click puts it in the message or takes it out.
+ * A server that has to sign in offers a Sign in button instead (its click opens the provider's
  * page inside the gesture, see `QaapUserMcpConnectFlow`); one that cannot connect says why.
  * Everything that comes from a server (its name, its status text) is inserted as text, never as markup.
  */
@@ -112,9 +114,10 @@ function createUserMcpRow(view: QaapUserMcpServerView, context: MobileUserMcpAtt
     const { server } = view;
     const attached = context.attachments.isAttached(context.scope, server.id);
 
-    const item = document.createElement('div');
+    const signIn = presentation.actions.includes('connect') && (view.status.state === 'needs-sign-in' || view.status.state === 'connecting');
+    const item = document.createElement(signIn ? 'div' : 'button');
     item.className = 'theia-mobile-mcp-attach-server-row theia-mobile-mcp-attach-remote-row';
-    item.setAttribute('role', 'menuitem');
+    item.setAttribute('role', signIn ? 'menuitem' : 'menuitemcheckbox');
     item.dataset.serverId = server.id;
 
     const icon = document.createElement('span');
@@ -137,7 +140,9 @@ function createUserMcpRow(view: QaapUserMcpServerView, context: MobileUserMcpAtt
     if (presentation.tone === 'error') {
         hint.classList.add('theia-mod-errored');
     }
-    hint.textContent = presentation.label;
+    // Signed in, with no session open now: it is not something to fix, the agent opens one.
+    hint.textContent = view.status.state === 'disconnected'
+        ? nls.localize('qaap/mobileProjects/mcpAttachConnectsOnUse', 'Connects when used') : presentation.label;
     const hintTitle = presentation.detail;
     if (hintTitle) {
         hint.title = hintTitle;
@@ -153,12 +158,42 @@ function createUserMcpRow(view: QaapUserMcpServerView, context: MobileUserMcpAtt
     }
     item.append(icon, text);
 
-    if (presentation.actions.includes('connect') && (view.status.state === 'needs-sign-in' || view.status.state === 'connecting')) {
+    if (signIn) {
         item.append(createSignInButton(view, context, rerender));
-    } else {
-        item.append(createAttachSwitch(view, attached || alwaysOn, presentation.attachable, context, rerender, alwaysOn));
+        return item;
     }
-    return item;
+    // The whole row is the button: a click writes the server in the message, and another takes it out.
+    const row = item as HTMLButtonElement;
+    row.type = 'button';
+    row.setAttribute('aria-checked', String(attached || alwaysOn));
+    // One that is already attached can always be taken out, whatever state it is in; an "always on" one cannot be here.
+    row.disabled = alwaysOn || (!presentation.attachable && !attached);
+    row.title = alwaysOn
+        ? nls.localize('qaap/mobileProjects/mcpAttachAlwaysOnTitle', 'Always on in every conversation; change it in Settings → MCP')
+        : attached
+            ? nls.localize('qaap/mobileProjects/mcpAttachRemoteDetach', 'Stop using this server in this conversation')
+            : nls.localize('qaap/mobileProjects/mcpAttachRemoteAttach', 'Use this server in this conversation');
+    if (attached || alwaysOn) {
+        const check = document.createElement('span');
+        check.className = 'codicon codicon-check theia-mobile-mcp-attach-check';
+        check.setAttribute('aria-hidden', 'true');
+        row.append(check);
+    }
+    row.addEventListener('click', ev => {
+        ev.stopPropagation();
+        if (!switchUserMcpServer(context, server.id, !attached, () => {
+            context.onDidSwitch?.(server, attached);
+            rerender();
+        }) && !attached) {
+            row.title = nls.localize('qaap/mobileProjects/mcpAttachRemoteLimit', 'At most {0} servers per conversation.', QAAP_USER_MCP_MAX_ATTACHED_SERVERS);
+            hint.textContent = row.title;
+            return;
+        }
+        context.onDidSwitch?.(server, !attached);
+        rerender();
+        context.closeMenu?.();
+    });
+    return row;
 }
 
 function createSignInButton(view: QaapUserMcpServerView, context: MobileUserMcpAttachContext, rerender: () => void): HTMLButtonElement {
@@ -194,42 +229,6 @@ function createSignInLink(href: string): HTMLAnchorElement {
     link.rel = 'noopener noreferrer';
     link.textContent = nls.localize('qaap/mobileProjects/mcpAttachOpenSignIn', 'Open sign-in page');
     return link;
-}
-
-function createAttachSwitch(
-    view: QaapUserMcpServerView,
-    attached: boolean,
-    enabled: boolean,
-    context: MobileUserMcpAttachContext,
-    rerender: () => void,
-    locked: boolean,
-): HTMLButtonElement {
-    const toggle = document.createElement('button');
-    toggle.type = 'button';
-    toggle.className = 'theia-mobile-mcp-attach-toggle';
-    toggle.classList.toggle('theia-mod-on', attached);
-    toggle.setAttribute('role', 'switch');
-    toggle.setAttribute('aria-checked', attached ? 'true' : 'false');
-    // A server that is already attached can always be switched off, whatever state it is in; an "always on" one cannot be here.
-    toggle.disabled = locked || (!enabled && !attached);
-    toggle.title = locked
-        ? nls.localize('qaap/mobileProjects/mcpAttachAlwaysOnTitle', 'Always on in every conversation; change it in Settings → MCP')
-        : attached
-            ? nls.localize('qaap/mobileProjects/mcpAttachRemoteDetach', 'Stop using this server in this conversation')
-            : nls.localize('qaap/mobileProjects/mcpAttachRemoteAttach', 'Use this server in this conversation');
-    toggle.addEventListener('click', ev => {
-        ev.stopPropagation();
-        if (!switchUserMcpServer(context, view.server.id, !attached, () => {
-            context.onDidSwitch?.(view.server, attached);
-            rerender();
-        }) && !attached) {
-            toggle.title = nls.localize('qaap/mobileProjects/mcpAttachRemoteLimit', 'At most {0} servers per conversation.', QAAP_USER_MCP_MAX_ATTACHED_SERVERS);
-            return;
-        }
-        context.onDidSwitch?.(view.server, !attached);
-        rerender();
-    });
-    return toggle;
 }
 
 /** Switches a server on or off for the conversation, here and in the backend. `false` when no more fit. `onRefused`: the backend did not take it. */
