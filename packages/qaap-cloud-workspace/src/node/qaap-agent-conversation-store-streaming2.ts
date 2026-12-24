@@ -164,6 +164,9 @@ export function forkExtracted(ctx: QaapAgentConversationStoreContext, id: string
             // of a parent does not inherit its delegation bookkeeping.
             delegation: undefined,
             delegationParent: undefined,
+            // A thread answers to the chat that opened it; its fork is the user's.
+            openedBy: undefined,
+            openedFromId: undefined,
             // The desktop ↔ cloud lease and the phone's control belong to the conversation that moved: a fork made here is a
             // new one, so it is never published to the phone nor shown there as a task running on the computer.
             handoff: undefined,

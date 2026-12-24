@@ -5,14 +5,19 @@
 
 import { nls } from '@theia/core/lib/common/nls';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
+import { isIsolatedWorktreeFork } from '@theia/qaap-shared-core/lib/common/qaap-isolated-fork-grouping';
 import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import type { MobileProjectsSessionsSidebarUiContext } from './mobile-projects-sessions-sidebar-ui-context';
 
 type Summary = QaapAgentConversationSummaryDTO;
 
-/** The threads agents opened, as the sidebar lists them: under the chat they come from, in whatever project they work. */
+/**
+ * What comes out of a chat, as the sidebar lists it: under that chat, in whatever project it works. Those are the threads its
+ * agent opened, the parts of its plan and the copies of it the user runs at the same time. Its subagents are its own business:
+ * the chat shows them, and the sidebar only the one that is open.
+ */
 export interface QaapSidebarThreads {
-    /** True when the conversation is listed under its chat, and so not in its own project. */
+    /** True when the conversation is listed under its chat, or left to it, and so not in its own project. */
     isNested(id: string): boolean;
     /** The threads under a chat, collapsed or not. */
     under(id: string): readonly Summary[];
@@ -25,6 +30,12 @@ export interface QaapSidebarThreads {
 const NONE: QaapSidebarThreads = { isNested: () => false, under: () => [], projectOf: () => undefined, listedIn: () => undefined };
 
 const collected = new WeakMap<object, QaapSidebarThreads>();
+
+/** The chat a conversation comes out of. */
+const originOf = (summary: Summary): string | undefined =>
+    summary.openedFromId ?? (isIsolatedWorktreeFork(summary) ? summary.forkedFromId : summary.parentConversationId);
+
+const isSubagent = (summary: Summary): boolean => !summary.openedFromId && !!summary.parentConversationId && !summary.taskPlanSubtaskId;
 
 const COLLAPSED_KEY = 'qaap.sidebar.collapsedThreads';
 /** Chats remembered as collapsed at most, the latest ones. */
@@ -71,7 +82,7 @@ export function collectSidebarThreads(ctx: MobileProjectsSessionsSidebarUiContex
 function collect(ctx: MobileProjectsSessionsSidebarUiContext): QaapSidebarThreads {
     const index = ctx.host.conversationIndexUi;
     const all = ctx.host.conversations?.threadStore?.listAllSummaries?.() ?? [];
-    if (!index || ctx.host.query?.trim() || ctx.clearFailedModeProjectId || !all.some(summary => summary.openedFromId)) {
+    if (!index || ctx.host.query?.trim() || ctx.clearFailedModeProjectId || !all.some(originOf)) {
         return NONE;
     }
     const byId = new Map(all.map(summary => [summary.id, summary]));
@@ -80,7 +91,7 @@ function collect(ctx: MobileProjectsSessionsSidebarUiContext): QaapSidebarThread
         // A thread that opened threads of its own: they all go under the first chat.
         const seen = new Set([summary.id]);
         let chat: Summary | undefined;
-        for (let next = byId.get(summary.openedFromId ?? ''); next && isListed(next) && !seen.has(next.id); next = byId.get(next.openedFromId ?? '')) {
+        for (let next = byId.get(originOf(summary) ?? ''); next && isListed(next) && !seen.has(next.id); next = byId.get(originOf(next) ?? '')) {
             chat = next;
             seen.add(next.id);
             if (ctx.isSessionsSidebarPinnedConversation(next)) {
@@ -91,7 +102,7 @@ function collect(ctx: MobileProjectsSessionsSidebarUiContext): QaapSidebarThread
     };
     const candidates = new Map<Summary, Summary>();
     for (const summary of all) {
-        const chat = summary.openedFromId && isListed(summary) && !ctx.isSessionsSidebarPinnedConversation(summary) ? chatOf(summary) : undefined;
+        const chat = originOf(summary) && isListed(summary) && !ctx.isSessionsSidebarPinnedConversation(summary) ? chatOf(summary) : undefined;
         if (chat) {
             candidates.set(summary, chat);
         }
@@ -113,7 +124,9 @@ function collect(ctx: MobileProjectsSessionsSidebarUiContext): QaapSidebarThread
         const listedIn = projects.get(chat.id);
         if (listedIn && projects.has(summary.id)) {
             nested.set(summary.id, listedIn);
-            threads.set(chat.id, [...threads.get(chat.id) ?? [], summary]);
+            if (!isSubagent(summary) || summary.id === ctx.host.transcriptOpenSummaryId) {
+                threads.set(chat.id, [...threads.get(chat.id) ?? [], summary]);
+            }
         }
     }
     threads.forEach(list => list.sort((left, right) => index.compareConversationOrder(left, right)));

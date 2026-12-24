@@ -107,7 +107,7 @@ describe('syncTranscriptTaskPlanCard', () => {
     it('mounts after the message list and shows the drafting status', () => {
         syncTranscriptTaskPlanCard(chatHost, { id: 'parent', taskPlan: plan({ state: 'drafting' }) }, deps());
         expect(chatHost.lastElementChild).to.equal(card());
-        expect(card()?.textContent).to.contain('Planning subtasks…');
+        expect(card()?.textContent).to.contain('Planning the threads…');
     });
 
     it('renders editable rows, the countdown and the three actions while awaiting approval', () => {
@@ -210,7 +210,7 @@ describe('syncTranscriptTaskPlanCard', () => {
                 ],
             }),
         }, deps());
-        expect(card()!.textContent).to.contain('Subtasks 1/3');
+        expect(card()!.textContent).to.contain('Threads 1/3');
         const rows = card()!.querySelectorAll<HTMLElement>(`.${TRANSCRIPT_TASK_PLAN_CARD_CLASS}-row-main`);
         expect(rows[1].querySelector('.theia-mod-conflict')?.textContent).to.equal('Conflict');
         expect(rows[1].querySelector('.theia-mod-running')?.textContent).to.equal('Running');

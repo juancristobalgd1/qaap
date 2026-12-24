@@ -444,7 +444,7 @@ function createTranscriptQueuedMessageRow(
             icon: 'codicon-arrow-up',
             label: nls.localize('qaap/mobileProjects/sendNow', 'Send now'),
             text: nls.localize('qaap/mobileProjects/sendNow', 'Send now'),
-            title: nls.localize('qaap/mobileProjects/sendNowTitle', 'Send this message now as a parallel run'),
+            title: nls.localize('qaap/mobileProjects/sendNowTitle', 'Send this message now, without waiting for the agent to finish'),
             onClick: () => void ctx.queuedMessageAction(conv.id, pending, 'send'),
         }),
         createTranscriptQueuedAction({

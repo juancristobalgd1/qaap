@@ -17,7 +17,6 @@ import {
     resolveSessionsSidebarInitialConversationLimit,
 } from '../common/qaap-sessions-sidebar-conversation-limit';
 import { MOBILE_PROJECTS_SESSIONS_SIDEBAR_CONVERSATIONS_PAGE_SIZE, SESSIONS_SIDEBAR_PROJECT_SORT_MODES } from './mobile-projects-sessions-sidebar-ui';
-import { partitionAgentConversations } from '@theia/qaap-shared-core/lib/common/qaap-isolated-fork-grouping';
 import {
     QAAP_CONTROL_TOWER_BUCKET_ORDER,
     resolveActiveQaapControlTowerBucket,
@@ -713,10 +712,9 @@ export function appendSessionsSidebarConversationItemsExtracted(ctx: MobileProje
         bypassLimit: boolean,): void {
         const clearMode = isSessionsSidebarClearFailedModeProject(ctx, project);
         const collapsed = collapseSessionsSidebarFailedDuplicates(ctx, project, conversations);
-        const partitioned = partitionAgentConversations(collapsed.conversations);
         const { visible, hiddenCount, showLess } = ctx.resolveSessionsSidebarVisibleConversations(
             project,
-            partitioned.roots,
+            collapsed.conversations,
             bypassLimit,
         );
         if (visible.length === 0) {
@@ -732,7 +730,6 @@ export function appendSessionsSidebarConversationItemsExtracted(ctx: MobileProje
                 parentIds.add(summary.forkedFromId);
             }
         }
-        const parallel = ctx.host.ensureOverlayUi?.()?.parallel;
         const threads = collectSidebarThreads(ctx);
         const decorate = (row: HTMLElement, summary: QaapAgentConversationSummaryDTO): HTMLElement =>
             decorateSidebarThreadRow(row, summary, threads, () => ctx.refreshWorkHubSessionsSidebarList(true));
@@ -757,26 +754,7 @@ export function appendSessionsSidebarConversationItemsExtracted(ctx: MobileProje
                 failedDuplicateCount: collapsed.hiddenFailedByKeptId.get(summary.id) ?? 0,
                 selection: selectionFor(summary),
             }), summary));
-            const forks = partitioned.forksByParentId.get(summary.id);
-            if (forks?.length) {
-                if (parallel) {
-                    listHost.append(parallel.createVariantRunSection(project, summary.id, [...forks], activeInfo, parentIds, {
-                        compact: true,
-                        onActivate: openConversation,
-                    }));
-                } else {
-                    for (const fork of forks) {
-                        const forkTask = ctx.host.conversationIndexUi.summaryToTaskView(fork);
-                        listHost.append(ctx.host.projectRowsUi.createTaskItem(project, forkTask, activeInfo, fork, parentIds, {
-                            onActivate: () => openConversation(fork),
-                            compact: true,
-                            failedDuplicateCount: collapsed.hiddenFailedByKeptId.get(fork.id) ?? 0,
-                            selection: selectionFor(fork),
-                        }));
-                    }
-                }
-            }
-            for (const thread of [summary, ...forks ?? []].flatMap(row => expandSidebarThreads([row], threads).slice(1))) {
+            for (const thread of expandSidebarThreads([summary], threads).slice(1)) {
                 const threadProject = threads.projectOf(thread.id) ?? project;
                 listHost.append(decorate(ctx.host.projectRowsUi.createTaskItem(threadProject, ctx.host.conversationIndexUi.summaryToTaskView(thread),
                     ctx.host.conversationIndexUi.activeInfoForProject(threadProject), thread, parentIds, {
@@ -791,7 +769,7 @@ export function appendSessionsSidebarConversationItemsExtracted(ctx: MobileProje
         if (bypassLimit) {
             return;
         }
-        const totalCount = partitioned.roots.length;
+        const totalCount = collapsed.conversations.length;
         if (hiddenCount > 0) {
             listHost.append(ctx.createSessionsSidebarShowMoreControl(project, hiddenCount, totalCount));
         } else if (showLess) {

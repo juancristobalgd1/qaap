@@ -15,6 +15,7 @@ import type { MobileProjectsActiveTasks } from '@theia/qaap-shared-core/lib/brow
 import type { MobileProjectsConversationFlags } from '@theia/qaap-shared-core/lib/browser/mobile-projects-conversation-flags';
 import type { MobileProjectsConversations } from '@theia/qaap-shared-core/lib/browser/mobile-projects-conversations';
 import type { MobileProjectsService } from '@theia/qaap-shared-core/lib/browser/mobile-projects-service';
+import { isIsolatedWorktreeFork } from '@theia/qaap-shared-core/lib/common/qaap-isolated-fork-grouping';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import { resolveQaapFailedRunAction } from '../common/qaap-failed-run-action';
 import type { MobileWorkHubSessionsSidebar } from './mobile-work-hub-sessions-sidebar';
@@ -274,6 +275,18 @@ export class MobileProjectsCardMenuUi {
         const handoffItem = buildCloudHandoffMenuItem(this.host.cloudHandoff, summary, () => this.closeCardMenu());
         if (handoffItem) {
             this.appendCardMenuItem(menu, handoffItem);
+        }
+
+        // A copy of a task is made to be taken or left, unless it works in the folder of another one.
+        const sharesFolder = (): boolean => this.host.conversationIndexUi.conversationsForProject(project)
+            .some(other => other.id !== summary.id && other.cwd === summary.cwd);
+        if (isIsolatedWorktreeFork(summary) && !sharesFolder()) {
+            this.appendCardMenuItem(menu, {
+                label: nls.localize('qaap/mobileProjects/worktreeChanges', 'Use or discard its changes…'),
+                iconClass: 'codicon-git-merge',
+                disabled: summary.status === 'streaming',
+                onSelect: () => this.host.ensureOverlayUi().parallel.openVariantChooseSheet(summary),
+            });
         }
 
         const canRename = isTheiaChat ? !!summary.sessionId && !!this.host.chatService : true;

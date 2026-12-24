@@ -12,7 +12,6 @@ import { createQaapViewModeSwitch } from './qaap-workbench-account-menu';
 import { onSessionsSidebarViewModeChangeExtracted } from './mobile-projects-sessions-sidebar-ui-timeline';
 import { buildWorkHubSessionsSidebarRowFingerprint, buildWorkHubSessionsSidebarVisibleStructureFingerprint, QAAP_SESSIONS_SIDEBAR_ROW_FP_ATTR, QAAP_SESSIONS_SIDEBAR_STRUCTURE_FP_ATTR } from '../common/qaap-work-hub-sessions-sidebar-fingerprint';
 import { buildSessionsSidebarControlTowerFingerprint } from './mobile-work-hub-control-tower-ui';
-import { expandConversationSlots, partitionAgentConversations } from '@theia/qaap-shared-core/lib/common/qaap-isolated-fork-grouping';
 import { isQaapAgentTaskUnreadReply, resolveQaapAgentTaskVisualStatus } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-visual-status';
 import { SESSIONS_SIDEBAR_INTERACTION_GUARD_MS, SESSIONS_SIDEBAR_STREAM_REFRESH_MS } from './mobile-projects-sessions-sidebar-ui';
 import { collapseSessionsSidebarFailedDuplicates, collectFocusedProjectSettledConversations } from './mobile-projects-sessions-sidebar-ui-streaming';
@@ -460,13 +459,12 @@ export function collectSessionsSidebarConversationEntriesExtracted(ctx: MobilePr
             const collapsed = collapseSessionsSidebarFailedDuplicates(ctx, focusedProject, conversations);
             conversations = collapsed.conversations;
             const parentIds = ctx.collectParentIds(conversations);
-            const partitioned = partitionAgentConversations(conversations);
             const { visible } = ctx.resolveSessionsSidebarVisibleConversations(
                 focusedProject,
-                partitioned.roots,
+                conversations,
                 true,
             );
-            for (const summary of expandSidebarThreads(expandConversationSlots(visible, partitioned.forksByParentId), threads)) {
+            for (const summary of expandSidebarThreads(visible, threads)) {
                 const failedDuplicateCount = collapsed.hiddenFailedByKeptId.get(summary.id) ?? 0;
                 entries.push({ project: projectOfRow(focusedProject, summary), summary, pinned: false, parentIds, failedDuplicateCount, onActivate });
             }
@@ -487,13 +485,12 @@ export function collectSessionsSidebarConversationEntriesExtracted(ctx: MobilePr
         const collapsed = collapseSessionsSidebarFailedDuplicates(ctx, project, all);
         const conversations = collapsed.conversations;
         const parentIds = ctx.collectParentIds(conversations);
-        const partitioned = partitionAgentConversations(conversations);
         const { visible } = ctx.resolveSessionsSidebarVisibleConversations(
             project,
-            partitioned.roots,
+            conversations,
             bypassConversationLimit,
         );
-        for (const summary of expandSidebarThreads(expandConversationSlots(visible, partitioned.forksByParentId), threads)) {
+        for (const summary of expandSidebarThreads(visible, threads)) {
             const failedDuplicateCount = collapsed.hiddenFailedByKeptId.get(summary.id) ?? 0;
             entries.push({ project: projectOfRow(project, summary), summary, pinned: true, parentIds, failedDuplicateCount, onActivate });
         }
@@ -513,13 +510,12 @@ export function collectSessionsSidebarConversationEntriesExtracted(ctx: MobilePr
         const collapsed = collapseSessionsSidebarFailedDuplicates(ctx, project, conversations);
         conversations = collapsed.conversations;
         const parentIds = ctx.collectParentIds(conversations);
-        const partitioned = partitionAgentConversations(conversations);
         const { visible } = ctx.resolveSessionsSidebarVisibleConversations(
             project,
-            partitioned.roots,
+            conversations,
             bypassConversationLimit,
         );
-        for (const summary of expandSidebarThreads(expandConversationSlots(visible, partitioned.forksByParentId), threads)) {
+        for (const summary of expandSidebarThreads(visible, threads)) {
             const failedDuplicateCount = collapsed.hiddenFailedByKeptId.get(summary.id) ?? 0;
             entries.push({ project: projectOfRow(project, summary), summary, pinned: false, parentIds, failedDuplicateCount, onActivate });
         }

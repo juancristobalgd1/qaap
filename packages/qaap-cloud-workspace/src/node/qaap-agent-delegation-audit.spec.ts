@@ -161,6 +161,17 @@ describe('agent delegation security audit regressions', function (): void {
             expect(forked!.delegation).to.equal(undefined);
             expect(forked!.parentConversationId).to.equal(undefined);
         });
+
+        it('a fork of a thread is the user\'s: the chat that opened the thread hears nothing of it', () => {
+            const thread = { ...parentConversation({ id: 'thread', openedFromId: 'chat', openedBy: { conversationId: 'chat', awaitingReport: true } }), messages: [] } as QaapAgentConversation;
+            const conversations = new Map<string, QaapAgentConversation>([['thread', thread]]);
+            forkExtracted(new Proxy({ conversations, fire: () => undefined, persist: async () => undefined }, {
+                get: (target, key) => key in target ? (target as Record<string | symbol, unknown>)[key] : () => undefined,
+            }) as unknown as QaapAgentConversationStoreContext, 'thread');
+            const fork = [...conversations.values()].find(conv => conv.id !== 'thread')!;
+            expect(fork.forkedFromId).to.equal('thread');
+            expect([fork.openedBy, fork.openedFromId]).to.deep.equal([undefined, undefined]);
+        });
     });
 
     describe('M1: a wait that never reaches its caller delivers nothing', () => {

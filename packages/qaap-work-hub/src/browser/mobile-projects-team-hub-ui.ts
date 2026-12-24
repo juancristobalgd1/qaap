@@ -336,7 +336,7 @@ export class MobileProjectsTeamHubUi {
         row.setAttribute(
             'aria-label',
             nested
-                ? nls.localize('qaap/mobileProjects/teamRowSubtaskAria', 'Subtask {0} · {1}', member.title, agentLabel)
+                ? nls.localize('qaap/mobileProjects/teamRowSubtaskAria', 'Subagent {0} · {1}', member.title, agentLabel)
                 : nls.localize('qaap/mobileProjects/teamRowLeaderAria', '{0} · {1}', member.title, agentLabel),
         );
         const avatar = createAgentRowAvatar({
@@ -360,9 +360,9 @@ export class MobileProjectsTeamHubUi {
         appendSubtitleMetaPart(subtitle, member.projectName);
         appendSubtitleMetaPart(subtitle, createAgentMetaBadge(member.agentId, agentLabel));
         if (nested) {
-            appendSubtitleMetaPart(subtitle, nls.localize('qaap/mobileProjects/teamSubtaskLabel', 'Subtask'));
+            appendSubtitleMetaPart(subtitle, nls.localize('qaap/mobileProjects/teamSubtaskLabel', 'Subagent'));
         } else if (member.childCount > 0) {
-            appendSubtitleMetaPart(subtitle, nls.localize('qaap/mobileProjects/teamChildCount', '{0} subtasks', String(member.childCount)));
+            appendSubtitleMetaPart(subtitle, nls.localize('qaap/mobileProjects/teamChildCount', '{0} subagents', String(member.childCount)));
         }
         if (member.activityLabel) {
             appendSubtitleMetaPart(subtitle, member.activityLabel);

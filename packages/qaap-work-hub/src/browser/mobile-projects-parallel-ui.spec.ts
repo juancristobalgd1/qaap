@@ -55,6 +55,24 @@ describe('MobileProjectsParallelUi worktree landing', () => {
         expect(calls).to.deep.equal(['closed:wt-1', 'runsChanged']);
     });
 
+    it('discards the changes only after the user confirms it', async () => {
+        const { ui, calls } = build();
+        const sent: unknown[] = [];
+        globalThis.fetch = (async (_url: string, init: RequestInit) => {
+            sent.push(JSON.parse(String(init.body)));
+            return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }) as typeof globalThis.fetch;
+        let confirmed = false;
+        const discard = ui as unknown as { confirmDiscard(): Promise<boolean>; discardWorktree(s: QaapAgentConversationSummaryDTO): Promise<void> };
+        discard.confirmDiscard = async () => confirmed;
+        await discard.discardWorktree(summary);
+        expect(sent).to.deep.equal([]);
+        confirmed = true;
+        await discard.discardWorktree(summary);
+        expect(sent).to.deep.equal([{ action: 'none' }]);
+        expect(calls).to.deep.equal(['closed:wt-1', 'runsChanged']);
+    });
+
     it('keeps the thread when the merge is refused', async () => {
         respondWith(200, { ok: false, reason: 'conflict', conflicts: ['src/math.ts'] });
         const { ui, calls } = build();
