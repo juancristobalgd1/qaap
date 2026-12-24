@@ -356,7 +356,7 @@ export function patchStickyComposerChangesPillHost(
             if (!count) {
                 count = document.createElement('span');
                 count.className = 'theia-mobile-sticky-composer-changes-pill-count';
-                pill.querySelector(':scope > .codicon')?.after(count);
+                pill.prepend(count);
             }
             count.textContent = String(fileCount);
         } else {
@@ -601,13 +601,13 @@ function renderStickyComposerChangedFilesSection(options: StickyComposerActivity
         pill.type = 'button';
         pill.className = 'theia-mobile-sticky-composer-changes-pill';
         labelChangesPill(pill, fileCount, stats);
-        pill.append(createNextActionIcon('codicon-file'));
         if (fileCount > 0) {
             const count = document.createElement('span');
             count.className = 'theia-mobile-sticky-composer-changes-pill-count';
             count.textContent = String(fileCount);
             pill.append(count);
         }
+        pill.append(createNextActionIcon('codicon-file'));
         appendDiffStatsInline(pill, stats, options.diffStatsScope, options.diffStatsBaselineCommit);
         pill.addEventListener('click', ev => {
             ev.preventDefault();
