@@ -25,6 +25,8 @@ const TOKEN_CLASS: Record<Exclude<QaapComposerInlineSegment['kind'], 'text'>, st
     agent: 'theia-mod-token-agent',
     'pull-request': 'theia-mod-token-pull-request',
     file: 'theia-mod-token-file',
+    plugin: 'theia-mod-token-skill theia-mod-token-plugin',
+    mcp: 'theia-mod-token-skill theia-mod-token-mcp',
     skill: 'theia-mod-token-skill',
     command: 'theia-mod-token-slash-command',
     code: 'theia-mod-token-code',
@@ -56,6 +58,7 @@ function createIconSlot(text: string, icon: HTMLElement): HTMLElement {
 function renderSegment(
     segment: QaapComposerInlineSegment,
     getPullRequestState: ((pullRequestNumber: number) => QaapComposerPullRequestState | undefined) | undefined,
+    createPluginIcon: (name: string) => HTMLElement,
 ): Node {
     if (segment.kind === 'text') {
         return document.createTextNode(segment.text);
@@ -80,6 +83,10 @@ function renderSegment(
         const icon = createCodicon(IMAGE_FILE.test(segment.fileName ?? '') ? 'codicon-file-media' : 'codicon-file');
         token.append(createIconSlot(QAAP_COMPOSER_ICON_PAD, icon), segment.text.slice(QAAP_COMPOSER_ICON_PAD.length));
         return token;
+    } else if (segment.name) {
+        const icon = segment.kind === 'plugin' ? createPluginIcon(segment.name) : createCodicon(segment.kind === 'mcp' ? 'codicon-plug' : 'codicon-book');
+        token.append(createIconSlot(segment.text.slice(0, -segment.name.length), icon), segment.name);
+        return token;
     }
     token.append(segment.text);
     return token;
@@ -102,6 +109,10 @@ export function attachStickyComposerSyntaxHighlight(options: {
     getAgentIds?: () => readonly string[];
     /** Names of the files attached to this message. */
     getFileNames?: () => readonly string[];
+    /** The plugins that go with this message. */
+    getPlugins?: () => readonly { readonly name: string; readonly iconUrl?: string }[];
+    getMcpNames?: () => readonly string[];
+    createPluginIcon?: (iconUrl: string | undefined) => HTMLElement;
     getPullRequestState?: (pullRequestNumber: number) => QaapComposerPullRequestState | undefined;
 }): StickyComposerSyntaxHighlightUi {
     const { inputEditor, input } = options;
@@ -121,11 +132,29 @@ export function attachStickyComposerSyntaxHighlight(options: {
         slashCommandNames: nameSet(options.getSlashCommandNames?.()),
         agentIds: nameSet(options.getAgentIds?.()),
         fileNames: options.getFileNames?.(),
+        pluginNames: options.getPlugins?.().map(plugin => plugin.name),
+        mcpNames: options.getMcpNames?.(),
     });
 
+    /** Kept between repaints: a new image for each letter typed would blink. */
+    const pluginIcons = new Map<string, HTMLElement>();
     const refresh = (): void => {
+        const used = new Set<string>();
+        const createPluginIcon = (name: string): HTMLElement => {
+            const slotted = pluginIcons.get(name);
+            if (slotted) {
+                // An image that failed has put its fallback in the holder.
+                return used.has(name) ? slotted.cloneNode(true) as HTMLElement : (used.add(name), slotted);
+            }
+            const holder = document.createElement('span');
+            holder.className = 'theia-mod-token-plugin-icon';
+            holder.append(options.createPluginIcon?.(options.getPlugins?.().find(plugin => plugin.name === name)?.iconUrl) ?? createCodicon('codicon-extensions'));
+            pluginIcons.set(name, holder);
+            used.add(name);
+            return holder;
+        };
         const segments = input.value ? QaapComposerInlineTokens.parse(input.value, tokenSource()) : [];
-        highlight.replaceChildren(...segments.map(segment => renderSegment(segment, options.getPullRequestState)));
+        highlight.replaceChildren(...segments.map(segment => renderSegment(segment, options.getPullRequestState, createPluginIcon)));
         highlight.scrollTop = input.scrollTop;
     };
 

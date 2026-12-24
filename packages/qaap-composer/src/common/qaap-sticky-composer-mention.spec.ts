@@ -73,6 +73,7 @@ describe('qaap-sticky-composer-mention', () => {
             label: 'react-doctor',
             trigger: '/',
             insertBody: 'react-doctor ',
+            insertText: '/\u2007\u202f\u202f\u202freact-doctor ',
             description: 'Scan React code',
         }]);
     });

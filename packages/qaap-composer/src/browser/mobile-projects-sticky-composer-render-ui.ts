@@ -24,6 +24,7 @@ import {
     reconcileAgentToolApprovalRules,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-tool-approval-rules';
 import {
+    attachComposerMcp,
     attachComposerPlugin,
     composerContextRequests,
     composerPluginIds,
@@ -579,6 +580,8 @@ export class MobileProjectsStickyComposerRenderUi {
                     for (const entry of context) {
                         if (entry.plugin) {
                             attachComposerPlugin(this.host.stickyComposerContext, entry.plugin);
+                        } else if (entry.mcp) {
+                            attachComposerMcp(this.host.stickyComposerContext, entry.mcp);
                         }
                     }
                 };

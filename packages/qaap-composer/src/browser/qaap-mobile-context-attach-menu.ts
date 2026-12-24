@@ -32,7 +32,7 @@ import { Disposable } from '@theia/core/lib/common/disposable';
 import { QaapUserMcpAttachmentStore } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-attachment-store';
 import { QaapUserMcpConnectFlow } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-connect-flow';
 import { QaapUserMcpService } from '@theia/qaap-shared-core/lib/browser/qaap-user-mcp-service';
-import { createMobileUserMcpAttachContext } from './qaap-mobile-user-mcp-attach-section';
+import { createMobileUserMcpAttachContext, switchUserMcpServer } from './qaap-mobile-user-mcp-attach-section';
 import {
     type MobileMcpAttachOptions,
     renderMobileMcpAttachView,
@@ -934,19 +934,32 @@ export async function pickMobileContextVariable(
     const projectFolder = handlers?.uploadTargetDir?.toString();
     const searchProjectFiles = attachServices?.searchProjectFiles;
     // The user's remote servers (the gateway's) join the menu where the composer says where to keep its switches.
-    const menuMcpOptions: MobileMcpAttachOptions | undefined = mcpOptions && handlers?.userMcpScope
+    const userMcp = mcpOptions && handlers?.userMcpScope
+        ? mcpOptions.userMcp ?? createMobileUserMcpAttachContext(
+            handlers.userMcpScope,
+            {
+                service: QaapUserMcpService.shared,
+                attachments: QaapUserMcpAttachmentStore.shared,
+                connectFlow: new QaapUserMcpConnectFlow(QaapUserMcpService.shared.client),
+                client: QaapUserMcpService.shared.client,
+            },
+            mcpOptions.openMcpSettings,
+        )
+        : undefined;
+    const menuMcpOptions: MobileMcpAttachOptions | undefined = mcpOptions && userMcp
         ? {
             ...mcpOptions,
-            userMcp: mcpOptions.userMcp ?? createMobileUserMcpAttachContext(
-                handlers.userMcpScope,
-                {
-                    service: QaapUserMcpService.shared,
-                    attachments: QaapUserMcpAttachmentStore.shared,
-                    connectFlow: new QaapUserMcpConnectFlow(QaapUserMcpService.shared.client),
-                    client: QaapUserMcpService.shared.client,
+            userMcp: {
+                ...userMcp,
+                onDidSwitch: ({ id, name }, attached) => {
+                    const server = {
+                        id, name,
+                        // Refused by the backend: its name goes back to what the switch really is.
+                        setAttached: (value: boolean) => { switchUserMcpServer(userMcp, id, value, () => handlers?.setComposerMcp?.(server, !value)); },
+                    };
+                    handlers?.setComposerMcp?.(server, attached);
                 },
-                mcpOptions.openMcpSettings,
-            ),
+            },
         }
         : mcpOptions;
     const selected = await showContextAttachMenu(

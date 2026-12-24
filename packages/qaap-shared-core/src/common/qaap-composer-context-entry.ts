@@ -23,6 +23,8 @@ export interface StickyComposerContextEntry {
     pending?: boolean;
     displayName?: string;
     plugin?: { readonly id: string; readonly name: string; readonly iconUrl?: string };
+    /** A server of the user switched on for the conversation while this message is written; `setAttached` is that switch. */
+    mcp?: { readonly id: string; readonly name: string; readonly setAttached: (attached: boolean) => void };
     /** Set once an attachment is uploaded outside the project: the chip keeps the ref and sends only its id. */
     attachment?: QaapAgentAttachmentRef;
 }
@@ -89,6 +91,24 @@ export function createComposerContextEntry(request: AIVariableResolutionRequest)
     return { id: generateUuid(), request };
 }
 
+/** What goes with the message as a name in its text, not as an attachment over it. */
+export function composerInlineContext(entry: StickyComposerContextEntry): { readonly kind: 'plugin' | 'mcp'; readonly id: string; readonly name: string; readonly iconUrl?: string } | undefined {
+    return entry.plugin ? { kind: 'plugin', ...entry.plugin } : entry.mcp ? { kind: 'mcp', id: entry.mcp.id, name: entry.mcp.name } : undefined;
+}
+
+export function attachComposerMcp(entries: StickyComposerContextEntry[], mcp: NonNullable<StickyComposerContextEntry['mcp']>): void {
+    if (!entries.some(entry => entry.mcp?.id === mcp.id)) {
+        entries.push({ ...createComposerContextEntry({ variable: { id: 'qaap.mcp', name: 'mcp', description: '' }, arg: mcp.id }), mcp });
+    }
+}
+
+export function detachComposerMcp(entries: StickyComposerContextEntry[], serverId: string): void {
+    const index = entries.findIndex(entry => entry.mcp?.id === serverId);
+    if (index >= 0) {
+        entries.splice(index, 1);
+    }
+}
+
 export function attachComposerPlugin(entries: StickyComposerContextEntry[], plugin: NonNullable<StickyComposerContextEntry['plugin']>): void {
     if (!entries.some(entry => entry.plugin?.id === plugin.id)) {
         entries.push({
@@ -128,7 +148,7 @@ export function composerContextRequests(
     entries: readonly StickyComposerContextEntry[],
 ): AIVariableResolutionRequest[] {
     return entries
-        .filter(entry => !entry.plugin && !entry.pending && !isPendingComposerContextArg(entry.request.arg))
+        .filter(entry => !composerInlineContext(entry) && !entry.pending && !isPendingComposerContextArg(entry.request.arg))
         .map(entry => entry.request);
 }
 

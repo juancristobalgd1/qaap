@@ -46,12 +46,14 @@ export interface MobileComposerAttachHandlers {
      * opaque generic message — critical on mobile, where there is no console to inspect.
      */
     removeOptimistic(id: string, error?: unknown): void;
-    /** Inserts `/skill-name` into the sticky composer draft (Cursor-style skill slash). */
+    /** Writes a skill into the composer's text. */
     insertComposerSkill?: (skillName: string) => void;
     /** Ids (`name@marketplace`) of the plugins already attached to this composer's next message. */
     attachedPluginIds?: () => ReadonlySet<string>;
-    /** Attaches a plugin to (or removes it from) this composer's next message; the chip row shows it. */
+    /** Attaches a plugin to (or removes it from) this composer's next message; its text shows it. */
     setComposerPlugin?: (plugin: { readonly id: string; readonly name: string; readonly iconUrl?: string }, attached: boolean) => void;
+    /** A server of the user was switched on or off for this composer's conversation: its name joins or leaves the text. */
+    setComposerMcp?: (server: NonNullable<StickyComposerContextEntry['mcp']>, attached: boolean) => void;
     /**
      * Directory the composer is bound to. Device files no longer go there (they are uploaded to the attachment store);
      * kept so the composer's other attach paths keep their existing context.

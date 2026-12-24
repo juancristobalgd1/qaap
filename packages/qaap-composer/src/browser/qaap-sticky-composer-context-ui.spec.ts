@@ -39,11 +39,8 @@ describe('qaap-sticky-composer-context-ui', () => {
             });
             expect(composerPluginIds(items)).to.deep.equal(['demo@mkt']);
             expect(composerContextRequests(items)).to.deep.equal([]);
-            const chip = strip.querySelector('.theia-mod-kind-plugin')!;
-            expect(chip.textContent).to.equal('Demo');
-            expect(chip.querySelector('img')?.getAttribute('src')).to.equal(plugin.iconUrl);
-            chip.querySelector<HTMLButtonElement>('.theia-mobile-projects-sticky-composer-context-remove')!.click();
-            expect(composerPluginIds(items)).to.equal(undefined);
+            // Its name is in the text, not over it.
+            expect(strip.childElementCount).to.equal(0);
         } finally {
             dispose();
         }

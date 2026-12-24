@@ -7,7 +7,6 @@ import { nls } from '@theia/core/lib/common/nls';
 import type { URI } from '@theia/core/lib/common/uri';
 import { AIVariableResolutionRequest } from '@theia/ai-core';
 import {
-    applyStickyComposerToken,
     buildStickyComposerMentionOptions,
     buildStickyComposerSkillOptions,
     type StickyComposerPullRequestTarget,
@@ -26,10 +25,12 @@ import {
 } from './qaap-sticky-composer-context-ui';
 import { QaapComposerInlineTokens, type QaapComposerPullRequestState } from '../common/qaap-composer-inline-tokens';
 import {
+    attachComposerMcp,
     attachComposerPlugin,
     composerAttachmentIdFromRequest,
     composerPluginIds,
     createComposerContextEntry,
+    detachComposerMcp,
     detachComposerPlugin,
     finalizeComposerContextEntry,
     hasPendingComposerContextEntries,
@@ -203,7 +204,7 @@ export class MobileProjectsStickyComposerContextUi {
         }
         for (const request of variables) {
             const entry = createComposerContextEntry(request);
-            this.mentionAttachedFile('sticky', entry);
+            this.mentionByName('sticky', composerEntryFileName(entry), true);
             this.host.stickyComposerContext.push(entry);
         }
         this.host.stickyComposerRenderUi.renderStickyComposer();
@@ -215,6 +216,7 @@ export class MobileProjectsStickyComposerContextUi {
             userMcpScope,
             insertComposerSkill: skillName => {
                 this.insertComposerSkillInDraft(
+                    'sticky',
                     skillName,
                     () => this.host.stickyComposerDraft,
                     value => { this.host.stickyComposerDraft = value; },
@@ -228,10 +230,20 @@ export class MobileProjectsStickyComposerContextUi {
                 } else {
                     detachComposerPlugin(this.host.stickyComposerContext, plugin.id);
                 }
+                this.mentionByName('sticky', plugin.name, attached);
                 this.host.stickyComposerRenderUi.renderStickyComposer();
             },
+            setComposerMcp: (server, attached) => {
+                if (attached) {
+                    attachComposerMcp(this.host.stickyComposerContext, server);
+                } else {
+                    detachComposerMcp(this.host.stickyComposerContext, server.id);
+                }
+                // The menu stays open on its switches: the composer is not rebuilt under it.
+                this.mentionByName('sticky', server.name, attached);
+            },
             appendOptimistic: entry => {
-                this.mentionAttachedFile('sticky', entry);
+                this.mentionByName('sticky', composerEntryFileName(entry), true);
                 this.host.stickyComposerContext.push(entry);
                 this.host.stickyComposerRenderUi.renderStickyComposer();
             },
@@ -248,7 +260,7 @@ export class MobileProjectsStickyComposerContextUi {
                 if (index < 0) {
                     return;
                 }
-                this.unmentionAttachedFile('sticky', this.host.stickyComposerContext[index]);
+                this.mentionByName('sticky', composerEntryFileName(this.host.stickyComposerContext[index]), false);
                 revokeComposerContextPreview(this.host.stickyComposerContext[index]);
                 this.host.stickyComposerContext.splice(index, 1);
                 this.host.stickyComposerRenderUi.renderStickyComposer();
@@ -263,6 +275,7 @@ export class MobileProjectsStickyComposerContextUi {
             userMcpScope: QaapUserMcpAttachmentStore.composerScope(this.host.transcriptComposerProject?.id, this.host.transcriptComposerSummary),
             insertComposerSkill: skillName => {
                 this.insertComposerSkillInDraft(
+                    'transcript',
                     skillName,
                     () => this.host.transcriptComposerDraft,
                     value => { this.host.transcriptComposerDraft = value; },
@@ -276,10 +289,20 @@ export class MobileProjectsStickyComposerContextUi {
                 } else {
                     detachComposerPlugin(this.host.transcriptComposerContext, plugin.id);
                 }
+                this.mentionByName('transcript', plugin.name, attached);
                 this.host.transcriptStickyComposerUi.remountTranscriptStickyComposer();
             },
+            setComposerMcp: (server, attached) => {
+                if (attached) {
+                    attachComposerMcp(this.host.transcriptComposerContext, server);
+                } else {
+                    detachComposerMcp(this.host.transcriptComposerContext, server.id);
+                }
+                // The menu stays open on its switches: the composer is not rebuilt under it.
+                this.mentionByName('transcript', server.name, attached);
+            },
             appendOptimistic: entry => {
-                this.mentionAttachedFile('transcript', entry);
+                this.mentionByName('transcript', composerEntryFileName(entry), true);
                 this.host.transcriptComposerContext.push(entry);
                 this.host.transcriptStickyComposerUi.remountTranscriptStickyComposer();
             },
@@ -296,7 +319,7 @@ export class MobileProjectsStickyComposerContextUi {
                 if (index < 0) {
                     return;
                 }
-                this.unmentionAttachedFile('transcript', this.host.transcriptComposerContext[index]);
+                this.mentionByName('transcript', composerEntryFileName(this.host.transcriptComposerContext[index]), false);
                 revokeComposerContextPreview(this.host.transcriptComposerContext[index]);
                 this.host.transcriptComposerContext.splice(index, 1);
                 this.host.transcriptStickyComposerUi.remountTranscriptStickyComposer();
@@ -310,23 +333,19 @@ export class MobileProjectsStickyComposerContextUi {
         return input?.isConnected ? input : undefined;
     }
 
-    /** Names a file just attached in the text, at the caret, so the message can refer to it («what is wrong in image.png»). */
-    protected mentionAttachedFile(composer: 'sticky' | 'transcript', entry: StickyComposerContextEntry): void {
-        const fileName = composerEntryFileName(entry);
+    /** Writes a name at the caret, where the message refers to it («what is wrong in image.png»), or takes it out. */
+    protected mentionByName(composer: 'sticky' | 'transcript', name: string | undefined, mentioned: boolean): void {
         const input = this.liveComposerInput(composer);
-        if (!fileName || !input) {
+        if (!name || !input || mentioned && QaapComposerInlineTokens.has(input.value, name)) {
             return;
         }
-        const next = QaapComposerInlineTokens.insertToken(input.value, input.selectionStart ?? input.value.length, QaapComposerInlineTokens.fileText(fileName));
-        writeComposerInput(input, next.value, next.caret);
-    }
-
-    /** The upload failed: its name leaves the text with it. */
-    protected unmentionAttachedFile(composer: 'sticky' | 'transcript', entry: StickyComposerContextEntry): void {
-        const fileName = composerEntryFileName(entry);
-        const input = this.liveComposerInput(composer);
-        const value = fileName && input ? QaapComposerInlineTokens.removeFile(input.value, fileName) : undefined;
-        if (input && value !== undefined && value !== input.value) {
+        if (mentioned) {
+            const next = QaapComposerInlineTokens.insertToken(input.value, input.selectionStart ?? input.value.length, QaapComposerInlineTokens.fileText(name));
+            writeComposerInput(input, next.value, next.caret);
+            return;
+        }
+        const value = QaapComposerInlineTokens.removeFile(input.value, name);
+        if (value !== input.value) {
             writeComposerInput(input, value, Math.min(input.selectionStart ?? value.length, value.length));
         }
     }
@@ -447,20 +466,22 @@ export class MobileProjectsStickyComposerContextUi {
         });
     }
     protected insertComposerSkillInDraft(
+        composer: 'sticky' | 'transcript',
         skillName: string,
         getDraft: () => string,
         setDraft: (value: string) => void,
         rerender: () => void,
     ): void {
-        const token = {
-            id: skillName,
-            label: skillName,
-            trigger: '/' as const,
-            insertBody: `${skillName} `,
-        };
+        const token = QaapComposerInlineTokens.skillText(skillName);
+        const input = this.liveComposerInput(composer);
+        if (input) {
+            const next = QaapComposerInlineTokens.insertToken(input.value, input.selectionStart ?? input.value.length, token);
+            writeComposerInput(input, next.value, next.caret);
+            input.focus();
+            return;
+        }
         const draft = getDraft();
-        const applied = applyStickyComposerToken(draft, draft.length, token);
-        setDraft(applied.value);
+        setDraft(QaapComposerInlineTokens.insertToken(draft, draft.length, token).value);
         rerender();
     }
 }

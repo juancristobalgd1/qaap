@@ -6747,6 +6747,18 @@ body.qaap-theme-light .theia-mobile-projects-sticky-composer-card.theia-mod-code
   height: 15px;
 }
 
+.theia-mobile-projects-sticky-composer-input-highlight .theia-mod-token-plugin-icon > * {
+  display: block;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  font-size: 14px;
+  line-height: 14px;
+  object-fit: cover;
+  -webkit-text-fill-color: currentColor;
+}
+
 .theia-mobile-projects-sticky-composer-input-highlight .theia-mod-token-icon-slot > .codicon {
   font-size: 14px;
   line-height: 14px;

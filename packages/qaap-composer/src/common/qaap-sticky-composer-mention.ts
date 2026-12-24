@@ -123,6 +123,7 @@ export function buildStickyComposerSkillOptions(
         label: skill.name,
         trigger: '/',
         insertBody: `${skill.name} `,
+        insertText: `${QaapComposerInlineTokens.skillText(skill.name)} `,
         description: skill.description,
     }));
 }
@@ -412,6 +413,7 @@ export function attachStickyComposerMentionUi(options: {
                 label: entry.label,
                 trigger: '/',
                 insertBody: entry.insertBody ?? `${entry.label} `,
+                insertText: `${QaapComposerInlineTokens.skillText(entry.label)} `,
                 description: entry.description,
             };
             commitToken(token);

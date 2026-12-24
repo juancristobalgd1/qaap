@@ -28,6 +28,8 @@ export interface MobileUserMcpAttachContext {
     readonly syncAttachments?: (scope: string, serverIds: readonly string[]) => Promise<unknown>;
     /** Reads what the backend has attached to this composer's conversation, to replace the local copy. */
     readonly loadAttachments?: (scope: string) => Promise<readonly string[] | undefined>;
+    /** A switch of this menu changed, also when the backend refused it and it went back. */
+    readonly onDidSwitch?: (server: { readonly id: string; readonly name: string }, attached: boolean) => void;
     /** Opens Settings → MCP, where servers are added, allowed and removed. */
     readonly openSettings?: () => void | Promise<void>;
 }
@@ -216,21 +218,31 @@ function createAttachSwitch(
             : nls.localize('qaap/mobileProjects/mcpAttachRemoteAttach', 'Use this server in this conversation');
     toggle.addEventListener('click', ev => {
         ev.stopPropagation();
-        const before = [...context.attachments.idsFor(context.scope)];
-        const accepted = context.attachments.setAttached(context.scope, view.server.id, !attached);
-        if (!accepted && !attached) {
+        if (!switchUserMcpServer(context, view.server.id, !attached, () => {
+            context.onDidSwitch?.(view.server, attached);
+            rerender();
+        }) && !attached) {
             toggle.title = nls.localize('qaap/mobileProjects/mcpAttachRemoteLimit', 'At most {0} servers per conversation.', QAAP_USER_MCP_MAX_ATTACHED_SERVERS);
             return;
         }
-        const sync = context.syncAttachments?.(context.scope, context.attachments.idsFor(context.scope));
-        if (sync) {
-            sync.catch(() => {
-                // The backend did not take it: show what it still has.
-                context.attachments.replace(context.scope, before);
-                rerender();
-            });
-        }
+        context.onDidSwitch?.(view.server, !attached);
         rerender();
     });
     return toggle;
+}
+
+/** Switches a server on or off for the conversation, here and in the backend. `false` when no more fit. `onRefused`: the backend did not take it. */
+export function switchUserMcpServer(
+    context: Pick<MobileUserMcpAttachContext, 'attachments' | 'scope' | 'syncAttachments'>, serverId: string, attached: boolean, onRefused: () => void,
+): boolean {
+    const before = [...context.attachments.idsFor(context.scope)];
+    if (!context.attachments.setAttached(context.scope, serverId, attached)) {
+        return false;
+    }
+    context.syncAttachments?.(context.scope, context.attachments.idsFor(context.scope)).catch(() => {
+        // Show what it still has.
+        context.attachments.replace(context.scope, before);
+        onRefused();
+    });
+    return true;
 }
