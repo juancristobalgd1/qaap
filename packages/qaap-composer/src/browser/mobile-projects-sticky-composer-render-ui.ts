@@ -24,8 +24,6 @@ import {
     reconcileAgentToolApprovalRules,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-tool-approval-rules';
 import {
-    attachComposerMcp,
-    attachComposerPlugin,
     composerContextRequests,
     composerPluginIds,
     disposeComposerContextEntries,
@@ -143,6 +141,9 @@ export interface MobileProjectsStickyComposerRenderHost extends ComposerSheetSlo
 }
 
 export class MobileProjectsStickyComposerRenderUi {
+    /** Failed sends can settle while another project owns the composer. */
+    private readonly failedContexts = new Map<string, StickyComposerContextEntry[]>();
+
     constructor(protected readonly host: MobileProjectsStickyComposerRenderHost) { }
 
     /** Background rebuilds wait while a composer picker is open (see {@link ComposerSheetRenderDeferral}). */
@@ -422,6 +423,15 @@ export class MobileProjectsStickyComposerRenderUi {
             return;
         }
 
+        const failed = this.failedContexts.get(project.id);
+        if (failed) {
+            this.failedContexts.delete(project.id);
+            const current = this.host.stickyComposerContext;
+            const missing = failed.filter(entry => !current.some(other => other.id === entry.id
+                || (entry.plugin && entry.plugin.id === other.plugin?.id)
+                || (entry.mcp && entry.mcp.id === other.mcp?.id)));
+            current.unshift(...missing);
+        }
         void this.host.stickyComposerAgentsUi.refreshStickyComposerAgents(project);
 
         const cwd = this.host.projectsService.getProjectCwd(project) ?? this.host.preparedCwdByProjectId.get(project.id);
@@ -492,8 +502,8 @@ export class MobileProjectsStickyComposerRenderUi {
             onConnectAgent: !isChatSurface && this.host.openAgentSignInTerminal
                 ? agentId => { void this.host.openAgentSignInTerminal?.(agentId, project); }
                 : undefined,
-            onSubmit: (draft, sent) => {
-                const mention = sent?.mention;
+            onSubmitWithValidation: (draft, sent, accept) => {
+                const mention = sent.mention;
                 if (this.host.stickyComposerContextUi.hasPendingComposerAttachments()) {
                     this.host.stickyComposerContextUi.notifyPendingComposerAttachments();
                     return;
@@ -516,9 +526,6 @@ export class MobileProjectsStickyComposerRenderUi {
                         pinnedChatAgentId: resolvedPinnedId,
                     }) ?? resolvedPinnedId;
                 if (!isChatSurface && this.host.stickyComposerAgentsUi.isAgentNotInstalled(selectedAgentId)) {
-                    if (!this.readStickyComposerDraft(project).trim()) {
-                        this.writeStickyComposerDraft(project, sent?.source ?? draft);
-                    }
                     this.renderStickyComposer();
                     if (this.host.openAgentSignInTerminal) {
                         void this.host.openAgentSignInTerminal(selectedAgentId, project);
@@ -527,6 +534,7 @@ export class MobileProjectsStickyComposerRenderUi {
                     }
                     return;
                 }
+                accept();
                 // A model picked in the `@` menu runs this turn; else the chip's model, or the mentioned harness's stored one.
                 const submitModel = mention?.model ?? (selectedAgentId === resolvedPinnedId
                     ? this.host.stickyComposerAgentsUi.resolveStickyComposerAgentModel(selectedAgentId, project, cwd)
@@ -540,7 +548,6 @@ export class MobileProjectsStickyComposerRenderUi {
                     this.host.stickyComposerApprovalPolicyId,
                     cwd,
                 );
-                disposeComposerContextEntries(this.host.stickyComposerContext);
                 this.host.stickyComposerContext = [];
                 const submitOptions = {
                     openConversation: true,
@@ -573,19 +580,26 @@ export class MobileProjectsStickyComposerRenderUi {
                     effort: resolveComposerEffortLevel(cwd, selectedAgentId, (mention?.model ?? readStoredAgentModel(cwd, selectedAgentId))?.modelId),
                 });
                 const restoreDraft = (): void => {
-                    // Nothing was sent (not ready, model held, cancelled): give the prompt back unless the user typed anew.
-                    if (!this.readStickyComposerDraft(project).trim()) {
-                        this.writeStickyComposerDraft(project, sent?.source ?? draft);
-                    }
-                    for (const entry of context) {
-                        if (entry.plugin) {
-                            attachComposerPlugin(this.host.stickyComposerContext, entry.plugin);
-                        } else if (entry.mcp) {
-                            attachComposerMcp(this.host.stickyComposerContext, entry.mcp);
+                    const { hubQueryUi, composerHeaderUi, projects, filter } = this.host;
+                    const active = composerHeaderUi.resolveStickyComposerProject(hubQueryUi.applySearch(hubQueryUi.applyFilter(projects, filter)));
+                    if (active?.id === project.id && !this.host.agentsHubShellActive) {
+                        if (!this.readStickyComposerDraft(project)) {
+                            this.writeStickyComposerDraft(project, sent.source);
                         }
+                    } else if (!readProjectComposerDraft(project.id, '')) {
+                        writeProjectComposerDraft(project.id, sent.source);
+                    }
+                    if (context.length) {
+                        this.failedContexts.set(project.id, [...context, ...(this.failedContexts.get(project.id) ?? [])]);
                     }
                 };
-                void done.then(started => { if (!started) { restoreDraft(); } }, restoreDraft).finally(() => this.renderStickyComposer());
+                void done.then(started => {
+                    if (started) {
+                        disposeComposerContextEntries(context);
+                    } else {
+                        restoreDraft();
+                    }
+                }, restoreDraft).finally(() => this.renderStickyComposer());
             },
             onSubmitBlocked: () => {
                 if (this.host.stickyComposerContextUi.hasPendingComposerAttachments()) {

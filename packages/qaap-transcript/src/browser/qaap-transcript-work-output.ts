@@ -43,7 +43,9 @@ interface OutputState {
     readonly body: HTMLElement;
     stamp?: string;
     loading?: boolean;
-    again?: boolean;
+    requestedStamp?: string;
+    timer?: ReturnType<typeof setTimeout>;
+    retryDelay?: number;
 }
 
 const states = new WeakMap<HTMLElement, OutputState>();
@@ -99,7 +101,8 @@ export function createTranscriptWorkOutput(row: HTMLButtonElement, options: Tran
     const panel = element('-panel', element('-clip', body));
     const wrap = element('', element('-head', row, openButton), panel);
     wrap.dataset.conversationId = options.conversationId;
-    states.set(wrap, { options, body });
+    const state: OutputState = { options, body };
+    states.set(wrap, state);
 
     const key = `${options.place}|${options.conversationId}`;
     const show = (): boolean => {
@@ -122,6 +125,9 @@ export function createTranscriptWorkOutput(row: HTMLButtonElement, options: Tran
             queueMicrotask(() => show() || setTimeout(show, 300));
         } else {
             opened.delete(key);
+            clearTimeout(state.timer);
+            state.timer = undefined;
+            state.retryDelay = undefined;
         }
     };
     row.addEventListener('click', event => {
@@ -138,9 +144,8 @@ export function refreshTranscriptWorkOutputs(root: ParentNode, summaryOf: (conve
         const state = states.get(wrap);
         const summary = state && summaryOf(state.options.conversationId);
         if (state && summary) {
-            const stamp = JSON.stringify([summary.status, summary.updatedAt, summary.activityLabel, summary.lastMessagePreview]);
-            if (state.stamp !== stamp) {
-                state.stamp = stamp;
+            state.requestedStamp = JSON.stringify([summary.status, summary.updatedAt, summary.activityLabel, summary.lastMessagePreview]);
+            if (state.stamp !== state.requestedStamp && state.timer === undefined) {
                 load(wrap);
             }
         }
@@ -149,33 +154,46 @@ export function refreshTranscriptWorkOutputs(root: ParentNode, summaryOf: (conve
 
 function load(wrap: HTMLElement): void {
     const state = states.get(wrap);
-    if (!state) {
+    const isOpen = (): boolean => wrap.isConnected && wrap.classList.contains('theia-mod-open');
+    if (!state || state.loading || !isOpen()) {
         return;
     }
-    if (state.loading) {
-        state.again = true;
-        return;
-    }
+    clearTimeout(state.timer);
+    state.timer = undefined;
     state.loading = true;
-    state.again = false;
-    const { options, body } = state;
+    const { options, body, requestedStamp } = state;
     const key = `${options.place}|${options.conversationId}`;
     getConversation(options.conversationId, { limit: 2, compact: true }).then(readTranscriptWorkOutput, () => undefined).then(output => {
-        if (opened.has(key)) {
-            if (output) {
-                opened.set(key, output);
-            }
-            const shown = output ?? opened.get(key) ?? {
-                running: false, parts: [{ kind: 'error' as const, text: nls.localize('qaap/workOutput/failed', 'Could not read what it did') }],
-            };
-            paint(body, shown, options);
+        state.loading = false;
+        if (!isOpen()) {
+            return;
         }
-        setTimeout(() => {
-            state.loading = false;
-            if (state.again && wrap.isConnected && wrap.classList.contains('theia-mod-open')) {
+        if (output) {
+            state.stamp = requestedStamp;
+            state.retryDelay = undefined;
+            opened.set(key, output);
+            paint(body, output, options);
+        } else {
+            state.retryDelay = Math.min((state.retryDelay ?? RELOAD_MS / 2) * 2, 30000);
+            const previous = opened.get(key);
+            paint(body, {
+                running: false,
+                parts: [...(previous?.parts ?? []), { kind: 'error', text: nls.localize('qaap/workOutput/failed', 'Could not read what it did') }],
+            }, options);
+            const retry = body.ownerDocument.createElement('button');
+            retry.type = 'button';
+            retry.className = `${TRANSCRIPT_WORK_OUTPUT_CLASS}-retry theia-button`;
+            retry.textContent = nls.localizeByDefault('Retry');
+            retry.addEventListener('click', () => load(wrap));
+            body.append(retry);
+        }
+        // Coalesce updates during a read or its cooldown. A failed read needs no new summary to retry.
+        state.timer = setTimeout(() => {
+            state.timer = undefined;
+            if (!output || state.stamp !== state.requestedStamp) {
                 load(wrap);
             }
-        }, RELOAD_MS);
+        }, state.retryDelay ?? RELOAD_MS);
     });
 }
 
