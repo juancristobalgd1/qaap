@@ -336,6 +336,29 @@ export namespace QaapComposerInlineTokens {
         return { text: withoutPads(text).trim(), source: draft, ...(lead?.pick ? { mention: lead.pick } : {}) };
     }
 
+    /** Names written by hand or pasted (`@GPT-6.3-Astra`) stand for the same as when they are picked in the menu. */
+    export function withTypedMentions(draft: string, picks: readonly QaapComposerMentionPick[]): string {
+        if (!draft.includes('@')) {
+            return draft;
+        }
+        const byLabel = new Map<string, QaapComposerMentionPick>();
+        for (const pick of picks) {
+            const key = pick.label.toLowerCase();
+            if (!byLabel.has(key)) {
+                byLabel.set(key, pick);
+            }
+        }
+        const labels = [...byLabel.keys()].sort((left, right) => right.length - left.length).map(label => label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+        if (labels.length === 0) {
+            return draft;
+        }
+        const typed = new RegExp(`(^|[\\s(])@(${labels.join('|')})(?![\\w-]|\\.\\w)`, 'gi');
+        const mark = (text: string): string => parse(text).map(segment => segment.kind !== 'text' ? segment.text : segment.text.replace(typed,
+            (_match, before: string, label: string) => `${before}${mentionText(rememberPick(byLabel.get(label.toLowerCase())!).label)}`)).join('');
+        // Odd parts are fenced blocks (an open one runs to the end): code stays as it was pasted.
+        return draft.split(/(^[ \t]*(?:```|~~~)[\s\S]*?(?:^[ \t]*(?:```|~~~)[ \t]*$|$(?![\s\S])))/m).map((part, index) => index % 2 ? part : mark(part)).join('');
+    }
+
     /** A message that was sent, back in the composer: its teammates are mentions again. */
     export function fromSent(text: string): string {
         // The label can belong to another agent in this browser: the draft gets the one that stands for this teammate.

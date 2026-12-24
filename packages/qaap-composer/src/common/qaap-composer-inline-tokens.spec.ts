@@ -115,6 +115,20 @@ describe('qaap-composer-inline-tokens', () => {
             expect(toSentDraft(draft).text).to.equal(`ask ${link} to look`);
         });
 
+        it('takes names written by hand or pasted, the longest one, and nothing that only looks like one', () => {
+            const picks = [{ ...astra, label: 'GPT-6', model: { ...astra.model, modelId: 'gpt-6' } }, astra, neon];
+            const sent = toSentDraft(QaapComposerInlineTokens.withTypedMentions('@gemini neon (low) ask @gpt-6.3-astra. Not @GPT-6.4, me@GPT-6 or `@GPT-6`', picks));
+            expect(sent.mention).to.deep.equal(neon);
+            expect(sent.text).to.equal(`@antigravity ask ${link}. Not @GPT-6.4, me@GPT-6 or \`@GPT-6\``);
+        });
+
+        it('leaves the names in a pasted code block alone, also in one left open', () => {
+            const { withTypedMentions } = QaapComposerInlineTokens;
+            const block = '```ts\nask(\n @GPT-6.3-Astra)\n```';
+            expect(withTypedMentions(`@GPT-6.3-Astra fix\n${block}\nthen @GPT-6.3-Astra`, [astra])).to.equal(`${mentionText(astra.label)} fix\n${block}\nthen ${mentionText(astra.label)}`);
+            expect(withTypedMentions('look\n~~~\n @GPT-6.3-Astra\nmore', [astra])).to.equal('look\n~~~\n @GPT-6.3-Astra\nmore');
+        });
+
         it('comes back as the same agent when another one has its name in this browser', () => {
             QaapComposerInlineTokens.resetPicks();
             rememberPick({ ...astra, agentId: 'opencode' });

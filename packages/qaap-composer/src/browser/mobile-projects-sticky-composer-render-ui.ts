@@ -622,6 +622,7 @@ export class MobileProjectsStickyComposerRenderUi {
             },
             afterInputChange: () => { /* sticky draft persisted in setDraft */ },
             getMentionOptions: () => this.host.stickyComposerContextUi.resolveComposerMentionOptions(this.host.stickyComposerBackendAgents, isChatSurface),
+            isMentionLoading: () => this.host.stickyComposerContextUi.isMentionLoading(),
             getMentionAgentIds: () => isChatSurface ? [] : this.host.stickyComposerBackendAgents.map(agent => agent.id),
             getVariableOptions: () => this.host.stickyComposerContextUi.resolveComposerPullRequestOptions(project),
             getPullRequestState: pullRequestNumber => this.host.stickyComposerContextUi.resolveComposerPullRequestState(project, pullRequestNumber),
