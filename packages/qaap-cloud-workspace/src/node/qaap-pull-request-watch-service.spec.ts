@@ -952,7 +952,7 @@ describe('QaapPullRequestWatchService autofix', () => {
         });
 
         it('pushes nothing of a turn that failed or was stopped', async () => {
-            for (const how of ['failed', 'cancelled']) {
+            for (const how of ['failed', 'cancelled', 'cancelled, with another turn since']) {
                 const c = await conflicting();
                 await poll(c);
                 finishTurn(c.h);
@@ -962,6 +962,11 @@ describe('QaapPullRequestWatchService autofix', () => {
                     ...conv, messages: conv.messages.map((message, index) => index === last
                         ? { ...message, traceEvents: [{ type: 'run_cancelled', message: '' }] as unknown as typeof message.traceEvents } : message),
                 });
+                if (how.endsWith('since')) {
+                    const stopped = c.h.conversations.get('conv-1')!;
+                    c.h.conversations.set('conv-1', { ...stopped, messages: [...stopped.messages,
+                        { id: 'other', role: 'user', content: 'also X', createdAt: c.h.clock }, { id: 'done', role: 'agent', content: 'ok', createdAt: c.h.clock }] });
+                }
                 await poll(c);
                 expect(c.calls, how).to.deep.equal(['prepare main']);
                 expect(watchOf(c.h).autofix?.state, how).to.equal('needs-you');

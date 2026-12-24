@@ -277,7 +277,8 @@ Por eso la respuesta de `/busy` lleva un campo aparte, `unattended`.
 3. **Qaap une lo que dejó** al merge de Git y sube un commit con dos padres, nunca forzado. Si alguien subió algo mientras
    tanto, no se sube nada.
 4. **La copia de trabajo recibe lo resuelto** (`bringIn`), sin perder sus otras ediciones: así la siguiente edición de esas
-   líneas no choca. El resto de lo que trajo la base no está ahí; si luego falla el CI, el mensaje dice cómo leerlo.
+   líneas no choca. El resto de lo que trajo la base no está ahí; desde entonces
+   cada turno lo dice (`pullRequestMergedBasePreamble`), para que el agente no reescriba lo que falta.
 
 Va al usuario sin turno: binarios, borrado en un lado, enlaces, más de 20 ficheros, nombres que no se pueden escribir tal cual,
 una cabeza que Qaap no subió, o una conversación que pide permiso para cada herramienta. Va al usuario tras el turno: marcas

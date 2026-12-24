@@ -38,9 +38,10 @@ echo run >> "$STATE/runs"
 runs="$(wc -l < "$STATE/runs" | tr -d ' ')"
 printf 'export const run = %s;\\n' "$runs" > "change-$runs.ts"
 # Scenario C: both sides change colours.txt; the wake about the conflict names a folder with the file to settle.
-if [[ "$line" == *"scenario-c-task"* && "$line" != *"conflicts with its base branch"* ]]; then printf 'top\\nblue\\nend\\n' > colours.txt; fi
-if [[ "$line" == *"scenario-c-again"* && "$line" != *"conflicts with its base branch"* ]]; then sed 's/blue/navy/' colours.txt > colours.tmp && mv colours.tmp colours.txt; fi
-if [[ "$line" == *"conflicts with its base branch"* ]]; then
+last="\${line##*USER: }"
+if [[ "$last" == *"scenario-c-task"* && "$last" != *"conflicts with its base branch"* ]]; then printf 'top\\nblue\\nend\\n' > colours.txt; fi
+if [[ "$last" == *"scenario-c-again"* && "$last" != *"conflicts with its base branch"* ]]; then sed 's/blue/navy/' colours.txt > colours.tmp && mv colours.tmp colours.txt; fi
+if [[ "$last" == *"conflicts with its base branch"* ]]; then
   for file in .qaap/merge/*/colours.txt; do cp "$file" "$STATE/conflict"; printf 'top\\nblue and red\\nend\\n' > "$file"; done
 fi
 emit() { printf '%s\\n' "$1"; }
@@ -424,7 +425,8 @@ async function main() {
             [readFileSync(join(state, 'conflict'), 'utf8').includes('<<<<<<<'), 'C: the agent got the file with its markers'],
             [inRemote('show', `${cHead}:colours.txt`) === 'top\nblue and red\nend\n', 'C: the branch has what the agent settled'],
             [files.includes('upstream.txt') && !files.includes('.qaap'), 'C: with the rest of main, and nothing of Qaap'],
-            [inRemote('rev-list', '--parents', '-1', cHead).trim() === `${cHead} ${c.firstHead} ${upstream}`, 'C: as a merge of both, never forced'],
+            [inRemote('rev-list', '--parents', '-1', cHead).trim().split(' ')[2] === upstream
+                && inRemote('merge-base', c.firstHead, cHead).trim() === c.firstHead, 'C: as a merge of both, never forced'],
             [wakes(cSettled).length === 1 && wakes(cSettled)[0].content.includes('attempt 1/'), `C: in one attempt (${wakes(cSettled).length})`],
             [cAgain === 'top\nnavy and red\nend\n', `C: a later edit of that line follows the merge (${JSON.stringify(cAgain)})`],
             [switched.status === 200, `C: "Merge when ready" accepted (${switched.status})`],

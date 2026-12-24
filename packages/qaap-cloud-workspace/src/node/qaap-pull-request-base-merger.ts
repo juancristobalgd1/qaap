@@ -114,10 +114,8 @@ export class QaapPullRequestBaseMerger extends QaapGitTreeMerger {
         const settled: string[] = [];
         const unresolved: string[] = [];
         for (const { path, mode, ours: own, theirs: other } of current.conflicts) {
-            // `--path` applies the same filters (line endings, LFS) that wrote the file.
-            const hashed = !await this.isPlainFile(top, `${directory}/${path}`) ? undefined : await this.run(top, ['hash-object', '-w', `--path=${path}`, '--', `${directory}/${path}`]);
-            const blob = hashed?.stdout.trim() ?? '';
-            const text = hashed?.status === 0 && OBJECT_ID.test(blob) ? await this.readText(top, blob) : undefined;
+            const blob = await this.plainBlob(top, `${directory}/${path}`);
+            const text = blob && await this.readText(top, blob);
             if (text === undefined || CONFLICT_MARKER.test(text) || await this.hasLeftover(top, text, own, other)) {
                 unresolved.push(path);
             } else {
@@ -150,9 +148,8 @@ export class QaapPullRequestBaseMerger extends QaapGitTreeMerger {
         const entries: string[] = [];
         for (const file of files) {
             const [base, settled] = [await this.entryOf(top, from, file), await this.entryOf(top, merged, file)];
-            const hashed = await this.isPlainFile(top, file) ? await this.run(top, ['hash-object', '-w', `--path=${file}`, '--', file]) : undefined;
-            const own = hashed?.status === 0 ? hashed.stdout.trim() : '';
-            if (!base || !settled || !OBJECT_ID.test(own)) {
+            const own = await this.plainBlob(top, file);
+            if (!base || !settled || !own) {
                 left.push(file);
                 continue;
             }
@@ -204,14 +201,14 @@ export class QaapPullRequestBaseMerger extends QaapGitTreeMerger {
     }
 
     /**
-     * Whether `file` is a file and not a link, nor under one: `hash-object` follows links, and what one points to is not of
-     * this repository. Asked of git, which reads it as the tenant.
+     * The blob of `file`, when it is a file and not a link, nor under one: what one points to is not of this repository. Taken
+     * through an index, by the tenant's git: it refuses links in a path, and applies the filters that wrote the file there.
      */
-    protected isPlainFile(top: string, file: string): Promise<boolean> {
+    protected plainBlob(top: string, file: string): Promise<string | undefined> {
         return this.withIndex(top, async env => {
             const added = await this.run(top, ['update-index', '--add', '-z', '--stdin'], env, undefined, `${file}\0`);
             const listed = await this.run(top, ['ls-files', '-s', '-z'], env);
-            return added.status === 0 && listed.status === 0 && /^100(644|755) /.test(listed.stdout);
+            return added.status === 0 && listed.status === 0 ? /^100(?:644|755) ([0-9a-f]+) /.exec(listed.stdout)?.[1] : undefined;
         });
     }
 

@@ -1539,7 +1539,11 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                     }
                     const head = await this.pushBaseMerge(context, resolution.tree, baseBranch, prepared.baseSha);
                     // It is on the branch whatever happens here: a workspace that keeps its text only makes a later edit harder to join.
-                    return { kind: 'pushed', kept: await this.baseMerger.bringIn(conv.cwd, pr.headSha, head, resolution.settled).catch(() => resolution.settled) };
+                    // Nor under a turn that began while it was pushed.
+                    const now = this.store.get(conversationId);
+                    const kept = now && this.isQuiescent(now)
+                        ? await this.baseMerger.bringIn(conv.cwd, pr.headSha, head, resolution.settled).catch(() => resolution.settled) : resolution.settled;
+                    return { kind: 'pushed', kept };
                 };
                 const result = await outcome();
                 await this.baseMerger.clear(conv.cwd, directory).catch(() => undefined);

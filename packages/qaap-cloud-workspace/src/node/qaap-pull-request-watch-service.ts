@@ -41,7 +41,6 @@ import {
     type QaapGithubJobLogTail,
     type QaapGithubPullRequestRecord,
 } from '@theia/qaap-shared-core/lib/node/qaap-github-api';
-import { isLastTurnCancelled } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { QAAP_SKIP_AUTH_USER_LOGIN } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
 import { QaapBackgroundWorkGate } from '@theia/qaap-shared-core/lib/node/qaap-background-work-gate';
 import { isQaapConversationWritableHere } from './qaap-handoff-conversation-guard';
@@ -1040,8 +1039,9 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
             }
         };
         if (first.conv.taskPullRequest?.headSha !== pull.headSha) {
-            // Qaap's own push can land between the read of GitHub and now: only a head seen on an earlier poll is of someone else.
-            if (first.autofix.headSeenAt !== now) {
+            // Qaap's own push can land around the read of GitHub: only a head seen on an earlier poll, with nothing pushed since
+            // this one began, is of someone else.
+            if (first.autofix.headSeenAt !== now && (first.conv.taskPullRequest?.updatedAt ?? 0) < now) {
                 handBack(nls.localize('qaap/prConflict/foreign', 'someone else pushed to its branch, and this workspace does not have that.'));
             }
             return;
@@ -1126,7 +1126,7 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
         let failure: string | undefined;
         let retry = false;
         // What a turn left half done is never pushed, even without a marker.
-        const cut = conv.status === 'failed' || isLastTurnCancelled(conv);
+        const cut = this.wasTurnCut(conv, lastAttemptMessageId);
         try {
             outcome = cut ? undefined : await this.taskPullRequests.finishBaseMerge(conv.id, baseMerge.branch, baseMerge);
         } catch (error) {
@@ -1166,6 +1166,17 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
         this.store.recordPullRequestWatch(conv.id, { ...live, autofix: { ...next, ...(next.stoppedAt ? { notifiedStopAt: next.stoppedAt } : {}) } },
             { traceNote: note, traceNotice: true, persistNow: true });
         return true;
+    }
+
+    /** Whether the turn of a wake failed or was stopped, also when the user has had other turns since. */
+    protected wasTurnCut(conv: QaapAgentConversation, wakeMessageId: string): boolean {
+        const from = conv.messages.findIndex(message => message.id === wakeMessageId) + 1;
+        const next = conv.messages.findIndex((message, index) => index >= from && message.role === 'user');
+        if (next < 0 && conv.status === 'failed') {
+            return true;
+        }
+        const replies = conv.messages.slice(from, next < 0 ? undefined : next).filter(message => message.role === 'agent');
+        return replies.length === 0 || replies.some(message => !!message.error || !!message.traceEvents?.some(event => event.type === 'run_cancelled'));
     }
 
     /**
@@ -1401,7 +1412,6 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
             mode: 'autofix',
             ...(attempt ? { attempt, maxAttempts: autofix.maxAttempts } : {}),
             events: delivered,
-            ...(pr?.baseMerge && pr.headSha ? { mergedBase: { branch: pr.baseBranch ?? 'the base branch', headSha: pr.headSha } } : {}),
             ...(excerpts ? { excerpts } : {}),
         });
         const posted = this.postWake(latest, message, { mode: 'autofix', ...(attempt ? { attempt } : {}) });
