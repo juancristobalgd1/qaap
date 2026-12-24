@@ -174,10 +174,10 @@ describe('QaapChatWorkList', () => {
         add('landed', 'completed', { openedFromId: 'chat', updatedAt: -1, linkedPullRequest: { owner: 'a', repo: 'b', number: 7, state: 'merged' } });
         list.render(chat);
         head()!.click();
-        expect(rows()).to.deep.equal(['thread|web · Finished|+12|−0', 'landed|web · Finished|#7 merged']);
+        expect(rows()).to.deep.equal(['thread|web · Finished|+12', 'landed|web · Finished|#7 merged']);
         summaries[0] = { ...summaries[0], taskPullRequest: { owner: 'a', repo: 'b', number: 9 } as never };
         list.render(chat);
-        expect(rows()[0]).to.equal('thread|web · Finished|+12|−0|#9');
+        expect(rows()[0]).to.equal('thread|web · Finished|+12|#9');
     });
 
     it('says when the work ended with its checks red', () => {

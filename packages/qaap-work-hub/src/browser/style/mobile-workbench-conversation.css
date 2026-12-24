@@ -948,8 +948,8 @@ body:not(.theia-mobile-mod-has-work-hub-visible.theia-mobile-mod-has-work-hub-vi
   z-index: 2147483003;
   display: flex;
   box-sizing: border-box;
-  max-width: min(520px, calc(100vw - 16px));
-  padding: 8px;
+  width: min(400px, calc(100vw - 24px));
+  padding: 4px;
   border: 1px solid color-mix(in srgb, var(--theia-foreground) 12%, transparent);
   border-radius: 14px;
   background: color-mix(in srgb, var(--theia-editor-background) 94%, var(--theia-foreground) 6%);
@@ -958,9 +958,9 @@ body:not(.theia-mobile-mod-has-work-hub-visible.theia-mobile-mod-has-work-hub-vi
 
 .qaap-chat-work-rows {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
+  gap: 1px;
   box-sizing: border-box;
   min-width: 0;
   max-height: 40vh;
@@ -969,8 +969,48 @@ body:not(.theia-mobile-mod-has-work-hub-visible.theia-mobile-mod-has-work-hub-vi
   overscroll-behavior: contain;
 }
 
+/* Plain rows here: the list has a frame of its own. What the work changed lines up on the right. */
+.qaap-chat-work-rows > .qaap-transcript-thread-report-row {
+  display: flex;
+  flex: 0 0 auto;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 10px;
+  text-align: left;
+}
+
+.qaap-chat-work-rows > .qaap-transcript-thread-report-row:active {
+  background: color-mix(in srgb, var(--theia-foreground) 10%, transparent);
+}
+
+.qaap-chat-work-rows .qaap-transcript-thread-report-title {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.qaap-chat-work-rows .qaap-transcript-thread-report-detail {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qaap-chat-work-rows .qaap-transcript-thread-report-result {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 767px) {
+  .qaap-chat-work-rows > .qaap-transcript-thread-report-row {
+    min-height: 44px;
+  }
+}
+
 .qaap-chat-work-more {
-  padding: 2px 12px;
+  padding: 6px 10px;
   color: var(--theia-descriptionForeground);
   font-size: 12px;
 }

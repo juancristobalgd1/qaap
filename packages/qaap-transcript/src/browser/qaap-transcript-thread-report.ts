@@ -45,8 +45,11 @@ export function createTranscriptWorkRow(work: QaapTranscriptWorkRow): HTMLElemen
     detail.className = 'qaap-transcript-thread-report-detail';
     detail.textContent = `${work.from} · ${work.stateText ?? qaapThreadStateLabel(work.state)}`;
     row.append(icon, title, detail);
-    if (work.added || work.removed) {
-        row.append(createResult('theia-qaap-diff-stats-added', `+${work.added ?? 0}`), createResult('theia-qaap-diff-stats-removed', `−${work.removed ?? 0}`));
+    if (work.added) {
+        row.append(createResult('theia-qaap-diff-stats-added', `+${work.added}`));
+    }
+    if (work.removed) {
+        row.append(createResult('theia-qaap-diff-stats-removed', `−${work.removed}`));
     }
     if (work.pullRequest) {
         row.append(createResult('qaap-transcript-thread-report-pr', work.pullRequest));
