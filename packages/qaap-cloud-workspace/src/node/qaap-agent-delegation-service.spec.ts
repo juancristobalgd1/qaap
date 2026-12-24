@@ -12,6 +12,7 @@ import {
     type QaapDelegateRequest,
     type QaapTaskWaitResponse,
 } from '../common/qaap-agent-delegation-protocol';
+import type { QaapPendingUserMessage } from '../common/qaap-agent-conversation';
 import type { QaapTurnUsage } from '../common/qaap-turn-usage';
 import { QaapAgentDelegationError, QaapAgentDelegationService, type QaapDelegationCallerContext } from './qaap-agent-delegation-service';
 import { FakeStore, KNOWN_AGENTS, makeService, parentConversation, useDelegationFlag } from './test/qaap-agent-delegation-fake-store';
@@ -191,6 +192,39 @@ describe('QaapAgentDelegationService', function (): void {
         expect(response.timedOut).to.equal(true);
         expect(response.finished).to.deep.equal([]);
         expect(response.pending.map(child => child.state)).to.deep.equal(['running']);
+    });
+
+    it('returns at once with what the user writes while the parent waits', async () => {
+        const only = (await service.delegate(CTX, delegateRequest('long'))).child.childId;
+        const write = (content: string, extra: Partial<QaapPendingUserMessage> = {}): void => {
+            const parent = store.conversations.get('parent')!;
+            const message: QaapPendingUserMessage = { id: `q-${content}`, content, createdAt: 1, ...extra };
+            store.conversations.set('parent', { ...parent, pendingUserMessages: [...parent.pendingUserMessages ?? [], message] });
+            store.changes.fire({ type: 'pending-queued', conversationId: 'parent', cwd: parent.cwd, message });
+        };
+        const started = Date.now();
+        const waiting = service.wait(CTX, { childIds: [only], timeoutSec: 30 });
+        write('[qaaq] report of a thread');
+        write('do the other thing');
+        const response = await waiting;
+        expect(Date.now() - started).to.be.lessThan(1000);
+        expect(response.userMessages).to.deep.equal([{ id: 'q-do the other thing', content: 'do the other thing' }]);
+        expect(response.pending.map(child => child.state)).to.deep.equal(['running']);
+        expect(response.note).to.contain('newest instruction');
+        expect(store.conversations.get('parent')!.pendingUserMessages!.map(message => message.id), 'it is read, and not sent again').to.deep.equal(['q-[qaaq] report of a thread']);
+
+        write('with that model', { turnAgentModel: { provider: 'openai', vendor: 'codex', modelId: 'another' } });
+        expect((await service.wait(CTX, { childIds: [only], timeoutSec: 30 })).userMessages, 'the turn runs on another model').to.equal(undefined);
+        write('and then this');
+        expect((await service.wait(CTX, { childIds: [only], timeoutSec: 30 })).userMessages, 'never before an earlier one').to.equal(undefined);
+        store.activeTasks.set('parent', ['t1', 't2']);
+        expect((await service.wait(CTX, { childIds: [only], timeoutSec: 1 })).timedOut, 'two runs: it is not clear whose it is').to.equal(true);
+        store.activeTasks.delete('parent');
+        write('look at this picture', { attachments: [{ id: 'a' } as never] });
+        const withFile = await service.wait(CTX, { childIds: [only], timeoutSec: 30 });
+        expect(withFile.userMessages).to.equal(undefined);
+        expect(withFile.note).to.contain('End this one now');
+        expect(store.conversations.get('parent')!.pendingUserMessages).to.have.length(4);
     });
 
     it('tells the parent when a running child has gone silent', async () => {

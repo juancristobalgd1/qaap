@@ -9,6 +9,7 @@
 import { isQaapAgentDelegationEnabled } from '../common/qaap-agent-delegation-protocol';
 import { randomUUID } from 'crypto';
 import {
+    withJoinedQaapInstructions,
     toConversationSummary,
     type QaapAgentConversation,
     type QaapAgentConversationEvent,
@@ -99,17 +100,19 @@ export function buildTaskCreateRequest(
     turnUserMessageId: string | undefined,
     deps: BuildTaskCreateRequestDeps,
 ): QaapCreateAgentTaskRequest {
-    const turnUserMessage = turnUserMessageId
+    const startedBy = turnUserMessageId
         ? conv.messages.find(message => message.id === turnUserMessageId && message.role === 'user')
         : undefined;
+    const joined = startedBy && conv.messages.some(message => message.joinedTurnOfMessageId === startedBy.id);
+    const turnUserMessage = joined ? { ...startedBy, content: withJoinedQaapInstructions(conv.messages, startedBy) } : startedBy;
     // A fallback may be spawned after peer runs appended messages. Build a request-shaped
     // transcript with this run's user turn at the tail; never let an interleaved peer message
     // become the command/latest prompt simply because it is last in the shared array.
-    const requestConv = turnUserMessage && conv.messages[conv.messages.length - 1]?.id !== turnUserMessage.id
+    const requestConv = turnUserMessage && (joined || conv.messages[conv.messages.length - 1]?.id !== turnUserMessage.id)
         ? {
             ...conv,
             messages: [
-                ...conv.messages.filter(message => message.id !== turnUserMessage.id),
+                ...conv.messages.filter(message => message.id !== turnUserMessage.id && message.joinedTurnOfMessageId !== turnUserMessage.id),
                 turnUserMessage,
             ],
         }

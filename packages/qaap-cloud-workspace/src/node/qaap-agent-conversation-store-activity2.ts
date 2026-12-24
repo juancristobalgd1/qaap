@@ -629,8 +629,12 @@ export function recordTurnVerdict(
         ...(task.usage ? { usage: task.usage } : {}),
         settledAt: now,
     };
+    // A message that joined the turn ended with it: whoever asks how the last request went finds the answer there too. Its cost counts once.
+    const { usage: _usage, ...joinedVerdict } = turnVerdict;
     return {
         ...conv,
-        messages: conv.messages.map(message => message.id === userMessageId && message.role === 'user' ? { ...message, turnVerdict } : message),
+        messages: conv.messages.map(message => message.role !== 'user' ? message
+            : message.id === userMessageId ? { ...message, turnVerdict }
+                : message.joinedTurnOfMessageId === userMessageId ? { ...message, turnVerdict: joinedVerdict } : message),
     };
 }

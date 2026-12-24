@@ -10,6 +10,7 @@ import type {
     QaapAgentConversation,
     QaapAgentMessage,
 } from '../common/qaap-agent-conversation';
+import { resolveQaapTurnRootId } from '../common/qaap-agent-conversation';
 import { mergeSegmentTraceEvents } from '@theia/qaap-shared-core/lib/common/qaap-transcript-trace-model';
 import { filterAgentProcessLogChunk } from '../common/qaap-agent-log-filter';
 import { deriveConversationTitle } from '../common/qaap-conversation-title';
@@ -33,8 +34,7 @@ export function resolveStructuredParsedTraceEvents(
 }
 
 export function resolveLoopBudgetKey(conv: QaapAgentConversation, userMessageId: string): string {
-    const userMessage = conv.messages.find(message => message.id === userMessageId && message.role === 'user');
-    return userMessage?.autoContinueRootMessageId ?? userMessageId;
+    return resolveQaapTurnRootId(conv.messages, userMessageId);
 }
 
 /** Persisted count so a backend restart cannot reset the per-chain auto-continue ceiling. */

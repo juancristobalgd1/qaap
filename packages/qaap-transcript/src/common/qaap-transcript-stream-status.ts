@@ -18,6 +18,7 @@ export const STREAM_STATUS_CHARS_PER_TOKEN = 4;
 interface StreamStatusMessage {
     readonly role: string;
     readonly createdAt?: number;
+    readonly joinedTurnOfMessageId?: string;
     readonly content?: string;
     readonly segments?: ReadonlyArray<{
         readonly type: string;
@@ -31,7 +32,8 @@ interface StreamStatusMessage {
 export function resolveTranscriptTurnStartMs(messages: readonly StreamStatusMessage[]): number | undefined {
     for (let index = messages.length - 1; index >= 0; index--) {
         const message = messages[index];
-        if (message.role === 'user') {
+        // One that joined a running turn did not start it.
+        if (message.role === 'user' && !message.joinedTurnOfMessageId) {
             return message.createdAt;
         }
     }

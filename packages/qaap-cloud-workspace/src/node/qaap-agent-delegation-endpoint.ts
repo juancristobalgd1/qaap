@@ -25,6 +25,7 @@ import {
     type QaapAgentDelegationErrorResponse,
     type QaapAgentDelegationOperation,
     type QaapDelegationParseResult,
+    type QaapTaskWaitResponse,
 } from '../common/qaap-agent-delegation-protocol';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { QaapAgentDelegationError, QaapAgentDelegationService, type QaapDelegationCallerContext } from './qaap-agent-delegation-service';
@@ -109,6 +110,10 @@ export class QaapAgentDelegationEndpoint implements BackendApplicationContributi
                     // undelivered, so a caller that went away gets them again (next wait or a follow-up).
                     res.on('finish', () => this.delegation.markReportsDelivered(ctx, delivered));
                 }
+                const read = readUserMessageIds(result);
+                if (read.length) {
+                    res.on('finish', () => this.delegation.markUserMessagesRead(ctx, read));
+                }
                 res.json(result);
             }
         } catch (error) {
@@ -172,6 +177,10 @@ export class QaapAgentDelegationEndpoint implements BackendApplicationContributi
 }
 
 /** Child ids of the reports a wait response carries (`finished`), if any. */
+function readUserMessageIds(result: unknown): string[] {
+    return ((result as Partial<QaapTaskWaitResponse> | undefined)?.userMessages ?? []).map(message => message.id);
+}
+
 function deliveredReportIds(result: unknown): string[] {
     const finished = (result as { finished?: unknown } | undefined)?.finished;
     return Array.isArray(finished)

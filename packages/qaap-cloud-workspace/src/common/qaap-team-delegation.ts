@@ -30,6 +30,7 @@ export function buildNamedTeamPromptBlock(team: readonly QaapTeammate[], availab
         'Start parts that do not depend on each other at the same time, and do your own meanwhile. When one needs the result of another, wait for it and pass it on. '
         + 'The same agent can have several parts. Never do a teammate\'s part yourself, nor give the same part to two, unless the user asks for that.',
         'Then collect the results with qaaq_task_wait, bring in the changes with qaaq_child_apply, check that they fit together, and tell the user what each one did, by the name above. '
+        + 'Qaap itself moves a subagent to another model when its own fails: its status then shows that model, and nothing is wrong. '
         + 'If one cannot start, say which and why: do not replace it with another, nor with an agent of your own.',
     ].join('\n');
 }

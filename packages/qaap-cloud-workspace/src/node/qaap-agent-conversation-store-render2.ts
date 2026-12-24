@@ -20,11 +20,11 @@ import { isQaapWorkspaceContainerPath, QAAP_CONTAINER_CWD_ERROR } from '@theia/q
 
 import { isGoalLoopActive } from '../common/qaap-agent-goal-loop';
 import { QAAP_AGENT_ATTACHMENT_MAX_MESSAGE_BYTES, QAAP_AGENT_ATTACHMENT_MAX_PER_MESSAGE, type QaapAgentAttachmentRef } from '@theia/qaap-shared-core/lib/common/qaap-agent-attachment-contract';
-import { QAAP_DEFAULT_DELIVERY_MODE, QaapAgentConversation, QaapAgentConversationStatus, QaapAgentConversationSummary, QaapAgentMessage, QaapCreateAgentConversationRequest, QaapLinkConversationsByBranchRequest, QaapMessageDeliveryMode, QaapPendingUserMessage, toConversationSummary } from '../common/qaap-agent-conversation';
+import { QAAP_DEFAULT_DELIVERY_MODE, QaapAgentConversation, QaapAgentConversationStatus, QaapAgentConversationSummary, QaapAgentMessage, QaapCreateAgentConversationRequest, QaapLinkConversationsByBranchRequest, QaapMessageDeliveryMode, QaapPendingUserMessage, toConversationSummary, withJoinedQaapInstructions } from '../common/qaap-agent-conversation';
 
 import { agentSupportsModelPicker, QAIQ_AGENT_ID, SHELL_AGENT_ID } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
 import { hasActiveBackgroundJob } from '@theia/qaap-shared-core/lib/common/qaap-agent-background-job';
-import { isLastTurnCancelled } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import { isLastTurnCancelled, withNewConversationMessage } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 
 import { DEFAULT_QAAP_CONTEXT_WINDOW } from '@theia/qaap-shared-core/lib/common/qaap-agent-context-usage';
 
@@ -679,6 +679,16 @@ export function cancelQueuedMessageExtracted(ctx: QaapAgentConversationStoreCont
  * {@link QAAP_COALESCE_WINDOW_MS} would miss that round.
  */
 export function maybeDrainAtToolRoundBoundaryExtracted(ctx: QaapAgentConversationStoreContext, conversationId: string): void {
+    movePendingIntoLiveTurn(ctx, conversationId, (taskId, content) => ctx.taskRunner.injectStdioUserMessage(taskId, content));
+}
+
+/** The agent already read these queued messages (they came back with its wait): they belong to the turn that runs. */
+export function acceptPendingInLiveTurnExtracted(ctx: QaapAgentConversationStoreContext, conversationId: string, messageIds: readonly string[]): void {
+    movePendingIntoLiveTurn(ctx, conversationId, () => true, messageIds);
+}
+
+function movePendingIntoLiveTurn(ctx: QaapAgentConversationStoreContext, conversationId: string, deliver: (taskId: string, content: string) => boolean,
+    onlyIds?: readonly string[]): void {
     const conv = ctx.conversations.get(conversationId) as QaapAgentConversation | undefined;
     if (!conv?.pendingUserMessages?.length || conv.pendingUserMessagesPaused) {
         return;
@@ -691,14 +701,19 @@ export function maybeDrainAtToolRoundBoundaryExtracted(ctx: QaapAgentConversatio
         return;
     }
     const taskId = activeTaskIds[0];
-    const batch = conv.pendingUserMessages.slice(0, QAAP_MAX_BATCH_SIZE);
-    const remaining = conv.pendingUserMessages.slice(QAAP_MAX_BATCH_SIZE);
+    const batch = onlyIds
+        ? conv.pendingUserMessages.filter(message => onlyIds.includes(message.id))
+        : conv.pendingUserMessages.slice(0, QAAP_MAX_BATCH_SIZE);
+    if (batch.length === 0) {
+        return;
+    }
+    const remaining = conv.pendingUserMessages.filter(message => !batch.includes(message));
     const mergedContent = batch.length === 1
         ? batch[0].content
         : batch.map((message: QaapPendingUserMessage) => message.content).join('\n\n---\n\n');
     // Plugins and attachments need a freshly spawned turn (plugin flags, attachment path lines / --image).
     if (batch.some(message => message.pluginIds?.length || message.attachments?.length)
-        || !ctx.taskRunner.injectStdioUserMessage(taskId, mergedContent)) {
+        || !deliver(taskId, mergedContent)) {
         return;
     }
     const existingTimer = ctx.drainTimers?.get(conversationId);
@@ -711,12 +726,14 @@ export function maybeDrainAtToolRoundBoundaryExtracted(ctx: QaapAgentConversatio
     const drainedClientMessageIds = batch
         .map((message: QaapPendingUserMessage) => message.clientMessageId)
         .filter((clientId): clientId is string => typeof clientId === 'string' && clientId.length > 0);
+    const startedBy = conv.messages.find(message => message.role === 'user' && message.taskId === taskId);
     const userMessage: QaapAgentMessage = {
         id: batch.length === 1 ? first.id : randomUUID(),
         role: 'user',
         content: mergedContent,
         createdAt: Date.now(),
         taskId,
+        ...(startedBy ? { joinedTurnOfMessageId: startedBy.id } : {}),
         ...(first.clientMessageId ? { clientMessageId: first.clientMessageId } : {}),
         ...(first.turnAgentId ? { turnAgentId: first.turnAgentId } : {}),
         ...(first.turnAgentModel ? { turnAgentModel: first.turnAgentModel } : {}),
@@ -725,7 +742,7 @@ export function maybeDrainAtToolRoundBoundaryExtracted(ctx: QaapAgentConversatio
     };
     const next: QaapAgentConversation = {
         ...conv,
-        messages: [...conv.messages, userMessage],
+        messages: withNewConversationMessage(conv.messages, userMessage),
         pendingUserMessages: remaining.length > 0 ? remaining : undefined,
         updatedAt: Date.now(),
     };
@@ -1203,6 +1220,9 @@ export async function retryExtracted(ctx: QaapAgentConversationStoreContext, id:
     if (failedIndex < 0) {
         throw new Error('No failed message to retry.');
     }
+    // A message that joined the turn is retried with it: the turn starts at the one it joined.
+    const startIndex = conv.messages.findIndex(message => message.id === conv.messages[failedIndex].joinedTurnOfMessageId);
+    failedIndex = startIndex < 0 ? failedIndex : startIndex;
     const requestedAgentId = options?.agentId?.trim() || undefined;
     if (requestedAgentId && !ctx.isKnownAgentId(requestedAgentId)) {
         throw new Error(`Unknown agent: ${requestedAgentId}`);
@@ -1229,7 +1249,7 @@ export async function retryExtracted(ctx: QaapAgentConversationStoreContext, id:
     // fallback harness/model override (e.g. 1-click "Continue with <other harness>" on quota limit).
     return ctx.postUserMessage(
         id,
-        failedMessage.content,
+        withJoinedQaapInstructions(conv.messages, failedMessage),
         targetAgentId,
         targetAgentModel,
         undefined,

@@ -103,6 +103,20 @@ describe('shouldSkipStreamingTranscriptRefetch', () => {
 });
 
 describe('applyConversationMessageDelta', () => {
+    it('puts a message that joined a running turn before the reply of that turn', () => {
+        const conv = {
+            ...baseConv(),
+            messages: [
+                { id: 'u1', role: 'user', content: 'go', createdAt: 1 },
+                { id: 'a1', role: 'agent', content: 'working', createdAt: 2, runUserMessageId: 'u1' },
+            ],
+        } as ReturnType<typeof baseConv>;
+        const joined = applyConversationMessageDelta(conv, { id: 'u2', role: 'user', content: 'not that', createdAt: 3, joinedTurnOfMessageId: 'u1' });
+        expect(joined.messages.map(message => message.id)).to.deep.equal(['u1', 'u2', 'a1']);
+        const plain = applyConversationMessageDelta(conv, { id: 'u2', role: 'user', content: 'next', createdAt: 3 });
+        expect(plain.messages.map(message => message.id)).to.deep.equal(['u1', 'a1', 'u2']);
+    });
+
     it('appends a new agent message', () => {
         const next = applyConversationMessageDelta(baseConv(), {
             id: 'agent-1',

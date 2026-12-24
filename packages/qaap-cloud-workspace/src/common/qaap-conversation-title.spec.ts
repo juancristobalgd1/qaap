@@ -13,6 +13,7 @@ describe('deriveConversationTitle', () => {
     it('names a team chat after the work, not after who leads it', () => {
         expect(deriveConversationTitle('@codex dirige: quiero saber qué mejorar en Qaaq')).to.equal('Quiero saber qué mejorar en Qaaq');
         expect(deriveConversationTitle('@GPT-6.3-Astra leads. Fix the login')).to.equal('Fix the login');
+        expect(deriveConversationTitle('Busca textos en inglés que ve el usuario y que no pasan por nls en todo el repo')).to.equal('Busca textos en inglés que ve el usuario');
         expect(deriveConversationTitle('@codex dirige')).to.equal('@codex dirige');
         expect(deriveConversationTitle('@src/app.ts explain this file')).to.equal('@src/app.ts explain this file');
     });
