@@ -278,6 +278,41 @@ export function syncTranscriptDelegationTurnCard(body: HTMLElement, card: HTMLEl
     }
 }
 
+/**
+ * How a subagent is doing, from its live summary. One that is idle after an answer has finished; one that is idle without any has
+ * not started yet.
+ */
+export function liveDelegationStatus(
+    summary: Pick<QaapAgentConversationSummaryDTO, 'status' | 'lastMessageRole'> | undefined,
+): TranscriptDelegationLiveStatus | undefined {
+    return summary?.status === 'idle' && summary.lastMessageRole === 'agent' ? 'settled' : summary?.status;
+}
+
+/** Subagents end after the turn that started them was drawn: brings the chips on screen up to date, in place. */
+export function refreshTranscriptDelegationChips(
+    root: ParentNode, summaryOf: (childId: string) => Pick<QaapAgentConversationSummaryDTO, 'status' | 'lastMessageRole'> | undefined,
+): void {
+    for (const shown of ['running', 'queued'] as const) {
+        for (const chip of Array.from(root.querySelectorAll<HTMLElement>(`.${TRANSCRIPT_DELEGATION_CHIP_CLASS}-${shown}[data-child-id]`))) {
+            const state = resolveTranscriptDelegationChipState({ state: shown } as TranscriptDelegationChild, liveDelegationStatus(summaryOf(chip.dataset.childId!)));
+            const label = chip.querySelector<HTMLElement>(`.${TRANSCRIPT_DELEGATION_CHIP_CLASS}-state`);
+            if (state === shown || !label) {
+                continue;
+            }
+            const before = localizeTranscriptDelegationState(shown);
+            const after = localizeTranscriptDelegationState(state);
+            chip.classList.replace(`${TRANSCRIPT_DELEGATION_CHIP_CLASS}-${shown}`, `${TRANSCRIPT_DELEGATION_CHIP_CLASS}-${state}`);
+            label.classList.replace(`${TRANSCRIPT_DELEGATION_CHIP_CLASS}-state-${shown}`, `${TRANSCRIPT_DELEGATION_CHIP_CLASS}-state-${state}`);
+            label.textContent = after;
+            chip.toggleAttribute('aria-busy', false);
+            if (state === 'running') {
+                chip.setAttribute('aria-busy', 'true');
+            }
+            chip.setAttribute('aria-label', (chip.getAttribute('aria-label') ?? '').replace(`, ${before}`, `, ${after}`));
+        }
+    }
+}
+
 /** The card options of a turn: calls of the given conversation (or the open one), live state and the opener. */
 export function createTranscriptDelegationTurnCardOptions(
     host: TranscriptDelegationOpenHost & { readonly transcriptLastConv: QaapAgentConversationDTO | undefined },
@@ -286,7 +321,7 @@ export function createTranscriptDelegationTurnCardOptions(
     const threadStore = host.conversations?.threadStore;
     return {
         calls: listTranscriptDelegationCalls((conv ?? host.transcriptLastConv)?.messages),
-        liveStatus: childId => threadStore?.getSummary(childId)?.status,
+        liveStatus: childId => liveDelegationStatus(threadStore?.getSummary(childId)),
         openChild: childId => { void openTranscriptDelegationChild(host, childId).catch(() => undefined); },
     };
 }

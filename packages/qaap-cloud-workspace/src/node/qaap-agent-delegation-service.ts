@@ -1345,7 +1345,7 @@ export class QaapAgentDelegationService {
             '',
             ...reports,
             '',
-            'Continue the original task: bring finished changes in with qaaq_child_apply, verify them, or delegate again if needed.',
+            'Continue the original task: bring finished changes in with qaaq_child_apply, verify them, or delegate again if needed. To the user, name them by title, never by id.',
         ].join('\n');
     }
 

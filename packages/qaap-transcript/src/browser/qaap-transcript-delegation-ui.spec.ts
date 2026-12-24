@@ -10,6 +10,9 @@ import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mob
 import type { QaapTranscriptTraceEventDTO } from '@theia/qaap-shared-core/lib/common/qaap-transcript-trace-model';
 import type { TranscriptDelegationToolCall } from '../common/qaap-transcript-delegation-core';
 import {
+    createTranscriptDelegationChip,
+    refreshTranscriptDelegationChips,
+    liveDelegationStatus,
     createTranscriptDelegationToolCard,
     createTranscriptDelegationTurnCard,
     listTranscriptDelegationCalls,
@@ -337,6 +340,28 @@ describe('qaap-transcript-delegation-ui', () => {
                 conversations: { threadStore: { getSummary: () => summary } },
             }, 'c1');
             expect(called).to.equal(false);
+        });
+    });
+
+    describe('a subagent that ends after its turn was drawn', () => {
+
+        it('is told from one that has not started: it answered', () => {
+            expect(liveDelegationStatus({ status: 'idle', lastMessageRole: 'agent' })).to.equal('settled');
+            expect(liveDelegationStatus({ status: 'idle', lastMessageRole: 'user' })).to.equal('idle');
+            expect(liveDelegationStatus({ status: 'streaming', lastMessageRole: 'agent' })).to.equal('streaming');
+            expect(liveDelegationStatus(undefined)).to.equal(undefined);
+        });
+
+        it('has its chip brought up to date in place', () => {
+            const root = document.createElement('div');
+            const child = { childId: 'c1', title: 'Count files', state: 'running' } as never;
+            const chip = createTranscriptDelegationChip(document, child, 'running', () => undefined);
+            root.append(chip, createTranscriptDelegationChip(document, { childId: 'c2', title: 'Other', state: 'running' } as never, 'running'));
+            refreshTranscriptDelegationChips(root, id => ({ status: id === 'c1' ? 'idle' : 'streaming', lastMessageRole: 'agent' }));
+            expect(root.firstElementChild).to.equal(chip);
+            const done = createTranscriptDelegationChip(document, child, 'completed', () => undefined);
+            expect(chip.outerHTML).to.equal(done.outerHTML);
+            expect(root.lastElementChild?.getAttribute('aria-busy')).to.equal('true');
         });
     });
 });
