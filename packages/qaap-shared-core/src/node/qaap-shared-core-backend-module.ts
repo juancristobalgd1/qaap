@@ -29,6 +29,7 @@ import { QaapHostedWorktreeRegistry } from './qaap-hosted-worktree-registry';
 import { QaapHostedProjectResolver } from './qaap-hosted-project-resolver';
 import { QaapGithubOwnerTokenCache } from './qaap-github-owner-token-cache';
 import { QaapGithubMcpCredentialResolver } from './qaap-github-mcp-credential-resolver';
+import { QaapDesktopGithubSignOutStore } from './qaap-desktop-github-sign-out-store';
 import { QaapGithubDesktopCredentialSession } from './qaap-github-desktop-credential-session';
 import { QaapApiTokenEndpoint } from './qaap-api-token-endpoint';
 import { QaapApiTokenStore } from './qaap-api-token-store';
@@ -81,6 +82,7 @@ export default new ContainerModule((bind, unbind, isBound, rebind) => {
     bind(QaapHostedWorktreeRegistry).toSelf().inSingletonScope();
     bind(QaapHostedProjectResolver).toSelf().inSingletonScope();
     bind(QaapGithubOwnerTokenCache).toSelf().inSingletonScope();
+    bind(QaapDesktopGithubSignOutStore).toSelf().inSingletonScope();
     bind(QaapGithubMcpCredentialResolver).toSelf().inSingletonScope();
     bind(QaapGithubDesktopCredentialSession).toSelf().inSingletonScope();
     bind(QaapGithubOauthEndpoint).toSelf().inSingletonScope();

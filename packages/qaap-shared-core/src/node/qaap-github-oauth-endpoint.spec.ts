@@ -1455,6 +1455,25 @@ describe('QaapGithubOauthEndpoint GET /qaap/api/auth/config payload', () => {
         }
     });
 
+    it('announces the sign-in by code only for a desktop backend that has a client id', () => {
+        const saved = { QAAP_DESKTOP: process.env.QAAP_DESKTOP, QAAP_GITHUB_CLIENT_ID: process.env.QAAP_GITHUB_CLIENT_ID };
+        const offered = (desktop: string, clientId: string): unknown => {
+            Object.assign(process.env, { QAAP_DESKTOP: desktop, QAAP_GITHUB_CLIENT_ID: clientId });
+            return configFor(false).githubDeviceSignIn;
+        };
+        try {
+            expect([offered('1', 'id'), offered('1', ''), offered('0', 'id')]).to.deep.equal([true, undefined, undefined]);
+        } finally {
+            for (const [name, value] of Object.entries(saved)) {
+                if (value === undefined) {
+                    delete process.env[name];
+                } else {
+                    process.env[name] = value;
+                }
+            }
+        }
+    });
+
     it('keeps the full payload for a signed-in caller', () => {
         const body = configFor(true);
         expect(body.agentUid).to.equal('4242');

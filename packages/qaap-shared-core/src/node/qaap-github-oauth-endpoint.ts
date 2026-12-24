@@ -805,6 +805,7 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             res.status(502).json({ code: 'github_device_failed', error: 'GitHub user lookup failed' });
             return;
         }
+        this.desktopCredential?.setSignedOut(false);
         this.setSessionCookie(res, sessionId);
         const user = this.sessions.getSession(sessionId)?.user;
         res.json({ status: 'complete', user: user ? { login: user.login, name: user.name, avatarUrl: user.avatarUrl } : undefined });
@@ -895,6 +896,7 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             betaAccessRequired: betaAccess.isRequired(),
             betaAccessConfigured: betaAccess.isConfigured(),
             githubOAuth: readiness.oauthConfigured,
+            ...(isQaapDesktopRuntime() && readQaapGithubDeviceFlowConfig() ? { githubDeviceSignIn: true } : {}),
             skipAuth: this.auth.isSkipAuthEnabled(),
             productionRuntime: readiness.productionRuntime,
             oauthConfigured: readiness.oauthConfigured,
@@ -1022,6 +1024,7 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
 
     protected handleSignOut(req: Request, res: Response): void {
         this.endSession(this.auth.resolveSessionId(req));
+        this.desktopCredential?.setSignedOut(true);
         this.clearSessionCookie(res);
         res.json({ ok: true });
     }

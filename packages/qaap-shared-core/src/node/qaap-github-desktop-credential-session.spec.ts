@@ -67,6 +67,28 @@ const setup = (env: NodeJS.ProcessEnv): { resolver: FakeResolver; session: TestD
 
 describe('QaapGithubDesktopCredentialSession', () => {
 
+    it('leaves the account of gh alone once the user signed out, until they sign in again', async () => {
+        let signedOut = false;
+        const store = { isSignedOut: () => signedOut, setSignedOut: (value: boolean) => { signedOut = value; } };
+        const { resolver, session } = setup({ QAAP_DESKTOP: '1', GH_TOKEN: 'ghp_env' });
+        Object.assign(resolver, { signOutStore: store });
+        expect((await session.describe(skip))?.user.login).to.equal('octo');
+        session.setSignedOut(true);
+        expect(await session.describe(skip)).to.equal(undefined);
+        resolver.fakeEnv = { QAAP_DESKTOP: '1' };
+        session.setSignedOut(true);
+        expect(await session.describe(skip)).to.equal(undefined);
+        expect(resolver.ghCalls).to.equal(0);
+        session.setSignedOut(false);
+        expect((await session.describe(skip))?.source).to.equal('gh-cli');
+    });
+
+    it('a sign-out of a server that is not the desktop app changes nothing', () => {
+        const { resolver, session } = setup({});
+        Object.assign(resolver, { signOutStore: { isSignedOut: () => false, setSignedOut: () => { throw new Error('not here'); } } });
+        session.setSignedOut(true);
+    });
+
     it('gives a skip-auth desktop request the gh credential and the GitHub login', async () => {
         const { session } = setup({ QAAP_DESKTOP: '1' });
         const resolved = await session.resolve(skip);

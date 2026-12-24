@@ -125,6 +125,18 @@ describe('QaapLoginGate GitHub sign-in return', () => {
         expect(status()).to.equal(message);
     }
 
+    it('offers GitHub when the server signs in with a code though it has no web OAuth', async () => {
+        for (const githubDeviceSignIn of [true, false]) {
+            dismissQaapLoginGate();
+            invalidateQaapAuthConfigCache();
+            fetchStub.callsFake(async () => new Response(JSON.stringify({ githubOAuth: false, githubDeviceSignIn, skipAuth: true }),
+                { status: 200, headers: { 'content-type': 'application/json' } }));
+            presentQaapLoginGate();
+            await flush();
+            expect(button().disabled, `by code: ${githubDeviceSignIn}`).to.equal(!githubDeviceSignIn);
+        }
+    });
+
     it('starts the OAuth redirect once and disables the button while it is in progress', () => {
         startSignIn();
         expect(navigate.callCount).to.equal(1);

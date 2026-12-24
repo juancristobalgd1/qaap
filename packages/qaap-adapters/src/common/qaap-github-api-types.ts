@@ -57,6 +57,8 @@ export const QAAP_AUTH_SESSION_COOKIE = 'qaap_sid';
 
 export interface QaapAuthConfigResponse {
     githubOAuth: boolean;
+    /** The desktop app can sign in to GitHub with a code (device flow), which needs no web OAuth. */
+    githubDeviceSignIn?: boolean;
     /** Local dev: skip login gate and use a placeholder session (`QAAP_SKIP_AUTH=true`). */
     skipAuth?: boolean;
     /**

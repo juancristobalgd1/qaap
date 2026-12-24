@@ -339,7 +339,7 @@ async function reflectGithubAvailability(host: HTMLElement): Promise<void> {
                 );
             }
         }
-        if (config.githubOAuth === true) {
+        if (config.githubOAuth === true || config.githubDeviceSignIn === true) {
             return;
         }
         if (!productionRuntime && config.skipAuth === true) {

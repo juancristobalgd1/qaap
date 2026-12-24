@@ -33,6 +33,20 @@ describe('Qaap login gate', () => {
         return run;
     }
 
+    it('goes on in local mode after a sign-out in the desktop app, and asks to sign in on the web', async () => {
+        const signOut = (userAgent: string): LoginGateRun => start(
+            pathname => pathname === CONFIG ? { ok: true, body: { skipAuth: true } } : undefined,
+            'http://localhost:3000/?qaapLogout=1',
+            { beforeRun: window => Object.defineProperty(window.navigator, 'userAgent', { configurable: true, value: userAgent }) },
+        );
+        const desktop = signOut('Mozilla/5.0 (Macintosh) Chrome/130.0 Electron/33.0 Safari/537.36');
+        await desktop.bundleAppended;
+        expect(desktop.document.getElementById('qaap-login-github')).to.equal(null);
+        const web = signOut('Mozilla/5.0 (Macintosh) Chrome/130.0 Safari/537.36');
+        await new Promise(resolve => setTimeout(resolve, 20));
+        expect(web.document.getElementById('qaap-login-github')).to.not.equal(null);
+    });
+
     it('clears a saved IDE surface and holds Work Hub in front on mobile boot', async () => {
         const run = start(
             pathname => pathname === CONFIG ? { ok: true, body: { skipAuth: true } } : undefined,

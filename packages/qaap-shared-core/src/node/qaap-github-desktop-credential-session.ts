@@ -71,6 +71,12 @@ export class QaapGithubDesktopCredentialSession {
         return { accessToken: credential.token, user, source: credential.source };
     }
 
+    /** The user signed out of GitHub in the app, or in again: takes effect on the next request. */
+    setSignedOut(signedOut: boolean): void {
+        this.resolver.setDesktopSignedOut(signedOut);
+        this.missAt = undefined;
+    }
+
     /** GitHub rejected the token: forget it, so the next request reads the current credential. */
     reportRejected(token: string): void {
         this.users.delete(QaapGithubDesktopCredentialSession.tokenKey(token));

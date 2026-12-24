@@ -8,16 +8,16 @@ import { FrontendApplicationContribution } from '@theia/core/lib/browser/fronten
 import { MessageService } from '@theia/core/lib/common/message-service';
 import { nls } from '@theia/core/lib/common/nls';
 import { inject, injectable } from '@theia/core/shared/inversify';
-import { ensureQaapGithubOAuthReturnHandled } from '@theia/qaap-adapters/lib/browser/qaap-auth-oauth-bootstrap';
+import { ensureQaapGithubOAuthReturnHandled, takeQaapGithubOAuthFailure } from '@theia/qaap-adapters/lib/browser/qaap-auth-oauth-bootstrap';
 import {
     QAAP_REQUIRE_LOGIN_EVENT,
     fetchQaapAuthConfig,
-    peekQaapOAuthErrorReasonFromUrl,
     refreshQaapDesktopGithubCredential,
     revealQaapWorkbenchAfterAuth,
     syncQaapAuthSessionFromServer,
 } from '@theia/qaap-adapters/lib/browser/qaap-github-auth-client';
 import { placeholderQaapAuthUser, writeQaapAuthSession } from '@theia/qaap-adapters/lib/browser/qaap-auth-session';
+import { showQaapWorkHubProblem } from '@theia/qaap-shared-core/lib/browser/qaap-work-hub-notice';
 import { QaapOAuthErrorMessages } from '@theia/qaap-adapters/lib/common/qaap-oauth-error-reason';
 import { dismissQaapLoginGate, isQaapLoginGateMounted, presentQaapLoginGate, setQaapLoginGateNotice } from './qaap-login-gate';
 import { readQaapAuthUser, readQaapSignedIn } from './qaap-login-storage';
@@ -48,18 +48,19 @@ export class QaapLoginContribution implements FrontendApplicationContribution {
     }
 
     protected async runPostLayoutAuth(): Promise<void> {
-        const oauthErrorReason = peekQaapOAuthErrorReasonFromUrl();
         const oauthResult = await ensureQaapGithubOAuthReturnHandled();
+        const failure = takeQaapGithubOAuthFailure();
         if (oauthResult === 'github') {
             this.messages.info(nls.localize('qaap/auth/githubConnected', 'Connected to GitHub.'));
             window.dispatchEvent(new Event('qaap-auth-open-first-repo'));
             this.requestWorkbenchLayoutRefresh();
-        } else if (oauthResult === 'error') {
+        } else if (failure) {
             // The gate overlay covers toasts, so the mapped reason also goes into the gate status line.
-            const detail = QaapOAuthErrorMessages.describe(oauthErrorReason);
+            const detail = QaapOAuthErrorMessages.describe(failure.reason);
             setQaapLoginGateNotice(detail);
             this.messages.error(detail);
-            console.error('[qaap-auth] OAuth callback returned error.', oauthErrorReason ?? '(no reason)');
+            showQaapWorkHubProblem(detail);
+            console.error('[qaap-auth] OAuth callback returned error.', failure.reason ?? '(no reason)');
         }
         await this.syncLoginGateWithSession();
     }
