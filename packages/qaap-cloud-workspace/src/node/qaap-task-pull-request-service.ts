@@ -929,18 +929,20 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
             let lastUserMessageId = state.lastUserMessageId;
             let conflict: string | undefined;
             for (const turn of turns) {
-                if (await this.sameTree(cwd, turn.pre.commit, turn.post.commit)) {
+                // Qaap's own `.qaap/` files (`.qaap/preview.json`…) never reach the pull request: the branch keeps its own. Taken out
+                // of both sides first, as an edit of one the branch does not have would be a conflict.
+                const pre = await this.withoutQaapChanges(conv, tip, turn.pre.commit);
+                const post = await this.withoutQaapChanges(conv, tip, turn.post.commit);
+                if (await this.sameTree(cwd, pre, post)) {
                     lastUserMessageId = turn.userMessage.id;
                     continue;
                 }
-                const merged = await this.treeMerger.merge(cwd, turn.pre.commit, tip, turn.post.commit);
+                const merged = await this.treeMerger.merge(cwd, pre, tip, post);
                 if (merged.kind === 'conflict') {
                     conflict = this.conflictSummary(merged.conflicts);
                     break;
                 }
-                const mergedTree = merged.tree;
-                // Qaap's own `.qaap/` files (`.qaap/preview.json`…) never reach the pull request: the branch keeps its own.
-                const tree = await this.withQaapOwnFilesOf(cwd, tip, mergedTree);
+                const tree = merged.tree;
                 if (!(await this.sameTree(cwd, tip, tree))) {
                     const changed = await this.git(cwd, ['diff-tree', '-r', '--name-only', '--no-commit-id', tip, tree]);
                     const paths = changed.status === 0 ? changed.stdout.split('\n').map(line => line.trim()).filter(Boolean) : [];
@@ -997,6 +999,12 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
             }
         }
         throw new Error(nls.localize('qaap/taskPullRequest/noBase', 'the checkout has no origin default branch to open the pull request against'));
+    }
+
+    /** `commit` with the `.qaap` of `tip`: itself, or a commit of that tree (`merge-tree` takes trees only since Git 2.45). */
+    protected async withoutQaapChanges(conv: QaapAgentConversation, tip: string, commit: string): Promise<string> {
+        const tree = await this.withQaapOwnFilesOf(conv.cwd, tip, commit);
+        return tree === commit ? commit : this.commitTree(conv.cwd, tree, [], 'Qaap turn', conv.ownerLogin);
     }
 
     /**

@@ -1301,7 +1301,10 @@ describe('QaapTaskPullRequestService', function (): void {
             // The watch asks this in the very next step.
             expect(service.isSettled('c1')).to.equal(true);
             expect(prepared).to.include({ kind: 'agent', baseSha: base });
-            fs.writeFileSync(waiting(), 'blue and red\n');
+            // The turn that settles it is one of the task, with its snapshots.
+            turn('w1', 't1', () => fs.writeFileSync(waiting(), 'blue and red\n'));
+            await service.sync('c1');
+            expect(fake.records.at(-1)!.pr).to.include({ lastUserMessageId: 'w1', lastError: undefined });
             expect(await service.finishBaseMerge('c1', 'main', prepared as { baseSha: string; headSha: string })).to.deep.equal({ kind: 'pushed', kept: [] });
             // The snapshots of this spec count; the merge has the time.
             clock = Math.max(clock, fake.conv.taskPullRequest!.baseMerge!.at + 1);

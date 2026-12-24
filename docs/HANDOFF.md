@@ -66,6 +66,8 @@
 
 **Fusionar cuando esté lista (24 dic, `feat/merge-when-ready`, paso 2):** interruptor en el menú del botón del PR (`mergeWhenReady` en el watch; solo el PR de la tarea y solo ese; apagado de fábrica). `mergeIfReady` fusiona el commit exacto que subió Qaap tras dos consultas en verde, con `mergeable_state` limpio, sin cambios pedidos por colaboradores y con el agente parado; si GitHub se niega, se apaga y avisa. No probado con un PR real.
 
+**El agente resuelve los conflictos (24 dic, `feat/pr-conflicts`, paso 3):** Git fusiona lo que puede; el agente solo recibe los ficheros en conflicto en `.qaap/merge/<n>/`, y Qaap une el resultado y sube un commit de merge. Cuenta como un intento. Diseño en `doc/qaap-pr-autofix.md`. Una revisión independiente encontró 8 fallos antes de fusionar (el turno nunca salía, ediciones posteriores bloqueadas, deshacer roto…), todos con prueba. Escenario completo en `scripts/qaap-pr-autofix-e2e.mjs` (GitHub y agente simulados, git real). No probado con un PR real.
+
 **Sin causa conocida:** una tarjeta «551 Files Changed» con ficheros internos de git en una conversación en la nube; ya no queda ninguna copia de git en esos worktrees. Si vuelve a salir, mirar los nombres antes de limpiar.
 
 **Pendiente:** móvil Android real, cerrar la tapa del Mac, dos PC a la vez. El `/changes` de 13 s visto una vez en producción no se ha reproducido.
