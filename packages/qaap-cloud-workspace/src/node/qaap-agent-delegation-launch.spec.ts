@@ -339,6 +339,9 @@ describe('agent delegation launch', () => {
                 messages: [{ id: 'u1', role: 'user', content: 'go', createdAt: 0 }, { id: 'u2', role: 'user', content: 'more', createdAt: 1 }],
             });
             expect(buildTaskCreateRequest(later, 'claude', undefined, 'u2', deps).delegationRole).to.equal(undefined);
+            // A follow-up of its parent is the subagent's own turn: counted as anyone else's it waited for a slot its parent held.
+            const followUp = { ...later, messages: later.messages.map(message => message.id === 'u2' ? { ...message, delegatedFollowUp: true } : message) };
+            expect(buildTaskCreateRequest(followUp, 'claude', undefined, 'u2', deps).delegationRole).to.equal('child');
             // With the flag off no task carries a role (zero impact).
             delete process.env.QAAP_AGENT_DELEGATION;
             expect(buildTaskCreateRequest(conv({}), 'claude', undefined, 'u1', deps).delegationRole).to.equal(undefined);

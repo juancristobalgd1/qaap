@@ -86,6 +86,8 @@
 
 **Salida de un subagente a tamaño completo (24 dic):** la fila ya no se despliega debajo de sí misma. Su icono de maximizar abre la salida sobre toda la zona del chat (toda la pantalla en el móvil), y el mismo botón o Escape la devuelven a su fila. Código: `qaap-transcript-work-output.ts`; el menú de las píldoras no se cierra mientras está abierta. Falta mirarlo con una tarjeta «Team» real en producción.
 
+**Orquestador, primeras pruebas reales en producción (24 dic):** la ronda de seguimiento de un ayudante (`qaaq_task_send`) no llevaba `delegationRole: 'child'`: contaba como una tarea más del usuario y, con el plan lleno, dos equipos se quedaron esperando a ayudantes que no podían empezar. Ahora el mensaje lleva `delegatedFollowUp`; los ayudantes salen de la cola antes que un equipo nuevo y, si solo quedan agentes que esperan, uno corre por encima del límite del servidor (`serverAtCapacity`). El que dirige sabe si un ayudante espera turno (`queued`) o lleva 4 min mudo (`silentForSec` + `note`). Falta repetir las pruebas con esto desplegado.
+
 **Sin causa conocida:** una tarjeta «551 Files Changed» con ficheros internos de git en una conversación en la nube; ya no queda ninguna copia de git en esos worktrees. Si vuelve a salir, mirar los nombres antes de limpiar.
 
 **Pendiente:** móvil Android real, cerrar la tapa del Mac, dos PC a la vez. El `/changes` de 13 s visto una vez en producción no se ha reproducido.

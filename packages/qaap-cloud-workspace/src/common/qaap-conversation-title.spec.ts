@@ -10,6 +10,13 @@ import { clippedPromptTitle, deriveConversationTitle, isComposerAttachmentPreamb
 
 describe('deriveConversationTitle', () => {
 
+    it('names a team chat after the work, not after who leads it', () => {
+        expect(deriveConversationTitle('@codex dirige: quiero saber qué mejorar en Qaaq')).to.equal('Quiero saber qué mejorar en Qaaq');
+        expect(deriveConversationTitle('@GPT-6.3-Astra leads. Fix the login')).to.equal('Fix the login');
+        expect(deriveConversationTitle('@codex dirige')).to.equal('@codex dirige');
+        expect(deriveConversationTitle('@src/app.ts explain this file')).to.equal('@src/app.ts explain this file');
+    });
+
     it('preserves the prompt wording and case while trimming terminal punctuation', () => {
         const prompt = 'Run ls -la and then reply with one short sentence.';
         expect(deriveConversationTitle(prompt)).to.equal('Run ls -la and then reply with one short sentence');

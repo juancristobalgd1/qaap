@@ -50,6 +50,11 @@ export class FakeStore {
     listAllGroupedByCwd(): { conversations: ReturnType<typeof toConversationSummary>[] }[] {
         return [{ conversations: [...this.conversations.values()].map(conv => toConversationSummary(conv)) }];
     }
+    /** Nobody is asked for permission here. */
+    pendingApprovalSince(): number | undefined {
+        return undefined;
+    }
+
     getActiveTaskIdsForConversation(id: string): string[] {
         return this.activeTasks.get(id) ?? [];
     }

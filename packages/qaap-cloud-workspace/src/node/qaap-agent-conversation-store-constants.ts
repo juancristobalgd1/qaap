@@ -147,6 +147,8 @@ export interface PostUserMessageInternalOptions {
      * `@agent` mentions are neutralized and never pick the turn's agent.
      */
     readonly noMentionRouting?: boolean;
+    /** See {@link QaapAgentMessage.delegatedFollowUp}. */
+    readonly delegatedFollowUp?: boolean;
     /**
      * Suppress `@agent` mention routing when resolving the turn's harness without mutating the literal
      * user text (preserves scoped npm packages like `@angular/core`, emails, and source literals).

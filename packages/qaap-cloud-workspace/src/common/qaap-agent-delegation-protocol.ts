@@ -71,6 +71,8 @@ export const QAAP_AGENT_DELEGATION_TOKEN_FILE_ENV = 'QAAP_DELEGATION_TOKEN_FILE'
  * removes the variable once read, so Pi's shell tool never inherits it.
  */
 export const QAAP_AGENT_DELEGATION_PI_CONFIG_ENV = 'QAAP_DELEGATION_PI_CONFIG';
+/** A running child silent for longer than this may be stuck, and its parent is told. A slow model or a long command stays below it. */
+export const QAAP_AGENT_DELEGATION_SILENT_CHILD_SEC = 240;
 /** Longest a single `qaaq_task_wait` may block for this harness (see {@link resolveQaapDelegationWaitSec}). */
 export const QAAP_AGENT_DELEGATION_WAIT_CAP_ENV = 'QAAP_DELEGATION_WAIT_CAP_SEC';
 
@@ -262,6 +264,8 @@ export interface QaapDelegatedChildStatus {
     readonly usage?: QaapDelegationUsage;
     readonly startedAt?: number;
     readonly finishedAt?: number;
+    /** A running child that has shown no sign of life for a while: seconds since the last one. */
+    readonly silentForSec?: number;
 }
 
 /** What the parent reads once a child is terminal. */
@@ -334,7 +338,7 @@ export interface QaapTaskWaitResponse {
      * blocks on them, and their end resumes the agent automatically (see {@link QaapTaskWaitResponse.note}).
      */
     readonly backgroundJobs?: readonly QaapTaskWaitBackgroundJob[];
-    /** Guidance for the agent when background jobs run (end the turn instead of waiting or polling). */
+    /** Guidance for the agent: a child that seems stuck, or background jobs that run (end the turn instead of waiting or polling). */
     readonly note?: string;
 }
 

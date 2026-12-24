@@ -192,4 +192,18 @@ describe('QaapAgentTaskRunner per-repository concurrency cap', () => {
             }
         }
     });
+
+    it('starts a waiting subagent before a new team, and never leaves only agents that wait', () => {
+        const { runner, tasks } = createFixture(2);
+        const lead = runner.create({ prompt: 'lead', cwd: '/repo-a', delegationRole: 'parent' }, 'alice');
+        const other = runner.create({ prompt: 'other', cwd: '/repo-b', delegationRole: 'parent' }, 'alice');
+        const third = runner.create({ prompt: 'third', cwd: '/repo-c', delegationRole: 'parent' }, 'alice');
+        const child = runner.create({ prompt: 'child', cwd: '/repo-a', ownWorkingTree: true, delegationRole: 'child' }, 'alice');
+        const child2 = runner.create({ prompt: 'child2', cwd: '/repo-a', ownWorkingTree: true, delegationRole: 'child' }, 'alice');
+        expect([lead, other, third, child, child2].map(task => task.state)).to.deep.equal(['running', 'running', 'queued', 'running', 'queued']);
+        Object.assign(runner, { stoppingTaskIds: new Set() });
+        tasks.set(child.id, { ...tasks.get(child.id)!, state: 'completed' });
+        runner.exposeDrainQueuedTasks();
+        expect([third, child2].map(task => tasks.get(task.id)!.state)).to.deep.equal(['queued', 'running']);
+    });
 });

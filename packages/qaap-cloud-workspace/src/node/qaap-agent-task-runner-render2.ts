@@ -572,6 +572,20 @@ export function overOwnerOrRepoCapExtracted(ctx: QaapAgentTaskRunnerContext, tas
         return false;
 }
 
+/**
+ * Whether the server has no slot left for a task. Agents that lead hold theirs while they wait for their subagents, so
+ * when they fill every slot one subagent at a time still runs: nobody would ever finish otherwise.
+ */
+export function serverAtCapacity(ctx: QaapAgentTaskRunnerContext, delegationRole: 'parent' | 'child' | undefined): boolean {
+        const running = ctx.countRunningTasks();
+        const cap = ctx.maxConcurrentAgents();
+        if (running < cap) {
+            return false;
+        }
+        return delegationRole !== 'child' || running > cap
+            || [...ctx.tasks.values()].some(task => task.delegationRole === 'child' && (task.state === 'running' || ctx.stoppingTaskIds?.has(task.id)));
+}
+
 /** One parent's worth of delegated children: the same `QAAP_DELEGATE_MAX_CONCURRENT` the delegation service uses. */
 function delegatedChildHeadroom(): number {
         const configured = Number.parseInt(process.env.QAAP_DELEGATE_MAX_CONCURRENT?.trim() ?? '', 10);
@@ -711,16 +725,19 @@ export function drainQueuedTasksExtracted(ctx: QaapAgentTaskRunnerContext): void
             || ctx.isDrainingForDeploy?.() === true) {
         return;
         }
-        while (ctx.countRunningTasks() < ctx.maxConcurrentAgents()) {
+        // One over the limit at most: see serverAtCapacity.
+        while (ctx.countRunningTasks() <= ctx.maxConcurrentAgents()) {
             // Skip queued tasks whose owner or repository is already at its cap so one busy user or
             // repo can't block everyone behind them in the FIFO queue — promote the next eligible task.
             // A shared-working-tree task also waits while its owner has another one running in that cwd.
             const next = [...ctx.tasks.values()]
                 .filter(task => task.state === 'queued'
+                    && !serverAtCapacity(ctx, task.delegationRole)
                     // Delegated children get a bounded headroom above the per-user / per-repo caps.
                     && !overOwnerOrRepoCapExtracted(ctx, task)
                     && !(task.sharedWorkingTree === true && sharedWorkingTreeBusyExtracted(ctx, task.ownerLogin, task.cwd, task.id)))
-                .sort(compareQueuedTasks)[0];
+                // Subagents first: a team that already works waits for them, and a new team would take their place.
+                .sort((left, right) => Number(right.delegationRole === 'child') - Number(left.delegationRole === 'child') || compareQueuedTasks(left, right))[0];
             if (!next) {
                 break;
             }

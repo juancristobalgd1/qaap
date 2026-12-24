@@ -5,6 +5,7 @@
 
 import { expect } from 'chai';
 import {
+    isTranscriptDelegationWaiting,
     collectTranscriptDelegationChildren,
     countTranscriptDelegationWaitChildIds,
     formatTranscriptDelegationCost,
@@ -205,5 +206,14 @@ describe('qaap-transcript-delegation-core', () => {
             expect(resolveTranscriptDelegationToolLabel('delegate')).to.deep.include({ defaultText: 'Started a subagent' });
             expect(resolveTranscriptDelegationToolLabel(undefined)).to.equal(undefined);
         });
+    });
+
+    it('knows when the agent only waits for its subagents', () => {
+        const wait = { type: 'tool', name: 'mcp__qaaq_f5803eaca43a76cb__qaaq_task_wait' };
+        const read = { type: 'tool', name: 'Read' };
+        expect(isTranscriptDelegationWaiting([{ type: 'text' }, { ...read, finished: true }, wait])).to.equal(true);
+        expect(isTranscriptDelegationWaiting([wait, read]), 'it works too').to.equal(false);
+        expect(isTranscriptDelegationWaiting([{ ...wait, finished: true }])).to.equal(false);
+        expect(isTranscriptDelegationWaiting([])).to.equal(false);
     });
 });

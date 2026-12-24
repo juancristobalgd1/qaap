@@ -282,6 +282,12 @@ export function resolveTranscriptDelegationToolLabel(kind: TranscriptDelegationT
     }
 }
 
+/** Whether the agent is doing nothing but waiting for its subagents right now. */
+export function isTranscriptDelegationWaiting(segments: ReadonlyArray<{ readonly type: string; readonly name?: string; readonly finished?: boolean }>): boolean {
+    const running = segments.filter(segment => segment.type === 'tool' && !segment.finished);
+    return running.length > 0 && running.every(segment => resolveTranscriptDelegationToolKind(segment.name) === 'wait');
+}
+
 /** Number of child ids a wait call names (from its JSON args). Zero when absent or malformed. */
 export function countTranscriptDelegationWaitChildIds(args: string | undefined): number {
     if (!args) {
