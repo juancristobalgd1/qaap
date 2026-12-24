@@ -960,12 +960,11 @@ export class QaapWorkHubAuxPanel {
         pluginsPane?.setAttribute('aria-hidden', String(!plugins));
     }
 
-    /** The built-in view tiles: a surface, the pull request, the side chat, each opening its own tab. */
+    /** The built-in view tiles: a surface, the side chat, each opening its own tab. */
     protected createViewsList(): HTMLElement {
         const list = document.createElement('div');
         list.className = 'qaap-work-hub-aux-panel-launcher-list';
         const surfacesEnabled = this.host.canShowSurfaces();
-        const projectOpen = this.host.resolvePullRequestTarget() !== undefined;
         const sideChatOpen = this.host.sideChat?.resolveParent() !== undefined;
         const devicesEnabled = getQaapWorkHubDeviceViewHost()?.isEnabled() === true;
         for (const kind of QAAP_WORK_HUB_AUX_PANEL_TAB_KINDS) {
@@ -973,9 +972,13 @@ export class QaapWorkHubAuxPanel {
                 // Device support is desktop-only (Xcode / Android SDK): no tile at all elsewhere.
                 continue;
             }
+            if (kind === 'pull-request') {
+                // Opened from a pull request (the composer's pill, a chip of the transcript, the list), never as an empty view.
+                continue;
+            }
             const spec = viewSpec(kind);
-            // Surfaces need an open task; the panel's own views need only a project, and a side chat a conversation.
-            const enabled = kind === 'pull-request' ? projectOpen : kind === 'side-chat' ? sideChatOpen : kind === 'device' ? true : surfacesEnabled;
+            // Surfaces need an open task, and a side chat a conversation.
+            const enabled = kind === 'side-chat' ? sideChatOpen : kind === 'device' ? true : surfacesEnabled;
             // The whole row is the button: no separate "Open" pill.
             const row = document.createElement('button');
             row.type = 'button';
@@ -986,9 +989,7 @@ export class QaapWorkHubAuxPanel {
             if (!enabled) {
                 const disabledReason = kind === 'side-chat'
                     ? nls.localize('qaap/workHubAuxPanel/sideChatDisabledReason', 'Requires an active task conversation.')
-                    : kind === 'pull-request'
-                        ? nls.localize('qaap/workHubAuxPanel/pullRequestDisabledReason', 'Requires an open project with a Git repository.')
-                        : nls.localize('qaap/workHubAuxPanel/openTaskHint', 'Open a task to use these views.');
+                    : nls.localize('qaap/workHubAuxPanel/openTaskHint', 'Open a task to use these views.');
                 row.title = disabledReason;
                 row.setAttribute('aria-description', disabledReason);
             }

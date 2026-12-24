@@ -217,9 +217,10 @@ describe('qaap-sticky-composer-activity-stack', () => {
             expect(host!.className).to.equal('theia-mobile-sticky-composer-changes-pill-host');
             const pill = host!.querySelector<HTMLButtonElement>('.theia-mobile-sticky-composer-changes-pill');
             expect(pill).to.exist;
-            expect(pill!.querySelector(':scope > .codicon-file')).to.not.equal(null);
-            expect(pill!.textContent).to.not.match(/Changes|file/);
-            expect(pill!.querySelector(':scope > .codicon-file')!.previousElementSibling?.className).to.equal('theia-mobile-sticky-composer-changes-pill-count');
+            expect(pill!.querySelector('.codicon')).to.equal(null);
+            expect(pill!.firstElementChild?.textContent).to.equal('2 files');
+            const one = renderStickyComposerChangesPill({ changedFiles: files.slice(0, 1), onReview: () => undefined });
+            expect(one!.querySelector('.theia-mobile-sticky-composer-changes-pill-count')?.textContent).to.equal('1 file');
             expect(pill!.title).to.match(/^Review .*changed file/);
             expect(pill!.querySelector('.theia-mobile-agent-diff-stat.theia-mod-added')?.textContent).to.equal('+5');
             expect(pill!.querySelector('.theia-mobile-agent-diff-stat.theia-mod-removed')?.textContent).to.equal('-1');

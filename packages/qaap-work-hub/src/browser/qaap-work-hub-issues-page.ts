@@ -505,7 +505,7 @@ export class QaapWorkHubIssuesPage {
             : nls.localize('qaap/issues/sourceAll', 'All');
         const sourceBtn = this.createToolbarButton({
             className: 'qaap-work-hub-issues-source-btn',
-            iconClass: 'codicon codicon-plug',
+            iconClass: 'codicon codicon-folder',
             label: sourceLabel,
             active: Boolean(this.selectedRepo),
             onClick: anchor => this.togglePopover('source', anchor),

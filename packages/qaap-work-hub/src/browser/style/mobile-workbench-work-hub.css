@@ -5111,10 +5111,6 @@ body.qaap-theme-light .qaap-working-agents-popover-row-status.theia-mod-shimmer 
   }
 }
 
-.theia-mobile-sticky-composer-changes-pill > .codicon {
-  font-size: 14px;
-}
-
 .theia-mobile-sticky-composer-changes-pill-count {
   flex: 0 0 auto;
   color: var(--theia-descriptionForeground);

@@ -559,7 +559,7 @@ function setMobileAuxPluginsHeaderVisible(menu: HTMLElement, visible: boolean): 
 }
 
 /**
- * Keeps the mobile "Side chat" and "Pull request" entries in sync inside the header views dropdown.
+ * Keeps the mobile "Side chat" entry in sync inside the header views dropdown.
  * Shown on the narrow viewport only (desktop uses the docked right panel); disabled while no real
  * conversation is open.
  */
@@ -582,6 +582,10 @@ function syncMobileAuxSheetMenuOptions(
     const views = mobileAuxViewsPanel(menu);
     const conversationOpen = ctx.hasOpenConversationForMobileAuxSheet();
     for (const spec of MOBILE_WORK_HUB_AUX_SHEET_TABS) {
+        if (spec.id === 'pull-request') {
+            // Opened from a pull request (the composer's pill, a chip of the transcript, the list), never as an empty view.
+            continue;
+        }
         const item = document.createElement('button');
         const label = spec.label();
         item.type = 'button';
