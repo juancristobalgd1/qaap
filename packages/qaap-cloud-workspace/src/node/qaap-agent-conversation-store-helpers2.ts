@@ -263,7 +263,8 @@ export function recordGitAction(
 
 /**
  * The turn's place in agent delegation, only while the feature is on (off: no field at all). `child` only for the
- * turn the delegation service started (a delegated child's first user message, retried or resumed): a person
+ * turns the delegation service started (a delegated child's first user message, retried or resumed, and the follow-ups
+ * of its parent, which waits for them holding its own slot): a person
  * writing to a child later, or a fork, runs an ordinary turn. `parent`: a top-level conversation's turn. Fan-out
  * subtasks and other conversations with a parent get neither.
  */
@@ -272,8 +273,9 @@ export function qaapDelegationRoleFor(conv: QaapAgentConversation, turnUserMessa
         return {};
     }
     if (conv.delegation) {
-        const firstUser = conv.messages.find(message => message.role === 'user');
-        return firstUser && firstUser.id === turnUserMessageId ? { delegationRole: 'child' } : {};
+        const isFirst = conv.messages.find(message => message.role === 'user')?.id === turnUserMessageId;
+        const turn = turnUserMessageId ? conv.messages.find(message => message.id === turnUserMessageId) : undefined;
+        return turn && (isFirst || turn.delegatedFollowUp) ? { delegationRole: 'child' } : {};
     }
     return conv.parentConversationId ? {} : { delegationRole: 'parent' };
 }

@@ -7,7 +7,7 @@ import type { QaapAgentCommandBuildResult, QaapAgentTaskRunnerContext } from './
 import { QaapAgentQueuePolicy } from './qaap-agent-queue-policy';
 import { QaapTaskWorktreeContainment } from './qaap-task-worktree-containment';
 import { QaapDesktopTaskSandbox } from './qaap-desktop-task-sandbox';
-import { overOwnerOrRepoCapExtracted, resolveTaskWait, sharedWorkingTreeBusyExtracted } from './qaap-agent-task-runner-render2';
+import { overOwnerOrRepoCapExtracted, resolveTaskWait, serverAtCapacity, sharedWorkingTreeBusyExtracted } from './qaap-agent-task-runner-render2';
 import { QaapAgentStorageUnavailableError } from './qaap-agent-storage-unavailable-error';
 import { QaapPlanLimit } from '@theia/qaap-adapters/lib/common/qaap-plan-limit';
 import { qaapMissingCwdError } from './qaap-missing-cwd-error';
@@ -216,7 +216,7 @@ export function createExtracted(ctx: QaapAgentTaskRunnerContext, request: QaapCr
         const sharedWorkingTree = request.ownWorkingTree !== true && !readOnlyDelegatedChild;
         const sharedWorkingTreeQueued = sharedWorkingTree && sharedWorkingTreeBusyExtracted(ctx, ownerLogin, cwd);
         const atCapacity = ctx.isDrainingForDeploy?.() === true
-            || ctx.countRunningTasks() >= ctx.maxConcurrentAgents()
+            || serverAtCapacity(ctx, request.delegationRole)
             // A delegated child gets a bounded headroom above the per-user / per-repo caps (its parent holds a slot
             // while it waits for it); see overOwnerOrRepoCapExtracted. The global cap still applies.
             || overOwnerOrRepoCapExtracted(ctx, { ownerLogin, cwd, ...(request.delegationRole ? { delegationRole: request.delegationRole } : {}) })

@@ -206,6 +206,9 @@ describe('QaapAgentDelegationService', function (): void {
         const stuck = await ask(600);
         expect(stuck.pending[0].silentForSec).to.be.within(600, 605);
         expect(stuck.note).to.contain(`${only} (10 min)`).and.contain('qaaq_task_cancel');
+        store.conversations.set(only, { ...store.conversations.get(only)!, turnPhase: { kind: 'waiting', status: 'queued', attempt: 0, maxAttempts: 0, startedAt: 0 } });
+        const queued = await service.wait(CTX, { childIds: [only], timeoutSec: 1 });
+        expect([queued.pending[0].state, queued.note], 'it waits for a slot').to.deep.equal(['queued', undefined]);
     });
 
     it('wait with no children returns at once and lists running qaaq-bg jobs with an end-your-turn note', async () => {

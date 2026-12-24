@@ -1003,6 +1003,7 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
         ...(internal?.goalLoopIteration ? { goalLoopIteration: internal.goalLoopIteration } : {}),
         ...(internal?.pullRequestWake ? { pullRequestWake: internal.pullRequestWake } : {}),
         ...(internal?.interactiveQuestions ? { sentByPerson: true } : {}),
+        ...(internal?.delegatedFollowUp ? { delegatedFollowUp: true } : {}),
         ...(internal?.retryAttempt && internal.retryAttempt > 1 ? { retryAttempt: internal.retryAttempt } : {}),
     };
     const messages = [...conv.messages, userMessage];

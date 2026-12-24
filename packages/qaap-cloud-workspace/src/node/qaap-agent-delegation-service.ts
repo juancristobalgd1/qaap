@@ -1173,7 +1173,7 @@ export class QaapAgentDelegationService {
                 // Pinned to the child's harness: the prompt is model-written, its `@mentions` never route the turn.
                 this.store.postUserMessage(child.id, prompt, child.agentId, undefined, parent?.autoApprove === false ? false : undefined,
                     child.interactionModeId ?? 'agent', parent?.approvalPolicyId, parent?.toolApprovalRules, undefined,
-                    { noMentionRouting: true, ...(snapshot.length ? { attachments: snapshot } : {}) });
+                    { noMentionRouting: true, delegatedFollowUp: true, ...(snapshot.length ? { attachments: snapshot } : {}) });
             } catch (error) {
                 this.patchChild(child.id, { startFailure: this.describe(error) });
             }
@@ -1695,11 +1695,13 @@ export class QaapAgentDelegationService {
         const view = this.viewOf(conv);
         const usage = this.usageOf(conv);
         const startedAt = conv.messages.find(message => message.role === 'user')?.createdAt;
-        const silentForSec = view.state === 'running' ? this.silentForSec(conv) : 0;
+        // Its turn exists but has no slot yet: whoever leads must not take it for one that works.
+        const state = view.state === 'running' && conv.turnPhase?.kind === 'waiting' ? 'queued' : view.state;
+        const silentForSec = state === 'running' ? this.silentForSec(conv) : 0;
         return {
             childId: conv.id,
             title: sanitizeQaapDelegationLabel(conv.title),
-            state: view.state,
+            state,
             isolation: conv.delegation?.isolation ?? 'worktree',
             agent: conv.agentId,
             ...(conv.agentModel ? { model: conv.agentModel.modelId } : {}),
@@ -1711,10 +1713,10 @@ export class QaapAgentDelegationService {
         };
     }
 
-    /** How long a running child has shown no sign of life. One that waits for the user's permission is not silent. */
+    /** How long a running child has shown no sign of life. One that waits for the user's permission or for a slot, or whose checks run, is not silent. */
     protected silentForSec(conv: QaapAgentConversation): number {
         const activityMs = resolveLastTurnActivityMs(conv);
-        if (activityMs === undefined || this.store.pendingApprovalSince(conv, activityMs) !== undefined) {
+        if (activityMs === undefined || conv.turnPhase || this.store.pendingApprovalSince(conv, activityMs) !== undefined) {
             return 0;
         }
         return Math.floor((Date.now() - activityMs) / 1000);
