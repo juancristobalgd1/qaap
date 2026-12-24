@@ -10,7 +10,7 @@ import {
     isWorkingAgentsExpandPinnedOpen,
     reclaimParkedWorkingControlIntoRow,
 } from './qaap-sticky-composer-working-agents-popover';
-import { transferGoalLoopPillToHost, transferStepPillToHost } from './qaap-sticky-composer-step-pill';
+import { CHAT_WORK_PILL_CLASS, transferGoalLoopPillToHost, transferStepPillToHost } from './qaap-sticky-composer-step-pill';
 import {
     createThinkingOrbIndicator,
     destroyThinkingOrbIndicator,
@@ -75,7 +75,7 @@ export function syncStickyComposerWorkingPill(
             destroyThinkingOrbHosts(workingOnlyHost);
             // Keep the shared pills-only host when the Step plan pill is still mounted.
             const keepsStepPill = !!workingOnlyHost.querySelector(
-                '.theia-mobile-sticky-composer-step-pill, .theia-mobile-sticky-composer-goal-loop-pill',
+                `.theia-mobile-sticky-composer-step-pill, .theia-mobile-sticky-composer-goal-loop-pill, .${CHAT_WORK_PILL_CLASS}`,
             );
             if (!keepsStepPill) {
                 workingOnlyHost.remove();

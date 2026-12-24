@@ -200,7 +200,115 @@ function assertNoChildren(record: Record<string, unknown>): void {
     }
 }
 
-function buildNode(kind: string, record: Record<string, unknown>, context: QaapUiBuildContext): QaapUiNode {
+const TEXT_KEYS: readonly string[] = ['text', 'content', 'label', 'title', 'message', 'value'];
+const LABEL_KEYS: readonly string[] = ['label', 'key', 'name', 'title', 'term', 'text'];
+const VALUE_KEYS: readonly string[] = ['value', 'text', 'content', 'description'];
+const TONE_ALIASES: Readonly<Record<string, QaapUiTone>> = { error: 'danger', critical: 'danger', warn: 'warning', ok: 'success', positive: 'success', secondary: 'muted' };
+
+function isScalar(value: unknown): value is string | number | boolean {
+    return typeof value === 'string' || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value));
+}
+
+/** The first of `keys` that holds a word, a number or a yes/no, as text. */
+function pick(record: Readonly<Record<string, unknown>>, keys: readonly string[]): string | undefined {
+    const key = keys.find(candidate => isScalar(record[candidate]));
+    return key === undefined ? undefined : String(record[key]);
+}
+
+function normalizeKeyValue(props: Record<string, unknown>): unknown {
+    const listed = props.items ?? props.pairs ?? props.entries ?? props.data;
+    const pair = (label: string | undefined, value: unknown): unknown => ({ label, value: isScalar(value) ? String(value) : value });
+    if (Array.isArray(listed)) {
+        return listed.map(item => Array.isArray(item) ? pair(isScalar(item[0]) ? String(item[0]) : undefined, item[1])
+            : isRecord(item) ? pair(pick(item, LABEL_KEYS), pick(item, VALUE_KEYS)) : item);
+    }
+    if (isRecord(listed)) {
+        return Object.entries(listed).map(([label, value]) => pair(label, value));
+    }
+    // One pair on the component itself, or the pairs as its props.
+    const label = pick(props, LABEL_KEYS);
+    const value = pick(props, VALUE_KEYS);
+    return label !== undefined && value !== undefined ? [{ label, value }] : Object.entries(props).map(([key, own]) => pair(key, own));
+}
+
+function normalizeTable(props: Record<string, unknown>): Record<string, unknown> {
+    const columns = props.columns ?? props.headers;
+    if (!Array.isArray(columns)) {
+        return props;
+    }
+    const keysOf = (column: unknown): string[] => isRecord(column) ? ['key', 'id', 'field', 'accessor', ...LABEL_KEYS, 'header'].map(key => String(column[key] ?? '')).filter(Boolean) : [String(column)];
+    const rows = Array.isArray(props.rows) ? props.rows : props.data;
+    return {
+        ...props,
+        columns: columns.map(column => isRecord(column) ? pick(column, ['label', 'header', 'title', 'name', 'key']) : column),
+        rows: !Array.isArray(rows) ? rows : rows.map(row => {
+            const cells = isRecord(row) ? columns.map(column => row[keysOf(column).find(key => row[key] !== undefined) ?? ''] ?? '') : row;
+            return Array.isArray(cells) ? cells.map(cell => typeof cell === 'boolean' ? String(cell) : cell) : cells;
+        }),
+    };
+}
+
+/**
+ * The same component in the form the reader below expects. Models write these cards from memory and vary the names: props beside
+ * `type`, `key` for `label`, one pair instead of a list. What says the same is shown; the reader still checks everything.
+ */
+function normalizeNode(kind: string, record: Record<string, unknown>): Record<string, unknown> {
+    const { type: _type, props: ownProps, children: ownChildren, ...beside } = record;
+    if (ownProps !== undefined && !isRecord(ownProps)) {
+        return record;
+    }
+    let props: Record<string, unknown> = { ...beside, ...ownProps };
+    let children = ownChildren;
+    if (typeof children === 'string') {
+        children = [children];
+    }
+    const tone = props.tone ?? props.variant ?? props.color;
+    if (tone !== undefined) {
+        const known = typeof tone === 'string' ? TONE_ALIASES[tone.toLowerCase()] ?? tone.toLowerCase() : undefined;
+        props.tone = TONES.find(candidate => candidate === known) ?? 'default';
+    }
+    switch (kind) {
+        case 'Heading': case 'Text': case 'Badge': case 'Alert': {
+            if (Array.isArray(children) && children.length > 0 && children.every(isScalar) && !isScalar(props.text)) {
+                props.text = children.join('');
+                children = undefined;
+            }
+            props.text = pick(props, kind === 'Alert' ? TEXT_KEYS.filter(key => key !== 'title') : TEXT_KEYS) ?? (kind === 'Alert' ? pick(props, ['title']) : props.text);
+            if (kind === 'Heading' && props.level !== undefined) {
+                const level = Number(props.level);
+                props.level = Number.isInteger(level) ? Math.min(3, Math.max(1, level)) : 2;
+            }
+            break;
+        }
+        case 'KeyValue':
+            props = { items: normalizeKeyValue(props) };
+            break;
+        case 'List':
+            if (Array.isArray(props.items)) {
+                props.items = props.items.map(item => isScalar(item) ? String(item) : isRecord(item) ? pick(item, TEXT_KEYS) : item);
+            }
+            break;
+        case 'Table':
+            props = normalizeTable(props);
+            break;
+        case 'Progress':
+            if (typeof props.value === 'string' && /^\d+(\.\d+)?\s*%?$/.test(props.value.trim())) {
+                props.value = parseFloat(props.value);
+            }
+            break;
+        case 'Stack':
+            for (const [key, allowed] of [['direction', ['row', 'column']], ['gap', ['sm', 'md', 'lg']]] as const) {
+                if (!(allowed as readonly unknown[]).includes(props[key])) {
+                    delete props[key];
+                }
+            }
+            break;
+    }
+    return { type: kind, props, ...(children === undefined ? {} : { children }) };
+}
+
+function buildNode(kind: string, written: Record<string, unknown>, context: QaapUiBuildContext): QaapUiNode {
+    const record = normalizeNode(kind, written);
     const props = readProps(record);
     if (!CONTAINER_KINDS.includes(kind)) {
         assertNoChildren(record);

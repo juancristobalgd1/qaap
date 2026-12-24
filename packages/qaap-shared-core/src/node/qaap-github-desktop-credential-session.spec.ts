@@ -83,6 +83,18 @@ describe('QaapGithubDesktopCredentialSession', () => {
         expect((await session.describe(skip))?.source).to.equal('gh-cli');
     });
 
+    it('does not take another stored session for the one the user signed out of', async () => {
+        const resolver = new FakeResolver([{ accessToken: 'gho_other', user: { provider: 'github', login: 'other', name: 'Other' } }]);
+        resolver.fakeEnv = { QAAP_DESKTOP: '1' };
+        resolver.ghOutcome = { kind: 'missing' };
+        let signedOut = false;
+        Object.assign(resolver, { signOutStore: { isSignedOut: () => signedOut, setSignedOut: (value: boolean) => { signedOut = value; } } });
+        const session = new TestDesktopSession(resolver);
+        expect((await session.describe(skip))?.source).to.equal('oauth-session');
+        session.setSignedOut(true);
+        expect(await session.describe(skip)).to.equal(undefined);
+    });
+
     it('a sign-out of a server that is not the desktop app changes nothing', () => {
         const { resolver, session } = setup({});
         Object.assign(resolver, { signOutStore: { isSignedOut: () => false, setSignedOut: () => { throw new Error('not here'); } } });

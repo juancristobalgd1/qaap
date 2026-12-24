@@ -923,46 +923,9 @@ body:not(.theia-mobile-mod-has-work-hub-visible.theia-mobile-mod-has-work-hub-vi
   display: none !important;
 }
 
-/* Threads and subagents of the open chat: one line over its messages, and a row each when open. */
-.qaap-chat-work {
-  flex: 0 0 auto;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  /* The column of the messages: centred when the chat is wide. */
-  padding: 4px max(52px, calc((100% - 760px) / 2)) 8px;
-}
-
-.qaap-chat-work-head {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  max-width: 100%;
-  min-height: 28px;
-  margin-left: -4px;
-  padding: 2px 8px 2px 4px;
-  border: none;
-  border-radius: 8px;
-  background: transparent;
+/* Threads and subagents of the open chat: a pill over the composer, and the list it opens above itself. */
+.qaap-chat-work-state {
   color: var(--theia-descriptionForeground);
-  font-family: var(--theia-ui-font-family);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.qaap-chat-work-head:hover {
-  background: color-mix(in srgb, var(--theia-foreground) 6%, transparent);
-  color: var(--theia-foreground);
-}
-
-.qaap-chat-work-head:focus-visible {
-  outline: 1px solid var(--theia-focusBorder);
-  outline-offset: -1px;
-}
-
-.qaap-chat-work-head > .codicon {
-  font-size: 12px;
 }
 
 .qaap-chat-work-state::before {
@@ -970,7 +933,7 @@ body:not(.theia-mobile-mod-has-work-hub-visible.theia-mobile-mod-has-work-hub-vi
   display: inline-block;
   width: 6px;
   height: 6px;
-  margin-right: 6px;
+  margin: 0 5px 0 2px;
   border-radius: 50%;
   vertical-align: middle;
   background: var(--theia-charts-green);
@@ -980,33 +943,76 @@ body:not(.theia-mobile-mod-has-work-hub-visible.theia-mobile-mod-has-work-hub-vi
   background: var(--theia-charts-yellow);
 }
 
+.qaap-chat-work-menu {
+  position: fixed;
+  z-index: 2147483003;
+  display: flex;
+  box-sizing: border-box;
+  width: min(400px, calc(100vw - 24px));
+  padding: 4px;
+  border: 1px solid color-mix(in srgb, var(--theia-foreground) 12%, transparent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--theia-editor-background) 94%, var(--theia-foreground) 6%);
+  box-shadow: 0 12px 32px var(--theia-widget-shadow);
+}
+
 .qaap-chat-work-rows {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
+  gap: 1px;
   box-sizing: border-box;
-  width: 100%;
+  min-width: 0;
   max-height: 40vh;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 
-.qaap-chat-work-more {
-  padding: 2px 12px;
-  color: var(--theia-descriptionForeground);
-  font-size: 12px;
+/* Plain rows here: the list has a frame of its own. What the work changed lines up on the right. */
+.qaap-chat-work-rows > .qaap-transcript-thread-report-row {
+  display: flex;
+  flex: 0 0 auto;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 10px;
+  text-align: left;
+}
+
+.qaap-chat-work-rows > .qaap-transcript-thread-report-row:active {
+  background: color-mix(in srgb, var(--theia-foreground) 10%, transparent);
+}
+
+.qaap-chat-work-rows .qaap-transcript-thread-report-title {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.qaap-chat-work-rows .qaap-transcript-thread-report-detail {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qaap-chat-work-rows .qaap-transcript-thread-report-result {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
 }
 
 @media (max-width: 767px) {
-  .qaap-chat-work {
-    padding-inline: 12px;
-  }
-
-  .qaap-chat-work-head {
+  .qaap-chat-work-rows > .qaap-transcript-thread-report-row {
     min-height: 44px;
   }
+}
+
+.qaap-chat-work-more {
+  padding: 6px 10px;
+  color: var(--theia-descriptionForeground);
+  font-size: 12px;
 }
 
 /* Changes tab — Cursor-style unified diff for working-tree changes. */
