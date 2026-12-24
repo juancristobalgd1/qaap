@@ -56,17 +56,23 @@ export function parseQaapClaudeResultUsage(line: string): QaapTurnUsage | undefi
 
 /**
  * The usage of a Codex `turn.completed` line (`codex exec --json`). Codex reports tokens only, so the
- * cost is undefined and the source `none`. Returns `undefined` for any other line.
+ * cost is undefined and the source `none`. Usage is absent unless both totals are reported.
  */
 export function parseQaapCodexTurnUsage(line: string): QaapTurnUsage | undefined {
     const record = parseJsonObject(line);
     if (record?.type !== 'turn.completed') {
         return undefined;
     }
-    const usage = record.usage && typeof record.usage === 'object' ? record.usage as Record<string, unknown> : {};
+    const usage = record.usage as Record<string, unknown> | undefined;
+    const inputTokens = usage?.input_tokens;
+    const outputTokens = usage?.output_tokens;
+    if (typeof inputTokens !== 'number' || !Number.isSafeInteger(inputTokens) || inputTokens < 0
+        || typeof outputTokens !== 'number' || !Number.isSafeInteger(outputTokens) || outputTokens < 0) {
+        return undefined;
+    }
     return {
-        inputTokens: asCount(usage.input_tokens),
-        outputTokens: asCount(usage.output_tokens),
+        inputTokens,
+        outputTokens,
         source: 'none',
     };
 }

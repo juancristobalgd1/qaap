@@ -93,11 +93,11 @@ export function localizeTranscriptDelegationState(state: TranscriptDelegationChi
     return nls.localize(label.key, label.text);
 }
 
-/** How far a team is: "Team · 1 of 2 done", with the total cost when each has one. */
-export function formatTranscriptDelegationSummaryText(totals: TranscriptDelegationTotals, done: number): string {
+/** How far a team is, with known tokens and the total cost when each has one. */
+export function formatTranscriptDelegationSummaryText(totals: TranscriptDelegationTotals, done: number, tokens?: string): string {
     const progress = nls.localize('theia/qaap/delegation/teamProgress', 'Team · {0} of {1} done', String(done), String(totals.count));
     const cost = totals.costUsd ? formatTranscriptDelegationCost(totals.costUsd) : undefined;
-    return cost ? `${progress} · ${cost}` : progress;
+    return [progress, tokens && nls.localize('theia/qaap/delegation/teamTokens', '{0} tokens', tokens), cost].filter(value => value !== undefined).join(' · ');
 }
 
 interface TeammateView {
@@ -243,8 +243,15 @@ function paintProgress(card: HTMLElement): void {
     if (!heading || shown.length === 0) {
         return;
     }
+    let knownTokens: number | undefined;
+    for (const { child } of shown) {
+        if (child.inputTokens !== undefined || child.outputTokens !== undefined) {
+            knownTokens = (knownTokens ?? 0) + (child.inputTokens ?? 0) + (child.outputTokens ?? 0);
+        }
+    }
     const text = formatTranscriptDelegationSummaryText(resolveTranscriptDelegationTotals(shown.map(view => view.child)),
-        shown.filter(view => isTranscriptDelegationTerminalState(stateOf(view))).length);
+        shown.filter(view => isTranscriptDelegationTerminalState(stateOf(view))).length,
+        formatTranscriptDelegationTokens({ inputTokens: knownTokens }));
     if (heading.textContent !== text) {
         heading.textContent = text;
     }

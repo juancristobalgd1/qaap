@@ -1627,6 +1627,9 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
         const finalResultWatcher = requestedAdapter.spawnQuirks.emitsStreamJsonFinalResult || qaapAcpFlavorPrintsStreamJson(acpFlavor)
             ? new QaapAgentFinalResultWatcher()
             : undefined;
+        const codexUsageWatcher = !acpFlavor && harnessAdapter.agentId === 'codex'
+            ? new QaapAgentFinalResultWatcher('codex')
+            : undefined;
         // OpenCode (`opencode run --format json`) emits `step_finish` with `reason: "stop"` when done,
         // but can linger with open LSP/MCP handles. End it after a quiet grace unless another step starts.
         const opencodeFinalStepWatcher = !finalResultWatcher && requestedAdapter.spawnQuirks.watchesFatalStderr && !acpFlavor
@@ -1759,6 +1762,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                 return;
             }
             firstStepMetrics?.push(chunkText, Date.now());
+            codexUsageWatcher?.push(chunkText);
             opencodeSilentStartWatch?.pushStdout(chunkText);
             opencodeMidTurnStallWatch?.pushStdout(chunkText);
             if (finalResultWatcher && !exitAfterResultTimer) {
@@ -1906,10 +1910,10 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
             clearTimeout(exitAfterResultTimer);
             opencodeSilentStartWatch?.stop();
             opencodeMidTurnStallWatch?.stop();
-            // The turn's usage from its final result line, kept on the task: the conversation settle copies it to the turn verdict.
-            // Only with delegation on (its cost totals read it): with the flag off the persisted task is unchanged.
-            const turnUsage = isQaapAgentDelegationEnabled(process.env)
-                ? (finalResultWatcher?.result?.usage ?? opencodeFinalStepWatcher?.result?.usage)
+            // Conversation settlement copies task usage to the verdict. Other harnesses retain the delegation gate.
+            const recordUsage = codexUsageWatcher || acpFlavor === 'opencode' || isQaapAgentDelegationEnabled(process.env);
+            const turnUsage = recordUsage
+                ? codexUsageWatcher?.result?.usage ?? finalResultWatcher?.result?.usage ?? opencodeFinalStepWatcher?.result?.usage
                 : undefined;
             const usageTask = ctx.tasks.get(task.id);
             if (turnUsage && usageTask?.state === 'running') {

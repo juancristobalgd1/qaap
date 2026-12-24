@@ -3,9 +3,9 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { parseQaapClaudeResultUsage, parseQaapOpenCodeStepUsage, type QaapTurnUsage } from '../common/qaap-turn-usage';
+import { parseQaapClaudeResultUsage, parseQaapCodexTurnUsage, parseQaapOpenCodeStepUsage, type QaapTurnUsage } from '../common/qaap-turn-usage';
 
-/** The final `{"type":"result"}` event of a stream-json turn. */
+/** The final result of a JSON stream turn. */
 export interface QaapAgentFinalResult {
     readonly isError: boolean;
     /** The turn's usage as the CLI reported it in the same event; absent when the event carries none. */
@@ -13,14 +13,14 @@ export interface QaapAgentFinalResult {
 }
 
 /**
- * Watches a stream-json stdout (Claude Code, OpenClaude) for the turn's final `result` event.
- * The answer is complete at that point; the CLI may still spend a long time exiting (telemetry,
- * auto-update checks behind the egress allowlist), which kept the turn showing as working.
+ * Watches stdout for a Claude-style `result` or a Codex `turn.completed` with usage.
  */
 export class QaapAgentFinalResultWatcher {
 
     protected buffer = '';
     protected found: QaapAgentFinalResult | undefined;
+
+    constructor(protected readonly format: 'claude' | 'codex' = 'claude') {}
 
     /** Feeds a stdout chunk; returns the result once it has been seen. */
     push(chunk: string): QaapAgentFinalResult | undefined {
@@ -32,7 +32,7 @@ export class QaapAgentFinalResultWatcher {
         while (newline >= 0) {
             const line = this.buffer.slice(0, newline).trim();
             this.buffer = this.buffer.slice(newline + 1);
-            const result = parseFinalResultLine(line);
+            const result = this.format === 'codex' ? parseCodexResultLine(line) : parseFinalResultLine(line);
             if (result) {
                 this.found = result;
                 this.buffer = '';
@@ -50,6 +50,11 @@ export class QaapAgentFinalResultWatcher {
     get result(): QaapAgentFinalResult | undefined {
         return this.found;
     }
+}
+
+function parseCodexResultLine(line: string): QaapAgentFinalResult | undefined {
+    const usage = parseQaapCodexTurnUsage(line);
+    return usage ? { isError: false, usage } : undefined;
 }
 
 function parseFinalResultLine(line: string): QaapAgentFinalResult | undefined {

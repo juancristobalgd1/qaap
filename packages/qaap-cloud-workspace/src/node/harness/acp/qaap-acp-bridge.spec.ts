@@ -14,6 +14,7 @@ import * as path from 'path';
 import { pathToFileURL } from 'url';
 import { QaapQaiqStreamAccumulator } from '@theia/qaap-shared-core/lib/common/qaap-qaiq-stream';
 import { resolveQaapCloudWorkspaceResource } from '../../qaap-cloud-workspace-resource';
+import { QaapAgentFinalResultWatcher } from '../../qaap-agent-final-result-watcher';
 import { QAAP_ACP_BRIDGE_FILE, resolveQaapAcpBridgePath, resolveQaapAcpGateClientPath } from './qaap-acp-bridge-launch';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -381,6 +382,24 @@ describe('qaap-acp-bridge.mjs', function (): void {
             const result = lines[lines.length - 1] as Record<string, any>;
             expect(result).to.deep.include({ type: 'result', is_error: false, stop_reason: 'end_turn', result: '', total_cost_usd: 0.5 });
             expect(result.usage.output_tokens).to.equal(25);
+        });
+
+        it('passes OpenCode ACP turn usage through the final result watcher without inventing missing usage or cost', () => {
+            const translator = new bridge.AcpStreamTranslator(bridge.FLAVORS.opencode);
+            translator.update({ sessionUpdate: 'usage_update', used: 300, size: 1000, cost: { amount: 0.25, currency: 'USD' } }, '/w');
+            const result = translator.result('end_turn', { inputTokens: 100, outputTokens: 20 })[0];
+            expect(new QaapAgentFinalResultWatcher().push(`${JSON.stringify(result)}\n`)).to.deep.equal({
+                isError: false, usage: { inputTokens: 100, outputTokens: 20, costUsd: 0.25, source: 'reported' },
+            });
+
+            const noCost = new bridge.AcpStreamTranslator(bridge.FLAVORS.opencode);
+            noCost.update({ sessionUpdate: 'usage_update', used: 300, size: 1000, cost: { amount: 1, currency: 'EUR' } }, '/w');
+            expect(new QaapAgentFinalResultWatcher().push(`${JSON.stringify(noCost.result('end_turn', { inputTokens: 3, outputTokens: 2 })[0])}\n`))
+                .to.deep.equal({ isError: false, usage: { inputTokens: 3, outputTokens: 2, source: 'none' } });
+            for (const usage of [undefined, {}, { inputTokens: 10 }, { inputTokens: -1, outputTokens: 0 }]) {
+                const line = JSON.stringify(noCost.result('end_turn', usage)[0]);
+                expect(new QaapAgentFinalResultWatcher().push(`${line}\n`)).to.deep.equal({ isError: false });
+            }
         });
 
         it('marks a failed tool as an error and a non end_turn stop as an error result', () => {

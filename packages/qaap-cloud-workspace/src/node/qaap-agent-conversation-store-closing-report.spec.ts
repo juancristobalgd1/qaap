@@ -8,6 +8,7 @@ import { toConversationSummary, type QaapAgentConversation } from '../common/qaa
 import { buildAgentClosingReport } from '../common/qaap-agent-closing-report';
 import { appendClosingReportTrace } from './qaap-agent-conversation-store-helpers';
 import { recordTurnVerdict } from './qaap-agent-conversation-store-activity2';
+import { QaapAgentFinalResultWatcher } from './qaap-agent-final-result-watcher';
 
 function conversation(): QaapAgentConversation {
     return {
@@ -61,5 +62,19 @@ describe('conversation store closing report', () => {
         const report = buildAgentClosingReport({ state: 'completed', diff: { added: 0, removed: 0 } })!;
         const next = recordTurnVerdict(conversation(), 'u1', { state: 'completed' }, undefined, 9, report);
         expect(next.messages[0].turnVerdict).to.deep.equal({ taskState: 'completed', closingReport: report, settledAt: 9 });
+    });
+
+    it('records streamed Codex usage once on the initiating message', () => {
+        const watcher = new QaapAgentFinalResultWatcher('codex');
+        expect(watcher.push('{"type":"turn.started"}\n{"type":"turn.completed","usage":{"input_tokens":24763,')).to.equal(undefined);
+        watcher.push('"cached_input_tokens":24448,"output_tokens":122,"reasoning_output_tokens":0}}\n');
+
+        const conv = { ...conversation(), agentId: 'codex' };
+        const next = recordTurnVerdict({
+            ...conv,
+            messages: [...conv.messages, { id: 'u2', role: 'user', content: 'also do this', createdAt: 2, joinedTurnOfMessageId: 'u1' }],
+        }, 'u1', { state: 'completed', usage: watcher.result?.usage }, undefined, 9);
+        expect(next.messages[0].turnVerdict?.usage).to.deep.equal({ inputTokens: 24763, outputTokens: 122, source: 'none' });
+        expect(next.messages[2].turnVerdict).to.deep.equal({ taskState: 'completed', settledAt: 9 });
     });
 });
