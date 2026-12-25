@@ -1657,6 +1657,94 @@ a.qaap-pr-check:hover .qaap-pr-check-name {
   font-size: 12px;
 }
 
+/* A failed Actions job: its log is one nested scroll area, so it stays bounded and scrolls on its own (touch). */
+.qaap-pr-check-log-section {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 6px;
+  margin: 0 -6px 4px;
+  padding: 0 6px;
+}
+
+.qaap-pr-check-log-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.qaap-pr-check-log-toggle,
+.qaap-pr-check-rerun-button {
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid color-mix(in srgb, var(--theia-foreground) 12%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--theia-foreground) 5%, transparent);
+  color: var(--theia-foreground);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.qaap-pr-check-log-toggle:disabled,
+.qaap-pr-check-rerun-button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.qaap-pr-check-log-link {
+  color: var(--theia-textLink-foreground);
+  font-size: 12px;
+}
+
+.qaap-pr-check-log-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 4px;
+}
+
+.qaap-pr-check-log {
+  display: block;
+  box-sizing: border-box;
+  min-height: 0;
+  max-width: 100%;
+  max-height: 260px;
+  margin: 0;
+  padding: 8px 10px;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--theia-foreground) 5%, transparent);
+  color: var(--theia-foreground);
+  font-family: var(--theia-code-font-family, ui-monospace, monospace);
+  font-size: 11.5px;
+  line-height: 1.45;
+  white-space: pre;
+}
+
+.qaap-pr-check-log-note,
+.qaap-pr-check-rerun-status {
+  margin: 0;
+  color: var(--theia-descriptionForeground);
+  font-size: 12px;
+}
+
+.qaap-pr-check-log-error,
+.qaap-pr-check-rerun-error {
+  color: var(--theia-errorForeground);
+  font-size: 12px;
+}
+
+.qaap-pr-check-rerun {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 4px 0 0;
+}
+
 .qaap-pr-timeline {
   position: relative;
   display: flex;

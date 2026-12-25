@@ -1740,3 +1740,101 @@ describe('QaapGithubOauthEndpoint.resolveMergeTargetRepository (Work Hub PR merg
         expect(await resolve('acme', 'not-a-project')).to.equal(undefined);
     });
 });
+
+describe('QaapGithubOauthEndpoint Actions job log and re-run of failed jobs', () => {
+    interface FakeResponse { statusCode: number; body: unknown; status(code: number): FakeResponse; json(body: unknown): FakeResponse }
+    const fakeResponse = (): FakeResponse => {
+        const res: FakeResponse = {
+            statusCode: 200,
+            body: undefined,
+            status(code: number): FakeResponse { res.statusCode = code; return res; },
+            json(body: unknown): FakeResponse { res.body = body; return res; },
+        };
+        return res;
+    };
+    const signedIn = { kind: 'authenticated', session: { accessToken: 'secret-token', user: { login: 'alice' } }, userLogin: 'alice' };
+    const endpointFor = (auth: unknown, overrides: Record<string, unknown> = {}): QaapGithubOauthEndpoint => {
+        const endpoint = Object.create(QaapGithubOauthEndpoint.prototype) as QaapGithubOauthEndpoint;
+        Object.assign(endpoint, {
+            authenticateGithub: async () => auth,
+            resolveMergeTargetRepository: async () => ({ fullName: 'o/r' }),
+            auth: { logSecurityEvent: () => undefined },
+            ...overrides,
+        });
+        return endpoint;
+    };
+    type Handlers = {
+        handleGithubActionsJobLog(req: unknown, res: unknown): Promise<void>;
+        handleRerunGithubActionsFailedJobs(req: unknown, res: unknown): Promise<void>;
+        respondGithubActionsError(err: unknown, auth: unknown, res: unknown, fallback: string): void;
+    };
+
+    it('answers 401 for a job log without a GitHub session', async () => {
+        const res = fakeResponse();
+        await (endpointFor({ kind: 'unauthorized' }) as unknown as Handlers).handleGithubActionsJobLog(
+            { query: { owner: 'o', repo: 'r', jobId: '7' } }, res);
+        expect(res.statusCode).to.equal(401);
+    });
+
+    it('rejects a job id that is not a positive integer, and a path segment that is not a repository name', async () => {
+        const endpoint = endpointFor(signedIn) as unknown as Handlers;
+        const bad = fakeResponse();
+        await endpoint.handleGithubActionsJobLog({ query: { owner: 'o', repo: 'r', jobId: 'abc' } }, bad);
+        expect(bad.statusCode).to.equal(400);
+        const dots = fakeResponse();
+        await endpoint.handleGithubActionsJobLog({ query: { owner: '..', repo: 'r', jobId: '7' } }, dots);
+        expect(dots.statusCode).to.equal(400);
+    });
+
+    it('answers 401 for a re-run without a GitHub session, and never starts one', async () => {
+        const res = fakeResponse();
+        await (endpointFor({ kind: 'unauthorized' }) as unknown as Handlers).handleRerunGithubActionsFailedJobs(
+            { body: { owner: 'o', repo: 'r', runId: 5 } }, res);
+        expect(res.statusCode).to.equal(401);
+    });
+
+    it('rejects a run id that is not a positive integer', async () => {
+        const res = fakeResponse();
+        await (endpointFor(signedIn) as unknown as Handlers).handleRerunGithubActionsFailedJobs(
+            { body: { owner: 'o', repo: 'r', runId: 'x' } }, res);
+        expect(res.statusCode).to.equal(400);
+    });
+
+    it('refuses a re-run of a repository that is not one of the user projects, and logs the denial', async () => {
+        const events: { event: string; detail: Record<string, unknown> }[] = [];
+        const res = fakeResponse();
+        const endpoint = endpointFor(signedIn, {
+            resolveMergeTargetRepository: async () => undefined,
+            auth: { logSecurityEvent: (event: string, detail: Record<string, unknown>) => { events.push({ event, detail }); } },
+        });
+        await (endpoint as unknown as Handlers).handleRerunGithubActionsFailedJobs({ body: { owner: 'acme', repo: 'secret', runId: 5 } }, res);
+        expect(res.statusCode).to.equal(403);
+        expect(events).to.have.length(1);
+        expect(events[0].event).to.equal('ownership_denied');
+        expect(events[0].detail).to.include({ action: 'rerun_failed_jobs', owner: 'acme', repo: 'secret' });
+        expect(JSON.stringify(res.body)).to.not.include('secret-token');
+    });
+
+    it('maps GitHub failures of an Actions call to a status, without the token in the answer', () => {
+        const endpoint = endpointFor(signedIn) as unknown as Handlers;
+        const answer = (err: unknown): FakeResponse => {
+            const res = fakeResponse();
+            endpoint.respondGithubActionsError(err, signedIn, res, 'fallback');
+            return res;
+        };
+        const failure = (status: number, message = `GitHub said ${status}`, extra: Record<string, unknown> = {}): Error =>
+            Object.assign(new Error(message), { status }, extra);
+
+        expect(answer(failure(401)).statusCode).to.equal(401);
+        expect(answer(failure(404)).statusCode).to.equal(404);
+        expect(answer(failure(410)).statusCode).to.equal(410);
+        expect(answer(failure(422)).statusCode).to.equal(409);
+        expect(answer(failure(500)).statusCode).to.equal(502);
+        expect(answer(failure(403, 'Resource not accessible by integration')).statusCode).to.equal(403);
+        const limited = answer(failure(403, 'API rate limit exceeded', { rateLimited: true }));
+        expect(limited.statusCode).to.equal(429);
+        const forbidden = answer(failure(403, 'Resource not accessible by integration'));
+        expect(forbidden.body).to.deep.equal({ error: 'Resource not accessible by integration' });
+        expect(JSON.stringify(answer(failure(500, 'boom')).body)).to.not.include('secret-token');
+    });
+});

@@ -5,15 +5,19 @@
 
 import {
     fetchQaapGithubPullRequestFiles,
+    fetchQaapGithubActionsJobLog,
     mergeQaapGithubPullRequest,
+    rerunQaapGithubFailedJobs,
     writeQaapGithubPullRequest,
 } from '@theia/qaap-adapters/lib/browser/qaap-github-auth-client';
 import type {
+    QaapGithubJobLogResponse,
     QaapGithubPullRequestCheck,
     QaapGithubPullRequestFilesResponse,
     QaapGithubPullRequestSummary,
     QaapGithubPullRequestTimelineEvent,
     QaapGithubPullRequestWriteRequest,
+    QaapGithubRerunFailedJobsRequest,
 } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import { QAAP_GITHUB_TIMELINE_TEXT_LIMIT } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import { nls } from '@theia/core/lib/common/nls';
@@ -40,7 +44,23 @@ export interface MobileProjectsPullRequestDetailHost {
     loadPullRequestFiles?(pullRequest: QaapGithubPullRequestSummary): Promise<QaapGithubPullRequestFilesResponse>;
     /** Publishes on GitHub; replaced in tests. */
     writePullRequest?(request: QaapGithubPullRequestWriteRequest): Promise<void>;
+    /** The last lines of one Actions job log; replaced in tests. */
+    readJobLog?(owner: string, repo: string, jobId: number): Promise<QaapGithubJobLogResponse>;
+    /** Re-runs the failed jobs of one workflow run; replaced in tests. */
+    rerunFailedJobs?(request: QaapGithubRerunFailedJobsRequest): Promise<void>;
 }
+
+/** A failed check's log as the detail shows it: loading, the loaded tail, or why it could not be read. */
+export type PullRequestCheckLogState =
+    { readonly status: 'loading' }
+    | { readonly status: 'loaded'; readonly log: QaapGithubJobLogResponse }
+    | { readonly status: 'error'; readonly message: string };
+
+/** A re-run of one workflow run's failed jobs: pending, started, or refused with GitHub's reason. */
+export type PullRequestRerunState =
+    { readonly status: 'pending' }
+    | { readonly status: 'done' }
+    | { readonly status: 'error'; readonly message: string };
 
 /** GitHub's clock and this one may differ by this much when a published entry is matched with the timeline's. */
 const PUBLISHED_CLOCK_SKEW_MS = 5 * 60_000;
@@ -64,6 +84,10 @@ export class MobileProjectsPullRequestDetailUi {
     protected descriptionEditing = false;
     protected descriptionExpanded = true;
     protected checksExpanded = true;
+    /** Job ids whose log is shown under their check. */
+    protected readonly openCheckLogs = new Set<number>();
+    protected readonly checkLogs = new Map<number, PullRequestCheckLogState>();
+    protected readonly rerunStates = new Map<number, PullRequestRerunState>();
     protected mergeConfirming = false;
     protected merging = false;
     protected merged = false;
@@ -794,7 +818,9 @@ export class MobileProjectsPullRequestDetailUi {
         for (const check of [...checks].sort((left, right) => CHECK_STATE_ORDER.indexOf(this.checkState(left)) - CHECK_STATE_ORDER.indexOf(this.checkState(right))
             || left.name.localeCompare(right.name))) {
             const checkState = this.checkState(check);
-            const row = document.createElement(check.url ? 'a' : 'div');
+            // A failed Actions job gets its own log control, so its row is not a link (a button cannot sit inside one).
+            const hasLog = checkState === 'failed' && check.jobId !== undefined;
+            const row = document.createElement(check.url && !hasLog ? 'a' : 'div');
             row.className = `qaap-pr-check theia-mod-${checkState}`;
             if (check.url && row instanceof HTMLAnchorElement) {
                 row.href = check.url;
@@ -825,8 +851,179 @@ export class MobileProjectsPullRequestDetailUi {
             state.textContent = this.checkStateLabel(check, checkState);
             row.append(icon, text, state);
             list.append(row);
+            if (hasLog && check.jobId !== undefined) {
+                list.append(this.createCheckLogSection(pullRequest, check, check.jobId));
+            }
+        }
+        for (const runId of this.failedWorkflowRunIds(checks)) {
+            list.append(this.createRerunControl(pullRequest, runId));
         }
         return list;
+    }
+
+    /** The workflow runs with a failed Actions job, in the order the checks list them. */
+    protected failedWorkflowRunIds(checks: readonly QaapGithubPullRequestCheck[]): number[] {
+        const runIds = new Set<number>();
+        for (const check of checks) {
+            if (this.checkFailed(check) && check.workflowRunId !== undefined) {
+                runIds.add(check.workflowRunId);
+            }
+        }
+        return [...runIds];
+    }
+
+    /** "View log" under a failed job, and the tail of its log once it is open. */
+    protected createCheckLogSection(pullRequest: QaapGithubPullRequestSummary, check: QaapGithubPullRequestCheck, jobId: number): HTMLElement {
+        const section = document.createElement('div');
+        section.className = 'qaap-pr-check-log-section';
+        const actions = document.createElement('div');
+        actions.className = 'qaap-pr-check-log-actions';
+        const open = this.openCheckLogs.has(jobId);
+        const toggle = document.createElement('button');
+        toggle.type = 'button';
+        toggle.className = 'qaap-pr-check-log-toggle';
+        toggle.setAttribute('aria-expanded', String(open));
+        toggle.textContent = open
+            ? nls.localize('qaap/pullRequests/hideLog', 'Hide log')
+            : nls.localize('qaap/pullRequests/viewLog', 'View log');
+        toggle.addEventListener('click', () => this.toggleCheckLog(pullRequest, jobId));
+        actions.append(toggle);
+        if (check.url) {
+            const link = document.createElement('a');
+            link.className = 'qaap-pr-check-log-link';
+            link.href = check.url;
+            link.target = '_blank';
+            link.rel = 'noreferrer';
+            link.textContent = nls.localize('qaap/pullRequests/openOnGithub', 'Open on GitHub');
+            actions.append(link);
+        }
+        section.append(actions);
+        if (open) {
+            section.append(this.createCheckLogBody(this.checkLogs.get(jobId)));
+        }
+        return section;
+    }
+
+    protected createCheckLogBody(entry: PullRequestCheckLogState | undefined): HTMLElement {
+        const body = document.createElement('div');
+        body.className = 'qaap-pr-check-log-body';
+        if (!entry || entry.status === 'loading') {
+            const loading = document.createElement('p');
+            loading.className = 'qaap-pr-check-log-note';
+            loading.setAttribute('role', 'status');
+            loading.textContent = nls.localize('qaap/pullRequests/logLoading', 'Loading the log…');
+            body.append(loading);
+            return body;
+        }
+        if (entry.status === 'error') {
+            const failure = document.createElement('p');
+            failure.className = 'qaap-pr-check-log-error';
+            failure.setAttribute('role', 'alert');
+            failure.textContent = entry.message;
+            body.append(failure);
+            return body;
+        }
+        if (entry.log.truncated) {
+            const note = document.createElement('p');
+            note.className = 'qaap-pr-check-log-note';
+            note.textContent = nls.localize('qaap/pullRequests/logTruncated', 'Showing the last {0} lines.', String(entry.log.lineCount));
+            body.append(note);
+        }
+        if (entry.log.text === '') {
+            const empty = document.createElement('p');
+            empty.className = 'qaap-pr-check-log-note';
+            empty.textContent = nls.localize('qaap/pullRequests/logEmpty', 'The log is empty.');
+            body.append(empty);
+            return body;
+        }
+        const pre = document.createElement('pre');
+        pre.className = 'qaap-pr-check-log';
+        pre.tabIndex = 0;
+        pre.textContent = entry.log.text;
+        body.append(pre);
+        return body;
+    }
+
+    /** "Re-run failed jobs" for one workflow run, with its pending, started or refused state. */
+    protected createRerunControl(pullRequest: QaapGithubPullRequestSummary, runId: number): HTMLElement {
+        const state = this.rerunStates.get(runId);
+        const row = document.createElement('div');
+        row.className = 'qaap-pr-check-rerun';
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'qaap-pr-check-rerun-button';
+        button.textContent = nls.localize('qaap/pullRequests/rerunFailed', 'Re-run failed jobs');
+        button.disabled = state?.status === 'pending';
+        button.addEventListener('click', () => { void this.rerunFailedJobs(pullRequest, runId); });
+        const status = document.createElement('span');
+        status.className = 'qaap-pr-check-rerun-status';
+        status.setAttribute('role', 'status');
+        if (state?.status === 'pending') {
+            status.textContent = nls.localize('qaap/pullRequests/rerunPending', 'Re-running…');
+        } else if (state?.status === 'done') {
+            status.textContent = nls.localize('qaap/pullRequests/rerunDone', 'Re-run started');
+        } else if (state?.status === 'error') {
+            status.classList.add('qaap-pr-check-rerun-error');
+            status.textContent = nls.localize('qaap/pullRequests/rerunError', 'Could not re-run: {0}', state.message);
+        }
+        row.append(button, status);
+        return row;
+    }
+
+    protected toggleCheckLog(pullRequest: QaapGithubPullRequestSummary, jobId: number): void {
+        if (this.openCheckLogs.delete(jobId)) {
+            this.refreshChecksList();
+            return;
+        }
+        this.openCheckLogs.add(jobId);
+        if (this.checkLogs.get(jobId)?.status === 'loaded') {
+            this.refreshChecksList();
+            return;
+        }
+        void this.loadCheckLog(pullRequest, jobId);
+    }
+
+    protected async loadCheckLog(pullRequest: QaapGithubPullRequestSummary, jobId: number): Promise<void> {
+        this.checkLogs.set(jobId, { status: 'loading' });
+        this.refreshChecksList();
+        try {
+            const log = await (this.host.readJobLog?.(pullRequest.owner, pullRequest.repo, jobId)
+                ?? fetchQaapGithubActionsJobLog(pullRequest.owner, pullRequest.repo, jobId));
+            this.checkLogs.set(jobId, { status: 'loaded', log });
+        } catch (error) {
+            this.checkLogs.set(jobId, { status: 'error', message: error instanceof Error ? error.message : String(error) });
+        }
+        this.refreshChecksList();
+    }
+
+    protected async rerunFailedJobs(pullRequest: QaapGithubPullRequestSummary, runId: number): Promise<void> {
+        if (this.rerunStates.get(runId)?.status === 'pending') {
+            return;
+        }
+        this.rerunStates.set(runId, { status: 'pending' });
+        this.refreshChecksList();
+        try {
+            const request = { owner: pullRequest.owner, repo: pullRequest.repo, runId };
+            await (this.host.rerunFailedJobs?.(request) ?? rerunQaapGithubFailedJobs(request));
+            this.rerunStates.set(runId, { status: 'done' });
+        } catch (error) {
+            this.rerunStates.set(runId, { status: 'error', message: error instanceof Error ? error.message : String(error) });
+        }
+        this.refreshChecksList();
+        // The re-run jobs show up as running checks on GitHub; fetch them now rather than at the next poll.
+        if (this.rerunStates.get(runId)?.status === 'done') {
+            await this.host.reloadPullRequest?.(pullRequest);
+        }
+    }
+
+    /** Rebuilds only the checks list, so a log or a re-run state changes without moving the text being written. */
+    protected refreshChecksList(): void {
+        const pullRequest = this.host.pullRequestDetail;
+        const root = this.host.scroll.querySelector('.qaap-pr');
+        if (!pullRequest || !root) {
+            return;
+        }
+        root.querySelector('.qaap-pr-checks')?.replaceWith(this.createChecksContent(pullRequest));
     }
 
     /** The counts of every state over a bar with one part per state; the running part moves. */

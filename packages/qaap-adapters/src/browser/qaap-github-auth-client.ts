@@ -24,7 +24,9 @@ import {
     type QaapAuthSessionResponse,
     type QaapAuthSessionGithubCredential,
     type QaapGithubCreateRepositoryRequest,
+    type QaapGithubJobLogResponse,
     type QaapGithubMergePullRequestRequest,
+    type QaapGithubRerunFailedJobsRequest,
     type QaapGithubPullRequestFilesResponse,
     type QaapGithubPullRequestWriteRequest,
     type QaapGithubMergePullRequestResponse,
@@ -681,6 +683,36 @@ export async function mergeQaapGithubPullRequest(request: QaapGithubMergePullReq
         throw QaapUserFacingErrors.fromBody(JSON.stringify(body), response.status, undefined, `Failed to merge pull request (${response.status})`);
     }
     return body as QaapGithubMergePullRequestResponse;
+}
+
+/** The last lines of one GitHub Actions job log. Rejects with a readable message (a sign-in, a missing log, a limit). */
+export async function fetchQaapGithubActionsJobLog(owner: string, repo: string, jobId: number): Promise<QaapGithubJobLogResponse> {
+    const params = new URLSearchParams({ owner, repo, jobId: String(jobId) });
+    const response = await fetchQaapOrTimeoutError(`${QAAP_GITHUB_API_PATH}/actions/job-log?${params.toString()}`, qaapAuthenticatedFetchInit(),
+        QAAP_GITHUB_PULL_REQUESTS_TIMEOUT_MS, () => nls.localize('qaap/githubActions/logTimedOut', 'Reading the job log took too long.'));
+    const body = await response.json().catch(() => ({})) as Partial<QaapGithubJobLogResponse> & { error?: string };
+    if (!response.ok || typeof body.text !== 'string') {
+        throw QaapUserFacingErrors.fromBody(JSON.stringify(body), response.status, undefined,
+            nls.localize('qaap/githubActions/logUnavailable', 'The job log could not be read ({0}).', String(response.status)));
+    }
+    return body as QaapGithubJobLogResponse;
+}
+
+/** Re-runs only the failed jobs of one workflow run. Rejects with GitHub's reason when it refuses. */
+export async function rerunQaapGithubFailedJobs(request: QaapGithubRerunFailedJobsRequest): Promise<void> {
+    const response = await fetchQaapOrTimeoutError(`${QAAP_GITHUB_API_PATH}/actions/rerun-failed`, qaapAuthenticatedFetchInit({
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(request),
+    }), QAAP_GITHUB_MERGE_TIMEOUT_MS, () => nls.localize(
+        'qaap/githubActions/rerunTimedOut',
+        'Re-running the jobs took too long; GitHub may still start them. Refresh the pull request to check.'
+    ));
+    if (!response.ok) {
+        const body = await response.json().catch(() => ({})) as { error?: string };
+        throw QaapUserFacingErrors.fromBody(JSON.stringify(body), response.status, undefined,
+            nls.localize('qaap/githubActions/rerunUnavailable', 'The failed jobs could not be re-run ({0}).', String(response.status)));
+    }
 }
 
 /** Every changed file of a pull request with its whole diff. Rejects with a readable message. */

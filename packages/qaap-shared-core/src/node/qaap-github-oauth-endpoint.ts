@@ -23,7 +23,9 @@ import {
     QAAP_GITHUB_OAUTH_CALLBACK_PATH,
     QAAP_GITHUB_OAUTH_START_PATH,
     type QaapGithubCreateRepositoryRequest,
+    type QaapGithubJobLogResponse,
     type QaapGithubMergePullRequestRequest,
+    type QaapGithubRerunFailedJobsRequest,
     type QaapGithubPullRequestWriteRequest,
     QAAP_GITHUB_BODY_MAX_LENGTH,
     type QaapGithubOpenRepositoryRequest,
@@ -70,10 +72,13 @@ import {
     createGithubIssueComment,
     createGithubPullRequestReview,
     fetchGithubPullRequestRecord,
+    fetchGithubActionsJobLogTail,
     mergeGithubPullRequest,
+    rerunGithubWorkflowRunFailedJobs,
     updateGithubPullRequest,
     searchGithubIssues,
 } from './qaap-github-api';
+import { tailCiLog } from '../common/qaap-ci-log-tail';
 import { seedEmptyRepository } from './qaap-github-seed-empty-repository';
 import { QaapHostedGitFetch, type QaapHostedGitFetchResult } from './qaap-hosted-git-fetch';
 import { QaapHostedGitPush } from './qaap-hosted-git-push';
@@ -204,6 +209,9 @@ function buildSkipAuthDevUser(): { provider: 'gitlab'; login: string; name: stri
 /** How long a consumed OAuth state still answers a duplicate callback with the same sign-in. */
 const QAAP_OAUTH_DUPLICATE_CALLBACK_WINDOW_MS = 60_000;
 
+/** Bytes of a job log kept from its end before the lines are cut (the UI shows the last 200 lines). */
+const GITHUB_ACTIONS_LOG_READ_BYTES = 256 * 1024;
+
 @injectable()
 export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
     @inject(QaapGithubSessionStore)
@@ -318,6 +326,8 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         app.get(`${QAAP_GITHUB_API_PATH}/pull-requests/repository`, QaapAsyncRoute.wrap('qaap-github-oauth', (req, res) => this.handleGithubRepositoryPullRequests(req, res)));
         app.post(`${QAAP_GITHUB_API_PATH}/pull-requests/merge`, QaapAsyncRoute.wrap('qaap-github-oauth', (req, res) => this.handleMergeGithubPullRequest(req, res)));
         app.post(`${QAAP_GITHUB_API_PATH}/pull-requests/write`, QaapAsyncRoute.wrap('qaap-github-oauth', (req, res) => this.handleWriteGithubPullRequest(req, res)));
+        app.get(`${QAAP_GITHUB_API_PATH}/actions/job-log`, QaapAsyncRoute.wrap('qaap-github-oauth', (req, res) => this.handleGithubActionsJobLog(req, res)));
+        app.post(`${QAAP_GITHUB_API_PATH}/actions/rerun-failed`, QaapAsyncRoute.wrap('qaap-github-oauth', (req, res) => this.handleRerunGithubActionsFailedJobs(req, res)));
         app.get(`${QAAP_GITHUB_API_PATH}/issues`, QaapAsyncRoute.wrap('qaap-github-oauth', (req, res) => this.handleSearchGithubIssues(req, res)));
         app.get(`${QAAP_GITHUB_API_PATH}/issues/detail`, QaapAsyncRoute.wrap('qaap-github-oauth', (req, res) => this.handleGithubIssueDetail(req, res)));
         app.get(`${QAAP_GITHUB_API_PATH}/project-sessions`, (req, res) => this.handleProjectSessions(req, res));
@@ -1234,6 +1244,110 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             }
             res.status(status === 404 ? 404 : 502).json({ error: err instanceof Error ? err.message : 'Failed to load pull request' });
         }
+    }
+
+    /**
+     * The last lines of one GitHub Actions job log, ANSI-free and size-capped. A read: the user's own token
+     * reads it, so GitHub decides which logs they may see (as for the pull request detail).
+     */
+    protected async handleGithubActionsJobLog(req: Request, res: Response): Promise<void> {
+        const auth = await this.authenticateGithub(req);
+        if (auth.kind === 'unauthorized') {
+            res.status(401).json({ error: nls.localize('qaap/githubActions/notSignedIn', 'Not signed in') });
+            return;
+        }
+        if (auth.kind === 'skip') {
+            res.status(503).json({ error: nls.localize('qaap/githubActions/signInRequired', 'GitHub sign-in required') });
+            return;
+        }
+        const owner = this.cleanGithubPathSegment(typeof req.query.owner === 'string' ? req.query.owner : undefined);
+        const repo = this.cleanGithubPathSegment(typeof req.query.repo === 'string' ? req.query.repo : undefined);
+        const jobId = Number(req.query.jobId);
+        if (!owner || !repo || !Number.isSafeInteger(jobId) || jobId <= 0) {
+            res.status(400).json({ error: nls.localize('qaap/githubActions/invalidJob', 'Invalid job') });
+            return;
+        }
+        try {
+            const download = await fetchGithubActionsJobLogTail(auth.session.accessToken, owner, repo, jobId, GITHUB_ACTIONS_LOG_READ_BYTES);
+            const log = tailCiLog(download.text, { droppedBefore: download.truncated });
+            res.json({ jobId, text: log.text, lineCount: log.lineCount, truncated: log.truncated } satisfies QaapGithubJobLogResponse);
+        } catch (err) {
+            this.respondGithubActionsError(err, auth, res, nls.localize('qaap/githubActions/logFailed', 'The job log could not be read.'));
+        }
+    }
+
+    /**
+     * Re-runs only the failed jobs of one workflow run, as the signed-in user. Like merging, it is limited to the
+     * user's own projects: a re-run is a write to a repository the user works in.
+     */
+    protected async handleRerunGithubActionsFailedJobs(req: Request, res: Response): Promise<void> {
+        const auth = await this.authenticateGithub(req);
+        if (auth.kind === 'unauthorized') {
+            res.status(401).json({ error: nls.localize('qaap/githubActions/notSignedIn', 'Not signed in') });
+            return;
+        }
+        if (auth.kind === 'skip') {
+            res.status(503).json({ error: nls.localize('qaap/githubActions/signInRequired', 'GitHub sign-in required') });
+            return;
+        }
+        const body = (req.body ?? {}) as Partial<QaapGithubRerunFailedJobsRequest>;
+        const owner = this.cleanGithubPathSegment(typeof body.owner === 'string' ? body.owner : undefined);
+        const repo = this.cleanGithubPathSegment(typeof body.repo === 'string' ? body.repo : undefined);
+        const runId = typeof body.runId === 'number' ? body.runId : Number(body.runId);
+        if (!owner || !repo || !Number.isSafeInteger(runId) || runId <= 0) {
+            res.status(400).json({ error: nls.localize('qaap/githubActions/invalidRun', 'Invalid workflow run') });
+            return;
+        }
+        try {
+            const repository = await this.resolveMergeTargetRepository(auth.session.accessToken, auth.userLogin, owner, repo);
+            if (!repository) {
+                this.auth.logSecurityEvent('ownership_denied', {
+                    action: 'rerun_failed_jobs',
+                    userLogin: auth.session.user.login,
+                    owner,
+                    repo,
+                });
+                res.status(403).json({ error: nls.localize('qaap/githubActions/notYourProject', 'This workflow run does not belong to one of your QAAP projects') });
+                return;
+            }
+            await rerunGithubWorkflowRunFailedJobs(auth.session.accessToken, owner, repo, runId);
+            res.json({ ok: true });
+        } catch (err) {
+            this.respondGithubActionsError(err, auth, res, nls.localize('qaap/githubActions/rerunFailed', 'The failed jobs could not be re-run.'));
+        }
+    }
+
+    /**
+     * Maps a GitHub failure of an Actions call to a status: a rejected token answers 401 (sign in again), a rate
+     * limit 429, a missing resource 404, an expired log 410, a refusal 403 (GitHub's reason), a run that cannot be
+     * re-run 409, anything else 502. The token is never in the answer.
+     */
+    protected respondGithubActionsError(err: unknown, auth: QaapGithubAuthContext, res: Response, fallback: string): void {
+        if (this.respondGithubTokenRejected(err, auth, res)) {
+            return;
+        }
+        if ((err as { rateLimited?: boolean }).rateLimited === true) {
+            res.status(429).json({ error: nls.localize('qaap/githubActions/rateLimited', 'GitHub rate limit reached. Try again in a minute.') });
+            return;
+        }
+        const status = (err as { status?: number }).status;
+        if (status === 404) {
+            res.status(404).json({ error: nls.localize('qaap/githubActions/notFound', 'GitHub has no such job or run, or it is not visible to you.') });
+            return;
+        }
+        if (status === 410) {
+            res.status(410).json({ error: nls.localize('qaap/githubActions/logExpired', 'GitHub no longer keeps this log.') });
+            return;
+        }
+        if (status === 403) {
+            res.status(403).json({ error: err instanceof Error ? err.message : fallback });
+            return;
+        }
+        if (status === 409 || status === 422) {
+            res.status(409).json({ error: err instanceof Error ? err.message : fallback });
+            return;
+        }
+        res.status(502).json({ error: err instanceof Error ? err.message : fallback });
     }
 
     /**

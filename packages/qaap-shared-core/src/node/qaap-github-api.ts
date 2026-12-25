@@ -811,6 +811,20 @@ async function githubGetJson<T>(accessToken: string, url: string): Promise<T> {
     return await response.json() as T;
 }
 
+/**
+ * The workflow run and the job of a GitHub Actions check run, from its URL
+ * (`https://github.com/{owner}/{repo}/actions/runs/{run}/job/{job}`). The check run id is not the job id.
+ */
+export function githubActionsRunAndJobIds(url: string | null | undefined): { workflowRunId?: number; jobId?: number } {
+    const match = url?.match(/\/actions\/runs\/(\d+)\/job\/(\d+)/);
+    if (!match) {
+        return {};
+    }
+    const workflowRunId = Number(match[1]);
+    const jobId = Number(match[2]);
+    return workflowRunId > 0 && jobId > 0 ? { workflowRunId, jobId } : {};
+}
+
 /** Check runs (GitHub Actions and apps) plus legacy commit statuses on the head commit, deduplicated by name. */
 export async function fetchGithubPullRequestChecks(accessToken: string, owner: string, repo: string, sha: string): Promise<QaapGithubPullRequestCheck[]> {
     const base = `${resolveGithubApiBaseUrl()}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits/${encodeURIComponent(sha)}`;
@@ -842,6 +856,7 @@ export async function fetchGithubPullRequestChecks(accessToken: string, owner: s
             conclusion: status === 'completed' ? (run.conclusion ?? 'neutral') as QaapGithubPullRequestCheck['conclusion'] : undefined,
             url: run.html_url ?? run.details_url ?? undefined,
             ...(typeof run.id === 'number' && run.id > 0 ? { id: run.id } : {}),
+            ...githubActionsRunAndJobIds(run.html_url ?? run.details_url),
             ...(run.app?.slug ? { appSlug: run.app.slug } : {}),
             ...(run.output?.title ? { outputTitle: run.output.title } : {}),
             ...(run.output?.summary ? { outputSummary: run.output.summary } : {}),
@@ -1693,6 +1708,20 @@ export async function fetchGithubCheckRunAnnotations(
             ...(item.annotation_level ? { level: item.annotation_level } : {}),
             ...(item.title ? { title: item.title } : {}),
         }));
+}
+
+/**
+ * `POST /repos/{owner}/{repo}/actions/runs/{id}/rerun-failed-jobs`: re-runs only the failed jobs of a workflow
+ * run. GitHub answers 201 with no body; a run that cannot be re-run is refused with its own status.
+ */
+export async function rerunGithubWorkflowRunFailedJobs(accessToken: string, owner: string, repo: string, runId: number): Promise<void> {
+    const response = await fetchGithubRepositoryRequest(
+        `${githubRepoPath(owner, repo)}/actions/runs/${runId}/rerun-failed-jobs`,
+        { method: 'POST', headers: { ...githubHeaders(accessToken), 'Content-Type': 'application/json' }, body: '{}' },
+    );
+    if (!response.ok) {
+        throw new GithubApiError(`GitHub re-run failed jobs failed (${response.status})`, response.status, isGithubRateLimitResponse(response));
+    }
 }
 
 /** The tail of a GitHub Actions job log. */
