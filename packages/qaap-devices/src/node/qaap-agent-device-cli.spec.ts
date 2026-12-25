@@ -92,6 +92,34 @@ describe('QaapAgentDeviceCli', () => {
         }
     });
 
+    it('adds Android SDK platform-tools to PATH and ANDROID_HOME for Android runs when present', async () => {
+        const tempSdk = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-android-sdk-spec-'));
+        const platformTools = path.join(tempSdk, 'platform-tools');
+        fs.mkdirSync(platformTools, { recursive: true });
+        fs.writeFileSync(path.join(platformTools, 'adb'), '#!/bin/sh\n', { mode: 0o755 });
+        const savedHome = process.env.ANDROID_HOME;
+        const savedRoot = process.env.ANDROID_SDK_ROOT;
+        process.env.ANDROID_HOME = tempSdk;
+        delete process.env.ANDROID_SDK_ROOT;
+        try {
+            const calls: { args: readonly string[]; env?: Readonly<Record<string, string>> }[] = [];
+            const cli = cliWith(calls);
+            await cli.run(
+                { hostId: 'local', id: 'Pixel_9', platform: 'android', name: 'Pixel 9', booted: true, serial: 'emulator-5554', ownedByQaaq: false },
+                ['open', 'com.android.settings'],
+                undefined
+            );
+            const env = calls[0].env ?? {};
+            expect(env.ANDROID_HOME).to.equal(tempSdk);
+            expect(env.ANDROID_SDK_ROOT).to.equal(tempSdk);
+            expect(env.PATH?.split(path.delimiter)).to.include(platformTools);
+        } finally {
+            if (savedHome === undefined) { delete process.env.ANDROID_HOME; } else { process.env.ANDROID_HOME = savedHome; }
+            if (savedRoot === undefined) { delete process.env.ANDROID_SDK_ROOT; } else { process.env.ANDROID_SDK_ROOT = savedRoot; }
+            fs.rmSync(tempSdk, { recursive: true, force: true });
+        }
+    });
+
     it('refuses a run timeout above 300 s instead of clamping it', async () => {
         const calls: { args: readonly string[] }[] = [];
         const cli = cliWith(calls);

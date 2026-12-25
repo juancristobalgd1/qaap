@@ -33,9 +33,10 @@ import {
     QaapDeviceErrorBody,
     QaapDeviceInputRequest,
     QaapDeviceInstallRequest,
-    QaapDevicePlatform
+    QaapDevicePlatform,
+    QaapDeviceSshHostAddRequest
 } from '../common/qaap-device-protocol';
-import { isSafeAppId, isSafeDeviceId, isSafeDeviceUrl } from '../common/qaap-device-parsers';
+import { isSafeAppId, isSafeDeviceHostId, isSafeDeviceId, isSafeDeviceUrl } from '../common/qaap-device-parsers';
 import { QaapDeviceFrame, QaapDeviceService } from './qaap-device-service';
 
 const BODY_LIMIT = '64kb';
@@ -80,6 +81,18 @@ export class QaapUserDeviceEndpoint implements BackendApplicationContribution {
                 hostId: queryString(req, 'hostId'),
                 sessionsOnly: queryString(req, 'sessionsOnly') === '1'
             }));
+        });
+        app.post(`${base}${QAAP_USER_DEVICE_ROUTES.hosts}`, json({ limit: BODY_LIMIT }), (req, res) => {
+            this.respond(req, res, () => this.devices.addSshHost(this.sshHostAddFrom(this.body(req))));
+        });
+        app.delete(`${base}${QAAP_USER_DEVICE_ROUTES.hosts}/:hostId`, (req, res) => {
+            this.respond(req, res, () => {
+                const hostId = typeof req.params.hostId === 'string' ? req.params.hostId : '';
+                if (!isSafeDeviceHostId(hostId)) {
+                    throw new QaapDeviceError('invalid', 'Invalid SSH host id.');
+                }
+                return this.devices.removeSshHost(hostId);
+            });
         });
         app.get(`${base}${QAAP_USER_DEVICE_ROUTES.stream}`, (req, res) => {
             this.stream(req, res);
@@ -127,10 +140,11 @@ export class QaapUserDeviceEndpoint implements BackendApplicationContribution {
         app.get(`${base}${QAAP_USER_DEVICE_ROUTES.apps}`, (req, res) => {
             this.respond(req, res, () => {
                 const deviceId = queryString(req, 'deviceId');
+                const hostId = queryString(req, 'hostId');
                 if (deviceId === undefined || !isSafeDeviceId(deviceId)) {
                     throw new QaapDeviceError('invalid', 'deviceId is not a valid device id.');
                 }
-                return this.devices.listApps(deviceId);
+                return this.devices.listApps(deviceId, hostId);
             });
         });
         app.post(`${base}${QAAP_USER_DEVICE_ROUTES.appAction}`, json({ limit: BODY_LIMIT }), (req, res) => {
@@ -228,9 +242,10 @@ export class QaapUserDeviceEndpoint implements BackendApplicationContribution {
             }
         };
         const deviceId = queryString(req, 'deviceId') ?? '';
+        const hostId = queryString(req, 'hostId');
         // Fail before any byte is sent (unknown device, plugin off), so the error keeps its JSON status.
         try {
-            this.devices.checkStreamable(deviceId);
+            this.devices.checkStreamable(deviceId, hostId);
         } catch (error) {
             this.fail(res, error);
             return;
@@ -257,7 +272,7 @@ export class QaapUserDeviceEndpoint implements BackendApplicationContribution {
                 if (!res.writableEnded) {
                     res.end();
                 }
-            });
+            }, hostId);
         } catch (error) {
             clearRepeat();
             res.end();
@@ -355,35 +370,37 @@ export class QaapUserDeviceEndpoint implements BackendApplicationContribution {
 
     protected inputFrom(body: Record<string, unknown>): QaapDeviceInputRequest {
         const deviceId = optionalString(body, 'deviceId');
+        const hostId = optionalString(body, 'hostId');
+        const hostOpt = hostId !== undefined ? { hostId } : {};
         if (deviceId === undefined || !isSafeDeviceId(deviceId)) {
             throw new QaapDeviceError('invalid', 'deviceId is not a valid device id.');
         }
         if (body.kind === 'home' || body.kind === 'back' || body.kind === 'rotate' || body.kind === 'openSettings') {
-            return { deviceId, kind: body.kind };
+            return { ...hostOpt, deviceId, kind: body.kind };
         }
         if (body.kind === 'text' && typeof body.text === 'string' && body.text.length > 0 && body.text.length <= 1000) {
-            return { deviceId, kind: 'text', text: body.text, ...(body.submit === true ? { submit: true } : {}) };
+            return { ...hostOpt, deviceId, kind: 'text', text: body.text, ...(body.submit === true ? { submit: true } : {}) };
         }
         if (body.kind === 'key' && (body.key === 'enter' || body.key === 'backspace' || body.key === 'wake' || body.key === 'lock')) {
-            return { deviceId, kind: 'key', key: body.key };
+            return { ...hostOpt, deviceId, kind: 'key', key: body.key };
         }
         if (body.kind === 'appearance' && (body.mode === 'toggle' || body.mode === 'light' || body.mode === 'dark')) {
-            return { deviceId, kind: 'appearance', mode: body.mode };
+            return { ...hostOpt, deviceId, kind: 'appearance', mode: body.mode };
         }
         if (body.kind === 'textSize' && (body.direction === 'increment' || body.direction === 'decrement')) {
-            return { deviceId, kind: 'textSize', direction: body.direction };
+            return { ...hostOpt, deviceId, kind: 'textSize', direction: body.direction };
         }
         if (body.kind === 'openUrl' && typeof body.url === 'string' && isSafeDeviceUrl(body.url)) {
-            return { deviceId, kind: 'openUrl', url: body.url };
+            return { ...hostOpt, deviceId, kind: 'openUrl', url: body.url };
         }
         if (body.kind === 'tap' && typeof body.x === 'number' && typeof body.y === 'number') {
-            return { deviceId, kind: 'tap', x: body.x, y: body.y };
+            return { ...hostOpt, deviceId, kind: 'tap', x: body.x, y: body.y };
         }
         if (body.kind === 'touch'
             && (body.phase === 'down' || body.phase === 'move' || body.phase === 'up')
             && typeof body.x === 'number'
             && typeof body.y === 'number') {
-            return { deviceId, kind: 'touch', phase: body.phase, x: body.x, y: body.y };
+            return { ...hostOpt, deviceId, kind: 'touch', phase: body.phase, x: body.x, y: body.y };
         }
         if (body.kind === 'swipe'
             && typeof body.x1 === 'number'
@@ -391,13 +408,14 @@ export class QaapUserDeviceEndpoint implements BackendApplicationContribution {
             && typeof body.x2 === 'number'
             && typeof body.y2 === 'number') {
             const durationMs = typeof body.durationMs === 'number' ? body.durationMs : undefined;
-            return { deviceId, kind: 'swipe', x1: body.x1, y1: body.y1, x2: body.x2, y2: body.y2, ...(durationMs !== undefined ? { durationMs } : {}) };
+            return { ...hostOpt, deviceId, kind: 'swipe', x1: body.x1, y1: body.y1, x2: body.x2, y2: body.y2, ...(durationMs !== undefined ? { durationMs } : {}) };
         }
         throw new QaapDeviceError('invalid', 'Unsupported device input payload.');
     }
 
     protected appActionFrom(body: Record<string, unknown>): QaapDeviceAppActionRequest {
         const deviceId = optionalString(body, 'deviceId');
+        const hostId = optionalString(body, 'hostId');
         if (deviceId === undefined || !isSafeDeviceId(deviceId)) {
             throw new QaapDeviceError('invalid', 'deviceId is not a valid device id.');
         }
@@ -408,11 +426,12 @@ export class QaapUserDeviceEndpoint implements BackendApplicationContribution {
         if (body.action !== 'launch' && body.action !== 'relaunch' && body.action !== 'terminate') {
             throw new QaapDeviceError('invalid', 'action must be "launch", "relaunch" or "terminate".');
         }
-        return { deviceId, appId, action: body.action };
+        return { ...(hostId !== undefined ? { hostId } : {}), deviceId, appId, action: body.action };
     }
 
     protected installFrom(body: Record<string, unknown>): QaapDeviceInstallRequest {
         const deviceId = optionalString(body, 'deviceId');
+        const hostId = optionalString(body, 'hostId');
         if (deviceId === undefined || !isSafeDeviceId(deviceId)) {
             throw new QaapDeviceError('invalid', 'deviceId is not a valid device id.');
         }
@@ -420,7 +439,23 @@ export class QaapUserDeviceEndpoint implements BackendApplicationContribution {
         if (targetPath === undefined || targetPath.length === 0 || targetPath.length > 4096) {
             throw new QaapDeviceError('invalid', 'path must be a non-empty local package path.');
         }
-        return { deviceId, path: targetPath };
+        return { ...(hostId !== undefined ? { hostId } : {}), deviceId, path: targetPath };
+    }
+
+    protected sshHostAddFrom(body: Record<string, unknown>): QaapDeviceSshHostAddRequest {
+        const label = optionalString(body, 'label');
+        const target = optionalString(body, 'target');
+        if (!label || !target) {
+            throw new QaapDeviceError('invalid', 'label and target are required.');
+        }
+        return {
+            id: optionalString(body, 'id'),
+            label,
+            target,
+            port: typeof body.port === 'number' ? body.port : undefined,
+            identityFile: optionalString(body, 'identityFile'),
+            androidSdkRoot: optionalString(body, 'androidSdkRoot')
+        };
     }
 }
 

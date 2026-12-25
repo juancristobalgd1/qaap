@@ -59,6 +59,15 @@ export interface QaapAndroidNativeTranscoder {
     close(): void;
 }
 
+export interface QaapAndroidH264Session {
+    writeChunk(chunk: Buffer): boolean;
+    onFrame(listener: (frame: QaapNativeFrame) => void): void;
+    onExit(listener: () => void): void;
+    isAlive(): boolean;
+    stderrTail(): string;
+    close(): void;
+}
+
 /**
  * Incremental parser for the native bridge's 16-byte big-endian framed stdout stream:
  *   [uint32 magic = 'QAFR'][uint32 jpegLen][uint32 width][uint32 height][jpegLen bytes]
@@ -186,6 +195,23 @@ export class QaapDeviceNativeBridge {
         return this.wrapAndroidTranscoder(child);
     }
 
+    async openAndroidH264Session(
+        options?: { readonly maxEdge?: number; readonly quality?: number; readonly maxFps?: number }
+    ): Promise<QaapAndroidH264Session | undefined> {
+        const binary = await this.ensureBinary();
+        if (!binary) {
+            return undefined;
+        }
+        const maxEdge = String(options?.maxEdge ?? 960);
+        const quality = String(options?.quality ?? 75);
+        const maxFps = String(options?.maxFps ?? 30);
+        const child = this.spawnBridge(binary, ['android-h264', maxEdge, quality, maxFps]);
+        if (!child) {
+            return undefined;
+        }
+        return this.wrapAndroidH264Child(child);
+    }
+
     disposeAllSync(): void {
         for (const child of [...this.activeChildren]) {
             this.terminateChild(child);
@@ -214,9 +240,12 @@ export class QaapDeviceNativeBridge {
                     '-framework', 'Foundation',
                     '-framework', 'CoreGraphics',
                     '-framework', 'CoreImage',
+                    '-framework', 'CoreMedia',
+                    '-framework', 'CoreVideo',
                     '-framework', 'ImageIO',
                     '-framework', 'IOSurface',
                     '-framework', 'Metal',
+                    '-framework', 'VideoToolbox',
                     sourceFile,
                     '-o', tmpOut
                 ], { timeoutMs: COMPILE_TIMEOUT_MS });
@@ -407,6 +436,78 @@ export class QaapDeviceNativeBridge {
             isAlive: () => alive,
             close: () => {
                 failPending();
+                this.terminateChild(child);
+            }
+        };
+    }
+
+    protected wrapAndroidH264Child(child: ChildProcess): QaapAndroidH264Session {
+        const decoder = new QaapNativeFrameDecoder();
+        const frameListeners = new Set<(frame: QaapNativeFrame) => void>();
+        const exitListeners = new Set<() => void>();
+        let alive = true;
+        let stderrTail = '';
+
+        const notifyExit = (): void => {
+            if (!alive) {
+                return;
+            }
+            alive = false;
+            for (const listener of [...exitListeners]) {
+                try {
+                    listener();
+                } catch {
+                    // Ignore listener errors during teardown.
+                }
+            }
+            exitListeners.clear();
+            frameListeners.clear();
+        };
+
+        child.stdout?.on('data', (chunk: Buffer) => {
+            decoder.push(chunk, packet => {
+                if (!packet) {
+                    return;
+                }
+                for (const listener of [...frameListeners]) {
+                    try {
+                        listener(packet);
+                    } catch {
+                        // Ignore listener errors.
+                    }
+                }
+            });
+        });
+        child.stderr?.on('data', (chunk: Buffer) => {
+            stderrTail = (stderrTail + chunk.toString('utf8')).slice(-STDERR_TAIL_CHARS);
+        });
+        child.once('exit', notifyExit);
+        child.once('error', notifyExit);
+
+        return {
+            writeChunk: chunk => {
+                if (!alive || !child.stdin || child.stdin.destroyed || !child.stdin.writable) {
+                    return false;
+                }
+                try {
+                    child.stdin.write(chunk);
+                    return true;
+                } catch {
+                    return false;
+                }
+            },
+            onFrame: listener => { frameListeners.add(listener); },
+            onExit: listener => {
+                if (!alive) {
+                    listener();
+                } else {
+                    exitListeners.add(listener);
+                }
+            },
+            isAlive: () => alive,
+            stderrTail: () => stderrTail.trim(),
+            close: () => {
+                notifyExit();
                 this.terminateChild(child);
             }
         };

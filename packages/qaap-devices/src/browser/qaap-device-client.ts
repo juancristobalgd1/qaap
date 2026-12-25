@@ -36,6 +36,9 @@ import {
     QaapDeviceOpenResponse,
     QaapDeviceScreenshotRequest,
     QaapDeviceScreenshotResponse,
+    QaapDeviceSshHostAddRequest,
+    QaapDeviceSshHostAddResponse,
+    QaapDeviceSshHostRemoveResponse,
 } from '../common/qaap-device-protocol';
 
 /**
@@ -77,8 +80,20 @@ export class QaapDeviceClient {
         return this.send<QaapDeviceScreenshotResponse>('POST', QAAP_USER_DEVICE_ROUTES.screenshot, request);
     }
 
-    listApps(deviceId: string): Promise<QaapDeviceAppsResponse> {
-        return this.send<QaapDeviceAppsResponse>('GET', `${QAAP_USER_DEVICE_ROUTES.apps}?deviceId=${encodeURIComponent(deviceId)}`);
+    addSshHost(request: QaapDeviceSshHostAddRequest): Promise<QaapDeviceSshHostAddResponse> {
+        return this.send<QaapDeviceSshHostAddResponse>('POST', QAAP_USER_DEVICE_ROUTES.hosts, request);
+    }
+
+    removeSshHost(hostId: string): Promise<QaapDeviceSshHostRemoveResponse> {
+        return this.send<QaapDeviceSshHostRemoveResponse>('DELETE', `${QAAP_USER_DEVICE_ROUTES.hosts}/${encodeURIComponent(hostId)}`);
+    }
+
+    listApps(deviceId: string, hostId?: string): Promise<QaapDeviceAppsResponse> {
+        const query = new URLSearchParams({ deviceId });
+        if (hostId && hostId !== 'local') {
+            query.set('hostId', hostId);
+        }
+        return this.send<QaapDeviceAppsResponse>('GET', `${QAAP_USER_DEVICE_ROUTES.apps}?${query.toString()}`);
     }
 
     async appAction(request: QaapDeviceAppActionRequest): Promise<void> {
@@ -90,11 +105,15 @@ export class QaapDeviceClient {
     }
 
     /** URL of the live `multipart/x-mixed-replace` frame stream; usable directly as an `<img src>`. */
-    streamUrl(deviceId: string): string {
-        return `${QAAP_USER_DEVICE_API_PATH}${QAAP_USER_DEVICE_ROUTES.stream}?deviceId=${encodeURIComponent(deviceId)}`;
+    streamUrl(deviceId: string, hostId?: string): string {
+        const query = new URLSearchParams({ deviceId });
+        if (hostId && hostId !== 'local') {
+            query.set('hostId', hostId);
+        }
+        return `${QAAP_USER_DEVICE_API_PATH}${QAAP_USER_DEVICE_ROUTES.stream}?${query.toString()}`;
     }
 
-    protected async send<T>(method: 'GET' | 'POST', route: string, body?: unknown): Promise<T> {
+    protected async send<T>(method: 'GET' | 'POST' | 'DELETE', route: string, body?: unknown): Promise<T> {
         const path = `${QAAP_USER_DEVICE_API_PATH}${route}`;
         const init: RequestInit = { method, credentials: 'same-origin' };
         if (body !== undefined) {

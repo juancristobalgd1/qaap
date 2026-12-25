@@ -18,6 +18,7 @@ import { BackendApplicationContribution } from '@theia/core/lib/node';
 import { Disposable } from '@theia/core/lib/common/disposable';
 import { nls } from '@theia/core/lib/common/nls';
 import { inject, injectable, optional } from '@theia/core/shared/inversify';
+import { ChildProcess } from 'child_process';
 import { randomUUID } from 'crypto';
 import { AsyncLocalStorage } from 'async_hooks';
 import * as fs from 'fs';
@@ -30,6 +31,7 @@ import { isQaapTenantBackendMode } from '@theia/qaap-adapters/lib/common/qaap-te
 import {
     QAAP_AGENT_DEVICE_MAX_ARGS,
     isSafeAppId,
+    isSafeDeviceHostId,
     isSafeDeviceId,
     readImageSize,
     validateInstallPackagePath
@@ -62,6 +64,7 @@ import {
     QaapDeviceFlowRequest,
     QaapDeviceFlowResult,
     QaapDeviceFlowStepOutcome,
+    QaapDeviceHost,
     QaapDeviceImage,
     QaapDeviceInputRequest,
     QaapDeviceInstallRequest,
@@ -79,13 +82,18 @@ import {
     QaapDeviceScreenshotResponse,
     QaapDeviceServiceApi,
     QaapDeviceSessionInfo,
+    QaapDeviceSshHostAddRequest,
+    QaapDeviceSshHostAddResponse,
+    QaapDeviceSshHostConfig,
+    QaapDeviceSshHostRemoveResponse,
     isQaapDevicesEnabled
 } from '../common/qaap-device-protocol';
 import { QaapAndroidEmulatorBackend } from './qaap-android-emulator-backend';
 import { QaapAgentDeviceCli } from './qaap-agent-device-cli';
 import { QaapDeviceLedger } from './qaap-device-ledger';
-import { QaapAndroidNativeTranscoder, QaapDeviceNativeBridge, QaapIosNativeSession } from './qaap-device-native-bridge';
+import { QaapAndroidH264Session, QaapAndroidNativeTranscoder, QaapDeviceNativeBridge, QaapIosNativeSession } from './qaap-device-native-bridge';
 import { QaapIosSimulatorBackend } from './qaap-ios-simulator-backend';
+import { QaapSshDeviceBackend } from './qaap-ssh-device-backend';
 import { terminateOwnedEmulatorsSync, terminateVerifiedEmulatorSync, withTimeout } from './qaap-device-process';
 
 /** Longest edge an agent gets by default (tokens); the panel always gets full size. */
@@ -182,6 +190,9 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
     @inject(QaapDeviceNativeBridge) @optional()
     protected readonly nativeBridge?: QaapDeviceNativeBridge;
 
+    @inject(QaapSshDeviceBackend) @optional()
+    protected readonly ssh?: QaapSshDeviceBackend;
+
     /** Written as `qaap.owner` on the emulators this process starts. */
     protected readonly instanceToken: string = randomUUID();
 
@@ -220,6 +231,12 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
     protected nativeFirstFrameTimeoutMs = NATIVE_FIRST_FRAME_TIMEOUT_MS;
     /** Persistent native macOS raw-RGBA->JPEG transcoders per Android device key. */
     protected readonly androidTranscoders = new Map<string, QaapAndroidNativeTranscoder>();
+    /** Active Android H.264 VideoToolbox decoders per device key (~27-30 FPS live streaming). */
+    protected readonly androidH264Decoders = new Map<string, QaapAndroidH264Session>();
+    /** Active `adb exec-out screenrecord` (or SSH-wrapped) producer processes per device key. */
+    protected readonly androidH264Producers = new Map<string, ChildProcess>();
+    /** Per device: skip H.264 streaming until this time after a stream failure (falls back to polling). */
+    protected readonly androidH264CooldownUntil = new Map<string, number>();
 
     /** Inputs to the pure gating rule. Overridable in tests. */
     protected enablementInput(): Parameters<typeof isQaapDevicesEnabled>[0] {
@@ -258,38 +275,68 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
 
     async list(caller: QaapDeviceCaller, request: QaapDeviceListRequest): Promise<QaapDeviceListResponse> {
         this.requireEnabled();
-        this.checkHost(request.hostId);
+        await this.checkHost(request.hostId);
         const open = this.sessionInfos(caller);
         const opening = [...this.openingDevices.values()];
         if (request.sessionsOnly) {
             return { enabled: true, hosts: [], devices: [], open, opening };
         }
-        const inventory = await this.inventory();
+        const inventory = await this.inventory(request.hostId);
         return {
             enabled: true,
-            hosts: [{ id: QAAP_DEVICE_LOCAL_HOST_ID, label: 'This computer', platforms: inventory.platforms }],
+            hosts: inventory.hosts,
             devices: inventory.devices,
             open,
             opening
         };
     }
 
+    /** Registers and probes a remote SSH device host (desktop user panel). */
+    async addSshHost(request: QaapDeviceSshHostAddRequest): Promise<QaapDeviceSshHostAddResponse> {
+        this.requireEnabled();
+        if (!this.ssh) {
+            throw new QaapDeviceError('unavailable', 'Remote SSH device hosts are not available in this build.');
+        }
+        return this.ssh.addHost(request);
+    }
+
+    /** Removes a saved remote SSH device host and closes any open sessions on it. */
+    async removeSshHost(hostId: string): Promise<QaapDeviceSshHostRemoveResponse> {
+        this.requireEnabled();
+        if (!this.ssh) {
+            throw new QaapDeviceError('unavailable', 'Remote SSH device hosts are not available in this build.');
+        }
+        const targets = [...this.sessions.values()].filter(session => session.device.hostId === hostId);
+        if (targets.length > 0) {
+            await this.closeSessions(targets, { shutdown: false });
+        }
+        for (const [key, device] of [...this.knownDevices.entries()]) {
+            if (device.hostId === hostId) {
+                this.knownDevices.delete(key);
+            }
+        }
+        return this.ssh.removeHost(hostId);
+    }
+
     async open(caller: QaapDeviceCaller, request: QaapDeviceOpenRequest): Promise<QaapDeviceOpenResponse> {
         this.requireEnabled();
         this.requireNotReadOnly(caller, 'device_open');
-        this.checkHost(request.hostId);
+        const sshHost = await this.checkHost(request.hostId);
         this.checkDeviceId(request.deviceId);
         if (request.platform !== undefined && request.platform !== 'ios' && request.platform !== 'android') {
             throw new QaapDeviceError('invalid', 'platform must be "ios" or "android".');
         }
+        const targetHostId = request.hostId ?? QAAP_DEVICE_LOCAL_HOST_ID;
         // Fast path: when opening a specific device we already know (panel click or after device_list),
         // avoid running a full two-platform inventory scan before acquiring the device lock.
         let requested = request.deviceId !== undefined
-            ? this.knownDeviceForOpen(request.deviceId, request.platform)
+            ? this.knownDeviceForOpen(request.deviceId, request.platform, targetHostId)
             : undefined;
         if (!requested) {
-            const inventory = await this.inventory();
-            requested = await this.resolveOpenDevice(inventory.platforms, inventory.devices, request);
+            const inventory = await this.inventory(request.hostId);
+            const targetHost = inventory.hosts.find(host => host.id === targetHostId) ?? inventory.hosts[0];
+            const hostDevices = inventory.devices.filter(device => device.hostId === targetHostId);
+            requested = await this.resolveOpenDevice(targetHost?.platforms ?? [], hostDevices, request, sshHost);
         }
         const key = deviceKey(requested);
         const openingRecord: QaapDeviceOpeningInfo = {
@@ -306,7 +353,7 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
                 let device = await this.currentDeviceOnPlatform(requested!);
                 if (!device.booted) {
                     device = await this.bootDevice(device);
-                } else if (device.platform === 'android' && device.serial) {
+                } else if (device.hostId === QAAP_DEVICE_LOCAL_HOST_ID && device.platform === 'android' && device.serial) {
                     await this.android.ensureAwake?.(device.serial);
                 }
                 this.knownDevices.set(key, device);
@@ -319,22 +366,26 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
                 if (!existing && this.otherConversationsHold(caller.conversationId, key)) {
                     warnings.push('This device is already open in another conversation; both use the same device.');
                 }
-                if (!this.cli.isAvailable()) {
+                const isRemote = device.hostId !== QAAP_DEVICE_LOCAL_HOST_ID;
+                if (!isRemote && !this.cli.isAvailable()) {
                     warnings.push('agent-device is not available in this build: device_run cannot drive it, and no command is returned.');
                 }
                 // Pre-warm the native iOS bridge right away so the first frame + HID touch arrive in milliseconds.
-                if (device.platform === 'ios' && this.nativeBridge?.isSupported()) {
+                if (!isRemote && device.platform === 'ios' && this.nativeBridge?.isSupported()) {
                     void this.heldAgentDeviceKeys.exit(() => this.ensureIosNativeSession(key, device)).catch(() => undefined);
                 }
-                if (device.platform === 'ios' && this.cli.isAvailable()) {
+                if (!isRemote && device.platform === 'ios' && this.cli.isAvailable()) {
                     this.warmIosRunner(key, device);
                 }
+                const command = isRemote
+                    ? (sshHost && this.ssh ? this.ssh.buildCommand(sshHost, device) : undefined)
+                    : (this.cli.isAvailable() ? this.safeCommand(device) : undefined);
                 // No agent-device call here: the agent's first `device_run ["open", "<app>"]` creates the session (the first
                 // one on a fresh install also builds agent-device's iOS runner, which takes minutes).
                 return {
                     session: this.sessionInfo(session, device),
                     device,
-                    command: this.cli.isAvailable() ? this.safeCommand(device) : undefined,
+                    command,
                     warning: warnings.length > 0 ? warnings.join(' ') : undefined
                 };
             });
@@ -348,13 +399,17 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
     async run(caller: QaapDeviceCaller, request: QaapDeviceRunRequest): Promise<QaapDeviceRunResponse> {
         this.requireEnabled();
         this.requireNotReadOnly(caller, 'device_run');
-        this.checkHost(request.hostId);
+        await this.checkHost(request.hostId);
         this.checkDeviceId(request.deviceId);
         if (!Array.isArray(request.args) || request.args.length === 0 || request.args.length > QAAP_AGENT_DEVICE_MAX_ARGS) {
             throw new QaapDeviceError('invalid', `args must have 1 to ${QAAP_AGENT_DEVICE_MAX_ARGS} items.`);
         }
-        const session = this.findSession(caller, request.deviceId);
+        const session = this.findSession(caller, request.deviceId, request.hostId);
         const device = session.device;
+        if (device.hostId !== QAAP_DEVICE_LOCAL_HOST_ID) {
+            const host = await this.requireSshHost(device.hostId);
+            return this.ssh!.runAgentDevice(host, device, request.args, request.timeoutMs);
+        }
         if (!this.cli.isAvailable()) {
             throw new QaapDeviceError('unavailable', 'agent-device is not available in this build.');
         }
@@ -383,7 +438,7 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
         const received = Date.now();
         this.requireEnabled();
         this.requireNotReadOnly(caller, 'device_flow');
-        this.checkHost(request.hostId);
+        await this.checkHost(request.hostId);
         this.checkDeviceId(request.deviceId);
         const segments = buildQaapDeviceFlowPlan(request);
         if (!this.cli.isAvailable()) {
@@ -398,7 +453,7 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
     /** Lists the interactive elements of the current screen (`snapshot -i`), filtered by text and kind. */
     async find(caller: QaapDeviceCaller, request: QaapDeviceFindRequest): Promise<QaapDeviceFindResult> {
         this.requireEnabled();
-        this.checkHost(request.hostId);
+        await this.checkHost(request.hostId);
         this.checkDeviceId(request.deviceId);
         if (!this.cli.isAvailable()) {
             throw new QaapDeviceError('unavailable', 'agent-device is not available in this build.');
@@ -425,10 +480,10 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
 
     async screenshot(caller: QaapDeviceCaller, request: QaapDeviceScreenshotRequest): Promise<QaapDeviceScreenshotResponse> {
         this.requireEnabled();
-        this.checkHost(request.hostId);
+        await this.checkHost(request.hostId);
         this.checkDeviceId(request.deviceId);
         const maxEdge = this.resolveMaxEdge(caller, request.maxEdge);
-        const device = this.findSession(caller, request.deviceId).device;
+        const device = this.findSession(caller, request.deviceId, request.hostId).device;
         const raw = await this.captureStill(device);
         const image = maxEdge === undefined
             ? raw
@@ -689,17 +744,19 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
      */
     async close(caller: QaapDeviceCaller, request: QaapDeviceCloseRequest): Promise<QaapDeviceCloseResponse> {
         this.requireNotReadOnly(caller, 'device_close');
-        this.checkHost(request.hostId);
+        await this.checkHost(request.hostId);
         this.checkDeviceId(request.deviceId);
         const targets = [...this.sessions.values()].filter(session =>
             (caller.kind === 'user' || session.conversationId === caller.conversationId)
             && (request.deviceId === undefined || session.device.id === request.deviceId)
+            && (request.hostId === undefined || session.device.hostId === request.hostId)
         );
         const result = await this.closeSessions(targets, { shutdown: request.shutdown === true, agent: caller.kind === 'agent' });
         // User explicitly asked to stop a running device from the Device list that has no open Qaaq session.
         if (caller.kind === 'user' && request.shutdown === true && request.deviceId !== undefined && !result.shutDown.includes(request.deviceId)) {
-            const candidate = this.knownDeviceById(request.deviceId)
-                ?? (await this.inventory()).devices.find(device => device.id === request.deviceId);
+            const candidate = this.knownDeviceById(request.deviceId, request.hostId)
+                ?? (await this.inventory(request.hostId)).devices.find(device => device.id === request.deviceId
+                    && (request.hostId === undefined || device.hostId === request.hostId));
             if (candidate) {
                 const key = deviceKey(candidate);
                 const shutDown = [...result.shutDown];
@@ -791,6 +848,15 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
         this.nativeBridge?.disposeAllSync();
         this.iosNativeSessions.clear();
         this.androidTranscoders.clear();
+        for (const producer of this.androidH264Producers.values()) {
+            try {
+                producer.kill('SIGTERM');
+            } catch {
+                // Ignore already-exited producers.
+            }
+        }
+        this.androidH264Producers.clear();
+        this.androidH264Decoders.clear();
         this.android.closeAllInputSessionsSync?.();
         const booted = [...this.bootedByQaaq.entries()];
         // 1. Synchronous signals first, nothing awaited before them (the process may exit at the first await):
@@ -806,8 +872,19 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
         }
         this.cli.shutdownDaemonSync();
         // 2. Simulators Qaaq booted, and the ledger entries that would otherwise be reaped on the next start.
-        //    All in parallel, each capped (device keys are `<platform>:<id>`; ids never contain a colon).
+        //    All in parallel, each capped.
         const stepTwo = booted.map(([key]) => {
+            if (!key.startsWith('ios:') && !key.startsWith('android:')) {
+                const remoteDevice = this.knownDevices.get(key);
+                if (remoteDevice && this.ssh) {
+                    return withTimeout(
+                        this.ssh.getHost(remoteDevice.hostId).then(host => host ? this.ssh!.shutdown(host, remoteDevice) : false),
+                        STOP_STEP_TIMEOUT_MS,
+                        'remote device shutdown timed out'
+                    );
+                }
+                return Promise.resolve();
+            }
             const platform: QaapDevicePlatform = key.startsWith('ios:') ? 'ios' : 'android';
             const id = key.slice(platform.length + 1);
             const forget = withTimeout(this.ledger.remove(platform, id), STOP_STEP_TIMEOUT_MS, 'ledger update timed out');
@@ -826,16 +903,23 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
     /** Panel input: tap, touch (down/move/up), swipe, or Home button. Coordinates are normalized 0..1. */
     async input(request: QaapDeviceInputRequest): Promise<void> {
         this.requireEnabled();
+        await this.checkHost(request.hostId);
         this.checkDeviceId(request.deviceId);
-        const device = this.findSession(this.panelCaller(), request.deviceId).device;
+        const device = this.findSession(this.panelCaller(), request.deviceId, request.hostId).device;
         await this.performInput(device, request);
     }
 
     /** Lists user-installed apps on an open device (user panel only). */
-    async listApps(deviceId: string): Promise<QaapDeviceAppsResponse> {
+    async listApps(deviceId: string, hostId?: string): Promise<QaapDeviceAppsResponse> {
         this.requireEnabled();
+        await this.checkHost(hostId);
         this.checkDeviceId(deviceId);
-        const device = this.findSession(this.panelCaller(), deviceId).device;
+        const device = this.findSession(this.panelCaller(), deviceId, hostId).device;
+        if (device.hostId !== QAAP_DEVICE_LOCAL_HOST_ID) {
+            const host = await this.requireSshHost(device.hostId);
+            const apps = await this.ssh!.listApps(host, device);
+            return { deviceId: device.id, apps };
+        }
         const apps = device.platform === 'ios'
             ? await this.ios.listApps(device.id)
             : await this.android.listApps(this.requireSerial(device));
@@ -845,6 +929,7 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
     /** Launches, relaunches or terminates an installed app on an open device (user panel only). */
     async appAction(request: QaapDeviceAppActionRequest): Promise<void> {
         this.requireEnabled();
+        await this.checkHost(request.hostId);
         this.checkDeviceId(request.deviceId);
         if (!isSafeAppId(request.appId)) {
             throw new QaapDeviceError('invalid', 'appId is not a valid bundle identifier or package name.');
@@ -852,7 +937,13 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
         if (request.action !== 'launch' && request.action !== 'relaunch' && request.action !== 'terminate') {
             throw new QaapDeviceError('invalid', 'action must be "launch", "relaunch" or "terminate".');
         }
-        const device = this.findSession(this.panelCaller(), request.deviceId).device;
+        const device = this.findSession(this.panelCaller(), request.deviceId, request.hostId).device;
+        if (device.hostId !== QAAP_DEVICE_LOCAL_HOST_ID) {
+            const host = await this.requireSshHost(device.hostId);
+            await this.ssh!.appAction(host, device, request.appId, request.action);
+            this.wakeFrameLoop(deviceKey(device));
+            return;
+        }
         if (device.platform === 'ios') {
             if (request.action === 'terminate') {
                 await this.ios.terminateApp(device.id, request.appId);
@@ -915,6 +1006,20 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
     /** One panel input on a device. device_flow's native steps use the same path. */
     protected async performInput(device: QaapDevice, request: QaapDeviceInputRequest): Promise<void> {
         const key = deviceKey(device);
+        if (device.hostId !== QAAP_DEVICE_LOCAL_HOST_ID) {
+            const host = await this.requireSshHost(device.hostId);
+            if (request.kind === 'tap' || request.kind === 'touch') {
+                this.assertUnitCoord(request.x, request.y);
+            } else if (request.kind === 'swipe') {
+                this.assertUnitCoord(request.x1, request.y1);
+                this.assertUnitCoord(request.x2, request.y2);
+            }
+            const needsSize = request.kind === 'tap' || request.kind === 'swipe';
+            const size = needsSize ? await this.frameSize(device) : undefined;
+            await this.ssh!.input(host, device, request, size);
+            this.wakeFrameLoop(key);
+            return;
+        }
         if (request.kind === 'home') {
             if (device.platform === 'ios') {
                 const native = await this.ensureIosNativeSession(key, device);
@@ -1104,18 +1209,18 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
      * uses raw screencap + native JPEG transcoding (~15 FPS). Both fall back transparently to simctl/screencap PNG.
      */
     /** Throws what {@link subscribeFrames} would throw for this device, without subscribing (a stream checks before its headers). */
-    checkStreamable(deviceId: string): QaapDevice {
+    checkStreamable(deviceId: string, hostId?: string): QaapDevice {
         this.requireEnabled();
         this.checkDeviceId(deviceId);
-        const device = this.knownDeviceById(deviceId);
+        const device = this.knownDeviceById(deviceId, hostId);
         if (!device) {
             throw new QaapDeviceError('not-found', 'No device with that id on this computer.');
         }
         return device;
     }
 
-    subscribeFrames(deviceId: string, listener: QaapDeviceFrameListener, onEnd?: () => void): Disposable {
-        const device = this.checkStreamable(deviceId);
+    subscribeFrames(deviceId: string, listener: QaapDeviceFrameListener, onEnd?: () => void, hostId?: string): Disposable {
+        const device = this.checkStreamable(deviceId, hostId);
         const key = deviceKey(device);
         let loop = this.frameLoops.get(key);
         if (!loop) {
@@ -1173,7 +1278,8 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
     protected async resolveOpenDevice(
         platforms: readonly QaapDevicePlatformStatus[],
         devices: readonly QaapDevice[],
-        request: QaapDeviceOpenRequest
+        request: QaapDeviceOpenRequest,
+        sshHost?: QaapDeviceSshHostConfig
     ): Promise<QaapDevice> {
         if (request.deviceId !== undefined) {
             const device = devices.find(candidate => candidate.id === request.deviceId
@@ -1203,6 +1309,13 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
         if (owned) {
             return owned;
         }
+        if (sshHost) {
+            const firstOnHost = devices.find(device => device.platform === platform);
+            if (!firstOnHost) {
+                throw new QaapDeviceError('not-found', `No ${platform} device was found on SSH host ${sshHost.label}.`);
+            }
+            return firstOnHost;
+        }
         return platform === 'ios' ? this.ios.createOwned() : this.android.createOwned();
     }
 
@@ -1213,6 +1326,17 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
      */
     protected async bootDevice(device: QaapDevice): Promise<QaapDevice> {
         const key = deviceKey(device);
+        if (device.hostId !== QAAP_DEVICE_LOCAL_HOST_ID) {
+            const host = await this.requireSshHost(device.hostId);
+            const remoteBoot = await this.ssh!.boot(host, device, this.instanceToken);
+            if (remoteBoot.alreadyRunning) {
+                this.alreadyRunning.add(key);
+            } else {
+                this.alreadyRunning.delete(key);
+                this.bootedByQaaq.set(key, { serial: remoteBoot.device.serial });
+            }
+            return remoteBoot.device;
+        }
         if (device.platform === 'ios') {
             const iosBoot = await this.ios.boot(device.id);
             if (iosBoot.alreadyRunning) {
@@ -1235,17 +1359,33 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
         return { ...device, booted: true, serial: started.serial };
     }
 
-    /** Known device matching `deviceId` (and optional `platform`), avoiding a full two-platform inventory before open. */
-    protected knownDeviceForOpen(deviceId: string, platform: QaapDevicePlatform | undefined): QaapDevice | undefined {
+    /** Known device matching `deviceId` (and optional `platform`/`hostId`), avoiding a full two-platform inventory before open. */
+    protected knownDeviceForOpen(
+        deviceId: string,
+        platform: QaapDevicePlatform | undefined,
+        hostId: string = QAAP_DEVICE_LOCAL_HOST_ID
+    ): QaapDevice | undefined {
+        const prefix = hostId === QAAP_DEVICE_LOCAL_HOST_ID ? '' : `${hostId}:`;
         if (platform !== undefined) {
-            return this.knownDevices.get(`${platform}:${deviceId}`);
+            return this.knownDevices.get(`${prefix}${platform}:${deviceId}`);
         }
-        return this.knownDevices.get(`ios:${deviceId}`) ?? this.knownDevices.get(`android:${deviceId}`);
+        return this.knownDevices.get(`${prefix}ios:${deviceId}`) ?? this.knownDevices.get(`${prefix}android:${deviceId}`);
     }
 
     /** Refreshes only the target platform's devices so opening one simulator never stalls on the other platform. */
     protected async currentDeviceOnPlatform(fallback: QaapDevice): Promise<QaapDevice> {
         const key = deviceKey(fallback);
+        if (fallback.hostId !== QAAP_DEVICE_LOCAL_HOST_ID && this.ssh) {
+            const host = await this.ssh.getHost(fallback.hostId);
+            if (!host) {
+                return fallback;
+            }
+            const probed = await this.ssh.inventoryHost(host);
+            for (const device of probed.devices) {
+                this.knownDevices.set(deviceKey(device), device);
+            }
+            return probed.devices.find(candidate => deviceKey(candidate) === key) ?? fallback;
+        }
         const devices = fallback.platform === 'ios' ? await this.ios.list() : await this.android.list();
         for (const device of devices) {
             this.knownDevices.set(deviceKey(device), device);
@@ -1330,6 +1470,20 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
      * `ledgerBooted` means the caller is allowed to stop it: Qaaq booted it, or the caller asked explicitly.
      */
     protected async stopDevice(device: QaapDevice, options: { serial?: string; pid?: number; ledgerBooted?: boolean }): Promise<boolean> {
+        if (device.hostId !== QAAP_DEVICE_LOCAL_HOST_ID) {
+            if (!device.ownedByQaaq && options.ledgerBooted !== true) {
+                return false;
+            }
+            const host = await this.ssh?.getHost(device.hostId);
+            if (!host || !this.ssh) {
+                return false;
+            }
+            const stopped = await this.ssh.shutdown(host, device);
+            if (stopped) {
+                this.bootedByQaaq.delete(deviceKey(device));
+            }
+            return stopped;
+        }
         if (device.platform === 'ios') {
             // A simulator Qaaq neither created nor booted is never shut down, unless the caller is the user (who asks for it).
             if (!device.ownedByQaaq && options.ledgerBooted !== true) {
@@ -1355,17 +1509,36 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
         return true;
     }
 
-    protected async inventory(): Promise<{ platforms: QaapDevicePlatformStatus[]; devices: QaapDevice[] }> {
-        const [iosStatus, androidStatus] = await Promise.all([this.ios.status(), this.android.status()]);
-        const [iosDevices, androidDevices] = await Promise.all([
-            iosStatus.available ? this.ios.list() : Promise.resolve([]),
-            androidStatus.available ? this.android.list() : Promise.resolve([])
-        ]);
-        const devices = [...iosDevices, ...androidDevices];
+    protected async inventory(hostFilter?: string): Promise<{ hosts: QaapDeviceHost[]; platforms: QaapDevicePlatformStatus[]; devices: QaapDevice[] }> {
+        const hosts: QaapDeviceHost[] = [];
+        const devices: QaapDevice[] = [];
+        let localPlatforms: QaapDevicePlatformStatus[] = [];
+
+        if (hostFilter === undefined || hostFilter === QAAP_DEVICE_LOCAL_HOST_ID) {
+            const [iosStatus, androidStatus] = await Promise.all([this.ios.status(), this.android.status()]);
+            localPlatforms = [iosStatus, androidStatus];
+            const [iosDevices, androidDevices] = await Promise.all([
+                iosStatus.available ? this.ios.list() : Promise.resolve([]),
+                androidStatus.available ? this.android.list() : Promise.resolve([])
+            ]);
+            hosts.push({ id: QAAP_DEVICE_LOCAL_HOST_ID, label: 'This computer', kind: 'local', platforms: localPlatforms });
+            devices.push(...iosDevices, ...androidDevices);
+        }
+
+        if (this.ssh && hostFilter !== QAAP_DEVICE_LOCAL_HOST_ID) {
+            const sshConfigs = await this.ssh.listHosts();
+            const matching = hostFilter === undefined ? sshConfigs : sshConfigs.filter(config => config.id === hostFilter);
+            const remoteResults = await Promise.all(matching.map(config => this.ssh!.inventoryHost(config)));
+            for (const remote of remoteResults) {
+                hosts.push(remote.host);
+                devices.push(...remote.devices);
+            }
+        }
+
         for (const device of devices) {
             this.knownDevices.set(deviceKey(device), device);
         }
-        return { platforms: [iosStatus, androidStatus], devices };
+        return { hosts, platforms: localPlatforms, devices };
     }
 
     // ---- agent-device -----------------------------------------------------
@@ -1404,6 +1577,10 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
         try {
             const result = await this.cli.run(device, ['open', '--no-snapshot'], undefined, timeoutMs);
             if (result.exitCode !== 0) {
+                if (/Session already active/i.test(`${result.stdout}\n${result.stderr}`)) {
+                    this.agentSessionOpen.add(key);
+                    return true;
+                }
                 console.warn(`[qaap] agent-device open failed for ${device.id}: ${result.stderr || result.stdout}`);
                 return false;
             }
@@ -1458,11 +1635,200 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
             this.androidTranscoders.delete(key);
             androidTranscoder.close();
         }
-        if (device.platform === 'android' && device.serial) {
+        this.stopAndroidH264Stream(key);
+        if (device.hostId === QAAP_DEVICE_LOCAL_HOST_ID && device.platform === 'android' && device.serial) {
             this.android.closeInputSession?.(device.serial);
         }
         this.lastFrames.delete(key);
         this.iosLandscape.delete(key);
+    }
+
+    protected stopAndroidH264Stream(key: string): void {
+        const producer = this.androidH264Producers.get(key);
+        if (producer) {
+            this.androidH264Producers.delete(key);
+            try {
+                if (!producer.killed && producer.exitCode === null) {
+                    producer.kill('SIGTERM');
+                }
+            } catch {
+                // Ignore already-exited producer.
+            }
+        }
+        const decoder = this.androidH264Decoders.get(key);
+        if (decoder) {
+            this.androidH264Decoders.delete(key);
+            decoder.close();
+        }
+    }
+
+    /**
+     * Streams an Android emulator continuously at ~27-30 FPS by piping `adb exec-out screenrecord --output-format=h264`
+     * into the macOS VideoToolbox H.264->JPEG bridge. Returns when all listeners unsubscribe or when H.264 fails
+     * (in which case a cooldown is set and the caller falls back to the polling loop).
+     */
+    protected async runAndroidH264FastPath(key: string, loop: QaapDeviceFrameLoop, device: QaapDevice): Promise<boolean> {
+        if (!this.nativeBridge?.isSupported() || typeof this.nativeBridge.openAndroidH264Session !== 'function') {
+            return false;
+        }
+        if ((this.androidH264CooldownUntil.get(key) ?? 0) > Date.now()) {
+            return false;
+        }
+        const isRemote = device.hostId !== QAAP_DEVICE_LOCAL_HOST_ID;
+        if (!isRemote && typeof this.android.spawnH264Stream !== 'function') {
+            return false;
+        }
+        if (isRemote && !this.ssh) {
+            return false;
+        }
+        const serial = device.serial;
+        if (!serial) {
+            return false;
+        }
+
+        // Capture one initial frame + real display dimensions so a static screen shows immediately and tap coordinates
+        // always map to the real Android display resolution (not the downscaled H.264 stream dimensions).
+        let displaySize = this.frameSizes.get(key);
+        if (!displaySize) {
+            try {
+                displaySize = isRemote
+                    ? await this.ssh!.screenSize(await this.requireSshHost(device.hostId), serial)
+                    : await this.android.screenSize?.(serial);
+                if (displaySize) {
+                    this.frameSizes.set(key, displaySize);
+                }
+            } catch {
+                // Non-fatal; initial frame below will also populate frameSizes.
+            }
+        }
+        if (!this.lastFrames.has(key) && loop.listeners.size > 0) {
+            try {
+                const initial = await this.captureFrame(device);
+                const size = readImageSize(initial.data);
+                if (size && !displaySize) {
+                    displaySize = size;
+                    this.frameSizes.set(key, size);
+                }
+                const delivered: QaapDeviceFrame = { ...initial, width: size?.width, height: size?.height };
+                this.lastFrames.set(key, delivered);
+                for (const listener of [...loop.listeners.keys()]) {
+                    await Promise.resolve(listener(delivered)).catch(error => console.warn('[qaap] A frame listener failed:', error));
+                }
+            } catch {
+                // Continue into H.264 stream.
+            }
+        }
+        if (loop.listeners.size === 0) {
+            return true;
+        }
+
+        const decoder = await this.nativeBridge.openAndroidH264Session({ maxEdge: 960, quality: 75, maxFps: 30 });
+        if (!decoder || !decoder.isAlive()) {
+            return false;
+        }
+        this.androidH264Decoders.set(key, decoder);
+
+        let rapidExits = 0;
+        let receivedAnyFrame = false;
+        decoder.onFrame(nativeFrame => {
+            receivedAnyFrame = true;
+            const frame: QaapDeviceFrame = {
+                data: nativeFrame.data,
+                mimeType: 'image/jpeg',
+                width: nativeFrame.width,
+                height: nativeFrame.height
+            };
+            this.lastFrames.set(key, frame);
+            if (loop.listeners.size === 0) {
+                return;
+            }
+            for (const listener of [...loop.listeners.keys()]) {
+                Promise.resolve(listener(frame)).catch(error => console.warn('[qaap] A frame listener failed:', error));
+            }
+        });
+
+        try {
+            while (loop.listeners.size > 0 && decoder.isAlive()) {
+                const startedAt = Date.now();
+                let producer: ChildProcess;
+                try {
+                    producer = isRemote
+                        ? await this.ssh!.spawnAndroidH264Stream(await this.requireSshHost(device.hostId), serial, {
+                            width: displaySize?.width,
+                            height: displaySize?.height,
+                            maxEdge: 960
+                        })
+                        : this.android.spawnH264Stream(serial, {
+                            width: displaySize?.width,
+                            height: displaySize?.height,
+                            maxEdge: 960
+                        });
+                } catch {
+                    this.androidH264CooldownUntil.set(key, Date.now() + NATIVE_FAILURE_COOLDOWN_MS);
+                    return false;
+                }
+                this.androidH264Producers.set(key, producer);
+
+                let sawData = false;
+                const exitCode = await new Promise<number | null>(resolve => {
+                    let settled = false;
+                    const finish = (code: number | null): void => {
+                        if (!settled) {
+                            settled = true;
+                            loop.stopNativeWait = undefined;
+                            resolve(code);
+                        }
+                    };
+                    loop.stopNativeWait = () => {
+                        try {
+                            if (!producer.killed && producer.exitCode === null) {
+                                producer.kill('SIGTERM');
+                            }
+                        } catch {
+                            // Ignore already-exited producer.
+                        }
+                        finish(0);
+                    };
+                    producer.stdout?.on('data', (chunk: Buffer) => {
+                        sawData = true;
+                        if (!decoder.writeChunk(chunk)) {
+                            finish(1);
+                        }
+                    });
+                    producer.stderr?.on('data', () => undefined);
+                    decoder.onExit(() => finish(1));
+                    producer.once('exit', code => finish(code));
+                    producer.once('error', () => finish(1));
+                    if (loop.listeners.size === 0) {
+                        loop.stopNativeWait();
+                    }
+                });
+
+                if (this.androidH264Producers.get(key) === producer) {
+                    this.androidH264Producers.delete(key);
+                }
+                if (loop.listeners.size === 0) {
+                    return true;
+                }
+                const ranMs = Date.now() - startedAt;
+                if (exitCode !== 0 || (!sawData && ranMs < 5_000)) {
+                    rapidExits++;
+                } else if (ranMs < 2_000) {
+                    rapidExits++;
+                } else {
+                    rapidExits = 0;
+                }
+                if (rapidExits >= 3 || (!receivedAnyFrame && exitCode !== 0)) {
+                    console.warn(`[qaap] Android H.264 stream failed for ${key} (exit=${exitCode}); falling back to polling. Decoder stderr: ${decoder.stderrTail() || '(empty)'}`);
+                    this.androidH264CooldownUntil.set(key, Date.now() + NATIVE_FAILURE_COOLDOWN_MS);
+                    return false;
+                }
+                // Seamless respawn after Android's 180 s screenrecord cap.
+            }
+            return loop.listeners.size === 0;
+        } finally {
+            this.stopAndroidH264Stream(key);
+        }
     }
 
     protected async ensureIosNativeSession(key: string, device: QaapDevice): Promise<QaapIosNativeSession | undefined> {
@@ -1580,32 +1946,37 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
         let previous: Buffer | undefined;
         try {
             // Fast path on macOS iOS: stay attached to the persistent CoreSimulator IOSurface bridge (30 FPS, ~3 ms/frame).
-            if (key.startsWith('ios:') && this.nativeBridge?.isSupported()) {
-                const device = this.knownDevices.get(key);
-                if (device?.booted) {
-                    const native = await this.ensureIosNativeSession(key, device);
-                    if (native?.isAlive() && loop.listeners.size > 0) {
-                        native.setPaused(false);
-                        this.armIosFirstFrameWatchdog(key, native);
-                        await new Promise<void>(resolve => {
-                            let done = false;
-                            const finish = (): void => {
-                                if (!done) {
-                                    done = true;
-                                    loop.stopNativeWait = undefined;
-                                    resolve();
-                                }
-                            };
-                            loop.stopNativeWait = finish;
-                            native.onExit(finish);
-                            if (!native.isAlive() || loop.listeners.size === 0) {
-                                finish();
+            const initialDevice = this.knownDevices.get(key);
+            if (initialDevice?.hostId === QAAP_DEVICE_LOCAL_HOST_ID && initialDevice.platform === 'ios' && initialDevice.booted && this.nativeBridge?.isSupported()) {
+                const native = await this.ensureIosNativeSession(key, initialDevice);
+                if (native?.isAlive() && loop.listeners.size > 0) {
+                    native.setPaused(false);
+                    this.armIosFirstFrameWatchdog(key, native);
+                    await new Promise<void>(resolve => {
+                        let done = false;
+                        const finish = (): void => {
+                            if (!done) {
+                                done = true;
+                                loop.stopNativeWait = undefined;
+                                resolve();
                             }
-                        });
-                        if (loop.listeners.size === 0) {
-                            return;
+                        };
+                        loop.stopNativeWait = finish;
+                        native.onExit(finish);
+                        if (!native.isAlive() || loop.listeners.size === 0) {
+                            finish();
                         }
+                    });
+                    if (loop.listeners.size === 0) {
+                        return;
                     }
+                }
+            }
+            // Fast path on macOS Android (local & SSH): continuous H.264 screenrecord -> VideoToolbox (~27-30 FPS).
+            if (initialDevice?.platform === 'android' && initialDevice.booted && this.nativeBridge?.isSupported()) {
+                const finishedCleanly = await this.runAndroidH264FastPath(key, loop, initialDevice);
+                if (finishedCleanly || loop.listeners.size === 0) {
+                    return;
                 }
             }
 
@@ -1691,6 +2062,10 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
         device: QaapDevice,
         previousHash: number | undefined
     ): Promise<{ frame?: QaapDeviceFrame; rawHash?: number; unchanged: boolean; fastAndroid: boolean }> {
+        if (device.hostId !== QAAP_DEVICE_LOCAL_HOST_ID) {
+            const frame = await this.captureFrame(device);
+            return { frame, unchanged: false, fastAndroid: false };
+        }
         if (device.platform === 'android' && typeof this.android.screenshotHost === 'function') {
             const hostImage = await this.android.screenshotHost(this.requireSerial(device));
             if (hostImage) {
@@ -1730,6 +2105,10 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
 
     /** Fast capture for live frames: JPEG on iOS, PNG on Android. */
     protected async captureFrame(device: QaapDevice): Promise<QaapDeviceFrame> {
+        if (device.hostId !== QAAP_DEVICE_LOCAL_HOST_ID) {
+            const host = await this.requireSshHost(device.hostId);
+            return this.ssh!.screenshot(host, device, device.platform === 'ios' ? 'jpeg' : 'png');
+        }
         if (device.platform === 'ios') {
             return { data: await this.ios.screenshot(device.id, 'jpeg'), mimeType: 'image/jpeg' };
         }
@@ -1737,6 +2116,10 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
     }
 
     protected async captureStill(device: QaapDevice): Promise<{ data: Buffer; mimeType: 'image/png' | 'image/jpeg' }> {
+        if (device.hostId !== QAAP_DEVICE_LOCAL_HOST_ID) {
+            const host = await this.requireSshHost(device.hostId);
+            return this.ssh!.screenshot(host, device, 'png');
+        }
         if (device.platform === 'ios') {
             return { data: await this.ios.screenshot(device.id, 'png'), mimeType: 'image/png' };
         }
@@ -1797,10 +2180,11 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
      * The session a call acts on. The agent sees its own conversation's sessions; the panel (kind user) sees all.
      * Without a deviceId exactly one device must be open.
      */
-    protected findSession(caller: QaapDeviceCaller, deviceId: string | undefined): QaapDeviceSessionRecord {
+    protected findSession(caller: QaapDeviceCaller, deviceId: string | undefined, hostId?: string): QaapDeviceSessionRecord {
         const candidates = [...this.sessions.values()].filter(session =>
             (caller.kind === 'user' || session.conversationId === caller.conversationId)
             && (deviceId === undefined || session.device.id === deviceId)
+            && (hostId === undefined || session.device.hostId === hostId)
         );
         if (candidates.length === 0) {
             throw new QaapDeviceError('not-found', 'No device is open in this conversation. Call device_open first.');
@@ -1903,7 +2287,7 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
         return {
             sessionId: session.sessionId,
             conversationId: session.conversationId,
-            hostId: QAAP_DEVICE_LOCAL_HOST_ID,
+            hostId: device.hostId || QAAP_DEVICE_LOCAL_HOST_ID,
             deviceId: device.id,
             platform: device.platform,
             name: device.name,
@@ -1913,9 +2297,9 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
         };
     }
 
-    protected knownDeviceById(deviceId: string): QaapDevice | undefined {
+    protected knownDeviceById(deviceId: string, hostId?: string): QaapDevice | undefined {
         for (const device of this.knownDevices.values()) {
-            if (device.id === deviceId) {
+            if (device.id === deviceId && (hostId === undefined || device.hostId === hostId)) {
                 return device;
             }
         }
@@ -1944,10 +2328,26 @@ export class QaapDeviceService implements QaapDeviceServiceApi, BackendApplicati
         }
     }
 
-    protected checkHost(hostId: string | undefined): void {
-        if (hostId !== undefined && hostId !== QAAP_DEVICE_LOCAL_HOST_ID) {
+    protected async checkHost(hostId: string | undefined): Promise<QaapDeviceSshHostConfig | undefined> {
+        if (hostId === undefined || hostId === QAAP_DEVICE_LOCAL_HOST_ID) {
+            return undefined;
+        }
+        if (!isSafeDeviceHostId(hostId)) {
+            throw new QaapDeviceError('invalid', 'Invalid device host id.');
+        }
+        const sshHost = await this.ssh?.getHost(hostId);
+        if (!sshHost) {
             throw new QaapDeviceError('not-found', 'Unknown device host.');
         }
+        return sshHost;
+    }
+
+    protected async requireSshHost(hostId: string): Promise<QaapDeviceSshHostConfig> {
+        const host = await this.ssh?.getHost(hostId);
+        if (!host || !this.ssh) {
+            throw new QaapDeviceError('not-found', `Unknown SSH device host "${hostId}".`);
+        }
+        return host;
     }
 
     protected checkDeviceId(deviceId: string | undefined): void {
@@ -1986,8 +2386,12 @@ function isRecordLike(value: unknown): value is { data?: unknown } & Record<stri
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function deviceKey(device: Pick<QaapDevice, 'platform' | 'id'>): string {
-    return `${device.platform}:${device.id}`;
+function deviceKey(device: Pick<QaapDevice, 'platform' | 'id'> & { readonly hostId?: string }): string {
+    const hostId = device.hostId;
+    if (!hostId || hostId === QAAP_DEVICE_LOCAL_HOST_ID) {
+        return `${device.platform}:${device.id}`;
+    }
+    return `${hostId}:${device.platform}:${device.id}`;
 }
 
 function sessionKey(conversationId: string, key: string): string {

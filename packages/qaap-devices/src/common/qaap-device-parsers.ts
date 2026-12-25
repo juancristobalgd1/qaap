@@ -638,3 +638,82 @@ function parseJson<T>(text: string): T | undefined {
         return undefined;
     }
 }
+
+/** Valid host id (slug) for local or remote SSH device hosts. */
+export function isSafeDeviceHostId(value: string): boolean {
+    return /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/.test(value);
+}
+
+/**
+ * Valid SSH target (`host` or `user@host`), rejecting leading dashes, whitespace, control characters and shell
+ * metacharacters so it is safe to pass after `--` to `ssh`.
+ */
+export function isSafeSshTarget(value: string): boolean {
+    if (!value || value.length > 253 || value.startsWith('-')) {
+        return false;
+    }
+    if (/[\s\0"'`$\\;|&<>(){}[\]!#*?~]/.test(value)) {
+        return false;
+    }
+    const at = value.indexOf('@');
+    if (at === 0 || at === value.length - 1) {
+        return false;
+    }
+    if (at > 0) {
+        const user = value.slice(0, at);
+        const host = value.slice(at + 1);
+        if (host.includes('@')) {
+            return false;
+        }
+        return /^[A-Za-z0-9._-]+$/.test(user) && /^[A-Za-z0-9.:_-]+$/.test(host) && !host.startsWith('-');
+    }
+    return /^[A-Za-z0-9.:_-]+$/.test(value);
+}
+
+/** Parses `adb shell wm size` output, preferring `Override size` over `Physical size`. */
+export function parseWmSizeOutput(text: string): QaapImageSize | undefined {
+    let physical: QaapImageSize | undefined;
+    let override: QaapImageSize | undefined;
+    for (const rawLine of text.split(/\r?\n/)) {
+        const line = rawLine.trim();
+        const overrideMatch = /^Override size:\s*(\d+)x(\d+)$/i.exec(line);
+        if (overrideMatch) {
+            override = { width: Number(overrideMatch[1]), height: Number(overrideMatch[2]) };
+            continue;
+        }
+        const physicalMatch = /^Physical size:\s*(\d+)x(\d+)$/i.exec(line);
+        if (physicalMatch) {
+            physical = { width: Number(physicalMatch[1]), height: Number(physicalMatch[2]) };
+        }
+    }
+    const chosen = override ?? physical;
+    if (!chosen || chosen.width <= 0 || chosen.height <= 0) {
+        return undefined;
+    }
+    return chosen;
+}
+
+/**
+ * Computes a `screenrecord --size WxH` dimension scaled within `maxEdge` and aligned to multiples of 16
+ * (Android's MediaCodec H.264 encoder requires even/16-aligned dimensions).
+ */
+export function computeAndroidH264Size(width: number, height: number, maxEdge = 960): QaapImageSize | undefined {
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+        return undefined;
+    }
+    const longest = Math.max(width, height);
+    const scale = Math.min(1, maxEdge / longest);
+    const align16 = (value: number): number => Math.max(16, Math.round((value * scale) / 16) * 16);
+    return {
+        width: align16(width),
+        height: align16(height)
+    };
+}
+
+/** Single-quotes one argument for a POSIX remote shell (`ssh ... -- <target> <cmd>`). */
+export function quotePosixShellArg(arg: string): string {
+    if (/^[A-Za-z0-9_./:@%+=,-]+$/.test(arg)) {
+        return arg;
+    }
+    return `'${arg.replace(/'/g, "'\\''")}'`;
+}

@@ -355,7 +355,7 @@ export class QaapAgentDeviceCli {
                 timeoutMs,
                 ...(maxBuffer !== undefined ? { maxBuffer } : {}),
                 cwd: this.workspaceDirectory(),
-                env: this.minimalEnvironment(node.electron),
+                env: this.minimalEnvironment(node.electron, device.platform === 'android'),
                 replaceEnv: true
             });
             return { exitCode: result.exitCode, stdout: String(result.stdout), stderr: String(result.stderr) };
@@ -395,7 +395,7 @@ export class QaapAgentDeviceCli {
      * variables Qaaq sets, and ELECTRON_RUN_AS_NODE in Electron. Tokens and other secrets are never forwarded.
      * AGENT_DEVICE_HOME keeps agent-device from reading ~/.agent-device/config.json.
      */
-    protected minimalEnvironment(electron: boolean): Record<string, string> {
+    protected minimalEnvironment(electron: boolean, includeAndroidSdk: boolean = false): Record<string, string> {
         const forwarded: Record<string, string> = {};
         for (const name of FORWARDED_ENVIRONMENT_NAMES) {
             const value = process.env[name];
@@ -403,11 +403,44 @@ export class QaapAgentDeviceCli {
                 forwarded[name] = value;
             }
         }
+        const sdk = includeAndroidSdk ? this.resolveAndroidSdkRoot(forwarded) : undefined;
+        if (sdk) {
+            if (!forwarded.ANDROID_HOME) {
+                forwarded.ANDROID_HOME = sdk;
+            }
+            if (!forwarded.ANDROID_SDK_ROOT) {
+                forwarded.ANDROID_SDK_ROOT = sdk;
+            }
+            const extraBins = [path.join(sdk, 'platform-tools'), path.join(sdk, 'emulator')]
+                .filter(dir => fs.existsSync(dir));
+            if (extraBins.length > 0) {
+                const currentParts = (forwarded.PATH ?? '').split(path.delimiter).filter(Boolean);
+                const missing = extraBins.filter(dir => !currentParts.includes(dir));
+                if (missing.length > 0) {
+                    forwarded.PATH = [...currentParts, ...missing].join(path.delimiter);
+                }
+            }
+        }
         return {
             ...forwarded,
             ...(electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
             ...this.environment()
         };
+    }
+
+    protected resolveAndroidSdkRoot(env: Readonly<Record<string, string>>): string | undefined {
+        const home = env.HOME || os.homedir();
+        const defaults = process.platform === 'darwin'
+            ? [path.join(home, 'Library', 'Android', 'sdk')]
+            : process.platform === 'linux' ? [path.join(home, 'Android', 'Sdk')] : [];
+        const candidates = [env.ANDROID_HOME, env.ANDROID_SDK_ROOT, ...defaults].filter((value): value is string => Boolean(value));
+        return candidates.find(candidate => {
+            try {
+                return fs.statSync(candidate).isDirectory() && fs.existsSync(path.join(candidate, 'platform-tools', 'adb'));
+            } catch {
+                return false;
+            }
+        });
     }
 
     protected selectors(device: QaapDevice): string[] {

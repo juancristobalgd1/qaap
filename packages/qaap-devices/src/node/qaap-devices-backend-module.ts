@@ -24,6 +24,7 @@ import { QaapDeviceLedger } from './qaap-device-ledger';
 import { QaapDeviceNativeBridge } from './qaap-device-native-bridge';
 import { QaapDeviceService } from './qaap-device-service';
 import { QaapIosSimulatorBackend } from './qaap-ios-simulator-backend';
+import { QaapSshDeviceBackend } from './qaap-ssh-device-backend';
 import { QaapUserDeviceEndpoint } from './qaap-user-device-endpoint';
 
 export default new ContainerModule((bind, _unbind, isBound) => {
@@ -31,6 +32,7 @@ export default new ContainerModule((bind, _unbind, isBound) => {
     bind(QaapDeviceNativeBridge).toSelf().inSingletonScope();
     bind(QaapIosSimulatorBackend).toSelf().inSingletonScope();
     bind(QaapAndroidEmulatorBackend).toSelf().inSingletonScope();
+    bind(QaapSshDeviceBackend).toSelf().inSingletonScope();
     bind(QaapAgentDeviceCli).toSelf().inSingletonScope();
     bind(QaapDeviceLedger).toSelf().inSingletonScope();
 
