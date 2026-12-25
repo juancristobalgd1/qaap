@@ -17,6 +17,7 @@ import {
     parseQaapTranscriptVisualInput,
     QAAP_VISUAL_IFRAME_SANDBOX,
     readQaapVisualHeightMessage,
+    readQaapVisualToolResult,
     type QaapVisualTheme,
 } from '../common/qaap-visual-srcdoc';
 
@@ -220,7 +221,7 @@ export function createMobileVisualToolCard(segment: Extract<QaapAgentMessageSegm
     } else {
         const error = document.createElement('div');
         error.className = `${MOBILE_VISUAL_TOOL_CARD_CLASS}-error`;
-        error.textContent = segment.result?.trim()
+        error.textContent = readQaapVisualToolResult(segment.result).text
             || nls.localize('qaap/transcript/visualFailed', 'Could not show the visual.');
         body.append(error);
     }

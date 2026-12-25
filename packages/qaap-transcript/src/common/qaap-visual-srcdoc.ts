@@ -102,7 +102,80 @@ export function readQaapVisualHeightMessage(data: unknown): { readonly height: n
     return { height: clampQaapAgentVisualHeight(raw), clamped: raw > QAAP_AGENT_VISUAL_MAX_HEIGHT };
 }
 
-/** The result text of a successful `html_render` call starts with `Rendered "`; anything else is shown as an error. */
+/** A tool result unwrapped for the visual card: its text, and the error flag when the result carries one. */
+export interface QaapVisualToolResult {
+    readonly text: string;
+    /** `true` for an MCP `isError` / failed status, `false` for an explicit success flag, `undefined` when the result has none. */
+    readonly failed?: boolean;
+}
+
+function isVisualResultRecord(value: unknown): value is Record<string, unknown> {
+    return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** The text parts of an MCP content array, one per line. */
+function visualContentPartsText(parts: readonly unknown[]): string {
+    return parts
+        .map(part => isVisualResultRecord(part) && part.type === 'text' && typeof part.text === 'string' ? part.text.trim() : '')
+        .filter(text => text !== '')
+        .join('\n');
+}
+
+function unwrapVisualToolResult(value: unknown, raw: string, depth: number): QaapVisualToolResult {
+    if (typeof value === 'string') {
+        // A JSON string of a result (or of an MCP content array) is unwrapped once more; deeper nesting is plain text.
+        const inner = value.trim();
+        if (depth < 2 && (inner.startsWith('[') || inner.startsWith('{'))) {
+            try {
+                return unwrapVisualToolResult(JSON.parse(inner) as unknown, inner, depth + 1);
+            } catch {
+                return { text: inner };
+            }
+        }
+        return { text: inner };
+    }
+    if (Array.isArray(value)) {
+        return { text: visualContentPartsText(value) };
+    }
+    if (isVisualResultRecord(value)) {
+        const failed = value.isError === true || value.is_error === true || value.status === 'failed' || value.status === 'error'
+            ? true
+            : value.isError === false || value.is_error === false ? false : undefined;
+        if (Array.isArray(value.content)) {
+            return { text: visualContentPartsText(value.content), failed };
+        }
+        if (typeof value.text === 'string') {
+            return { text: value.text.trim(), failed };
+        }
+        return { text: raw, failed };
+    }
+    return { text: raw };
+}
+
+/**
+ * Unwraps a tool result the way the visual card reads it: plain text, a JSON string, an MCP content array
+ * (`[{"type":"text","text":…}]`) or an MCP result object (`{"content":[…],"isError":true}`). Never throws.
+ */
+export function readQaapVisualToolResult(result: string | undefined): QaapVisualToolResult {
+    const raw = result?.trim() ?? '';
+    if (!raw.startsWith('[') && !raw.startsWith('{') && !raw.startsWith('"')) {
+        return { text: raw };
+    }
+    try {
+        return unwrapVisualToolResult(JSON.parse(raw) as unknown, raw, 0);
+    } catch {
+        return { text: raw };
+    }
+}
+
+/**
+ * Whether an `html_render` result is a success. An error flag of the result decides when it has one (MCP `isError`,
+ * a failed status); without one, only a `Rendered "` confirmation is a success, whatever the result's shape.
+ */
 export function isQaapVisualResultOk(result: string | undefined): boolean {
-    return /^Rendered "/.test(result?.trim() ?? '');
+    const { text, failed } = readQaapVisualToolResult(result);
+    if (failed !== undefined) {
+        return !failed;
+    }
+    return /^Rendered "/.test(text);
 }

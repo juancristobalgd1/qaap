@@ -12,6 +12,7 @@ import {
     QAAP_VISUAL_HEIGHT_MESSAGE,
     QAAP_VISUAL_IFRAME_SANDBOX,
     readQaapVisualHeightMessage,
+    readQaapVisualToolResult,
 } from './qaap-visual-srcdoc';
 
 describe('qaap-visual-srcdoc', () => {
@@ -97,5 +98,42 @@ describe('qaap-visual-srcdoc', () => {
         expect(isQaapVisualResultOk('Rendered "Sales" in the chat (2 KiB).')).to.equal(true);
         expect(isQaapVisualResultOk('html_render needs a non-empty "html" string.')).to.equal(false);
         expect(isQaapVisualResultOk(undefined)).to.equal(false);
+    });
+
+    it('unwraps the MCP content array Claude Code stores for the call', () => {
+        const stored = '[{"type":"text","text":"Rendered \\"Sales by month\\" in the chat (4 KiB)."}]';
+        expect(readQaapVisualToolResult(stored)).to.deep.equal({ text: 'Rendered "Sales by month" in the chat (4 KiB).' });
+        expect(isQaapVisualResultOk(stored)).to.equal(true);
+    });
+
+    it('joins the text parts of a content array and skips the others', () => {
+        const parts = '[{"type":"image","data":"AAAA"},{"type":"text","text":"Rendered \\"A\\" in the chat (1 KiB)."},{"type":"text","text":"Second line."}]';
+        expect(readQaapVisualToolResult(parts).text).to.equal('Rendered "A" in the chat (1 KiB).\nSecond line.');
+        expect(isQaapVisualResultOk(parts)).to.equal(true);
+        expect(isQaapVisualResultOk('[{"type":"image","data":"AAAA"}]')).to.equal(false);
+    });
+
+    it('reads an MCP result object: its content and its isError flag', () => {
+        const ok = '{"content":[{"type":"text","text":"Rendered \\"B\\" in the chat (2 KiB)."}],"isError":false}';
+        expect(readQaapVisualToolResult(ok)).to.deep.equal({ text: 'Rendered "B" in the chat (2 KiB).', failed: false });
+        expect(isQaapVisualResultOk(ok)).to.equal(true);
+        const failed = '{"content":[{"type":"text","text":"html_render needs a non-empty \\"html\\" string."}],"isError":true}';
+        expect(readQaapVisualToolResult(failed)).to.deep.equal({ text: 'html_render needs a non-empty "html" string.', failed: true });
+        expect(isQaapVisualResultOk(failed)).to.equal(false);
+    });
+
+    it('lets an error flag decide over the text, and falls back to the prefix without one', () => {
+        expect(isQaapVisualResultOk('{"content":[{"type":"text","text":"Rendered \\"C\\" in the chat (1 KiB)."}],"isError":true}')).to.equal(false);
+        expect(isQaapVisualResultOk('{"status":"failed","text":"Rendered \\"D\\" in the chat (1 KiB)."}')).to.equal(false);
+        expect(isQaapVisualResultOk('{"status":"completed","text":"Rendered \\"E\\" in the chat (1 KiB)."}')).to.equal(true);
+        expect(isQaapVisualResultOk('{"status":"completed","text":"nothing rendered"}')).to.equal(false);
+    });
+
+    it('unwraps a JSON string of a result and keeps plain text as it is', () => {
+        expect(readQaapVisualToolResult('"Rendered \\"F\\" in the chat (1 KiB)."')).to.deep.equal({ text: 'Rendered "F" in the chat (1 KiB).' });
+        expect(readQaapVisualToolResult('Error: the visual is too large.')).to.deep.equal({ text: 'Error: the visual is too large.' });
+        expect(readQaapVisualToolResult('[not json')).to.deep.equal({ text: '[not json' });
+        expect(readQaapVisualToolResult(undefined)).to.deep.equal({ text: '' });
+        expect(isQaapVisualResultOk('Error: "Rendered" was not the start.')).to.equal(false);
     });
 });
