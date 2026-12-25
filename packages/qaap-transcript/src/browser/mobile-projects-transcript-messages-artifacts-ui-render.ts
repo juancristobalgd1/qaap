@@ -257,7 +257,7 @@ export function createTranscriptAgentSegmentsRowExtracted(ctx: MobileProjectsTra
             void syncMobilePreviewToolCardLiveState(previewCard, previewToolResult.state, previewCallbacks, { poll: isLatestTurn });
         }
         // `html_render` visuals of the turn: one sandboxed card each, rebuilt from the same tool-call input on reload.
-        // Each card drops its message listener once its iframe leaves the DOM (a re-rendered row replaces it).
+        // Cards share one delegated message listener; a re-rendered row's frames are pruned once they leave the DOM.
         for (const visualSegment of findQaapVisualToolSegments(segments)) {
             body.append(createMobileVisualToolCard(visualSegment).element);
         }

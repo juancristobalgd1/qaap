@@ -22,23 +22,81 @@ import {
 
 export const MOBILE_VISUAL_TOOL_CARD_CLASS = 'theia-mobile-visual-card';
 
-/** A rendered `html_render` card: its element, and `dispose` to drop the message listener and any open full view. */
+/** A rendered `html_render` card: its element, and `dispose` to stop height reports and close any open full view. */
 export interface MobileVisualToolCard {
     readonly element: HTMLElement;
     dispose(): void;
 }
 
-/** The tool segments of a turn that are `html_render` calls, in order (each one gets its own card). */
-export function findQaapVisualToolSegments(
-    segments: readonly QaapAgentMessageSegmentDTO[],
-): Extract<QaapAgentMessageSegmentDTO, { type: 'tool' }>[] {
-    return segments.filter((segment): segment is Extract<QaapAgentMessageSegmentDTO, { type: 'tool' }> =>
-        segment.type === 'tool' && isQaapTranscriptVisualToolName(segment.name));
+type VisualHeightReceiver = (height: number, clamped: boolean) => void;
+
+/**
+ * The card frames that take height reports. ONE delegated `message` listener serves all of them, so re-rendering rows
+ * never piles up listeners. Frames that have left the DOM are pruned on each message (and on the count).
+ */
+const liveVisualFrames = new Map<HTMLIFrameElement, VisualHeightReceiver>();
+let visualMessageListenerWindow: Window | undefined;
+
+function pruneDetachedVisualFrames(): void {
+    for (const frame of [...liveVisualFrames.keys()]) {
+        if (!frame.isConnected) {
+            liveVisualFrames.delete(frame);
+        }
+    }
 }
 
-/** The app's current theme, from the body class Qaap's theme sets (light unless the dark class is there). */
-export function resolveQaapVisualTheme(): QaapVisualTheme {
-    return document.body?.classList.contains('qaap-theme-dark') ? 'dark' : 'light';
+function handleVisualHeightMessage(event: MessageEvent): void {
+    pruneDetachedVisualFrames();
+    for (const [frame, receive] of liveVisualFrames) {
+        // Only the frame whose window sent the message counts: a null contentWindow never matches a null source.
+        if (!frame.contentWindow || event.source !== frame.contentWindow) {
+            continue;
+        }
+        const report = readQaapVisualHeightMessage(event.data);
+        if (report) {
+            receive(report.height, report.clamped);
+        }
+        return;
+    }
+}
+
+function registerVisualFrame(frame: HTMLIFrameElement, receive: VisualHeightReceiver): void {
+    // Not pruned here: a card is built before its row is attached, so a fresh frame may not be connected yet.
+    if (visualMessageListenerWindow !== window) {
+        window.addEventListener('message', handleVisualHeightMessage);
+        visualMessageListenerWindow = window;
+    }
+    liveVisualFrames.set(frame, receive);
+}
+
+/** The number of card frames currently tracked for height reports (for tests and leak checks). */
+export function trackedQaapVisualFrameCount(): number {
+    pruneDetachedVisualFrames();
+    return liveVisualFrames.size;
+}
+
+/** The message shown in place of a visual that navigated away. */
+function createNavigationStoppedLine(): HTMLElement {
+    const stopped = document.createElement('div');
+    stopped.className = `${MOBILE_VISUAL_TOOL_CARD_CLASS}-error`;
+    stopped.textContent = nls.localize('qaap/transcript/visualNavigationStopped', 'This visual tried to open another page and was stopped.');
+    return stopped;
+}
+
+/**
+ * The first `load` of a srcdoc frame is the document itself. A second one means the frame navigated away (`location=`,
+ * a meta refresh or a link). The residual risk: a script can still navigate the frame; the card stops it here, on the
+ * second load, by removing the frame.
+ */
+function stopFrameOnNavigation(frame: HTMLIFrameElement): void {
+    let loads = 0;
+    frame.addEventListener('load', () => {
+        loads += 1;
+        if (loads > 1) {
+            liveVisualFrames.delete(frame);
+            frame.replaceWith(createNavigationStoppedLine());
+        }
+    });
 }
 
 function createSkeleton(): HTMLElement {
@@ -47,6 +105,11 @@ function createSkeleton(): HTMLElement {
     skeleton.setAttribute('aria-label', nls.localize('qaap/transcript/visualLoading', 'Rendering visual…'));
     skeleton.setAttribute('role', 'status');
     return skeleton;
+}
+
+/** The app's current theme, from the body class Qaap's theme sets (light unless the dark class is there). */
+export function resolveQaapVisualTheme(): QaapVisualTheme {
+    return document.body?.classList.contains('qaap-theme-dark') ? 'dark' : 'light';
 }
 
 function createFrame(input: QaapAgentVisualRenderInput, theme: QaapVisualTheme, className: string): HTMLIFrameElement {
@@ -59,6 +122,14 @@ function createFrame(input: QaapAgentVisualRenderInput, theme: QaapVisualTheme, 
     frame.setAttribute('height', String(input.height ?? QAAP_AGENT_VISUAL_MIN_HEIGHT));
     frame.setAttribute('srcdoc', buildQaapVisualSrcdoc(input.html, theme));
     return frame;
+}
+
+/** The tool segments of a turn that are `html_render` calls, in order (each one gets its own card). */
+export function findQaapVisualToolSegments(
+    segments: readonly QaapAgentMessageSegmentDTO[],
+): Extract<QaapAgentMessageSegmentDTO, { type: 'tool' }>[] {
+    return segments.filter((segment): segment is Extract<QaapAgentMessageSegmentDTO, { type: 'tool' }> =>
+        segment.type === 'tool' && isQaapTranscriptVisualToolName(segment.name));
 }
 
 /**
@@ -88,31 +159,15 @@ export function createMobileVisualToolCard(segment: Extract<QaapAgentMessageSegm
     let overlay: HTMLElement | undefined;
     let frame: HTMLIFrameElement | undefined;
     let openFull: HTMLButtonElement | undefined;
-    const onMessage = (event: MessageEvent): void => {
-        // Only this card's own frame counts: a null contentWindow (detached frame) must never match a null source.
-        if (!frame?.contentWindow || event.source !== frame.contentWindow) {
-            return;
-        }
-        if (!frame.isConnected) {
-            window.removeEventListener('message', onMessage);
-            return;
-        }
-        const report = readQaapVisualHeightMessage(event.data);
-        if (!report) {
-            return;
-        }
-        frame.setAttribute('height', String(report.height));
-        if (report.clamped && openFull) {
-            openFull.hidden = false;
-        }
-    };
     const closeFull = (): void => {
         overlay?.remove();
         overlay = undefined;
     };
     const dispose = (): void => {
         disposed = true;
-        window.removeEventListener('message', onMessage);
+        if (frame) {
+            liveVisualFrames.delete(frame);
+        }
         closeFull();
     };
 
@@ -120,31 +175,46 @@ export function createMobileVisualToolCard(segment: Extract<QaapAgentMessageSegm
     const rendered = !!input && (!segment.finished || !segment.result || isQaapVisualResultOk(segment.result));
     if (input && rendered) {
         const theme = resolveQaapVisualTheme();
-        frame = createFrame(input, theme, `${MOBILE_VISUAL_TOOL_CARD_CLASS}-frame`);
-        body.append(frame);
+        const cardFrame = createFrame(input, theme, `${MOBILE_VISUAL_TOOL_CARD_CLASS}-frame`);
+        frame = cardFrame;
+        body.append(cardFrame);
+        stopFrameOnNavigation(cardFrame);
         openFull = document.createElement('button');
         openFull.type = 'button';
         openFull.className = `${MOBILE_VISUAL_TOOL_CARD_CLASS}-open-full`;
         openFull.textContent = nls.localize('qaap/transcript/visualOpenFull', 'Open full');
         openFull.hidden = true;
         openFull.addEventListener('click', () => {
-            if (disposed || !input) {
+            if (disposed) {
                 return;
             }
             closeFull();
             overlay = document.createElement('div');
             overlay.className = `${MOBILE_VISUAL_TOOL_CARD_CLASS}-overlay`;
+            // The overlay owns its lifecycle: it closes on its close button or Escape, and on nothing else.
             const close = document.createElement('button');
             close.type = 'button';
             close.className = `${MOBILE_VISUAL_TOOL_CARD_CLASS}-overlay-close`;
             close.textContent = nls.localizeByDefault('Close');
             close.addEventListener('click', closeFull);
             const full = createFrame(input, resolveQaapVisualTheme(), `${MOBILE_VISUAL_TOOL_CARD_CLASS}-overlay-frame`);
+            stopFrameOnNavigation(full);
+            overlay.addEventListener('keydown', (event: KeyboardEvent) => {
+                if (event.key === 'Escape') {
+                    closeFull();
+                }
+            });
             overlay.append(close, full);
             document.body.append(overlay);
+            close.focus();
         });
         header.append(openFull);
-        window.addEventListener('message', onMessage);
+        registerVisualFrame(cardFrame, (height: number, clamped: boolean): void => {
+            cardFrame.setAttribute('height', String(height));
+            if (clamped && openFull) {
+                openFull.hidden = false;
+            }
+        });
     } else if (!input && !segment.finished) {
         body.append(createSkeleton());
     } else {

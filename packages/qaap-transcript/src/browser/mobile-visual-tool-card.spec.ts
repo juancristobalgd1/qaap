@@ -6,7 +6,12 @@
 import { expect } from 'chai';
 import type { QaapAgentMessageSegmentDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
-import { createMobileVisualToolCard, findQaapVisualToolSegments, MOBILE_VISUAL_TOOL_CARD_CLASS } from './mobile-visual-tool-card';
+import {
+    createMobileVisualToolCard,
+    findQaapVisualToolSegments,
+    MOBILE_VISUAL_TOOL_CARD_CLASS,
+    trackedQaapVisualFrameCount,
+} from './mobile-visual-tool-card';
 
 type ToolSegment = Extract<QaapAgentMessageSegmentDTO, { type: 'tool' }>;
 
@@ -81,6 +86,44 @@ describe('mobile-visual-tool-card', () => {
         const before = frame.getAttribute('height');
         window.dispatchEvent(new window.MessageEvent('message', { data: { type: 'qaap-visual-height', height: 777 }, source: null }));
         expect(frame.getAttribute('height')).to.equal(before);
+        card.dispose();
+        card.element.remove();
+    });
+
+    it('tracks no frames once N cards are detached and a message arrives (no per-card listeners)', () => {
+        const cards = [1, 2, 3].map(index => createMobileVisualToolCard(visualSegment({ toolUseId: `leak-${index}` })));
+        for (const card of cards) {
+            document.body.append(card.element);
+        }
+        expect(trackedQaapVisualFrameCount()).to.equal(3);
+        for (const card of cards) {
+            card.element.remove();
+        }
+        window.dispatchEvent(new window.MessageEvent('message', { data: { type: 'qaap-visual-height', height: 300 }, source: null }));
+        expect(trackedQaapVisualFrameCount()).to.equal(0);
+    });
+
+    it('stops a visual that navigates away on its second load by replacing the frame with a line', () => {
+        const card = createMobileVisualToolCard(visualSegment());
+        document.body.append(card.element);
+        const frame = card.element.querySelector('iframe')!;
+        frame.dispatchEvent(new window.Event('load'));
+        expect(card.element.querySelector('iframe')).to.equal(frame);
+        frame.dispatchEvent(new window.Event('load'));
+        expect(card.element.querySelector('iframe')).to.equal(null);
+        expect(card.element.querySelector(`.${MOBILE_VISUAL_TOOL_CARD_CLASS}-error`)!.textContent).to.include('was stopped');
+        card.dispose();
+        card.element.remove();
+    });
+
+    it('closes the Open full overlay on Escape and leaves no overlay nodes behind', () => {
+        const card = createMobileVisualToolCard(visualSegment());
+        document.body.append(card.element);
+        card.element.querySelector<HTMLButtonElement>(`.${MOBILE_VISUAL_TOOL_CARD_CLASS}-open-full`)!.click();
+        const overlay = document.body.querySelector(`.${MOBILE_VISUAL_TOOL_CARD_CLASS}-overlay`)!;
+        expect(overlay).to.not.equal(null);
+        overlay.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' }));
+        expect(document.body.querySelector(`.${MOBILE_VISUAL_TOOL_CARD_CLASS}-overlay`)).to.equal(null);
         card.dispose();
         card.element.remove();
     });
