@@ -114,11 +114,11 @@ describe('ACP flavors in the gate wiring', () => {
         }
     });
 
-    it('reads a result line only from the flavors that print stream-json', () => {
+    it('reads a result line from every ACP flavor, since the bridge prints stream-json for all of them', () => {
         expect(qaapAcpFlavorPrintsStreamJson('opencode')).to.equal(true);
-        expect(qaapAcpFlavorPrintsStreamJson('copilot')).to.equal(false);
+        expect(qaapAcpFlavorPrintsStreamJson('copilot')).to.equal(true);
         expect(qaapAcpFlavorPrintsStreamJson('antigravity')).to.equal(true);
-        expect(qaapAcpFlavorPrintsStreamJson('grok')).to.equal(false);
+        expect(qaapAcpFlavorPrintsStreamJson('grok')).to.equal(true);
         expect(qaapAcpFlavorPrintsStreamJson(undefined)).to.equal(false);
     });
 });

@@ -223,9 +223,12 @@ export function resolveQaapRuntimeHarnessCapabilities(agentId: string | undefine
     };
 }
 
-/** Whether the bridge prints Claude stream-json (ending in a `result` line) for this flavor, rather than plain text. */
+/**
+ * Whether the bridge prints Claude stream-json (ending in a `result` line) for this flavor. Every ACP flavor does now:
+ * Copilot and Grok were plain text until the bridge streamed them as tool_use rows (1ecdf14b7c).
+ */
 export function qaapAcpFlavorPrintsStreamJson(flavor: QaapAcpFlavorId | undefined): boolean {
-    return flavor === 'opencode' || flavor === 'antigravity';
+    return flavor === 'opencode' || flavor === 'copilot' || flavor === 'grok' || flavor === 'antigravity';
 }
 
 /**
