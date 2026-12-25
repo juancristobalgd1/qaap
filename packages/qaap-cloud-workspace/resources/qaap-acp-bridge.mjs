@@ -19,7 +19,8 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
-import { copyFileSync, lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync, unlinkSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const ACP_PROTOCOL_VERSION = 1;
@@ -186,7 +187,7 @@ export function parseMcpServers(text) {
 const AGY_APP_DATA_DIR = 'antigravity-cli';
 const AGY_OAUTH_TOKEN_FILE = 'antigravity-oauth-token';
 
-/** File operations {@link buildAgentArgv} needs; injectable for the specs. */
+/** File operations {@link buildAgentArgv} needs; injectable for the specs. Links never follow a symlink at the destination. */
 export const NODE_PROFILE_FS = Object.freeze({
     mkdir: dir => mkdirSync(dir, { recursive: true, mode: 0o700 }),
     lstat: file => {
@@ -196,34 +197,76 @@ export const NODE_PROFILE_FS = Object.freeze({
             return undefined;
         }
     },
-    copyFile: (from, to) => copyFileSync(from, to),
+    realpath: file => realpathSync(file),
+    readFile: file => readFileSync(file),
+    /** Creates the file exclusively (`wx`), so an existing link or file at that name is never written through. */
+    writeFile: (file, data, mode) => writeFileSync(file, data, { mode, flag: 'wx' }),
+    rename: (from, to) => renameSync(from, to),
     unlink: file => unlinkSync(file),
-    symlink: (target, file) => symlinkSync(target, file),
+    warn: line => process.stderr.write(`[qaap] ${line}\n`),
 });
 
+/** Whether `file` resolves to a path inside `realHome`. Anything that cannot be resolved counts as outside. */
+function resolvesInsideHome(fsOps, realHome, file) {
+    try {
+        const real = fsOps.realpath(file);
+        return real === realHome || real.startsWith(`${realHome}${sep}`);
+    } catch {
+        return false;
+    }
+}
+
 /**
- * Points Qaap's own agy profile at the user's sign-in: `<profile>/antigravity-cli/antigravity-oauth-token` becomes a link to
- * the default profile's token, so the composer's sign-in probe (default profile) and the turn agree. If agy refreshed the
- * token by replacing the link with a file, that newer token goes back to the default profile first. No default token
- * (macOS keychain, or not signed in): nothing is linked and agy reports the sign-in itself.
+ * Writes `data` to `file` through a fresh temp file in the same directory, then renames it over `file`. The rename
+ * replaces a link at `file` rather than writing through it, and the temp file is created exclusively with mode 0600.
+ */
+function writeFileAtomically(fsOps, dir, file, data) {
+    fsOps.mkdir(dir);
+    const temp = `${dir}/.${file.slice(dir.length + 1)}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
+    fsOps.writeFile(temp, data, 0o600);
+    fsOps.rename(temp, file);
+}
+
+/**
+ * Gives Qaap's own agy profile a copy of the user's sign-in: `<profile>/antigravity-cli/antigravity-oauth-token` holds the
+ * default profile's token. If agy refreshed the profile copy (it is newer), that token goes back to the default profile
+ * first. No default token (macOS keychain, or not signed in): nothing is written and agy reports the sign-in itself.
+ * The link is refused, with one stderr line, when the default token or one of its parent directories is a symlink that
+ * resolves outside HOME, or when the profile's token path is a symlink (it is never written through).
  */
 export function linkAgyProfileSignIn(home, profile, fsOps = NODE_PROFILE_FS) {
-    const source = `${home}/.gemini/${AGY_APP_DATA_DIR}/${AGY_OAUTH_TOKEN_FILE}`;
-    const target = `${profile}/${AGY_APP_DATA_DIR}/${AGY_OAUTH_TOKEN_FILE}`;
-    fsOps.mkdir(`${profile}/${AGY_APP_DATA_DIR}`);
-    const current = fsOps.lstat(target);
-    const sourceStat = fsOps.lstat(source);
-    if (current && !current.isSymbolicLink()) {
-        if (current.isFile() && (!sourceStat || current.mtimeMs > sourceStat.mtimeMs)) {
-            fsOps.mkdir(`${home}/.gemini/${AGY_APP_DATA_DIR}`);
-            fsOps.copyFile(target, source);
-        }
-        fsOps.unlink(target);
-    } else if (current) {
-        fsOps.unlink(target);
+    const sourceDir = `${home}/.gemini/${AGY_APP_DATA_DIR}`;
+    const source = `${sourceDir}/${AGY_OAUTH_TOKEN_FILE}`;
+    const targetDir = `${profile}/${AGY_APP_DATA_DIR}`;
+    const target = `${targetDir}/${AGY_OAUTH_TOKEN_FILE}`;
+    let realHome;
+    try {
+        realHome = fsOps.realpath(home);
+    } catch {
+        fsOps.warn('agy sign-in not shared: HOME cannot be resolved.');
+        return;
     }
-    if (fsOps.lstat(source)) {
-        fsOps.symlink(source, target);
+    for (const component of [`${home}/.gemini`, sourceDir, source]) {
+        const stat = fsOps.lstat(component);
+        if (stat?.isSymbolicLink() && !resolvesInsideHome(fsOps, realHome, component)) {
+            fsOps.warn(`agy sign-in not shared: ${component} is a symlink that points outside HOME.`);
+            return;
+        }
+    }
+    fsOps.mkdir(targetDir);
+    const targetStat = fsOps.lstat(target);
+    if (targetStat?.isSymbolicLink()) {
+        fsOps.warn('agy sign-in not shared: the profile token is a symlink; it is never written through.');
+        return;
+    }
+    const sourceStat = fsOps.lstat(source);
+    let handedBack = false;
+    if (targetStat?.isFile() && (!sourceStat || targetStat.mtimeMs > sourceStat.mtimeMs)) {
+        writeFileAtomically(fsOps, sourceDir, source, fsOps.readFile(target));
+        handedBack = true;
+    }
+    if (!handedBack && sourceStat) {
+        writeFileAtomically(fsOps, targetDir, target, fsOps.readFile(source));
     }
 }
 

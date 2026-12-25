@@ -255,29 +255,54 @@ describe('qaap-acp-bridge.mjs', function (): void {
             expect(bridge.buildAgentArgv(bridge.FLAVORS.grok, ['grok', 'agent', 'stdio'], { HOME: home })).to.deep.equal(['grok', 'agent', 'stdio']);
         });
 
-        posixIt('shares the user\'s sign-in: the profile token links to the default profile\'s (Linux keeps it in a file)', () => {
+        it('shares the user\'s sign-in: the profile holds a private copy of the default profile\'s token', () => {
             const home = tmpHome();
             fs.mkdirSync(path.dirname(tokenPath(home)), { recursive: true });
             fs.writeFileSync(tokenPath(home), 'token-1');
             bridge.buildAgentArgv(bridge.FLAVORS.antigravity, ['agy', 'acp'], { HOME: home });
-            expect(fs.lstatSync(profileToken(home)).isSymbolicLink()).to.equal(true);
+            expect(fs.lstatSync(profileToken(home)).isFile()).to.equal(true);
             expect(fs.readFileSync(profileToken(home), 'utf8')).to.equal('token-1');
-            // A second turn keeps a single, correct link.
+            // A second turn keeps the copy and writes no link.
             bridge.buildAgentArgv(bridge.FLAVORS.antigravity, ['agy', 'acp'], { HOME: home });
-            expect(fs.readlinkSync(profileToken(home))).to.equal(tokenPath(home));
+            expect(fs.lstatSync(profileToken(home)).isSymbolicLink()).to.equal(false);
+            expect(fs.readFileSync(profileToken(home), 'utf8')).to.equal('token-1');
         });
 
-        posixIt('hands a token agy refreshed in the profile back to the default profile before linking again', () => {
+        it('hands a token agy refreshed in the profile back to the default profile before copying again', () => {
             const home = tmpHome();
             fs.mkdirSync(path.dirname(tokenPath(home)), { recursive: true });
             fs.writeFileSync(tokenPath(home), 'old');
             fs.utimesSync(tokenPath(home), new Date(1000), new Date(1000));
             fs.mkdirSync(path.dirname(profileToken(home)), { recursive: true });
-            // agy replaced the link with a fresh file (atomic rename on refresh).
+            // agy refreshed its own copy (a newer file in the profile).
             fs.writeFileSync(profileToken(home), 'refreshed');
             bridge.buildAgentArgv(bridge.FLAVORS.antigravity, ['agy', 'acp'], { HOME: home });
             expect(fs.readFileSync(tokenPath(home), 'utf8')).to.equal('refreshed');
+            expect(fs.lstatSync(profileToken(home)).isSymbolicLink()).to.equal(false);
+            expect(fs.readFileSync(profileToken(home), 'utf8')).to.equal('refreshed');
+        });
+
+        posixIt('never writes through a symlink at the profile token', () => {
+            const home = tmpHome();
+            const outside = path.join(tmpHome(), 'elsewhere');
+            fs.mkdirSync(path.dirname(tokenPath(home)), { recursive: true });
+            fs.writeFileSync(tokenPath(home), 'token-1');
+            fs.writeFileSync(outside, 'untouched');
+            fs.mkdirSync(path.dirname(profileToken(home)), { recursive: true });
+            fs.symlinkSync(outside, profileToken(home));
+            bridge.buildAgentArgv(bridge.FLAVORS.antigravity, ['agy', 'acp'], { HOME: home });
+            expect(fs.readFileSync(outside, 'utf8')).to.equal('untouched');
             expect(fs.lstatSync(profileToken(home)).isSymbolicLink()).to.equal(true);
+        });
+
+        posixIt('refuses a default token reached through a parent symlink that points outside HOME', () => {
+            const home = tmpHome();
+            const outside = tmpHome();
+            fs.mkdirSync(path.join(outside, 'antigravity-cli'), { recursive: true });
+            fs.writeFileSync(path.join(outside, 'antigravity-cli', 'antigravity-oauth-token'), 'foreign');
+            fs.symlinkSync(outside, path.join(home, '.gemini'));
+            bridge.buildAgentArgv(bridge.FLAVORS.antigravity, ['agy', 'acp'], { HOME: home });
+            expect(fs.existsSync(profileToken(home))).to.equal(false);
         });
 
         posixIt('keeps a newer default token over an older profile copy, and links nothing without a sign-in (macOS keychain)', () => {
