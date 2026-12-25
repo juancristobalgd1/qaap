@@ -27,6 +27,7 @@ interface BridgeModule {
     choosePermissionOption(options: unknown, allow: boolean): { outcome: string; optionId?: string };
     canonicalToolInput(kind: string, rawInput: unknown, locations: unknown, cwd: string): Record<string, string>;
     exitForStopReason(stopReason: string): number;
+    settleStopReason(stopReason: string, state: { declined: boolean; cancelling: boolean }): string;
     gateToolName(flavor: any, kind: string, nativeName: string): string;
     refusePermissionLocally(mode: string, kind: string, input: Record<string, string>): string | undefined;
     parseMcpServers(text: string): unknown[];
@@ -594,6 +595,20 @@ process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result }) + '\\n
             decide = () => ({ kind: 'allow', updatedInput: { file_path: '/elsewhere' } });
             run = await runBridge(agent('edit'), env());
             expect(run.stdout).to.contain('not allowed');
+        });
+
+        it('ends cleanly when the agent stops its own turn with cancelled after a declined permission', async () => {
+            decide = () => ({ kind: 'deny', reason: 'nope' });
+            const run = await runBridge(agent('editcancel'), env());
+            expect(run.code).to.equal(bridge.EXIT.OK);
+            expect(run.stderr).to.contain('stopped after a declined permission');
+        });
+
+        it('keeps a cancel without a declined permission as cancelled', () => {
+            expect(bridge.settleStopReason('cancelled', { declined: false, cancelling: false })).to.equal('cancelled');
+            expect(bridge.settleStopReason('cancelled', { declined: true, cancelling: true })).to.equal('cancelled');
+            expect(bridge.settleStopReason('cancelled', { declined: true, cancelling: false })).to.equal('end_turn');
+            expect(bridge.settleStopReason('refusal', { declined: true, cancelling: false })).to.equal('refusal');
         });
 
         it('rejects when no gate is configured, without asking anything', async () => {

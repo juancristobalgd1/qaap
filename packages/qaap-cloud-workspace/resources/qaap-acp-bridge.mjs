@@ -658,6 +658,14 @@ export function isOwnDelegationToolCall(kind, names, serverNames, rawInput = {},
     return !['command', 'file_path', 'url', 'destination', 'content', 'new_string', 'pattern'].some(key => input[key] !== undefined);
 }
 
+/**
+ * The stop reason the turn ends with. An agent that ends its own turn with `cancelled` after a declined permission
+ * (Grok does; Copilot answers `end_turn`) stopped cleanly; only a cancel the bridge sent (SIGTERM) stays `cancelled`.
+ */
+export function settleStopReason(stopReason, { declined, cancelling }) {
+    return stopReason === 'cancelled' && declined && !cancelling ? 'end_turn' : stopReason;
+}
+
 /** Exit code and one-line reason for an ACP stop reason. */
 export function exitForStopReason(stopReason) {
     switch (stopReason) {
@@ -987,6 +995,9 @@ export async function runBridgeTurn(options, prompt, io) {
     let finished = false;
     // Set on SIGTERM: from then on no permission reaches the gate and every pending one is answered `cancelled`.
     let cancelling = false;
+    // Set when a permission was declined (by the gate, the user or a local refusal): an agent that answers that with
+    // `stopReason: cancelled` (Grok) ended its own turn, which is a clean stop, not a failure.
+    let declined = false;
     let settle;
     const done = new Promise(resolve => {
         settle = code => {
@@ -1055,6 +1066,7 @@ export async function runBridgeTurn(options, prompt, io) {
         const refusal = refusePermissionLocally(options.mode, kind, input);
         if (refusal) {
             note(`Blocked: ${refusal}`);
+            declined = true;
             respond(choosePermissionOption(params.options, false));
             return;
         }
@@ -1098,8 +1110,11 @@ export async function runBridgeTurn(options, prompt, io) {
         if (allow && choice.outcome === 'selected' && callId) {
             translator.markPermitted(callId);
         }
-        if (!allow && decision?.reason) {
-            note(`Blocked: ${decision.reason}`);
+        if (!allow) {
+            declined = true;
+            if (decision?.reason) {
+                note(`Blocked: ${decision.reason}`);
+            }
         }
         respond(choice);
     };
@@ -1206,7 +1221,11 @@ export async function runBridgeTurn(options, prompt, io) {
             }
         }
         const result = await request('session/prompt', { sessionId, prompt: [{ type: 'text', text: prompt }] });
-        const stopReason = isPlainObject(result) && typeof result.stopReason === 'string' ? result.stopReason : 'error';
+        const reportedStopReason = isPlainObject(result) && typeof result.stopReason === 'string' ? result.stopReason : 'error';
+        const stopReason = settleStopReason(reportedStopReason, { declined, cancelling });
+        if (stopReason !== reportedStopReason) {
+            note(`${flavor.agentId} stopped after a declined permission.`);
+        }
         const code = exitForStopReason(stopReason);
         // Before the result line: the runner may end the process shortly after it.
         if (code === EXIT.REFUSAL) {

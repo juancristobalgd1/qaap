@@ -65,6 +65,14 @@ const SCENARIOS = {
         text(allowed ? 'done' : 'not allowed');
         return { stopReason: 'end_turn' };
     },
+    /** Grok's answer to a declined permission: it ends its own turn with `cancelled`. */
+    async editcancel() {
+        const call = toolCall('call-edit', 'edit', 'write', { filePath: `${process.cwd()}/a.txt`, content: 'hi' }, [{ path: `${process.cwd()}/a.txt` }]);
+        notify({ sessionUpdate: 'tool_call', ...call });
+        const outcome = await askPermission(call);
+        const allowed = outcome?.outcome === 'selected' && (outcome.optionId === 'once' || outcome.optionId === 'always');
+        return { stopReason: allowed ? 'end_turn' : 'cancelled' };
+    },
     async execute() {
         const call = toolCall('call-exec', 'execute', 'bash', { command: 'rm -rf /', cwd: process.cwd() });
         notify({ sessionUpdate: 'tool_call', ...call });
