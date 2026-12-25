@@ -3,7 +3,7 @@
 // Usage: node qaap-fake-acp-agent.mjs <scenario>
 // The scenario decides what the agent does on `session/prompt`. Every request it receives is appended, one JSON per
 // line, to the file named by FAKE_ACP_RECORD (when set) so a spec can assert what the client sent.
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 
 const scenario = process.argv[2] ?? 'echo';
 const record = process.env.FAKE_ACP_RECORD;
@@ -155,6 +155,24 @@ const SCENARIOS = {
         const own = await askPermission(toolCall('call-own', 'other', 'Run mcp_qaaq_8e4c4910bb783eca_qaaq_task_wait', {}));
         const sneaky = await askPermission(toolCall('call-sneaky', 'execute', 'qaaq_8e4c4910bb783eca-qaaq_delegate', { command: 'rm -rf /' }));
         text(`own:${own?.optionId ?? own?.outcome} sneaky:${sneaky?.optionId ?? sneaky?.outcome}`);
+        return { stopReason: 'end_turn' };
+    },
+    /**
+     * Replays a captured trace (FAKE_ACP_REPLAY, test-resources/acp/traces): every tool update as sent, every permission
+     * request awaited; the outcomes are reported as `perm:<callId>=<optionId>` text.
+     */
+    async replay() {
+        const entries = readFileSync(process.env.FAKE_ACP_REPLAY, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line));
+        const outcomes = [];
+        for (const entry of entries) {
+            if (entry.method === 'session/update') {
+                notify(entry.params.update);
+            } else if (entry.method === 'session/request_permission') {
+                const outcome = await askPermission(entry.params.toolCall, entry.params.options);
+                outcomes.push(`perm:${entry.params.toolCall.toolCallId}=${outcome?.optionId ?? outcome?.outcome}`);
+            }
+        }
+        text(outcomes.join(' '));
         return { stopReason: 'end_turn' };
     },
     /** A delete call, to try in a read-only turn. */
