@@ -68,109 +68,117 @@ jobs:
       - name: Drift check
         run: node scripts/qaap-drift-check.js
 
-      # Keep workflows for the retired Theia release pipeline out of Qaap.
-      - name: Legacy workflow cleanup regression
-        run: node --test scripts/qaap-legacy-workflows.test.js
-      - name: CI matrix and nightly audit policy regression
-        run: node --test scripts/qaap-ci-matrix.test.js
-
-      # The VPS launch gate must accept the SETUID/SETGID agent-uid drop and nothing more.
-      - name: Tenant backend isolation check regression
-        run: node --test scripts/qaap-tenant-backend-isolation-check.test.js
-      # Fails if the VPS deploy stops installing the rootless tenant host-loopback guard or the
-      # allow-list widens (doc/qaap-ci-invariants.md, "Tenant host loopback guard").
-      - name: Tenant host loopback guard regression
-        run: bash scripts/qaap-tenant-loopback-guard.test.sh
-      # Fails if the gVisor installer stops verifying the pinned release or restarts the daemon.
-      - name: gVisor installer regression
-        run: bash scripts/qaap-gvisor-install.test.sh
-      # Fails if a Dockerfile base image is not pinned as name:version@sha256:<digest>, or if the
-      # VPS deploy could build `theia` from source before pulling the CI-verified image
-      # (doc/qaap-ci-invariants.md, "Deploy runs the CI-verified image").
-      - name: Dockerfile base image pin regression
-        run: bash scripts/qaap-dockerfile-base-pin-check.test.sh
-      # Fails if the CI apt install stops retrying transient mirror failures or drops the
-      # azure.archive.ubuntu.com fallback (the shared native-deps step of three workflows).
-      - name: CI apt installer regression
-        run: bash scripts/qaap-ci-apt-install.test.sh
-      # Fails if the VPS deploy goes back to streaming the whole image into the rootless tenant
-      # daemon with `docker save | docker load` instead of pulling the pinned digest.
-      # Fails if staging stops mirroring production's feature flags (allowlist), or copies a secret,
-      # self-repair, Docker or billing setting, or lets a mirrored value override a staging one.
-      - name: Staging feature flag mirror regression
-        run: bash scripts/qaap-staging-mirror-prod-flags.test.sh
-      - name: Tenant image seed regression
-        run: bash scripts/qaap-vps-tenant-image.test.sh
-      # Fails if the optional read-only GHCR login leaks the token into argv or logs, or stops logging out.
-      - name: Optional GHCR read-auth regression
-        run: bash scripts/qaap-ghcr-read-auth.test.sh
-      # Fails if the one-command VPS rollback stops pinning the retained release by digest and commit.
-      - name: VPS rollback regression
-        run: bash scripts/qaap-vps-rollback.test.sh
-      # Fails if production promotion stops requiring Linux Node 22/24 CI unit tests or pre-prod staging validation.
-      - name: CI unit-test gate regression
-        run: node --test scripts/qaap-verify-ci-unit-tests.test.mjs
-      - name: Staging updater and rollback regression
-        run: bash scripts/qaap-staging-update.test.sh
-      - name: Promotion workflow contract regression
-        run: node --test scripts/qaap-promotion-workflows.test.mjs
-      # Pre-warmed handoff host tooling: color selector, updater switch/serial/unchanged paths, coordinator, safe restart.
-      - name: Theia color selector regression
-        run: bash scripts/qaap-theia-service.test.sh
-      - name: Updater prewarm switch regression
-        run: bash scripts/qaap-vps-update-prewarm.test.sh
-      - name: Prewarm coordinator regression
-        run: bash scripts/qaap-vps-prewarm.test.sh
-      - name: VPS safe restart regression
-        run: bash scripts/qaap-vps-safe-restart.test.sh
-      - name: Prewarm python unit tests (candidate, lock, route, shutdown, switch)
+      # Run independent pure-Node, bash, Python, and Caddy offline regressions in parallel across
+      # the 4-vCPU runner instead of 28 sequential steps.
+      - name: Offline policy, deploy, prewarm & Caddy regressions (parallel)
+        shell: bash
         run: |
-          for t in scripts/qaap-prewarm-*.test.py; do
-            echo "== $t"
-            python3 "$t"
-          done
-      # Fails if the Caddy refresh stops being hash-gated, or runs after the drain/switch instead of before.
-      - name: Caddy refresh regression
-        run: bash scripts/qaap-vps-caddy-refresh.test.sh
-      # Fails if the Caddy switch sampler stops resolving QAAP_PUBLIC_HOST from the compose .env.
-      - name: VPS switch metrics regression
-        run: bash scripts/qaap-vps-switch-metrics.test.sh
-      # The deploy's QAAP_DEPLOY_PHASES line (stop/recreate/boot/ready) must stay one best-effort line.
-      - name: VPS switch phases regression
-        run: bash scripts/qaap-vps-switch-phases.test.sh
-      # The shipped Caddy config must validate, and the theia proxy must keep holding requests during restarts.
-      - name: Caddy config validates and holds requests
-        run: |
-          CADDY_IMAGE=mirror.gcr.io/library/caddy:2
-          docker pull "$CADDY_IMAGE" || { CADDY_IMAGE=caddy:2; docker pull "$CADDY_IMAGE"; }
-          docker run --rm -v "$PWD/deploy/caddy:/etc/caddy:ro" -e QAAP_PUBLIC_HOST=example.com "$CADDY_IMAGE" \
-            caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
-          for f in deploy/caddy/Caddyfile deploy/caddy/previews/duckdns.caddy; do
-            grep -q 'lb_try_duration' "$f" || { echo "::error::$f lost lb_try_duration (Caddy must hold requests during deploys)"; exit 1; }
-          done
-      - name: Required mobile E2E workflow regression
-        run: node --test scripts/qaap-mobile-required-ci.test.js
-      # The post-deploy agent smoke against a fake API: verdicts, timeout + cancel, dry run.
-      - name: Post-deploy agent smoke regression
-        run: node --test scripts/qaap-post-deploy-agent-smoke.test.mjs
-      # Pure-node regression for the mobile bundle guard used below.
-      - name: Mobile bundle guard regression
-        run: node --test scripts/qaap-mobile-bundle-guard.test.js
-      # A preview of qaap itself must start Theia on the allocated port and kill nothing of the IDE.
-      - name: Preview bench helpers regression
-        run: node --test scripts/qaap-preview-bench.test.mjs
-      - name: Browser start script preview port regression
-        run: node --test scripts/qaap-start-browser.test.mjs
+          run_bg() {
+            local name="$1"; shift
+            local log="/tmp/qaap-guard-${name}.log"
+            ( "$@" ) > "${log}" 2>&1 &
+            PIDS+=("$!")
+            NAMES+=("${name}")
+          }
+          PIDS=(); NAMES=()
 
-      # Same rationale as the drift check: pure static scan, no install needed.
-      # Fails when a route in packages/qaap-* registers without an auth/ownership
-      # primitive and is not a reviewed entry in the (shrink-only) baseline.
-      - name: Endpoint ownership check
-        run: node scripts/qaap-endpoint-ownership-check.js
+          # Group 1: Pure Node test suites (single fast invocation + explicit 7B suites).
+          run_bg node-suites bash -euo pipefail -c '
+            node --test \
+              scripts/qaap-legacy-workflows.test.js \
+              scripts/qaap-ci-matrix.test.js \
+              scripts/qaap-tenant-backend-isolation-check.test.js \
+              scripts/qaap-mobile-required-ci.test.js \
+              scripts/qaap-post-deploy-agent-smoke.test.mjs \
+              scripts/qaap-mobile-bundle-guard.test.js \
+              scripts/qaap-preview-bench.test.mjs \
+              scripts/qaap-start-browser.test.mjs
+            node --test scripts/qaap-verify-ci-unit-tests.test.mjs
+            node --test scripts/qaap-promotion-workflows.test.mjs
+            node scripts/qaap-endpoint-ownership-check.js
+          '
+
+          # Group 2: Security & deploy bash regression scripts.
+          run_bg bash-deploy bash -euo pipefail -c '
+            bash scripts/qaap-tenant-loopback-guard.test.sh
+            bash scripts/qaap-gvisor-install.test.sh
+            bash scripts/qaap-dockerfile-base-pin-check.test.sh
+            bash scripts/qaap-ci-apt-install.test.sh
+            bash scripts/qaap-staging-mirror-prod-flags.test.sh
+            bash scripts/qaap-vps-tenant-image.test.sh
+            bash scripts/qaap-ghcr-read-auth.test.sh
+            bash scripts/qaap-vps-rollback.test.sh
+            bash scripts/qaap-staging-update.test.sh
+          '
+
+          # Group 3: Prewarm bash + Python unit tests.
+          run_bg prewarm bash -euo pipefail -c '
+            bash scripts/qaap-theia-service.test.sh
+            bash scripts/qaap-vps-update-prewarm.test.sh
+            bash scripts/qaap-vps-prewarm.test.sh
+            bash scripts/qaap-vps-safe-restart.test.sh
+            bash scripts/qaap-vps-caddy-refresh.test.sh
+            bash scripts/qaap-vps-switch-metrics.test.sh
+            bash scripts/qaap-vps-switch-phases.test.sh
+            for t in scripts/qaap-prewarm-*.test.py; do
+              echo "== $t"
+              python3 "$t"
+            done
+          '
+
+          # Group 4: Caddy Docker image validation (network-bound, overlaps with groups 1-3).
+          run_bg caddy bash -euo pipefail -c '
+            CADDY_IMAGE=mirror.gcr.io/library/caddy:2
+            docker pull "$CADDY_IMAGE" || { CADDY_IMAGE=caddy:2; docker pull "$CADDY_IMAGE"; }
+            docker run --rm -v "$PWD/deploy/caddy:/etc/caddy:ro" -e QAAP_PUBLIC_HOST=example.com "$CADDY_IMAGE" \
+              caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+            for f in deploy/caddy/Caddyfile deploy/caddy/previews/duckdns.caddy; do
+              grep -q "lb_try_duration" "$f" || { echo "::error::$f lost lb_try_duration (Caddy must hold requests during deploys)"; exit 1; }
+            done
+          '
+
+          failed=0
+          for i in "${!PIDS[@]}"; do
+            rc=0
+            wait "${PIDS[$i]}" || rc=$?
+            echo "=== guard group: ${NAMES[$i]} (exit=${rc}) ==="
+            cat "/tmp/qaap-guard-${NAMES[$i]}.log"
+            if (( rc != 0 )); then
+              failed=1
+            fi
+          done
+          exit "${failed}"
+
+      - name: Cache TypeScript incremental build
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            dev-packages/*/lib
+            dev-packages/*/tsconfig.tsbuildinfo
+            packages/*/lib
+            packages/*/tsconfig.tsbuildinfo
+            node_modules/.cache/qaap-ts-build-cache-manifest.json
+          key: ${{ runner.os }}-node-22.x-tsbuild-v1-${{ hashFiles('package-lock.json', 'configs/*tsconfig*') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-node-22.x-tsbuild-v1-${{ hashFiles('package-lock.json', 'configs/*tsconfig*') }}-
 
       - name: Install
+        shell: bash
         # Same fetch-retry flags, plus whole-install retries.
-        run: bash scripts/qaap-npm-ci-retry.sh
+        run: |
+          TS_CACHE_TMP=""
+          if [[ -f node_modules/.cache/qaap-ts-build-cache-manifest.json ]]; then
+            TS_CACHE_TMP="$(mktemp)"
+            cp node_modules/.cache/qaap-ts-build-cache-manifest.json "${TS_CACHE_TMP}"
+          fi
+          bash scripts/qaap-npm-ci-retry.sh
+          if [[ -n "${TS_CACHE_TMP}" ]]; then
+            mkdir -p node_modules/.cache
+            mv "${TS_CACHE_TMP}" node_modules/.cache/qaap-ts-build-cache-manifest.json
+            if [[ -f scripts/qaap-ts-cache-sync.mjs ]]; then
+              node scripts/qaap-ts-cache-sync.mjs restore
+            fi
+          fi
 
       # Needs the `typescript` package from node_modules.
       - name: Package graph check
@@ -202,6 +210,9 @@ jobs:
       - name: Build browser for required mobile E2E
         run: |
           npm run build:browser
+          if [[ -f scripts/qaap-ts-cache-sync.mjs ]]; then
+            node scripts/qaap-ts-cache-sync.mjs save
+          fi
           cd examples/playwright && npm run compile
           cd ../..
           if [[ "${{ steps.plugins-cache.outputs.cache-hit }}" != "true" ]]; then
