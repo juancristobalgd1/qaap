@@ -47,7 +47,7 @@ concurrency:
 jobs:
   rioja-composer-ui-flow:
     name: Rioja composer UI flow (P0)
-    runs-on: ubuntu-22.04
+    runs-on: ${{ vars.QAAP_RUNNER_LINUX || 'ubuntu-22.04' }}
     timeout-minutes: 35
 
     steps:
