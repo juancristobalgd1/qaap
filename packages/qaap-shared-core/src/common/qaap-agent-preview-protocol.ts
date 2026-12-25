@@ -175,8 +175,9 @@ export const QAAP_AGENT_PREVIEW_READ_OPERATIONS: ReadonlySet<QaapAgentPreviewOpe
  * `preview` exposes both dev-server lifecycle and browser-driver tools; `preview-server` exposes dev-server lifecycle
  * only when the user disabled the built-in browser driver plugin (leaving browser control free for another plugin).
  * `visual` exposes `html_render` (an inline visual in the transcript, `qaap-agent-visual-protocol.ts`); its token scope is `visual`.
+ * `question` exposes `ask_user_question` (interactive multiple-choice question card, `qaap-agent-question-protocol.ts`); its token scope is `question`.
  */
-export type QaapAgentMcpToolset = 'delegate' | 'preview' | 'preview-dive' | 'preview-server' | 'terminal' | 'user' | 'automations' | 'office' | 'secret' | 'device' | 'threads' | 'visual';
+export type QaapAgentMcpToolset = 'delegate' | 'preview' | 'preview-dive' | 'preview-server' | 'terminal' | 'user' | 'automations' | 'office' | 'secret' | 'device' | 'threads' | 'visual' | 'question';
 /** Shim env: comma-separated toolsets it lists. Absent means `delegate` only (the shim's original contract). */
 export const QAAP_AGENT_MCP_TOOLSETS_ENV = 'QAAP_AGENT_MCP_TOOLSETS';
 

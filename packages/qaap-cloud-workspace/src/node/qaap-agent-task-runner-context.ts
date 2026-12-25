@@ -124,6 +124,7 @@ export interface QaapAgentTaskRunnerContext {
     readonly stdinPrompts: Map<string, QaapAgentStdinPrompt>;
     readonly promptTempDirs: Map<string, string>;
     readonly pendingQaiqControlRequests: Map<string, QaapQaiqPendingControlRequest[]>;
+    readonly toolGateAsks?: { count(taskId: string): number };
     readonly queuedApprovalTimers: Map<string, Map<string, NodeJS.Timeout>>;
     readonly qaiqStdioTasks: Set<string>;
     readonly detectedAgents: Map<string, AgentCandidate>;
@@ -460,6 +461,8 @@ export interface QaapAgentTaskRunnerContext {
     ): QaapDelegationWiring | undefined;
     /** Whether turns of `agentId` get the agent preview tools (picks the preview prompt block). */
     agentPreviewToolsAvailable?(agentId: string): boolean;
+    /** Whether attended turns of non-Claude `agentId` get the MCP `ask_user_question` tool. */
+    agentQuestionToolsAvailable?(agentId: string, cwd?: string): boolean;
     /** Transport carrying agent preview tools (`mcp`, `cli`, or `none`). */
     agentPreviewToolsTransport?(agentId: string): import('@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol').QaapAgentPreviewTransport;
     /** Whether at least one browser-driver plugin is enabled for `ownerLogin`. */

@@ -177,6 +177,23 @@ export const SECRET_MAX_TIMEOUT_SEC = 540;
 /** request_secret's default wait in seconds (QAAP_SECRET_DEFAULT_TIMEOUT_SEC). */
 const SECRET_DEFAULT_TIMEOUT_SEC = 300;
 
+/** Interactive multiple-choice question toolset (`QAAP_AGENT_QUESTION_TOOLSET`). */
+export const QUESTION_TOOLSET = 'question';
+/** MCP tool name (`QAAP_AGENT_QUESTION_MCP_TOOL_NAME`). */
+export const QUESTION_TOOL_NAME = 'ask_user_question';
+/** HTTP base path of the agent question API (`QAAP_AGENT_QUESTION_API_PATH`). Same token header as delegation. */
+export const QUESTION_API_PATH = '/qaap/api/agent-question';
+/** Route per question operation (`QAAP_AGENT_QUESTION_ROUTES`). */
+export const QUESTION_ROUTES = Object.freeze({
+    ask: '/ask',
+});
+/** MCP tool name -> question operation. */
+export const QUESTION_TOOLS = Object.freeze({
+    ask_user_question: 'ask',
+});
+/** Maximum time the backend waits for a human answer in seconds (`QAAP_AGENT_QUESTION_TTL_SEC`). */
+export const QUESTION_TTL_SEC = 15 * 60;
+
 /** HTTP base path of the agent device API (QAAP_AGENT_DEVICE_API_PATH). Same token header as delegation. */
 export const DEVICE_API_PATH = '/qaap/api/agent-device';
 /** Route per device operation (QAAP_AGENT_DEVICE_ROUTES). */
@@ -508,6 +525,81 @@ export function validateVisualRender(args) {
     const title = typeof args.title === 'string' && args.title.trim() ? args.title.trim() : VISUAL_DEFAULT_TITLE;
     return { text: `Rendered "${title}" in the chat (${Math.max(1, Math.ceil(bytes / 1024))} KiB).` };
 }
+
+const QUESTION_TOOL_DEFINITIONS = Object.freeze([
+    {
+        name: QUESTION_TOOL_NAME,
+        description: [
+            'Ask the user 1-4 multiple-choice questions mid-turn. The user sees your question as an interactive card in Qaap',
+            'and this call blocks until they submit their answers, dismiss the card, or the timeout elapses.',
+            'Use it only for a decision that is genuinely the user\'s and cannot be settled from the request, the code, or a',
+            'sensible default (choosing between products/approaches, a destructive or costly step, or an ambiguous requirement).',
+            'Give 2-4 concrete options per question, with the recommended option first and labelled "(Recommended)".',
+            'Never ask for secrets, tokens or passwords (use request_secret for those), and never ask to confirm something you',
+            'can verify yourself. If the result says the user dismissed or did not reply in time, do not retry ask_user_question;',
+            'proceed with your best judgment and state your assumptions.',
+        ].join(' '),
+        inputSchema: {
+            type: 'object',
+            properties: {
+                questions: {
+                    type: 'array',
+                    minItems: 1,
+                    maxItems: 4,
+                    description: 'One to four questions to ask the user (shown one card page per question).',
+                    items: {
+                        type: 'object',
+                        properties: {
+                            header: {
+                                type: 'string',
+                                maxLength: 40,
+                                description: 'Short category chip shown above the question, e.g. "Deploy" or "Database".',
+                            },
+                            question: {
+                                type: 'string',
+                                minLength: 1,
+                                maxLength: 1000,
+                                description: 'The question to ask the user. Must be unique across the array.',
+                            },
+                            multiSelect: {
+                                type: 'boolean',
+                                description: 'Allow selecting multiple options. Default false (single choice).',
+                            },
+                            options: {
+                                type: 'array',
+                                minItems: 2,
+                                maxItems: 4,
+                                description: 'Two to four concrete choices. Put the recommended option first labelled "(Recommended)".',
+                                items: {
+                                    type: 'object',
+                                    properties: {
+                                        label: {
+                                            type: 'string',
+                                            minLength: 1,
+                                            maxLength: 200,
+                                            description: 'Short label for this choice. Must be unique within the question.',
+                                        },
+                                        description: {
+                                            type: 'string',
+                                            maxLength: 600,
+                                            description: 'Optional explanation of what choosing this option means.',
+                                        },
+                                    },
+                                    required: ['label'],
+                                    additionalProperties: false,
+                                },
+                            },
+                        },
+                        required: ['question', 'options'],
+                        additionalProperties: false,
+                    },
+                },
+            },
+            required: ['questions'],
+            additionalProperties: false,
+        },
+    },
+]);
 
 const SECRET_TOOL_DEFINITIONS = Object.freeze([
     {
@@ -1557,7 +1649,8 @@ export function readToolsets(env) {
         || name === 'secret'
         || name === 'device'
         || name === 'threads'
-        || name === 'visual',
+        || name === 'visual'
+        || name === 'question',
     );
     return new Set(raw.trim() ? names : ['delegate']);
 }
@@ -1669,6 +1762,8 @@ export function createQaapDelegateServer(options = {}) {
         ...(toolsets.has('secret') ? SECRET_TOOL_DEFINITIONS : []),
         // Never on demand either: a one-call tool with no backend round-trip (see VISUAL_TOOL_DEFINITIONS).
         ...(toolsets.has('visual') ? VISUAL_TOOL_DEFINITIONS : []),
+        // Never on demand: the agent must see interactive questions directly when granted.
+        ...(toolsets.has('question') ? QUESTION_TOOL_DEFINITIONS : []),
         ...(coldToolsets.length > 0 ? catalogToolDefinitions(coldToolsets) : []),
     ];
     /** Granted tool definitions by name, for the dispatcher. */
@@ -1860,7 +1955,8 @@ export function createQaapDelegateServer(options = {}) {
         const isSecret = toolsets.has('secret') && Object.hasOwn(SECRET_TOOLS, name);
         const isDevice = toolsets.has('device') && Object.hasOwn(DEVICE_TOOLS, name);
         const isThreads = toolsets.has('threads') && Object.hasOwn(THREADS_TOOLS, name);
-        if (!isDelegation && !isPreview && !isAutomations && !isTerminal && !isOffice && !isSecret && !isDevice && !isThreads) {
+        const isQuestion = toolsets.has('question') && Object.hasOwn(QUESTION_TOOLS, name);
+        if (!isDelegation && !isPreview && !isAutomations && !isTerminal && !isOffice && !isSecret && !isDevice && !isThreads && !isQuestion) {
             return jsonRpcError(id, -32602, `Unknown tool: ${name}`);
         }
         const operation = isDelegation ? DELEGATION_TOOLS[name]
@@ -1870,6 +1966,7 @@ export function createQaapDelegateServer(options = {}) {
                         : isSecret ? SECRET_TOOLS[name]
                             : isDevice ? DEVICE_TOOLS[name]
                                 : isThreads ? THREADS_TOOLS[name]
+                                    : isQuestion ? QUESTION_TOOLS[name]
                                 : TERMINAL_TOOLS[name];
         const config = readDelegationConfig(env);
         if (!config) {
@@ -1880,8 +1977,9 @@ export function createQaapDelegateServer(options = {}) {
                             : isSecret ? 'the secret tools'
                                 : isDevice ? 'the device tools'
                                     : isThreads ? 'the threads tools'
+                                        : isQuestion ? 'the interactive question tool'
                                     : 'the integrated terminal tools';
-            return toolError(`${name} is unavailable: ${what} ${isDelegation || isSecret || isDevice ? 'is' : 'are'} not configured for this session (${DELEGATION_URL_ENV} or ${DELEGATION_TOKEN_ENV} is missing or invalid).`);
+            return toolError(`${name} is unavailable: ${what} ${isDelegation || isSecret || isDevice || isQuestion ? 'is' : 'are'} not configured for this session (${DELEGATION_URL_ENV} or ${DELEGATION_TOKEN_ENV} is missing or invalid).`);
         }
         const args = isPlainObject(params.arguments) ? params.arguments : {};
         // device_run refuses a timeout above its maximum (it is not clamped): the agent learns the limit and retries.
@@ -1902,6 +2000,8 @@ export function createQaapDelegateServer(options = {}) {
                                 ? `${config.base}${DEVICE_API_PATH}${DEVICE_ROUTES[operation]}`
                                 : isThreads
                                     ? `${config.base}${THREADS_API_PATH}${THREADS_ROUTES[operation]}`
+                                    : isQuestion
+                                        ? `${config.base}${QUESTION_API_PATH}${QUESTION_ROUTES[operation]}`
                                 : `${config.base}${TERMINAL_API_PATH}${TERMINAL_ROUTES[operation]}`;
         const controller = new AbortController();
         const entry = { controller, clientCancelled: false };
@@ -1916,7 +2016,7 @@ export function createQaapDelegateServer(options = {}) {
                     : operation === 'flow' ? 495 : 0;
         // request_secret blocks until the user answers: the backend's wait (timeoutSec, default 300, at most 540) plus slack.
         const secretWaitSec = isSecret ? secretRequestWaitSec(args) : 0;
-        const blocking = isWait || previewWaitSec > 0 || secretWaitSec > 0 || isThreads;
+        const blocking = isWait || previewWaitSec > 0 || secretWaitSec > 0 || isThreads || isQuestion;
         // device_open may boot a device; device_run runs agent-device for up to its timeoutMs. Both wait on the backend.
         const deviceTimeoutMs = !isDevice ? 0 : operation === 'open' ? DEVICE_OPEN_HTTP_TIMEOUT_MS
             : operation === 'flow' ? DEVICE_FLOW_HTTP_TIMEOUT_MS
@@ -1925,6 +2025,7 @@ export function createQaapDelegateServer(options = {}) {
         const timeoutMs = isWait ? (DELEGATION_WAIT_MAX_SEC * 1000) + WAIT_HTTP_GRACE_MS
             : previewWaitSec > 0 ? (previewWaitSec * 1000) + WAIT_HTTP_GRACE_MS
                 : secretWaitSec > 0 ? (secretWaitSec * 1000) + WAIT_HTTP_GRACE_MS
+                    : isQuestion ? (QUESTION_TTL_SEC * 1000) + WAIT_HTTP_GRACE_MS
                     : deviceTimeoutMs > 0 ? deviceTimeoutMs : isThreads ? THREADS_HTTP_TIMEOUT_MS : OTHER_HTTP_TIMEOUT_MS;
         const timer = setTimeout(() => controller.abort(), timeoutMs);
         let heartbeat;
@@ -1941,7 +2042,7 @@ export function createQaapDelegateServer(options = {}) {
                         progress,
                         message: isWait ? 'waiting for delegated tasks'
                             : isSecret ? 'waiting for the user to enter the secret'
-                                : isThreads ? 'waiting for the user to answer'
+                                : (isThreads || isQuestion) ? 'waiting for the user to answer'
                                 : 'waiting for the app to answer',
                     },
                 });
@@ -2011,6 +2112,15 @@ export function createQaapDelegateServer(options = {}) {
                 // screenshotId lets the Qaaq transcript show the image for every harness (some drop MCP image content).
                 const meta = typeof payload.screenshotId === 'string' ? { deviceId: payload.deviceId, screenshotId: payload.screenshotId } : { deviceId: payload.deviceId };
                 return { content: [{ type: 'text', text: JSON.stringify(meta, null, 2) }, { type: 'image', data: payload.image.data, mimeType: payload.image.mimeType || 'image/png' }] };
+            }
+            if (isQuestion && isPlainObject(payload)) {
+                if (payload.ok === true && isPlainObject(payload.answers)) {
+                    return toolResult(JSON.stringify({ answers: payload.answers }));
+                }
+                const message = typeof payload.message === 'string' && payload.message.trim()
+                    ? payload.message
+                    : 'The user did not answer the question. Proceed with your best judgment and state the assumptions you made.';
+                return toolError(message);
             }
             // Read by a model that pays for every space.
             return toolResult(payload !== undefined ? JSON.stringify(payload) : text);

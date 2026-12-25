@@ -226,7 +226,7 @@ export type QaapIdleAgentTaskExpiry = 'not-running' | 'waiting-for-user' | 'inte
  */
 export function expireIdleAgentTask(
     ctx: Pick<QaapAgentTaskRunnerContext, 'tasks' | 'pendingQaiqControlRequests' | 'killAgentProcessTree' | 'finishTask'>
-        & Partial<Pick<QaapAgentTaskRunnerContext, 'taskPauseCauses'>>,
+        & Partial<Pick<QaapAgentTaskRunnerContext, 'taskPauseCauses' | 'toolGateAsks'>>,
     taskId: string,
     child: ChildProcess,
     logStream: Pick<fs.WriteStream, 'write'>,
@@ -234,7 +234,7 @@ export function expireIdleAgentTask(
     if (ctx.tasks.get(taskId)?.state !== 'running') {
         return 'not-running';
     }
-    if (ctx.pendingQaiqControlRequests.get(taskId)?.length) {
+    if (ctx.pendingQaiqControlRequests.get(taskId)?.length || (ctx.toolGateAsks?.count(taskId) ?? 0) > 0) {
         return 'waiting-for-user';
     }
     // Settle only once the line is flushed: the settle reads the log right away to build the turn

@@ -467,14 +467,17 @@ export function buildAgentCommandExtracted(ctx: QaapAgentTaskRunnerContext, prom
             return { command: runnerPrompt, agentId: id };
         }
         const gitAvailable = cwd ? isInsideGitCheckout(cwd) : true;
-        // Questions reach the user only through Claude Code's stdio permission channel on an attended
-        // turn; everywhere else the prompt keeps forbidding them and the gate denies the call.
+        // Native stdio questions reach the user through Claude Code's permission channel; other MCP-capable harnesses
+        // get `ask_user_question` over the per-task MCP server on attended human turns (including plan/full-access).
         const agentQuestions = interactiveQuestions === true
             && id === 'claude'
             && !readOnlyWorkspace
             && !!ctx.detectedAgents.get(id)
             && resolveQaapHarnessCapabilities(id).gate === 'native-stdio'
             && approvalPolicyId !== 'full-access';
+        const mcpAgentQuestions = interactiveQuestions === true
+            && !agentQuestions
+            && ctx.agentQuestionToolsAvailable?.(id, cwd) === true;
         const previewTransport = ctx.agentPreviewToolsTransport?.(id)
             ?? (ctx.agentPreviewToolsAvailable?.(id) ? 'mcp' : 'none');
         const previewBrowserTools = ctx.agentBrowserDriverEnabled?.(ownerLogin) ?? true;
@@ -494,7 +497,7 @@ export function buildAgentCommandExtracted(ctx: QaapAgentTaskRunnerContext, prom
                 userQuery,
                 ...(taskPullRequestFlow ? { taskPullRequestFlow: true } : {}),
                 ...(gitAvailable && !readOnlyWorkspace && isTaskPullRequestEnvEnabled() ? { pullRequestNote: true } : {}),
-                ...(agentQuestions ? { agentQuestions: true } : {}),
+                ...(agentQuestions ? { agentQuestions: true } : mcpAgentQuestions ? { agentQuestions: 'mcp' as const } : {}),
                 ...(previewTransport !== 'none' ? { previewTools: previewTransport } : {}),
                 ...(!previewBrowserTools ? { previewBrowserTools: false } : {}),
                 ...(previewFlowTools ? { previewFlowTools: true } : {}),

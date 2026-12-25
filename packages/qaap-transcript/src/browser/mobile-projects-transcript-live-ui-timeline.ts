@@ -18,6 +18,7 @@ import {
     type QaapAgentApprovalRequestDTO,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-approval-client';
 import {
+    conversationAwaitsQuestionCard,
     conversationAwaitsSecretCard,
     findTranscriptToolApproval,
     isPendingTranscriptToolSegment,
@@ -109,11 +110,11 @@ const SECRET_CARD_POLL_MAX_MS = 1500;
 
 /**
  * Whether the open transcript polls its pending approvals: interactive-approval runs, and any run parked on a
- * `request_secret` card (which autonomous / full-access runs show too).
+ * `request_secret` or `ask_user_question` card (which autonomous / full-access runs show too).
  */
 function transcriptNeedsApprovalPoll(ctx: MobileProjectsTranscriptLiveUiContext, conv: QaapAgentConversationDTO): boolean {
-    return conversationUsesInteractiveApprovals(conv) || conversationAwaitsSecretCard(conv) || transcriptSecretCardWaiting(ctx, conv)
-        || transcriptThreadsMayAsk(ctx, conv);
+    return conversationUsesInteractiveApprovals(conv) || conversationAwaitsSecretCard(conv) || conversationAwaitsQuestionCard(conv)
+        || transcriptSecretCardWaiting(ctx, conv) || transcriptThreadsMayAsk(ctx, conv);
 }
 
 /** Whether a thread this chat opened may ask the user something: one works, or its card is on screen and has to go when it is answered elsewhere. */
@@ -131,15 +132,19 @@ function transcriptSecretCardWaiting(ctx: MobileProjectsTranscriptLiveUiContext,
 }
 
 /**
- * Records whether a freshly rendered document waits on a `request_secret` card. When it stops waiting (answered,
- * cancelled, expired or the turn ended) the approval list is refreshed once so a stale card goes away.
+ * Records whether a freshly rendered document waits on a `request_secret` or `ask_user_question` card. When waiting
+ * starts (a card just parked, including in full-access mode) or stops (answered, dismissed, expired, or turn ended),
+ * the approval list is refreshed at once so the card appears immediately and never goes stale.
  */
 export function noteTranscriptSecretCardDocumentExtracted(ctx: MobileProjectsTranscriptLiveUiContext, document: QaapAgentConversationDTO): void {
-    const awaited = conversationAwaitsSecretCard(document);
+    const awaited = conversationAwaitsSecretCard(document) || conversationAwaitsQuestionCard(document);
     const was = secretCardAwaitedByHost.get(ctx.host) === true;
     secretCardAwaitedByHost.set(ctx.host, awaited);
-    if (was && !awaited) {
+    if (was !== awaited) {
         void ctx.refreshTranscriptApprovals();
+        if (awaited) {
+            ctx.scheduleTranscriptApprovalRefresh();
+        }
     }
 }
 
