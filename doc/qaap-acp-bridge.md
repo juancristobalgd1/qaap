@@ -114,7 +114,13 @@ not change.
   `[qaap]` note.
 - **Gate client:** the bridge loads it only if its sha256 matches the hash on its command line. A staged copy
   is writable by the agent's uid.
-- **Hosted deployments:** an ACP turn outside a task sandbox is refused (design 3.8).
+- **Hosted deployments:** an ACP turn outside a task sandbox is refused where `requireSandbox`
+  (`isQaapHostedEnvironment()`) is true (design 3.8). That check is false in tenant backends, so there an ACP turn runs
+  without a per-task sandbox. See "Security boundary and status" below.
+- **Unattended turns never ask:** the mode of a turn is `readonly` when the workspace is read-only; otherwise `ask`
+  only for an attended turn (`startedByPerson`, or a helper of an attended parent) with `autoApprove: false`; otherwise
+  `auto`. An unattended turn the user set to approve runs `readonly`, so it holds for no approval nobody will give
+  (`resolveQaapAcpSpawnCommand`, `qaap-acp-bridge-launch.ts`).
 - **Credentials:** the gate token goes to a bridge-gated harness only for a turn that runs through the bridge,
   never to a native spawn or a one-shot. For Copilot, the gate env is removed from the agent's env. OpenCode keeps it because its own
   gate plugin needs it, as today. Nothing secret goes on the command line.
@@ -135,11 +141,13 @@ not change.
 
 Qaap runs agy with its own profile (`--gemini-dir ~/.cache/qaaq/antigravity-acp --app-data-dir antigravity-cli`), so the user's
 global agy plugins and hooks do not apply. agy keeps the Google sign-in in the macOS keychain, but on Linux it keeps it in
-`~/.gemini/antigravity-cli/antigravity-oauth-token`. Before each turn the bridge links that file into the profile
-(`linkAgyProfileSignIn`). If agy refreshed the token by replacing the link with a file, the newer token is copied back to
-the default profile first. This keeps the composer's sign-in probe (default profile) and the turn in agreement. Without
-the link, a signed-in user's turns failed with "Authentication required" while the composer showed no sign-in prompt
-(found on staging, 23 Nov 2026).
+`~/.gemini/antigravity-cli/antigravity-oauth-token`. Before each turn the bridge copies that token into the profile
+(`linkAgyProfileSignIn`). It is a private copy, not a link: the profile never writes through a symlink, the destination is
+created exclusively and renamed into place (0600, dirs 0700). If the profile's copy is newer (agy refreshed it), that token is
+copied back to the default profile first. This keeps the composer's sign-in probe (default profile) and the turn in agreement.
+The copy is refused, with one `[qaap]` stderr line, when the default token or a parent under `~/.gemini` is a symlink that
+resolves outside HOME, or when the profile token is a symlink. Without the copy, a signed-in user's turns failed with
+"Authentication required" while the composer showed no sign-in prompt (found on staging, 23 Nov 2026).
 
 ## Turning a flag on in production
 
@@ -159,14 +167,26 @@ ACP changes the process, not the account. Copilot and Grok add no profile flag t
 credentials as their native CLIs (read from the code; not yet checked on a signed-in account). Antigravity runs with its own profile (`--gemini-dir ~/.cache/qaaq/antigravity-acp`): the Google sign-in is shared
 with the native profile through the link described above, and the composer's sign-in probe reads the native profile.
 
-## Pending before enabling in production
+## Security boundary and status
 
-- E2E in VPS staging with the task sandbox, including a parent→child delegation, a cancel with the kill checked
-  inside the container, and a read-only turn.
-- A/B benchmark: native OpenCode vs OpenCode-ACP.
-- The runner does not yet act on `unpermitted-mutation`: it is only logged.
+**Decision:** the tenant container is the security boundary for ACP turns. The native CLIs of Copilot, Grok and
+Antigravity already run in the tenant container with no gate, and ACP adds the Tool Gate on top of that. A per-task
+sandbox is therefore not a precondition for ACP in tenants. ACP is on by default for these three flavors from this branch
+(`QAAP_HARNESS_ACP_COPILOT`, `QAAP_HARNESS_ACP_GROK`, `QAAP_HARNESS_ACP_ANTIGRAVITY`; `0` is the kill switch).
+Inside a task sandbox the sandbox still bounds the agent, as before.
+
+**Open:**
+
+- VPS staging E2E per flavor, with the task sandbox where one applies: a parent→child delegation, a cancel with the kill
+  checked inside the container, and a read-only turn.
+- `unpermitted-mutation` is reported on stderr and in the stream, but the runner does not act on it.
+- The browser still shows Copilot as `runs-unchecked`: the UI reads static capabilities.
+- A/B benchmark: native OpenCode vs OpenCode-ACP (OpenCode stays off by default).
 - Forcing the mode before the first prompt (3.8 step 1) for flavors that expose modes. Neither OpenCode nor
   Copilot needed it: OpenCode is gated by its plugin and permission env, Copilot by the bridge.
-- The browser still shows Copilot as `runs-unchecked`: the UI reads static capabilities.
 - Conformance specs against the SDK's `AgentSideConnection` as a devDependency. Today they run against the
   hand-written fake agent in `test-resources/acp/`.
+
+**Deploy note:** changing a forwarded flag (`QAAP_HARNESS_ACP_*`) changes the env the control plane forwards to tenant
+backends. `tenantBackendHarnessAcpEnvIsCurrent` then reports those backends stale, and each one is recreated on its next
+wake. Expect a cold start per active tenant after such a change.
