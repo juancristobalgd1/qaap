@@ -35,6 +35,7 @@ interface BridgeModule {
     isOwnDelegationToolCall(kind: string, names: unknown[], serverNames: string[], rawInput?: unknown, cwd?: string): boolean;
     transcriptToolName(name: string): string;
     isVisualToolTitle(name: unknown): boolean;
+    isQaaqToolTitle(name: unknown): boolean;
     buildAgentArgv(flavor: any, argv: string[], env: Record<string, string | undefined>): string[];
     startMcpHttpProxy(servers: unknown[], spawnServer: (entry: any) => ChildProcess): Promise<{ entries: any[]; close(): void }>;
     AcpStreamTranslator: new (flavor: any) => any;
@@ -422,6 +423,34 @@ describe('qaap-acp-bridge.mjs', function (): void {
             expect(bridge.isVisualToolTitle('qaaq_72401b02c0a3beab-html_render')).to.equal(true);
             expect(bridge.isVisualToolTitle('qaaq_ffff-html_render')).to.equal(false);
             expect(bridge.isVisualToolTitle('html_render_all')).to.equal(false);
+        });
+
+        it('names every Qaap MCP tool as the transcript does and keeps its own arguments (Copilot and Grok spellings)', () => {
+            const server = 'qaaq_72401b02c0a3beab';
+            expect(bridge.isQaaqToolTitle(`${server}-device_open`)).to.equal(true);
+            expect(bridge.isQaaqToolTitle(`Run mcp_${server}_preview_status`)).to.equal(true);
+            expect(bridge.isQaaqToolTitle(`mcp__${server}__preview_logs`)).to.equal(true);
+            expect(bridge.isQaaqToolTitle('Read ~/notes.txt')).to.equal(false);
+            expect(bridge.isQaaqToolTitle(`Fetch https://x.example/${server}-device_open`)).to.equal(false);
+
+            const copilot = new bridge.AcpStreamTranslator(bridge.FLAVORS.copilot);
+            const copilotLines: unknown[] = [...copilot.header()];
+            copilotLines.push(...copilot.update({ sessionUpdate: 'tool_call', toolCallId: 'd1', title: `${server}-device_open`, kind: 'other', status: 'pending', rawInput: {} }, '/w').lines);
+            copilotLines.push(...copilot.update({ sessionUpdate: 'tool_call_update', toolCallId: 'd1', status: 'in_progress', rawInput: { platform: 'ios', deviceId: 'SIM-1' } }, '/w').lines);
+            // The call is announced again once its input arrives: the last announcement carries the arguments.
+            const copilotUse = copilotLines.flatMap((line: any) => line.type === 'assistant' ? line.message.content : []).at(-1) as any;
+            expect(copilotUse).to.deep.include({ name: `${server}-device_open` });
+            expect(copilotLines.filter((line: any) => line.type === 'assistant')).to.have.length(2);
+            expect(copilotUse.input).to.deep.equal({ platform: 'ios', deviceId: 'SIM-1' });
+            expect(isQaapTranscriptVisualToolName(copilotUse.name)).to.equal(false);
+
+            const grok = new bridge.AcpStreamTranslator(bridge.FLAVORS.grok);
+            const grokLines: unknown[] = [...grok.header()];
+            const wrapped = { variant: 'UseTool', tool_name: `${server}__preview_status`, tool_input: { processId: 'p-7' } };
+            grokLines.push(...grok.update({ sessionUpdate: 'tool_call', toolCallId: 'p1', title: `Run mcp_${server}_preview_status`, kind: 'other', status: 'pending', rawInput: wrapped }, '/w').lines);
+            const grokUse = grokLines.flatMap((line: any) => line.type === 'assistant' ? line.message.content : [])[0] as any;
+            expect(grokUse).to.deep.include({ name: `mcp_${server}_preview_status` });
+            expect(grokUse.input).to.deep.equal({ processId: 'p-7' });
         });
 
         it('produces text, thinking, a tool row with its result and the turn usage the Claude parser understands', () => {

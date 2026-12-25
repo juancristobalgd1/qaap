@@ -481,9 +481,10 @@ export class AcpStreamTranslator {
         const state = { kind, name, rawInput, locations, status, announced: previous?.announced ?? false, finished: previous?.finished ?? false };
         this.tools.set(callId, state);
         const lines = [...this.flushText()];
-        const visual = kind === 'other' && isVisualToolTitle(name);
-        const toolName = visual ? transcriptToolName(name.trim()) : TOOL_NAME_BY_KIND[kind] ?? name;
-        const input = visual ? visualToolInput(rawInput) : canonicalToolInput(kind, rawInput, locations, cwd);
+        // Qaap's own tools keep their transcript name and the arguments the agent sent; canonicalToolInput is the gate's view only.
+        const qaaqTool = kind === 'other' && (isVisualToolTitle(name) || isQaaqToolTitle(name));
+        const toolName = qaaqTool ? transcriptToolName(name.trim()) : TOOL_NAME_BY_KIND[kind] ?? name;
+        const input = qaaqTool ? visualToolInput(rawInput) : canonicalToolInput(kind, rawInput, locations, cwd);
         if (!state.announced || (rawInput && rawInput !== previous?.rawInput)) {
             state.announced = true;
             lines.push({ type: 'assistant', message: { id: `acp-tool-${callId}`, role: 'assistant', content: [{ type: 'tool_use', id: callId, name: toolName, input }] } });
@@ -617,6 +618,17 @@ const VISUAL_TOOL_TITLE_PATTERN = /^(?:Run )?(?:mcp__qaaq_[0-9a-f]{16}__|mcp_qaa
 
 export function isVisualToolTitle(name) {
     return typeof name === 'string' && VISUAL_TOOL_TITLE_PATTERN.test(name.trim());
+}
+
+/**
+ * Any tool of a Qaap MCP server as an agent titles it: `qaaq_<16 hex>-device_open` (Copilot), `Run mcp_qaaq_<hex>_preview_status`
+ * (Grok), `mcp__qaaq_<hex>__…`. The transcript recognizes these names (`TRANSCRIPT_PREVIEW_TOOL_PATTERN`, device and
+ * delegation cards), so every such call keeps its name and its own arguments in the transcript.
+ */
+const QAAQ_TOOL_TITLE_PATTERN = /^(?:Run )?(?:mcp__?)?qaaq_[0-9a-f]{16}[-_/]/;
+
+export function isQaaqToolTitle(name) {
+    return typeof name === 'string' && QAAQ_TOOL_TITLE_PATTERN.test(name.trim());
 }
 
 /** The name the transcript shows for an MCP call: the agent's title without a `Run ` prefix (Grok's spelling). */
