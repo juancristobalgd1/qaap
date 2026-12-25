@@ -770,3 +770,40 @@
     flex: 1 1 auto;
     min-height: 0;
 }
+
+.qaap-device-ssh-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.qaap-device-ssh-form {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px;
+    border: 1px solid var(--theia-panel-border);
+    border-radius: 6px;
+}
+
+.qaap-device-ssh-form-row {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+}
+
+.qaap-device-ssh-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 5px 8px;
+    border: 1px solid var(--theia-input-border, var(--theia-panel-border));
+    border-radius: 4px;
+    background: var(--theia-input-background);
+    color: var(--theia-input-foreground);
+    font-size: 12px;
+}
+
+.qaap-device-ssh-port {
+    max-width: 96px;
+}

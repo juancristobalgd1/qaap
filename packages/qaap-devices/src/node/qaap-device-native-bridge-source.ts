@@ -24,6 +24,9 @@
  *      through SimulatorKit's SimDeviceLegacyHIDClient (IndigoHIDTargetHardware = 0x32).
  *   2. `android-jpeg <maxEdge> <qualityPercent>`:
  *      Persistent stdin->stdout hardware JPEG encoder for Android raw `adb exec-out screencap` RGBA frames.
+ *   3. `android-h264 <maxEdge> <qualityPercent> [maxFps]`:
+ *      Continuous Annex-B H.264 stream (`adb exec-out screenrecord --output-format=h264 -`) decoded via
+ *      Apple VideoToolbox + Metal/AppleJPEG (~27-30 FPS, 0% CPU when idle).
  *
  * Every framed packet written to stdout has a 16-byte big-endian header:
  *   [uint32 magic = 0x51414652 ('QAFR')][uint32 jpegLen][uint32 width][uint32 height][jpegLen bytes]
@@ -32,14 +35,18 @@ export const QAAP_DEVICE_NATIVE_BRIDGE_SOURCE = String.raw`
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <CoreImage/CoreImage.h>
+#import <CoreMedia/CoreMedia.h>
+#import <CoreVideo/CoreVideo.h>
 #import <ImageIO/ImageIO.h>
 #import <IOSurface/IOSurface.h>
 #import <Metal/Metal.h>
+#import <VideoToolbox/VideoToolbox.h>
 #import <dlfcn.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <signal.h>
 #import <stdatomic.h>
+#import <sys/select.h>
 #import <unistd.h>
 
 static const uint32_t QAFR_MAGIC = 0x51414652u;
@@ -541,12 +548,283 @@ static int runAndroidJpegMode(double maxEdge, double quality) {
     return 0;
 }
 
+typedef struct {
+    __unsafe_unretained CIContext *ciCtx;
+    CGColorSpaceRef cs;
+    __unsafe_unretained NSDictionary *jpegOpts;
+    double maxEdge;
+    double minIntervalSec;
+    CFAbsoluteTime lastEmitTime;
+    BOOL writeFailed;
+} H264DecodeState;
+
+static void h264DecompressionCallback(
+    void *decompressionOutputRefCon,
+    void *sourceFrameRefCon,
+    OSStatus status,
+    VTDecodeInfoFlags infoFlags,
+    CVImageBufferRef imageBuffer,
+    CMTime presentationTimeStamp,
+    CMTime presentationDuration
+) {
+    (void)sourceFrameRefCon;
+    (void)infoFlags;
+    (void)presentationTimeStamp;
+    (void)presentationDuration;
+    H264DecodeState *state = (H264DecodeState *)decompressionOutputRefCon;
+    if (!state || state->writeFailed || status != noErr || imageBuffer == NULL) {
+        return;
+    }
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (state->lastEmitTime > 0 && state->minIntervalSec > 0 && (now - state->lastEmitTime) < state->minIntervalSec) {
+        return;
+    }
+    @autoreleasepool {
+        size_t origW = CVPixelBufferGetWidth(imageBuffer);
+        size_t origH = CVPixelBufferGetHeight(imageBuffer);
+        if (origW == 0 || origH == 0) {
+            return;
+        }
+        CIImage *img = [CIImage imageWithCVPixelBuffer:imageBuffer];
+        CGFloat scale = fmin(1.0, state->maxEdge / fmax((CGFloat)origW, (CGFloat)origH));
+        if (scale < 1.0) {
+            img = [img imageByApplyingTransform:CGAffineTransformMakeScale(scale, scale)];
+        }
+        NSData *jpeg = [state->ciCtx JPEGRepresentationOfImage:img colorSpace:state->cs options:state->jpegOpts];
+        if (jpeg.length > 0) {
+            if (!writeFramePacket(jpeg, (uint32_t)origW, (uint32_t)origH)) {
+                state->writeFailed = YES;
+            } else {
+                state->lastEmitTime = now;
+            }
+        }
+    }
+}
+
+static BOOL findAnnexBStartCode(const uint8_t *data, size_t len, size_t from, size_t *outPos, size_t *outPrefixLen) {
+    for (size_t i = from; i + 3 <= len; i++) {
+        if (data[i] == 0 && data[i + 1] == 0) {
+            if (data[i + 2] == 1) {
+                *outPos = i;
+                *outPrefixLen = 3;
+                return YES;
+            }
+            if (i + 4 <= len && data[i + 2] == 0 && data[i + 3] == 1) {
+                *outPos = i;
+                *outPrefixLen = 4;
+                return YES;
+            }
+        }
+    }
+    return NO;
+}
+
+static int runAndroidH264Mode(double maxEdge, double quality, double maxFps) {
+    id<MTLDevice> mtl = MTLCreateSystemDefaultDevice();
+    CIContext *ciCtx = mtl ? [CIContext contextWithMTLDevice:mtl] : [CIContext contextWithOptions:nil];
+    CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    NSDictionary *jpegOpts = @{(id)kCGImageDestinationLossyCompressionQuality: @(quality)};
+
+    __block H264DecodeState state;
+    state.ciCtx = ciCtx;
+    state.cs = cs;
+    state.jpegOpts = jpegOpts;
+    state.maxEdge = maxEdge;
+    state.minIntervalSec = maxFps > 0 ? (1.0 / maxFps) : 0.0;
+    state.lastEmitTime = 0;
+    state.writeFailed = NO;
+
+    __block CMVideoFormatDescriptionRef formatDesc = NULL;
+    __block VTDecompressionSessionRef session = NULL;
+    __block NSData *spsData = nil;
+    __block NSData *ppsData = nil;
+    __block BOOL paramsDirty = NO;
+
+    void (^resetSession)(void) = ^{
+        if (session) {
+            VTDecompressionSessionInvalidate(session);
+            CFRelease(session);
+            session = NULL;
+        }
+        if (formatDesc) {
+            CFRelease(formatDesc);
+            formatDesc = NULL;
+        }
+    };
+
+    void (^processNal)(const uint8_t *, size_t) = ^(const uint8_t *nal, size_t nalLen) {
+        if (nalLen == 0 || state.writeFailed) {
+            return;
+        }
+        uint8_t nalType = nal[0] & 0x1Fu;
+        if (nalType == 7u) {
+            NSData *nextSps = [NSData dataWithBytes:nal length:nalLen];
+            if (![nextSps isEqualToData:spsData]) {
+                spsData = nextSps;
+                paramsDirty = YES;
+            }
+            return;
+        }
+        if (nalType == 8u) {
+            NSData *nextPps = [NSData dataWithBytes:nal length:nalLen];
+            if (![nextPps isEqualToData:ppsData]) {
+                ppsData = nextPps;
+                paramsDirty = YES;
+            }
+            return;
+        }
+        if (nalType != 5u && nalType != 1u) {
+            return;
+        }
+        if (paramsDirty && spsData.length > 0 && ppsData.length > 0) {
+            resetSession();
+            const uint8_t *paramSets[2] = { (const uint8_t *)spsData.bytes, (const uint8_t *)ppsData.bytes };
+            const size_t paramSizes[2] = { spsData.length, ppsData.length };
+            OSStatus fmtStatus = CMVideoFormatDescriptionCreateFromH264ParameterSets(
+                kCFAllocatorDefault, 2, paramSets, paramSizes, 4, &formatDesc
+            );
+            if (fmtStatus == noErr && formatDesc != NULL) {
+                NSDictionary *attrs = @{
+                    (id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
+                    (id)kCVPixelBufferMetalCompatibilityKey: @YES
+                };
+                VTDecompressionOutputCallbackRecord cb;
+                cb.decompressionOutputCallback = h264DecompressionCallback;
+                cb.decompressionOutputRefCon = &state;
+                OSStatus decStatus = VTDecompressionSessionCreate(
+                    kCFAllocatorDefault, formatDesc, NULL, (__bridge CFDictionaryRef)attrs, &cb, &session
+                );
+                if (decStatus != noErr) {
+                    fprintf(stderr, "VTDecompressionSessionCreate failed: %d\n", (int)decStatus);
+                    resetSession();
+                }
+            } else {
+                fprintf(stderr, "CMVideoFormatDescriptionCreateFromH264ParameterSets failed: %d\n", (int)fmtStatus);
+            }
+            paramsDirty = NO;
+        }
+        if (session == NULL || formatDesc == NULL) {
+            return;
+        }
+        if (nalLen > MAX_ANDROID_PAYLOAD) {
+            return;
+        }
+        size_t avccLen = 4u + nalLen;
+        uint8_t *avcc = (uint8_t *)malloc(avccLen);
+        if (!avcc) {
+            return;
+        }
+        putBE32(avcc, (uint32_t)nalLen);
+        memcpy(avcc + 4u, nal, nalLen);
+        CMBlockBufferRef blockBuf = NULL;
+        OSStatus blkStatus = CMBlockBufferCreateWithMemoryBlock(
+            kCFAllocatorDefault, avcc, avccLen, kCFAllocatorDefault, NULL, 0, avccLen, 0, &blockBuf
+        );
+        if (blkStatus != noErr || blockBuf == NULL) {
+            free(avcc);
+            return;
+        }
+        CMSampleBufferRef sampleBuf = NULL;
+        const size_t sampleSizes[1] = { avccLen };
+        OSStatus smpStatus = CMSampleBufferCreateReady(
+            kCFAllocatorDefault, blockBuf, formatDesc, 1, 0, NULL, 1, sampleSizes, &sampleBuf
+        );
+        if (smpStatus == noErr && sampleBuf != NULL) {
+            VTDecompressionSessionDecodeFrame(session, sampleBuf, 0, NULL, NULL);
+            CFRelease(sampleBuf);
+        }
+        CFRelease(blockBuf);
+    };
+
+    NSMutableData *buf = [NSMutableData dataWithCapacity:256 * 1024];
+    uint8_t chunk[65536];
+    BOOL eof = NO;
+
+    while (!eof && !state.writeFailed) {
+        // When a complete trailing NAL may be waiting at the end of a burst, flush it if no new bytes arrive within 15 ms.
+        if (buf.length > 4) {
+            fd_set rfds;
+            FD_ZERO(&rfds);
+            FD_SET(STDIN_FILENO, &rfds);
+            struct timeval tv;
+            tv.tv_sec = 0;
+            tv.tv_usec = 15000;
+            int ready = select(STDIN_FILENO + 1, &rfds, NULL, NULL, &tv);
+            if (ready == 0) {
+                const uint8_t *bytes = (const uint8_t *)buf.bytes;
+                size_t pos = 0, prefix = 0;
+                if (findAnnexBStartCode(bytes, buf.length, 0, &pos, &prefix)) {
+                    size_t nalStart = pos + prefix;
+                    if (nalStart < buf.length) {
+                        processNal(bytes + nalStart, buf.length - nalStart);
+                    }
+                    [buf setLength:0];
+                }
+                continue;
+            }
+            if (ready < 0 && errno == EINTR) {
+                continue;
+            }
+        }
+        ssize_t n = read(STDIN_FILENO, chunk, sizeof(chunk));
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (n == 0) {
+            eof = YES;
+        } else {
+            [buf appendBytes:chunk length:(NSUInteger)n];
+        }
+        // Drain every delimited NAL unit (between consecutive start codes).
+        size_t consumed = 0;
+        const uint8_t *bytes = (const uint8_t *)buf.bytes;
+        size_t total = buf.length;
+        size_t firstPos = 0, firstPrefix = 0;
+        if (findAnnexBStartCode(bytes, total, 0, &firstPos, &firstPrefix)) {
+            size_t curStart = firstPos + firstPrefix;
+            size_t nextPos = 0, nextPrefix = 0;
+            while (findAnnexBStartCode(bytes, total, curStart, &nextPos, &nextPrefix)) {
+                if (nextPos > curStart) {
+                    processNal(bytes + curStart, nextPos - curStart);
+                }
+                consumed = nextPos;
+                curStart = nextPos + nextPrefix;
+            }
+            if (eof && curStart < total) {
+                processNal(bytes + curStart, total - curStart);
+                consumed = total;
+            }
+            if (consumed > 0) {
+                [buf replaceBytesInRange:NSMakeRange(0, consumed) withBytes:NULL length:0];
+            } else if (firstPos > 0) {
+                [buf replaceBytesInRange:NSMakeRange(0, firstPos) withBytes:NULL length:0];
+            }
+        } else if (buf.length > MAX_ANDROID_PAYLOAD) {
+            [buf setLength:0];
+        }
+    }
+
+    resetSession();
+    CGColorSpaceRelease(cs);
+    return state.writeFailed ? 1 : 0;
+}
+
 int main(int argc, const char *argv[]) {
     signal(SIGPIPE, SIG_IGN);
     @autoreleasepool {
         if (argc < 2) {
-            fprintf(stderr, "Usage: bridge ios <udid> [fps] [maxEdge] [quality] | android-jpeg [maxEdge] [quality]\n");
+            fprintf(stderr, "Usage: bridge ios <udid> [fps] [maxEdge] [quality] | android-jpeg [maxEdge] [quality] | android-h264 [maxEdge] [quality] [maxFps]\n");
             return 2;
+        }
+        if (strcmp(argv[1], "android-h264") == 0) {
+            double maxEdge = argc >= 3 ? atof(argv[2]) : 960.0;
+            double quality = argc >= 4 ? (atof(argv[3]) / 100.0) : 0.75;
+            double maxFps = argc >= 5 ? atof(argv[4]) : 30.0;
+            if (maxEdge < 64.0 || maxEdge > 4096.0) maxEdge = 960.0;
+            if (quality < 0.1 || quality > 1.0) quality = 0.75;
+            if (maxFps < 1.0 || maxFps > 60.0) maxFps = 30.0;
+            return runAndroidH264Mode(maxEdge, quality, maxFps);
         }
         NSString *mode = @(argv[1]);
         if ([mode isEqualToString:@"ios"] && argc >= 3) {

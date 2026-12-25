@@ -28,12 +28,14 @@ import { QaapDeviceFrameGeometry } from '../common/qaap-device-frame-geometry';
 import { QaapDeviceFrameStartWatch } from '../common/qaap-device-frame-start-watch';
 import { isSafeDeviceId } from '../common/qaap-device-parsers';
 import {
+    QAAP_DEVICE_LOCAL_HOST_ID,
     QAAP_DEVICE_PANEL_CONVERSATION_ID,
     QaapDevice,
     QaapDeviceAppAction,
     QaapDeviceAppInfo,
     QaapDeviceConfigResponse,
     QaapDeviceError,
+    QaapDeviceHost,
     QaapDeviceInputRequest,
     QaapDeviceListResponse,
     QaapDeviceOpeningInfo,
@@ -141,6 +143,10 @@ export class QaapDevicePanelWidget extends ReactWidget {
         clearTimeout: handle => window.clearTimeout(handle as number)
     });
     protected activeStreamDeviceId: string | undefined;
+    protected sshFormOpen = false;
+    protected sshLabelInput = '';
+    protected sshTargetInput = '';
+    protected sshPortInput = '';
     protected pollTimer: number | undefined;
     protected frameRetryTimer: number | undefined;
     protected activeGesture: ActivePointerGesture | undefined;
@@ -730,7 +736,10 @@ export class QaapDevicePanelWidget extends ReactWidget {
                 <div className='qaap-device-meta'>
                     <span className='qaap-device-meta-name'>{session.name}</span>
                     <span className='qaap-device-meta-detail'>
-                        {this.platformLabel(session.platform)} · {this.originLabel(session)}
+                        {this.platformLabel(session.platform)}
+                        {session.hostId && session.hostId !== QAAP_DEVICE_LOCAL_HOST_ID ? ` · ${this.hostLabel(session.hostId)}` : ''}
+                        {' · '}
+                        {this.originLabel(session)}
                     </span>
                 </div>
             </>
@@ -785,7 +794,10 @@ export class QaapDevicePanelWidget extends ReactWidget {
                 <div className='qaap-device-platforms'>
                     {inventory.hosts.flatMap(host => host.platforms.map(status => (
                         <div key={`${host.id}-${status.platform}`} className='qaap-device-platform-status'>
-                            <span>{this.platformLabel(status.platform)}</span>
+                            <span>
+                                {host.id !== QAAP_DEVICE_LOCAL_HOST_ID ? `${host.label} · ` : ''}
+                                {this.platformLabel(status.platform)}
+                            </span>
                             <span className={status.available ? 'qaap-device-platform-ok' : 'qaap-device-platform-missing'}>
                                 {status.available
                                     ? nls.localize('theia/qaap-devices/platformAvailable', 'Available')
@@ -795,9 +807,150 @@ export class QaapDevicePanelWidget extends ReactWidget {
                     )))}
                 </div>
                 {PLATFORMS.map(platform => this.renderPlatformGroup(platform, inventory))}
+                {this.renderSshHostsSection(inventory)}
             </div>
         );
     }
+
+    protected renderSshHostsSection(inventory: QaapDeviceListResponse): React.ReactNode {
+        const sshHosts = inventory.hosts.filter(host => host.kind === 'ssh' || host.id !== QAAP_DEVICE_LOCAL_HOST_ID);
+        return (
+            <section className='qaap-device-group qaap-device-ssh-hosts'>
+                <div className='qaap-device-ssh-header'>
+                    <h3 className='qaap-device-group-title'>{nls.localize('theia/qaap-devices/sshHosts', 'Remote SSH hosts')}</h3>
+                    <button
+                        type='button'
+                        className='qaap-device-button qaap-device-button-text'
+                        disabled={this.busy}
+                        onClick={this.onToggleSshForm}
+                    >
+                        {this.sshFormOpen
+                            ? nls.localizeByDefault('Cancel')
+                            : nls.localize('theia/qaap-devices/addSshHost', 'Add SSH host')}
+                    </button>
+                </div>
+                {this.sshFormOpen ? (
+                    <form className='qaap-device-ssh-form' onSubmit={this.onSubmitSshHost}>
+                        <input
+                            type='text'
+                            className='qaap-device-ssh-input'
+                            placeholder={nls.localize('theia/qaap-devices/sshLabelPlaceholder', 'Label (e.g. Mac Studio)')}
+                            value={this.sshLabelInput}
+                            onChange={this.onSshLabelChange}
+                            required
+                        />
+                        <input
+                            type='text'
+                            className='qaap-device-ssh-input'
+                            placeholder={nls.localize('theia/qaap-devices/sshTargetPlaceholder', 'SSH target (e.g. user@mac-studio.local)')}
+                            value={this.sshTargetInput}
+                            onChange={this.onSshTargetChange}
+                            required
+                        />
+                        <div className='qaap-device-ssh-form-row'>
+                            <input
+                                type='number'
+                                min={1}
+                                max={65535}
+                                className='qaap-device-ssh-input qaap-device-ssh-port'
+                                placeholder={nls.localize('theia/qaap-devices/sshPortPlaceholder', 'Port (22)')}
+                                value={this.sshPortInput}
+                                onChange={this.onSshPortChange}
+                            />
+                            <button type='submit' className='qaap-device-button qaap-device-button-text' disabled={this.busy}>
+                                {nls.localize('theia/qaap-devices/connectSshHost', 'Connect')}
+                            </button>
+                        </div>
+                    </form>
+                ) : undefined}
+                {sshHosts.length > 0 ? (
+                    <ul className='qaap-device-list'>
+                        {sshHosts.map(host => this.renderSshHostRow(host))}
+                    </ul>
+                ) : undefined}
+            </section>
+        );
+    }
+
+    protected renderSshHostRow(host: QaapDeviceHost): React.ReactNode {
+        return (
+            <li key={host.id} className='qaap-device-row'>
+                <div className='qaap-device-row-text'>
+                    <span className='qaap-device-row-name'>{host.label}</span>
+                    {host.target ? <span className='qaap-device-row-detail'>{host.target}</span> : undefined}
+                </div>
+                <div className='qaap-device-row-actions'>
+                    <button
+                        type='button'
+                        className='qaap-device-button qaap-device-button-text qaap-device-button-danger'
+                        disabled={this.busy}
+                        data-host-id={host.id}
+                        onClick={this.onRemoveSshHost}
+                    >
+                        {nls.localizeByDefault('Remove')}
+                    </button>
+                </div>
+            </li>
+        );
+    }
+
+    protected hostLabel(hostId: string): string {
+        return this.inventory?.hosts.find(host => host.id === hostId)?.label ?? hostId;
+    }
+
+    protected readonly onToggleSshForm = (): void => {
+        this.sshFormOpen = !this.sshFormOpen;
+        this.update();
+    };
+
+    protected readonly onSshLabelChange = (event: React.ChangeEvent<HTMLInputElement>): void => {
+        this.sshLabelInput = event.target.value;
+        this.update();
+    };
+
+    protected readonly onSshTargetChange = (event: React.ChangeEvent<HTMLInputElement>): void => {
+        this.sshTargetInput = event.target.value;
+        this.update();
+    };
+
+    protected readonly onSshPortChange = (event: React.ChangeEvent<HTMLInputElement>): void => {
+        this.sshPortInput = event.target.value;
+        this.update();
+    };
+
+    protected readonly onSubmitSshHost = (event: React.FormEvent<HTMLFormElement>): void => {
+        event.preventDefault();
+        const label = this.sshLabelInput.trim();
+        const target = this.sshTargetInput.trim();
+        const rawPort = this.sshPortInput.trim();
+        const port = rawPort ? Number(rawPort) : undefined;
+        if (!label || !target) {
+            return;
+        }
+        void this.runAction(async () => {
+            await this.client.addSshHost({
+                label,
+                target,
+                ...(port !== undefined && Number.isInteger(port) ? { port } : {})
+            });
+            this.sshFormOpen = false;
+            this.sshLabelInput = '';
+            this.sshTargetInput = '';
+            this.sshPortInput = '';
+            await this.refreshInventory();
+        });
+    };
+
+    protected readonly onRemoveSshHost = (event: React.MouseEvent<HTMLButtonElement>): void => {
+        const hostId = event.currentTarget.dataset.hostId;
+        if (!hostId) {
+            return;
+        }
+        void this.runAction(async () => {
+            await this.client.removeSshHost(hostId);
+            await this.refreshInventory();
+        });
+    };
 
     protected renderPlatformGroup(platform: QaapDevicePlatform, inventory: QaapDeviceListResponse): React.ReactNode {
         const devices = inventory.devices.filter(device => device.platform === platform);
@@ -815,7 +968,8 @@ export class QaapDevicePanelWidget extends ReactWidget {
     }
 
     protected renderDeviceRow(device: QaapDevice): React.ReactNode {
-        const detail = [device.version, device.booted ? nls.localize('theia/qaap-devices/booted', 'Running') : undefined]
+        const hostTag = device.hostId !== QAAP_DEVICE_LOCAL_HOST_ID ? this.hostLabel(device.hostId) : undefined;
+        const detail = [hostTag, device.version, device.booted ? nls.localize('theia/qaap-devices/booted', 'Running') : undefined]
             .filter((part): part is string => part !== undefined)
             .join(' · ');
         const isOpeningThis = this.activeOpeningDevice()?.deviceId === device.id;
@@ -1139,7 +1293,8 @@ export class QaapDevicePanelWidget extends ReactWidget {
         this.clearErrorToast(false);
         this.update();
         try {
-            const response = await this.client.listApps(deviceId);
+            const session = this.selectedSession();
+            const response = await this.client.listApps(deviceId, session?.hostId);
             if (this.selectedDeviceId === deviceId) {
                 this.installedApps = response.apps;
                 this.installedAppsDeviceId = deviceId;
@@ -1162,7 +1317,7 @@ export class QaapDevicePanelWidget extends ReactWidget {
         this.activeMenu = undefined;
         this.update();
         void this.runAction(async () => {
-            await this.client.appAction({ deviceId: session.deviceId, appId, action });
+            await this.client.appAction({ hostId: session.hostId, deviceId: session.deviceId, appId, action });
         });
     };
 
@@ -1721,7 +1876,11 @@ export class QaapDevicePanelWidget extends ReactWidget {
 
     protected async sendInput(request: QaapDeviceInputRequest): Promise<void> {
         try {
-            await this.client.input(request);
+            const session = this.selectedSession();
+            const enriched: QaapDeviceInputRequest = session && session.deviceId === request.deviceId && session.hostId !== QAAP_DEVICE_LOCAL_HOST_ID
+                ? { ...request, hostId: session.hostId }
+                : request;
+            await this.client.input(enriched);
         } catch (error) {
             this.showErrorToast(this.describeError(error));
         }
@@ -1811,7 +1970,7 @@ export class QaapDevicePanelWidget extends ReactWidget {
             return;
         }
         this.cancelFrameRetry();
-        const url = this.client.streamUrl(session.deviceId);
+        const url = this.client.streamUrl(session.deviceId, session.hostId);
         if (this.activeStreamDeviceId !== session.deviceId || image.getAttribute('src') !== url) {
             this.activeStreamDeviceId = session.deviceId;
             this.frameLoaded = false;
@@ -1870,7 +2029,7 @@ export class QaapDevicePanelWidget extends ReactWidget {
             if (!image || !session || !this.isVisible) {
                 return;
             }
-            image.setAttribute('src', `${this.client.streamUrl(session.deviceId)}&retry=${Date.now()}`);
+            image.setAttribute('src', `${this.client.streamUrl(session.deviceId, session.hostId)}&retry=${Date.now()}`);
         }, QAAP_DEVICE_FRAME_RETRY_MS);
     }
 

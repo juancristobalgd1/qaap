@@ -28,7 +28,7 @@ import {
     QaapDeviceError,
     QaapDevicePlatformStatus
 } from '../common/qaap-device-protocol';
-import { parseAdbDevices, parseAdbPmPackagesOutput } from '../common/qaap-device-parsers';
+import { computeAndroidH264Size, parseAdbDevices, parseAdbPmPackagesOutput, parseWmSizeOutput } from '../common/qaap-device-parsers';
 import { QaapDeviceCommandRunner } from './qaap-device-command-runner';
 import { terminateOwnedEmulatorsSync, terminateVerifiedEmulatorSync } from './qaap-device-process';
 import { remainingMs, resizeWithSips } from './qaap-ios-simulator-backend';
@@ -267,6 +267,45 @@ export class QaapAndroidEmulatorBackend {
             throw new QaapDeviceError('failed', `The raw screenshot failed: ${firstLine(result.stderr) || `exit ${result.exitCode}`}`);
         }
         return raw;
+    }
+
+    /** Queries the emulator's logical display size (`wm size`), used to size the H.264 stream. */
+    async screenSize(serial: string): Promise<{ width: number; height: number } | undefined> {
+        const sdk = this.sdkRoot();
+        if (!sdk) {
+            return undefined;
+        }
+        const result = await this.runner.run(this.adbPath(sdk), ['-s', serial, 'shell', 'wm', 'size'], {
+            timeoutMs: WAKE_TIMEOUT_MS
+        });
+        if (result.exitCode !== 0) {
+            return undefined;
+        }
+        return parseWmSizeOutput(String(result.stdout));
+    }
+
+    /**
+     * Spawns a continuous Annex-B H.264 stream (`adb exec-out screenrecord --output-format=h264 -`) for ~27-30 FPS
+     * live viewing. Android caps each `screenrecord` run at 180 s, so callers respawn cleanly on exit 0.
+     */
+    spawnH264Stream(
+        serial: string,
+        options?: { readonly width?: number; readonly height?: number; readonly maxEdge?: number; readonly bitRate?: number }
+    ): ChildProcess {
+        const sdk = this.requireSdk();
+        const bitRate = Math.max(500_000, Math.min(12_000_000, Math.round(options?.bitRate ?? 4_000_000)));
+        const args = ['-s', serial, 'exec-out', 'screenrecord', '--output-format=h264', '--bit-rate', String(bitRate)];
+        const sized = options?.width && options?.height
+            ? computeAndroidH264Size(options.width, options.height, options.maxEdge ?? 960)
+            : undefined;
+        if (sized) {
+            args.push('--size', `${sized.width}x${sized.height}`);
+        }
+        args.push('-');
+        return spawn(this.adbPath(sdk), args, {
+            stdio: ['ignore', 'pipe', 'pipe'],
+            windowsHide: true
+        });
     }
 
     /** Shrinks a PNG for an agent. Uses sips on macOS; elsewhere the original PNG is returned. */

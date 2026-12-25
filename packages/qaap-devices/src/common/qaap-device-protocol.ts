@@ -60,10 +60,46 @@ export interface QaapDevicePlatformStatus {
     readonly detail?: string;
 }
 
+export type QaapDeviceHostKind = 'local' | 'ssh';
+
 export interface QaapDeviceHost {
     readonly id: string;
     readonly label: string;
+    readonly kind?: QaapDeviceHostKind;
+    /** SSH target (`user@host` or `user@host:port`) for remote SSH hosts. */
+    readonly target?: string;
     readonly platforms: readonly QaapDevicePlatformStatus[];
+}
+
+/** Saved configuration for a remote SSH device host (desktop only). */
+export interface QaapDeviceSshHostConfig {
+    readonly id: string;
+    readonly label: string;
+    /** SSH destination (`user@host` or SSH config alias). */
+    readonly target: string;
+    readonly port?: number;
+    readonly identityFile?: string;
+    /** Optional remote Android SDK root override. */
+    readonly androidSdkRoot?: string;
+}
+
+export interface QaapDeviceSshHostAddRequest {
+    readonly id?: string;
+    readonly label: string;
+    readonly target: string;
+    readonly port?: number;
+    readonly identityFile?: string;
+    readonly androidSdkRoot?: string;
+}
+
+export interface QaapDeviceSshHostAddResponse {
+    readonly host: QaapDeviceHost;
+    readonly config: QaapDeviceSshHostConfig;
+}
+
+export interface QaapDeviceSshHostRemoveResponse {
+    readonly removed: boolean;
+    readonly hostId: string;
 }
 
 export interface QaapDeviceSessionInfo {
@@ -184,18 +220,18 @@ export interface QaapDeviceCloseResponse {
 
 /** Panel input & quick device actions. Coordinates are normalized to the frame (0..1, origin top-left). */
 export type QaapDeviceInputRequest =
-    | { readonly deviceId: string; readonly kind: 'tap'; readonly x: number; readonly y: number }
-    | { readonly deviceId: string; readonly kind: 'touch'; readonly phase: 'down' | 'move' | 'up'; readonly x: number; readonly y: number }
-    | { readonly deviceId: string; readonly kind: 'swipe'; readonly x1: number; readonly y1: number; readonly x2: number; readonly y2: number; readonly durationMs?: number }
-    | { readonly deviceId: string; readonly kind: 'home' }
-    | { readonly deviceId: string; readonly kind: 'back' }
-    | { readonly deviceId: string; readonly kind: 'text'; readonly text: string; readonly submit?: boolean }
-    | { readonly deviceId: string; readonly kind: 'key'; readonly key: 'enter' | 'backspace' | 'wake' | 'lock' }
-    | { readonly deviceId: string; readonly kind: 'appearance'; readonly mode: 'toggle' | 'light' | 'dark' }
-    | { readonly deviceId: string; readonly kind: 'textSize'; readonly direction: 'increment' | 'decrement' }
-    | { readonly deviceId: string; readonly kind: 'rotate' }
-    | { readonly deviceId: string; readonly kind: 'openUrl'; readonly url: string }
-    | { readonly deviceId: string; readonly kind: 'openSettings' };
+    | { readonly hostId?: string; readonly deviceId: string; readonly kind: 'tap'; readonly x: number; readonly y: number }
+    | { readonly hostId?: string; readonly deviceId: string; readonly kind: 'touch'; readonly phase: 'down' | 'move' | 'up'; readonly x: number; readonly y: number }
+    | { readonly hostId?: string; readonly deviceId: string; readonly kind: 'swipe'; readonly x1: number; readonly y1: number; readonly x2: number; readonly y2: number; readonly durationMs?: number }
+    | { readonly hostId?: string; readonly deviceId: string; readonly kind: 'home' }
+    | { readonly hostId?: string; readonly deviceId: string; readonly kind: 'back' }
+    | { readonly hostId?: string; readonly deviceId: string; readonly kind: 'text'; readonly text: string; readonly submit?: boolean }
+    | { readonly hostId?: string; readonly deviceId: string; readonly kind: 'key'; readonly key: 'enter' | 'backspace' | 'wake' | 'lock' }
+    | { readonly hostId?: string; readonly deviceId: string; readonly kind: 'appearance'; readonly mode: 'toggle' | 'light' | 'dark' }
+    | { readonly hostId?: string; readonly deviceId: string; readonly kind: 'textSize'; readonly direction: 'increment' | 'decrement' }
+    | { readonly hostId?: string; readonly deviceId: string; readonly kind: 'rotate' }
+    | { readonly hostId?: string; readonly deviceId: string; readonly kind: 'openUrl'; readonly url: string }
+    | { readonly hostId?: string; readonly deviceId: string; readonly kind: 'openSettings' };
 
 /** One user-installed app on an open simulator/emulator. */
 export interface QaapDeviceAppInfo {
@@ -214,12 +250,14 @@ export interface QaapDeviceAppsResponse {
 export type QaapDeviceAppAction = 'launch' | 'relaunch' | 'terminate';
 
 export interface QaapDeviceAppActionRequest {
+    readonly hostId?: string;
     readonly deviceId: string;
     readonly appId: string;
     readonly action: QaapDeviceAppAction;
 }
 
 export interface QaapDeviceInstallRequest {
+    readonly hostId?: string;
     readonly deviceId: string;
     /** Local absolute path to `.app` (iOS) or `.apk` (Android). */
     readonly path: string;
@@ -287,10 +325,11 @@ export const QAAP_DEVICE_TOOL_NAMES: Readonly<Record<QaapAgentDeviceOperation, s
 /** The shim waits this long for a device_flow answer: the backend's 150 s flow deadline (queue wait included) plus a 90 s margin. */
 export const QAAP_DEVICE_FLOW_HTTP_TIMEOUT_MS = 240_000;
 
-/** User routes: GET config, GET list, GET apps, GET stream?deviceId= (multipart/x-mixed-replace), POST open/close/input/screenshot/app-action/install. */
+/** User routes: GET config, GET list, GET apps, GET stream?deviceId= (multipart/x-mixed-replace), POST open/close/input/screenshot/app-action/install/hosts, DELETE hosts/:id. */
 export const QAAP_USER_DEVICE_ROUTES = Object.freeze({
     config: '/config',
     list: '/list',
+    hosts: '/hosts',
     open: '/open',
     close: '/close',
     input: '/input',
