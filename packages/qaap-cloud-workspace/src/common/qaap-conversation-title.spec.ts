@@ -170,4 +170,9 @@ describe('quick-action conversation titles', () => {
         expect(quickActionTitleForStoredTitle('Refactor the login flow and\u2026')).to.equal(undefined);
         expect(quickActionTitleForStoredTitle(undefined)).to.equal(undefined);
     });
+
+    it('keeps an underscore inside a word in the title, and drops only emphasis underscores', () => {
+        expect(deriveConversationTitle('Use the html_render tool to show me a bar chart')).to.contain('html_render');
+        expect(deriveConversationTitle('_Emphasis_ and __bold__ words here')).to.equal('Emphasis and bold words here');
+    });
 });
