@@ -33,13 +33,17 @@ import { releaseStoppedPreviewExtracted } from './qaap-dev-preview-process-liven
 import type { QaapDevPreviewAllocation, QaapDevPreviewEndpointContext } from './qaap-dev-preview-endpoint-context';
 import type { QaapDevPreviewRecord } from './qaap-dev-preview-port-registry';
 
-/** Default Content-Security-Policy for the IDE shell document on the main origin. */
+/**
+ * Default Content-Security-Policy for the IDE shell document on the main origin. The pinned CDN and Google Fonts hosts
+ * exist for `html_render` visuals: their sandboxed `srcdoc` frames inherit this policy (on top of their own stricter
+ * meta policy, `qaap-visual-srcdoc.ts`), so a chart library from a CDN only loads if the shell allows its host.
+ */
 export const QAAP_SHELL_CONTENT_SECURITY_POLICY = [
     "default-src 'self'",
-    "script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob:",
-    "style-src 'self' 'unsafe-inline'",
+    "script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "img-src 'self' data: blob: https:",
-    "font-src 'self' data:",
+    "font-src 'self' data: https://fonts.gstatic.com",
     "media-src 'self' data: blob:",
     "connect-src 'self' data: blob: ws: wss: https:",
     "worker-src 'self' blob:",
