@@ -796,7 +796,8 @@ describe('qaap-transcript-incremental-update', () => {
             conv({ messages: [{ id: 'uX', role: 'user', content: 'hi', createdAt: 1 }, streamingTail[1]] }),
             conv({ messages: streamingTail }),
         ).noneReason).to.equal('prior-diverged');
-        // Structured tail without renderable segments → tail-empty.
+        // Structured tail without renderable segments is plain text (a native Copilot or Grok run): the plain-text rule
+        // applies, so an unchanged tail is not a rebuild and a grown one is a row patch, never 'tail-empty'.
         const emptyTail = [
             { id: 'u1', role: 'user' as const, content: 'hi', createdAt: 1 },
             { id: 'a1', role: 'agent' as const, content: '', createdAt: 2 },
@@ -804,7 +805,12 @@ describe('qaap-transcript-incremental-update', () => {
         expect(resolveStreamingTranscriptPatchDecision(
             conv({ messages: emptyTail }),
             conv({ messages: emptyTail }),
-        ).noneReason).to.equal('tail-empty');
+        ).noneReason).to.equal('tail-unchanged');
+        const grownTail = [emptyTail[0], { ...emptyTail[1], content: 'Here is the reply' }];
+        expect(resolveStreamingTranscriptPatchDecision(
+            conv({ messages: emptyTail }),
+            conv({ messages: grownTail }),
+        )).to.deep.equal({ kind: 'last-agent' });
         // Message list shrank → count-shrunk.
         expect(resolveStreamingTranscriptPatchDecision(
             conv({ messages: streamingTail }),

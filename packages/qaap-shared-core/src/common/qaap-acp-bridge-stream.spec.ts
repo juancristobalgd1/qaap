@@ -4,8 +4,9 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import { classifyQaapAcpBridgeLine, isQaapAcpBridgeLog, QaapAcpSniffingStreamAccumulator } from './qaap-acp-bridge-stream';
+import { classifyQaapAcpBridgeLine, decideQaapAcpBridgeLine, isQaapAcpBridgeLog, QaapAcpSniffingStreamAccumulator } from './qaap-acp-bridge-stream';
 import { filterQaiqStreamProcessLogLines } from './qaap-qaiq-stream';
+import { QaapPlainTextStreamAccumulator } from './qaap-plain-text-stream';
 import { createAgUiCliStreamEmitter } from './qaap-cli-ag-ui-stream';
 import { createAgentStreamAccumulator, parseAgentLogForTranscript } from './qaap-cli-transcript-stream';
 import { QaapOpencodeStreamAccumulator } from './qaap-opencode-stream';
@@ -88,15 +89,55 @@ describe('qaap-acp-bridge-stream', () => {
         expect(parseAgentLogForTranscript('opencode', NATIVE_OPENCODE_LOG).content).to.equal(native.getDisplayText());
     });
 
-    it('waits past plain-text lines, answering as the native reader meanwhile', () => {
+    it('skips Qaap note lines and truncation markers, then the first line that says something decides', () => {
         const sniffing = createAgentStreamAccumulator('opencode') as QaapAcpSniffingStreamAccumulator<QaapOpencodeStreamAccumulator>;
-        expect(sniffing.push('[qaap] a note\nError: no provider')).to.deep.equal([]);
-        const native = new QaapOpencodeStreamAccumulator();
-        native.push('[qaap] a note\nError: no provider');
-        expect(sniffing.getDisplayText()).to.equal(native.getDisplayText());
-        sniffing.push('\n' + BRIDGE_LOG);
+        expect(sniffing.push('[qaap] a note\n…(12 chars truncated)\n')).to.deep.equal([]);
+        expect(sniffing.isAcpBridge).to.equal(false);
+        sniffing.push(BRIDGE_LOG);
         expect(sniffing.isAcpBridge).to.equal(true);
         expect(sniffing.getDisplayText()).to.contain('Hello from ACP');
+    });
+
+    it('decides native permanently at the first plain-text line, even when a bridge line follows', () => {
+        const sniffing = createAgentStreamAccumulator('grok') as QaapAcpSniffingStreamAccumulator<QaapPlainTextStreamAccumulator>;
+        sniffing.push('Here is the reply\n');
+        expect(sniffing.isAcpBridge).to.equal(false);
+        sniffing.push(BRIDGE_LOG);
+        expect(sniffing.isAcpBridge).to.equal(false);
+        expect(sniffing.getDisplayText()).to.contain('Here is the reply');
+        expect(isQaapAcpBridgeLog('Here is the reply\n' + BRIDGE_LOG)).to.equal(false);
+    });
+
+    it('decides by the first line with a type: a system init line is the bridge stream, a typed native line is native', () => {
+        expect(decideQaapAcpBridgeLine(JSON.stringify({ type: 'system', subtype: 'init', qaap_transport: 'acp' }))).to.equal('acp');
+        expect(decideQaapAcpBridgeLine(JSON.stringify({ type: 'text', part: {} }))).to.equal('native');
+        expect(decideQaapAcpBridgeLine('plain reply')).to.equal('native');
+        expect(decideQaapAcpBridgeLine('   ')).to.equal(undefined);
+        expect(decideQaapAcpBridgeLine('[qaap] note')).to.equal(undefined);
+        expect(decideQaapAcpBridgeLine('…(3 chars truncated)')).to.equal(undefined);
+    });
+
+    it('does not re-parse the same undecided text on every getter, nor the native text on every getter', () => {
+        let created = 0;
+        let parses = 0;
+        const sniffing = new QaapAcpSniffingStreamAccumulator(() => {
+            created++;
+            return new QaapPlainTextStreamAccumulator(log => {
+                parses++;
+                return { content: log.trim(), segments: [] };
+            });
+        });
+        sniffing.push('still no newline');
+        expect(sniffing.getDisplayText()).to.equal('still no newline');
+        expect(sniffing.getDisplayText()).to.equal('still no newline');
+        sniffing.getSegments();
+        expect(created).to.equal(1);
+        expect(parses).to.equal(1);
+        // Growing the text makes a new reader, once.
+        sniffing.push(' and more');
+        sniffing.getDisplayText();
+        sniffing.getDisplayText();
+        expect(created).to.equal(2);
     });
 
     it('emits AG-UI events for a bridge log of an OpenCode turn', () => {

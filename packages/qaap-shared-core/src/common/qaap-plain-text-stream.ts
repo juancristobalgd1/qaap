@@ -20,6 +20,8 @@ export interface QaapPlainTextParse {
 export class QaapPlainTextStreamAccumulator {
 
     private text = '';
+    /** The parse of the text at a given length: the text only grows, so its length identifies it. */
+    private parsed: { readonly length: number; readonly result: QaapPlainTextParse } | undefined;
 
     constructor(private readonly parse: (log: string) => QaapPlainTextParse = log => ({ content: log.trim(), segments: [] })) { }
 
@@ -29,15 +31,22 @@ export class QaapPlainTextStreamAccumulator {
     }
 
     getSegments(): readonly QaapAgentMessageSegment[] {
-        return this.parse(this.text).segments;
+        return this.current().segments;
     }
 
     getDisplayText(): string {
-        return this.parse(this.text).content;
+        return this.current().content;
     }
 
     getTraceEvents(): readonly QaapTranscriptTraceEventDTO[] {
-        const { segments } = this.parse(this.text);
+        const { segments } = this.current();
         return segments.length ? segmentsToTraceEvents(segments) : [];
+    }
+
+    protected current(): QaapPlainTextParse {
+        if (this.parsed?.length !== this.text.length) {
+            this.parsed = { length: this.text.length, result: this.parse(this.text) };
+        }
+        return this.parsed.result;
     }
 }

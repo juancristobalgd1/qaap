@@ -22,9 +22,6 @@ import type { QaapTranscriptTraceEventDTO } from './qaap-transcript-trace-model'
  */
 const CLAUDE_STREAM_TYPES = new Set(['stream_event', 'assistant', 'user', 'result']);
 
-/** Characters buffered before giving up on finding a typed JSON line and using the native reader. */
-const MAX_UNDECIDED_CHARS = 256 * 1024;
-
 /** 'acp' for a line of the bridge's stream, 'native' for any other typed JSON line, undefined when the line says nothing. */
 export function classifyQaapAcpBridgeLine(line: string): 'acp' | 'native' | undefined {
     const trimmed = line.trim();
@@ -46,30 +43,43 @@ export function classifyQaapAcpBridgeLine(line: string): 'acp' | 'native' | unde
     return 'native';
 }
 
-/** True when the first typed JSON line of a log belongs to the bridge's stream. */
-export function isQaapAcpBridgeLog(log: string): boolean {
-    for (const line of log.split('\n')) {
-        const kind = classifyQaapAcpBridgeLine(line);
-        if (kind) {
-            return kind === 'acp';
-        }
-    }
-    return false;
+/** The `…(N chars truncated)` marker that the log readers put in front of a cut log. */
+function isTruncationMarker(trimmed: string): boolean {
+    return trimmed.startsWith('…(') && trimmed.endsWith('truncated)');
 }
 
-/** Decision over a growing buffer: 'acp' / 'native' once known, undefined while only untyped lines arrived. */
-function decide(buffer: string, final: boolean): 'acp' | 'native' | undefined {
+/**
+ * Decision of ONE complete line: 'acp' for the bridge's stream, 'native' for any other line (plain text or another
+ * harness's JSON), undefined for a line that says nothing (blank, a `[qaap]` note, a truncation marker), which is skipped.
+ * Decided once and for all by the first line that says something.
+ */
+export function decideQaapAcpBridgeLine(line: string): 'acp' | 'native' | undefined {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('[qaap]') || isTruncationMarker(trimmed)) {
+        return undefined;
+    }
+    return classifyQaapAcpBridgeLine(trimmed) ?? 'native';
+}
+
+/**
+ * Decision over a whole text: the first line that says something. A partial last line counts only once the stream
+ * ended (`final`). Pure, so readers may call it on the same text again.
+ */
+function decideBuffer(buffer: string, final: boolean): 'acp' | 'native' | undefined {
     const lines = buffer.split('\n');
-    // The last piece may be a partial line; it only counts once the stream ended.
-    const complete = final ? lines : lines.slice(0, -1);
-    for (const line of complete) {
-        const kind = classifyQaapAcpBridgeLine(line);
+    const complete = final ? lines.length : lines.length - 1;
+    for (let index = 0; index < complete; index++) {
+        const kind = decideQaapAcpBridgeLine(lines[index]);
         if (kind) {
             return kind;
         }
     }
-    // `common/` also runs in the browser: no Buffer here.
-    return buffer.length > MAX_UNDECIDED_CHARS ? 'native' : undefined;
+    return undefined;
+}
+
+/** True when the first line of a log that says something belongs to the bridge's stream. */
+export function isQaapAcpBridgeLog(log: string): boolean {
+    return decideBuffer(log, true) === 'acp';
 }
 
 /** Minimal shape of a live parser, structurally equal to `QaapAgentStreamAccumulator`. */
@@ -90,6 +100,9 @@ export class QaapAcpSniffingStreamAccumulator<T extends QaapSniffedStreamAccumul
 
     protected pending = '';
     protected delegate: QaapSniffedStreamAccumulator | undefined;
+    /** The reader of the undecided text, reused while the text does not grow (getters are called once per render). */
+    protected undecidedReader: QaapSniffedStreamAccumulator | undefined;
+    protected undecidedLength = -1;
 
     constructor(protected readonly createNative: () => T) { }
 
@@ -103,7 +116,11 @@ export class QaapAcpSniffingStreamAccumulator<T extends QaapSniffedStreamAccumul
             return this.delegate.push(chunk);
         }
         this.pending += chunk;
-        const kind = decide(this.pending, false);
+        // Only a newline can complete a line: nothing to decide before one.
+        if (!chunk.includes('\n')) {
+            return [];
+        }
+        const kind = decideBuffer(this.pending, false);
         if (!kind) {
             return [];
         }
@@ -117,9 +134,15 @@ export class QaapAcpSniffingStreamAccumulator<T extends QaapSniffedStreamAccumul
         if (this.delegate) {
             return this.delegate;
         }
-        const kind = decide(this.pending, true);
+        if (this.undecidedReader && this.undecidedLength === this.pending.length) {
+            return this.undecidedReader;
+        }
+        // Undecided: the text is append-only, so its length identifies it.
+        const kind = decideBuffer(this.pending, true);
         const reader = kind === 'acp' ? new QaapQaiqStreamAccumulator() : this.createNative();
         reader.push(this.pending);
+        this.undecidedReader = reader;
+        this.undecidedLength = this.pending.length;
         return reader;
     }
 
@@ -157,7 +180,10 @@ export class QaapAcpSniffingAgUiEmitter implements QaapSniffedAgUiEmitter {
             return this.delegate.push(chunk);
         }
         this.pending += chunk;
-        const kind = decide(this.pending, false);
+        if (!chunk.includes('\n')) {
+            return [];
+        }
+        const kind = decideBuffer(this.pending, false);
         if (!kind) {
             return [];
         }
