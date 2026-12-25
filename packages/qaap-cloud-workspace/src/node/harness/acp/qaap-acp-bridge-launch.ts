@@ -133,6 +133,11 @@ export interface QaapAcpSpawnRequest {
     readonly command: string;
     readonly autoApprove?: boolean;
     readonly readOnlyWorkspace?: boolean;
+    /**
+     * A person is attending the turn (started by a person, or a helper of an attended parent). Only an attended turn
+     * with `autoApprove: false` asks; an unattended one never waits for an approval nobody will give.
+     */
+    readonly attended?: boolean;
     /** The task sandbox the agent runs in, if any. */
     readonly sandbox?: Pick<QaapTaskSandbox, 'name' | 'sharedRoot'>;
     readonly owner?: AgentPromptOwner;
@@ -148,7 +153,13 @@ export interface QaapAcpSpawnRequest {
 
 /** The turn's command line in ACP mode. In a task sandbox the bridge and its gate client are copied fresh for the turn. */
 export function resolveQaapAcpSpawnCommand(request: QaapAcpSpawnRequest): string {
-    const mode = request.readOnlyWorkspace ? 'readonly' : request.autoApprove === false ? 'ask' : 'auto';
+    // Unattended turns never ask (nobody would answer; the ask would hold the turn for QAAP_ACP_ASK_TTL_SEC). Native
+    // unattended turns run without prompts (`autoApprove` on injects the CLI's always-approve flag), so they map to
+    // `auto`, where the Tool Gate's automatic policy still applies. An unattended turn that the user set to ask
+    // (`autoApprove: false`) gets `readonly`: it can read and report, and performs no write it was told to hold for approval.
+    const mode = request.readOnlyWorkspace ? 'readonly'
+        : request.autoApprove === false ? (request.attended ? 'ask' : 'readonly')
+        : 'auto';
     let nodeBin = process.execPath;
     let bridgePath = resolveQaapAcpBridgePath();
     let gateClientPath = resolveQaapAcpGateClientPath();

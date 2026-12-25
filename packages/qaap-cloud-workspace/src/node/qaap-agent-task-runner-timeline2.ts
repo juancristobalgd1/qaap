@@ -1337,6 +1337,7 @@ export async function spawnProcessExtracted(ctx: QaapAgentTaskRunnerContext, tas
                     command: task.command,
                     autoApprove: task.autoApprove,
                     readOnlyWorkspace: task.readOnlyWorkspace,
+                    attended: task.startedByPerson === true || task.secretAttendedViaParentTaskId !== undefined,
                     sandbox: ctx.agentSandboxFor?.(task.cwd),
                     ...(typeof identity?.uid === 'number' ? { owner: { uid: identity.uid, ...(identity.gid !== undefined ? { gid: identity.gid } : {}) } } : {}),
                     ...(launchPlan.binaryPath ? { agentBin: launchPlan.binaryPath } : {}),
