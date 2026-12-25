@@ -813,7 +813,8 @@ async function githubGetJson<T>(accessToken: string, url: string): Promise<T> {
 
 /**
  * The workflow run and the job of a GitHub Actions check run, from its URL
- * (`https://github.com/{owner}/{repo}/actions/runs/{run}/job/{job}`). The check run id is not the job id.
+ * (`https://github.com/{owner}/{repo}/actions/runs/{run}/job/{job}`). For GitHub Actions the check run id equals the job id,
+ * but the URL is still parsed as the fallback-safe source of both ids, so callers never assume the equality.
  */
 export function githubActionsRunAndJobIds(url: string | null | undefined): { workflowRunId?: number; jobId?: number } {
     const match = url?.match(/\/actions\/runs\/(\d+)\/job\/(\d+)/);
