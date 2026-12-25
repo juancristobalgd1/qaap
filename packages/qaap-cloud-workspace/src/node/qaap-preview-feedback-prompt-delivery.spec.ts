@@ -7,6 +7,7 @@ import { expect } from 'chai';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { pinQaapAcpFlavorsNative } from './test/qaap-acp-native-test-env';
 import type { AIVariableResolutionRequest, AIVariableService } from '@theia/ai-core';
 import { ImageContextVariable } from '@theia/ai-chat/lib/common/image-context-variable';
 import { QAAP_BUILTIN_AGENT_DEFINITIONS } from '@theia/qaap-shared-core/lib/common/qaap-builtin-agents';
@@ -127,6 +128,11 @@ function textTheCliReads(bin: string, built: QaapAgentCommandBuildResult): strin
 }
 
 describe('preview annotation prompt delivery (annotate Send → harness)', () => {
+
+    // The native one-shot argv contract: ACP is on by default for these harnesses, so their kill switches are off here.
+    let restoreAcpEnv: () => void = () => undefined;
+    beforeEach(() => { restoreAcpEnv = pinQaapAcpFlavorsNative(['copilot', 'grok', 'antigravity']); });
+    afterEach(() => restoreAcpEnv());
 
     let cwd: string;
 

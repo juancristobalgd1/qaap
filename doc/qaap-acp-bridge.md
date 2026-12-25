@@ -29,10 +29,18 @@ Security). Reasons:
 
 ## Flavors and flags
 
-| Flavor | Flag (`1` enables) | Agent command | Who guards tool calls | Output |
-|---|---|---|---|---|
-| OpenCode | `QAAP_HARNESS_ACP_OPENCODE` | `opencode acp` | Qaap's gate plugin, pre-execution, as for native OpenCode | Claude stream-json |
-| Copilot | `QAAP_HARNESS_ACP_COPILOT` | `copilot --acp` | The bridge (`session/request_permission` → gate) | Plain text |
+| Flavor | Flag | Default | Agent command | Who guards tool calls | Output |
+|---|---|---|---|---|---|
+| OpenCode | `QAAP_HARNESS_ACP_OPENCODE` | **off**: on only with `1`/`true`/`on`/`yes` | `opencode acp` | Qaap's gate plugin, pre-execution, as for native OpenCode | Claude stream-json |
+| Copilot | `QAAP_HARNESS_ACP_COPILOT` | **on** | `copilot --acp` | The bridge (`session/request_permission` → gate) | Plain text |
+| Grok | `QAAP_HARNESS_ACP_GROK` | **on** | `grok --permission-mode default agent stdio` | The bridge (`session/request_permission` → gate) | Plain text |
+| Antigravity (and its alias `gemini`) | `QAAP_HARNESS_ACP_ANTIGRAVITY` | **on** | `agy acp` (with Qaap's own profile) | The bridge (`session/request_permission` → gate) | Claude stream-json |
+
+**Defaults and kill switch.** The table lives in `packages/qaap-cloud-workspace/src/node/harness/acp/qaap-acp-flavor-flags.ts`,
+the only place that decides a flavor's state. Copilot, Grok and Antigravity run through ACP unless their flag is
+`0`, `false`, `off` or `no` (case-insensitive). OpenCode stays native unless its flag is `1`, `true`, `on` or `yes`.
+A flag with any other value keeps the flavor's default. A flavor whose flag is `0` runs its native CLI exactly as
+before ACP existed, and that is the rollback for each flavor.
 
 Verified against real CLIs on 23 Nov 2026:
 
@@ -60,9 +68,10 @@ and read large logs from the tail (found in the app E2E). Recognized logs are pa
 both live and on replay. Copilot stays plain
 text. A structured Copilot transcript would change the native CLI's rendering too, so it is deferred to F4.
 
-Runtime capabilities (`resolveQaapRuntimeHarnessCapabilities`): with its flag on, Copilot goes from
+Runtime capabilities (`resolveQaapRuntimeHarnessCapabilities`): while its flavor is on, Copilot goes from
 `runs-unchecked` to `gate: 'acp'`, `canAsk`, a 600 s ask and `enforcement: 'client-boundary'`. The runner then
-issues the gate token and the endpoint lets it ask. OpenCode's entry does not change.
+issues the gate token and the endpoint lets it ask. Grok and Antigravity change the same way. OpenCode's entry does
+not change.
 
 ## Security (the review's conditions)
 
@@ -134,10 +143,21 @@ the link, a signed-in user's turns failed with "Authentication required" while t
 
 ## Turning a flag on in production
 
-Set `QAAP_HARNESS_ACP_<FLAVOR>=1` in `/opt/qaap/.env` and run `scripts/qaap-vps-safe-restart.sh`. `docker-compose.yml` passes the
-four flags to the control plane, which forwards exactly the ones at `1` to the tenant backends (where agents run) and
-recreates any backend whose flags changed (`tenantBackendHarnessAcpEnv` in `qaap-docker-orchestrator.ts`). Rollback: set it back
-to `0` and restart the same way. The production image ships `opencode`, `copilot` and `agy`, but not Grok.
+Copilot, Grok and Antigravity are on by default, so a deployment needs no change to use them. To turn one off
+(the kill switch), set its flag to `0` in `/opt/qaap/.env` and run `scripts/qaap-vps-safe-restart.sh`. To opt OpenCode
+in, set `QAAP_HARNESS_ACP_OPENCODE=1` the same way. `docker-compose.yml` defaults the three flavors to `1` and OpenCode to
+`0`, and passes the four flags to the control plane. The control plane forwards the normalized `=0` or `=1` of each
+flag that is set to the tenant backends (where agents run), and never the raw value. An unset flag forwards nothing, so
+the tenant applies the same default. It recreates any backend whose forwarded flags changed
+(`tenantBackendHarnessAcpEnv` and `tenantBackendHarnessAcpEnvIsCurrent` in `qaap-docker-orchestrator.ts`). Rollback: set the
+flag to `0` and restart the same way. The production image ships `opencode`, `copilot` and `agy`, but not Grok, so Grok's
+ACP path is only in effect where the `grok` binary is installed.
+
+## Login with ACP on
+
+ACP changes the process, not the account. Copilot and Grok add no profile flag to their argv, so they read the same HOME and
+credentials as their native CLIs (read from the code; not yet checked on a signed-in account). Antigravity runs with its own profile (`--gemini-dir ~/.cache/qaaq/antigravity-acp`): the Google sign-in is shared
+with the native profile through the link described above, and the composer's sign-in probe reads the native profile.
 
 ## Pending before enabling in production
 

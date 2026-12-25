@@ -251,7 +251,7 @@ export class QaapToolGateEndpoint implements BackendApplicationContribution {
     }
 
     protected resolveCapabilities(agentId: string): QaapHarnessCapabilities {
-        // Runtime entry: an ACP flavor gated by the bridge can ask (Copilot with QAAP_HARNESS_ACP_COPILOT=1).
+        // Runtime entry: an ACP flavor gated by the bridge can ask (Copilot, on by default; QAAP_HARNESS_ACP_COPILOT=0 turns it off).
         return resolveQaapRuntimeHarnessCapabilities(agentId);
     }
 

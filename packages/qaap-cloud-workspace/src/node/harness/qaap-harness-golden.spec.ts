@@ -6,6 +6,7 @@
 import { expect } from 'chai';
 import * as fs from 'fs';
 import * as path from 'path';
+import { pinQaapAcpFlavorsNative } from '../test/qaap-acp-native-test-env';
 import { GOLDEN_FIXTURE_DIR, GOLDEN_SUITES } from './qaap-harness-golden-support';
 
 /**
@@ -14,6 +15,10 @@ import { GOLDEN_FIXTURE_DIR, GOLDEN_SUITES } from './qaap-harness-golden-support
  */
 describe('harness contract golden equivalence (F0)', function (): void {
     this.timeout(180_000);
+    // ACP is on by default for these harnesses; the fixtures are their native contract, so the kill switches stay off here.
+    let restoreAcpEnv: () => void = () => undefined;
+    beforeEach(() => { restoreAcpEnv = pinQaapAcpFlavorsNative(['copilot', 'grok', 'antigravity']); });
+    afterEach(() => restoreAcpEnv());
     // The fixtures hold POSIX paths, shell quoting and a `:` PATH delimiter. On win32 the same code renders
     // `\` paths, double quotes and `;`, so the comparison would only measure the platform. The adapters are
     // platform-independent; the POSIX legs (Linux, macOS) carry the equivalence check.

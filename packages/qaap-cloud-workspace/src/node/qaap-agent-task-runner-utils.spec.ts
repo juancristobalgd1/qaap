@@ -10,6 +10,7 @@ import { execFileSync, spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { pinQaapAcpFlavorsNative } from './test/qaap-acp-native-test-env';
 import {
     agentUsesPlainStdinPrompt,
     applyTemplate,
@@ -457,6 +458,11 @@ describe('agentUsesPlainStdinPrompt', () => {
 
 describe('Windows-safe prompt transport', () => {
 
+    // The native one-shot argv contract: ACP is on by default for these harnesses, so their kill switches are off here.
+    let restoreAcpEnv: () => void = () => undefined;
+    beforeEach(() => { restoreAcpEnv = pinQaapAcpFlavorsNative(['copilot', 'grok', 'antigravity']); });
+    afterEach(() => restoreAcpEnv());
+
     it('strips prompt-taking -p flags without leaving a dangling -p', () => {
         expect(applyTemplateWithoutPromptFlag(
             'copilot --autopilot --yolo --max-autopilot-continues 20 -p {prompt}',
@@ -523,6 +529,10 @@ describe('Windows-safe prompt transport', () => {
 });
 
 describe('agy argv prompt transport', () => {
+
+    let restoreAcpEnv: () => void = () => undefined;
+    beforeEach(() => { restoreAcpEnv = pinQaapAcpFlavorsNative(['copilot', 'grok', 'antigravity']); });
+    afterEach(() => restoreAcpEnv());
 
     const agyDetected = { id: 'antigravity', bin: 'agy', template: 'agy -p {prompt}' };
 

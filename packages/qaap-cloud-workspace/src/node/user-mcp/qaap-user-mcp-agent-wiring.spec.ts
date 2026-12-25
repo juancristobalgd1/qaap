@@ -35,6 +35,7 @@ import { QaapCodexGateOverlayBuilder } from '../qaap-codex-gate-overlay';
 import { QaapToolGateTokenService } from '../qaap-tool-gate-token-service';
 import type { QaapUserMcpAgentService } from './qaap-user-mcp-agent-service';
 import { formatQaapUserMcpDetachedHintNote } from './qaap-user-mcp-detached-hint-note';
+import { pinQaapAcpFlavorsNative } from '../test/qaap-acp-native-test-env';
 
 const SERVER = 'qaaq_0123456789abcdef';
 const MCP = { nodeBin: '/usr/bin/node', shimPath: '/opt/q/qaap-delegate-mcp.mjs', electronRunAsNode: false };
@@ -109,6 +110,10 @@ describe('user MCP tools on the per-task qaaq server', () => {
         ({ id: `task-${agentId}`, cwd: '/w', ownerLogin: 'alice', command, agentId, ...extra }) as QaapAgentTask;
 
     describe('which turns get the user toolset', () => {
+        // The native transports listed below: ACP is on by default, so the kill switches are off here.
+        let restoreAcpEnv: () => void = () => undefined;
+        beforeEach(() => { restoreAcpEnv = pinQaapAcpFlavorsNative(['copilot', 'grok', 'antigravity']); });
+        afterEach(() => restoreAcpEnv());
 
         it('a turn with an attached server gets it alone, with the mcp scope and nothing else', () => {
             const tokens = new QaapToolGateTokenService();

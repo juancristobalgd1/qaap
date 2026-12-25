@@ -487,21 +487,41 @@ describe('QaapDockerOrchestrator', () => {
         const orchestrator = (): HarnessAcpAccess => new QaapDockerOrchestrator() as unknown as HarnessAcpAccess;
         const acpEnv = (env: NodeJS.ProcessEnv): string[] => orchestrator().tenantBackendHarnessAcpEnv(env);
 
-        it('forwards only the ACP flags that are exactly 1, normalized', () => {
+        it('forwards nothing when the flags are unset, so the tenant applies the same defaults', () => {
             expect(acpEnv({})).to.deep.equal([]);
-            expect(acpEnv({ QAAP_HARNESS_ACP_COPILOT: ' 1 ', QAAP_HARNESS_ACP_GROK: '0', QAAP_HARNESS_ACP_ANTIGRAVITY: 'true' }))
-                .to.deep.equal(['QAAP_HARNESS_ACP_COPILOT=1']);
+            expect(acpEnv({ QAAP_HARNESS_ACP_COPILOT: 'maybe', QAAP_HARNESS_ACP_GROK: '' })).to.deep.equal([]);
+        });
+
+        it('forwards the normalized kill switch 0 of a default-on flavor, so the tenant turns it off too', () => {
+            expect(acpEnv({ QAAP_HARNESS_ACP_COPILOT: '0' })).to.deep.equal(['QAAP_HARNESS_ACP_COPILOT=0']);
+            expect(acpEnv({ QAAP_HARNESS_ACP_GROK: ' OFF ', QAAP_HARNESS_ACP_ANTIGRAVITY: 'no' }))
+                .to.deep.equal(['QAAP_HARNESS_ACP_GROK=0', 'QAAP_HARNESS_ACP_ANTIGRAVITY=0']);
+        });
+
+        it('forwards the normalized 1 of any flavor, never the raw value', () => {
+            expect(acpEnv({ QAAP_HARNESS_ACP_COPILOT: ' 1 ', QAAP_HARNESS_ACP_GROK: '0', QAAP_HARNESS_ACP_ANTIGRAVITY: 'TRUE' }))
+                .to.deep.equal(['QAAP_HARNESS_ACP_COPILOT=1', 'QAAP_HARNESS_ACP_GROK=0', 'QAAP_HARNESS_ACP_ANTIGRAVITY=1']);
             expect(acpEnv({ QAAP_HARNESS_ACP_OPENCODE: '1', QAAP_HARNESS_ACP_COPILOT: '1', QAAP_HARNESS_ACP_GROK: '1', QAAP_HARNESS_ACP_ANTIGRAVITY: '1' }))
                 .to.deep.equal(['QAAP_HARNESS_ACP_OPENCODE=1', 'QAAP_HARNESS_ACP_COPILOT=1', 'QAAP_HARNESS_ACP_GROK=1', 'QAAP_HARNESS_ACP_ANTIGRAVITY=1']);
+            expect(acpEnv({ QAAP_HARNESS_ACP_OPENCODE: 'off', QAAP_HARNESS_ACP_COPILOT: '0' }))
+                .to.deep.equal(['QAAP_HARNESS_ACP_OPENCODE=0', 'QAAP_HARNESS_ACP_COPILOT=0']);
             // Never a smuggled value, never an unknown harness.
             expect(acpEnv({ QAAP_HARNESS_ACP_COPILOT: '1\nNODE_OPTIONS=--inspect', QAAP_HARNESS_ACP_CURSOR: '1' })).to.deep.equal([]);
         });
 
-        it('recreates a backend when an ACP flag goes on or off', () => {
+        it('recreates a backend when an ACP flag is added, removed or flipped', () => {
             const on = acpEnv({ QAAP_HARNESS_ACP_COPILOT: '1' });
+            const off = acpEnv({ QAAP_HARNESS_ACP_COPILOT: '0' });
             expect(orchestrator().tenantBackendHarnessAcpEnvIsCurrent(new Set(['PORT=3000']), [])).to.equal(true);
-            expect(orchestrator().tenantBackendHarnessAcpEnvIsCurrent(new Set(['PORT=3000']), on)).to.equal(false);
-            expect(orchestrator().tenantBackendHarnessAcpEnvIsCurrent(new Set(['PORT=3000', ...on]), on)).to.equal(true);
+            // Kill switch added: the container has no flag yet.
+            expect(orchestrator().tenantBackendHarnessAcpEnvIsCurrent(new Set(['PORT=3000']), off)).to.equal(false);
+            expect(orchestrator().tenantBackendHarnessAcpEnvIsCurrent(new Set(['PORT=3000', ...off]), off)).to.equal(true);
+            // Flipped from 0 to 1, or from 1 to 0.
+            expect(orchestrator().tenantBackendHarnessAcpEnvIsCurrent(new Set(['PORT=3000', 'QAAP_HARNESS_ACP_COPILOT=1']), off)).to.equal(false);
+            expect(orchestrator().tenantBackendHarnessAcpEnvIsCurrent(new Set(['PORT=3000', ...on]), off)).to.equal(false);
+            expect(orchestrator().tenantBackendHarnessAcpEnvIsCurrent(new Set(['PORT=3000', ...off]), on)).to.equal(false);
+            // Kill switch removed (back to the default): a container still carrying =0 is recreated.
+            expect(orchestrator().tenantBackendHarnessAcpEnvIsCurrent(new Set(['PORT=3000', 'QAAP_HARNESS_ACP_COPILOT=0']), [])).to.equal(false);
             expect(orchestrator().tenantBackendHarnessAcpEnvIsCurrent(new Set(['PORT=3000', 'QAAP_HARNESS_ACP_COPILOT=1']), [])).to.equal(false);
         });
     });

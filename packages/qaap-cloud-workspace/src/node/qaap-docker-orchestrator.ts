@@ -50,6 +50,7 @@ import { QaapTenantRuntimeStore } from './qaap-tenant-runtime-store';
 import { QaapTenantResourceOverrides } from './qaap-tenant-resource-overrides';
 import { QaapTenantResourceSizing } from './qaap-tenant-resource-sizing';
 import { isInQaapDockerNamespace, qaapDockerName, qaapDockerNamespaceLabels } from './qaap-docker-namespace';
+import { normalizeQaapAcpFlagValue, QAAP_ACP_FLAVOR_FLAGS } from './harness/acp/qaap-acp-flavor-flags';
 import {
     QAAP_TENANT_AGENT_STORAGE_CACHE_DIRNAME,
     QAAP_TENANT_AGENT_STORAGE_DIRNAME,
@@ -269,10 +270,8 @@ const TENANT_IMAGE_STALE_CACHE_MS = 5_000;
 
 /** One hardened worker container per tenant when `QAAP_CLOUD_MODE=docker`. */
 
-/** Per-harness ACP flags the control plane forwards to tenant backends (`qaap-acp-bridge-launch.ts`). */
-const QAAP_TENANT_HARNESS_ACP_FLAGS: readonly string[] = [
-    'QAAP_HARNESS_ACP_OPENCODE', 'QAAP_HARNESS_ACP_COPILOT', 'QAAP_HARNESS_ACP_GROK', 'QAAP_HARNESS_ACP_ANTIGRAVITY',
-];
+/** Per-harness ACP kill switches the control plane forwards to tenant backends (`qaap-acp-flavor-flags.ts`). */
+const QAAP_TENANT_HARNESS_ACP_FLAGS: readonly string[] = Object.values(QAAP_ACP_FLAVOR_FLAGS);
 @injectable()
 export class QaapDockerOrchestrator {
 
@@ -1510,11 +1509,15 @@ export class QaapDockerOrchestrator {
 
     /**
      * ACP harness flags (doc/qaap-acp-bridge.md): the tenant backend spawns the agents and reads
-     * `QAAP_HARNESS_ACP_<FLAVOR>` there, so each flag the control plane has on must reach it. Only the
-     * normalized `=1` passes, never the raw value.
+     * `QAAP_HARNESS_ACP_<FLAVOR>` there. Copilot, Grok and Antigravity are on by default, so a control plane `0` (the
+     * kill switch) must reach the tenant too. Only the normalized `=0` or `=1` of a recognized word passes, never the
+     * raw value; an unset or unrecognized flag forwards nothing and the tenant applies the same default.
      */
     protected tenantBackendHarnessAcpEnv(env: NodeJS.ProcessEnv = process.env): string[] {
-        return QAAP_TENANT_HARNESS_ACP_FLAGS.filter(key => env[key]?.trim() === '1').map(key => `${key}=1`);
+        return QAAP_TENANT_HARNESS_ACP_FLAGS.flatMap(key => {
+            const value = normalizeQaapAcpFlagValue(env[key]);
+            return value === undefined ? [] : [`${key}=${value}`];
+        });
     }
 
     /** Whether a backend container's env carries exactly the ACP flags the control plane has on (else it is recreated). */
