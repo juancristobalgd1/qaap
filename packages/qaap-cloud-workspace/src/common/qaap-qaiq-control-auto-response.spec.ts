@@ -43,6 +43,15 @@ describe('qaap-qaiq-control-auto-response', () => {
         })).to.equal('queue');
     });
 
+    it('auto-allows html_render of the task\'s own server, under request-approval too, and never another server\'s', () => {
+        const server = 'qaaq_0123456789abcdef';
+        const request = { requestId: 'req-visual', toolName: `mcp__${server}__html_render`, toolInput: { html: '<p>x</p>' } };
+        expect(resolveQaiqControlRequestAutoAction(approveForMeCommand, false, request, { delegationServer: server })).to.equal('allow');
+        expect(resolveQaiqControlRequestAutoAction(approveForMeCommand, true, { ...request, toolName: `${server}-html_render` }, { delegationServer: server })).to.equal('allow');
+        expect(resolveQaiqControlRequestAutoAction(approveForMeCommand, false, { ...request, toolName: 'mcp__qaaq_fedcba9876543210__html_render' }, { delegationServer: server })).to.equal('queue');
+        expect(resolveQaiqControlRequestAutoAction(approveForMeCommand, false, request)).to.equal('queue');
+    });
+
     it('queues WebSearch under approve-for-me allowed-tools so the user can grant it', () => {
         expect(resolveQaiqControlRequestAutoAction(approveForMeShellCommand, true, {
             requestId: 'req-1',
