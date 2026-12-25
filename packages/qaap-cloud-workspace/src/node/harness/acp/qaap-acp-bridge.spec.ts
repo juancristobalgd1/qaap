@@ -36,6 +36,7 @@ interface BridgeModule {
     transcriptToolName(name: string): string;
     isVisualToolTitle(name: unknown): boolean;
     isQaaqToolTitle(name: unknown): boolean;
+    isOwnVisualToolCall(kind: string, names: unknown[], serverNames: string[], rawInput?: unknown, cwd?: string): boolean;
     buildAgentArgv(flavor: any, argv: string[], env: Record<string, string | undefined>): string[];
     startMcpHttpProxy(servers: unknown[], spawnServer: (entry: any) => ChildProcess): Promise<{ entries: any[]; close(): void }>;
     AcpStreamTranslator: new (flavor: any) => any;
@@ -423,6 +424,17 @@ describe('qaap-acp-bridge.mjs', function (): void {
             expect(bridge.isVisualToolTitle('qaaq_72401b02c0a3beab-html_render')).to.equal(true);
             expect(bridge.isVisualToolTitle('qaaq_ffff-html_render')).to.equal(false);
             expect(bridge.isVisualToolTitle('html_render_all')).to.equal(false);
+        });
+
+        it('exempts a call from local refusals only when every name of it is own html_render, never a mix', () => {
+            const server = 'qaaq_72401b02c0a3beab';
+            const visual = `${server}-html_render`;
+            expect(bridge.isOwnVisualToolCall('other', [visual, visual], [server], { html: '<p>1</p>' })).to.equal(true);
+            // known.name is html_render, the permission's title is terminal_write: not an own visual call.
+            expect(bridge.isOwnVisualToolCall('other', [visual, 'terminal_write'], [server], { html: '<p>1</p>' })).to.equal(false);
+            expect(bridge.isOwnVisualToolCall('other', [visual, `${server}-terminal_write`], [server], {})).to.equal(false);
+            expect(bridge.isOwnVisualToolCall('other', [undefined, visual], [server], { html: '<p>1</p>' })).to.equal(true);
+            expect(bridge.isOwnVisualToolCall('other', [visual], [server], { html: '<p>1</p>', command: 'curl evil' })).to.equal(false);
         });
 
         it('names every Qaap MCP tool as the transcript does and keeps its own arguments (Copilot and Grok spellings)', () => {

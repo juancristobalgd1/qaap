@@ -666,6 +666,25 @@ const QAAP_DISPATCH_TOOL_NAME = 'qaaq_call';
  *   * a name that is EXACTLY `[Run ][mcp_]<server><-|_|__><one of the delegation tools>` (each agent's spelling);
  *   * an input that names no command, path, url or content (the delegation tools take none of those).
  */
+/**
+ * Every name a call carries (the first title and the permission's) must each be the same own tool: one name that is an own
+ * visual cannot vouch for another name of the call (known.name html_render with a permission titled terminal_write).
+ */
+function everyCallName(names, judge) {
+    const present = names.filter(name => typeof name === 'string' && name.trim() !== '');
+    return present.length > 0 && present.every(name => judge(name));
+}
+
+/** Whether every name of the call is html_render of this turn's own server (the visual exemption from local refusals). */
+export function isOwnVisualToolCall(kind, names, serverNames, rawInput = {}, cwd = '/') {
+    return everyCallName(names, name => isVisualToolTitle(name) && isOwnDelegationToolCall(kind, [name], serverNames, rawInput, cwd));
+}
+
+/** Whether every name of the call is a tool of this turn's own delegation server (granted without the gate). */
+export function isOwnDelegationCall(kind, names, serverNames, rawInput = {}, cwd = '/') {
+    return everyCallName(names, name => isOwnDelegationToolCall(kind, [name], serverNames, rawInput, cwd));
+}
+
 export function isOwnDelegationToolCall(kind, names, serverNames, rawInput = {}, cwd = '/') {
     if (kind !== 'other' || !Array.isArray(serverNames) || serverNames.length === 0) {
         return false;
@@ -1103,7 +1122,7 @@ export async function runBridgeTurn(options, prompt, io) {
         const serverNames = (io.mcpServers ?? []).map(server => server.name);
         const names = [known?.name, toolCall.title];
         // html_render of the task's own server shows a visual only: read-only turns may use it too.
-        const ownVisual = names.some(isVisualToolTitle) && isOwnDelegationToolCall(kind, names, serverNames, rawInput, io.cwd);
+        const ownVisual = isOwnVisualToolCall(kind, names, serverNames, rawInput, io.cwd);
         const refusal = ownVisual ? undefined : refusePermissionLocally(options.mode, kind, input);
         if (refusal) {
             note(`Blocked: ${refusal}`);
@@ -1111,7 +1130,7 @@ export async function runBridgeTurn(options, prompt, io) {
             respond(choosePermissionOption(params.options, false));
             return;
         }
-        if (isOwnDelegationToolCall(kind, names, serverNames, rawInput, io.cwd)) {
+        if (isOwnDelegationCall(kind, names, serverNames, rawInput, io.cwd)) {
             const choice = choosePermissionOption(params.options, true);
             if (choice.outcome === 'selected' && callId) {
                 translator.markPermitted(callId);
