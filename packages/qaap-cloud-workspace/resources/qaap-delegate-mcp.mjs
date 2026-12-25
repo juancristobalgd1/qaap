@@ -467,8 +467,8 @@ const VISUAL_TOOL_DEFINITIONS = Object.freeze([
         description: [
             'Show a visual (chart, table, diagram or small interactive widget) inline in the chat, for the user to see.',
             'Pass a self-contained HTML document or fragment in `html` (at most 256 KiB). Scripts load only from',
-            'cdn.jsdelivr.net, cdnjs.cloudflare.com or unpkg.com with pinned versions; the page has no network access and',
-            'cannot reach files or other sites. Adapt to light and dark with prefers-color-scheme. Returns a one-line confirmation.',
+            'cdn.jsdelivr.net, cdnjs.cloudflare.com or unpkg.com with pinned versions. Network requests are blocked; do not navigate',
+            'the frame (no location changes, meta refresh or links to other sites). Adapt to light and dark with prefers-color-scheme. Returns a one-line confirmation.',
         ].join(' '),
         inputSchema: {
             type: 'object',

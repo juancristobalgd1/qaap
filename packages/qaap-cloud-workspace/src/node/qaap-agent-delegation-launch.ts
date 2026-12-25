@@ -170,7 +170,7 @@ export const QAAP_AGENT_OFFICE_GUIDANCE = [
 export const QAAP_AGENT_VISUAL_GUIDANCE = [
     'Visuals: when the answer is data with a trend or a comparison, or the user asks to see something visual, call html_render with a self-contained',
     'HTML document (`html`, optional `title` and `height` 120-1200): it appears inline in the chat. Scripts only from cdn.jsdelivr.net, cdnjs.cloudflare.com or unpkg.com,',
-    'with pinned versions; no network calls and no links to other sites needed. Adapt to light and dark with prefers-color-scheme. Keep it small and readable.',
+    'with pinned versions. Network requests are blocked; do not navigate the frame (no location changes, meta refresh or links to other sites). Adapt to light and dark with prefers-color-scheme. Keep it small and readable.',
 ].join(' ');
 
 /**

@@ -11,6 +11,8 @@
  *
  * Security invariants:
  * - The shim has no network and no file access: the tool only carries HTML from the model to the transcript.
+ * - Residual risk: the iframe is sandboxed (scripts only) and its CSP blocks network requests, but a script can still
+ *   navigate the frame. The card stops it on the second `load` (the first is the srcdoc itself) by removing the frame.
  * - Granted only with the `visual` toolset (token scope `visual`) on turns that already get the Qaap MCP shim.
  * - `resources/qaap-delegate-mcp.mjs` duplicates the constants below; a drift guard spec pins them.
  */
