@@ -282,17 +282,21 @@ describe('qaap-acp-bridge.mjs', function (): void {
             expect(fs.readFileSync(profileToken(home), 'utf8')).to.equal('refreshed');
         });
 
-        posixIt('never writes through a symlink at the profile token', () => {
+        posixIt('replaces a symlink at the profile token with a private copy, never writing or reading through it', () => {
             const home = tmpHome();
             const outside = path.join(tmpHome(), 'elsewhere');
             fs.mkdirSync(path.dirname(tokenPath(home)), { recursive: true });
             fs.writeFileSync(tokenPath(home), 'token-1');
             fs.writeFileSync(outside, 'untouched');
+            // Newer than the default token, so a read through the link would hand `untouched` back.
+            fs.utimesSync(outside, new Date(), new Date(Date.now() + 60_000));
             fs.mkdirSync(path.dirname(profileToken(home)), { recursive: true });
             fs.symlinkSync(outside, profileToken(home));
             bridge.buildAgentArgv(bridge.FLAVORS.antigravity, ['agy', 'acp'], { HOME: home });
             expect(fs.readFileSync(outside, 'utf8')).to.equal('untouched');
-            expect(fs.lstatSync(profileToken(home)).isSymbolicLink()).to.equal(true);
+            expect(fs.lstatSync(profileToken(home)).isSymbolicLink()).to.equal(false);
+            expect(fs.readFileSync(profileToken(home), 'utf8')).to.equal('token-1');
+            expect(fs.readFileSync(tokenPath(home), 'utf8')).to.equal('token-1');
         });
 
         posixIt('refuses a default token reached through a parent symlink that points outside HOME', () => {

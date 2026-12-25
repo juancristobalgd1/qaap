@@ -232,7 +232,7 @@ function writeFileAtomically(fsOps, dir, file, data) {
  * default profile's token. If agy refreshed the profile copy (it is newer), that token goes back to the default profile
  * first. No default token (macOS keychain, or not signed in): nothing is written and agy reports the sign-in itself.
  * The link is refused, with one stderr line, when the default token or one of its parent directories is a symlink that
- * resolves outside HOME, or when the profile's token path is a symlink (it is never written through).
+ * resolves outside HOME. A symlink at the profile's token path is removed (never followed) and replaced by a copy.
  */
 export function linkAgyProfileSignIn(home, profile, fsOps = NODE_PROFILE_FS) {
     const sourceDir = `${home}/.gemini/${AGY_APP_DATA_DIR}`;
@@ -254,10 +254,11 @@ export function linkAgyProfileSignIn(home, profile, fsOps = NODE_PROFILE_FS) {
         }
     }
     fsOps.mkdir(targetDir);
-    const targetStat = fsOps.lstat(target);
+    let targetStat = fsOps.lstat(target);
     if (targetStat?.isSymbolicLink()) {
-        fsOps.warn('agy sign-in not shared: the profile token is a symlink; it is never written through.');
-        return;
+        // Left by the earlier link-based design (or planted): drop the link itself, never read or write through it.
+        fsOps.unlink(target);
+        targetStat = undefined;
     }
     const sourceStat = fsOps.lstat(source);
     let handedBack = false;
