@@ -4966,6 +4966,106 @@ details.theia-mobile-turn-result-verdict[open] .theia-mobile-turn-result-verdict
   cursor: pointer;
 }
 
+/* html_render cards (mobile-visual-tool-card.ts): a sandboxed srcdoc iframe that sizes to its content. */
+.theia-mobile-visual-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--theia-panel-border, rgba(128, 128, 128, 0.35)) 80%, transparent);
+  background: color-mix(in srgb, var(--theia-editor-background) 88%, var(--theia-foreground) 4%);
+  font-size: var(--q-text-meta);
+  overflow: hidden;
+}
+
+.theia-mobile-visual-card-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.theia-mobile-visual-card-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 600;
+  color: var(--theia-foreground);
+  overflow-wrap: anywhere;
+}
+
+.theia-mobile-visual-card-open,
+.theia-mobile-visual-card-overlay-close {
+  flex-shrink: 0;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--theia-foreground) 20%, transparent);
+  background: transparent;
+  color: var(--theia-foreground);
+  font-size: var(--q-text-meta);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.theia-mobile-visual-card-open[hidden] {
+  display: none;
+}
+
+.theia-mobile-visual-card-body {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.theia-mobile-visual-card-frame {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+}
+
+.theia-mobile-visual-card-skeleton {
+  height: 120px;
+  width: 100%;
+  border-radius: 6px;
+}
+
+.theia-mobile-visual-card-error {
+  color: var(--theia-editorError-foreground, var(--theia-errorForeground));
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.theia-mobile-visual-card-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  box-sizing: border-box;
+  background: var(--theia-editor-background);
+}
+
+.theia-mobile-visual-card-overlay-frame {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+}
+
+.theia-mobile-visual-card-overlay-close {
+  align-self: flex-end;
+}
+
 .theia-mobile-preview-tool-card-logs-summary {
   cursor: pointer;
   color: var(--theia-descriptionForeground);
