@@ -72,9 +72,103 @@ jobs:
               --notes "Unsigned desktop installers for Qaap ${VERSION}. macOS: right-click the app and choose Open the first time (Gatekeeper). Windows: choose More info and Run anyway in SmartScreen."
           fi
 
+  compile-js:
+    name: Compile JS & fetch plugins once
+    needs: prepare
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Use Node.js 24.x
+        uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
+        with:
+          node-version: '24.x'
+          registry-url: 'https://registry.npmjs.org'
+          cache: npm
+
+      - name: Use Python 3.13
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.13'
+
+      - name: Install native-keymap build deps
+        shell: bash
+        run: bash scripts/qaap-ci-install-native-deps.sh
+
+      - name: Compute plugins cache key
+        id: plugins-key
+        shell: bash
+        run: echo "hash=$(node -e "const c=require('crypto'),p=require('./package.json');console.log(c.createHash('sha256').update(JSON.stringify([p.theiaPluginsDir,p.theiaPlugins,p.theiaPluginsExcludeIds])).digest('hex').slice(0,16))")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Theia plugins
+        id: plugins-cache
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: plugins
+          key: ${{ runner.os }}-theia-plugins-${{ steps.plugins-key.outputs.hash }}
+
+      - name: Install & compile workspace JS once
+        shell: bash
+        env:
+          NODE_OPTIONS: --max_old_space_size=4096
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PUPPETEER_SKIP_DOWNLOAD: 'true'
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: |
+          bash scripts/qaap-npm-ci-retry.sh
+          # Single-process tsc -b compiles every TypeScript workspace package once on fast Linux
+          # instead of repeating 113 tsc processes on each slow macOS/Windows runner.
+          node -e '
+            const fs = require("fs"), path = require("path"), { execFileSync } = require("child_process");
+            const roots = [];
+            for (const d of ["dev-packages", "packages", "examples"]) {
+              for (const n of fs.readdirSync(d)) {
+                const p = path.join(d, n);
+                if (!fs.existsSync(path.join(p, "tsconfig.json")) || !fs.existsSync(path.join(p, "package.json"))) continue;
+                const pkg = JSON.parse(fs.readFileSync(path.join(p, "package.json"), "utf8"));
+                if (pkg.scripts && pkg.scripts.compile) roots.push(p);
+              }
+            }
+            execFileSync(process.execPath, ["node_modules/typescript/bin/tsc", "-b", ...roots], { stdio: "inherit" });
+          '
+          if [[ -f packages/qaap-plugins/scripts/build-office-apps.mjs ]]; then
+            (cd packages/qaap-plugins && node scripts/build-office-apps.mjs)
+          fi
+
+      - name: Download plugins once
+        if: steps.plugins-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: npm run download:plugins -- --rate-limit 3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pack precompiled JS & plugins
+        shell: bash
+        run: |
+          # Pack only compiled JS outputs and plugins (no source maps or spec files needed for desktop).
+          tar -czf qaap-desktop-precompiled.tar.gz \
+            --exclude='*.spec.js' \
+            --exclude='*.espec.js' \
+            --exclude='*.d.ts.map' \
+            --exclude='*.js.map' \
+            dev-packages/*/lib \
+            packages/*/lib \
+            plugins
+          ls -lh qaap-desktop-precompiled.tar.gz
+
+      - name: Upload precompiled JS & plugins
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: qaap-desktop-precompiled
+          path: qaap-desktop-precompiled.tar.gz
+          retention-days: 1
+          compression-level: 0
+
   build:
     name: Build (${{ matrix.label }})
-    needs: prepare
+    needs: [prepare, compile-js]
     strategy:
       fail-fast: false
       matrix:
@@ -103,6 +197,7 @@ jobs:
       expected: ${{ matrix.expected }}
       tag: ${{ needs.prepare.outputs.tag }}
       version: ${{ needs.prepare.outputs.version }}
+      precompiled_artifact: qaap-desktop-precompiled
 
   # GitHub's macOS arm64 runners often cancel jobs for lack of capacity ("not acquired by Runner of type hosted").
   # When the arm64 installer is missing after the first pass, retry once on another arm64 image. It is not built on
@@ -134,7 +229,7 @@ jobs:
 
   build-mac-arm64-retry:
     name: Build (macOS arm64, retry)
-    needs: [prepare, check-mac-arm64]
+    needs: [prepare, compile-js, check-mac-arm64]
     if: ${{ always() && needs.check-mac-arm64.outputs.missing == 'true' }}
     uses: ./.github/workflows/qaap-desktop-build.yml
     with:
@@ -143,6 +238,7 @@ jobs:
       expected: Qaap-mac-arm64.dmg
       tag: ${{ needs.prepare.outputs.tag }}
       version: ${{ needs.prepare.outputs.version }}
+      precompiled_artifact: qaap-desktop-precompiled
 
   publish:
     name: Publish pre-release
