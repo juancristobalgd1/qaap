@@ -112,8 +112,25 @@ jobs:
           # On a PR, HEAD is the merge commit and HEAD^1 the base tip: enough for affected-only lint.
           fetch-depth: 2
 
-      - name: Use Node.js 24.x
+      - name: Classify PR changes
+        id: changes
         if: needs.gate.outputs.redundant != 'true'
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          docs_only=false
+          if [[ "${EVENT_NAME}" == "pull_request" ]] && git rev-parse -q --verify HEAD^1 >/dev/null; then
+            changed="$(git diff --name-only HEAD^1 HEAD)"
+            if [[ -n "${changed}" ]] && ! grep -qvE '^(doc/|docs/|ops/|logo/|\.cursor/|\.claude/|.*\.md$)' <<< "${changed}"; then
+              docs_only=true
+              echo "Docs/ops-only PR: skipping install and workspace lint."
+            fi
+          fi
+          echo "docs_only=${docs_only}" >> "$GITHUB_OUTPUT"
+
+      - name: Use Node.js 24.x
+        if: needs.gate.outputs.redundant != 'true' && steps.changes.outputs.docs_only != 'true'
         uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
         with:
           node-version: 24.x
@@ -121,13 +138,25 @@ jobs:
           cache: npm
 
       - name: Use Python 3.13
-        if: needs.gate.outputs.redundant != 'true'
+        if: needs.gate.outputs.redundant != 'true' && steps.changes.outputs.docs_only != 'true'
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         with:
           python-version: '3.13'
 
+      - name: Cache ESLint caches
+        if: needs.gate.outputs.redundant != 'true' && steps.changes.outputs.docs_only != 'true'
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            dev-packages/*/.eslintcache
+            packages/*/.eslintcache
+            examples/*/.eslintcache
+          key: ${{ runner.os }}-eslintcache-v1-${{ hashFiles('package-lock.json', 'configs/*eslintrc*', '.eslintrc*') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-eslintcache-v1-${{ hashFiles('package-lock.json', 'configs/*eslintrc*', '.eslintrc*') }}-
+
       - name: Install and Build
-        if: needs.gate.outputs.redundant != 'true'
+        if: needs.gate.outputs.redundant != 'true' && steps.changes.outputs.docs_only != 'true'
         shell: bash
         run: |
           # Same fetch-retry flags, plus whole-install retries (scripts/qaap-npm-ci-retry.sh).
@@ -135,7 +164,7 @@ jobs:
           ./scripts/check_git_status.sh
 
       - name: Lint
-        if: needs.gate.outputs.redundant != 'true'
+        if: needs.gate.outputs.redundant != 'true' && steps.changes.outputs.docs_only != 'true'
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -146,17 +175,13 @@ jobs:
           # master pushes and manual runs always run full lint.
           if [[ "${EVENT_NAME}" == "pull_request" ]] && git rev-parse -q --verify HEAD^1 >/dev/null; then
             changed="$(git diff --name-only HEAD^1 HEAD)"
-            if [[ -n "${changed}" ]] && ! grep -qvE '^(doc/|docs/|ops/|logo/|\.cursor/|\.claude/|.*\.md$)' <<< "${changed}"; then
-              echo "Docs/ops-only PR: skipping workspace lint."
-              exit 0
-            fi
             if [[ -n "${changed}" ]] && ! grep -qvE '^((packages|dev-packages|examples|doc|docs|logo)/|.*\.md$)' <<< "${changed}"; then
               echo "Affected-only lint (changed: $(cut -d/ -f1-2 <<< "${changed}" | sort -u | tr '\n' ' '))"
-              NX_DAEMON=false npx lerna run lint --since HEAD^1 --include-dependents --stream --concurrency 2
+              NX_DAEMON=false npx lerna run lint --since HEAD^1 --include-dependents --stream --concurrency 4
               exit 0
             fi
           fi
-          NX_DAEMON=false npx lerna run lint --stream --concurrency 2
+          NX_DAEMON=false npx lerna run lint --stream --concurrency 4
 
   build:
     name: Build and Test (${{ matrix.os }}, node-${{ matrix.node }})
@@ -193,8 +218,25 @@ jobs:
           # On a PR, HEAD is the merge commit and HEAD^1 the base tip: enough for the affected-tests diff.
           fetch-depth: 2
 
-      - name: Use Node.js ${{ matrix.node }}
+      - name: Classify PR changes
+        id: changes
         if: needs.gate.outputs.redundant != 'true'
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          docs_only=false
+          if [[ "${EVENT_NAME}" == "pull_request" ]] && git rev-parse -q --verify HEAD^1 >/dev/null; then
+            changed="$(git diff --name-only HEAD^1 HEAD)"
+            if [[ -n "${changed}" ]] && ! grep -qvE '^(doc/|docs/|ops/|logo/|\.cursor/|\.claude/|.*\.md$)' <<< "${changed}"; then
+              docs_only=true
+              echo "Docs/ops-only PR: skipping build and tests (reporting SUCCESS for required checks)."
+            fi
+          fi
+          echo "docs_only=${docs_only}" >> "$GITHUB_OUTPUT"
+
+      - name: Use Node.js ${{ matrix.node }}
+        if: needs.gate.outputs.redundant != 'true' && steps.changes.outputs.docs_only != 'true'
         uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
         with:
           node-version: ${{ matrix.node }}
@@ -202,13 +244,27 @@ jobs:
           cache: npm
 
       - name: Use Python 3.13
-        if: needs.gate.outputs.redundant != 'true'
+        if: needs.gate.outputs.redundant != 'true' && steps.changes.outputs.docs_only != 'true'
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         with:
           python-version: '3.13'
+
+      - name: Cache TypeScript incremental build
+        if: needs.gate.outputs.redundant != 'true' && steps.changes.outputs.docs_only != 'true'
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            dev-packages/*/lib
+            dev-packages/*/tsconfig.tsbuildinfo
+            packages/*/lib
+            packages/*/tsconfig.tsbuildinfo
+            node_modules/.cache/qaap-ts-build-cache-manifest.json
+          key: ${{ runner.os }}-node-${{ matrix.node }}-tsbuild-v1-${{ hashFiles('package-lock.json', 'configs/*tsconfig*') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-node-${{ matrix.node }}-tsbuild-v1-${{ hashFiles('package-lock.json', 'configs/*tsconfig*') }}-
       
       - name: Cache Puppeteer browser
-        if: needs.gate.outputs.redundant != 'true'
+        if: needs.gate.outputs.redundant != 'true' && steps.changes.outputs.docs_only != 'true'
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ~/.cache/puppeteer
@@ -217,7 +273,7 @@ jobs:
             ${{ runner.os }}-puppeteer-
 
       - name: Cache Electron binary
-        if: needs.gate.outputs.redundant != 'true'
+        if: needs.gate.outputs.redundant != 'true' && steps.changes.outputs.docs_only != 'true'
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: |
@@ -229,7 +285,7 @@ jobs:
             ${{ runner.os }}-electron-
 
       - name: Build
-        if: needs.gate.outputs.redundant != 'true'
+        if: needs.gate.outputs.redundant != 'true' && steps.changes.outputs.docs_only != 'true'
         shell: bash
         env:
           NODE_OPTIONS: --max_old_space_size=4096
@@ -237,8 +293,19 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           IS_CI_FULL: ${{ contains(github.event.pull_request.labels.*.name, 'ci:full') }}
         run: |
+          # Preserve any restored TypeScript cache manifest across `npm ci` (which recreates node_modules).
+          TS_CACHE_TMP=""
+          if [[ -f node_modules/.cache/qaap-ts-build-cache-manifest.json ]]; then
+            TS_CACHE_TMP="$(mktemp)"
+            cp node_modules/.cache/qaap-ts-build-cache-manifest.json "${TS_CACHE_TMP}"
+          fi
           # Same fetch-retry flags, plus whole-install retries (scripts/qaap-npm-ci-retry.sh).
           bash scripts/qaap-npm-ci-retry.sh
+          if [[ -n "${TS_CACHE_TMP}" ]]; then
+            mkdir -p node_modules/.cache
+            mv "${TS_CACHE_TMP}" node_modules/.cache/qaap-ts-build-cache-manifest.json
+            node scripts/qaap-ts-cache-sync.mjs restore
+          fi
           if [[ "${RUNNER_OS}" == "Windows" && ! -f node_modules/@vscode/windows-ca-certs/build/Release/crypt32.node ]]; then
             fallback_dir="$(mktemp -d)"
             ca_tarball="${fallback_dir}/windows-ca-certs.tgz"
@@ -271,24 +338,28 @@ jobs:
             popd
           fi
           node node_modules/electron/install.js
+          # Single-process incremental `tsc -b` compiles all 113 workspace packages while skipping
+          # packages proven unchanged by qaap-ts-cache-sync.mjs.
+          node scripts/qaap-ts-cache-sync.mjs compile
+          node scripts/qaap-ts-cache-sync.mjs save
           # On standard PRs skip examples/browser-only (not tested by ci-cd.yml); master, manual runs
-          # and ci:full PRs still build all three applications via `npm run build`.
+          # and ci:full PRs still build all three applications.
           if [[ "${EVENT_NAME}" == "pull_request" && "${IS_CI_FULL}" != "true" ]]; then
-            npm run compile && npm run build:browser && npm run build:electron
+            npm run build:browser && npm run build:electron
           else
-            npm run build
+            npm run build:applications
           fi
           git status
           ./scripts/check_git_status.sh
 
       - name: Compute plugins cache key
-        if: needs.gate.outputs.redundant != 'true'
+        if: needs.gate.outputs.redundant != 'true' && steps.changes.outputs.docs_only != 'true'
         id: plugins-key
         shell: bash
         run: echo "hash=$(node -e "const c=require('crypto'),p=require('./package.json');console.log(c.createHash('sha256').update(JSON.stringify([p.theiaPluginsDir,p.theiaPlugins,p.theiaPluginsExcludeIds])).digest('hex').slice(0,16))")" >> "$GITHUB_OUTPUT"
 
       - name: Cache Theia plugins
-        if: needs.gate.outputs.redundant != 'true'
+        if: needs.gate.outputs.redundant != 'true' && steps.changes.outputs.docs_only != 'true'
         id: plugins-cache
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -296,7 +367,7 @@ jobs:
           key: ${{ runner.os }}-theia-plugins-${{ steps.plugins-key.outputs.hash }}
 
       - name: Download Plugins
-        if: needs.gate.outputs.redundant != 'true' && steps.plugins-cache.outputs.cache-hit != 'true'
+        if: needs.gate.outputs.redundant != 'true' && steps.changes.outputs.docs_only != 'true' && steps.plugins-cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
           npm run download:plugins -- --rate-limit 3
@@ -306,23 +377,41 @@ jobs:
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
+          DOCS_ONLY: ${{ steps.changes.outputs.docs_only }}
           QAAP_RUN_QUARANTINED: ${{ (github.event_name == 'schedule' && '1') || vars.QAAP_RUN_QUARANTINED || '' }}
         run: |
+          if [[ "${DOCS_ONLY}" == "true" ]]; then
+            echo "Docs/ops-only PR: skipping headless package tests."
+            exit 0
+          fi
           npm run rebuild:browser
-          # Runs the `test` script of the packages selected by the lerna flags given. One package (qaap-cloud-workspace) is
-          # half of the suite, so on Linux (4 cores) it runs next to all the others, from the start: lerna would only reach
-          # it at the end, and it would run alone. Windows and macOS keep one package at a time: they are slower and their
-          # timing-bound specs fail under load.
+          # Runs the `test` script of the packages selected by the lerna flags given.
+          # `@theia/qaap-cloud-workspace` (550+ spec files, ~7,350 tests) dominates test time, so on
+          # Linux (4 cores) and Windows (4 cores) we run it through qaap-parallel-mocha.mjs (dynamic
+          # LPT work queue with isolated TMPDIR per worker) alongside the remaining packages.
+          # macOS keeps one package at a time to avoid timing-bound flake on shared macOS runners.
           run_package_tests() {
             local slowest='@theia/qaap-cloud-workspace'
             local selected
             selected="$(npx lerna ls --all --loglevel silent "$@" | cut -d' ' -f1)"
-            if [[ "${RUNNER_OS}" != "Linux" || "${selected}" == "${slowest}" ]] || ! grep -qxF "${slowest}" <<< "${selected}"; then
+            if [[ "${RUNNER_OS}" == "macOS" ]] || ! grep -qxF "${slowest}" <<< "${selected}"; then
               npx lerna run test --stream --concurrency=1 --no-bail "$@"
               return
             fi
+            if [[ "${selected}" == "${slowest}" ]]; then
+              local solo_workers=4
+              if [[ "${RUNNER_OS}" == "Windows" ]]; then
+                solo_workers=2
+              fi
+              node scripts/qaap-parallel-mocha.mjs --pkg packages/qaap-cloud-workspace --workers "${solo_workers}"
+              return
+            fi
+            local slowest_workers=3
+            if [[ "${RUNNER_OS}" == "Windows" ]]; then
+              slowest_workers=2
+            fi
             local slowest_pid others=0 slowest_result=0
-            npx lerna run test --stream --concurrency=1 --no-bail --scope="${slowest}" &
+            node scripts/qaap-parallel-mocha.mjs --pkg packages/qaap-cloud-workspace --workers "${slowest_workers}" &
             slowest_pid=$!
             npx lerna run test --stream --concurrency=1 --no-bail "$@" --ignore="${slowest}" || others=$?
             wait "${slowest_pid}" || slowest_result=$?
@@ -333,10 +422,6 @@ jobs:
           # master pushes and manual runs always run the whole suite, so nothing escapes past the merge.
           if [[ "${EVENT_NAME}" == "pull_request" ]] && git rev-parse -q --verify HEAD^1 >/dev/null; then
             changed="$(git diff --name-only HEAD^1 HEAD)"
-            if [[ -n "${changed}" ]] && ! grep -qvE '^(doc/|docs/|ops/|logo/|\.cursor/|\.claude/|.*\.md$)' <<< "${changed}"; then
-              echo "Docs/ops-only PR: skipping headless package tests."
-              exit 0
-            fi
             if [[ -n "${changed}" ]] && ! grep -qvE '^(packages/|doc/|docs/|logo/|.*\.md$)' <<< "${changed}"; then
               echo "Affected-only tests (changed: $(cut -d/ -f2 <<< "${changed}" | sort -u | tr '\n' ' '))"
               # Package list computed apart: lerna's --include-dependents ignores --scope and would add
@@ -357,7 +442,7 @@ jobs:
           run_package_tests --scope='@theia/!(example-)*'
 
       - name: Test (browser)
-        if: needs.gate.outputs.redundant != 'true'
+        if: needs.gate.outputs.redundant != 'true' && steps.changes.outputs.docs_only != 'true'
         env:
           QAAP_SKIP_AUTH: 'true'
         run: |
@@ -367,7 +452,7 @@ jobs:
         # Quarantined (ops/flaky.md): Electron 'after all' hook timeout is runner noise; it still runs and logs,
         # but only blocks when QAAP_RUN_QUARANTINED=1.
         continue-on-error: ${{ vars.QAAP_RUN_QUARANTINED != '1' }}
-        if: needs.gate.outputs.redundant != 'true' && runner.os == 'Linux'
+        if: needs.gate.outputs.redundant != 'true' && steps.changes.outputs.docs_only != 'true' && runner.os == 'Linux'
         env:
           QAAP_SKIP_AUTH: 'true'
         run: |
