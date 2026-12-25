@@ -6,6 +6,7 @@
 import { expect } from 'chai';
 import {
     compareSemver,
+    isAgentCliUpdateFirstLaunch,
     isAgentCliUpdateInDailyCooldown,
     isAgentCliUpdateSnoozed,
     isVersionOutdated,
@@ -16,6 +17,7 @@ import {
     QAAP_AGENT_CLI_UPDATE_SNOOZE_MS,
     readAgentCliUpdateDismissMap,
     readAgentCliUpdateState,
+    rememberAgentCliUpdateBaseline,
     rememberAgentCliUpdateDismiss,
     rememberAgentCliUpdateShown,
     requestAgentCliUpdate,
@@ -243,6 +245,43 @@ describe('qaap-agent-cli-update', () => {
                 id: 'codex',
                 message: 'EACCES: permission denied',
             });
+        });
+    });
+
+    describe('first launch baseline', () => {
+        function memoryStorage(initial?: string): Pick<Storage, 'getItem' | 'setItem'> {
+            const values = new Map<string, string>();
+            if (initial !== undefined) {
+                values.set(QAAP_AGENT_CLI_UPDATE_DISMISS_KEY, initial);
+            }
+            return {
+                getItem: (key: string): string | null => values.get(key) ?? null,
+                setItem: (key: string, value: string): void => { values.set(key, value); },
+            };
+        }
+
+        it('is a first launch only while no update state has ever been stored', () => {
+            const storage = memoryStorage();
+            expect(isAgentCliUpdateFirstLaunch(storage)).to.equal(true);
+            rememberAgentCliUpdateBaseline(storage);
+            expect(isAgentCliUpdateFirstLaunch(storage)).to.equal(false);
+        });
+
+        it('the baseline does not start the 24-hour cooldown, so the next launch can show the notice', () => {
+            const storage = memoryStorage();
+            rememberAgentCliUpdateBaseline(storage);
+            expect(isAgentCliUpdateInDailyCooldown(Date.now(), storage)).to.equal(false);
+        });
+
+        it('keeps an existing dismissal and snooze when the baseline is written', () => {
+            const storage = memoryStorage(JSON.stringify({ dismissed: { codex: '1.0.0' }, snoozedUntil: 42 }));
+            rememberAgentCliUpdateBaseline(storage);
+            expect(readAgentCliUpdateState(storage)).to.deep.equal({ dismissed: { codex: '1.0.0' }, snoozedUntil: 42 });
+        });
+
+        it('reports a first launch as false when storage throws, so a broken profile never blocks the notice', () => {
+            const throwing = { getItem: (): string | null => { throw new Error('denied'); } };
+            expect(isAgentCliUpdateFirstLaunch(throwing)).to.equal(false);
         });
     });
 });

@@ -164,8 +164,10 @@ function cleanPromptText(input: string): string {
     text = text.replace(/^\s{0,3}>\s?/gm, '');
     text = text.replace(/^\s*[-*+]\s+/gm, '');
     text = text.replace(/^\s*\d+[.)]\s+/gm, '');
-    // Emphasis / strikethrough markers.
-    text = text.replace(/(\*\*|__|~~|\*|_)/g, '');
+    // Emphasis / strikethrough markers. An underscore inside a word is part of it (html_render, snake_case names).
+    text = text.replace(/\*\*|~~|\*/g, '');
+    text = text.replace(/(^|[^A-Za-z0-9])_{1,2}(?=[A-Za-z0-9])/g, '$1');
+    text = text.replace(/(?<=[A-Za-z0-9])_{1,2}(?![A-Za-z0-9])/g, '');
     // Collapse all whitespace.
     return text.replace(/\s+/g, ' ').trim();
 }

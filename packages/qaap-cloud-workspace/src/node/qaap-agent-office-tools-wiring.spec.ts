@@ -22,7 +22,7 @@ import { QaapToolGateTokenService } from './qaap-tool-gate-token-service';
 
 const SERVER = 'qaaq_0123456789abcdef';
 const MCP = { nodeBin: '/usr/bin/node', shimPath: '/opt/q/qaap-delegate-mcp.mjs', electronRunAsNode: false };
-const FLAGS = ['QAAP_PLUGINS', 'QAAP_AGENT_OFFICE_TOOLS', 'QAAP_AGENT_PREVIEW_TOOLS', 'QAAP_AGENT_DELEGATION'] as const;
+const FLAGS = ['QAAP_PLUGINS', 'QAAP_AGENT_OFFICE_TOOLS', 'QAAP_AGENT_PREVIEW_TOOLS', 'QAAP_AGENT_DELEGATION', 'QAAP_AGENT_VISUAL_TOOLS'] as const;
 
 describe('agent office tools wiring', () => {
     const saved: Record<string, string | undefined> = {};
@@ -31,6 +31,8 @@ describe('agent office tools wiring', () => {
             saved[flag] = process.env[flag];
             delete process.env[flag];
         }
+        // html_render (toolset `visual`) is on by default and would join these exact toolset lists; it has its own spec.
+        process.env.QAAP_AGENT_VISUAL_TOOLS = '0';
     });
     afterEach(() => {
         for (const flag of FLAGS) {

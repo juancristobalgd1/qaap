@@ -13,6 +13,7 @@ import { expect } from 'chai';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { pinQaapAcpFlavorsNative } from './test/qaap-acp-native-test-env';
 import { pathToFileURL } from 'url';
 import {
     hasCustomAnthropicBaseUrl,
@@ -49,6 +50,9 @@ import { resolveQaapAcpBridgePath } from './harness/acp/qaap-acp-bridge-launch';
 const SERVER = 'qaaq_0123456789abcdef';
 
 describe('on-demand agent tools', () => {
+    // html_render (toolset `visual`) is on by default and would join these exact toolset lists; it has its own spec.
+    before(() => { process.env.QAAP_AGENT_VISUAL_TOOLS = '0'; });
+    after(() => { delete process.env.QAAP_AGENT_VISUAL_TOOLS; });
 
     describe('flags', () => {
         it('is off unless QAAP_AGENT_TOOLS_ON_DEMAND is 1 or true', () => {
@@ -324,6 +328,10 @@ describe('on-demand agent tools', () => {
         });
     });
     describe('runner wiring', () => {
+        // The native MCP contract (agy's shared config file): ACP is on by default, so its kill switches are off here.
+        let restoreAcpEnv: () => void = () => undefined;
+        beforeEach(() => { restoreAcpEnv = pinQaapAcpFlavorsNative(['copilot', 'grok', 'antigravity']); });
+        afterEach(() => restoreAcpEnv());
         const FLAGS = ['QAAP_PLUGINS', 'QAAP_AGENT_PREVIEW_TOOLS', 'QAAP_AGENT_DELEGATION', 'QAAP_AGENT_TOOLS_ON_DEMAND',
             'QAAP_CLAUDE_TOOL_SEARCH', 'QAAP_MCP_SERVER_NAME_PER_CONVERSATION'] as const;
         const saved: Record<string, string | undefined> = {};

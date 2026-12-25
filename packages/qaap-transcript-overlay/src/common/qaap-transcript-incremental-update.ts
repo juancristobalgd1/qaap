@@ -344,12 +344,11 @@ export function resolveStreamingTranscriptPatchDecision(
         if (!priorMessagesMatch(prevMessages, nextMessages, nextMessages.length - 1)) {
             return NONE('prior-diverged');
         }
-        if (structured) {
-            if (!hasRenderableSegments(nextLast)) {
-                return NONE('tail-empty');
-            }
-            const prevLast = prevMessages[prevMessages.length - 1];
-            if (structuredAgentMessageChanged(prevLast, nextLast)) {
+        // A structured agent's tail with no segments yet is its plain text (Copilot or Grok run natively): it takes the
+        // plain-text rule below, a row patch, not a rebuild of the whole list.
+        if (structured && hasRenderableSegments(nextLast)) {
+            const prevStructuredTail = prevMessages[prevMessages.length - 1];
+            if (structuredAgentMessageChanged(prevStructuredTail, nextLast)) {
                 return { kind: 'last-agent' };
             }
             return fingerprintPendingQueue(prev) !== fingerprintPendingQueue(next)

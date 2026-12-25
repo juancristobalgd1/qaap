@@ -156,11 +156,11 @@ describe('QaapHarnessAdapterRegistry', () => {
     });
 
     describe('stream hooks', () => {
-        it('selects a parser for the structured harnesses and none for the plain-text ones', () => {
-            for (const id of ['claude', 'codex', 'opencode', 'pi', 'antigravity', 'openclaude', 'qaiq']) {
+        it('selects a parser for the structured harnesses and for Copilot and Grok (ACP stream or plain text), none for the rest', () => {
+            for (const id of ['claude', 'codex', 'opencode', 'pi', 'antigravity', 'openclaude', 'qaiq', 'copilot', 'grok']) {
                 expect(QAAP_HARNESS_ADAPTER_REGISTRY.get(id).createStreamAccumulator(id), id).to.not.equal(undefined);
             }
-            for (const id of ['cursor', 'copilot', 'grok', 'shell']) {
+            for (const id of ['cursor', 'shell']) {
                 expect(QAAP_HARNESS_ADAPTER_REGISTRY.get(id).createStreamAccumulator(id), id).to.equal(undefined);
                 expect(QAAP_HARNESS_ADAPTER_REGISTRY.get(id).createAgUiEmitter(id), id).to.equal(undefined);
             }

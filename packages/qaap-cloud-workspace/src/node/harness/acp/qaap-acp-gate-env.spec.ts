@@ -42,9 +42,9 @@ describe('ACP flavors in the gate wiring', () => {
         }
     });
 
-    it('turns Copilot from runs-unchecked into a gate that can ask, only with its flag', () => {
-        expect(data(resolveQaapRuntimeHarnessCapabilities('copilot', {}))).to.deep.equal(data(resolveQaapHarnessCapabilities('copilot')));
-        const acp = resolveQaapRuntimeHarnessCapabilities('copilot', { QAAP_HARNESS_ACP_COPILOT: '1' });
+    it('turns Copilot from runs-unchecked into a gate that can ask by default, back with its kill switch 0', () => {
+        expect(data(resolveQaapRuntimeHarnessCapabilities('copilot', { QAAP_HARNESS_ACP_COPILOT: '0' }))).to.deep.equal(data(resolveQaapHarnessCapabilities('copilot')));
+        const acp = resolveQaapRuntimeHarnessCapabilities('copilot', {});
         expect(acp).to.deep.include({
             transport: 'acp', gate: 'acp', canAsk: true, askTtlSec: QAAP_ACP_ASK_TTL_SEC, whenAskUnsupported: 'refuses', enforcement: 'client-boundary',
         });
@@ -53,14 +53,15 @@ describe('ACP flavors in the gate wiring', () => {
         expect(acp.mapToolKind('Edit', {})).to.equal('edit');
     });
 
-    it('gives Grok and Copilot the bridge gate plus delegation over ACP', () => {
-        const grok = resolveQaapRuntimeHarnessCapabilities('grok', { QAAP_HARNESS_ACP_GROK: '1' });
+    it('gives Grok, Copilot and Antigravity the bridge gate plus delegation over ACP by default', () => {
+        const grok = resolveQaapRuntimeHarnessCapabilities('grok', {});
         expect(grok).to.deep.include({ transport: 'acp', gate: 'acp', canAsk: true, enforcement: 'client-boundary', delegateMcp: 'acp-stdio' });
-        expect(resolveQaapRuntimeHarnessCapabilities('copilot', { QAAP_HARNESS_ACP_COPILOT: '1' }).delegateMcp).to.equal('acp-stdio');
+        expect(resolveQaapRuntimeHarnessCapabilities('copilot', {}).delegateMcp).to.equal('acp-stdio');
         expect(resolveQaapHarnessCapabilities('copilot').delegateMcp ?? 'none').to.equal('none');
-        expect(resolveQaapRuntimeHarnessCapabilities('antigravity', { QAAP_HARNESS_ACP_ANTIGRAVITY: '1' }))
+        expect(resolveQaapRuntimeHarnessCapabilities('antigravity', {}))
             .to.deep.include({ transport: 'acp', gate: 'acp', canAsk: true, delegateMcp: 'acp-stdio' });
-        expect(data(resolveQaapRuntimeHarnessCapabilities('grok', {}))).to.deep.equal(data(resolveQaapHarnessCapabilities('grok')));
+        expect(data(resolveQaapRuntimeHarnessCapabilities('grok', { QAAP_HARNESS_ACP_GROK: '0' }))).to.deep.equal(data(resolveQaapHarnessCapabilities('grok')));
+        expect(data(resolveQaapRuntimeHarnessCapabilities('antigravity', { QAAP_HARNESS_ACP_ANTIGRAVITY: '0' }))).to.deep.equal(data(resolveQaapHarnessCapabilities('antigravity')));
     });
 
     it('leaves OpenCode and every other harness unchanged (OpenCode keeps its pre-execution plugin)', () => {
@@ -68,9 +69,11 @@ describe('ACP flavors in the gate wiring', () => {
         for (const id of ['opencode', 'claude', 'codex', 'pi', 'cursor', undefined]) {
             expect(data(resolveQaapRuntimeHarnessCapabilities(id, env)), String(id)).to.deep.equal(data(resolveQaapHarnessCapabilities(id)));
         }
+        // OpenCode stays native without its flag too.
+        expect(data(resolveQaapRuntimeHarnessCapabilities('opencode', {}))).to.deep.equal(data(resolveQaapHarnessCapabilities('opencode')));
     });
 
-    it('issues the gate token and the ask TTL only to a Copilot turn that runs through the bridge with its flag on', () => {
+    it('issues the gate token and the ask TTL only to a Copilot turn that runs through the bridge', () => {
         const off: NodeJS.ProcessEnv = {};
         QaapAgentTaskRunner.prototype.applyToolGateEnv.call(fakeRunner(), off, task('copilot'));
         expect(off.QAAP_GATE_TOKEN).to.equal(undefined);
@@ -93,10 +96,12 @@ describe('ACP flavors in the gate wiring', () => {
         expect(on.OPENCODE_CONFIG_CONTENT).to.equal(undefined);
     });
 
-    it('sends an Antigravity prompt on stdin only in ACP mode (natively agy takes it in argv)', () => {
+    it('sends an Antigravity prompt on stdin in ACP mode (the default); its kill switch 0 restores argv (natively agy takes it in argv)', () => {
         const saved = process.env.QAAP_HARNESS_ACP_ANTIGRAVITY;
         try {
             delete process.env.QAAP_HARNESS_ACP_ANTIGRAVITY;
+            expect(QAAP_HARNESS_ADAPTER_REGISTRY.resolvePromptTransport('antigravity', { bin: 'agy' })).to.deep.equal({ kind: 'plain-stdin', placeholder: 'omit' });
+            process.env.QAAP_HARNESS_ACP_ANTIGRAVITY = '0';
             expect(QAAP_HARNESS_ADAPTER_REGISTRY.resolvePromptTransport('antigravity', { bin: 'agy' })).to.deep.equal({ kind: 'argv-prompt' });
             process.env.QAAP_HARNESS_ACP_ANTIGRAVITY = '1';
             expect(QAAP_HARNESS_ADAPTER_REGISTRY.resolvePromptTransport('antigravity', { bin: 'agy' })).to.deep.equal({ kind: 'plain-stdin', placeholder: 'omit' });
@@ -109,11 +114,11 @@ describe('ACP flavors in the gate wiring', () => {
         }
     });
 
-    it('reads a result line only from the flavors that print stream-json', () => {
+    it('reads a result line from every ACP flavor, since the bridge prints stream-json for all of them', () => {
         expect(qaapAcpFlavorPrintsStreamJson('opencode')).to.equal(true);
-        expect(qaapAcpFlavorPrintsStreamJson('copilot')).to.equal(false);
+        expect(qaapAcpFlavorPrintsStreamJson('copilot')).to.equal(true);
         expect(qaapAcpFlavorPrintsStreamJson('antigravity')).to.equal(true);
-        expect(qaapAcpFlavorPrintsStreamJson('grok')).to.equal(false);
+        expect(qaapAcpFlavorPrintsStreamJson('grok')).to.equal(true);
         expect(qaapAcpFlavorPrintsStreamJson(undefined)).to.equal(false);
     });
 });

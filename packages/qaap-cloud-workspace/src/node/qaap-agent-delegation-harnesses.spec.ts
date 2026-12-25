@@ -29,6 +29,9 @@ const SERVER = 'qaaq_0123456789abcdef';
 const MCP = { nodeBin: '/usr/bin/node', shimPath: '/opt/q/qaap-delegate-mcp.mjs', electronRunAsNode: false };
 
 describe('agent delegation on Codex and OpenCode', () => {
+    // html_render (toolset `visual`) is on by default and would join these exact toolset lists; it has its own spec.
+    before(() => { process.env.QAAP_AGENT_VISUAL_TOOLS = '0'; });
+    after(() => { delete process.env.QAAP_AGENT_VISUAL_TOOLS; });
 
     describe('Codex overlay config', () => {
         const render = (sourceConfig: string | undefined, delegation = true): string => QaapCodexGateOverlayBuilder.renderConfigToml({

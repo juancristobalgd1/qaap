@@ -18,24 +18,18 @@ import type { AgentPromptOwner } from '../../qaap-agent-task-runner-utils';
 import { resolveQaapCloudWorkspaceResource } from '../../qaap-cloud-workspace-resource';
 import type { QaapTaskSandbox } from '../../qaap-task-sandbox';
 import { QAAP_TOOL_GATE_PI_EXTENSION_FILE } from '../../qaap-tool-gate-pi-adapter';
+import { isQaapAcpFlavorEnabled, type QaapAcpFlavorId } from './qaap-acp-flavor-flags';
+
+export type { QaapAcpFlavorId } from './qaap-acp-flavor-flags';
 
 /**
  * Launch side of the ACP bridge (`resources/qaap-acp-bridge.mjs`, design "Desviación F1: puente"): which harnesses
  * run through it, and the argv that starts it. The runner still starts one process per turn; the bridge speaks ACP
- * to the agent next to it and prints Claude stream-json.
+ * to the agent next to it and prints Claude stream-json. Which flavors are on, and their kill switches, live in
+ * `qaap-acp-flavor-flags.ts`.
  */
 
 export const QAAP_ACP_BRIDGE_FILE = 'qaap-acp-bridge.mjs';
-
-/** ACP flavors the bridge knows (`FLAVORS` in the bridge), each behind its own flag until its E2E passes. */
-export type QaapAcpFlavorId = 'opencode' | 'copilot' | 'grok' | 'antigravity';
-
-const FLAVOR_FLAGS: Readonly<Record<QaapAcpFlavorId, string>> = {
-    opencode: 'QAAP_HARNESS_ACP_OPENCODE',
-    copilot: 'QAAP_HARNESS_ACP_COPILOT',
-    grok: 'QAAP_HARNESS_ACP_GROK',
-    antigravity: 'QAAP_HARNESS_ACP_ANTIGRAVITY',
-};
 
 /** The agent command each flavor starts in ACP mode. */
 const FLAVOR_AGENT_ARGV: Readonly<Record<QaapAcpFlavorId, readonly string[]>> = {
@@ -57,7 +51,7 @@ export function resolveQaapAcpGateClientPath(): string {
     return resolveQaapCloudWorkspaceResource(QAAP_TOOL_GATE_PI_EXTENSION_FILE);
 }
 
-/** The ACP flavor of a harness id, when its flag is on (`1`); undefined keeps the native one-shot CLI. */
+/** The ACP flavor of a harness id, when its flavor is enabled (see `isQaapAcpFlavorEnabled`); undefined keeps the native one-shot CLI. */
 export function resolveQaapAcpFlavor(agentId: string | undefined, env: NodeJS.ProcessEnv = process.env): QaapAcpFlavorId | undefined {
     const raw = agentId?.trim().toLowerCase();
     // `gemini` is an alias of Antigravity (isAntigravityAgent).
@@ -65,7 +59,7 @@ export function resolveQaapAcpFlavor(agentId: string | undefined, env: NodeJS.Pr
     if (id !== 'opencode' && id !== 'copilot' && id !== 'grok' && id !== 'antigravity') {
         return undefined;
     }
-    return env[FLAVOR_FLAGS[id]]?.trim() === '1' ? id : undefined;
+    return isQaapAcpFlavorEnabled(id, env) ? id : undefined;
 }
 
 export interface QaapAcpBridgeLaunch {
@@ -139,6 +133,11 @@ export interface QaapAcpSpawnRequest {
     readonly command: string;
     readonly autoApprove?: boolean;
     readonly readOnlyWorkspace?: boolean;
+    /**
+     * A person is attending the turn (started by a person, or a helper of an attended parent). Only an attended turn
+     * with `autoApprove: false` asks; an unattended one never waits for an approval nobody will give.
+     */
+    readonly attended?: boolean;
     /** The task sandbox the agent runs in, if any. */
     readonly sandbox?: Pick<QaapTaskSandbox, 'name' | 'sharedRoot'>;
     readonly owner?: AgentPromptOwner;
@@ -154,7 +153,13 @@ export interface QaapAcpSpawnRequest {
 
 /** The turn's command line in ACP mode. In a task sandbox the bridge and its gate client are copied fresh for the turn. */
 export function resolveQaapAcpSpawnCommand(request: QaapAcpSpawnRequest): string {
-    const mode = request.readOnlyWorkspace ? 'readonly' : request.autoApprove === false ? 'ask' : 'auto';
+    // Unattended turns never ask (nobody would answer; the ask would hold the turn for QAAP_ACP_ASK_TTL_SEC). Native
+    // unattended turns run without prompts (`autoApprove` on injects the CLI's always-approve flag), so they map to
+    // `auto`, where the Tool Gate's automatic policy still applies. An unattended turn that the user set to ask
+    // (`autoApprove: false`) gets `readonly`: it can read and report, and performs no write it was told to hold for approval.
+    const mode = request.readOnlyWorkspace ? 'readonly'
+        : request.autoApprove === false ? (request.attended ? 'ask' : 'readonly')
+        : 'auto';
     let nodeBin = process.execPath;
     let bridgePath = resolveQaapAcpBridgePath();
     let gateClientPath = resolveQaapAcpGateClientPath();
@@ -218,9 +223,12 @@ export function resolveQaapRuntimeHarnessCapabilities(agentId: string | undefine
     };
 }
 
-/** Whether the bridge prints Claude stream-json (ending in a `result` line) for this flavor, rather than plain text. */
+/**
+ * Whether the bridge prints Claude stream-json (ending in a `result` line) for this flavor. Every ACP flavor does now:
+ * Copilot and Grok were plain text until the bridge streamed them as tool_use rows (1ecdf14b7c).
+ */
 export function qaapAcpFlavorPrintsStreamJson(flavor: QaapAcpFlavorId | undefined): boolean {
-    return flavor === 'opencode' || flavor === 'antigravity';
+    return flavor === 'opencode' || flavor === 'copilot' || flavor === 'grok' || flavor === 'antigravity';
 }
 
 /**

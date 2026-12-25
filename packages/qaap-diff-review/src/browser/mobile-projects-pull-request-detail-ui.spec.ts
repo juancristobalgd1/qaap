@@ -5,7 +5,12 @@
 
 import { expect } from 'chai';
 import { JSDOM } from 'jsdom';
-import type { QaapGithubPullRequestSummary, QaapGithubPullRequestWriteRequest } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
+import type {
+    QaapGithubPullRequestCheck,
+    QaapGithubPullRequestSummary,
+    QaapGithubPullRequestWriteRequest,
+    QaapGithubRerunFailedJobsRequest,
+} from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import {
     MobileProjectsPullRequestDetailUi,
     type MobileProjectsPullRequestDetailHost,
@@ -316,6 +321,79 @@ describe('MobileProjectsPullRequestDetailUi floating comment and review popover'
             expect(scroll.querySelector('.theia-mobile-work-hub-pull-request-description')?.textContent).to.equal('No description.');
             editButton().click();
             expect(scroll.querySelector<HTMLTextAreaElement>('.theia-mobile-work-hub-pull-request-description-editor')?.value).to.equal('');
+        });
+    });
+
+    describe('failed Actions jobs: log and re-run', () => {
+        const failedJob = (): QaapGithubPullRequestCheck => ({
+            name: 'unit', status: 'completed', conclusion: 'failure',
+            url: 'https://github.com/juancristobalgd1/qaap/actions/runs/5/job/77', workflowRunId: 5, jobId: 77,
+        });
+
+        it('offers the log of a failed Actions job, not a link, and shows the last lines once opened', async () => {
+            const requested: number[] = [];
+            host.readJobLog = async (_owner, _repo, jobId) => {
+                requested.push(jobId);
+                return { jobId, text: 'step 1\nERROR boom', lineCount: 2, truncated: true };
+            };
+            host.pullRequestDetail = makePullRequest({ tests: 'failing', checks: [failedJob()] });
+            ui.render();
+            expect(scroll.querySelector('.qaap-pr-check.theia-mod-failed')?.tagName).to.equal('DIV');
+            expect(scroll.querySelector('.qaap-pr-check-log-toggle')?.textContent).to.equal('View log');
+
+            scroll.querySelector<HTMLButtonElement>('.qaap-pr-check-log-toggle')!.click();
+            await settle();
+
+            expect(requested).to.deep.equal([77]);
+            expect(scroll.querySelector('.qaap-pr-check-log')?.textContent).to.equal('step 1\nERROR boom');
+            expect(scroll.querySelector('.qaap-pr-check-log-note')?.textContent).to.equal('Showing the last 2 lines.');
+            expect(scroll.querySelector('.qaap-pr-check-log-toggle')?.textContent).to.equal('Hide log');
+            expect(scroll.querySelector('.qaap-pr-check-log-link')?.getAttribute('href')).to.equal('https://github.com/juancristobalgd1/qaap/actions/runs/5/job/77');
+        });
+
+        it('says why a log could not be read, as an alert', async () => {
+            host.readJobLog = async () => { throw new Error('GitHub no longer keeps this log.'); };
+            host.pullRequestDetail = makePullRequest({ tests: 'failing', checks: [failedJob()] });
+            ui.render();
+            scroll.querySelector<HTMLButtonElement>('.qaap-pr-check-log-toggle')!.click();
+            await settle();
+            const failure = scroll.querySelector('.qaap-pr-check-log-error');
+            expect(failure?.textContent).to.equal('GitHub no longer keeps this log.');
+            expect(failure?.getAttribute('role')).to.equal('alert');
+            expect(scroll.querySelector('.qaap-pr-check-log')).to.equal(null);
+        });
+
+        it('re-runs the failed jobs of the run once, then says it started; a check without a run has no re-run', async () => {
+            const reruns: QaapGithubRerunFailedJobsRequest[] = [];
+            host.rerunFailedJobs = async request => { reruns.push(request); };
+            host.pullRequestDetail = makePullRequest({
+                tests: 'failing',
+                checks: [failedJob(), { name: 'legacy', status: 'completed', conclusion: 'failure', url: 'https://status.example/1' }],
+            });
+            ui.render();
+            expect(scroll.querySelectorAll('.qaap-pr-check-rerun-button')).to.have.length(1);
+            const button = scroll.querySelector<HTMLButtonElement>('.qaap-pr-check-rerun-button')!;
+            expect(button.textContent).to.equal('Re-run failed jobs');
+
+            button.click();
+            expect(scroll.querySelector<HTMLButtonElement>('.qaap-pr-check-rerun-button')?.disabled).to.equal(true);
+            await settle();
+
+            expect(reruns).to.deep.equal([{ owner: 'juancristobalgd1', repo: 'qaap', runId: 5 }]);
+            expect(scroll.querySelector('.qaap-pr-check-rerun-status')?.textContent).to.equal('Re-run started');
+            expect(scroll.querySelector<HTMLButtonElement>('.qaap-pr-check-rerun-button')?.disabled).to.equal(false);
+        });
+
+        it('shows GitHub\'s reason when it refuses the re-run, and leaves the button usable', async () => {
+            host.rerunFailedJobs = async () => { throw new Error('Workflow run is not in a re-runnable state'); };
+            host.pullRequestDetail = makePullRequest({ tests: 'failing', checks: [failedJob()] });
+            ui.render();
+            scroll.querySelector<HTMLButtonElement>('.qaap-pr-check-rerun-button')!.click();
+            await settle();
+            const status = scroll.querySelector('.qaap-pr-check-rerun-status');
+            expect(status?.textContent).to.equal('Could not re-run: Workflow run is not in a re-runnable state');
+            expect(status?.classList.contains('qaap-pr-check-rerun-error')).to.equal(true);
+            expect(scroll.querySelector<HTMLButtonElement>('.qaap-pr-check-rerun-button')?.disabled).to.equal(false);
         });
     });
 });

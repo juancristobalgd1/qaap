@@ -337,7 +337,7 @@ export interface QaapGithubPullRequestCheck {
     readonly status: 'queued' | 'in_progress' | 'completed';
     readonly conclusion?: 'success' | 'failure' | 'neutral' | 'cancelled' | 'skipped' | 'timed_out' | 'action_required' | 'stale';
     readonly url?: string;
-    /** Check run id (absent for legacy commit statuses). For GitHub Actions it is also the job id. */
+    /** Check run id (absent for legacy commit statuses). Not the Actions job id: use {@link jobId} for a job log. */
     readonly id?: number;
     /** Slug of the app that reported the check run (`github-actions`, …). */
     readonly appSlug?: string;
@@ -345,6 +345,25 @@ export interface QaapGithubPullRequestCheck {
     readonly outputTitle?: string;
     readonly outputSummary?: string;
     readonly annotationsCount?: number;
+    /** GitHub Actions only: the workflow run the job belongs to, read from the check run's URL. */
+    readonly workflowRunId?: number;
+    /** GitHub Actions only: the job whose log `GET …/actions/jobs/{id}/logs` returns, read from the check run's URL. */
+    readonly jobId?: number;
+}
+
+/** `GET /qaap/api/github/actions/job-log`: the last lines of one Actions job log. */
+export interface QaapGithubJobLogResponse {
+    readonly jobId: number;
+    readonly text: string;
+    readonly lineCount: number;
+    readonly truncated: boolean;
+}
+
+/** `POST /qaap/api/github/actions/rerun-failed`: re-run only the failed jobs of one workflow run. */
+export interface QaapGithubRerunFailedJobsRequest {
+    readonly owner: string;
+    readonly repo: string;
+    readonly runId: number;
 }
 
 /** A comment longer than this is cut in the timeline. */

@@ -23,21 +23,42 @@ const quote = (value: string): string => `'${value.replace(/'/g, '\'\\\'\'')}'`;
 
 describe('qaap-acp-bridge-launch', () => {
 
-    it('turns a harness to ACP only when its own flag is exactly 1', () => {
+    it('keeps OpenCode native unless its flag turns it on', () => {
         expect(resolveQaapAcpFlavor('opencode', {})).to.equal(undefined);
         expect(resolveQaapAcpFlavor('opencode', { QAAP_HARNESS_ACP_OPENCODE: '1' })).to.equal('opencode');
         expect(resolveQaapAcpFlavor(' OpenCode ', { QAAP_HARNESS_ACP_OPENCODE: '1' })).to.equal('opencode');
-        expect(resolveQaapAcpFlavor('opencode', { QAAP_HARNESS_ACP_OPENCODE: 'true' })).to.equal(undefined);
+        expect(resolveQaapAcpFlavor('opencode', { QAAP_HARNESS_ACP_OPENCODE: 'true' })).to.equal('opencode');
+        expect(resolveQaapAcpFlavor('opencode', { QAAP_HARNESS_ACP_OPENCODE: '0' })).to.equal(undefined);
+        expect(resolveQaapAcpFlavor('opencode', { QAAP_HARNESS_ACP_OPENCODE: 'maybe' })).to.equal(undefined);
         expect(resolveQaapAcpFlavor('opencode', { QAAP_HARNESS_ACP_COPILOT: '1' })).to.equal(undefined);
+    });
+
+    it('runs Copilot, Grok and Antigravity through ACP by default, and their flag 0 is the kill switch', () => {
+        expect(resolveQaapAcpFlavor('copilot', {})).to.equal('copilot');
+        expect(resolveQaapAcpFlavor('grok', {})).to.equal('grok');
+        expect(resolveQaapAcpFlavor('antigravity', {})).to.equal('antigravity');
+        expect(resolveQaapAcpFlavor('copilot', { QAAP_HARNESS_ACP_COPILOT: '0' })).to.equal(undefined);
+        expect(resolveQaapAcpFlavor('grok', { QAAP_HARNESS_ACP_GROK: 'off' })).to.equal(undefined);
+        expect(resolveQaapAcpFlavor('antigravity', { QAAP_HARNESS_ACP_ANTIGRAVITY: 'FALSE' })).to.equal(undefined);
+        expect(resolveQaapAcpFlavor('copilot', { QAAP_HARNESS_ACP_COPILOT: 'no' })).to.equal(undefined);
+        // An unrecognized value keeps the default (on).
+        expect(resolveQaapAcpFlavor('copilot', { QAAP_HARNESS_ACP_COPILOT: 'maybe' })).to.equal('copilot');
         expect(resolveQaapAcpFlavor('copilot', { QAAP_HARNESS_ACP_COPILOT: '1' })).to.equal('copilot');
-        expect(resolveQaapAcpFlavor('grok', { QAAP_HARNESS_ACP_GROK: '1' })).to.equal('grok');
-        expect(resolveQaapAcpFlavor('grok', { QAAP_HARNESS_ACP_COPILOT: '1' })).to.equal(undefined);
-        // `gemini` is an alias of Antigravity.
-        expect(resolveQaapAcpFlavor('antigravity', { QAAP_HARNESS_ACP_ANTIGRAVITY: '1' })).to.equal('antigravity');
+        // A kill switch of one flavor does not touch the others.
+        expect(resolveQaapAcpFlavor('grok', { QAAP_HARNESS_ACP_COPILOT: '0' })).to.equal('grok');
+        expect(resolveQaapAcpFlavor('grok', { QAAP_HARNESS_ACP_GROK: '0' })).to.equal(undefined);
+    });
+
+    it('reads `gemini` as the Antigravity flavor, flag and default included', () => {
+        expect(resolveQaapAcpFlavor('gemini', {})).to.equal('antigravity');
         expect(resolveQaapAcpFlavor('gemini', { QAAP_HARNESS_ACP_ANTIGRAVITY: '1' })).to.equal('antigravity');
-        expect(resolveQaapAcpFlavor('antigravity', {})).to.equal(undefined);
+        expect(resolveQaapAcpFlavor('gemini', { QAAP_HARNESS_ACP_ANTIGRAVITY: '0' })).to.equal(undefined);
+    });
+
+    it('never turns an unknown harness into ACP, whatever the flags say', () => {
         for (const id of ['claude', 'codex', 'pi', 'my-opencode', undefined]) {
             expect(resolveQaapAcpFlavor(id, { QAAP_HARNESS_ACP_OPENCODE: '1', QAAP_HARNESS_ACP_COPILOT: '1' }), String(id)).to.equal(undefined);
+            expect(resolveQaapAcpFlavor(id, {}), String(id)).to.equal(undefined);
         }
     });
 
@@ -86,7 +107,7 @@ describe('qaap-acp-bridge-launch', () => {
     it('runs the shipped bridge on the host, with the mode of the turn and no secret on the command line', () => {
         const env: NodeJS.ProcessEnv = { QAAP_GATE_TOKEN: 'secret' };
         const command = resolveQaapAcpSpawnCommand({
-            flavor: 'opencode', taskId: 't1', command: 'opencode run --model a/b {prompt}', autoApprove: false, env, quoteShellArg: quote,
+            flavor: 'opencode', taskId: 't1', command: 'opencode run --model a/b {prompt}', autoApprove: false, attended: true, env, quoteShellArg: quote,
         });
         expect(command).to.contain(quote(resolveQaapAcpBridgePath()));
         expect(command).to.contain(quote(resolveQaapAcpGateClientPath()));
@@ -96,6 +117,23 @@ describe('qaap-acp-bridge-launch', () => {
         expect(resolveQaapAcpSpawnCommand({ flavor: 'opencode', taskId: 't1', command: 'x', autoApprove: true, env, quoteShellArg: quote })).to.contain('\'--mode\' \'auto\'');
         expect(resolveQaapAcpSpawnCommand({ flavor: 'opencode', taskId: 't1', command: 'x', readOnlyWorkspace: true, autoApprove: true, env, quoteShellArg: quote }))
             .to.contain('\'--mode\' \'readonly\'');
+    });
+
+    it('never asks in an unattended turn: auto when approvals are on, readonly when the user asked to approve', () => {
+        const env: NodeJS.ProcessEnv = {};
+        const modeOf = (request: Partial<Parameters<typeof resolveQaapAcpSpawnCommand>[0]>): string => {
+            const command = resolveQaapAcpSpawnCommand({ flavor: 'copilot', taskId: 't1', command: 'x', env, quoteShellArg: quote, ...request });
+            return /'--mode' '(\w+)'/.exec(command)?.[1] ?? '';
+        };
+        // Routines, scheduled tasks, GitHub issue tasks and autofix: no attended parent, approvals on (the default).
+        expect(modeOf({ autoApprove: undefined, attended: false })).to.equal('auto');
+        expect(modeOf({ autoApprove: true, attended: false })).to.equal('auto');
+        // Unattended and the user asked to approve: no wait, no unrequested write.
+        expect(modeOf({ autoApprove: false, attended: false })).to.equal('readonly');
+        // A person is attending: approval is asked, as before.
+        expect(modeOf({ autoApprove: false, attended: true })).to.equal('ask');
+        // Read-only workspaces stay read-only whoever is attending.
+        expect(modeOf({ readOnlyWorkspace: true, autoApprove: false, attended: true })).to.equal('readonly');
     });
 
     it('stages fresh private copies below the sandbox shared root and releases them with the task', () => {

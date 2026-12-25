@@ -32,6 +32,14 @@ export function isAntigravityAgent(agentId: string | undefined): boolean {
     return normalized === 'antigravity' || normalized === 'gemini';
 }
 
+export function isCopilotAgent(agentId: string | undefined): boolean {
+    return agentId?.trim().toLowerCase() === 'copilot';
+}
+
+export function isGrokAgent(agentId: string | undefined): boolean {
+    return agentId?.trim().toLowerCase() === 'grok';
+}
+
 /** VPS agents whose stdout is parsed into thinking / tool / text transcript segments. */
 export function usesStructuredAgentTranscript(agentId: string | undefined): boolean {
     return isQaiqAgent(agentId)
@@ -39,5 +47,7 @@ export function usesStructuredAgentTranscript(agentId: string | undefined): bool
         || isClaudeCodeAgent(agentId)
         || isCodexAgent(agentId)
         || isPiAgent(agentId)
-        || isAntigravityAgent(agentId);
+        || isAntigravityAgent(agentId)
+        || isCopilotAgent(agentId)
+        || isGrokAgent(agentId);
 }

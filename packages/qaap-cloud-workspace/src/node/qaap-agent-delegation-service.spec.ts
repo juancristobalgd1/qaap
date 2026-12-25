@@ -347,9 +347,12 @@ describe('QaapAgentDelegationService', function (): void {
         const saved = process.env.QAAP_HARNESS_ACP_COPILOT;
         KNOWN_AGENTS.push('copilot');
         try {
-            delete process.env.QAAP_HARNESS_ACP_COPILOT;
-            // Natively Copilot runs unchecked: it cannot ask, so it cannot be the child of an approval-requiring parent.
+            // Its kill switch 0 is the native path: Copilot runs unchecked, so it cannot ask and cannot be the child of an approval-requiring parent.
+            process.env.QAAP_HARNESS_ACP_COPILOT = '0';
             expect(await errorCode(service.delegate(CTX, delegateRequest('x', { agent: 'copilot' })))).to.equal('unsupported-agent');
+            // Unset (the default) runs Copilot through the bridge, which can ask.
+            delete process.env.QAAP_HARNESS_ACP_COPILOT;
+            expect((await service.delegate(CTX, delegateRequest('x', { agent: 'copilot' }))).child.agent).to.equal('copilot');
             process.env.QAAP_HARNESS_ACP_COPILOT = '1';
             expect((await service.delegate(CTX, delegateRequest('x', { agent: 'copilot' }))).child.agent).to.equal('copilot');
             expect(service.listAgents(CTX).agents.find(agent => agent.agent === 'copilot')).to.include({ selectable: true });

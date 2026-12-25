@@ -533,61 +533,135 @@
     "agui:piStream": []
   },
   "copilot": {
-    "accumulator": null,
+    "accumulator": "QaapAcpSniffingStreamAccumulator",
     "agUiEmitter": null,
     "parse:plain": {
       "content": "hello world\nsecond line",
       "segments": [],
       "traceEvents": []
     },
+    "accumulate:plain": {
+      "display": "hello world\nsecond line",
+      "segments": []
+    },
     "parse:claudeStream": {
-      "content": "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Hi there\"}]}}\n{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"Hi there\",\"is_error\":false}",
-      "segments": [],
-      "traceEvents": []
+      "content": "Hi there",
+      "segments": [
+        {
+          "type": "text",
+          "content": "Hi there"
+        }
+      ],
+      "traceEvents": [
+        {
+          "type": "assistant_text",
+          "id": "text-0",
+          "content": "Hi there",
+          "status": "streaming"
+        }
+      ]
+    },
+    "accumulate:claudeStream": {
+      "display": "Hi there",
+      "segments": [
+        {
+          "type": "text",
+          "content": "Hi there"
+        }
+      ]
     },
     "parse:codexStream": {
       "content": "{\"type\":\"item.completed\",\"item\":{\"id\":\"i1\",\"type\":\"agent_message\",\"text\":\"Done\"}}",
       "segments": [],
       "traceEvents": []
     },
+    "accumulate:codexStream": {
+      "display": "{\"type\":\"item.completed\",\"item\":{\"id\":\"i1\",\"type\":\"agent_message\",\"text\":\"Done\"}}",
+      "segments": []
+    },
     "parse:opencodeStream": {
       "content": "{\"type\":\"text\",\"part\":{\"type\":\"text\",\"text\":\"Done\"}}",
       "segments": [],
       "traceEvents": []
     },
+    "accumulate:opencodeStream": {
+      "display": "{\"type\":\"text\",\"part\":{\"type\":\"text\",\"text\":\"Done\"}}",
+      "segments": []
+    },
     "parse:piStream": {
       "content": "{\"type\":\"message_end\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Done\"}]}}",
       "segments": [],
       "traceEvents": []
+    },
+    "accumulate:piStream": {
+      "display": "{\"type\":\"message_end\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Done\"}]}}",
+      "segments": []
     }
   },
   "grok": {
-    "accumulator": null,
+    "accumulator": "QaapAcpSniffingStreamAccumulator",
     "agUiEmitter": null,
     "parse:plain": {
       "content": "hello world\nsecond line",
       "segments": [],
       "traceEvents": []
     },
+    "accumulate:plain": {
+      "display": "hello world\nsecond line",
+      "segments": []
+    },
     "parse:claudeStream": {
-      "content": "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Hi there\"}]}}\n{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"Hi there\",\"is_error\":false}",
-      "segments": [],
-      "traceEvents": []
+      "content": "Hi there",
+      "segments": [
+        {
+          "type": "text",
+          "content": "Hi there"
+        }
+      ],
+      "traceEvents": [
+        {
+          "type": "assistant_text",
+          "id": "text-0",
+          "content": "Hi there",
+          "status": "streaming"
+        }
+      ]
+    },
+    "accumulate:claudeStream": {
+      "display": "Hi there",
+      "segments": [
+        {
+          "type": "text",
+          "content": "Hi there"
+        }
+      ]
     },
     "parse:codexStream": {
       "content": "{\"type\":\"item.completed\",\"item\":{\"id\":\"i1\",\"type\":\"agent_message\",\"text\":\"Done\"}}",
       "segments": [],
       "traceEvents": []
     },
+    "accumulate:codexStream": {
+      "display": "{\"type\":\"item.completed\",\"item\":{\"id\":\"i1\",\"type\":\"agent_message\",\"text\":\"Done\"}}",
+      "segments": []
+    },
     "parse:opencodeStream": {
       "content": "{\"type\":\"text\",\"part\":{\"type\":\"text\",\"text\":\"Done\"}}",
       "segments": [],
       "traceEvents": []
     },
+    "accumulate:opencodeStream": {
+      "display": "{\"type\":\"text\",\"part\":{\"type\":\"text\",\"text\":\"Done\"}}",
+      "segments": []
+    },
     "parse:piStream": {
       "content": "{\"type\":\"message_end\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Done\"}]}}",
       "segments": [],
       "traceEvents": []
+    },
+    "accumulate:piStream": {
+      "display": "{\"type\":\"message_end\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Done\"}]}}",
+      "segments": []
     }
   },
   "shell": {

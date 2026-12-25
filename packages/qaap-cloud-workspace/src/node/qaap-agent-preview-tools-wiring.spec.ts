@@ -12,6 +12,7 @@ import { expect } from 'chai';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { pinQaapAcpFlavorsNative } from './test/qaap-acp-native-test-env';
 import type { QaapAgentTask } from '../common/qaap-agent-task';
 import {
     appendAgentDefaultWorkflowToPrompt,
@@ -50,6 +51,9 @@ const MCP = { nodeBin: '/usr/bin/node', shimPath: '/opt/q/qaap-delegate-mcp.mjs'
 const FLAGS = ['QAAP_AGENT_PREVIEW_TOOLS', 'QAAP_AGENT_DELEGATION'] as const;
 
 describe('agent preview tools wiring', () => {
+    // html_render (toolset `visual`) is on by default and would join these exact toolset lists; it has its own spec.
+    before(() => { process.env.QAAP_AGENT_VISUAL_TOOLS = '0'; });
+    after(() => { delete process.env.QAAP_AGENT_VISUAL_TOOLS; });
     const saved: Record<string, string | undefined> = {};
     beforeEach(() => {
         for (const flag of FLAGS) {
@@ -76,6 +80,10 @@ describe('agent preview tools wiring', () => {
         ({ id: `task-${agentId}`, cwd: '/w', ownerLogin: 'alice', command, agentId, ...extra }) as QaapAgentTask;
 
     describe('runner', () => {
+        // The native MCP transports listed below: ACP is on by default, so the kill switches are off here.
+        let restoreAcpEnv: () => void = () => undefined;
+        beforeEach(() => { restoreAcpEnv = pinQaapAcpFlavorsNative(['copilot', 'grok', 'antigravity']); });
+        afterEach(() => restoreAcpEnv());
         it('gives a Pi turn a preview-only MCP token whose shim lists the preview toolset', () => {
             process.env.QAAP_AGENT_PREVIEW_TOOLS = '1';
             const tokens = new QaapToolGateTokenService();

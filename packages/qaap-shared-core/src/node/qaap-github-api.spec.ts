@@ -10,6 +10,8 @@ import type { QaapGithubRepositorySummary } from '@theia/qaap-adapters/lib/commo
 import type { QaapGithubOAuthConfig } from './qaap-github-oauth-config';
 import {
     fetchGithubActionsJobLogTail,
+    githubActionsRunAndJobIds,
+    rerunGithubWorkflowRunFailedJobs,
     fetchGithubCollaboratorPermission,
     fetchGithubPullRequestComments,
     fetchGithubPullRequestReviewRecords,
@@ -751,5 +753,42 @@ describe('pickGithubPullRequestNumberForBranch', () => {
             { number: 12, state: 'closed' },
             { number: 7, state: 'closed' },
         ])).to.equal(12);
+    });
+});
+
+describe('GitHub Actions run and job ids, and the re-run of failed jobs', () => {
+    let savedFetch: typeof fetch;
+    beforeEach(() => { savedFetch = globalThis.fetch; });
+    afterEach(() => { globalThis.fetch = savedFetch; });
+
+    it('reads the workflow run and the job from an Actions check run URL, never the check run id', () => {
+        expect(githubActionsRunAndJobIds('https://github.com/o/r/actions/runs/123/job/456')).to.deep.equal({ workflowRunId: 123, jobId: 456 });
+        expect(githubActionsRunAndJobIds('https://github.com/o/r/runs/7')).to.deep.equal({});
+        expect(githubActionsRunAndJobIds(undefined)).to.deep.equal({});
+    });
+
+    it('asks GitHub to re-run only the failed jobs of the run, with the user token', async () => {
+        const calls: { url: string; method?: string; auth?: string }[] = [];
+        globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+            const headers = (init?.headers ?? {}) as Record<string, string>;
+            calls.push({ url: String(input), method: init?.method, auth: headers.Authorization });
+            return new Response(undefined, { status: 201 });
+        }) as typeof fetch;
+        await rerunGithubWorkflowRunFailedJobs('secret-token', 'o', 'r', 99);
+        expect(calls).to.have.length(1);
+        expect(calls[0].url.endsWith('/repos/o/r/actions/runs/99/rerun-failed-jobs')).to.equal(true);
+        expect(calls[0].method).to.equal('POST');
+        expect(calls[0].auth).to.equal('Bearer secret-token');
+    });
+
+    it('reports a refused re-run with the status GitHub answered', async () => {
+        globalThis.fetch = (async () => new Response('{"message":"Forbidden"}', { status: 403 })) as typeof fetch;
+        try {
+            await rerunGithubWorkflowRunFailedJobs('token', 'o', 'r', 1);
+            expect.fail('a refused re-run must reject');
+        } catch (error) {
+            expect(error).to.be.instanceOf(GithubApiError);
+            expect((error as GithubApiError).status).to.equal(403);
+        }
     });
 });

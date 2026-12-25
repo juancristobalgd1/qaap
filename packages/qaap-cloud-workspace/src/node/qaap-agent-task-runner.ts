@@ -84,6 +84,7 @@ import { isQaapAgentHelpersPreferenceOn, QAAP_AGENT_HELPERS_PREF } from '@theia/
 import { isQaapAgentDelegationEnabled, QAAP_AGENT_DELEGATION_TOKEN_ENV, QAAP_AGENT_DELEGATION_URL_ENV } from '../common/qaap-agent-delegation-protocol';
 import { isQaapAgentPreviewToolsEnabled, type QaapAgentMcpToolset, type QaapAgentPreviewTransport } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
 import { isQaapAgentOfficeToolsEnabled } from '@theia/qaap-shared-core/lib/common/qaap-agent-office-protocol';
+import { isQaapAgentVisualToolsEnabled } from '@theia/qaap-shared-core/lib/common/qaap-agent-visual-protocol';
 import type { QaapAgentTerminalTransport } from '@theia/qaap-shared-core/lib/common/qaap-agent-terminal-protocol';
 import { QAAP_USER_MCP_AGENT_TOOLS_ENV } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
 import { QaapUserMcpAgentService, resolveQaapUserMcpAgentOwner } from './user-mcp/qaap-user-mcp-agent-service';
@@ -2810,6 +2811,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         const wantsThreads = this.wantsAgentThreadsTools(task);
         const wantsSecret = this.wantsAgentSecretTools(task);
         const wantsDevice = this.wantsAgentDeviceTools(task);
+        const wantsVisual = this.wantsAgentVisualTools(task);
         const wantsUser = this.wantsUserMcpTools(task);
         const skip = (reason: string): undefined => {
             if (wantsUser) {
@@ -2831,6 +2833,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
             ...(wantsThreads ? ['threads' as const] : []),
             ...(wantsSecret ? ['secret' as const] : []),
             ...(wantsDevice ? ['device' as const] : []),
+            ...(wantsVisual ? ['visual' as const] : []),
             ...(wantsUser ? ['user' as const] : []),
         ];
         if (toolsets.length === 0) {
@@ -2879,7 +2882,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         }
         // `toolsets` is omitted for a delegation-only turn so its shim config stays exactly as before (unless the catalog
         // needs it: an on-demand turn whose only toolset is cold).
-        const wiringToolsets = hotToolsets || toolsets.includes('preview') || toolsets.includes('preview-dive') || toolsets.includes('preview-server') || toolsets.includes('office') || toolsets.includes('terminal') || toolsets.includes('user') || toolsets.includes('automations') || toolsets.includes('threads') || toolsets.includes('secret') || toolsets.includes('device') ? { toolsets } : {};
+        const wiringToolsets = hotToolsets || toolsets.includes('preview') || toolsets.includes('preview-dive') || toolsets.includes('preview-server') || toolsets.includes('office') || toolsets.includes('terminal') || toolsets.includes('user') || toolsets.includes('automations') || toolsets.includes('threads') || toolsets.includes('secret') || toolsets.includes('device') || toolsets.includes('visual') ? { toolsets } : {};
         const userMcpGuidance = wantsUser ? this.userMcpAgent?.guidance(task.id) : undefined;
         const externalBrowserMcp = wantsPreview ? this.browserDrivers?.resolveExternalMcpServer(task.ownerLogin) : undefined;
         return {
@@ -3068,6 +3071,28 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
      */
     protected wantsAgentPreviewTools(task: QaapAgentDelegationTaskFields): boolean {
         if (this.agentPreviewToolsTransport(this.resolveTaskAgentId(task as QaapAgentTask)) !== 'mcp') {
+            return false;
+        }
+        const sandbox = this.agentSandboxFor(task.cwd);
+        return !sandbox || !!sandbox.sharedRoot;
+    }
+
+    /**
+     * Whether this turn gets `html_render` (toolset `visual`, token scope `visual`) over MCP. Own switch
+     * (`QAAP_AGENT_VISUAL_TOOLS` not `0`). Same harnesses and sandbox rule as the office tools; the tool is harmless, so
+     * read-only turns and delegated children get it too.
+     */
+    protected wantsAgentVisualTools(task: QaapAgentDelegationTaskFields): boolean {
+        if (!isQaapAgentVisualToolsEnabled(process.env) || !this.toolGateTokens || !this.helperApiUrl) {
+            return false;
+        }
+        const agentId = this.resolveTaskAgentId(task as QaapAgentTask);
+        const capabilities = resolveQaapRuntimeHarnessCapabilities(agentId);
+        const transport = capabilities.previewMcp ?? capabilities.delegateMcp ?? 'none';
+        if (!QaapAgentTaskRunner.PREVIEW_TOOL_TRANSPORTS.has(transport)) {
+            return false;
+        }
+        if (transport === 'antigravity-mcp-config' && isQaapHostedEnvironment() && agentId.trim().toLowerCase() !== 'gemini') {
             return false;
         }
         const sandbox = this.agentSandboxFor(task.cwd);

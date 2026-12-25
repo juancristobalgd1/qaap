@@ -19,7 +19,8 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
-import { copyFileSync, lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync, unlinkSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const ACP_PROTOCOL_VERSION = 1;
@@ -69,8 +70,8 @@ export const FLAVORS = Object.freeze({
         agentId: 'copilot',
         permissionSource: 'bridge',
         keepGateEnv: false,
-        // Copilot's transcript is plain text today; a structured one is F4 work (the readers would change for the native CLI too).
-        output: 'text',
+        // Structured: a text line per call could not carry a call's input (html_render needs its HTML) nor its MCP name.
+        output: 'stream-json',
         // Copilot titles describe the call ("Create note.txt and list…"): the gate gets the Claude name of the ACP kind.
         gateToolNames: 'claude',
         modelConfigId: 'model',
@@ -98,8 +99,8 @@ export const FLAVORS = Object.freeze({
         agentId: 'grok',
         permissionSource: 'bridge',
         keepGateEnv: false,
-        // Grok's transcript is plain text today, like Copilot's.
-        output: 'text',
+        // Structured, like Copilot's: tool calls reach the transcript as tool_use with their input.
+        output: 'stream-json',
         gateToolNames: 'claude',
         modelConfigId: 'model',
         signIn: 'Run `grok login` in a terminal.',
@@ -186,7 +187,7 @@ export function parseMcpServers(text) {
 const AGY_APP_DATA_DIR = 'antigravity-cli';
 const AGY_OAUTH_TOKEN_FILE = 'antigravity-oauth-token';
 
-/** File operations {@link buildAgentArgv} needs; injectable for the specs. */
+/** File operations {@link buildAgentArgv} needs; injectable for the specs. Links never follow a symlink at the destination. */
 export const NODE_PROFILE_FS = Object.freeze({
     mkdir: dir => mkdirSync(dir, { recursive: true, mode: 0o700 }),
     lstat: file => {
@@ -196,34 +197,77 @@ export const NODE_PROFILE_FS = Object.freeze({
             return undefined;
         }
     },
-    copyFile: (from, to) => copyFileSync(from, to),
+    realpath: file => realpathSync(file),
+    readFile: file => readFileSync(file),
+    /** Creates the file exclusively (`wx`), so an existing link or file at that name is never written through. */
+    writeFile: (file, data, mode) => writeFileSync(file, data, { mode, flag: 'wx' }),
+    rename: (from, to) => renameSync(from, to),
     unlink: file => unlinkSync(file),
-    symlink: (target, file) => symlinkSync(target, file),
+    warn: line => process.stderr.write(`[qaap] ${line}\n`),
 });
 
+/** Whether `file` resolves to a path inside `realHome`. Anything that cannot be resolved counts as outside. */
+function resolvesInsideHome(fsOps, realHome, file) {
+    try {
+        const real = fsOps.realpath(file);
+        return real === realHome || real.startsWith(`${realHome}${sep}`);
+    } catch {
+        return false;
+    }
+}
+
 /**
- * Points Qaap's own agy profile at the user's sign-in: `<profile>/antigravity-cli/antigravity-oauth-token` becomes a link to
- * the default profile's token, so the composer's sign-in probe (default profile) and the turn agree. If agy refreshed the
- * token by replacing the link with a file, that newer token goes back to the default profile first. No default token
- * (macOS keychain, or not signed in): nothing is linked and agy reports the sign-in itself.
+ * Writes `data` to `file` through a fresh temp file in the same directory, then renames it over `file`. The rename
+ * replaces a link at `file` rather than writing through it, and the temp file is created exclusively with mode 0600.
+ */
+function writeFileAtomically(fsOps, dir, file, data) {
+    fsOps.mkdir(dir);
+    const temp = `${dir}/.${file.slice(dir.length + 1)}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
+    fsOps.writeFile(temp, data, 0o600);
+    fsOps.rename(temp, file);
+}
+
+/**
+ * Gives Qaap's own agy profile a copy of the user's sign-in: `<profile>/antigravity-cli/antigravity-oauth-token` holds the
+ * default profile's token. If agy refreshed the profile copy (it is newer), that token goes back to the default profile
+ * first. No default token (macOS keychain, or not signed in): nothing is written and agy reports the sign-in itself.
+ * The link is refused, with one stderr line, when the default token or one of its parent directories is a symlink that
+ * resolves outside HOME. A symlink at the profile's token path is removed (never followed) and replaced by a copy.
  */
 export function linkAgyProfileSignIn(home, profile, fsOps = NODE_PROFILE_FS) {
-    const source = `${home}/.gemini/${AGY_APP_DATA_DIR}/${AGY_OAUTH_TOKEN_FILE}`;
-    const target = `${profile}/${AGY_APP_DATA_DIR}/${AGY_OAUTH_TOKEN_FILE}`;
-    fsOps.mkdir(`${profile}/${AGY_APP_DATA_DIR}`);
-    const current = fsOps.lstat(target);
-    const sourceStat = fsOps.lstat(source);
-    if (current && !current.isSymbolicLink()) {
-        if (current.isFile() && (!sourceStat || current.mtimeMs > sourceStat.mtimeMs)) {
-            fsOps.mkdir(`${home}/.gemini/${AGY_APP_DATA_DIR}`);
-            fsOps.copyFile(target, source);
-        }
-        fsOps.unlink(target);
-    } else if (current) {
-        fsOps.unlink(target);
+    const sourceDir = `${home}/.gemini/${AGY_APP_DATA_DIR}`;
+    const source = `${sourceDir}/${AGY_OAUTH_TOKEN_FILE}`;
+    const targetDir = `${profile}/${AGY_APP_DATA_DIR}`;
+    const target = `${targetDir}/${AGY_OAUTH_TOKEN_FILE}`;
+    let realHome;
+    try {
+        realHome = fsOps.realpath(home);
+    } catch {
+        fsOps.warn('agy sign-in not shared: HOME cannot be resolved.');
+        return;
     }
-    if (fsOps.lstat(source)) {
-        fsOps.symlink(source, target);
+    for (const component of [`${home}/.gemini`, sourceDir, source]) {
+        const stat = fsOps.lstat(component);
+        if (stat?.isSymbolicLink() && !resolvesInsideHome(fsOps, realHome, component)) {
+            fsOps.warn(`agy sign-in not shared: ${component} is a symlink that points outside HOME.`);
+            return;
+        }
+    }
+    fsOps.mkdir(targetDir);
+    let targetStat = fsOps.lstat(target);
+    if (targetStat?.isSymbolicLink()) {
+        // Left by the earlier link-based design (or planted): drop the link itself, never read or write through it.
+        fsOps.unlink(target);
+        targetStat = undefined;
+    }
+    const sourceStat = fsOps.lstat(source);
+    let handedBack = false;
+    if (targetStat?.isFile() && (!sourceStat || targetStat.mtimeMs > sourceStat.mtimeMs)) {
+        writeFileAtomically(fsOps, sourceDir, source, fsOps.readFile(target));
+        handedBack = true;
+    }
+    if (!handedBack && sourceStat) {
+        writeFileAtomically(fsOps, targetDir, target, fsOps.readFile(source));
     }
 }
 
@@ -434,12 +478,18 @@ export class AcpStreamTranslator {
         const rawInput = isPlainObject(update.rawInput) && Object.keys(update.rawInput).length > 0 ? update.rawInput : previous?.rawInput;
         const locations = Array.isArray(update.locations) && update.locations.length > 0 ? update.locations : previous?.locations ?? [];
         const status = typeof update.status === 'string' ? update.status : previous?.status ?? 'pending';
-        const state = { kind, name, rawInput, locations, status, announced: previous?.announced ?? false, finished: previous?.finished ?? false };
+        // An MCP call keeps its identity once known: later titles of some agents describe the call instead.
+        const mcp = identifyMcpToolCall(kind, [name, update.title], rawInput, { anyKind: true }) ?? previous?.mcp;
+        const state = { kind, name, rawInput, locations, status, mcp, inputKey: previous?.inputKey, announced: previous?.announced ?? false, finished: previous?.finished ?? false };
         this.tools.set(callId, state);
         const lines = [...this.flushText()];
-        const toolName = TOOL_NAME_BY_KIND[kind] ?? name;
-        const input = canonicalToolInput(kind, rawInput, locations, cwd);
-        if (!state.announced || (rawInput && rawInput !== previous?.rawInput)) {
+        // MCP calls (Qaap's own tools: visuals, previews, devices, delegation) keep their transcript name and the arguments
+        // the agent sent, whatever kind the agent gives them; canonicalToolInput is the gate's view only.
+        const toolName = mcp ? mcp.transcriptName : TOOL_NAME_BY_KIND[kind] ?? name;
+        const input = mcp ? mcp.args : canonicalToolInput(kind, rawInput, locations, cwd);
+        const inputKey = JSON.stringify([toolName, input]);
+        if (!state.announced || inputKey !== previous?.inputKey) {
+            state.inputKey = inputKey;
             state.announced = true;
             lines.push({ type: 'assistant', message: { id: `acp-tool-${callId}`, role: 'assistant', content: [{ type: 'tool_use', id: callId, name: toolName, input }] } });
         }
@@ -447,7 +497,8 @@ export class AcpStreamTranslator {
         if ((status === 'completed' || status === 'failed') && !state.finished) {
             state.finished = true;
             lines.push({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: callId, content: toolResultText(update), is_error: status === 'failed' }] } });
-            if (status === 'completed' && this.flavor.permissionSource === 'bridge' && MUTATING_KINDS.has(kind) && !this.permitted.has(callId)) {
+            // An MCP call is not a workspace mutation of the agent's own, whatever kind it is reported as (agy: execute).
+            if (status === 'completed' && this.flavor.permissionSource === 'bridge' && !mcp && MUTATING_KINDS.has(kind) && !this.permitted.has(callId)) {
                 warning = { code: 'unpermitted-mutation', detail: `${this.flavor.agentId} completed a ${kind} call (${name}) without asking for permission.` };
             }
         }
@@ -498,6 +549,18 @@ function toolResultText(update) {
             parts.push(entry.content.text);
         } else if (entry?.type === 'diff' && typeof entry.path === 'string') {
             parts.push(`Edited ${entry.path}`);
+        }
+    }
+    if (parts.length === 0) {
+        // Grok reports an MCP result only as rawOutput: { type: 'MCP', output: { OkayOutput | ErrorOutput } }; Copilot a
+        // failed one as rawOutput: { message, code }.
+        const raw = update.rawOutput;
+        const output = isPlainObject(raw) && isPlainObject(raw.output) ? raw.output : undefined;
+        for (const value of [raw, output?.OkayOutput, output?.ErrorOutput, isPlainObject(raw) ? raw.content : undefined, isPlainObject(raw) ? raw.message : undefined]) {
+            if (typeof value === 'string' && value) {
+                parts.push(value);
+                break;
+            }
         }
     }
     return parts.join('\n');
@@ -564,10 +627,113 @@ export function refusePermissionLocally(mode, kind, input) {
     return undefined;
 }
 
+/**
+ * html_render as an agent titles it: `qaaq_<16 hex>-html_render` (Copilot), `Run `/`mcp_` spellings, or the Claude name.
+ * The transcript recognizes the same forms (`isQaapTranscriptVisualToolName`).
+ */
+const VISUAL_TOOL_TITLE_PATTERN = /^(?:Run )?(?:mcp__qaaq_[0-9a-f]{16}__|mcp_qaaq_[0-9a-f]{16}_|qaaq_[0-9a-f]{16}[_/-])?html_render$/;
+
+export function isVisualToolTitle(name) {
+    return typeof name === 'string' && VISUAL_TOOL_TITLE_PATTERN.test(name.trim());
+}
+
+/**
+ * Any tool of a Qaap MCP server as an agent titles it: `qaaq_<16 hex>-device_open` (Copilot), `qaaq_<hex>__preview_status`
+ * (Grok's later title), `Run mcp_qaaq_<hex>_…`, `mcp__qaaq_<hex>__…`. Group 1 is the server, group 2 the tool.
+ */
+const QAAQ_TOOL_TITLE_PATTERN = /^(?:Run )?(?:mcp__?)?(qaaq_[0-9a-f]{16})(?:__|[-_/])([A-Za-z0-9_-]{1,64})$/;
+
+export function isQaaqToolTitle(name) {
+    return typeof name === 'string' && QAAQ_TOOL_TITLE_PATTERN.test(name.trim());
+}
+
+/** The name the transcript shows for an MCP call: the agent's title without a `Run ` prefix. */
+export function transcriptToolName(name) {
+    return name.replace(/^Run (?=(?:mcp_)?qaaq_)/, '');
+}
+
+const MCP_NAME_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+
+function hasOnlyKeys(value, allowed) {
+    return Object.keys(value).every(key => allowed.includes(key));
+}
+
+/**
+ * The MCP call an agent wraps in its own tool, from the call's input (verified wire shapes, see test-resources/acp/traces):
+ *   * Grok: `{ variant?: 'UseTool', tool_name: '<server>__<tool>', tool_input }`, first titled `use_tool`, later `<server>__<tool>`.
+ *   * Antigravity: `{ ServerName, ToolName, Arguments }`, kind `execute`, titled `MCP Tool <tool>`.
+ * Returns `{ server, tool, args, names }` (`names`: the titles the agent gives such a call) or undefined. The input must hold
+ * the wrapper's keys and nothing else, so a shell or file call can never pass for one.
+ */
+function mcpWrapper(rawInput) {
+    if (!isPlainObject(rawInput)) {
+        return undefined;
+    }
+    if (typeof rawInput.tool_name === 'string' && hasOnlyKeys(rawInput, ['variant', 'tool_name', 'tool_input'])
+        && (rawInput.variant === undefined || rawInput.variant === 'UseTool')
+        && (rawInput.tool_input === undefined || isPlainObject(rawInput.tool_input))) {
+        const match = /^([A-Za-z0-9_-]{1,64}?)__([A-Za-z0-9_-]{1,64})$/.exec(rawInput.tool_name);
+        return match ? { server: match[1], tool: match[2], args: { ...(rawInput.tool_input ?? {}) }, names: ['use_tool', rawInput.tool_name] } : undefined;
+    }
+    if (typeof rawInput.ServerName === 'string' && typeof rawInput.ToolName === 'string' && hasOnlyKeys(rawInput, ['ServerName', 'ToolName', 'Arguments'])
+        && MCP_NAME_PATTERN.test(rawInput.ServerName) && MCP_NAME_PATTERN.test(rawInput.ToolName)
+        && (rawInput.Arguments === undefined || isPlainObject(rawInput.Arguments))) {
+        return { server: rawInput.ServerName, tool: rawInput.ToolName, args: { ...(rawInput.Arguments ?? {}) }, names: [`MCP Tool ${rawInput.ToolName}`] };
+    }
+    return undefined;
+}
+
+/** Server and tool a title names, when it is one of the Qaap title forms or the bare tool name (server undefined). */
+function titleIdentity(name) {
+    const match = QAAQ_TOOL_TITLE_PATTERN.exec(name);
+    if (match) {
+        return { server: match[1], tool: match[2] };
+    }
+    return MCP_NAME_PATTERN.test(name) ? { server: undefined, tool: name } : undefined;
+}
+
+/**
+ * The MCP call behind an ACP tool call, from every name it carries (the first title, later titles, the permission's) and
+ * its input: `{ server, tool, args, transcriptName }` or undefined. Every present name must name the same call, so one
+ * name cannot vouch for another (known html_render, permission titled terminal_write):
+ *   * a wrapped call (Grok, Antigravity, any server) is identified by its input; each name must be the wrapper's own
+ *     title or name the same server and tool. Its kind must be `other` or `execute` (Antigravity's).
+ *   * otherwise only a Qaap title form counts (`qaaq_<hex>-<tool>`, Copilot), with the input as the arguments; the other
+ *     names may be the same form or the bare tool name (Copilot titles the permission `html_render`). Kind `other` only,
+ *     unless `anyKind` (display: Copilot reports preview calls as `read`).
+ */
+export function identifyMcpToolCall(kind, names, rawInput, { anyKind = false } = {}) {
+    const present = names.filter(name => typeof name === 'string' && name.trim() !== '').map(name => name.trim());
+    const wrapped = mcpWrapper(rawInput);
+    if (wrapped) {
+        if (!anyKind && kind !== 'other' && kind !== 'execute') {
+            return undefined;
+        }
+        const consistent = present.every(name => {
+            if (wrapped.names.includes(name)) {
+                return true;
+            }
+            const identity = titleIdentity(name);
+            return !!identity && identity.tool === wrapped.tool && (identity.server === undefined || identity.server === wrapped.server);
+        });
+        return consistent ? { server: wrapped.server, tool: wrapped.tool, args: wrapped.args, transcriptName: `mcp__${wrapped.server}__${wrapped.tool}` } : undefined;
+    }
+    if ((!anyKind && kind !== 'other') || present.length === 0) {
+        return undefined;
+    }
+    const identities = present.map(titleIdentity);
+    const full = identities.find(identity => identity?.server !== undefined);
+    if (!full || !identities.every(identity => identity && identity.tool === full.tool && (identity.server === undefined || identity.server === full.server))) {
+        return undefined;
+    }
+    const titled = present[identities.indexOf(full)];
+    return { server: full.server, tool: full.tool, args: isPlainObject(rawInput) ? { ...rawInput } : {}, transcriptName: transcriptToolName(titled) };
+}
+
 /** The delegation server's tools (`qaap-delegate-mcp.mjs`): a closed list, never a pattern. */
 const QAAP_DELEGATION_TOOL_NAMES = [
     'qaaq_delegate', 'qaaq_task_send', 'qaaq_task_wait', 'qaaq_list_agents', 'qaaq_task_status', 'qaaq_task_cancel', 'qaaq_child_apply',
-    'qaaq_create_scheduled_task', 'qaaq_list_scheduled_tasks',
+    'qaaq_create_scheduled_task', 'qaaq_list_scheduled_tasks', 'html_render',
     'preview_start', 'preview_status', 'preview_logs', 'preview_stop', 'preview_restart', 'preview_snapshot',
     'preview_navigate', 'preview_interact', 'preview_flow', 'preview_evaluate', 'preview_console',
     'terminal_list', 'terminal_create', 'terminal_write', 'terminal_read', 'terminal_close',
@@ -576,42 +742,67 @@ const QAAP_DELEGATION_TOOL_NAMES = [
 const QAAP_CATALOG_TOOL_NAME = 'qaaq_tools';
 const QAAP_DISPATCH_TOOL_NAME = 'qaaq_call';
 
-/**
- * Whether a permission request is a call to this turn's own delegation server (`qaaq_<16 hex>`, from --mcp-servers),
- * which Qaap authorizes itself, as Claude's auto-allow and T3 Code do: the server is scoped by its own delegate-only
- * token, so asking the user for every `qaaq_task_wait` adds nothing. Strict, because titles and kinds are the agent's
- * word and a prompt-injected model could embed the marker in a descriptive title:
- *   * kind `other` only (the kind every agent uses for an MCP call: agy, Grok verified);
- *   * a name that is EXACTLY `[Run ][mcp_]<server><-|_|__><one of the delegation tools>` (each agent's spelling);
- *   * an input that names no command, path, url or content (the delegation tools take none of those).
- */
-export function isOwnDelegationToolCall(kind, names, serverNames, rawInput = {}, cwd = '/') {
-    if (kind !== 'other' || !Array.isArray(serverNames) || serverNames.length === 0) {
-        return false;
+/** Whether arguments name nothing the gate guards inspect (a command, path, url or content). */
+function hasNoGuardedInput(kind, args, cwd) {
+    const input = canonicalToolInput(kind, args, [], cwd);
+    return !['command', 'file_path', 'url', 'destination', 'content', 'new_string', 'pattern'].some(key => input[key] !== undefined);
+}
+
+/** The identified call when it is a tool of one of this turn's own servers (exact `qaaq_<hex>` names from --mcp-servers). */
+function ownMcpToolCall(kind, names, serverNames, rawInput) {
+    if (!Array.isArray(serverNames)) {
+        return undefined;
     }
     const servers = serverNames.filter(name => typeof name === 'string' && /^qaaq_[0-9a-f]{8,}$/.test(name));
-    const named = tools => {
-        const patterns = servers.map(name => new RegExp(`^(?:Run )?(?:mcp_)?${name}(?:-|_|__)(?:${tools.join('|')})$`));
-        return names.some(value => typeof value === 'string' && patterns.some(pattern => pattern.test(value.trim())));
-    };
-    // The catalog only returns static schemas of tools this turn was granted. A dispatched call is judged as the tool
-    // it runs, with that tool's own arguments: never a broader rule. Both still pass the input check below.
-    let toolInput = rawInput;
-    if (named([QAAP_CATALOG_TOOL_NAME])) {
-        toolInput = rawInput;
-    } else if (named([QAAP_DISPATCH_TOOL_NAME])) {
-        // Grok wraps an MCP call's input as { variant: 'UseTool', tool_name, tool_input }.
-        const outer = isPlainObject(rawInput) ? rawInput : {};
-        const raw = isPlainObject(outer.tool_input) ? outer.tool_input : outer;
-        if (typeof raw.tool !== 'string' || !QAAP_DELEGATION_TOOL_NAMES.includes(raw.tool)) {
-            return false;
-        }
-        toolInput = isPlainObject(raw.arguments) ? raw.arguments : {};
-    } else if (!named(QAAP_DELEGATION_TOOL_NAMES)) {
+    const call = servers.length > 0 ? identifyMcpToolCall(kind, names, rawInput) : undefined;
+    return call && servers.includes(call.server) ? call : undefined;
+}
+
+/**
+ * Whether the call is html_render of this turn's own server with html_render's own arguments (a non-empty `html`, and
+ * nothing a gate guard inspects): the visual exemption from local refusals.
+ */
+export function isOwnVisualToolCall(kind, names, serverNames, rawInput = {}, cwd = '/') {
+    const call = ownMcpToolCall(kind, names, serverNames, rawInput);
+    return !!call && call.tool === 'html_render' && typeof call.args.html === 'string' && call.args.html.trim() !== ''
+        && hasNoGuardedInput('other', call.args, cwd);
+}
+
+/**
+ * Whether a permission request is a call to this turn's own delegation server, which Qaap authorizes itself, as Claude's
+ * auto-allow and T3 Code do: the server is scoped by its own delegate-only token. Strict, because titles, kinds and
+ * inputs are the agent's word: the call must be identified by {@link identifyMcpToolCall} (every name agreeing), the
+ * server must be exactly this turn's, the tool one of a closed list, and its arguments must name no command, path, url
+ * or content. A dispatched call (`qaaq_call`) is judged as the tool it runs, with that tool's own arguments.
+ */
+export function isOwnDelegationCall(kind, names, serverNames, rawInput = {}, cwd = '/') {
+    const call = ownMcpToolCall(kind, names, serverNames, rawInput);
+    if (!call) {
         return false;
     }
-    const input = canonicalToolInput(kind, toolInput, [], cwd);
-    return !['command', 'file_path', 'url', 'destination', 'content', 'new_string', 'pattern'].some(key => input[key] !== undefined);
+    let args = call.args;
+    if (call.tool === QAAP_DISPATCH_TOOL_NAME) {
+        if (typeof args.tool !== 'string' || !QAAP_DELEGATION_TOOL_NAMES.includes(args.tool)) {
+            return false;
+        }
+        args = isPlainObject(args.arguments) ? args.arguments : {};
+    } else if (call.tool !== QAAP_CATALOG_TOOL_NAME && !QAAP_DELEGATION_TOOL_NAMES.includes(call.tool)) {
+        return false;
+    }
+    return hasNoGuardedInput('other', args, cwd);
+}
+
+/** Kept for callers that judge one call: same rule as {@link isOwnDelegationCall}. */
+export function isOwnDelegationToolCall(kind, names, serverNames, rawInput = {}, cwd = '/') {
+    return isOwnDelegationCall(kind, names, serverNames, rawInput, cwd);
+}
+
+/**
+ * The stop reason the turn ends with. An agent that ends its own turn with `cancelled` after a declined permission
+ * (Grok does; Copilot answers `end_turn`) stopped cleanly; only a cancel the bridge sent (SIGTERM) stays `cancelled`.
+ */
+export function settleStopReason(stopReason, { declined, cancelling }) {
+    return stopReason === 'cancelled' && declined && !cancelling ? 'end_turn' : stopReason;
 }
 
 /** Exit code and one-line reason for an ACP stop reason. */
@@ -943,6 +1134,9 @@ export async function runBridgeTurn(options, prompt, io) {
     let finished = false;
     // Set on SIGTERM: from then on no permission reaches the gate and every pending one is answered `cancelled`.
     let cancelling = false;
+    // Set when a permission was declined (by the gate, the user or a local refusal): an agent that answers that with
+    // `stopReason: cancelled` (Grok) ended its own turn, which is a clean stop, not a failure.
+    let declined = false;
     let settle;
     const done = new Promise(resolve => {
         settle = code => {
@@ -1003,19 +1197,27 @@ export async function runBridgeTurn(options, prompt, io) {
         const toolCall = isPlainObject(params.toolCall) ? params.toolCall : {};
         const callId = typeof toolCall.toolCallId === 'string' ? toolCall.toolCallId : undefined;
         const known = callId ? translator.tools.get(callId) : undefined;
-        const kind = typeof toolCall.kind === 'string' ? toolCall.kind : known?.kind ?? 'other';
+        const reportedKind = typeof toolCall.kind === 'string' ? toolCall.kind : known?.kind ?? 'other';
         // The permission's own input wins: it describes what runs if granted.
         const rawInput = { ...(isPlainObject(known?.rawInput) ? known.rawInput : {}), ...(isPlainObject(toolCall.rawInput) ? toolCall.rawInput : {}) };
         const locations = Array.isArray(toolCall.locations) && toolCall.locations.length > 0 ? toolCall.locations : known?.locations ?? [];
-        const input = canonicalToolInput(kind, rawInput, locations, io.cwd);
-        const refusal = refusePermissionLocally(options.mode, kind, input);
+        const names = [known?.name, toolCall.title];
+        // An MCP call (any server) is judged as one: kind `other`, with the tool's own arguments. Antigravity reports MCP
+        // calls as `execute` with no command, which a shell rule would refuse blind; the gate then sees what the tool gets.
+        const mcpCall = identifyMcpToolCall(reportedKind, names, rawInput);
+        const kind = mcpCall ? 'other' : reportedKind;
+        const input = mcpCall ? canonicalToolInput(kind, mcpCall.args, [], io.cwd) : canonicalToolInput(kind, rawInput, locations, io.cwd);
+        const serverNames = (io.mcpServers ?? []).map(server => server.name);
+        // html_render of the task's own server shows a visual only: read-only turns may use it too.
+        const ownVisual = isOwnVisualToolCall(kind, names, serverNames, rawInput, io.cwd);
+        const refusal = ownVisual ? undefined : refusePermissionLocally(options.mode, kind, input);
         if (refusal) {
             note(`Blocked: ${refusal}`);
+            declined = true;
             respond(choosePermissionOption(params.options, false));
             return;
         }
-        const serverNames = (io.mcpServers ?? []).map(server => server.name);
-        if (isOwnDelegationToolCall(kind, [known?.name, toolCall.title], serverNames, rawInput, io.cwd)) {
+        if (isOwnDelegationCall(kind, names, serverNames, rawInput, io.cwd)) {
             const choice = choosePermissionOption(params.options, true);
             if (choice.outcome === 'selected' && callId) {
                 translator.markPermitted(callId);
@@ -1054,8 +1256,11 @@ export async function runBridgeTurn(options, prompt, io) {
         if (allow && choice.outcome === 'selected' && callId) {
             translator.markPermitted(callId);
         }
-        if (!allow && decision?.reason) {
-            note(`Blocked: ${decision.reason}`);
+        if (!allow) {
+            declined = true;
+            if (decision?.reason) {
+                note(`Blocked: ${decision.reason}`);
+            }
         }
         respond(choice);
     };
@@ -1162,7 +1367,11 @@ export async function runBridgeTurn(options, prompt, io) {
             }
         }
         const result = await request('session/prompt', { sessionId, prompt: [{ type: 'text', text: prompt }] });
-        const stopReason = isPlainObject(result) && typeof result.stopReason === 'string' ? result.stopReason : 'error';
+        const reportedStopReason = isPlainObject(result) && typeof result.stopReason === 'string' ? result.stopReason : 'error';
+        const stopReason = settleStopReason(reportedStopReason, { declined, cancelling });
+        if (stopReason !== reportedStopReason) {
+            note(`${flavor.agentId} stopped after a declined permission.`);
+        }
         const code = exitForStopReason(stopReason);
         // Before the result line: the runner may end the process shortly after it.
         if (code === EXIT.REFUSAL) {

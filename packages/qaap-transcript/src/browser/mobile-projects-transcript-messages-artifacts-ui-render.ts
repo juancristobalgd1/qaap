@@ -54,6 +54,7 @@ import { createMobileStoppedTurnLineElement, isPlainStopText } from './mobile-st
 import { createMobileTurnClosingReportElement } from './mobile-turn-closing-report';
 import { MOBILE_TURN_RESULT_CLASS } from './mobile-turn-result-footer';
 import { createMobilePreviewToolCardElement, findLatestPreviewToolResultInSegments, type MobilePreviewToolCardCallbacks } from './mobile-preview-tool-card';
+import { createMobileVisualToolCard, findQaapVisualToolSegments } from './mobile-visual-tool-card';
 import {
     applyMobilePreviewToolCardLiveState,
     createQaapConversationPreviewLiveResolver,
@@ -254,6 +255,11 @@ export function createTranscriptAgentSegmentsRowExtracted(ctx: MobileProjectsTra
             // Only the conversation's newest agent message polls; older cards get one check.
             const isLatestTurn = !conv || !options?.message || options.message.id === ctx.resolveLastAgentMessage(conv)?.id;
             void syncMobilePreviewToolCardLiveState(previewCard, previewToolResult.state, previewCallbacks, { poll: isLatestTurn });
+        }
+        // `html_render` visuals of the turn: one sandboxed card each, rebuilt from the same tool-call input on reload.
+        // Cards share one delegated message listener; a re-rendered row's frames are pruned once they leave the DOM.
+        for (const visualSegment of findQaapVisualToolSegments(segments)) {
+            body.append(createMobileVisualToolCard(visualSegment).element);
         }
         // The turn's closing report (blocked / warnings) as a quiet closing row. Clean "done" turns
         // stay quiet; failures have their own dialog above; turns with changes already carry warning

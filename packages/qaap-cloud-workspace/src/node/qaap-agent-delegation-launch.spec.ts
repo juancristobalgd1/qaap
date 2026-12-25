@@ -42,6 +42,9 @@ import type { QaapTaskSandbox } from './qaap-task-sandbox';
 import { QaapToolGateTokenService } from './qaap-tool-gate-token-service';
 
 describe('agent delegation launch', () => {
+    // html_render (toolset `visual`) is on by default and would join these exact toolset lists; it has its own spec.
+    before(() => { process.env.QAAP_AGENT_VISUAL_TOOLS = '0'; });
+    after(() => { delete process.env.QAAP_AGENT_VISUAL_TOOLS; });
 
     describe('MCP config and command line', () => {
         const wiring = { mcpServerName: 'qaaq_0123456789abcdef', url: 'http://127.0.0.1:4873', token: 'secret-token' };

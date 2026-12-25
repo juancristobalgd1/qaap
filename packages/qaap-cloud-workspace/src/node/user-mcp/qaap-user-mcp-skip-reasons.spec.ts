@@ -24,6 +24,9 @@ const FLAGS = ['QAAP_AGENT_PREVIEW_TOOLS', 'QAAP_AGENT_DELEGATION', QAAP_USER_MC
 const NOTICE = /^\[qaap-user-mcp\] task (task-[a-z-]+): servers are attached but this turn has no user tools \(([^)]+)\)$/;
 
 describe('turns that lose the user MCP toolset say why', () => {
+    // html_render (toolset `visual`) is on by default and would join these exact toolset lists; it has its own spec.
+    before(() => { process.env.QAAP_AGENT_VISUAL_TOOLS = '0'; });
+    after(() => { delete process.env.QAAP_AGENT_VISUAL_TOOLS; });
     const saved: Record<string, string | undefined> = {};
     const warnings: string[] = [];
     let realWarn: typeof console.warn;

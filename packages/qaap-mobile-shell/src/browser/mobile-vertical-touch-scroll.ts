@@ -190,6 +190,7 @@ export const MOBILE_VERTICAL_SCROLL_SELECTORS = [
     '.chat-view-widget',
     '.chat-tree-view-widget .body',
     '.theia-mobile-projects-scroll',
+    '.qaap-pr-check-log',
     '.theia-mobile-aux-menu-plugins-list',
     '.theia-qaap-usage-body',
     '.qaap-sidebar-notices-body',

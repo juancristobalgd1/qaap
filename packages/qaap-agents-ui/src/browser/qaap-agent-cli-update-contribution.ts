@@ -11,11 +11,13 @@ import { FrontendApplicationContribution } from '@theia/core/lib/browser/fronten
 import { FrontendApplicationStateService } from '@theia/core/lib/browser/frontend-application-state';
 import {
     fetchAgentCliUpdates,
+    isAgentCliUpdateFirstLaunch,
     isAgentCliUpdateInDailyCooldown,
     isAgentCliUpdateSnoozed,
     pickNextAgentUpdateToShow,
     countAgentUpdatesToShow,
     readAgentCliUpdateDismissMap,
+    rememberAgentCliUpdateBaseline,
     rememberAgentCliUpdateDismiss,
     rememberAgentCliUpdateShown,
     snoozeAgentCliUpdates,
@@ -97,10 +99,20 @@ export class QaapAgentCliUpdateContribution implements FrontendApplicationContri
         }
         this.pendingUpdates = updates;
         const now = Date.now();
+        if (trigger === 'boot' && isAgentCliUpdateFirstLaunch()) {
+            // A clean profile's first launch belongs to its setup and install flow: record the baseline
+            // quietly, so the first notice waits for a later launch.
+            rememberAgentCliUpdateBaseline();
+            return;
+        }
         if (
             this.laterChosenThisSession
             || isAgentCliUpdateSnoozed(now)
-            || (trigger === 'boot' && (isAgentCliUpdateInDailyCooldown(now) || this.isNarrowMobileViewport()))
+            || (trigger === 'boot' && (
+                isAgentCliUpdateInDailyCooldown(now)
+                || this.isNarrowMobileViewport()
+                || this.isInstallInProgress()
+            ))
         ) {
             return;
         }
@@ -117,6 +129,11 @@ export class QaapAgentCliUpdateContribution implements FrontendApplicationContri
             rememberAgentCliUpdateShown(now);
         }
         this.present(next, countAgentUpdatesToShow(updates, dismissed));
+    }
+
+    /** A harness install already running (setup or a user-started update) keeps the boot notice away from it. */
+    protected isInstallInProgress(): boolean {
+        return this.tracker?.getJobs().some(job => job.status === 'updating') ?? false;
     }
 
     /** Suppress automatic boot CLI update toasts on narrow mobile screens so they do not crowd the composer/header. */

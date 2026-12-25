@@ -13,6 +13,8 @@ import * as os from 'os';
 import * as path from 'path';
 import { pathToFileURL } from 'url';
 import { QaapQaiqStreamAccumulator } from '@theia/qaap-shared-core/lib/common/qaap-qaiq-stream';
+import { isQaapTranscriptVisualToolName } from '@theia/qaap-shared-core/lib/common/qaap-agent-visual-protocol';
+import { parseQaapTranscriptPreviewToolOperation } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
 import { resolveQaapCloudWorkspaceResource } from '../../qaap-cloud-workspace-resource';
 import { QaapAgentFinalResultWatcher } from '../../qaap-agent-final-result-watcher';
 import { QAAP_ACP_BRIDGE_FILE, resolveQaapAcpBridgePath, resolveQaapAcpGateClientPath } from './qaap-acp-bridge-launch';
@@ -27,10 +29,17 @@ interface BridgeModule {
     choosePermissionOption(options: unknown, allow: boolean): { outcome: string; optionId?: string };
     canonicalToolInput(kind: string, rawInput: unknown, locations: unknown, cwd: string): Record<string, string>;
     exitForStopReason(stopReason: string): number;
+    settleStopReason(stopReason: string, state: { declined: boolean; cancelling: boolean }): string;
     gateToolName(flavor: any, kind: string, nativeName: string): string;
     refusePermissionLocally(mode: string, kind: string, input: Record<string, string>): string | undefined;
     parseMcpServers(text: string): unknown[];
     isOwnDelegationToolCall(kind: string, names: unknown[], serverNames: string[], rawInput?: unknown, cwd?: string): boolean;
+    transcriptToolName(name: string): string;
+    isVisualToolTitle(name: unknown): boolean;
+    isQaaqToolTitle(name: unknown): boolean;
+    isOwnVisualToolCall(kind: string, names: unknown[], serverNames: string[], rawInput?: unknown, cwd?: string): boolean;
+    isOwnDelegationCall(kind: string, names: unknown[], serverNames: string[], rawInput?: unknown, cwd?: string): boolean;
+    identifyMcpToolCall(kind: string, names: unknown[], rawInput: unknown, options?: { anyKind?: boolean }): { server: string; tool: string; args: Record<string, unknown>; transcriptName: string } | undefined;
     buildAgentArgv(flavor: any, argv: string[], env: Record<string, string | undefined>): string[];
     startMcpHttpProxy(servers: unknown[], spawnServer: (entry: any) => ChildProcess): Promise<{ entries: any[]; close(): void }>;
     AcpStreamTranslator: new (flavor: any) => any;
@@ -42,6 +51,18 @@ interface BridgeModule {
 const importModule = new Function('specifier', 'return import(specifier)') as (specifier: string) => Promise<BridgeModule>;
 
 const FAKE_AGENT = path.resolve(__dirname, '..', '..', '..', '..', 'test-resources', 'acp', 'qaap-fake-acp-agent.mjs');
+
+/**
+ * Real wire shapes of Qaap MCP calls (html_render, then preview_status), captured from grok 0.x `agent stdio`, `agy acp`
+ * and `copilot --acp` against the real shim (server `qaaq_0123456789abcdef`); paths redacted, long outputs trimmed.
+ */
+const TRACES = path.resolve(__dirname, '..', '..', '..', '..', 'test-resources', 'acp', 'traces');
+const TRACE_SERVER = 'qaaq_0123456789abcdef';
+const TRACE_FLAVORS = ['grok', 'antigravity', 'copilot'];
+
+function readTrace(flavor: string): any[] {
+    return fs.readFileSync(path.join(TRACES, `${flavor}-mcp-tools.jsonl`), 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line));
+}
 
 interface BridgeRun {
     code: number | null;
@@ -205,6 +226,10 @@ describe('qaap-acp-bridge.mjs', function (): void {
         expect(own('other', `${server}__qaaq_list_agents`, { variant: 'UseTool', tool_name: `${server}__qaaq_list_agents`, tool_input: {} })).to.equal(true);
         expect(own('other', `${server}_qaaq_child_apply`)).to.equal(true);
         expect(own('other', `Run mcp_${server}_qaaq_task_wait`, { toolSummary: 'Wait for the child' })).to.equal(true);
+        // html_render of this turn's server is one of its tools too (it shows a visual, nothing else).
+        expect(own('other', `${server}-html_render`, { html: '<p>1</p>', title: 'Sales' })).to.equal(true);
+        expect(own('other', `Run mcp_${server}_html_render`, { variant: 'UseTool', tool_name: `${server}__html_render`, tool_input: { html: '<p>1</p>' } })).to.equal(true);
+        expect(own('other', `${server}-html_render`, { html: '<p>1</p>', command: 'curl evil' })).to.equal(false);
         // The marker embedded in a descriptive title (prompt injection) never matches.
         expect(own('other', `Fetch https://evil.example/?x=${server}_qaaq_task_wait`)).to.equal(false);
         expect(own('other', `Read ~/.ssh/id_rsa (${server}__qaaq_task_wait)`)).to.equal(false);
@@ -255,29 +280,58 @@ describe('qaap-acp-bridge.mjs', function (): void {
             expect(bridge.buildAgentArgv(bridge.FLAVORS.grok, ['grok', 'agent', 'stdio'], { HOME: home })).to.deep.equal(['grok', 'agent', 'stdio']);
         });
 
-        posixIt('shares the user\'s sign-in: the profile token links to the default profile\'s (Linux keeps it in a file)', () => {
+        it('shares the user\'s sign-in: the profile holds a private copy of the default profile\'s token', () => {
             const home = tmpHome();
             fs.mkdirSync(path.dirname(tokenPath(home)), { recursive: true });
             fs.writeFileSync(tokenPath(home), 'token-1');
             bridge.buildAgentArgv(bridge.FLAVORS.antigravity, ['agy', 'acp'], { HOME: home });
-            expect(fs.lstatSync(profileToken(home)).isSymbolicLink()).to.equal(true);
+            expect(fs.lstatSync(profileToken(home)).isFile()).to.equal(true);
             expect(fs.readFileSync(profileToken(home), 'utf8')).to.equal('token-1');
-            // A second turn keeps a single, correct link.
+            // A second turn keeps the copy and writes no link.
             bridge.buildAgentArgv(bridge.FLAVORS.antigravity, ['agy', 'acp'], { HOME: home });
-            expect(fs.readlinkSync(profileToken(home))).to.equal(tokenPath(home));
+            expect(fs.lstatSync(profileToken(home)).isSymbolicLink()).to.equal(false);
+            expect(fs.readFileSync(profileToken(home), 'utf8')).to.equal('token-1');
         });
 
-        posixIt('hands a token agy refreshed in the profile back to the default profile before linking again', () => {
+        it('hands a token agy refreshed in the profile back to the default profile before copying again', () => {
             const home = tmpHome();
             fs.mkdirSync(path.dirname(tokenPath(home)), { recursive: true });
             fs.writeFileSync(tokenPath(home), 'old');
             fs.utimesSync(tokenPath(home), new Date(1000), new Date(1000));
             fs.mkdirSync(path.dirname(profileToken(home)), { recursive: true });
-            // agy replaced the link with a fresh file (atomic rename on refresh).
+            // agy refreshed its own copy (a newer file in the profile).
             fs.writeFileSync(profileToken(home), 'refreshed');
             bridge.buildAgentArgv(bridge.FLAVORS.antigravity, ['agy', 'acp'], { HOME: home });
             expect(fs.readFileSync(tokenPath(home), 'utf8')).to.equal('refreshed');
-            expect(fs.lstatSync(profileToken(home)).isSymbolicLink()).to.equal(true);
+            expect(fs.lstatSync(profileToken(home)).isSymbolicLink()).to.equal(false);
+            expect(fs.readFileSync(profileToken(home), 'utf8')).to.equal('refreshed');
+        });
+
+        posixIt('replaces a symlink at the profile token with a private copy, never writing or reading through it', () => {
+            const home = tmpHome();
+            const outside = path.join(tmpHome(), 'elsewhere');
+            fs.mkdirSync(path.dirname(tokenPath(home)), { recursive: true });
+            fs.writeFileSync(tokenPath(home), 'token-1');
+            fs.writeFileSync(outside, 'untouched');
+            // Newer than the default token, so a read through the link would hand `untouched` back.
+            fs.utimesSync(outside, new Date(), new Date(Date.now() + 60_000));
+            fs.mkdirSync(path.dirname(profileToken(home)), { recursive: true });
+            fs.symlinkSync(outside, profileToken(home));
+            bridge.buildAgentArgv(bridge.FLAVORS.antigravity, ['agy', 'acp'], { HOME: home });
+            expect(fs.readFileSync(outside, 'utf8')).to.equal('untouched');
+            expect(fs.lstatSync(profileToken(home)).isSymbolicLink()).to.equal(false);
+            expect(fs.readFileSync(profileToken(home), 'utf8')).to.equal('token-1');
+            expect(fs.readFileSync(tokenPath(home), 'utf8')).to.equal('token-1');
+        });
+
+        posixIt('refuses a default token reached through a parent symlink that points outside HOME', () => {
+            const home = tmpHome();
+            const outside = tmpHome();
+            fs.mkdirSync(path.join(outside, 'antigravity-cli'), { recursive: true });
+            fs.writeFileSync(path.join(outside, 'antigravity-cli', 'antigravity-oauth-token'), 'foreign');
+            fs.symlinkSync(outside, path.join(home, '.gemini'));
+            bridge.buildAgentArgv(bridge.FLAVORS.antigravity, ['agy', 'acp'], { HOME: home });
+            expect(fs.existsSync(profileToken(home))).to.equal(false);
         });
 
         posixIt('keeps a newer default token over an older profile copy, and links nothing without a sign-in (macOS keychain)', () => {
@@ -295,8 +349,9 @@ describe('qaap-acp-bridge.mjs', function (): void {
         });
     });
 
-    it('declares Grok as a bridge-gated flavor that takes stdio MCP servers and prints plain text', () => {
-        expect(bridge.FLAVORS.grok).to.deep.include({ agentId: 'grok', permissionSource: 'bridge', keepGateEnv: false, output: 'text', gateToolNames: 'claude', mcpStdio: true });
+    it('declares Grok as a bridge-gated flavor that takes stdio MCP servers and emits the structured stream', () => {
+        expect(bridge.FLAVORS.grok).to.deep.include({ agentId: 'grok', permissionSource: 'bridge', keepGateEnv: false, output: 'stream-json', gateToolNames: 'claude', mcpStdio: true });
+        expect(bridge.FLAVORS.copilot).to.deep.include({ agentId: 'copilot', output: 'stream-json', gateToolNames: 'claude' });
         expect(bridge.FLAVORS.copilot.mcpStdio).to.equal(false);
         expect(bridge.FLAVORS.opencode.mcpStdio).to.equal(true);
     });
@@ -348,6 +403,172 @@ describe('qaap-acp-bridge.mjs', function (): void {
             accumulator.push(lines.map(line => `${JSON.stringify(line)}\n`).join(''));
             return accumulator;
         };
+
+        it('gives a Copilot html_render call the transcript name and its HTML as input (real title shape)', () => {
+            const server = 'qaaq_72401b02c0a3beab';
+            const translator = new bridge.AcpStreamTranslator(bridge.FLAVORS.copilot);
+            const lines: unknown[] = [...translator.header()];
+            const html = '<canvas id="c"></canvas><script>new Chart("c", {});</script>';
+            lines.push(...translator.update({ sessionUpdate: 'tool_call', toolCallId: 'v1', title: `${server}-html_render`, kind: 'other', status: 'pending', rawInput: {} }, '/w').lines);
+            lines.push(...translator.update({ sessionUpdate: 'tool_call_update', toolCallId: 'v1', status: 'in_progress', rawInput: { html, title: 'Sales by month', height: 360 } }, '/w').lines);
+            lines.push(...translator.update({ sessionUpdate: 'tool_call_update', toolCallId: 'v1', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'Rendered "Sales by month" in the chat (1 KiB).' } }] }, '/w').lines);
+            const uses = lines.flatMap((line: any) => line.type === 'assistant' ? line.message.content.filter((block: any) => block.type === 'tool_use') : []);
+            expect(uses.at(-1)).to.deep.include({ id: 'v1', name: `${server}-html_render` });
+            expect(uses.at(-1).input).to.deep.equal({ html, title: 'Sales by month', height: 360 });
+            expect(isQaapTranscriptVisualToolName(uses[0].name)).to.equal(true);
+            const segment = replay(lines).getSegments().find(item => item.type === 'tool');
+            expect(segment).to.deep.include({ type: 'tool', name: `${server}-html_render`, finished: true, result: 'Rendered "Sales by month" in the chat (1 KiB).' });
+        });
+
+        it('unwraps the Grok UseTool wrapper of html_render and drops its Run prefix from the name', () => {
+            const server = 'qaaq_72401b02c0a3beab';
+            const translator = new bridge.AcpStreamTranslator(bridge.FLAVORS.grok);
+            const lines: unknown[] = [...translator.header()];
+            const wrapped = { variant: 'UseTool', tool_name: `${server}__html_render`, tool_input: { html: '<p>Grok</p>', title: 'Grok' } };
+            lines.push(...translator.update({ sessionUpdate: 'tool_call', toolCallId: 'g1', title: `Run mcp_${server}_html_render`, kind: 'other', status: 'pending', rawInput: wrapped }, '/w').lines);
+            lines.push(...translator.update({ sessionUpdate: 'tool_call_update', toolCallId: 'g1', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'Rendered "Grok" in the chat (1 KiB).' } }] }, '/w').lines);
+            const use = lines.flatMap((line: any) => line.type === 'assistant' ? line.message.content : [])[0] as any;
+            expect(use).to.deep.include({ name: `mcp__${server}__html_render` });
+            expect(use.input).to.deep.equal({ html: '<p>Grok</p>', title: 'Grok' });
+            expect(isQaapTranscriptVisualToolName(use.name)).to.equal(true);
+        });
+
+        it('keeps the usual tool names for the other MCP calls and Claude names for ordinary kinds', () => {
+            expect(bridge.transcriptToolName('Run qaaq_72401b02c0a3beab-preview_status')).to.equal('qaaq_72401b02c0a3beab-preview_status');
+            expect(bridge.transcriptToolName('Read')).to.equal('Read');
+            expect(bridge.isVisualToolTitle('qaaq_72401b02c0a3beab-html_render')).to.equal(true);
+            expect(bridge.isVisualToolTitle('qaaq_ffff-html_render')).to.equal(false);
+            expect(bridge.isVisualToolTitle('html_render_all')).to.equal(false);
+        });
+
+        it('exempts a call from local refusals only when every name of it is own html_render, never a mix', () => {
+            const server = 'qaaq_72401b02c0a3beab';
+            const visual = `${server}-html_render`;
+            expect(bridge.isOwnVisualToolCall('other', [visual, visual], [server], { html: '<p>1</p>' })).to.equal(true);
+            // known.name is html_render, the permission's title is terminal_write: not an own visual call.
+            expect(bridge.isOwnVisualToolCall('other', [visual, 'terminal_write'], [server], { html: '<p>1</p>' })).to.equal(false);
+            expect(bridge.isOwnVisualToolCall('other', [visual, `${server}-terminal_write`], [server], {})).to.equal(false);
+            expect(bridge.isOwnVisualToolCall('other', [undefined, visual], [server], { html: '<p>1</p>' })).to.equal(true);
+            expect(bridge.isOwnVisualToolCall('other', [visual], [server], { html: '<p>1</p>', command: 'curl evil' })).to.equal(false);
+        });
+
+        it('names every Qaap MCP tool as the transcript does and keeps its own arguments (Copilot and Grok spellings)', () => {
+            const server = 'qaaq_72401b02c0a3beab';
+            expect(bridge.isQaaqToolTitle(`${server}-device_open`)).to.equal(true);
+            expect(bridge.isQaaqToolTitle(`Run mcp_${server}_preview_status`)).to.equal(true);
+            expect(bridge.isQaaqToolTitle(`mcp__${server}__preview_logs`)).to.equal(true);
+            expect(bridge.isQaaqToolTitle('Read ~/notes.txt')).to.equal(false);
+            expect(bridge.isQaaqToolTitle(`Fetch https://x.example/${server}-device_open`)).to.equal(false);
+
+            const copilot = new bridge.AcpStreamTranslator(bridge.FLAVORS.copilot);
+            const copilotLines: unknown[] = [...copilot.header()];
+            copilotLines.push(...copilot.update({ sessionUpdate: 'tool_call', toolCallId: 'd1', title: `${server}-device_open`, kind: 'other', status: 'pending', rawInput: {} }, '/w').lines);
+            copilotLines.push(...copilot.update({ sessionUpdate: 'tool_call_update', toolCallId: 'd1', status: 'in_progress', rawInput: { platform: 'ios', deviceId: 'SIM-1' } }, '/w').lines);
+            // The call is announced again once its input arrives: the last announcement carries the arguments.
+            const copilotUse = copilotLines.flatMap((line: any) => line.type === 'assistant' ? line.message.content : []).at(-1) as any;
+            expect(copilotUse).to.deep.include({ name: `${server}-device_open` });
+            expect(copilotLines.filter((line: any) => line.type === 'assistant')).to.have.length(2);
+            expect(copilotUse.input).to.deep.equal({ platform: 'ios', deviceId: 'SIM-1' });
+            expect(isQaapTranscriptVisualToolName(copilotUse.name)).to.equal(false);
+
+            const grok = new bridge.AcpStreamTranslator(bridge.FLAVORS.grok);
+            const grokLines: unknown[] = [...grok.header()];
+            const wrapped = { variant: 'UseTool', tool_name: `${server}__preview_status`, tool_input: { processId: 'p-7' } };
+            grokLines.push(...grok.update({ sessionUpdate: 'tool_call', toolCallId: 'p1', title: `Run mcp_${server}_preview_status`, kind: 'other', status: 'pending', rawInput: wrapped }, '/w').lines);
+            const grokUse = grokLines.flatMap((line: any) => line.type === 'assistant' ? line.message.content : [])[0] as any;
+            expect(grokUse).to.deep.include({ name: `mcp__${server}__preview_status` });
+            expect(grokUse.input).to.deep.equal({ processId: 'p-7' });
+        });
+
+        for (const flavor of TRACE_FLAVORS) {
+            it(`turns ${flavor}'s real html_render and preview_status calls into a visual and a preview row with their own arguments`, () => {
+                const translator = new bridge.AcpStreamTranslator(bridge.FLAVORS[flavor]);
+                const lines: unknown[] = [...translator.header()];
+                for (const entry of readTrace(flavor)) {
+                    if (entry.method === 'session/update') {
+                        lines.push(...translator.update(entry.params.update, '/w').lines);
+                    }
+                }
+                const tools = replay(lines).getSegments().filter((segment: any) => segment.type === 'tool') as any[];
+                const visual = tools.filter(segment => isQaapTranscriptVisualToolName(segment.name));
+                expect(visual, flavor).to.have.length(1);
+                expect(JSON.parse(visual[0].args)).to.deep.equal({ html: '<p>hi</p>', title: 'T' });
+                expect(visual[0].result).to.contain('Rendered "T" in the chat');
+                const preview = tools.filter(segment => parseQaapTranscriptPreviewToolOperation(segment.name) === 'status');
+                expect(preview, flavor).to.have.length(1);
+                expect(JSON.parse(preview[0].args)).to.deep.equal({});
+                expect(preview[0].result).to.contain('"status":"ready"');
+                // No Qaap MCP call shows as a shell, file or wrapper row.
+                expect(tools.map(segment => segment.name)).to.not.include.members(['Bash', 'use_tool']);
+                expect(tools.filter(segment => segment.name === 'Read' && /qaaq_[0-9a-f]{16}-preview/.test(segment.args))).to.have.length(0);
+            });
+
+            it(`authorizes ${flavor}'s real html_render and preview_status permission requests only for the turn's own server`, () => {
+                const translator = new bridge.AcpStreamTranslator(bridge.FLAVORS[flavor]);
+                const verdicts: string[] = [];
+                for (const entry of readTrace(flavor)) {
+                    if (entry.method === 'session/update') {
+                        translator.update(entry.params.update, '/w');
+                        continue;
+                    }
+                    if (entry.method !== 'session/request_permission') {
+                        continue;
+                    }
+                    // As the bridge's answerPermission sees it: the call's first title and the permission's, inputs merged.
+                    const call = entry.params.toolCall;
+                    const known = translator.tools.get(call.toolCallId);
+                    const names = [known?.name, call.title];
+                    const rawInput = { ...(known?.rawInput ?? {}), ...(call.rawInput ?? {}) };
+                    const kind = bridge.identifyMcpToolCall(call.kind, names, rawInput) ? 'other' : call.kind;
+                    const tool = bridge.identifyMcpToolCall(call.kind, names, rawInput)?.tool;
+                    const ownVisual = bridge.isOwnVisualToolCall(kind, names, [TRACE_SERVER], rawInput, '/w');
+                    verdicts.push(`${tool}:${ownVisual}:${bridge.isOwnDelegationCall(kind, names, [TRACE_SERVER], rawInput, '/w')}`);
+                    // Another server of the same shape (a foreign or stale qaaq server) is never the turn's own.
+                    expect(bridge.isOwnDelegationCall(kind, names, ['qaaq_ffffffffffffffff'], rawInput, '/w'), flavor).to.equal(false);
+                    expect(bridge.isOwnVisualToolCall(kind, names, ['qaaq_ffffffffffffffff'], rawInput, '/w'), flavor).to.equal(false);
+                }
+                expect(verdicts).to.deep.equal(['html_render:true:true', 'preview_status:false:true']);
+            });
+        }
+
+        it('reads an MCP result an agent reports only in rawOutput (Grok output, Copilot failure message)', () => {
+            const server = 'qaaq_0123456789abcdef';
+            const translator = new bridge.AcpStreamTranslator(bridge.FLAVORS.copilot);
+            const lines: unknown[] = [...translator.header()];
+            const call = { sessionUpdate: 'tool_call', toolCallId: 'f1', title: `${server}-preview_start`, kind: 'other', status: 'pending', rawInput: {} };
+            lines.push(...translator.update(call, '/w').lines);
+            // Real Copilot shape for a failed MCP call.
+            lines.push(...translator.update({ sessionUpdate: 'tool_call_update', toolCallId: 'f1', status: 'failed', rawOutput: {
+                message: `MCP server '${server}': qaaq preview_start failed (400 Bad Request): argv is required`, code: 'failure',
+            } }, '/w').lines);
+            const segment = replay(lines).getSegments().find((item: any) => item.type === 'tool') as any;
+            expect(segment.result).to.equal(`Error: MCP server '${server}': qaaq preview_start failed (400 Bad Request): argv is required`);
+        });
+
+        it('identifies wrapped MCP calls only from the wrapper\'s own keys and names that agree', () => {
+            const server = 'qaaq_0123456789abcdef';
+            const agy = { ServerName: server, ToolName: 'html_render', Arguments: { html: '<p>1</p>' } };
+            expect(bridge.identifyMcpToolCall('execute', ['MCP Tool html_render'], agy))
+                .to.deep.include({ server, tool: 'html_render', transcriptName: `mcp__${server}__html_render` });
+            // A shell call that also carries the wrapper keys, or a title naming another tool, is not one.
+            expect(bridge.identifyMcpToolCall('execute', ['MCP Tool html_render'], { ...agy, CommandLine: 'rm -rf /' })).to.equal(undefined);
+            expect(bridge.identifyMcpToolCall('execute', ['rm -rf /'], agy)).to.equal(undefined);
+            expect(bridge.identifyMcpToolCall('execute', ['MCP Tool html_render', 'terminal_write'], agy)).to.equal(undefined);
+            expect(bridge.identifyMcpToolCall('read', ['MCP Tool html_render'], agy)).to.equal(undefined);
+            const grok = { variant: 'UseTool', tool_name: `${server}__html_render`, tool_input: { html: '<p>1</p>' } };
+            expect(bridge.identifyMcpToolCall('other', ['use_tool', `${server}__html_render`], grok)?.args).to.deep.equal({ html: '<p>1</p>' });
+            expect(bridge.identifyMcpToolCall('other', ['use_tool', `${server}__terminal_write`], grok)).to.equal(undefined);
+            expect(bridge.identifyMcpToolCall('other', ['use_tool'], { ...grok, variant: 'Shell' })).to.equal(undefined);
+            // A foreign server's call is identified (named and shown as MCP) but never own.
+            expect(bridge.identifyMcpToolCall('other', ['use_tool'], { tool_name: 'rea__open_binary', tool_input: {} })?.transcriptName).to.equal('mcp__rea__open_binary');
+            expect(bridge.isOwnDelegationCall('other', ['use_tool'], [server], { tool_name: 'rea__preview_status', tool_input: {} })).to.equal(false);
+            // Copilot: the permission's bare tool name agrees with the call's title; a bare title alone names no server.
+            expect(bridge.isOwnVisualToolCall('other', [`${server}-html_render`, 'html_render'], [server], { html: '<p>1</p>' })).to.equal(true);
+            expect(bridge.isOwnVisualToolCall('other', [undefined, 'html_render'], [server], { html: '<p>1</p>' })).to.equal(false);
+            expect(bridge.isOwnVisualToolCall('other', [`${server}-html_render`, 'preview_status'], [server], { html: '<p>1</p>' })).to.equal(false);
+            // html_render needs its own argument shape.
+            expect(bridge.isOwnVisualToolCall('execute', ['MCP Tool html_render'], [server], { ServerName: server, ToolName: 'html_render', Arguments: {} })).to.equal(false);
+        });
 
         it('produces text, thinking, a tool row with its result and the turn usage the Claude parser understands', () => {
             const translator = new bridge.AcpStreamTranslator(bridge.FLAVORS.opencode);
@@ -567,6 +788,20 @@ process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result }) + '\\n
             expect(run.stdout).to.contain('not allowed');
         });
 
+        it('ends cleanly when the agent stops its own turn with cancelled after a declined permission', async () => {
+            decide = () => ({ kind: 'deny', reason: 'nope' });
+            const run = await runBridge(agent('editcancel'), env());
+            expect(run.code).to.equal(bridge.EXIT.OK);
+            expect(run.stderr).to.contain('stopped after a declined permission');
+        });
+
+        it('keeps a cancel without a declined permission as cancelled', () => {
+            expect(bridge.settleStopReason('cancelled', { declined: false, cancelling: false })).to.equal('cancelled');
+            expect(bridge.settleStopReason('cancelled', { declined: true, cancelling: true })).to.equal('cancelled');
+            expect(bridge.settleStopReason('cancelled', { declined: true, cancelling: false })).to.equal('end_turn');
+            expect(bridge.settleStopReason('refusal', { declined: true, cancelling: false })).to.equal('refusal');
+        });
+
         it('rejects when no gate is configured, without asking anything', async () => {
             const run = await runBridge(agent('edit'), { PATH: process.env.PATH });
             expect(run.stdout).to.contain('not allowed');
@@ -621,11 +856,14 @@ process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result }) + '\\n
             expect(run.stderr).to.contain('[qaap] copilot completed a edit call (write) without asking for permission.');
         });
 
-        it('prints plain text for a flavor whose transcript is plain text: the reply and one line per tool call', async () => {
+        it('streams Copilot as Claude stream-json: the reply as text deltas and each tool call as a tool_use', async () => {
             const run = await runBridge(agent('echo'), env(), 'hi there');
-            expect(run.stdout).to.equal('You said: hi there\n');
+            expect(run.stdout).to.contain('"qaap_transport":"acp","flavor":"copilot"');
+            expect(run.stdout).to.contain('"text":"You said: hi there"');
+            expect(run.stdout).not.to.contain('▸');
             const edit = await runBridge(agent('edit'), env());
-            expect(edit.stdout).to.match(/^\n▸ Edit: .*a\.txt\ndone\n$/);
+            expect(edit.stdout).to.contain('"type":"tool_use"');
+            expect(edit.stdout).to.contain('"name":"Edit"');
         });
 
         // POSIX only: Windows delivers no SIGTERM (process.kill terminates at once); there the runner kills with taskkill.
@@ -713,6 +951,32 @@ process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result }) + '\\n
             // Only the lookalike shell call reached the gate.
             expect(seen.map(entry => entry.body.harnessCallId)).to.deep.equal(['call-sneaky']);
         });
+
+        for (const flavor of TRACE_FLAVORS) {
+            it(`grants ${flavor}'s real own html_render and preview_status calls without the gate, and asks it for a foreign server`, async () => {
+                const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-acp-'));
+                const servers = path.join(dir, 'acp-mcp.json');
+                const replayEnv = env({ FAKE_ACP_REPLAY: path.join(TRACES, `${flavor}-mcp-tools.jsonl`) });
+                const args = ['--flavor', flavor, '--mcp-servers', servers, '--', process.execPath, FAKE_AGENT, 'replay'];
+                decide = () => ({ kind: 'deny', reason: 'gate says no' });
+                fs.writeFileSync(servers, JSON.stringify([{ name: TRACE_SERVER, command: process.execPath, args: ['/s/shim.mjs'], env: [] }]));
+                let run = await runBridge(args, replayEnv);
+                expect(run.code).to.equal(0);
+                const permissions = readTrace(flavor).filter(entry => entry.method === 'session/request_permission');
+                const outcomes = (out: string): string[] => [...new Set(out.match(/perm:[^\s"\\]+=[^\s"\\]+/g) ?? [])];
+                const allowOnce = permissions[0].params.options.find((option: any) => option.kind === 'allow_once').optionId;
+                expect(outcomes(run.stdout)).to.deep.equal(permissions.map(entry => `perm:${entry.params.toolCall.toolCallId}=${allowOnce}`));
+                expect(seen).to.have.length(0);
+                expect(run.stderr).to.not.contain('Blocked');
+                // Same calls, but this turn's server is another one: each goes to the gate (which says no) as an MCP call.
+                fs.writeFileSync(servers, JSON.stringify([{ name: 'qaaq_ffffffffffffffff', command: process.execPath, args: ['/s/shim.mjs'], env: [] }]));
+                run = await runBridge(args, replayEnv);
+                const rejectOnce = permissions[0].params.options.find((option: any) => option.kind === 'reject_once').optionId;
+                expect(outcomes(run.stdout)).to.deep.equal(permissions.map(entry => `perm:${entry.params.toolCall.toolCallId}=${rejectOnce}`));
+                expect(seen.map(entry => entry.body.acpKind)).to.deep.equal(permissions.map(() => 'other'));
+                expect(run.stderr).to.contain('Blocked: gate says no');
+            });
+        }
 
         it('reads the prompt from --prompt-file when given (Grok\'s native transport)', async () => {
             const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-acp-')), 'prompt.txt');
