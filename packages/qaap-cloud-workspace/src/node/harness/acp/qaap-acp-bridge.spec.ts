@@ -408,7 +408,7 @@ describe('qaap-acp-bridge.mjs', function (): void {
             const server = 'qaaq_72401b02c0a3beab';
             const translator = new bridge.AcpStreamTranslator(bridge.FLAVORS.copilot);
             const lines: unknown[] = [...translator.header()];
-            const html = '<canvas id="c"></canvas><script>new Chart(document.getElementById("c"), {});</script>';
+            const html = '<canvas id="c"></canvas><script>new Chart("c", {});</script>';
             lines.push(...translator.update({ sessionUpdate: 'tool_call', toolCallId: 'v1', title: `${server}-html_render`, kind: 'other', status: 'pending', rawInput: {} }, '/w').lines);
             lines.push(...translator.update({ sessionUpdate: 'tool_call_update', toolCallId: 'v1', status: 'in_progress', rawInput: { html, title: 'Sales by month', height: 360 } }, '/w').lines);
             lines.push(...translator.update({ sessionUpdate: 'tool_call_update', toolCallId: 'v1', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'Rendered "Sales by month" in the chat (1 KiB).' } }] }, '/w').lines);
