@@ -62,11 +62,48 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-playwright-
 
+      - name: Cache TypeScript incremental build
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            dev-packages/*/lib
+            dev-packages/*/tsconfig.tsbuildinfo
+            packages/*/lib
+            packages/*/tsconfig.tsbuildinfo
+            node_modules/.cache/qaap-ts-build-cache-manifest.json
+          key: ${{ runner.os }}-node-24.x-tsbuild-v1-${{ hashFiles('package-lock.json', 'configs/*tsconfig*') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-node-24.x-tsbuild-v1-${{ hashFiles('package-lock.json', 'configs/*tsconfig*') }}-
+
+      - name: Cache mobile Vite fixture node_modules
+        id: vite-fixtures-cache
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            examples/playwright/src/tests/resources/qaap-vite-fixture/node_modules
+            examples/playwright/src/tests/resources/qaap-vite-subfolder-fixture/rioja-wines-landing-page/node_modules
+          key: ${{ runner.os }}-mobile-vite-fixtures-v1-${{ hashFiles('examples/playwright/src/tests/resources/qaap-vite-fixture/package-lock.json', 'examples/playwright/src/tests/resources/qaap-vite-subfolder-fixture/rioja-wines-landing-page/package-lock.json') }}
+
       - name: Build Browser
         shell: bash
         run: |
+          TS_CACHE_TMP=""
+          if [[ -f node_modules/.cache/qaap-ts-build-cache-manifest.json ]]; then
+            TS_CACHE_TMP="$(mktemp)"
+            cp node_modules/.cache/qaap-ts-build-cache-manifest.json "${TS_CACHE_TMP}"
+          fi
           bash scripts/qaap-npm-ci-retry.sh
+          if [[ -n "${TS_CACHE_TMP}" ]]; then
+            mkdir -p node_modules/.cache
+            mv "${TS_CACHE_TMP}" node_modules/.cache/qaap-ts-build-cache-manifest.json
+            if [[ -f scripts/qaap-ts-cache-sync.mjs ]]; then
+              node scripts/qaap-ts-cache-sync.mjs restore
+            fi
+          fi
           npm run build:browser
+          if [[ -f scripts/qaap-ts-cache-sync.mjs ]]; then
+            node scripts/qaap-ts-cache-sync.mjs save
+          fi
           if [[ "${{ steps.plugins-cache.outputs.cache-hit }}" != "true" ]]; then
             npm run download:plugins
           fi
@@ -81,8 +118,10 @@ jobs:
         run: |
           # The bootstrap-banner test intentionally expects a runnable Vite project. Root npm ci
           # does not install this nested fixture because it is not a workspace package.
-          npm ci --prefix examples/playwright/src/tests/resources/qaap-vite-fixture --no-audit --no-fund
-          npm ci --prefix examples/playwright/src/tests/resources/qaap-vite-subfolder-fixture/rioja-wines-landing-page --no-audit --no-fund
+          if [[ "${{ steps.vite-fixtures-cache.outputs.cache-hit }}" != "true" ]]; then
+            npm ci --prefix examples/playwright/src/tests/resources/qaap-vite-fixture --no-audit --no-fund
+            npm ci --prefix examples/playwright/src/tests/resources/qaap-vite-subfolder-fixture/rioja-wines-landing-page --no-audit --no-fund
+          fi
 
           # Keep agent-backed mobile tests deterministic and independent of external credentials.
           # This is the same checked-in mock used by the dedicated Rioja E2E workflow; no product
@@ -97,7 +136,21 @@ jobs:
         shell: bash
         run: |
           cd examples/playwright
-          npm run ui-tests:qaap-mobile
+          # Compile examples/playwright once so parallel shards do not race tsc output.
+          npm run build
+          mkdir -p test-results mock-qaiq-logs
+          QAAP_PLAYWRIGHT_PORT=3000 \
+            QAAP_MOCK_QAIQ_DEBUG_LOG="${{ github.workspace }}/examples/playwright/mock-qaiq-logs/mock-qaiq-debug-shard1.log" \
+            npm run ui-tests:qaap-mobile -- --shard=1/2 --output=test-results/shard-1 &
+          p1=$!
+          QAAP_PLAYWRIGHT_PORT=3001 \
+            QAAP_MOCK_QAIQ_DEBUG_LOG="${{ github.workspace }}/examples/playwright/mock-qaiq-logs/mock-qaiq-debug-shard2.log" \
+            npx playwright test --config=./configs/playwright.qaap-mobile.config.ts --grep @qaap-mobile --shard=2/2 --output=test-results/shard-2 &
+          p2=$!
+          rc1=0; rc2=0
+          wait "${p1}" || rc1=$?
+          wait "${p2}" || rc2=$?
+          (( rc1 == 0 && rc2 == 0 ))
         env:
           QAAP_SKIP_AUTH: 'true'
           # Left over from the QAIQ mock era; the Claude mock ignores it and needs no provider key.

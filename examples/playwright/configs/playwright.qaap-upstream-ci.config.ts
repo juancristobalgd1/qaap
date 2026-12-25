@@ -32,12 +32,19 @@ import ciConfig from './playwright.ci.config';
  *
  * Only the tests below that are genuinely incompatible with a deliberate Qaap behaviour stay excluded.
  */
+const configuredPort = Number.parseInt(process.env.QAAP_PLAYWRIGHT_PORT ?? '', 10);
+const playwrightPort = Number.isInteger(configuredPort) && configuredPort > 0 ? configuredPort : 3000;
+
 const qaapUpstreamCiConfig: PlaywrightTestConfig = {
     ...ciConfig,
+    use: {
+        ...ciConfig.use,
+        baseURL: process.env.QAAP_PLAYWRIGHT_BASE_URL?.trim() || `http://localhost:${playwrightPort}`,
+    },
     webServer: {
         // Playwright runs webServer commands from this config's directory.
         command: 'node ./qaap-upstream-ci-theia-start.js',
-        port: 3000,
+        port: playwrightPort,
         reuseExistingServer: true
     },
     grepInvert: [
