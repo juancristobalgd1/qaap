@@ -67,9 +67,14 @@ export function parseQaapTranscriptVisualInput(argsJson: string | undefined): Qa
     return checked.ok ? checked.input : undefined;
 }
 
-/** The head elements that go in front of the agent's own head content. */
-function securityHead(theme: QaapVisualTheme): string {
+/**
+ * The security prefix. It is always emitted at the absolute start of the document, before any agent byte, so the CSP
+ * is in force before agent script can run (a `<script>` or comment placed before `<head>` cannot escape it). The
+ * parser merges the agent's own html/head tags that follow.
+ */
+function securityPrefix(theme: QaapVisualTheme): string {
     return [
+        '<!doctype html>',
         '<meta charset="utf-8">',
         `<meta http-equiv="Content-Security-Policy" content="${QAAP_VISUAL_CSP}">`,
         `<meta name="color-scheme" content="${theme}">`,
@@ -78,22 +83,11 @@ function securityHead(theme: QaapVisualTheme): string {
 }
 
 /**
- * The srcdoc document: the agent's HTML with the CSP, the color scheme and the height reporter put first in its head.
- * A fragment (no html/head element) is wrapped in a complete document. Never throws.
+ * The srcdoc document: the security prefix followed by the agent's HTML verbatim. The agent HTML is never searched or
+ * spliced, so no agent content can precede the CSP. Never throws.
  */
 export function buildQaapVisualSrcdoc(html: string, theme: QaapVisualTheme): string {
-    const head = securityHead(theme);
-    const headOpen = /<head\b[^>]*>/i.exec(html);
-    if (headOpen) {
-        const at = headOpen.index + headOpen[0].length;
-        return `${html.slice(0, at)}${head}${html.slice(at)}`;
-    }
-    const htmlOpen = /<html\b[^>]*>/i.exec(html);
-    if (htmlOpen) {
-        const at = htmlOpen.index + htmlOpen[0].length;
-        return `${html.slice(0, at)}<head>${head}</head>${html.slice(at)}`;
-    }
-    return `<!doctype html><html><head>${head}</head><body>${html}</body></html>`;
+    return `${securityPrefix(theme)}${html}`;
 }
 
 /** The height a message reports, clamped to the visual bounds; undefined when the message is not a height report. */

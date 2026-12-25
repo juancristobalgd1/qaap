@@ -27,11 +27,35 @@ describe('qaap-visual-srcdoc', () => {
         const doc = buildQaapVisualSrcdoc('<!doctype html><html><head><title>T</title></head><body>x</body></html>', 'dark');
         const headAt = doc.indexOf('<head>');
         const cspAt = doc.indexOf('http-equiv="Content-Security-Policy"');
-        expect(cspAt).to.be.greaterThan(headAt);
+        expect(cspAt).to.be.greaterThan(-1);
+        expect(cspAt).to.be.lessThan(headAt);
         expect(doc.indexOf('<title>T</title>')).to.be.greaterThan(cspAt);
         expect(doc).to.include(`content="${QAAP_VISUAL_CSP}"`);
         expect(doc).to.include('<meta name="color-scheme" content="dark">');
         expect(doc).to.include(QAAP_VISUAL_HEIGHT_MESSAGE);
+    });
+
+    it('always starts with the security prefix, even when the agent puts script before head', () => {
+        const prefix = buildQaapVisualSrcdoc('', 'light');
+        const doc = buildQaapVisualSrcdoc('<script>x</script><head>', 'light');
+        expect(doc.startsWith(prefix)).to.equal(true);
+        expect(doc.indexOf('http-equiv="Content-Security-Policy"')).to.be.lessThan(doc.indexOf('<script>x</script>'));
+        expect(doc.startsWith('<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="')).to.equal(true);
+    });
+
+    it('starts with the security prefix when a comment hides a head tag before a script', () => {
+        const prefix = buildQaapVisualSrcdoc('', 'dark');
+        const doc = buildQaapVisualSrcdoc('<!--<head>--><script>x</script>', 'dark');
+        expect(doc.startsWith(prefix)).to.equal(true);
+        expect(doc.indexOf('http-equiv="Content-Security-Policy"')).to.be.lessThan(doc.indexOf('<script>x</script>'));
+    });
+
+    it('keeps the security prefix in front of a full document with its own doctype', () => {
+        const prefix = buildQaapVisualSrcdoc('', 'light');
+        const doc = buildQaapVisualSrcdoc('<!doctype html>\n<html><head><title>A</title></head><body>b</body></html>', 'light');
+        expect(doc.startsWith(prefix)).to.equal(true);
+        expect(doc.indexOf('http-equiv="Content-Security-Policy"')).to.be.lessThan(doc.indexOf('<title>A</title>'));
+        expect(doc.slice(prefix.length)).to.equal('<!doctype html>\n<html><head><title>A</title></head><body>b</body></html>');
     });
 
     it('keeps the CSP free of network hosts other than the pinned CDNs and Google Fonts', () => {
@@ -41,17 +65,17 @@ describe('qaap-visual-srcdoc', () => {
         expect(QAAP_VISUAL_CSP).to.not.include('*');
     });
 
-    it('wraps a fragment in a complete document with the CSP first', () => {
+    it('puts the security prefix before a fragment, which the parser wraps in a document', () => {
         const doc = buildQaapVisualSrcdoc('<p>Hello</p>', 'light');
-        expect(doc.startsWith('<!doctype html><html><head>')).to.equal(true);
-        expect(doc).to.include('<body><p>Hello</p></body>');
+        expect(doc.startsWith('<!doctype html><meta charset="utf-8">')).to.equal(true);
+        expect(doc.endsWith('<p>Hello</p>')).to.equal(true);
         expect(doc).to.include('<meta name="color-scheme" content="light">');
     });
 
-    it('adds a head when the document has an html element but no head', () => {
+    it('puts the security prefix before an html element with no head', () => {
         const doc = buildQaapVisualSrcdoc('<html lang="en"><body>x</body></html>', 'light');
-        expect(doc.startsWith('<html lang="en"><head>')).to.equal(true);
-        expect(doc).to.include('</head><body>x</body>');
+        expect(doc.startsWith('<!doctype html><meta charset="utf-8">')).to.equal(true);
+        expect(doc.endsWith('<html lang="en"><body>x</body></html>')).to.equal(true);
     });
 
     it('reads a height report and clamps it, flagging a clamped one', () => {
