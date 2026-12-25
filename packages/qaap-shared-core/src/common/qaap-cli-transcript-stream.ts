@@ -8,11 +8,13 @@ import { structuredLogResidueText } from './qaap-structured-log-residue';
 import { QaapPiStreamAccumulator, type QaapProviderRetryStatus } from './qaap-pi-json-stream';
 import { parseOpencodeFormattedLog, parseOpencodeLog, QaapOpencodeStreamAccumulator } from './qaap-opencode-stream';
 import { parseCopilotFormattedLog } from './qaap-copilot-stream';
+import { QaapPlainTextStreamAccumulator } from './qaap-plain-text-stream';
 import {
     isAntigravityAgent,
     isClaudeCodeAgent,
     isCodexAgent,
     isCopilotAgent,
+    isGrokAgent,
     isOpencodeAgent,
     isPiAgent,
     isQaiqAgent,
@@ -71,6 +73,13 @@ export function createAgentStreamAccumulator(agentId: string | undefined): QaapA
     if (isOpencodeAgent(agentId)) {
         // OpenCode may run natively or through the ACP bridge (QAAP_HARNESS_ACP_OPENCODE): the first line decides.
         return new QaapAcpSniffingStreamAccumulator(() => new QaapOpencodeStreamAccumulator());
+    }
+    // Copilot and Grok run through the ACP bridge by default (stream-json), or natively (plain text): the first line decides.
+    if (isCopilotAgent(agentId)) {
+        return new QaapAcpSniffingStreamAccumulator(() => new QaapPlainTextStreamAccumulator(parseCopilotFormattedLog));
+    }
+    if (isGrokAgent(agentId)) {
+        return new QaapAcpSniffingStreamAccumulator(() => new QaapPlainTextStreamAccumulator());
     }
     if (isCodexAgent(agentId)) {
         return new QaapCodexStreamAccumulator();
@@ -168,7 +177,8 @@ function parseAgentLogForTranscriptUnwrapped(
         return { content: '', segments: [], traceEvents: [] };
     }
     // A turn that ran through the ACP bridge logged Claude stream-json, whatever its agent id.
-    if (isQaiqAgent(agentId) || isClaudeCodeAgent(agentId) || (isOpencodeAgent(agentId) && isQaapAcpBridgeLog(log))) {
+    const acpCapable = isOpencodeAgent(agentId) || isCopilotAgent(agentId) || isGrokAgent(agentId);
+    if (isQaiqAgent(agentId) || isClaudeCodeAgent(agentId) || (acpCapable && isQaapAcpBridgeLog(log))) {
         const acc = new QaapQaiqStreamAccumulator();
         acc.push(log);
         const segments = [...acc.getSegments()];

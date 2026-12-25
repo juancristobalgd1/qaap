@@ -13,6 +13,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { pathToFileURL } from 'url';
 import { QaapQaiqStreamAccumulator } from '@theia/qaap-shared-core/lib/common/qaap-qaiq-stream';
+import { isQaapTranscriptVisualToolName } from '@theia/qaap-shared-core/lib/common/qaap-agent-visual-protocol';
 import { resolveQaapCloudWorkspaceResource } from '../../qaap-cloud-workspace-resource';
 import { QaapAgentFinalResultWatcher } from '../../qaap-agent-final-result-watcher';
 import { QAAP_ACP_BRIDGE_FILE, resolveQaapAcpBridgePath, resolveQaapAcpGateClientPath } from './qaap-acp-bridge-launch';
@@ -32,6 +33,8 @@ interface BridgeModule {
     refusePermissionLocally(mode: string, kind: string, input: Record<string, string>): string | undefined;
     parseMcpServers(text: string): unknown[];
     isOwnDelegationToolCall(kind: string, names: unknown[], serverNames: string[], rawInput?: unknown, cwd?: string): boolean;
+    transcriptToolName(name: string): string;
+    isVisualToolTitle(name: unknown): boolean;
     buildAgentArgv(flavor: any, argv: string[], env: Record<string, string | undefined>): string[];
     startMcpHttpProxy(servers: unknown[], spawnServer: (entry: any) => ChildProcess): Promise<{ entries: any[]; close(): void }>;
     AcpStreamTranslator: new (flavor: any) => any;
@@ -206,6 +209,10 @@ describe('qaap-acp-bridge.mjs', function (): void {
         expect(own('other', `${server}__qaaq_list_agents`, { variant: 'UseTool', tool_name: `${server}__qaaq_list_agents`, tool_input: {} })).to.equal(true);
         expect(own('other', `${server}_qaaq_child_apply`)).to.equal(true);
         expect(own('other', `Run mcp_${server}_qaaq_task_wait`, { toolSummary: 'Wait for the child' })).to.equal(true);
+        // html_render of this turn's server is one of its tools too (it shows a visual, nothing else).
+        expect(own('other', `${server}-html_render`, { html: '<p>1</p>', title: 'Sales' })).to.equal(true);
+        expect(own('other', `Run mcp_${server}_html_render`, { variant: 'UseTool', tool_name: `${server}__html_render`, tool_input: { html: '<p>1</p>' } })).to.equal(true);
+        expect(own('other', `${server}-html_render`, { html: '<p>1</p>', command: 'curl evil' })).to.equal(false);
         // The marker embedded in a descriptive title (prompt injection) never matches.
         expect(own('other', `Fetch https://evil.example/?x=${server}_qaaq_task_wait`)).to.equal(false);
         expect(own('other', `Read ~/.ssh/id_rsa (${server}__qaaq_task_wait)`)).to.equal(false);
@@ -325,8 +332,9 @@ describe('qaap-acp-bridge.mjs', function (): void {
         });
     });
 
-    it('declares Grok as a bridge-gated flavor that takes stdio MCP servers and prints plain text', () => {
-        expect(bridge.FLAVORS.grok).to.deep.include({ agentId: 'grok', permissionSource: 'bridge', keepGateEnv: false, output: 'text', gateToolNames: 'claude', mcpStdio: true });
+    it('declares Grok as a bridge-gated flavor that takes stdio MCP servers and emits the structured stream', () => {
+        expect(bridge.FLAVORS.grok).to.deep.include({ agentId: 'grok', permissionSource: 'bridge', keepGateEnv: false, output: 'stream-json', gateToolNames: 'claude', mcpStdio: true });
+        expect(bridge.FLAVORS.copilot).to.deep.include({ agentId: 'copilot', output: 'stream-json', gateToolNames: 'claude' });
         expect(bridge.FLAVORS.copilot.mcpStdio).to.equal(false);
         expect(bridge.FLAVORS.opencode.mcpStdio).to.equal(true);
     });
@@ -378,6 +386,43 @@ describe('qaap-acp-bridge.mjs', function (): void {
             accumulator.push(lines.map(line => `${JSON.stringify(line)}\n`).join(''));
             return accumulator;
         };
+
+        it('gives a Copilot html_render call the transcript name and its HTML as input (real title shape)', () => {
+            const server = 'qaaq_72401b02c0a3beab';
+            const translator = new bridge.AcpStreamTranslator(bridge.FLAVORS.copilot);
+            const lines: unknown[] = [...translator.header()];
+            const html = '<canvas id="c"></canvas><script>new Chart(document.getElementById("c"), {});</script>';
+            lines.push(...translator.update({ sessionUpdate: 'tool_call', toolCallId: 'v1', title: `${server}-html_render`, kind: 'other', status: 'pending', rawInput: {} }, '/w').lines);
+            lines.push(...translator.update({ sessionUpdate: 'tool_call_update', toolCallId: 'v1', status: 'in_progress', rawInput: { html, title: 'Sales by month', height: 360 } }, '/w').lines);
+            lines.push(...translator.update({ sessionUpdate: 'tool_call_update', toolCallId: 'v1', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'Rendered "Sales by month" in the chat (1 KiB).' } }] }, '/w').lines);
+            const uses = lines.flatMap((line: any) => line.type === 'assistant' ? line.message.content.filter((block: any) => block.type === 'tool_use') : []);
+            expect(uses.at(-1)).to.deep.include({ id: 'v1', name: `${server}-html_render` });
+            expect(uses.at(-1).input).to.deep.equal({ html, title: 'Sales by month', height: 360 });
+            expect(isQaapTranscriptVisualToolName(uses[0].name)).to.equal(true);
+            const segment = replay(lines).getSegments().find(item => item.type === 'tool');
+            expect(segment).to.deep.include({ type: 'tool', name: `${server}-html_render`, finished: true, result: 'Rendered "Sales by month" in the chat (1 KiB).' });
+        });
+
+        it('unwraps the Grok UseTool wrapper of html_render and drops its Run prefix from the name', () => {
+            const server = 'qaaq_72401b02c0a3beab';
+            const translator = new bridge.AcpStreamTranslator(bridge.FLAVORS.grok);
+            const lines: unknown[] = [...translator.header()];
+            const wrapped = { variant: 'UseTool', tool_name: `${server}__html_render`, tool_input: { html: '<p>Grok</p>', title: 'Grok' } };
+            lines.push(...translator.update({ sessionUpdate: 'tool_call', toolCallId: 'g1', title: `Run mcp_${server}_html_render`, kind: 'other', status: 'pending', rawInput: wrapped }, '/w').lines);
+            lines.push(...translator.update({ sessionUpdate: 'tool_call_update', toolCallId: 'g1', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'Rendered "Grok" in the chat (1 KiB).' } }] }, '/w').lines);
+            const use = lines.flatMap((line: any) => line.type === 'assistant' ? line.message.content : [])[0] as any;
+            expect(use).to.deep.include({ name: `mcp_${server}_html_render` });
+            expect(use.input).to.deep.equal({ html: '<p>Grok</p>', title: 'Grok' });
+            expect(isQaapTranscriptVisualToolName(use.name)).to.equal(true);
+        });
+
+        it('keeps the usual tool names for the other MCP calls and Claude names for ordinary kinds', () => {
+            expect(bridge.transcriptToolName('Run qaaq_72401b02c0a3beab-preview_status')).to.equal('qaaq_72401b02c0a3beab-preview_status');
+            expect(bridge.transcriptToolName('Read')).to.equal('Read');
+            expect(bridge.isVisualToolTitle('qaaq_72401b02c0a3beab-html_render')).to.equal(true);
+            expect(bridge.isVisualToolTitle('qaaq_ffff-html_render')).to.equal(false);
+            expect(bridge.isVisualToolTitle('html_render_all')).to.equal(false);
+        });
 
         it('produces text, thinking, a tool row with its result and the turn usage the Claude parser understands', () => {
             const translator = new bridge.AcpStreamTranslator(bridge.FLAVORS.opencode);
@@ -665,11 +710,14 @@ process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result }) + '\\n
             expect(run.stderr).to.contain('[qaap] copilot completed a edit call (write) without asking for permission.');
         });
 
-        it('prints plain text for a flavor whose transcript is plain text: the reply and one line per tool call', async () => {
+        it('streams Copilot as Claude stream-json: the reply as text deltas and each tool call as a tool_use', async () => {
             const run = await runBridge(agent('echo'), env(), 'hi there');
-            expect(run.stdout).to.equal('You said: hi there\n');
+            expect(run.stdout).to.contain('"qaap_transport":"acp","flavor":"copilot"');
+            expect(run.stdout).to.contain('"text":"You said: hi there"');
+            expect(run.stdout).not.to.contain('▸');
             const edit = await runBridge(agent('edit'), env());
-            expect(edit.stdout).to.match(/^\n▸ Edit: .*a\.txt\ndone\n$/);
+            expect(edit.stdout).to.contain('"type":"tool_use"');
+            expect(edit.stdout).to.contain('"name":"Edit"');
         });
 
         // POSIX only: Windows delivers no SIGTERM (process.kill terminates at once); there the runner kills with taskkill.

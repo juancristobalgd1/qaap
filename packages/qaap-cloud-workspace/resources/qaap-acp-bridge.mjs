@@ -70,8 +70,8 @@ export const FLAVORS = Object.freeze({
         agentId: 'copilot',
         permissionSource: 'bridge',
         keepGateEnv: false,
-        // Copilot's transcript is plain text today; a structured one is F4 work (the readers would change for the native CLI too).
-        output: 'text',
+        // Structured: a text line per call could not carry a call's input (html_render needs its HTML) nor its MCP name.
+        output: 'stream-json',
         // Copilot titles describe the call ("Create note.txt and list…"): the gate gets the Claude name of the ACP kind.
         gateToolNames: 'claude',
         modelConfigId: 'model',
@@ -99,8 +99,8 @@ export const FLAVORS = Object.freeze({
         agentId: 'grok',
         permissionSource: 'bridge',
         keepGateEnv: false,
-        // Grok's transcript is plain text today, like Copilot's.
-        output: 'text',
+        // Structured, like Copilot's: tool calls reach the transcript as tool_use with their input.
+        output: 'stream-json',
         gateToolNames: 'claude',
         modelConfigId: 'model',
         signIn: 'Run `grok login` in a terminal.',
@@ -481,8 +481,9 @@ export class AcpStreamTranslator {
         const state = { kind, name, rawInput, locations, status, announced: previous?.announced ?? false, finished: previous?.finished ?? false };
         this.tools.set(callId, state);
         const lines = [...this.flushText()];
-        const toolName = TOOL_NAME_BY_KIND[kind] ?? name;
-        const input = canonicalToolInput(kind, rawInput, locations, cwd);
+        const visual = kind === 'other' && isVisualToolTitle(name);
+        const toolName = visual ? transcriptToolName(name.trim()) : TOOL_NAME_BY_KIND[kind] ?? name;
+        const input = visual ? visualToolInput(rawInput) : canonicalToolInput(kind, rawInput, locations, cwd);
         if (!state.announced || (rawInput && rawInput !== previous?.rawInput)) {
             state.announced = true;
             lines.push({ type: 'assistant', message: { id: `acp-tool-${callId}`, role: 'assistant', content: [{ type: 'tool_use', id: callId, name: toolName, input }] } });
@@ -608,10 +609,34 @@ export function refusePermissionLocally(mode, kind, input) {
     return undefined;
 }
 
+/**
+ * html_render as an agent titles it: `qaaq_<16 hex>-html_render` (Copilot), `Run `/`mcp_` spellings (Grok), or the
+ * Claude name. The transcript recognizes the same forms (`isQaapTranscriptVisualToolName`).
+ */
+const VISUAL_TOOL_TITLE_PATTERN = /^(?:Run )?(?:mcp__qaaq_[0-9a-f]{16}__|mcp_qaaq_[0-9a-f]{16}_|qaaq_[0-9a-f]{16}[_/-])?html_render$/;
+
+export function isVisualToolTitle(name) {
+    return typeof name === 'string' && VISUAL_TOOL_TITLE_PATTERN.test(name.trim());
+}
+
+/** The name the transcript shows for an MCP call: the agent's title without a `Run ` prefix (Grok's spelling). */
+export function transcriptToolName(name) {
+    return name.replace(/^Run (?=(?:mcp_)?qaaq_)/, '');
+}
+
+/**
+ * html_render's input as the transcript reads it: the HTML, title and height exactly as the agent sent them. Grok wraps
+ * an MCP call's arguments as { tool_name, tool_input }; the arguments are unwrapped.
+ */
+export function visualToolInput(rawInput) {
+    const outer = isPlainObject(rawInput) ? rawInput : {};
+    return { ...(isPlainObject(outer.tool_input) ? outer.tool_input : outer) };
+}
+
 /** The delegation server's tools (`qaap-delegate-mcp.mjs`): a closed list, never a pattern. */
 const QAAP_DELEGATION_TOOL_NAMES = [
     'qaaq_delegate', 'qaaq_task_send', 'qaaq_task_wait', 'qaaq_list_agents', 'qaaq_task_status', 'qaaq_task_cancel', 'qaaq_child_apply',
-    'qaaq_create_scheduled_task', 'qaaq_list_scheduled_tasks',
+    'qaaq_create_scheduled_task', 'qaaq_list_scheduled_tasks', 'html_render',
     'preview_start', 'preview_status', 'preview_logs', 'preview_stop', 'preview_restart', 'preview_snapshot',
     'preview_navigate', 'preview_interact', 'preview_flow', 'preview_evaluate', 'preview_console',
     'terminal_list', 'terminal_create', 'terminal_write', 'terminal_read', 'terminal_close',
@@ -1063,15 +1088,18 @@ export async function runBridgeTurn(options, prompt, io) {
         const rawInput = { ...(isPlainObject(known?.rawInput) ? known.rawInput : {}), ...(isPlainObject(toolCall.rawInput) ? toolCall.rawInput : {}) };
         const locations = Array.isArray(toolCall.locations) && toolCall.locations.length > 0 ? toolCall.locations : known?.locations ?? [];
         const input = canonicalToolInput(kind, rawInput, locations, io.cwd);
-        const refusal = refusePermissionLocally(options.mode, kind, input);
+        const serverNames = (io.mcpServers ?? []).map(server => server.name);
+        const names = [known?.name, toolCall.title];
+        // html_render of the task's own server shows a visual only: read-only turns may use it too.
+        const ownVisual = names.some(isVisualToolTitle) && isOwnDelegationToolCall(kind, names, serverNames, rawInput, io.cwd);
+        const refusal = ownVisual ? undefined : refusePermissionLocally(options.mode, kind, input);
         if (refusal) {
             note(`Blocked: ${refusal}`);
             declined = true;
             respond(choosePermissionOption(params.options, false));
             return;
         }
-        const serverNames = (io.mcpServers ?? []).map(server => server.name);
-        if (isOwnDelegationToolCall(kind, [known?.name, toolCall.title], serverNames, rawInput, io.cwd)) {
+        if (isOwnDelegationToolCall(kind, names, serverNames, rawInput, io.cwd)) {
             const choice = choosePermissionOption(params.options, true);
             if (choice.outcome === 'selected' && callId) {
                 translator.markPermitted(callId);

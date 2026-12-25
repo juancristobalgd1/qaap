@@ -286,7 +286,7 @@ describe('qaap-agent-task-client', () => {
         expect(isQaiqAgent(undefined)).to.be.false;
     });
 
-    it('isOpencodeAgent only matches opencode; other agents stay on raw stdout', () => {
+    it('isOpencodeAgent only matches opencode; other plain-text agents stay on raw stdout', () => {
         expect(isOpencodeAgent('opencode')).to.be.true;
         expect(isOpencodeAgent('OpenCode')).to.be.true;
         expect(isOpencodeAgent('codex')).to.be.false;
@@ -297,7 +297,9 @@ describe('qaap-agent-task-client', () => {
         expect(usesStructuredAgentTranscript('codex')).to.be.true;
         expect(usesStructuredAgentTranscript('claude')).to.be.true;
         expect(usesStructuredAgentTranscript('antigravity')).to.be.true;
-        expect(usesStructuredAgentTranscript('grok')).to.be.false;
+        // Copilot and Grok: their ACP bridge stream is structured; their native text is segmented by the same readers.
+        expect(usesStructuredAgentTranscript('grok')).to.be.true;
+        expect(usesStructuredAgentTranscript('copilot')).to.be.true;
     });
 
     it('isTheiaCoderMention detects @coder prefix in message text', () => {

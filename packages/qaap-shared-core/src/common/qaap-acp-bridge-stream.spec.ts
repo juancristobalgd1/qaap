@@ -9,6 +9,7 @@ import { filterQaiqStreamProcessLogLines } from './qaap-qaiq-stream';
 import { createAgUiCliStreamEmitter } from './qaap-cli-ag-ui-stream';
 import { createAgentStreamAccumulator, parseAgentLogForTranscript } from './qaap-cli-transcript-stream';
 import { QaapOpencodeStreamAccumulator } from './qaap-opencode-stream';
+import { isQaapTranscriptVisualToolName } from './qaap-agent-visual-protocol';
 
 const BRIDGE_LOG = [
     { type: 'system', subtype: 'init', qaap_transport: 'acp', flavor: 'opencode' },
@@ -103,5 +104,62 @@ describe('qaap-acp-bridge-stream', () => {
         const events = emitter.push(BRIDGE_LOG);
         expect(events.length).to.be.greaterThan(0);
         expect(JSON.stringify(events)).to.contain('Hello from ACP');
+    });
+
+    describe('Copilot and Grok through the ACP bridge', () => {
+        const SERVER = 'qaaq_72401b02c0a3beab';
+        const toLog = (lines: unknown[]): string => lines.map(line => JSON.stringify(line)).join('\n') + '\n';
+        // The shapes the bridge emits for a Copilot html_render call (title `<server>-html_render`) and a Grok preview call.
+        const COPILOT_VISUAL_LOG = toLog([
+            { type: 'system', subtype: 'init', qaap_transport: 'acp', flavor: 'copilot' },
+            { type: 'assistant', message: { id: 'acp-tool-v1', role: 'assistant', content: [{ type: 'tool_use', id: 'v1', name: `${SERVER}-html_render`, input: { html: '<canvas></canvas>', title: 'Sales by month', height: 360 } }] } },
+            { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'v1', content: 'Rendered "Sales by month" in the chat (1 KiB).', is_error: false }] } },
+            { type: 'assistant', message: { id: 'm2', role: 'assistant', content: [{ type: 'text', text: 'Here is the chart.' }] } },
+            { type: 'result', subtype: 'success', is_error: false, stop_reason: 'end_turn', result: '' },
+        ]);
+        const GROK_PREVIEW_LOG = toLog([
+            { type: 'system', subtype: 'init', qaap_transport: 'acp', flavor: 'grok' },
+            { type: 'assistant', message: { id: 'acp-tool-p1', role: 'assistant', content: [{ type: 'tool_use', id: 'p1', name: `mcp_${SERVER}_preview_status`, input: {} }] } },
+            { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'p1', content: '{"status":"ready"}', is_error: false }] } },
+            { type: 'result', subtype: 'success', is_error: false, stop_reason: 'end_turn', result: '' },
+        ]);
+
+        it('reads a Copilot bridge log into a visual tool segment with its HTML, live and on replay', () => {
+            const replay = parseAgentLogForTranscript('copilot', COPILOT_VISUAL_LOG);
+            const tool = replay.segments.find(segment => segment.type === 'tool');
+            expect(tool).to.deep.include({ type: 'tool', name: `${SERVER}-html_render`, finished: true });
+            expect(isQaapTranscriptVisualToolName(tool?.type === 'tool' ? tool.name : undefined)).to.equal(true);
+            expect(JSON.parse(tool?.type === 'tool' ? tool.args : '{}')).to.deep.include({ title: 'Sales by month' });
+            expect(replay.content).to.contain('Here is the chart.');
+            const live = createAgentStreamAccumulator('copilot')!;
+            live.push(COPILOT_VISUAL_LOG);
+            expect(live.getSegments().some(segment => segment.type === 'tool' && segment.name === `${SERVER}-html_render`)).to.equal(true);
+            expect(live.getDisplayText()).to.equal(replay.content);
+        });
+
+        it('reads a Grok bridge log with a preview tool call, and keeps its plain reply', () => {
+            const replay = parseAgentLogForTranscript('grok', GROK_PREVIEW_LOG);
+            expect(replay.segments.find(segment => segment.type === 'tool')).to.deep.include({ name: `mcp_${SERVER}_preview_status`, finished: true });
+            expect(createAgentStreamAccumulator('grok')!.push(GROK_PREVIEW_LOG).some(segment => segment.type === 'tool')).to.equal(true);
+        });
+
+        it('keeps a native Copilot transcript in its own formatting, live and on replay', () => {
+            const native = '● preview_start (MCP) {"status":"ready"}\nThe app is up.\n';
+            const replay = parseAgentLogForTranscript('copilot', native);
+            expect(replay.segments.length).to.be.greaterThan(0);
+            const live = createAgentStreamAccumulator('copilot')!;
+            live.push(native);
+            expect(live.getSegments()).to.deep.equal(replay.segments);
+            expect(live.getDisplayText()).to.equal(replay.content);
+        });
+
+        it('keeps a native Grok reply as plain text', () => {
+            const plain = 'Here is a plain Grok reply.';
+            expect(parseAgentLogForTranscript('grok', plain)).to.deep.include({ content: plain, segments: [] });
+            const live = createAgentStreamAccumulator('grok')!;
+            live.push(plain);
+            expect(live.getDisplayText()).to.equal(plain);
+            expect(live.getSegments()).to.deep.equal([]);
+        });
     });
 });
