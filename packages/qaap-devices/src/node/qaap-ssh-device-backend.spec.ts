@@ -170,7 +170,9 @@ describe('QaapSshDeviceBackend and Android H.264 helpers', () => {
             { platform: 'ios', available: true },
             { platform: 'android', available: true }
         ]);
-        expect(fs.statSync(storeFile).mode & 0o777).to.equal(0o600);
+        if (process.platform !== 'win32') {
+            expect(fs.statSync(storeFile).mode & 0o777).to.equal(0o600);
+        }
 
         // Verify ssh command passes BatchMode=yes, port, and `--` before target.
         const firstCall = runner.calls[0];
