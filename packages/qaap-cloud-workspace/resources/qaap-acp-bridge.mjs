@@ -552,10 +552,11 @@ function toolResultText(update) {
         }
     }
     if (parts.length === 0) {
-        // Grok reports an MCP result only as rawOutput: { type: 'MCP', output: { OkayOutput | ErrorOutput } }.
+        // Grok reports an MCP result only as rawOutput: { type: 'MCP', output: { OkayOutput | ErrorOutput } }; Copilot a
+        // failed one as rawOutput: { message, code }.
         const raw = update.rawOutput;
         const output = isPlainObject(raw) && isPlainObject(raw.output) ? raw.output : undefined;
-        for (const value of [raw, output?.OkayOutput, output?.ErrorOutput, isPlainObject(raw) ? raw.content : undefined]) {
+        for (const value of [raw, output?.OkayOutput, output?.ErrorOutput, isPlainObject(raw) ? raw.content : undefined, isPlainObject(raw) ? raw.message : undefined]) {
             if (typeof value === 'string' && value) {
                 parts.push(value);
                 break;

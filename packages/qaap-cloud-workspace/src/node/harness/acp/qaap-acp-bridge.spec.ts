@@ -521,7 +521,8 @@ describe('qaap-acp-bridge.mjs', function (): void {
                     const rawInput = { ...(known?.rawInput ?? {}), ...(call.rawInput ?? {}) };
                     const kind = bridge.identifyMcpToolCall(call.kind, names, rawInput) ? 'other' : call.kind;
                     const tool = bridge.identifyMcpToolCall(call.kind, names, rawInput)?.tool;
-                    verdicts.push(`${tool}:${bridge.isOwnVisualToolCall(kind, names, [TRACE_SERVER], rawInput, '/w')}:${bridge.isOwnDelegationCall(kind, names, [TRACE_SERVER], rawInput, '/w')}`);
+                    const ownVisual = bridge.isOwnVisualToolCall(kind, names, [TRACE_SERVER], rawInput, '/w');
+                    verdicts.push(`${tool}:${ownVisual}:${bridge.isOwnDelegationCall(kind, names, [TRACE_SERVER], rawInput, '/w')}`);
                     // Another server of the same shape (a foreign or stale qaaq server) is never the turn's own.
                     expect(bridge.isOwnDelegationCall(kind, names, ['qaaq_ffffffffffffffff'], rawInput, '/w'), flavor).to.equal(false);
                     expect(bridge.isOwnVisualToolCall(kind, names, ['qaaq_ffffffffffffffff'], rawInput, '/w'), flavor).to.equal(false);
@@ -530,10 +531,25 @@ describe('qaap-acp-bridge.mjs', function (): void {
             });
         }
 
+        it('reads an MCP result an agent reports only in rawOutput (Grok output, Copilot failure message)', () => {
+            const server = 'qaaq_0123456789abcdef';
+            const translator = new bridge.AcpStreamTranslator(bridge.FLAVORS.copilot);
+            const lines: unknown[] = [...translator.header()];
+            const call = { sessionUpdate: 'tool_call', toolCallId: 'f1', title: `${server}-preview_start`, kind: 'other', status: 'pending', rawInput: {} };
+            lines.push(...translator.update(call, '/w').lines);
+            // Real Copilot shape for a failed MCP call.
+            lines.push(...translator.update({ sessionUpdate: 'tool_call_update', toolCallId: 'f1', status: 'failed', rawOutput: {
+                message: `MCP server '${server}': qaaq preview_start failed (400 Bad Request): argv is required`, code: 'failure',
+            } }, '/w').lines);
+            const segment = replay(lines).getSegments().find((item: any) => item.type === 'tool') as any;
+            expect(segment.result).to.equal(`Error: MCP server '${server}': qaaq preview_start failed (400 Bad Request): argv is required`);
+        });
+
         it('identifies wrapped MCP calls only from the wrapper\'s own keys and names that agree', () => {
             const server = 'qaaq_0123456789abcdef';
             const agy = { ServerName: server, ToolName: 'html_render', Arguments: { html: '<p>1</p>' } };
-            expect(bridge.identifyMcpToolCall('execute', ['MCP Tool html_render'], agy)).to.deep.include({ server, tool: 'html_render', transcriptName: `mcp__${server}__html_render` });
+            expect(bridge.identifyMcpToolCall('execute', ['MCP Tool html_render'], agy))
+                .to.deep.include({ server, tool: 'html_render', transcriptName: `mcp__${server}__html_render` });
             // A shell call that also carries the wrapper keys, or a title naming another tool, is not one.
             expect(bridge.identifyMcpToolCall('execute', ['MCP Tool html_render'], { ...agy, CommandLine: 'rm -rf /' })).to.equal(undefined);
             expect(bridge.identifyMcpToolCall('execute', ['rm -rf /'], agy)).to.equal(undefined);
