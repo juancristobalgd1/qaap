@@ -23,7 +23,7 @@ export function isQaapAgentToolsOnDemandEnabled(env: NodeJS.ProcessEnv | Record<
 }
 
 /** A group of MCP toolsets that is hot or cold together (`preview`, `preview-dive` and `preview-server` are `preview`). */
-export type QaapAgentToolCategory = 'preview' | 'office' | 'terminal' | 'automations' | 'delegate' | 'user' | 'secret' | 'device' | 'threads';
+export type QaapAgentToolCategory = 'preview' | 'office' | 'terminal' | 'automations' | 'delegate' | 'user' | 'secret' | 'device' | 'threads' | 'visual';
 
 /** The category of a granted toolset. */
 export function qaapAgentToolCategoryOf(toolset: QaapAgentMcpToolset): QaapAgentToolCategory {
@@ -187,7 +187,8 @@ export function resolveQaapAgentHotToolsets(
         return undefined;
     }
     // `secret` is never on demand: a secret request is a one-off the agent must be able to make without a catalog round trip.
-    const hot = toolsets.filter(toolset => toolset === 'secret' || plan.hot.includes(qaapAgentToolCategoryOf(toolset)));
+    // `visual` is never on demand either: a one-call tool with no schema cost, the agent must see it without a catalog round trip.
+    const hot = toolsets.filter(toolset => toolset === 'secret' || toolset === 'visual' || plan.hot.includes(qaapAgentToolCategoryOf(toolset)));
     return hot.length === toolsets.length ? undefined : hot;
 }
 

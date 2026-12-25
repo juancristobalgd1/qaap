@@ -86,6 +86,9 @@ function invoke(handler: RouteHandler, token: string | undefined, body: unknown)
 }
 
 describe('QaapAgentAutomationsEndpoint & wiring', () => {
+    // html_render (toolset `visual`) is on by default and would join these exact toolset lists; it has its own spec.
+    before(() => { process.env.QAAP_AGENT_VISUAL_TOOLS = '0'; });
+    after(() => { delete process.env.QAAP_AGENT_VISUAL_TOOLS; });
 
     it('creates and lists scheduled tasks scoped to the token owner and workspace', () => {
         const tokens = new QaapToolGateTokenService();

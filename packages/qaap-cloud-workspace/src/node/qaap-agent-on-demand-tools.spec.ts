@@ -49,6 +49,9 @@ import { resolveQaapAcpBridgePath } from './harness/acp/qaap-acp-bridge-launch';
 const SERVER = 'qaaq_0123456789abcdef';
 
 describe('on-demand agent tools', () => {
+    // html_render (toolset `visual`) is on by default and would join these exact toolset lists; it has its own spec.
+    before(() => { process.env.QAAP_AGENT_VISUAL_TOOLS = '0'; });
+    after(() => { delete process.env.QAAP_AGENT_VISUAL_TOOLS; });
 
     describe('flags', () => {
         it('is off unless QAAP_AGENT_TOOLS_ON_DEMAND is 1 or true', () => {

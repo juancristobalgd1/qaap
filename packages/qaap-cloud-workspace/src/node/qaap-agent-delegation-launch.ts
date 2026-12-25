@@ -56,6 +56,7 @@ import {
     QAAP_TERMINAL_TOKEN_FILE_ENV,
     QAAP_TERMINAL_URL_ENV,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-terminal-protocol';
+import { QAAP_AGENT_VISUAL_TOOL_NAME } from '@theia/qaap-shared-core/lib/common/qaap-agent-visual-protocol';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -163,6 +164,16 @@ export const QAAP_AGENT_OFFICE_GUIDANCE = [
 ].join(' ');
 
 /**
+ * Model-facing guidance for the `visual` toolset (`html_render`: a chart, table, diagram or small widget shown inline in the chat).
+ * Not user-facing, so not localized. Always added when the toolset is granted (never on demand).
+ */
+export const QAAP_AGENT_VISUAL_GUIDANCE = [
+    'Visuals: when the answer is data with a trend or a comparison, or the user asks to see something visual, call html_render with a self-contained',
+    'HTML document (`html`, optional `title` and `height` 120-1200): it appears inline in the chat. Scripts only from cdn.jsdelivr.net, cdnjs.cloudflare.com or unpkg.com,',
+    'with pinned versions; no network calls and no links to other sites needed. Adapt to light and dark with prefers-color-scheme. Keep it small and readable.',
+].join(' ');
+
+/**
  * Model-facing guidance for the `terminal` toolset (integrated terminals shown in Qaap's Terminal tab).
  * Not user-facing, so not localized.
  */
@@ -253,6 +264,7 @@ export function buildQaapAgentMcpGuidance(
         // Always: when a thread makes sense is something the agent has to know before it looks for the tools.
         ...(toolsets.includes('threads') ? [QAAP_AGENT_THREADS_GUIDANCE] : []),
         ...(toolsets.includes('secret') ? [QAAP_AGENT_SECRET_GUIDANCE] : []),
+        ...(toolsets.includes('visual') ? [QAAP_AGENT_VISUAL_GUIDANCE] : []),
         ...(toolsets.includes('device') && hot('device') ? [QAAP_AGENT_DEVICE_GUIDANCE] : []),
         ...(toolsets.includes('user') && userMcpGuidance ? [userMcpGuidance] : []),
     ].join('\n\n');
@@ -1531,7 +1543,8 @@ export function resolveAntigravityCliSettingsPath(env: NodeJS.ProcessEnv = proce
 export function qaapAgyAllowedToolNames(toolsets: readonly QaapAgentMcpToolset[] | undefined): string[] {
     // A turn with nothing but delegation leaves its toolsets out.
     const delegates = !toolsets?.length || toolsets.includes('delegate');
-    return [...qaapAgyPreviewToolNames(toolsets), ...(delegates ? Object.keys(QAAP_AGENT_DELEGATION_TOOLS) : [])];
+    const visual = toolsets?.includes('visual') ? [QAAP_AGENT_VISUAL_TOOL_NAME] : [];
+    return [...qaapAgyPreviewToolNames(toolsets), ...visual, ...(delegates ? Object.keys(QAAP_AGENT_DELEGATION_TOOLS) : [])];
 }
 
 /** Preview tools the shim lists for `toolsets` (same selection as `qaap-delegate-mcp.mjs`). */

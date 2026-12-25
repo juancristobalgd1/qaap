@@ -8,6 +8,7 @@ import { isQaapAgentAutomationsToolCall } from '@theia/qaap-shared-core/lib/comm
 import { isQaapAgentThreadsToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-threads-protocol';
 import { isQaapAgentPreviewToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
 import { isQaapAgentOfficeToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-office-protocol';
+import { isQaapAgentVisualToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-visual-protocol';
 import {
     QAAP_AGENT_TERMINAL_READ_OPERATIONS,
     qaapAgentTerminalMcpOperation,
@@ -273,14 +274,16 @@ export class QaapToolGateService {
             if (nativeBackground) {
                 return { kind: 'deny', source: 'policy', reason: nativeBackground };
             }
-            if (env.strictReadOnly && req.toolKind !== 'read' && !isShell) {
+            // html_render of the task's own server only shows a visual (no file, network or backend effect): plan mode keeps it.
+            const visualTool = isQaapAgentVisualToolCall(req.rawToolName, env.delegationServer);
+            if (env.strictReadOnly && req.toolKind !== 'read' && !isShell && !visualTool) {
                 return {
                     kind: 'deny',
                     source: 'read-only',
                     reason: nls.localize('theia/qaap-cloud-workspace/toolGateStrictReadOnly', 'This call may only read the workspace; this tool was blocked.'),
                 };
             }
-            if (env.readOnlyWorkspace) {
+            if (env.readOnlyWorkspace && !visualTool) {
                 const command = typeof toolInput.command === 'string' ? toolInput.command : undefined;
                 const writes = req.toolKind === 'edit' || req.toolKind === 'write'
                     // Codex may run without its own sandbox: a built-in tool nobody classified is not proven to only read.
@@ -382,6 +385,11 @@ export class QaapToolGateService {
         // request_secret of the task's own server: it only shows the user the private secret card (that card is the
         // decision). The endpoint refuses read-only turns and delegated children.
         if (!forceAsk && isQaapAgentSecretToolCall(policyToolName, env.delegationServer)) {
+            return { kind: 'allow', source: 'policy', ...(updatedInput ? { updatedInput } : {}) };
+        }
+        // html_render of the task's own server: harmless (no network, no file access, no backend call), so it never needs
+        // approval, read-only turns and delegated children included.
+        if (!forceAsk && isQaapAgentVisualToolCall(policyToolName, env.delegationServer)) {
             return { kind: 'allow', source: 'policy', ...(updatedInput ? { updatedInput } : {}) };
         }
         // Scheduled-task tools of the task's own server (only granted to attended writable human chat turns).

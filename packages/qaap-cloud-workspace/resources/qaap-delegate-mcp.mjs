@@ -450,6 +450,65 @@ const TOOL_DEFINITIONS = Object.freeze([
     },
 ]);
 
+/**
+ * html_render (toolset `visual`): an inline visual in the chat. No backend round-trip and no network or file access here;
+ * the transcript renders the HTML from the tool-call input. Mirrors `qaap-agent-visual-protocol.ts` (drift-guarded).
+ */
+export const VISUAL_TOOL_NAME = 'html_render';
+export const VISUAL_MAX_HTML_BYTES = 256 * 1024;
+export const VISUAL_MAX_TITLE_LENGTH = 80;
+export const VISUAL_MIN_HEIGHT = 120;
+export const VISUAL_MAX_HEIGHT = 1200;
+const VISUAL_DEFAULT_TITLE = 'Visual';
+
+const VISUAL_TOOL_DEFINITIONS = Object.freeze([
+    {
+        name: VISUAL_TOOL_NAME,
+        description: [
+            'Show a visual (chart, table, diagram or small interactive widget) inline in the chat, for the user to see.',
+            'Pass a self-contained HTML document or fragment in `html` (at most 256 KiB). Scripts load only from',
+            'cdn.jsdelivr.net, cdnjs.cloudflare.com or unpkg.com with pinned versions; the page has no network access and',
+            'cannot reach files or other sites. Adapt to light and dark with prefers-color-scheme. Returns a one-line confirmation.',
+        ].join(' '),
+        inputSchema: {
+            type: 'object',
+            properties: {
+                html: { type: 'string', minLength: 1, description: 'A full HTML document or a fragment. Self-contained.' },
+                title: { type: 'string', maxLength: VISUAL_MAX_TITLE_LENGTH, description: 'Short title of the card (optional).' },
+                height: { type: 'number', minimum: VISUAL_MIN_HEIGHT, maximum: VISUAL_MAX_HEIGHT, description: 'Initial height in pixels (optional, 120-1200).' },
+            },
+            required: ['html'],
+            additionalProperties: false,
+        },
+    },
+]);
+
+/**
+ * Validates html_render arguments and returns the short confirmation text, or the error text for the model. Pure: the
+ * HTML is never echoed back (the model context stays small).
+ */
+export function validateVisualRender(args) {
+    if (!isPlainObject(args)) {
+        return { error: 'html_render needs an object with an "html" string.' };
+    }
+    if (typeof args.html !== 'string' || args.html.trim() === '') {
+        return { error: 'html_render needs a non-empty "html" string (a full HTML document or a fragment).' };
+    }
+    const bytes = Buffer.byteLength(args.html, 'utf8');
+    if (bytes > VISUAL_MAX_HTML_BYTES) {
+        return { error: `html_render "html" is ${Math.ceil(bytes / 1024)} KiB; the limit is ${VISUAL_MAX_HTML_BYTES / 1024} KiB. Make the visual smaller.` };
+    }
+    if (args.title !== undefined && (typeof args.title !== 'string' || args.title.length > VISUAL_MAX_TITLE_LENGTH)) {
+        return { error: `html_render "title" must be a string of at most ${VISUAL_MAX_TITLE_LENGTH} characters.` };
+    }
+    if (args.height !== undefined && (typeof args.height !== 'number' || !Number.isFinite(args.height)
+        || args.height < VISUAL_MIN_HEIGHT || args.height > VISUAL_MAX_HEIGHT)) {
+        return { error: `html_render "height" must be a number from ${VISUAL_MIN_HEIGHT} to ${VISUAL_MAX_HEIGHT}.` };
+    }
+    const title = typeof args.title === 'string' && args.title.trim() ? args.title.trim() : VISUAL_DEFAULT_TITLE;
+    return { text: `Rendered "${title}" in the chat (${Math.max(1, Math.ceil(bytes / 1024))} KiB).` };
+}
+
 const SECRET_TOOL_DEFINITIONS = Object.freeze([
     {
         name: 'request_secret',
@@ -1497,7 +1556,8 @@ export function readToolsets(env) {
         || name === 'office'
         || name === 'secret'
         || name === 'device'
-        || name === 'threads',
+        || name === 'threads'
+        || name === 'visual',
     );
     return new Set(raw.trim() ? names : ['delegate']);
 }
@@ -1607,6 +1667,8 @@ export function createQaapDelegateServer(options = {}) {
         ...(isListed('device') ? grantedDefs.device : []),
         // Never on demand: always listed in full when granted (see SECRET_TOOL_DEFINITIONS).
         ...(toolsets.has('secret') ? SECRET_TOOL_DEFINITIONS : []),
+        // Never on demand either: a one-call tool with no backend round-trip (see VISUAL_TOOL_DEFINITIONS).
+        ...(toolsets.has('visual') ? VISUAL_TOOL_DEFINITIONS : []),
         ...(coldToolsets.length > 0 ? catalogToolDefinitions(coldToolsets) : []),
     ];
     /** Granted tool definitions by name, for the dispatcher. */
@@ -1782,6 +1844,11 @@ export function createQaapDelegateServer(options = {}) {
         if (toolsets.has('user') && name.length <= USER_MCP_NAME_MAX && USER_MCP_NAME_PATTERN.test(name)) {
             // Whether this turn really has such a tool is the backend's call (its snapshot), not the shim's.
             return callUserTool(id, name, params);
+        }
+        if (toolsets.has('visual') && name === VISUAL_TOOL_NAME) {
+            // Local only: validate and confirm. The transcript renders the HTML from this call's input.
+            const checked = validateVisualRender(isPlainObject(params.arguments) ? params.arguments : undefined);
+            return jsonRpcResult(id, checked.error !== undefined ? toolError(checked.error) : toolResult(checked.text));
         }
         const isDelegation = toolsets.has('delegate') && Object.hasOwn(DELEGATION_TOOLS, name);
         const isPreview = (toolsets.has('preview-dive') && Object.hasOwn(PREVIEW_TOOLS, name))
