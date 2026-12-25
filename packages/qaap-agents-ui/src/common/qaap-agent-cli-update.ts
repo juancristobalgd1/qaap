@@ -318,6 +318,41 @@ export function rememberAgentCliUpdateShown(
     }, storage);
 }
 
+/**
+ * True when no CLI update state has been stored yet: a clean profile's first launch. The notice waits
+ * for a later launch so the first run's setup and install flow is never covered by it.
+ */
+export function isAgentCliUpdateFirstLaunch(
+    storage: Pick<Storage, 'getItem'> | undefined = defaultAgentCliUpdateStorage(),
+): boolean {
+    if (!storage) {
+        return false;
+    }
+    try {
+        return storage.getItem(QAAP_AGENT_CLI_UPDATE_DISMISS_KEY) === null;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Mark the first launch as seen by writing an empty state. Unlike {@link rememberAgentCliUpdateShown} it
+ * does not start the 24-hour cooldown, so the next launch may show the notice.
+ */
+export function rememberAgentCliUpdateBaseline(
+    storage: Pick<Storage, 'getItem' | 'setItem'> | undefined = defaultAgentCliUpdateStorage(),
+): void {
+    if (!storage) {
+        return;
+    }
+    const current = readAgentCliUpdateState(storage);
+    writeAgentCliUpdateState({
+        dismissed: current.dismissed,
+        ...(current.snoozedUntil !== undefined ? { snoozedUntil: current.snoozedUntil } : {}),
+        ...(current.lastShownAt !== undefined ? { lastShownAt: current.lastShownAt } : {}),
+    }, storage);
+}
+
 /** True while a "Later" snooze is in effect at `now`. */
 export function isAgentCliUpdateSnoozed(
     now: number,

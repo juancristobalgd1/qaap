@@ -83,7 +83,8 @@ describe('QaapAgentCliUpdateContribution update action', () => {
         beforeEach(() => {
             savedStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
             savedFetch = Object.getOwnPropertyDescriptor(globalThis, 'fetch');
-            stored = new Map<string, string>();
+            // A profile that has launched before: the first-launch baseline is already recorded.
+            stored = new Map<string, string>([['qaap.agentCliUpdate.dismissed', '{"dismissed":{}}']]);
             const storage = {
                 getItem: (key: string): string | null => stored.get(key) ?? null,
                 setItem: (key: string, value: string): void => { stored.set(key, value); },
@@ -176,6 +177,51 @@ describe('QaapAgentCliUpdateContribution update action', () => {
             });
             await (firstBoot as unknown as { checkAndShow(trigger?: 'boot' | 'afterUpdate'): Promise<void> }).checkAndShow('afterUpdate');
             expect(presented).to.deep.equal(['codex', 'claude']);
+        });
+
+        it('stays quiet on a clean profile first launch and records the baseline', async () => {
+            stored.clear();
+            const presented: string[] = [];
+            Object.defineProperty(globalThis, 'fetch', {
+                value: async () => ({ ok: true, json: async () => ({ updates: [codexLater, claude] }) }) as unknown as Response,
+                configurable: true,
+                writable: true,
+            });
+            const instance = Object.create(contributionModule.QaapAgentCliUpdateContribution.prototype) as Record<string, unknown>;
+            Object.assign(instance, {
+                disposed: false,
+                pendingUpdates: [],
+                laterChosenThisSession: false,
+                present: (info: QaapAgentCliUpdateInfo) => { presented.push(info.id); },
+            });
+
+            await (instance as unknown as { checkAndShow(trigger?: 'boot' | 'afterUpdate'): Promise<void> }).checkAndShow('boot');
+
+            expect(presented).to.deep.equal([]);
+            expect(stored.has('qaap.agentCliUpdate.dismissed')).to.equal(true);
+            // The baseline does not start the 24-hour cooldown: the next launch may show the notice.
+            const state = JSON.parse(stored.get('qaap.agentCliUpdate.dismissed') ?? '{}') as { lastShownAt?: number };
+            expect(state.lastShownAt).to.equal(undefined);
+        });
+
+        it('does not show a boot notice while a harness install is running', async () => {
+            const presented: string[] = [];
+            Object.defineProperty(globalThis, 'fetch', {
+                value: async () => ({ ok: true, json: async () => ({ updates: [codexLater] }) }) as unknown as Response,
+                configurable: true,
+                writable: true,
+            });
+            const instance = Object.create(contributionModule.QaapAgentCliUpdateContribution.prototype) as Record<string, unknown>;
+            Object.assign(instance, {
+                disposed: false,
+                pendingUpdates: [],
+                laterChosenThisSession: false,
+                tracker: { getJobs: () => [{ info: codex, status: 'updating', startedAt: Date.now() }] },
+                present: (info: QaapAgentCliUpdateInfo) => { presented.push(info.id); },
+            });
+
+            await (instance as unknown as { checkAndShow(trigger?: 'boot' | 'afterUpdate'): Promise<void> }).checkAndShow('boot');
+            expect(presented).to.deep.equal([]);
         });
 
         it('suppresses automatic boot update toasts on narrow mobile viewports', async () => {
