@@ -719,17 +719,26 @@ const REPEATED_FAILURE_PARAGRAPH_RE = /\bstopped:\s*repeated tool failures\b|\bf
  * same paragraph already appears earlier in the turn, so one failure is shown once per turn.
  */
 export function dropRepeatedFailureParagraphs(chunk: string, priorText: string): string {
+    let prior: Set<string> | undefined;
+    return dropSeenFailureParagraphs(chunk, paragraph => (prior ??= new Set(splitParagraphs(priorText))).has(paragraph));
+}
+
+function splitParagraphs(text: string): string[] {
+    return text.split(/\n\n+/).map(part => part.trim()).filter(Boolean);
+}
+
+function dropSeenFailureParagraphs(chunk: string, seenBefore: (paragraph: string) => boolean): string {
     if (!REPEATED_FAILURE_PARAGRAPH_RE.test(chunk)) {
         // No failure to look up: the text of the whole turn does not have to be split.
         return chunk.split(/\n\n+/).map(part => part.trim()).filter(Boolean).join('\n\n');
     }
-    const seen = new Set(priorText.split(/\n\n+/).map(part => part.trim()).filter(Boolean));
+    const inChunk = new Set<string>();
     const kept: string[] = [];
     for (const paragraph of chunk.split(/\n\n+/).map(part => part.trim()).filter(Boolean)) {
-        if (REPEATED_FAILURE_PARAGRAPH_RE.test(paragraph) && seen.has(paragraph)) {
+        if (REPEATED_FAILURE_PARAGRAPH_RE.test(paragraph) && (inChunk.has(paragraph) || seenBefore(paragraph))) {
             continue;
         }
-        seen.add(paragraph);
+        inChunk.add(paragraph);
         kept.push(paragraph);
     }
     return kept.join('\n\n');
@@ -776,16 +785,6 @@ function collectTextFromTranscriptBlocks(blocks: readonly ContentBlock[]): strin
     return parts.join('\n\n');
 }
 
-function collectAgentMessageText(segments: readonly QaapAgentMessageSegment[]): string {
-    const parts: string[] = [];
-    for (const segment of segments) {
-        if (segment.type === 'text' && segment.content.trim()) {
-            parts.push(segment.content.trim());
-        }
-    }
-    return parts.join('\n\n');
-}
-
 function paragraphAlreadyInPriorText(priorText: string, paragraph: string): boolean {
     if (!paragraph) {
         return true;
@@ -805,13 +804,69 @@ export function stripLeadingParagraphsInPriorText(text: string, priorText: strin
     if (!priorText.trim()) {
         return trimmed;
     }
-    const paragraphs = trimmed.split(/\n\n+/).map(part => part.trim()).filter(Boolean);
+    return dropLeadingParagraphs(trimmed, paragraph => paragraphAlreadyInPriorText(priorText, paragraph));
+}
+
+function dropLeadingParagraphs(text: string, inPriorText: (paragraph: string) => boolean): string | undefined {
+    const paragraphs = splitParagraphs(text);
     let index = 0;
-    while (index < paragraphs.length && paragraphAlreadyInPriorText(priorText, paragraphs[index])) {
+    while (index < paragraphs.length && inPriorText(paragraphs[index])) {
         index += 1;
     }
     const remaining = paragraphs.slice(index);
     return remaining.length > 0 ? remaining.join('\n\n') : undefined;
+}
+
+/**
+ * The prose kept so far by {@link dedupeAgentMessageTextSegments}, indexed so that each new segment is checked without
+ * reading all of it again. Only the last text segment can still change; every text in it is trimmed and not empty.
+ */
+class KeptAgentText {
+
+    protected readonly closedTexts = new Set<string>();
+    protected readonly closedParagraphs = new Set<string>();
+    protected openText: string | undefined;
+    protected openParagraphs = new Set<string>();
+
+    get empty(): boolean {
+        return this.openText === undefined;
+    }
+
+    hasText(text: string): boolean {
+        return this.openText === text || this.closedTexts.has(text);
+    }
+
+    hasParagraph(paragraph: string): boolean {
+        return this.openParagraphs.has(paragraph) || this.closedParagraphs.has(paragraph);
+    }
+
+    /**
+     * A paragraph of the kept prose, or the end of it. A paragraph holds no blank line, so as an ending it lies inside
+     * the last text.
+     */
+    repeats(paragraph: string): boolean {
+        return this.hasParagraph(paragraph) || (this.openText?.endsWith(paragraph) ?? false);
+    }
+
+    /** A new text segment; the one before it cannot change any more. */
+    start(text: string): void {
+        if (this.openText !== undefined) {
+            this.closedTexts.add(this.openText);
+            this.openParagraphs.forEach(paragraph => this.closedParagraphs.add(paragraph));
+        }
+        this.openText = text;
+        this.openParagraphs = new Set(splitParagraphs(text));
+    }
+
+    /** The last text segment became `text`. */
+    replaceLast(text: string): void {
+        if (this.openText !== undefined && text.startsWith(`${this.openText}\n\n`)) {
+            splitParagraphs(text.slice(this.openText.length + 2)).forEach(paragraph => this.openParagraphs.add(paragraph));
+        } else {
+            this.openParagraphs = new Set(splitParagraphs(text));
+        }
+        this.openText = text;
+    }
 }
 
 /** Collapse replayed text segments while preserving tool/thinking order. */
@@ -819,7 +874,7 @@ export function dedupeAgentMessageTextSegments(
     segments: readonly QaapAgentMessageSegment[],
 ): QaapAgentMessageSegment[] {
     const result: QaapAgentMessageSegment[] = [];
-    let priorText = '';
+    const kept = new KeptAgentText();
 
     for (const segment of segments) {
         if (segment.type !== 'text') {
@@ -832,8 +887,10 @@ export function dedupeAgentMessageTextSegments(
             continue;
         }
 
-        chunk = stripLeadingParagraphsInPriorText(chunk, priorText) ?? '';
-        chunk = dropRepeatedFailureParagraphs(chunk, priorText);
+        if (!kept.empty) {
+            chunk = dropLeadingParagraphs(chunk.trim(), paragraph => kept.repeats(paragraph)) ?? '';
+        }
+        chunk = dropSeenFailureParagraphs(chunk.trim(), paragraph => kept.hasParagraph(paragraph));
         if (!chunk) {
             continue;
         }
@@ -841,21 +898,19 @@ export function dedupeAgentMessageTextSegments(
         const last = result[result.length - 1];
         if (last?.type === 'text') {
             const joined = joinDistinctTextSegments(last.content, chunk);
-            if (joined === last.content) {
-                priorText = collectAgentMessageText(result);
-                continue;
+            if (joined !== last.content) {
+                result[result.length - 1] = { type: 'text', content: joined };
+                kept.replaceLast(joined);
             }
-            result[result.length - 1] = { type: 'text', content: joined };
-            priorText = collectAgentMessageText(result);
             continue;
         }
 
-        if (result.some(entry => entry.type === 'text' && entry.content.trim() === chunk)) {
+        if (kept.hasText(chunk)) {
             continue;
         }
 
         result.push({ type: 'text', content: chunk });
-        priorText = priorText ? `${priorText}\n\n${chunk}` : chunk;
+        kept.start(chunk);
     }
 
     return result;

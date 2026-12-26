@@ -120,6 +120,31 @@ describe('qaap-qaiq-stream turn cost', () => {
         }
     });
 
+    it('reads the text of each segment a bounded number of times, however long the turn', () => {
+        const segments: QaapAgentMessageSegment[] = Array.from({ length: 400 }, (_, i) => i % 2 === 0
+            ? { type: 'text', content: `Step ${i}: checking the next module.` }
+            : { type: 'tool', toolUseId: `t${i}`, name: 'Read', args: '{}', finished: true });
+        const length = segments.reduce((sum, segment) => sum + (segment.type === 'text' ? segment.content.length : 0), 0);
+        const { split, trim } = String.prototype;
+        let read = 0;
+        String.prototype.split = function (this: string, ...args: unknown[]): string[] {
+            read += this.length;
+            return Reflect.apply(split, this, args);
+        } as typeof String.prototype.split;
+        String.prototype.trim = function (this: string): string {
+            read += this.length;
+            return Reflect.apply(trim, this, []);
+        };
+        try {
+            expect(dedupeAgentMessageTextSegments(segments)).to.have.length(400);
+        } finally {
+            String.prototype.split = split;
+            String.prototype.trim = trim;
+        }
+        // A fixed number of passes over each segment; reading the earlier ones again would be hundreds.
+        expect(read).to.be.at.most(length * 15);
+    });
+
     it('does not rebuild the segments while ingesting, only when they are read', () => {
         const stream = new CountingAccumulator();
         const next = randomizer(3);
