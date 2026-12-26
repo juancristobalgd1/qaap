@@ -26,8 +26,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { collectChangedFiles } from './qaap-compile.mjs';
 import { readPackageMochaRequires } from './qaap-parallel-mocha.mjs';
-import { collectChangedFiles } from './qaap-test-changed.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SPEC_RE = /\.[^/\\]*spec\.tsx?$/;
