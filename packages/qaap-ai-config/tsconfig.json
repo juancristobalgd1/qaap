@@ -67,6 +67,9 @@
       "path": "../qaap-work-hub"
     },
     {
+      "path": "../vsx-registry"
+    },
+    {
       "path": "../workspace"
     }
   ]
