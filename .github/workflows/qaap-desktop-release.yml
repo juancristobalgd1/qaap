@@ -148,6 +148,7 @@ jobs:
         shell: bash
         run: |
           # Pack only compiled JS outputs and plugins (no source maps or spec files needed for desktop).
+          # examples/electron also depends on examples/api-provider-sample; without its lib/ the backend bundle fails.
           tar -czf qaap-desktop-precompiled.tar.gz \
             --exclude='*.spec.js' \
             --exclude='*.espec.js' \
@@ -155,6 +156,7 @@ jobs:
             --exclude='*.js.map' \
             dev-packages/*/lib \
             packages/*/lib \
+            examples/api-provider-sample/lib \
             plugins
           ls -lh qaap-desktop-precompiled.tar.gz
 
