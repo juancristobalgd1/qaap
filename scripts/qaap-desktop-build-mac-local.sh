@@ -7,7 +7,7 @@
 #
 # It builds in a throwaway git worktree at the tag (your checkout and node_modules are not touched) and removes it
 # afterwards. Needs: macOS on arm64 (with Rosetta for x64), Node 24 (npm 11), gh logged in with write access and ~10 GB of
-# free disk; it stops by itself when less than 1 GB is left. Nothing is signed (same as CI). It never opens a window: the
+# free disk (~5 GB when your node_modules match the lockfile of the tag); it stops by itself when less than 1 GB is left. Nothing is signed (same as CI). It never opens a window: the
 # checks run the app as plain Node.
 set -euo pipefail
 
@@ -51,19 +51,14 @@ fail() { echo "$*" >&2; exit 1; }
 free_mb() { df -m "${TEMP}" | awk 'END {print $4}'; }
 step() { echo "==> $* ($(date +%T), $(free_mb) MB free)"; }
 
-MIN_FREE_MB="${QAAP_DESKTOP_MIN_FREE_MB:-10000}"
-CAN_COW_DEPS=0
-if [[ -d "${REPO_ROOT}/node_modules" && ! -L "${REPO_ROOT}/node_modules" && -f "${REPO_ROOT}/package-lock.json" ]]; then
-    CAN_COW_DEPS=1
-    if [[ -z "${QAAP_DESKTOP_MIN_FREE_MB:-}" ]]; then
-        MIN_FREE_MB=5000
+need_free_mb() {
+    local needed="${QAAP_DESKTOP_MIN_FREE_MB:-$1}"
+    if (( $(free_mb) < needed )); then
+        fail "Only $(free_mb) MB free under ${TEMP}; need ~${needed} MB. Free some space first (a restart also empties the swap files)."
     fi
-fi
+}
 
-if (( $(free_mb) < MIN_FREE_MB )); then
-    echo "Only $(free_mb) MB free under ${TEMP}; need ~${MIN_FREE_MB} MB. Free some space first (a restart also empties the swap files)." >&2
-    exit 1
-fi
+need_free_mb 5000
 if ! git ls-remote --exit-code --tags origin "${TAG}" >/dev/null; then
     echo "Tag ${TAG} is not on GitHub: push it first, so the workflow creates the draft release." >&2
     exit 1
@@ -92,7 +87,7 @@ export NX_WORKSPACE_ROOT_PATH="${WORKDIR}" NX_DAEMON=false
 
 step "Installing dependencies"
 COW_CLONED=0
-if [[ "${CAN_COW_DEPS}" == 1 ]] && cmp -s "${REPO_ROOT}/package-lock.json" "${WORKDIR}/package-lock.json"; then
+if [[ -d "${REPO_ROOT}/node_modules" && ! -L "${REPO_ROOT}/node_modules" ]] && cmp -s "${REPO_ROOT}/package-lock.json" "${WORKDIR}/package-lock.json"; then
     step "Cloning node_modules via APFS CoW from ${REPO_ROOT} (zero extra disk blocks)"
     if cp -cR "${REPO_ROOT}/node_modules" "${WORKDIR}/node_modules"; then
         COW_CLONED=1
@@ -103,17 +98,24 @@ if [[ "${CAN_COW_DEPS}" == 1 ]] && cmp -s "${REPO_ROOT}/package-lock.json" "${WO
                 rel="${nested#"${REPO_ROOT}/"}"
                 dst_dir="${WORKDIR}/${rel}"
                 [[ -d "$(dirname "${dst_dir}")" && ! -e "${dst_dir}" ]] || continue
-                cp -cR "${nested}" "${dst_dir}" 2>/dev/null || true
+                cp -cR "${nested}" "${dst_dir}" || { COW_CLONED=0; break 2; }
             done
         done
+        # npm ci also builds the ffmpeg addon inside its workspace.
+        addon=dev-packages/ffmpeg/build
+        [[ -f "${REPO_ROOT}/${addon}/Release/ffmpeg.node" ]] && cp -cR "${REPO_ROOT}/${addon}" "${WORKDIR}/${addon}" || COW_CLONED=0
+    fi
+    if [[ "${COW_CLONED}" == 1 ]]; then
         # Ensure afterInstall artifacts (e.g. core catalog.json) exist in the fresh worktree.
         npm run -s compute-references
         npx lerna run afterInstall
     else
-        rm -rf "${WORKDIR}/node_modules"
+        # An incomplete clone would package missing or wrong versions: start again from the lockfile.
+        rm -rf "${WORKDIR}/node_modules" "${WORKDIR}"/{dev-packages,packages,examples}/*/node_modules
     fi
 fi
 if [[ "${COW_CLONED}" == 0 ]]; then
+    need_free_mb 10000
     bash scripts/qaap-npm-ci-retry.sh
 fi
 node node_modules/electron/install.js

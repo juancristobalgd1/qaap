@@ -64,17 +64,43 @@ export function resolveNvmNodeBinary(major, nvmVersionsDir = path.join(os.homedi
     return undefined;
 }
 
+/**
+ * Resolve `--scope=@theia/x`, `@theia/x`, `x` or a package directory to the workspace directory.
+ * Uses the names in package.json, because some directories are called otherwise (`private-*`).
+ */
 export function scopeNameToPackageDir(scopeName, repoRoot = ROOT) {
-    const clean = scopeName.replace(/^--scope=/, '').trim();
-    if (clean.startsWith('packages/')) {
-        return clean;
-    }
-    const shortName = clean.replace(/^@theia\//, '');
-    const candidate = path.join('packages', shortName);
-    if (fs.existsSync(path.join(repoRoot, candidate, 'package.json'))) {
-        return candidate;
+    const clean = scopeName.replace(/^--scope=/, '').trim().replace(/\/$/, '');
+    for (const workspaceRoot of ['packages', 'dev-packages', 'examples']) {
+        const rootDir = path.join(repoRoot, workspaceRoot);
+        for (const entry of fs.existsSync(rootDir) ? fs.readdirSync(rootDir) : []) {
+            const manifest = path.join(rootDir, entry, 'package.json');
+            if (!fs.existsSync(manifest)) {
+                continue;
+            }
+            const dir = `${workspaceRoot}/${entry}`;
+            const { name } = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+            if ([dir, entry, name, name?.replace(/^@theia\//, '')].includes(clean)) {
+                return dir;
+            }
+        }
     }
     return undefined;
+}
+
+/** Resolve every scope to its directory; an unknown one is an error, never a skipped test run. */
+export function resolvePackageDirs(scopes, repoRoot = ROOT) {
+    return scopes.map(scope => {
+        const dir = scopeNameToPackageDir(scope, repoRoot);
+        if (!dir) {
+            throw new Error(`Unknown workspace package: ${scope}`);
+        }
+        return dir;
+    });
+}
+
+/** Like `lerna run test`, leave out the packages without a `test` script. */
+function hasTestScript(pkgDir) {
+    return Boolean(JSON.parse(fs.readFileSync(path.join(ROOT, pkgDir, 'package.json'), 'utf8')).scripts?.test);
 }
 
 export function parseArgs(argv) {
@@ -125,7 +151,7 @@ function resolveAffectedPackageDirs(repoRoot, baseRef) {
     if (!raw) {
         return [];
     }
-    return raw.split(/\s+/).map(s => scopeNameToPackageDir(s, repoRoot)).filter(Boolean);
+    return resolvePackageDirs(raw.split(/\s+/), repoRoot).filter(hasTestScript);
 }
 
 function main() {
@@ -139,7 +165,7 @@ function main() {
     }
 
     const pkgDirs = opts.packages.length > 0
-        ? opts.packages.map(p => scopeNameToPackageDir(p, ROOT)).filter(Boolean)
+        ? resolvePackageDirs(opts.packages)
         : resolveAffectedPackageDirs(ROOT, opts.base);
 
     const nodeRuntimes = opts.nodes.map(major => ({ major, resolved: resolveNvmNodeBinary(major) }));
@@ -170,9 +196,8 @@ function main() {
     };
 
     if (!opts.skipCompile) {
-        const tscBin = path.join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc');
-        console.log(`[qaap-macos-ci-local] Compiling ${pkgDirs.length} package(s) via single-process tsc -b...`);
-        execFileSync(available[0].resolved.bin, [tscBin, '-b', ...pkgDirs], {
+        console.log('[qaap-macos-ci-local] Compiling the workspace incrementally (single-process tsc -b)...');
+        execFileSync(available[0].resolved.bin, [path.join(ROOT, 'scripts', 'qaap-ts-cache-sync.mjs'), 'compile'], {
             cwd: ROOT,
             stdio: 'inherit',
             env: baseEnv,

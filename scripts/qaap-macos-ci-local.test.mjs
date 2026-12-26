@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { parseArgs, resolveNvmNodeBinary, scopeNameToPackageDir } from './qaap-macos-ci-local.mjs';
+import { parseArgs, resolveNvmNodeBinary, resolvePackageDirs, scopeNameToPackageDir } from './qaap-macos-ci-local.mjs';
 
 test('resolveNvmNodeBinary picks highest installed patch version for a Node major', () => {
     const fakeNvm = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-nvm-test-'));
@@ -32,9 +32,13 @@ test('scopeNameToPackageDir maps --scope=@theia/pkg and short names to packages/
     const fakeRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-macos-repo-'));
     try {
         fs.mkdirSync(path.join(fakeRepo, 'packages', 'qaap-work-hub'), { recursive: true });
-        fs.writeFileSync(path.join(fakeRepo, 'packages', 'qaap-work-hub', 'package.json'), '{}');
-        assert.equal(scopeNameToPackageDir('--scope=@theia/qaap-work-hub', fakeRepo), path.join('packages', 'qaap-work-hub'));
-        assert.equal(scopeNameToPackageDir('qaap-work-hub', fakeRepo), path.join('packages', 'qaap-work-hub'));
+        fs.writeFileSync(path.join(fakeRepo, 'packages', 'qaap-work-hub', 'package.json'), '{"name":"@theia/qaap-work-hub"}');
+        fs.mkdirSync(path.join(fakeRepo, 'dev-packages', 'private-re-exports'), { recursive: true });
+        fs.writeFileSync(path.join(fakeRepo, 'dev-packages', 'private-re-exports', 'package.json'), '{"name":"@theia/re-exports"}');
+        assert.equal(scopeNameToPackageDir('--scope=@theia/qaap-work-hub', fakeRepo), 'packages/qaap-work-hub');
+        assert.equal(scopeNameToPackageDir('qaap-work-hub', fakeRepo), 'packages/qaap-work-hub');
+        assert.equal(scopeNameToPackageDir('--scope=@theia/re-exports', fakeRepo), 'dev-packages/private-re-exports');
+        assert.throws(() => resolvePackageDirs(['@theia/nonexistent'], fakeRepo), /Unknown workspace package/);
         assert.equal(scopeNameToPackageDir('--scope=@theia/nonexistent', fakeRepo), undefined);
     } finally {
         fs.rmSync(fakeRepo, { recursive: true, force: true });
