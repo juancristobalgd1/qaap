@@ -909,4 +909,42 @@ describe('QaapConversationWorktreeService restoreWorktree & removeCleanWorktreeA
             }
         }
     });
+
+    it('CoW-seeds the nested node_modules of npm workspaces, and nothing without a lockfile', async function (): Promise<void> {
+        if (process.platform !== 'darwin') {
+            this.skip();
+        }
+        fs.writeFileSync(path.join(baseRepo, '.gitignore'), 'node_modules/\n');
+        fs.writeFileSync(path.join(baseRepo, 'package.json'), '{"workspaces":["packages/*"]}\n');
+        fs.mkdirSync(path.join(baseRepo, 'packages', 'a', 'node_modules', 'dep'), { recursive: true });
+        fs.writeFileSync(path.join(baseRepo, 'packages', 'a', 'package.json'), '{}\n');
+        fs.mkdirSync(path.join(baseRepo, 'node_modules', 'dep'), { recursive: true });
+        git(baseRepo, 'add', '.');
+        git(baseRepo, 'commit', '-q', '-m', 'workspaces without lockfile');
+        const service = createService();
+        const unverified = await service.create(baseRepo, 'alice');
+        expect(fs.existsSync(path.join(unverified.worktreePath, 'node_modules'))).to.equal(false);
+
+        fs.writeFileSync(path.join(baseRepo, 'package-lock.json'), JSON.stringify({
+            lockfileVersion: 3, packages: { '': {}, 'packages/a': {}, 'node_modules/dep': {}, 'packages/a/node_modules/dep': {} }
+        }));
+        git(baseRepo, 'add', '.');
+        git(baseRepo, 'commit', '-q', '-m', 'lockfile');
+        const seeded = await service.create(baseRepo, 'alice');
+        expect(fs.existsSync(path.join(seeded.worktreePath, 'node_modules', 'dep'))).to.equal(true);
+        expect(fs.existsSync(path.join(seeded.worktreePath, 'packages', 'a', 'node_modules', 'dep'))).to.equal(true);
+    });
+
+    it('keeps tracked node_modules of the worktree when the source checkout has none', async () => {
+        const tracked = path.join(baseRepo, 'node_modules', 'vendored', 'index.js');
+        fs.mkdirSync(path.dirname(tracked), { recursive: true });
+        fs.writeFileSync(tracked, 'module.exports = 1;\n');
+        fs.writeFileSync(path.join(baseRepo, 'package-lock.json'), '{"lockfileVersion":3}\n');
+        git(baseRepo, 'add', '-f', '.');
+        git(baseRepo, 'commit', '-q', '-m', 'vendored dependencies');
+        fs.rmSync(path.join(baseRepo, 'node_modules'), { recursive: true });
+        const created = await createService().create(baseRepo, 'alice');
+        expect(fs.existsSync(path.join(created.worktreePath, 'node_modules', 'vendored', 'index.js'))).to.equal(true);
+        expect(git(created.worktreePath, 'status', '--porcelain').trim()).to.equal('');
+    });
 });

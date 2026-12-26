@@ -10,7 +10,7 @@ import { QaapGithubOauthEndpoint } from '@theia/qaap-shared-core/lib/node/qaap-g
 import { QaapHostedProjectResolver } from '@theia/qaap-shared-core/lib/node/qaap-hosted-project-resolver';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
-import { createHash, randomUUID } from 'crypto';
+import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { resolveQaapConversationWorktreeRoots, resolveQaapWorktreesRoot, safeUserIdSegment } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
@@ -168,73 +168,96 @@ export class QaapConversationWorktreeService {
      * - Uses true CoW only (`cp -cR` on macOS APFS, `cp --reflink=always -a` on Linux); never does
      *   a deep byte copy, so unsupported filesystems/platforms are a fast no-op.
      * - Requires `baseCwd/node_modules` to be a real directory (not a symlink), `node_modules` to
-     *   be gitignored in the worktree (so Keep/Merge never stages it), and any present JS lockfile
-     *   to match byte-for-byte between `baseCwd` and `worktreePath`.
+     *   be gitignored in the worktree (so Keep/Merge never stages it), and a JS lockfile that
+     *   matches byte-for-byte between `baseCwd` and `worktreePath`.
      */
     protected async seedNodeModulesCopyOnWrite(baseCwd: string, worktreePath: string): Promise<boolean> {
         if (isQaapHostedEnvironment() || /^(0|false|off)$/i.test(process.env.QAAP_WORKTREE_COW_DEPS?.trim() ?? '')) {
             return false;
         }
-        const cowArgs = this.cowCopyArgs(baseCwd, worktreePath);
-        if (!cowArgs) {
-            return false;
-        }
-        const sourceDir = path.join(baseCwd, 'node_modules');
-        const targetDir = path.join(worktreePath, 'node_modules');
+        const started: string[] = [];
         try {
-            const srcStat = await fs.promises.lstat(sourceDir);
-            if (!srcStat.isDirectory() || srcStat.isSymbolicLink()) {
-                return false;
-            }
-            if (fs.existsSync(targetDir)) {
-                return false;
-            }
             if (!await this.lockfilesMatch(baseCwd, worktreePath)) {
                 return false;
             }
-            if (!await this.isPathGitIgnored(worktreePath, 'node_modules/')) {
+            const relativeDirs = await this.nodeModulesDirs(baseCwd);
+            if (!relativeDirs) {
                 return false;
             }
-            await execFileAsync(cowArgs.cmd, cowArgs.args, { timeout: WORKTREE_COW_TIMEOUT_MS });
+            for (const relativeDir of relativeDirs) {
+                const stat = await fs.promises.lstat(path.join(baseCwd, relativeDir));
+                if (!stat.isDirectory() || fs.existsSync(path.join(worktreePath, relativeDir))
+                    || !await this.isPathGitIgnored(worktreePath, `${relativeDir}/`)) {
+                    return false;
+                }
+            }
+            for (const relativeDir of relativeDirs) {
+                const target = path.join(worktreePath, relativeDir);
+                const copy = this.cowCopyCommand(path.join(baseCwd, relativeDir), target);
+                if (!copy) {
+                    return false;
+                }
+                started.push(target);
+                await execFileAsync(copy.cmd, copy.args, { timeout: WORKTREE_COW_TIMEOUT_MS });
+            }
             return true;
         } catch {
-            await fs.promises.rm(targetDir, { recursive: true, force: true }).catch(() => undefined);
+            // Only remove what this attempt created: the checkout may track its own `node_modules`.
+            for (const target of started) {
+                await fs.promises.rm(target, { recursive: true, force: true }).catch(() => undefined);
+            }
             return false;
         }
     }
 
-    protected cowCopyArgs(baseCwd: string, worktreePath: string): { readonly cmd: string; readonly args: string[] } | undefined {
-        const src = path.join(baseCwd, 'node_modules');
-        const dest = path.join(worktreePath, 'node_modules');
+    protected cowCopyCommand(source: string, target: string): { readonly cmd: string; readonly args: string[] } | undefined {
         if (process.platform === 'darwin') {
-            return { cmd: 'cp', args: ['-cR', src, dest] };
+            return { cmd: 'cp', args: ['-cR', source, target] };
         }
         if (process.platform === 'linux') {
-            return { cmd: 'cp', args: ['--reflink=always', '-a', src, dest] };
+            return { cmd: 'cp', args: ['--reflink=always', '-a', source, target] };
         }
         return undefined;
     }
 
+    /**
+     * Every `node_modules` directory of the installation, the root one first. npm workspaces keep the versions that
+     * they cannot hoist in `<workspace>/node_modules`; without those, imports would resolve to the wrong version.
+     * Undefined for the workspaces of other package managers, whose layout the lockfile does not list this way.
+     */
+    protected async nodeModulesDirs(baseCwd: string): Promise<string[] | undefined> {
+        const lockfile = path.join(baseCwd, 'package-lock.json');
+        if (fs.existsSync(lockfile)) {
+            const lock: { packages?: Record<string, unknown> } = JSON.parse(await fs.promises.readFile(lockfile, 'utf8'));
+            const nested = Object.keys(lock.packages ?? {})
+                .map(key => key.substring(0, key.indexOf('node_modules/')))
+                .filter(workspace => workspace && fs.existsSync(path.join(baseCwd, workspace, 'node_modules')))
+                .map(workspace => `${workspace}node_modules`);
+            return [...new Set(['node_modules', ...nested])];
+        }
+        const manifest: { workspaces?: unknown } = JSON.parse(await fs.promises.readFile(path.join(baseCwd, 'package.json'), 'utf8'));
+        return manifest.workspaces || fs.existsSync(path.join(baseCwd, 'pnpm-workspace.yaml')) ? undefined : ['node_modules'];
+    }
+
+    /** Whether both checkouts have the same lockfiles, and at least one: without it nothing proves the versions. */
     protected async lockfilesMatch(baseCwd: string, worktreePath: string): Promise<boolean> {
+        let matched = false;
         for (const name of WORKTREE_COW_LOCKFILES) {
-            const a = path.join(baseCwd, name);
-            const b = path.join(worktreePath, name);
-            const hasA = fs.existsSync(a);
-            const hasB = fs.existsSync(b);
-            if (!hasA && !hasB) {
-                continue;
-            }
-            if (hasA !== hasB) {
+            const source = path.join(baseCwd, name);
+            const target = path.join(worktreePath, name);
+            const exists = fs.existsSync(source);
+            if (exists !== fs.existsSync(target)) {
                 return false;
             }
-            const [bufA, bufB] = await Promise.all([fs.promises.readFile(a), fs.promises.readFile(b)]);
-            const hashA = createHash('sha256').update(bufA).digest('hex');
-            const hashB = createHash('sha256').update(bufB).digest('hex');
-            if (hashA !== hashB) {
-                return false;
+            if (exists) {
+                const [sourceContent, targetContent] = await Promise.all([fs.promises.readFile(source), fs.promises.readFile(target)]);
+                if (!sourceContent.equals(targetContent)) {
+                    return false;
+                }
+                matched = true;
             }
         }
-        return true;
+        return matched;
     }
 
     protected async isPathGitIgnored(worktreePath: string, relativePath: string): Promise<boolean> {
