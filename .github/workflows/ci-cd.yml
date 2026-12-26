@@ -386,16 +386,22 @@ jobs:
           fi
           npm run rebuild:browser
           # Runs the `test` script of the packages selected by the lerna flags given.
-          # `@theia/qaap-cloud-workspace` (550+ spec files, ~7,350 tests) dominates test time, so on
-          # Linux (4 cores) and Windows (4 cores) we run it through qaap-parallel-mocha.mjs (dynamic
-          # LPT work queue with isolated TMPDIR per worker) alongside the remaining packages.
-          # macOS keeps one package at a time to avoid timing-bound flake on shared macOS runners.
+          # `@theia/qaap-cloud-workspace` (550+ spec files, ~7,350 tests) dominates test time:
+          # - On Linux (4 cores): run 2 balanced Mocha shards of qaap-cloud-workspace alongside
+          #   lerna --concurrency=2 for the remaining packages (4 cores saturated, zero idle tail).
+          # - On Windows: run 2 balanced Mocha shards of qaap-cloud-workspace, then remaining packages
+          #   at --concurrency=1 so @theia/core never competes with 3 simultaneous Node/jsdom heaps.
+          # - On macOS: keep one package at a time to avoid timing-bound flake on shared macOS runners.
           run_package_tests() {
             local slowest='@theia/qaap-cloud-workspace'
             local selected
             selected="$(npx lerna ls --all --loglevel silent "$@" | cut -d' ' -f1)"
             if [[ "${RUNNER_OS}" == "macOS" ]] || ! grep -qxF "${slowest}" <<< "${selected}"; then
-              npx lerna run test --stream --concurrency=1 --no-bail "$@"
+              local conc=1
+              if [[ "${RUNNER_OS}" == "Linux" ]]; then
+                conc=2
+              fi
+              npx lerna run test --stream --concurrency="${conc}" --no-bail "$@"
               return
             fi
             if [[ "${selected}" == "${slowest}" ]]; then
@@ -406,14 +412,17 @@ jobs:
               node scripts/qaap-parallel-mocha.mjs --pkg packages/qaap-cloud-workspace --workers "${solo_workers}"
               return
             fi
-            local slowest_workers=3
             if [[ "${RUNNER_OS}" == "Windows" ]]; then
-              slowest_workers=2
+              local slowest_result=0 others=0
+              node scripts/qaap-parallel-mocha.mjs --pkg packages/qaap-cloud-workspace --workers 2 || slowest_result=$?
+              npx lerna run test --stream --concurrency=1 --no-bail "$@" --ignore="${slowest}" || others=$?
+              (( others == 0 && slowest_result == 0 ))
+              return
             fi
             local slowest_pid others=0 slowest_result=0
-            node scripts/qaap-parallel-mocha.mjs --pkg packages/qaap-cloud-workspace --workers "${slowest_workers}" &
+            node scripts/qaap-parallel-mocha.mjs --pkg packages/qaap-cloud-workspace --workers 2 &
             slowest_pid=$!
-            npx lerna run test --stream --concurrency=1 --no-bail "$@" --ignore="${slowest}" || others=$?
+            npx lerna run test --stream --concurrency=2 --no-bail "$@" --ignore="${slowest}" || others=$?
             wait "${slowest_pid}" || slowest_result=$?
             (( others == 0 && slowest_result == 0 ))
           }
