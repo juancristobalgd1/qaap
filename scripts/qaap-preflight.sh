@@ -308,7 +308,6 @@ run_step "guards: offline node regression tests (parallel)" node --test \
     scripts/qaap-mobile-bundle-guard.test.js \
     scripts/qaap-preview-bench.test.mjs \
     scripts/qaap-start-browser.test.mjs \
-    scripts/qaap-fast-test.test.mjs \
     scripts/qaap-drift-check.test.js \
     scripts/qaap-release-config-check.test.js \
     scripts/qaap-whop-setup.test.mjs \
@@ -343,6 +342,7 @@ fi
 
 run_step "guards: package graph check" package_graph_step
 run_step "guards: agent benchmark runner regression" node --test scripts/qaap-agent-benchmark-runner.test.mjs
+run_step "guards: fast test runner regression" node --test scripts/qaap-fast-test.test.mjs
 run_step "guards: compile" compile_step
 
 if [ "$MODE" = quick ]; then

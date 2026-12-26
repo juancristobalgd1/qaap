@@ -92,8 +92,7 @@ jobs:
               scripts/qaap-post-deploy-agent-smoke.test.mjs \
               scripts/qaap-mobile-bundle-guard.test.js \
               scripts/qaap-preview-bench.test.mjs \
-              scripts/qaap-start-browser.test.mjs \
-              scripts/qaap-fast-test.test.mjs
+              scripts/qaap-start-browser.test.mjs
             node --test scripts/qaap-verify-ci-unit-tests.test.mjs
             node --test scripts/qaap-promotion-workflows.test.mjs
             node scripts/qaap-endpoint-ownership-check.js
@@ -188,7 +187,7 @@ jobs:
       # Needs `minimatch` from node_modules. Covers the runner (suite cost cap, qaap-conversation
       # adapter) and the nightly suite: every fixture must fail its oracle as shipped.
       - name: Agent benchmark runner regression
-        run: node --test scripts/qaap-agent-benchmark-runner.test.mjs
+        run: node --test scripts/qaap-agent-benchmark-runner.test.mjs scripts/qaap-fast-test.test.mjs
 
       # This smoke is part of the stable required `qaap-guards` status check. Keep it small and
       # unfiltered so branch protection enforces an actual mobile browser E2E on every PR.
