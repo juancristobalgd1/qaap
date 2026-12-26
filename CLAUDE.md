@@ -13,6 +13,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | Start app | `npm run start:browser` |
 | Run all tests | `npm run test` |
 | Test one package | `npx lerna run test --scope @theia/package-name` |
+| Wait for a background command, server or process | `node scripts/qaap-wait.mjs --file <log> --match <regex> --fail <regex>` (or `--url`, `--exit <pid>`), never a fixed `sleep` |
 | Compile one package | `npx lerna run compile --scope @theia/package-name` |
 | Run a single compiled test file | `npx mocha ./packages/core/lib/browser/some-file.spec.js` |
 | Check upstream drift | `node scripts/qaap-drift-check.js` |
