@@ -23,7 +23,7 @@ concurrency:
 jobs:
   qaap-mobile:
     name: Playwright @qaap-mobile
-    runs-on: ubuntu-22.04
+    runs-on: ${{ vars.QAAP_RUNNER_LINUX || 'ubuntu-22.04' }}
     timeout-minutes: 45
 
     steps:

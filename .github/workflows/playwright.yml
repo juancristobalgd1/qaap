@@ -27,7 +27,7 @@ jobs:
   build-and-test-playwright:
     name: Playwright Tests (ubuntu-22.04,  Node.js 24.x)
 
-    runs-on: ubuntu-22.04
+    runs-on: ${{ vars.QAAP_RUNNER_LINUX || 'ubuntu-22.04' }}
     timeout-minutes: 60
 
     steps:
