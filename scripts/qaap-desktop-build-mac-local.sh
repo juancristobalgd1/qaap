@@ -7,7 +7,7 @@
 #
 # It builds in a throwaway git worktree at the tag (your checkout and node_modules are not touched) and removes it
 # afterwards. Needs: macOS on arm64 (with Rosetta for x64), Node 24 (npm 11), gh logged in with write access and ~10 GB of
-# free disk (~5 GB when your node_modules match the lockfile of the tag); it stops by itself when less than 1 GB is left. Nothing is signed (same as CI). It never opens a window: the
+# free disk (~5 GB when your checkout has the lockfile and dependency patches of the tag); it stops by itself when less than 1 GB is left. Nothing is signed (same as CI). It never opens a window: the
 # checks run the app as plain Node.
 set -euo pipefail
 
@@ -87,7 +87,8 @@ export NX_WORKSPACE_ROOT_PATH="${WORKDIR}" NX_DAEMON=false
 
 step "Installing dependencies"
 COW_CLONED=0
-if [[ -d "${REPO_ROOT}/node_modules" && ! -L "${REPO_ROOT}/node_modules" ]] && cmp -s "${REPO_ROOT}/package-lock.json" "${WORKDIR}/package-lock.json"; then
+if [[ -d "${REPO_ROOT}/node_modules" && ! -L "${REPO_ROOT}/node_modules" ]] && cmp -s "${REPO_ROOT}/package-lock.json" "${WORKDIR}/package-lock.json" \
+    && diff -rq "${REPO_ROOT}/dev-packages/cli/patches" "${WORKDIR}/dev-packages/cli/patches" >/dev/null; then # postinstall patches node_modules
     step "Cloning node_modules via APFS CoW from ${REPO_ROOT} (zero extra disk blocks)"
     if cp -cR "${REPO_ROOT}/node_modules" "${WORKDIR}/node_modules"; then
         COW_CLONED=1
