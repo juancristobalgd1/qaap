@@ -677,7 +677,8 @@ export function detectAgentReplyLanguage(text: string | undefined): QaapAgentRep
         .replace(/```[\s\S]*?```/g, ' ')
         .replace(/`[^`]*`/g, ' ')
         .replace(/\bhttps?:\/\/\S+/gi, ' ')
-        .replace(/\S*[\\/]\S*/g, ' ');
+        // Word by word: a single `\S*[\\/]\S*` backtracks quadratically, so a pasted 200 KB token blocked the backend for 46 s.
+        .replace(/\S+/g, word => /[\\/]/.test(word) ? ' ' : word);
     if (SPANISH_ONLY_CHARS_RE.test(prose)) {
         return 'es';
     }
