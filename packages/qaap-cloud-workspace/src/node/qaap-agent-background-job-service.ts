@@ -26,6 +26,7 @@ import {
 } from '@theia/qaap-shared-core/lib/common/qaap-project-install-lock';
 import { autoContinueAllowedForInteraction } from '@theia/qaap-transcript/lib/common/qaap-agent-turn-completion';
 import type { QaapAgentConversation, QaapAgentConversationEvent, QaapAgentMessage } from '../common/qaap-agent-conversation';
+import { conversationHeads } from './qaap-tracked-conversation-map';
 import {
     QAAP_AGENT_BG_DEFAULT_LOG_LINES,
     QAAP_AGENT_BG_KILL_GRACE_MS,
@@ -216,19 +217,17 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
         }
         this.started = true;
         const now = this.now();
-        const ids = [...this.store.conversations.keys()];
-        for (const id of ids) {
-            const conv = this.store.get(id);
-            if (conv?.backgroundJobs?.some(job => isBackgroundJobActive(job) && !this.live.has(this.key(id, job.id)))) {
+        // Heads, not get(): get() would load and parse every evicted transcript from disk just to find the few with jobs.
+        for (const { id, backgroundJobs } of [...conversationHeads(this.store.conversations)]) {
+            if (backgroundJobs?.some(job => isBackgroundJobActive(job) && !this.live.has(this.key(id, job.id)))) {
                 this.store.recordBackgroundJobs(id, jobs => jobs.map(job => isBackgroundJobActive(job) && !this.live.has(this.key(id, job.id))
                     ? { ...job, state: 'lost' as const, endedAt: now, reportPending: true }
                     : job));
             }
         }
-        for (const id of ids) {
-            const conv = this.store.get(id);
-            if (conv && this.hasReportPending(conv) && this.canResumeNow(conv)) {
-                this.scheduleResume(id);
+        for (const head of [...conversationHeads(this.store.conversations)]) {
+            if (this.hasReportPending(head) && this.canResumeNow(head)) {
+                this.scheduleResume(head.id);
             }
         }
     }
@@ -452,12 +451,12 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
     }
 
     /** True when some persisted job of the conversation ended and the agent has not been told (or did not look). */
-    protected hasReportPending(conv: QaapAgentConversation): boolean {
+    protected hasReportPending(conv: Pick<QaapAgentConversation, 'backgroundJobs'>): boolean {
         return (conv.backgroundJobs ?? []).some(job => job.reportPending === true);
     }
 
     /** Whether a resume may be scheduled now: the turn is over and no task of the conversation is active. */
-    protected canResumeNow(conv: QaapAgentConversation): boolean {
+    protected canResumeNow(conv: Pick<QaapAgentConversation, 'id' | 'status'>): boolean {
         return conv.status !== 'streaming' && this.store.getActiveTaskIdsForConversation(conv.id).length === 0;
     }
 
