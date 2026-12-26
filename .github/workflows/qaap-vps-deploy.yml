@@ -100,20 +100,49 @@ jobs:
         shell: bash
         run: bash scripts/qaap-ci-install-native-deps.sh
 
+      - name: Cache TypeScript incremental build
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            dev-packages/*/lib
+            dev-packages/*/tsconfig.tsbuildinfo
+            packages/*/lib
+            packages/*/tsconfig.tsbuildinfo
+            node_modules/.cache/qaap-ts-build-cache-manifest.json
+          key: ${{ runner.os }}-node-24.x-tsbuild-v1-${{ hashFiles('package-lock.json', 'configs/*tsconfig*') }}-${{ needs.resolve_source.outputs.sha }}
+          restore-keys: |
+            ${{ runner.os }}-node-24.x-tsbuild-v1-${{ hashFiles('package-lock.json', 'configs/*tsconfig*') }}-
+
       - name: Build browser app
         shell: bash
         run: |
+          TS_CACHE_TMP=""
+          if [[ -f node_modules/.cache/qaap-ts-build-cache-manifest.json ]]; then
+            TS_CACHE_TMP="$(mktemp)"
+            cp node_modules/.cache/qaap-ts-build-cache-manifest.json "${TS_CACHE_TMP}"
+          fi
           # The checkout is the deployed ref, which may predate the retry helper (rollback deploys).
           if [[ -f scripts/qaap-npm-ci-retry.sh ]]; then
             bash scripts/qaap-npm-ci-retry.sh --include=optional
           else
             npm ci --include=optional
           fi
+          if [[ -n "${TS_CACHE_TMP}" ]]; then
+            mkdir -p node_modules/.cache
+            mv "${TS_CACHE_TMP}" node_modules/.cache/qaap-ts-build-cache-manifest.json
+            if [[ -f scripts/qaap-ts-cache-sync.mjs ]]; then
+              node scripts/qaap-ts-cache-sync.mjs restore
+            fi
+          fi
           npm run build:browser
+          if [[ -f scripts/qaap-ts-cache-sync.mjs ]]; then
+            node scripts/qaap-ts-cache-sync.mjs save
+          fi
         env:
           NODE_OPTIONS: --max_old_space_size=4096
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PUPPETEER_SKIP_DOWNLOAD: 'true'
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
 
       - name: Cache Playwright browsers
         id: playwright-cache
@@ -169,34 +198,32 @@ jobs:
         shell: bash
         run: cd examples/playwright && npm run rioja-ui-flow-eval
 
-      # A chat turn must survive the backend dying under it (OOM, deploy): SIGKILL the backend
-      # mid-turn, restart it, and require the boot-time auto-resume to finish the turn. Uses its own
-      # backend on :3466 with an isolated HOME and a fake claude; ~10 s.
-      - name: Restart-resume e2e (turn survives a backend kill)
+      # Run the four independent pre-deploy Node E2E suites in parallel (each boots its own backend
+      # on a dedicated port 3466–3469 with an isolated HOME) to cut gate wall time.
+      - name: Pre-deploy Node E2E suites (parallel)
         shell: bash
-        run: node scripts/qaap-restart-resume-e2e.mjs --port 3466
-
-      # Every Work Hub task ends in a PR carrying its evidence (doc/qaap-task-to-pr.md): one chat turn
-      # with a fake claude must push refs/heads/qaap/task/<id> to a local bare origin and open a PR on a
-      # local GitHub stub whose body has the checks and reviewer sections. Own backend on :3467; ~10 s.
-      - name: Task-to-PR e2e (turn becomes a PR with evidence)
-        shell: bash
-        run: node scripts/qaap-task-to-pr-e2e.mjs --port 3467
-
-      # A multi-step task shows an editable plan, fans out to parallel subtasks in their own worktrees
-      # and ends in ONE PR (doc/qaap-task-plan-fanout.md): plan → PATCH edit → Run → ≥ 2 children
-      # streaming at once → integration turn → PR whose tree has every subtask's file. Own backend on
-      # :3468; ~30 s.
-      - name: Task plan fan-out e2e (plan → parallel subtasks → one PR)
-        shell: bash
-        run: node scripts/qaap-task-plan-fanout-e2e.mjs --port 3468
-
-      # A labelled GitHub issue becomes a linked PR without opening the app (doc/qaap-external-task-inputs.md):
-      # signed webhook deliveries to a local backend with a stateful GitHub stub; opt-in, refusals, the PR with
-      # `Closes #7`, the issue comments and a real (decrypted) web push. Own backend on :3469; ~20 s.
-      - name: External task e2e (GitHub issue → linked PR + notifications)
-        shell: bash
-        run: node scripts/qaap-external-task-e2e.mjs --port 3469
+        run: |
+          mkdir -p test-results/predeploy-e2e
+          node scripts/qaap-restart-resume-e2e.mjs --port 3466 > test-results/predeploy-e2e/restart-resume.log 2>&1 &
+          p1=$!
+          node scripts/qaap-task-to-pr-e2e.mjs --port 3467 > test-results/predeploy-e2e/task-to-pr.log 2>&1 &
+          p2=$!
+          node scripts/qaap-task-plan-fanout-e2e.mjs --port 3468 > test-results/predeploy-e2e/task-plan-fanout.log 2>&1 &
+          p3=$!
+          node scripts/qaap-external-task-e2e.mjs --port 3469 > test-results/predeploy-e2e/external-task.log 2>&1 &
+          p4=$!
+          rc1=0; rc2=0; rc3=0; rc4=0
+          wait "${p1}" || rc1=$?
+          wait "${p2}" || rc2=$?
+          wait "${p3}" || rc3=$?
+          wait "${p4}" || rc4=$?
+          for entry in "restart-resume:${rc1}" "task-to-pr:${rc2}" "task-plan-fanout:${rc3}" "external-task:${rc4}"; do
+            name="${entry%%:*}"
+            rc="${entry##*:}"
+            echo "=== ${name} e2e (exit=${rc}) ==="
+            cat "test-results/predeploy-e2e/${name}.log"
+          done
+          (( rc1 == 0 && rc2 == 0 && rc3 == 0 && rc4 == 0 ))
 
       - name: Upload gate artifacts
         if: always()

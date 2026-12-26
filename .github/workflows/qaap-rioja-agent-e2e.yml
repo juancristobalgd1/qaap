@@ -70,11 +70,39 @@ jobs:
         shell: bash
         run: bash scripts/qaap-ci-install-native-deps.sh
 
+      - name: Cache TypeScript incremental build
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            dev-packages/*/lib
+            dev-packages/*/tsconfig.tsbuildinfo
+            packages/*/lib
+            packages/*/tsconfig.tsbuildinfo
+            node_modules/.cache/qaap-ts-build-cache-manifest.json
+          key: ${{ runner.os }}-node-24.x-tsbuild-v1-${{ hashFiles('package-lock.json', 'configs/*tsconfig*') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-node-24.x-tsbuild-v1-${{ hashFiles('package-lock.json', 'configs/*tsconfig*') }}-
+
       - name: Build browser app
         shell: bash
         run: |
+          TS_CACHE_TMP=""
+          if [[ -f node_modules/.cache/qaap-ts-build-cache-manifest.json ]]; then
+            TS_CACHE_TMP="$(mktemp)"
+            cp node_modules/.cache/qaap-ts-build-cache-manifest.json "${TS_CACHE_TMP}"
+          fi
           bash scripts/qaap-npm-ci-retry.sh
+          if [[ -n "${TS_CACHE_TMP}" ]]; then
+            mkdir -p node_modules/.cache
+            mv "${TS_CACHE_TMP}" node_modules/.cache/qaap-ts-build-cache-manifest.json
+            if [[ -f scripts/qaap-ts-cache-sync.mjs ]]; then
+              node scripts/qaap-ts-cache-sync.mjs restore
+            fi
+          fi
           npm run build:browser
+          if [[ -f scripts/qaap-ts-cache-sync.mjs ]]; then
+            node scripts/qaap-ts-cache-sync.mjs save
+          fi
         env:
           NODE_OPTIONS: --max_old_space_size=4096
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -95,7 +123,7 @@ jobs:
         shell: bash
         run: cd examples/playwright && npx playwright install chromium
 
-      - name: Start browser backend with mock Claude
+      - name: Start isolated browser backends (UI :3000 & API :3001)
         shell: bash
         env:
           QAAP_SKIP_AUTH: 'true'
@@ -109,38 +137,62 @@ jobs:
           # The mock is installed as `claude`: the default harness answers `claude auth status` with a
           # signed-in result, so no agent id has to be picked by hand.
           MOCK_BIN="${{ github.workspace }}/test-results/mock-claude-bin"
-          mkdir -p "${MOCK_BIN}"
+          API_HOME="${{ github.workspace }}/test-results/rioja-api-home"
+          mkdir -p "${MOCK_BIN}" "${API_HOME}"
           ln -sf "${{ github.workspace }}/examples/playwright/scripts/mock-qaiq-rioja-agent" "${MOCK_BIN}/claude"
           echo "${MOCK_BIN}" >> "${GITHUB_PATH}"
-          # GITHUB_PATH only affects *subsequent* steps; the backend is started in THIS step and
-          # detects agents with `which claude`, so it must have the mock on its own PATH.
+          # GITHUB_PATH only affects *subsequent* steps; the backends are started in THIS step and
+          # detect agents with `which claude`, so they must have the mock on their own PATH.
           export PATH="${MOCK_BIN}:${PATH}"
           cd examples/browser
-          npm run start > "${{ github.workspace }}/test-results/browser-server.log" 2>&1 &
+          npm run start -- --port 3000 > "${{ github.workspace }}/test-results/browser-server.log" 2>&1 &
           echo $! > "${{ github.workspace }}/test-results/browser-server.pid"
+          HOME="${API_HOME}" THEIA_CONFIG_DIR="${API_HOME}/.theia" \
+            npm run start -- --port 3001 > "${{ github.workspace }}/test-results/browser-server-api.log" 2>&1 &
+          echo $! > "${{ github.workspace }}/test-results/browser-server-api.pid"
+          ready3000=0
+          ready3001=0
           for i in $(seq 1 90); do
-            if curl -sf http://127.0.0.1:3000 >/dev/null; then
-              echo "Server ready after ${i} attempts"
+            if (( ready3000 == 0 )) && curl -sf http://127.0.0.1:3000 >/dev/null; then
+              ready3000=1
+              echo "UI backend (:3000) ready after ${i} attempts"
+            fi
+            if (( ready3001 == 0 )) && curl -sf http://127.0.0.1:3001 >/dev/null; then
+              ready3001=1
+              echo "API backend (:3001) ready after ${i} attempts"
+            fi
+            if (( ready3000 == 1 && ready3001 == 1 )); then
               exit 0
             fi
             sleep 2
           done
-          echo "Server failed to start"
-          tail -n 80 "${{ github.workspace }}/test-results/browser-server.log" || true
+          echo "Server failed to start (ready3000=${ready3000}, ready3001=${ready3001})"
+          tail -n 60 "${{ github.workspace }}/test-results/browser-server.log" || true
+          tail -n 60 "${{ github.workspace }}/test-results/browser-server-api.log" || true
           exit 1
 
-      # Always run rioja-ui-flow-eval here rather than deduplicating against qaap-vps-deploy.yml:
-      # both workflows start concurrently on push to master (and qaap-vps-deploy may queue under
-      # its concurrency group), so without waiting or elevating permissions (actions: read) there
-      # is no reliable evidence for this exact SHA; git-diff/paths-ignore heuristics cannot
-      # guarantee coverage across multi-commit pushes, filter mismatches, or replaced runs.
-      - name: Rioja composer UI flow eval (P0 gate)
+      # Always run rioja-ui-flow-eval and rioja-e2e-eval here rather than deduplicating against
+      # qaap-vps-deploy.yml; run both in parallel against the two isolated backends above so total
+      # wall time is max(UI, API) instead of UI + API.
+      - name: Rioja UI flow & API flow evals (parallel)
         shell: bash
-        run: cd examples/playwright && npm run rioja-ui-flow-eval
-
-      - name: Rioja API flow eval (regression)
-        shell: bash
-        run: cd examples/playwright && npm run rioja-e2e-eval
+        run: |
+          cd examples/playwright
+          QAAP_BASE_URL=http://127.0.0.1:3000 npm run rioja-ui-flow-eval \
+            > "${{ github.workspace }}/test-results/rioja-ui-flow.out" 2>&1 &
+          p_ui=$!
+          QAAP_BASE_URL=http://127.0.0.1:3001 npm run rioja-e2e-eval \
+            > "${{ github.workspace }}/test-results/rioja-api-flow.out" 2>&1 &
+          p_api=$!
+          rc_ui=0
+          rc_api=0
+          wait "${p_ui}" || rc_ui=$?
+          wait "${p_api}" || rc_api=$?
+          echo "=== Rioja composer UI flow eval (exit=${rc_ui}) ==="
+          cat "${{ github.workspace }}/test-results/rioja-ui-flow.out"
+          echo "=== Rioja API flow eval (exit=${rc_api}) ==="
+          cat "${{ github.workspace }}/test-results/rioja-api-flow.out"
+          (( rc_ui == 0 && rc_api == 0 ))
 
       - name: Collect agent task logs
         if: always()
@@ -148,7 +200,8 @@ jobs:
         run: |
           mkdir -p test-results/qaap-rioja-ui-flow/agent-task-logs
           # Authenticated/dev owners write under owners/<login>/.
-          find "${HOME}/.qaap/agent-tasks" -name '*.log' -exec cp {} test-results/qaap-rioja-ui-flow/agent-task-logs/ \; 2>/dev/null || true
+          find "${HOME}/.qaap/agent-tasks" "${{ github.workspace }}/test-results/rioja-api-home/.qaap/agent-tasks" \
+            -name '*.log' -exec cp {} test-results/qaap-rioja-ui-flow/agent-task-logs/ \; 2>/dev/null || true
 
       - name: Upload E2E artifacts
         if: always()
@@ -159,12 +212,15 @@ jobs:
             test-results/qaap-rioja-ui-flow/**
             test-results/qaap-rioja-e2e/**
             test-results/browser-server.log
+            test-results/browser-server-api.log
           if-no-files-found: warn
 
-      - name: Stop browser backend
+      - name: Stop browser backends
         if: always()
         shell: bash
         run: |
-          if [[ -f test-results/browser-server.pid ]]; then
-            kill "$(cat test-results/browser-server.pid)" 2>/dev/null || true
-          fi
+          for pidfile in test-results/browser-server.pid test-results/browser-server-api.pid; do
+            if [[ -f "${pidfile}" ]]; then
+              kill "$(cat "${pidfile}")" 2>/dev/null || true
+            fi
+          done
