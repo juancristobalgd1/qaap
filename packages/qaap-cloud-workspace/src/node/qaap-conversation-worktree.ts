@@ -36,6 +36,8 @@ export const QAAP_WORKTREE_ATTACHMENTS_MAX_TOTAL_BYTES = 100 * 1024 * 1024;
 const MAX_WORKTREE_ATTACHMENTS = 64;
 /** `.qaap-attachments/<id>/<name>`: the id the composer generates, one plain file name. */
 const ATTACHMENT_RELATIVE_PATH_PATTERN = /^\.qaap-attachments\/([\w-]{1,32})\/([^/\\\u0000-\u001f]{1,255})$/;
+const WORKTREE_COW_LOCKFILES = ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lockb', 'bun.lock'] as const;
+const WORKTREE_COW_TIMEOUT_MS = 30_000;
 
 /** Result of provisioning an isolated worktree for a composer "New Worktree" task. */
 export interface QaapConversationWorktree {
@@ -151,7 +153,122 @@ export class QaapConversationWorktreeService {
         if (ownerLogin?.trim()) {
             this.worktreeRegistry?.register(ownerLogin.trim(), cwd, worktreePath);
         }
+        await this.seedNodeModulesCopyOnWrite(cwd, worktreePath);
         return { worktreePath, branch };
+    }
+
+    /**
+     * Local-only best-effort Copy-on-Write clone of `node_modules` from `baseCwd` into the newly
+     * provisioned worktree so parallel local agents do not each spend 2-5 min and ~1.5 GiB running
+     * `npm ci`.
+     *
+     * Guards:
+     * - Never runs in hosted multi-tenant mode (preserves tenant isolation boundaries).
+     * - Opt-out via `QAAP_WORKTREE_COW_DEPS=0|false|off`.
+     * - Uses true CoW only (`cp -cR` on macOS APFS, `cp --reflink=always -a` on Linux); never does
+     *   a deep byte copy, so unsupported filesystems/platforms are a fast no-op.
+     * - Requires `baseCwd/node_modules` to be a real directory (not a symlink), `node_modules` to
+     *   be gitignored in the worktree (so Keep/Merge never stages it), and a JS lockfile that
+     *   matches byte-for-byte between `baseCwd` and `worktreePath`.
+     */
+    protected async seedNodeModulesCopyOnWrite(baseCwd: string, worktreePath: string): Promise<boolean> {
+        if (isQaapHostedEnvironment() || /^(0|false|off)$/i.test(process.env.QAAP_WORKTREE_COW_DEPS?.trim() ?? '')) {
+            return false;
+        }
+        const started: string[] = [];
+        try {
+            if (!await this.lockfilesMatch(baseCwd, worktreePath)) {
+                return false;
+            }
+            const relativeDirs = await this.nodeModulesDirs(baseCwd);
+            if (!relativeDirs) {
+                return false;
+            }
+            for (const relativeDir of relativeDirs) {
+                const stat = await fs.promises.lstat(path.join(baseCwd, relativeDir));
+                if (!stat.isDirectory() || fs.existsSync(path.join(worktreePath, relativeDir))
+                    || !await this.isPathGitIgnored(worktreePath, `${relativeDir}/`)) {
+                    return false;
+                }
+            }
+            for (const relativeDir of relativeDirs) {
+                const target = path.join(worktreePath, relativeDir);
+                const copy = this.cowCopyCommand(path.join(baseCwd, relativeDir), target);
+                if (!copy) {
+                    return false;
+                }
+                started.push(target);
+                await execFileAsync(copy.cmd, copy.args, { timeout: WORKTREE_COW_TIMEOUT_MS });
+            }
+            return true;
+        } catch {
+            // Only remove what this attempt created: the checkout may track its own `node_modules`.
+            for (const target of started) {
+                await fs.promises.rm(target, { recursive: true, force: true }).catch(() => undefined);
+            }
+            return false;
+        }
+    }
+
+    protected cowCopyCommand(source: string, target: string): { readonly cmd: string; readonly args: string[] } | undefined {
+        if (process.platform === 'darwin') {
+            return { cmd: 'cp', args: ['-cR', source, target] };
+        }
+        if (process.platform === 'linux') {
+            return { cmd: 'cp', args: ['--reflink=always', '-a', source, target] };
+        }
+        return undefined;
+    }
+
+    /**
+     * Every `node_modules` directory of the installation, the root one first. npm workspaces keep the versions that
+     * they cannot hoist in `<workspace>/node_modules`; without those, imports would resolve to the wrong version.
+     * Undefined for the workspaces of other package managers, whose layout the lockfile does not list this way.
+     */
+    protected async nodeModulesDirs(baseCwd: string): Promise<string[] | undefined> {
+        const lockfile = path.join(baseCwd, 'package-lock.json');
+        if (fs.existsSync(lockfile)) {
+            const lock: { packages?: Record<string, unknown> } = JSON.parse(await fs.promises.readFile(lockfile, 'utf8'));
+            const nested = Object.keys(lock.packages ?? {})
+                .map(key => key.substring(0, key.indexOf('node_modules/')))
+                .filter(workspace => workspace && fs.existsSync(path.join(baseCwd, workspace, 'node_modules')))
+                .map(workspace => `${workspace}node_modules`);
+            return [...new Set(['node_modules', ...nested])];
+        }
+        const manifest: { workspaces?: unknown } = JSON.parse(await fs.promises.readFile(path.join(baseCwd, 'package.json'), 'utf8'));
+        return manifest.workspaces || fs.existsSync(path.join(baseCwd, 'pnpm-workspace.yaml')) ? undefined : ['node_modules'];
+    }
+
+    /** Whether both checkouts have the same lockfiles, and at least one: without it nothing proves the versions. */
+    protected async lockfilesMatch(baseCwd: string, worktreePath: string): Promise<boolean> {
+        let matched = false;
+        for (const name of WORKTREE_COW_LOCKFILES) {
+            const source = path.join(baseCwd, name);
+            const target = path.join(worktreePath, name);
+            const exists = fs.existsSync(source);
+            if (exists !== fs.existsSync(target)) {
+                return false;
+            }
+            if (exists) {
+                const [sourceContent, targetContent] = await Promise.all([fs.promises.readFile(source), fs.promises.readFile(target)]);
+                if (!sourceContent.equals(targetContent)) {
+                    return false;
+                }
+                matched = true;
+            }
+        }
+        return matched;
+    }
+
+    protected async isPathGitIgnored(worktreePath: string, relativePath: string): Promise<boolean> {
+        try {
+            await execFileAsync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-C', worktreePath, 'check-ignore', '-q', '--', relativePath], {
+                timeout: 10_000,
+            });
+            return true;
+        } catch {
+            return false;
+        }
     }
 
     protected async resolveTaskBase(cwd: string, login: string | undefined, selection: string | undefined,
