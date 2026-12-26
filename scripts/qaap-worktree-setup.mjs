@@ -372,6 +372,41 @@ function main() {
                     env: { ...process.env, NX_WORKSPACE_ROOT_PATH: targetRoot, NX_DAEMON: 'false' },
                 });
             }
+        } else {
+            // Also CoW-clone nested workspace node_modules (non-hoisted npm workspace deps such as
+            // packages/ai-ide/node_modules/simple-git or examples/playwright/node_modules).
+            let nestedCloned = 0;
+            for (const wsRoot of ['dev-packages', 'packages', 'examples']) {
+                const donorWs = path.join(donor, wsRoot);
+                if (!fs.existsSync(donorWs)) {
+                    continue;
+                }
+                for (const entry of fs.readdirSync(donorWs, { withFileTypes: true })) {
+                    if (!entry.isDirectory()) {
+                        continue;
+                    }
+                    const srcNested = path.join(donorWs, entry.name, 'node_modules');
+                    const dstPkg = path.join(targetRoot, wsRoot, entry.name);
+                    const dstNested = path.join(dstPkg, 'node_modules');
+                    if (!fs.existsSync(srcNested) || !fs.existsSync(dstPkg) || fs.existsSync(dstNested)) {
+                        continue;
+                    }
+                    try {
+                        const st = fs.lstatSync(srcNested);
+                        if (!st.isDirectory() || st.isSymbolicLink()) {
+                            continue;
+                        }
+                    } catch {
+                        continue;
+                    }
+                    if (cowCloneDir(srcNested, dstNested, opts.dryRun)) {
+                        nestedCloned++;
+                    }
+                }
+            }
+            if (nestedCloned > 0) {
+                console.log(`[qaap-worktree-setup] CoW-cloned ${nestedCloned} nested workspace node_modules director(y/ies).`);
+            }
         }
     } else {
         console.log(`[qaap-worktree-setup] No CoW donor found (${reason}).`);
