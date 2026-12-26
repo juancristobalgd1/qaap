@@ -51,8 +51,17 @@ fail() { echo "$*" >&2; exit 1; }
 free_mb() { df -m "${TEMP}" | awk 'END {print $4}'; }
 step() { echo "==> $* ($(date +%T), $(free_mb) MB free)"; }
 
-if (( $(free_mb) < 10000 )); then
-    echo "Only $(free_mb) MB free under ${TEMP}; need ~10 GB. Free some space first (a restart also empties the swap files)." >&2
+MIN_FREE_MB="${QAAP_DESKTOP_MIN_FREE_MB:-10000}"
+CAN_COW_DEPS=0
+if [[ -d "${REPO_ROOT}/node_modules" && ! -L "${REPO_ROOT}/node_modules" && -f "${REPO_ROOT}/package-lock.json" ]]; then
+    CAN_COW_DEPS=1
+    if [[ -z "${QAAP_DESKTOP_MIN_FREE_MB:-}" ]]; then
+        MIN_FREE_MB=5000
+    fi
+fi
+
+if (( $(free_mb) < MIN_FREE_MB )); then
+    echo "Only $(free_mb) MB free under ${TEMP}; need ~${MIN_FREE_MB} MB. Free some space first (a restart also empties the swap files)." >&2
     exit 1
 fi
 if ! git ls-remote --exit-code --tags origin "${TAG}" >/dev/null; then
@@ -79,12 +88,38 @@ git -C "${REPO_ROOT}" fetch --quiet origin "refs/tags/${TAG}:refs/tags/${TAG}"
 git -C "${REPO_ROOT}" worktree add --quiet --detach "${WORKDIR}" "${TAG}"
 cd "${WORKDIR}"
 
+export NX_WORKSPACE_ROOT_PATH="${WORKDIR}" NX_DAEMON=false
+
 step "Installing dependencies"
-bash scripts/qaap-npm-ci-retry.sh
+COW_CLONED=0
+if [[ "${CAN_COW_DEPS}" == 1 ]] && cmp -s "${REPO_ROOT}/package-lock.json" "${WORKDIR}/package-lock.json"; then
+    step "Cloning node_modules via APFS CoW from ${REPO_ROOT} (zero extra disk blocks)"
+    if cp -cR "${REPO_ROOT}/node_modules" "${WORKDIR}/node_modules"; then
+        COW_CLONED=1
+        # Ensure afterInstall artifacts (e.g. core catalog.json) exist in the fresh worktree.
+        npm run -s compute-references
+        npx lerna run afterInstall
+    else
+        rm -rf "${WORKDIR}/node_modules"
+    fi
+fi
+if [[ "${COW_CLONED}" == 0 ]]; then
+    bash scripts/qaap-npm-ci-retry.sh
+fi
 node node_modules/electron/install.js
+
 step "Compiling"
-npx lerna run compile --concurrency 3
+if [[ -f scripts/qaap-ts-cache-sync.mjs ]]; then
+    # Single-process incremental `tsc -b` avoids spawning 113 separate TS heaps into macOS swap.
+    node scripts/qaap-ts-cache-sync.mjs compile
+else
+    npx lerna run compile --concurrency 2
+fi
+
 step "Downloading plugins"
+if [[ -d "${REPO_ROOT}/plugins" && ! -L "${REPO_ROOT}/plugins" && ! -d "${WORKDIR}/plugins" ]]; then
+    cp -cR "${REPO_ROOT}/plugins" "${WORKDIR}/plugins" 2>/dev/null || true
+fi
 npm run download:plugins -- --rate-limit 3
 
 package() {

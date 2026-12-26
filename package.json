@@ -150,6 +150,7 @@
     "qaap:drift-report": "node scripts/qaap-upstream-drift-report.js",
     "qaap:drift-check": "node scripts/qaap-drift-check.js",
     "qaap:preflight": "bash scripts/qaap-preflight.sh",
+    "qaap:ci:macos-local": "node scripts/qaap-macos-ci-local.mjs",
     "qaap:endpoint-ownership-check": "node scripts/qaap-endpoint-ownership-check.js",
     "qaap:ts-nocheck-check": "node scripts/qaap-ts-nocheck-ratchet.js",
     "qaap:agent-benchmark": "node scripts/qaap-agent-benchmark.mjs",
