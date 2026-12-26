@@ -69,6 +69,7 @@ describe('QaapDefaultBranchSyncService', function (): void {
             preferences: store,
             taskRunner: { tasks: { values: () => runningCwds.map(cwd => ({ state: 'running', cwd })) } },
             fetchTtlMs: 0,
+            chatReadDeadlineMs: 8000,
             lastFetches: new Map(),
             pendingFetches: new Map(),
         });
@@ -214,14 +215,19 @@ describe('QaapDefaultBranchSyncService', function (): void {
             expect((await start())?.base).to.equal(git(other, 'rev-parse', 'HEAD'));
         });
 
-        it('waits for a slow switch past the eight-second read deadline', async () => {
+        it('gives reads and remote queries eight seconds', () => {
+            expect(new QaapDefaultBranchSyncService()['chatReadDeadlineMs']).to.equal(8000);
+        });
+
+        it('waits for a slow switch past the read deadline', async () => {
             const service = buildService();
+            service['chatReadDeadlineMs'] = 2000;
             const run: QaapDefaultBranchSyncService['mutatingGit'] = service['mutatingGit'].bind(service);
             Object.assign(service, {
                 mutatingGit: async (...args: Parameters<typeof run>): Promise<string> => {
                     if (args[1][0] === 'switch') {
                         expect(args[3]).to.equal(40_000);
-                        await new Promise(resolve => setTimeout(resolve, 8100));
+                        await new Promise(resolve => setTimeout(resolve, 2100));
                     }
                     return run(...args);
                 },
@@ -233,11 +239,12 @@ describe('QaapDefaultBranchSyncService', function (): void {
 
         it('times out a pending fetch without allowing a late switch', async () => {
             const service = buildService();
+            service['chatReadDeadlineMs'] = 2000;
             let finish: ((ok: boolean) => void) | undefined;
             Object.assign(service, { runFetch: () => new Promise<boolean>(resolve => { finish = resolve; }) });
             const start = Date.now();
             const result = await service.prepareChatBranch(clone, 'u', undefined, false, () => false);
-            expect(Date.now() - start).to.be.within(7500, 10_000);
+            expect(Date.now() - start).to.be.within(1900, 4000);
             expect(result?.offline).to.equal(true);
             expect(finish).to.be.a('function');
             finish!(true);
