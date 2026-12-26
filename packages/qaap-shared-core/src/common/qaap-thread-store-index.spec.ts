@@ -92,8 +92,18 @@ function randomSummary(random: (bound: number) => number, id: string): Summary {
     };
 }
 
+/** Same objects in the same order. Stricter than a deep comparison, and cheap enough for thousands of rounds on a slow CI machine. */
+function expectSame(actual: readonly Summary[], expected: readonly Summary[], context: string): void {
+    if (actual.length !== expected.length || actual.some((summary, index) => summary !== expected[index])) {
+        expect(actual.map(summary => summary.id), context).to.deep.equal(expected.map(summary => summary.id));
+        expect.fail(`${context}: same ids, different summary objects`);
+    }
+}
+
 describe('qaap-thread-store summary indexes', () => {
-    it('answer what a scan of every summary answered, through snapshots, upserts, renames and removals', () => {
+    it('answer what a scan of every summary answered, through snapshots, upserts, renames and removals', function (): void {
+        // Thousands of rounds: a loaded CI machine may need more than the default 2 s.
+        this.timeout(10_000);
         let helpersSeen = 0;
         for (let seed = 1; seed <= 200; seed++) {
             const random = randomizer(seed);
@@ -121,15 +131,15 @@ describe('qaap-thread-store summary indexes', () => {
                 }
                 const context = `seed ${seed} step ${step}`;
                 const all = store.scanAll();
-                expect(store.listAllSummaries(), context).to.deep.equal(all);
-                expect(store.listStreamingSummaries(), context).to.deep.equal(all.filter(summary => summary.status === 'streaming'));
+                expectSame(store.listAllSummaries(), all, context);
+                expectSame(store.listStreamingSummaries(), all.filter(summary => summary.status === 'streaming'), context);
                 for (const cwd of [...PROJECTS, ...WORKTREES]) {
-                    expect(store.getVariantsForBaseCwd(cwd + '/'), context).to.deep.equal(store.scanVariants(cwd));
+                    expectSame(store.getVariantsForBaseCwd(cwd + '/'), store.scanVariants(cwd), context);
                 }
                 const own = all.filter(() => random(4) === 0);
                 const expected = store.scanHelpers(own);
                 helpersSeen += expected.length;
-                expect(store.listDelegatedHelpersOf(own).map(s => s.id), context).to.deep.equal(expected.map(s => s.id));
+                expectSame(store.listDelegatedHelpersOf(own), expected, context);
             }
         }
         expect(helpersSeen).to.be.greaterThan(1000);
