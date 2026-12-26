@@ -288,6 +288,25 @@ export function maybeInstallWorkHubPerfProbeExtracted(ctx: MobileProjectsPanelCo
         transcriptChatHost?: HTMLElement;
         transcriptOpenSummaryId?: string;
     };
+    // Runs before every seed and tick: the first project load of the panel can end in between, and it replaces
+    // `projects` without the probe's own project, which would leave the team rows without members to patch.
+    const prepareProbeProjectCwds = (): Set<string> => {
+        const workspaceCwd = panel.projectsService.getCurrentWorkspaceCwd();
+        if (workspaceCwd) {
+            panel.projects = ensureProbeWorkspaceProject(panel.projects, panel.projectsService, workspaceCwd);
+        }
+        const cwds = new Set<string>(workspaceCwd ? [workspaceCwd] : []);
+        for (const project of panel.projects) {
+            const cwd = project.id === QAAP_PROBE_WORKSPACE_PROJECT_ID && workspaceCwd
+                ? workspaceCwd
+                : panel.preparedCwdByProjectId.get(project.id) ?? panel.projectsService.getProjectCwd(project);
+            if (cwd) {
+                panel.preparedCwdByProjectId.set(project.id, cwd);
+                cwds.add(cwd);
+            }
+        }
+        return cwds;
+    };
     installQaapWorkHubPerfProbe({
         scroll: panel.scroll,
         conversations: panel.conversations,
@@ -310,34 +329,11 @@ export function maybeInstallWorkHubPerfProbeExtracted(ctx: MobileProjectsPanelCo
             }
             panel.conversations.start();
             panel.activeTasks?.start();
-            const workspaceCwd = panel.projectsService.getCurrentWorkspaceCwd();
-            if (workspaceCwd) {
-                panel.projects = ensureProbeWorkspaceProject(panel.projects, panel.projectsService, workspaceCwd);
-                for (const project of panel.projects) {
-                    const cwd = project.id === QAAP_PROBE_WORKSPACE_PROJECT_ID
-                        ? workspaceCwd
-                        : panel.preparedCwdByProjectId.get(project.id)
-                        ?? panel.projectsService.getProjectCwd(project);
-                    if (cwd) {
-                        panel.preparedCwdByProjectId.set(project.id, cwd);
-                    }
-                }
-            }
-            const cwdSet = new Set<string>();
-            for (const project of panel.projects) {
-                const cwd = panel.preparedCwdByProjectId.get(project.id)
-                    ?? panel.projectsService.getProjectCwd(project);
-                if (cwd) {
-                    cwdSet.add(cwd);
-                }
-            }
-            if (workspaceCwd) {
-                cwdSet.add(workspaceCwd);
-            }
-            if (cwdSet.size === 0) {
+            const cwds = prepareProbeProjectCwds();
+            if (cwds.size === 0) {
                 return;
             }
-            for (const cwd of cwdSet) {
+            for (const cwd of cwds) {
                 panel.conversations.perfProbeSeedSummaries(cwd, buildProbeStreamingSummaries(cwd));
             }
             panel.renderList();
@@ -346,19 +342,7 @@ export function maybeInstallWorkHubPerfProbeExtracted(ctx: MobileProjectsPanelCo
             if (!panel.conversations) {
                 return;
             }
-            const cwdSet = new Set<string>();
-            for (const project of panel.projects) {
-                const cwd = panel.preparedCwdByProjectId.get(project.id)
-                    ?? panel.projectsService.getProjectCwd(project);
-                if (cwd) {
-                    cwdSet.add(cwd);
-                }
-            }
-            const workspaceCwd = panel.projectsService.getCurrentWorkspaceCwd();
-            if (workspaceCwd) {
-                cwdSet.add(workspaceCwd);
-            }
-            for (const cwd of cwdSet) {
+            for (const cwd of prepareProbeProjectCwds()) {
                 panel.conversations.perfProbeTickStreamingSummaries(cwd);
             }
             // Conversation ticks while Agents Hub landing is active skip full list rebuilds.

@@ -10,6 +10,8 @@ import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 const disableImportJSDOM = enableJSDOM();
 
 import { expect } from 'chai';
+import { QAAP_WORK_HUB_PERF_PROBE_SESSION_KEY } from '@theia/qaap-shared-core/lib/common/qaap-work-hub-perf-probe';
+import { QAAP_PROBE_WORKSPACE_PROJECT_ID } from '@theia/qaap-shared-core/lib/browser/qaap-work-hub-perf-probe-host';
 import type { MobileProjectsPanelContext } from './mobile-projects-panel-context';
 import {
     QAAP_MOBILE_IDE_HEADER_VIEW_ACTIVATE,
@@ -75,5 +77,69 @@ describe('openDesktopIdeFromAgentsHubExtracted', () => {
         await openDesktopIde(ctx);
         expect(executed).to.deep.equal([{ id: QAAP_MOBILE_OPEN_DESKTOP_IDE_COMMAND, args: [] }]);
         expect(hidden()).to.equal(1);
+    });
+});
+
+describe('maybeInstallWorkHubPerfProbeExtracted', () => {
+
+    const WORKSPACE_CWD = '/tmp/probe-workspace';
+    let disableJSDOM: (() => void) | undefined;
+    let installProbe: typeof import('./mobile-projects-panel-render').maybeInstallWorkHubPerfProbeExtracted;
+
+    before(function (): void {
+        this.timeout(30_000);
+        disableJSDOM = enableJSDOM();
+        installProbe = (require('./mobile-projects-panel-render') as typeof import('./mobile-projects-panel-render'))
+            .maybeInstallWorkHubPerfProbeExtracted;
+    });
+
+    beforeEach(() => {
+        window.sessionStorage.setItem(QAAP_WORK_HUB_PERF_PROBE_SESSION_KEY, '1');
+        delete window.__qaapWorkHubPerfProbe;
+    });
+
+    after(() => {
+        window.sessionStorage.removeItem(QAAP_WORK_HUB_PERF_PROBE_SESSION_KEY);
+        delete window.__qaapWorkHubPerfProbe;
+        disableJSDOM?.();
+    });
+
+    it('patches the team rows although the project load ended between the seed and the tick', () => {
+        const ticked: string[] = [];
+        const projectsAtPatch: string[][] = [];
+        const scroll = document.createElement('div');
+        const teamRoot = document.createElement('div');
+        teamRoot.className = 'theia-mobile-hub-team-root theia-mod-embedded-in-tasks';
+        scroll.append(teamRoot);
+        const panel = {
+            scroll,
+            projects: [] as Array<{ id: string }>,
+            preparedCwdByProjectId: new Map<string, string>(),
+            projectsService: {
+                getCurrentWorkspaceCwd: () => WORKSPACE_CWD,
+                getCurrentWorkspaceName: () => 'probe-workspace',
+                getProjectCwd: () => undefined,
+            },
+            conversations: {
+                start: () => undefined,
+                perfProbeSeedSummaries: () => undefined,
+                perfProbeTickStreamingSummaries: (cwd: string) => { ticked.push(cwd); },
+            },
+            hubIncrementalUi: {
+                tryPatchTeamSection: () => {
+                    projectsAtPatch.push(panel.projects.map(project => project.id));
+                    return true;
+                },
+            },
+            renderList: () => undefined,
+        };
+        installProbe(panel as unknown as MobileProjectsPanelContext);
+
+        window.__qaapWorkHubPerfProbe?.seedMultiAgentProbeConversations();
+        panel.projects = [];
+        window.__qaapWorkHubPerfProbe?.tickProbeStreamingConversations();
+
+        expect(ticked).to.deep.equal([WORKSPACE_CWD]);
+        expect(projectsAtPatch).to.deep.equal([[QAAP_PROBE_WORKSPACE_PROJECT_ID]]);
     });
 });
