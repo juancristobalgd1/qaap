@@ -11,6 +11,7 @@ import {
     type QaapAgentMessageDTO,
 } from './qaap-agent-conversation-client';
 import { applyAgentMessageWireDelta } from './qaap-agent-message-wire-delta';
+import { advanceQaapLiveDocumentSeq } from './qaap-live-feed-cursor';
 import { qaapCloneRootIdentity } from './qaap-project-clone-identity';
 import type { QaapAgentMessageWireDelta } from './qaap-agent-message-wire-delta';
 import {
@@ -169,19 +170,22 @@ export class QaapThreadStore {
      * no empty screen, no stale data while the backend refetch completes.
      *
      * `seq` (live protocol v2) stamps the document with the sequence number it is now current
-     * through, so a patched copy still reports an accurate cursor.
+     * through, so a patched copy still reports an accurate cursor (see `advanceQaapLiveDocumentSeq`).
      */
     appendLiveMessage(
         conversationId: string,
         message: QaapAgentMessageDTO,
         seq?: number,
+        prevSeq?: number,
     ): void {
         const document = this.documents.get(conversationId);
         if (!document) {
             return;
         }
+        const nextSeq = advanceQaapLiveDocumentSeq(document.seq, seq, prevSeq);
         const applied = applyConversationMessageDelta(document, message);
         if (applied === document) {
+            this.stampDocumentSeq(document, nextSeq);
             return;
         }
         const addedCount = Math.max(0, applied.messages.length - document.messages.length);
@@ -190,7 +194,7 @@ export class QaapThreadStore {
             : undefined;
         const next: QaapAgentConversationDTO = {
             ...applied,
-            ...(seq === undefined ? {} : { seq }),
+            ...(nextSeq === undefined ? {} : { seq: nextSeq }),
             ...(totalMessageCount !== undefined ? { totalMessageCount } : {}),
         };
         this.documents.set(conversationId, next);
@@ -319,17 +323,19 @@ export class QaapThreadStore {
         _messageId: string,
         delta: QaapAgentMessageWireDelta,
         seq?: number,
+        prevSeq?: number,
     ): QaapAgentConversationDTO | undefined {
         const document = this.documents.get(conversationId);
         if (!document) {
             return undefined;
         }
+        const nextSeq = advanceQaapLiveDocumentSeq(document.seq, seq, prevSeq);
         if (delta.kind === 'message_start') {
             const applied = applyConversationMessageDelta(document, delta.message);
             if (applied === document) {
-                return document;
+                return this.stampDocumentSeq(document, nextSeq);
             }
-            const next = seq === undefined ? applied : { ...applied, seq };
+            const next = nextSeq === undefined ? applied : { ...applied, seq: nextSeq };
             this.documents.set(conversationId, next);
             this.notifyThread(conversationId);
             return next;
@@ -346,10 +352,20 @@ export class QaapThreadStore {
             ...document,
             messages,
             updatedAt: Date.now(),
-            ...(seq === undefined ? {} : { seq }),
+            ...(nextSeq === undefined ? {} : { seq: nextSeq }),
         };
         this.documents.set(conversationId, next);
         this.notifyThread(conversationId);
+        return next;
+    }
+
+    /** Records that a frame which changed nothing was applied too, without notifying anyone. */
+    protected stampDocumentSeq(document: QaapAgentConversationDTO, seq: number | undefined): QaapAgentConversationDTO {
+        if (seq === document.seq) {
+            return document;
+        }
+        const next: QaapAgentConversationDTO = { ...document, seq };
+        this.documents.set(document.id, next);
         return next;
     }
 

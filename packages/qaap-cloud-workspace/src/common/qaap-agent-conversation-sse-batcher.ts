@@ -4,16 +4,15 @@
 // *****************************************************************************
 
 import type { QaapAgentConversationEvent } from './qaap-agent-conversation';
+import { mergeAgentMessageWireDeltas } from './qaap-agent-wire-delta-merge';
 
 /** Coalesce bursty transcript SSE frames to ~40 fps server-side. */
 export const QAAP_CONVERSATION_SSE_BATCH_MS = 24;
 
-function messageEventKey(event: Extract<QaapAgentConversationEvent, { type: 'message' }>): string {
-    return `${event.conversationId}\0${event.message.id}`;
-}
+type MessageFrame = Extract<QaapAgentConversationEvent, { type: 'message' | 'message_delta' }>;
 
-function messageDeltaEventKey(event: Extract<QaapAgentConversationEvent, { type: 'message_delta' }>): string {
-    return `${event.conversationId}\0${event.messageId}`;
+function messageKey(event: MessageFrame): string {
+    return `${event.conversationId}\0${event.type === 'message' ? event.message.id : event.messageId}`;
 }
 
 /**
@@ -23,8 +22,8 @@ function messageDeltaEventKey(event: Extract<QaapAgentConversationEvent, { type:
 export class QaapAgentConversationSseBatcher {
 
     protected flushTimer: ReturnType<typeof setTimeout> | undefined;
-    protected readonly pendingMessages = new Map<string, QaapAgentConversationEvent>();
-    protected readonly pendingMessageDeltas = new Map<string, QaapAgentConversationEvent>();
+    /** `message` and `message_delta` frames in one list: a client must see them in the order they were produced. */
+    protected pendingMessages: MessageFrame[] = [];
     protected readonly pendingUpdated = new Map<string, QaapAgentConversationEvent>();
 
     constructor(
@@ -44,12 +43,12 @@ export class QaapAgentConversationSseBatcher {
                 this.emit(event);
                 return;
             }
-            this.pendingMessages.set(messageEventKey(event), event);
+            this.addMessage(event);
             this.scheduleFlush();
             return;
         }
         if (event.type === 'message_delta') {
-            this.pendingMessageDeltas.set(messageDeltaEventKey(event), event);
+            this.addMessageDelta(event);
             this.scheduleFlush();
             return;
         }
@@ -64,14 +63,11 @@ export class QaapAgentConversationSseBatcher {
 
     flush(): void {
         this.clearTimer();
-        for (const event of this.pendingMessages.values()) {
+        const messages = this.pendingMessages;
+        this.pendingMessages = [];
+        for (const event of messages) {
             this.emit(event);
         }
-        this.pendingMessages.clear();
-        for (const event of this.pendingMessageDeltas.values()) {
-            this.emit(event);
-        }
-        this.pendingMessageDeltas.clear();
         for (const event of this.pendingUpdated.values()) {
             this.emit(event);
         }
@@ -80,6 +76,36 @@ export class QaapAgentConversationSseBatcher {
 
     dispose(): void {
         this.flush();
+    }
+
+    /** A full message carries everything the pending frames of the same message do, so it takes their place. */
+    protected addMessage(event: MessageFrame): void {
+        const key = messageKey(event);
+        const first = this.pendingMessages.findIndex(pending => messageKey(pending) === key);
+        if (first < 0) {
+            this.pendingMessages.push(event);
+            return;
+        }
+        this.pendingMessages = this.pendingMessages.filter(pending => messageKey(pending) !== key);
+        this.pendingMessages.splice(first, 0, event);
+    }
+
+    /** Merges into the latest pending frame of the message when that loses nothing; queues behind it otherwise. */
+    protected addMessageDelta(event: Extract<MessageFrame, { type: 'message_delta' }>): void {
+        const key = messageKey(event);
+        for (let index = this.pendingMessages.length - 1; index >= 0; index--) {
+            const pending = this.pendingMessages[index];
+            if (messageKey(pending) !== key) {
+                continue;
+            }
+            const delta = pending.type === 'message_delta' ? mergeAgentMessageWireDeltas(pending.delta, event.delta) : undefined;
+            if (delta) {
+                this.pendingMessages[index] = { ...event, delta };
+                return;
+            }
+            break;
+        }
+        this.pendingMessages.push(event);
     }
 
     protected shouldEmitImmediately(event: QaapAgentConversationEvent): boolean {

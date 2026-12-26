@@ -63,6 +63,8 @@ export interface ConversationMessageEvent {
     readonly message: QaapAgentMessageDTO;
     /** Live protocol v2 sequence number. */
     readonly seq?: number;
+    /** The thread's applied cursor before this frame (set by `QaapLiveFeedCursor`). */
+    readonly prevSeq?: number;
 }
 export interface ConversationMessageDeltaEvent {
     readonly type: 'message_delta';
@@ -72,6 +74,8 @@ export interface ConversationMessageDeltaEvent {
     readonly delta: QaapAgentMessageWireDelta;
     /** Live protocol v2 sequence number. */
     readonly seq?: number;
+    /** The thread's applied cursor before this frame (set by `QaapLiveFeedCursor`). */
+    readonly prevSeq?: number;
 }
 export type ConversationLiveMessageEvent = ConversationMessageEvent | ConversationMessageDeltaEvent;
 interface ConversationDeletedEvent {

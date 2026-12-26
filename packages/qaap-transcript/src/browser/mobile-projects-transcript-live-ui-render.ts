@@ -8,6 +8,7 @@ import {
     type QaapAgentMessageDTO,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { applyAgentMessageWireDelta } from '@theia/qaap-shared-core/lib/common/qaap-agent-message-wire-delta';
+import { advanceQaapLiveDocumentSeq } from '@theia/qaap-shared-core/lib/common/qaap-live-feed-cursor';
 import { resolveQaapTurnStopPreviewRequestAction } from '@theia/qaap-shared-core/lib/common/qaap-transcript-turn-status';
 import {
     advanceTranscriptSemanticProgressClock,
@@ -289,14 +290,32 @@ export function handleTranscriptSseMessageExtracted(ctx: MobileProjectsTranscrip
             return;
         }
         const base = ctx.host.transcriptLastConv;
+        const baseSeq = base?.seq;
         if (!canApplySseMessageDelta(base, event.conversationId, message)) {
             ctx.scheduleSseDeltaResync();
             return;
         }
-        const next = applyConversationMessageDelta(base, message);
-        if (next === base) {
+        const applied = applyConversationMessageDelta(base, message);
+        // This snapshot is cached again once painted: it must say it includes this frame, or the live
+        // cursor takes it for a stale GET and refetches the whole transcript.
+        const seq = advanceQaapLiveDocumentSeq(baseSeq, event.seq, event.prevSeq);
+        if (applied === base) {
+            // Nothing to paint, but the frame counts: for the open snapshot and for one still waiting for its paint.
+            if (seq !== baseSeq) {
+                ctx.host.transcriptLastConv = { ...base, seq };
+            }
+            const pending = ctx.pendingSseRenderConv;
+            if (pending?.id === base.id) {
+                const pendingSeq = (pending as { readonly seq?: number }).seq;
+                const nextPendingSeq = advanceQaapLiveDocumentSeq(pendingSeq, event.seq, event.prevSeq);
+                if (nextPendingSeq !== pendingSeq) {
+                    ctx.pendingSseRenderConv = { ...pending, seq: nextPendingSeq } as typeof pending;
+                }
+            }
             return;
         }
+        // `applied` spreads `base`, so it already carries `baseSeq`.
+        const next = seq === baseSeq ? applied : { ...applied, seq };
         ctx.ensureTranscriptLiveController().markSseDeltaApplied();
         ctx.agUiLiveBridge.afterMessageUpdated(event.conversationId, message);
         if (TRANSCRIPT_SSE_COALESCE_RAF) {
