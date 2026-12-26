@@ -28,7 +28,7 @@
  */
 'use strict';
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -237,8 +237,39 @@ export function restoreCacheTimestamps(repoRoot, nowSeconds = Date.now() / 1000)
     return { cleanCount: clean.size, total, reason: 'ok' };
 }
 
+/**
+ * Compile `packages` (POSIX repo-relative directories) with one `tsc -b` process, keeping the steps
+ * their npm `compile` scripts run around TypeScript: `precompile` generators, `ts-clean-dangling`
+ * (a deleted spec left in `lib/` would still be executed by Mocha) and the office apps build.
+ */
+export function compilePackages(repoRoot, packages, env = process.env) {
+    const run = (args, cwd = repoRoot) => execFileSync(process.execPath, args, { cwd, stdio: 'inherit', env });
+    const cleanable = [];
+    for (const pkgRel of packages) {
+        const scripts = JSON.parse(fs.readFileSync(path.join(repoRoot, pkgRel, 'package.json'), 'utf8')).scripts ?? {};
+        if (scripts.precompile) {
+            execSync(scripts.precompile, { cwd: path.join(repoRoot, pkgRel), stdio: 'inherit', env });
+        }
+        // The example apps bundle into lib/ and compile with a bare `tsc -b`: never clean those.
+        if (/\btheiaext compile\b/.test(scripts.compile ?? '')) {
+            cleanable.push(pkgRel);
+        }
+    }
+    if (cleanable.length > 0) {
+        run([path.join(repoRoot, 'dev-packages', 'private-ext-scripts', 'bin', 'theia-ts-clean.js'), ...cleanable]);
+    }
+    run([path.join(repoRoot, 'node_modules', 'typescript', 'bin', 'tsc'), '-b', ...packages]);
+    // Custom non-tsc build step of @theia/qaap-plugins.
+    if (packages.includes('packages/qaap-plugins')) {
+        const pluginsDir = path.join(repoRoot, 'packages', 'qaap-plugins');
+        const officeScript = path.join(pluginsDir, 'scripts', 'build-office-apps.mjs');
+        if (fs.existsSync(officeScript)) {
+            run([officeScript], pluginsDir);
+        }
+    }
+}
+
 function runIncrementalCompile(repoRoot) {
-    const tscBin = path.join(repoRoot, 'node_modules', 'typescript', 'bin', 'tsc');
     const tsPackages = discoverTsPackages(repoRoot).filter(pkgRel => {
         const pkgJsonPath = path.join(repoRoot, pkgRel, 'package.json');
         if (!fs.existsSync(pkgJsonPath)) {
@@ -249,18 +280,7 @@ function runIncrementalCompile(repoRoot) {
     });
     const t0 = Date.now();
     console.log(`[qaap-ts-cache] Running single-process tsc -b across ${tsPackages.length} packages...`);
-    execFileSync(process.execPath, [tscBin, '-b', ...tsPackages], {
-        cwd: repoRoot,
-        stdio: 'inherit',
-    });
-    // Keep custom non-tsc build step of @theia/qaap-plugins in sync.
-    const officeScript = path.join(repoRoot, 'packages', 'qaap-plugins', 'scripts', 'build-office-apps.mjs');
-    if (fs.existsSync(officeScript)) {
-        execFileSync(process.execPath, [officeScript], {
-            cwd: path.join(repoRoot, 'packages', 'qaap-plugins'),
-            stdio: 'inherit',
-        });
-    }
+    compilePackages(repoRoot, tsPackages);
     console.log(`[qaap-ts-cache] Incremental compile completed in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
 }
 

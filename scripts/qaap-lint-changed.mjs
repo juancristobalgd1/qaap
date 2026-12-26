@@ -28,6 +28,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import eslintRatchet from './qaap-eslint-ratchet.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const WORKSPACE_ROOTS = new Set(['packages', 'dev-packages', 'examples']);
@@ -35,19 +36,21 @@ const LINTABLE_EXT = /\.(?:ts|tsx)$/;
 
 export function collectChangedTsFiles(repoRoot, baseRef) {
     const files = new Set();
-    const runGit = args => {
+    const runGit = args => execFileSync('git', ['-c', 'core.fsmonitor=false', ...args], {
+        cwd: repoRoot,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    // Never mistake a failed comparison (missing ref, shallow clone) for "nothing changed".
+    const diffWithBase = args => {
         try {
-            return execFileSync('git', ['-c', 'core.fsmonitor=false', ...args], {
-                cwd: repoRoot,
-                encoding: 'utf8',
-                stdio: ['ignore', 'pipe', 'ignore'],
-            });
-        } catch {
-            return '';
+            return runGit([...args, `${baseRef}...HEAD`]);
+        } catch (error) {
+            throw new Error(`Cannot compare HEAD with "${baseRef}"; fetch it or pass another base ref. ${error.stderr ?? error.message}`.trim());
         }
     };
     if (baseRef) {
-        for (const line of runGit(['diff', '--name-only', '--diff-filter=ACMR', `${baseRef}...HEAD`]).split(/\r?\n/)) {
+        for (const line of diffWithBase(['diff', '--name-only', '--diff-filter=ACMR']).split(/\r?\n/)) {
             if (line.trim()) { files.add(line.trim()); }
         }
     }
@@ -165,6 +168,11 @@ export function parseArgs(argv) {
     return opts;
 }
 
+/** Autofixes of the qaap lint backlog are unsafe (see `qaap-eslint-ratchet.js`): turn those rules off when fixing. */
+export function unsafeFixOverrides(pkgRel) {
+    return pkgRel.startsWith('packages/qaap-') ? eslintRatchet.backlog.flatMap(rule => ['--rule', `${rule}: off`]) : [];
+}
+
 function runEslintForPackage(eslintBin, pkgRel, files, opts) {
     return new Promise(resolve => {
         const pkgDir = path.join(ROOT, pkgRel);
@@ -179,7 +187,7 @@ function runEslintForPackage(eslintBin, pkgRel, files, opts) {
             '--no-error-on-unmatched-pattern',
         ];
         if (opts.fix) {
-            args.push('--fix');
+            args.push('--fix', ...unsafeFixOverrides(pkgRel));
         }
         args.push(...files);
 

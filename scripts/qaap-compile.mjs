@@ -16,8 +16,8 @@
  * Solution:
  *   Invoke a single `tsc -b` process directly over the selected workspace packages so TypeScript
  *   shares one program/AST cache in memory and skips up-to-date project references via
- *   `tsconfig.tsbuildinfo`, then run custom non-tsc build steps (`build-office-apps.mjs`) only
- *   when `@theia/qaap-plugins` is part of the target set.
+ *   `tsconfig.tsbuildinfo`. `compilePackages` keeps the other steps of the package scripts:
+ *   `precompile` generators, dangling output cleanup and the office apps build.
  *
  * Usage:
  *   node scripts/qaap-compile.mjs                     # all workspace packages with a compile script
@@ -31,7 +31,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { discoverTsPackages, readTsReferences } from './qaap-ts-cache-sync.mjs';
+import { compilePackages, discoverTsPackages, readTsReferences } from './qaap-ts-cache-sync.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const QAAP_COMPILE_EXTRA_PKGS = new Set(['packages/ai-terminal', 'packages/ai-ide']);
@@ -122,19 +122,21 @@ export function selectAffectedPackages(repoRoot, allPackages, changedFiles) {
 
 export function collectChangedFiles(repoRoot, baseRef) {
     const files = new Set();
-    const runGit = args => {
+    const runGit = args => execFileSync('git', ['-c', 'core.fsmonitor=false', ...args], {
+        cwd: repoRoot,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    // Never mistake a failed comparison (missing ref, shallow clone) for "nothing changed".
+    const diffWithBase = args => {
         try {
-            return execFileSync('git', ['-c', 'core.fsmonitor=false', ...args], {
-                cwd: repoRoot,
-                encoding: 'utf8',
-                stdio: ['ignore', 'pipe', 'ignore'],
-            });
-        } catch {
-            return '';
+            return runGit([...args, `${baseRef}...HEAD`]);
+        } catch (error) {
+            throw new Error(`Cannot compare HEAD with "${baseRef}"; fetch it or pass another base ref. ${error.stderr ?? error.message}`.trim());
         }
     };
     if (baseRef) {
-        for (const line of runGit(['diff', '--name-only', `${baseRef}...HEAD`]).split(/\r?\n/)) {
+        for (const line of diffWithBase(['diff', '--name-only']).split(/\r?\n/)) {
             if (line.trim()) {
                 files.add(line.trim());
             }
@@ -255,23 +257,7 @@ function main() {
     }
 
     const t0 = Date.now();
-    execFileSync(process.execPath, [tscBin, '-b', ...targets], {
-        cwd: ROOT,
-        stdio: 'inherit',
-        env,
-    });
-
-    // Run custom non-tsc build step of @theia/qaap-plugins when compiled.
-    if (targets.includes('packages/qaap-plugins')) {
-        const officeScript = path.join(ROOT, 'packages', 'qaap-plugins', 'scripts', 'build-office-apps.mjs');
-        if (fs.existsSync(officeScript)) {
-            execFileSync(process.execPath, [officeScript], {
-                cwd: path.join(ROOT, 'packages', 'qaap-plugins'),
-                stdio: 'inherit',
-                env,
-            });
-        }
-    }
+    compilePackages(ROOT, targets, env);
 
     console.log(`[qaap-compile] Completed in ${((Date.now() - t0) / 1000).toFixed(1)}s.`);
 }
