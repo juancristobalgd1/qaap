@@ -9,6 +9,7 @@ import { isQaapAgentThreadsToolCall } from '@theia/qaap-shared-core/lib/common/q
 import { isQaapAgentPreviewToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
 import { isQaapAgentOfficeToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-office-protocol';
 import { isQaapAgentVisualToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-visual-protocol';
+import { isQaapAgentQuestionToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-question-protocol';
 import {
     QAAP_AGENT_TERMINAL_READ_OPERATIONS,
     qaapAgentTerminalMcpOperation,
@@ -274,8 +275,9 @@ export class QaapToolGateService {
             if (nativeBackground) {
                 return { kind: 'deny', source: 'policy', reason: nativeBackground };
             }
-            // html_render of the task's own server only shows a visual (no file, network or backend effect): plan mode keeps it.
+            // html_render only shows a visual; ask_user_question only asks the user a card (no file/network effect): plan mode keeps both.
             const visualTool = isQaapAgentVisualToolCall(req.rawToolName, env.delegationServer);
+            const questionTool = isQaapAgentQuestionToolCall(req.rawToolName, env.delegationServer);
             if (env.strictReadOnly && req.toolKind !== 'read' && !isShell && !visualTool) {
                 return {
                     kind: 'deny',
@@ -283,7 +285,7 @@ export class QaapToolGateService {
                     reason: nls.localize('theia/qaap-cloud-workspace/toolGateStrictReadOnly', 'This call may only read the workspace; this tool was blocked.'),
                 };
             }
-            if (env.readOnlyWorkspace && !visualTool) {
+            if (env.readOnlyWorkspace && !visualTool && !questionTool) {
                 const command = typeof toolInput.command === 'string' ? toolInput.command : undefined;
                 const writes = req.toolKind === 'edit' || req.toolKind === 'write'
                     // Codex may run without its own sandbox: a built-in tool nobody classified is not proven to only read.
@@ -390,6 +392,11 @@ export class QaapToolGateService {
         // html_render of the task's own server: harmless (no network, no file access, no backend call), so it never needs
         // approval, read-only turns and delegated children included.
         if (!forceAsk && isQaapAgentVisualToolCall(policyToolName, env.delegationServer)) {
+            return { kind: 'allow', source: 'policy', ...(updatedInput ? { updatedInput } : {}) };
+        }
+        // ask_user_question of the task's own server: it only shows the user the interactive question card (that card is
+        // the user's decision), so it never needs a second tool-approval card. Plan/read-only attended turns keep it too.
+        if (!forceAsk && !env.strictReadOnly && isQaapAgentQuestionToolCall(policyToolName, env.delegationServer)) {
             return { kind: 'allow', source: 'policy', ...(updatedInput ? { updatedInput } : {}) };
         }
         // Scheduled-task tools of the task's own server (only granted to attended writable human chat turns).

@@ -307,7 +307,9 @@ export class QaapAgentApprovalStore {
         if (!task || task.state !== 'running') {
             return { ok: false, expired: true, error: 'This question is no longer waiting for an answer.' };
         }
-        const result = this.taskRunner.respondToAgentQuestion(taskId, parsed.toolUseId, answers as readonly QaapAgentQuestionAnswer[] | undefined);
+        const result = this.gateAsks?.hasPendingQuestion(taskId, parsed.toolUseId)
+            ? this.gateAsks.answerQuestion(taskId, parsed.toolUseId, answers as readonly QaapAgentQuestionAnswer[] | undefined)
+            : this.taskRunner.respondToAgentQuestion(taskId, parsed.toolUseId, answers as readonly QaapAgentQuestionAnswer[] | undefined);
         return result.ok ? { ok: true } : { ok: false, error: result.error, ...(result.expired ? { expired: true } : {}) };
     }
 

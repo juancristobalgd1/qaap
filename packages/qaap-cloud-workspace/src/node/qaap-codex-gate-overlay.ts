@@ -103,8 +103,8 @@ const QAAP_CODEX_DELEGATION_SERVER_PREFIX = 'qaaq';
  * without asking. The hook of this overlay already sends each call to the Qaap gate, which asks the user when the policy says so.
  */
 export const QAAP_CODEX_MCP_TOOLS_DECIDED_BY_GATE = 'default_tools_approval_mode = "approve"';
-/** Codex's MCP tool-call timeout for the shim: the longest `qaaq_task_wait` (540 s) plus slack. */
-export const QAAP_CODEX_DELEGATION_TOOL_TIMEOUT_SEC = 600;
+/** Codex's MCP tool-call timeout for the shim: outlasts the 15-minute `ask_user_question` TTL plus slack. */
+export const QAAP_CODEX_DELEGATION_TOOL_TIMEOUT_SEC = 960;
 
 export interface QaapCodexGateOverlay {
     /** Value of `CODEX_HOME` for the Codex process. */

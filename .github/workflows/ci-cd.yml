@@ -90,7 +90,7 @@ jobs:
   lint:
     name: Lint
     needs: gate
-    runs-on: ubuntu-22.04
+    runs-on: ${{ vars.QAAP_RUNNER_LINUX || 'ubuntu-22.04' }}
     timeout-minutes: 60
     env:
       NODE_OPTIONS: --max_old_space_size=4096
@@ -201,7 +201,7 @@ jobs:
         node: [22.x, 24.x]
         exclude: ${{ fromJSON((needs.gate.outputs.redundant != 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full')))) && '[]' || '[{"os":"windows-2022","node":"22.x"},{"os":"macos-15","node":"22.x"}]') }}
 
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ (matrix.os == 'ubuntu-22.04' && (vars.QAAP_RUNNER_LINUX || 'ubuntu-22.04')) || (matrix.os == 'windows-2022' && (vars.QAAP_RUNNER_WINDOWS || 'windows-2022')) || (matrix.os == 'macos-15' && (vars.QAAP_RUNNER_MACOS || 'macos-15')) || matrix.os }}
     timeout-minutes: 60
 
     steps:

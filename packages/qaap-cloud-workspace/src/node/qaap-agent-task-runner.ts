@@ -85,6 +85,7 @@ import { isQaapAgentDelegationEnabled, QAAP_AGENT_DELEGATION_TOKEN_ENV, QAAP_AGE
 import { isQaapAgentPreviewToolsEnabled, type QaapAgentMcpToolset, type QaapAgentPreviewTransport } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
 import { isQaapAgentOfficeToolsEnabled } from '@theia/qaap-shared-core/lib/common/qaap-agent-office-protocol';
 import { isQaapAgentVisualToolsEnabled } from '@theia/qaap-shared-core/lib/common/qaap-agent-visual-protocol';
+import { isQaapAgentQuestionToolsEnabled } from '@theia/qaap-shared-core/lib/common/qaap-agent-question-protocol';
 import type { QaapAgentTerminalTransport } from '@theia/qaap-shared-core/lib/common/qaap-agent-terminal-protocol';
 import { QAAP_USER_MCP_AGENT_TOOLS_ENV } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
 import { QaapUserMcpAgentService, resolveQaapUserMcpAgentOwner } from './user-mcp/qaap-user-mcp-agent-service';
@@ -2812,6 +2813,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         const wantsSecret = this.wantsAgentSecretTools(task);
         const wantsDevice = this.wantsAgentDeviceTools(task);
         const wantsVisual = this.wantsAgentVisualTools(task);
+        const wantsQuestion = this.wantsAgentQuestionTools(task);
         const wantsUser = this.wantsUserMcpTools(task);
         const skip = (reason: string): undefined => {
             if (wantsUser) {
@@ -2834,6 +2836,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
             ...(wantsSecret ? ['secret' as const] : []),
             ...(wantsDevice ? ['device' as const] : []),
             ...(wantsVisual ? ['visual' as const] : []),
+            ...(wantsQuestion ? ['question' as const] : []),
             ...(wantsUser ? ['user' as const] : []),
         ];
         if (toolsets.length === 0) {
@@ -2882,7 +2885,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         }
         // `toolsets` is omitted for a delegation-only turn so its shim config stays exactly as before (unless the catalog
         // needs it: an on-demand turn whose only toolset is cold).
-        const wiringToolsets = hotToolsets || toolsets.includes('preview') || toolsets.includes('preview-dive') || toolsets.includes('preview-server') || toolsets.includes('office') || toolsets.includes('terminal') || toolsets.includes('user') || toolsets.includes('automations') || toolsets.includes('threads') || toolsets.includes('secret') || toolsets.includes('device') || toolsets.includes('visual') ? { toolsets } : {};
+        const wiringToolsets = hotToolsets || toolsets.includes('preview') || toolsets.includes('preview-dive') || toolsets.includes('preview-server') || toolsets.includes('office') || toolsets.includes('terminal') || toolsets.includes('user') || toolsets.includes('automations') || toolsets.includes('threads') || toolsets.includes('secret') || toolsets.includes('device') || toolsets.includes('visual') || toolsets.includes('question') ? { toolsets } : {};
         const userMcpGuidance = wantsUser ? this.userMcpAgent?.guidance(task.id) : undefined;
         const externalBrowserMcp = wantsPreview ? this.browserDrivers?.resolveExternalMcpServer(task.ownerLogin) : undefined;
         return {
@@ -3097,6 +3100,42 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         }
         const sandbox = this.agentSandboxFor(task.cwd);
         return !sandbox || !!sandbox.sharedRoot;
+    }
+
+    /**
+     * Whether attended turns of `agentId` get the MCP `ask_user_question` tool (every MCP-capable harness except
+     * Claude Code's native-stdio path, which uses its built-in `AskUserQuestion`).
+     * @internal Used by the extracted qaap-agent-task-runner-* modules.
+     */
+    agentQuestionToolsAvailable(agentId: string, cwd?: string): boolean {
+        if (!isQaapAgentQuestionToolsEnabled(process.env) || !this.toolGateTokens || !this.helperApiUrl) {
+            return false;
+        }
+        if (agentId.trim().toLowerCase() === 'claude' || resolveQaapHarnessCapabilities(agentId).gate === 'native-stdio') {
+            return false;
+        }
+        const capabilities = resolveQaapRuntimeHarnessCapabilities(agentId);
+        const transport = capabilities.previewMcp ?? capabilities.delegateMcp ?? 'none';
+        if (!QaapAgentTaskRunner.PREVIEW_TOOL_TRANSPORTS.has(transport)) {
+            return false;
+        }
+        if (transport === 'antigravity-mcp-config' && isQaapHostedEnvironment() && agentId.trim().toLowerCase() !== 'gemini') {
+            return false;
+        }
+        const sandbox = cwd ? this.agentSandboxFor(cwd) : undefined;
+        return !sandbox || !!sandbox.sharedRoot;
+    }
+
+    /**
+     * Whether this turn gets `ask_user_question` (toolset `question`, token scope `question`) over MCP: attended
+     * top-level human turns on non-Claude MCP-capable harnesses (writable, plan/read-only and full-access). Never for
+     * unattended runs or delegated children.
+     */
+    protected wantsAgentQuestionTools(task: QaapAgentDelegationTaskFields): boolean {
+        if (!isQaapSecretPersonTurn(task)) {
+            return false;
+        }
+        return this.agentQuestionToolsAvailable(this.resolveTaskAgentId(task as QaapAgentTask), task.cwd);
     }
 
     /**
