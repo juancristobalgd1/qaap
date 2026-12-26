@@ -6,8 +6,7 @@
 
 /**
  * Runs unit tests only for `@theia/qaap-*` packages affected since `<baseRef>` (default
- * `origin/master`), automatically sharding `@theia/qaap-cloud-workspace` via
- * `scripts/qaap-parallel-mocha.mjs` without Lerna/Nx or Istanbul (`nyc`) overhead.
+ * `origin/master`), all of them through one worker pool (`scripts/qaap-parallel-mocha.mjs`) without Lerna/Nx or Istanbul (`nyc`) overhead.
  *
  * Usage:
  *   node scripts/qaap-test-changed.mjs [--base <ref>] [--workers <N>] [--dry-run]
@@ -36,7 +35,7 @@ export function selectAffectedQaapTestPackages(repoRoot, changedFiles) {
 function main() {
     const argv = process.argv.slice(2);
     let baseRef = 'origin/master';
-    let workers = Math.max(1, Math.min(3, Math.floor((os.cpus()?.length ?? 4) / 4)));
+    let workers = Math.max(1, Math.min(4, Math.floor((os.cpus()?.length ?? 4) / 3)));
     let dryRun = false;
     for (let i = 0; i < argv.length; i++) {
         if (argv[i] === '--base' && argv[i + 1]) {
@@ -60,29 +59,17 @@ function main() {
         return;
     }
 
-    let failed = 0;
-    for (const pkgRel of packages) {
-        const pkgAbs = path.join(ROOT, pkgRel);
-        try {
-            if (pkgRel === 'packages/qaap-cloud-workspace' && workers > 1) {
-                execFileSync(process.execPath, [
-                    path.join(ROOT, 'scripts', 'qaap-parallel-mocha.mjs'),
-                    '--pkg', pkgRel,
-                    '--workers', String(workers),
-                ], { cwd: ROOT, stdio: 'inherit' });
-            } else {
-                execFileSync(process.execPath, [path.join(ROOT, 'scripts', 'qaap-run-mocha.mjs')], {
-                    cwd: pkgAbs,
-                    stdio: 'inherit',
-                });
-            }
-        } catch {
-            failed++;
-        }
-    }
-    if (failed > 0) {
-        console.error(`[qaap-test-changed] ${failed} package(s) failed.`);
-        process.exit(1);
+    try {
+        execFileSync(process.execPath, [
+            path.join(ROOT, 'scripts', 'qaap-parallel-mocha.mjs'),
+            ...packages.flatMap(pkgRel => ['--pkg', pkgRel]),
+            '--workers', String(workers),
+            // Tests went over Mocha's 2 s limit with 3 on Windows runners.
+            '--shards-per-worker', process.platform === 'win32' ? '1' : '3',
+        ], { cwd: ROOT, stdio: 'inherit' });
+    } catch (error) {
+        // The runner already printed which shards failed.
+        process.exit(error.status || 1);
     }
 }
 

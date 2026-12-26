@@ -5,17 +5,20 @@
 // *****************************************************************************
 
 /**
- * Runs a workspace package's compiled Mocha spec suite across N isolated worker processes using
- * size-balanced LPT sharding with alphabetical execution order inside each shard.
+ * Runs the compiled Mocha suites of one or more workspace packages through a pool of N isolated worker
+ * processes. The longest suite (`qaap-cloud-workspace`) is cut into size-balanced shards, one per worker unless
+ * `--shards-per-worker` asks for more: file size predicts duration poorly, and a worker that finishes takes the
+ * next job, so finer shards leave less idle time. CI keeps one: every extra process loads its modules cold.
  *
  * Why: `@theia/qaap-cloud-workspace` has 550+ spec files (~7,350 tests) that otherwise execute in
  * a single serial Mocha process (~5 min on Linux, ~12–15 min on Windows). Bin-packing specs into
- * N shards by file size (Longest Processing Time first) balances wall time across cores, while
+ * shards by file size (Longest Processing Time first) balances wall time across cores, while
  * sorting each shard's files alphabetically preserves the standard Mocha module load order. Each
  * worker runs with an isolated TMPDIR so concurrent specs never collide in temp files.
  *
  * Usage:
  *   node scripts/qaap-parallel-mocha.mjs --pkg packages/qaap-cloud-workspace --workers 3
+ *   node scripts/qaap-parallel-mocha.mjs --pkg packages/qaap-shared-core --pkg packages/qaap-composer --workers 4 --shards-per-worker 3
  */
 'use strict';
 
@@ -25,6 +28,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+/**
+ * Packages whose suite can be cut. Others run whole: `qaap-shared-core`, for example, has a circular import
+ * that only resolves in the load order of the full suite.
+ */
+const SHARDABLE_PACKAGES = new Set(['qaap-cloud-workspace']);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 /** Recursively collect compiled `*.*spec.js` files under `dir` with their byte sizes. */
@@ -92,23 +100,46 @@ export function readPackageMochaRequires(pkgDir) {
     return [];
 }
 
-function parseArgs(argv) {
-    const parsed = { pkg: '', workers: 2, reporter: 'dot' };
+/** The spec files of a package as one or more pool jobs. */
+export function planShards(pkg, entries, workers, shardsPerWorker = 1) {
+    return buildShards(entries, workers > 1 && SHARDABLE_PACKAGES.has(path.basename(pkg)) ? workers * shardsPerWorker : 1);
+}
+
+/** Runs `run(job)` for every job, at most `workers` at a time, and returns the results in job order. */
+export async function runPool(jobs, workers, run) {
+    const results = new Array(jobs.length);
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(workers, jobs.length) }, async () => {
+        while (next < jobs.length) {
+            const index = next++;
+            results[index] = await run(jobs[index]);
+        }
+    }));
+    return results;
+}
+
+export function parseArgs(argv) {
+    const parsed = { pkgs: [], workers: 2, shardsPerWorker: 1, reporter: 'dot' };
     for (let i = 0; i < argv.length; i++) {
         const arg = argv[i];
         if (arg === '--pkg' && argv[i + 1]) {
-            parsed.pkg = argv[++i];
+            parsed.pkgs.push(argv[++i]);
         } else if (arg === '--workers' && argv[i + 1]) {
             parsed.workers = Number.parseInt(argv[++i], 10);
+        } else if (arg === '--shards-per-worker' && argv[i + 1]) {
+            parsed.shardsPerWorker = Number.parseInt(argv[++i], 10);
         } else if (arg === '--reporter' && argv[i + 1]) {
             parsed.reporter = argv[++i];
         }
     }
-    if (!parsed.pkg) {
-        throw new Error('Usage: qaap-parallel-mocha.mjs --pkg <package-dir> --workers <N>');
+    if (parsed.pkgs.length === 0) {
+        throw new Error('Usage: qaap-parallel-mocha.mjs --pkg <package-dir> [--pkg <package-dir>...] --workers <N>');
     }
     if (!Number.isInteger(parsed.workers) || parsed.workers < 1) {
         throw new Error(`Invalid --workers value: ${parsed.workers}`);
+    }
+    if (!Number.isInteger(parsed.shardsPerWorker) || parsed.shardsPerWorker < 1) {
+        throw new Error(`Invalid --shards-per-worker value: ${parsed.shardsPerWorker}`);
     }
     return parsed;
 }
@@ -165,10 +196,23 @@ function extractCounts(output) {
     return { passing, pending, failing };
 }
 
+function printShard(job, res) {
+    const counts = extractCounts(`${res.stdout}\n${res.stderr}`);
+    const sec = (res.durationMs / 1000).toFixed(1);
+    console.log(`[qaap-parallel-mocha] ${job.pkg} shard ${job.index}/${job.total}: exit=${res.code}, ${counts.passing} passing, ${counts.pending} pending, ${counts.failing} failing (${sec}s, ${res.count} files)`);
+    if (res.code !== 0) {
+        if (res.stdout.trim()) {
+            console.error(res.stdout);
+        }
+        if (res.stderr.trim()) {
+            console.error(res.stderr);
+        }
+    }
+    return counts;
+}
+
 async function main() {
     const opts = parseArgs(process.argv.slice(2));
-    const pkgDir = path.resolve(ROOT, opts.pkg);
-    const libDir = path.join(pkgDir, 'lib');
     const mochaBin = path.join(ROOT, 'node_modules', 'mocha', 'bin', 'mocha.js');
     const configPath = path.join(ROOT, 'configs', 'mocharc.yml');
 
@@ -177,48 +221,38 @@ async function main() {
         process.exit(2);
     }
 
-    const entries = discoverSpecEntries(libDir);
-    if (entries.length === 0) {
-        console.log(`[qaap-parallel-mocha] No compiled spec files found in ${libDir}`);
-        return;
-    }
-
-    const extraRequires = readPackageMochaRequires(pkgDir);
-    const shards = buildShards(entries, opts.workers);
-    const t0 = Date.now();
-    console.log(`[qaap-parallel-mocha] ${opts.pkg}: ${entries.length} spec files across ${shards.length} balanced shards (${shards.map(s => s.length).join(', ')})`);
-
-    const results = await Promise.all(
-        shards.map((files, idx) => runShard(mochaBin, configPath, pkgDir, extraRequires, opts.reporter, files, idx + 1)),
-    );
-
-    let totalPassing = 0;
-    let totalPending = 0;
-    let totalFailing = 0;
-    let failedShards = 0;
-
-    for (const res of results) {
-        const counts = extractCounts(`${res.stdout}\n${res.stderr}`);
-        totalPassing += counts.passing;
-        totalPending += counts.pending;
-        totalFailing += counts.failing;
-        const sec = (res.durationMs / 1000).toFixed(1);
-        console.log(`[qaap-parallel-mocha] shard ${res.shardId}/${shards.length}: exit=${res.code}, ${counts.passing} passing, ${counts.pending} pending, ${counts.failing} failing (${sec}s, ${res.count} files)`);
-        if (res.code !== 0) {
-            failedShards++;
-            if (res.stdout.trim()) {
-                console.error(res.stdout);
-            }
-            if (res.stderr.trim()) {
-                console.error(res.stderr);
-            }
+    const jobs = [];
+    for (const pkg of opts.pkgs) {
+        const pkgDir = path.resolve(ROOT, pkg);
+        const entries = discoverSpecEntries(path.join(pkgDir, 'lib'));
+        if (entries.length === 0) {
+            console.log(`[qaap-parallel-mocha] No compiled spec files found in ${path.join(pkgDir, 'lib')}`);
+            continue;
         }
+        const shards = planShards(pkg, entries, opts.workers, opts.shardsPerWorker);
+        const requires = readPackageMochaRequires(pkgDir);
+        const size = entries.reduce((sum, entry) => sum + entry.size, 0) / shards.length;
+        console.log(`[qaap-parallel-mocha] ${pkg}: ${entries.length} spec files in ${shards.length} shard(s)`);
+        shards.forEach((files, idx) => jobs.push({ pkg, pkgDir, requires, files, size, index: idx + 1, total: shards.length }));
     }
+    // Longest first, so a big job never starts last and runs alone.
+    jobs.sort((a, b) => b.size - a.size);
 
-    const elapsedSec = ((Date.now() - t0) / 1000).toFixed(1);
-    console.log(`[qaap-parallel-mocha] ${opts.pkg}: ${totalPassing} passing, ${totalPending} pending, ${totalFailing} failing in ${elapsedSec}s (${shards.length} shards)`);
-    if (failedShards > 0) {
-        console.error(`[qaap-parallel-mocha] ${failedShards} shard(s) failed.`);
+    const t0 = Date.now();
+    const totals = { passing: 0, pending: 0, failing: 0 };
+    const results = await runPool(jobs, opts.workers, async job => {
+        const res = await runShard(mochaBin, configPath, job.pkgDir, job.requires, opts.reporter, job.files, `${path.basename(job.pkg)}-${job.index}`);
+        const counts = printShard(job, res);
+        for (const key of Object.keys(totals)) {
+            totals[key] += counts[key];
+        }
+        return res;
+    });
+
+    const failed = jobs.filter((_job, idx) => results[idx].code !== 0);
+    console.log(`[qaap-parallel-mocha] ${totals.passing} passing, ${totals.pending} pending, ${totals.failing} failing in ${((Date.now() - t0) / 1000).toFixed(1)}s (${jobs.length} shard(s), ${opts.workers} worker(s))`);
+    if (failed.length > 0) {
+        console.error(`[qaap-parallel-mocha] ${failed.length} shard(s) failed: ${failed.map(job => `${job.pkg} ${job.index}/${job.total}`).join(', ')}`);
         process.exit(1);
     }
 }
