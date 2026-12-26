@@ -146,21 +146,7 @@ export class MobileProjectsConversationIndexUi {
      * clone; the sessions sidebar gives it no card of its own (`mergeConversationCwdProjects`), so it is listed here.
      */
     protected delegatedHelpersOf(conversations: readonly QaapAgentConversationSummaryDTO[]): QaapAgentConversationSummaryDTO[] {
-        const all = this.host.conversations?.threadStore.listAllSummaries?.() ?? [];
-        const ids = new Set(conversations.map(summary => summary.id));
-        const found: QaapAgentConversationSummaryDTO[] = [];
-        let added = true;
-        while (added) {
-            added = false;
-            for (const summary of all) {
-                if (!ids.has(summary.id) && summary.parallelBaseCwd && summary.parentConversationId && ids.has(summary.parentConversationId)) {
-                    ids.add(summary.id);
-                    found.push(summary);
-                    added = true;
-                }
-            }
-        }
-        return found;
+        return this.host.conversations?.threadStore.listDelegatedHelpersOf?.(conversations) ?? [];
     }
 
     /**
