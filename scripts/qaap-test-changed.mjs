@@ -19,75 +19,18 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { discoverTsPackages, readTsReferences } from './qaap-ts-cache-sync.mjs';
+import { collectChangedFiles, selectAffectedPackages } from './qaap-compile.mjs';
+import { discoverTsPackages } from './qaap-ts-cache-sync.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-export function collectChangedFiles(repoRoot, baseRef) {
-    const files = new Set();
-    const runGit = args => {
-        try {
-            return execFileSync('git', ['-c', 'core.fsmonitor=false', ...args], {
-                cwd: repoRoot,
-                encoding: 'utf8',
-                stdio: ['ignore', 'pipe', 'ignore'],
-            });
-        } catch {
-            return '';
-        }
-    };
-    for (const line of runGit(['diff', '--name-only', `${baseRef}...HEAD`]).split(/\r?\n/)) {
-        if (line.trim()) { files.add(line.trim()); }
-    }
-    for (const line of runGit(['diff', '--name-only', 'HEAD']).split(/\r?\n/)) {
-        if (line.trim()) { files.add(line.trim()); }
-    }
-    for (const line of runGit(['ls-files', '--others', '--exclude-standard']).split(/\r?\n/)) {
-        if (line.trim()) { files.add(line.trim()); }
-    }
-    return [...files];
-}
-
+/**
+ * Affected `packages/qaap-*`. Dependents are followed through every workspace package, so a change
+ * in e.g. `packages/core` also selects the qaap packages that reference it.
+ */
 export function selectAffectedQaapTestPackages(repoRoot, changedFiles) {
-    const allPkgs = discoverTsPackages(repoRoot).filter(p => p.startsWith('packages/qaap-'));
-    const pkgSet = new Set(allPkgs);
-    const directlyChanged = new Set();
-    for (const raw of changedFiles) {
-        const file = raw.replace(/\\/g, '/').trim();
-        const parts = file.split('/');
-        if (parts.length >= 2) {
-            const rel = `${parts[0]}/${parts[1]}`;
-            if (pkgSet.has(rel)) {
-                directlyChanged.add(rel);
-            }
-        }
-    }
-    if (directlyChanged.size === 0) {
-        return [];
-    }
-    const reverseDeps = new Map();
-    for (const pkgRel of allPkgs) {
-        for (const dep of readTsReferences(repoRoot, pkgRel)) {
-            let list = reverseDeps.get(dep);
-            if (!list) {
-                list = [];
-                reverseDeps.set(dep, list);
-            }
-            list.push(pkgRel);
-        }
-    }
-    const affected = new Set(directlyChanged);
-    const queue = [...directlyChanged];
-    while (queue.length > 0) {
-        const cur = queue.shift();
-        for (const dep of reverseDeps.get(cur) ?? []) {
-            if (!affected.has(dep)) {
-                affected.add(dep);
-                queue.push(dep);
-            }
-        }
-    }
-    return allPkgs.filter(p => affected.has(p));
+    return selectAffectedPackages(repoRoot, discoverTsPackages(repoRoot), changedFiles).packages
+        .filter(pkgRel => pkgRel.startsWith('packages/qaap-'));
 }
 
 function main() {
