@@ -55,7 +55,8 @@ RUN mkdir -p /manifests /plugin-manifest \
            qaap-*|ai-terminal|ai-ide) cp -a "$dir" /qaap-src/packages/ ;; \
            *) cp -a "$dir" /upstream-src/packages/ ;; \
          esac; \
-       done
+       done \
+    && find /manifests /plugin-manifest /upstream-src -exec touch -h -d @0 {} +
 
 # --- Dependencies --------------------------------------------------------------
 # Node 22.23.3 (bookworm), multi-arch index digest.
@@ -146,17 +147,25 @@ COPY --from=manifests /upstream-src ./
 # Precompile all dev-packages, @theia/qaap-archive and the 75 upstream packages that do not depend
 # on Qaap product packages (ai-terminal and ai-ide depend on qaap-adapters, so they compile in
 # `build`). Keeping upstream sources disjoint from `/qaap-src` preserves tsconfig.tsbuildinfo so
-# `build` never recompiles upstream packages on Qaap-only commits.
+# `build` never recompiles upstream packages on Qaap-only commits. Single-process `tsc -b` avoids
+# spawning 80+ separate TypeScript processes.
 RUN node scripts/qaap-archive-security-check.js \
     && node scripts/compile-references.js \
     && npx lerna run afterInstall \
-    && npx lerna run compile --scope "@theia/qaap-archive" \
-    && npx lerna run compile \
-        --ignore "@theia/qaap-*" \
-        --ignore "@theia/ai-terminal" \
-        --ignore "@theia/ai-ide" \
-        --ignore "@theia/example-*" \
-        --ignore "@theia/playwright"
+    && node -e ' \
+      const fs = require("fs"), path = require("path"), { execFileSync } = require("child_process"); \
+      const roots = []; \
+      for (const d of ["dev-packages", "packages"]) { \
+        if (!fs.existsSync(d)) continue; \
+        for (const n of fs.readdirSync(d).sort()) { \
+          const p = path.join(d, n); \
+          if (!fs.existsSync(path.join(p, "tsconfig.json")) || !fs.existsSync(path.join(p, "package.json"))) continue; \
+          const pkg = JSON.parse(fs.readFileSync(path.join(p, "package.json"), "utf8")); \
+          if (pkg.scripts && pkg.scripts.compile) roots.push(p); \
+        } \
+      } \
+      execFileSync(process.execPath, ["node_modules/typescript/bin/tsc", "-b", ...roots], { stdio: "inherit" }); \
+    '
 
 # --- Plugins (cached independently of Qaap sources) ----------------------------
 # Inherits the already-compiled @theia/cli (and @theia/electron types it references) from
@@ -174,13 +183,22 @@ COPY --from=manifests /qaap-src ./
 
 RUN node scripts/qaap-archive-security-check.js \
     && node scripts/compile-references.js \
-    && npx lerna run compile \
-        --scope "@theia/qaap-*" \
-        --scope "@theia/ai-terminal" \
-        --scope "@theia/ai-ide"
+    && node -e ' \
+      const fs = require("fs"), path = require("path"), { execFileSync } = require("child_process"); \
+      const roots = []; \
+      for (const n of fs.readdirSync("packages").sort()) { \
+        if (!(n.startsWith("qaap-") || n === "ai-terminal" || n === "ai-ide")) continue; \
+        const p = path.join("packages", n); \
+        if (!fs.existsSync(path.join(p, "tsconfig.json")) || !fs.existsSync(path.join(p, "package.json"))) continue; \
+        const pkg = JSON.parse(fs.readFileSync(path.join(p, "package.json"), "utf8")); \
+        if (pkg.scripts && pkg.scripts.compile) roots.push(p); \
+      } \
+      execFileSync(process.execPath, ["node_modules/typescript/bin/tsc", "-b", ...roots], { stdio: "inherit" }); \
+    ' \
+    && (cd packages/qaap-plugins && node scripts/build-office-apps.mjs)
 
 WORKDIR /app/examples/browser
-RUN npm run build:production && node scripts/copy-frontend-static.mjs
+RUN npm run build:production
 
 # Pre-warmed handoff compatibility (scripts/qaap-vps-update.sh): the SQLite schema version this build writes, baked as a file
 # (a LABEL cannot be computed from build output). The updater reads it from the serving and the candidate image and only
