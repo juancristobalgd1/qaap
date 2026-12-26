@@ -102,11 +102,7 @@ export function buildAgentMessageFromAgUiStructuredLog(
             continue;
         }
         for (const event of emitter.push(`${trimmed}\n`)) {
-            ({ next: state } = reduceQaapAgUiTranscriptEvent(state, event, {
-                agentMessageId,
-                createdAt,
-                agentId,
-            }));
+            state = applyQaapAgUiEventToReducer(state ?? createQaapAgUiTraceReducer(agentMessageId), event);
         }
     }
     if (!state || state.traceEvents.length === 0) {

@@ -32,7 +32,7 @@ import type { QaapAgentTask } from '../common/qaap-agent-task';
 
 import { countCompressedWireFields, logQaapStreamMetrics } from '@theia/qaap-shared-core/lib/common/qaap-agent-stream-metrics';
 
-import { buildAgentMessageFromQaapAgUiReducer, reduceQaapAgUiTranscriptEvent, type QaapAgUiEvent } from '@theia/qaap-shared-core/lib/common/qaap-ag-ui-transcript-adapter';
+import { applyQaapAgUiEventToReducer, buildAgentMessageFromQaapAgUiReducer, createQaapAgUiTraceReducer, type QaapAgUiEvent } from '@theia/qaap-shared-core/lib/common/qaap-ag-ui-transcript-adapter';
 
 import { backfillConversationTraceEvents } from '@theia/qaap-shared-core/lib/common/qaap-transcript-trace-backfill';
 import type { QaapAgentConversationDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
@@ -170,11 +170,7 @@ export function applyAgUiTranscriptEventExtracted(ctx: QaapAgentConversationStor
     const previousMessage = messages.find(message => message.id === agentMessageId);
     const agentId = run?.turnAgentId
         ?? (previousMessage ? ctx.resolveAgentIdForAgentMessage(conv, previousMessage) : conv.agentId);
-    const { next: reducer } = reduceQaapAgUiTranscriptEvent(previousReducer, event, {
-        agentMessageId,
-        createdAt: previousMessage?.createdAt ?? now,
-        agentId,
-    });
+    const reducer = applyQaapAgUiEventToReducer(previousReducer ?? createQaapAgUiTraceReducer(agentMessageId), event);
     ctx.agUiReducerByAgentMessageId.set(agentMessageId, reducer);
     const rebuilt = buildAgentMessageFromQaapAgUiReducer(
         reducer,

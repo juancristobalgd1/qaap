@@ -76,6 +76,8 @@ export class QaapQaiqStreamAccumulator {
 
     protected buffer = '';
     protected segments: QaapAgentMessageSegment[] = [];
+    /** The sources below changed since {@link segments} was built. Read segments through {@link currentSegments}. */
+    protected segmentsStale = false;
     /** Ordered assistant content blocks accumulated from timestamped snapshots. */
     protected transcriptBlocks: ContentBlock[] = [];
     protected readonly toolResults = new Map<string, ToolResultState>();
@@ -112,8 +114,14 @@ export class QaapQaiqStreamAccumulator {
     }
 
     push(chunk: string): readonly QaapAgentMessageSegment[] {
+        this.ingest(chunk);
+        return this.currentSegments();
+    }
+
+    /** {@link push} without rebuilding the segments, for callers that read them later or not at all. */
+    ingest(chunk: string): void {
         if (!chunk) {
-            return this.segments;
+            return;
         }
         this.buffer += chunk;
         const lines = this.buffer.split('\n');
@@ -121,17 +129,27 @@ export class QaapQaiqStreamAccumulator {
         for (const line of lines) {
             this.consumeLine(line.trim());
         }
-        return this.segments;
     }
 
     getSegments(): readonly QaapAgentMessageSegment[] {
+        return this.currentSegments();
+    }
+
+    protected currentSegments(): readonly QaapAgentMessageSegment[] {
+        if (this.segmentsStale) {
+            this.rebuildSegments();
+        }
         return this.segments;
+    }
+
+    protected invalidateSegments(): void {
+        this.segmentsStale = true;
     }
 
     /** Plain-text fallback for list previews and legacy consumers. */
     getDisplayText(): string {
         const parts: string[] = [];
-        for (const segment of this.segments) {
+        for (const segment of this.currentSegments()) {
             if (segment.type === 'text' && segment.content.trim()) {
                 parts.push(segment.content.trim());
             } else if (segment.type === 'thinking' && segment.content.trim()) {
@@ -145,7 +163,7 @@ export class QaapQaiqStreamAccumulator {
     }
 
     getTraceEvents(): readonly QaapTranscriptTraceEventDTO[] {
-        return segmentsToTraceEvents(this.segments, { streaming: true });
+        return segmentsToTraceEvents(this.currentSegments(), { streaming: true });
     }
 
     protected consumeLine(line: string): void {
@@ -190,7 +208,7 @@ export class QaapQaiqStreamAccumulator {
                 } else {
                     this.liveText = mergeIncrementalStreamText(this.liveText, resultText);
                 }
-                this.rebuildSegments();
+                this.invalidateSegments();
             }
         }
     }
@@ -253,7 +271,7 @@ export class QaapQaiqStreamAccumulator {
                 if (this.activeEnvelopeParentToolUseId) {
                     this.toolParentById.set(block.id, this.activeEnvelopeParentToolUseId);
                 }
-                this.rebuildSegments();
+                this.invalidateSegments();
             }
             return;
         }
@@ -264,10 +282,10 @@ export class QaapQaiqStreamAccumulator {
             }
             if (delta.type === 'text_delta' && delta.text) {
                 this.liveText = mergeIncrementalStreamText(this.liveText, delta.text);
-                this.rebuildSegments();
+                this.invalidateSegments();
             } else if (delta.type === 'thinking_delta' && delta.thinking) {
                 this.liveThinking = mergeIncrementalStreamText(this.liveThinking, delta.thinking);
-                this.rebuildSegments();
+                this.invalidateSegments();
             } else if (
                 delta.type === 'input_json_delta'
                 && delta.partial_json
@@ -279,13 +297,13 @@ export class QaapQaiqStreamAccumulator {
                         ...live,
                         args: live.args + delta.partial_json,
                     });
-                    this.rebuildSegments();
+                    this.invalidateSegments();
                 }
             }
             return;
         }
         if (event.type === 'content_block_stop' && event.index !== undefined) {
-            this.rebuildSegments();
+            this.invalidateSegments();
         }
     }
 
@@ -305,9 +323,10 @@ export class QaapQaiqStreamAccumulator {
                 return;
             }
             this.ingestAssistantSnapshot(blocks, this.resolveEnvelopeParentToolUseId(envelope));
+            this.forgetSupersededToolArgs();
             this.liveText = '';
             this.liveThinking = '';
-            this.rebuildSegments();
+            this.invalidateSegments();
             return;
         }
         const raw = envelope.message?.content;
@@ -329,7 +348,7 @@ export class QaapQaiqStreamAccumulator {
             }
         }
         if (changed) {
-            this.rebuildSegments();
+            this.invalidateSegments();
         }
     }
 
@@ -338,6 +357,21 @@ export class QaapQaiqStreamAccumulator {
             return envelope.parent_tool_use_id.trim();
         }
         return this.activeEnvelopeParentToolUseId;
+    }
+
+    /**
+     * Drop preserved args of tools whose block now carries its input. Done per snapshot, not at rebuild time:
+     * rebuilds are lazy, so a later empty-input snapshot must not find what an earlier one superseded.
+     */
+    protected forgetSupersededToolArgs(): void {
+        if (this.preservedToolArgsById.size === 0) {
+            return;
+        }
+        for (const block of this.transcriptBlocks) {
+            if (block.id && block.input && Object.keys(block.input).length > 0) {
+                this.preservedToolArgsById.delete(block.id);
+            }
+        }
     }
 
     /** Merge one assistant snapshot into the canonical block list (source of truth). */
@@ -581,6 +615,7 @@ export class QaapQaiqStreamAccumulator {
         }
 
         this.segments = dedupeAgentMessageTextSegments(segments);
+        this.segmentsStale = false;
         this.toolsById.clear();
         for (let index = 0; index < this.segments.length; index++) {
             const segment = this.segments[index];
@@ -592,7 +627,6 @@ export class QaapQaiqStreamAccumulator {
 
     protected resolveToolArgsJson(toolUseId: string, input: Record<string, unknown> | undefined): string {
         if (input && Object.keys(input).length > 0) {
-            this.preservedToolArgsById.delete(toolUseId);
             return JSON.stringify(input);
         }
         const preserved = this.preservedToolArgsById.get(toolUseId);
