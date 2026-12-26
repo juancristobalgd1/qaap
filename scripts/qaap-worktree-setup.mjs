@@ -103,7 +103,14 @@ export function listWorktreeRoots(repoRoot) {
     }
 }
 
-/** Find a donor checkout whose `node_modules` is a real directory and whose lockfile matches. */
+/** Hash of the patches that `postinstall` applies to `node_modules`. */
+function hashDependencyPatches(repoRoot) {
+    const dir = path.join(repoRoot, 'dev-packages', 'cli', 'patches');
+    const names = fs.existsSync(dir) ? fs.readdirSync(dir).filter(name => name.endsWith('.patch')).sort() : [];
+    return names.map(name => `${name}:${sha256File(path.join(dir, name))}`).join('\n');
+}
+
+/** Find a donor checkout whose `node_modules` is a real directory and whose lockfile and dependency patches match. */
 export function findMatchingDonor(targetRoot, explicitDonor) {
     const resolvedTarget = path.resolve(targetRoot);
     const targetLockHash = sha256File(path.join(resolvedTarget, 'package-lock.json'));
@@ -111,6 +118,7 @@ export function findMatchingDonor(targetRoot, explicitDonor) {
         return { donor: undefined, reason: 'missing-target-lockfile' };
     }
 
+    const targetPatches = hashDependencyPatches(resolvedTarget);
     const candidates = [];
     if (explicitDonor) {
         candidates.push(path.resolve(explicitDonor));
@@ -140,7 +148,7 @@ export function findMatchingDonor(targetRoot, explicitDonor) {
             continue;
         }
         const candidateHash = sha256File(path.join(candidate, 'package-lock.json'));
-        if (candidateHash && candidateHash === targetLockHash) {
+        if (candidateHash && candidateHash === targetLockHash && hashDependencyPatches(candidate) === targetPatches) {
             return { donor: candidate, reason: 'lockfile-match', lockHash: targetLockHash };
         }
     }

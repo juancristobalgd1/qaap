@@ -88,6 +88,13 @@ test('findMatchingDonor matches real node_modules with identical lockfile and sk
         assert.equal(fs.realpathSync(match.donor), fs.realpathSync(base));
         assert.equal(match.lockHash, sha256File(path.join(base, 'package-lock.json')));
 
+        // Different dependency patches reject the donor, although the lockfiles match.
+        const patches = path.join(wt, 'dev-packages', 'cli', 'patches');
+        fs.mkdirSync(patches, { recursive: true });
+        fs.writeFileSync(path.join(patches, 'dep+1.0.0.patch'), 'patch');
+        assert.equal(findMatchingDonor(wt, base).donor, undefined);
+        fs.rmSync(patches, { recursive: true });
+
         // Lockfile mismatch rejects donor.
         fs.writeFileSync(path.join(wt, 'package-lock.json'), '{"lockfileVersion":3,"name":"changed"}\n');
         const mismatch = findMatchingDonor(wt, base);
