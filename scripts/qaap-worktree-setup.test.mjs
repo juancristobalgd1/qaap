@@ -135,6 +135,16 @@ test('computeSeedableTsPackages seeds unchanged packages and propagates transiti
         assert.deepEqual(computeSeedableTsPackages(base, wt).seedable, ['packages/pkg-a']);
         fs.writeFileSync(donorInfo, buildInfoFor(base, 'packages/pkg-b'));
 
+        // Compiler options newer than the donor build invalidate it.
+        const baseConfig = path.join(base, 'configs', 'base.tsconfig.json');
+        const later = new Date(Date.now() + 60_000);
+        fs.utimesSync(baseConfig, later, later);
+        assert.deepEqual(computeSeedableTsPackages(base, wt).seedable, []);
+        fs.utimesSync(baseConfig, new Date(0), new Date(0));
+        fs.utimesSync(path.join(base, 'packages', 'pkg-b', 'tsconfig.json'), later, later);
+        assert.deepEqual(computeSeedableTsPackages(base, wt).seedable, ['packages/pkg-a']);
+        fs.utimesSync(path.join(base, 'packages', 'pkg-b', 'tsconfig.json'), new Date(0), new Date(0));
+
         // Changing pkg-a in wt invalidates both pkg-a and dependent pkg-b.
         fs.writeFileSync(path.join(wt, 'packages', 'pkg-a', 'src', 'index.ts'), 'export const a = 99;\n');
         git(wt, ['add', 'packages/pkg-a/src/index.ts']);

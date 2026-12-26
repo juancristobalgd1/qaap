@@ -20,7 +20,7 @@
  *      on Linux btrfs/xfs) — ~0 extra disk blocks, ~10-20s, full write isolation, and relative
  *      `node_modules/@theia/*` workspace symlinks automatically resolve to THIS worktree's
  *      `packages/*`.
- *   3. Seed precompiled `lib/`, `tsconfig.tsbuildinfo`, and `packages/core/lib/common/i18n/catalog.json`
+ *   3. Seed precompiled `lib/`, `tsconfig.tsbuildinfo`, and `packages/core/lib/browser/catalog.json`
  *      via CoW for every workspace package whose Git tree SHA and transitive `tsconfig.json`
  *      references match the donor, and bump clean `.tsbuildinfo` mtimes so the first `tsc -b`
  *      takes seconds instead of minutes.
@@ -159,11 +159,15 @@ function listDirtyPaths(repoRoot) {
 }
 
 /**
- * Whether the build info was produced from the sources now in `pkgDir`. A donor that switched
- * branches without recompiling has a clean tree but an old `lib/`.
+ * Whether the build info was produced from the sources and compiler options now in the donor. A
+ * donor that switched branches without recompiling has a clean tree but an old `lib/`.
  */
-export function isBuildInfoCurrent(buildInfoPath, pkgDir) {
+export function isBuildInfoCurrent(buildInfoPath, pkgDir, baseConfigPath) {
     try {
+        const builtAt = fs.statSync(buildInfoPath).mtimeMs;
+        if ([path.join(pkgDir, 'tsconfig.json'), baseConfigPath].some(config => fs.statSync(config).mtimeMs > builtAt)) {
+            return false;
+        }
         const { fileNames, fileInfos } = JSON.parse(fs.readFileSync(buildInfoPath, 'utf8'));
         const srcPrefix = path.join(pkgDir, 'src') + path.sep;
         return fileNames.every((name, index) => {
@@ -240,7 +244,7 @@ export function computeSeedableTsPackages(donorRoot, targetRoot) {
             && !dirtyPkgs.has(pkgRel)
             && fs.existsSync(donorLib)
             && fs.existsSync(donorBuildInfo)
-            && isBuildInfoCurrent(donorBuildInfo, path.join(donorRoot, pkgRel)),
+            && isBuildInfoCurrent(donorBuildInfo, path.join(donorRoot, pkgRel), path.join(donorRoot, 'configs', 'base.tsconfig.json')),
         );
         if (ok) {
             for (const dep of refsMap.get(pkgRel) ?? []) {
@@ -501,8 +505,8 @@ function main() {
             seedInstallOutputs(donor, targetRoot);
         }
 
-        // Ensure core's afterInstall i18n catalog.json exists so build:browser never fails.
-        const catalogRel = path.join('packages', 'core', 'lib', 'common', 'i18n', 'catalog.json');
+        // `npm ci` downloads the JSON schema catalog into core's lib/; json-schema-store.ts requires it.
+        const catalogRel = path.join('packages', 'core', 'lib', 'browser', 'catalog.json');
         const donorCatalog = path.join(donor, catalogRel);
         const targetCatalog = path.join(targetRoot, catalogRel);
         if (fs.existsSync(donorCatalog) && !fs.existsSync(targetCatalog) && !opts.dryRun) {
