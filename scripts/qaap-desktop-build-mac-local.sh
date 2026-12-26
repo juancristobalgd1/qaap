@@ -129,9 +129,7 @@ else
 fi
 
 step "Downloading plugins"
-if [[ -d "${REPO_ROOT}/plugins" && ! -L "${REPO_ROOT}/plugins" && ! -d "${WORKDIR}/plugins" ]]; then
-    cp -cR "${REPO_ROOT}/plugins" "${WORKDIR}/plugins" 2>/dev/null || true
-fi
+# Never copy them from the checkout: the downloader keeps any existing folder, whatever its version.
 npm run download:plugins -- --rate-limit 3
 
 package() {
