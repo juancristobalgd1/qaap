@@ -226,6 +226,8 @@ const ALLOWED = [
     // Qaap page-object adapters (e.g. menus via the "Open menu" button) that the loader swaps in
     // on the IDE surface, so the upstream specs and page objects stay byte-identical.
     /^examples\/playwright\/src\/qaap-menu-bar\.ts$/,
+    // Fork-only helper of the loader above and the @qaap-mobile specs: keeps the product's first-run mobile tutorial closed.
+    /^examples\/playwright\/src\/qaap-mobile-tutorial-support\.ts$/,
     // Qaap-only Playwright config for the upstream suite in playwright.yml (documented exclusions).
     /^examples\/playwright\/configs\/playwright\.qaap-upstream-ci\.config\.ts$/,
     // Required mobile Work Hub smoke (qaap-mobile-playwright.yml): fork-only E2E gate.
