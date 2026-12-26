@@ -155,6 +155,17 @@ test('computeSeedableTsPackages seeds unchanged packages and propagates transiti
         assert.deepEqual(computeSeedableTsPackages(base, wt).seedable, ['packages/pkg-a']);
         fs.writeFileSync(donorInfo, buildInfoFor(base, 'packages/pkg-b'));
 
+        // A source committed after the donor build was never compiled.
+        for (const root of [base, wt]) {
+            fs.writeFileSync(path.join(root, 'packages', 'pkg-b', 'src', 'late.ts'), 'export const late = 1;\n');
+            git(root, ['add', '.']);
+            git(root, ['commit', '-m', 'late source']);
+        }
+        assert.deepEqual(computeSeedableTsPackages(base, wt).seedable, ['packages/pkg-a']);
+        for (const root of [base, wt]) {
+            git(root, ['reset', '--hard', 'HEAD~1']);
+        }
+
         // Compiler options newer than the donor build invalidate it.
         const baseConfig = path.join(base, 'configs', 'base.tsconfig.json');
         const later = new Date(Date.now() + 60_000);

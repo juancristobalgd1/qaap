@@ -184,8 +184,14 @@ export function isBuildInfoCurrent(buildInfoPath, pkgDir, baseConfigPath, hashes
             return false;
         }
         const { fileNames, fileInfos } = JSON.parse(fs.readFileSync(buildInfoPath, 'utf8'));
-        return fileNames.every((name, index) => {
-            const file = path.resolve(path.dirname(buildInfoPath), name);
+        const inputs = fileNames.map(name => path.resolve(path.dirname(buildInfoPath), name));
+        // A source added since the build is not among its inputs. Declarations emit nothing, and tsc omits unused ones.
+        const known = new Set(inputs);
+        const sources = fs.readdirSync(path.join(pkgDir, 'src'), { recursive: true }).filter(name => /(?<!\.d)\.tsx?$/.test(name));
+        if (sources.some(name => !known.has(path.resolve(pkgDir, 'src', name)))) {
+            return false;
+        }
+        return inputs.every((file, index) => {
             if (!hashes.has(file)) {
                 hashes.set(file, hashLikeTypeScript(fs.readFileSync(file, 'utf8')));
             }
