@@ -143,8 +143,6 @@
     "clean": "npm run -s rebuild:clean && npm run -s lint:clean && lerna run clean",
     "compile": "node scripts/qaap-compile.mjs",
     "compute-references": "node scripts/compile-references.js",
-    "compile": "node scripts/qaap-compile.mjs",
-    "compute-references": "node scripts/compile-references.js",
     "qaap:compile": "node scripts/qaap-compile.mjs --qaap",
     "qaap:compile:changed": "node scripts/qaap-compile.mjs --changed",
     "qaap:worktree:setup": "node scripts/qaap-worktree-setup.mjs",
