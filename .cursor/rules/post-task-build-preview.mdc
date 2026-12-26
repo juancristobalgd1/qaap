@@ -1,37 +1,44 @@
 ---
-description: Tras cualquier tarea de código, compilar, empaquetar y arrancar preview del browser (CRITICO)
+description: Tras cambios de UI/frontend, compilar incrementalmente, empaquetar y validar preview del browser (evitando builds innecesarios en tareas sin cambios de UI)
 alwaysApply: true
 ---
 
-# Flujo obligatorio al terminar una tarea de código
+# Flujo al terminar una tarea de código
 
-Cuando completes **cualquier** cambio de código en este repo, ejecuta **siempre** estos tres pasos **en orden** para que la vista previa refleje el trabajo:
+Para maximizar el paralelismo entre agentes y ahorrar CPU/RAM/disco (ver `doc/qaap-compute-audit.md`), aplica el nivel mínimo necesario según los archivos tocados:
 
-1. **Compilar** (mínimo work-hub + cloud-workspace; `tsc -b` de work-hub compila también los paquetes qaap que referencia; añade `--scope` si tocaste otros `@theia/qaap-*`):
-   ```sh
-   npx lerna run compile --scope @theia/qaap-work-hub --scope @theia/qaap-cloud-workspace
-   ```
+## 1. Compilación incremental (siempre que cambies `.ts`/`.tsx`)
 
-2. **Bundle frontend** (webpack; sin esto el browser no carga JS/CSS nuevo):
+- **Nunca** lances `lerna run compile` completo desde varios agentes en paralelo ni en `.claude/worktrees/*` sin `NX_WORKSPACE_ROOT_PATH="$PWD" NX_DAEMON=false`.
+- Compila solo lo cambiado en un único proceso `tsc -b`:
+  ```sh
+  npx tsc -b packages/<paquete-tocado>
+  # o: npm run qaap:compile:changed
+  ```
+
+## 2. Bundle frontend y preview (`build:browser` + `:3000`) — **solo si tocaste UI/frontend o el bundle**
+
+Ejecuta estos pasos **únicamente** cuando la tarea modifica archivos que afectan al bundle del navegador (`src/browser/`, `src/common/` consumido por browser, CSS, `examples/browser/`, `packages/qaap-product/resources/`):
+
+1. **Bundle frontend** (en modo dev omite `.gz`/`.br` para ahorrar CPU y disco):
    ```sh
    npm run build:browser
    ```
+2. **Servidor de desarrollo** — **no mates el servidor `:3000` de otro agente o del usuario** salvo que el usuario pida explícitamente reiniciar el preview o estés verificando tu cambio en el checkout principal:
+   - Si verificas un cambio de UI en un worktree paralelo, arranca en un puerto dedicado o verifica el bundle generado sin derribar `:3000`.
+   - En el checkout principal cuando el usuario espera ver el preview actualizado en `:3000`:
+     ```sh
+     npm run qaap:local:browser:restart
+     ```
+   - Incluye la URL verificada en la respuesta final cuando se haya arrancado/comprobado el preview.
 
-3. **Servidor de desarrollo** — reiniciar si ya estaba corriendo:
-   - Si `npm run start:browser` ya está activo (terminal del agente, o proceso escuchando en el puerto de preview), **mata el proceso anterior** antes de arrancar de nuevo (`lsof -i :3000 -sTCP:LISTEN` o el PID del terminal).
-   - Luego ejecuta en **segundo plano**:
-   ```sh
-   npm run start:browser
-   ```
-   Puerto por defecto: **3000** → URL **http://localhost:3000** (indica otro host/puerto si el log muestra distinto).
+## Cuándo omitir `build:browser` y reinicio de `:3000`
 
-4. **Respuesta final al usuario:** incluye siempre la **URL de preview** y confirma que el servidor escucha (p. ej. curl al puerto o mensaje de arranque en log).
-
-## Cuándo omitir
-
-- Solo preguntas, revisión sin edits, o el usuario pide explícitamente no compilar/arrancar.
+- Tareas de solo lectura, análisis o documentación (`*.md`, `doc/`, `docs/`).
+- Cambios únicamente en scripts (`scripts/`), workflows (`.github/`), tests (`*.spec.ts`, `*.test.*`) o código exclusivo de backend (`src/node/`) cuando no se solicita prueba manual en navegador (para cambios de backend en local basta compilar + specs + reiniciar el servidor solo si se prueba en vivo).
 
 ## Notas
 
 - No ejecutar `.ts` con `tsx`/`node` directamente: el monorepo consume salida compilada en `lib/`.
-- `npm run compile` solo es TypeScript; la UI en browser **requiere** `build:browser` antes de probar.
+- `npm run compile` / `tsc -b` solo compila TypeScript; la UI en browser **requiere** `build:browser` antes de probar visualmente.
+
