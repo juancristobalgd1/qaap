@@ -14,7 +14,7 @@ import { buildWorkHubSessionsSidebarRowFingerprint, buildWorkHubSessionsSidebarV
 import { buildSessionsSidebarControlTowerFingerprint } from './mobile-work-hub-control-tower-ui';
 import { isQaapAgentTaskUnreadReply, resolveQaapAgentTaskVisualStatus } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-visual-status';
 import { SESSIONS_SIDEBAR_INTERACTION_GUARD_MS, SESSIONS_SIDEBAR_STREAM_REFRESH_MS } from './mobile-projects-sessions-sidebar-ui';
-import { collapseSessionsSidebarFailedDuplicates, collectFocusedProjectSettledConversations } from './mobile-projects-sessions-sidebar-ui-streaming';
+import { collapseSessionsSidebarFailedDuplicates, collectFocusedProjectSettledConversations, sortSessionsSidebarProjectsExtracted } from './mobile-projects-sessions-sidebar-ui-streaming';
 import { sidebarRowFailureKey } from './mobile-projects-project-rows-ui-timeline';
 import { readLocalRemovedProjects } from '@theia/qaap-shared-core/lib/browser/mobile-projects-session-cache';
 import { withoutRemovedMobileProjects } from '@theia/qaap-shared-core/lib/browser/mobile-projects-dedup';
@@ -253,7 +253,7 @@ export function bindSessionsSidebarInteractionGuardExtracted(ctx: MobileProjects
 }
 
 export function buildSessionsSidebarStructureFingerprintExtracted(ctx: MobileProjectsSessionsSidebarUiContext): string {
-    const projects = [...ctx.host.projects].sort((a, b) => ctx.compareSessionsSidebarProjectOrder(a, b));
+    const projects = sortSessionsSidebarProjectsExtracted(ctx, ctx.host.projects);
     const query = ctx.host.query.trim().toLowerCase();
     const focusedProject = typeof ctx.resolveFocusedSessionsSidebarProject === 'function'
         ? ctx.resolveFocusedSessionsSidebarProject(projects)
@@ -429,7 +429,7 @@ export function buildSidebarRowFingerprintExtracted(
 }
 
 export function collectSessionsSidebarConversationEntriesExtracted(ctx: MobileProjectsSessionsSidebarUiContext): SessionsSidebarConversationEntry[] {
-    const projects = [...ctx.host.projects].sort((a, b) => ctx.compareSessionsSidebarProjectOrder(a, b));
+    const projects = sortSessionsSidebarProjectsExtracted(ctx, ctx.host.projects);
     const query = ctx.host.query.trim().toLowerCase();
     const focusedProject = typeof ctx.resolveFocusedSessionsSidebarProject === 'function'
         ? ctx.resolveFocusedSessionsSidebarProject(projects)
