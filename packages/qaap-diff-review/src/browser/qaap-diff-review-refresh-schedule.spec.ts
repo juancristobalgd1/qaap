@@ -22,6 +22,8 @@ interface ScheduleProbe {
     scheduleRefresh(): void;
     runDeferredRefresh(): void;
     releaseChangesRead(read: AbortController): void;
+    changesRequestTimeoutMs: number;
+    readUncommittedTaskFileCount(root: string, files: readonly { path: string }[], signal: AbortSignal): Promise<number | undefined>;
 }
 
 describe('QaapDiffReviewWidget refresh scheduling', () => {
@@ -86,5 +88,20 @@ describe('QaapDiffReviewWidget refresh scheduling', () => {
         elapse();
         expect(widget.reads).to.equal(1);
         expect(running.signal.aborted).to.equal(false);
+    });
+
+    it('gives up on a hung task file count, so it cannot hold back every later refresh', async () => {
+        const previousFetch = globalThis.fetch;
+        (globalThis as { window?: unknown }).window = previousWindow;
+        globalThis.fetch = (() => new Promise(() => { /* the backend never answers */ })) as typeof fetch;
+        try {
+            const widget = probe();
+            widget.changesRequestTimeoutMs = 20;
+            const count = widget.readUncommittedTaskFileCount('/repo', [{ path: 'a.ts' }], new AbortController().signal);
+            const outcome = await Promise.race([count, new Promise(resolve => setTimeout(() => resolve('still waiting'), 1000))]);
+            expect(outcome).to.equal(undefined);
+        } finally {
+            globalThis.fetch = previousFetch;
+        }
     });
 });

@@ -521,11 +521,14 @@ export class QaapDiffReviewWidget extends ReactWidget {
             return 0;
         }
         try {
-            const response = await fetch(QaapDiffReviewScope.changesUrl(root, undefined), { credentials: 'include', signal });
-            if (!response.ok) {
+            // Bounded like the list itself: later changes wait for this read, so a hung one would stop every refresh.
+            const body = await runQaapDiffReviewChangesRequest(async bounded => {
+                const response = await fetch(QaapDiffReviewScope.changesUrl(root, undefined), { credentials: 'include', signal: bounded });
+                return response.ok ? await response.json() as { files?: QaapGitChangedFile[] } : undefined;
+            }, this.changesRequestTimeoutMs, signal);
+            if (!body) {
                 return undefined;
             }
-            const body = await response.json() as { files?: QaapGitChangedFile[] };
             const uncommitted = new Set((body.files ?? []).flatMap(file => file.oldPath ? [file.path, file.oldPath] : [file.path]));
             return taskFiles.filter(file => uncommitted.has(file.path) || (!!file.oldPath && uncommitted.has(file.oldPath))).length;
         } catch {
