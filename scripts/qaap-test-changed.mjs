@@ -121,6 +121,8 @@ function main() {
             path.join(ROOT, 'scripts', 'qaap-parallel-mocha.mjs'),
             ...packages.flatMap(pkgRel => ['--pkg', pkgRel]),
             '--workers', String(workers),
+            // Tests went over Mocha's 2 s limit with 3 on Windows runners.
+            '--shards-per-worker', process.platform === 'win32' ? '1' : '3',
         ], { cwd: ROOT, stdio: 'inherit' });
     } catch (error) {
         // The runner already printed which shards failed.

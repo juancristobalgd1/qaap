@@ -6,8 +6,9 @@
 
 /**
  * Runs the compiled Mocha suites of one or more workspace packages through a pool of N isolated worker
- * processes. The longest suite (`qaap-cloud-workspace`) is cut into several size-balanced shards per worker, and a
- * worker that finishes takes the next job, so a shard that turns out slow does not leave the others idle.
+ * processes. The longest suite (`qaap-cloud-workspace`) is cut into size-balanced shards, one per worker unless
+ * `--shards-per-worker` asks for more: file size predicts duration poorly, and a worker that finishes takes the
+ * next job, so finer shards leave less idle time. CI keeps one: every extra process loads its modules cold.
  *
  * Why: `@theia/qaap-cloud-workspace` has 550+ spec files (~7,350 tests) that otherwise execute in
  * a single serial Mocha process (~5 min on Linux, ~12–15 min on Windows). Bin-packing specs into
@@ -17,7 +18,7 @@
  *
  * Usage:
  *   node scripts/qaap-parallel-mocha.mjs --pkg packages/qaap-cloud-workspace --workers 3
- *   node scripts/qaap-parallel-mocha.mjs --pkg packages/qaap-shared-core --pkg packages/qaap-composer --workers 4
+ *   node scripts/qaap-parallel-mocha.mjs --pkg packages/qaap-shared-core --pkg packages/qaap-composer --workers 4 --shards-per-worker 3
  */
 'use strict';
 
@@ -32,11 +33,6 @@ import { fileURLToPath } from 'node:url';
  * that only resolves in the load order of the full suite.
  */
 const SHARDABLE_PACKAGES = new Set(['qaap-cloud-workspace']);
-/** File size predicts duration poorly (2x spread between equal shards), so cut finer than one shard per worker. */
-const SHARDS_PER_WORKER = 3;
-/** With 3 on the Windows runners, tests went over Mocha's 2 s limit; every extra process loads its modules cold. */
-const SHARDS_PER_WORKER_WIN32 = 1;
-
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 /** Recursively collect compiled `*.*spec.js` files under `dir` with their byte sizes. */
@@ -105,9 +101,8 @@ export function readPackageMochaRequires(pkgDir) {
 }
 
 /** The spec files of a package as one or more pool jobs. */
-export function planShards(pkg, entries, workers, platform = process.platform) {
-    const perWorker = platform === 'win32' ? SHARDS_PER_WORKER_WIN32 : SHARDS_PER_WORKER;
-    return buildShards(entries, workers > 1 && SHARDABLE_PACKAGES.has(path.basename(pkg)) ? workers * perWorker : 1);
+export function planShards(pkg, entries, workers, shardsPerWorker = 1) {
+    return buildShards(entries, workers > 1 && SHARDABLE_PACKAGES.has(path.basename(pkg)) ? workers * shardsPerWorker : 1);
 }
 
 /** Runs `run(job)` for every job, at most `workers` at a time, and returns the results in job order. */
@@ -124,13 +119,15 @@ export async function runPool(jobs, workers, run) {
 }
 
 export function parseArgs(argv) {
-    const parsed = { pkgs: [], workers: 2, reporter: 'dot' };
+    const parsed = { pkgs: [], workers: 2, shardsPerWorker: 1, reporter: 'dot' };
     for (let i = 0; i < argv.length; i++) {
         const arg = argv[i];
         if (arg === '--pkg' && argv[i + 1]) {
             parsed.pkgs.push(argv[++i]);
         } else if (arg === '--workers' && argv[i + 1]) {
             parsed.workers = Number.parseInt(argv[++i], 10);
+        } else if (arg === '--shards-per-worker' && argv[i + 1]) {
+            parsed.shardsPerWorker = Number.parseInt(argv[++i], 10);
         } else if (arg === '--reporter' && argv[i + 1]) {
             parsed.reporter = argv[++i];
         }
@@ -140,6 +137,9 @@ export function parseArgs(argv) {
     }
     if (!Number.isInteger(parsed.workers) || parsed.workers < 1) {
         throw new Error(`Invalid --workers value: ${parsed.workers}`);
+    }
+    if (!Number.isInteger(parsed.shardsPerWorker) || parsed.shardsPerWorker < 1) {
+        throw new Error(`Invalid --shards-per-worker value: ${parsed.shardsPerWorker}`);
     }
     return parsed;
 }
@@ -229,7 +229,7 @@ async function main() {
             console.log(`[qaap-parallel-mocha] No compiled spec files found in ${path.join(pkgDir, 'lib')}`);
             continue;
         }
-        const shards = planShards(pkg, entries, opts.workers);
+        const shards = planShards(pkg, entries, opts.workers, opts.shardsPerWorker);
         const requires = readPackageMochaRequires(pkgDir);
         const size = entries.reduce((sum, entry) => sum + entry.size, 0) / shards.length;
         console.log(`[qaap-parallel-mocha] ${pkg}: ${entries.length} spec files in ${shards.length} shard(s)`);
