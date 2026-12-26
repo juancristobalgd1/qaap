@@ -35,7 +35,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-export function resolveNvmNodeBinary(major, nvmVersionsDir = path.join(os.homedir(), '.nvm', 'versions', 'node')) {
+export function resolveNvmNodeBinary(major, nvmVersionsDir = path.join(process.env.NVM_DIR || path.join(os.homedir(), '.nvm'), 'versions', 'node')) {
     const currentMajor = Number.parseInt(process.versions.node.split('.')[0], 10);
     if (fs.existsSync(nvmVersionsDir)) {
         const matches = fs.readdirSync(nvmVersionsDir)
@@ -175,14 +175,14 @@ function main() {
     console.log(`[qaap-macos-ci-local] Packages (${pkgDirs.length}): ${pkgDirs.join(', ') || '(none)'}`);
     console.log(`[qaap-macos-ci-local] Node runtimes: ${available.map(n => `${n.resolved.version} (${n.resolved.bin})`).join(', ') || '(none)'}`);
     if (missing.length > 0) {
-        console.warn(`[qaap-macos-ci-local] WARNING: Node major(s) not installed in ~/.nvm: ${missing.join(', ')}`);
+        console.warn(`[qaap-macos-ci-local] WARNING: Node major(s) not installed in nvm: ${missing.join(', ')}`);
     }
 
     if (pkgDirs.length === 0 || opts.dryRun) {
         return;
     }
-    if (available.length === 0) {
-        console.error('[qaap-macos-ci-local] No requested Node runtimes found.');
+    if (missing.length > 0) {
+        console.error('[qaap-macos-ci-local] Install the missing Node version(s) or pass --nodes with the ones to test.');
         process.exit(2);
     }
 

@@ -28,6 +28,25 @@ test('resolveNvmNodeBinary picks highest installed patch version for a Node majo
     }
 });
 
+test('resolveNvmNodeBinary looks in NVM_DIR', () => {
+    const nvmDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-nvm-dir-'));
+    const previous = process.env.NVM_DIR;
+    try {
+        const binDir = path.join(nvmDir, 'versions', 'node', 'v99.1.0', 'bin');
+        fs.mkdirSync(binDir, { recursive: true });
+        fs.writeFileSync(path.join(binDir, 'node'), '');
+        process.env.NVM_DIR = nvmDir;
+        assert.equal(resolveNvmNodeBinary(99).bin, path.join(binDir, 'node'));
+    } finally {
+        if (previous === undefined) {
+            delete process.env.NVM_DIR;
+        } else {
+            process.env.NVM_DIR = previous;
+        }
+        fs.rmSync(nvmDir, { recursive: true, force: true });
+    }
+});
+
 test('scopeNameToPackageDir maps --scope=@theia/pkg and short names to packages/<pkg>', () => {
     const fakeRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-macos-repo-'));
     try {
