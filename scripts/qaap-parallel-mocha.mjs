@@ -34,6 +34,8 @@ import { fileURLToPath } from 'node:url';
 const SHARDABLE_PACKAGES = new Set(['qaap-cloud-workspace']);
 /** File size predicts duration poorly (2x spread between equal shards), so cut finer than one shard per worker. */
 const SHARDS_PER_WORKER = 3;
+/** With 3 on the Windows runners, tests went over Mocha's 2 s limit; every extra process loads its modules cold. */
+const SHARDS_PER_WORKER_WIN32 = 1;
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -103,8 +105,9 @@ export function readPackageMochaRequires(pkgDir) {
 }
 
 /** The spec files of a package as one or more pool jobs. */
-export function planShards(pkg, entries, workers) {
-    return buildShards(entries, workers > 1 && SHARDABLE_PACKAGES.has(path.basename(pkg)) ? workers * SHARDS_PER_WORKER : 1);
+export function planShards(pkg, entries, workers, platform = process.platform) {
+    const perWorker = platform === 'win32' ? SHARDS_PER_WORKER_WIN32 : SHARDS_PER_WORKER;
+    return buildShards(entries, workers > 1 && SHARDABLE_PACKAGES.has(path.basename(pkg)) ? workers * perWorker : 1);
 }
 
 /** Runs `run(job)` for every job, at most `workers` at a time, and returns the results in job order. */

@@ -57,8 +57,9 @@ test('planShards cuts only the packages that allow it, finer than one shard per 
     const entries = count => Array.from({ length: count }, (_, i) => ({ file: `f${i}.spec.js`, size: i + 1 }));
     assert.equal(planShards('packages/qaap-shared-core', entries(500), 4).length, 1);
     assert.equal(planShards('packages/qaap-cloud-workspace', entries(500), 1).length, 1);
-    const shards = planShards('packages/qaap-cloud-workspace', entries(500), 4);
+    const shards = planShards('packages/qaap-cloud-workspace', entries(500), 4, 'linux');
     assert.equal(shards.length, 12);
+    assert.equal(planShards('packages/qaap-cloud-workspace', entries(500), 2, 'win32').length, 2);
     assert.equal(new Set(shards.flat()).size, 500);
 });
 
