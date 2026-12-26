@@ -66,20 +66,25 @@ For packages that declare `"mocha": { "require": [...] }` in their own `package.
 
 ## Verification expectations
 
-For most code changes:
+For most code changes (prefer low-compute incremental commands when running parallel agents; see `doc/qaap-compute-audit.md`):
 
-1. `npm run compile`
-2. `node scripts/qaap-drift-check.js`
-3. Run targeted package tests when practical.
+1. `npx tsc -b packages/<pkg>` (or `npm run qaap:compile:changed`; reserve full `npm run compile` for cross-cutting changes)
+2. `npm run qaap:lint:changed`
+3. `node scripts/qaap-drift-check.js`
+4. Run targeted package tests (`(cd packages/<pkg> && npm test)` or `npm run qaap:test:changed`).
 
-For browser/UI changes:
+For browser/UI changes only:
 
-1. `npm run compile`
-2. `npm run build:browser`
-3. `npm run start:browser`
+1. Compile affected packages (`npx tsc -b ...` or `npm run qaap:compile:changed`)
+2. `npm run build:browser` (skip on backend-only, script-only, test-only, or docs-only tasks)
+3. `npm run start:browser` (avoid killing `:3000` when another parallel session owns it)
 4. Exercise the affected flow manually or with Playwright.
 
-`npm run compile` does not bundle frontend changes into the browser example. Use `npm run build:browser` before browser UI testing.
+## Parallel-agent compute discipline
+
+- **Worktree setup:** use `npm run qaap:worktree:setup` (Copy-on-Write `node_modules` + precompiled TS seeding, ~0 extra disk blocks) instead of running `npm ci` in every worktree. Reclaim stale worktree disk with `npm run qaap:worktree:prune -- --clean-deps`.
+- **Nested worktrees:** always export `NX_WORKSPACE_ROOT_PATH="$PWD" NX_DAEMON=false` before running `lerna`, or invoke `tsc -b` / `mocha` directly.
+- **Memory & concurrency caps:** keep `NODE_OPTIONS=--max-old-space-size=4096` (or `2048` for lint), prefer `qaap:lint:changed` over full-package ESLint, and run `npm run qaap:ci:macos-local -- --workers 2` when verifying cancelled GitHub `macos-15` legs locally.
 
 ## Qaap product constraints
 

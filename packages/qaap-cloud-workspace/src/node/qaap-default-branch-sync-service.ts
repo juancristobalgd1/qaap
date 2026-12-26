@@ -75,6 +75,8 @@ export class QaapDefaultBranchSyncService extends QaapConversationWorktreeServic
 
     /** A fetch younger than this is reused instead of hitting the remote again. */
     protected fetchTtlMs = QAAP_DEFAULT_BRANCH_SYNC_FETCH_TTL_MS;
+    /** Shared budget for the reads and remote queries of {@link prepareChatBranch}. */
+    protected chatReadDeadlineMs = 8000;
 
     protected readonly lastFetches = new Map<string, FetchRecord>();
     protected readonly pendingFetches = new Map<string, Promise<boolean>>();
@@ -88,7 +90,7 @@ export class QaapDefaultBranchSyncService extends QaapConversationWorktreeServic
      * a late switch must not run after the agent has started writing. */
     async prepareChatBranch(cwd: string, login: string | undefined, token: string | undefined, isolated: boolean,
         busy: () => boolean, options: { editing?: boolean; newProject?: () => Promise<boolean> } = {}): Promise<ChatBranch | undefined> {
-        const deadline = Date.now() + 8000;
+        const deadline = Date.now() + this.chatReadDeadlineMs;
         const expired = new Error('Chat branch preparation timed out');
         const remaining = (): number => {
             const ms = deadline - Date.now();

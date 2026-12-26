@@ -7,7 +7,7 @@
 #
 # It builds in a throwaway git worktree at the tag (your checkout and node_modules are not touched) and removes it
 # afterwards. Needs: macOS on arm64 (with Rosetta for x64), Node 24 (npm 11), gh logged in with write access and ~10 GB of
-# free disk; it stops by itself when less than 1 GB is left. Nothing is signed (same as CI). It never opens a window: the
+# free disk (~5 GB when your checkout has the lockfile and dependency patches of the tag); it stops by itself when less than 1 GB is left. Nothing is signed (same as CI). It never opens a window: the
 # checks run the app as plain Node.
 set -euo pipefail
 
@@ -51,10 +51,14 @@ fail() { echo "$*" >&2; exit 1; }
 free_mb() { df -m "${TEMP}" | awk 'END {print $4}'; }
 step() { echo "==> $* ($(date +%T), $(free_mb) MB free)"; }
 
-if (( $(free_mb) < 10000 )); then
-    echo "Only $(free_mb) MB free under ${TEMP}; need ~10 GB. Free some space first (a restart also empties the swap files)." >&2
-    exit 1
-fi
+need_free_mb() {
+    local needed="${QAAP_DESKTOP_MIN_FREE_MB:-$1}"
+    if (( $(free_mb) < needed )); then
+        fail "Only $(free_mb) MB free under ${TEMP}; need ~${needed} MB. Free some space first (a restart also empties the swap files)."
+    fi
+}
+
+need_free_mb 5000
 if ! git ls-remote --exit-code --tags origin "${TAG}" >/dev/null; then
     echo "Tag ${TAG} is not on GitHub: push it first, so the workflow creates the draft release." >&2
     exit 1
@@ -79,12 +83,54 @@ git -C "${REPO_ROOT}" fetch --quiet origin "refs/tags/${TAG}:refs/tags/${TAG}"
 git -C "${REPO_ROOT}" worktree add --quiet --detach "${WORKDIR}" "${TAG}"
 cd "${WORKDIR}"
 
+export NX_WORKSPACE_ROOT_PATH="${WORKDIR}" NX_DAEMON=false
+
 step "Installing dependencies"
-bash scripts/qaap-npm-ci-retry.sh
+COW_CLONED=0
+if [[ -d "${REPO_ROOT}/node_modules" && ! -L "${REPO_ROOT}/node_modules" ]] && cmp -s "${REPO_ROOT}/package-lock.json" "${WORKDIR}/package-lock.json" \
+    && diff -rq "${REPO_ROOT}/dev-packages/cli/patches" "${WORKDIR}/dev-packages/cli/patches" >/dev/null; then # postinstall patches node_modules
+    step "Cloning node_modules via APFS CoW from ${REPO_ROOT} (zero extra disk blocks)"
+    if cp -cR "${REPO_ROOT}/node_modules" "${WORKDIR}/node_modules"; then
+        COW_CLONED=1
+        # Also CoW-clone nested non-hoisted workspace node_modules directories.
+        for ws_root in dev-packages packages examples; do
+            for nested in "${REPO_ROOT}/${ws_root}"/*/node_modules; do
+                [[ -d "${nested}" && ! -L "${nested}" ]] || continue
+                rel="${nested#"${REPO_ROOT}/"}"
+                dst_dir="${WORKDIR}/${rel}"
+                [[ -d "$(dirname "${dst_dir}")" && ! -e "${dst_dir}" ]] || continue
+                cp -cR "${nested}" "${dst_dir}" || { COW_CLONED=0; break 2; }
+            done
+        done
+        # npm ci also builds the ffmpeg addon inside its workspace.
+        addon=dev-packages/ffmpeg/build
+        [[ -f "${REPO_ROOT}/${addon}/Release/ffmpeg.node" ]] && cp -cR "${REPO_ROOT}/${addon}" "${WORKDIR}/${addon}" || COW_CLONED=0
+    fi
+    if [[ "${COW_CLONED}" == 1 ]]; then
+        # Ensure afterInstall artifacts (e.g. core catalog.json) exist in the fresh worktree.
+        npm run -s compute-references
+        npx lerna run afterInstall
+    else
+        # An incomplete clone would package missing or wrong versions: start again from the lockfile.
+        rm -rf "${WORKDIR}/node_modules" "${WORKDIR}"/{dev-packages,packages,examples}/*/node_modules
+    fi
+fi
+if [[ "${COW_CLONED}" == 0 ]]; then
+    need_free_mb 10000
+    bash scripts/qaap-npm-ci-retry.sh
+fi
 node node_modules/electron/install.js
+
 step "Compiling"
-npx lerna run compile --concurrency 3
+if [[ -f scripts/qaap-ts-cache-sync.mjs ]]; then
+    # Single-process incremental `tsc -b` avoids spawning 113 separate TS heaps into macOS swap.
+    node scripts/qaap-ts-cache-sync.mjs compile
+else
+    npx lerna run compile --concurrency 2
+fi
+
 step "Downloading plugins"
+# Never copy them from the checkout: the downloader keeps any existing folder, whatever its version.
 npm run download:plugins -- --rate-limit 3
 
 package() {

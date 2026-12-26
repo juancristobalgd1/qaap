@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { buildShards, discoverSpecEntries, readPackageMochaRequires } from './qaap-parallel-mocha.mjs';
+import { buildShards, discoverSpecEntries, parseArgs, planShards, readPackageMochaRequires, runPool } from './qaap-parallel-mocha.mjs';
 
 test('discoverSpecEntries finds compiled spec files and ignores non-spec files', t => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-pm-test-'));
@@ -51,4 +51,35 @@ test('readPackageMochaRequires reads array and string forms from package.json', 
         mocha: { require: ['a', './b'] },
     }));
     assert.deepEqual(readPackageMochaRequires(tmp), ['a', './b']);
+});
+
+test('planShards cuts only the packages that allow it, one shard per worker by default, and keeps every file', () => {
+    const entries = count => Array.from({ length: count }, (_, i) => ({ file: `f${i}.spec.js`, size: i + 1 }));
+    assert.equal(planShards('packages/qaap-shared-core', entries(500), 4, 3).length, 1);
+    assert.equal(planShards('packages/qaap-cloud-workspace', entries(500), 1, 3).length, 1);
+    const shards = planShards('packages/qaap-cloud-workspace', entries(500), 4, 3);
+    assert.equal(shards.length, 12);
+    assert.equal(planShards('packages/qaap-cloud-workspace', entries(500), 2).length, 2);
+    assert.equal(new Set(shards.flat()).size, 500);
+});
+
+test('runPool bounds concurrency, runs every job once and keeps job order', async () => {
+    let running = 0;
+    let peak = 0;
+    const results = await runPool([30, 5, 5, 20, 1], 2, async ms => {
+        peak = Math.max(peak, ++running);
+        await new Promise(resolve => setTimeout(resolve, ms));
+        running--;
+        return ms * 2;
+    });
+    assert.deepEqual(results, [60, 10, 10, 40, 2]);
+    assert.equal(peak, 2);
+    assert.deepEqual(await runPool([], 2, async () => 1), []);
+});
+
+test('parseArgs accepts several packages and requires at least one', () => {
+    assert.deepEqual(parseArgs(['--pkg', 'a', '--pkg', 'b', '--workers', '4']), { pkgs: ['a', 'b'], workers: 4, shardsPerWorker: 1, reporter: 'dot' });
+    assert.throws(() => parseArgs(['--workers', '2']), /Usage/);
+    assert.throws(() => parseArgs(['--pkg', 'a', '--workers', '0']), /Invalid --workers/);
+    assert.throws(() => parseArgs(['--pkg', 'a', '--shards-per-worker', 'x']), /Invalid --shards-per-worker/);
 });

@@ -13,6 +13,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | Start app | `npm run start:browser` |
 | Run all tests | `npm run test` |
 | Test one package | `npx lerna run test --scope @theia/package-name` |
+| Wait for a background command, server or process | `node scripts/qaap-wait.mjs --file <log> --match <regex> --fail <regex>` (or `--url`, `--exit <pid>`), never a fixed `sleep` |
 | Run only the specs an edit affects, no compile (edit loop, not the gate) | `npm run qaap:test:fast [-- <file.ts>] [--grep x]` |
 | Compile one package | `npx lerna run compile --scope @theia/package-name` |
 | Run a single compiled test file | `npx mocha ./packages/core/lib/browser/some-file.spec.js` |
@@ -24,7 +25,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 3. `npm run build:browser` — only if UI changes need testing in browser
 4. Tras cambios de UI/producto: reiniciar preview y devolver URL al usuario — ver `.cursor/rules/post-task-build-preview.mdc`.
 
-**Scope:** compile and test only the packages you changed (`npx tsc -b packages/<name>`, then `npm test` inside the package). Leave `npm run compile`, full suites and bundles to CI: the cloud workspace has 4 GB and no Playwright installed.
+**Scope & parallel-agent compute discipline (see `doc/qaap-compute-audit.md`):**
+- Compile only changed packages via single-process `npx tsc -b packages/<name>` (or `npm run qaap:compile:changed`), lint touched files via `npm run qaap:lint:changed`, and test affected packages via `(cd packages/<name> && npm test)` or `npm run qaap:test:changed`.
+- In fresh worktrees, bootstrap dependencies with `npm run qaap:worktree:setup` (Copy-on-Write, ~0 extra disk blocks) instead of `npm ci`, and always export `NX_WORKSPACE_ROOT_PATH="$PWD" NX_DAEMON=false` before invoking `lerna`. Check `df -h` before any full install; prune stale worktree artifacts with `npm run qaap:worktree:prune -- --clean-deps`.
+- Run `npm run build:browser` only when frontend/UI/browser-bundle files actually changed. Leave full monorepo builds and Playwright suites to CI (or `npm run qaap:ci:macos-local` when GitHub cancels `macos-15` legs).
 
 **Branches:** start each task on a new branch from `origin/master`, never on `master`, and never commit `.qaap/`.
 
