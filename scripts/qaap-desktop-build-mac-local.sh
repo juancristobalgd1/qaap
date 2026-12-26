@@ -96,6 +96,16 @@ if [[ "${CAN_COW_DEPS}" == 1 ]] && cmp -s "${REPO_ROOT}/package-lock.json" "${WO
     step "Cloning node_modules via APFS CoW from ${REPO_ROOT} (zero extra disk blocks)"
     if cp -cR "${REPO_ROOT}/node_modules" "${WORKDIR}/node_modules"; then
         COW_CLONED=1
+        # Also CoW-clone nested non-hoisted workspace node_modules directories.
+        for ws_root in dev-packages packages examples; do
+            for nested in "${REPO_ROOT}/${ws_root}"/*/node_modules; do
+                [[ -d "${nested}" && ! -L "${nested}" ]] || continue
+                rel="${nested#"${REPO_ROOT}/"}"
+                dst_dir="${WORKDIR}/${rel}"
+                [[ -d "$(dirname "${dst_dir}")" && ! -e "${dst_dir}" ]] || continue
+                cp -cR "${nested}" "${dst_dir}" 2>/dev/null || true
+            done
+        done
         # Ensure afterInstall artifacts (e.g. core catalog.json) exist in the fresh worktree.
         npm run -s compute-references
         npx lerna run afterInstall
