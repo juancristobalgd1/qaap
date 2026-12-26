@@ -57,6 +57,10 @@ import {
     QAAP_TERMINAL_URL_ENV,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-terminal-protocol';
 import { QAAP_AGENT_VISUAL_TOOL_NAME } from '@theia/qaap-shared-core/lib/common/qaap-agent-visual-protocol';
+import {
+    QAAP_AGENT_QUESTION_MCP_TOOL_NAME,
+    QAAP_AGENT_QUESTION_TTL_SEC,
+} from '@theia/qaap-shared-core/lib/common/qaap-agent-question-protocol';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -174,6 +178,18 @@ export const QAAP_AGENT_VISUAL_GUIDANCE = [
 ].join(' ');
 
 /**
+ * Model-facing guidance for the `question` toolset (`ask_user_question`: interactive multiple-choice card mid-turn).
+ * Not user-facing, so not localized. Always added when the toolset is granted (never on demand).
+ */
+export const QAAP_AGENT_QUESTION_GUIDANCE = [
+    'Questions: ask_user_question IS available in this turn — it shows an interactive multiple-choice card to the user and blocks until they answer.',
+    'Use it only for a decision that is genuinely the user\'s and cannot be settled from the request, the code or a sensible default (e.g. choosing between approaches, a destructive/costly step, or an ambiguous requirement).',
+    'Ask once with 1-4 questions, each having 2-4 concrete options with the recommended one first and labelled "(Recommended)".',
+    'Never ask for secrets, tokens or passwords (use request_secret), and never ask to confirm something you can verify yourself.',
+    'If the user dismisses the card or does not reply in time, do not retry ask_user_question; proceed with your best judgment and state the assumption.',
+].join(' ');
+
+/**
  * Model-facing guidance for the `terminal` toolset (integrated terminals shown in Qaap's Terminal tab).
  * Not user-facing, so not localized.
  */
@@ -265,6 +281,7 @@ export function buildQaapAgentMcpGuidance(
         ...(toolsets.includes('threads') ? [QAAP_AGENT_THREADS_GUIDANCE] : []),
         ...(toolsets.includes('secret') ? [QAAP_AGENT_SECRET_GUIDANCE] : []),
         ...(toolsets.includes('visual') ? [QAAP_AGENT_VISUAL_GUIDANCE] : []),
+        ...(toolsets.includes('question') ? [QAAP_AGENT_QUESTION_GUIDANCE] : []),
         ...(toolsets.includes('device') && hot('device') ? [QAAP_AGENT_DEVICE_GUIDANCE] : []),
         ...(toolsets.includes('user') && userMcpGuidance ? [userMcpGuidance] : []),
     ].join('\n\n');
@@ -741,7 +758,7 @@ export function buildQaapDelegationPiConfig(
             args: [options.shimPath],
             env: shimEnvironment(options, wiring),
             exposure: 'direct',
-            timeout: QAAP_AGENT_DELEGATION_WAIT_MAX_SEC + 60,
+            timeout: Math.max(QAAP_AGENT_DELEGATION_WAIT_MAX_SEC + 60, wiring.toolsets?.includes('question') ? QAAP_AGENT_QUESTION_TTL_SEC + 60 : 0),
         },
         ...(extraServers.length ? { extraServers } : {}),
     });
@@ -1544,7 +1561,8 @@ export function qaapAgyAllowedToolNames(toolsets: readonly QaapAgentMcpToolset[]
     // A turn with nothing but delegation leaves its toolsets out.
     const delegates = !toolsets?.length || toolsets.includes('delegate');
     const visual = toolsets?.includes('visual') ? [QAAP_AGENT_VISUAL_TOOL_NAME] : [];
-    return [...qaapAgyPreviewToolNames(toolsets), ...visual, ...(delegates ? Object.keys(QAAP_AGENT_DELEGATION_TOOLS) : [])];
+    const question = toolsets?.includes('question') ? [QAAP_AGENT_QUESTION_MCP_TOOL_NAME] : [];
+    return [...qaapAgyPreviewToolNames(toolsets), ...visual, ...question, ...(delegates ? Object.keys(QAAP_AGENT_DELEGATION_TOOLS) : [])];
 }
 
 /** Preview tools the shim lists for `toolsets` (same selection as `qaap-delegate-mcp.mjs`). */

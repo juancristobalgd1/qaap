@@ -59,8 +59,9 @@
     "sync:llm-provider-icons": "node scripts/qaap-llm-provider-icons-sync.js",
     "check:llm-provider-icons": "node scripts/qaap-llm-provider-icons-sync.js --check",
     "lint": "theiaext lint",
-    "test": "nyc mocha --config ../../configs/mocharc.yml \"./lib/**/*.*spec.js\"",
-    "watch": "theiaext watch"
+    "test": "node ../../scripts/qaap-run-mocha.mjs",
+    "watch": "theiaext watch",
+    "test:coverage": "node ../../scripts/qaap-run-mocha.mjs --coverage"
   },
   "devDependencies": {
     "@theia/ext-scripts": "1.73.0"

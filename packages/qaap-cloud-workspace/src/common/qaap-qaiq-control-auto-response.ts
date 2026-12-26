@@ -15,6 +15,7 @@ import { isQaapAgentThreadsToolCall } from '@theia/qaap-shared-core/lib/common/q
 import { isQaapAgentPreviewToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
 import { isQaapAgentOfficeToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-office-protocol';
 import { isQaapAgentVisualToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-visual-protocol';
+import { isQaapAgentQuestionToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-question-protocol';
 import { isQaapAgentTerminalToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-terminal-protocol';
 import { isQaapAgentSecretToolCall } from '@theia/qaap-shared-core/lib/common/qaap-agent-secret-protocol';
 import { isQaapUserMcpToolCall } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
@@ -143,6 +144,8 @@ export function resolveQaiqControlRequestAutoDecision(
         || isQaapAgentOfficeToolCall(policyToolName, options.delegationServer)
         // html_render only shows a visual in the chat: no file, network or backend effect, so it never asks.
         || isQaapAgentVisualToolCall(policyToolName, options.delegationServer)
+        // ask_user_question only shows the user its question card, which is the user's own decision.
+        || isQaapAgentQuestionToolCall(policyToolName, options.delegationServer)
         || isQaapAgentTerminalToolCall(policyToolName, options.delegationServer)
         // request_secret only shows the user its private card, which is the user's own decision.
         || isQaapAgentSecretToolCall(policyToolName, options.delegationServer)
