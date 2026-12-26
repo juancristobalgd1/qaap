@@ -203,17 +203,27 @@ if (fs.existsSync(media)) {
     fs.cpSync(media, path.join(libFrontend, 'media'), { recursive: true });
 }
 
-// Pre-compress large assets so the Express server (serveGzipped) can serve .gz directly.
-// This converts the 37 MB bundle.js into ~9 MB — a critical mobile performance win.
+// Pre-compress large assets so the Express server (serveGzipped / QaapBrotliStaticContribution)
+// can serve .gz / .br directly in production. In local development (`npm run build:browser`),
+// loopback serving does not need pre-compressed companions for hundreds of chunks, and both
+// middlewares fall back to the uncompressed file when no companion exists. Skip pre-compression
+// in development by default (removing stale companions so outdated bytes are never served);
+// pass `--compress` or `QAAP_DEV_COMPRESS=1` to force it in development.
 const GZIP_EXTS = /\.(js|css|wasm|svg|html|json)$/i;
 const GZIP_MIN_BYTES = 1024; // skip tiny files where gzip overhead isn't worth it
-// Level 9 costs several times the CPU of level 6 for ~1-2% smaller output: only worth it
-// for production bundles. Development builds (`npm run bundle`) use level 6. serveGzipped
-// falls back to the uncompressed file when no .gz companion exists, so either is safe.
 const PRODUCTION = process.argv.includes('--production')
     || process.argv.some((arg, i, argv) => arg === '--mode=production' || (arg === '--mode' && argv[i + 1] === 'production'))
     || process.env.NODE_ENV === 'production';
+const FORCE_DEV_COMPRESS = process.argv.includes('--compress')
+    || /^(1|true|yes)$/i.test(process.env.QAAP_DEV_COMPRESS ?? '');
+const SHOULD_COMPRESS = PRODUCTION || FORCE_DEV_COMPRESS;
 const GZIP_LEVEL = PRODUCTION ? 9 : 6;
+const BROTLI_EXTS = /\.(js|css)$/i;
+const BROTLI_QUALITY = PRODUCTION ? 10 : 5;
+const parsedConcurrency = Number.parseInt(process.env.QAAP_COMPRESS_CONCURRENCY ?? '', 10);
+const COMPRESS_CONCURRENCY = Number.isInteger(parsedConcurrency) && parsedConcurrency >= 1
+    ? parsedConcurrency
+    : Math.max(1, Math.min(os.cpus().length, 8));
 
 /**
  * Compress into `<target>.tmp` and rename it over `target`: an interrupted build never leaves a
@@ -242,32 +252,6 @@ async function gzipFile(filePath) {
     await writeCompressedAtomically(filePath, gzPath, createGzip({ level: GZIP_LEVEL }));
 }
 
-const gzipTargets = fs.readdirSync(libFrontend)
-    .filter(f => GZIP_EXTS.test(f) && !f.endsWith('.gz'))
-    .map(f => path.join(libFrontend, f));
-
-const gzipResults = await Promise.allSettled(gzipTargets.map(gzipFile));
-const failed = gzipResults.filter(r => r.status === 'rejected');
-if (failed.length) {
-    console.warn('[qaap] gzip failed for some files:', failed.map(r => r.reason).join(', '));
-}
-
-const compressed = gzipTargets.filter((_, i) => gzipResults[i].status === 'fulfilled');
-if (compressed.length) {
-    const sizes = compressed.map(f => {
-        const orig = fs.statSync(f).size;
-        const gz = fs.existsSync(f + '.gz') ? fs.statSync(f + '.gz').size : orig;
-        return `${path.basename(f)}: ${(orig / 1e6).toFixed(1)} MB → ${(gz / 1e6).toFixed(1)} MB`;
-    });
-    console.log('[qaap] gzipped:', sizes.join(', '));
-}
-
-// Brotli companions for JS / CSS (~15-20% smaller than gzip -9 on these bundles), served ahead of
-// the .gz by @theia/qaap-product (QaapBrotliStaticContribution) to browsers that accept `br`.
-// Quality 10 for production (q11 measured ~2.5x slower for a negligible size gain); development builds use a fast level.
-const BROTLI_EXTS = /\.(js|css)$/i;
-const BROTLI_QUALITY = PRODUCTION ? 10 : 5;
-
 async function brotliFile(filePath) {
     const stat = fs.statSync(filePath);
     if (stat.size < GZIP_MIN_BYTES) { return; }
@@ -281,8 +265,8 @@ async function brotliFile(filePath) {
     }));
 }
 
-const brotliTargets = gzipTargets.filter(f => BROTLI_EXTS.test(f));
-// Bounded pool: high-quality Brotli is CPU-bound, and ~1600 chunks at once would thrash memory.
+// Bounded pool: both gzip and high-quality Brotli are CPU-bound, and running 550-1600 streams
+// concurrently via Promise.allSettled spikes memory, CPU, and file descriptors.
 async function runPool(items, worker, concurrency) {
     const results = new Array(items.length);
     let next = 0;
@@ -298,21 +282,57 @@ async function runPool(items, worker, concurrency) {
     }));
     return results;
 }
-const brotliStarted = Date.now();
-const brotliResults = await runPool(brotliTargets, brotliFile, Math.max(1, os.cpus().length));
-console.log(`[qaap] brotli q${BROTLI_QUALITY}: ${brotliTargets.length} files in ${((Date.now() - brotliStarted) / 1000).toFixed(1)}s`);
-const brotliFailed = brotliResults.filter(r => r.status === 'rejected');
-if (brotliFailed.length) {
-    console.warn('[qaap] brotli failed for some files:', brotliFailed.map(r => r.reason).join(', '));
-}
-const brotliTotals = brotliTargets.reduce((totals, f) => {
-    if (fs.existsSync(f + '.br') && fs.existsSync(f + '.gz')) {
-        totals.gz += fs.statSync(f + '.gz').size;
-        totals.br += fs.statSync(f + '.br').size;
+
+if (!SHOULD_COMPRESS) {
+    let removed = 0;
+    for (const file of fs.readdirSync(libFrontend)) {
+        if (file.endsWith('.gz') || file.endsWith('.br')) {
+            fs.rmSync(path.join(libFrontend, file), { force: true });
+            removed++;
+        }
     }
-    return totals;
-}, { gz: 0, br: 0 });
-console.log(`[qaap] brotli (q${BROTLI_QUALITY}): ${(brotliTotals.gz / 1e6).toFixed(1)} MB gzip → ${(brotliTotals.br / 1e6).toFixed(1)} MB br`);
+    console.log(`[qaap] dev mode: skipped gzip/brotli pre-compression${removed ? ` (removed ${removed} stale companion(s))` : ''} — pass --compress or --mode production to enable`);
+} else {
+    const gzipTargets = fs.readdirSync(libFrontend)
+        .filter(f => GZIP_EXTS.test(f) && !f.endsWith('.gz'))
+        .map(f => path.join(libFrontend, f));
+
+    const gzipStarted = Date.now();
+    const gzipResults = await runPool(gzipTargets, gzipFile, COMPRESS_CONCURRENCY);
+    const failed = gzipResults.filter(r => r.status === 'rejected');
+    if (failed.length) {
+        console.warn('[qaap] gzip failed for some files:', failed.map(r => r.reason).join(', '));
+    }
+
+    const compressed = gzipTargets.filter((_, i) => gzipResults[i].status === 'fulfilled');
+    if (compressed.length) {
+        const totals = compressed.reduce((acc, f) => {
+            if (fs.existsSync(f + '.gz')) {
+                acc.orig += fs.statSync(f).size;
+                acc.gz += fs.statSync(f + '.gz').size;
+            }
+            return acc;
+        }, { orig: 0, gz: 0 });
+        console.log(`[qaap] gzip (l${GZIP_LEVEL}, c${COMPRESS_CONCURRENCY}): ${compressed.length} files in ${((Date.now() - gzipStarted) / 1000).toFixed(1)}s (${(totals.orig / 1e6).toFixed(1)} MB → ${(totals.gz / 1e6).toFixed(1)} MB)`);
+    }
+
+    const brotliTargets = gzipTargets.filter(f => BROTLI_EXTS.test(f));
+    const brotliStarted = Date.now();
+    const brotliResults = await runPool(brotliTargets, brotliFile, COMPRESS_CONCURRENCY);
+    console.log(`[qaap] brotli q${BROTLI_QUALITY} (c${COMPRESS_CONCURRENCY}): ${brotliTargets.length} files in ${((Date.now() - brotliStarted) / 1000).toFixed(1)}s`);
+    const brotliFailed = brotliResults.filter(r => r.status === 'rejected');
+    if (brotliFailed.length) {
+        console.warn('[qaap] brotli failed for some files:', brotliFailed.map(r => r.reason).join(', '));
+    }
+    const brotliTotals = brotliTargets.reduce((totals, f) => {
+        if (fs.existsSync(f + '.br') && fs.existsSync(f + '.gz')) {
+            totals.gz += fs.statSync(f + '.gz').size;
+            totals.br += fs.statSync(f + '.br').size;
+        }
+        return totals;
+    }, { gz: 0, br: 0 });
+    console.log(`[qaap] brotli (q${BROTLI_QUALITY}): ${(brotliTotals.gz / 1e6).toFixed(1)} MB gzip → ${(brotliTotals.br / 1e6).toFixed(1)} MB br`);
+}
 
 // Stale code-split chunks are pruned by esbuild.mjs (qaap-prune-stale-chunks) right after the
 // main build, from esbuild's metafile: it keeps this build's chunks plus the previous build's, so
