@@ -15,14 +15,15 @@
  *   - Never touches locked worktrees, dirty worktrees (unless `--include-dirty` is passed, which
  *     still only deletes gitignored `node_modules`/`.nyc_output`/`coverage`, never tracked files),
  *     or worktrees younger than `--min-age-days` (default 3).
- *   - Skips any worktree referenced by a live process's command line when detectable.
+ *   - Skips any worktree referenced by a live process's command line or used as its working directory.
+ *     `--clean-deps` refuses to run when the live processes cannot be inspected.
  *
  * Usage:
  *   node scripts/qaap-worktree-prune.mjs [--clean-deps] [--min-age-days <N>] [--only-under <dir>] [--json]
  */
 'use strict';
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -147,18 +148,47 @@ export function isWorktreeDirty(wtPath) {
     }
 }
 
+/** Command lines of live processes, or undefined when they cannot be read. */
 export function listActiveProcessText() {
-    if (process.platform === 'win32') {
-        return '';
-    }
     try {
         return execFileSync('ps', ['-ax', '-o', 'args='], {
             encoding: 'utf8',
+            maxBuffer: 64 * 1024 * 1024,
             stdio: ['ignore', 'pipe', 'ignore'],
             timeout: 5_000,
         });
     } catch {
-        return '';
+        return undefined;
+    }
+}
+
+/** Working directories of live processes, or undefined when they cannot be read. */
+export function listActiveProcessCwds() {
+    if (process.platform === 'linux') {
+        try {
+            return fs.readdirSync('/proc').filter(name => /^\d+$/.test(name)).flatMap(pid => {
+                try {
+                    return [fs.readlinkSync(`/proc/${pid}/cwd`)];
+                } catch {
+                    return []; // Exited, or owned by another user.
+                }
+            });
+        } catch {
+            return undefined;
+        }
+    }
+    // lsof exits 1 when it cannot inspect some process, and still prints the others.
+    const result = spawnSync('lsof', ['-w', '-n', '-P', '-d', 'cwd', '-Fn'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 30_000 });
+    const cwds = (result.stdout ?? '').split('\n').filter(line => line.startsWith('n/')).map(line => line.slice(1));
+    // This process has a working directory, so an empty or cut listing means that lsof failed.
+    return result.error || cwds.length === 0 ? undefined : cwds;
+}
+
+function realPath(target) {
+    try {
+        return fs.realpathSync(target);
+    } catch {
+        return target;
     }
 }
 
@@ -180,7 +210,9 @@ export function evaluateWorktreeEligibility(entry, context) {
     if (!fs.existsSync(resolved)) {
         reasons.push('missing-on-disk');
     }
-    if (context.activeProcessText && context.activeProcessText.includes(resolved)) {
+    const real = realPath(resolved);
+    const isInside = dir => [resolved, real].some(root => dir === root || dir.startsWith(root + path.sep));
+    if (context.activeProcessText?.includes(resolved) || context.activeProcessText?.includes(real) || context.activeCwds?.some(isInside)) {
         reasons.push('active-process');
     }
     if (entry.ageDays < context.minAgeDays) {
@@ -273,6 +305,11 @@ function main() {
         encoding: 'utf8',
     });
     const activeProcessText = listActiveProcessText();
+    const activeCwds = listActiveProcessCwds();
+    if (opts.cleanDeps && (activeProcessText === undefined || activeCwds === undefined)) {
+        console.error('[qaap-worktree-prune] Cannot list the live processes, so nothing is deleted.');
+        process.exit(1);
+    }
     const entries = parsePorcelainWorktrees(porcelain);
 
     const report = [];
@@ -309,6 +346,7 @@ function main() {
             minAgeDays: opts.minAgeDays,
             includeDirty: opts.includeDirty,
             activeProcessText,
+            activeCwds,
         });
         totalRegenerable += regenerableBytes;
         if (decision.eligible) {

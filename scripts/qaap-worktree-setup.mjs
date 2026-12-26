@@ -147,11 +147,45 @@ export function findMatchingDonor(targetRoot, explicitDonor) {
     return { donor: undefined, reason: 'no-matching-lockfile-donor', lockHash: targetLockHash };
 }
 
+/** Repo-relative paths with uncommitted changes, untracked files included. */
+function listDirtyPaths(repoRoot) {
+    const fields = execFileSync('git', ['-c', 'core.fsmonitor=false', 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all'], {
+        cwd: repoRoot,
+        encoding: 'utf8',
+        maxBuffer: 64 * 1024 * 1024,
+        stdio: ['ignore', 'pipe', 'ignore'],
+    }).split('\0');
+    return fields.filter(Boolean).map(field => field.slice(3));
+}
+
+/**
+ * Whether the build info was produced from the sources now in `pkgDir`. A donor that switched
+ * branches without recompiling has a clean tree but an old `lib/`.
+ */
+export function isBuildInfoCurrent(buildInfoPath, pkgDir) {
+    try {
+        const { fileNames, fileInfos } = JSON.parse(fs.readFileSync(buildInfoPath, 'utf8'));
+        const srcPrefix = path.join(pkgDir, 'src') + path.sep;
+        return fileNames.every((name, index) => {
+            const file = path.resolve(path.dirname(buildInfoPath), name);
+            if (!file.startsWith(srcPrefix)) {
+                return true;
+            }
+            const info = fileInfos[index];
+            // TypeScript hashes the decoded text, without the byte order mark.
+            const text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
+            return crypto.createHash('sha256').update(text).digest('hex') === (typeof info === 'string' ? info : info.version);
+        });
+    } catch {
+        return false;
+    }
+}
+
 /**
  * Determine which workspace packages can be safely seeded (lib/ + tsconfig.tsbuildinfo) from
  * `donorRoot` into `targetRoot`: global build inputs must match, and each package's Git tree SHA
- * plus all of its transitive tsconfig references must match identically between donor and target
- * (and donor must have clean committed tree for that package).
+ * plus all of its transitive tsconfig references must match identically between donor and target,
+ * with no uncommitted changes on either side and a donor build made from those sources.
  */
 export function computeSeedableTsPackages(donorRoot, targetRoot) {
     for (const globalPath of GLOBAL_TS_INPUTS) {
@@ -162,27 +196,18 @@ export function computeSeedableTsPackages(donorRoot, targetRoot) {
         }
     }
 
-    // Never seed a package whose working tree is dirty in the donor checkout.
-    const dirtyDonorPkgs = new Set();
+    // HEAD trees only describe committed files: exclude anything edited or added in either checkout.
+    let dirtyPaths;
     try {
-        const porcelain = execFileSync('git', ['-c', 'core.fsmonitor=false', 'status', '--porcelain', '--untracked-files=no'], {
-            cwd: donorRoot,
-            encoding: 'utf8',
-            stdio: ['ignore', 'pipe', 'ignore'],
-        });
-        for (const line of porcelain.split(/\r?\n/)) {
-            if (line.length < 4) {
-                continue;
-            }
-            const rel = line.slice(3).trim().split(' -> ').pop();
-            const parts = rel.split('/');
-            if (parts.length >= 2) {
-                dirtyDonorPkgs.add(`${parts[0]}/${parts[1]}`);
-            }
-        }
+        dirtyPaths = [...listDirtyPaths(donorRoot), ...listDirtyPaths(targetRoot)];
     } catch {
-        return { seedable: [], total: 0, reason: 'donor-status-failed' };
+        return { seedable: [], total: 0, reason: 'git-status-failed' };
     }
+    const dirtyGlobal = dirtyPaths.find(rel => GLOBAL_TS_INPUTS.some(input => rel === input || rel.startsWith(`${input}/`)));
+    if (dirtyGlobal) {
+        return { seedable: [], total: 0, reason: `global-dirty:${dirtyGlobal}` };
+    }
+    const dirtyPkgs = new Set(dirtyPaths.map(rel => rel.split('/').slice(0, 2).join('/')));
 
     const allPkgs = discoverTsPackages(targetRoot);
     const refsMap = new Map();
@@ -212,9 +237,10 @@ export function computeSeedableTsPackages(donorRoot, targetRoot) {
             dSha
             && tSha
             && dSha === tSha
-            && !dirtyDonorPkgs.has(pkgRel)
+            && !dirtyPkgs.has(pkgRel)
             && fs.existsSync(donorLib)
-            && fs.existsSync(donorBuildInfo),
+            && fs.existsSync(donorBuildInfo)
+            && isBuildInfoCurrent(donorBuildInfo, path.join(donorRoot, pkgRel)),
         );
         if (ok) {
             for (const dep of refsMap.get(pkgRel) ?? []) {
@@ -231,6 +257,19 @@ export function computeSeedableTsPackages(donorRoot, targetRoot) {
 
     const seedable = allPkgs.filter(isSeedable);
     return { seedable, total: allPkgs.length, reason: 'ok' };
+}
+
+/** Gitignored files that `npm ci` generates inside the workspaces: core re-exports and the ffmpeg addon. */
+const INSTALL_OUTPUTS = ['packages/core/shared', 'packages/electron/shared', 'dev-packages/ffmpeg/build'];
+
+/** Copy the install outputs that `targetRoot` lacks; files that already exist there are kept. */
+export function seedInstallOutputs(donorRoot, targetRoot) {
+    for (const rel of INSTALL_OUTPUTS) {
+        const source = path.join(donorRoot, rel);
+        if (fs.existsSync(source)) {
+            fs.cpSync(source, path.join(targetRoot, rel), { recursive: true, force: false });
+        }
+    }
 }
 
 /** Platform CoW directory clone argv, or undefined on platforms without native CoW cp. */
@@ -399,9 +438,11 @@ function main() {
                     } catch {
                         continue;
                     }
-                    if (cowCloneDir(srcNested, dstNested, opts.dryRun)) {
-                        nestedCloned++;
+                    if (!cowCloneDir(srcNested, dstNested, opts.dryRun)) {
+                        console.error(`[qaap-worktree-setup] Could not clone ${srcNested}; the dependencies are incomplete. Remove node_modules and retry.`);
+                        process.exit(1);
                     }
+                    nestedCloned++;
                 }
             }
             if (nestedCloned > 0) {
@@ -454,6 +495,10 @@ function main() {
                 seeded++;
             }
             console.log(`[qaap-worktree-setup] Seeded TS build artifacts for ${seeded}/${total} unchanged packages.`);
+        }
+
+        if (!opts.dryRun) {
+            seedInstallOutputs(donor, targetRoot);
         }
 
         // Ensure core's afterInstall i18n catalog.json exists so build:browser never fails.

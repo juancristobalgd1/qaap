@@ -4,12 +4,15 @@
 // *****************************************************************************
 
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
     evaluateWorktreeEligibility,
+    listActiveProcessCwds,
     parseArgs,
     parsePorcelainWorktrees,
 } from './qaap-worktree-prune.mjs';
@@ -115,6 +118,22 @@ test('evaluateWorktreeEligibility protects main, current, locked, active, dirty,
         assert.ok(recent.reasons.some(r => r.startsWith('recent(')));
     } finally {
         fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+});
+
+test('a live process started with a relative command protects its working directory', { skip: process.platform === 'win32' }, async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-wt-prune-cwd-'));
+    fs.writeFileSync(path.join(dir, 'server.js'), 'console.log("ready"); setInterval(() => {}, 1000);');
+    const child = spawn(process.execPath, ['server.js'], { cwd: dir, stdio: ['ignore', 'pipe', 'ignore'] });
+    try {
+        await once(child.stdout, 'data');
+        const result = evaluateWorktreeEligibility({ path: dir, locked: false, ageDays: 10, dirty: false, regenerableBytes: 1 }, {
+            mainRoot: '/main', currentRoot: '/current', minAgeDays: 3, includeDirty: false, activeProcessText: '', activeCwds: listActiveProcessCwds(),
+        });
+        assert.deepEqual(result.reasons, ['active-process']);
+    } finally {
+        child.kill();
+        fs.rmSync(dir, { recursive: true, force: true });
     }
 });
 

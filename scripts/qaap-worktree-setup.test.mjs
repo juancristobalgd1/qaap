@@ -14,6 +14,7 @@ import {
     computeSeedableTsPackages,
     findMatchingDonor,
     parseArgs,
+    seedInstallOutputs,
     sha256File,
 } from './qaap-worktree-setup.mjs';
 
@@ -25,12 +26,17 @@ function git(cwd, args) {
     }).trim();
 }
 
+function buildInfoFor(root, pkg) {
+    return JSON.stringify({ fileNames: ['./src/index.ts'], fileInfos: [{ version: sha256File(path.join(root, pkg, 'src', 'index.ts')) }] });
+}
+
 function makeTempRepo() {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-wt-setup-test-'));
     git(dir, ['init', '-b', 'main']);
     git(dir, ['config', 'user.email', 'test@qaap.local']);
     git(dir, ['config', 'user.name', 'Test']);
     fs.writeFileSync(path.join(dir, 'package-lock.json'), '{"lockfileVersion":3,"name":"test"}\n');
+    fs.writeFileSync(path.join(dir, '.gitignore'), 'lib/\n*.tsbuildinfo\nnode_modules/\n');
     fs.writeFileSync(path.join(dir, 'lerna.json'), '{"version":"1.0.0"}\n');
     fs.mkdirSync(path.join(dir, 'configs'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'configs', 'base.tsconfig.json'), '{}\n');
@@ -101,7 +107,7 @@ test('computeSeedableTsPackages seeds unchanged packages and propagates transiti
         for (const pkg of ['packages/pkg-a', 'packages/pkg-b']) {
             fs.mkdirSync(path.join(base, pkg, 'lib'), { recursive: true });
             fs.writeFileSync(path.join(base, pkg, 'lib', 'index.js'), 'exports.x = 1;\n');
-            fs.writeFileSync(path.join(base, pkg, 'tsconfig.tsbuildinfo'), '{}');
+            fs.writeFileSync(path.join(base, pkg, 'tsconfig.tsbuildinfo'), buildInfoFor(base, pkg));
         }
         git(base, ['worktree', 'add', '-b', 'feat-change', wt, 'HEAD']);
 
@@ -109,6 +115,25 @@ test('computeSeedableTsPackages seeds unchanged packages and propagates transiti
         const both = computeSeedableTsPackages(base, wt);
         assert.equal(both.reason, 'ok');
         assert.deepEqual(both.seedable, ['packages/pkg-a', 'packages/pkg-b']);
+
+        // Uncommitted edits and new files in the target are not seedable either.
+        const targetSource = path.join(wt, 'packages', 'pkg-a', 'src', 'index.ts');
+        fs.writeFileSync(targetSource, 'export const a = 2;\n');
+        assert.deepEqual(computeSeedableTsPackages(base, wt).seedable, []);
+        git(wt, ['checkout', '--', '.']);
+        const added = path.join(wt, 'packages', 'pkg-b', 'src', 'added.ts');
+        fs.writeFileSync(added, 'export const c = 3;\n');
+        assert.deepEqual(computeSeedableTsPackages(base, wt).seedable, ['packages/pkg-a']);
+        fs.rmSync(added);
+        fs.writeFileSync(path.join(wt, 'configs', 'base.tsconfig.json'), '{ }\n');
+        assert.equal(computeSeedableTsPackages(base, wt).reason, 'global-dirty:configs/base.tsconfig.json');
+        git(wt, ['checkout', '--', '.']);
+
+        // A donor whose lib/ was built from other sources is not seedable.
+        const donorInfo = path.join(base, 'packages', 'pkg-b', 'tsconfig.tsbuildinfo');
+        fs.writeFileSync(donorInfo, JSON.stringify({ fileNames: ['./src/index.ts'], fileInfos: ['0'.repeat(64)] }));
+        assert.deepEqual(computeSeedableTsPackages(base, wt).seedable, ['packages/pkg-a']);
+        fs.writeFileSync(donorInfo, buildInfoFor(base, 'packages/pkg-b'));
 
         // Changing pkg-a in wt invalidates both pkg-a and dependent pkg-b.
         fs.writeFileSync(path.join(wt, 'packages', 'pkg-a', 'src', 'index.ts'), 'export const a = 99;\n');
@@ -129,5 +154,24 @@ test('computeSeedableTsPackages seeds unchanged packages and propagates transiti
     } finally {
         git(base, ['worktree', 'remove', '--force', wt]);
         fs.rmSync(base, { recursive: true, force: true });
+    }
+});
+
+test('seedInstallOutputs adds the generated re-exports without replacing tracked files', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-wt-setup-outputs-'));
+    try {
+        const write = (rel, content) => {
+            fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+            fs.writeFileSync(path.join(root, rel), content);
+        };
+        write('donor/packages/core/shared/ajv/index.js', 'donor');
+        write('donor/packages/core/shared/@theia/request/lib/proxy/index.js', 'generated');
+        write('target/packages/core/shared/ajv/index.js', 'target');
+        seedInstallOutputs(path.join(root, 'donor'), path.join(root, 'target'));
+        const read = rel => fs.readFileSync(path.join(root, 'target/packages/core/shared', rel), 'utf8');
+        assert.equal(read('ajv/index.js'), 'target');
+        assert.equal(read('@theia/request/lib/proxy/index.js'), 'generated');
+    } finally {
+        fs.rmSync(root, { recursive: true, force: true });
     }
 });
