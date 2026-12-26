@@ -13,6 +13,7 @@ import {
     buildCowCopyCommand,
     computeSeedableTsPackages,
     findMatchingDonor,
+    hashLikeTypeScript,
     parseArgs,
     seedInstallOutputs,
     sha256File,
@@ -142,6 +143,18 @@ test('computeSeedableTsPackages seeds unchanged packages and propagates transiti
         assert.deepEqual(computeSeedableTsPackages(base, wt).seedable, ['packages/pkg-a']);
         fs.writeFileSync(donorInfo, buildInfoFor(base, 'packages/pkg-b'));
 
+        // A dependency rebuilt after its dependent leaves the dependent's output old.
+        const dependencyTypes = path.join(base, 'packages', 'pkg-a', 'lib', 'index.d.ts');
+        fs.writeFileSync(dependencyTypes, 'export declare const a = 1;\n');
+        const withDependency = JSON.parse(buildInfoFor(base, 'packages/pkg-b'));
+        withDependency.fileNames.push('../pkg-a/lib/index.d.ts');
+        withDependency.fileInfos.push(sha256File(dependencyTypes));
+        fs.writeFileSync(donorInfo, JSON.stringify(withDependency));
+        assert.deepEqual(computeSeedableTsPackages(base, wt).seedable, ['packages/pkg-a', 'packages/pkg-b']);
+        fs.writeFileSync(dependencyTypes, 'export declare const a = 2;\n');
+        assert.deepEqual(computeSeedableTsPackages(base, wt).seedable, ['packages/pkg-a']);
+        fs.writeFileSync(donorInfo, buildInfoFor(base, 'packages/pkg-b'));
+
         // Compiler options newer than the donor build invalidate it.
         const baseConfig = path.join(base, 'configs', 'base.tsconfig.json');
         const later = new Date(Date.now() + 60_000);
@@ -174,6 +187,12 @@ test('computeSeedableTsPackages seeds unchanged packages and propagates transiti
     }
 });
 
+test('hashLikeTypeScript ignores the byte order mark and the final source map comment, like tsc', () => {
+    const plain = hashLikeTypeScript('export {};\n');
+    assert.equal(hashLikeTypeScript('\uFEFFexport {};\n//# source' + 'MappingURL=index.d.ts.map'), plain);
+    assert.notEqual(hashLikeTypeScript('export {};'), plain);
+});
+
 test('seedInstallOutputs adds the generated re-exports without replacing tracked files', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-wt-setup-outputs-'));
     try {
@@ -183,11 +202,13 @@ test('seedInstallOutputs adds the generated re-exports without replacing tracked
         };
         write('donor/packages/core/shared/ajv/index.js', 'donor');
         write('donor/packages/core/shared/@theia/request/lib/proxy/index.js', 'generated');
+        write('donor/packages/core/lib/browser/catalog.json', '{}');
         write('target/packages/core/shared/ajv/index.js', 'target');
         seedInstallOutputs(path.join(root, 'donor'), path.join(root, 'target'));
         const read = rel => fs.readFileSync(path.join(root, 'target/packages/core/shared', rel), 'utf8');
         assert.equal(read('ajv/index.js'), 'target');
         assert.equal(read('@theia/request/lib/proxy/index.js'), 'generated');
+        assert.equal(read('../lib/browser/catalog.json'), '{}');
     } finally {
         fs.rmSync(root, { recursive: true, force: true });
     }

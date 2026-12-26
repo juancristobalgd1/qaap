@@ -166,27 +166,31 @@ function listDirtyPaths(repoRoot) {
     return fields.filter(Boolean).map(field => field.slice(3));
 }
 
+/** The file version that `tsc` records: the decoded text without byte order mark or final source map comment. */
+export function hashLikeTypeScript(content) {
+    const text = content.replace(/^\uFEFF/, '').replace(/^\/\/[@#] source[M]appingURL=[^\r\n]+\r?\n?(?![^])/m, '');
+    return crypto.createHash('sha256').update(text).digest('hex');
+}
+
 /**
- * Whether the build info was produced from the sources and compiler options now in the donor. A
- * donor that switched branches without recompiling has a clean tree but an old `lib/`.
+ * Whether the build info was produced from the inputs and compiler options now in the donor: its own
+ * sources and the declarations of its dependencies. A donor that switched branches, or rebuilt only a
+ * dependency, has a clean tree but an old `lib/`. `hashes` caches the inputs shared between packages.
  */
-export function isBuildInfoCurrent(buildInfoPath, pkgDir, baseConfigPath) {
+export function isBuildInfoCurrent(buildInfoPath, pkgDir, baseConfigPath, hashes = new Map()) {
     try {
         const builtAt = fs.statSync(buildInfoPath).mtimeMs;
         if ([path.join(pkgDir, 'tsconfig.json'), baseConfigPath].some(config => fs.statSync(config).mtimeMs > builtAt)) {
             return false;
         }
         const { fileNames, fileInfos } = JSON.parse(fs.readFileSync(buildInfoPath, 'utf8'));
-        const srcPrefix = path.join(pkgDir, 'src') + path.sep;
         return fileNames.every((name, index) => {
             const file = path.resolve(path.dirname(buildInfoPath), name);
-            if (!file.startsWith(srcPrefix)) {
-                return true;
+            if (!hashes.has(file)) {
+                hashes.set(file, hashLikeTypeScript(fs.readFileSync(file, 'utf8')));
             }
             const info = fileInfos[index];
-            // TypeScript hashes the decoded text, without the byte order mark.
-            const text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
-            return crypto.createHash('sha256').update(text).digest('hex') === (typeof info === 'string' ? info : info.version);
+            return hashes.get(file) === (typeof info === 'string' ? info : info.version);
         });
     } catch {
         return false;
@@ -232,6 +236,7 @@ export function computeSeedableTsPackages(donorRoot, targetRoot) {
     }
 
     const memo = new Map();
+    const hashes = new Map();
     const visiting = new Set();
     const isSeedable = pkgRel => {
         if (memo.has(pkgRel)) {
@@ -252,7 +257,7 @@ export function computeSeedableTsPackages(donorRoot, targetRoot) {
             && !dirtyPkgs.has(pkgRel)
             && fs.existsSync(donorLib)
             && fs.existsSync(donorBuildInfo)
-            && isBuildInfoCurrent(donorBuildInfo, path.join(donorRoot, pkgRel), path.join(donorRoot, 'configs', 'base.tsconfig.json')),
+            && isBuildInfoCurrent(donorBuildInfo, path.join(donorRoot, pkgRel), path.join(donorRoot, 'configs', 'base.tsconfig.json'), hashes),
         );
         if (ok) {
             for (const dep of refsMap.get(pkgRel) ?? []) {
@@ -271,8 +276,8 @@ export function computeSeedableTsPackages(donorRoot, targetRoot) {
     return { seedable, total: allPkgs.length, reason: 'ok' };
 }
 
-/** Gitignored files that `npm ci` generates inside the workspaces: core re-exports and the ffmpeg addon. */
-const INSTALL_OUTPUTS = ['packages/core/shared', 'packages/electron/shared', 'dev-packages/ffmpeg/build'];
+/** Gitignored files that `npm ci` generates inside the workspaces: re-exports, the JSON schema catalog and the ffmpeg addon. */
+const INSTALL_OUTPUTS = ['packages/core/shared', 'packages/electron/shared', 'packages/core/lib/browser/catalog.json', 'dev-packages/ffmpeg/build'];
 
 /** Copy the install outputs that `targetRoot` lacks; files that already exist there are kept. */
 export function seedInstallOutputs(donorRoot, targetRoot) {
@@ -508,19 +513,11 @@ function main() {
             }
             console.log(`[qaap-worktree-setup] Seeded TS build artifacts for ${seeded}/${total} unchanged packages.`);
         }
+    }
 
-        if (!opts.dryRun) {
-            seedInstallOutputs(donor, targetRoot);
-        }
-
-        // `npm ci` downloads the JSON schema catalog into core's lib/; json-schema-store.ts requires it.
-        const catalogRel = path.join('packages', 'core', 'lib', 'browser', 'catalog.json');
-        const donorCatalog = path.join(donor, catalogRel);
-        const targetCatalog = path.join(targetRoot, catalogRel);
-        if (fs.existsSync(donorCatalog) && !fs.existsSync(targetCatalog) && !opts.dryRun) {
-            fs.mkdirSync(path.dirname(targetCatalog), { recursive: true });
-            fs.copyFileSync(donorCatalog, targetCatalog);
-        }
+    // Outputs of `npm ci`, needed even when the TypeScript cache is not seeded.
+    if (donor && !opts.dryRun) {
+        seedInstallOutputs(donor, targetRoot);
     }
 
     const freeMbAfter = getFreeDiskMb(targetRoot);
