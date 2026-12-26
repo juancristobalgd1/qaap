@@ -308,6 +308,7 @@ run_step "guards: offline node regression tests (parallel)" node --test \
     scripts/qaap-mobile-bundle-guard.test.js \
     scripts/qaap-preview-bench.test.mjs \
     scripts/qaap-start-browser.test.mjs \
+    scripts/qaap-fast-test.test.mjs \
     scripts/qaap-drift-check.test.js \
     scripts/qaap-release-config-check.test.js \
     scripts/qaap-whop-setup.test.mjs \

@@ -149,6 +149,7 @@
     "qaap:lint:changed": "node scripts/qaap-lint-changed.mjs",
     "qaap:test": "lerna run test --scope \"@theia/qaap-*\" --stream --concurrency=1 --no-bail",
     "qaap:test:changed": "node scripts/qaap-test-changed.mjs",
+    "qaap:test:fast": "node scripts/qaap-fast-test.mjs",
     "qaap:dev:browser": "node scripts/qaap-free-dev-port.js && concurrently --kill-others -n tsc,bundle,run -c red,yellow,green \"npm --prefix examples/browser run -s watch:compile -- --preserveWatchOutput\" \"npm --prefix examples/browser run -s watch:bundle\" \"node scripts/qaap-start-browser.mjs\"",
     "qaap:drift-report": "node scripts/qaap-upstream-drift-report.js",
     "qaap:drift-check": "node scripts/qaap-drift-check.js",

@@ -13,6 +13,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | Start app | `npm run start:browser` |
 | Run all tests | `npm run test` |
 | Test one package | `npx lerna run test --scope @theia/package-name` |
+| Run only the specs an edit affects, no compile (edit loop, not the gate) | `npm run qaap:test:fast [-- <file.ts>] [--grep x]` |
 | Compile one package | `npx lerna run compile --scope @theia/package-name` |
 | Run a single compiled test file | `npx mocha ./packages/core/lib/browser/some-file.spec.js` |
 | Check upstream drift | `node scripts/qaap-drift-check.js` |
