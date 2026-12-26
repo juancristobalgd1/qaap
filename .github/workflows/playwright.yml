@@ -33,8 +33,27 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 2
+
+      - name: Classify PR changes
+        id: changes
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          docs_only=false
+          if [[ "${EVENT_NAME}" == "pull_request" ]] && git rev-parse -q --verify HEAD^1 >/dev/null; then
+            changed="$(git diff --name-only HEAD^1 HEAD)"
+            if [[ -n "${changed}" ]] && ! grep -qvE '^(doc/|docs/|ops/|logo/|\.cursor/|\.claude/|.*\.md$)' <<< "${changed}"; then
+              docs_only=true
+              echo "Docs/ops-only PR: skipping browser build and Playwright suite (reporting SUCCESS for required check)."
+            fi
+          fi
+          echo "docs_only=${docs_only}" >> "$GITHUB_OUTPUT"
 
       - name: Use Node.js "24.x"
+        if: steps.changes.outputs.docs_only != 'true'
         uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
         with:
           node-version: "24.x"
@@ -42,22 +61,47 @@ jobs:
           cache: npm
 
       - name: Use Python 3.13
+        if: steps.changes.outputs.docs_only != 'true'
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         with:
           python-version: "3.13"
 
+      - name: Cache pip packages
+        if: steps.changes.outputs.docs_only != 'true'
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-ipykernel-6.15.2
+
       - name: Install IPython Kernel
+        if: steps.changes.outputs.docs_only != 'true'
         shell: bash
         run: |
           python3 -m pip install ipykernel==6.15.2
           python3 -m ipykernel install --user
 
+      - name: Cache TypeScript incremental build
+        if: steps.changes.outputs.docs_only != 'true'
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            dev-packages/*/lib
+            dev-packages/*/tsconfig.tsbuildinfo
+            packages/*/lib
+            packages/*/tsconfig.tsbuildinfo
+            node_modules/.cache/qaap-ts-build-cache-manifest.json
+          key: ${{ runner.os }}-node-24.x-tsbuild-v1-${{ hashFiles('package-lock.json', 'configs/*tsconfig*') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-node-24.x-tsbuild-v1-${{ hashFiles('package-lock.json', 'configs/*tsconfig*') }}-
+
       - name: Compute plugins cache key
+        if: steps.changes.outputs.docs_only != 'true'
         id: plugins-key
         shell: bash
         run: echo "hash=$(node -e "const c=require('crypto'),p=require('./package.json');console.log(c.createHash('sha256').update(JSON.stringify([p.theiaPluginsDir,p.theiaPlugins,p.theiaPluginsExcludeIds])).digest('hex').slice(0,16))")" >> "$GITHUB_OUTPUT"
 
       - name: Cache Theia plugins
+        if: steps.changes.outputs.docs_only != 'true'
         id: plugins-cache
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -65,10 +109,26 @@ jobs:
           key: ${{ runner.os }}-theia-plugins-${{ steps.plugins-key.outputs.hash }}
 
       - name: Build Browser
+        if: steps.changes.outputs.docs_only != 'true'
         shell: bash
         run: |
+          TS_CACHE_TMP=""
+          if [[ -f node_modules/.cache/qaap-ts-build-cache-manifest.json ]]; then
+            TS_CACHE_TMP="$(mktemp)"
+            cp node_modules/.cache/qaap-ts-build-cache-manifest.json "${TS_CACHE_TMP}"
+          fi
           bash scripts/qaap-npm-ci-retry.sh
+          if [[ -n "${TS_CACHE_TMP}" ]]; then
+            mkdir -p node_modules/.cache
+            mv "${TS_CACHE_TMP}" node_modules/.cache/qaap-ts-build-cache-manifest.json
+            if [[ -f scripts/qaap-ts-cache-sync.mjs ]]; then
+              node scripts/qaap-ts-cache-sync.mjs restore
+            fi
+          fi
           npm run build:browser
+          if [[ -f scripts/qaap-ts-cache-sync.mjs ]]; then
+            node scripts/qaap-ts-cache-sync.mjs save
+          fi
           if [[ "${{ steps.plugins-cache.outputs.cache-hit }}" != "true" ]]; then
             npm run download:plugins
           fi
@@ -79,6 +139,7 @@ jobs:
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
 
       - name: Cache Playwright browsers
+        if: steps.changes.outputs.docs_only != 'true'
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           # Playwright's default install path on Linux. Keyed on the lockfile so the cache
@@ -91,18 +152,34 @@ jobs:
             ${{ runner.os }}-playwright-
 
       - name: Build Playwright
+        if: steps.changes.outputs.docs_only != 'true'
         shell: bash
         run: |
           cd examples/playwright && npm run build
 
       - name: Test (playwright)
+        if: steps.changes.outputs.docs_only != 'true'
         shell: bash
         # Qaap: playwright.qaap-upstream-ci.config.ts = upstream CI config minus the `@qaap-mobile`
         # specs (run by qaap-mobile-playwright.yml with their own fixtures/env/timeouts) and minus the
         # upstream specs whose page objects depend on workbench chrome Qaap replaces (reasons inline).
-        # Including them made every run hit the 60 min job timeout before reporting anything.
-        # The playwright package is already built by the previous step.
-        run: cd examples/playwright && npx playwright test --config=./configs/playwright.qaap-upstream-ci.config.ts
+        # Run 2 parallel shards on isolated ports (:3000 and :3001) inside the same required-check job
+        # to use all 4 vCPUs without duplicating npm ci + build:browser.
+        run: |
+          cd examples/playwright
+          mkdir -p test-results playwright-report
+          QAAP_PLAYWRIGHT_PORT=3000 PLAYWRIGHT_HTML_REPORT=playwright-report/shard-1 \
+            npx playwright test --config=./configs/playwright.qaap-upstream-ci.config.ts \
+            --shard=1/2 --output=test-results/shard-1 &
+          p1=$!
+          QAAP_PLAYWRIGHT_PORT=3001 PLAYWRIGHT_HTML_REPORT=playwright-report/shard-2 \
+            npx playwright test --config=./configs/playwright.qaap-upstream-ci.config.ts \
+            --shard=2/2 --output=test-results/shard-2 &
+          p2=$!
+          rc1=0; rc2=0
+          wait "${p1}" || rc1=$?
+          wait "${p2}" || rc2=$?
+          (( rc1 == 0 && rc2 == 0 ))
         env:
           # Qaap: without these the local backend rejects unauthenticated file-system RPCs
           # ("Not signed in") and the login gate covers the workbench.
@@ -114,7 +191,7 @@ jobs:
 
       - name: Archive test results
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.changes.outputs.docs_only != 'true' }}
         with:
           name: playwright-test-results
           path: |

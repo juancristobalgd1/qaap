@@ -29,8 +29,10 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 
+const configuredPort = Number.parseInt(process.env.QAAP_PLAYWRIGHT_PORT ?? '', 10);
+const playwrightPort = Number.isInteger(configuredPort) && configuredPort > 0 ? configuredPort : 3000;
 const browserAppDir = path.resolve(__dirname, '../../browser');
-const configDir = path.join(browserAppDir, '.tmp.cfg');
+const configDir = path.join(browserAppDir, `.tmp.cfg-${playwrightPort}`);
 
 fs.rmSync(configDir, { recursive: true, force: true });
 fs.mkdirSync(configDir, { recursive: true });
@@ -38,7 +40,7 @@ fs.writeFileSync(path.join(configDir, 'settings.json'), JSON.stringify({
     'workbench.startupEditor': 'welcomePage'
 }, undefined, 4));
 
-const theia = spawn('npm', ['run', 'start'], {
+const theia = spawn('npm', ['run', 'start', '--', '--port', String(playwrightPort)], {
     cwd: browserAppDir,
     env: { ...process.env, THEIA_CONFIG_DIR: configDir },
     stdio: 'inherit',
