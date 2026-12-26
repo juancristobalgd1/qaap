@@ -1264,7 +1264,14 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
     /** @internal Used by the extracted qaap-agent-conversation-store-* modules. */
     public pendingApprovalSince(conv: QaapAgentConversation, turnStartMs: number): number | undefined {
         const lastUser = [...conv.messages].reverse().find(message => message.role === 'user' && message.taskId);
-        return lastUser?.taskId ? oldestApprovalSince(this.taskRunner.listPendingQaiqControlRequests(lastUser.taskId), turnStartMs) : undefined;
+        if (!lastUser?.taskId) {
+            return undefined;
+        }
+        const pending = [
+            ...this.taskRunner.listPendingQaiqControlRequests(lastUser.taskId),
+            ...(this.taskRunner.toolGateAsks?.list(lastUser.taskId) ?? []),
+        ];
+        return oldestApprovalSince(pending, turnStartMs);
     }
 
     /** @internal Used by the extracted qaap-agent-conversation-store-* modules. */

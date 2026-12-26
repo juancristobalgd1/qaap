@@ -592,6 +592,7 @@ export function bindOpenTranscriptThreadStoreExtracted(ctx: MobileProjectsTransc
                 }
                 ctx.host.transcriptLastFingerprint = fingerprint;
                 ctx.host.transcriptMessagesUi.renderTranscriptMessages(chatHost, document);
+                ctx.host.transcriptLastConv = document;
                 noteTranscriptSecretCardDocumentExtracted(ctx, document);
                 if (document.status === 'streaming') {
                     if (ctx.host.transcriptLastStatus !== 'streaming') {

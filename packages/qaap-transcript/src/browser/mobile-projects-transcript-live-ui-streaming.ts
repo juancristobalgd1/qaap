@@ -43,6 +43,8 @@ import { isTranscriptDocumentVisible } from '../common/qaap-transcript-document-
 import { scheduleTranscriptIdleWork } from '../common/qaap-transcript-idle-scheduler';
 import { isTranscriptAgentExecutionBusy, resolveTranscriptEffectiveStatus, isConversationTurnVisuallySettled, resolveQaapSettledPreviewRequestAction } from '@theia/qaap-shared-core/lib/common/qaap-transcript-turn-status';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
+import { noteTranscriptSecretCardDocumentExtracted } from './mobile-projects-transcript-live-ui-timeline';
+import { conversationAwaitsQuestionCard, conversationAwaitsSecretCard } from '../common/qaap-transcript-approval-inline';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import { fetchQaapPreviewConfig, isQaapAgentDrivenPreviewCached } from '@theia/qaap-shared-core/lib/browser/qaap-agent-preview-client';
 import { findLatestReadyPreviewToolUrl } from './mobile-preview-tool-card';
@@ -105,8 +107,11 @@ export function applyTranscriptSseRenderExtracted(ctx: MobileProjectsTranscriptL
     } else {
         ctx.clearTranscriptSemanticProgressClock();
     }
-    if (conversationUsesInteractiveApprovals(renderConv) && ctx.host.transcriptApprovalRefreshTimer === undefined) {
+    noteTranscriptSecretCardDocumentExtracted(ctx, renderConv);
+    if ((conversationUsesInteractiveApprovals(renderConv) || conversationAwaitsSecretCard(renderConv) || conversationAwaitsQuestionCard(renderConv))
+        && ctx.host.transcriptApprovalRefreshTimer === undefined) {
         ctx.syncTranscriptPendingApproval(renderConv);
+        ctx.scheduleTranscriptApprovalRefresh();
     }
     ctx.ensureTranscriptDevPreviewWatch(renderConv);
     ctx.maybeSyncTranscriptVisuallySettledChrome(renderConv);

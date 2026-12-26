@@ -225,6 +225,7 @@ import { QaapAgentTerminalService } from './qaap-agent-terminal-service';
 import { QaapAgentTerminalEndpoint } from './qaap-agent-terminal-endpoint';
 import { QaapAgentSecretService } from './qaap-agent-secret-service';
 import { QaapAgentSecretEndpoint } from './qaap-agent-secret-endpoint';
+import { QaapAgentQuestionEndpoint } from './qaap-agent-question-endpoint';
 import { QaapAgentDeviceEndpoint } from './qaap-agent-device-endpoint';
 import { QaapDevicesEnablement } from '@theia/qaap-devices/lib/common/qaap-device-protocol';
 import { QaapDevicesPluginEnablement } from './qaap-devices-plugin-enablement';
@@ -291,6 +292,8 @@ export default new ContainerModule((bind, _unbind, isBound, rebind, _unbindAsync
     bind(QaapAgentSecretService).toSelf().inSingletonScope();
     bind(QaapAgentSecretEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapAgentSecretEndpoint);
+    bind(QaapAgentQuestionEndpoint).toSelf().inSingletonScope();
+    bind(BackendApplicationContribution).toService(QaapAgentQuestionEndpoint);
     bind(QaapAgentDeviceEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapAgentDeviceEndpoint);
     // The per-account device plugin switch overrides the qaap-devices default (always on), whichever module loaded first.

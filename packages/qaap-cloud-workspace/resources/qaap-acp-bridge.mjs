@@ -733,7 +733,7 @@ export function identifyMcpToolCall(kind, names, rawInput, { anyKind = false } =
 /** The delegation server's tools (`qaap-delegate-mcp.mjs`): a closed list, never a pattern. */
 const QAAP_DELEGATION_TOOL_NAMES = [
     'qaaq_delegate', 'qaaq_task_send', 'qaaq_task_wait', 'qaaq_list_agents', 'qaaq_task_status', 'qaaq_task_cancel', 'qaaq_child_apply',
-    'qaaq_create_scheduled_task', 'qaaq_list_scheduled_tasks', 'html_render',
+    'qaaq_create_scheduled_task', 'qaaq_list_scheduled_tasks', 'html_render', 'ask_user_question',
     'preview_start', 'preview_status', 'preview_logs', 'preview_stop', 'preview_restart', 'preview_snapshot',
     'preview_navigate', 'preview_interact', 'preview_flow', 'preview_evaluate', 'preview_console',
     'terminal_list', 'terminal_create', 'terminal_write', 'terminal_read', 'terminal_close',
@@ -765,6 +765,16 @@ function ownMcpToolCall(kind, names, serverNames, rawInput) {
 export function isOwnVisualToolCall(kind, names, serverNames, rawInput = {}, cwd = '/') {
     const call = ownMcpToolCall(kind, names, serverNames, rawInput);
     return !!call && call.tool === 'html_render' && typeof call.args.html === 'string' && call.args.html.trim() !== ''
+        && hasNoGuardedInput('other', call.args, cwd);
+}
+
+/**
+ * Whether the call is ask_user_question of this turn's own server with a `questions` array and nothing a gate guard
+ * inspects: interactive questions only ask the user, so read-only / plan turns may use them too.
+ */
+export function isOwnQuestionToolCall(kind, names, serverNames, rawInput = {}, cwd = '/') {
+    const call = ownMcpToolCall(kind, names, serverNames, rawInput);
+    return !!call && call.tool === 'ask_user_question' && Array.isArray(call.args.questions)
         && hasNoGuardedInput('other', call.args, cwd);
 }
 
@@ -1208,9 +1218,10 @@ export async function runBridgeTurn(options, prompt, io) {
         const kind = mcpCall ? 'other' : reportedKind;
         const input = mcpCall ? canonicalToolInput(kind, mcpCall.args, [], io.cwd) : canonicalToolInput(kind, rawInput, locations, io.cwd);
         const serverNames = (io.mcpServers ?? []).map(server => server.name);
-        // html_render of the task's own server shows a visual only: read-only turns may use it too.
+        // html_render shows a visual only and ask_user_question only prompts the user: read-only turns may use both.
         const ownVisual = isOwnVisualToolCall(kind, names, serverNames, rawInput, io.cwd);
-        const refusal = ownVisual ? undefined : refusePermissionLocally(options.mode, kind, input);
+        const ownQuestion = isOwnQuestionToolCall(kind, names, serverNames, rawInput, io.cwd);
+        const refusal = (ownVisual || ownQuestion) ? undefined : refusePermissionLocally(options.mode, kind, input);
         if (refusal) {
             note(`Blocked: ${refusal}`);
             declined = true;

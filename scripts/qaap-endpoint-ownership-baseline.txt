@@ -96,3 +96,9 @@ packages/qaap-cloud-workspace/src/node/user-mcp/qaap-user-mcp-agent-endpoint.ts 
 # Authenticated in authorize() by the Tool Gate agent-MCP token (QaapToolGateTokenService.authorize,
 # scope `mcp`, bound to one task and its owner); in a tenant backend the token's owner must be the
 # tenant login. Every call then goes through QaapUserMcpAgentService (task owner, approval, limits).
+
+packages/qaap-cloud-workspace/src/node/qaap-agent-question-endpoint.ts :: POST `${QAAP_AGENT_QUESTION_API_PATH}${QAAP_AGENT_QUESTION_ROUTES.ask}`
+# Interactive multiple-choice question tool (`ask_user_question`) for a running agent turn, called by
+# `resources/qaap-delegate-mcp.mjs` (not by a browser session). Authenticated in authenticate() by
+# QaapToolGateTokenService.authorize with scope `question`, bound to one running attended task and its
+# owner; in tenant mode the token owner must match QAAP_TENANT_LOGIN_ENV, and one-shot grants are rejected.
