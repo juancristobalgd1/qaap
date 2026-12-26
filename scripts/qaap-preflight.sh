@@ -73,8 +73,10 @@ if [ "$MODE" = full ] && [ "$INSTALL_SET" = 0 ]; then INSTALL=1; fi
 
 OS_NAME="$(uname -s)"
 export NODE_OPTIONS="${NODE_OPTIONS:---max_old_space_size=4096}"
-# Same as CI: lerna runs without the Nx daemon.
+# Same as CI: lerna runs without the Nx daemon, pinned to this worktree root so nested
+# worktrees (e.g. .claude/worktrees/*) never escape to the outer checkout.
 export NX_DAEMON=false
+export NX_WORKSPACE_ROOT_PATH="$ROOT"
 
 # ---- step bookkeeping (indexed arrays only: bash 3.2) ------------------------------------------
 STEP_NAMES=()
@@ -209,7 +211,14 @@ require_node_modules() {
     fi
 }
 
-compile_step() { require_node_modules && npm run compile; }
+compile_step() {
+    require_node_modules || return 1
+    if [ -f scripts/qaap-ts-cache-sync.mjs ]; then
+        node scripts/qaap-ts-cache-sync.mjs compile
+    else
+        npm run compile
+    fi
+}
 
 package_graph_step() { require_node_modules && node scripts/qaap-package-graph-check.js; }
 
@@ -220,8 +229,8 @@ electron_and_git_status() {
 changed_lint() {
     git rev-parse --verify --quiet "${BASE_REF}^{commit}" >/dev/null \
         || { echo "Base ref ${BASE_REF} not found; git fetch origin master or pass --base." >&2; return 2; }
-    # --no-bail: lint otherwise stops at the first failing package and hides later errors.
-    npx lerna run lint --since "$BASE_REF" --include-dependents --no-bail
+    # Lint only changed TS/TSX files with bounded heap (~700 MB vs ~2-4 GB per full package).
+    node scripts/qaap-lint-changed.mjs --base "$BASE_REF"
 }
 
 changed_tests() {
@@ -288,29 +297,31 @@ fi
 echo "[preflight] No step needs CI-only secrets: CI passes GITHUB_TOKEN only to avoid GitHub API rate"
 echo "            limits (ripgrep, plugins); export GITHUB_TOKEN yourself if downloads get rate-limited."
 
-# qaap-guards.yml, pre-install part (same order).
+# qaap-guards.yml + qaap-drift-check.yml offline guards (batched so independent node --test suites run concurrently).
 run_step "guards: fetch reviewed upstream base" fetch_upstream_base
 run_step "guards: drift check" node scripts/qaap-drift-check.js
-run_step "guards: legacy workflow cleanup regression" node --test scripts/qaap-legacy-workflows.test.js
-run_step "guards: tenant backend isolation check regression" node --test scripts/qaap-tenant-backend-isolation-check.test.js
+run_step "guards: offline node regression tests (parallel)" node --test \
+    scripts/qaap-legacy-workflows.test.js \
+    scripts/qaap-tenant-backend-isolation-check.test.js \
+    scripts/qaap-mobile-required-ci.test.js \
+    scripts/qaap-post-deploy-agent-smoke.test.mjs \
+    scripts/qaap-mobile-bundle-guard.test.js \
+    scripts/qaap-preview-bench.test.mjs \
+    scripts/qaap-start-browser.test.mjs \
+    scripts/qaap-drift-check.test.js \
+    scripts/qaap-release-config-check.test.js \
+    scripts/qaap-whop-setup.test.mjs \
+    scripts/qaap-persist-runtime-state.test.mjs \
+    scripts/qaap-runtime-state-copy.test.js
 linux_only_step "guards: tenant host loopback guard regression" bash scripts/qaap-tenant-loopback-guard.test.sh
 linux_only_step "guards: Dockerfile base image pin regression" bash scripts/qaap-dockerfile-base-pin-check.test.sh
 run_step "guards: CI apt installer regression" bash scripts/qaap-ci-apt-install.test.sh
 run_step "guards: tenant image seed regression" bash scripts/qaap-vps-tenant-image.test.sh
 run_step "guards: VPS rollback regression" bash scripts/qaap-vps-rollback.test.sh
-run_step "guards: required mobile E2E workflow regression" node --test scripts/qaap-mobile-required-ci.test.js
-run_step "guards: post-deploy agent smoke regression" node --test scripts/qaap-post-deploy-agent-smoke.test.mjs
-run_step "guards: mobile bundle guard regression" node --test scripts/qaap-mobile-bundle-guard.test.js
-run_step "guards: preview bench helpers regression" node --test scripts/qaap-preview-bench.test.mjs
-run_step "guards: browser start script preview port regression" node --test scripts/qaap-start-browser.test.mjs
 run_step "guards: endpoint ownership check" node scripts/qaap-endpoint-ownership-check.js
-
-# qaap-drift-check.yml (the drift check itself already ran above).
 run_step "drift: ts-nocheck ratchet" npm run -s qaap:ts-nocheck-check
 run_step "drift: specs own their jsdom" node scripts/qaap-spec-jsdom-check.js
-run_step "drift: drift guard failure modes" node --test scripts/qaap-drift-check.test.js
 linux_only_step "drift: beta release gate decisions" bash scripts/qaap-launch-gate.test.sh
-run_step "drift: release readiness payload validation" node --test scripts/qaap-release-config-check.test.js
 run_step "drift: candidate image gate orchestration" bash scripts/qaap-image-smoke.test.sh
 run_step "drift: post-deploy image cleanup retention" bash scripts/qaap-vps-image-prune.test.sh
 run_step "drift: post-deploy user smoke behavior" bash scripts/qaap-vps-post-deploy-user-smoke.test.sh
@@ -320,9 +331,7 @@ else
     skip_step "drift: backup restore safety and integrity" "needs python3 >= 3.12 (tarfile.data_filter)"
 fi
 linux_only_step "drift: backup publication and retention" bash scripts/qaap-vps-backup.test.sh
-run_step "drift: Whop setup script" node --test scripts/qaap-whop-setup.test.mjs
 run_step "drift: offsite backup round trip" bash scripts/qaap-vps-offsite-backup.test.sh
-run_step "drift: runtime state migration safeguards" node --test scripts/qaap-persist-runtime-state.test.mjs scripts/qaap-runtime-state-copy.test.js
 
 if [ "$INSTALL" = 1 ]; then
     run_step "install: npm ci (with retries)" bash scripts/qaap-npm-ci-retry.sh

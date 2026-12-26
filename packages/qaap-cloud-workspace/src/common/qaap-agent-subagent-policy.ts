@@ -34,10 +34,12 @@ const UNAVAILABLE_SKILL_NAMES = new Set([
     'code-guide',
 ]);
 
-export function buildAgentDirectExecutionPromptBlock(options: { readonly agentQuestions?: boolean } = {}): string {
-    const questionLines = options.agentQuestions
+export function buildAgentDirectExecutionPromptBlock(options: { readonly agentQuestions?: boolean | 'mcp' } = {}): string {
+    const questionToolName = options.agentQuestions === 'mcp' ? 'ask_user_question' : 'AskUserQuestion';
+    const hasQuestions = options.agentQuestions === true || options.agentQuestions === 'mcp';
+    const questionLines = hasQuestions
         ? [
-            'AskUserQuestion IS available in this turn: the user sees your question as a card and answers it while you wait.',
+            `${questionToolName} IS available in this turn: the user sees your question as a card and answers it while you wait.`,
             'Use it only for a decision that is genuinely the user\'s and that you cannot settle from the request, the code or a sensible default'
                 + ' (e.g. choosing between products, a destructive or costly step, an ambiguous requirement). Ask once, with 2-4 concrete options,'
                 + ' the recommended one first and labelled "(Recommended)". Never ask for secrets, tokens or passwords, and never ask to confirm'
@@ -50,7 +52,7 @@ export function buildAgentDirectExecutionPromptBlock(options: { readonly agentQu
         SUBAGENT_POLICY_MARKER,
         'QAIQ is a Claude Code / OpenClaude CLI on the VPS — not the in-browser Theia Coder agent.',
         'Never use Theia Coder functions (~{getFileContent}, ~{runTask}, qaap_bootstrap_*, launch configs, IDE skills, or MCP bridges).',
-        options.agentQuestions
+        hasQuestions
             ? 'Qaap runs a single headless conversation — Task subagents and Skill are not available.'
             : 'Qaap runs a single headless conversation — Task subagents, Skill, and AskUserQuestion are not available.',
         'The Agent tool IS available but ONLY with subagent_type="verification" — use it to verify non-trivial work (3+ file edits, backend/API changes) before reporting completion. Never call Agent with any other subagent_type (web-dev, react-debug, explore, claude-code-guide, etc.) — they are not available.',

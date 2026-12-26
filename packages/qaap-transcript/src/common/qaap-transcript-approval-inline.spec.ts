@@ -5,7 +5,7 @@
 
 import { expect } from 'chai';
 import type { QaapAgentApprovalRequestDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-approval-client';
-import { conversationAwaitsSecretCard, resolveTranscriptApprovalQueryCwd, resolveTranscriptInlineApproval } from './qaap-transcript-approval-inline';
+import { conversationAwaitsQuestionCard, conversationAwaitsSecretCard, resolveTranscriptApprovalQueryCwd, resolveTranscriptInlineApproval } from './qaap-transcript-approval-inline';
 
 describe('resolveTranscriptInlineApproval', () => {
     it('returns the newest pending approval for the open conversation', () => {
@@ -77,6 +77,53 @@ describe('conversationAwaitsSecretCard', () => {
         expect(conversationAwaitsSecretCard({ status: 'idle', messages: [{ role: 'agent', segments: [tool('mcp__qaaq_0123456789abcdef__request_secret', false)] }] })).to.equal(false);
         expect(conversationAwaitsSecretCard({ status: 'streaming', messages: [{ role: 'agent', segments: [tool('Bash', false), tool('not_request_secrets', false)] }] })).to.equal(false);
         expect(conversationAwaitsSecretCard(undefined)).to.equal(false);
+    });
+});
+
+describe('conversationAwaitsQuestionCard', () => {
+    const tool = (name: string, finished: boolean) => ({ type: 'tool' as const, toolUseId: 't1', name, args: '{}', finished });
+
+    it('is true while the latest agent message has an unfinished ask_user_question or AskUserQuestion call', () => {
+        for (const name of [
+            'mcp__qaaq_0123456789abcdef__ask_user_question',
+            'qaaq_0123456789abcdef-ask_user_question',
+            'qaaq_0123456789abcdef.ask_user_question',
+            'ask_user_question',
+            'AskUserQuestion',
+        ]) {
+            expect(conversationAwaitsQuestionCard({
+                status: 'streaming',
+                messages: [{ role: 'user' }, { role: 'agent', segments: [tool('Bash', true), tool(name, false)] }],
+            }), name).to.equal(true);
+        }
+    });
+
+    it('is false once finished, when idle, or for other tools', () => {
+        expect(conversationAwaitsQuestionCard({ status: 'streaming', messages: [{ role: 'agent', segments: [tool('mcp__qaaq_0123456789abcdef__ask_user_question', true)] }] })).to.equal(false);
+        expect(conversationAwaitsQuestionCard({ status: 'idle', messages: [{ role: 'agent', segments: [tool('mcp__qaaq_0123456789abcdef__ask_user_question', false)] }] })).to.equal(false);
+        expect(conversationAwaitsQuestionCard({ status: 'streaming', messages: [{ role: 'agent', segments: [tool('Bash', false)] }] })).to.equal(false);
+        expect(conversationAwaitsQuestionCard(undefined)).to.equal(false);
+    });
+
+    it('detects pending ask_user_question from live traceEvents when segments are not yet materialized', () => {
+        expect(conversationAwaitsQuestionCard({
+            status: 'streaming',
+            messages: [{
+                role: 'agent',
+                traceEvents: [
+                    { type: 'tool_call', id: 'tc-1', name: 'mcp__qaaq_0123456789abcdef__ask_user_question', args: '{}', status: 'running' },
+                ],
+            }],
+        })).to.equal(true);
+        expect(conversationAwaitsQuestionCard({
+            status: 'streaming',
+            messages: [{
+                role: 'agent',
+                traceEvents: [
+                    { type: 'tool_call', id: 'tc-1', name: 'mcp__qaaq_0123456789abcdef__ask_user_question', args: '{}', status: 'completed' },
+                ],
+            }],
+        })).to.equal(false);
     });
 });
 

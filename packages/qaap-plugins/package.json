@@ -47,8 +47,9 @@
     "clean": "theiaext clean",
     "compile": "theiaext compile && node scripts/build-office-apps.mjs",
     "lint": "theiaext lint",
-    "test": "theiaext test",
-    "watch": "theiaext watch"
+    "test": "node ../../scripts/qaap-run-mocha.mjs",
+    "watch": "theiaext watch",
+    "test:coverage": "node ../../scripts/qaap-run-mocha.mjs --coverage"
   },
   "nyc": {
     "extends": "../../configs/nyc.json"

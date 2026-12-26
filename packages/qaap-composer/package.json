@@ -46,8 +46,9 @@
     "sync:mcp-plugin-icons": "node scripts/qaap-mcp-plugin-icons-sync.js",
     "check:mcp-plugin-icons": "node scripts/qaap-mcp-plugin-icons-sync.js --check",
     "lint": "theiaext lint",
-    "test": "nyc mocha --config ../../configs/mocharc.yml \"./lib/**/*.*spec.js\"",
-    "watch": "theiaext watch"
+    "test": "node ../../scripts/qaap-run-mocha.mjs",
+    "watch": "theiaext watch",
+    "test:coverage": "node ../../scripts/qaap-run-mocha.mjs --coverage"
   },
   "devDependencies": {
     "@theia/ext-scripts": "1.73.0"

@@ -73,7 +73,7 @@ jobs:
   # ubuntu26.04-x64"). Unpin once Playwright supports it.
   gate:
     name: Pre-deploy smoke gate
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.QAAP_RUNNER_LINUX_24 || 'ubuntu-24.04' }}
     timeout-minutes: 40
     needs: resolve_source
     if: github.repository == 'juancristobalgd1/qaap' && github.event.inputs.skip_gate != 'true'
@@ -274,7 +274,7 @@ jobs:
 
   publish_image:
     name: Publish immutable GHCR image
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.QAAP_RUNNER_LINUX_24 || 'ubuntu-24.04' }}
     timeout-minutes: 60
     # Build the image while the gate runs: the gate takes ~4 min and the build ~17 min, so waiting
     # for the gate first only adds latency. The deploy job still requires the gate, so a failed gate
@@ -408,7 +408,7 @@ jobs:
 
   verify_image:
     name: Verify exact candidate image
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.QAAP_RUNNER_LINUX_24 || 'ubuntu-24.04' }}
     timeout-minutes: 15
     needs: publish_image
     if: always() && needs.publish_image.result == 'success'

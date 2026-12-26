@@ -36,8 +36,9 @@
     "clean": "theiaext clean",
     "compile": "theiaext compile",
     "lint": "theiaext lint",
-    "test": "theiaext test",
-    "watch": "theiaext watch"
+    "test": "node ../../scripts/qaap-run-mocha.mjs",
+    "watch": "theiaext watch",
+    "test:coverage": "node ../../scripts/qaap-run-mocha.mjs --coverage"
   },
   "devDependencies": {
     "@theia/ext-scripts": "1.73.0",
