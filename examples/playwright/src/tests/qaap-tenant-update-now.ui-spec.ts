@@ -85,13 +85,6 @@ async function openWorkHub(
     return { page, context, posts: stub.posts };
 }
 
-async function dismissMobileTutorial(page: Page): Promise<void> {
-    const skip = page.locator('button').filter({ hasText: /^skip$/i }).first();
-    if (await skip.count()) {
-        await skip.click();
-    }
-}
-
 async function waitForWorkHubReady(page: Page): Promise<void> {
     await expect(page.locator('.theia-mobile-projects:visible .theia-mobile-projects-sticky-composer-input').first())
         .toBeVisible({ timeout: 60_000 });
@@ -160,7 +153,6 @@ async function runUpdateFlow(
 ): Promise<void> {
     const { page, context, posts } = await openWorkHub(args, options, scenario);
     try {
-        await dismissMobileTutorial(page);
         await waitForWorkHubReady(page);
         await openSessionsSidebar(page);
 
@@ -225,7 +217,6 @@ test.describe('@qaap-mobile Work Hub update chip (mobile)', () => {
             { pending: true, runningTasks: 0 },
         );
         try {
-            await dismissMobileTutorial(page);
             await waitForWorkHubReady(page);
             await openSessionsSidebar(page);
             await expect(page.getByRole('button', { name: CHIP_NAME })).toBeVisible({ timeout: 30_000 });
@@ -250,7 +241,6 @@ test.describe('@qaap-mobile Work Hub update chip (mobile)', () => {
             { pending: false, runningTasks: 0 },
         );
         try {
-            await dismissMobileTutorial(page);
             await waitForWorkHubReady(page);
             await openSessionsSidebar(page);
             await expect(page.locator('.theia-mobile-work-hub-sessions-sidebar-foot .theia-workbench-account-btn')).toBeVisible();

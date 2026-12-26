@@ -37,13 +37,6 @@ interface TranscriptViewportSample {
     readonly rows: readonly { readonly index: number; readonly id: string; readonly top: number; readonly visible: boolean }[];
 }
 
-async function dismissMobileTutorial(page: Page): Promise<void> {
-    const skip = page.locator('button').filter({ hasText: /^skip$/i }).first();
-    if (await skip.count()) {
-        await skip.click();
-    }
-}
-
 async function enableWorkHubPerfProbe(page: Page): Promise<void> {
     await page.evaluate((key: string) => {
         window.sessionStorage.setItem(key, '1');
@@ -239,7 +232,6 @@ test.describe('@qaap-mobile Transcript long-streaming performance', () => {
         await app.waitForShellAndInitialized();
         await enableWorkHubPerfProbe(app.page);
         await app.waitForShellAndInitialized();
-        await dismissMobileTutorial(app.page);
         await expect(app.page.locator('.theia-mobile-projects-sticky-composer-input')).toBeVisible({ timeout: 60_000 });
         await waitForWorkHubPerfProbe(app.page);
 

@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import * as path from 'path';
 import { TheiaAppLoader } from '../theia-app-loader';
 import { TheiaWorkspace } from '../theia-workspace';
@@ -18,13 +18,6 @@ const SAMPLE_FILES = path.join(path.resolve(__dirname, '../../src/tests/resource
 /** The inline transcript scroller: the element that actually scrolls the messages. */
 const INLINE_TRANSCRIPT_SCROLLER = '.theia-mobile-agents-hub-inline-transcript:visible .theia-mobile-agent-transcript-real-chat>.theia-mobile-agent-transcript';
 
-async function dismissMobileTutorial(page: Page): Promise<void> {
-    const skip = page.locator('button').filter({ hasText: /^skip$/i }).first();
-    if (await skip.count()) {
-        await skip.click();
-    }
-}
-
 for (const viewport of DESKTOP_WORK_HUB_VIEWPORTS) {
     test.describe(`@qaap-mobile transcript scroller column edge (${viewport.width}px)`, () => {
 
@@ -35,7 +28,6 @@ for (const viewport of DESKTOP_WORK_HUB_VIEWPORTS) {
             const app = await TheiaAppLoader.load({ playwright, browser }, ws);
             await app.waitForShellAndInitialized();
             const page = app.page;
-            await dismissMobileTutorial(page);
             await expect(page.locator('.theia-mobile-projects:visible .theia-mobile-projects-sticky-composer-input').first()).toBeVisible({ timeout: 60_000 });
 
             const scroller = page.locator(INLINE_TRANSCRIPT_SCROLLER).first();

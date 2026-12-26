@@ -119,13 +119,6 @@ async function openWorkHub(args: PlaywrightWorkerArgs, viewport: Viewport, state
     return { page, context };
 }
 
-async function dismissMobileTutorial(page: Page): Promise<void> {
-    const skip = page.locator('button').filter({ hasText: /^skip$/i }).first();
-    if (await skip.count()) {
-        await skip.click();
-    }
-}
-
 async function waitForWorkHubReady(page: Page): Promise<void> {
     await expect(page.locator('.theia-mobile-projects:visible .theia-mobile-projects-sticky-composer-input').first())
         .toBeVisible({ timeout: 60_000 });
@@ -180,7 +173,6 @@ test.describe('@qaap-mobile harness availability in the agent picker', () => {
             const state: HarnessState = { session: 'signed-out' };
             const { page, context } = await openWorkHub({ playwright, browser }, viewport, state);
             try {
-                await dismissMobileTutorial(page);
                 await waitForWorkHubReady(page);
                 await openAgentPicker(page);
                 await selectOpenCodeRail(page);
@@ -210,7 +202,6 @@ test.describe('@qaap-mobile harness availability in the agent picker', () => {
             const state: HarnessState = { session: 'signed-in' };
             const { page, context } = await openWorkHub({ playwright, browser }, viewport, state);
             try {
-                await dismissMobileTutorial(page);
                 await waitForWorkHubReady(page);
                 await openAgentPicker(page);
                 await selectOpenCodeRail(page);
@@ -230,7 +221,6 @@ test.describe('@qaap-mobile harness availability in the agent picker', () => {
             const state: HarnessState = { session: 'checking' };
             const { page, context } = await openWorkHub({ playwright, browser }, viewport, state);
             try {
-                await dismissMobileTutorial(page);
                 await waitForWorkHubReady(page);
                 await openAgentPicker(page);
                 await selectOpenCodeRail(page);
@@ -249,7 +239,6 @@ test.describe('@qaap-mobile harness availability in the agent picker', () => {
             const state: HarnessState = { session: 'signed-in' };
             const { page, context } = await openWorkHub({ playwright, browser }, viewport, state);
             try {
-                await dismissMobileTutorial(page);
                 await waitForWorkHubReady(page);
                 // Pick the Pro model while signed in, so it becomes the stored choice for this project.
                 await openAgentPicker(page);
@@ -259,7 +248,6 @@ test.describe('@qaap-mobile harness availability in the agent picker', () => {
                 // The sign-in ends: the stored choice stays, and the catalog now locks it.
                 state.session = 'signed-out';
                 await page.reload();
-                await dismissMobileTutorial(page);
                 await waitForWorkHubReady(page);
 
                 // Type and submit with the keyboard, the way the user does: the send control is only enabled once the
@@ -337,7 +325,6 @@ test.describe('@qaap-mobile signed-out Pro harnesses in the agent picker', () =>
                 try {
                     await stubSignedOutHarness(page, harness);
                     await TheiaAppLoader.load({ playwright, browser: { newPage: async () => page } as unknown as Browser });
-                    await dismissMobileTutorial(page);
                     await waitForWorkHubReady(page);
                     await openAgentPicker(page);
                     await modelPicker(page).getByRole('button', { name: harness.label, exact: true }).click({ timeout: 30_000 });

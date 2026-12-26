@@ -19,13 +19,6 @@ const DEV_PREVIEW_PORT = 5173;
 /** Ports the preview allocator walks from :5173 before this spec's servers would land elsewhere. */
 const DEV_PREVIEW_PORT_RANGE = 8;
 
-async function dismissMobileTutorial(page: Page): Promise<void> {
-    const skip = page.locator('button').filter({ hasText: /^skip$/i }).first();
-    if (await skip.count()) {
-        await skip.click();
-    }
-}
-
 async function waitForWorkHubReady(page: Page): Promise<void> {
     await expect(page.locator('.theia-mobile-projects:visible .theia-mobile-projects-sticky-composer-input').first())
         .toBeVisible({ timeout: 60_000 });
@@ -404,7 +397,6 @@ test.describe('@qaap-mobile transcript dev preview flow', () => {
             const app = await TheiaAppLoader.load({ playwright, browser }, ws);
             viteDevServer = await startWorkspaceViteDevServer(ws.path);
             await app.waitForShellAndInitialized();
-            await dismissMobileTutorial(app.page);
             await runWorkHubProxiedPreviewFlow(app.page, ws.pathAsUrl(''));
             await app.page.close();
         } finally {
@@ -421,7 +413,6 @@ test.describe('@qaap-mobile transcript dev preview flow', () => {
             const app = await TheiaAppLoader.load({ playwright, browser }, ws);
             viteDevServer = await startWorkspaceViteDevServer(path.join(ws.path, path.basename(VITE_SUBFOLDER_APP)));
             await app.waitForShellAndInitialized();
-            await dismissMobileTutorial(app.page);
             await runWorkHubProxiedPreviewFlow(app.page, ws.pathAsUrl(''), path.basename(VITE_SUBFOLDER_APP));
             await app.page.close();
         } finally {

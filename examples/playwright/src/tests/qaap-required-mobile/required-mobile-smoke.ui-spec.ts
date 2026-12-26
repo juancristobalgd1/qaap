@@ -10,11 +10,6 @@ test.describe('@qaap-mobile required shell smoke', () => {
     test('mobile viewport opens the Work Hub with a usable composer', async ({ playwright, browser }) => {
         const app = await TheiaAppLoader.load({ playwright, browser });
         try {
-            const skipTutorial = app.page.locator('button').filter({ hasText: /^skip$/i }).first();
-            if (await skipTutorial.count()) {
-                await skipTutorial.click();
-            }
-
             await expect(app.page.locator('#theia-app-shell')).toHaveClass(/theia-mod-mobile-one-column/);
             const workHub = app.page.locator('.theia-mobile-projects:visible');
             await expect(workHub).toHaveClass(/theia-mod-agents-hub/);
