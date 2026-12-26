@@ -9,7 +9,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { Emitter } from '@theia/core/lib/common/event';
-import type { QaapAgentBackgroundJob } from '@theia/qaap-shared-core/lib/common/qaap-agent-background-job';
+import { isBackgroundJobActive, type QaapAgentBackgroundJob } from '@theia/qaap-shared-core/lib/common/qaap-agent-background-job';
 import { toConversationSummary, type QaapAgentConversation, type QaapAgentConversationEvent, type QaapAgentMessage } from '../common/qaap-agent-conversation';
 import { QAAP_AGENT_BG_KILL_GRACE_MS, QAAP_AGENT_BG_MAX_LIFETIME_MS, QAAP_AGENT_BG_MAX_WATCH_LIFETIME_MS } from '../common/qaap-agent-bg-protocol';
 import {
@@ -25,6 +25,7 @@ import {
 } from './qaap-agent-background-job-service';
 import { recordBackgroundJobsExtracted } from './qaap-agent-conversation-store-background-jobs';
 import type { QaapTaskSandbox } from './qaap-task-sandbox';
+import { QaapTrackedConversationMap } from './qaap-tracked-conversation-map';
 import { maybeAutoContinueIncompleteTurn } from './qaap-agent-conversation-store-helpers';
 import { resolveLoopBudgetKey } from './qaap-agent-conversation-store-utils';
 
@@ -153,8 +154,11 @@ function conversation(overrides: Partial<QaapAgentConversation> = {}): QaapAgent
     };
 }
 
-function createHarness(initial: QaapAgentConversation[] = [conversation()]): Harness {
-    const conversations = new Map(initial.map(conv => [conv.id, conv]));
+function createHarness(
+    initial: QaapAgentConversation[] = [conversation()],
+    conversations: Map<string, QaapAgentConversation> = new Map(initial.map(conv => [conv.id, conv])),
+    serviceClass: new () => TestableJobService = TestableJobService,
+): Harness {
     const events = new Emitter<QaapAgentConversationEvent>();
     const cancelRequests = new Emitter<string>();
     const posted: Harness['posted'] = [];
@@ -187,7 +191,7 @@ function createHarness(initial: QaapAgentConversation[] = [conversation()]): Har
             return next;
         },
     };
-    const service = new TestableJobService();
+    const service = new serviceClass();
     service.baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-bg-spec-'));
     Object.assign(service, {
         store,
@@ -217,12 +221,61 @@ function createHarness(initial: QaapAgentConversation[] = [conversation()]): Har
     };
 }
 
+/** The `markLostJobs` that hydrated every conversation, kept as the oracle for what the head scan must still do. */
+class HydratingJobService extends TestableJobService {
+    override markLostJobs(): void {
+        if (this.started) {
+            return;
+        }
+        this.started = true;
+        const now = this.now();
+        const ids = [...this.store.conversations.keys()];
+        for (const id of ids) {
+            const conv = this.store.get(id);
+            if (conv?.backgroundJobs?.some(job => isBackgroundJobActive(job) && !this.live.has(this.key(id, job.id)))) {
+                this.store.recordBackgroundJobs(id, jobs => jobs.map(job => isBackgroundJobActive(job) && !this.live.has(this.key(id, job.id))
+                    ? { ...job, state: 'lost' as const, endedAt: now, reportPending: true }
+                    : job));
+            }
+        }
+        for (const id of ids) {
+            const conv = this.store.get(id);
+            if (conv && this.hasReportPending(conv) && this.canResumeNow(conv)) {
+                this.scheduleResume(id);
+            }
+        }
+    }
+}
+
+/** A restored store: every row persisted, only `maxHot` kept in RAM, and each load from disk counted. */
+function coldStore(initial: readonly QaapAgentConversation[], maxHot: number): { map: QaapTrackedConversationMap; loads: string[] } {
+    const disk = new Map(initial.map(conv => [conv.id, JSON.stringify(conv)]));
+    const loads: string[] = [];
+    const map = new QaapTrackedConversationMap();
+    for (const [id, raw] of disk) {
+        map.load(id, JSON.parse(raw) as QaapAgentConversation, raw);
+    }
+    map.attachColdStorage({
+        maxHotEntries: maxHot,
+        loadRow: id => {
+            loads.push(id);
+            return JSON.parse(disk.get(id)!) as QaapAgentConversation;
+        },
+    });
+    return { map, loads };
+}
+
+const persistedJob = (state: QaapAgentBackgroundJob['state'], reportPending?: boolean): QaapAgentBackgroundJob => ({
+    id: 'bg-1', command: 'npm test', startedAt: 5, state, logPath: '/nonexistent/bg-1.log',
+    ...(reportPending !== undefined ? { reportPending } : {}),
+});
+
 const caller = (conversationId = 'conv-a'): { conversationId: string; cwd: string } => ({ conversationId, cwd: '/repo' });
 
 describe('QaapAgentBackgroundJobService', () => {
     let harnesses: Harness[] = [];
-    const make = (initial?: QaapAgentConversation[]): Harness => {
-        const h = createHarness(initial);
+    const make = (initial?: QaapAgentConversation[], map?: Map<string, QaapAgentConversation>, serviceClass?: new () => TestableJobService): Harness => {
+        const h = createHarness(initial, map, serviceClass);
         harnesses.push(h);
         return h;
     };
@@ -870,6 +923,58 @@ describe('QaapAgentBackgroundJobService', () => {
     it('strips ANSI escapes', () => {
         expect(stripAnsi('\u001b[1m\u001b[31mERR\u001b[0m ok')).to.equal('ERR ok');
     });
+    it('reloads from disk only the conversations with a job to settle or report after a restart', () => {
+        const initial = Array.from({ length: 60 }, (_, index) => conversation({ id: `conv-${index}` }));
+        initial[3] = conversation({ id: 'conv-3', backgroundJobs: [persistedJob('running')] });
+        initial[7] = conversation({ id: 'conv-7', backgroundJobs: [persistedJob('succeeded', true)] });
+        initial[9] = conversation({ id: 'conv-9', backgroundJobs: [persistedJob('succeeded')] });
+        const { map, loads } = coldStore(initial, 2);
+        const h = make(initial, map);
+        h.service.markLostJobs();
+        expect([...new Set(loads)].sort()).to.deep.equal(['conv-3', 'conv-7']);
+        expect(loads).to.have.length(2);
+        h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
+        expect(h.posted.map(post => post.conversationId).sort()).to.deep.equal(['conv-3', 'conv-7']);
+        expect(map.get('conv-3')!.backgroundJobs![0].state).to.equal('lost');
+    });
+
+    it('settles and resumes the same as the hydrating sweep on random restored stores', () => {
+        let seed = 11;
+        const pick = <T>(values: readonly T[]): T => values[(seed = (seed * 48271) % 2147483647) % values.length];
+        const states = ['running', 'stopping', 'succeeded', 'failed', 'stopped', 'timed-out', 'lost'] as const;
+        for (let round = 0; round < 40; round++) {
+            const initial = Array.from({ length: 30 }, (_, index) => {
+                const jobs = Array.from({ length: pick([0, 0, 0, 1, 2]) }, (_unused, job) =>
+                    ({ ...persistedJob(pick(states), pick([undefined, false, true])), id: `bg-${job + 1}` }));
+                return conversation({
+                    id: `conv-${index}`,
+                    status: pick(['idle', 'idle', 'idle', 'failed', 'streaming']),
+                    archived: pick([false, false, false, true]),
+                    interactionModeId: pick(['agent', 'agent', 'agent', 'plan']),
+                    ...(jobs.length ? { backgroundJobs: jobs } : {}),
+                });
+            });
+            const busy = initial.filter(() => pick([true, false, false, false, false, false])).map(conv => conv.id);
+            const touched = initial.filter(() => pick([true, false, false, false])).map(conv => conv.id);
+            const run = (serviceClass: new () => TestableJobService) => {
+                const { map } = coldStore(initial, 4);
+                const h = make(initial, map, serviceClass);
+                h.activeTasks = new Set(busy);
+                // Hot rows changed in place are read from the live object, not from what was on disk or evicted.
+                for (const id of touched) {
+                    const conv = map.get(id)!;
+                    (conv as { backgroundJobs?: readonly QaapAgentBackgroundJob[] }).backgroundJobs = [persistedJob('running')];
+                }
+                h.service.markLostJobs();
+                h.service.advance(QAAP_AGENT_BG_RESUME_DELAY_MS);
+                return {
+                    jobs: initial.map(conv => map.get(conv.id)!.backgroundJobs),
+                    posted: h.posted.map(post => [post.conversationId, post.content]),
+                };
+            };
+            expect(run(TestableJobService)).to.deep.equal(run(HydratingJobService));
+        }
+    });
 });
 
 describe('textual auto-continue while a background job runs', () => {
@@ -903,4 +1008,5 @@ describe('textual auto-continue while a background job runs', () => {
         expect(run([{ id: 'bg-1', command: 'npm install', startedAt: 1, state: 'running', logPath: '/tmp/l' }])).to.equal(0);
         expect(run([{ id: 'bg-1', command: 'npm install', startedAt: 1, state: 'succeeded', exitCode: 0, endedAt: 2, logPath: '/tmp/l' }])).to.equal(1);
     });
+
 });

@@ -68,6 +68,7 @@ import {
 import { resolveLastTurnActivityMs } from '../common/qaap-agent-turn-watchdog';
 import { sumQaapTurnUsage, type QaapTurnUsage } from '../common/qaap-turn-usage';
 import { isQaapConversationWritableHere } from './qaap-handoff-conversation-guard';
+import { conversationHeads, type QaapAgentConversationHead } from './qaap-tracked-conversation-map';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import type { QaapGoalLoopTurnOutcome, QaapGoalLoopTurnSettlement } from './qaap-agent-conversation-store-constants';
 import { QaapAgentBackgroundJobService } from './qaap-agent-background-job-service';
@@ -271,22 +272,44 @@ export class QaapAgentDelegationService {
      */
     reconcile(): void {
         this.ensureChildIndex();
+        // Heads carry the delegation state, so a transcript is loaded only where this pass may have something to do:
+        // get() on every child and parent would read and parse each evicted one from disk while the event loop waits.
+        const heads = new Map<string, QaapAgentConversationHead>();
+        for (const head of conversationHeads(this.store.conversations)) {
+            heads.set(head.id, head);
+        }
         for (const [parentId, childIds] of this.childIndex) {
+            let queued = false;
+            let undelivered = false;
             for (const childId of childIds) {
-                const child = this.store.get(childId);
-                const delegation = child?.delegation;
-                if (child && delegation && !this.lastUserMessageId(child) && delegation.pendingPrompt === undefined
-                    && !delegation.startFailure && !delegation.cancelRequested) {
-                    this.patchChild(childId, { startFailure: 'The child was lost before it started (server restart).' });
+                const delegation = heads.get(childId)?.delegation;
+                if (!delegation) {
+                    continue;
+                }
+                queued ||= delegation.pendingPrompt !== undefined;
+                if (delegation.deliveredAt !== undefined) {
+                    // Only a finished child is delivered, so it cannot be one lost before it started.
+                    continue;
+                }
+                undelivered = true;
+                if (delegation.pendingPrompt === undefined && !delegation.startFailure && !delegation.cancelRequested) {
+                    const child = this.store.get(childId);
+                    if (child?.delegation && !this.lastUserMessageId(child)) {
+                        this.patchChild(childId, { startFailure: 'The child was lost before it started (server restart).' });
+                    }
                 }
             }
-            const parent = this.store.get(parentId);
+            const parent = heads.get(parentId);
             if (!parent || parent.archived) {
                 void this.retireParent(parentId);
                 continue;
             }
-            this.drain(parentId);
-            this.scheduleWake(parentId);
+            if (queued) {
+                this.drain(parentId);
+            }
+            if (undelivered) {
+                this.scheduleWake(parentId);
+            }
         }
     }
 
@@ -1879,9 +1902,15 @@ export class QaapAgentDelegationService {
             return;
         }
         this.childIndexBuilt = true;
+        const delegated = new Set<string>();
+        for (const head of conversationHeads(this.store.conversations)) {
+            if (head.delegation) {
+                delegated.add(head.id);
+            }
+        }
         for (const group of this.store.listAllGroupedByCwd()) {
             for (const summary of group.conversations) {
-                if (summary.parentConversationId && this.store.get(summary.id)?.delegation) {
+                if (summary.parentConversationId && delegated.has(summary.id)) {
                     this.indexChild(summary.parentConversationId, summary.id);
                 }
             }
