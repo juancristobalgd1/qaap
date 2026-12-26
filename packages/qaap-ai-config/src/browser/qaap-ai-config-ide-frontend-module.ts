@@ -14,6 +14,14 @@ import { AISkillsConfigurationWidget } from '@theia/ai-ide/lib/browser/ai-config
 import { ShellCommandPermissionService } from '@theia/ai-terminal/lib/browser/shell-command-permission-service';
 import { GitHubChatAgent } from '@theia/ai-ide/lib/browser/github-chat-agent';
 import { QaapGitHubChatAgent } from './qaap-github-chat-agent';
+import { MCPRegistryUiBridge } from '@theia/ai-mcp/lib/browser/mcp-registry-ui-bridge';
+import { MCPExtensionsContribution } from '@theia/ai-registry/lib/browser/mcp/mcp-extensions-contribution';
+import { SkillExtensionsContribution } from '@theia/ai-registry/lib/browser/skill/skill-extensions-contribution';
+import { RegistryFetchService } from '@theia/ai-registry/lib/common/registry-fetch-service';
+import { QaapRegistryFetchService } from './qaap-registry-fetch-service';
+import { QaapRegistryDemand } from './qaap-registry-on-demand';
+import { QaapMcpExtensionsContribution, QaapSkillExtensionsContribution } from './qaap-registry-extensions-contributions';
+import { QaapMcpRegistryUiBridge } from './qaap-mcp-registry-ui-bridge';
 import { QaapLaunchListProvider } from './qaap-launch-list-provider';
 import { QaapLanguageModelOptionContribution } from './qaap-language-model-option-contribution';
 import { QaapAiAgentConfigurationWidget } from './qaap-ai-agent-configuration-widget';
@@ -62,4 +70,13 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind) => {
     // The GitHub agent uses the managed GitHub MCP server, started on demand; it never persists an entry.
     bind(QaapGitHubChatAgent).toSelf().inSingletonScope();
     rebind(GitHubChatAgent).toService(QaapGitHubChatAgent);
+
+    // The multi-MB AI registry catalog: one shared download, and only once something needs it.
+    bind(QaapRegistryFetchService).toSelf().inSingletonScope();
+    rebind(RegistryFetchService).toService(QaapRegistryFetchService);
+    bind(QaapRegistryDemand).toSelf().inSingletonScope();
+    rebind(MCPExtensionsContribution).to(QaapMcpExtensionsContribution).inSingletonScope();
+    rebind(SkillExtensionsContribution).to(QaapSkillExtensionsContribution).inSingletonScope();
+    bind(QaapMcpRegistryUiBridge).toSelf().inSingletonScope();
+    rebind(MCPRegistryUiBridge).toService(QaapMcpRegistryUiBridge);
 });

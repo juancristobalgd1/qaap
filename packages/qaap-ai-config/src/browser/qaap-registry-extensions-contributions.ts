@@ -1,0 +1,45 @@
+// *****************************************************************************
+// Copyright (C) 2026 Theia contributors and Qaap product fork.
+//
+// SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+// *****************************************************************************
+
+import { inject, injectable } from '@theia/core/shared/inversify';
+import { TreeElement } from '@theia/core/lib/browser/source-tree';
+import { MCPExtensionsContribution } from '@theia/ai-registry/lib/browser/mcp/mcp-extensions-contribution';
+import { SkillExtensionsContribution } from '@theia/ai-registry/lib/browser/skill/skill-extensions-contribution';
+import { QaapRegistryDemand } from './qaap-registry-on-demand';
+
+/** Lists installed MCP servers only once the catalog is needed; the other sections never wait for it. */
+@injectable()
+export class QaapMcpExtensionsContribution extends MCPExtensionsContribution {
+
+    @inject(QaapRegistryDemand)
+    protected readonly demand: QaapRegistryDemand;
+
+    protected override init(): void {
+        super.init();
+        this.toDispose.push(this.demand.onDidShowView(() => this.onDidChangeEmitter.fire()));
+    }
+
+    override async resolveInstalled(): Promise<Iterable<TreeElement>> {
+        return this.demand.defer(() => this.onDidChangeEmitter.fire()) ? [] : super.resolveInstalled();
+    }
+}
+
+/** Lists installed skills only once the catalog is needed; the other sections never wait for it. */
+@injectable()
+export class QaapSkillExtensionsContribution extends SkillExtensionsContribution {
+
+    @inject(QaapRegistryDemand)
+    protected readonly demand: QaapRegistryDemand;
+
+    protected override init(): void {
+        super.init();
+        this.toDispose.push(this.demand.onDidShowView(() => this.onDidChangeEmitter.fire()));
+    }
+
+    override async resolveInstalled(): Promise<Iterable<TreeElement>> {
+        return this.demand.defer(() => this.onDidChangeEmitter.fire()) ? [] : super.resolveInstalled();
+    }
+}
