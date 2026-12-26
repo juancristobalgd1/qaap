@@ -236,6 +236,12 @@ History: #112, #113 (Sep 25, 2026), #121, #122, #124, #125 (Sep 26, 2026). All w
 - **Why:** without auth skip the backend rejects file-system RPCs ("Not signed in") and the login gate covers the workbench. Without `QAAP_PLAYWRIGHT_SURFACE=ide`, a new tab starts in the Work Hub, which hides the classic IDE the upstream suite drives. `examples/playwright/src/theia-app-loader.ts` turns that variable into the per-tab `sessionStorage` key `qaap.mobileProjects.preferDesktopIde` (same contract as `markPreferDesktopIde()`), and installs `QaapMenuBar`.
 - **Symptom if broken:** mass 30 s timeouts × 3 retries on menus, explorer and file dialogs.
 
+### 3b. Never start two backends of one checkout at the same time
+
+- **Rule:** the workflows that run two backends (`playwright.yml`, `qaap-rioja-agent-e2e.yml`) start the second one once `:3000` answers.
+- **Why:** every `theia start` deletes and copies `index.html` and `media/` in the shared `examples/browser/lib/frontend` before it listens.
+- **Symptom if broken:** intermittent `ENOENT … lib/frontend/index.html` (or `media/…`) and `Process from config.webServer was not able to start`, while the other shard passes.
+
 ### 4. `@qaap-mobile` specs never run in the upstream job
 
 - **Rule:** keep `/@qaap-mobile/` in `grepInvert` of `playwright.qaap-upstream-ci.config.ts`.

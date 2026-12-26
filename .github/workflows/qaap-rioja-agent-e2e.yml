@@ -147,6 +147,12 @@ jobs:
           cd examples/browser
           npm run start -- --port 3000 > "${{ github.workspace }}/test-results/browser-server.log" 2>&1 &
           echo $! > "${{ github.workspace }}/test-results/browser-server.pid"
+          # Each `theia start` replaces files in the shared lib/frontend before it listens: starting
+          # both backends at once makes one of them fail with ENOENT.
+          for _ in $(seq 120); do
+            if curl -s -o /dev/null http://127.0.0.1:3000; then break; fi
+            sleep 1
+          done
           HOME="${API_HOME}" THEIA_CONFIG_DIR="${API_HOME}/.theia" \
             npm run start -- --port 3001 > "${{ github.workspace }}/test-results/browser-server-api.log" 2>&1 &
           echo $! > "${{ github.workspace }}/test-results/browser-server-api.pid"

@@ -172,6 +172,12 @@ jobs:
             npx playwright test --config=./configs/playwright.qaap-upstream-ci.config.ts \
             --shard=1/2 --output=test-results/shard-1 &
           p1=$!
+          # Each `theia start` replaces files in the shared lib/frontend before it listens: starting
+          # both backends at once makes one of them fail with ENOENT.
+          for _ in $(seq 120); do
+            if curl -s -o /dev/null http://localhost:3000 || ! kill -0 "${p1}" 2>/dev/null; then break; fi
+            sleep 1
+          done
           QAAP_PLAYWRIGHT_PORT=3001 PLAYWRIGHT_HTML_REPORT=playwright-report/shard-2 \
             npx playwright test --config=./configs/playwright.qaap-upstream-ci.config.ts \
             --shard=2/2 --output=test-results/shard-2 &
