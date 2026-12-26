@@ -136,21 +136,7 @@ jobs:
         shell: bash
         run: |
           cd examples/playwright
-          # Compile examples/playwright once so parallel shards do not race tsc output.
-          npm run build
-          mkdir -p test-results mock-qaiq-logs
-          QAAP_PLAYWRIGHT_PORT=3000 \
-            QAAP_MOCK_QAIQ_DEBUG_LOG="${{ github.workspace }}/examples/playwright/mock-qaiq-logs/mock-qaiq-debug-shard1.log" \
-            npm run ui-tests:qaap-mobile -- --shard=1/2 --output=test-results/shard-1 &
-          p1=$!
-          QAAP_PLAYWRIGHT_PORT=3001 \
-            QAAP_MOCK_QAIQ_DEBUG_LOG="${{ github.workspace }}/examples/playwright/mock-qaiq-logs/mock-qaiq-debug-shard2.log" \
-            npx playwright test --config=./configs/playwright.qaap-mobile.config.ts --grep @qaap-mobile --shard=2/2 --output=test-results/shard-2 &
-          p2=$!
-          rc1=0; rc2=0
-          wait "${p1}" || rc1=$?
-          wait "${p2}" || rc2=$?
-          (( rc1 == 0 && rc2 == 0 ))
+          npm run ui-tests:qaap-mobile
         env:
           QAAP_SKIP_AUTH: 'true'
           # Left over from the QAIQ mock era; the Claude mock ignores it and needs no provider key.
