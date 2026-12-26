@@ -31,8 +31,27 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 2
+
+      - name: Classify PR changes
+        id: changes
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          docs_only=false
+          if [[ "${EVENT_NAME}" == "pull_request" ]] && git rev-parse -q --verify HEAD^1 >/dev/null; then
+            changed="$(git diff --name-only HEAD^1 HEAD)"
+            if [[ -n "${changed}" ]] && ! grep -qvE '^(doc/|docs/|ops/|logo/|\.cursor/|\.claude/|.*\.md$)' <<< "${changed}"; then
+              docs_only=true
+              echo "Docs/ops-only PR: skipping production browser build and smoke test (reporting SUCCESS for required check)."
+            fi
+          fi
+          echo "docs_only=${docs_only}" >> "$GITHUB_OUTPUT"
 
       - name: Use Node.js "24.x"
+        if: steps.changes.outputs.docs_only != 'true'
         uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
         with:
           node-version: "24.x"
@@ -40,15 +59,46 @@ jobs:
           cache: npm
 
       - name: Use Python 3.13
+        if: steps.changes.outputs.docs_only != 'true'
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         with:
           python-version: "3.13"
 
+      - name: Cache TypeScript incremental build
+        if: steps.changes.outputs.docs_only != 'true'
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            dev-packages/*/lib
+            dev-packages/*/tsconfig.tsbuildinfo
+            packages/*/lib
+            packages/*/tsconfig.tsbuildinfo
+            node_modules/.cache/qaap-ts-build-cache-manifest.json
+          key: ${{ runner.os }}-node-24.x-tsbuild-v1-${{ hashFiles('package-lock.json', 'configs/*tsconfig*') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-node-24.x-tsbuild-v1-${{ hashFiles('package-lock.json', 'configs/*tsconfig*') }}-
+
       - name: Build Browser Example Application for Production
+        if: steps.changes.outputs.docs_only != 'true'
         shell: bash
         run: |
+          TS_CACHE_TMP=""
+          if [[ -f node_modules/.cache/qaap-ts-build-cache-manifest.json ]]; then
+            TS_CACHE_TMP="$(mktemp)"
+            cp node_modules/.cache/qaap-ts-build-cache-manifest.json "${TS_CACHE_TMP}"
+          fi
           bash scripts/qaap-npm-ci-retry.sh
-          cd examples/browser && npm run build:production
+          if [[ -n "${TS_CACHE_TMP}" ]]; then
+            mkdir -p node_modules/.cache
+            mv "${TS_CACHE_TMP}" node_modules/.cache/qaap-ts-build-cache-manifest.json
+            if [[ -f scripts/qaap-ts-cache-sync.mjs ]]; then
+              node scripts/qaap-ts-cache-sync.mjs restore
+            fi
+          fi
+          (cd examples/browser && npm run build:production)
+          if [[ -f scripts/qaap-ts-cache-sync.mjs ]]; then
+            node scripts/qaap-ts-cache-sync.mjs save
+          fi
         env:
           NODE_OPTIONS: --max_old_space_size=4096
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # https://github.com/microsoft/vscode-ripgrep/issues/9
@@ -56,6 +106,7 @@ jobs:
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
 
       - name: Cache Playwright browsers
+        if: steps.changes.outputs.docs_only != 'true'
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           # Playwright's default install path on Linux. Keyed on the lockfile so the cache
@@ -68,11 +119,13 @@ jobs:
             ${{ runner.os }}-playwright-
 
       - name: Build Playwright
+        if: steps.changes.outputs.docs_only != 'true'
         shell: bash
         run: |
           cd examples/playwright && npm run build
 
       - name: Run Smoke Test (examples/playwright/src/tests/theia-app)
+        if: steps.changes.outputs.docs_only != 'true'
         shell: bash
         # Exercise the production shell, not the unauthenticated login gate. This is the same
         # local-only test mode used by the pre-deploy gate; the smoke test itself still runs.

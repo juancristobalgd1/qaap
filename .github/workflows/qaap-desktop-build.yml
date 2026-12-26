@@ -23,6 +23,11 @@ on:
       version:
         required: true
         type: string
+      precompiled_artifact:
+        description: Optional precompiled JS + plugins artifact name from compile-js job
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: write
@@ -64,6 +69,17 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-electron-
 
+      - name: Cache electron-builder packaging tools
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            ~/.cache/electron-builder
+            ~/Library/Caches/electron-builder
+            ~/AppData/Local/electron-builder/Cache
+          key: ${{ runner.os }}-${{ runner.arch }}-electron-builder-${{ hashFiles('package-lock.json', 'examples/electron/electron-builder.yml') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-electron-builder-
+
       - name: Install dependencies
         shell: bash
         run: |
@@ -104,15 +120,46 @@ jobs:
           node node_modules/electron/install.js
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # https://github.com/microsoft/vscode-ripgrep/issues/9
+          PUPPETEER_SKIP_DOWNLOAD: 'true'
+
+      - name: Download precompiled JS & plugins
+        if: inputs.precompiled_artifact != ''
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          name: ${{ inputs.precompiled_artifact }}
+          path: .
+
+      - name: Extract precompiled JS & plugins
+        if: inputs.precompiled_artifact != ''
+        shell: bash
+        run: |
+          tar -xzf qaap-desktop-precompiled.tar.gz
+          rm -f qaap-desktop-precompiled.tar.gz
 
       - name: Compile
+        if: inputs.precompiled_artifact == ''
         shell: bash
         run: npm run compile
         env:
           NODE_OPTIONS: --max_old_space_size=4096
 
       # The VS Code extensions the app needs to start; electron-builder copies ../../plugins into the installer.
+      - name: Compute plugins cache key
+        if: inputs.precompiled_artifact == ''
+        id: plugins-key
+        shell: bash
+        run: echo "hash=$(node -e "const c=require('crypto'),p=require('./package.json');console.log(c.createHash('sha256').update(JSON.stringify([p.theiaPluginsDir,p.theiaPlugins,p.theiaPluginsExcludeIds])).digest('hex').slice(0,16))")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Theia plugins
+        if: inputs.precompiled_artifact == ''
+        id: plugins-cache
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: plugins
+          key: ${{ runner.os }}-theia-plugins-${{ steps.plugins-key.outputs.hash }}
+
       - name: Download plugins
+        if: inputs.precompiled_artifact == '' && steps.plugins-cache.outputs.cache-hit != 'true'
         shell: bash
         run: npm run download:plugins -- --rate-limit 3
         env:
@@ -121,7 +168,13 @@ jobs:
       - name: Production bundle
         shell: bash
         working-directory: examples/electron
-        run: npm run build:production
+        run: |
+          if [[ -n "${{ inputs.precompiled_artifact }}" ]]; then
+            # Workspace packages are already compiled by compile-js; examples/electron has no src/.
+            npm run bundle:production
+          else
+            npm run build:production
+          fi
         env:
           NODE_OPTIONS: --max_old_space_size=4096
 
