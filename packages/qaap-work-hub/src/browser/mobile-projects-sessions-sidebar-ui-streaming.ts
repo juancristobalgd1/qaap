@@ -375,7 +375,7 @@ export function renderWorkHubSessionsSidebarListExtracted(ctx: MobileProjectsSes
             ctx.bindSessionsSidebarThreadStoreSubscriptions?.();
         }
         const snapshotState = ctx.host.conversations?.snapshotState;
-        const projects = [...ctx.host.projects].sort((a, b) => ctx.compareSessionsSidebarProjectOrder(a, b));
+        const projects = sortSessionsSidebarProjectsExtracted(ctx, ctx.host.projects);
         const rawQuery = (ctx.host.query ?? '').trim();
         const query = rawQuery.toLowerCase();
         host.removeAttribute('aria-busy');
@@ -898,6 +898,33 @@ export function createSessionsSidebarPinnedProjectGroupExtracted(ctx: MobileProj
         return group;
 }
 
+/** Per-project sort keys computed during one sort: the comparator asks for them O(P log P) times and each scans the card. */
+interface SessionsSidebarProjectSortKeys {
+    readonly running: Map<MobileProjectEntry, number>;
+    readonly createdAt: Map<MobileProjectEntry, number>;
+    readonly lastMessageAt: Map<MobileProjectEntry, number>;
+}
+
+const sortKeysDuringSort = new WeakMap<MobileProjectsSessionsSidebarUiContext, SessionsSidebarProjectSortKeys>();
+
+export function sortSessionsSidebarProjectsExtracted(ctx: MobileProjectsSessionsSidebarUiContext, projects: readonly MobileProjectEntry[]): MobileProjectEntry[] {
+        sortKeysDuringSort.set(ctx, { running: new Map(), createdAt: new Map(), lastMessageAt: new Map() });
+        try {
+            return [...projects].sort((a, b) => ctx.compareSessionsSidebarProjectOrder(a, b));
+        } finally {
+            sortKeysDuringSort.delete(ctx);
+        }
+}
+
+function sortKeyOf(cache: Map<MobileProjectEntry, number> | undefined, project: MobileProjectEntry, read: () => number): number {
+        let value = cache?.get(project);
+        if (value === undefined) {
+            value = read();
+            cache?.set(project, value);
+        }
+        return value;
+}
+
 export function seedSessionsSidebarAccordionDefaultsExtracted(ctx: MobileProjectsSessionsSidebarUiContext, projects: MobileProjectEntry[]): void {
         if (ctx.host.sessionsSidebarAccordionDefaultsApplied) {
             return;
@@ -932,28 +959,35 @@ export function ensureSessionsSidebarActiveProjectExpandedExtracted(ctx: MobileP
 
 export function compareSessionsSidebarProjectOrderExtracted(ctx: MobileProjectsSessionsSidebarUiContext, a: MobileProjectEntry, b: MobileProjectEntry): number {
         const mode = ctx.getSessionsSidebarProjectSortMode?.() ?? 'default';
+        const keys = sortKeysDuringSort.get(ctx);
         if (mode === 'alphabetical') {
             return a.name.localeCompare(b.name);
         }
         if (mode === 'createdAt') {
-            const aCreated = ctx.resolveSessionsSidebarProjectCreatedAt(a);
-            const bCreated = ctx.resolveSessionsSidebarProjectCreatedAt(b);
+            const createdAt = (project: MobileProjectEntry): number =>
+                sortKeyOf(keys?.createdAt, project, () => ctx.resolveSessionsSidebarProjectCreatedAt(project));
+            const aCreated = createdAt(a);
+            const bCreated = createdAt(b);
             if (aCreated !== bCreated) {
                 return bCreated - aCreated; // newest project first
             }
             return a.name.localeCompare(b.name);
         }
         if (mode === 'lastMessage') {
-            const aLast = ctx.resolveSessionsSidebarProjectLastMessageAt(a);
-            const bLast = ctx.resolveSessionsSidebarProjectLastMessageAt(b);
+            const lastMessageAt = (project: MobileProjectEntry): number =>
+                sortKeyOf(keys?.lastMessageAt, project, () => ctx.resolveSessionsSidebarProjectLastMessageAt(project));
+            const aLast = lastMessageAt(a);
+            const bLast = lastMessageAt(b);
             if (aLast !== bLast) {
                 return bLast - aLast; // most recent user message first
             }
             return a.name.localeCompare(b.name);
         }
         // 'default': running tasks first, then current, then selected, then recent activity, then name.
-        const aRunning = ctx.host.conversationIndexUi.countRunningTasks(a) > 0 ? 1 : 0;
-        const bRunning = ctx.host.conversationIndexUi.countRunningTasks(b) > 0 ? 1 : 0;
+        const running = (project: MobileProjectEntry): number =>
+            sortKeyOf(keys?.running, project, () => ctx.host.conversationIndexUi.countRunningTasks(project));
+        const aRunning = running(a) > 0 ? 1 : 0;
+        const bRunning = running(b) > 0 ? 1 : 0;
         if (aRunning !== bRunning) {
             return bRunning - aRunning;
         }
@@ -1087,7 +1121,7 @@ export function toggleSessionsSidebarProjectSortPopoverExtracted(ctx: MobileProj
         popover.setAttribute('role', 'menu');
         const hasSearchQuery = (ctx.host?.query ?? '').trim().length > 0;
         const projects = Array.isArray(ctx.host?.projects)
-            ? [...ctx.host.projects].sort((a, b) => ctx.compareSessionsSidebarProjectOrder(a, b))
+            ? sortSessionsSidebarProjectsExtracted(ctx, ctx.host.projects)
             : [];
         const controlTowerModel = !hasSearchQuery && ctx.host?.conversationIndexUi
             ? collectWorkHubControlTowerModel(ctx, projects)
