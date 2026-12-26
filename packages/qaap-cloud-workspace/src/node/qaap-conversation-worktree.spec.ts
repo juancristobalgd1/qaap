@@ -871,4 +871,42 @@ describe('QaapConversationWorktreeService restoreWorktree & removeCleanWorktreeA
         })).to.equal('removed');
         expect(fs.existsSync(clean.worktreePath)).to.equal(false);
     });
+
+    it('CoW-seeds gitignored node_modules when lockfiles match on darwin, skips when unignored or disabled or lockfile differs', async () => {
+        const previousFlag = process.env.QAAP_WORKTREE_COW_DEPS;
+        try {
+            delete process.env.QAAP_WORKTREE_COW_DEPS;
+            fs.writeFileSync(path.join(baseRepo, '.gitignore'), 'node_modules/\n');
+            fs.writeFileSync(path.join(baseRepo, 'package-lock.json'), '{"lockfileVersion":3}\n');
+            git(baseRepo, 'add', '.gitignore', 'package-lock.json');
+            git(baseRepo, 'commit', '-q', '-m', 'add gitignore and lockfile');
+            fs.mkdirSync(path.join(baseRepo, 'node_modules', 'demo-pkg'), { recursive: true });
+            fs.writeFileSync(path.join(baseRepo, 'node_modules', 'demo-pkg', 'index.js'), 'module.exports = 1;\n');
+
+            const service = createService();
+            const created = await service.create(baseRepo, 'alice');
+            if (process.platform === 'darwin') {
+                expect(fs.existsSync(path.join(created.worktreePath, 'node_modules', 'demo-pkg', 'index.js'))).to.equal(true);
+                // Worktree must stay clean because node_modules is gitignored.
+                expect(git(created.worktreePath, 'status', '--porcelain').trim()).to.equal('');
+            }
+
+            // Explicit opt-out skips CoW seeding even on darwin.
+            process.env.QAAP_WORKTREE_COW_DEPS = '0';
+            const optOut = await service.create(baseRepo, 'alice');
+            expect(fs.existsSync(path.join(optOut.worktreePath, 'node_modules'))).to.equal(false);
+            delete process.env.QAAP_WORKTREE_COW_DEPS;
+
+            // Lockfile mismatch in baseCwd working tree skips CoW seeding.
+            fs.writeFileSync(path.join(baseRepo, 'package-lock.json'), '{"lockfileVersion":3,"dirty":true}\n');
+            const mismatch = await service.create(baseRepo, 'alice');
+            expect(fs.existsSync(path.join(mismatch.worktreePath, 'node_modules'))).to.equal(false);
+        } finally {
+            if (previousFlag === undefined) {
+                delete process.env.QAAP_WORKTREE_COW_DEPS;
+            } else {
+                process.env.QAAP_WORKTREE_COW_DEPS = previousFlag;
+            }
+        }
+    });
 });

@@ -10,7 +10,7 @@ import { QaapGithubOauthEndpoint } from '@theia/qaap-shared-core/lib/node/qaap-g
 import { QaapHostedProjectResolver } from '@theia/qaap-shared-core/lib/node/qaap-hosted-project-resolver';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { resolveQaapConversationWorktreeRoots, resolveQaapWorktreesRoot, safeUserIdSegment } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
@@ -36,6 +36,8 @@ export const QAAP_WORKTREE_ATTACHMENTS_MAX_TOTAL_BYTES = 100 * 1024 * 1024;
 const MAX_WORKTREE_ATTACHMENTS = 64;
 /** `.qaap-attachments/<id>/<name>`: the id the composer generates, one plain file name. */
 const ATTACHMENT_RELATIVE_PATH_PATTERN = /^\.qaap-attachments\/([\w-]{1,32})\/([^/\\\u0000-\u001f]{1,255})$/;
+const WORKTREE_COW_LOCKFILES = ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lockb', 'bun.lock'] as const;
+const WORKTREE_COW_TIMEOUT_MS = 30_000;
 
 /** Result of provisioning an isolated worktree for a composer "New Worktree" task. */
 export interface QaapConversationWorktree {
@@ -151,7 +153,99 @@ export class QaapConversationWorktreeService {
         if (ownerLogin?.trim()) {
             this.worktreeRegistry?.register(ownerLogin.trim(), cwd, worktreePath);
         }
+        await this.seedNodeModulesCopyOnWrite(cwd, worktreePath);
         return { worktreePath, branch };
+    }
+
+    /**
+     * Local-only best-effort Copy-on-Write clone of `node_modules` from `baseCwd` into the newly
+     * provisioned worktree so parallel local agents do not each spend 2-5 min and ~1.5 GiB running
+     * `npm ci`.
+     *
+     * Guards:
+     * - Never runs in hosted multi-tenant mode (preserves tenant isolation boundaries).
+     * - Opt-out via `QAAP_WORKTREE_COW_DEPS=0|false|off`.
+     * - Uses true CoW only (`cp -cR` on macOS APFS, `cp --reflink=always -a` on Linux); never does
+     *   a deep byte copy, so unsupported filesystems/platforms are a fast no-op.
+     * - Requires `baseCwd/node_modules` to be a real directory (not a symlink), `node_modules` to
+     *   be gitignored in the worktree (so Keep/Merge never stages it), and any present JS lockfile
+     *   to match byte-for-byte between `baseCwd` and `worktreePath`.
+     */
+    protected async seedNodeModulesCopyOnWrite(baseCwd: string, worktreePath: string): Promise<boolean> {
+        if (isQaapHostedEnvironment() || /^(0|false|off)$/i.test(process.env.QAAP_WORKTREE_COW_DEPS?.trim() ?? '')) {
+            return false;
+        }
+        const cowArgs = this.cowCopyArgs(baseCwd, worktreePath);
+        if (!cowArgs) {
+            return false;
+        }
+        const sourceDir = path.join(baseCwd, 'node_modules');
+        const targetDir = path.join(worktreePath, 'node_modules');
+        try {
+            const srcStat = await fs.promises.lstat(sourceDir);
+            if (!srcStat.isDirectory() || srcStat.isSymbolicLink()) {
+                return false;
+            }
+            if (fs.existsSync(targetDir)) {
+                return false;
+            }
+            if (!await this.lockfilesMatch(baseCwd, worktreePath)) {
+                return false;
+            }
+            if (!await this.isPathGitIgnored(worktreePath, 'node_modules/')) {
+                return false;
+            }
+            await execFileAsync(cowArgs.cmd, cowArgs.args, { timeout: WORKTREE_COW_TIMEOUT_MS });
+            return true;
+        } catch {
+            await fs.promises.rm(targetDir, { recursive: true, force: true }).catch(() => undefined);
+            return false;
+        }
+    }
+
+    protected cowCopyArgs(baseCwd: string, worktreePath: string): { readonly cmd: string; readonly args: string[] } | undefined {
+        const src = path.join(baseCwd, 'node_modules');
+        const dest = path.join(worktreePath, 'node_modules');
+        if (process.platform === 'darwin') {
+            return { cmd: 'cp', args: ['-cR', src, dest] };
+        }
+        if (process.platform === 'linux') {
+            return { cmd: 'cp', args: ['--reflink=always', '-a', src, dest] };
+        }
+        return undefined;
+    }
+
+    protected async lockfilesMatch(baseCwd: string, worktreePath: string): Promise<boolean> {
+        for (const name of WORKTREE_COW_LOCKFILES) {
+            const a = path.join(baseCwd, name);
+            const b = path.join(worktreePath, name);
+            const hasA = fs.existsSync(a);
+            const hasB = fs.existsSync(b);
+            if (!hasA && !hasB) {
+                continue;
+            }
+            if (hasA !== hasB) {
+                return false;
+            }
+            const [bufA, bufB] = await Promise.all([fs.promises.readFile(a), fs.promises.readFile(b)]);
+            const hashA = createHash('sha256').update(bufA).digest('hex');
+            const hashB = createHash('sha256').update(bufB).digest('hex');
+            if (hashA !== hashB) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    protected async isPathGitIgnored(worktreePath: string, relativePath: string): Promise<boolean> {
+        try {
+            await execFileAsync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-C', worktreePath, 'check-ignore', '-q', '--', relativePath], {
+                timeout: 10_000,
+            });
+            return true;
+        } catch {
+            return false;
+        }
     }
 
     protected async resolveTaskBase(cwd: string, login: string | undefined, selection: string | undefined,
