@@ -51,6 +51,8 @@ export {
 
 export interface QaapAgentStreamAccumulator {
     push(chunk: string): readonly QaapAgentMessageSegment[];
+    /** {@link push} without building the segments it returns, when the accumulator can defer that. */
+    ingest?(chunk: string): void;
     getSegments(): readonly QaapAgentMessageSegment[];
     getDisplayText(): string;
     getTraceEvents(): readonly QaapTranscriptTraceEventDTO[];
@@ -141,6 +143,14 @@ export class QaapDispatchUnwrappingStreamAccumulator implements QaapAgentStreamA
 
     push(chunk: string): readonly QaapAgentMessageSegment[] {
         return unwrapQaapDispatchedToolSegments(this.inner.push(chunk));
+    }
+
+    ingest(chunk: string): void {
+        if (this.inner.ingest) {
+            this.inner.ingest(chunk);
+        } else {
+            this.inner.push(chunk);
+        }
     }
 
     getSegments(): readonly QaapAgentMessageSegment[] {

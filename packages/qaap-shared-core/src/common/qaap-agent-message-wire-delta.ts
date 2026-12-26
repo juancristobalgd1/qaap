@@ -8,7 +8,6 @@ import { usesStructuredAgentTranscript } from './qaap-agent-task-client';
 import type { QaapAgentWireCompressionEncoding } from './qaap-agent-wire-encoding';
 import {
     fingerprintQaapTraceEvent,
-    fingerprintQaapTraceEvents,
     type QaapTranscriptTraceEventDTO,
 } from './qaap-transcript-trace-model';
 
@@ -212,7 +211,8 @@ function traceEventsEqual(
     left: QaapTranscriptTraceEventDTO,
     right: QaapTranscriptTraceEventDTO,
 ): boolean {
-    return fingerprintQaapTraceEvent(left) === fingerprintQaapTraceEvent(right);
+    // An object has its own fingerprint, whatever was done to it in place: only different objects need one taken.
+    return left === right || fingerprintQaapTraceEvent(left) === fingerprintQaapTraceEvent(right);
 }
 
 type TraceEventPatch = Extract<QaapAgentMessageWireDelta, { kind: 'patch_trace_event' }>;
@@ -285,7 +285,7 @@ function computeTraceEventsWireDelta(
 ): QaapAgentMessageWireDelta | undefined {
     const prevEvents = previous.traceEvents ?? [];
     const nextEvents = next.traceEvents ?? [];
-    if (fingerprintQaapTraceEvents(prevEvents) === fingerprintQaapTraceEvents(nextEvents)) {
+    if (prevEvents.length === nextEvents.length && prevEvents.every((event, index) => traceEventsEqual(event, nextEvents[index]))) {
         return { kind: 'noop' };
     }
     if (prevEvents.length === 0 && nextEvents.length === 1) {

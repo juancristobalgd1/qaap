@@ -489,7 +489,12 @@ export function applyAgUiTaskOutputExtracted(ctx: QaapAgentConversationStoreCont
         chunk: string,
         agentId: string, ): void {
         const usageStream = ctx.ensureAgentStream(taskId, agentId);
-        usageStream?.push(chunk);
+        // Fed for token usage: its segments are only read by the fallback below and when the turn settles.
+        if (usageStream?.ingest) {
+            usageStream.ingest(chunk);
+        } else {
+            usageStream?.push(chunk);
+        }
         const emitter = ctx.ensureAgUiStream(taskId, agentId);
         const events = emitter.push(chunk);
         if (events.length === 0) {

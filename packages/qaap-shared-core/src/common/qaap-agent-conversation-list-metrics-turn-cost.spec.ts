@@ -1,0 +1,117 @@
+// *****************************************************************************
+// Copyright (C) 2026 Theia contributors and Qaap product fork.
+// SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+// *****************************************************************************
+
+import { expect } from 'chai';
+import { buildConversationListMetrics, type QaapAgentConversationListMetricsInput } from './qaap-agent-conversation-list-metrics';
+import type { QaapTranscriptTraceEventDTO } from './qaap-transcript-trace-model';
+
+type Message = QaapAgentConversationListMetricsInput['messages'][number];
+type ToolEvent = Extract<QaapTranscriptTraceEventDTO, { type: 'tool_call' }>;
+
+/** Marks the texts whose scans are counted. */
+const MARK = 'qaap-scan-marker';
+
+function toolEvent(id: string, result: string | undefined, status: ToolEvent['status'] = 'completed'): ToolEvent {
+    return { type: 'tool_call', id, name: 'Bash', args: `{"command":"echo ${MARK} ${id}"}`, status, ...(result === undefined ? {} : { result }) };
+}
+
+/** Runs `action` and returns how many regular expression tests looked at a marked text. */
+function countScans(action: () => void): number {
+    const original = RegExp.prototype.test;
+    let scans = 0;
+    RegExp.prototype.test = function (this: RegExp, text: string): boolean {
+        if (String(text).includes(MARK)) {
+            scans++;
+        }
+        return original.call(this, text);
+    };
+    try {
+        action();
+    } finally {
+        RegExp.prototype.test = original;
+    }
+    return scans;
+}
+
+function history(): Message[] {
+    const messages: Message[] = [];
+    for (let turn = 0; turn < 5; turn++) {
+        messages.push({ role: 'user', content: 'go', createdAt: turn });
+        messages.push({
+            role: 'agent', content: `${MARK} answer ${turn}`, createdAt: turn,
+            traceEvents: [0, 1, 2].map(i => toolEvent(`h${turn}-${i}`, `${MARK} output`)),
+        });
+    }
+    return messages;
+}
+
+describe('qaap-agent-conversation-list-metrics turn cost', () => {
+
+    it('does not rescan messages that did not change while a turn streams', () => {
+        const settled = history();
+        const live: QaapTranscriptTraceEventDTO[] = [toolEvent('live-0', `${MARK} first`)];
+        const user: Message = { role: 'user', content: 'again', createdAt: 9 };
+        const build = (): void => {
+            // Like the store: a new array and a new live message on every event, every other object the same.
+            buildConversationListMetrics({
+                status: 'streaming',
+                messages: [...settled, user, { role: 'agent', content: '', createdAt: 10, traceEvents: [...live] }],
+            });
+        };
+        expect(countScans(build)).to.be.greaterThan(0);
+        expect(countScans(build)).to.equal(0);
+        live.push(toolEvent('live-1', `${MARK} second`));
+        const onlyTheNewOne = countScans(build);
+        live.push(toolEvent('live-2', `${MARK} third`));
+        expect(countScans(build)).to.equal(onlyTheNewOne);
+    });
+
+    it('does not rescan trace events that are recreated with the same content', () => {
+        // Some agents rebuild their whole trace on every line: new event objects, same content.
+        const settled = history();
+        const user: Message = { role: 'user', content: 'again', createdAt: 9 };
+        const build = (count: number): number => countScans(() => {
+            buildConversationListMetrics({
+                status: 'streaming',
+                messages: [...settled, user, {
+                    role: 'agent', content: `${MARK} live`, createdAt: 10,
+                    traceEvents: Array.from({ length: count }, (_, i) => toolEvent(`live-${i}`, `${MARK} output ${i}`)),
+                }],
+            });
+        });
+        build(10);
+        expect(build(10)).to.equal(0);
+        const oneMore = build(11);
+        expect(build(12)).to.equal(oneMore);
+    });
+
+    it('notices a live tool filled or changed in place', () => {
+        const event: { -readonly [K in keyof ToolEvent]: ToolEvent[K] } = toolEvent('live', undefined, 'running');
+        const messages: Message[] = [{ role: 'user', content: 'go', createdAt: 1 }, { role: 'agent', content: '', createdAt: 2, traceEvents: [event] }];
+        const build = () => buildConversationListMetrics({ status: 'streaming', messages });
+        expect(build()).to.include({ turnProgressCurrent: 1, turnProgressTotal: 1 });
+        expect(build().linesAdded).to.equal(undefined);
+        expect(build().activityLabel).to.contain('live');
+        event.args = '{"command":"git push origin main"}';
+        expect(build()).to.include({ lastGitActionKind: 'push', hasGitOperation: true });
+        expect(build().activityLabel).to.contain('git push');
+        event.result = ' 2 files changed, 8 insertions(+), 3 deletions(-)';
+        event.status = 'completed';
+        expect(build()).to.include({ linesAdded: 8, linesRemoved: 3 });
+        event.result = ' 1 file changed, 1 insertion(+), 1 deletion(-)';
+        expect(build()).to.include({ linesAdded: 1, linesRemoved: 1 });
+    });
+
+    it('notices a segment filled in place and growing text', () => {
+        const tool = { type: 'tool' as const, toolUseId: 't', name: 'Bash', args: '{}', finished: false, result: undefined as string | undefined };
+        const agent = { role: 'agent' as const, content: 'Working', createdAt: 2, segments: [tool] };
+        const build = () => buildConversationListMetrics({ status: 'streaming', messages: [{ role: 'user', content: 'go', createdAt: 1 }, agent] });
+        expect(build().hasGitOperation).to.equal(undefined);
+        agent.content = 'Working, now git status';
+        expect(build().hasGitOperation).to.equal(true);
+        tool.result = '3 insertions(+)';
+        expect(build()).to.include({ linesAdded: 3, linesRemoved: 0 });
+    });
+});

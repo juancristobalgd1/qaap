@@ -76,6 +76,8 @@ export class QaapQaiqStreamAccumulator {
 
     protected buffer = '';
     protected segments: QaapAgentMessageSegment[] = [];
+    /** The sources below changed since {@link segments} was built. Read segments through {@link currentSegments}. */
+    protected segmentsStale = false;
     /** Ordered assistant content blocks accumulated from timestamped snapshots. */
     protected transcriptBlocks: ContentBlock[] = [];
     protected readonly toolResults = new Map<string, ToolResultState>();
@@ -112,8 +114,14 @@ export class QaapQaiqStreamAccumulator {
     }
 
     push(chunk: string): readonly QaapAgentMessageSegment[] {
+        this.ingest(chunk);
+        return this.currentSegments();
+    }
+
+    /** {@link push} without rebuilding the segments, for callers that read them later or not at all. */
+    ingest(chunk: string): void {
         if (!chunk) {
-            return this.segments;
+            return;
         }
         this.buffer += chunk;
         const lines = this.buffer.split('\n');
@@ -121,17 +129,27 @@ export class QaapQaiqStreamAccumulator {
         for (const line of lines) {
             this.consumeLine(line.trim());
         }
-        return this.segments;
     }
 
     getSegments(): readonly QaapAgentMessageSegment[] {
+        return this.currentSegments();
+    }
+
+    protected currentSegments(): readonly QaapAgentMessageSegment[] {
+        if (this.segmentsStale) {
+            this.rebuildSegments();
+        }
         return this.segments;
+    }
+
+    protected invalidateSegments(): void {
+        this.segmentsStale = true;
     }
 
     /** Plain-text fallback for list previews and legacy consumers. */
     getDisplayText(): string {
         const parts: string[] = [];
-        for (const segment of this.segments) {
+        for (const segment of this.currentSegments()) {
             if (segment.type === 'text' && segment.content.trim()) {
                 parts.push(segment.content.trim());
             } else if (segment.type === 'thinking' && segment.content.trim()) {
@@ -145,7 +163,7 @@ export class QaapQaiqStreamAccumulator {
     }
 
     getTraceEvents(): readonly QaapTranscriptTraceEventDTO[] {
-        return segmentsToTraceEvents(this.segments, { streaming: true });
+        return segmentsToTraceEvents(this.currentSegments(), { streaming: true });
     }
 
     protected consumeLine(line: string): void {
@@ -190,7 +208,7 @@ export class QaapQaiqStreamAccumulator {
                 } else {
                     this.liveText = mergeIncrementalStreamText(this.liveText, resultText);
                 }
-                this.rebuildSegments();
+                this.invalidateSegments();
             }
         }
     }
@@ -253,7 +271,7 @@ export class QaapQaiqStreamAccumulator {
                 if (this.activeEnvelopeParentToolUseId) {
                     this.toolParentById.set(block.id, this.activeEnvelopeParentToolUseId);
                 }
-                this.rebuildSegments();
+                this.invalidateSegments();
             }
             return;
         }
@@ -264,10 +282,10 @@ export class QaapQaiqStreamAccumulator {
             }
             if (delta.type === 'text_delta' && delta.text) {
                 this.liveText = mergeIncrementalStreamText(this.liveText, delta.text);
-                this.rebuildSegments();
+                this.invalidateSegments();
             } else if (delta.type === 'thinking_delta' && delta.thinking) {
                 this.liveThinking = mergeIncrementalStreamText(this.liveThinking, delta.thinking);
-                this.rebuildSegments();
+                this.invalidateSegments();
             } else if (
                 delta.type === 'input_json_delta'
                 && delta.partial_json
@@ -279,13 +297,13 @@ export class QaapQaiqStreamAccumulator {
                         ...live,
                         args: live.args + delta.partial_json,
                     });
-                    this.rebuildSegments();
+                    this.invalidateSegments();
                 }
             }
             return;
         }
         if (event.type === 'content_block_stop' && event.index !== undefined) {
-            this.rebuildSegments();
+            this.invalidateSegments();
         }
     }
 
@@ -305,9 +323,10 @@ export class QaapQaiqStreamAccumulator {
                 return;
             }
             this.ingestAssistantSnapshot(blocks, this.resolveEnvelopeParentToolUseId(envelope));
+            this.forgetSupersededToolArgs();
             this.liveText = '';
             this.liveThinking = '';
-            this.rebuildSegments();
+            this.invalidateSegments();
             return;
         }
         const raw = envelope.message?.content;
@@ -329,7 +348,7 @@ export class QaapQaiqStreamAccumulator {
             }
         }
         if (changed) {
-            this.rebuildSegments();
+            this.invalidateSegments();
         }
     }
 
@@ -338,6 +357,21 @@ export class QaapQaiqStreamAccumulator {
             return envelope.parent_tool_use_id.trim();
         }
         return this.activeEnvelopeParentToolUseId;
+    }
+
+    /**
+     * Drop preserved args of tools whose block now carries its input. Done per snapshot, not at rebuild time:
+     * rebuilds are lazy, so a later empty-input snapshot must not find what an earlier one superseded.
+     */
+    protected forgetSupersededToolArgs(): void {
+        if (this.preservedToolArgsById.size === 0) {
+            return;
+        }
+        for (const block of this.transcriptBlocks) {
+            if (block.id && block.input && Object.keys(block.input).length > 0) {
+                this.preservedToolArgsById.delete(block.id);
+            }
+        }
     }
 
     /** Merge one assistant snapshot into the canonical block list (source of truth). */
@@ -581,6 +615,7 @@ export class QaapQaiqStreamAccumulator {
         }
 
         this.segments = dedupeAgentMessageTextSegments(segments);
+        this.segmentsStale = false;
         this.toolsById.clear();
         for (let index = 0; index < this.segments.length; index++) {
             const segment = this.segments[index];
@@ -592,7 +627,6 @@ export class QaapQaiqStreamAccumulator {
 
     protected resolveToolArgsJson(toolUseId: string, input: Record<string, unknown> | undefined): string {
         if (input && Object.keys(input).length > 0) {
-            this.preservedToolArgsById.delete(toolUseId);
             return JSON.stringify(input);
         }
         const preserved = this.preservedToolArgsById.get(toolUseId);
@@ -685,17 +719,26 @@ const REPEATED_FAILURE_PARAGRAPH_RE = /\bstopped:\s*repeated tool failures\b|\bf
  * same paragraph already appears earlier in the turn, so one failure is shown once per turn.
  */
 export function dropRepeatedFailureParagraphs(chunk: string, priorText: string): string {
+    let prior: Set<string> | undefined;
+    return dropSeenFailureParagraphs(chunk, paragraph => (prior ??= new Set(splitParagraphs(priorText))).has(paragraph));
+}
+
+function splitParagraphs(text: string): string[] {
+    return text.split(/\n\n+/).map(part => part.trim()).filter(Boolean);
+}
+
+function dropSeenFailureParagraphs(chunk: string, seenBefore: (paragraph: string) => boolean): string {
     if (!REPEATED_FAILURE_PARAGRAPH_RE.test(chunk)) {
         // No failure to look up: the text of the whole turn does not have to be split.
         return chunk.split(/\n\n+/).map(part => part.trim()).filter(Boolean).join('\n\n');
     }
-    const seen = new Set(priorText.split(/\n\n+/).map(part => part.trim()).filter(Boolean));
+    const inChunk = new Set<string>();
     const kept: string[] = [];
     for (const paragraph of chunk.split(/\n\n+/).map(part => part.trim()).filter(Boolean)) {
-        if (REPEATED_FAILURE_PARAGRAPH_RE.test(paragraph) && seen.has(paragraph)) {
+        if (REPEATED_FAILURE_PARAGRAPH_RE.test(paragraph) && (inChunk.has(paragraph) || seenBefore(paragraph))) {
             continue;
         }
-        seen.add(paragraph);
+        inChunk.add(paragraph);
         kept.push(paragraph);
     }
     return kept.join('\n\n');
@@ -742,16 +785,6 @@ function collectTextFromTranscriptBlocks(blocks: readonly ContentBlock[]): strin
     return parts.join('\n\n');
 }
 
-function collectAgentMessageText(segments: readonly QaapAgentMessageSegment[]): string {
-    const parts: string[] = [];
-    for (const segment of segments) {
-        if (segment.type === 'text' && segment.content.trim()) {
-            parts.push(segment.content.trim());
-        }
-    }
-    return parts.join('\n\n');
-}
-
 function paragraphAlreadyInPriorText(priorText: string, paragraph: string): boolean {
     if (!paragraph) {
         return true;
@@ -771,13 +804,69 @@ export function stripLeadingParagraphsInPriorText(text: string, priorText: strin
     if (!priorText.trim()) {
         return trimmed;
     }
-    const paragraphs = trimmed.split(/\n\n+/).map(part => part.trim()).filter(Boolean);
+    return dropLeadingParagraphs(trimmed, paragraph => paragraphAlreadyInPriorText(priorText, paragraph));
+}
+
+function dropLeadingParagraphs(text: string, inPriorText: (paragraph: string) => boolean): string | undefined {
+    const paragraphs = splitParagraphs(text);
     let index = 0;
-    while (index < paragraphs.length && paragraphAlreadyInPriorText(priorText, paragraphs[index])) {
+    while (index < paragraphs.length && inPriorText(paragraphs[index])) {
         index += 1;
     }
     const remaining = paragraphs.slice(index);
     return remaining.length > 0 ? remaining.join('\n\n') : undefined;
+}
+
+/**
+ * The prose kept so far by {@link dedupeAgentMessageTextSegments}, indexed so that each new segment is checked without
+ * reading all of it again. Only the last text segment can still change; every text in it is trimmed and not empty.
+ */
+class KeptAgentText {
+
+    protected readonly closedTexts = new Set<string>();
+    protected readonly closedParagraphs = new Set<string>();
+    protected openText: string | undefined;
+    protected openParagraphs = new Set<string>();
+
+    get empty(): boolean {
+        return this.openText === undefined;
+    }
+
+    hasText(text: string): boolean {
+        return this.openText === text || this.closedTexts.has(text);
+    }
+
+    hasParagraph(paragraph: string): boolean {
+        return this.openParagraphs.has(paragraph) || this.closedParagraphs.has(paragraph);
+    }
+
+    /**
+     * A paragraph of the kept prose, or the end of it. A paragraph holds no blank line, so as an ending it lies inside
+     * the last text.
+     */
+    repeats(paragraph: string): boolean {
+        return this.hasParagraph(paragraph) || (this.openText?.endsWith(paragraph) ?? false);
+    }
+
+    /** A new text segment; the one before it cannot change any more. */
+    start(text: string): void {
+        if (this.openText !== undefined) {
+            this.closedTexts.add(this.openText);
+            this.openParagraphs.forEach(paragraph => this.closedParagraphs.add(paragraph));
+        }
+        this.openText = text;
+        this.openParagraphs = new Set(splitParagraphs(text));
+    }
+
+    /** The last text segment became `text`. */
+    replaceLast(text: string): void {
+        if (this.openText !== undefined && text.startsWith(`${this.openText}\n\n`)) {
+            splitParagraphs(text.slice(this.openText.length + 2)).forEach(paragraph => this.openParagraphs.add(paragraph));
+        } else {
+            this.openParagraphs = new Set(splitParagraphs(text));
+        }
+        this.openText = text;
+    }
 }
 
 /** Collapse replayed text segments while preserving tool/thinking order. */
@@ -785,7 +874,7 @@ export function dedupeAgentMessageTextSegments(
     segments: readonly QaapAgentMessageSegment[],
 ): QaapAgentMessageSegment[] {
     const result: QaapAgentMessageSegment[] = [];
-    let priorText = '';
+    const kept = new KeptAgentText();
 
     for (const segment of segments) {
         if (segment.type !== 'text') {
@@ -798,8 +887,10 @@ export function dedupeAgentMessageTextSegments(
             continue;
         }
 
-        chunk = stripLeadingParagraphsInPriorText(chunk, priorText) ?? '';
-        chunk = dropRepeatedFailureParagraphs(chunk, priorText);
+        if (!kept.empty) {
+            chunk = dropLeadingParagraphs(chunk.trim(), paragraph => kept.repeats(paragraph)) ?? '';
+        }
+        chunk = dropSeenFailureParagraphs(chunk.trim(), paragraph => kept.hasParagraph(paragraph));
         if (!chunk) {
             continue;
         }
@@ -807,21 +898,19 @@ export function dedupeAgentMessageTextSegments(
         const last = result[result.length - 1];
         if (last?.type === 'text') {
             const joined = joinDistinctTextSegments(last.content, chunk);
-            if (joined === last.content) {
-                priorText = collectAgentMessageText(result);
-                continue;
+            if (joined !== last.content) {
+                result[result.length - 1] = { type: 'text', content: joined };
+                kept.replaceLast(joined);
             }
-            result[result.length - 1] = { type: 'text', content: joined };
-            priorText = collectAgentMessageText(result);
             continue;
         }
 
-        if (result.some(entry => entry.type === 'text' && entry.content.trim() === chunk)) {
+        if (kept.hasText(chunk)) {
             continue;
         }
 
         result.push({ type: 'text', content: chunk });
-        priorText = priorText ? `${priorText}\n\n${chunk}` : chunk;
+        kept.start(chunk);
     }
 
     return result;
