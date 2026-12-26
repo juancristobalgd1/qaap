@@ -56,5 +56,8 @@ export function qaapGitReadEnv(base: NodeJS.ProcessEnv = process.env, extra?: No
     const env = childProcessEnv(base);
     env.GIT_CONFIG_NOSYSTEM = '1';
     env.GIT_TERMINAL_PROMPT = '0';
+    // `git status` must not take index.lock to persist refreshed stat data: the write wakes the file watchers that
+    // asked for the status, and it can fail a concurrent git of the user or the agent. Required locks are unaffected.
+    env.GIT_OPTIONAL_LOCKS = '0';
     return extra ? stripBackendOnlyEnv({ ...env, ...extra }) : env;
 }
