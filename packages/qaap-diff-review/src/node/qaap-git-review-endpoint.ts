@@ -1886,6 +1886,7 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
         const baseEnv: NodeJS.ProcessEnv = {
             GIT_CONFIG_NOSYSTEM: '1',
             GIT_TERMINAL_PROMPT: '0',
+            GIT_OPTIONAL_LOCKS: '0',
         };
         for (const key of ['PATH', 'DOCKER_HOST', 'LANG', 'LC_ALL']) {
             const value = process.env[key];

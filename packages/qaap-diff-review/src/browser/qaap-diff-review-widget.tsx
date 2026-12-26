@@ -207,6 +207,10 @@ export class QaapDiffReviewWidget extends ReactWidget {
     protected refreshRequestSerial = 0;
     /** Aborts the in-flight `/changes` read when a newer refresh starts (its result would be dropped anyway). */
     protected refreshAbort: AbortController | undefined;
+    /** The refresh whose changes list has not arrived yet: change events wait for it instead of replacing it. */
+    protected pendingChangesRead: AbortController | undefined;
+    /** A change arrived while the view was hidden or reading; refresh once when it can. */
+    protected refreshDeferred = false;
     /** Budget of one changes read; past it the view shows a recoverable error instead of spinning forever. */
     protected changesRequestTimeoutMs = QAAP_DIFF_REVIEW_CHANGES_TIMEOUT_MS;
     protected selectRequestSerial = 0;
@@ -304,7 +308,33 @@ export class QaapDiffReviewWidget extends ReactWidget {
         this.toDispose.push(Disposable.create(() => this.detachMenuListener()));
         this.toDispose.push(Disposable.create(() => this.cancelScheduledRefresh()));
         this.toDispose.push(Disposable.create(() => this.cancelCoalescedUpdate()));
+        this.observeVisibility();
         this.trackRepository();
+    }
+
+    /** Runs the refresh deferred while the view was hidden, as soon as it is on screen again. */
+    protected observeVisibility(): void {
+        const resume = (): void => this.runDeferredRefresh();
+        if (typeof IntersectionObserver !== 'undefined') {
+            const observer = new IntersectionObserver(resume);
+            observer.observe(this.node);
+            this.toDispose.push(Disposable.create(() => observer.disconnect()));
+        }
+        const ownerDocument = this.node.ownerDocument;
+        ownerDocument.addEventListener('visibilitychange', resume);
+        this.toDispose.push(Disposable.create(() => ownerDocument.removeEventListener('visibilitychange', resume)));
+    }
+
+    /** Whether the user can see the view: attached, laid out (no hidden ancestor) and in a foreground tab. */
+    protected isShowing(): boolean {
+        return this.node.isConnected && this.node.ownerDocument.visibilityState !== 'hidden' && this.node.getClientRects().length > 0;
+    }
+
+    protected runDeferredRefresh(): void {
+        if (this.refreshDeferred && !this.pendingChangesRead && this.isShowing()) {
+            this.refreshDeferred = false;
+            this.scheduleRefresh();
+        }
     }
 
     /** Work Hub: point the widget at a specific project repository. */
@@ -420,10 +450,24 @@ export class QaapDiffReviewWidget extends ReactWidget {
         this.cancelScheduledRefresh();
         this.refreshScheduleTimer = window.setTimeout(() => {
             this.refreshScheduleTimer = undefined;
-            if (!this.isDisposed) {
-                void this.refresh();
+            if (this.isDisposed) {
+                return;
             }
+            // Nobody to show it to, or a read is already running (aborting it on every change of a burst would keep
+            // the list from ever landing on a slow connection): remember it and run once later.
+            if (this.pendingChangesRead || !this.isShowing()) {
+                this.refreshDeferred = true;
+                return;
+            }
+            void this.refresh();
         }, 250);
+    }
+
+    protected releaseChangesRead(read: AbortController): void {
+        if (this.pendingChangesRead === read) {
+            this.pendingChangesRead = undefined;
+            this.runDeferredRefresh();
+        }
     }
 
     protected cancelScheduledRefresh(): void {
@@ -491,6 +535,9 @@ export class QaapDiffReviewWidget extends ReactWidget {
 
     protected async refresh(): Promise<void> {
         const requestSerial = ++this.refreshRequestSerial;
+        this.refreshDeferred = false;
+        // A read this refresh replaces no longer holds back change events; its own release is then a no-op.
+        this.pendingChangesRead = undefined;
         if (!this.repositoryContext) {
             this.rootFsPath = this.rootUri ? await this.fileService.fsPath(new URI(this.rootUri)) : undefined;
         }
@@ -514,6 +561,7 @@ export class QaapDiffReviewWidget extends ReactWidget {
         this.refreshAbort?.abort();
         const abort = new AbortController();
         this.refreshAbort = abort;
+        this.pendingChangesRead = abort;
         const startedAt = Date.now();
         try {
             const baseCommit = this.activeBaseCommit();
@@ -559,6 +607,8 @@ export class QaapDiffReviewWidget extends ReactWidget {
             this.error = undefined;
             this.loadingChanges = false;
             this.notifyReviewStats();
+            // The list landed: a change seen meanwhile can be read now, without waiting for the file diffs.
+            this.releaseChangesRead(abort);
             if (this.transcriptEmbed && this.transcriptExternalChrome) {
                 // Keep the diffs on screen until their reloads land (a file row with a diff never
                 // falls back to the loading skeleton), so a background refresh does not flash.
@@ -590,6 +640,7 @@ export class QaapDiffReviewWidget extends ReactWidget {
             if (this.refreshAbort === abort) {
                 this.refreshAbort = undefined;
             }
+            this.releaseChangesRead(abort);
         }
         if (requestSerial === this.refreshRequestSerial && requestRoot === this.rootFsPath) {
             this.update();
