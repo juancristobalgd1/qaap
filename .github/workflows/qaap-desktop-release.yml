@@ -75,7 +75,7 @@ jobs:
   compile-js:
     name: Compile JS & fetch plugins once
     needs: prepare
-    runs-on: ubuntu-22.04
+    runs-on: ${{ vars.QAAP_RUNNER_LINUX || 'ubuntu-22.04' }}
     timeout-minutes: 30
     steps:
       - name: Checkout
@@ -174,20 +174,20 @@ jobs:
       matrix:
         include:
           - label: macOS arm64
-            os: macos-15
+            os: ${{ vars.QAAP_RUNNER_MACOS || 'macos-15' }}
             builder_args: --mac dmg --arm64
             expected: Qaap-mac-arm64.dmg
           # macos-13 was retired by GitHub (Dec 2025); macos-15-intel is the remaining Intel runner.
           - label: macOS x64
-            os: macos-15-intel
+            os: ${{ vars.QAAP_RUNNER_MACOS_X64 || 'macos-15-intel' }}
             builder_args: --mac dmg --x64
             expected: Qaap-mac-x64.dmg
           - label: Windows x64
-            os: windows-2022
+            os: ${{ vars.QAAP_RUNNER_WINDOWS || 'windows-2022' }}
             builder_args: --win nsis --x64
             expected: Qaap-win-x64.exe
           - label: Linux x64
-            os: ubuntu-22.04
+            os: ${{ vars.QAAP_RUNNER_LINUX || 'ubuntu-22.04' }}
             builder_args: --linux AppImage deb --x64
             expected: Qaap-linux-x86_64.AppImage Qaap-linux-x86_64.deb
     uses: ./.github/workflows/qaap-desktop-build.yml
@@ -233,7 +233,7 @@ jobs:
     if: ${{ always() && needs.check-mac-arm64.outputs.missing == 'true' }}
     uses: ./.github/workflows/qaap-desktop-build.yml
     with:
-      os: macos-14
+      os: ${{ vars.QAAP_RUNNER_MACOS_RETRY || 'macos-14' }}
       builder_args: --mac dmg --arm64
       expected: Qaap-mac-arm64.dmg
       tag: ${{ needs.prepare.outputs.tag }}
