@@ -433,6 +433,13 @@ describe('reply language pin', () => {
         expect(detectAgentReplyLanguage('Can you add a test for src/de/la/que.ts?')).to.equal('en');
     });
 
+    it('stays fast on a long pasted token without spaces', () => {
+        const startedAt = Date.now();
+        expect(detectAgentReplyLanguage(`Please fix this and add a test: ${'x'.repeat(100_000)}`)).to.equal('en');
+        // The quadratic pattern took about 12 s here; the linear one takes under 5 ms.
+        expect(Date.now() - startedAt).to.be.lessThan(1000);
+    });
+
     it('returns undefined when the signal is too weak', () => {
         expect(detectAgentReplyLanguage('npm run build')).to.equal(undefined);
         expect(detectAgentReplyLanguage(undefined)).to.equal(undefined);
