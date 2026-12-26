@@ -8,6 +8,7 @@ import * as fs from 'fs';
 import * as net from 'net';
 import * as path from 'path';
 import { expect, test, type Page, type WebSocketRoute } from '@playwright/test';
+import { skipMobileTutorial } from '../qaap-mobile-tutorial-support';
 import { TheiaApp } from '../theia-app';
 import { TheiaWorkspace } from '../theia-workspace';
 import { QAAP_WORK_HUB_PERF_PROBE_SESSION_KEY } from '../qaap-work-hub-perf-probe-support';
@@ -34,13 +35,6 @@ interface QaapBootstrapProbeState {
 
 interface QaapBootstrapWindow {
     readonly getState?: () => QaapBootstrapProbeState;
-}
-
-async function dismissMobileTutorial(page: Page): Promise<void> {
-    const skip = page.locator('button').filter({ hasText: /^skip$/i }).first();
-    if (await skip.count()) {
-        await skip.click();
-    }
 }
 
 async function waitForWorkHubReady(page: Page): Promise<void> {
@@ -138,7 +132,6 @@ async function waitForDesktopIdeSurface(page: Page, timeout: number): Promise<bo
 /** The classic IDE is desktop-only: one-column mobile mode always shows Work Hub. */
 async function openDesktopIde(app: TheiaApp): Promise<void> {
     await app.page.setViewportSize(DESKTOP_IDE_VIEWPORT);
-    await dismissMobileTutorial(app.page);
     await waitForWorkHubReady(app.page);
 
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -250,6 +243,7 @@ test.describe('@qaap-mobile recovery and preview resilience', () => {
 
     test('reconnects after a disconnect and keeps one persisted task after F5', async ({ browser }) => {
         const page = await browser.newPage();
+        await skipMobileTutorial(page);
         await page.addInitScript((key: string) => {
             window.sessionStorage.setItem(key, '1');
         }, QAAP_WORK_HUB_PERF_PROBE_SESSION_KEY);
@@ -258,7 +252,6 @@ test.describe('@qaap-mobile recovery and preview resilience', () => {
         const app = await loadQaapApp(page, workspace);
 
         try {
-            await dismissMobileTutorial(page);
             await waitForWorkHubReady(page);
             await expect.poll(() => recovery.getConnectionCount(), { timeout: 30_000 }).toBeGreaterThan(0);
             await expect.poll(async () => page.evaluate(() => typeof window.__qaapWorkHubPerfProbe !== 'undefined'))
@@ -279,7 +272,6 @@ test.describe('@qaap-mobile recovery and preview resilience', () => {
 
             await page.reload({ waitUntil: 'domcontentloaded' });
             await app.waitForShellAndInitialized();
-            await dismissMobileTutorial(page);
             await waitForWorkHubReady(page);
             await expect.poll(() => recovery.getConnectionCount(), { timeout: 30_000 }).toBeGreaterThan(2);
             await expect.poll(async () => page.evaluate(() => typeof window.__qaapWorkHubPerfProbe !== 'undefined'))
@@ -295,6 +287,7 @@ test.describe('@qaap-mobile recovery and preview resilience', () => {
 
     test('surfaces the install action when a project has no dependencies', async ({ browser }) => {
         const page = await browser.newPage();
+        await skipMobileTutorial(page);
         const workspace = new TheiaWorkspace([BOOTSTRAP_FIXTURE]);
         const app = await loadQaapApp(page, workspace);
 
@@ -317,6 +310,7 @@ test.describe('@qaap-mobile recovery and preview resilience', () => {
         ensureFixtureDeps(VITE_FIXTURE);
         const occupied = await occupyTcpPort(DEV_PREVIEW_PORT);
         const page = await browser.newPage();
+        await skipMobileTutorial(page);
         const workspace = new TheiaWorkspace([VITE_FIXTURE]);
         const app = await loadQaapApp(page, workspace);
 

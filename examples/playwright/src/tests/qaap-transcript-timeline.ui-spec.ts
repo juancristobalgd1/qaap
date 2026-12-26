@@ -11,13 +11,6 @@ import { TheiaWorkspace } from '../theia-workspace';
 const MOBILE_VIEWPORT = { width: 375, height: 812 };
 const SAMPLE_FILES = path.join(path.resolve(__dirname, '../../src/tests/resources'), 'sample-files1');
 
-async function dismissMobileTutorial(page: Page): Promise<void> {
-    const skip = page.locator('button').filter({ hasText: /^skip$/i }).first();
-    if (await skip.count()) {
-        await skip.click();
-    }
-}
-
 async function mountTimelineFixture(page: Page): Promise<void> {
     await page.evaluate(() => {
         document.getElementById('qaap-transcript-timeline-fixture')?.remove();
@@ -148,7 +141,6 @@ test.describe('@qaap-mobile transcript timeline', () => {
         const ws = new TheiaWorkspace([SAMPLE_FILES]);
         const app = await TheiaAppLoader.load({ playwright, browser }, ws);
         await app.waitForShellAndInitialized();
-        await dismissMobileTutorial(app.page);
         await expect(app.page.locator('.theia-mobile-projects-sticky-composer-input')).toBeVisible({ timeout: 60_000 });
         await mountTimelineFixture(app.page);
 

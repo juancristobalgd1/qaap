@@ -19,6 +19,7 @@ import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { QaapMenuBar } from './qaap-menu-bar';
+import { skipMobileTutorial } from './qaap-mobile-tutorial-support';
 import { TheiaApp } from './theia-app';
 import { TheiaMenuBar } from './theia-main-menu';
 import { TheiaWorkspace } from './theia-workspace';
@@ -225,6 +226,7 @@ export namespace TheiaAppLoader {
             return TheiaElectronAppLoader.load(args, initialWorkspace, factory);
         }
         const page = await args.browser.newPage();
+        await skipMobileTutorial(page);
         // Qaap: a fresh tab boots into the Work Hub, which hides the classic IDE chrome the upstream
         // suite drives. `QAAP_PLAYWRIGHT_SURFACE=ide` opts into the per-tab "Open IDE" preference
         // (sessionStorage, same contract as the product's markPreferDesktopIde()) before first load.

@@ -12,13 +12,6 @@ import * as path from 'path';
 const MOBILE_VIEWPORT = { width: 375, height: 812 };
 const SAMPLE_FILES = path.join(path.resolve(__dirname, '../../src/tests/resources'), 'sample-files1');
 
-async function dismissMobileTutorial(page: Page): Promise<void> {
-    const skip = page.locator('button').filter({ hasText: /^skip$/i }).first();
-    if (await skip.count()) {
-        await skip.click();
-    }
-}
-
 async function waitForWorkHubPerfProbe(page: Page): Promise<void> {
     await expect.poll(async () => page.evaluate(
         key => typeof window.__qaapWorkHubPerfProbe !== 'undefined'
@@ -58,7 +51,6 @@ test.describe('@qaap-mobile Work Hub streaming perf', () => {
         await app.waitForShellAndInitialized();
         await enableWorkHubPerfProbe(app.page);
         await app.waitForShellAndInitialized();
-        await dismissMobileTutorial(app.page);
         await expect(app.page.locator('.theia-mobile-projects-sticky-composer-input')).toBeVisible({ timeout: 60_000 });
         await waitForWorkHubPerfProbe(app.page);
 
@@ -78,7 +70,6 @@ test.describe('@qaap-mobile Work Hub streaming perf', () => {
         await app.waitForShellAndInitialized();
         await enableWorkHubPerfProbe(app.page);
         await app.waitForShellAndInitialized();
-        await dismissMobileTutorial(app.page);
         await expect(app.page.locator('.theia-mobile-projects-sticky-composer-input')).toBeVisible({ timeout: 60_000 });
         await waitForWorkHubPerfProbe(app.page);
 
@@ -102,7 +93,6 @@ test.describe('@qaap-mobile Work Hub streaming perf', () => {
         await app.waitForShellAndInitialized();
         await enableWorkHubPerfProbe(app.page);
         await app.waitForShellAndInitialized();
-        await dismissMobileTutorial(app.page);
         await expect(app.page.locator('.theia-mobile-projects-sticky-composer-input')).toBeVisible({ timeout: 60_000 });
         await waitForWorkHubPerfProbe(app.page);
 

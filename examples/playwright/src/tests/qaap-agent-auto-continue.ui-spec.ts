@@ -15,13 +15,6 @@ const RUN_APP_PROMPT_TEXT = 'Figure out how to build and run this project locall
     + 'Start the dev server, confirm it boots cleanly, and report the URL plus any setup steps I should know.';
 const RUN_APP_PROMPT = /figure out how to build and run/i;
 
-async function dismissMobileTutorial(page: import('@playwright/test').Page): Promise<void> {
-    const skip = page.locator('button').filter({ hasText: /^skip$/i }).first();
-    if (await skip.count()) {
-        await skip.click();
-    }
-}
-
 /**
  * Claude Code (the default harness) holds a send until a model is chosen — the model picker opens — and
  * asks once before the first paid send in a project. Pick the first model, resend, and confirm.
@@ -49,7 +42,6 @@ test.describe('@qaap-mobile agent auto-continue after exploration stop', () => {
         const ws = new TheiaWorkspace([VITE_FIXTURE]);
         const app = await TheiaAppLoader.load({ playwright, browser }, ws);
         await app.waitForShellAndInitialized();
-        await dismissMobileTutorial(app.page);
 
         const composer = app.page.locator('.theia-mobile-projects:visible .theia-mobile-projects-sticky-composer-input').first();
         await expect(composer).toBeVisible({ timeout: 60_000 });

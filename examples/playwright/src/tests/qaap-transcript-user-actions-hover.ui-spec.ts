@@ -14,13 +14,6 @@ const DESKTOP_WORK_HUB_VIEWPORT = { width: 1200, height: 953 };
 const TOUCH_TABLET_VIEWPORT = { width: 1024, height: 768 };
 const SAMPLE_FILES = path.join(path.resolve(__dirname, '../../src/tests/resources'), 'sample-files1');
 
-async function dismissMobileTutorial(page: Page): Promise<void> {
-    const skip = page.locator('button').filter({ hasText: /^skip$/i }).first();
-    if (await skip.count()) {
-        await skip.click();
-    }
-}
-
 /** Mounts one user bubble with its action row, using the production class names. */
 async function mountUserMessageFixture(page: Page): Promise<void> {
     await page.evaluate(() => {
@@ -70,7 +63,6 @@ async function openWorkHub(playwright: Parameters<typeof TheiaAppLoader.load>[0]
     const ws = new TheiaWorkspace([SAMPLE_FILES]);
     const app = await TheiaAppLoader.load({ playwright, browser }, ws);
     await app.waitForShellAndInitialized();
-    await dismissMobileTutorial(app.page);
     await expect(app.page.locator('.theia-mobile-projects:visible .theia-mobile-projects-sticky-composer-input').first()).toBeVisible({ timeout: 60_000 });
     await mountUserMessageFixture(app.page);
     await expectFixtureHittable(app.page);

@@ -44,13 +44,6 @@ const PREVIEW_FRAME_SELECTOR = [
     'iframe[src*="localhost:5173"]',
 ].join(', ');
 
-async function dismissMobileTutorial(page: Page): Promise<void> {
-    const skip = page.locator('button').filter({ hasText: /^skip$/i }).first();
-    if (await skip.count()) {
-        await skip.click();
-    }
-}
-
 async function waitForWorkHubReady(page: Page): Promise<void> {
     await expect(page.locator('.theia-mobile-projects:visible .theia-mobile-projects-sticky-composer-input').first())
         .toBeVisible({ timeout: 60_000 });
@@ -161,7 +154,6 @@ async function waitForDesktopIdeSurface(page: Page, timeout: number): Promise<bo
  */
 async function openDesktopIde(app: TheiaApp): Promise<void> {
     await app.page.setViewportSize(DESKTOP_IDE_VIEWPORT);
-    await dismissMobileTutorial(app.page);
     await waitForWorkHubReady(app.page);
 
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -407,7 +399,6 @@ test.describe('@qaap-mobile Work Hub (default mobile UI)', () => {
     test('lands on Agents Work Hub with sticky composer and hidden bottom bar', async ({ playwright, browser }) => {
         const app = await TheiaAppLoader.load({ playwright, browser });
         await app.waitForShellAndInitialized();
-        await dismissMobileTutorial(app.page);
 
         await expect(app.page.locator('#theia-app-shell')).toHaveClass(/theia-mod-mobile-one-column/);
         await expectAgentsHubLanding(app.page);
@@ -420,7 +411,6 @@ test.describe('@qaap-mobile Work Hub (default mobile UI)', () => {
         const ws = new TheiaWorkspace([SAMPLE_FILES]);
         const app = await TheiaAppLoader.load({ playwright, browser }, ws);
         await app.waitForShellAndInitialized();
-        await dismissMobileTutorial(app.page);
         await expectAgentsHubLanding(app.page);
 
         await app.page.locator('.theia-mobile-agent-transcript-empty-action').filter({ hasText: /Explore code/i }).click();
@@ -434,7 +424,6 @@ test.describe('@qaap-mobile Work Hub (default mobile UI)', () => {
         const ws = new TheiaWorkspace([LEGACY_BOOTSTRAP_FIXTURE]);
         const app = await TheiaAppLoader.load({ playwright, browser }, ws);
         await app.waitForShellAndInitialized();
-        await dismissMobileTutorial(app.page);
         await expectAgentsHubLanding(app.page);
 
         await expectBootstrapDetected(app.page, /detected|ready-to-run/);
@@ -446,7 +435,6 @@ test.describe('@qaap-mobile Work Hub (default mobile UI)', () => {
     test('command palette filter accepts text on mobile viewport', async ({ playwright, browser }) => {
         const app = await TheiaAppLoader.load({ playwright, browser });
         await app.waitForShellAndInitialized();
-        await dismissMobileTutorial(app.page);
 
         await app.quickCommandPalette.open();
         const input = app.page.locator(
@@ -558,7 +546,6 @@ test.describe('@qaap-mobile Classic IDE is desktop-only', () => {
         const ws = new TheiaWorkspace([SAMPLE_FILES]);
         const app = await TheiaAppLoader.load({ playwright, browser }, ws);
         await app.waitForShellAndInitialized();
-        await dismissMobileTutorial(app.page);
         await waitForWorkHubReady(app.page);
 
         await expectOpenIdeNotOffered(app);
@@ -575,14 +562,12 @@ test.describe('@qaap-mobile Desktop Work Hub sessions sidebar regression', () =>
     test('keeps the Work Hub to the right of the sessions sidebar across remounts', async ({ playwright, browser }) => {
         const app = await TheiaAppLoader.load({ playwright, browser });
         try {
-            await dismissMobileTutorial(app.page);
             await waitForWorkHubReady(app.page);
 
             for (let cycle = 0; cycle < 3; cycle++) {
                 if (cycle > 0) {
                     await app.page.reload();
                     await app.waitForShellAndInitialized();
-                    await dismissMobileTutorial(app.page);
                     await waitForWorkHubReady(app.page);
                 }
                 await openWorkHubSessionsSidebar(app.page);
