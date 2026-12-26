@@ -85,6 +85,7 @@ export function isQaapAcpBridgeLog(log: string): boolean {
 /** Minimal shape of a live parser, structurally equal to `QaapAgentStreamAccumulator`. */
 interface QaapSniffedStreamAccumulator {
     push(chunk: string): readonly QaapAgentMessageSegment[];
+    ingest?(chunk: string): void;
     getSegments(): readonly QaapAgentMessageSegment[];
     getDisplayText(): string;
     getTraceEvents(): readonly QaapTranscriptTraceEventDTO[];
@@ -115,19 +116,37 @@ export class QaapAcpSniffingStreamAccumulator<T extends QaapSniffedStreamAccumul
         if (this.delegate) {
             return this.delegate.push(chunk);
         }
+        const buffered = this.decide(chunk);
+        return buffered === undefined ? [] : this.delegate!.push(buffered);
+    }
+
+    ingest(chunk: string): void {
+        const text = this.delegate ? chunk : this.decide(chunk);
+        if (text === undefined) {
+            return;
+        }
+        if (this.delegate!.ingest) {
+            this.delegate!.ingest(text);
+        } else {
+            this.delegate!.push(text);
+        }
+    }
+
+    /** Buffers `chunk`; once it can tell the stream's kind, creates the parser and returns the text it has to read. */
+    protected decide(chunk: string): string | undefined {
         this.pending += chunk;
         // Only a newline can complete a line: nothing to decide before one.
         if (!chunk.includes('\n')) {
-            return [];
+            return undefined;
         }
         const kind = decideBuffer(this.pending, false);
         if (!kind) {
-            return [];
+            return undefined;
         }
         this.delegate = kind === 'acp' ? new QaapQaiqStreamAccumulator() : this.createNative();
         const buffered = this.pending;
         this.pending = '';
-        return this.delegate.push(buffered);
+        return buffered;
     }
 
     protected current(): QaapSniffedStreamAccumulator {
