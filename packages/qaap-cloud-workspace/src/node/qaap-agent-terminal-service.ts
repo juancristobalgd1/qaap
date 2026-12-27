@@ -29,10 +29,10 @@ import {
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-terminal-protocol';
 import { isQaapHostedRuntime } from './qaap-docker-control-plane';
 import { QaapAgentPreviewLiveBroker } from './qaap-agent-preview-live-broker';
+import { QaapTerminalFlowControl, type QaapPausablePty, type QaapTerminalFlow } from './qaap-terminal-flow-control';
+import { QaapTerminalOutputBuffer } from './qaap-terminal-output-buffer';
 import { QaapWebsocketAuthRegistry } from './qaap-websocket-auth-registry';
 
-const MAX_BUFFER_CHARS = 256 * 1024;
-const MAX_STORED_LINES = 2000;
 const MAX_EXITED_ENTRIES = 24;
 const DEFAULT_CREATE_WAIT_MS = 1500;
 const DEFAULT_WRITE_WAIT_MS = 1200;
@@ -77,9 +77,8 @@ interface TrackedTerminal {
     alive: boolean;
     exitCode: number | undefined;
     exitedAt: number | undefined;
-    rawChunks: string;
-    rawOffset: number;
-    droppedLines: number;
+    readonly output: QaapTerminalOutputBuffer;
+    readonly flow: QaapTerminalFlow;
     readonly waiters: Set<() => void>;
     outputStream: NodeJS.ReadableStream | undefined;
     /** The conversation whose agent opened this terminal (an agent-opened terminal only); see {@link QaapAgentTerminalService.closeConversationTerminals}. */
@@ -159,6 +158,7 @@ export class QaapAgentTerminalService {
     protected readonly terminals = new Map<number, TrackedTerminal>();
     protected shellServer: QaapShellTerminalDriver | undefined;
     protected shellServerResolver: (() => QaapShellTerminalDriver | undefined) | undefined;
+    protected readonly flowControl = new QaapTerminalFlowControl();
 
     attachShellServer(server: IShellTerminalServer | QaapShellTerminalDriver): void {
         this.shellServer = server;
@@ -213,9 +213,8 @@ export class QaapAgentTerminalService {
             alive: !process.killed,
             exitCode: undefined,
             exitedAt: undefined,
-            rawChunks: '',
-            rawOffset: 0,
-            droppedLines: 0,
+            output: new QaapTerminalOutputBuffer(),
+            flow: { windowId: 0, chars: 0, paused: false },
             waiters: new Set(),
             outputStream: undefined,
         };
@@ -297,7 +296,7 @@ export class QaapAgentTerminalService {
                     // Best-effort; some platforms or already-exited PTYs do not support cwd lookup.
                 }
             }
-            const lines = splitOutputLines(entry.rawChunks, false).filter(line => line.trim().length > 0);
+            const lines = splitOutputLines(entry.output.text, false).filter(line => line.trim().length > 0);
             summaries.push({
                 terminalId: entry.id,
                 title: entry.title,
@@ -367,8 +366,8 @@ export class QaapAgentTerminalService {
         const waitMs = req.waitMs ?? DEFAULT_CREATE_WAIT_MS;
         if (req.command !== undefined && req.command.length > 0) {
             // Brief settle for shell startup before sending the first command.
-            await this.waitForOutput(entry, entry.rawOffset, Math.min(250, Math.max(50, waitMs)), 80);
-            const beforeOffset = entry.rawOffset;
+            await this.waitForOutput(entry, entry.output.offset, Math.min(250, Math.max(50, waitMs)), 80);
+            const beforeOffset = entry.output.offset;
             const payload = /[\r\n]$/.test(req.command) ? req.command : `${req.command}\n`;
             this.writeToProcess(entry, payload);
             if (waitMs > 0) {
@@ -394,7 +393,7 @@ export class QaapAgentTerminalService {
             cwd: targetCwd,
             ...(this.safePid(entry) !== undefined ? { pid: this.safePid(entry) } : {}),
             alive: entry.alive,
-            output: splitOutputLines(entry.rawChunks, false).slice(-QAAP_TERMINAL_READ_DEFAULT_LINES),
+            output: splitOutputLines(entry.output.text, false).slice(-QAAP_TERMINAL_READ_DEFAULT_LINES),
             note: QAAP_AGENT_TERMINAL_UNTRUSTED_NOTE,
         };
     }
@@ -404,7 +403,7 @@ export class QaapAgentTerminalService {
         if (!entry.alive) {
             throw new QaapAgentTerminalError('invalid-request', `Terminal #${req.terminalId} has already exited.`);
         }
-        const beforeOffset = entry.rawOffset;
+        const beforeOffset = entry.output.offset;
         let payload = '';
         if (req.signal) {
             payload += SIGNAL_BYTES[req.signal];
@@ -438,7 +437,7 @@ export class QaapAgentTerminalService {
     read(caller: QaapAgentTerminalCaller, req: QaapTerminalReadRequest): QaapAgentTerminalReadResult {
         const entry = this.requireEntry(caller, req.terminalId);
         const raw = req.raw === true;
-        let lines = splitOutputLines(entry.rawChunks, raw);
+        let lines = splitOutputLines(entry.output.text, raw);
         if (req.grep) {
             const needle = req.grep.toLowerCase();
             lines = lines.filter(line => line.toLowerCase().includes(needle));
@@ -450,7 +449,7 @@ export class QaapAgentTerminalService {
             alive: entry.alive,
             ...(entry.exitCode !== undefined ? { exitCode: entry.exitCode } : {}),
             lines: lines.slice(-limit),
-            droppedLines: entry.droppedLines,
+            droppedLines: entry.output.droppedLines,
             note: QAAP_AGENT_TERMINAL_UNTRUSTED_NOTE,
         };
     }
@@ -542,9 +541,8 @@ export class QaapAgentTerminalService {
                 if (!text) {
                     return;
                 }
-                entry.rawChunks += text;
-                entry.rawOffset += text.length;
-                this.trimBuffer(entry);
+                entry.output.append(text);
+                this.flowControl.record(entry.flow, this.pausablePty(entry), text.length);
                 this.notifyWaiters(entry);
             });
             stream.on('error', () => {
@@ -555,32 +553,21 @@ export class QaapAgentTerminalService {
         }
     }
 
-    protected trimBuffer(entry: TrackedTerminal): void {
-        if (entry.rawChunks.length > MAX_BUFFER_CHARS) {
-            const cutIndex = entry.rawChunks.length - MAX_BUFFER_CHARS;
-            const newline = entry.rawChunks.indexOf('\n', cutIndex);
-            const sliceAt = newline >= 0 ? newline + 1 : cutIndex;
-            const dropped = entry.rawChunks.slice(0, sliceAt);
-            entry.droppedLines += (dropped.match(/\n/g)?.length ?? 0) || 1;
-            entry.rawChunks = entry.rawChunks.slice(sliceAt);
-        }
-        const lineCount = entry.rawChunks.match(/\n/g)?.length ?? 0;
-        if (lineCount > MAX_STORED_LINES) {
-            const lines = entry.rawChunks.split('\n');
-            const excess = lines.length - MAX_STORED_LINES;
-            entry.droppedLines += excess;
-            entry.rawChunks = lines.slice(excess).join('\n');
-        }
+    /** `TerminalProcess` keeps its node-pty terminal protected; pseudo terminals and test doubles have none. */
+    protected pausablePty(entry: TrackedTerminal): QaapPausablePty | undefined {
+        const pty = (entry.process as { readonly terminal?: Partial<QaapPausablePty> }).terminal;
+        return pty?.pause && pty.resume ? pty as QaapPausablePty : undefined;
     }
 
     protected sliceLinesSince(entry: TrackedTerminal, beforeOffset: number, raw: boolean): string[] {
-        const delta = Math.max(0, entry.rawOffset - beforeOffset);
+        const delta = Math.max(0, entry.output.offset - beforeOffset);
         if (delta === 0) {
             return [];
         }
-        const text = delta >= entry.rawChunks.length
-            ? entry.rawChunks
-            : entry.rawChunks.slice(entry.rawChunks.length - delta);
+        const retained = entry.output.text;
+        const text = delta >= retained.length
+            ? retained
+            : retained.slice(retained.length - delta);
         return splitOutputLines(text, raw).slice(-QAAP_TERMINAL_READ_DEFAULT_LINES);
     }
 
@@ -617,7 +604,7 @@ export class QaapAgentTerminalService {
                     finish();
                     return;
                 }
-                if (entry.rawOffset > startOffset) {
+                if (entry.output.offset > startOffset) {
                     if (quietTimer) {
                         clearTimeout(quietTimer);
                     }
@@ -626,7 +613,7 @@ export class QaapAgentTerminalService {
             };
             const maxTimer = setTimeout(finish, clampedMax);
             entry.waiters.add(onActivity);
-            if (entry.rawOffset > startOffset) {
+            if (entry.output.offset > startOffset) {
                 onActivity();
             }
         });
