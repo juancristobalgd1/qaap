@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { appendQaapBorderBeam } from '@theia/qaap-shared-core/lib/browser/qaap-border-beam';
 import { Disposable } from '@theia/core/lib/common/disposable';
 import { QAAP_AGENT_SIGNED_IN_EVENT } from './qaap-agent-signed-in-event';
 import { isQaapAttachmentNotFoundError, qaapAttachmentNotFoundMessage } from '@theia/qaap-shared-core/lib/common/qaap-agent-attachment-errors';
@@ -370,10 +371,8 @@ export class QaapWorkHubAuxSideChatView implements Disposable {
         this.chipsRow = document.createElement('div');
         this.chipsRow.className = 'qaap-work-hub-aux-side-chat-chips';
         this.chipsRow.hidden = true;
-        const bloom = document.createElement('div');
-        bloom.className = 'qaap-border-beam-bloom';
-        bloom.setAttribute('aria-hidden', 'true');
-        inputPanel.append(this.chipsRow, inputBody, controlsRow, bloom);
+        inputPanel.append(this.chipsRow, inputBody, controlsRow);
+        appendQaapBorderBeam(inputPanel);
         stage.append(inputPanel);
         card.append(stage);
 

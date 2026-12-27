@@ -96,23 +96,36 @@ describe('sticky composer working effect', () => {
         expect(css).to.match(/\.theia-mobile-projects-sticky-composer-card\.theia-mod-has-context:has\(\.theia-mobile-projects-sticky-composer-input-panel\.theia-mod-agent-working\)\s+\.qaap-card-beam-bloom/);
     });
 
-    it('keeps the beam angle and opacity out of inherited custom properties and off the composer host', () => {
+    it('animates the beam with compositor properties only and keeps the animations off the composer host', () => {
         const css = fs.readFileSync(
             path.join(__dirname, '..', '..', '..', 'qaap-transcript', 'src', 'browser', 'style', 'mobile-workbench-transcript.css'),
             'utf8',
         );
-        // Both registered properties must not inherit: an animated inherited property restyles the whole composer subtree every frame.
-        for (const name of ['--qaap-border-beam-angle', '--qaap-border-beam-opacity']) {
-            const registration = css.match(new RegExp(`@property ${name} \\{[^}]*\\}`));
-            expect(registration, name).to.not.equal(null);
-            expect(registration![0]).to.match(/inherits:\s*false;/);
-            expect(registration![0]).to.not.match(/inherits:\s*true;/);
-        }
-        // The host rule carries only static beam values; the spin and fade run on the layers themselves.
+        // An animated custom property repaints the beam on every frame (and an inherited one restyled the whole composer).
+        const keyframes = [...css.matchAll(/@keyframes (qaap-border-beam-[\w-]+) \{((?:[^{}]*\{[^{}]*\})*)\s*\}/g)];
+        expect(keyframes.map(match => match[1]).sort()).to.deep.equal([
+            'qaap-border-beam-counter-spin', 'qaap-border-beam-fade-in', 'qaap-border-beam-hue', 'qaap-border-beam-spin',
+        ]);
+        // Transform animations must be stepped: unstepped, each one asks for a main-thread frame on every display frame.
+        const spins = [...css.matchAll(/animation: qaap-border-beam-(?:counter-)?spin ([^;]+);/g)].map(match => match[1]);
+        expect(spins).to.deep.equal(['3.51s steps(117) infinite', '3.51s steps(117) infinite']);
+        const hues = [...css.matchAll(/qaap-border-beam-hue (\d[^;,]*)[;,]/g)].map(match => match[1]);
+        expect(hues).to.deep.equal(['12s steps(200) infinite']);
+        const animated = keyframes.flatMap(match => [...match[2].matchAll(/^\s*([\w-]+):/gm)].map(declaration => declaration[1]));
+        expect([...new Set(animated)].sort()).to.deep.equal(['filter', 'opacity', 'transform']);
+        expect(css).to.not.match(/@property --qaap-border-beam/);
         const hostRule = css.match(/^\.theia-mobile-projects-sticky-composer-input-panel\.theia-mod-agent-working,[^{]*\{[^}]*\}/m);
         expect(hostRule, 'host rule').to.not.equal(null);
         expect(hostRule![0]).to.include('--qaap-beam-strength');
         expect(hostRule![0]).to.not.include('animation');
+    });
+
+    it('builds one set of beam layers on the input panel and one on the card', () => {
+        const column = buildColumn(true);
+        const panel = column.querySelector('.theia-mobile-projects-sticky-composer-input-panel')!;
+        const card = column.querySelector('.theia-mobile-projects-sticky-composer-card')!;
+        expect(panel.querySelectorAll(':scope > .qaap-border-beam-layer')).to.have.length(3);
+        expect(card.querySelectorAll(':scope > .qaap-card-beam')).to.have.length(3);
     });
 
     // E2E 3 of "Move to <device>" (20 Dec): after the move the web composer is read-only (submit blocked), and the blocked

@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { appendQaapBorderBeam } from '@theia/qaap-shared-core/lib/browser/qaap-border-beam';
 import { nls } from '@theia/core/lib/common/nls';
 import type { QaapGitCommitWorkflowAction } from '@theia/qaap-shared-core/lib/common/qaap-git-review';
 import { QaapLiveTaskDiff } from '@theia/qaap-shared-core/lib/common/qaap-live-task-diff';
@@ -713,10 +714,7 @@ function createChangesNextActionButton(options: {
     }
     btn.append(createNextActionIcon(options.iconClass), document.createTextNode(options.label));
     if (options.busy) {
-        const borderBeamBloom = document.createElement('div');
-        borderBeamBloom.className = 'qaap-border-beam-bloom';
-        borderBeamBloom.setAttribute('aria-hidden', 'true');
-        btn.append(borderBeamBloom);
+        appendQaapBorderBeam(btn);
     }
     btn.addEventListener('click', ev => {
         ev.preventDefault();
@@ -895,13 +893,11 @@ function renderChangesCommitGroup(options: StickyComposerActivityStackOptions): 
     );
     group.dataset.createPr = String(!!options.onCreatePullRequest);
 
-    // Same bloom layer as the composer's border beam; CSS only shows it while theia-mod-busy is set.
-    const borderBeamBloom = document.createElement('div');
-    borderBeamBloom.className = 'qaap-border-beam-bloom';
-    borderBeamBloom.setAttribute('aria-hidden', 'true');
     if (commitBtn) {
         group.append(commitBtn);
     }
-    group.append(menuWrap, borderBeamBloom);
+    group.append(menuWrap);
+    // Same border beam as the composer; CSS only shows it while theia-mod-busy is set.
+    appendQaapBorderBeam(group);
     return group;
 }

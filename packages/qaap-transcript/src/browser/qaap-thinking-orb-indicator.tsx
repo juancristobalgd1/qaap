@@ -5,13 +5,14 @@
 
 import * as React from '@theia/core/shared/react';
 import { createRoot, type Root } from '@theia/core/shared/react-dom/client';
-import { ThinkingOrb, type OrbSize, type OrbState, type OrbTheme } from 'thinking-orbs';
+import { type OrbSize, type OrbState, type OrbTheme } from 'thinking-orbs';
 import {
     resolveThinkingOrbPaused,
     resolveThinkingOrbStateFromActivity,
     type QaapThinkingOrbState,
     type ResolveThinkingOrbPhaseOptions,
 } from '../common/qaap-thinking-orb-phase';
+import { QaapThinkingOrbCanvas } from './qaap-thinking-orb-canvas';
 
 /** Host class for React-mounted ThinkingOrb indicators in DOM UIs. */
 export const QAAP_THINKING_ORB_INDICATOR_CLASS = 'qaap-thinking-orb-indicator';
@@ -93,7 +94,7 @@ export function syncThinkingOrbIndicator(host: HTMLElement, options: ThinkingOrb
         return;
     }
     record.root.render(
-        <ThinkingOrb
+        <QaapThinkingOrbCanvas
             state={resolved.state}
             size={resolved.size}
             speed={resolved.speed}

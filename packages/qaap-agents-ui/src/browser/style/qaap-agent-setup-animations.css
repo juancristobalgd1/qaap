@@ -14,22 +14,57 @@
 /* ---------------------------------------------------------------------------
  * Per-letter shimmer keyframe — brightness + subtle vertical bounce.
  * CloudCode uses animation-delay per span to create a travelling wave.
+ *
+ * Each segment advances in 30ms steps, not on every display frame. With an
+ * IntersectionObserver in the page, Chromium gives any transform animation a
+ * main-thread frame whenever its value changes; stepped, that is ~33 a second
+ * instead of 60-120. The letter delays are rounded to the same 30ms, so all
+ * letters step together (QAAP_ANIMATION_GRID_MS). The second keyframes are the same wave at the 3s of a real status.
  * ------------------------------------------------------------------------- */
 
 @keyframes qaap-setup-letter-shimmer {
   0% {
     opacity: 0.4;
     transform: translateY(0);
+    animation-timing-function: steps(16);
   }
 
   20% {
     opacity: 1;
     transform: translateY(-1px);
+    animation-timing-function: steps(20);
   }
 
   45% {
     opacity: 1;
     transform: translateY(0);
+    animation-timing-function: steps(20);
+  }
+
+  70%,
+  100% {
+    opacity: 0.5;
+    transform: translateY(0);
+  }
+}
+
+@keyframes qaap-setup-letter-shimmer-real {
+  0% {
+    opacity: 0.4;
+    transform: translateY(0);
+    animation-timing-function: steps(20);
+  }
+
+  20% {
+    opacity: 1;
+    transform: translateY(-1px);
+    animation-timing-function: steps(25);
+  }
+
+  45% {
+    opacity: 1;
+    transform: translateY(0);
+    animation-timing-function: steps(25);
   }
 
   70%,
@@ -197,12 +232,13 @@ body[data-theia-theme-mode='light'] .qaap-brand-logo-indicator::before {
 
 .qaap-agent-setup-letter {
   display: inline-block;
-  animation: qaap-setup-letter-shimmer 2.4s ease-in-out infinite;
+  animation: qaap-setup-letter-shimmer 2.4s steps(1) infinite;
 }
 
 /* When a real status is shown, brighten the text and slow the shimmer */
 .qaap-agent-setup.theia-mod-real-status .qaap-agent-setup-letter,
 .theia-mobile-agent-live-status.theia-mod-real-status .qaap-agent-setup-letter {
+  animation-name: qaap-setup-letter-shimmer-real;
   animation-duration: 3s;
   color: color-mix(in srgb, var(--theia-foreground) 82%, var(--theia-descriptionForeground));
 }

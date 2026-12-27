@@ -228,7 +228,7 @@ body:not(.theia-mobile-mod-desktop-ide) .theia-mobile-projects-header.qaap-mod-c
 
 .qaap-work-hub-conversation-tab.qaap-mod-streaming .qaap-work-hub-conversation-tab-status {
   display: block;
-  animation: qaap-work-hub-conversation-tab-pulse 1.4s ease-in-out infinite;
+  animation: qaap-work-hub-conversation-tab-pulse 1.44s steps(24) infinite;
 }
 
 .qaap-work-hub-conversation-tab.qaap-mod-unread:not(.qaap-mod-streaming) .qaap-work-hub-conversation-tab-status {

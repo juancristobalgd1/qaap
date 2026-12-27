@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { appendQaapBorderBeam } from '@theia/qaap-shared-core/lib/browser/qaap-border-beam';
 import {
     createComposerAgentNotice, dismissQuotaNotice, formatQuotaNotice, isQuotaNoticeDismissed, startQuotaNoticeCountdown, type ComposerAgentNoticeAction,
 } from './qaap-composer-agent-notice';
@@ -350,10 +351,8 @@ export class MobileProjectsStickyComposerColumnUi {
         const cancelImproveLabel = nls.localize('qaap/composer/cancelImprovePrompt', 'Cancel prompt improvement');
         improveBtn.title = improveLabel;
         improveBtn.setAttribute('aria-label', improveLabel);
-        const improveBloom = document.createElement('div');
-        improveBloom.className = 'qaap-border-beam-bloom';
-        improveBloom.setAttribute('aria-hidden', 'true');
-        improveBtn.append(createStickyComposerImproveIcon(), improveBloom);
+        improveBtn.append(createStickyComposerImproveIcon());
+        appendQaapBorderBeam(improveBtn);
         // The button lives in the "+" menu now; the menu runs this same control through the registry.
         registerComposerImprovePromptAction(attachBtn, {
             input,
@@ -749,10 +748,8 @@ export class MobileProjectsStickyComposerColumnUi {
         }
         controlsRight.append(inputActions);
         controlsRow.append(controlsLeft, controlsRight);
-        const borderBeamBloom = document.createElement('div');
-        borderBeamBloom.className = 'qaap-border-beam-bloom';
-        borderBeamBloom.setAttribute('aria-hidden', 'true');
-        inputPanel.append(inputBody, runPermissions, controlsRow, borderBeamBloom);
+        inputPanel.append(inputBody, runPermissions, controlsRow);
+        appendQaapBorderBeam(inputPanel);
         stage.append(inputPanel);
 
         /** A file taken off the message takes its name out of the text. */
@@ -784,12 +781,9 @@ export class MobileProjectsStickyComposerColumnUi {
             }));
         }
         card.append(stage);
-        // Bloom layer for the card-level border beam. CSS shows it via :has() when the card has
-        // context and the input-panel inside it is in agent-working state.
-        const cardBeamBloom = document.createElement('div');
-        cardBeamBloom.className = 'qaap-border-beam-bloom qaap-card-beam-bloom';
-        cardBeamBloom.setAttribute('aria-hidden', 'true');
-        card.append(cardBeamBloom);
+        // Card-level border beam. CSS shows it via :has() when the card has context and the
+        // input-panel inside it is in agent-working state.
+        appendQaapBorderBeam(card, { card: true });
         this.installCodexComposerExpandBehavior(card, stage, inputBody, input);
         this.installTextareaAutoGrow(input, inputPanel, expandBtn, expandIcon, expandLabel, () => composerEdgeFades.update());
         if (options.onDropFiles) {

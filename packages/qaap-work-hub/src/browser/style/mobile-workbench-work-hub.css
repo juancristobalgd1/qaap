@@ -9692,7 +9692,7 @@ body.qaap-theme-dark .theia-qaap-llm-provider-icon.theia-mod-theme-adaptive .the
 }
 
 .theia-mobile-projects-active-chat-chip.theia-mod-running .codicon-loading {
-  animation: theia-mobile-projects-spin 1.4s linear infinite;
+  animation: theia-mobile-projects-spin 1.41s steps(47) infinite;
 }
 
 .theia-mobile-projects-active-chat-chip.theia-mod-failed {
@@ -11346,7 +11346,7 @@ body.theia-mobile-mod-workhub-no-bottom-chrome .theia-mobile-projects.theia-mod-
   border-right-color: color-mix(in srgb,
       var(--theia-charts-green, #7fd89a) 28%,
       transparent);
-  animation: theia-mobile-projects-spin 0.9s linear infinite;
+  animation: theia-mobile-projects-spin 0.9s steps(30) infinite;
 }
 
 .theia-mobile-projects-task-title-row .theia-mobile-projects-task-progress-count {
