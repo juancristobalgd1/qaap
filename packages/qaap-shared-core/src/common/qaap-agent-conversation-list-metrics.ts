@@ -94,28 +94,22 @@ const scanTextForDiffStats = memoTextScan(text => parseDiffStatsFromText(text));
 const scanToolArgsForGitKind = memoTextScan(text => sidebarGitActionKindFromText(text));
 
 interface ResolvedMetricsMessage {
-    readonly segments: ReadonlyArray<QaapAgentMessageSegment>;
+    readonly segments: MetricsSegmentIndex;
     /** What the scan of the message's own text is remembered under. */
     readonly contentOwner: object;
 }
 
 type MetricsSegmentResolver = (message: MetricsMessage) => ResolvedMetricsMessage;
 
-/** A text of a message and the object it is remembered under. */
-interface MetricsText {
-    readonly owner: object;
-    readonly text: string;
-}
-
 export function conversationMessagesHaveGitOperation(
     messages: QaapAgentConversationListMetricsInput['messages'],
     segmentsOf: MetricsSegmentResolver = message => resolveMetricMessage(message),
 ): boolean {
     for (const message of messages) {
-        for (const { owner, text } of collectMessageTexts(message, segmentsOf)) {
-            if (scanTextForGit(owner, text)) {
-                return true;
-            }
+        const { segments, contentOwner } = segmentsOf(message);
+        const content = message.content?.trim();
+        if ((content && scanTextForGit(contentOwner, content)) || segments.invokesGit()) {
+            return true;
         }
     }
     return false;
@@ -169,16 +163,9 @@ export function resolveLastSidebarGitActionKind(
 ): QaapSidebarGitActionKind | undefined {
     for (let index = messages.length - 1; index >= 0; index -= 1) {
         const message = messages[index];
-        const { segments } = segmentsOf(message);
-        for (let segmentIndex = segments.length - 1; segmentIndex >= 0; segmentIndex -= 1) {
-            const segment = segments[segmentIndex];
-            if (segment.type !== 'tool') {
-                continue;
-            }
-            const fromTool = scanToolArgsForGitKind(segment, segment.args ?? '');
-            if (fromTool) {
-                return fromTool;
-            }
+        const fromTool = segmentsOf(message).segments.lastGitActionKind();
+        if (fromTool) {
+            return fromTool;
         }
         if (message.role === 'user') {
             const marker = parseComposerGitActionDisplayMarker(message.content);
@@ -243,10 +230,11 @@ function computeConversationListMetrics(
     // Each message is turned into segments once per computation, however many metrics read it.
     const previous = new Map(input.messages.map((message, index) => [message, input.messages[index - 1]]));
     const resolved = new Map<MetricsMessage, ResolvedMetricsMessage>();
+    const claimed = new Set<TraceMessageCache>();
     const segmentsOf: MetricsSegmentResolver = message => {
         let entry = resolved.get(message);
         if (!entry) {
-            entry = resolveMetricMessage(message, previous.get(message));
+            entry = resolveMetricMessage(message, previous.get(message), claimed);
             resolved.set(message, entry);
         }
         return entry;
@@ -626,15 +614,12 @@ function aggregateDiffStats(
         if (message.role !== 'agent') {
             continue;
         }
-        let added = 0;
-        let removed = 0;
-        for (const { owner, text } of collectMessageTexts(message, segmentsOf)) {
-            const parsed = scanTextForDiffStats(owner, text);
-            if (parsed) {
-                added += parsed.added;
-                removed += parsed.removed;
-            }
-        }
+        const { segments, contentOwner } = segmentsOf(message);
+        const content = message.content?.trim();
+        const ofContent = content ? scanTextForDiffStats(contentOwner, content) : undefined;
+        const ofSegments = segments.diffStats();
+        const added = ofSegments.added + (ofContent?.added ?? 0);
+        const removed = ofSegments.removed + (ofContent?.removed ?? 0);
         if (added > 0 || removed > 0) {
             return { linesAdded: added, linesRemoved: removed };
         }
@@ -642,29 +627,15 @@ function aggregateDiffStats(
     return {};
 }
 
-function collectMessageTexts(
-    message: MetricsMessage,
-    segmentsOf: MetricsSegmentResolver,
-): MetricsText[] {
-    const texts: MetricsText[] = [];
-    const content = message.content?.trim() ?? '';
-    const { segments, contentOwner } = segmentsOf(message);
-    if (content) {
-        texts.push({ owner: contentOwner, text: content });
+/** The text of a segment the metrics scan: a tool's result, or its arguments while it has none. */
+function metricsTextOf(segment: QaapAgentMessageSegment): string | undefined {
+    if (segment.type === 'text' || segment.type === 'thinking') {
+        return segment.content?.trim() || undefined;
     }
-    for (const segment of segments) {
-        if (segment.type === 'text' || segment.type === 'thinking') {
-            const segmentText = segment.content?.trim() ?? '';
-            if (segmentText) {
-                texts.push({ owner: segment, text: segmentText });
-            }
-        } else if (segment.result?.trim()) {
-            texts.push({ owner: segment, text: segment.result });
-        } else if (segment.args?.trim()) {
-            texts.push({ owner: segment, text: segment.args });
-        }
+    if (segment.result?.trim()) {
+        return segment.result;
     }
-    return texts;
+    return segment.args?.trim() ? segment.args : undefined;
 }
 
 export function conversationTurnProgressRatio(current: number, total: number): number {
@@ -678,33 +649,24 @@ function resolveConversationTurnProgress(
     turnMessages: QaapAgentConversationListMetricsInput['messages'],
     segmentsOf: MetricsSegmentResolver,
 ): Pick<QaapAgentConversationListMetrics, 'turnProgressCurrent' | 'turnProgressTotal'> | undefined {
-    const tools: boolean[] = [];
+    let total = 0;
+    let finished = 0;
     for (const message of turnMessages) {
-        if (message.role !== 'agent') {
-            continue;
-        }
-        for (const segment of segmentsOf(message).segments) {
-            if (segment.type === 'tool') {
-                tools.push(segment.finished);
-            }
+        if (message.role === 'agent') {
+            const { segments } = segmentsOf(message);
+            total += segments.toolCount;
+            finished += segments.finishedToolCount;
         }
     }
-    if (tools.length > 0) {
-        const finished = tools.filter(done => done).length;
-        const hasActive = tools.some(done => !done);
-        const total = tools.length;
-        const current = Math.min(total, finished + (hasActive ? 1 : 0));
+    if (total > 0) {
+        const current = Math.min(total, finished + (finished < total ? 1 : 0));
         return { turnProgressCurrent: current, turnProgressTotal: total };
     }
     const lastAgent = [...turnMessages].reverse().find(message => message.role === 'agent');
     if (!lastAgent) {
         return undefined;
     }
-    const lastAgentSegments = segmentsOf(lastAgent).segments;
-    const hasThinking = lastAgentSegments.some(segment =>
-        segment.type === 'thinking' && segment.content.trim().length > 0) ?? false;
-    const hasText = lastAgentSegments.some(segment =>
-        segment.type === 'text' && segment.content.trim().length > 0) ?? false;
+    const { hasThinking, hasText } = segmentsOf(lastAgent).segments;
     let current = 1;
     if (hasText) {
         current = 3;
@@ -726,26 +688,19 @@ function resolveStreamingActivityLabel(
         return undefined;
     }
     const { segments } = segmentsOf(lastAgent);
-    if (segments.length === 0) {
+    const last = segments.last();
+    if (!last) {
         return undefined;
     }
-    const activeTool = [...segments]
-        .reverse()
-        .find((segment): segment is Extract<QaapAgentMessageSegment, { type: 'tool' }> =>
-            segment.type === 'tool' && !segment.finished);
+    const activeTool = segments.lastActiveTool();
     if (activeTool) {
         return toolSegmentActivityLabel(activeTool);
     }
     // Between two steps the last one says more than nothing: many harnesses report a step only once it is over.
-    const last = segments[segments.length - 1];
     if (last.type === 'tool') {
         return toolSegmentActivityLabel(last);
     }
-    const thinking = segments.some(segment =>
-        segment.type === 'thinking' && segment.content.trim().length > 0);
-    const hasText = segments.some(segment =>
-        segment.type === 'text' && segment.content.trim().length > 0);
-    if (thinking && !hasText) {
+    if (segments.hasThinking && !segments.hasText) {
         return 'Thinking';
     }
     return undefined;
@@ -766,16 +721,215 @@ function toolSegmentActivityLabel(segment: MetricsToolSegment): string {
     return label;
 }
 
-interface TraceEventSegments {
-    /** The event's fields the metrics can see, as they were when the segments were made. */
-    readonly fields: ReadonlyArray<unknown>;
-    readonly segments: ReadonlyArray<QaapAgentMessageSegment>;
+/** One trace event or stored segment, with what the metrics already read from it. */
+interface MetricsSegmentEntry {
+    /** The event's fields the metrics can see, as they were when the entry was made; unset for a stored segment. */
+    readonly type?: QaapTranscriptTraceEventDTO['type'];
+    readonly id?: string;
+    readonly status?: string;
+    readonly name?: string;
+    readonly args?: string;
+    readonly result?: string;
+    /** The text of an event that is not a tool. */
+    readonly text?: string;
+    /** Unset when the event shows nothing (an empty text, a checkpoint, the closing report). */
+    readonly segment: QaapAgentMessageSegment | undefined;
+    /** `false` once another entry took its place: whatever still waits to be scanned no longer counts. */
+    current: boolean;
+    /** Set once scanned and added to the totals. */
+    diff?: { readonly added: number; readonly removed: number };
+    git?: boolean;
+}
+
+const NO_DIFF_STATS = { added: 0, removed: 0 } as const;
+
+/**
+ * The segments of one message together with the totals the metrics need. A long turn holds thousands of trace events and
+ * asks for the metrics on each new one: {@link update} replaces only what reads differently and the totals follow, so
+ * nothing but the comparison looks at the whole trace. Texts are scanned only when a metric asks for them.
+ */
+class MetricsSegmentIndex {
+    protected readonly entries: MetricsSegmentEntry[] = [];
+    protected segmentCount = 0;
+    protected thinkingCount = 0;
+    protected textCount = 0;
+    protected tools = 0;
+    protected finishedTools = 0;
+    protected added = 0;
+    protected removed = 0;
+    protected gitCount = 0;
+    protected diffPending: MetricsSegmentEntry[] = [];
+    protected gitPending: MetricsSegmentEntry[] = [];
+
+    static ofSegments(segments: ReadonlyArray<QaapAgentMessageSegment>): MetricsSegmentIndex {
+        const index = new MetricsSegmentIndex();
+        for (let i = 0; i < segments.length; i++) {
+            index.replace(i, { segment: segments[i], current: true });
+        }
+        return index;
+    }
+
+    get toolCount(): number {
+        return this.tools;
+    }
+
+    get finishedToolCount(): number {
+        return this.finishedTools;
+    }
+
+    get hasThinking(): boolean {
+        return this.thinkingCount > 0;
+    }
+
+    get hasText(): boolean {
+        return this.textCount > 0;
+    }
+
+    update(events: ReadonlyArray<QaapTranscriptTraceEventDTO>): void {
+        for (let i = 0; i < events.length; i++) {
+            const entry = this.entries[i];
+            if (!entry || !readsTheSame(entry, events[i])) {
+                this.replace(i, toMetricsEntry(events[i]));
+            }
+        }
+        // A trace that got shorter (removed, retried or replaced turn) lets go of the rest.
+        while (this.entries.length > events.length) {
+            this.drop(this.entries.pop()!);
+        }
+    }
+
+    last(): QaapAgentMessageSegment | undefined {
+        return this.segmentCount > 0 ? this.findLast(() => true) : undefined;
+    }
+
+    lastActiveTool(): MetricsToolSegment | undefined {
+        return this.finishedTools < this.tools
+            ? this.findLast(segment => segment.type === 'tool' && !segment.finished) as MetricsToolSegment | undefined
+            : undefined;
+    }
+
+    lastGitActionKind(): QaapSidebarGitActionKind | undefined {
+        if (this.tools > 0) {
+            for (let i = this.entries.length - 1; i >= 0; i--) {
+                const { segment } = this.entries[i];
+                const kind = segment?.type === 'tool' ? scanToolArgsForGitKind(segment, segment.args ?? '') : undefined;
+                if (kind) {
+                    return kind;
+                }
+            }
+        }
+        return undefined;
+    }
+
+    /** The diff stats of all segments, summed. */
+    diffStats(): { readonly added: number; readonly removed: number } {
+        for (const entry of this.diffPending) {
+            if (entry.current) {
+                const text = metricsTextOf(entry.segment!);
+                entry.diff = (text && scanTextForDiffStats(entry.segment!, text)) || NO_DIFF_STATS;
+                this.added += entry.diff.added;
+                this.removed += entry.diff.removed;
+            }
+        }
+        this.diffPending = [];
+        return { added: this.added, removed: this.removed };
+    }
+
+    invokesGit(): boolean {
+        for (const entry of this.gitPending) {
+            if (entry.current) {
+                const text = metricsTextOf(entry.segment!);
+                entry.git = !!text && scanTextForGit(entry.segment!, text);
+                this.gitCount += entry.git ? 1 : 0;
+            }
+        }
+        this.gitPending = [];
+        return this.gitCount > 0;
+    }
+
+    protected findLast(matches: (segment: QaapAgentMessageSegment) => boolean): QaapAgentMessageSegment | undefined {
+        for (let i = this.entries.length - 1; i >= 0; i--) {
+            const { segment } = this.entries[i];
+            if (segment && matches(segment)) {
+                return segment;
+            }
+        }
+        return undefined;
+    }
+
+    protected replace(index: number, entry: MetricsSegmentEntry): void {
+        const replaced = this.entries[index];
+        if (replaced) {
+            this.drop(replaced);
+        }
+        this.entries[index] = entry;
+        if (entry.segment) {
+            this.count(entry.segment, 1);
+            this.diffPending.push(entry);
+            this.gitPending.push(entry);
+        }
+    }
+
+    protected drop(entry: MetricsSegmentEntry): void {
+        entry.current = false;
+        if (entry.segment) {
+            this.count(entry.segment, -1);
+        }
+        this.added -= entry.diff?.added ?? 0;
+        this.removed -= entry.diff?.removed ?? 0;
+        this.gitCount -= entry.git ? 1 : 0;
+    }
+
+    protected count(segment: QaapAgentMessageSegment, by: 1 | -1): void {
+        this.segmentCount += by;
+        if (segment.type === 'tool') {
+            this.tools += by;
+            this.finishedTools += segment.finished ? by : 0;
+        } else if (segment.content.trim()) {
+            if (segment.type === 'thinking') {
+                this.thinkingCount += by;
+            } else {
+                this.textCount += by;
+            }
+        }
+    }
+}
+
+/**
+ * Whether an event still reads as it did when its entry was made: events are also filled in place, so being the same
+ * object is not enough. This is the only place that decides an entry is out of date: a field the metrics read (see
+ * `traceEventsToSegments`) must be compared here.
+ */
+function readsTheSame(entry: MetricsSegmentEntry, event: QaapTranscriptTraceEventDTO): boolean {
+    if (entry.type !== event.type) {
+        return false;
+    }
+    switch (event.type) {
+        case 'tool_call':
+            return entry.status === event.status && entry.args === event.args && entry.result === event.result
+                && entry.name === event.name && entry.id === event.id;
+        case 'thought':
+        case 'assistant_text':
+            return entry.text === event.content;
+        case 'error':
+        case 'run_cancelled':
+            return entry.text === event.message && entry.id === event.id;
+        default:
+            return true;
+    }
+}
+
+function toMetricsEntry(event: QaapTranscriptTraceEventDTO): MetricsSegmentEntry {
+    const { type, id, status, name, args, result, content, message } = event as unknown as { readonly [field: string]: string | undefined };
+    // One event makes at most one segment.
+    const [segment] = traceEventsToSegments([event]) as QaapAgentMessageSegment[];
+    return { type: type as QaapTranscriptTraceEventDTO['type'], id, status, name, args, result, text: content ?? message, segment, current: true };
 }
 
 /** What was already made of one message's trace. */
 interface TraceMessageCache {
     /** One entry per event, at the position the event has in the trace: never more than the trace is long. */
-    readonly events: TraceEventSegments[];
+    readonly segments: MetricsSegmentIndex;
     readonly contentOwner: object;
 }
 
@@ -788,45 +942,23 @@ const traceMessageCaches = new WeakMap<MetricsMessage, TraceMessageCache>();
 const firstTraceMessageCaches = new WeakMap<MetricsMessage, TraceMessageCache>();
 
 /**
- * The segments of one event, the same objects for as long as the event reads the same, so their scans are kept. This is
- * the only place that decides a cached event is out of date: a field the metrics read must be compared here.
+ * @param claimed the caches this computation already uses. An index changes when it is updated, so two messages that
+ * would share one (the same object stands before both) must not.
  */
-function segmentsOfTraceEvent(cache: TraceMessageCache, index: number, event: QaapTranscriptTraceEventDTO): ReadonlyArray<QaapAgentMessageSegment> {
-    const { type, id, status, name, args, result, content, message } = event as { readonly [field: string]: unknown };
-    const cached = cache.events[index];
-    if (cached) {
-        const [wasType, wasId, wasStatus, wasName, wasArgs, wasResult, wasContent, wasMessage] = cached.fields;
-        if (wasType === type && wasId === id && wasStatus === status && wasName === name
-            && wasArgs === args && wasResult === result && wasContent === content && wasMessage === message) {
-            return cached.segments;
-        }
-    }
-    const segments = traceEventsToSegments([event]) as QaapAgentMessageSegment[];
-    cache.events[index] = { fields: [type, id, status, name, args, result, content, message], segments };
-    return segments;
-}
-
-function resolveMetricMessage(message: MetricsMessage, previous?: MetricsMessage): ResolvedMetricsMessage {
+function resolveMetricMessage(message: MetricsMessage, previous?: MetricsMessage, claimed?: Set<TraceMessageCache>): ResolvedMetricsMessage {
     if (!message.traceEvents?.length) {
-        return { segments: message.segments ?? [], contentOwner: message };
+        return { segments: MetricsSegmentIndex.ofSegments(message.segments ?? []), contentOwner: message };
     }
     const caches = previous ? traceMessageCaches : firstTraceMessageCaches;
     let cache = caches.get(previous ?? message);
-    if (!cache) {
-        cache = { events: [], contentOwner: {} };
+    if (!cache || claimed?.has(cache)) {
+        cache = { segments: new MetricsSegmentIndex(), contentOwner: {} };
         caches.set(previous ?? message, cache);
     }
+    claimed?.add(cache);
     // The echo filter needs the whole list; turning one event into segments does not.
-    const events = sanitizeQaapTraceEchoes(message.traceEvents);
-    const segments: QaapAgentMessageSegment[] = [];
-    for (let index = 0; index < events.length; index++) {
-        for (const segment of segmentsOfTraceEvent(cache, index, events[index])) {
-            segments.push(segment);
-        }
-    }
-    // A trace that got shorter (removed, retried or replaced turn) lets go of the rest.
-    cache.events.length = events.length;
-    return { segments, contentOwner: cache.contentOwner };
+    cache.segments.update(sanitizeQaapTraceEchoes(message.traceEvents));
+    return cache;
 }
 
 function resolveLastTurnDurationMs(

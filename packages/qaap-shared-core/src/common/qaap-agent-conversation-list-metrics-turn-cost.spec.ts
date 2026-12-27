@@ -5,6 +5,7 @@
 
 import { expect } from 'chai';
 import { buildConversationListMetrics, type QaapAgentConversationListMetricsInput } from './qaap-agent-conversation-list-metrics';
+import { applyQaapAgUiEventToReducer, buildAgentMessageFromQaapAgUiReducer, createQaapAgUiTraceReducer, type QaapAgUiEvent } from './qaap-ag-ui-transcript-adapter';
 import type { QaapTranscriptTraceEventDTO } from './qaap-transcript-trace-model';
 
 type Message = QaapAgentConversationListMetricsInput['messages'][number];
@@ -33,6 +34,22 @@ function countScans(action: () => void): number {
         RegExp.prototype.test = original;
     }
     return scans;
+}
+
+/** Runs `action` and returns how many texts were trimmed: every place that reads the text of an event trims it. */
+function countTrims(action: () => void): number {
+    const original = String.prototype.trim;
+    let trims = 0;
+    String.prototype.trim = function (this: string): string {
+        trims++;
+        return original.call(this);
+    };
+    try {
+        action();
+    } finally {
+        String.prototype.trim = original;
+    }
+    return trims;
 }
 
 function history(): Message[] {
@@ -139,5 +156,37 @@ describe('qaap-agent-conversation-list-metrics turn cost', () => {
         const build = liveTurn([first], [toolEvent('second', `${MARK} two`)]);
         countScans(build);
         expect(countScans(build)).to.equal(0);
+    });
+
+    it('one more event of a long turn costs the same as one of a short turn', () => {
+        const user: Message = { role: 'user', content: 'go', createdAt: 1 };
+        const oneMoreEventAfter = (steps: number): number => {
+            let state = createQaapAgUiTraceReducer('a');
+            const apply = (event: QaapAgUiEvent): void => {
+                state = applyQaapAgUiEventToReducer(state, event);
+                const live = buildAgentMessageFromQaapAgUiReducer(state, 2);
+                buildConversationListMetrics({ status: 'streaming', messages: [user, live as Message] });
+            };
+            for (let step = 0; step < steps; step++) {
+                apply({ type: 'TEXT_MESSAGE_START', messageId: `m${step}` });
+                apply({ type: 'TEXT_MESSAGE_CONTENT', messageId: `m${step}`, delta: `Step ${step}` });
+                apply({ type: 'TOOL_CALL_START', toolCallId: `t${step}`, toolCallName: 'Bash' });
+                apply({ type: 'TOOL_CALL_ARGS', toolCallId: `t${step}`, delta: '{"command":"ls"}' });
+                apply({ type: 'TOOL_CALL_RESULT', toolCallId: `t${step}`, result: 'a.ts' });
+            }
+            return countTrims(() => {
+                apply({ type: 'TEXT_MESSAGE_START', messageId: 'last' });
+                apply({ type: 'TEXT_MESSAGE_CONTENT', messageId: 'last', delta: 'Done' });
+            });
+        };
+        expect(oneMoreEventAfter(300)).to.equal(oneMoreEventAfter(10));
+    });
+
+    it('does not mix two messages that follow the same message object', () => {
+        const user: Message = { role: 'user', content: 'go', createdAt: 1 };
+        const first: Message = { role: 'agent', content: '', createdAt: 2, traceEvents: [toolEvent('a', '2 insertions(+)')] };
+        const second: Message = { role: 'agent', content: '', createdAt: 3, traceEvents: [toolEvent('b', undefined, 'running')] };
+        const metrics = buildConversationListMetrics({ status: 'streaming', messages: [user, first, user, second] });
+        expect(metrics).to.include({ linesAdded: 2, turnProgressCurrent: 1, turnProgressTotal: 1 });
     });
 });

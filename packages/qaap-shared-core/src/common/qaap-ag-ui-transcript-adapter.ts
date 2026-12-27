@@ -36,6 +36,59 @@ export interface QaapAgUiTraceReducerState {
     readonly traceEvents: readonly QaapTranscriptTraceEventDTO[];
     readonly activities: Readonly<Record<string, { readonly activityType: string; readonly content: unknown }>>;
     readonly toolArgsById: Readonly<Record<string, string>>;
+    /** Arguments written since {@link toolArgsById} was last copied: they win over it, and few enough to copy on every event. */
+    readonly recentToolArgsById?: Readonly<Record<string, string>>;
+    /** The reply text of {@link traceEvents}. Unset: not known, it is read from the whole trace. */
+    readonly replyText?: QaapAgUiReplyText;
+}
+
+/** What `resolveAgentMessageDisplayContent` returns for a trace, kept so that one more event does not join it all again. */
+interface QaapAgUiReplyText {
+    readonly text: string;
+    /** The part of the text that comes before the last `assistant_text` event. */
+    readonly head: string;
+    /** Position of the last `assistant_text` event, -1 when there is none. */
+    readonly lastIndex: number;
+}
+
+const NO_REPLY_TEXT: QaapAgUiReplyText = { text: '', head: '', lastIndex: -1 };
+
+/** More entries than this move from `recentToolArgsById` to `toolArgsById`. */
+const RECENT_TOOL_ARGS_LIMIT = 64;
+
+function joinReplyText(head: string, content: string | undefined): string {
+    const last = content?.trim() ?? '';
+    return head && last ? `${head}\n\n${last}` : head || last;
+}
+
+/** The reply text once `traceEvents` replaced the events of `state`, where only `assistant_text` events changed. */
+function patchReplyText(state: QaapAgUiTraceReducerState, traceEvents: readonly QaapTranscriptTraceEventDTO[]): QaapAgUiReplyText | undefined {
+    const { replyText, traceEvents: before } = state;
+    const last = replyText && traceEvents[replyText.lastIndex];
+    if (!replyText || last?.type !== 'assistant_text') {
+        return undefined;
+    }
+    // Events that share an id change together: an earlier one is part of the head.
+    for (let index = 0; index < replyText.lastIndex; index++) {
+        if (traceEvents[index] !== before[index]) {
+            return undefined;
+        }
+    }
+    const previous = before[replyText.lastIndex];
+    return previous.type === 'assistant_text' && previous.content === last.content
+        ? replyText
+        : { ...replyText, text: joinReplyText(replyText.head, last.content) };
+}
+
+function toolArgsOf(state: QaapAgUiTraceReducerState, toolCallId: string): string | undefined {
+    return state.recentToolArgsById?.[toolCallId] ?? state.toolArgsById[toolCallId];
+}
+
+function withToolArgs(state: QaapAgUiTraceReducerState, toolCallId: string, args: string): Pick<QaapAgUiTraceReducerState, 'toolArgsById' | 'recentToolArgsById'> {
+    const recentToolArgsById = { ...state.recentToolArgsById, [toolCallId]: args };
+    return Object.keys(recentToolArgsById).length > RECENT_TOOL_ARGS_LIMIT
+        ? { toolArgsById: { ...state.toolArgsById, ...recentToolArgsById }, recentToolArgsById: undefined }
+        : { toolArgsById: state.toolArgsById, recentToolArgsById };
 }
 
 export interface QaapAgUiAgentTraceActivityContent {
@@ -52,6 +105,7 @@ export function createQaapAgUiTraceReducer(
         traceEvents: [],
         activities: {},
         toolArgsById: {},
+        replyText: NO_REPLY_TEXT,
     };
 }
 
@@ -79,7 +133,7 @@ export function buildAgentMessageFromQaapAgUiReducer(
         createdAt,
         traceEvents: [...reducer.traceEvents],
     };
-    const content = resolveAgentMessageDisplayContent(message);
+    const content = reducer.replyText ? reducer.replyText.text : resolveAgentMessageDisplayContent(message);
     return content ? { ...message, content } : message;
 }
 
@@ -158,7 +212,7 @@ export function applyQaapAgUiEventToReducer(
             if (!toolCallId || delta === undefined || delta.length === 0) {
                 return state;
             }
-            const mergedArgs = `${state.toolArgsById[toolCallId] ?? ''}${delta}`;
+            const mergedArgs = `${toolArgsOf(state, toolCallId) ?? ''}${delta}`;
             return patchTraceToolCall(state, toolCallId, { args: mergedArgs, argsAppend: delta });
         }
         case 'TOOL_CALL_RESULT': {
@@ -303,7 +357,7 @@ function appendTraceToolCall(
     return {
         ...state,
         traceEvents: [...state.traceEvents, event],
-        toolArgsById: { ...state.toolArgsById, [event.id]: event.args },
+        ...withToolArgs(state, event.id, event.args),
     };
 }
 
@@ -317,12 +371,11 @@ function patchTraceToolCall(
         readonly status?: Extract<QaapTranscriptTraceEventDTO, { type: 'tool_call' }>['status'];
     },
 ): QaapAgUiTraceReducerState {
-    let toolArgsById = state.toolArgsById;
-    if (patch.args !== undefined) {
-        toolArgsById = { ...toolArgsById, [toolCallId]: patch.args };
-    } else if (patch.argsAppend !== undefined) {
-        toolArgsById = { ...toolArgsById, [toolCallId]: `${toolArgsById[toolCallId] ?? ''}${patch.argsAppend}` };
-    }
+    const toolArgs = patch.args !== undefined
+        ? withToolArgs(state, toolCallId, patch.args)
+        : patch.argsAppend !== undefined
+            ? withToolArgs(state, toolCallId, `${toolArgsOf(state, toolCallId) ?? ''}${patch.argsAppend}`)
+            : undefined;
     const traceEvents = patchTraceEvents(
         state.traceEvents,
         event => event.type === 'tool_call' && event.id === toolCallId,
@@ -350,17 +403,22 @@ function patchTraceToolCall(
             return next.status === 'running' || next.status === 'pending' ? next : unwrapQaapDispatchedToolRecord(next);
         },
     );
-    if (traceEvents === state.traceEvents && toolArgsById === state.toolArgsById) {
+    if (traceEvents === state.traceEvents && !toolArgs) {
         return state;
     }
-    return { ...state, traceEvents, toolArgsById };
+    return { ...state, traceEvents, ...toolArgs };
 }
 
 function appendTraceAssistantText(
     state: QaapAgUiTraceReducerState,
     event: Extract<QaapTranscriptTraceEventDTO, { type: 'assistant_text' }>,
 ): QaapAgUiTraceReducerState {
-    return { ...state, traceEvents: [...state.traceEvents, event] };
+    const head = state.replyText?.text;
+    return {
+        ...state,
+        traceEvents: [...state.traceEvents, event],
+        replyText: head === undefined ? undefined : { text: joinReplyText(head, event.content), head, lastIndex: state.traceEvents.length },
+    };
 }
 
 function patchTraceAssistantText(
@@ -389,7 +447,7 @@ function patchTraceAssistantText(
             };
         },
     );
-    return traceEvents === state.traceEvents ? state : { ...state, traceEvents };
+    return traceEvents === state.traceEvents ? state : { ...state, traceEvents, replyText: patchReplyText(state, traceEvents) };
 }
 
 function appendTraceThought(
@@ -454,7 +512,7 @@ function applyActivitySnapshot(
         return { ...state, activities };
     }
     const events = parseAgentTraceActivityEvents(content);
-    return events ? { ...state, activities, traceEvents: events } : { ...state, activities };
+    return events ? { ...state, activities, traceEvents: events, replyText: undefined } : { ...state, activities };
 }
 
 function applyActivityDelta(
@@ -478,7 +536,7 @@ function applyActivityDelta(
         return { ...state, activities };
     }
     const events = parseAgentTraceActivityEvents(nextContent);
-    return events ? { ...state, activities, traceEvents: events } : { ...state, activities };
+    return events ? { ...state, activities, traceEvents: events, replyText: undefined } : { ...state, activities };
 }
 
 function parseAgentTraceActivityEvents(content: unknown): QaapTranscriptTraceEventDTO[] | undefined {
