@@ -5,7 +5,6 @@
 
 import type { QaapAgUiEvent } from './qaap-ag-ui-transcript-adapter';
 import type { QaapCliAgUiStreamEmitter } from './qaap-cli-ag-ui-stream';
-import { mergeIncrementalStreamText } from './qaap-qaiq-stream';
 
 interface ContentBlock {
     readonly type?: string;
@@ -181,7 +180,9 @@ export class QaapQaiqAgUiStreamEmitter implements QaapCliAgUiStreamEmitter {
             const messageId = block?.kind === 'text'
                 ? block.messageId
                 : this.ensureLiveTextId();
-            this.liveText = mergeIncrementalStreamText(this.liveText, delta.text);
+            // The reducer appends every delta as it is, so this record of the block must too: a delta that reads like a
+            // replay ("1" after "1. …") is still text, and leaving it out makes the closing snapshot add it twice.
+            this.liveText += delta.text;
             this.textContentById.set(messageId, this.liveText);
             const events: QaapAgUiEvent[] = [];
             if (!block && this.liveText === delta.text) {
@@ -195,7 +196,7 @@ export class QaapQaiqAgUiStreamEmitter implements QaapCliAgUiStreamEmitter {
             const messageId = block?.kind === 'thinking'
                 ? block.messageId
                 : this.ensureLiveThoughtId();
-            this.liveThinking = mergeIncrementalStreamText(this.liveThinking, delta.thinking);
+            this.liveThinking += delta.thinking;
             this.thoughtContentById.set(messageId, this.liveThinking);
             const events: QaapAgUiEvent[] = [];
             if (!block && this.liveThinking === delta.thinking) {

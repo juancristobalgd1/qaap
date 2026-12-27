@@ -86,4 +86,18 @@ describe('QaapQaiqAgUiStreamEmitter', () => {
 
         expect(events).to.deep.equal([]);
     });
+
+    for (const deltas of [['1. One', '.\n\nEND-', 'OF-TEST-', '1'], ['ha', 'ha'], ['No', ' more', 'No']]) {
+        it(`does not add text again when a delta reads like a replay: ${JSON.stringify(deltas)}`, () => {
+            const emitter = new QaapQaiqAgUiStreamEmitter();
+            const text = deltas.join('');
+            const events = emitter.push([
+                ...deltas.map(delta => JSON.stringify({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: delta } } })),
+                JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text }] } }),
+                JSON.stringify({ type: 'result', result: text }),
+            ].join('\n') + '\n');
+
+            expect(events.filter(event => event.type === 'TEXT_MESSAGE_CONTENT').map(event => event.delta).join('')).to.equal(text);
+        });
+    }
 });

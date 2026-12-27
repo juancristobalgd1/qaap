@@ -109,7 +109,7 @@ interface MetricsText {
 
 export function conversationMessagesHaveGitOperation(
     messages: QaapAgentConversationListMetricsInput['messages'],
-    segmentsOf: MetricsSegmentResolver = resolveMetricMessage,
+    segmentsOf: MetricsSegmentResolver = message => resolveMetricMessage(message),
 ): boolean {
     for (const message of messages) {
         for (const { owner, text } of collectMessageTexts(message, segmentsOf)) {
@@ -165,7 +165,7 @@ export function sidebarGitActionKindFromText(text: string): QaapSidebarGitAction
  */
 export function resolveLastSidebarGitActionKind(
     messages: QaapAgentConversationListMetricsInput['messages'],
-    segmentsOf: MetricsSegmentResolver = resolveMetricMessage,
+    segmentsOf: MetricsSegmentResolver = message => resolveMetricMessage(message),
 ): QaapSidebarGitActionKind | undefined {
     for (let index = messages.length - 1; index >= 0; index -= 1) {
         const message = messages[index];
@@ -772,9 +772,10 @@ interface TraceEventSegments {
     readonly segments: ReadonlyArray<QaapAgentMessageSegment>;
 }
 
-/** What was already made of one message's trace, by event id. */
+/** What was already made of one message's trace. */
 interface TraceMessageCache {
-    readonly events: Map<string, TraceEventSegments>;
+    /** One entry per event, at the position the event has in the trace: never more than the trace is long. */
+    readonly events: TraceEventSegments[];
     readonly contentOwner: object;
 }
 
@@ -783,11 +784,16 @@ interface TraceMessageCache {
  * event, and for some agents so are all of its trace events. The one before it stays the same.
  */
 const traceMessageCaches = new WeakMap<MetricsMessage, TraceMessageCache>();
+/** A conversation's first message has none before it, and must not share the cache of the second one. */
+const firstTraceMessageCaches = new WeakMap<MetricsMessage, TraceMessageCache>();
 
-/** The segments of one event, the same objects for as long as the event reads the same, so their scans are kept. */
-function segmentsOfTraceEvent(cache: TraceMessageCache, event: QaapTranscriptTraceEventDTO): ReadonlyArray<QaapAgentMessageSegment> {
+/**
+ * The segments of one event, the same objects for as long as the event reads the same, so their scans are kept. This is
+ * the only place that decides a cached event is out of date: a field the metrics read must be compared here.
+ */
+function segmentsOfTraceEvent(cache: TraceMessageCache, index: number, event: QaapTranscriptTraceEventDTO): ReadonlyArray<QaapAgentMessageSegment> {
     const { type, id, status, name, args, result, content, message } = event as { readonly [field: string]: unknown };
-    const cached = cache.events.get(event.id);
+    const cached = cache.events[index];
     if (cached) {
         const [wasType, wasId, wasStatus, wasName, wasArgs, wasResult, wasContent, wasMessage] = cached.fields;
         if (wasType === type && wasId === id && wasStatus === status && wasName === name
@@ -796,26 +802,30 @@ function segmentsOfTraceEvent(cache: TraceMessageCache, event: QaapTranscriptTra
         }
     }
     const segments = traceEventsToSegments([event]) as QaapAgentMessageSegment[];
-    cache.events.set(event.id, { fields: [type, id, status, name, args, result, content, message], segments });
+    cache.events[index] = { fields: [type, id, status, name, args, result, content, message], segments };
     return segments;
 }
 
-function resolveMetricMessage(message: MetricsMessage, previous: MetricsMessage = message): ResolvedMetricsMessage {
+function resolveMetricMessage(message: MetricsMessage, previous?: MetricsMessage): ResolvedMetricsMessage {
     if (!message.traceEvents?.length) {
         return { segments: message.segments ?? [], contentOwner: message };
     }
-    let cache = traceMessageCaches.get(previous);
+    const caches = previous ? traceMessageCaches : firstTraceMessageCaches;
+    let cache = caches.get(previous ?? message);
     if (!cache) {
-        cache = { events: new Map(), contentOwner: {} };
-        traceMessageCaches.set(previous, cache);
+        cache = { events: [], contentOwner: {} };
+        caches.set(previous ?? message, cache);
     }
-    const segments: QaapAgentMessageSegment[] = [];
     // The echo filter needs the whole list; turning one event into segments does not.
-    for (const event of sanitizeQaapTraceEchoes(message.traceEvents)) {
-        for (const segment of segmentsOfTraceEvent(cache, event)) {
+    const events = sanitizeQaapTraceEchoes(message.traceEvents);
+    const segments: QaapAgentMessageSegment[] = [];
+    for (let index = 0; index < events.length; index++) {
+        for (const segment of segmentsOfTraceEvent(cache, index, events[index])) {
             segments.push(segment);
         }
     }
+    // A trace that got shorter (removed, retried or replaced turn) lets go of the rest.
+    cache.events.length = events.length;
     return { segments, contentOwner: cache.contentOwner };
 }
 

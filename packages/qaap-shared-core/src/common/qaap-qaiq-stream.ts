@@ -75,8 +75,11 @@ interface ToolResultState {
 export class QaapQaiqStreamAccumulator {
 
     protected buffer = '';
-    protected segments: QaapAgentMessageSegment[] = [];
-    /** The sources below changed since {@link segments} was built. Read segments through {@link currentSegments}. */
+    /**
+     * Built from the sources below, lazily. Never read it directly: it may be out of date. Read {@link currentSegments},
+     * and call {@link invalidateSegments} after changing any source.
+     */
+    protected builtSegments: QaapAgentMessageSegment[] = [];
     protected segmentsStale = false;
     /** Ordered assistant content blocks accumulated from timestamped snapshots. */
     protected transcriptBlocks: ContentBlock[] = [];
@@ -139,7 +142,7 @@ export class QaapQaiqStreamAccumulator {
         if (this.segmentsStale) {
             this.rebuildSegments();
         }
-        return this.segments;
+        return this.builtSegments;
     }
 
     protected invalidateSegments(): void {
@@ -614,11 +617,11 @@ export class QaapQaiqStreamAccumulator {
             segments.push(this.buildToolSegment(live.id, live.name, live.args.trim() || '{}'));
         }
 
-        this.segments = dedupeAgentMessageTextSegments(segments);
+        this.builtSegments = dedupeAgentMessageTextSegments(segments);
         this.segmentsStale = false;
         this.toolsById.clear();
-        for (let index = 0; index < this.segments.length; index++) {
-            const segment = this.segments[index];
+        for (let index = 0; index < this.builtSegments.length; index++) {
+            const segment = this.builtSegments[index];
             if (segment.type === 'tool') {
                 this.toolsById.set(segment.toolUseId, index);
             }
