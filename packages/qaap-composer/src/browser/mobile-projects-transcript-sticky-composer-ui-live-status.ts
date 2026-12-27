@@ -1,4 +1,5 @@
 import { QAAP_COMPOSER_SUBMIT_MODE_ID } from '../common/qaap-composer-until-done';
+import { QaapComposerFailedSend } from '../common/qaap-composer-failed-send';
 import { resolveComposerEffortLevel } from '../common/qaap-composer-effort';
 import type { QaapComposerSentDraft } from '../common/qaap-composer-inline-tokens';
 import type { MobileProjectsTranscriptStickyComposerUiContext } from './mobile-projects-transcript-sticky-composer-ui-context';
@@ -273,7 +274,7 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
             forceDeliveryMode: options.forceDeliveryMode,
         });
         const entry: TranscriptFollowUpEntry = {
-            clientMessageId: `pending-user-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+            clientMessageId: QaapComposerFailedSend.clientMessageId(summary.id, draft),
             draft,
             selectedAgentId,
             modeId,
@@ -298,6 +299,7 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
         if (shouldBypassLocalFollowUpQueue(deliveryMode)) {
             const ok = await ctx.startPeerRunOrQueue(project, summary, entry);
             if (!ok) {
+                QaapComposerFailedSend.remember(summary.id, draft, entry.clientMessageId!);
                 restoreComposerSubmission();
                 ctx.host.messageService?.warn(nls.localize(
                     'qaap/mobileProjects/followUpSendFailedRestored',
@@ -306,6 +308,7 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
                 ctx.remountTranscriptStickyComposer();
                 return;
             }
+            QaapComposerFailedSend.forget(summary.id);
             refreshComposerAfterCapture();
             ctx.remountTranscriptStickyComposer();
             return;
@@ -326,6 +329,25 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
                 'This task runs on your computer now. Your message was not sent: send it again.'), { kind: 'warning', duration: 6000 });
             return;
         }
+        if (mirrored === false) {
+            // Only this tab's memory holds it, and a restarting backend reloads the tab: unless a settled turn is
+            // already sending it, take it off the queue and put the draft back, which is saved.
+            const waiting = ctx.host.transcriptFollowUpQueue?.peek(summary.id).findIndex(item => item.clientMessageId === entry.clientMessageId) ?? -1;
+            if (waiting >= 0) {
+                QaapComposerFailedSend.remember(summary.id, draft, entry.clientMessageId!);
+                ctx.host.transcriptFollowUpQueue!.removeAt(summary.id, waiting);
+                ctx.syncTranscriptQueuedFollowUpBubbles?.(summary);
+                ctx.refreshComposerActivityStack();
+                restoreComposerSubmission();
+                ctx.host.messageService?.warn(nls.localize(
+                    'qaap/mobileProjects/followUpSendFailedRestored',
+                    'Could not send the follow-up. Your draft and attachments were restored.',
+                ));
+                ctx.remountTranscriptStickyComposer();
+                return;
+            }
+        }
+        QaapComposerFailedSend.forget(summary.id);
         if (mirrored === false) {
             ctx.host.messageService?.warn(nls.localize(
                 'qaap/mobileProjects/followUpMirrorFailed',
@@ -412,6 +434,7 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
     // Existing backend conversations render their optimistic row inside
     // submitTranscriptViaBackendConversation. Painting it here as well races with that
     // submission and can leave the follow-up visible twice.
+    const clientMessageId = QaapComposerFailedSend.clientMessageId(summary.id, draft);
     try {
         if (options.isLegacyTheiaChat) {
             const started = await ctx.host.submitBackgroundAgentTask(project, draft, {
@@ -447,6 +470,7 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
                 agentModel: sendModel,
                 imagePreviews,
                 effort: resolveComposerEffortLevel(summary.cwd, selectedAgentId, sendModel?.modelId),
+                clientMessageId,
             });
             if (!submitted) {
                 restoreComposerSubmission();
@@ -456,9 +480,13 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
                 ));
                 return;
             }
+            QaapComposerFailedSend.forget(summary.id);
             commitComposerSubmission();
         }
     } catch (error) {
+        if (!options.isLegacyTheiaChat) {
+            QaapComposerFailedSend.remember(summary.id, draft, clientMessageId);
+        }
         restoreComposerSubmission();
         if (isDirtyWorkspaceCancelled(error)) {
             // Cancelled on the dirty-workspace dialog: nothing was sent and the draft is back.
