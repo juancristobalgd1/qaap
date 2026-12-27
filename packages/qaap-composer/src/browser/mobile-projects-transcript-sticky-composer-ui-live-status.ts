@@ -129,6 +129,7 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
         ctx.host.transcriptComposerApprovalPolicyId,
         summary.cwd,
     );
+    const sentMessage = QaapComposerFailedSend.describe(draft, selectedAgentId, variables, pluginIds);
     ctx.host.transcriptComposerContext = [];
     const commitComposerSubmission = (): void => {
         disposeComposerContextEntries(contextSnapshot);
@@ -274,7 +275,7 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
             forceDeliveryMode: options.forceDeliveryMode,
         });
         const entry: TranscriptFollowUpEntry = {
-            clientMessageId: QaapComposerFailedSend.clientMessageId(summary.id, draft),
+            clientMessageId: QaapComposerFailedSend.clientMessageId(summary.id, sentMessage),
             draft,
             selectedAgentId,
             modeId,
@@ -299,7 +300,7 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
         if (shouldBypassLocalFollowUpQueue(deliveryMode)) {
             const ok = await ctx.startPeerRunOrQueue(project, summary, entry);
             if (!ok) {
-                QaapComposerFailedSend.remember(summary.id, draft, entry.clientMessageId!);
+                QaapComposerFailedSend.remember(summary.id, sentMessage, entry.clientMessageId!);
                 restoreComposerSubmission();
                 ctx.host.messageService?.warn(nls.localize(
                     'qaap/mobileProjects/followUpSendFailedRestored',
@@ -334,7 +335,7 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
             // already sending it, take it off the queue and put the draft back, which is saved.
             const waiting = ctx.host.transcriptFollowUpQueue?.peek(summary.id).findIndex(item => item.clientMessageId === entry.clientMessageId) ?? -1;
             if (waiting >= 0) {
-                QaapComposerFailedSend.remember(summary.id, draft, entry.clientMessageId!);
+                QaapComposerFailedSend.remember(summary.id, sentMessage, entry.clientMessageId!);
                 ctx.host.transcriptFollowUpQueue!.removeAt(summary.id, waiting);
                 ctx.syncTranscriptQueuedFollowUpBubbles?.(summary);
                 ctx.refreshComposerActivityStack();
@@ -434,7 +435,7 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
     // Existing backend conversations render their optimistic row inside
     // submitTranscriptViaBackendConversation. Painting it here as well races with that
     // submission and can leave the follow-up visible twice.
-    const clientMessageId = QaapComposerFailedSend.clientMessageId(summary.id, draft);
+    const clientMessageId = QaapComposerFailedSend.clientMessageId(summary.id, sentMessage);
     try {
         if (options.isLegacyTheiaChat) {
             const started = await ctx.host.submitBackgroundAgentTask(project, draft, {
@@ -485,7 +486,7 @@ export async function submitTranscriptComposerDraftExtracted(ctx: MobileProjects
         }
     } catch (error) {
         if (!options.isLegacyTheiaChat) {
-            QaapComposerFailedSend.remember(summary.id, draft, clientMessageId);
+            QaapComposerFailedSend.remember(summary.id, sentMessage, clientMessageId);
         }
         restoreComposerSubmission();
         if (isDirtyWorkspaceCancelled(error)) {

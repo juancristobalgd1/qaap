@@ -114,4 +114,19 @@ describe('a follow-up whose send fails is not lost', () => {
             expect(next).to.not.equal(first);
         });
     }
+
+    for (const status of ['settled', 'idle'] as const) {
+        it(`sends a ${status} follow-up with another attachment as a new message`, async () => {
+            const attach = (arg: string): void => {
+                host.transcriptComposerContext = [{ id: arg, request: { variable: { id: 'file', name: 'file', description: '' }, arg } }];
+            };
+            attach('one.png');
+            await send(status);
+            post.resolves(true);
+            attach('two.png');
+            await send(status);
+            const [first, second] = sentIds();
+            expect(second).to.not.equal(first);
+        });
+    }
 });

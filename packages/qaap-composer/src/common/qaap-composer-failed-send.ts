@@ -8,25 +8,32 @@ const KEY = 'qaap.composerFailedSend.';
 const RETRY_WINDOW_MS = 10 * 60_000;
 
 /**
- * The id of a follow-up whose send failed, so that sending the same text again is the same message to the backend: a
+ * The id of a follow-up whose send failed, so that sending the same message again (same text, agent, attachments and
+ * plugins: the backend ignores everything but the id of one it has) is one message to it: a
  * POST that did arrive (only its answer was lost) is then not stored twice. Local storage, like the draft it belongs
  * to: both survive a reload and a closed tab.
  */
 export class QaapComposerFailedSend {
 
-    static remember(conversationId: string, text: string, clientMessageId: string): void {
+    /** What makes two sends the same message. */
+    static describe(text: string, agentId: string | undefined, variables: readonly { variable: { name: string }; arg?: string }[] | undefined,
+        pluginIds: readonly string[] | undefined): string {
+        return JSON.stringify([text.trim(), agentId, variables?.map(request => [request.variable.name, request.arg]), pluginIds]);
+    }
+
+    static remember(conversationId: string, message: string, clientMessageId: string): void {
         try {
-            window.localStorage.setItem(KEY + conversationId, JSON.stringify({ text: text.trim(), clientMessageId, at: Date.now() }));
+            window.localStorage.setItem(KEY + conversationId, JSON.stringify({ message, clientMessageId, at: Date.now() }));
         } catch {
             /* no storage: a retry gets a new id, as before */
         }
     }
 
-    /** The id to send `text` with: the failed attempt's when it is a retry of it, else a new one. */
-    static clientMessageId(conversationId: string, text: string): string {
+    /** The id to send `message` (see {@link describe}) with: the failed attempt's when it is a retry of it, else a new one. */
+    static clientMessageId(conversationId: string, message: string): string {
         try {
             const failed = JSON.parse(window.localStorage.getItem(KEY + conversationId) ?? 'null');
-            if (failed?.text === text.trim() && Date.now() - failed.at < RETRY_WINDOW_MS) {
+            if (failed?.message === message && Date.now() - failed.at < RETRY_WINDOW_MS) {
                 return failed.clientMessageId;
             }
         } catch {
