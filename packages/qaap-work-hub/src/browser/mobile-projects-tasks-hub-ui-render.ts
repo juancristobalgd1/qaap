@@ -1,6 +1,7 @@
 import type { MobileProjectsTasksHubUiContext } from './mobile-projects-tasks-hub-ui-context';
 // Extracted from mobile-projects-tasks-hub-ui.ts
 
+import { appendQaapBorderBeam, removeQaapBorderBeam } from '@theia/qaap-shared-core/lib/browser/qaap-border-beam';
 import { Disposable } from '@theia/core/lib/common/disposable';
 import { nls } from '@theia/core/lib/common/nls';
 import { type QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
@@ -112,10 +113,7 @@ export function createAgentsHubQuickActionsBlockExtracted(ctx: MobileProjectsTas
             }
             btn.append(iconWrap, label);
             if (previewStarting) {
-                const borderBeamBloom = document.createElement('div');
-                borderBeamBloom.className = 'qaap-border-beam-bloom';
-                borderBeamBloom.setAttribute('aria-hidden', 'true');
-                btn.append(borderBeamBloom);
+                appendQaapBorderBeam(btn);
             }
             bindStickyComposerControlClick(btn, () => {
                 if (action.id === 'run-app') {
@@ -162,12 +160,7 @@ function setAgentsHubQuickActionPreviewStarting(btn: HTMLButtonElement): void {
         btn.title = actionLabel;
         btn.setAttribute('aria-label', actionLabel);
         btn.setAttribute('aria-busy', 'true');
-        if (!btn.querySelector('.qaap-border-beam-bloom')) {
-            const borderBeamBloom = document.createElement('div');
-            borderBeamBloom.className = 'qaap-border-beam-bloom';
-            borderBeamBloom.setAttribute('aria-hidden', 'true');
-            btn.append(borderBeamBloom);
-        }
+        appendQaapBorderBeam(btn);
 }
 
 function resetAgentsHubQuickActionPreviewStarting(btn: HTMLButtonElement): void {
@@ -181,7 +174,7 @@ function resetAgentsHubQuickActionPreviewStarting(btn: HTMLButtonElement): void 
         if (label) {
             label.textContent = nls.localize('qaap/agentsHub/quickAction/runApp', 'Run app');
         }
-        btn.querySelector('.qaap-border-beam-bloom')?.remove();
+        removeQaapBorderBeam(btn);
 }
 
 /** How long the "Prompt replaced" toast keeps its Undo action on screen. */

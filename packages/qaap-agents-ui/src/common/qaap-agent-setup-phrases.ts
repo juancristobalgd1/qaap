@@ -17,6 +17,8 @@
    - syncAgentSetupElement(): updates the element with a new real status or
      streaming state. */
 
+import { QAAP_ANIMATION_GRID_MS } from '@theia/qaap-shared-core/lib/common/qaap-animation-grid-step';
+
 /* Whimsical stand-ins for setup statuses. Order is shuffled-feeling but
    fixed so rotation is deterministic across renders. */
 const SETUP_PHRASES = [
@@ -164,7 +166,9 @@ function renderShimmerText(
             state.epoch = now;
         }
         for (let index = state.prevCount; index < letters.length; index++) {
-            state.delays[index] = index * LETTER_STAGGER_MS - (now - state.epoch);
+            // On the 30ms grid the keyframes step on (QAAP_ANIMATION_GRID_MS), so the letters share frames.
+            const delayOnClock = index * LETTER_STAGGER_MS - (now - state.epoch);
+            state.delays[index] = Math.round(delayOnClock / QAAP_ANIMATION_GRID_MS) * QAAP_ANIMATION_GRID_MS;
         }
         state.prevCount = letters.length;
     }
