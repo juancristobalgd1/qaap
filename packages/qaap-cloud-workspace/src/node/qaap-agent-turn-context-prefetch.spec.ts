@@ -155,6 +155,8 @@ describe('turn-context prefetch equivalence', () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-turn-prefetch-'));
         repos.push(dir);
         git(dir, ['init', '-q']);
+        // Git for Windows turns line ending conversion on system-wide, which changes which reads a fingerprint makes.
+        git(dir, ['config', 'core.autocrlf', 'false']);
         fs.writeFileSync(path.join(dir, 'tracked.txt'), 'one\n');
         git(dir, ['add', 'tracked.txt']);
         git(dir, ['-c', 'user.name=Qaap Test', '-c', 'user.email=qaap-test@example.invalid', 'commit', '-q', '-m', 'init']);

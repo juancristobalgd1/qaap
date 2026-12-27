@@ -161,7 +161,7 @@ import {
     changedSensitiveFiles as changedSensitiveFilesHelper,
 } from './qaap-agent-task-runner-utils';
 import { parseCustomAgent as parseCustomAgentHelper, maxConcurrentAgents as maxConcurrentAgentsHelper, maxConcurrentAgentsPerUser as maxConcurrentAgentsPerUserHelper, maxConcurrentAgentsPerRepo as maxConcurrentAgentsPerRepoHelper, buildRepoTree as buildRepoTreeHelper, buildRecentlyChangedFiles as buildRecentlyChangedFilesHelper, readGitStatusSnapshot as readGitStatusSnapshotHelper, captureWorktreeStatus as captureWorktreeStatusHelper, captureWorktreeFingerprint as captureWorktreeFingerprintHelper, resolveVerificationScriptsForCwd as resolveVerificationScriptsForCwdHelper, appendBoundedCommandOutput as appendBoundedCommandOutputHelper, readUserSettingsFromDisk as readUserSettingsFromDiskHelper, listUnreadableSealedUserSettings as listUnreadableSealedUserSettingsHelper, preferenceReaderForOwner as preferenceReaderForOwnerHelper, stripSharedProviderEnv as stripSharedProviderEnvHelper, } from './qaap-agent-task-runner-utils2';
-import { runWorktreeFingerprintAsync, WORKTREE_FINGERPRINT_MAX_BUFFER, worktreeFingerprintCaches } from './qaap-worktree-fingerprint';
+import { runWorktreeFingerprintAsync, worktreeFingerprintCache, WORKTREE_FINGERPRINT_MAX_BUFFER } from './qaap-worktree-fingerprint';
 import { QaapGitExecConfigChecker, type QaapGitExecCheckOptions } from './qaap-git-exec-config-checker';
 import { QaapShellPathContainmentChecker } from './qaap-shell-path-containment-checker';
 import {
@@ -2227,7 +2227,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
             const call: TurnPrefetchCall = { kind: 'git', cwd, file: 'git', args, maxBuffer: WORKTREE_FINGERPRINT_MAX_BUFFER };
             const prefetched = usePrefetched ? turnContextPrefetchCache.take(turnPrefetchKey(call)) : undefined;
             return prefetched ? Promise.resolve(prefetched) : this.runPrefetchCall(call);
-        }, worktreeFingerprintCaches(), baseline);
+        }, worktreeFingerprintCache, baseline);
     }
 
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */

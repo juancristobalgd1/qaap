@@ -38,7 +38,7 @@ import {
     type QaapProjectVerifyConfig,
 } from './qaap-agent-verification';
 import type { QaapUntrackedHashCache } from './qaap-untracked-hash-cache';
-import { runWorktreeFingerprintSync, WORKTREE_FINGERPRINT_MAX_BUFFER, worktreeFingerprintCaches } from './qaap-worktree-fingerprint';
+import { runWorktreeFingerprintSync, worktreeFingerprintCache, WORKTREE_FINGERPRINT_MAX_BUFFER } from './qaap-worktree-fingerprint';
 
 export {
     WORKTREE_FINGERPRINT_HASH_BATCH_SIZE, WORKTREE_FINGERPRINT_MAX_BUFFER, WORKTREE_FINGERPRINT_MAX_UNTRACKED_BYTES,
@@ -302,7 +302,7 @@ export function captureWorktreeFingerprint(
     baseline?: string,
 ): string | undefined {
     return runWorktreeFingerprintSync(
-        cwd, args => gitRead(cwd, args, WORKTREE_FINGERPRINT_MAX_BUFFER), worktreeFingerprintCaches(hashCache), baseline,
+        cwd, args => gitRead(cwd, args, WORKTREE_FINGERPRINT_MAX_BUFFER), hashCache ?? worktreeFingerprintCache, baseline,
     );
 }
 

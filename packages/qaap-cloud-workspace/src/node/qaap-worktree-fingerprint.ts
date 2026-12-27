@@ -10,9 +10,11 @@
  * path that differs from HEAD, its mode and the blob id of its bytes say the same thing. Building the binary
  * patch of a large or binary change costs seconds and can exceed the output buffer; hashing is cached per file.
  *
- * Where the blob id of the bytes on disk is not what git would compare (clean filters, `ident`, encodings,
- * CRLF conversion), and for symlinks, submodules and anything unusual, the patch of exactly those paths is
- * hashed, as before. Staged and unstaged edits of the same content give the same fingerprint.
+ * Where git may not compare the bytes on disk (clean filters, `ident`, encodings, line ending conversion), and
+ * for symlinks, submodules and anything unusual, the patch of exactly those paths is hashed, as before. Which
+ * of the two a file gets depends on attributes and configuration only, never on its current bytes: otherwise two
+ * states git calls identical (CRLF and LF) would differ. Staged and unstaged edits of the same content give the
+ * same fingerprint.
  *
  * The algorithm is written once as a generator of git calls, driven synchronously or asynchronously.
  */
@@ -37,8 +39,8 @@ export const WORKTREE_FINGERPRINT_HASH_BATCH_SIZE = 128;
 export const WORKTREE_FINGERPRINT_PREFIX = 'v2:';
 /** Git processes the asynchronous driver runs at once. */
 const ASYNC_GIT_CONCURRENCY = 4;
-/** Upper bound of path bytes in one command line. */
-const PATH_ARGS_MAX_BYTES = 64 * 1024;
+/** Upper bound of path bytes in one command line; Windows allows 32767 characters in all. */
+const PATH_ARGS_MAX_BYTES = 24 * 1024;
 
 /** Values of `core.autocrlf` that switch it off; anything else may convert. */
 const GIT_FALSE = ['', 'false', 'no', 'off', '0'];
@@ -50,26 +52,16 @@ export type QaapGitReadResult = Pick<SpawnSyncReturns<string>, 'status' | 'stdou
 /** A batch of independent git calls; the driver answers with one result per call, in order. */
 type GitSteps<T> = Generator<readonly (readonly string[])[], T, readonly QaapGitReadResult[]>;
 
-export interface QaapFingerprintCaches {
-    /** `hash-object --no-filters` results. */
-    readonly content: QaapUntrackedHashCache;
-    /** `hash-object` results with conversion, keyed also by the attributes that decide the conversion. */
-    readonly converted: QaapUntrackedHashCache;
-}
-
-const sharedCaches: QaapFingerprintCaches = { content: new QaapUntrackedHashCache(), converted: new QaapUntrackedHashCache() };
-
-export function worktreeFingerprintCaches(content?: QaapUntrackedHashCache): QaapFingerprintCaches {
-    return content ? { content, converted: new QaapUntrackedHashCache(content.maxEntries, content.now) } : sharedCaches;
-}
+/** `hash-object --no-filters` results, shared by every caller of this backend. */
+export const worktreeFingerprintCache = new QaapUntrackedHashCache();
 
 export function runWorktreeFingerprintSync(
     cwd: string,
     gitRead: (args: readonly string[]) => QaapGitReadResult,
-    caches: QaapFingerprintCaches,
+    cache: QaapUntrackedHashCache,
     baseline?: string,
 ): string | undefined {
-    const steps = fingerprintSteps(cwd, caches, baseline);
+    const steps = fingerprintSteps(cwd, cache, baseline);
     let step = steps.next();
     while (!step.done) {
         step = steps.next(step.value.map(gitRead));
@@ -80,10 +72,10 @@ export function runWorktreeFingerprintSync(
 export async function runWorktreeFingerprintAsync(
     cwd: string,
     gitRead: (args: readonly string[]) => Promise<QaapGitReadResult>,
-    caches: QaapFingerprintCaches,
+    cache: QaapUntrackedHashCache,
     baseline?: string,
 ): Promise<string | undefined> {
-    const steps = fingerprintSteps(cwd, caches, baseline);
+    const steps = fingerprintSteps(cwd, cache, baseline);
     let step = steps.next();
     while (!step.done) {
         const calls = step.value;
@@ -135,7 +127,7 @@ interface HashedFile {
 
 /** Blob ids of `files`, reading only those whose identity changed since the last scan of this directory. */
 function* blobIds(
-    root: string, files: readonly HashedFile[], oidLength: number, cache: QaapUntrackedHashCache, hashArgs: readonly string[],
+    root: string, files: readonly HashedFile[], oidLength: number, cache: QaapUntrackedHashCache,
 ): GitSteps<string[] | undefined> {
     const cached = cache.entries(root);
     const nextCached = new Map<string, QaapUntrackedHashEntry>();
@@ -150,12 +142,15 @@ function* blobIds(
             misses.push(index);
         }
     });
-    const batches: number[][] = [];
-    for (let offset = 0; offset < misses.length; offset += WORKTREE_FINGERPRINT_HASH_BATCH_SIZE) {
-        batches.push(misses.slice(offset, offset + WORKTREE_FINGERPRINT_HASH_BATCH_SIZE));
-    }
+    const paths = chunkPaths(misses.map(index => files[index].relativePath), WORKTREE_FINGERPRINT_HASH_BATCH_SIZE);
+    let next = 0;
+    const batches = paths.map(batch => {
+        const start = next;
+        next += batch.length;
+        return misses.slice(start, next);
+    });
     if (batches.length > 0) {
-        const results = yield batches.map(batch => [...hashArgs, '--', ...batch.map(index => files[index].relativePath)]);
+        const results = yield paths.map(batch => ['hash-object', '--no-filters', '--', ...batch]);
         for (let position = 0; position < batches.length; position++) {
             const batch = batches[position];
             const lines = output(results[position])?.split('\n').filter(Boolean);
@@ -241,19 +236,22 @@ interface Attributes {
     readonly [name: string]: string | undefined;
 }
 
-/** Whether git may store something other than the bytes on disk for a file with these attributes. */
-function conversionOf(attributes: Attributes, autocrlf: string): 'none' | 'line-endings' | 'driver' {
+/**
+ * Whether git may store something other than the bytes on disk for a file with these attributes, for any
+ * content the file could have.
+ */
+function mayConvert(attributes: Attributes, autocrlf: string): boolean {
     const set = (name: string) => {
         const value = attributes[name];
         return value !== undefined && value !== 'unspecified' && value !== 'unset';
     };
     if (set('filter') || set('ident') || set('working-tree-encoding')) {
-        return 'driver';
+        return true;
     }
     if (attributes.text === 'unset' || attributes.crlf === 'unset') {
-        return 'none';
+        return false;
     }
-    return set('text') || set('eol') || set('crlf') || !GIT_FALSE.includes(autocrlf) ? 'line-endings' : 'none';
+    return set('text') || set('eol') || set('crlf') || !GIT_FALSE.includes(autocrlf);
 }
 
 interface TrackedDigest {
@@ -265,7 +263,7 @@ interface TrackedDigest {
 
 function* trackedDigest(
     root: string, changes: readonly TrackedChange[], untracked: readonly HashedFile[], oidLength: number,
-    caches: QaapFingerprintCaches, scanStartedAt: number,
+    cache: QaapUntrackedHashCache, scanStartedAt: number,
 ): GitSteps<TrackedDigest | undefined> {
     const records: string[] = [];
     const patchPaths = new Set<string>();
@@ -302,11 +300,10 @@ function* trackedDigest(
             return undefined;
         }
         candidates.push({
-            change, relativePath, signature: untrackedStatSignature(stat), settled: caches.content.isSettled(stat, scanStartedAt),
+            change, relativePath, signature: untrackedStatSignature(stat), settled: cache.isSettled(stat, scanStartedAt),
         });
     }
 
-    const lineEndingFiles: HashedFile[] = [];
     const hashable: typeof candidates = [];
     if (candidates.length > 0) {
         const batches = chunkPaths(candidates.map(candidate => candidate.relativePath), WORKTREE_FINGERPRINT_HASH_BATCH_SIZE * 4);
@@ -337,39 +334,24 @@ function* trackedDigest(
             if (entry === undefined) {
                 return undefined;
             }
-            const conversion = conversionOf(entry, autocrlf);
-            if (conversion === 'driver') {
+            if (mayConvert(entry, autocrlf)) {
                 patchPaths.add(candidate.relativePath);
-                continue;
-            }
-            hashable.push(candidate);
-            if (conversion === 'line-endings') {
-                const context = `${autocrlf}:${entry.text}:${entry.eol}:${entry.crlf}`;
-                lineEndingFiles.push({ ...candidate, signature: `${candidate.signature}:${context}` });
+            } else {
+                hashable.push(candidate);
             }
         }
     }
 
-    // git has already named the content of a staged entry; only files that may convert need their bytes hashed.
+    // git has already named the content of a staged entry, so those files are not read.
     const zero = '0'.repeat(oidLength);
-    const mayConvert = new Set(lineEndingFiles.map(file => file.relativePath));
-    const unread = hashable.filter(file => file.change.newOid === zero || mayConvert.has(file.relativePath));
+    const unread = hashable.filter(file => file.change.newOid === zero);
     // One scan for tracked and untracked files: the cache replaces a directory's entries as a whole.
-    const contentOids = yield* blobIds(root, [...unread, ...untracked], oidLength, caches.content, ['hash-object', '--no-filters']);
-    const convertedOids = yield* blobIds(root, lineEndingFiles, oidLength, caches.converted, ['-c', 'core.safecrlf=false', 'hash-object']);
-    if (contentOids === undefined || convertedOids === undefined) {
+    const contentOids = yield* blobIds(root, [...unread, ...untracked], oidLength, cache);
+    if (contentOids === undefined) {
         return undefined;
     }
     const contentByPath = new Map(unread.map((file, index) => [file.relativePath, contentOids[index]]));
-    lineEndingFiles.forEach(({ relativePath }, index) => {
-        if (convertedOids[index] !== contentByPath.get(relativePath)) {
-            patchPaths.add(relativePath);
-        }
-    });
     for (const { relativePath, change } of hashable) {
-        if (patchPaths.has(relativePath)) {
-            continue;
-        }
         const oid = change.newOid === zero ? contentByPath.get(relativePath)! : change.newOid;
         // An entry identical to HEAD (unmerged, or staged and then put back) is not a change.
         if (change.status === 'A' || change.newMode !== change.oldMode || oid !== change.oldOid) {
@@ -379,8 +361,12 @@ function* trackedDigest(
 
     let patch = '';
     if (patchPaths.size > 0) {
-        const results = yield chunkPaths([...patchPaths].sort(), Number.MAX_SAFE_INTEGER)
-            .map(batch => ['--literal-pathspecs', ...TURN_GIT_FINGERPRINT_PATCH_ARGS, ...batch]);
+        // git matches every file against every pathspec, so when all changes need the patch, none is passed. The
+        // bytes are the same: batches follow git's own byte order.
+        const everything = patchPaths.size === new Set(changes.map(change => change.relativePath)).size;
+        const results = yield everything ? [TURN_GIT_FINGERPRINT_PATCH_ARGS]
+            : chunkPaths([...patchPaths].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b))), Number.MAX_SAFE_INTEGER)
+                .map(batch => ['--literal-pathspecs', ...TURN_GIT_FINGERPRINT_PATCH_ARGS, ...batch]);
         for (const result of results) {
             const text = output(result);
             if (text === undefined || patch.length + text.length > WORKTREE_FINGERPRINT_MAX_BUFFER) {
@@ -397,7 +383,7 @@ function* trackedDigest(
  * git fails or a byte budget is exceeded, so callers use the porcelain baseline instead. When `baseline` was
  * stored in the previous format, the result is computed in that format so the two can be compared.
  */
-function* fingerprintSteps(cwd: string, caches: QaapFingerprintCaches, baseline: string | undefined): GitSteps<string | undefined> {
+function* fingerprintSteps(cwd: string, cache: QaapUntrackedHashCache, baseline: string | undefined): GitSteps<string | undefined> {
     if (!fs.existsSync(path.join(cwd, '.git'))) {
         return undefined;
     }
@@ -413,8 +399,8 @@ function* fingerprintSteps(cwd: string, caches: QaapFingerprintCaches, baseline:
     }
     const root = path.resolve(cwd);
     const oidLength = head.trim().length;
-    const scanStartedAt = caches.content.now();
-    const scan = scanUntracked(root, untracked, caches.content, scanStartedAt);
+    const scanStartedAt = cache.now();
+    const scan = scanUntracked(root, untracked, cache, scanStartedAt);
     if (!scan) {
         return undefined;
     }
@@ -423,10 +409,10 @@ function* fingerprintSteps(cwd: string, caches: QaapFingerprintCaches, baseline:
     let oids: readonly string[] | undefined;
     if (legacy) {
         hash.update('\0diff\0').update(diff);
-        oids = yield* blobIds(root, scan.files, oidLength, caches.content, ['hash-object', '--no-filters']);
+        oids = yield* blobIds(root, scan.files, oidLength, cache);
     } else {
         const changes = parseRawDiff(diff);
-        const digest = changes && (yield* trackedDigest(root, changes, scan.files, oidLength, caches, scanStartedAt));
+        const digest = changes && (yield* trackedDigest(root, changes, scan.files, oidLength, cache, scanStartedAt));
         if (!digest) {
             return undefined;
         }
