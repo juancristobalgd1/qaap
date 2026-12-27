@@ -11,6 +11,7 @@ import {
     normalizeTranscriptCodeText,
     patchTranscriptCodeView,
     resolveTranscriptCodeLanguage,
+    ScriptCallDepth,
 } from './qaap-transcript-code-view';
 
 describe('qaap-transcript-code-view', () => {
@@ -44,6 +45,30 @@ describe('qaap-transcript-code-view', () => {
         // `number` sits inside the parameter list: it keeps its parameter styling when no code theme is active.
         expect(host.querySelector('.theia-mod-type.theia-mod-parameter')?.textContent).to.equal('number');
         expect(host.textContent).to.equal('async function getUser(id: number): Promise<User> {');
+    });
+
+    it('reads each character of a script line once to tell call arguments, with the same answers as a count from the start', () => {
+        const countFromStart = (line: string, position: number): boolean => {
+            let depth = 0;
+            for (const char of line.slice(0, position)) {
+                depth = char === '(' ? depth + 1 : char === ')' && depth > 0 ? depth - 1 : depth;
+            }
+            return depth > 0;
+        };
+        // Unbalanced on purpose: closing parentheses without an opening one must not count.
+        const line = 'a)b(c,d(e)f)g)h(i"("j)'.repeat(200);
+        let reads = 0;
+        const counted = new Proxy({ length: line.length } as ArrayLike<string>, {
+            get: (_target, key) => {
+                reads++;
+                return line[Number(key)];
+            },
+        });
+        const callDepth = new ScriptCallDepth(counted);
+        for (let position = 0; position < line.length; position++) {
+            expect(callDepth.isInsideCall(position), String(position)).to.equal(countFromStart(line, position));
+        }
+        expect(reads).to.be.at.most(line.length);
     });
 
     it('resolves json from file extension', () => {

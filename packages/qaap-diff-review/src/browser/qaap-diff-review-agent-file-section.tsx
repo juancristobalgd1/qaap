@@ -288,9 +288,10 @@ const AgentHunk = React.memo(function AgentHunk(props: AgentHunkProps): React.Re
     buildContextSegments(lines).forEach((segment, segmentIndex) => {
         const last = groups[groups.length - 1];
         if (segment.kind === 'lines' && last?.kind === 'lines') {
-            last.lines = [...last.lines, ...segment.lines];
+            segment.lines.forEach(line => last.lines.push(line));
         } else if (segment.kind === 'lines') {
-            groups.push({ kind: 'lines', lines: segment.lines, offset, key: `lines-${segmentIndex}` });
+            // Copied: later segments are appended to it, and the segment itself is cached.
+            groups.push({ kind: 'lines', lines: [...segment.lines], offset, key: `lines-${segmentIndex}` });
         } else {
             groups.push({ kind: 'collapsed', lines: segment.lines, offset, blockKey: `${hunkIndex}:${segmentIndex}` });
         }

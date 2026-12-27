@@ -446,6 +446,7 @@ function appendScriptTail(host: HTMLElement, line: string): void {
         host.textContent = ' ';
         return;
     }
+    const callDepth = new ScriptCallDepth(line);
     let index = 0;
     while (index < line.length) {
         const rest = line.slice(index);
@@ -478,7 +479,7 @@ function appendScriptTail(host: HTMLElement, line: string): void {
                 appendSpan(host, identifier, 'keyword');
             } else if (/^\s*\(/.test(after)) {
                 appendSpan(host, identifier, 'function');
-            } else if (isInsideCallArgument(line, index)) {
+            } else if (callDepth.isInsideCall(index)) {
                 appendSpan(host, identifier, 'parameter', isScriptTypeName(identifier) ? 'type' : undefined);
             } else {
                 appendSpan(host, identifier, 'plain', isScriptTypeName(identifier) ? 'type' : undefined);
@@ -503,17 +504,28 @@ function appendScriptTail(host: HTMLElement, line: string): void {
     }
 }
 
-function isInsideCallArgument(line: string, identifierStart: number): boolean {
-    let depth = 0;
-    for (let index = 0; index < identifierStart; index++) {
-        const char = line[index];
-        if (char === '(') {
-            depth++;
-        } else if (char === ')' && depth > 0) {
-            depth--;
+/**
+ * Whether a position of a script line is inside an open parenthesis. Positions are asked in ascending order, so each
+ * character is read once: counting again from the start for every identifier froze the tab on a long minified line.
+ */
+export class ScriptCallDepth {
+    protected depth = 0;
+    protected next = 0;
+
+    constructor(protected readonly line: ArrayLike<string>) { }
+
+    /** `position` must not be lower than in the previous call. */
+    isInsideCall(position: number): boolean {
+        for (; this.next < position; this.next++) {
+            const char = this.line[this.next];
+            if (char === '(') {
+                this.depth++;
+            } else if (char === ')' && this.depth > 0) {
+                this.depth--;
+            }
         }
+        return this.depth > 0;
     }
-    return depth > 0;
 }
 
 function findScriptQuoteEnd(line: string, start: number): number {
