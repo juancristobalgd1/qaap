@@ -50,6 +50,7 @@ import { QaapTenantRuntimeStore } from './qaap-tenant-runtime-store';
 import { QaapTenantResourceOverrides } from './qaap-tenant-resource-overrides';
 import { QaapTenantResourceSizing } from './qaap-tenant-resource-sizing';
 import { isInQaapDockerNamespace, qaapDockerName, qaapDockerNamespaceLabels } from './qaap-docker-namespace';
+import { QAAP_RPC_COMPRESSION_ENV } from './qaap-compressed-websocket-endpoint';
 import { normalizeQaapAcpFlagValue, QAAP_ACP_FLAVOR_FLAGS } from './harness/acp/qaap-acp-flavor-flags';
 import {
     QAAP_TENANT_AGENT_STORAGE_CACHE_DIRNAME,
@@ -1609,13 +1610,13 @@ export class QaapDockerOrchestrator {
      * processes run there, so the control plane's values, including the documented `0` switch-off,
      * must reach it. Without the concurrency caps a tenant backend fell back to its built-in 16
      * agents / 8 per user and unbounded verification passes inside one memory-limited container.
-     * Only plain non-negative numbers pass.
+     * `QAAP_RPC_COMPRESSION=0` (plain RPC sockets) travels the same way. Only plain non-negative numbers pass.
      */
     protected tenantBackendLimitsEnv(env: NodeJS.ProcessEnv = process.env): string[] {
         return [
             'QAAP_API_RATE_LIMIT_BURST', 'QAAP_API_RATE_LIMIT_PER_SECOND', 'QAAP_PREVIEW_MAX_PER_OWNER',
             'QAAP_MAX_CONCURRENT_AGENTS', 'QAAP_MAX_CONCURRENT_AGENTS_PER_USER', 'QAAP_MAX_CONCURRENT_AGENTS_PER_REPO',
-            'QAAP_AGENT_VERIFY_MAX_CONCURRENT', 'QAAP_MAX_PARALLEL_VARIANTS',
+            'QAAP_AGENT_VERIFY_MAX_CONCURRENT', 'QAAP_MAX_PARALLEL_VARIANTS', QAAP_RPC_COMPRESSION_ENV,
         ]
             .map(key => [key, env[key]?.trim()] as const)
             .filter((entry): entry is readonly [string, string] => !!entry[1] && /^\d+(\.\d+)?$/.test(entry[1]))
