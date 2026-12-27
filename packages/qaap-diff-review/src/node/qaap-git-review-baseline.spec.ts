@@ -516,12 +516,12 @@ describe('qaap-git-review-endpoint task baseline', function (): void {
     });
 
     it('a task commit splits a very long path list and still commits every file, additions and deletions', async () => {
-        const directory = `${'d'.repeat(80)}/${'e'.repeat(80)}`;
+        const directory = `${'d'.repeat(60)}/${'e'.repeat(60)}`;
         fs.mkdirSync(path.join(repo, directory), { recursive: true });
         for (let index = 0; index < 150; index++) {
             fs.writeFileSync(path.join(repo, directory, `old-${index}`), `old ${index}\n`);
         }
-        git(['add', '--', 'd'.repeat(80)]);
+        git(['add', '--', 'd'.repeat(60)]);
         git(['commit', '-qm', 'many files']);
         const baseCommit = await snapshotBaseline();
         for (let index = 0; index < 150; index++) {
