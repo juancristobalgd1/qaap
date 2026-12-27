@@ -22,8 +22,9 @@ import {
 const CONVERSATIONS = 363;
 const CONVERSATION_CHARS = 200 * 1024;
 /**
- * Budget of one persist that writes 1-3 conversations out of a store this size. The best of five rounds is judged:
- * a disk stall on a shared CI machine slows some rounds, while a persist that rewrites everything slows them all.
+ * CPU budget of one persist that writes 1-3 conversations out of a store this size (the best of five rounds). CPU, not
+ * elapsed time: seeding the store leaves ~75 MB of dirty pages, and on a slow CI disk every small commit after it waits
+ * over 100 ms for them to be flushed. A persist that rewrites everything costs far more CPU than this in every round.
  */
 const PERSIST_BUDGET_MS = 50;
 
@@ -119,10 +120,12 @@ describe('QaapAgentConversationStore persistence cost with a large store', funct
         return store;
     }
 
+    /** CPU milliseconds of one persist. */
     async function timedPersist(target: PerfTestStore): Promise<number> {
-        const startedAt = performance.now();
+        const before = process.cpuUsage();
         await target.persist();
-        return performance.now() - startedAt;
+        const used = process.cpuUsage(before);
+        return (used.user + used.system) / 1000;
     }
 
     it('restores 363 conversations of ~200 KB without marking any row dirty', async () => {
@@ -131,7 +134,7 @@ describe('QaapAgentConversationStore persistence cost with a large store', funct
         expect(target.conversations.hasPendingWrites()).to.equal(false);
     });
 
-    it(`persists one changed conversation in under ${PERSIST_BUDGET_MS} ms (a full rewrite took ~950 ms)`, async () => {
+    it(`persists one changed conversation in under ${PERSIST_BUDGET_MS} ms of CPU`, async () => {
         const target = await restoreLargeStore();
         const applyBatch = sinon.spy(target.getSqliteStoreV2(), 'applyRawBatch');
         const timings: number[] = [];
@@ -142,7 +145,7 @@ describe('QaapAgentConversationStore persistence cost with a large store', funct
         }
         timings.sort((a, b) => a - b);
         const median = timings[Math.floor(timings.length / 2)];
-        console.log(`        one dirty conversation out of ${CONVERSATIONS}: median ${median.toFixed(1)} ms, max ${timings[timings.length - 1].toFixed(1)} ms`);
+        console.log(`        one dirty conversation out of ${CONVERSATIONS}: median ${median.toFixed(1)} ms of CPU, max ${timings[timings.length - 1].toFixed(1)} ms`);
         expect(applyBatch.callCount).to.equal(5);
         for (const call of applyBatch.getCalls()) {
             expect(call.args[0]).to.have.length(1);
@@ -150,8 +153,9 @@ describe('QaapAgentConversationStore persistence cost with a large store', funct
         expect(timings[0]).to.be.lessThan(PERSIST_BUDGET_MS);
     });
 
-    it(`persists a streaming turn (one read + one set per tick) in under ${PERSIST_BUDGET_MS} ms, with API-style reads of other conversations in between`, async () => {
+    it(`persists a streaming turn (one read + one set per tick) in under ${PERSIST_BUDGET_MS} ms of CPU, with API-style reads of other conversations in between`, async () => {
         const target = await restoreLargeStore();
+        const applyBatch = sinon.spy(target.getSqliteStoreV2(), 'applyRawBatch');
         const timings: number[] = [];
         for (let round = 0; round < 5; round++) {
             // The HTTP layer reads a handful of other conversations between ticks.
@@ -164,7 +168,9 @@ describe('QaapAgentConversationStore persistence cost with a large store', funct
         }
         timings.sort((a, b) => a - b);
         const median = timings[Math.floor(timings.length / 2)];
-        console.log(`        streaming tick with 3 foreign reads: median ${median.toFixed(1)} ms, max ${timings[timings.length - 1].toFixed(1)} ms`);
+        console.log(`        streaming tick with 3 foreign reads: median ${median.toFixed(1)} ms of CPU, max ${timings[timings.length - 1].toFixed(1)} ms`);
+        // The conversations that were only read are not written back.
+        expect(applyBatch.getCalls().map(call => call.args[0].length)).to.deep.equal([1, 1, 1, 1, 1]);
         expect(timings[0]).to.be.lessThan(PERSIST_BUDGET_MS);
     });
 
