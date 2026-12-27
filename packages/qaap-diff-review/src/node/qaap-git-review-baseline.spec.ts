@@ -38,6 +38,19 @@ class BaselineGitReviewEndpoint extends QaapGitReviewEndpoint {
 
     snapshotCount = 0;
 
+    /** Git commands run, by subcommand and arguments. */
+    readonly gitCalls: string[][] = [];
+
+    protected override git(root: string, args: string[]): Promise<string> {
+        this.gitCalls.push(args);
+        return super.git(root, args);
+    }
+
+    protected override gitWithIndexFile(...args: Parameters<QaapGitReviewEndpoint['gitWithIndexFile']>): ReturnType<QaapGitReviewEndpoint['gitWithIndexFile']> {
+        this.gitCalls.push(args[1]);
+        return super.gitWithIndexFile(...args);
+    }
+
     changedForTest(root: string, baseCommit: string, reuseSnapshot: boolean): Promise<QaapGitChangedFile[]> {
         return this.collectChangedFilesSinceBaseline(root, baseCommit, reuseSnapshot);
     }
@@ -474,6 +487,109 @@ describe('qaap-git-review-endpoint task baseline', function (): void {
         await endpoint.commitForTest({ body: { action: 'create-branch-commit', message: 'task work', branchName: 'task-branch', baseCommit } }, res);
         expect(res.statusCode).to.equal(409);
         expect(git(['branch', '--list', 'task-branch'])).to.equal('');
+    });
+
+    /** Commits the task through the endpoint and answers the response body; the commit must succeed. */
+    async function commitTask(baseCommit: string): Promise<{ readonly baseCommit: string }> {
+        endpoint.repoRootForTest = repo;
+        const res = fakeRes();
+        await endpoint.commitForTest({ body: { action: 'commit', message: 'task work', baseCommit } }, res);
+        expect(res.statusCode, JSON.stringify(res.body)).to.equal(200);
+        return res.body as { readonly baseCommit: string };
+    }
+
+    const committedPaths = (): string[] => git(['show', '--no-renames', '--name-status', '-z', '--format=', 'HEAD']).split('\0').filter(Boolean);
+
+    it('a task commit runs a fixed number of git commands, however many files changed', async () => {
+        const commitFiles = async (count: number): Promise<number> => {
+            const baseCommit = await snapshotBaseline();
+            for (let index = 0; index < count; index++) {
+                fs.writeFileSync(path.join(repo, `made-${count}-${index}.txt`), `${index}\n`);
+            }
+            endpoint.gitCalls.length = 0;
+            await commitTask(baseCommit);
+            expect(committedPaths()).to.have.length(count * 2);
+            return endpoint.gitCalls.length;
+        };
+        const one = await commitFiles(1);
+        expect(await commitFiles(60)).to.equal(one);
+    });
+
+    it('a task commit splits a very long path list and still commits every file, additions and deletions', async () => {
+        const directory = `${'d'.repeat(60)}/${'e'.repeat(60)}`;
+        fs.mkdirSync(path.join(repo, directory), { recursive: true });
+        for (let index = 0; index < 150; index++) {
+            fs.writeFileSync(path.join(repo, directory, `old-${index}`), `old ${index}\n`);
+        }
+        git(['add', '--', 'd'.repeat(60)]);
+        git(['commit', '-qm', 'many files']);
+        const baseCommit = await snapshotBaseline();
+        for (let index = 0; index < 150; index++) {
+            fs.rmSync(path.join(repo, directory, `old-${index}`));
+            fs.writeFileSync(path.join(repo, directory, `new-${index}`), `completely different content ${index * 7}\n`);
+        }
+        endpoint.gitCalls.length = 0;
+        const { baseCommit: next } = await commitTask(baseCommit);
+        const lengths = endpoint.gitCalls.map(args => args.join(' ').length);
+        expect(Math.max(...lengths)).to.be.below(24_000);
+        expect(endpoint.gitCalls.filter(args => args.includes('--force-remove')).length).to.be.greaterThan(2);
+        const inHead = git(['ls-tree', '-r', '--name-only', 'HEAD', '--', `${directory}/`]).split('\n');
+        expect(inHead).to.have.length(150);
+        expect(inHead.every(file => file.startsWith(`${directory}/new-`))).to.equal(true);
+        expect(git(['diff', '--name-only', next, 'HEAD']).split('\n').sort()).to.deep.equal(['README.md', 'notes.txt']);
+        expect(git(['status', '--porcelain', '--', directory])).to.equal('');
+    });
+
+    it('a task commit takes a file that became a directory, and a directory that became a file', async () => {
+        fs.mkdirSync(path.join(repo, 'dir'));
+        fs.writeFileSync(path.join(repo, 'dir', 'inner.ts'), 'inner\n');
+        git(['add', '--', 'dir']);
+        git(['commit', '-qm', 'dir']);
+        const baseCommit = await snapshotBaseline();
+        fs.rmSync(path.join(repo, 'a.ts'));
+        fs.mkdirSync(path.join(repo, 'a.ts'));
+        fs.writeFileSync(path.join(repo, 'a.ts', 'part.ts'), 'part of a\n');
+        fs.rmSync(path.join(repo, 'dir'), { recursive: true });
+        fs.writeFileSync(path.join(repo, 'dir'), 'now a file\n');
+        const { baseCommit: next } = await commitTask(baseCommit);
+        expect(git(['ls-tree', '-r', '--name-only', 'HEAD']).split('\n')).to.deep.equal(['README.md', 'a.ts/part.ts', 'dir']);
+        expect(git(['ls-tree', '-r', '--name-only', next]).split('\n')).to.deep.equal(['README.md', 'a.ts/part.ts', 'dir', 'notes.txt']);
+    });
+
+    it('a task commit refuses to replace a directory that holds files HEAD gained after the baseline', async () => {
+        const baseCommit = await snapshotBaseline();
+        fs.mkdirSync(path.join(repo, 'lib'));
+        fs.writeFileSync(path.join(repo, 'lib', 'kept.ts'), 'committed after the baseline\n');
+        git(['add', '--', 'lib']);
+        git(['commit', '-qm', 'later commit']);
+        const head = git(['rev-parse', 'HEAD']);
+        fs.rmSync(path.join(repo, 'lib'), { recursive: true });
+        fs.writeFileSync(path.join(repo, 'lib'), 'a file now\n');
+        endpoint.repoRootForTest = repo;
+        const res = fakeRes();
+        await endpoint.commitForTest({ body: { action: 'commit', message: 'task work', baseCommit } }, res);
+        expect(res.statusCode).to.not.equal(200);
+        expect(git(['rev-parse', 'HEAD'])).to.equal(head);
+    });
+
+    it('names git reads as options or pathspec magic are committed and discarded like any other file', async function (): Promise<void> {
+        if (process.platform === 'win32') {
+            this.skip(); // ':' is not allowed in a Windows file name.
+        }
+        for (const name of [':a.ts', '-x']) {
+            fs.writeFileSync(path.join(repo, name), 'before\n');
+        }
+        git(['--literal-pathspecs', 'add', '--', ':a.ts', '-x']);
+        git(['commit', '-qm', 'odd names']);
+        const baseCommit = await snapshotBaseline();
+        fs.writeFileSync(path.join(repo, ':a.ts'), 'task edit\n');
+        await endpoint.discardFileForTest(repo, ':a.ts', baseCommit);
+        expect(fs.readFileSync(path.join(repo, ':a.ts'), 'utf8')).to.equal('before\n');
+
+        fs.writeFileSync(path.join(repo, ':a.ts'), 'task edit\n');
+        fs.rmSync(path.join(repo, '-x'));
+        await commitTask(baseCommit);
+        expect(committedPaths()).to.deep.equal(['D', '-x', 'M', ':a.ts']);
     });
 
     it('a git call that times out kills its process group and rejects even if a descendant keeps the pipes open', async function (): Promise<void> {

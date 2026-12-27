@@ -137,6 +137,12 @@ interface QaapTaskSnapshot {
     inflight?: Promise<string>;
 }
 
+/** One `git ls-tree` entry. */
+interface QaapGitTreeEntry {
+    readonly mode: string;
+    readonly sha: string;
+}
+
 /** What a task commit will write, decided before the branch or the index changes. */
 interface QaapTaskCommitPlan {
     readonly newTree: string;
@@ -146,6 +152,10 @@ interface QaapTaskCommitPlan {
 
 /** Git mode of a submodule / nested repository entry. */
 const GITLINK_MODE = '160000';
+/** `ls-tree` mode of a directory: never an index entry. */
+const TREE_MODE = '040000';
+/** Characters of path arguments per git call. Windows caps a whole command line at 32k characters; Linux and macOS allow more. */
+const GIT_PATH_ARGS_BUDGET = 16_000;
 
 const INDEX_RESET_WARNING = 'The commit was made, but the index could not be updated for the task\'s paths. Run "git reset -q -- <paths>" before committing again, or a new commit would revert them.';
 /** Keep one expanded file from monopolizing the review response/browser. */
@@ -1097,18 +1107,48 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
     }
 
     /** Mode and blob id of `file` in `treeish`, or `undefined` when absent. Rejects when git fails. */
-    protected async lsTreeEntry(root: string, treeish: string, file: string): Promise<{ readonly mode: string; readonly sha: string } | undefined> {
-        // `ls-tree` treats paths as patterns, so the exact path is picked out of the NUL-separated output.
-        const output = await this.git(root, ['ls-tree', '-z', treeish, '--', file]);
-        for (const record of output.split('\0')) {
-            const tab = record.indexOf('\t');
-            if (tab < 0 || record.slice(tab + 1) !== file) {
-                continue;
+    protected async lsTreeEntry(root: string, treeish: string, file: string): Promise<QaapGitTreeEntry | undefined> {
+        return (await this.lsTreeEntries(root, treeish, [file])).get(file);
+    }
+
+    /**
+     * Mode and object id of each of `files` in `treeish`; absent files are left out. One git run per
+     * {@link GIT_PATH_ARGS_BUDGET} of paths, not one per file. Rejects when git fails.
+     */
+    protected async lsTreeEntries(root: string, treeish: string, files: readonly string[]): Promise<Map<string, QaapGitTreeEntry>> {
+        const wanted = new Set(files);
+        const entries = new Map<string, QaapGitTreeEntry>();
+        for (const chunk of this.chunkByArgumentLength(files, file => file.length)) {
+            // `-t` keeps a directory listed when a path below it is asked for in the same run (a file that became a
+            // directory). It lists parent directories too, so only the exact paths asked for are taken.
+            const output = await this.git(root, ['--literal-pathspecs', 'ls-tree', '-t', '-z', treeish, '--', ...chunk]);
+            for (const record of output.split('\0')) {
+                const tab = record.indexOf('\t');
+                const file = record.slice(tab + 1);
+                if (tab < 0 || !wanted.has(file)) {
+                    continue;
+                }
+                const [mode, , sha] = record.slice(0, tab).split(' ');
+                entries.set(file, { mode, sha });
             }
-            const [mode, , sha] = record.slice(0, tab).split(' ');
-            return { mode, sha };
         }
-        return undefined;
+        return entries;
+    }
+
+    /** `items` in order, split so each part's argument length stays under {@link GIT_PATH_ARGS_BUDGET} (always at least one item). */
+    protected chunkByArgumentLength<T>(items: readonly T[], lengthOf: (item: T) => number): T[][] {
+        const chunks: T[][] = [];
+        let length = 0;
+        for (const item of items) {
+            const itemLength = lengthOf(item) + 1;
+            if (chunks.length === 0 || length + itemLength > GIT_PATH_ARGS_BUDGET) {
+                chunks.push([]);
+                length = 0;
+            }
+            chunks[chunks.length - 1].push(item);
+            length += itemLength;
+        }
+        return chunks;
     }
 
     /**
@@ -1225,12 +1265,15 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
             throw new Error('Nothing to commit: the task has no changes since it started.');
         }
         const headCommit = await this.readHeadCommit(root);
+        const [baseEntries, headEntries, taskEntries] = await Promise.all([
+            this.lsTreeEntries(root, baseCommit, paths),
+            headCommit ? this.lsTreeEntries(root, headCommit, paths) : Promise.resolve(new Map<string, QaapGitTreeEntry>()),
+            this.lsTreeEntries(root, tree, paths),
+        ]);
         for (const file of paths) {
-            const [baseEntry, headEntry, taskEntry] = await Promise.all([
-                this.lsTreeEntry(root, baseCommit, file),
-                headCommit ? this.lsTreeEntry(root, headCommit, file) : Promise.resolve(undefined),
-                this.lsTreeEntry(root, tree, file),
-            ]);
+            const baseEntry = baseEntries.get(file);
+            const headEntry = headEntries.get(file);
+            const taskEntry = taskEntries.get(file);
             const sameAsHead = (a: { sha: string } | undefined, b: { sha: string } | undefined): boolean => a?.sha === b?.sha;
             if (!sameAsHead(baseEntry, headEntry) && !sameAsHead(taskEntry, headEntry)
                 && !(headCommit && await this.baselineMatchesEarlierHead(root, headCommit, file, baseEntry))) {
@@ -1293,13 +1336,26 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
             if (startCommit) {
                 await this.mustRunWithIndex(root, ['read-tree', startCommit], env);
             }
+            const entries = await this.lsTreeEntries(root, sourceTree, paths);
+            const added: { readonly file: string; readonly entry: QaapGitTreeEntry }[] = [];
+            const removed: string[] = [];
             for (const file of paths) {
-                const entry = await this.lsTreeEntry(root, sourceTree, file);
-                if (entry) {
-                    await this.mustRunWithIndex(root, ['update-index', '--add', '--cacheinfo', entry.mode, entry.sha, file], env);
+                const entry = entries.get(file);
+                // A directory there means the file is gone; the files below it are paths of their own.
+                if (entry && entry.mode !== TREE_MODE) {
+                    added.push({ file, entry });
                 } else {
-                    await this.mustRunWithIndex(root, ['update-index', '--force-remove', file], env);
+                    removed.push(file);
                 }
+            }
+            // Removals first: a file can only take the place of a directory once the files below it are out. Never
+            // `--replace` (nor `--index-info`, which implies it): it would silently drop files HEAD has below that
+            // path and the task does not list. Such a commit is refused instead.
+            for (const chunk of this.chunkByArgumentLength(removed, file => file.length)) {
+                await this.mustRunWithIndex(root, ['update-index', '--force-remove', '--', ...chunk], env);
+            }
+            for (const chunk of this.chunkByArgumentLength(added, ({ file, entry }) => '--cacheinfo'.length + entry.mode.length + entry.sha.length + file.length + 3)) {
+                await this.mustRunWithIndex(root, ['update-index', '--add', ...chunk.flatMap(({ file, entry }) => ['--cacheinfo', entry.mode, entry.sha, file])], env);
             }
             return (await this.mustRunWithIndex(root, ['write-tree'], env)).trim();
         } finally {
