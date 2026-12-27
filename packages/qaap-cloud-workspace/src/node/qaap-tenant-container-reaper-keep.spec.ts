@@ -49,6 +49,8 @@ class Host {
     busy: { busy: boolean; runningTasks: number } | undefined = { busy: false, runningTasks: 0 };
     pauseError: Error | undefined;
     stopError: Error | undefined;
+    /** What happens elsewhere while a stop is awaited. */
+    afterStop: (() => void) | undefined;
 
     add(login: string, idle: number, state: 'running' | 'paused' | 'exited' = 'running'): void {
         this.states.set(login, state);
@@ -82,6 +84,7 @@ class Host {
                 this.states.set(login, 'exited');
                 this.workers.delete(login);
                 this.stopped.push(login);
+                this.afterStop?.();
             },
             destroyTenantRuntime: async () => undefined,
             retryDeferredTenantBackendRecreations: async () => undefined,
@@ -222,6 +225,18 @@ describe('Qaap tenant container reaper: keeping idle backends frozen', () => {
         await host.reaper().relieveMemoryPressure(T0);
         expect(host.stopped).to.have.length(10);
         expect(host.states.get('busy')).to.equal('running');
+    });
+
+    it('never evicts a tenant who came back while an earlier one was being stopped', async () => {
+        const host = new Host();
+        host.add('oldest', 5 * HOUR, 'paused');
+        host.add('returning', 4 * HOUR, 'paused');
+        host.add('newest', 3 * HOUR, 'paused');
+        host.otherMb = 23 * 1024 - 5 * 1024;
+        host.afterStop = () => host.states.set('returning', 'running');
+        await host.reaper().relieveMemoryPressure(T0);
+        expect(host.stopped).to.deep.equal(['oldest', 'newest']);
+        expect(host.states.get('returning')).to.equal('running');
     });
 
     it('does not evict a protected tenant and carries on after a docker error', async () => {

@@ -239,6 +239,13 @@ export class QaapTenantContainerReaper implements BackendApplicationContribution
             if (!memory || (count <= policy.maxPaused && memory.availableMb >= policy.minFreeMb)) {
                 return;
             }
+            // The list is old by now: earlier stops take seconds, and this user may have come back meanwhile.
+            const stillPaused = (await this.docker.listManagedTenantContainers())
+                .some(container => container.kind === 'backend' && container.paused && container.tenantLogin === login);
+            if (!stillPaused) {
+                count -= 1;
+                continue;
+            }
             if (this.activity.isProtected(login, now) || this.refresher?.isRefreshing(login)) {
                 continue;
             }
