@@ -91,8 +91,16 @@ export async function yieldToQaapAgentPreview(ctx: QaapProjectBootstrapServiceCo
     if (intent === 'explicit') {
         return false;
     }
+    const generation = ctx.devRunGeneration;
+    const wasCancelled = ctx.devRunCancelledByUser;
+    const conversationId = ctx.activePreviewConversationId;
     await ctx.agentPreviewStop;
     const state = await readQaapAgentPreview(ctx);
+    if (generation !== ctx.devRunGeneration
+        || (!wasCancelled && ctx.devRunCancelledByUser)
+        || conversationId !== ctx.activePreviewConversationId) {
+        return true;
+    }
     if (!state || (intent === 'retry' && !isQaapAgentPreviewAlive(state))) {
         return false;
     }
@@ -136,6 +144,8 @@ export function followQaapAgentPreview(
     if (ctx.devTerminal) {
         ctx.cleanupDevTerminal();
     }
+    ctx.activePreviewRunId = QAAP_AGENT_PREVIEW_PROCESS_ID;
+    ctx.previewRunIdByConversation.set(ctx.activePreviewConversationId, QAAP_AGENT_PREVIEW_PROCESS_ID);
     ctx.devRunPlanKey = undefined;
     ctx.devRunTakeover = undefined;
     ctx._previewUrl = undefined;
@@ -175,6 +185,12 @@ async function pollQaapAgentPreview(
                 // The backend no longer knows it (restarted): a server it restored is still attachable.
                 if (ctx._lastPort === undefined || !await ctx.tryAttachToExistingServer([ctx._lastPort])) {
                     if (current()) {
+                        if (ctx.activePreviewRunId === QAAP_AGENT_PREVIEW_PROCESS_ID) {
+                            ctx.activePreviewRunId = undefined;
+                        }
+                        if (ctx.previewRunIdByConversation.get(conversationId) === QAAP_AGENT_PREVIEW_PROCESS_ID) {
+                            ctx.previewRunIdByConversation.delete(conversationId);
+                        }
                         ctx.setPhase('ready-to-run');
                     }
                 }

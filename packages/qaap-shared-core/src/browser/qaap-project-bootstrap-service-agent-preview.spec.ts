@@ -178,4 +178,34 @@ describe('QaapProjectBootstrapService over a preview the agent started', () => {
         await h.ctx.agentPreviewStop;
         expect(h.calls).to.deep.equal(['stop-agent']);
     });
+
+    it('does not adopt the agent preview when the user cancels while reading its status', async () => {
+        let resolveStatus!: (value: QaapAgentPreviewState) => void;
+        const h = harness([], { _phase: 'ready-to-run', activePreviewRunId: undefined });
+        agentPreview.qaapAgentPreviewDeps.status = () => new Promise(resolve => { resolveStatus = resolve; });
+        const pending = streaming.startDevServerExtracted(h.ctx, PLAN, DESCRIPTOR as never);
+        await new Promise(resolve => setImmediate(resolve));
+        h.ctx.devRunCancelledByUser = true;
+        h.ctx.devRunGeneration++;
+        resolveStatus(agentState('starting'));
+        await pending;
+        await h.settle();
+        expect(h.ctx.devRunCancelledByUser).to.equal(true);
+        expect(h.phases).to.deep.equal([]);
+        expect(h.calls).to.deep.equal([]);
+    });
+
+    it('stops the backend preview when the user cancels while waiting for it to become ready', async () => {
+        const h = harness([agentState('starting')], { _phase: 'ready-to-run', activePreviewRunId: undefined }, 1);
+        agentPreview.qaapAgentPreviewDeps.delay = async () => {
+            agentPreview.stopQaapAgentPreview(h.ctx);
+            h.ctx.devRunCancelledByUser = true;
+            h.ctx.devRunGeneration++;
+        };
+        await streaming.startDevServerExtracted(h.ctx, PLAN, DESCRIPTOR as never);
+        await h.ctx.agentPreviewStop;
+        await h.settle();
+        expect(h.phases).to.deep.equal(['starting']);
+        expect(h.calls).to.deep.equal(['stop-agent']);
+    });
 });
