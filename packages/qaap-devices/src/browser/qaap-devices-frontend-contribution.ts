@@ -21,6 +21,7 @@ import { matchesMobileNarrowViewport } from '@theia/core/lib/browser/shell/mobil
 import { Command, CommandContribution, CommandRegistry } from '@theia/core/lib/common/command';
 import { nls } from '@theia/core/lib/common/nls';
 import { QAAP_DEVICE_OPEN_PANEL_EVENT } from '../common/qaap-device-protocol';
+import { QaapDevicePollPace } from './qaap-device-poll-pace';
 import { QaapDeviceClient } from './qaap-device-client';
 import { QaapDevicePanelWidget, QAAP_DEVICE_SESSION_POLL_MS } from './qaap-device-panel-widget';
 
@@ -74,6 +75,7 @@ export class QaapDevicesFrontendContribution implements CommandContribution, Fro
     protected knownOpeningIds = new Set<string>();
     protected seeded = false;
     protected pollTimer: number | undefined;
+    protected readonly pollPace = new QaapDevicePollPace();
 
     onStart(): void {
         // Never block the frontend start on the backend round-trip.
@@ -88,6 +90,7 @@ export class QaapDevicesFrontendContribution implements CommandContribution, Fro
 
     /** Opens the panel for the user: overlay on a narrow viewport, the Work Hub right panel, else Theia's right area. */
     protected async show(): Promise<void> {
+        this.pollPace.reset();
         if (!(await this.refreshEnabled())) {
             return;
         }
@@ -158,7 +161,7 @@ export class QaapDevicesFrontendContribution implements CommandContribution, Fro
         // The first poll only records what is already open, so a restart does not pop the panel open.
         await this.pollSessions();
         this.pollTimer = window.setInterval(() => {
-            if (document.visibilityState === 'visible') {
+            if (document.visibilityState === 'visible' && this.pollPace.tick()) {
                 void this.pollSessions();
             }
         }, QAAP_DEVICE_SESSION_POLL_MS);
@@ -197,6 +200,7 @@ export class QaapDevicesFrontendContribution implements CommandContribution, Fro
         if (!widget || widget.node.parentElement === container) {
             return;
         }
+        this.pollPace.reset();
         this.release(widget);
         Widget.attach(widget, container);
     }
@@ -212,11 +216,13 @@ export class QaapDevicesFrontendContribution implements CommandContribution, Fro
     /** Re-polls when the document becomes visible again, so a session opened while hidden is noticed at once. */
     protected readonly onVisibilityChange = (): void => {
         if (document.visibilityState === 'visible' && this.enabled) {
+            this.pollPace.reset();
             void this.pollSessions();
         }
     };
 
     protected async toggle(): Promise<void> {
+        this.pollPace.reset();
         if (!(await this.refreshEnabled())) {
             return;
         }
@@ -251,8 +257,10 @@ export class QaapDevicesFrontendContribution implements CommandContribution, Fro
             ids = response.open.map(session => session.sessionId);
             openingIds = (response.opening ?? []).map(entry => entry.deviceId);
         } catch {
+            this.pollPace.record(false);
             return;
         }
+        this.pollPace.record(ids.length > 0 || openingIds.length > 0 || !!this.widget?.isVisible || !!this.overlay);
         const fresh = ids.filter(id => !this.knownSessionIds.has(id));
         const freshOpening = openingIds.filter(id => !this.knownOpeningIds.has(id));
         this.knownSessionIds = new Set(ids);
