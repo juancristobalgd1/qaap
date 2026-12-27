@@ -61,6 +61,44 @@ describe('QaapAgentConversationEndpoint pagination, ETag, and read-only getExtra
         expect(schedulePersistCalls).to.equal(0);
     });
 
+    it('says in a page whether any message, loaded or not, asked for a dev preview', () => {
+        const conv = makeConversation(50);
+        conv.messages[0] = { ...conv.messages[0], content: 'run the app and show me the preview' };
+        const map = new QaapTrackedConversationMap();
+        map.load(conv.id, conv, 'h1');
+        const ctxStub = { conversations: map, schedulePersist: () => undefined } as unknown as QaapAgentConversationStoreContext;
+        const routes = new Map<string, RouteHandler>();
+        const appStub = {
+            use: () => appStub,
+            get: (routePath: string, handler: RouteHandler) => { routes.set(`GET ${routePath}`, handler); return appStub; },
+            post: () => appStub,
+            patch: () => appStub,
+            delete: () => appStub,
+        } as unknown as Application;
+        const endpoint = Object.create(QaapAgentConversationEndpoint.prototype) as QaapAgentConversationEndpoint;
+        Object.assign(endpoint, {
+            store: {
+                storageHealth: () => ({ failure: undefined }),
+                sseBatcher: { flush: () => undefined },
+                eventLog: { epoch: 'ep-1', seq: 1 },
+                get: (id: string, opts?: { readonly compact?: boolean }) => getExtracted(ctxStub, id, opts),
+                conversations: map,
+                hasSecretRequestPending: (): boolean => false,
+            },
+            auth: { authenticate: () => ({ kind: 'authenticated', userLogin: 'alice' }), ownsWorkspacePath: () => true, denyForbidden: () => false },
+        });
+        endpoint.configure(appStub);
+        const read = (query: Record<string, string>): Record<string, unknown> => {
+            let body: unknown;
+            routes.get('GET /qaap/api/agent-conversations/:id')!({ params: { id: conv.id }, query, headers: {} }, {
+                setHeader: () => undefined, status(): unknown { return this; }, json: (payload: unknown) => { body = payload; },
+            });
+            return body as Record<string, unknown>;
+        };
+        expect(read({ limit: '30', compact: '1', trim: '1' }).devPreviewRequested).to.equal(true);
+        expect(read({})).to.not.have.property('devPreviewRequested');
+    });
+
     it('marks the full document with secretRequestPending while a secret request waits, and its ETag changes with the flag', () => {
         const conv = makeConversation(3);
         const map = new QaapTrackedConversationMap();

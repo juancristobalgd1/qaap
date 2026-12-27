@@ -7,9 +7,12 @@ import { FrontendApplicationContribution } from '@theia/core/lib/browser/fronten
 import { inject, injectable } from '@theia/core/shared/inversify';
 import {
     getConversation,
+    QAAP_INITIAL_CONVERSATION_MESSAGE_LIMIT,
+    type QaapAgentConversationDTO,
     type QaapAgentConversationSummaryDTO,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { conversationEverRequestedDevPreview } from '@theia/qaap-shared-core/lib/common/qaap-transcript-preview-offer';
+import { resolveAgentMessageSegments } from '@theia/qaap-shared-core/lib/common/qaap-transcript-trace-model';
 import { resolveThreadPreviewRoot } from '@theia/qaap-shared-core/lib/common/qaap-thread-preview-root';
 import { MobileProjectsConversations } from '@theia/qaap-shared-core/lib/browser/mobile-projects-conversations';
 import { QaapProjectBootstrapService } from '@theia/qaap-shared-core/lib/browser/qaap-project-bootstrap-service';
@@ -127,12 +130,11 @@ export class QaapAgentDevPreviewAutopilotContribution implements FrontendApplica
      * reloaded through the preview bridge, which also checks for HMR inside the page.
      */
     protected async reloadProjectPreviewAfterTurn(summary: QaapAgentConversationSummaryDTO): Promise<void> {
-        const conversation = await getConversation(summary.id);
-        const candidates = [conversation.cwd, summary.parallelBaseCwd].filter((value): value is string => !!value);
+        const candidates = [summary.cwd, summary.parallelBaseCwd].filter((value): value is string => !!value);
         if (!await this.isAnyPathInCurrentWorkspace(candidates)) {
             return;
         }
-        const previewRoot = resolveThreadPreviewRoot(conversation);
+        const previewRoot = resolveThreadPreviewRoot(summary);
         if (!previewRoot) {
             return;
         }
@@ -143,8 +145,8 @@ export class QaapAgentDevPreviewAutopilotContribution implements FrontendApplica
 
     /** "View Preview" with the new-version dot: reload the thread's preview even if it has HMR. */
     protected async forceReloadProjectPreview(conversationId: string): Promise<void> {
-        const conversation = await getConversation(conversationId);
-        const previewRoot = resolveThreadPreviewRoot(conversation);
+        const thread = this.conversations.findSummaryById(conversationId) ?? await this.readRecentConversation(conversationId);
+        const previewRoot = resolveThreadPreviewRoot(thread);
         if (!previewRoot) {
             return;
         }
@@ -186,6 +188,37 @@ export class QaapAgentDevPreviewAutopilotContribution implements FrontendApplica
         qaapPreviewNewVersionNotices.mark(conversationId);
     }
 
+    /**
+     * The newest messages, read like the open transcript reads them (same ETag entry), not the whole document:
+     * this runs after every turn of every thread. A compact reply leaves `segments` to the client.
+     */
+    protected async readRecentConversation(conversationId: string): Promise<QaapAgentConversationDTO> {
+        const tail = await getConversation(conversationId, { limit: QAAP_INITIAL_CONVERSATION_MESSAGE_LIMIT, compact: true, trimText: true });
+        return {
+            ...tail,
+            messages: tail.messages.map(message => message.role === 'agent' ? { ...message, segments: [...resolveAgentMessageSegments(message)] } : message),
+        };
+    }
+
+    /** A request older than the page is known by the backend; an older backend does not say, so read it all. */
+    protected async everRequestedDevPreview(recent: QaapAgentConversationDTO): Promise<boolean> {
+        if (recent.devPreviewRequested !== undefined) {
+            return recent.devPreviewRequested;
+        }
+        return conversationEverRequestedDevPreview(recent)
+            || (!!recent.hasOlderMessages && conversationEverRequestedDevPreview(await getConversation(recent.id)));
+    }
+
+    /** The routes of a walk come from every edit up to the captured reply, so a capture reads what the page lacks. */
+    protected async readWholeTurnHistory(recent: QaapAgentConversationDTO, targetAgentMessageId: string): Promise<QaapAgentConversationDTO> {
+        if (!recent.hasOlderMessages) {
+            return recent;
+        }
+        const whole = await getConversation(recent.id);
+        const target = whole.messages.findIndex(message => message.id === targetAgentMessageId);
+        return target < 0 ? whole : { ...whole, messages: whole.messages.slice(0, target + 1) };
+    }
+
     protected async scanConversationSettlements(): Promise<void> {
         for (const summary of this.conversations.listAllSummaries()) {
             if (!shouldCaptureSettledVisualTurn(this.pendingVisualTurns, summary)) {
@@ -224,20 +257,14 @@ export class QaapAgentDevPreviewAutopilotContribution implements FrontendApplica
             [summary.cwd, summary.parallelBaseCwd].filter((value): value is string => !!value))) {
             return;
         }
-        let conversation;
+        let conversation: QaapAgentConversationDTO;
+        let explicitlyRequestedPreview: boolean;
         try {
-            conversation = await getConversation(summary.id);
+            conversation = await this.readRecentConversation(summary.id);
+            explicitlyRequestedPreview = await this.everRequestedDevPreview(conversation);
         } catch {
             return;
         }
-        // Parallel-run variants execute in a temp worktree (`cwd`), but the user watches them from
-        // the base workspace — match on either.
-        const workspacePathCandidates = [conversation.cwd, summary.parallelBaseCwd]
-            .filter((value): value is string => !!value);
-        if (!await this.isAnyPathInCurrentWorkspace(workspacePathCandidates)) {
-            return;
-        }
-        const explicitlyRequestedPreview = conversationEverRequestedDevPreview(conversation);
         const needsVisualVerification = summary.visualVerificationPending === true
             || conversationLikelyNeedsVisualVerification(conversation);
         if (!explicitlyRequestedPreview && !needsVisualVerification) {
@@ -335,12 +362,12 @@ export class QaapAgentDevPreviewAutopilotContribution implements FrontendApplica
         conversationId: string,
         expectedPreviewUrl: string,
         targetAgentMessageId: string | undefined,
-        conversation: { readonly messages?: readonly { readonly role?: string; readonly content?: string }[] },
+        conversation: QaapAgentConversationDTO,
     ): Promise<void> {
         if (!targetAgentMessageId) {
             throw new Error('The settled turn has no agent reply to attach evidence to.');
         }
-        const steps = deriveVisualFlowSteps(conversation);
+        const steps = deriveVisualFlowSteps(await this.readWholeTurnHistory(conversation, targetAgentMessageId));
         const captured: QaapVisualFlowStepReport[] = [];
         const skipped: string[] = [];
         for (const [index, step] of steps.entries()) {
