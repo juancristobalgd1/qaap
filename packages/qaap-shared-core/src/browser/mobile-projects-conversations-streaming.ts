@@ -245,32 +245,59 @@ export function clearReconnectTimersExtracted(ctx: MobileProjectsConversationsCo
         }
 }
 
-export async function dispatchLiveMessageExtracted(ctx: MobileProjectsConversationsContext, payload: ConversationMessageEvent): Promise<void> {
-        try {
-            const message = await expandAgentMessageForWire(payload.message);
+/** Per conversation, the last live frame still being expanded or applied. */
+const liveFrameTails = new WeakMap<MobileProjectsConversationsContext, Map<string, Promise<void>>>();
+
+/**
+ * Applies the frames of a conversation in the order they arrived: inflating a compressed one takes
+ * longer than a plain one, which would otherwise overtake it and leave a hole in the text.
+ */
+function applyInArrivalOrder(ctx: MobileProjectsConversationsContext, conversationId: string, apply: () => Promise<void>): Promise<void> {
+    let tails = liveFrameTails.get(ctx);
+    if (!tails) {
+        tails = new Map();
+        liveFrameTails.set(ctx, tails);
+    }
+    const previous = tails.get(conversationId);
+    const run: Promise<void> = (previous ? previous.then(apply) : apply())
+        .catch(() => {
+            /* drop payloads the browser cannot decompress */
+        })
+        .then(() => {
+            if (tails.get(conversationId) === run) {
+                tails.delete(conversationId);
+            }
+        });
+    tails.set(conversationId, run);
+    return run;
+}
+
+export function dispatchLiveMessageExtracted(ctx: MobileProjectsConversationsContext, payload: ConversationMessageEvent): Promise<void> {
+        const expansion = expandAgentMessageForWire(payload.message);
+        expansion.catch(() => undefined);
+        return applyInArrivalOrder(ctx, payload.conversationId, async () => {
+            const message = await expansion;
             const expanded: ConversationMessageEvent = message === payload.message
                 ? payload
                 : { ...payload, message };
             ctx.recordClientStreamMetrics(payload, expanded);
             ctx.onDidReceiveMessageEmitter.fire(expanded);
             ctx.refreshSummaryFromLiveMessage(expanded);
-        } catch {
-            /* drop payloads the browser cannot decompress */
-        }
+        });
 }
 
-export async function dispatchLiveMessageDeltaExtracted(ctx: MobileProjectsConversationsContext, payload: ConversationMessageDeltaEvent): Promise<void> {
-        try {
-            const delta = await expandAgentMessageWireDelta(payload.delta);
+export function dispatchLiveMessageDeltaExtracted(ctx: MobileProjectsConversationsContext, payload: ConversationMessageDeltaEvent): Promise<void> {
+        const expansion = expandAgentMessageWireDelta(payload.delta);
+        expansion.catch(() => undefined);
+        return applyInArrivalOrder(ctx, payload.conversationId, async () => {
+            const delta = await expansion;
             const expanded: ConversationMessageDeltaEvent = delta === payload.delta
                 ? payload
                 : { ...payload, delta };
             ctx.recordClientStreamMetrics(payload, expanded);
             ctx.onDidReceiveMessageEmitter.fire(expanded);
             ctx.refreshSummaryFromLiveDelta(expanded);
-        } catch {
-            /* drop payloads the browser cannot decompress */
-        }
+        });
 }
 
 export function recordClientStreamMetricsExtracted(ctx: MobileProjectsConversationsContext, wirePayload: ConversationServerEvent,
@@ -303,7 +330,7 @@ export function recordClientStreamMetricsExtracted(ctx: MobileProjectsConversati
 export function refreshSummaryFromLiveMessageExtracted(ctx: MobileProjectsConversationsContext, payload: ConversationMessageEvent): void {
         // Keep cached documents fresh for non-active conversations so the
         // transcript hydrates instantly when the user switches back.
-        ctx.threadStore.appendLiveMessage(payload.conversationId, payload.message, payload.seq);
+        ctx.threadStore.appendLiveMessage(payload.conversationId, payload.message, payload.seq, payload.prevSeq);
         const existing = ctx.threadStore.findSummaryById(payload.conversationId);
         if (!existing) {
             ctx.emitConversationChange({
@@ -352,7 +379,7 @@ export function refreshSummaryFromLiveDeltaExtracted(ctx: MobileProjectsConversa
             });
             return;
         }
-        ctx.threadStore.applyWireDelta(payload.conversationId, payload.messageId, payload.delta, payload.seq);
+        ctx.threadStore.applyWireDelta(payload.conversationId, payload.messageId, payload.delta, payload.seq, payload.prevSeq);
         const previewDelta = ctx.resolvePreviewDelta(payload.delta);
         const updated: QaapAgentConversationSummaryDTO = {
             ...existing,

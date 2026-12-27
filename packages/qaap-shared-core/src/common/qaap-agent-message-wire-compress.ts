@@ -146,9 +146,12 @@ async function decompressDeflateBase64(encoded: string): Promise<string> {
     if (typeof DecompressionStream !== 'undefined') {
         const stream = new DecompressionStream('deflate-raw');
         const writer = stream.writable.getWriter();
-        await writer.write(bytes);
-        await writer.close();
-        const output = await new Response(stream.readable).arrayBuffer();
+        // Read while writing: the write does not resolve until someone consumes the output.
+        const [output] = await Promise.all([
+            new Response(stream.readable).arrayBuffer(),
+            writer.write(bytes),
+            writer.close(),
+        ]);
         return new TextDecoder().decode(output);
     }
     throw new Error('deflate-base64 wire payloads require DecompressionStream support.');

@@ -34,6 +34,8 @@ export function isQaapLiveV2Enabled(
 export interface QaapLiveFeedFrame {
     readonly type: string;
     readonly seq?: number;
+    /** Set by the cursor on an applied message frame: the thread's cursor before this frame. */
+    readonly prevSeq?: number;
     readonly epoch?: string;
     readonly conversationId?: string;
     readonly id?: string;
@@ -57,6 +59,22 @@ export interface QaapLiveFeedSink {
 
 function isMessageFrame(frame: QaapLiveFeedFrame): boolean {
     return frame.type === 'message' || frame.type === 'message_delta';
+}
+
+/**
+ * The `seq` of a live-patched document after applying the frame `seq`. It only advances a document that
+ * was already current before the frame (`prevSeq`): one that lagged behind stays marked as old, so
+ * caching it again still refetches (see {@link QaapLiveFeedCursor.noteDocument}).
+ */
+export function advanceQaapLiveDocumentSeq(
+    documentSeq: number | undefined,
+    seq: number | undefined,
+    prevSeq: number | undefined,
+): number | undefined {
+    if (seq === undefined || (prevSeq !== undefined && (documentSeq === undefined || documentSeq < prevSeq))) {
+        return documentSeq;
+    }
+    return Math.max(documentSeq ?? seq, seq);
 }
 
 /**
@@ -194,9 +212,10 @@ export class QaapLiveFeedCursor {
             this.refetching.delete(id);
             this.threadSeq.set(id, seq);
             for (const frame of refetch.buffer) {
-                if (frame.seq !== undefined && frame.seq > (this.threadSeq.get(id) ?? seq)) {
+                const applied = this.threadSeq.get(id) ?? seq;
+                if (frame.seq !== undefined && frame.seq > applied) {
                     this.threadSeq.set(id, frame.seq);
-                    this.sink.applyFrame(frame);
+                    this.sink.applyFrame({ ...frame, prevSeq: applied });
                 }
             }
             if (this.focused.has(id)) {
@@ -366,7 +385,7 @@ export class QaapLiveFeedCursor {
         const fresh = threadSeq === undefined ? seq > this.lastSeq : seq > threadSeq;
         if (fresh) {
             this.threadSeq.set(id, seq);
-            this.sink.applyFrame(frame);
+            this.sink.applyFrame(threadSeq === undefined ? frame : { ...frame, prevSeq: threadSeq });
         }
         if (seq > this.lastSeq) {
             this.advance(seq);
