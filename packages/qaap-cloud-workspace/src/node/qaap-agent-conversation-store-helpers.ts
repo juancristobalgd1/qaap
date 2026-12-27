@@ -650,7 +650,9 @@ export function maybeAutoContinueIncompleteTurn(
     if (!autoContinueAllowedForInteraction(conv)) {
         return;
     }
-    if (!isIncompleteAgentTurn(userMessage.content, agentMessage)) {
+    // Helpers and goal-loop turns answer to their parent or evaluator, not to a person who asked a question.
+    const acceptAnsweredQuestions = !conv.delegation && userMessage.goalLoopIteration === undefined;
+    if (!isIncompleteAgentTurn(userMessage.content, agentMessage, { acceptAnsweredQuestions })) {
         return;
     }
     // Hard stop for any failure the heuristics do not classify: the agent already answered this many
