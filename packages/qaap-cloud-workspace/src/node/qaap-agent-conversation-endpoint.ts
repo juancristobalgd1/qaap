@@ -49,6 +49,7 @@ import {
 import { QaapConversationLiveSession } from './qaap-conversation-live-session';
 import { parseQaapConversationEventId, type QaapConversationLogEntry } from './qaap-conversation-event-log';
 import type { QaapAgentConversationIsolation, QaapAgentMessageDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import { messageRequestsDevPreview } from '@theia/qaap-shared-core/lib/common/qaap-transcript-preview-offer';
 import { trimConversationMessagesText } from '@theia/qaap-shared-core/lib/common/qaap-agent-message-text-trim';
 import type { QaapAgentApprovalPolicyId } from '@theia/qaap-shared-core/lib/common/qaap-sticky-composer-approval-policy';
 import type { QaapAgUiEvent } from '@theia/qaap-shared-core/lib/common/qaap-ag-ui-transcript-adapter';
@@ -420,7 +421,12 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 }
                 return;
             }
-            sendJsonMaybeCompressed(req, res, { ...pageConversation(conv, limit, trim), ...cursor });
+            sendJsonMaybeCompressed(req, res, {
+                ...pageConversation(conv, limit, trim),
+                // A page cannot answer this about the messages before it (see the dev preview autopilot).
+                ...(limit === undefined ? {} : { devPreviewRequested: conv.messages.some(message => message.role === 'user' && messageRequestsDevPreview(message.content)) }),
+                ...cursor,
+            });
         });
         app.post(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/messages`, QaapAsyncRoute.wrap('qaap-agent-conversation', async (req, res) => {
             if (!this.getConversationIfOwned(req, res, req.params.id)) {
