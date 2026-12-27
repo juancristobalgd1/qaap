@@ -55,6 +55,9 @@ import {
     isRestoredPreviewProbeOwned,
     shouldDisposeRestoredPreviewTerminal,
 } from './qaap-preview-terminal-lifecycle';
+import {
+    followQaapAgentPreview, isAdoptedQaapAgentPreview, isQaapAgentPreviewAlive, mayHaveQaapAgentPreview, readQaapAgentPreview,
+} from './qaap-project-bootstrap-service-agent-preview';
 import { buildQaapManagedShellInvocation, resolveWorkspaceHostFsPath } from './qaap-project-bootstrap-shell';
 import { DEV_PREVIEW_AUTO_RETRY_DELAY_MS, DEV_PREVIEW_AUTO_RETRY_MAX_ATTEMPTS, DEV_PORT_RECOVERY_MAX_ATTEMPTS, PORT_IN_USE_REGEX, RESTORED_PREVIEW_TERMINAL_STOP_DELAY_MS, TERMINAL_READY_DELAY_MS, TERMINAL_SPAWN_MAX_ATTEMPTS, TERMINAL_SPAWN_RETRY_DELAY_MS } from './qaap-project-bootstrap-service';
 
@@ -124,6 +127,20 @@ async function handleDevRunFailure(ctx: QaapProjectBootstrapServiceContext, mess
         // A previously opened iframe is not proof that its process is still alive. Continue through
         // the ownership-scoped probe and failure path so closed/crashed servers release their
         // durable registration instead of leaving a stale "running" preview behind.
+        const adopted = isAdoptedQaapAgentPreview(ctx);
+        if (mayHaveQaapAgentPreview(ctx) || adopted) {
+            // The agent's server is restarting or gone: never guess a command in its place.
+            const agent = await readQaapAgentPreview(ctx);
+            if (runId !== ctx.devRunGeneration || ctx.devRunCancelledByUser) {
+                return;
+            }
+            const ownRunOutlivedIt = !adopted && agent !== undefined && !isQaapAgentPreviewAlive(agent)
+                && agent.previewId !== ctx.activePreviewClaim?.previewId;
+            if (adopted || (agent !== undefined && !ownRunOutlivedIt)) {
+                followQaapAgentPreview(ctx);
+                return;
+            }
+        }
         ctx._previewUrl = undefined;
         const nextLock = terminalOutputNextDevLock(ctx.devOutputTail);
         const portConflict = ctx._portConflictDetected || PORT_IN_USE_REGEX.test(message) || nextLock;
@@ -204,6 +221,7 @@ async function handleDevRunFailure(ctx: QaapProjectBootstrapServiceContext, mess
                     return;
                 }
                 ctx._phase = 'ready-to-run';
+                ctx.devRunIntent = 'retry';
                 void ctx.startDevServer({ ...plan }, ctx._descriptor);
             }, DEV_PREVIEW_AUTO_RETRY_DELAY_MS * ctx.previewAutoRetryAttempts);
             return;
@@ -223,6 +241,7 @@ async function handleDevRunFailure(ctx: QaapProjectBootstrapServiceContext, mess
                 // startDevServer transitions to `starting` immediately; assigning directly avoids
                 // flashing a misleading ready-to-run banner between the two attempts.
                 ctx._phase = 'ready-to-run';
+                ctx.devRunIntent = 'retry';
                 await ctx.startDevServer({ ...plan, command: recoveryCommand }, descriptor);
                 return;
             }

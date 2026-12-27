@@ -613,6 +613,65 @@ describe('QaapDevPreviewEndpoint', () => {
             claims.set(record.port, { ownerLogin: record.ownerLogin, at: Date.now() - 31 * 60_000 });
         };
 
+        describe('an agent preview of the conversation', () => {
+            const root = '/workspace/repos/users/bob/site';
+            const project = 'file:///workspace/repos/users/bob/site';
+            const frontendClaim = { workspaceId: project, projectId: project, processId: 'frontend-run', conversationId: 'conv-1' };
+
+            const setup = async (osProcessId: number): Promise<{ ep: ClaimTestEndpoint; terminated: number[]; agentId: string; registry: QaapDevPreviewPortRegistry }> => {
+                const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+                const registry = new Registry();
+                const identity = resolveQaapPreviewIdentity({
+                    userId: 'bob', workspaceId: project, projectId: project, conversationId: 'conv-1', processId: 'agent-dev',
+                });
+                registry.register({ ...identity, ownerLogin: 'bob', root, port: 4173, osProcessId });
+                const ep = new ClaimTestEndpoint();
+                ep.setClaimFakes('bob', registry);
+                const terminated: number[] = [];
+                ep.terminatePreviewProcess = record => { terminated.push(record.port!); };
+                return { ep, terminated, agentId: identity.previewId, registry };
+            };
+
+            for (const processId of ['frontend-run', 'agent-dev']) {
+                it(`is not terminated by an unasked ${processId} claim while it compiles`, async () => {
+                    const { ep, terminated, agentId, registry } = await setup(process.pid);
+                    const res = makeRes();
+                    await ep.exposeHandleClaim(claimReq(8080, { ...frontendClaim, processId }, project), res);
+
+                    expect(res.record.code).to.equal(409);
+                    expect(terminated).to.deep.equal([]);
+                    expect(registry.getForOwner(agentId, 'bob')?.port).to.equal(4173);
+                });
+            }
+
+            it('is replaced by a claim the user asked for', async () => {
+                const { ep, terminated } = await setup(process.pid);
+                const res = makeRes();
+                await ep.exposeHandleClaim(claimReq(8080, { ...frontendClaim, takeover: true }, project), res);
+
+                expect(res.record.code).to.equal(200);
+                expect(terminated).to.include(4173);
+            });
+
+            it('does not hold the conversation once its process is gone', async () => {
+                const { ep } = await setup(2 ** 30);
+                const res = makeRes();
+                await ep.exposeHandleClaim(claimReq(8080, frontendClaim, project), res);
+
+                expect(res.record.code).to.equal(200);
+            });
+
+            it('is handed back once it answers', async () => {
+                const { ep, terminated, agentId } = await setup(process.pid);
+                ep.listeningPorts.add(4173);
+                const res = makeRes();
+                await ep.exposeHandleClaim(claimReq(8080, frontendClaim, project), res);
+
+                expect((res.record.body as { previewId: string }).previewId).to.equal(agentId);
+                expect(terminated).to.deep.equal([]);
+            });
+        });
+
         it('refuses replacing an expired identity while its previous port still listens', async () => {
             const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
             const registry = new Registry();

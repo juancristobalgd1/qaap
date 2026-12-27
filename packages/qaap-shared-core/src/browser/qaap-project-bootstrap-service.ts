@@ -32,6 +32,7 @@ import {
     fetchQaapDevPreviewOomKillCount,
     waitForQaapDevPreviewPort,
 } from './qaap-dev-preview-client';
+import type { QaapDevRunIntent } from './qaap-project-bootstrap-service-agent-preview';
 import { restartManagedDevServerExtracted } from './qaap-project-bootstrap-service-restart';
 import {
     type QaapBootstrapFailureKind,
@@ -401,6 +402,14 @@ export class QaapProjectBootstrapService {
      * @internal Used by the extracted qaap-project-bootstrap-service-* modules.
      */
     public devRunPlanKey: string | undefined;
+    /** Why the next `startDevServer` runs; consumed by it (see {@link QaapDevRunIntent}). */
+    public devRunIntent: QaapDevRunIntent | undefined;
+    /** The current run was asked for by the user: its claim may replace a backend-held preview. */
+    public devRunTakeover = false;
+    /** The start still asking the backend about its preview, so a duplicate request waits for it. */
+    public devRunPreflight: { readonly key: string; readonly done: Promise<void> } | undefined;
+    /** A stop of the backend preview still in flight. */
+    public agentPreviewStop: Promise<void> | undefined;
     /**
      * Project selected in Work Hub; hosted `/workspace` is never a valid substitute.
      * @internal Used by the extracted qaap-project-bootstrap-service-* modules.
@@ -597,7 +606,7 @@ export class QaapProjectBootstrapService {
         return runInstallExtracted(this);
     }
 
-    async runDevServer(options?: { conversationId?: string }): Promise<void> {
+    async runDevServer(options?: { conversationId?: string; userInitiated?: boolean; explicit?: boolean }): Promise<void> {
         return runDevServerExtracted(this, options);
     }
 

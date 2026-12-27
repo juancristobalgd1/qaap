@@ -332,6 +332,7 @@ export function reserveActivePreviewExtracted(ctx: QaapProjectBootstrapServiceCo
             root: workspaceRoot.toString(),
             conversationId: ctx.activePreviewConversationId,
             osProcessId,
+            ...(ctx.devRunTakeover ? { takeover: true } : {}),
         });
 }
 
@@ -403,7 +404,7 @@ export async function switchMonorepoAppExtracted(ctx: QaapProjectBootstrapServic
                 // Publish the new selection as a transition, never as a false `running` state.
                 // The launch path immediately creates a fresh process id and claim for this app.
                 ctx.setPhase('starting');
-                await ctx.runDevServer(options);
+                await ctx.runDevServer({ ...options, explicit: true });
             },
         });
 }

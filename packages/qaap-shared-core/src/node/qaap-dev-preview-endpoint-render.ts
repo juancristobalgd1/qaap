@@ -1,5 +1,6 @@
 // Extracted from qaap-dev-preview-endpoint.ts
 
+import { QAAP_AGENT_PREVIEW_PROCESS_ID } from '../common/qaap-agent-preview-protocol';
 import type { Application, Handler, NextFunction, Request, Response } from '@theia/core/shared/express';
 import { FileUri } from '@theia/core/lib/node';
 import * as path from 'path';
@@ -461,6 +462,13 @@ export async function handleProcessClaimExtracted(ctx: QaapDevPreviewEndpointCon
         conversationId,
         processId: claim.processId,
     });
+    // Only a claim the user asked for may replace an agent preview whose server is not answering (it is compiling or
+    // restarting): the branches below would terminate its process.
+    if ((req.body as { takeover?: unknown } | undefined)?.takeover !== true
+        && await isAgentPreviewBetweenAnswers(ctx, owner, canonicalProjectId, conversationId)) {
+        res.status(409).type('text/plain').send('The agent\'s preview of this conversation is starting.');
+        return;
+    }
     const existing = ctx.portRegistry.getForOwner(identity.previewId, owner);
     if (existing) {
         if (existing.root !== canonicalRoot) {
@@ -622,6 +630,30 @@ export async function handleProcessClaimExtracted(ctx: QaapDevPreviewEndpointCon
         previewUrl: ctx.buildIdentityPreviewUrl(req, allocated),
         port: allocated.port,
     });
+}
+
+/**
+ * The conversation has an agent preview whose process lives (or is still inside its start grace) and whose port does
+ * not answer yet. One that answers needs no guard: the claim hands it back.
+ */
+async function isAgentPreviewBetweenAnswers(
+    ctx: QaapDevPreviewEndpointContext,
+    owner: string,
+    projectId: string,
+    conversationId: string,
+): Promise<boolean> {
+    const record = ctx.portRegistry.records().find(candidate => candidate.ownerLogin === owner
+        && isQaapProcessPreviewIdentity(candidate)
+        && candidate.processId === QAAP_AGENT_PREVIEW_PROCESS_ID
+        && candidate.projectId === projectId
+        && normalizeQaapPreviewConversationId(candidate.conversationId) === conversationId);
+    if (!record) {
+        return false;
+    }
+    const alive = record.osProcessId === undefined
+        ? Date.now() - record.claimedAt < PREVIEW_RESERVATION_START_GRACE_MS
+        : !ctx.isPreviewProcessDead(record);
+    return alive && await ctx.probeLocalDevServerState(record.port) === 'down';
 }
 
 /**

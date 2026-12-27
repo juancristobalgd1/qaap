@@ -22,6 +22,8 @@ import type { QaapAgentOfficeLiveCommandEvent } from './qaap-agent-office-protoc
 export const QAAP_PREVIEW_SERVICE_ENV = 'QAAP_PREVIEW_SERVICE';
 /** Backend switch for the agent preview tools (MCP toolset, prompt block, Tool Gate redirect). Off by default. */
 export const QAAP_AGENT_PREVIEW_TOOLS_ENV = 'QAAP_AGENT_PREVIEW_TOOLS';
+/** `processId` of every backend-run preview identity: one per conversation. */
+export const QAAP_AGENT_PREVIEW_PROCESS_ID = 'agent-dev';
 /** Switch for Phase 3 frontend agent-driven preview (disables regex kickoff/sweeps/auto-handoff, Run app uses backend service). */
 export const QAAP_PREVIEW_AGENT_DRIVEN_ENV = 'QAAP_PREVIEW_AGENT_DRIVEN';
 

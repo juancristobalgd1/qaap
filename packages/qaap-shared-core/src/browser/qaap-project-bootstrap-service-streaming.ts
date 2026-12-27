@@ -38,6 +38,9 @@ import { takePreviewStartupOutputListener } from './qaap-project-bootstrap-servi
 import { clearQaapPreviewDismissedByUser, isQaapPreviewDismissedByUser } from './qaap-preview-user-dismissal';
 import type { PersistedEntry } from './qaap-project-bootstrap-service';
 import { bootstrapPreviewDismissalDirectory } from './qaap-project-bootstrap-service-timeline';
+import {
+    mayHaveQaapAgentPreview, stopQaapAgentPreview, yieldToQaapAgentPreview, type QaapDevRunIntent,
+} from './qaap-project-bootstrap-service-agent-preview';
 import { wrapBootstrapInstallWithLock } from './qaap-project-bootstrap-install';
 
 export async function runInstallExtracted(ctx: QaapProjectBootstrapServiceContext): Promise<void> {
@@ -124,7 +127,8 @@ function devRunPlanKeyOf(plan: { command: string; cwd: URI }): string {
     return `${plan.cwd.toString()}\n${plan.command}`;
 }
 
-export async function runDevServerExtracted(ctx: QaapProjectBootstrapServiceContext, options?: { conversationId?: string },
+export async function runDevServerExtracted(ctx: QaapProjectBootstrapServiceContext,
+        options?: { conversationId?: string; userInitiated?: boolean; explicit?: boolean },
         commandOverride?: string): Promise<void> {
         if (options?.conversationId !== undefined) {
             ctx.bindPreviewConversation(options.conversationId);
@@ -162,11 +166,42 @@ export async function runDevServerExtracted(ctx: QaapProjectBootstrapServiceCont
         }
         ctx.attemptedDevPorts.clear();
         ctx.portRecoveryFrom = undefined;
+        ctx.devRunIntent = commandOverride || options?.explicit ? 'explicit' : options?.userInitiated ? 'user' : 'auto';
         await ctx.startDevServer(plan, descriptor);
 }
 
 export async function startDevServerExtracted(ctx: QaapProjectBootstrapServiceContext, plan: { command: string; cwd: URI; expectedPort?: number; kind: QaapProjectKind; isTheiaApp?: boolean },
         descriptor: QaapProjectDescriptor,): Promise<void> {
+        const intent = ctx.devRunIntent ?? 'auto';
+        ctx.devRunIntent = undefined;
+        ctx.devRunTakeover = intent === 'user' || intent === 'explicit';
+        if (intent === 'explicit' || !mayHaveQaapAgentPreview(ctx)) {
+            return launchDevServer(ctx, plan, descriptor, intent);
+        }
+        const key = `${ctx.activePreviewConversationId}\n${intent}\n${devRunPlanKeyOf(plan)}`;
+        if (ctx.devRunPreflight?.key === key) {
+            return ctx.devRunPreflight.done;
+        }
+        const generation = ctx.devRunGeneration;
+        const done = (async () => {
+            // Stopped, switched or superseded while asking: that decision wins over this start.
+            if (!await yieldToQaapAgentPreview(ctx, intent) && generation === ctx.devRunGeneration) {
+                await launchDevServer(ctx, plan, descriptor, intent);
+            }
+        })();
+        ctx.devRunPreflight = { key, done };
+        try {
+            await done;
+        } finally {
+            if (ctx.devRunPreflight?.done === done) {
+                ctx.devRunPreflight = undefined;
+            }
+        }
+}
+
+async function launchDevServer(ctx: QaapProjectBootstrapServiceContext,
+        plan: { command: string; cwd: URI; expectedPort?: number; kind: QaapProjectKind; isTheiaApp?: boolean },
+        descriptor: QaapProjectDescriptor, intent: QaapDevRunIntent): Promise<void> {
         // The start script runs build output that does not exist and the project did not opt in to
         // building first: fail now with how to build, instead of a server that cannot run (or an
         // implicit build that can exhaust the workspace memory).
@@ -244,6 +279,10 @@ export async function startDevServerExtracted(ctx: QaapProjectBootstrapServiceCo
             }
             if (reservation.kind !== 'claimed' || reservation.port === undefined
                 || !reservation.previewId || !reservation.previewUrl) {
+                // The backend refuses to replace the agent's preview with a start nobody asked for.
+                if (!ctx.devRunTakeover && mayHaveQaapAgentPreview(ctx) && await yieldToQaapAgentPreview(ctx, intent)) {
+                    return;
+                }
                 if (reservation.kind === 'conflict'
                     && await recoverPreviewPortClaimConflictExtracted(ctx, plan, descriptor, spawnPlan.targetPort)) {
                     return;
@@ -404,6 +443,7 @@ export async function recoverPreviewPortClaimConflictExtracted(
     ctx.portRecoveryFrom = conflictedPort;
     ctx.devPortOverride = alternatePort;
     ctx._phase = 'ready-to-run';
+    ctx.devRunIntent = ctx.devRunTakeover ? 'explicit' : 'retry';
     await ctx.startDevServer({ ...plan }, descriptor);
     return true;
 }
@@ -413,6 +453,7 @@ export function cancelActivePreviewLaunchExtracted(ctx: QaapProjectBootstrapServ
         ctx.devRunGeneration++;
         ctx.installGeneration++;
         clearPreviewResumeExtracted(ctx);
+        stopQaapAgentPreview(ctx);
         ctx.releaseActivePreview('cancelActivePreviewLaunch');
         ctx.cancelDevPreviewFallbacks();
     ctx.cancelDevPreviewHealthMonitor();
@@ -474,7 +515,7 @@ export async function focusPreviewExtracted(ctx: QaapProjectBootstrapServiceCont
             return;
         }
         if (ctx.resolveDevPlan() && (ctx._phase === 'ready-to-run' || ctx._phase === 'run-failed' || ctx._phase === 'running')) {
-            await ctx.runDevServer();
+            await ctx.runDevServer({ userInitiated: true });
             return;
         }
         if (ctx._previewUrl) {

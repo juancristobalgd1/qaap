@@ -304,6 +304,18 @@ describe('QaapAgentPreviewService', () => {
         expect(service.fakeSupervisor.starts).to.have.length(2);
     });
 
+    it('runs the command the agent declared when the user presses Run, not a detected one', async () => {
+        const service = new TestService();
+        service.probes.set(4100, { kind: 'answered', status: 200 });
+        await service.start(caller, { argv: ['node', 'web.js'] });
+        await service.stop(caller);
+        const state = await service.start({ ...caller, ownership: 'user' }, {});
+        expect(state.command).to.equal('node web.js');
+        // And again: a user's run of it stays the agent's command.
+        await service.restart({ ...caller, ownership: 'user' }, {});
+        expect(service.fakeSupervisor.starts.map(start => start.launch.args)).to.deep.equal([['web.js'], ['web.js'], ['web.js']]);
+    });
+
     it('runs argv with {{PORT}} and resolves cwd inside the task directory only', async () => {
         fs.mkdirSync(path.join(root, 'web'));
         const service = new TestService();

@@ -46,6 +46,7 @@ export async function restartManagedDevServerExtracted(
             await ctx.delay(MANAGED_DEV_SERVER_STOP_POLL_MS);
         }
     }
+    ctx.devRunIntent = 'retry';
     await ctx.startDevServer(plan, descriptor);
     return true;
 }

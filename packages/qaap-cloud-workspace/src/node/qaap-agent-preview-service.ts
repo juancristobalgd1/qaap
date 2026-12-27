@@ -16,6 +16,7 @@ import {
     QaapAgentPreviewError,
     describeQaapAgentPreviewAction,
     isQaapPreviewServiceEnabled,
+    QAAP_AGENT_PREVIEW_PROCESS_ID,
     type QaapAgentPreviewConsoleResult,
     type QaapAgentPreviewEvaluateResult,
     type QaapAgentPreviewFailure,
@@ -79,8 +80,7 @@ import { QaapConversationWorktreeService } from './qaap-conversation-worktree';
 import { QaapTaskSandboxService } from './qaap-task-sandbox';
 import { QaapTenantSpawnService } from './qaap-tenant-spawn-service';
 
-/** `processId` of every agent preview identity: one agent preview per conversation. */
-export const QAAP_AGENT_PREVIEW_PROCESS_ID = 'agent-dev';
+export { QAAP_AGENT_PREVIEW_PROCESS_ID };
 /** Idle lifetime override in minutes (`0` = never reap). Default: 60 hosted, never on the local desktop app (D6). */
 export const QAAP_AGENT_PREVIEW_IDLE_MIN_ENV = 'QAAP_AGENT_PREVIEW_IDLE_MIN';
 export const QAAP_AGENT_PREVIEW_DEFAULT_IDLE_MIN = 60;
@@ -120,6 +120,8 @@ interface QaapAgentPreviewPlan {
     readonly env?: Readonly<Record<string, string>>;
     /** Stable string to compare plans (idempotent start). */
     readonly signature: string;
+    /** An agent chose this command: a later Run without one runs it again instead of detecting another. */
+    readonly declaredByAgent?: boolean;
 }
 
 interface QaapAgentPreviewEntry {
@@ -308,8 +310,13 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
         const timeoutMs = (request.timeoutSec ?? QAAP_PREVIEW_START_DEFAULT_TIMEOUT_SEC) * 1000;
         const entry = await this.withLock(key, async () => {
             caller.signal?.throwIfAborted();
-            const plan = this.resolvePlan(caller.cwd, request);
             const current = this.entries.get(key);
+            const declared = caller.ownership === 'user' && !request.argv && !request.script && !request.cwd
+                && current?.plan.declaredByAgent ? current.plan : undefined;
+            const plan: QaapAgentPreviewPlan = declared ?? {
+                ...this.resolvePlan(caller.cwd, request),
+                ...(caller.ownership === 'agent' ? { declaredByAgent: true } : {}),
+            };
             if (current && !request.restart && this.isLive(current) && current.plan.signature === plan.signature) {
                 current.lastUseAt = this.now();
                 return current;

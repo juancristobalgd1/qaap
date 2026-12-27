@@ -35,7 +35,7 @@ export function getPreviewSecondaryItemsExtracted(ctx: MobileShellBottomBarContr
                 label: nls.localize('qaap/mobileBottomBar/previewRunDev', 'Run dev server'),
                 detail: descriptor.devCommandLabel ?? descriptor.devCommand,
                 icon: 'codicon-play',
-                run: () => ctx.projectBootstrap.runDevServer(),
+                run: () => ctx.projectBootstrap.runDevServer({ userInitiated: true }),
             });
         }
         if (phase === 'dismissed') {
