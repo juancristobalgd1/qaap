@@ -329,8 +329,14 @@ export function concealTranscriptCaptureDirectiveText(host: HTMLElement): void {
 }
 
 export function enhanceTranscriptCaptureDirectives(host: HTMLElement): number {
-    concealTranscriptCaptureDirectiveText(host);
     const row = resolveTranscriptMessageRow(host);
+    // This runs on every streamed render. Without a directive in the text and without a chip to remove
+    // there is nothing to do, so skip the walk over every text node and the row scans below.
+    if (!textContainsQaapCaptureDirective(host.textContent ?? '')
+        && (row ?? host).getElementsByClassName(TRANSCRIPT_CAPTURE_PENDING_CHIP_CLASS).length === 0) {
+        return 0;
+    }
+    concealTranscriptCaptureDirectiveText(host);
     if (transcriptRowHasResolvedVisualEvidence(row)) {
         removeCapturePendingChips(row ?? host);
         return 0;
