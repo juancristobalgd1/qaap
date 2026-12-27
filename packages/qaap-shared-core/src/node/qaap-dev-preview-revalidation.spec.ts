@@ -193,9 +193,16 @@ describe('qaap dev preview HTTP revalidation', () => {
                         res.writeHead(200, { 'content-type': type, etag: '"c"', ...length });
                         res.write('half', () => setImmediate(() => reset ? res.socket!.resetAndDestroy() : res.socket!.end()));
                     };
-                    let failed = false;
-                    await request('/a').catch(() => failed = true);
-                    expect(failed, `${type} ${JSON.stringify(length)} reset=${reset}`).to.equal(true);
+                    const answer = await request('/a').catch(() => undefined);
+                    const context = `${type} ${JSON.stringify(length)} reset=${reset}: ${answer?.status}`;
+                    if (answer && reset) {
+                        // Windows drops what it received before a reset, headers included: the proxy then says so itself.
+                        expect(answer.status, context).to.be.at.least(500);
+                        expect(answer.headers.etag, context).to.equal(undefined);
+                        expect(answer.headers['cache-control'], context).to.contain('no-store');
+                    } else {
+                        expect(answer, context).to.equal(undefined);
+                    }
                 }
             }
         }
