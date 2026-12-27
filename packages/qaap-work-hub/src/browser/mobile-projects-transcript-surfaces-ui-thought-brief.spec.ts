@@ -10,7 +10,9 @@ const disableJSDOM = enableJSDOM();
 
 import { expect } from 'chai';
 import * as sinon from 'sinon';
+import { OS } from '@theia/core/lib/common/os';
 import URI from '@theia/core/lib/common/uri';
+import { pathsEqual } from '@theia/qaap-transcript/lib/browser/mobile-projects-transcript-surfaces-helpers';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import type { QaapAgentConversationDTO, QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import type { MobileProjectsTranscriptSurfacesUiContext } from './mobile-projects-transcript-surfaces-ui-context';
@@ -149,22 +151,31 @@ describe('isolated worktree (moved-to-cloud) preview isolation', () => {
         expect(resolveTranscriptPreviewUrlExtracted(ctx, dominiqProject, handoffConv)).to.equal(newWorktreePreview);
     });
 
-    it('bootstrapAppliesToProject matches the handoff worktree root, never the main repository root', () => {
-        const dominiqProject = makeDominiqProject(`${window.location.origin}/qaap-preview/u-alice-w-main-p-dominiq-x-1-oldoldold/`);
-        const makeCtx = (bootstrapRoot: string): MobileProjectsTranscriptSurfacesUiContext => ({
-            host: {
-                transcriptOpenProject: dominiqProject,
-                transcriptOpenSummary: handoffConv,
-                preparedCwdByProjectId: new Map(),
-                projectsService: { getProjectCwd: () => MAIN_REPO },
-                projectBootstrap: { descriptor: { rootUri: URI.fromFilePath(bootstrapRoot) } },
-            },
-            pathsEqual: (a: string, b: string) => a === b,
-        } as unknown as MobileProjectsTranscriptSurfacesUiContext);
+    for (const backend of ['posix', 'win32']) {
+        it(`matches only the handoff worktree bootstrap on a ${backend} host`, () => {
+            const drive = backend === 'win32' ? 'C:' : '';
+            const main = drive + MAIN_REPO;
+            const worktree = drive + HANDOFF_WORKTREE;
+            const project = makeDominiqProject(`${window.location.origin}/qaap-preview/u-alice-w-main-p-dominiq-x-1-oldoldold/`);
+            const makeCtx = (bootstrapRoot: string): MobileProjectsTranscriptSurfacesUiContext => ({
+                host: {
+                    transcriptOpenProject: project,
+                    transcriptOpenSummary: { ...handoffConv, cwd: worktree, parallelBaseCwd: main },
+                    preparedCwdByProjectId: new Map(),
+                    projectsService: { getProjectCwd: () => main },
+                    projectBootstrap: { descriptor: { rootUri: URI.fromFilePath(bootstrapRoot) } },
+                },
+                pathsEqual,
+            } as unknown as MobileProjectsTranscriptSurfacesUiContext);
 
-        // Bootstrap running the main repo (old code) does NOT apply to the moved handoff worktree.
-        expect(bootstrapAppliesToProjectExtracted(makeCtx(MAIN_REPO), dominiqProject)).to.equal(false);
-        // Bootstrap running the handoff worktree DOES apply.
-        expect(bootstrapAppliesToProjectExtracted(makeCtx(HANDOFF_WORKTREE), dominiqProject)).to.equal(true);
-    });
+            const previousWindows = OS.backend.isWindows;
+            OS.backend.isWindows = backend === 'win32';
+            try {
+                expect(bootstrapAppliesToProjectExtracted(makeCtx(main), project)).to.equal(false);
+                expect(bootstrapAppliesToProjectExtracted(makeCtx(worktree), project)).to.equal(true);
+            } finally {
+                OS.backend.isWindows = previousWindows;
+            }
+        });
+    }
 });
