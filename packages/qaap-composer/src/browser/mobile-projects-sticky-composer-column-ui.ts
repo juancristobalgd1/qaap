@@ -148,6 +148,8 @@ export class MobileProjectsStickyComposerColumnUi {
         resolveRunPermissionsLabel?: () => string | undefined;
         isAgentBeamIdle?: () => boolean;
         onStop?: () => void;
+        /** Conversation the composer belongs to; its Stop click guard carries over to the next build of the composer. */
+        conversationId?: string;
         stopLabel?: string;
         onAttach: (anchor: HTMLElement) => void;
         /** Drag-and-drop files onto the composer — attaches them with optimistic chips. */
@@ -420,7 +422,7 @@ export class MobileProjectsStickyComposerColumnUi {
             ? this.host.stickyComposerAgentsUi.resolveAgentQuotaPause?.(agentId, options.surface === 'task') : undefined;
         let lastSendIcon: 'send' | 'stop' | 'sending' | undefined;
         let promptSuggestion: QaapComposerPromptSuggestionController | undefined;
-        const stopClickGuard = new QaapComposerStopClickGuard();
+        const stopClickGuard = QaapComposerStopClickGuard.forConversation(options.conversationId);
         // Text or attachments: while a turn runs the button sends (queues); only an empty composer stops.
         const hasComposerContent = (): boolean => input.value.trim().length > 0 || options.getContext().length > 0;
         const updateSend = (): void => {

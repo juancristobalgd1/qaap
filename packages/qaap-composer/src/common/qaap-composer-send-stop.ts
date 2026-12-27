@@ -41,6 +41,25 @@ export function resolveQaapComposerSendControl(state: QaapComposerSendControlSta
  */
 export class QaapComposerStopClickGuard {
 
+    protected static readonly byConversation = new Map<string, QaapComposerStopClickGuard>();
+
+    /**
+     * The guard of one conversation's composer. It outlives the composer, which is rebuilt while a turn starts and
+     * runs: with a guard per build, each rebuild restarted the window and swallowed later Stop clicks. Without a
+     * conversation the guard belongs to the caller's composer only.
+     */
+    static forConversation(conversationId: string | undefined): QaapComposerStopClickGuard {
+        if (!conversationId) {
+            return new QaapComposerStopClickGuard();
+        }
+        let guard = this.byConversation.get(conversationId);
+        if (!guard) {
+            guard = new QaapComposerStopClickGuard();
+            this.byConversation.set(conversationId, guard);
+        }
+        return guard;
+    }
+
     protected lastSendAt = Number.NEGATIVE_INFINITY;
     protected stopShownAt = Number.NEGATIVE_INFINITY;
     protected control: QaapComposerSendControl = 'send';
