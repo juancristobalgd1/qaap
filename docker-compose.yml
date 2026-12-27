@@ -260,6 +260,10 @@ x-theia: &theia-service
       # Before that stop, idle tenant backends are frozen (docker pause) after this long: no CPU, memory kept,
       # and the next request resumes them in well under a second instead of a cold wake. 0 disables it.
       QAAP_TENANT_PAUSE_AFTER_MS: ${QAAP_TENANT_PAUSE_AFTER_MS:-1800000}
+      # With the host's memory readable, idle backends stay frozen past the idle timeout (up to
+      # QAAP_TENANT_DESTROY_AFTER_MS) and are stopped least recently used first when free memory (MB) falls
+      # below this floor. Empty = a quarter of the host (at least 4096); 0 = stop on the idle timeout.
+      QAAP_TENANT_PAUSED_MIN_FREE_MB: ${QAAP_TENANT_PAUSED_MIN_FREE_MB:-}
       # Background refresh of stale tenant backends (an older image than the serving one): off by default. When on,
       # quiet running or frozen backends are recreated on the serving image between sweeps, never mid-turn.
       QAAP_TENANT_BACKEND_REFRESH: ${QAAP_TENANT_BACKEND_REFRESH:-0}

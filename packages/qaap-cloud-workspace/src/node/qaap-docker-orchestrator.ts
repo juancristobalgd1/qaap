@@ -939,6 +939,20 @@ export class QaapDockerOrchestrator {
         return this.normalizeHostPath(resolveUserReposRoot(resolveQaapReposRoot(), ownerLogin));
     }
 
+    /**
+     * `MemTotal` of the Docker daemon, in bytes, when every tenant runs on one daemon reached over a local socket.
+     * `undefined` for remote or multiple nodes: their memory cannot be read from this process.
+     */
+    async localDockerMemoryTotal(): Promise<number | undefined> {
+        const nodes = this.getDockerNodeClients();
+        const host = nodes[0]?.config.dockerHost ?? '';
+        if (nodes.length !== 1 || (host && !host.startsWith('unix:') && !host.startsWith('/'))) {
+            return undefined;
+        }
+        const total = (await nodes[0].docker.info() as { MemTotal?: number }).MemTotal;
+        return typeof total === 'number' && total > 0 ? total : undefined;
+    }
+
     /** Discover only Qaap-managed tenant containers; discovery survives backend restarts. */
     async listManagedTenantContainers(): Promise<QaapManagedTenantContainer[]> {
         assertQaapDockerControlPlane(process.env);
