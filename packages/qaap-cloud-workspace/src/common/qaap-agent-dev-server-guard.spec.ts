@@ -28,6 +28,19 @@ describe('qaap-agent-dev-server-guard', () => {
         }
     });
 
+    it('ignores workbook source and quoted data while still checking executable shell commands', () => {
+        const script = 'cat > book.py <<\'EOF\'\ntitle = "S&P 500"\nrows = enumerate(data, start=1)\nEOF\npython3 book.py';
+        expect(isLongLivedDevServerShellCommand(script)).to.equal(false);
+        expect(isLongLivedDevServerShellCommand('python3 -c \'print("S&P 500", start=1)\'')).to.equal(false);
+        expect(isLongLivedDevServerShellCommand('echo "npm run dev"')).to.equal(false);
+        expect(isLongLivedDevServerShellCommand(`${script}\nnpm run dev`)).to.equal(true);
+        expect(isLongLivedDevServerShellCommand('bash -c \'npm run dev\'')).to.equal(true);
+        expect(isLongLivedDevServerShellCommand('npm run "dev"')).to.equal(true);
+        expect(isLongLivedDevServerShellCommand('cat <<-EOF\n\tS&P\n\tstart=1\n\tEOF\npython3 book.py')).to.equal(false);
+        expect(isLongLivedDevServerShellCommand('cat <<EOF | bash\nnpm run dev\nEOF')).to.equal(true);
+        expect(isLongLivedDevServerShellCommand('echo "S&P\nstart=1" && pnpm dev')).to.equal(true);
+    });
+
     it('allows one-shot commands that merely look like dev tooling', () => {
         const allowed = [
             'pnpm install',

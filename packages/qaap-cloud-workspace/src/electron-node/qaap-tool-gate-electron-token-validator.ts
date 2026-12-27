@@ -12,6 +12,23 @@ import { QAAP_AGENT_PREVIEW_API_PATH, QAAP_AGENT_PREVIEW_ROUTES } from '@theia/q
 import { QAAP_AGENT_USER_MCP_API_PATH, QAAP_AGENT_USER_MCP_ROUTES } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
 import { QAAP_AGENT_DEVICE_API_PATH, QAAP_AGENT_DEVICE_ROUTES } from '@theia/qaap-devices/lib/common/qaap-device-protocol';
 
+import { QAAP_AGENT_OFFICE_API_PATH, QAAP_AGENT_OFFICE_ROUTES } from '@theia/qaap-shared-core/lib/common/qaap-agent-office-protocol';
+import { QAAP_AGENT_TERMINAL_API_PATH, QAAP_AGENT_TERMINAL_ROUTES } from '@theia/qaap-shared-core/lib/common/qaap-agent-terminal-protocol';
+import { QAAP_AGENT_AUTOMATIONS_API_PATH, QAAP_AGENT_AUTOMATIONS_ROUTES } from '@theia/qaap-shared-core/lib/common/qaap-agent-automations-protocol';
+import { QAAP_AGENT_THREADS_API_PATH, QAAP_AGENT_THREADS_ROUTES } from '@theia/qaap-shared-core/lib/common/qaap-agent-threads-protocol';
+import { QAAP_AGENT_SECRET_API_PATH, QAAP_AGENT_SECRET_ROUTES } from '@theia/qaap-shared-core/lib/common/qaap-agent-secret-protocol';
+import { QAAP_AGENT_QUESTION_API_PATH, QAAP_AGENT_QUESTION_ROUTES } from '@theia/qaap-shared-core/lib/common/qaap-agent-question-protocol';
+
+// Only the POST operations authenticated with a task token. Session routes such as agent-office/file stay private.
+const AGENT_POST_ROUTES: ReadonlySet<string> = new Set([
+    ...Object.values(QAAP_AGENT_OFFICE_ROUTES).map(route => `${QAAP_AGENT_OFFICE_API_PATH}${route}`),
+    ...Object.values(QAAP_AGENT_TERMINAL_ROUTES).map(route => `${QAAP_AGENT_TERMINAL_API_PATH}${route}`),
+    ...Object.values(QAAP_AGENT_AUTOMATIONS_ROUTES).map(route => `${QAAP_AGENT_AUTOMATIONS_API_PATH}${route}`),
+    ...Object.values(QAAP_AGENT_THREADS_ROUTES).map(route => `${QAAP_AGENT_THREADS_API_PATH}${route}`),
+    ...Object.values(QAAP_AGENT_SECRET_ROUTES).map(route => `${QAAP_AGENT_SECRET_API_PATH}${route}`),
+    ...Object.values(QAAP_AGENT_QUESTION_ROUTES).map(route => `${QAAP_AGENT_QUESTION_API_PATH}${route}`),
+]);
+
 /**
  * The tool-gate routes, matched on the raw path (no normalization, so `..` or encoded segments never
  * match). They are called by the agent's own harness plugin (Pi, OpenCode, Codex hook), a separate
@@ -61,6 +78,6 @@ export class QaapToolGateElectronTokenValidator extends ElectronTokenValidator {
         const url = request.url ?? '';
         const queryStart = url.indexOf('?');
         const path = queryStart >= 0 ? url.slice(0, queryStart) : url;
-        return QAAP_TOOL_GATE_ELECTRON_ROUTES.has(path);
+        return QAAP_TOOL_GATE_ELECTRON_ROUTES.has(path) || (method === 'POST' && AGENT_POST_ROUTES.has(path));
     }
 }
