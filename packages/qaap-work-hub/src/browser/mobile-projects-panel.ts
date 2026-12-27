@@ -518,7 +518,11 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     /** @internal Used by the extracted mobile-projects-panel-* modules. */
     public transcriptController!: TranscriptOverlayController;
     /** The one place the open transcript reaches the computer watch (see MobileProjectsOpenTranscriptWatch). */
-    public readonly openTranscriptWatch = new MobileProjectsOpenTranscriptWatch(() => this.cloudHandoff);
+    public readonly openTranscriptWatch = new MobileProjectsOpenTranscriptWatch(
+        () => this.cloudHandoff,
+        // A read mark still held back must go now: saved later, it would cover output produced off screen.
+        conversationId => this.conversationFlags?.flushReadMark(conversationId),
+    );
 
     /** Single cast surface for all `MobileProjectsTranscript*Ui` host contracts. */
     protected get transcriptOverlayHost(): MobileProjectsTranscriptOverlayHost {

@@ -38,6 +38,12 @@ export class MobileProjectsConversationFlags {
      */
     protected readonly pendingReadMarks = new Map<string, number | 'now'>();
     protected readonly savingReadMarks = new Map<string, Promise<void>>();
+    /** A watched conversation moves its mark on every streamed event; saves are spaced by this. */
+    protected readonly readMarkSaveIntervalMs: number = 2000;
+    protected readonly readMarkSentAt = new Map<string, number>();
+    protected readonly readMarkTimers = new Map<string, ReturnType<typeof setTimeout>>();
+    /** Marks to send as soon as the request in flight ends, without waiting out the interval. */
+    protected readonly urgentReadMarks = new Set<string>();
 
     protected readonly onDidChangeEmitter = new Emitter<string>();
     /** Fires the conversation id whose flags changed. */
@@ -69,9 +75,12 @@ export class MobileProjectsConversationFlags {
     protected init(): void {
         void this.loadReadMarks();
         // Marks written on another device show up when this tab comes back to the foreground.
+        window.addEventListener('pagehide', () => this.sendReadMarksBeforeHiding());
         document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'visible') {
                 void this.loadReadMarks();
+            } else {
+                this.sendReadMarksBeforeHiding();
             }
         });
     }
@@ -94,10 +103,48 @@ export class MobileProjectsConversationFlags {
     protected queueReadMark(id: string, readAt: number | 'now'): void {
         const pending = this.pendingReadMarks.get(id);
         this.pendingReadMarks.set(id, pending === 'now' || readAt === 'now' ? 'now' : Math.max(pending ?? 0, readAt));
-        if (!this.savingReadMarks.has(id)) {
+        this.scheduleReadMarkSave(id);
+        this.onDidChangeEmitter.fire(id);
+    }
+
+    /** Saves at once when the interval since the last save has passed, else when it does. */
+    protected scheduleReadMarkSave(id: string): void {
+        if (this.savingReadMarks.has(id) || this.readMarkTimers.has(id)) {
+            return;
+        }
+        const wait = (this.readMarkSentAt.get(id) ?? -Infinity) + this.readMarkSaveIntervalMs - Date.now();
+        if (wait > 0) {
+            this.readMarkTimers.set(id, setTimeout(() => this.flushReadMark(id), wait));
+        } else {
             this.savingReadMarks.set(id, this.saveReadMarks(id));
         }
-        this.onDidChangeEmitter.fire(id);
+    }
+
+    /**
+     * Sends a held-back mark now. Call it when the user stops watching the conversation: the server
+     * stamps the mark with its own clock, so a late save would cover output they never saw.
+     */
+    flushReadMark(id: string): void {
+        clearTimeout(this.readMarkTimers.get(id));
+        this.readMarkTimers.delete(id);
+        if (!this.pendingReadMarks.has(id)) {
+            return;
+        }
+        if (this.savingReadMarks.has(id)) {
+            this.urgentReadMarks.add(id);
+        } else {
+            this.savingReadMarks.set(id, this.saveReadMarks(id));
+        }
+    }
+
+    /** The page is going away: send everything at once, in requests that outlive it. */
+    protected sendReadMarksBeforeHiding(): void {
+        for (const [id, readAt] of this.pendingReadMarks) {
+            clearTimeout(this.readMarkTimers.get(id));
+            this.readMarkTimers.delete(id);
+            this.pendingReadMarks.delete(id);
+            putConversationReadMark(id, readAt === 'now' ? undefined : readAt, true).catch(() => { /* kept in memory */ });
+        }
     }
 
     /** Loads the signed-in user's read marks from the backend, imports the legacy browser marks once. */
@@ -118,6 +165,9 @@ export class MobileProjectsConversationFlags {
 
     /** Resolves once every read mark recorded so far has been sent to the backend. */
     async flushReadMarks(): Promise<void> {
+        for (const id of [...this.pendingReadMarks.keys()]) {
+            this.flushReadMark(id);
+        }
         while (this.savingReadMarks.size) {
             await Promise.all(this.savingReadMarks.values());
         }
@@ -133,22 +183,24 @@ export class MobileProjectsConversationFlags {
 
     /** One request per conversation at a time; ticks that arrive meanwhile collapse into the next one. */
     protected async saveReadMarks(id: string): Promise<void> {
+        const readAt = this.pendingReadMarks.get(id)!;
+        this.pendingReadMarks.delete(id);
+        this.urgentReadMarks.delete(id);
+        this.readMarkSentAt.set(id, Date.now());
         try {
-            let readAt = this.pendingReadMarks.get(id);
-            while (readAt !== undefined) {
-                this.pendingReadMarks.delete(id);
-                try {
-                    const saved = await putConversationReadMark(id, readAt === 'now' ? undefined : readAt);
-                    if (this.raiseReadMark(id, saved)) {
-                        this.onDidChangeEmitter.fire(id);
-                    }
-                } catch {
-                    // Not a server conversation (e.g. a Theia chat session) or offline: the mark stays in memory.
-                }
-                readAt = this.pendingReadMarks.get(id);
+            const saved = await putConversationReadMark(id, readAt === 'now' ? undefined : readAt);
+            if (this.raiseReadMark(id, saved)) {
+                this.onDidChangeEmitter.fire(id);
             }
+        } catch {
+            // Not a server conversation (e.g. a Theia chat session) or offline: the mark stays in memory.
         } finally {
             this.savingReadMarks.delete(id);
+            if (this.urgentReadMarks.has(id)) {
+                this.flushReadMark(id);
+            } else if (this.pendingReadMarks.has(id)) {
+                this.scheduleReadMarkSave(id);
+            }
         }
     }
 

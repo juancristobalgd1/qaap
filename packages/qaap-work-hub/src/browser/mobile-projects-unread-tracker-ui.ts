@@ -49,6 +49,11 @@ export class MobileProjectsUnreadTrackerUi {
             return;
         }
         this.markRead(openId, 0);
+        // The end of a turn is saved at once; while it streams, saves are spaced out.
+        const summary = this.host.conversations?.findSummaryById(openId) ?? this.host.transcriptOpenSummary;
+        if (summary && summary.status !== 'streaming') {
+            this.host.conversationFlags?.flushReadMark(openId);
+        }
     }
 
     /** Closing (or replacing) the transcript records the last `updatedAt` the user had on screen. */
@@ -56,6 +61,7 @@ export class MobileProjectsUnreadTrackerUi {
         const openId = this.host.transcriptOpenSummaryId;
         if (openId) {
             this.markRead(openId, 0);
+            this.host.conversationFlags?.flushReadMark(openId);
         }
     }
 

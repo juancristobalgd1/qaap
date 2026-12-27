@@ -35,7 +35,7 @@ import { registerDeferredTranscriptMarkdown } from './qaap-transcript-row-defer'
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import { registerTranscriptIntegratedBrowserOpener } from './qaap-transcript-link-opener';
 import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
-import { TRANSCRIPT_CAPTURE_PENDING_CHIP_CLASS } from './qaap-transcript-capture-pending-ui';
+import { enhanceTranscriptCaptureDirectives, TRANSCRIPT_CAPTURE_PENDING_CHIP_CLASS } from './qaap-transcript-capture-pending-ui';
 
 disableImportJSDOM();
 
@@ -81,6 +81,100 @@ describe('MobileProjectsTranscriptMessagesContentUi', () => {
         QaapTranscriptMarkdownWorkerClient.resetForTests();
         const client = QaapTranscriptMarkdownWorkerClient.get();
         (client as unknown as { requestStreamingPatch: () => void }).requestStreamingPatch = () => { /* tested via direct HTML patch */ };
+    });
+
+    /** Streams `seconds` of text on a display of `hz`, where each render blocks the next frame for `renderMs`. */
+    function streamOnDisplay(hz: number, renderMs: number, seconds: number): { renders: string[]; whileStreaming: number; text: string } {
+        const realNow = Date.now;
+        let now = 1_000_000;
+        let frame: (() => void) | undefined;
+        const testWindow = window as unknown as { requestAnimationFrame(callback: () => void): number; cancelAnimationFrame(): void };
+        testWindow.requestAnimationFrame = callback => { frame = callback; return 1; };
+        testWindow.cancelAnimationFrame = () => { frame = undefined; };
+        Date.now = () => now;
+        const renders: string[] = [];
+        let whileStreaming = 0;
+        let streamEnd = 0;
+        let blocked = 0;
+        class Counting extends MobileProjectsTranscriptMessagesContentUi {
+            protected override shouldBypassStreamSmoothing(): boolean {
+                return false;
+            }
+            protected override renderTranscriptStreamingMarkdownNow(_host: HTMLElement, clean: string): void {
+                renders.push(clean);
+                whileStreaming += now < streamEnd ? 1 : 0;
+                blocked = renderMs;
+            }
+        }
+        const ui = new Counting({} as never);
+        const host = { isConnected: true } as HTMLElement;
+        let text = 'start ';
+        let words = 0;
+        ui.renderTranscriptStreamingMarkdown(host, text);
+        renders.length = 0;
+        try {
+            const end = now + seconds * 1000;
+            streamEnd = end;
+            let nextDelta = now;
+            while (now < end || frame) {
+                if (now < end && now >= nextDelta) {
+                    // Never repeating: the display cleaner collapses exactly repeated text.
+                    text += `word${words++} of ${words * 7} `;
+                    ui.renderTranscriptStreamingMarkdown(host, text);
+                    nextDelta += 25;
+                }
+                now += Math.max(1000 / hz, blocked);
+                blocked = 0;
+                const run = frame;
+                frame = undefined;
+                run?.();
+            }
+        } finally {
+            Date.now = realNow;
+        }
+        return { renders, whileStreaming, text: text.trim() };
+    }
+
+    it('smooths a stream in about 30 renders a second, whatever the display rate, and ends on the exact text', () => {
+        for (const hz of [60, 120]) {
+            const { renders, whileStreaming, text } = streamOnDisplay(hz, 0, 4);
+            expect(whileStreaming, `${hz} Hz`).to.be.within(100, 122);
+            expect(renders[renders.length - 1]).to.equal(text);
+            expect(renders.every(render => text.startsWith(render))).to.equal(true);
+        }
+    });
+
+    it('renders less often when a render does not fit the frame budget', () => {
+        const { renders, whileStreaming, text } = streamOnDisplay(120, 90, 4);
+        expect(whileStreaming).to.be.within(20, 42);
+        expect(renders[renders.length - 1]).to.equal(text);
+    });
+
+    it('skips the capture walk for a streamed message with no directive, and still removes a stale chip', () => {
+        const row = document.createElement('div');
+        row.className = 'theia-mobile-agent-transcript-msg';
+        const host = document.createElement('div');
+        host.innerHTML = '<p>plain <strong>text</strong></p>';
+        row.append(host);
+        let walks = 0;
+        const doc = host.ownerDocument as Document & { createTreeWalker: Document['createTreeWalker'] };
+        const original = doc.createTreeWalker;
+        doc.createTreeWalker = ((...args: Parameters<Document['createTreeWalker']>) => {
+            walks++;
+            return original.apply(doc, args);
+        }) as Document['createTreeWalker'];
+        try {
+            expect(enhanceTranscriptCaptureDirectives(host)).to.equal(0);
+            expect(walks).to.equal(0);
+            expect(host.innerHTML).to.equal('<p>plain <strong>text</strong></p>');
+            const chip = document.createElement('div');
+            chip.className = TRANSCRIPT_CAPTURE_PENDING_CHIP_CLASS;
+            host.append(chip);
+            enhanceTranscriptCaptureDirectives(host);
+            expect(host.querySelector(`.${TRANSCRIPT_CAPTURE_PENDING_CHIP_CLASS}`)).to.equal(null);
+        } finally {
+            doc.createTreeWalker = original;
+        }
     });
 
     it('renderTranscriptStreamingMarkdown keeps plain prose cheap but formats short Markdown streams incrementally', () => {

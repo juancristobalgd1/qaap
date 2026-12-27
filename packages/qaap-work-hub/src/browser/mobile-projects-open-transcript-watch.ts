@@ -25,7 +25,14 @@ export class MobileProjectsOpenTranscriptWatch {
     protected visible = true;
     protected disposed = false;
 
-    constructor(protected readonly service: () => OpenTranscriptWatchService | undefined) { }
+    /** The conversation on screen, if any. */
+    protected shownId: string | undefined;
+
+    constructor(
+        protected readonly service: () => OpenTranscriptWatchService | undefined,
+        /** A conversation left the screen: the panel was hidden, or it was closed or replaced. */
+        protected readonly onDidStopShowing?: (conversationId: string) => void,
+    ) { }
 
     /** Installs the accessor on `host`, backed by `state`. */
     install(host: object, state: OpenTranscriptWatchState): void {
@@ -62,6 +69,11 @@ export class MobileProjectsOpenTranscriptWatch {
     /** Tells the service what the page shows now: the open conversation, or nothing while hidden or disposed. */
     protected push(): void {
         const shown = !this.disposed && this.visible ? this.installedState?.transcriptOpenSummaryId : undefined;
+        const previous = this.shownId;
+        this.shownId = shown;
+        if (previous !== undefined && previous !== shown) {
+            this.onDidStopShowing?.(previous);
+        }
         // The service re-checks the watch on every call (its own refreshWatch), so a handoff change needs no second call.
         this.service()?.setWatchedConversation(shown);
     }
