@@ -124,7 +124,7 @@ export class QaapAiChatMobileContribution extends AIChatContribution implements 
             await this.bootstrap.runInstall();
             return;
         }
-        await this.bootstrap.runDevServer();
+        await this.bootstrap.runDevServer({ userInitiated: true });
     }
 
     protected updateMobileAiChatFullWidthBodyClass(): void {

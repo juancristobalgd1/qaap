@@ -542,7 +542,7 @@ export class QaapWorkbenchRightControlsWidget extends Widget {
         }
         if (this.projectBootstrap.hasRunnableDevPlan()
             && (phase === 'ready-to-run' || phase === 'starting' || phase === 'run-failed')) {
-            await this.projectBootstrap.runDevServer();
+            await this.projectBootstrap.runDevServer({ userInitiated: true });
             return;
         }
         if (phase === 'detected' && descriptor?.installCommand) {

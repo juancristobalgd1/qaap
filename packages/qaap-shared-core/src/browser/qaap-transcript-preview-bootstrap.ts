@@ -322,7 +322,7 @@ async function ensureTranscriptDevPreviewExtracted(
     if (needsInstall) {
         await bootstrap.runInstall();
     } else {
-        await bootstrap.runDevServer({ conversationId });
+        await bootstrap.runDevServer({ conversationId, ...(options.userInitiated ? { userInitiated: true } : {}) });
     }
 
     const fromBootstrap = await waitForBootstrapPreviewUrl(bootstrap, BOOTSTRAP_PREVIEW_WAIT_MS);

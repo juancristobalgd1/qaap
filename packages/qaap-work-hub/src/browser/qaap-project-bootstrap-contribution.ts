@@ -616,7 +616,7 @@ export class QaapProjectBootstrapContribution implements FrontendApplicationCont
                             )
                             : nls.localize('qaap/projectBootstrap/runPreview', 'Run & Preview'),
                         primary: true,
-                        run: () => this.bootstrap.runDevServer(),
+                        run: () => this.bootstrap.runDevServer({ userInitiated: true }),
                     },
                     {
                         label: nls.localize('qaap/projectBootstrap/dismiss', 'Dismiss'),
@@ -638,7 +638,7 @@ export class QaapProjectBootstrapContribution implements FrontendApplicationCont
                             primary: true,
                             run: async () => {
                                 this.bootstrap.cancelActivePreviewLaunch();
-                                await this.bootstrap.runDevServer();
+                                await this.bootstrap.runDevServer({ userInitiated: true });
                             },
                         },
                         {
@@ -680,7 +680,7 @@ export class QaapProjectBootstrapContribution implements FrontendApplicationCont
                         },
                         {
                             label: nls.localize('qaap/projectBootstrap/restartPreview', 'Restart Preview'),
-                            run: () => this.bootstrap.runDevServer(),
+                            run: () => this.bootstrap.runDevServer({ userInitiated: true }),
                         },
                         {
                             label: nls.localize('qaap/projectBootstrap/dismiss', 'Dismiss'),
@@ -697,7 +697,7 @@ export class QaapProjectBootstrapContribution implements FrontendApplicationCont
                         },
                         {
                             label: nls.localize('qaap/projectBootstrap/restartPreview', 'Restart Preview'),
-                            run: () => this.bootstrap.runDevServer(),
+                            run: () => this.bootstrap.runDevServer({ userInitiated: true }),
                         },
                         {
                             label: nls.localize('qaap/projectBootstrap/dismiss', 'Dismiss'),
@@ -714,7 +714,7 @@ export class QaapProjectBootstrapContribution implements FrontendApplicationCont
                         },
                         {
                             label: nls.localize('qaap/projectBootstrap/restartPreview', 'Restart Preview'),
-                            run: () => this.bootstrap.runDevServer(),
+                            run: () => this.bootstrap.runDevServer({ userInitiated: true }),
                         },
                         {
                             label: nls.localize('qaap/projectBootstrap/dismiss', 'Dismiss'),
@@ -726,7 +726,7 @@ export class QaapProjectBootstrapContribution implements FrontendApplicationCont
                     {
                         label: nls.localize('qaap/projectBootstrap/restartPreview', 'Restart Preview'),
                         primary: true,
-                        run: () => this.bootstrap.runDevServer(),
+                        run: () => this.bootstrap.runDevServer({ userInitiated: true }),
                     },
                     {
                         label: nls.localize('qaap/projectBootstrap/dismiss', 'Dismiss'),

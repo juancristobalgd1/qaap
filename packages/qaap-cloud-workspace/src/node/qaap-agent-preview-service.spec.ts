@@ -304,6 +304,35 @@ describe('QaapAgentPreviewService', () => {
         expect(service.fakeSupervisor.starts).to.have.length(2);
     });
 
+    it('runs the command the agent declared when the user presses Run, not a detected one', async () => {
+        const service = new TestService();
+        service.probes.set(4100, { kind: 'answered', status: 200 });
+        await service.start(caller, { argv: ['node', 'web.js'] });
+        await service.stop(caller);
+        const state = await service.start({ ...caller, ownership: 'user' }, {});
+        expect(state.command).to.equal('node web.js');
+        // A server detected elsewhere is still up: Run must not hand that one back.
+        await service.stop(caller);
+        service.fakeRegistry.recordsList = [{
+            previewId: 'guess', ownerLogin: 'alice', processId: 'frontend-run', root, port: 4100, workspaceId: root, projectId: root,
+            conversationId: 'conv-1', claimedAt: 0, touchedAt: 0,
+        }];
+        expect((await service.start({ ...caller, ownership: 'user' }, {})).command).to.equal('node web.js');
+        service.fakeRegistry.recordsList = [];
+        // And again: a user's run of it stays the agent's command.
+        await service.restart({ ...caller, ownership: 'user' }, {});
+        expect(service.fakeSupervisor.starts.map(start => start.launch.args)).to.deep.equal([['web.js'], ['web.js'], ['web.js'], ['web.js']]);
+    });
+
+    it('records the new process of a restarted server, so a later claim does not take it for dead', async () => {
+        const service = new TestService();
+        service.probes.set(4100, { kind: 'answered', status: 200 });
+        const { previewId } = await service.start(caller, {});
+        service.fakeSupervisor.records.get(previewId!)!.processId = 5353;
+        await service.status(caller);
+        expect(service.fakeRegistry.attached).to.deep.equal([[previewId, 4242], [previewId, 5353]]);
+    });
+
     it('runs argv with {{PORT}} and resolves cwd inside the task directory only', async () => {
         fs.mkdirSync(path.join(root, 'web'));
         const service = new TestService();

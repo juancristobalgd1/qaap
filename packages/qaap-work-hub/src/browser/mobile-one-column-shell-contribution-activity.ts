@@ -92,7 +92,7 @@ export async function bootstrapMobilePreviewInBackgroundExtracted(ctx: MobileOne
             }
             if (ctx.projectBootstrap.hasRunnableDevPlan()
                 && (phase === 'ready-to-run' || phase === 'starting' || phase === 'run-failed')) {
-                await ctx.projectBootstrap.runDevServer();
+                await ctx.projectBootstrap.runDevServer({ userInitiated: true });
                 return;
             }
             if (phase === 'detected' && descriptor?.installCommand) {
