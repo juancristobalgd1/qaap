@@ -16,7 +16,9 @@ import {
     shouldSkipTranscriptFilesDirectory,
     type TranscriptFileChange,
     type TranscriptFilesViewServices,
+    type TranscriptFileTreeEntry,
 } from './qaap-transcript-files-view';
+import { TranscriptFilesTreeRefresh } from './qaap-transcript-files-tree-refresh';
 
 disableImportJSDOM();
 
@@ -513,4 +515,32 @@ describe('qaap-transcript-files-view refresh on file events', function (): void 
             view.dispose();
         });
     }
+
+    it('reads the folders below a symlinked one again when its target changes', async () => {
+        const entry = (path: string, isDirectory: boolean, isSymbolicLink = false): TranscriptFileTreeEntry =>
+            ({ name: path.slice(path.lastIndexOf('/') + 1), resourcePath: path, relativePath: path, isDirectory, isSymbolicLink });
+        const link = `${ROOT}/link`;
+        const sub = `${link}/sub`;
+        const disk = new Map([
+            [ROOT, [entry(link, true, true)]],
+            [link, [entry(sub, true)]],
+            [sub, [entry(`${sub}/old.ts`, false)]],
+        ]);
+        const childrenByPath = new Map<string, readonly TranscriptFileTreeEntry[]>(disk);
+        let renders = 0;
+        const refresh = new TranscriptFilesTreeRefresh({
+            rootUri: ROOT, childrenByPath, loadingPaths: new Set(), failedPaths: new Set(), expanded: new Set([ROOT, link, sub]),
+            showsFolder: () => true, isShown: () => true, list: async path => disk.get(path) ?? [],
+            forgetPreview: () => undefined, render: () => { renders++; },
+        });
+        // One change under the root: from here on, changes elsewhere are only read for what a link can reach.
+        refresh.accept([{ resourcePath: `${ROOT}/a.ts`, type: 'updated' }]);
+        await refresh.flushNow();
+        disk.set(sub, [entry(`${sub}/new.ts`, false), entry(`${sub}/old.ts`, false)]);
+        refresh.accept([{ resourcePath: 'file:///elsewhere/sub/new.ts', type: 'added' }]);
+        await refresh.flushNow();
+        expect(childrenByPath.get(sub)!.map(child => child.name)).to.deep.equal(['new.ts', 'old.ts']);
+        expect(renders).to.equal(1);
+        refresh.dispose();
+    });
 });

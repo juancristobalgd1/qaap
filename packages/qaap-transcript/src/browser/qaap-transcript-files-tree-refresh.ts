@@ -153,11 +153,15 @@ export class TranscriptFilesTreeRefresh implements Disposable {
                 this.dirty.add(folder);
             }
         }
-        // Changes inside a symlinked folder are reported under its target.
+        // Changes inside a symlinked folder are reported under its target, at any depth.
         for (const listing of childrenByPath.values()) {
             for (const entry of listing) {
                 if (entry.isDirectory && entry.isSymbolicLink && childrenByPath.has(entry.resourcePath)) {
-                    this.dirty.add(entry.resourcePath);
+                    for (const cached of childrenByPath.keys()) {
+                        if (cached === entry.resourcePath || cached.startsWith(`${entry.resourcePath}/`)) {
+                            this.dirty.add(cached);
+                        }
+                    }
                 }
             }
         }
