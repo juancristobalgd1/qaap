@@ -39,6 +39,7 @@ import {
     QaapPostPreviewBootstrapFailureRequest,
     QaapUpdateAgentConversationRequest,
     QaapWorktreeApplyAction,
+    toConversationSummary,
 } from '../common/qaap-agent-conversation';
 import {
     QAAP_AGENT_CONVERSATION_LIVE_PROTOCOL_V2,
@@ -1422,7 +1423,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 deliveryMode,
                 QaapAgentEffort.parse(body.effort),
             );
-            res.status(202).json(conv);
+            this.sendPostedConversation(req, res, conv);
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             if (error instanceof QaapMaxConcurrentRunsError) {
@@ -1433,6 +1434,27 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             }
             res.status(message === 'Conversation not found.' ? 404 : 400).json({ error: message });
         }
+    }
+
+    /**
+     * Reply of a message POST. A client that passes `limit` gets the same page `GET /:id` would give it plus the
+     * summary of the whole conversation; one that does not (older apps) gets the whole document, as before.
+     * Both are compressed when the client accepts it.
+     */
+    protected sendPostedConversation(req: Request, res: Response, conv: QaapAgentConversation): void {
+        res.status(202);
+        const limitRaw = firstString(req.query?.limit);
+        if (limitRaw === undefined) {
+            sendJsonMaybeCompressed(req, res, conv);
+            return;
+        }
+        const compact = firstString(req.query.compact) === '1';
+        const document = (compact ? this.store.get(conv.id, { compact }) : undefined) ?? conv;
+        const limit = parsePositivePageLimit(limitRaw, CONVERSATION_PAGE_DEFAULT_LIMIT, 1000);
+        sendJsonMaybeCompressed(req, res, {
+            ...pageConversation(this.withSecretRequestPending(document), limit, compact && firstString(req.query.trim) === '1'),
+            summary: toConversationSummary(conv),
+        });
     }
 
     protected handleCancelQueuedMessage(req: Request, res: Response): void {

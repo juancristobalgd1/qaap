@@ -10,13 +10,16 @@ import type { AIChatInputWidget } from '@theia/ai-chat-ui/lib/browser/chat-input
 import {
     conversationToSummary,
     getConversation,
+    mergeConversationTailWithLoadedOlder,
     postConversationMessage,
+    QAAP_INITIAL_CONVERSATION_MESSAGE_LIMIT,
     QaapDirtyWorkspaceCancelledError,
     startGoalLoop,
     type QaapAgentConversationDTO,
     type QaapAgentConversationSummaryDTO,
     type QaapMessageDeliveryMode,
     type QaapPendingUserMessageDTO,
+    type QaapPostedConversationDTO,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { composerAttachmentBodyRefs } from '@theia/qaap-shared-core/lib/common/qaap-composer-context-entry';
 import { mergePendingUserMessagesWithLocalQueue, resolveQueuedFollowUpBaseConversation } from '@theia/qaap-shared-core/lib/common/qaap-pending-user-messages-merge';
@@ -114,6 +117,8 @@ export interface MobileProjectsTranscriptSubmitHost {
 /** Backend conversation submit with optimistic transcript rows and rollback on failure. */
 export class MobileProjectsTranscriptSubmitUi {
     protected readonly submitInFlightByConversationId = new Set<string>();
+    /** Conversations whose send is still reading the tail: a later send waits for the same read, so POSTs keep their order. */
+    protected readonly submitBaseFetches = new Set<string>();
     /** A user submitting a task is the natural consent moment for the notification permission prompt. */
     protected readonly turnSettleNotifier = new QaapTurnSettleNotifier();
 
@@ -450,6 +455,10 @@ export class MobileProjectsTranscriptSubmitUi {
             ...(options.imagePreviews?.length ? { optimisticImagePreviews: options.imagePreviews } : {}),
             ...(options.pluginIds?.length ? { pluginIds: options.pluginIds } : {}),
         };
+        // Read before the optimistic paint below replaces the transcript's document.
+        const loaded = this.host.transcriptLastConv?.id === summary.id ? this.host.transcriptLastConv : undefined;
+        // A Goal start refuses a busy conversation on the client, so it never trusts the loaded status.
+        const current = options.untilDone ? undefined : this.resolveCurrentSubmitBase(summary);
         // Queue delivery: paint as transcript footer "Queued" rows (pendingUserMessages), not as
         // a live user bubble that would flash then vanish when the server parks the message.
         const queueDelivery = options.deliveryMode === 'queue';
@@ -463,11 +472,11 @@ export class MobileProjectsTranscriptSubmitUi {
             });
         } else {
             // Zero perceived latency: paint the user bubble + activity skeleton from the cached
-            // conversation before the GET/POST round-trips; the server render below reconciles.
+            // conversation before the POST round-trip; the server render below reconciles.
             this.renderInstantSubmitOptimistic(summary, pendingUserMessage, options.imagePreviews);
         }
         this.host.conversations?.recordSubmitLatencyMark(summary.id, 'pre_post_get_start');
-        const base = await getConversation(summary.id);
+        const base = current ?? await this.fetchSubmitBase(summary.id, loaded);
         this.host.conversations?.recordSubmitLatencyMark(summary.id, 'pre_post_get_end');
         // A follow-up on a still-streaming conversation must not cancel the live turn.
         // Delivery defaults to `'queue'` (backend pendingUserMessages). Alt+Enter opts into
@@ -493,7 +502,7 @@ export class MobileProjectsTranscriptSubmitUi {
                 }
             }
         } else {
-            // Re-merge after GET so we keep optimistic local rows + any server pending already present.
+            // Re-merge over the base so we keep optimistic local rows + any server pending already present.
             const activeChatHost = this.host.resolveActiveTranscriptChatHost();
             if (activeChatHost) {
                 const withThisPending = [
@@ -517,7 +526,7 @@ export class MobileProjectsTranscriptSubmitUi {
             const agentModel = options.agentModel ?? this.resolveTranscriptSubmitAgentModel(agent, summary);
             this.host.conversations?.recordSubmitLatencyMark(summary.id, 'post_message_start');
             const followUp = this.resolveFollowUpApproval(summary, options);
-            const updated = options.untilDone
+            const reply: QaapPostedConversationDTO = options.untilDone
                 ? await this.startGoalLoopFromComposer(summary.id, base, content, outbound, options.pluginIds, composerAttachmentBodyRefs(options.variables))
                 : await postConversationMessage(summary.id, outbound, {
                 agent,
@@ -537,9 +546,11 @@ export class MobileProjectsTranscriptSubmitUi {
                 // Queued follow-ups keep their variables, so the ids of a queued message reach the server queue too.
                 attachments: composerAttachmentBodyRefs(options.variables),
                 deliveryMode: options.deliveryMode ?? (options.parallel ? 'parallel' : undefined),
+                replyTail: true,
             });
             this.host.conversations?.recordSubmitLatencyMark(summary.id, 'post_message_end');
-            const nextSummary = conversationToSummary(updated);
+            const updated = this.mergePostedReply(reply, base, pendingUserMessage.id);
+            const nextSummary = reply.summary ?? conversationToSummary(updated);
             this.host.conversations?.recordSnapshot(nextSummary);
             if (updated.id !== summary.id) {
                 // Isolated parallel: the backend spawned a new worktree conversation. Switch
@@ -584,6 +595,48 @@ export class MobileProjectsTranscriptSubmitUi {
             }
             throw error;
         }
+    }
+
+    /**
+     * The open transcript's document, when the live feed keeps it current: a follow-up then posts without reading
+     * anything first. It only drives what is painted; the backend alone decides between queueing and a new turn.
+     * `undefined` (disconnected, not loaded, behind, or handed to a computer) means read the tail instead.
+     */
+    protected resolveCurrentSubmitBase(summary: QaapAgentConversationSummaryDTO): QaapAgentConversationDTO | undefined {
+        const loaded = this.host.transcriptLastConv;
+        const conversations = this.host.conversations;
+        if (loaded?.id !== summary.id || !loaded.messages.length || this.submitBaseFetches.has(summary.id)
+            || !conversations?.canResumeThreadIncrementally?.(summary.id)) {
+            return undefined;
+        }
+        const current = conversations.findSummaryById(summary.id) ?? summary;
+        if (current.handoff
+            || (loaded.totalMessageCount ?? loaded.messages.length) < (current.messageCount ?? 0)
+            || loaded.messages.some(message => message.id.endsWith(':summary-preview'))) {
+            return undefined;
+        }
+        return loaded;
+    }
+
+    /** The newest messages from the backend, keeping the older history already loaded. Cheap when nothing changed (ETag). */
+    protected async fetchSubmitBase(conversationId: string, loaded: QaapAgentConversationDTO | undefined): Promise<QaapAgentConversationDTO> {
+        this.submitBaseFetches.add(conversationId);
+        try {
+            const tail = await getConversation(conversationId, { limit: QAAP_INITIAL_CONVERSATION_MESSAGE_LIMIT, compact: true, trimText: true });
+            return mergeConversationTailWithLoadedOlder(loaded, tail);
+        } finally {
+            this.submitBaseFetches.delete(conversationId);
+        }
+    }
+
+    /** The POST reply (a tail) over what the transcript holds now, without this send's optimistic row. */
+    protected mergePostedReply(reply: QaapPostedConversationDTO, base: QaapAgentConversationDTO, optimisticId: string): QaapAgentConversationDTO {
+        const { summary: _summary, ...document } = reply;
+        const current = this.host.transcriptLastConv;
+        const loaded = current?.id === reply.id
+            ? { ...current, messages: current.messages.filter(message => message.id !== optimisticId) }
+            : base;
+        return mergeConversationTailWithLoadedOlder(loaded, document);
     }
 
     /**
