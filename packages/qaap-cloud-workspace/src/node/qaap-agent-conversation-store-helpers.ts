@@ -72,6 +72,7 @@ import {
     isIncompleteAgentTurn,
     QAAP_AGENT_MAX_NO_PROGRESS_AUTO_CONTINUES,
 } from '@theia/qaap-transcript/lib/common/qaap-agent-turn-completion';
+import { isQuestionOnlyMessage } from '@theia/qaap-transcript/lib/common/qaap-agent-question-turn';
 import { messageRequestsDevPreview } from '@theia/qaap-shared-core/lib/common/qaap-transcript-preview-offer';
 import { QAAP_AGENT_AUTO_CONTINUE_ENABLED } from './qaap-agent-conversation-store-constants';
 import {
@@ -650,7 +651,12 @@ export function maybeAutoContinueIncompleteTurn(
     if (!autoContinueAllowedForInteraction(conv)) {
         return;
     }
-    if (!isIncompleteAgentTurn(userMessage.content, agentMessage)) {
+    // Helpers and goal-loop turns answer to their parent or evaluator, not to a person who asked a question.
+    // A message sent while the turn ran was injected into it, so it must be a question (or a "thanks") too.
+    const acceptAnsweredQuestions = !conv.delegation && userMessage.goalLoopIteration === undefined
+        && conv.messages.slice(conv.messages.indexOf(userMessage) + 1)
+            .every(message => message.role !== 'user' || isConversationalTurn(message.content) || isQuestionOnlyMessage(message.content));
+    if (!isIncompleteAgentTurn(userMessage.content, agentMessage, { acceptAnsweredQuestions })) {
         return;
     }
     // Hard stop for any failure the heuristics do not classify: the agent already answered this many

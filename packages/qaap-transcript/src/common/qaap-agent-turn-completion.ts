@@ -11,6 +11,7 @@ import {
     buildWebGenerationAutoContinuePrompt,
     messageExplicitlyRequestsWebPage,
 } from './qaap-agent-web-generation-quality-gate';
+import { isFinalAnswerText, isQuestionOnlyMessage } from './qaap-agent-question-turn';
 import { resolveAgentMessageSegments } from '@theia/qaap-shared-core/lib/common/qaap-transcript-trace-model';
 import { normalizeInteractionModeId } from '@theia/qaap-shared-core/lib/common/qaap-qaiq-interaction-flags';
 import { isAgentLimitFailureText, isAgentLimitNoticeReply } from '@theia/qaap-shared-core/lib/common/qaap-agent-failure-message';
@@ -131,16 +132,51 @@ export function agentMessageHasOpenTodos(agentMessage: QaapAgentMessageDTO | und
     return !!checklist?.some(item => item.status !== 'completed');
 }
 
+export interface QaapTurnCompletionOptions {
+    /**
+     * `false` for turns something else drives (delegated helpers, goal loops): a read-only answer to a
+     * question is then judged by the task words alone. Defaults to `true`.
+     */
+    readonly acceptAnsweredQuestions?: boolean;
+}
+
+/**
+ * True when the user only asked a question and the turn read, searched or just wrote, and ended on a final
+ * answer. Turns that ran commands or edited files keep the regular checks.
+ */
+function agentMessageAnswersQuestion(userContent: string | undefined, agentMessage: QaapAgentMessageDTO): boolean {
+    if (!isQuestionOnlyMessage(userContent) || agentMessage.error
+        || agentMessageReportsLimitFailure(agentMessage) || agentMessageReportsToolFailureLoop(agentMessage)) {
+        return false;
+    }
+    const segments = resolveAgentMessageSegments(agentMessage);
+    const stats = resolveTranscriptActivityStats([...segments]);
+    if (stats.shells + stats.edits > 0 || segments.some(segment => segment.type === 'tool' && !segment.finished)) {
+        return false;
+    }
+    // Only what was written after the last tool call is the answer; notes before it are narration.
+    const afterTools = segments.slice(segments.map(segment => segment.type).lastIndexOf('tool') + 1);
+    const answer = segments.length
+        ? afterTools.map(segment => segment.type === 'text' ? segment.content : '').filter(Boolean).join('\n\n')
+        : agentMessage.content;
+    return isFinalAnswerText(answer);
+}
+
 /** True when the agent produced a concrete outcome for the user request. */
 export function agentMessageDeliversTaskOutcome(
     userContent: string | undefined,
     agentMessage: QaapAgentMessageDTO | undefined,
+    options: QaapTurnCompletionOptions = {},
 ): boolean {
     if (!agentMessage || agentMessage.role !== 'agent') {
         return false;
     }
     if (agentMessageHasOpenTodos(agentMessage)) {
         return false;
+    }
+    // Before the web quality gate: a question about a website asks for no page.
+    if (options.acceptAnsweredQuestions !== false && agentMessageAnswersQuestion(userContent, agentMessage)) {
+        return true;
     }
     if (!agentMessageDeliversBaseTaskOutcome(userContent, agentMessage)) {
         return false;
@@ -196,11 +232,12 @@ function agentMessageDeliversBaseTaskOutcome(
 export function isIncompleteAgentTurn(
     userContent: string | undefined,
     agentMessage: QaapAgentMessageDTO | undefined,
+    options: QaapTurnCompletionOptions = {},
 ): boolean {
     if (!isActionableAgentTaskMessage(userContent) || !agentMessage || agentMessage.role !== 'agent') {
         return false;
     }
-    if (agentMessageDeliversTaskOutcome(userContent, agentMessage)) {
+    if (agentMessageDeliversTaskOutcome(userContent, agentMessage, options)) {
         return false;
     }
     // The CLI's tool-failure loop guard ended the turn on purpose: re-posting "keep working" only
