@@ -58,6 +58,8 @@ import { MobileProjectsService } from '@theia/qaap-shared-core/lib/browser/mobil
 import { MobileProjectsPanel } from './mobile-projects-panel';
 import { MobileProjectsPanelFactory } from './mobile-projects-panel-factory';
 import { QaapAppearanceModeService } from '@theia/qaap-shared-core/lib/browser/qaap-appearance-mode-service';
+import { RemoteFileSystemServer } from '@theia/filesystem/lib/common/remote-file-system-provider';
+import { WebSocketConnectionSource } from '@theia/core/lib/browser/messaging/ws-connection-source';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { EditorManager } from '@theia/editor/lib/browser';
 import { MobileProjectChatViewWidgetFactory } from '@theia/qaap-composer/lib/browser/mobile-project-ai-chat-input-widget';
@@ -352,6 +354,12 @@ export class MobileOneColumnShellContribution implements FrontendApplicationCont
     @inject(FileService)
     /** @internal Used by the extracted mobile-one-column-shell-contribution-* modules. */
     public readonly fileService: FileService;
+
+    @inject(RemoteFileSystemServer)
+    public readonly fileSystemServer: RemoteFileSystemServer;
+
+    @inject(WebSocketConnectionSource)
+    public readonly connectionSource: WebSocketConnectionSource;
 
     @inject(EditorManager)
     /** @internal Used by the extracted mobile-one-column-shell-contribution-* modules. */

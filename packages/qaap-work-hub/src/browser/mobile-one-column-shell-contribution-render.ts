@@ -1,6 +1,8 @@
 import type { MobileOneColumnShellContributionContext } from './mobile-one-column-shell-contribution-context';
 // Extracted from mobile-one-column-shell-contribution.ts
 
+import type { RpcProxy } from '@theia/core/lib/common/messaging/proxy-factory';
+import type { RemoteFileSystemServer } from '@theia/filesystem/lib/common/remote-file-system-provider';
 import { Disposable } from '@theia/core/lib/common/disposable';
 import { FrontendApplication } from '@theia/core/lib/browser/frontend-application';
 import { MobileProjectsPanel } from './mobile-projects-panel';
@@ -108,6 +110,11 @@ export function initProjectsPanelFactoryExtracted(ctx: MobileOneColumnShellContr
             fileUploadService: ctx.fileUploadService,
             fileSearchService: ctx.fileSearchService,
             fileService: ctx.fileService,
+            // A short drop only reopens the socket (same channel); a long one opens a new channel.
+            backendReconnectEvents: [
+                ctx.connectionSource.onSocketDidOpen,
+                (ctx.fileSystemServer as RpcProxy<RemoteFileSystemServer>).onDidOpenConnection,
+            ],
             workspaceService: ctx.workspaceService,
             editorManager: ctx.editorManager,
             monacoEditorProvider: ctx.monacoEditorProvider,

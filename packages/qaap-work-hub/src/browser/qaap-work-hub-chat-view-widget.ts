@@ -35,6 +35,9 @@ import { Widget as LuminoWidget } from '@lumino/widgets';
 import { Message } from '@lumino/messaging';
 import { EditorManager } from '@theia/editor/lib/browser';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
+import type { RpcProxy } from '@theia/core/lib/common/messaging/proxy-factory';
+import { RemoteFileSystemServer } from '@theia/filesystem/lib/common/remote-file-system-provider';
+import { WebSocketConnectionSource } from '@theia/core/lib/browser/messaging/ws-connection-source';
 import { FileUploadService } from '@theia/filesystem/lib/common/upload/file-upload';
 import { FileSearchService } from '@theia/file-search/lib/common/file-search-service';
 import { MonacoEditorProvider } from '@theia/monaco/lib/browser/monaco-editor-provider';
@@ -109,6 +112,12 @@ export class QaapWorkHubChatViewWidget extends ChatViewWidget {
     protected readonly fileSearchService: FileSearchService;
     @inject(FileService)
     protected readonly fileService: FileService;
+
+    @inject(RemoteFileSystemServer)
+    protected readonly fileSystemServer: RemoteFileSystemServer;
+
+    @inject(WebSocketConnectionSource)
+    protected readonly connectionSource: WebSocketConnectionSource;
     @inject(WorkspaceService)
     protected readonly workspaceService: WorkspaceService;
     @inject(EditorManager)
@@ -249,6 +258,11 @@ export class QaapWorkHubChatViewWidget extends ChatViewWidget {
                 fileUploadService: this.fileUploadService,
                 fileSearchService: this.fileSearchService,
                 fileService: this.fileService,
+                // A short drop only reopens the socket (same channel); a long one opens a new channel.
+                backendReconnectEvents: [
+                    this.connectionSource.onSocketDidOpen,
+                    (this.fileSystemServer as RpcProxy<RemoteFileSystemServer>).onDidOpenConnection,
+                ],
                 workspaceService: this.workspaceService,
                 editorManager: this.editorManager,
                 monacoEditorProvider: this.monacoEditorProvider,

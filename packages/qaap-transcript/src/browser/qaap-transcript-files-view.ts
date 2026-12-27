@@ -25,6 +25,7 @@ export interface TranscriptFileTreeEntry {
     readonly resourcePath: string;
     readonly relativePath: string;
     readonly isDirectory: boolean;
+    readonly isSymbolicLink?: boolean;
 }
 
 /** Git / SCM decoration for a tree row — same source as the IDE Explorer. */
@@ -54,7 +55,8 @@ export interface TranscriptFilesViewServices {
         resourcePath: string,
         options?: TranscriptPreviewMonacoEditorOptions,
     ): Promise<TranscriptPreviewMonacoEditor | undefined>;
-    watchFileTreeChanges?(onChange: () => void): Disposable;
+    /** Reports changed resources; no argument means events may have been lost and anything may have changed. */
+    watchFileTreeChanges?(onChange: (changes?: readonly TranscriptFileChange[]) => void): Disposable;
     /** Re-render tree when Explorer-style decorations change. */
     watchFileDecorations?(onChange: () => void): Disposable;
     localize(key: string, defaultValue: string, ...args: string[]): string;
@@ -285,6 +287,9 @@ export const TRANSCRIPT_FILES_SKIP_DIRS = new Set([
     'coverage',
 ]);
 
+/** Rows a filter renders: one typed character can match the whole project. */
+export const TRANSCRIPT_FILES_FILTER_MAX_ROWS = 200;
+
 /** Binary formats the Files view never tries to read as text. */
 const TRANSCRIPT_BINARY_EXTENSIONS = new Set([
     'png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'bmp', 'ico', 'icns', 'tif', 'tiff', 'heic', 'psd',
@@ -397,6 +402,9 @@ export function findTranscriptReadmeEntry(
 }
 
 import type { TranscriptFilesMount, TranscriptFilesViewMode } from '@theia/qaap-transcript-overlay/lib/browser/qaap-transcript-surface-types';
+import { TranscriptFilesTreeRefresh, type TranscriptFileChange } from './qaap-transcript-files-tree-refresh';
+
+export type { TranscriptFileChange } from './qaap-transcript-files-tree-refresh';
 
 export type { TranscriptFilesMount, TranscriptFilesViewMode } from '@theia/qaap-transcript-overlay/lib/browser/qaap-transcript-surface-types';
 
@@ -1725,7 +1733,23 @@ export function mountTranscriptFilesView(
         }
     }));
 
-    const ensureChildren = async (resourcePath: string): Promise<readonly TranscriptFileTreeEntry[]> => {
+    const listSorted = async (resourcePath: string): Promise<readonly TranscriptFileTreeEntry[]> => {
+        const children = await services.listDirectory(resourcePath);
+        return [...children]
+            .sort((left, right) => {
+                if (left.isDirectory !== right.isDirectory) {
+                    return left.isDirectory ? -1 : 1;
+                }
+                return left.name.localeCompare(right.name);
+            })
+            .map(child => ({
+                ...child,
+                relativePath: services.relativePathForResource(child.resourcePath, state.rootUri),
+            }));
+    };
+
+    /** `quiet`: called by the render itself, which needs no other render for it. */
+    const ensureChildren = async (resourcePath: string, quiet = false): Promise<readonly TranscriptFileTreeEntry[]> => {
         const cached = state.childrenByPath.get(resourcePath);
         if (cached) {
             return cached;
@@ -1734,20 +1758,11 @@ export function mountTranscriptFilesView(
             return [];
         }
         state.loadingPaths.add(resourcePath);
-        renderTree();
+        if (!quiet) {
+            renderTree();
+        }
         try {
-            const children = await services.listDirectory(resourcePath);
-            const sorted = [...children]
-                .sort((left, right) => {
-                    if (left.isDirectory !== right.isDirectory) {
-                        return left.isDirectory ? -1 : 1;
-                    }
-                    return left.name.localeCompare(right.name);
-                })
-                .map(child => ({
-                    ...child,
-                    relativePath: services.relativePathForResource(child.resourcePath, state.rootUri),
-                }));
+            const sorted = await listSorted(resourcePath);
             state.childrenByPath.set(resourcePath, sorted);
             state.failedPaths.delete(resourcePath);
             return sorted;
@@ -1760,7 +1775,9 @@ export function mountTranscriptFilesView(
             return [];
         } finally {
             state.loadingPaths.delete(resourcePath);
-            renderTree();
+            if (!quiet) {
+                renderTree();
+            }
         }
     };
 
@@ -1779,7 +1796,7 @@ export function mountTranscriptFilesView(
         if (state.filter.trim()) {
             const all: TranscriptFileTreeEntry[] = [];
             const walk = async (resourcePath: string): Promise<void> => {
-                const children = await ensureChildren(resourcePath);
+                const children = await ensureChildren(resourcePath, true);
                 for (const child of children) {
                     if (state.changedOnly && !isChangedEntry(child)) {
                         continue;
@@ -1803,7 +1820,7 @@ export function mountTranscriptFilesView(
 
         const rows: TreeRow[] = [];
         const walk = async (resourcePath: string, depth: number): Promise<void> => {
-            const children = await ensureChildren(resourcePath);
+            const children = await ensureChildren(resourcePath, true);
             for (const child of children) {
                 if (child.isDirectory && shouldSkipTranscriptFilesDirectory(child.name)) {
                     continue;
@@ -1923,8 +1940,19 @@ export function mountTranscriptFilesView(
                 treeScroll.append(empty);
                 return;
             }
-            for (const row of rows) {
+            const limit = state.filter.trim() ? TRANSCRIPT_FILES_FILTER_MAX_ROWS : rows.length;
+            for (const row of rows.slice(0, limit)) {
                 treeScroll.append(createTreeRow(row.entry, row.depth));
+            }
+            if (rows.length > limit) {
+                const more = document.createElement('div');
+                more.className = 'theia-mobile-transcript-files-tree-empty';
+                more.textContent = services.localize(
+                    'qaap/mobileProjects/filesMoreMatches',
+                    '{0} more results. Refine the filter to see them.',
+                    String(rows.length - limit),
+                );
+                treeScroll.append(more);
             }
         } finally {
             renderTreeInFlight = false;
@@ -1934,6 +1962,33 @@ export function mountTranscriptFilesView(
             }
         }
     };
+
+    let intersecting = true;
+    const treeRefresh = new TranscriptFilesTreeRefresh({
+        rootUri,
+        childrenByPath: state.childrenByPath,
+        loadingPaths: state.loadingPaths,
+        failedPaths: state.failedPaths,
+        expanded: state.expanded,
+        showsFolder: folder => !shouldSkipTranscriptFilesDirectory(folder.name)
+            && (!!state.filter.trim() || state.changedOnly || state.expanded.has(folder.resourcePath)),
+        isShown: () => root.isConnected && intersecting && document.visibilityState !== 'hidden'
+            && (typeof layout.checkVisibility !== 'function' || layout.checkVisibility({ visibilityProperty: true })),
+        list: listSorted,
+        forgetPreview: resourcePath => {
+            if (resourcePath === undefined) {
+                previewTextCache.clear();
+                return;
+            }
+            for (const cached of Array.from(previewTextCache.keys())) {
+                if (cached === resourcePath || cached.startsWith(`${resourcePath}/`)) {
+                    previewTextCache.delete(cached);
+                }
+            }
+        },
+        render: () => { void renderTree(); },
+    });
+    const onViewShown = (): void => treeRefresh.resume();
 
     const onFilterInput = (): void => {
         state.filter = filterInput.value;
@@ -2260,12 +2315,19 @@ export function mountTranscriptFilesView(
     }));
 
     if (services.watchFileTreeChanges) {
-        disposables.push(services.watchFileTreeChanges(() => {
-            state.childrenByPath.clear();
-            state.failedPaths.clear();
-            previewTextCache.clear();
-            void renderTree();
-        }));
+        disposables.push(treeRefresh);
+        disposables.push(services.watchFileTreeChanges(changes => treeRefresh.accept(changes)));
+        document.addEventListener('visibilitychange', onViewShown);
+        disposables.push(Disposable.create(() => document.removeEventListener('visibilitychange', onViewShown)));
+        // Fires when the view is attached again or its panel reopens.
+        if (typeof window.IntersectionObserver === 'function') {
+            const observer = new window.IntersectionObserver(entries => {
+                intersecting = entries[entries.length - 1]?.isIntersecting ?? true;
+                onViewShown();
+            });
+            observer.observe(layout);
+            disposables.push(Disposable.create(() => observer.disconnect()));
+        }
     }
     if (services.watchFileDecorations) {
         disposables.push(services.watchFileDecorations(() => {
@@ -2433,6 +2495,7 @@ export function mountTranscriptFilesView(
             resourcePath = new URI(state.rootUri).resolve(relativePath).toString();
         }
         const parts = relativePath.split('/').filter(Boolean);
+        await treeRefresh.flushNow();
         state.expanded.add(state.rootUri);
         await ensureChildren(state.rootUri);
         for (let index = 1; index < parts.length; index++) {
@@ -2457,6 +2520,7 @@ export function mountTranscriptFilesView(
         layout.hidden = false;
         changesHost.hidden = true;
         relayoutVisibleFilesTree();
+        treeRefresh.resume();
     };
 
     const applyViewMode = (mode: TranscriptFilesViewMode): void => {
@@ -2534,6 +2598,7 @@ export function mountTranscriptFilesView(
     const viewMode = (): TranscriptFilesViewMode => state.viewMode;
 
     const refreshIfEmpty = (): void => {
+        treeRefresh.resume();
         if (state.loadingPaths.has(state.rootUri)) {
             return;
         }

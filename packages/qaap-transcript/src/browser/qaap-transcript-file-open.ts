@@ -6,7 +6,8 @@
 import URI from '@theia/core/lib/common/uri';
 import { FileUri } from '@theia/core/lib/common/file-uri';
 import { nls } from '@theia/core/lib/common/nls';
-import { Disposable } from '@theia/core/lib/common/disposable';
+import { Disposable, DisposableCollection } from '@theia/core/lib/common/disposable';
+import type { Event } from '@theia/core/lib/common/event';
 import { CommandRegistry } from '@theia/core/lib/common/command';
 import { matchesMobileOneColumnLayout } from '@theia/core/lib/browser/shell/mobile-layout-state';
 import { LabelProvider, URIIconReference } from '@theia/core/lib/browser';
@@ -16,6 +17,7 @@ import { DecorationsService } from '@theia/core/lib/browser/decorations-service'
 import { EditorManager } from '@theia/editor/lib/browser';
 import { MonacoEditorProvider } from '@theia/monaco/lib/browser/monaco-editor-provider';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
+import { FileChangeType } from '@theia/filesystem/lib/common/files';
 import { WorkspaceService } from '@theia/workspace/lib/browser';
 import { MarkdownPreviewHandler } from '@theia/preview/lib/browser/markdown/markdown-preview-handler';
 import type { ApplicationShell } from '@theia/core/lib/browser/shell/application-shell';
@@ -177,6 +179,7 @@ export function createTranscriptFilesViewServices(
     markdownPreviewHandler?: MarkdownPreviewHandler,
     decorationsService?: DecorationsService,
     colorRegistry?: ColorRegistry,
+    backendReconnectEvents: ReadonlyArray<Event<unknown>> = [],
 ): TranscriptFilesViewServices {
     const mobileMode = matchesMobileOneColumnLayout();
     return {
@@ -188,6 +191,7 @@ export function createTranscriptFilesViewServices(
                 resourcePath: child.resource.toString(),
                 relativePath: child.name,
                 isDirectory: child.isDirectory,
+                isSymbolicLink: child.isSymbolicLink,
             } satisfies TranscriptFileTreeEntry));
         },
         relativePathForResource: (resourcePath, rootUri) => {
@@ -257,10 +261,16 @@ export function createTranscriptFilesViewServices(
             )
             : undefined,
         watchFileTreeChanges: onChange => {
-            const subscription = fileService.onDidFilesChange(() => {
-                onChange();
-            });
-            return Disposable.create(() => subscription.dispose());
+            const toDispose = new DisposableCollection();
+            toDispose.push(fileService.onDidFilesChange(event => onChange(event.changes.map(change => ({
+                resourcePath: change.resource.toString(),
+                type: change.type === FileChangeType.ADDED ? 'added' : change.type === FileChangeType.DELETED ? 'deleted' : 'updated',
+            })))));
+            // Events of a dropped connection are lost.
+            for (const onDidReconnect of backendReconnectEvents) {
+                toDispose.push(onDidReconnect(() => onChange()));
+            }
+            return toDispose;
         },
         watchFileDecorations: decorationsService
             ? onChange => {
