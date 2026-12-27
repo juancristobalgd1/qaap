@@ -47,7 +47,8 @@ export function applyQaapPreviewRequestConditionals(method: string | undefined, 
     if ((method !== 'GET' && method !== 'HEAD') || headers.range !== undefined) {
         return false;
     }
-    const tags = (received.match(ENTITY_TAG_PATTERN) ?? [])
+    const receivedTags: readonly string[] = received.match(ENTITY_TAG_PATTERN) ?? [];
+    const tags = receivedTags
         .filter(tag => tag.endsWith(`${ETAG_SUFFIX}"`))
         .map(tag => `${tag.slice(0, -(ETAG_SUFFIX.length + 1))}"`);
     if (tags.length === 0) {
