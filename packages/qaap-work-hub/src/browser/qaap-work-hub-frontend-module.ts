@@ -92,7 +92,7 @@ import {
     QaapBootstrapStatusTool,
 } from '@theia/qaap-shared-core/lib/browser/qaap-bootstrap-tool-providers';
 import { QaapAgUiFrontendToolService } from '@theia/qaap-shared-core/lib/browser/qaap-ag-ui-frontend-tool-service';
-import { alignQaapAnimationsToGrid } from '@theia/qaap-shared-core/lib/browser/qaap-animation-grid';
+import { QaapAnimationGridContribution } from './qaap-animation-grid-contribution';
 import { FrontendApplicationContribution } from '@theia/core/lib/browser/frontend-application-contribution';
 import { QaapUserMcpMigrationContribution } from './qaap-user-mcp-migration-contribution';
 import { QaapPluginsMarketplaceEntryContribution } from './qaap-plugins-marketplace-entry-contribution';
@@ -337,7 +337,8 @@ export default new ContainerModule((bind, _unbind, isBound, rebind, _unbindAsync
     // Classes standing in for the `:has()` on the streaming transcript's ancestors (H4.2 / R2).
     bind(QaapHasStateClasses).toSelf().inSingletonScope();
     bind(FrontendApplicationContribution).toService(QaapHasStateClasses);
-    bind(FrontendApplicationContribution).toConstantValue({ onStart: () => { alignQaapAnimationsToGrid(document); } });
+    bind(QaapAnimationGridContribution).toSelf().inSingletonScope();
+    bind(FrontendApplicationContribution).toService(QaapAnimationGridContribution);
 
     bind(QaapWorkHubDialogScrollFadesContribution).toSelf().inSingletonScope();
     bind(FrontendApplicationContribution).toService(QaapWorkHubDialogScrollFadesContribution);
