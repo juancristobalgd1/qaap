@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { resolveQaapRetryBackoffDelayMs } from '@theia/qaap-adapters/lib/common/qaap-retry-backoff';
 import URI from '@theia/core/lib/common/uri';
 import { Disposable } from '@theia/core/lib/common/disposable';
 import { Emitter, Event } from '@theia/core/lib/common/event';
@@ -46,6 +47,24 @@ export const WS_RECONNECT_MAX_MS = 30_000;
  */
 export const WS_RECONNECT_FAST_ATTEMPTS = 6;
 export const WS_RECONNECT_SLOW_MAX_MS = 5 * 60_000;
+
+/** First retry after a dropped socket, and the cap while a short cut is still the likely cause. */
+export const WS_RECONNECT_BASE_MS = 500;
+export const WS_RECONNECT_QUICK_MAX_MS = 2_000;
+export const WS_RECONNECT_QUICK_ATTEMPTS = 4;
+
+/**
+ * Wait before the next WebSocket reconnect. Live replies are not polled over HTTP, so the text stands still
+ * until the socket is back: the first retries are close together (0.5, 1, 2, 2 s, jittered), and a server that
+ * is still down after them gets the exponential backoff.
+ */
+export function resolveWebSocketReconnectDelayMs(attempt: number, random?: () => number): number {
+    return resolveQaapRetryBackoffDelayMs(attempt, {
+        baseDelayMs: WS_RECONNECT_BASE_MS,
+        maxDelayMs: attempt < WS_RECONNECT_QUICK_ATTEMPTS ? WS_RECONNECT_QUICK_MAX_MS : resolveWebSocketReconnectMaxDelayMs(attempt),
+        random,
+    });
+}
 
 /** Backoff cap for the next WebSocket reconnect after `attempt` consecutive failures. */
 export function resolveWebSocketReconnectMaxDelayMs(attempt: number): number {

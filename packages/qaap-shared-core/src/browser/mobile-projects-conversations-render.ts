@@ -119,6 +119,17 @@ export function installVisibilityReconnectExtracted(ctx: MobileProjectsConversat
         };
         document.addEventListener('visibilitychange', reconnect);
         window.addEventListener('pageshow', reconnect);
+        window.addEventListener('online', () => {
+            // The network is back: retry now instead of sitting out the backoff. A socket that is open or
+            // already connecting is left alone.
+            const state = ctx.socket?.readyState;
+            if (state === WebSocket.OPEN || state === WebSocket.CONNECTING) {
+                return;
+            }
+            ctx.clearReconnectTimers();
+            ctx.wsReconnectAttempt = 0;
+            ctx.openWebSocket();
+        });
 }
 
 export function getConversationsForCwdExtracted(ctx: MobileProjectsConversationsContext, cwd: string): QaapAgentConversationSummaryDTO[] {
@@ -411,6 +422,11 @@ export function openWebSocketExtracted(ctx: MobileProjectsConversationsContext):
             });
 
             socket.addEventListener('close', () => {
+                if (ctx.socket && ctx.socket !== socket) {
+                    // Closed on purpose and already replaced: its late `close` must not orphan the new socket.
+                    ctx.transportWasDisconnected = true;
+                    return;
+                }
                 ctx.socket = undefined;
                 if (ctx.wsSnapshotFallbackHandle !== undefined) {
                     window.clearTimeout(ctx.wsSnapshotFallbackHandle);
