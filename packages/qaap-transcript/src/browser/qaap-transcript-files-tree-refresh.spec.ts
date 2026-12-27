@@ -27,6 +27,8 @@ class FakeProject {
     /** path → whether it is a directory. */
     readonly nodes = new Map<string, boolean>([[ROOT, true]]);
     listings = 0;
+    /** Holds listings until the test releases them: each one answers with the folder as it was when asked. */
+    gate: Promise<void> | undefined;
     protected pending = new FileChangeCollection();
 
     children(dir: string): [string, boolean][] {
@@ -161,12 +163,14 @@ describe('qaap-transcript-files-view refresh on file events', function (): void 
                 if (project.nodes.get(target) !== true) {
                     throw new Error('not a directory');
                 }
-                return project.children(target).map(([path, isDirectory]) => ({
+                const listing = project.children(target).map(([path, isDirectory]) => ({
                     name: path.slice(path.lastIndexOf('/') + 1),
                     resourcePath: path.replace(ROOT, rootUri),
                     relativePath: path.slice(ROOT.length + 1),
                     isDirectory,
                 }));
+                await project.gate;
+                return listing;
             },
             relativePathForResource: resource => resource.slice(rootUri.length + 1),
             readFile: async () => '',
@@ -378,6 +382,29 @@ describe('qaap-transcript-files-view refresh on file events', function (): void 
         await view.settle();
         expect(view.rows()).to.deep.equal([`${ROOT}/src/b/many1.ts`]);
         expect(view.host.querySelector('.theia-mobile-transcript-files-tree-empty')).to.be.null;
+        view.dispose();
+    });
+
+    it('reads a folder again when it is replaced while its listing is in flight', async () => {
+        const view = await openSample();
+        await view.click(`${ROOT}/src/a`);
+        await view.click(`${ROOT}/src/a`);
+        let release = (): void => undefined;
+        view.project.gate = new Promise<void>(resolve => release = resolve);
+        view.project.add(`${ROOT}/src/a/early.ts`);
+        view.deliver();
+        const [id, run] = timers.entries().next().value!;
+        timers.delete(id);
+        run();
+        view.project.remove(`${ROOT}/src/a`, false);
+        view.deliver();
+        view.project.add(`${ROOT}/src/a`, true);
+        view.project.nodes.set(`${ROOT}/src/a/moved-in.ts`, false);
+        view.deliver();
+        view.project.gate = undefined;
+        release();
+        await view.settle();
+        expect(view.rows()).to.deep.equal(view.project.expectedRows(view.expanded));
         view.dispose();
     });
 

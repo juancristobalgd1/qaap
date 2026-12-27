@@ -104,6 +104,10 @@ export class TranscriptFilesTreeRefresh implements Disposable {
 
     protected markAll(): void {
         this.reconcile = true;
+        // Listings in flight are not cached yet.
+        for (const folder of this.host.loadingPaths) {
+            this.dirty.add(folder);
+        }
         this.host.forgetPreview(undefined);
     }
 
@@ -134,9 +138,14 @@ export class TranscriptFilesTreeRefresh implements Disposable {
                     if (cached === path || cached.startsWith(`${path}/`)) {
                         childrenByPath.delete(cached);
                         this.host.failedPaths.delete(cached);
+                        if (this.running) {
+                            // A read in flight could put the old listing back.
+                            this.dirty.add(cached);
+                        }
                     }
                 }
-            } else if (childrenByPath.has(path)) {
+            }
+            if (loadingPaths.has(path) || (change.type === 'updated' && childrenByPath.has(path))) {
                 this.dirty.add(path);
             }
             const parent = resource.parent.toString();
