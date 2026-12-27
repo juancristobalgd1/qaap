@@ -20,7 +20,7 @@ import { isSuccessfulAgentTurn } from '../common/qaap-agent-turn-outcome';
 import { goalLoopSummaryFields } from '../common/qaap-agent-goal-loop-labels';
 import { withQaapRemoteLiveState } from '../common/qaap-remote-control-ui-model';
 import { normalizeCwd } from './mobile-projects-active-tasks';
-import { SSE_RECONNECT_BASE_MS, SSE_RECONNECT_MAX_MS, resolveWebSocketReconnectMaxDelayMs } from './mobile-projects-conversations';
+import { SSE_RECONNECT_BASE_MS, SSE_RECONNECT_MAX_MS, resolveWebSocketReconnectDelayMs } from './mobile-projects-conversations';
 import { resolveQaapRetryBackoffDelayMs } from '@theia/qaap-adapters/lib/common/qaap-retry-backoff';
 import { refreshControlPlaneConnectionToken } from './qaap-ws-connection-token-refresh';
 import type { ConversationMessageDeltaEvent, ConversationMessageEvent, ConversationServerEvent } from './mobile-projects-conversations';
@@ -182,10 +182,7 @@ export function scheduleWebSocketReconnectExtracted(ctx: MobileProjectsConversat
         // Best-effort refresh of the control-plane connection token cookie before opening the next
         // socket so tabs left open across a deploy do not race a slow health GET on reconnect.
         const refreshed = refreshControlPlaneConnectionToken();
-        const delay = resolveQaapRetryBackoffDelayMs(ctx.wsReconnectAttempt, {
-            baseDelayMs: 1_000,
-            maxDelayMs: resolveWebSocketReconnectMaxDelayMs(ctx.wsReconnectAttempt),
-        });
+        const delay = resolveWebSocketReconnectDelayMs(ctx.wsReconnectAttempt);
         ctx.wsReconnectAttempt++;
         ctx.wsReconnectHandle = window.setTimeout(() => {
             ctx.wsReconnectHandle = undefined;
@@ -245,6 +242,23 @@ export function clearReconnectTimersExtracted(ctx: MobileProjectsConversationsCo
         }
 }
 
+/** How long a frame may take to decompress before it is dropped, so that it cannot hold back the frames behind it. */
+export const LIVE_FRAME_EXPANSION_TIMEOUT_MS = 10_000;
+
+/** `expansion`, rejected if it has not settled in time. The dropped frame leaves a gap, which the client resyncs. */
+function settleInTime<T>(expansion: Promise<T>): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const settled = Promise.race([
+        expansion,
+        new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error('live frame expansion timed out')), LIVE_FRAME_EXPANSION_TIMEOUT_MS);
+        }),
+    ]).finally(() => clearTimeout(timer));
+    // Handled here: it may reject before its turn in the arrival order comes.
+    settled.catch(() => undefined);
+    return settled;
+}
+
 /** Per conversation, the last live frame still being expanded or applied. */
 const liveFrameTails = new WeakMap<MobileProjectsConversationsContext, Map<string, Promise<void>>>();
 
@@ -273,8 +287,7 @@ function applyInArrivalOrder(ctx: MobileProjectsConversationsContext, conversati
 }
 
 export function dispatchLiveMessageExtracted(ctx: MobileProjectsConversationsContext, payload: ConversationMessageEvent): Promise<void> {
-        const expansion = expandAgentMessageForWire(payload.message);
-        expansion.catch(() => undefined);
+        const expansion = settleInTime(expandAgentMessageForWire(payload.message));
         return applyInArrivalOrder(ctx, payload.conversationId, async () => {
             const message = await expansion;
             const expanded: ConversationMessageEvent = message === payload.message
@@ -287,8 +300,7 @@ export function dispatchLiveMessageExtracted(ctx: MobileProjectsConversationsCon
 }
 
 export function dispatchLiveMessageDeltaExtracted(ctx: MobileProjectsConversationsContext, payload: ConversationMessageDeltaEvent): Promise<void> {
-        const expansion = expandAgentMessageWireDelta(payload.delta);
-        expansion.catch(() => undefined);
+        const expansion = settleInTime(expandAgentMessageWireDelta(payload.delta));
         return applyInArrivalOrder(ctx, payload.conversationId, async () => {
             const delta = await expansion;
             const expanded: ConversationMessageDeltaEvent = delta === payload.delta

@@ -344,6 +344,43 @@ describe('MobileProjectsTranscriptLiveUi', () => {
         }
     });
 
+    it('does not reread a settled conversation with interactive approvals while other conversations change', () => {
+        const chatHost = document.createElement('div');
+        const composerHost = document.createElement('div');
+        document.body.append(chatHost, composerHost);
+        const host = createHost(chatHost, composerHost);
+        const summary = { id: 'conv-idle', cwd: '/repo', agentId: 'claude', title: 't', status: 'idle' as const, createdAt: 1, updatedAt: 10, messageCount: 1 };
+        const liveUi = new MobileProjectsTranscriptLiveUi(host);
+        const liveUiAny = liveUi as unknown as {
+            refreshOpenTranscriptConversation: () => Promise<void>;
+            isWatchingOpenTranscript: (id: string) => boolean;
+            resolveTranscriptRefreshContext: () => unknown;
+            ensureTranscriptLiveController: () => { watch: (id: string) => void; stopWatch: () => void; onScheduleRefresh: (() => void) | undefined };
+            ensureTranscriptConversationRefresh: () => void;
+        };
+        let reads = 0;
+        liveUiAny.refreshOpenTranscriptConversation = async () => { reads++; };
+        liveUiAny.isWatchingOpenTranscript = () => true;
+        liveUiAny.resolveTranscriptRefreshContext = () => ({ project: {}, summary, chatHost });
+        host.transcriptOpenSummaryId = summary.id;
+        const controller = liveUiAny.ensureTranscriptLiveController();
+        controller.watch(summary.id);
+        host.transcriptScheduleRefresh = controller.onScheduleRefresh;
+        // No approval policy stored: the default one, which asks interactively.
+        host.transcriptLastConv = { ...summary, messages: [{ id: 'u1', role: 'user', content: 'hi', createdAt: 5 }] };
+        reads = 0;
+        try {
+            for (let tick = 0; tick < 50; tick++) {
+                liveUiAny.ensureTranscriptConversationRefresh();
+            }
+            expect(reads).to.equal(1);
+        } finally {
+            controller.stopWatch();
+            chatHost.remove();
+            composerHost.remove();
+        }
+    });
+
     it('handleTranscriptTransportReconnected rehydrates from the server and re-arms the active poll', () => {
         const chatHost = document.createElement('div');
         const composerHost = document.createElement('div');

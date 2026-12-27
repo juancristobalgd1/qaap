@@ -612,11 +612,10 @@ export function ensureTranscriptConversationRefreshExtracted(ctx: MobileProjects
         }
         // Settled turn: every detail tick used to force a GET and re-arm the submit grace poll. Now a
         // settled conversation refetches only when its visible state changed, at most once per throttle
-        // window. Pending visual evidence or interactive approvals keep the forced refresh.
+        // window. Pending visual evidence keeps the forced refresh. Interactive approvals (the default policy)
+        // do not: they have their own poll, and this runs on every change of ANY conversation.
         const conv = ctx.host.transcriptLastConv;
-        const needsLiveRefresh = context.summary.visualVerificationPending === true
-            || (conv !== undefined && conversationUsesInteractiveApprovals(conv));
-        if (needsLiveRefresh) {
+        if (context.summary.visualVerificationPending === true) {
             controller.ensureActivePoll();
             void ctx.refreshOpenTranscriptConversation({ forcePoll: true });
             return;

@@ -139,3 +139,67 @@ describe('MobileProjectsConversations live transport', () => {
         expect(conversations.canResumeThreadIncrementally('a')).to.equal(false);
     });
 });
+
+describe('MobileProjectsConversations live reconnect', () => {
+    let disableJSDOM: (() => void) | undefined;
+    let conversationsModule: typeof import('./mobile-projects-conversations');
+    let originalWebSocket: unknown;
+
+    before(() => {
+        disableJSDOM = enableJSDOM();
+        conversationsModule = require('./mobile-projects-conversations');
+    });
+    after(() => disableJSDOM?.());
+
+    beforeEach(() => {
+        FakeWebSocket.instances = [];
+        originalWebSocket = (global as unknown as { WebSocket?: unknown }).WebSocket;
+        (global as unknown as { WebSocket: unknown }).WebSocket = FakeWebSocket;
+        (window as unknown as { WebSocket: unknown }).WebSocket = FakeWebSocket;
+    });
+    afterEach(() => {
+        (global as unknown as { WebSocket: unknown }).WebSocket = originalWebSocket;
+        (window as unknown as { WebSocket: unknown }).WebSocket = originalWebSocket;
+    });
+
+    it('retries a dropped socket within seconds, then backs off while the server stays down', () => {
+        const delays = Array.from({ length: 12 }, (_, attempt) => conversationsModule.resolveWebSocketReconnectDelayMs(attempt, () => 0.5));
+        expect(delays.slice(0, 4)).to.deep.equal([500, 1_000, 2_000, 2_000]);
+        // A server down for a minute sees a handful of attempts per client, not a stream of them.
+        let elapsed = 0;
+        const attemptsInAMinute = delays.filter(delay => (elapsed += delay) <= 60_000).length;
+        expect(attemptsInAMinute).to.be.at.most(7);
+        expect(delays[11]).to.equal(conversationsModule.WS_RECONNECT_SLOW_MAX_MS);
+    });
+
+    it('retries at once when the network comes back, without doubling a socket that is up or connecting', () => {
+        const conversations = new conversationsModule.MobileProjectsConversations();
+        conversations.installVisibilityReconnect();
+        conversations.openWebSocket();
+        const first = FakeWebSocket.instances[0];
+        window.dispatchEvent(new window.Event('online'));
+        first.open();
+        window.dispatchEvent(new window.Event('online'));
+        expect(FakeWebSocket.instances).to.have.length(1);
+        first.close();
+        expect(conversations.wsReconnectHandle).to.not.equal(undefined);
+        window.dispatchEvent(new window.Event('online'));
+        expect(FakeWebSocket.instances).to.have.length(2);
+        expect(conversations.wsReconnectHandle).to.equal(undefined);
+        expect(conversations.socket).to.equal(FakeWebSocket.instances[1]);
+    });
+
+    it('ignores the late close of a socket that was already replaced', () => {
+        const conversations = new conversationsModule.MobileProjectsConversations();
+        conversations.openWebSocket();
+        const first = FakeWebSocket.instances[0];
+        first.open();
+        // As in a browser, where `close` is delivered later: the socket is closing and its replacement is made first.
+        first.readyState = FakeWebSocket.CLOSING;
+        conversations.openWebSocket();
+        const second = FakeWebSocket.instances[1];
+        first.close();
+        expect(conversations.socket).to.equal(second);
+        expect(conversations.wsReconnectHandle).to.equal(undefined);
+    });
+});
