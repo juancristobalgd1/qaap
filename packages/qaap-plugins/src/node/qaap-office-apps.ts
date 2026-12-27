@@ -51,7 +51,7 @@ function labels(name: QaapOfficeAppName): { title: string; description: string }
         };
         case 'spreadsheets': return {
             title: nls.localize('qaap/office/spreadsheets', 'Spreadsheets'),
-            description: nls.localize('qaap/office/spreadsheetsDesc', 'Read Excel workbooks and switch between sheets.'),
+            description: nls.localize('qaap/office/spreadsheetsDesc', 'Create and edit Excel workbooks in your project.'),
         };
         case 'documents': return {
             title: nls.localize('qaap/office/documents', 'Documents'),
@@ -132,7 +132,7 @@ export function renderOfficeApp(name: QaapOfficeAppName): string | undefined {
     const extension = QAAP_OFFICE_FORMATS[name];
     const titles: Record<QaapOfficeAppName, string> = {
         documents: nls.localize('qaap/office/openWord', 'Open your Word file'),
-        spreadsheets: nls.localize('qaap/office/openExcel', 'Open your Excel file'),
+        spreadsheets: nls.localize('qaap/office/openExcel', 'Excel workbooks'),
         presentations: nls.localize('qaap/office/openPowerPoint', 'Open your PowerPoint file'),
         pdf: nls.localize('qaap/office/openPdf', 'Open your PDF file'),
     };
@@ -160,6 +160,22 @@ export function renderOfficeApp(name: QaapOfficeAppName): string | undefined {
         <div id="office-controls" class="office-view-controls"
             data-previous="${html(label.previous)}"
             data-next="${html(label.next)}"
+            data-cell="${html(nls.localize('qaap/office/book/cell', 'Cell address'))}"
+            data-formula="${html(nls.localize('qaap/office/book/formula', 'Formula or value'))}"
+            data-save-failed="${html(nls.localize('qaap/office/book/save-failed', 'Save failed. Check the edit or reopen the file.'))}"
+            data-book-failed="${html(nls.localize('qaap/office/book/book-failed', 'Could not open or create this workbook. Choose a unique name in an existing project folder.'))}"
+            data-saved="${html(nls.localize('qaap/office/book/saved', 'Saved'))}"
+            data-saving="${html(nls.localize('qaap/office/book/saving', 'Saving…'))}"
+            data-drawings="${html(nls.localize('qaap/office/book/drawings', 'Charts and drawings hidden'))}"
+            data-view-only="${html(nls.localize('qaap/office/book/view-only', 'Read only'))}"
+            data-add-sheet="${html(nls.localize('qaap/office/book/add-sheet', 'Add worksheet'))}"
+            data-bold="${html(nls.localize('qaap/office/book/bold', 'Bold'))}"
+            data-italic="${html(nls.localize('qaap/office/book/italic', 'Italic'))}"
+            data-left="${html(nls.localize('qaap/office/book/left', 'Align left'))}"
+            data-center="${html(nls.localize('qaap/office/book/center', 'Center'))}"
+            data-right="${html(nls.localize('qaap/office/book/right', 'Align right'))}"
+            data-fill="${html(nls.localize('qaap/office/book/fill', 'Fill color'))}"
+            data-number="${html(nls.localize('qaap/office/book/number', 'Number format'))}"
             data-sheets="${html(nls.localize('qaap/office/chooseSheet', 'Worksheet'))}"
             data-page="${html(nls.localize('qaap/office/page', 'Page'))}"
             data-page-number="${html(nls.localize('qaap/office/pageNumber', 'Page number'))}"
@@ -218,7 +234,14 @@ export function renderOfficeApp(name: QaapOfficeAppName): string | undefined {
     data-open="${html(nls.localize('qaap/office/openFailed', 'This file could not be opened. Check that it is readable and unprotected.'))}"></div>
 <section id="office-drop">
     <h1>${html(titles[name])}</h1>
-    <p>${html(nls.localize('qaap/office/openAlongside', 'Read a local file alongside your conversation.'))}</p>
+    ${name === 'spreadsheets' ? `<div id="office-new-book">
+        <input id="office-book-name" required maxlength="200" value="${html(nls.localize('qaap/office/bookName', 'Workbook.xlsx'))}"
+            aria-label="${html(nls.localize('qaap/office/bookPath', 'Workbook path in project'))}">
+        <button type="button" id="office-create-book">${html(nls.localize('qaap/office/createBook', 'Create workbook'))}</button>
+    </div>
+    <select id="office-books" hidden aria-label="${html(nls.localize('qaap/office/projectBooks', 'Project workbooks'))}">
+        <option value="">${html(nls.localize('qaap/office/openBook', 'Open from project…'))}</option>
+    </select>` : `<p>${html(nls.localize('qaap/office/openAlongside', 'Read a local file alongside your conversation.'))}</p>`}
     <button id="office-pick" type="button">${folder}${html(label.openFile)}</button>
     <small>${html(nls.localize('qaap/office/chooseOrDrop', 'Choose or drop a {0} file', extension))}</small>
 </section>

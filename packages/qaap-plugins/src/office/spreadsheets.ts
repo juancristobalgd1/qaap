@@ -1,6 +1,9 @@
 // Copyright (C) 2026 Theia contributors and Qaap product fork.
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 
+import { parseSpreadsheetEdit, type SpreadsheetDetail, type SpreadsheetEdit } from '@theia/qaap-shared-core/lib/common/qaap-spreadsheet-edit';
+import { applySpreadsheetEdit, editableWorkbook, formattedNumber, loadSpreadsheet, spreadsheetDetail } from './spreadsheet-workbook';
+import { installSpreadsheetEditor, installWorkbookPicker, workbookRequest } from './spreadsheet-editor';
 import { type Cell, ValueType, Workbook, type Worksheet } from 'exceljs';
 import {
     cellAddress, extentFor, GridAxis, GridCell, GridIndexRange, GridMerges, GridRange, GRID_COLUMN_HEADER_HEIGHT,
@@ -13,7 +16,7 @@ import {
 } from './spreadsheet-panes';
 import { QAAP_AGENT_OFFICE_READ_MAX_CELLS, type QaapAgentOfficeGotoRequest } from '@theia/qaap-shared-core/lib/common/qaap-agent-office-protocol';
 import { officeAgentCellPosition, officeAgentCellReference, officeAgentRect, type OfficeAgentRead } from './office-agent';
-import { MAX_FIND_RESULTS, OfficeMatch, officeLabels, startOfficeViewer } from './viewer';
+import { MAX_FIND_RESULTS, OfficeDocument, OfficeMatch, officeLabels, startOfficeViewer } from './viewer';
 
 const MAX_CONTEXT_CELLS = 400;
 const CELL_MIN_HEIGHT = 14;
@@ -123,15 +126,11 @@ function valueText(cell: Cell): string {
     if (value instanceof Date) {
         return value.toLocaleDateString(undefined, { timeZone: 'UTC' });
     }
-    if (typeof value === 'number' && cell.numFmt && /^[0#,]+(?:\.[0#]+)?%?$/.test(cell.numFmt)) {
-        const format = cell.numFmt;
-        const decimal = (format.split('.')[1]?.replace('%', '') ?? '').slice(0, 20);
-        return new Intl.NumberFormat(undefined, {
-            style: format.endsWith('%') ? 'percent' : 'decimal',
-            useGrouping: format.includes(','),
-            minimumFractionDigits: decimal.replace(/#/g, '').length,
-            maximumFractionDigits: decimal.length,
-        }).format(value);
+    if (value && typeof value === 'object' && 'error' in value) {
+        return value.error;
+    }
+    if (typeof value === 'number') {
+        return cell.numFmt ? formattedNumber(value, cell.numFmt) : String(value);
     }
     return cell.text;
 }
@@ -155,11 +154,25 @@ function hasValue(sheet: Worksheet, cell: GridCell): boolean {
     return !!value && value.type !== ValueType.Null && value.type !== ValueType.Merge;
 }
 
+// ExcelJS declares ArrayBuffer but its browser bundle returns a Buffer view.
+async function workbookBytes(book: Workbook): Promise<ArrayBuffer> {
+    return new Uint8Array(await book.xlsx.writeBuffer()).buffer;
+}
+
 startOfficeViewer({
-    async open(file, viewport, controls) {
-        const workbook = new Workbook();
-        await workbook.xlsx.load(file);
-        const sheets = workbook.worksheets.filter(sheet => sheet.state === 'visible');
+    async blank(sheet): Promise<ArrayBuffer> {
+        const book = new Workbook();
+        applySpreadsheetEdit(book, { op: 'create', sheet });
+        return workbookBytes(book);
+    },
+    async open(file, viewport, controls, workspaceToken, entries): Promise<OfficeDocument> {
+        const workbook = await loadSpreadsheet(file, entries ?? []);
+        const editable = workspaceToken !== undefined && !!entries && editableWorkbook(entries, workbook);
+        if (entries?.some(name => /^xl\/(?:charts|drawings)\//i.test(name))) {
+            controls.textContent = officeLabels().drawings ?? '';
+        }
+        let saved = file;
+        let sheets = workbook.worksheets.filter(sheet => sheet.state === 'visible');
         if (!sheets.length) {
             throw new Error('No worksheets found');
         }
@@ -168,7 +181,7 @@ startOfficeViewer({
         for (const sheet of sheets) {
             chooser.add(new Option(sheet.name, String(sheet.id)));
         }
-        chooser.hidden = sheets.length === 1;
+        chooser.hidden = true;
         controls.append(chooser);
 
         // The scroller is the only scrolling element; the sheet is sized to the extent so the scrollbars cover all of it.
@@ -268,6 +281,7 @@ startOfficeViewer({
 
         /** Creates, moves and removes the DOM for the current window. Called on every scroll frame and selection change. */
         const renderWindow = (): void => {
+            editor.sync();
             growToView();
             const rowWindow = visibleIndexes(layout.rows, extentRows, Math.max(0, scroller.scrollTop - GRID_COLUMN_HEADER_HEIGHT), scroller.clientHeight);
             const columnWindow = visibleIndexes(layout.columns, extentColumns, Math.max(0, scroller.scrollLeft - GRID_ROW_HEADER_WIDTH), scroller.clientWidth);
@@ -323,6 +337,9 @@ startOfficeViewer({
                     text.textContent = valueText(value);
                     element.title = value.formula ? `=${value.formula}` : text.textContent;
                     styleCell(element, value);
+                    if (value.font?.size && value.font.size * pixelsPerPoint * 1.15 > height - 3) {
+                        element.style.fontSize = `${Math.max(9, (height - 3) / 1.15)}px`;
+                    }
                 }
                 element.append(text);
                 const position = localPosition(cell);
@@ -399,7 +416,7 @@ startOfficeViewer({
         const select = (cell: GridCell, extend: boolean, shouldReveal = false): void => {
             anchor = extend && anchor ? anchor : cell;
             active = cell;
-            dismissed = false;
+            dismissed = editable;
             if (shouldReveal) {
                 reveal(cell);
             }
@@ -463,11 +480,14 @@ startOfficeViewer({
             dragging = false;
         };
 
-        const showSheet = (): void => {
+        const showSheet = (preserve = false): void => {
+            editor.renderTabs();
             sheet = sheets[chooser.selectedIndex];
             layout = layoutFor(sheet);
-            anchor = active = undefined;
-            dismissed = false;
+            if (!preserve) {
+                anchor = active = { row: 1, column: 1 };
+            }
+            dismissed = editable;
             highlighted = undefined;
             actions.hide();
             for (const element of cells.values()) {
@@ -476,14 +496,56 @@ startOfficeViewer({
             cells.clear();
             clearGridHeaders(panes);
             scroller.setAttribute('aria-label', sheet.name);
-            extentRows = initialExtent(layout.usedRows, Math.ceil(scroller.clientHeight / layout.defaultRow), GRID_GROW_ROWS, SPREADSHEET_MAX_ROWS);
-            extentColumns = initialExtent(layout.usedColumns, Math.ceil(scroller.clientWidth / layout.defaultColumn), GRID_GROW_COLUMNS, SPREADSHEET_MAX_COLUMNS);
+            extentRows = Math.max(preserve ? extentRows : 0,
+                initialExtent(layout.usedRows, Math.ceil(scroller.clientHeight / layout.defaultRow), GRID_GROW_ROWS, SPREADSHEET_MAX_ROWS));
+            extentColumns = Math.max(preserve ? extentColumns : 0,
+                initialExtent(layout.usedColumns, Math.ceil(scroller.clientWidth / layout.defaultColumn), GRID_GROW_COLUMNS, SPREADSHEET_MAX_COLUMNS));
             updateSpacer();
-            scroller.scrollTo(0, 0);
+            if (!preserve) {
+                scroller.scrollTo(0, 0);
+            }
             renderWindow();
         };
 
-        chooser.addEventListener('change', showSheet);
+        let pending: Promise<void> = Promise.resolve();
+        let disposed = false;
+        const commit = async (edit: SpreadsheetEdit): Promise<void> => {
+            if (!editable || disposed) {
+                throw new Error('This workbook is read-only.');
+            }
+            editor.status.textContent = officeLabels().saving ?? '';
+            const candidate = new Workbook();
+            await candidate.xlsx.load(saved);
+            applySpreadsheetEdit(candidate, edit);
+            const bytes = await workbookBytes(candidate);
+            if (disposed) {
+                throw new Error('The active workbook changed.');
+            }
+            await workbookRequest('save', { token: workspaceToken, bytes });
+            saved = bytes;
+            if (disposed) {
+                return;
+            }
+            const previous = sheet.name;
+            const target = edit.op === 'manage_sheets' ? edit.newName ?? edit.sheet : previous;
+            sheets = candidate.worksheets.filter(item => item.state === 'visible');
+            chooser.replaceChildren(...sheets.map(item => new Option(item.name, String(item.id))));
+            chooser.selectedIndex = Math.max(0, sheets.findIndex(item => item.name === target));
+            showSheet(target === previous);
+            editor.status.textContent = officeLabels().saved ?? '';
+        };
+        const enqueue = (edit: SpreadsheetEdit): Promise<void> => {
+            const result = pending.then(() => commit(edit));
+            pending = result.catch(() => { editor.status.textContent = officeLabels().saveFailed ?? ''; });
+            return result;
+        };
+        const selectedCell = (): GridCell => active ?? { row: 1, column: 1 };
+        const editor = installSpreadsheetEditor(viewport, scroller, chooser, {
+            sheet: () => sheet, active: selectedCell, range: () => rangeBetween(anchor ?? selectedCell(), selectedCell()),
+            select: cell => select(cell, false, true), element: () => cells.get(keyOf(selectedCell().row, selectedCell().column)),
+            edit: enqueue, ask: () => { dismissed = false; showMenu(); }, hideMenu: () => { dismissed = true; actions.hide(); },
+        }, editable);
+        chooser.addEventListener('change', () => showSheet());
         scroller.addEventListener('scroll', () => {
             if (!frame) {
                 frame = requestAnimationFrame(() => {
@@ -558,14 +620,36 @@ startOfficeViewer({
         };
         const sheetNamed = (name: string): Worksheet | undefined => sheets.find(candidate => candidate.name.toLowerCase() === name.toLowerCase());
         return {
+            reload: workspaceToken === undefined ? undefined : async () => {
+                await pending;
+                await workbookRequest('reload', { token: workspaceToken });
+            },
+            edit: async args => {
+                if (!editable) {
+                    throw new Error('This workbook is read-only. Files with drawings, charts or protection cannot be safely rewritten.');
+                }
+                if (!args.request || typeof args.request !== 'object' || editor.editing()) {
+                    throw new Error('Finish the current cell edit first.');
+                }
+                const edit = parseSpreadsheetEdit(args.op as SpreadsheetEdit['op'], args.request as Record<string, unknown>);
+                if (!edit || edit.op === 'create') {
+                    throw new Error('Invalid workbook edit.');
+                }
+                await enqueue(edit);
+            },
             agent: {
                 location: () => {
                     const position = active ?? { row: 1, column: 1 };
                     const reference = officeAgentCellReference(position.row, position.column);
                     return { sheet: sheet.name, cell: reference, label: `${sheet.name}!${reference}` };
                 },
-                counts: () => ({ sheets: sheets.length }),
+                counts: () => ({ sheets: sheets.length, editable }),
+                selection: () => {
+                    const range = rangeBetween(anchor ?? selectedCell(), selectedCell());
+                    return { label: selectionLabel(sheet.name, range), text: rangeText(range, valueAt, MAX_CONTEXT_CELLS) };
+                },
                 read: async (range): Promise<OfficeAgentRead> => {
+                    await pending;
                     if (range && range.kind !== 'cells') {
                         throw new Error('A spreadsheet is read by cells: use "Sheet1!A1:D20".');
                     }
@@ -582,6 +666,7 @@ startOfficeViewer({
                     const left = Math.min(first.column, last.column);
                     const right = Math.max(first.column, last.column);
                     const lines: string[] = [];
+                    const details: SpreadsheetDetail[] = [];
                     let cells = 0;
                     let truncated = false;
                     for (let row = top; row <= bottom && !truncated; row++) {
@@ -592,13 +677,15 @@ startOfficeViewer({
                                 break;
                             }
                             cells++;
+                            const data = target.findRow(row)?.findCell(column);
+                            details.push(data ? spreadsheetDetail(data) : { address: officeAgentCellReference(row, column), value: null });
                             values.push(cellValue(target, row, column));
                         }
                         if (values.length) {
                             lines.push(values.join('\t'));
                         }
                     }
-                    return { tsv: lines.join('\n'), truncated };
+                    return { cells: details, tsv: lines.join('\n'), truncated };
                 },
                 goto: async (target: QaapAgentOfficeGotoRequest) => {
                     if (target.page !== undefined || target.slide !== undefined) {
@@ -631,7 +718,7 @@ startOfficeViewer({
                 viewRect: () => officeAgentRect(scroller),
                 matchRect: () => (highlighted ? officeAgentRect(highlighted) : undefined),
             },
-            find(query) {
+            find(query): OfficeMatch[] {
                 const results: OfficeMatch[] = [];
                 sheets.forEach((candidate, sheetIndex) => {
                     candidate.eachRow(row => {
@@ -665,11 +752,12 @@ startOfficeViewer({
                 });
                 return results;
             },
-            clearMatch() {
+            clearMatch(): void {
                 highlighted?.classList.remove('office-cell-match');
                 highlighted = undefined;
             },
             dispose: () => {
+                disposed = true;
                 cancelAnimationFrame(frame);
                 clearTimeout(scrollTimer);
                 resize.disconnect();
@@ -680,3 +768,5 @@ startOfficeViewer({
         };
     },
 });
+
+installWorkbookPicker();

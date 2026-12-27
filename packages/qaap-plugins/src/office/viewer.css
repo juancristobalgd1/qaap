@@ -434,6 +434,7 @@ summary:hover {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: inherit;
+    line-height: 1.15;
 }
 
 /*
@@ -1007,4 +1008,108 @@ summary:hover {
     float: inline-end;
     margin-inline-start: 6px;
     color: var(--office-accent);
+}
+
+#office-new-book, .office-formula, .office-sheet-footer, .office-sheet-tools, .office-sheet-tabs {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    gap: 5px;
+}
+
+#office-new-book {
+    flex-wrap: wrap;
+    justify-content: center;
+}
+
+#office-new-book input, .office-formula input, .office-cell-entry {
+    color: var(--office-text);
+    background: var(--office-bg);
+    border: 1px solid var(--office-line);
+    border-radius: 5px;
+    padding: 5px 8px;
+    min-width: 0;
+}
+
+#office-new-book button {
+    background: var(--office-accent);
+    color: var(--office-bg);
+    height: 32px;
+}
+
+#office-books {
+    max-width: 100%;
+}
+
+.office-edit-grid .office-sheet-scroll {
+    inset: 36px 0 42px;
+}
+
+.office-formula, .office-sheet-footer {
+    position: absolute;
+    inset-inline: 0;
+    box-sizing: border-box;
+    padding: 4px 8px;
+    background: var(--office-bg);
+    font-size: 12px;
+}
+
+.office-formula {
+    top: 0;
+    height: 36px;
+    border-bottom: 1px solid var(--office-line);
+}
+
+.office-formula input:first-child {
+    width: 68px;
+    text-align: center;
+}
+
+.office-formula input:last-of-type {
+    flex: 1;
+    border-color: transparent;
+}
+
+.office-formula i, .office-formula span {
+    color: var(--office-muted);
+    max-width: 45%;
+    font-size: 11px;
+}
+
+.office-cell-entry {
+    position: fixed;
+    z-index: 80;
+    border: 2px solid var(--office-accent);
+    border-radius: 0;
+    font: inherit;
+}
+
+.office-sheet-footer {
+    bottom: 0;
+    height: 42px;
+    overflow-x: auto;
+    border-top: 1px solid var(--office-line);
+}
+
+.office-sheet-footer > *, .office-sheet-footer button {
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
+.office-sheet-tools {
+    padding-right: 8px;
+    border-right: 1px solid var(--office-line);
+}
+
+.office-sheet-tools > :first-child { font-weight: 750; }
+.office-sheet-tools > :nth-child(2) { font-style: italic; }
+.office-sheet-tools input { width: 24px; padding: 1px; border: 0; background: none; }
+.office-sheet-tools select { width: 62px; }
+.office-sheet-footer button { padding: 4px 7px; border-color: transparent; background: transparent; }
+.office-sheet-footer button:hover { background: var(--office-surface); }
+
+.office-sheet-tabs button[aria-pressed=true] {
+    color: var(--office-accent);
+    background: color-mix(in srgb, var(--office-accent) 11%, transparent);
+    font-weight: 650;
 }

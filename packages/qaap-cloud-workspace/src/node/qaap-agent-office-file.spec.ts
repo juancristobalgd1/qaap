@@ -8,7 +8,8 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { QAAP_AGENT_OFFICE_MAX_BYTES } from '@theia/qaap-shared-core/lib/common/qaap-agent-office-protocol';
-import { resolveQaapAgentOfficeFile } from './qaap-agent-office-file';
+import { rejects } from 'assert';
+import { resolveQaapAgentOfficeFile, saveOfficeWorkbook } from './qaap-agent-office-file';
 
 describe('resolveQaapAgentOfficeFile', () => {
     let root: string;
@@ -26,6 +27,32 @@ describe('resolveQaapAgentOfficeFile', () => {
     afterEach(() => {
         fs.rmSync(root, { recursive: true, force: true });
         fs.rmSync(outside, { recursive: true, force: true });
+    });
+
+    it('creates exclusively and lets only one competing save publish against a revision', async () => {
+        const bytes = Buffer.alloc(40);
+        bytes.writeUInt32LE(0x04034b50);
+        const first = await saveOfficeWorkbook(root, 'book.xlsx', bytes, '*');
+        await rejects(saveOfficeWorkbook(root, 'book.xlsx', bytes, '*'), { code: 'conflict' });
+        const attempts = await Promise.allSettled([1, 2].map(value =>
+            saveOfficeWorkbook(root, 'book.xlsx', Buffer.concat([bytes, Buffer.from([value])]), first)));
+        expect(attempts.filter(result => result.status === 'fulfilled')).to.have.lengthOf(1);
+        await rejects(saveOfficeWorkbook(root, 'book.xlsx', bytes, first), { code: 'conflict' });
+        expect(fs.readFileSync(path.join(root, 'book.xlsx'))).to.have.lengthOf(41);
+        expect(fs.readdirSync(root).filter(name => name.endsWith('.tmp'))).to.deep.equal([]);
+    });
+
+    it('never saves to a symlink, another format or an escaped project path', async function () {
+        const bytes = Buffer.alloc(40);
+        bytes.writeUInt32LE(0x04034b50);
+        for (const name of ['../test.xlsx', 'report.pdf', 'report.txt']) {
+            await rejects(saveOfficeWorkbook(root, name, bytes, '*'), { code: 'invalid-request' });
+        }
+        if (process.platform !== 'win32') {
+            fs.symlinkSync(outside, path.join(root, 'link'));
+            await rejects(saveOfficeWorkbook(root, 'link/test.xlsx', bytes, '*'), { code: 'forbidden' });
+            expect(fs.existsSync(path.join(outside, 'test.xlsx'))).to.equal(false);
+        }
     });
 
     it('resolves a regular office file inside the root, with its size and viewer', () => {

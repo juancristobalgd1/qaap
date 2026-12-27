@@ -38,9 +38,13 @@ describe('qaap-agent-office-protocol', () => {
     });
 
     describe('tools and MCP names', () => {
-        it('maps exactly the five office_* tools', () => {
+        it('maps exactly the office_* tools', () => {
             expect(QAAP_AGENT_OFFICE_TOOLS).to.deep.equal({
                 'office_open': 'open', 'office_state': 'state', 'office_read': 'read', 'office_goto': 'goto', 'office_find': 'find',
+                'office_create': 'create',
+                'office_write_cells': 'write_cells',
+                'office_format_cells': 'format_cells',
+                'office_manage_sheets': 'manage_sheets',
             });
         });
 

@@ -90,6 +90,7 @@ function fakeFetch(ok: boolean, body: unknown = undefined): { readonly fetch: ty
         return {
             ok,
             json: async () => body,
+            headers: new Headers({ ETag: '"v1"' }),
             blob: async () => new Blob(['%PDF-1.4']),
         } as unknown as Response;
     }) as unknown as typeof fetch;
@@ -148,6 +149,24 @@ describe('QaapWorkHubOfficeAgentBridge', () => {
         expect(outcome).to.deep.include({ handled: true, ok: true });
         const result = (outcome as QaapWorkHubOfficeOutcome & { result: Record<string, unknown> }).result;
         expect(result).to.deep.include({ app: 'pdf', file: 'reports/review.pdf', workspacePath: 'reports/review.pdf', openedBy: 'agent', location: { page: 1, label: 'page 1 of 2' } });
+    });
+
+    it('binds a sheet edit to the current workspace path, document and conversation', async () => {
+        bridge = new TestBridge(true, fakeFetch(true).fetch);
+        bridge.frame = openFrame('spreadsheets');
+        bridge.answer = okResult({});
+        const signal = new AbortController().signal;
+        const path = 'reports/budget.xlsx';
+        await bridge.run(command({ operation: 'open', request: { path, app: 'spreadsheets' } }), signal);
+        const write = command({ operation: 'write_cells', request: { path, sheet: 'Data', cell: 'B1', values: [[1]] } });
+        expect(await bridge.run(write, signal)).to.deep.include({ ok: true });
+        expect(bridge.asked[1].op).to.equal('edit');
+        expect(bridge.asked[1].body.args?.token).to.equal(1);
+        expect(await bridge.run({ ...write, conversationId: 'other' }, signal)).to.deep.include({ ok: false });
+        expect(await bridge.run({ ...write, request: { ...write.request, path: 'other.xlsx' } }, signal)).to.deep.include({ ok: false });
+        bridge.userOpens('budget.xlsx', 2);
+        expect(await bridge.run(write, signal)).to.deep.include({ ok: false });
+        expect(bridge.asked).to.have.lengthOf(2);
     });
 
     it('is not handled when the viewer tab cannot open, and when the file route refuses', async () => {
