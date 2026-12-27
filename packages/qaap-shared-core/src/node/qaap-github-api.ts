@@ -26,6 +26,7 @@ import {
 import { isQaapHostedEnvironment } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
 import { parseGithubRepositoryApiUrl } from '@theia/qaap-adapters/lib/common/qaap-github-pull-request-search';
 import type { QaapGithubOAuthConfig } from './qaap-github-oauth-config';
+import { githubRepositoryListCache } from './qaap-github-repository-list-cache';
 
 interface GithubTokenResponse {
     access_token?: string;
@@ -55,6 +56,9 @@ interface GithubRepoResponse {
     allow_merge_commit?: boolean;
     allow_squash_merge?: boolean;
     allow_rebase_merge?: boolean;
+    /** What the caller may do; `pull` alone is also reported for any public repository. */
+    permissions?: { admin?: boolean; maintain?: boolean; push?: boolean; triage?: boolean; pull?: boolean };
+    visibility?: 'public' | 'private' | 'internal';
 }
 
 interface GithubCreateRepoResponse extends GithubRepoResponse {
@@ -160,6 +164,16 @@ const GITHUB_PULL_REQUESTS_CONCURRENCY = 4;
 /** Statuses whose `Response` must be constructed without a body. */
 const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
 
+/** A refused or missing resource means the cached repository listing of that token may be out of date. */
+function dropRepositoryListOnRefusal(status: number, init: RequestInit): void {
+    if (status === 401 || status === 403 || status === 404) {
+        const token = (init.headers as Record<string, string> | undefined)?.Authorization?.replace(/^Bearer /, '');
+        if (token) {
+            githubRepositoryListCache.drop(resolveGithubApiBaseUrl(), token);
+        }
+    }
+}
+
 /**
  * GitHub request with one deadline covering the headers AND the body: the body is buffered before
  * the timer is cleared, so a connection that stalls mid-body cannot hang the caller. Exported for tests.
@@ -173,6 +187,7 @@ export async function fetchGithubRepositoryRequest(
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     try {
         const response = await fetch(input, { ...init, signal: controller.signal });
+        dropRepositoryListOnRefusal(response.status, init);
         const body = NULL_BODY_STATUSES.has(response.status) ? undefined : await response.arrayBuffer();
         return new Response(body, {
             status: response.status,
@@ -247,52 +262,113 @@ export async function fetchGithubUser(accessToken: string): Promise<QaapAuthSess
     };
 }
 
-export async function fetchGithubRepositories(accessToken: string): Promise<QaapGithubRepositorySummary[]> {
-    const repos: QaapGithubRepositorySummary[] = [];
-    let page = 1;
-    const perPage = 100;
-    while (true) {
-        const url = new URL(`${resolveGithubApiBaseUrl()}/user/repos`);
-        url.searchParams.set('per_page', String(perPage));
-        url.searchParams.set('page', String(page));
-        url.searchParams.set('sort', 'updated');
-        url.searchParams.set('direction', 'desc');
-        const response = await fetchGithubRepositoryRequest(url.toString(), {
-            headers: {
-                Accept: 'application/vnd.github+json',
-                Authorization: `Bearer ${accessToken}`,
-                'User-Agent': 'Qaap-Theia',
-            },
-        });
-        if (!response.ok) {
-            const error = new Error(`GitHub repositories API failed (${response.status})`) as Error & { status?: number };
-            error.status = response.status;
-            throw error;
-        }
-        const batch = await response.json() as GithubRepoResponse[];
-        if (batch.length === 0) {
-            break;
-        }
-        for (const repo of batch) {
-            repos.push({
-                id: repo.id,
-                fullName: repo.full_name,
-                owner: repo.owner.login,
-                name: repo.name,
-                cloneUrl: repo.clone_url,
-                htmlUrl: repo.html_url,
-                defaultBranch: repo.default_branch,
-                private: repo.private,
-                description: repo.description ?? undefined,
-                updatedAt: repo.updated_at,
-            });
-        }
-        if (batch.length < perPage) {
-            break;
-        }
-        page += 1;
+/** Pages of `GET /user/repos` requested at the same time, once the first one told how many there are. */
+const GITHUB_REPOSITORIES_PAGE_CONCURRENCY = 3;
+const GITHUB_REPOSITORIES_PER_PAGE = 100;
+
+interface GithubRepositoryPage {
+    readonly repositories: QaapGithubRepositorySummary[];
+    /** `rel="last"` page of the `Link` header, when there are more pages. */
+    readonly lastPage?: number;
+    /** False when nothing follows: a short page, or a `Link` header without `rel="next"`. */
+    readonly more: boolean;
+}
+
+async function fetchGithubRepositoryPage(accessToken: string, page: number): Promise<GithubRepositoryPage> {
+    const url = new URL(`${resolveGithubApiBaseUrl()}/user/repos`);
+    url.searchParams.set('per_page', String(GITHUB_REPOSITORIES_PER_PAGE));
+    url.searchParams.set('page', String(page));
+    url.searchParams.set('sort', 'updated');
+    url.searchParams.set('direction', 'desc');
+    const response = await fetchGithubRepositoryRequest(url.toString(), { headers: githubHeaders(accessToken) });
+    if (!response.ok) {
+        const error = new Error(`GitHub repositories API failed (${response.status})`) as Error & { status?: number };
+        error.status = response.status;
+        throw error;
     }
-    return repos;
+    const batch = await response.json() as GithubRepoResponse[];
+    const link = response.headers.get('link');
+    const last = link?.match(/[?&]page=(\d+)[^<>]*>;\s*rel="last"/)?.[1];
+    return {
+        repositories: batch.map(githubRepoToSummary),
+        lastPage: last ? Number(last) : undefined,
+        more: batch.length === GITHUB_REPOSITORIES_PER_PAGE && (!link || link.includes('rel="next"')),
+    };
+}
+
+/** Every repository the token's user owns, collaborates on or reaches through an organization. Not cached. */
+export async function fetchGithubRepositories(accessToken: string): Promise<QaapGithubRepositorySummary[]> {
+    const first = await fetchGithubRepositoryPage(accessToken, 1);
+    const pages = [first];
+    const lastPage = first.lastPage ?? 1;
+    let next = 2;
+    let failed = false;
+    const worker = async (): Promise<void> => {
+        while (!failed && next <= lastPage) {
+            const page = next++;
+            try {
+                pages[page - 1] = await fetchGithubRepositoryPage(accessToken, page);
+            } catch (err) {
+                failed = true;
+                throw err;
+            }
+        }
+    };
+    await Promise.all(Array.from({ length: Math.min(GITHUB_REPOSITORIES_PAGE_CONCURRENCY, lastPage - 1) }, worker));
+    // Without a `Link` header, or when the list grew while it was read, go on one page at a time.
+    while (pages[pages.length - 1].more) {
+        pages.push(await fetchGithubRepositoryPage(accessToken, pages.length + 1));
+    }
+    return pages.flatMap(page => page.repositories);
+}
+
+/** {@link fetchGithubRepositories} through the short per-token cache. */
+export function listGithubRepositories(accessToken: string): Promise<QaapGithubRepositorySummary[]> {
+    return githubRepositoryListCache.get(resolveGithubApiBaseUrl(), accessToken, () => fetchGithubRepositories(accessToken));
+}
+
+/**
+ * The repository `owner/name`, only if it belongs to what {@link fetchGithubRepositories} would list for this
+ * token; `undefined` otherwise. `GET /repos` also answers for any public repository, so it is trusted alone only
+ * when the answer proves a relation: a private repository, or more than read permission. Everything else is
+ * decided by the listing, as before.
+ */
+export async function fetchAccessibleGithubRepository(
+    accessToken: string,
+    owner: string,
+    name: string,
+): Promise<QaapGithubRepositorySummary | undefined> {
+    const requested = `${owner}/${name}`.toLowerCase();
+    const listed = async () => (await listGithubRepositories(accessToken))
+        .find(repo => `${repo.owner}/${repo.name}`.toLowerCase() === requested);
+    // `.` and `..` would be resolved by the URL into another API path.
+    if ([owner, name].some(segment => segment === '.' || segment === '..')) {
+        return undefined;
+    }
+    const response = await fetchGithubRepositoryRequest(
+        `${resolveGithubApiBaseUrl()}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`,
+        { headers: githubHeaders(accessToken) },
+    );
+    if (response.status === 404) {
+        return undefined;
+    }
+    // For example an organization enforcing SAML single sign-on, whose repositories the listing leaves out.
+    if (response.status === 451 || (response.status === 403 && !isGithubRateLimitResponse(response))) {
+        return listed();
+    }
+    if (!response.ok) {
+        throw Object.assign(new Error(`GitHub repository API failed (${response.status})`), { status: response.status });
+    }
+    const repo = await response.json() as GithubRepoResponse;
+    // A renamed or transferred repository redirects: the listing no longer has the old name either.
+    if (repo.full_name?.toLowerCase() !== requested) {
+        return undefined;
+    }
+    const permissions = repo.permissions;
+    // `internal` repositories are readable across a whole enterprise without being listed.
+    const related = (repo.private === true && repo.visibility !== 'internal')
+        || !!(permissions?.admin || permissions?.maintain || permissions?.push || permissions?.triage);
+    return related ? githubRepoToSummary(repo) : listed();
 }
 
 export async function fetchGithubRepository(accessToken: string | undefined, owner: string, name: string): Promise<QaapGithubRepositorySummary> {

@@ -66,7 +66,8 @@ import {
     fetchGithubPullRequestNumberForBranch,
     fetchGithubRepositoryPullRequestRefs,
     fetchGithubPullRequests,
-    fetchGithubRepositories,
+    fetchAccessibleGithubRepository,
+    listGithubRepositories,
     fetchGithubRepository,
     fetchGithubUser,
     createGithubIssueComment,
@@ -80,6 +81,7 @@ import {
 } from './qaap-github-api';
 import { tailCiLog } from '../common/qaap-ci-log-tail';
 import { seedEmptyRepository } from './qaap-github-seed-empty-repository';
+import { githubRepositoryListCache } from './qaap-github-repository-list-cache';
 import { QaapHostedGitFetch, type QaapHostedGitFetchResult } from './qaap-hosted-git-fetch';
 import { QaapHostedGitPush } from './qaap-hosted-git-push';
 import { QaapGithubPullRequestSearchService } from './qaap-github-pull-request-search-service';
@@ -761,6 +763,7 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         if (previousSessionId) {
             this.endSession(previousSessionId);
         }
+        githubRepositoryListCache.clear();
         const sessionId = this.sessions.createSession({ accessToken, user });
         console.info('[qaap-oauth] GitHub sign-in OK for user', user.login);
         return sessionId;
@@ -1035,6 +1038,7 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
     protected handleSignOut(req: Request, res: Response): void {
         this.endSession(this.auth.resolveSessionId(req));
         this.desktopCredential?.setSignedOut(true);
+        githubRepositoryListCache.clear();
         this.clearSessionCookie(res);
         res.json({ ok: true });
     }
@@ -1043,6 +1047,7 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
     protected endSession(sessionId: string | undefined): void {
         const login = sessionId ? this.sessions.getSession(sessionId)?.user.login : undefined;
         this.sessions.deleteSession(sessionId);
+        githubRepositoryListCache.clear();
         const revoked = this.apiTokens?.revokeForSession(sessionId) ?? 0;
         if (revoked > 0) {
             this.auth.logSecurityEvent('api_token_revoke', { userLogin: login, count: revoked, reason: 'sign_out' });
@@ -1080,7 +1085,7 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         }
         const stored = auth.session;
         try {
-            const repositories = await fetchGithubRepositories(stored.accessToken);
+            const repositories = await listGithubRepositories(stored.accessToken);
             res.json({ repositories });
         } catch (err) {
             // A GitHub 401 means the stored token was revoked/expired. Return 401 (or 200 signedIn:false
@@ -1979,6 +1984,7 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         // directory delete loses that race the project must still stay removed (no card on reload).
         this.projectSessions.deleteForUser(login, `github:${owner}/${repoName}`);
         this.projectSessions.markRepositoryRemoved(login, `github:${owner}/${repoName}`);
+        githubRepositoryListCache.clear();
         this.releasePreviewsForWorkspace(login, target);
         // Path-keyed state (task conversations, terminals, recent workspaces, worktrees) lists the project again.
         await this.forgetRemovedRepository(login, owner, repoName).catch(err =>
@@ -2215,6 +2221,7 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
                 private: body.private ?? true,
                 description: typeof body.description === 'string' ? body.description.trim() : undefined,
             });
+            githubRepositoryListCache.clear();
             let workspacePath: string;
             try {
                 workspacePath = await this.ensureRepositoryWorkspace(repository, stored.accessToken, auth.userLogin, signal);
@@ -2577,16 +2584,12 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         return !!clone && !this.projectSessions.isRepositoryRemoved(userLogin, clone.repoKey);
     }
 
-    protected async resolveAccessibleRepository(
+    protected resolveAccessibleRepository(
         accessToken: string,
         owner: string,
         name: string,
     ): Promise<QaapGithubRepositorySummary | undefined> {
-        const repositories = await fetchGithubRepositories(accessToken);
-        return repositories.find(repo =>
-            repo.owner.toLowerCase() === owner.toLowerCase()
-            && repo.name.toLowerCase() === name.toLowerCase()
-        );
+        return fetchAccessibleGithubRepository(accessToken, owner, name);
     }
 
     protected async filterAccessibleRepositories(
@@ -2596,7 +2599,7 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
         if (candidates.length === 0) {
             return [];
         }
-        const accessible = await fetchGithubRepositories(accessToken);
+        const accessible = await listGithubRepositories(accessToken);
         const allowed = new Set(accessible.map(repo => repo.fullName.toLowerCase()));
         return candidates.filter(repo => allowed.has(repo.fullName.toLowerCase()));
     }
@@ -2706,6 +2709,7 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             await this.removeCloneStaging(staging);
             throw err;
         }
+        githubRepositoryListCache.clear();
         const hosted = isQaapHostedEnvironment();
         try {
             // Seeding is best effort: once the shared deadline is spent it fails fast and only warns.
