@@ -80,6 +80,11 @@ export class QaapAgentDevPreviewAutopilotContribution implements FrontendApplica
     protected readonly autopilotInFlight = new Set<string>();
     /** Capture attempts per settled turn (`conversationId:messageCount`) — bounds retry loops. */
     protected readonly captureAttemptsByTurn = new Map<string, number>();
+    /**
+     * Pending turns whose document showed there is nothing to do in this tab: conversation id to the turn's
+     * {@link skippedTurnStamp}. Without it every status change of any conversation downloads them again.
+     */
+    protected readonly skippedTurns = new Map<string, string>();
     /** Turns that ended having edited files: the project's open preview is reloaded once for each. */
     protected readonly reloadAfterTurn = new QaapPreviewReloadAfterTurnTracker();
 
@@ -184,6 +189,11 @@ export class QaapAgentDevPreviewAutopilotContribution implements FrontendApplica
     protected async scanConversationSettlements(): Promise<void> {
         for (const summary of this.conversations.listAllSummaries()) {
             if (!shouldCaptureSettledVisualTurn(this.pendingVisualTurns, summary)) {
+                // Streaming again, or no longer pending: whatever was decided about the last turn is over.
+                this.skippedTurns.delete(summary.id);
+                continue;
+            }
+            if (this.skippedTurns.get(summary.id) === this.skippedTurnStamp(summary)) {
                 continue;
             }
             if (this.autopilotInFlight.has(summary.id)) {
@@ -202,7 +212,18 @@ export class QaapAgentDevPreviewAutopilotContribution implements FrontendApplica
         }
     }
 
+    /** A new message, or anything else that rewrites the conversation (a rewind), changes it. */
+    protected skippedTurnStamp(summary: QaapAgentConversationSummaryDTO): string {
+        return `${summary.messageCount}:${summary.updatedAt}`;
+    }
+
     protected async maybeAutopilotPreview(summary: QaapAgentConversationSummaryDTO, turnKey: string): Promise<void> {
+        // The summary already says where the thread runs: another project's thread is left alone without
+        // downloading it. Checked on every scan, so a workspace folder added later is picked up.
+        if (!await this.isAnyPathInCurrentWorkspace(
+            [summary.cwd, summary.parallelBaseCwd].filter((value): value is string => !!value))) {
+            return;
+        }
         let conversation;
         try {
             conversation = await getConversation(summary.id);
@@ -228,6 +249,7 @@ export class QaapAgentDevPreviewAutopilotContribution implements FrontendApplica
         // `[QAAP record]` is headless-only (Playwright webm). Screenshotting here would silently
         // downgrade a video request into the image flow ("Walked N pages" + PNG).
         if (needsVisualVerification && parseQaapCaptureDirective(lastAgentMessage).mode === 'video') {
+            this.skippedTurns.set(summary.id, this.skippedTurnStamp(summary));
             return;
         }
         // A thread isolated in its own worktree is verified from that worktree; Run variants and
