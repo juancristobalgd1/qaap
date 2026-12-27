@@ -428,6 +428,18 @@ summary:hover {
     white-space: nowrap;
 }
 
+/* Text that runs over the empty cells to its right. The clicks there still belong to those cells. */
+.office-grid-cell.office-grid-spill {
+    z-index: 2;
+    overflow: visible;
+}
+
+.office-grid-cell.office-grid-spill > span {
+    flex: none;
+    width: auto;
+    pointer-events: none;
+}
+
 .office-grid-cell > span {
     display: block;
     width: 100%;
@@ -1010,19 +1022,15 @@ summary:hover {
     color: var(--office-accent);
 }
 
-#office-new-book, .office-formula, .office-sheet-footer, .office-sheet-tools, .office-sheet-tabs {
+#office-new-book {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    min-width: 0;
+    justify-content: center;
     gap: 5px;
 }
 
-#office-new-book {
-    flex-wrap: wrap;
-    justify-content: center;
-}
-
-#office-new-book input, .office-formula input, .office-cell-entry {
+#office-new-book input {
     color: var(--office-text);
     background: var(--office-bg);
     border: 1px solid var(--office-line);
@@ -1041,39 +1049,256 @@ summary:hover {
     max-width: 100%;
 }
 
-.office-edit-grid .office-sheet-scroll {
-    inset: 36px 0 42px;
+/* The sheet editor: chrome darker (or lighter) than the cells, blue selection, floating tools over the grid. */
+.office-sheet-mode {
+    --office-bg: light-dark(#f7f6f4, #0b0b0b);
+    --office-cell: light-dark(#ffffff, #1b1b1b);
+    --office-raised: light-dark(#ffffff, #2f2f2f);
+    --office-text: light-dark(#1d1c1a, #f2f2f2);
+    --office-muted: light-dark(#77746e, #8f8f8f);
+    --office-line: light-dark(#e2dfda, #333333);
+    --office-accent: light-dark(#2f6fde, #3f7fe0);
+    --office-current: light-dark(#dfe9fb, #15233b);
+    --office-shadow: 0 8px 28px light-dark(rgb(0 0 0 / 16%), rgb(0 0 0 / 55%));
 }
 
-.office-formula, .office-sheet-footer {
+/* The editor has its own top bar; the shared header only appears for the search field. */
+.office-sheet-mode #office-toolbar-main {
+    display: none;
+}
+
+.office-sheet-mode #office-toolbar:has(#office-search[hidden]) {
+    border: 0;
+}
+
+.office-sheet-mode .office-sheet-scroll {
+    inset: 45px 0 36px;
+    background: var(--office-cell);
+}
+
+.office-sheet-mode .office-grid-cell {
+    font-size: 13px;
+    align-items: center;
+    padding: 1px 6px;
+    background: var(--office-cell);
+}
+
+.office-sheet-mode .office-grid-cell[aria-selected="true"] {
+    background: color-mix(in srgb, var(--office-accent) 12%, var(--office-cell));
+}
+
+.office-sheet-mode .office-grid-column-header,
+.office-sheet-mode .office-grid-row-header {
+    background: var(--office-bg);
+    font-size: 12px;
+    font-weight: 450;
+}
+
+.office-sheet-mode .office-grid-column-header[data-current="true"],
+.office-sheet-mode .office-grid-row-header[data-current="true"] {
+    background: var(--office-current);
+    color: var(--office-text);
+}
+
+.office-sheet-mode .office-grid-corner {
+    border-inline-end: 2px solid light-dark(#c9c5bd, #555555);
+    border-bottom: 2px solid light-dark(#c9c5bd, #555555);
+}
+
+.office-grid-fill-handle {
+    position: absolute;
+    z-index: 4;
+    width: 9px;
+    height: 9px;
+    margin: -6px 0 0 -6px;
+    box-sizing: border-box;
+    border: 1.5px solid var(--office-cell);
+    border-radius: 50%;
+    background: var(--office-accent);
+    cursor: crosshair;
+    touch-action: none;
+}
+
+.office-grid-fill {
+    position: absolute;
+    z-index: 3;
+    box-sizing: border-box;
+    border: 1px dashed var(--office-accent);
+    pointer-events: none;
+}
+
+.office-grid-note::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    right: 0;
+    border: 3px solid;
+    border-color: #d99a2b #d99a2b transparent transparent;
+}
+
+.office-formula,
+.office-sheet-footer {
     position: absolute;
     inset-inline: 0;
     box-sizing: border-box;
-    padding: 4px 8px;
+    display: flex;
+    align-items: center;
+    min-width: 0;
     background: var(--office-bg);
-    font-size: 12px;
+    font-size: 13px;
 }
 
 .office-formula {
     top: 0;
-    height: 36px;
+    height: 45px;
+    gap: 4px;
+    padding: 0 8px;
     border-bottom: 1px solid var(--office-line);
 }
 
-.office-formula input:first-child {
-    width: 68px;
-    text-align: center;
+.office-formula button,
+.office-sheet-footer button,
+.office-sheet-tools button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    gap: 5px;
+    min-width: 28px;
+    height: 28px;
+    padding: 0 5px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    white-space: nowrap;
 }
 
-.office-formula input:last-of-type {
-    flex: 1;
-    border-color: transparent;
+.office-formula button:enabled:hover,
+.office-sheet-footer button:enabled:hover,
+.office-sheet-tools button:enabled:hover,
+.office-formula button[aria-expanded="true"],
+.office-sheet-footer button[aria-expanded="true"],
+.office-sheet-tools button[aria-expanded="true"] {
+    background: color-mix(in srgb, var(--office-text) 14%, transparent);
 }
 
-.office-formula i, .office-formula span {
+.office-formula button[title]:has(> svg[width="12"]:only-child),
+.office-sheet-tab button:has(> svg) {
+    min-width: 20px;
+    padding: 0 2px;
     color: var(--office-muted);
-    max-width: 45%;
-    font-size: 11px;
+}
+
+.office-formula button[aria-pressed="true"] {
+    color: #d99a2b;
+}
+
+.office-formula-field {
+    position: relative;
+    display: flex;
+    min-width: 0;
+}
+
+.office-formula-field > div,
+.office-formula-field > input {
+    box-sizing: border-box;
+    width: 100%;
+    font: inherit;
+    letter-spacing: normal;
+}
+
+/* The layer draws the text; the input on top keeps the caret, the selection and the keyboard. */
+.office-formula-field > div {
+    position: absolute;
+    inset: 0;
+    display: none;
+    align-items: center;
+    overflow: hidden;
+    white-space: pre;
+    pointer-events: none;
+}
+
+.office-formula-code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.office-formula-code > div {
+    display: flex;
+}
+
+.office-formula-code > input,
+.office-formula .office-formula-code > input {
+    color: transparent;
+    caret-color: var(--office-text);
+}
+
+.office-sheet-formula-box {
+    flex: 1;
+}
+
+.office-sheet-formula-box > div {
+    padding: 0 6px;
+}
+
+[data-reference] { --office-reference: light-dark(#6a4fc0, #a896ea); }
+[data-reference="1"] { --office-reference: light-dark(#2f7d32, #74c26b); }
+[data-reference="2"] { --office-reference: light-dark(#b3591b, #e2a15f); }
+[data-reference="3"] { --office-reference: light-dark(#1f6fb5, #6fb3ea); }
+[data-reference="4"] { --office-reference: light-dark(#b03a70, #e88bb4); }
+[data-reference="5"] { --office-reference: light-dark(#18808a, #5fc6cf); }
+
+.office-formula-field mark {
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--office-reference) 16%, transparent);
+    color: var(--office-reference);
+}
+
+.office-grid-reference {
+    position: absolute;
+    z-index: 3;
+    box-sizing: border-box;
+    border: 1px solid var(--office-reference);
+    background: color-mix(in srgb, var(--office-reference) 12%, transparent);
+    pointer-events: none;
+}
+
+.office-formula input {
+    min-width: 0;
+    height: 28px;
+    box-sizing: border-box;
+    padding: 0 6px;
+    border: 0;
+    background: transparent;
+}
+
+.office-formula input::placeholder {
+    color: var(--office-muted);
+}
+
+.office-sheet-address {
+    flex: none;
+    width: 58px;
+    color: var(--office-muted);
+}
+
+.office-sheet-formula {
+    flex: 1;
+    text-overflow: ellipsis;
+}
+
+.office-sheet-fx {
+    flex: none;
+    margin-inline: 6px 0;
+    color: var(--office-muted);
+    font: italic 15px Georgia, serif;
+}
+
+.office-sheet-divider {
+    flex: none;
+    width: 1px;
+    height: 16px;
+    margin-inline: 4px;
+    background: var(--office-line);
 }
 
 .office-cell-entry {
@@ -1081,35 +1306,271 @@ summary:hover {
     z-index: 80;
     border: 2px solid var(--office-accent);
     border-radius: 0;
-    font: inherit;
+    background: var(--office-cell, var(--office-bg));
+    box-sizing: border-box;
+}
+
+.office-cell-entry > input,
+.office-cell-entry > div {
+    padding: 0 4px;
+    border: 0;
+    background: transparent;
+    outline: none;
 }
 
 .office-sheet-footer {
     bottom: 0;
-    height: 42px;
-    overflow-x: auto;
+    height: 36px;
+    gap: 4px;
+    padding-inline-start: 8px;
     border-top: 1px solid var(--office-line);
 }
 
-.office-sheet-footer > *, .office-sheet-footer button {
-    flex-shrink: 0;
-    white-space: nowrap;
+.office-sheet-tabs {
+    display: flex;
+    flex: 1;
+    align-self: stretch;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+    margin-inline-start: 8px;
+}
+
+.office-sheet-tab {
+    display: flex;
+    flex: none;
+    align-items: center;
+    padding-inline: 8px;
+    border-inline-end: 1px solid var(--office-line);
+}
+
+.office-sheet-tab:first-child {
+    border-inline-start: 1px solid var(--office-line);
+}
+
+.office-sheet-tab:has([aria-pressed="true"], input) {
+    background: var(--office-cell);
+}
+
+.office-sheet-tab button:first-child {
+    color: var(--office-muted);
+}
+
+.office-sheet-tab button[aria-pressed="true"] {
+    color: var(--office-text);
+    font-weight: 600;
+}
+
+.office-sheet-tab button:enabled:hover {
+    background: transparent;
+    color: var(--office-text);
+}
+
+.office-sheet-rename {
+    width: 130px;
 }
 
 .office-sheet-tools {
-    padding-right: 8px;
-    border-right: 1px solid var(--office-line);
+    position: absolute;
+    right: 18px;
+    bottom: 48px;
+    z-index: 65;
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    max-width: calc(100% - 24px);
+    height: 36px;
+    box-sizing: border-box;
+    padding: 0 4px;
+    border: 1px solid var(--office-line);
+    border-radius: 12px;
+    background: light-dark(#ffffff, #1f1f1f);
+    box-shadow: var(--office-shadow);
 }
 
-.office-sheet-tools > :first-child { font-weight: 750; }
-.office-sheet-tools > :nth-child(2) { font-style: italic; }
-.office-sheet-tools input { width: 24px; padding: 1px; border: 0; background: none; }
-.office-sheet-tools select { width: 62px; }
-.office-sheet-footer button { padding: 4px 7px; border-color: transparent; background: transparent; }
-.office-sheet-footer button:hover { background: var(--office-surface); }
+.office-sheet-tools button[aria-pressed="true"],
+.office-sheet-tools .office-sheet-ask {
+    background: color-mix(in srgb, var(--office-text) 14%, transparent);
+}
 
-.office-sheet-tabs button[aria-pressed=true] {
+.office-sheet-tools .office-sheet-ask[aria-pressed="true"] {
+    background: var(--office-accent);
+    color: #ffffff;
+}
+
+.office-sheet-tools .office-sheet-boxed {
+    width: 20px;
+    min-width: 20px;
+    height: 20px;
+    margin-inline: 5px;
+    padding: 0;
+    border: 1px solid var(--office-muted);
+    border-radius: 4px;
+}
+
+.office-sheet-number {
+    font-stretch: condensed;
+    letter-spacing: -0.4px;
+}
+
+.office-sheet-status {
+    position: absolute;
+    left: 58px;
+    bottom: 92px;
+    z-index: 64;
+    max-width: calc(100% - 76px);
+    box-sizing: border-box;
+    padding: 5px 10px;
+    border: 1px solid var(--office-line);
+    border-radius: 9px;
+    background: var(--office-raised);
+    box-shadow: var(--office-shadow);
+    font-size: 12px;
+}
+
+.office-sheet-status:empty {
+    display: none;
+}
+
+.office-sheet-menu {
+    position: fixed;
+    z-index: 120;
+    display: flex;
+    flex-direction: column;
+    min-width: 172px;
+    max-width: calc(100vw - 12px);
+    max-height: calc(100vh - 12px);
+    box-sizing: border-box;
+    overflow-y: auto;
+    padding: 6px;
+    border: 1px solid light-dark(#dedad3, #454545);
+    border-radius: 14px;
+    background: var(--office-raised);
+    box-shadow: var(--office-shadow);
+    font-size: 13px;
+}
+
+.office-sheet-menu hr {
+    width: calc(100% - 20px);
+    margin: 4px 10px;
+    border: 0;
+    border-top: 1px solid light-dark(#e6e2dc, #4a4a4a);
+}
+
+.office-sheet-menu > button {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 10px;
+    min-height: 28px;
+    padding: 3px 10px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    text-align: start;
+}
+
+.office-sheet-menu > button:disabled {
+    color: var(--office-muted);
+}
+
+.office-sheet-menu > button:enabled:hover,
+.office-sheet-menu > button:focus-visible {
+    background: color-mix(in srgb, var(--office-text) 11%, transparent);
+    outline: none;
+}
+
+.office-sheet-menu > button > i {
+    display: flex;
+    flex: none;
+    width: 18px;
+}
+
+.office-sheet-menu > button > span {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.office-sheet-menu small {
+    display: block;
+    color: var(--office-muted);
+    font-size: 12px;
+}
+
+.office-sheet-menu kbd,
+.office-sheet-menu em {
+    flex: none;
+    margin-inline-start: 16px;
+    color: var(--office-muted);
+    font: inherit;
+}
+
+.office-sheet-menu kbd {
+    letter-spacing: 1.5px;
+}
+
+.office-sheet-menu > button > svg {
+    flex: none;
+    color: var(--office-muted);
+}
+
+.office-sheet-menu [aria-checked="true"] > svg {
     color: var(--office-accent);
-    background: color-mix(in srgb, var(--office-accent) 11%, transparent);
-    font-weight: 650;
+}
+
+.office-sheet-panel {
+    gap: 8px;
+    width: 236px;
+    padding: 12px;
+}
+
+.office-sheet-panel textarea,
+.office-sheet-panel select,
+.office-sheet-panel input:not([type="color"]) {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 6px 8px;
+    border: 1px solid var(--office-line);
+    border-radius: 8px;
+    background: var(--office-cell);
+    color: inherit;
+    font: inherit;
+    resize: vertical;
+}
+
+.office-sheet-panel .office-sheet-primary,
+.office-sheet-panel .office-sheet-primary:enabled:hover {
+    justify-content: center;
+    background: var(--office-accent);
+    color: #ffffff;
+}
+
+.office-sheet-panel label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.office-sheet-panel input[type="color"] {
+    width: 34px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    background: none;
+}
+
+.office-sheet-swatches {
+    display: grid;
+    grid-template-columns: repeat(8, 1fr);
+    gap: 6px;
+}
+
+.office-sheet-swatches button {
+    aspect-ratio: 1;
+    padding: 0;
+    border: 1px solid light-dark(#cfcac1, #5a5a5a);
+    border-radius: 5px;
 }

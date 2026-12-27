@@ -160,6 +160,49 @@ export function qaapOfficeAppForPath(path: string): QaapOfficeAppId | undefined 
     return dot > 0 ? QAAP_AGENT_OFFICE_EXTENSIONS[name.slice(dot).toLowerCase()] : undefined;
 }
 
+export interface QaapWorkbookLink {
+    readonly path: string;
+    readonly sheet?: string;
+    readonly cell?: string;
+}
+
+/** Chat link to one workbook cell, such as `SP500.xlsx#S%26P%20500!C10`. Quotes and parentheses are encoded too, so it is safe in Markdown. */
+export function qaapWorkbookLink(path: string, sheet: string, cell: string): string {
+    const encode = (value: string): string => encodeURIComponent(value).replace(/['()!*]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
+    return `${path.split('/').map(encode).join('/')}#${encode(sheet)}!${cell}`;
+}
+
+/**
+ * Reads a chat link to a workspace workbook: `book.xlsx`, `book.xlsx#C10`, `book.xlsx#Sheet!C10` or `book.xlsx#'Sheet'!C10`.
+ * Models often put the cell only in the text ("book.xlsx · C10"), so a link without a fragment takes it from `label`.
+ */
+export function parseQaapWorkbookLink(href: string, label: string = ''): QaapWorkbookLink | undefined {
+    const match = /^([^#?]+\.xlsx)(?:#(?:(.+)!)?([a-z]{1,3}[1-9]\d{0,6}))?$/i.exec(href);
+    if (!match) {
+        return undefined;
+    }
+    let path: string;
+    let sheet: string | undefined;
+    try {
+        path = decodeURIComponent(match[1]);
+        sheet = match[2] && decodeURIComponent(match[2]);
+    } catch {
+        return undefined;
+    }
+    const file = parseQaapOfficeWorkspacePath(path);
+    if (!file.ok || path.includes(':')) {
+        return undefined;
+    }
+    if (sheet && sheet.length > 2 && sheet.startsWith("'") && sheet.endsWith("'")) {
+        sheet = sheet.slice(1, -1).replace(/''/g, "'");
+    }
+    if (sheet && sheet.length > 31) {
+        return undefined;
+    }
+    const cell = match[3] ?? /[·!#]\s*([A-Z]{1,3}[1-9]\d{0,6})\s*$/.exec(label)?.[1];
+    return { path: file.value.path, ...(sheet ? { sheet } : {}), ...(cell ? { cell } : {}) };
+}
+
 export interface QaapAgentOfficeOpenRequest {
     /** Workspace-relative path, validated by {@link parseQaapOfficeWorkspacePath}. */
     readonly path: string;
@@ -733,6 +776,10 @@ export function parseQaapOfficeResult(operation: QaapAgentOfficeOperation, value
     }
     if (location.value) {
         out.location = location.value;
+        const { sheet, cell } = location.value;
+        if (out.app === 'spreadsheets' && typeof out.workspacePath === 'string' && sheet && cell) {
+            out.link = qaapWorkbookLink(out.workspacePath, sheet, cell);
+        }
     }
     if (operation === 'goto' && !location.value) {
         return { ok: false, error: 'goto needs a location.' };

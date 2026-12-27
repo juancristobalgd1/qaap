@@ -3,11 +3,12 @@
 
 import { parseSpreadsheetEdit, type SpreadsheetDetail, type SpreadsheetEdit } from '@theia/qaap-shared-core/lib/common/qaap-spreadsheet-edit';
 import { applySpreadsheetEdit, editableWorkbook, formattedNumber, loadSpreadsheet, spreadsheetDetail } from './spreadsheet-workbook';
+import { highlightOf, noteText, type SpreadsheetUserEdit } from './spreadsheet-structure';
 import { installSpreadsheetEditor, installWorkbookPicker, workbookRequest } from './spreadsheet-editor';
 import { type Cell, ValueType, Workbook, type Worksheet } from 'exceljs';
 import {
     cellAddress, extentFor, GridAxis, GridCell, GridIndexRange, GridMerges, GridRange, GRID_COLUMN_HEADER_HEIGHT,
-    GRID_GROW_COLUMNS, GRID_GROW_ROWS, GRID_ROW_HEADER_WIDTH, growExtent, initialExtent, mergedFrame, parseRange, rangeBetween, rangeText,
+    fillTarget, GRID_GROW_COLUMNS, GRID_GROW_ROWS, GRID_ROW_HEADER_WIDTH, growExtent, initialExtent, mergedFrame, parseRange, rangeAddress, rangeBetween, rangeText, spillWidth,
     SPREADSHEET_MAX_COLUMNS, SPREADSHEET_MAX_ROWS, selectionLabel, visibleIndexes,
 } from './spreadsheet-grid';
 import { copyText, createOfficeSelection } from './office-selection';
@@ -19,13 +20,20 @@ import { officeAgentCellPosition, officeAgentCellReference, officeAgentRect, typ
 import { MAX_FIND_RESULTS, OfficeDocument, OfficeMatch, officeLabels, startOfficeViewer } from './viewer';
 
 const MAX_CONTEXT_CELLS = 400;
+/** Rows without a height of their own are drawn a little taller than Excel's 20 px, so the sheet reads well in a narrow panel. */
+const ROW_HEIGHT = 28;
 const CELL_MIN_HEIGHT = 14;
+/** Horizontal padding and border of `.office-grid-cell`. */
+const CELL_PADDING_X = 13;
 const DEFAULT_ROW_POINTS = 15;
 const DEFAULT_COLUMN_WIDTH = 8.43;
 const GROW_THRESHOLD_ROWS = 40;
 const GROW_THRESHOLD_COLUMNS = 8;
 const SCROLL_END_MS = 150;
+const MAX_UNDO = 20;
 const pixelsPerPoint = 96 / 72;
+/** The default 11 pt font is drawn at 13 px, the size of the viewer's own text. */
+const FONT_PIXELS_PER_POINT = 13 / 11;
 
 /** Everything the grid needs about one sheet, computed once: sizes as prefix sums, merges and frozen panes. */
 interface SheetLayout {
@@ -41,20 +49,21 @@ interface SheetLayout {
 }
 
 function columnPixels(width: number): number {
-    return Math.min(1000, Math.max(12, width * 7 + 5));
+    return Math.min(1000, Math.max(12, width * 7 + 13));
 }
 
 function layoutOf(sheet: Worksheet): SheetLayout {
     const usedRows = Math.min(SPREADSHEET_MAX_ROWS, sheet.rowCount);
     const usedColumns = Math.min(SPREADSHEET_MAX_COLUMNS, Math.max(sheet.columnCount, sheet.columns?.length ?? 0));
     const defaultRowPoints = sheet.properties.defaultRowHeight ?? DEFAULT_ROW_POINTS;
-    const defaultRow = Math.max(CELL_MIN_HEIGHT, defaultRowPoints * pixelsPerPoint);
+    const defaultRow = Math.max(ROW_HEIGHT, defaultRowPoints * pixelsPerPoint);
     const defaultColumnWidth = sheet.properties.defaultColWidth ?? DEFAULT_COLUMN_WIDTH;
     const defaultColumn = columnPixels(defaultColumnWidth);
     const rowSizes = new Float64Array(usedRows);
     for (let row = 1; row <= usedRows; row++) {
         const data = sheet.findRow(row);
-        rowSizes[row - 1] = data?.hidden ? 0 : Math.max(CELL_MIN_HEIGHT, (data?.height ?? defaultRowPoints) * pixelsPerPoint);
+        rowSizes[row - 1] = data?.hidden ? 0 : Math.max(CELL_MIN_HEIGHT, data?.height === undefined ? defaultRow
+            : data.height >= DEFAULT_ROW_POINTS ? Math.max(ROW_HEIGHT, data.height * pixelsPerPoint) : data.height * pixelsPerPoint);
     }
     const columnSizes = new Float64Array(usedColumns);
     for (let column = 1; column <= usedColumns; column++) {
@@ -100,7 +109,7 @@ function styleCell(cell: HTMLElement, value: Cell): void {
         cell.style.fontStyle = font.italic ? 'italic' : '';
         cell.style.textDecoration = [font.underline && font.underline !== 'none' ? 'underline' : '', font.strike ? 'line-through' : ''].join(' ');
         if (font.size !== undefined && font.size > 0 && font.size <= 120) {
-            cell.style.fontSize = `${font.size}pt`;
+            cell.style.fontSize = `${font.size * FONT_PIXELS_PER_POINT}px`;
         }
         const fontColor = color(font.color?.argb);
         if (fontColor) {
@@ -114,11 +123,32 @@ function styleCell(cell: HTMLElement, value: Cell): void {
         cell.style.textAlign = 'end';
     }
     if (alignment?.vertical) {
-        cell.style.alignItems = ALIGN_ITEMS[alignment.vertical] ?? 'flex-end';
+        cell.style.alignItems = ALIGN_ITEMS[alignment.vertical] ?? 'center';
     }
     if (alignment?.wrapText) {
         cell.style.whiteSpace = 'pre-wrap';
     }
+}
+
+/** Whether a value may run over the empty cells to its right: left-aligned, unwrapped text. Numbers and errors never do. */
+function spills(cell: Cell): boolean {
+    const horizontal = cell.alignment?.horizontal;
+    return (cell.effectiveType === ValueType.String || cell.effectiveType === ValueType.RichText || cell.effectiveType === ValueType.Hyperlink)
+        && !cell.alignment?.wrapText && (!horizontal || horizontal === 'left' || horizontal === 'general' as string);
+}
+
+const BORDER_WIDTHS: Readonly<Record<string, number>> = { medium: 2, thick: 3, double: 3, mediumDashed: 2, mediumDashDot: 2, mediumDashDotDot: 2 };
+
+/** Borders are inset shadows, so they add no size and sit over the grid lines. */
+function borderShadow(cell: Cell): string {
+    const { top, right, bottom, left } = cell.border ?? {};
+    return ([[top, 0, 1], [right, -1, 0], [bottom, 0, -1], [left, 1, 0]] as const).flatMap(([side, x, y]) => {
+        if (!side?.style) {
+            return [];
+        }
+        const width = BORDER_WIDTHS[side.style] ?? 1;
+        return [`inset ${x * width}px ${y * width}px 0 0 ${color(side.color?.argb) || 'currentColor'}`];
+    }).join(', ');
 }
 
 function valueText(cell: Cell): string {
@@ -168,8 +198,9 @@ startOfficeViewer({
     async open(file, viewport, controls, workspaceToken, entries): Promise<OfficeDocument> {
         const workbook = await loadSpreadsheet(file, entries ?? []);
         const editable = workspaceToken !== undefined && !!entries && editableWorkbook(entries, workbook);
-        if (entries?.some(name => /^xl\/(?:charts|drawings)\//i.test(name))) {
-            controls.textContent = officeLabels().drawings ?? '';
+        let hidden = false;
+        if (!editable && entries?.some(name => /^xl\/(?:charts|drawings)\//i.test(name))) {
+            hidden = true;
         }
         let saved = file;
         let sheets = workbook.worksheets.filter(sheet => sheet.state === 'visible');
@@ -196,7 +227,14 @@ startOfficeViewer({
         const selectionBox = document.createElement('div');
         selectionBox.className = 'office-grid-selection';
         selectionBox.hidden = true;
-        body.append(selectionBox);
+        const fillHandle = document.createElement('i');
+        fillHandle.className = 'office-grid-fill-handle';
+        fillHandle.hidden = !editable;
+        const fillBox = document.createElement('div');
+        fillBox.className = 'office-grid-fill';
+        fillBox.hidden = true;
+        const referenceBoxes = document.createElement('div');
+        body.append(selectionBox, fillHandle, fillBox, referenceBoxes);
         scroller.append(body);
         viewport.append(scroller);
         const actions = createOfficeSelection(viewport, scroller, { variant: 'grid' });
@@ -217,6 +255,9 @@ startOfficeViewer({
         let anchor: GridCell | undefined;
         let active: GridCell | undefined;
         let dismissed = false;
+        let asking = false;
+        let pointing: GridCell | undefined;
+        let filling: { from: GridRange; to: GridRange } | undefined;
         let dragging = false;
         let highlighted: HTMLElement | undefined;
         let frame = 0;
@@ -279,6 +320,13 @@ startOfficeViewer({
             }
         };
 
+        const outline = (box: HTMLElement, range: GridRange): void => {
+            box.hidden = false;
+            box.style.left = `${columnLeft(range.left)}px`;
+            box.style.top = `${rowTop(range.top)}px`;
+            box.style.width = `${layout.columns.offset(range.right + 1) - layout.columns.offset(range.left)}px`;
+            box.style.height = `${layout.rows.offset(range.bottom + 1) - layout.rows.offset(range.top)}px`;
+        };
         /** Creates, moves and removes the DOM for the current window. Called on every scroll frame and selection change. */
         const renderWindow = (): void => {
             editor.sync();
@@ -337,11 +385,43 @@ startOfficeViewer({
                     text.textContent = valueText(value);
                     element.title = value.formula ? `=${value.formula}` : text.textContent;
                     styleCell(element, value);
-                    if (value.font?.size && value.font.size * pixelsPerPoint * 1.15 > height - 3) {
+                    const highlight = highlightOf(sheet, value);
+                    if (highlight?.fill) {
+                        element.style.backgroundColor = color(highlight.fill);
+                        element.style.color = color(highlight.color) || '#171a19';
+                    }
+                    if (value.font?.size && value.font.size * FONT_PIXELS_PER_POINT * 1.15 > height - 3) {
                         element.style.fontSize = `${Math.max(9, (height - 3) / 1.15)}px`;
                     }
                 }
+                if (value && !box && spills(value)) {
+                    // Every used column counts, not only the drawn ones: the cell stays when the window scrolls sideways.
+                    const last = cell.column <= layout.frozenColumns ? layout.frozenColumns : Math.max(layout.usedColumns, columnWindow.last);
+                    const extra = spillWidth(cell.column, last, layout.columns, column => {
+                        const next = sheet.findRow(cell.row)?.findCell(column);
+                        return !next || next.type === ValueType.Null;
+                    });
+                    if (extra > 0) {
+                        element.classList.add('office-grid-spill');
+                        text.style.maxWidth = `${width + extra - CELL_PADDING_X}px`;
+                        const next = sheet.findRow(cell.row)?.findCell(cell.column + 1);
+                        const paint = (item: Cell | undefined): string => item?.fill?.type === 'pattern' && item.fill.pattern === 'solid' ? color(item.fill.fgColor?.argb) : '';
+                        // The text hides the grid lines it crosses, unless the cells it covers have another fill.
+                        if (paint(value) === paint(next) && !value.alignment?.vertical) {
+                            text.style.background = paint(value) || 'var(--office-cell)';
+                            text.style.lineHeight = `${height - 1}px`;
+                        }
+                    }
+                }
                 element.append(text);
+                if (value) {
+                    element.style.boxShadow = borderShadow(value);
+                    const note = noteText(value);
+                    if (note) {
+                        element.classList.add('office-grid-note');
+                        element.title = note;
+                    }
+                }
                 const position = localPosition(cell);
                 element.style.width = `${width}px`;
                 element.style.height = `${height}px`;
@@ -373,13 +453,12 @@ startOfficeViewer({
                 setGridFlag(element, 'aria-selected', inSelection(Number(element.dataset.row), Number(element.dataset.column)));
             }
             if (range) {
-                selectionBox.hidden = false;
-                selectionBox.style.left = `${columnLeft(range.left)}px`;
-                selectionBox.style.top = `${rowTop(range.top)}px`;
-                selectionBox.style.width = `${layout.columns.offset(range.right + 1) - layout.columns.offset(range.left)}px`;
-                selectionBox.style.height = `${layout.rows.offset(range.bottom + 1) - layout.rows.offset(range.top)}px`;
+                outline(selectionBox, range);
+                fillHandle.hidden = !editable;
+                fillHandle.style.left = `${columnLeft(range.left) + layout.columns.offset(range.right + 1) - layout.columns.offset(range.left)}px`;
+                fillHandle.style.top = `${rowTop(range.top) + layout.rows.offset(range.bottom + 1) - layout.rows.offset(range.top)}px`;
             } else {
-                selectionBox.hidden = true;
+                selectionBox.hidden = fillHandle.hidden = true;
             }
         };
         const showMenu = (): void => {
@@ -416,7 +495,7 @@ startOfficeViewer({
         const select = (cell: GridCell, extend: boolean, shouldReveal = false): void => {
             anchor = extend && anchor ? anchor : cell;
             active = cell;
-            dismissed = editable;
+            dismissed = !asking;
             if (shouldReveal) {
                 reveal(cell);
             }
@@ -476,8 +555,17 @@ startOfficeViewer({
                 }
             }, SCROLL_END_MS);
         };
-        const endDrag = (): void => {
+        const endDrag = (event: PointerEvent): void => {
             dragging = false;
+            pointing = undefined;
+            const drag = filling;
+            filling = undefined;
+            fillBox.hidden = true;
+            if (drag && event.type === 'pointerup' && rangeAddress(drag.to) !== rangeAddress(drag.from)) {
+                anchor = { row: drag.to.top, column: drag.to.left };
+                active = { row: drag.to.bottom, column: drag.to.right };
+                void enqueue({ op: 'fill', sheet: sheet.name, ...drag }).catch(() => undefined);
+            }
         };
 
         const showSheet = (preserve = false): void => {
@@ -487,7 +575,7 @@ startOfficeViewer({
             if (!preserve) {
                 anchor = active = { row: 1, column: 1 };
             }
-            dismissed = editable;
+            dismissed = !asking;
             highlighted = undefined;
             actions.hide();
             for (const element of cells.values()) {
@@ -509,42 +597,92 @@ startOfficeViewer({
 
         let pending: Promise<void> = Promise.resolve();
         let disposed = false;
-        const commit = async (edit: SpreadsheetEdit): Promise<void> => {
-            if (!editable || disposed) {
-                throw new Error('This workbook is read-only.');
-            }
-            editor.status.textContent = officeLabels().saving ?? '';
-            const candidate = new Workbook();
-            await candidate.xlsx.load(saved);
-            applySpreadsheetEdit(candidate, edit);
-            const bytes = await workbookBytes(candidate);
+        const undone: ArrayBuffer[] = [];
+        const done: ArrayBuffer[] = [];
+        /** Saves a finished workbook to the project, then shows it. */
+        const publish = async (candidate: Workbook, bytes: ArrayBuffer, target: string, history: ArrayBuffer[]): Promise<void> => {
             if (disposed) {
                 throw new Error('The active workbook changed.');
             }
             await workbookRequest('save', { token: workspaceToken, bytes });
+            history.push(saved);
+            history.splice(0, history.length - MAX_UNDO);
             saved = bytes;
             if (disposed) {
                 return;
             }
             const previous = sheet.name;
-            const target = edit.op === 'manage_sheets' ? edit.newName ?? edit.sheet : previous;
             sheets = candidate.worksheets.filter(item => item.state === 'visible');
             chooser.replaceChildren(...sheets.map(item => new Option(item.name, String(item.id))));
             chooser.selectedIndex = Math.max(0, sheets.findIndex(item => item.name === target));
             showSheet(target === previous);
-            editor.status.textContent = officeLabels().saved ?? '';
+            editor.status.textContent = '';
         };
-        const enqueue = (edit: SpreadsheetEdit): Promise<void> => {
-            const result = pending.then(() => commit(edit));
+        const travel = async (redo: boolean): Promise<void> => {
+            const [from, to] = redo ? [undone, done] : [done, undone];
+            const bytes = from.pop();
+            if (!bytes || !editable) {
+                return;
+            }
+            try {
+                const candidate = new Workbook();
+                await candidate.xlsx.load(bytes);
+                await publish(candidate, bytes, sheet.name, to);
+            } catch (error) {
+                from.push(bytes);
+                throw error;
+            }
+        };
+        const commit = async (edit: SpreadsheetEdit | SpreadsheetUserEdit): Promise<void> => {
+            if (!editable || disposed) {
+                throw new Error('This workbook is read-only.');
+            }
+            editor.status.textContent = '';
+            const candidate = new Workbook();
+            await candidate.xlsx.load(saved);
+            applySpreadsheetEdit(candidate, edit);
+            const bytes = await workbookBytes(candidate);
+            await publish(candidate, bytes, edit.op === 'manage_sheets' || edit.op === 'sheet' ? edit.newName ?? edit.sheet : sheet.name, done);
+            undone.length = 0;
+        };
+        const queue = (work: () => Promise<void>): Promise<void> => {
+            const result = pending.then(work);
             pending = result.catch(() => { editor.status.textContent = officeLabels().saveFailed ?? ''; });
             return result;
         };
+        const enqueue = (edit: SpreadsheetEdit | SpreadsheetUserEdit): Promise<void> => queue(() => commit(edit));
         const selectedCell = (): GridCell => active ?? { row: 1, column: 1 };
         const editor = installSpreadsheetEditor(viewport, scroller, chooser, {
             sheet: () => sheet, active: selectedCell, range: () => rangeBetween(anchor ?? selectedCell(), selectedCell()),
             select: cell => select(cell, false, true), element: () => cells.get(keyOf(selectedCell().row, selectedCell().column)),
-            edit: enqueue, ask: () => { dismissed = false; showMenu(); }, hideMenu: () => { dismissed = true; actions.hide(); },
+            edit: enqueue, undo: redo => queue(() => travel(redo)).catch(() => undefined), copy: () => copySelection(),
+            toggleAsk: () => {
+                asking = !asking;
+                dismissed = !asking;
+                showMenu();
+                return asking;
+            },
+            hideMenu: () => { dismissed = true; actions.hide(); },
+            mark: references => {
+                referenceBoxes.replaceChildren(...references.map(({ range, color: index }) => {
+                    const box = document.createElement('div');
+                    box.className = 'office-grid-reference';
+                    box.dataset.reference = String(index);
+                    outline(box, range);
+                    return box;
+                }));
+            },
+            download: () => {
+                const link = document.createElement('a');
+                link.href = URL.createObjectURL(new Blob([saved], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+                link.download = document.getElementById('office-filename')?.textContent || 'workbook.xlsx';
+                link.click();
+                setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+            },
         }, editable);
+        if (hidden) {
+            editor.status.textContent = [officeLabels().viewOnly, officeLabels().drawings].join(' · ');
+        }
         chooser.addEventListener('change', () => showSheet());
         scroller.addEventListener('scroll', () => {
             if (!frame) {
@@ -559,7 +697,19 @@ startOfficeViewer({
             if (event.button !== 0) {
                 return;
             }
+            if (event.target === fillHandle && editable) {
+                event.preventDefault();
+                const from = rangeBetween(anchor ?? selectedCell(), selectedCell());
+                filling = { from, to: from };
+                return;
+            }
             const cell = cellAt(event.target);
+            if (cell && editor.point(rangeBetween(cell, cell), true)) {
+                // Keeps the focus in the formula being typed.
+                event.preventDefault();
+                pointing = cell;
+                return;
+            }
             if (!cell) {
                 actions.hide();
                 return;
@@ -569,12 +719,27 @@ startOfficeViewer({
             select(cell, event.shiftKey);
         });
         scroller.addEventListener('pointermove', event => {
-            const cell = dragging ? cellAt(event.target) : undefined;
+            if (filling) {
+                const over = cellAt(event.target);
+                if (over) {
+                    filling.to = fillTarget(filling.from, over);
+                    outline(fillBox, filling.to);
+                }
+                return;
+            }
+            const cell = dragging || pointing ? cellAt(event.target) : undefined;
+            if (pointing) {
+                if (cell) {
+                    editor.point(rangeBetween(pointing, cell), false);
+                }
+                return;
+            }
             if (cell && (cell.row !== active?.row || cell.column !== active?.column)) {
                 select(cell, true);
             }
         });
         window.addEventListener('pointerup', endDrag);
+        window.addEventListener('pointercancel', endDrag);
         scroller.addEventListener('keydown', event => {
             const current = active ?? { row: 1, column: 1 };
             const page = Math.max(1, Math.floor((scroller.clientHeight - GRID_COLUMN_HEADER_HEIGHT) / layout.defaultRow));
@@ -762,6 +927,8 @@ startOfficeViewer({
                 clearTimeout(scrollTimer);
                 resize.disconnect();
                 window.removeEventListener('pointerup', endDrag);
+                window.removeEventListener('pointercancel', endDrag);
+                editor.dispose();
                 actions.dispose();
                 viewport.replaceChildren();
             },

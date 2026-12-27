@@ -16,9 +16,11 @@ import {
     parseQaapOfficeResult,
     parseQaapOfficeStateRequest,
     parseQaapOfficeWorkspacePath,
+    parseQaapWorkbookLink,
     qaapAgentOfficeAction,
     qaapAgentOfficeMcpOperation,
     qaapOfficeAppForPath,
+    qaapWorkbookLink,
 } from './qaap-agent-office-protocol';
 import * as preview from './qaap-agent-preview-protocol';
 
@@ -180,6 +182,30 @@ describe('qaap-agent-office-protocol', () => {
             expect((parseQaapOfficeResult('state', { app: 'pdf', file: 'b.pdf', openedBy: 'user' }) as { value: Record<string, unknown> }).value)
                 .to.not.have.property('workspacePath');
             expect(parseQaapOfficeResult('state', { app: 'pdf', file: 'b.pdf', openedBy: 'robot' }).ok).to.equal(false);
+        });
+    });
+
+    describe('workbook links', () => {
+        it('gives the agent a ready link that opens the same cell', () => {
+            const result = parseQaapOfficeResult('write_cells', {
+                app: 'spreadsheets', file: 'a b/SP(1).xlsx', workspacePath: 'a b/SP(1).xlsx', location: { sheet: "S&P 500's", cell: 'C10', label: "S&P 500's · C10" },
+            }) as { value: Record<string, unknown> };
+            expect(result.value.link).to.equal('a%20b/SP%281%29.xlsx#S%26P%20500%27s!C10');
+            expect(parseQaapWorkbookLink(String(result.value.link))).to.deep.equal({ path: 'a b/SP(1).xlsx', sheet: "S&P 500's", cell: 'C10' });
+            expect(qaapWorkbookLink('b.xlsx', 'Data', 'A1')).to.equal('b.xlsx#Data!A1');
+        });
+
+        it('reads the shorter links models write', () => {
+            expect(parseQaapWorkbookLink('SP500.xlsx', 'SP500.xlsx · C10')).to.deep.equal({ path: 'SP500.xlsx', cell: 'C10' });
+            expect(parseQaapWorkbookLink('SP500.xlsx', 'Informe Q3')).to.deep.equal({ path: 'SP500.xlsx' });
+            expect(parseQaapWorkbookLink('SP500.xlsx#C10', 'total')).to.deep.equal({ path: 'SP500.xlsx', cell: 'C10' });
+            expect(parseQaapWorkbookLink('SP500.xlsx#%27S%26P%20500%27!C10')).to.deep.equal({ path: 'SP500.xlsx', sheet: 'S&P 500', cell: 'C10' });
+        });
+
+        it('refuses paths outside the workspace and other addresses', () => {
+            for (const href of ['../x.xlsx', '/etc/x.xlsx', 'https://a.com/x.xlsx', '%2e%2e/x.xlsx', 'x.xlsx#nonsense', 'x.pdf', '%E0%A4%A.xlsx']) {
+                expect(parseQaapWorkbookLink(href), href).to.equal(undefined);
+            }
         });
     });
 });

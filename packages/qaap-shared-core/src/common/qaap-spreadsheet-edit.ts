@@ -5,8 +5,17 @@ export type SpreadsheetValue = string | number | boolean | null;
 export interface SpreadsheetFormat {
     readonly bold?: boolean;
     readonly italic?: boolean;
-    readonly alignment?: 'left' | 'center' | 'right';
+    readonly underline?: boolean;
+    readonly strikethrough?: boolean;
+    /** `auto` follows the content: text to the left, numbers to the right. */
+    readonly alignment?: 'left' | 'center' | 'right' | 'auto';
+    readonly verticalAlignment?: 'top' | 'middle' | 'bottom';
+    readonly wrap?: boolean;
+    readonly fontSize?: number;
+    readonly border?: 'all' | 'outer' | 'none';
+    /** `#RRGGBB`, or `none` to remove it. */
     readonly fill?: string;
+    /** `#RRGGBB`, or `none` for the default text color. */
     readonly color?: string;
     readonly numberFormat?: string;
     readonly width?: number;
@@ -41,9 +50,12 @@ function validFormat(value: unknown): value is SpreadsheetFormat {
     }
     return Object.entries(value).every(([key, field]) => {
         switch (key) {
-            case 'bold': case 'italic': return typeof field === 'boolean';
-            case 'alignment': return ['left', 'center', 'right'].includes(field);
-            case 'fill': case 'color': return typeof field === 'string' && /^#[\da-f]{6}$/i.test(field);
+            case 'bold': case 'italic': case 'underline': case 'strikethrough': case 'wrap': return typeof field === 'boolean';
+            case 'alignment': return ['left', 'center', 'right', 'auto'].includes(field);
+            case 'verticalAlignment': return ['top', 'middle', 'bottom'].includes(field);
+            case 'border': return ['all', 'outer', 'none'].includes(field);
+            case 'fontSize': return typeof field === 'number' && field >= 6 && field <= 96;
+            case 'fill': case 'color': return typeof field === 'string' && /^(?:none|#[\da-f]{6})$/i.test(field);
             case 'numberFormat': return typeof field === 'string' && field.length > 0 && field.length <= 128;
             case 'width': return typeof field === 'number' && field >= 1 && field <= 255;
             default: return false;

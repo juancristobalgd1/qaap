@@ -23,6 +23,7 @@ import {
     type QaapOfficeAppId,
     parseQaapOfficeResult,
     parseQaapOfficeWorkspacePath,
+    parseQaapWorkbookLink,
     isSpreadsheetMutation,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-office-protocol';
 import type { QaapAgentPreviewLiveResultPayload } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
@@ -161,25 +162,14 @@ export class QaapWorkHubOfficeAgentBridge {
             return;
         }
         const link = event.target.closest('[data-transcript-markdown-links] a[href]');
-        const match = /^([^#?]+\.xlsx)#(.+)!([a-z]{1,3}[1-9]\d{0,6})$/i.exec(link?.getAttribute('href') ?? '');
-        const conversationId = match && this.host.conversation?.();
-        if (!match || !conversationId) {
-            return;
-        }
-        let path: string;
-        let sheet: string;
-        try {
-            path = decodeURIComponent(match[1]);
-            sheet = decodeURIComponent(match[2]);
-        } catch {
-            return;
-        }
-        if (!parseQaapOfficeWorkspacePath(path).ok || path.includes(':') || sheet.length > 31) {
+        const target = link && parseQaapWorkbookLink(link.getAttribute('href') ?? '', link.textContent ?? '');
+        const conversationId = target && this.host.conversation?.();
+        if (!target || !conversationId) {
             return;
         }
         event.preventDefault();
         event.stopPropagation();
-        void this.showWorkbook(conversationId, path, false, sheet, match[3]).catch(() => {
+        void this.showWorkbook(conversationId, target.path, false, target.sheet, target.cell).catch(() => {
             link?.setAttribute('title', nls.localize('qaap/office/linkFailed', 'Could not open this workbook in the current project.'));
         });
     };
@@ -244,8 +234,8 @@ export class QaapWorkHubOfficeAgentBridge {
         if (doc && frame && doc.path === path && doc.conversationId === conversationId) {
             this.documents.set(frame, { ...doc, openedBy: 'user' });
         }
-        if (sheet && cell) {
-            await this.run({ ...event, operation: 'goto', request: { sheet, cell } }, signal);
+        if (cell) {
+            await this.run({ ...event, operation: 'goto', request: { ...(sheet ? { sheet } : {}), cell } }, signal);
         }
     }
 

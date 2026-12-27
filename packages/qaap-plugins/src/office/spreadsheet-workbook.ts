@@ -5,7 +5,8 @@ import { type Cell, type CellErrorValue, type CellFormulaValue, ValueType, Workb
 import FormulaParser = require('fast-formula-parser');
 import JSZip = require('jszip');
 import { type SpreadsheetDetail, type SpreadsheetEdit, type SpreadsheetFormat } from '@theia/qaap-shared-core/lib/common/qaap-spreadsheet-edit';
-import { parseCellAddress, parseRange, SPREADSHEET_MAX_COLUMNS, SPREADSHEET_MAX_ROWS } from './spreadsheet-grid';
+import { type GridRange, parseCellAddress, parseRange, SPREADSHEET_MAX_COLUMNS, SPREADSHEET_MAX_ROWS } from './spreadsheet-grid';
+import { applyUserEdit, restoreTextRules, type SpreadsheetUserEdit } from './spreadsheet-structure';
 
 export function spreadsheetDetail(cell: Cell): SpreadsheetDetail {
     const raw = cell.type === ValueType.Formula ? cell.result : cell.value;
@@ -53,25 +54,56 @@ export async function loadSpreadsheet(data: ArrayBuffer, entries: readonly strin
 
 // ExcelJS cannot round-trip these parts. Leave the original intact instead of silently discarding them.
 export function editableWorkbook(entries: readonly string[], book: Workbook): boolean {
-    return !entries.some(name => /^xl\/(?:charts|drawings|pivot|externalLinks|embeddings|slicers|vbaProject|connections)/i.test(name))
+    // Cell notes are the one drawing it keeps: a legacy VML part next to a comments part, with no relations of its own.
+    const notes = entries.some(name => /^xl\/comments\d*\.xml$/i.test(name));
+    return !entries.some(name => /^xl\/(?:charts|drawings|pivot|externalLinks|embeddings|slicers|vbaProject|connections|ctrlProps|threadedComments)/i.test(name)
+        && !(notes && /^xl\/drawings\/(?:vmlDrawing\d+\.vml)?$/i.test(name)))
         && !book.worksheets.some(sheet => (sheet as Worksheet & { sheetProtection?: unknown }).sheetProtection);
 }
 
-function formatCell(cell: Cell, format: SpreadsheetFormat): void {
-    const { bold, italic, alignment, fill, color, numberFormat } = format;
+const BORDER = { style: 'thin' as const, color: { argb: 'FF7F7F7F' } };
+
+function formatCell(cell: Cell, format: SpreadsheetFormat, box: GridRange): void {
+    const { bold, italic, underline, strikethrough, alignment, verticalAlignment, wrap, fontSize, border, fill, color, numberFormat } = format;
     cell.style = { ...cell.style };
-    if (bold !== undefined || italic !== undefined || color) {
+    if (bold !== undefined || italic !== undefined || underline !== undefined || strikethrough !== undefined || fontSize || color) {
+        const { color: textColor, ...font } = cell.font ?? {};
         cell.font = {
-            ...cell.font,
+            ...font,
+            ...(textColor && color !== 'none' ? { color: textColor } : {}),
+            ...(underline !== undefined ? { underline } : {}),
+            ...(strikethrough !== undefined ? { strike: strikethrough } : {}),
+            ...(fontSize ? { size: fontSize } : {}),
             ...(bold !== undefined ? { bold } : {}),
             ...(italic !== undefined ? { italic } : {}),
-            ...(color ? { color: { argb: `FF${color.slice(1)}` } } : {}),
+            ...(color && color !== 'none' ? { color: { argb: `FF${color.slice(1)}` } } : {}),
         };
     }
-    if (alignment) {
-        cell.alignment = { ...cell.alignment, horizontal: alignment };
+    if (alignment || verticalAlignment || wrap !== undefined) {
+        const { horizontal, ...rest } = cell.alignment ?? {};
+        const next = alignment ?? horizontal;
+        cell.alignment = {
+            ...rest,
+            ...(next && next !== 'auto' ? { horizontal: next } : {}),
+            ...(verticalAlignment ? { vertical: verticalAlignment } : {}),
+            ...(wrap !== undefined ? { wrapText: wrap } : {}),
+        };
     }
-    if (fill) {
+    if (border) {
+        const row = Number(cell.row);
+        const column = Number(cell.col);
+        const edge = (outer: boolean): boolean => border === 'all' || (border === 'outer' && outer);
+        cell.border = border === 'none' ? {} : {
+            ...cell.border,
+            ...(edge(row === box.top) ? { top: BORDER } : {}),
+            ...(edge(row === box.bottom) ? { bottom: BORDER } : {}),
+            ...(edge(column === box.left) ? { left: BORDER } : {}),
+            ...(edge(column === box.right) ? { right: BORDER } : {}),
+        };
+    }
+    if (fill === 'none') {
+        cell.fill = { type: 'pattern', pattern: 'none' };
+    } else if (fill) {
         cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${fill.slice(1)}` } };
     }
     if (numberFormat) {
@@ -84,8 +116,10 @@ const SAFE_FUNCTIONS = new Set(('SUM AVERAGE MIN MAX COUNT COUNTA COUNTIF SUMIF 
 
 function validateFormula(formula: string): void {
     // No links, DDE or external functions in formulas written to a user's workbook.
+    // Texts and quoted sheet names such as 'Data (2)' are not calls.
+    const code = formula.replace(/"(?:[^"]|"")*"|'(?:[^']|'')+'(?=!)/g, '_');
     if (!formula || formula.length > 2048 || /[|[\]{}\\]/.test(formula)
-        || Array.from(formula.matchAll(/([\w.]+)\s*\(/g)).some(match => !SAFE_FUNCTIONS.has(match[1].toUpperCase()))) {
+        || Array.from(code.matchAll(/([\w.]+)\s*\(/g)).some(match => !SAFE_FUNCTIONS.has(match[1].toUpperCase()))) {
         throw new Error('Unsupported spreadsheet formula.');
     }
 }
@@ -162,7 +196,15 @@ function recalculate(book: Workbook): void {
 }
 
 /** Apply to a private candidate. The viewer publishes it only after the workspace save succeeds. */
-export function applySpreadsheetEdit(book: Workbook, edit: SpreadsheetEdit): void {
+export function applySpreadsheetEdit(book: Workbook, edit: SpreadsheetEdit | SpreadsheetUserEdit): void {
+    restoreTextRules(book);
+    if (edit.op === 'shift' || edit.op === 'fill' || edit.op === 'note' || edit.op === 'highlight' || edit.op === 'sheet') {
+        applyUserEdit(book, edit);
+        if (edit.op === 'shift' || edit.op === 'fill') {
+            recalculate(book);
+        }
+        return;
+    }
     if (edit.op === 'create' || (edit.op === 'manage_sheets' && edit.action === 'add')) {
         book.addWorksheet(edit.sheet);
         return;
@@ -191,7 +233,7 @@ export function applySpreadsheetEdit(book: Workbook, edit: SpreadsheetEdit): voi
                 sheet.getColumn(col).width = edit.format.width;
             }
             for (let row = box.top; row <= box.bottom; row++) {
-                formatCell(sheet.getCell(row, col), edit.format);
+                formatCell(sheet.getCell(row, col), edit.format, box);
             }
         }
         return;
