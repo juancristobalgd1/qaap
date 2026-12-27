@@ -1352,17 +1352,29 @@ export interface QaapPostConversationMessageOptions {
      * See {@link QaapMessageDeliveryMode}.
      */
     readonly deliveryMode?: QaapMessageDeliveryMode;
+    /**
+     * Ask for the reply as the same newest-messages window the open transcript loads, plus the summary of the
+     * whole conversation, instead of the whole document. An older backend ignores it and answers in full.
+     */
+    readonly replyTail?: boolean;
 }
+
+/** Reply of a message POST: with {@link QaapPostConversationMessageOptions.replyTail}, a tail and its summary. */
+export type QaapPostedConversationDTO = QaapAgentConversationDTO & {
+    /** Computed by the backend over every message; a tail alone cannot rebuild it. */
+    readonly summary?: QaapAgentConversationSummaryDTO;
+};
 
 export async function postConversationMessage(
     id: string,
     content: string,
     options: QaapPostConversationMessageOptions = {},
-): Promise<QaapAgentConversationDTO> {
+): Promise<QaapPostedConversationDTO> {
     const agent = options.agent;
     const agentModel = options.agentModel;
     const autoApprove = options.autoApprove;
-    const response = await fetch(`${QAAP_AGENT_CONVERSATION_API_PATH}/${encodeURIComponent(id)}/messages`, {
+    const query = options.replyTail ? `?limit=${QAAP_INITIAL_CONVERSATION_MESSAGE_LIMIT}&compact=1&trim=1` : '';
+    const response = await fetch(`${QAAP_AGENT_CONVERSATION_API_PATH}/${encodeURIComponent(id)}/messages${query}`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
@@ -1387,7 +1399,7 @@ export async function postConversationMessage(
     if (!response.ok) {
         throw await buildPostMessageError(response);
     }
-    return response.json() as Promise<QaapAgentConversationDTO>;
+    return response.json() as Promise<QaapPostedConversationDTO>;
 }
 
 /**

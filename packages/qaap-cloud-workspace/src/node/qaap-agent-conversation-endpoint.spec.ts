@@ -401,6 +401,45 @@ describe('QaapAgentConversationEndpoint message correlation', () => {
         expect(internal).to.deep.equal({ interactiveQuestions: true, clientMessageId: 'pending-user-123' });
     });
 
+    describe('the reply', () => {
+        const conversation = {
+            id: 'conv-1', cwd: '/repo', agentId: 'opencode', title: 't', status: 'idle', createdAt: 1, updatedAt: 2,
+            messages: Array.from({ length: 45 }, (_, index) => ({ id: `m${index}`, role: index % 2 ? 'agent' : 'user', content: `#${index}`, createdAt: index })),
+        };
+        const reply = async (query?: Record<string, string>): Promise<{ status: number; body: Record<string, unknown> }> => {
+            const endpoint = Object.create(QaapAgentConversationEndpoint.prototype) as QaapAgentConversationEndpoint;
+            Object.assign(endpoint, {
+                store: {
+                    taskRunner: { defaultAgentFresh: async () => 'opencode', defaultAgent: () => 'opencode' },
+                    get: () => undefined,
+                    getActiveTaskIdsForConversation: () => [],
+                    hasSecretRequestPending: () => false,
+                    postUserMessage: () => conversation,
+                },
+                auth: fakeAuth(),
+            });
+            const response = fakeRes();
+            await (endpoint as unknown as { handlePostMessage(req: unknown, res: unknown): Promise<void> }).handlePostMessage({
+                params: { id: 'conv-1' }, body: { content: 'hola' }, query,
+            }, response);
+            return { status: response.statusCode, body: (response as unknown as { body: Record<string, unknown> }).body };
+        };
+
+        it('is the whole conversation for a client that asks for nothing (older apps)', async () => {
+            const { status, body } = await reply();
+            expect(status).to.equal(202);
+            expect(body).to.equal(conversation);
+        });
+
+        it('is the asked page plus the summary of the whole conversation', async () => {
+            const { status, body } = await reply({ limit: '30', compact: '1', trim: '1' });
+            expect(status).to.equal(202);
+            expect((body.messages as unknown[]).length).to.equal(30);
+            expect(body).to.include({ totalMessageCount: 45, oldestLoadedIndex: 15, hasOlderMessages: true });
+            expect((body.summary as { messageCount: number }).messageCount).to.equal(45);
+        });
+    });
+
     describe('plugin ids on a message', () => {
         const sendWith = async (body: Record<string, unknown>): Promise<Record<string, unknown>> => {
             let internal: Record<string, unknown> = {};
