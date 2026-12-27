@@ -153,6 +153,27 @@ describe('backend auto-continue after an answered question', () => {
         expect(answered({}, {}, 'can you fix the build?')).to.equal(1);
     });
 
+    it('judges the messages injected into the running turn too', () => {
+        const injected = (content: string): number => {
+            const deps = createDeps();
+            settle(conversation([
+                { id: 'u1', role: 'user', content: QUESTION, createdAt: 1 },
+                { id: 'u2', role: 'user', content, createdAt: 2 },
+                {
+                    id: 'a1', role: 'agent', content: '', createdAt: 3, runUserMessageId: 'u1',
+                    segments: [
+                        { type: 'tool', toolUseId: 't1', name: 'Read', args: '{}', finished: true },
+                        { type: 'text', content: 'It fails because tsconfig.json points at a folder that was renamed.' },
+                    ],
+                },
+            ]), deps);
+            return deps.posted.length;
+        };
+        expect(injected('and in the tests?')).to.equal(0);
+        expect(injected('thanks')).to.equal(0);
+        expect(injected('and add a test')).to.equal(1);
+    });
+
     it('leaves delegated helpers and goal-loop turns as they were', () => {
         expect(answered({}, { delegation: { isolation: 'readonly', depth: 1 } })).to.equal(1);
         expect(answered({ goalLoopIteration: 1 })).to.equal(1);
