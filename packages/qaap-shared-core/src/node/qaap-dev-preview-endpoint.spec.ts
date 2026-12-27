@@ -614,8 +614,8 @@ describe('QaapDevPreviewEndpoint', () => {
         };
 
         describe('an agent preview of the conversation', () => {
-            const root = canonicalizeQaapPreviewRoot('/workspace/repos/users/bob/site');
-            const project = FileUri.create(root).toString();
+            const project = FileUri.create(canonicalizeQaapPreviewRoot('/workspace/repos/users/bob/site')).toString();
+            const root = canonicalizeQaapPreviewRoot(FileUri.fsPath(project));
             const frontendClaim = { workspaceId: project, projectId: project, processId: 'frontend-run', conversationId: 'conv-1' };
 
             const setup = async (osProcessId: number): Promise<{ ep: ClaimTestEndpoint; terminated: number[]; agentId: string; registry: QaapDevPreviewPortRegistry }> => {
