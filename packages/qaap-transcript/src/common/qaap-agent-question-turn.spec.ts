@@ -154,6 +154,8 @@ const ANSWERED: Record<string, QaapAgentMessageDTO> = {
     'narration, then answer': reply([{ type: 'thinking', content: 'I will look at the config.' }, text('Let me look at the config.'), read, text(ANSWER)]),
     'long answer with code': reply([read, text(`${ANSWER}\n\n\`\`\`ts\n// let me run this\nbuild();\n\`\`\`\n\nLet me know if you want more detail.`)]),
     'answer with an offer': reply([grep, text(`${ANSWER}\n\nIf you want, I'll fix it.`)]),
+    'several paragraphs, then courtesy': reply([read, text(`${ANSWER}\n\nThere are two causes:\n\n- the path\n- the cache\n\nThanks for your patience.`)]),
+    'respuesta larga y cortesía': reply([read, text(`${ANSWER}\n\nCambia esto:\n\n\`\`\`json\n{}\n\`\`\`\n\nEspero que te ayude.`)]),
 };
 
 /** Reply shapes that must be judged exactly as before. */
@@ -161,6 +163,11 @@ const UNANSWERED: Record<string, QaapAgentMessageDTO> = {
     'planning only': reply([read, text('I will start by exploring the repository structure.')]),
     'ends announcing work': reply([read, text(`${ANSWER}\n\nNow I will run the build to confirm it.`)]),
     'ends announcing work (es)': reply([read, text('He visto la configuración del proyecto.\n\nAhora voy a revisar los tests.')]),
+    'announces work, then courtesy': reply([read, text('I found the build configuration.\n\nI will inspect the referenced files next.\n\nThanks for your patience.')]),
+    'anuncia trabajo y se despide': reply([read, text('He visto la configuración del build.\n\nAhora voy a revisar los ficheros.\n\nGracias por la paciencia.')]),
+    'announces work in a middle paragraph': reply([read, text(`${ANSWER}\n\nLet me check the cache too.\n\nThat folder was renamed.\n\nMore details follow.`)]),
+    'ends mid list, then courtesy': reply([read, text('There are three things that could cause it:\n\nThanks for your patience.')]),
+    'se corta y se despide': reply([read, text('Hay tres cosas que pueden causarlo…\n\nGracias por la paciencia.')]),
     'ends mid list': reply([read, text('There are three things that could cause it:')]),
     'open todos': reply([openTodos, read, text(ANSWER)]),
     'no text after the tools': reply([text('Looking at the config file now, one moment.'), read]),

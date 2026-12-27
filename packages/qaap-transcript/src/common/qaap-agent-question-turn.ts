@@ -115,15 +115,29 @@ const ANNOUNCES_WORK_RE = new RegExp('\\b(?:let me(?! (?:know|explain|summari[sz
 /** "If you want, I'll fix it" offers work instead of announcing it. */
 const OFFER_RE = /\b(?:if you|si (?:quieres|quiere|prefieres|necesitas|te))\b/;
 
-/** True when the closing text of a turn reads as a final answer: it does not end by announcing work. */
+/** A closing paragraph of pure politeness says nothing about whether the answer before it is finished. */
+const COURTESY_PARAGRAPH_RE = new RegExp('^(?:thanks?|thank you|gracias|hope (?:this|that) helps|let me know|feel free|espero que|avisame|dime si'
+    + '|cualquier (?:duda|cosa)|quedo atent[oa])\\b[^.!?\n]*[.!?]*$');
+
+/**
+ * True when the closing text of a turn reads as a final answer: no paragraph announces work, and what is left
+ * after the politeness does not stop mid-way.
+ */
 export function isFinalAnswerText(answer: string | undefined): boolean {
     const text = answer?.trim() ?? '';
-    if (text.length < MIN_ANSWER_LENGTH || /(?::|…|\.\.\.)$/.test(text)) {
+    if (text.length < MIN_ANSWER_LENGTH) {
         return false;
     }
-    const paragraphs = stripAccents(text.replace(/```[\s\S]*?```/g, '\n\n').toLowerCase()).replace(/’/g, '\'')
+    // A code block stays as a placeholder, so "Change this:" followed by code is not a cut-off ending.
+    const paragraphs = stripAccents(text.replace(/```[\s\S]*?```/g, '\n\nx\n\n').toLowerCase()).replace(/’/g, '\'')
         .split(/\n\s*\n/).map(paragraph => paragraph.trim()).filter(Boolean);
-    const ends = paragraphs.length > 1 ? [paragraphs[0], paragraphs[paragraphs.length - 1]] : paragraphs;
-    return !ends.some(paragraph => paragraph.split(/(?<=[.!?])\s+|\n+/)
-        .some(sentence => ANNOUNCES_WORK_RE.test(sentence) && !OFFER_RE.test(sentence)));
+    if (paragraphs.some(paragraph => paragraph.split(/(?<=[.!?])\s+|\n+/)
+        .some(sentence => ANNOUNCES_WORK_RE.test(sentence) && !OFFER_RE.test(sentence)))) {
+        return false;
+    }
+    while (paragraphs.length && COURTESY_PARAGRAPH_RE.test(paragraphs[paragraphs.length - 1])) {
+        paragraphs.pop();
+    }
+    const last = paragraphs[paragraphs.length - 1];
+    return !!last && !/(?::|…|\.\.\.)$/.test(last);
 }
