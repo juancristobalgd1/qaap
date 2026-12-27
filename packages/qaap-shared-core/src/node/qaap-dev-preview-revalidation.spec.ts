@@ -156,6 +156,18 @@ describe('qaap dev preview HTTP revalidation', () => {
         }
     });
 
+    it('keeps the no-store of a 304 for an asset the server stopped allowing in caches', async () => {
+        serve('export const a = 1;', 'W/"a1"');
+        const etag = (await request('/src/a.js')).headers.etag!;
+        upstreamHandler = (_req, res) => {
+            res.writeHead(304, { etag: 'W/"a1"', 'cache-control': 'no-store' });
+            res.end();
+        };
+        const answer = await request('/src/a.js', { 'if-none-match': etag });
+        expect(answer.status).to.equal(304);
+        expect(answer.headers['cache-control']).to.contain('no-store');
+    });
+
     it('never stores or revalidates a Referer-routed response', async () => {
         serve('export const a = 1;', 'W/"a1"');
         const etag = (await request('/src/a.js')).headers.etag!;

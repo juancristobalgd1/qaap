@@ -70,6 +70,10 @@ export function applyQaapPreviewRevalidation(
     forwardedConditional: boolean,
 ): boolean {
     const etag = upstream.etag;
+    if (/\bno-store\b/i.test(upstream['cache-control'] ?? '')) {
+        // Also on a 304: the server no longer wants what the browser stored earlier to be kept.
+        return false;
+    }
     if (statusCode === 304) {
         // Only answers to a validator we forwarded. The 304 headers update the stored response, so
         // they carry the same policy and tag as the 200 did.
@@ -77,8 +81,7 @@ export function applyQaapPreviewRevalidation(
             return false;
         }
     } else if (statusCode !== 200 || (method !== 'GET' && method !== 'HEAD')
-        || !etag || !REVALIDATABLE_TYPE_PATTERN.test(upstream['content-type'] ?? '')
-        || /\bno-store\b/i.test(upstream['cache-control'] ?? '')) {
+        || !etag || !REVALIDATABLE_TYPE_PATTERN.test(upstream['content-type'] ?? '')) {
         return false;
     }
     if (etag) {
