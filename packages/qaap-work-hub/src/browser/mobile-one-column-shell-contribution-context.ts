@@ -62,6 +62,7 @@ export type MobileOneColumnShellContributionContextMember =
     | 'enterMobileLayout'
     | 'executeAndDismiss'
     | 'fileService'
+    | 'fileSystemServer'
     | 'fileUploadService'
     | 'fileSearchService'
     | 'findPreviewWidget'

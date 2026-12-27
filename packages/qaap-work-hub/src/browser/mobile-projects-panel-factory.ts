@@ -25,6 +25,7 @@ import type { AIChatInputWidget } from '@theia/ai-chat-ui/lib/browser/chat-input
 import type { FileUploadService } from '@theia/filesystem/lib/common/upload/file-upload';
 import type { FileSearchService } from '@theia/file-search/lib/common/file-search-service';
 import { createComposerProjectFileSearch } from './qaap-composer-project-file-search';
+import type { Event } from '@theia/core/lib/common/event';
 import type { FileService } from '@theia/filesystem/lib/browser/file-service';
 import type { EditorManager } from '@theia/editor/lib/browser';
 import type { MonacoEditorProvider } from '@theia/monaco/lib/browser/monaco-editor-provider';
@@ -106,6 +107,8 @@ export interface MobileProjectsPanelFactoryDeps {
     fileUploadService: FileUploadService;
     fileSearchService: FileSearchService;
     fileService: FileService;
+    /** Lets the Files view read its folders again: file events of a dropped connection are lost. */
+    onDidReconnectBackend?: Event<unknown>;
     workspaceService: WorkspaceService;
     editorManager: EditorManager;
     monacoEditorProvider: MonacoEditorProvider;
@@ -314,6 +317,7 @@ export class MobileProjectsPanelFactory {
                         deps.markdownPreviewHandler,
                         deps.decorationsService,
                         deps.colorRegistry,
+                        deps.onDidReconnectBackend,
                     );
                 },
                 createTranscriptTerminalViewServices: () => !deps.terminalService
