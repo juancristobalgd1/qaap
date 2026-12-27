@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { QaapCoalescedRead } from './qaap-coalesced-read';
 import { environment } from '@theia/core/shared/@theia/application-package/lib/environment';
 import { QaapUserFacingError, QaapUserFacingErrors } from '../common/qaap-user-facing-error';
 import {
@@ -284,7 +285,19 @@ async function requestQaapAuthSession(): Promise<QaapAuthSessionResponse> {
     return response.json() as Promise<QaapAuthSessionResponse>;
 }
 
+/** A boot asks for the project sessions seven times, up to four at once. */
+const projectSessionsReads = new QaapCoalescedRead<QaapProjectSessionsResponse>();
+
 export async function fetchQaapProjectSessions(): Promise<QaapProjectSessionsResponse> {
+    const shared = await projectSessionsReads.read('project-sessions', requestQaapProjectSessions);
+    // Each caller gets its own rows: the Work Hub edits the ones it is given.
+    return {
+        sessions: shared.sessions.map(session => ({ ...session })),
+        ...(shared.removedProjects ? { removedProjects: [...shared.removedProjects] } : {}),
+    };
+}
+
+async function requestQaapProjectSessions(): Promise<QaapProjectSessionsResponse> {
     const response = await takeQaapBootPrefetch(`${QAAP_GITHUB_API_PATH}/project-sessions`, QAAP_API_REQUEST_TIMEOUT_MS) ?? await fetchQaapOrTimeoutError(
         `${QAAP_GITHUB_API_PATH}/project-sessions`,
         qaapAuthenticatedFetchInit(),

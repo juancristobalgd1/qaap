@@ -1,6 +1,7 @@
 import type { MobileProjectsTranscriptStickyComposerUiContext } from './mobile-projects-transcript-sticky-composer-ui-context';
 // Extracted from mobile-projects-transcript-sticky-composer-ui.ts
 
+import { readComposerGitChanges } from './qaap-composer-git-changes';
 import { resolveTranscriptWorkspaceCwd } from '@theia/qaap-transcript/lib/common/qaap-transcript-workspace-cwd';
 import { nls } from '@theia/core/lib/common/nls';
 import URI from '@theia/core/lib/common/uri';
@@ -596,9 +597,8 @@ export async function fetchWorkspaceChangedFilesExtracted(ctx: MobileProjectsTra
         if (!cwd) {
             return [];
         }
-        const fetchChanges = (base: string | undefined) => fetch(
+        const fetchChanges = (base: string | undefined) => readComposerGitChanges(
             `${QAAP_GIT_REVIEW_API_PATH}/changes?root=${encodeURIComponent(cwd)}${base ? `&baseCommit=${encodeURIComponent(base)}` : ''}`,
-            { credentials: 'include' },
         );
         // Always check the real HEAD-relative working tree first so already-committed changes
         // (clean working tree after Approve & Commit) never keep the Changes or Commit pills alive,
@@ -607,8 +607,7 @@ export async function fetchWorkspaceChangedFilesExtracted(ctx: MobileProjectsTra
         if (!workingResponse.ok) {
             throw new Error(`git changes request failed (${workingResponse.status})`);
         }
-        const workingBody = await workingResponse.json() as { files?: QaapGitChangedFile[] };
-        const workingFiles = workingBody.files ?? [];
+        const workingFiles = workingResponse.files;
         if (workingFiles.length === 0) {
             return [];
         }
@@ -624,8 +623,7 @@ export async function fetchWorkspaceChangedFilesExtracted(ctx: MobileProjectsTra
         if (!baselineResponse.ok) {
             return workingFiles.map(file => ctx.mapGitChangedFileToComposerView(file));
         }
-        const baselineBody = await baselineResponse.json() as { files?: QaapGitChangedFile[] };
-        const taskFiles = baselineBody.files ?? [];
+        const taskFiles = baselineResponse.files;
         QaapLiveTaskDiff.publish(baseCommit, QaapLiveTaskDiff.sum(taskFiles));
         const workingByPath = new Map(workingFiles.map(file => [file.path, file]));
         const pendingTaskFiles: QaapGitChangedFile[] = [];

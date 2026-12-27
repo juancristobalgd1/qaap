@@ -1,6 +1,7 @@
 import type { MobileProjectsTranscriptStickyComposerUiContext } from './mobile-projects-transcript-sticky-composer-ui-context';
 // Extracted from mobile-projects-transcript-sticky-composer-ui.ts
 
+import { readComposerGitChanges } from './qaap-composer-git-changes';
 import { isTaskPullRequestFinished } from '@theia/qaap-shared-core/lib/common/qaap-task-pull-request';
 import { resolveComposerModelAfterFallback } from './qaap-composer-model-after-fallback';
 import { qaapPreviewNewVersionNotices } from '@theia/qaap-transcript/lib/browser/qaap-preview-new-version';
@@ -24,7 +25,6 @@ import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snac
 import { showWorkHubInputDialog } from '@theia/qaap-mobile-shell/lib/browser/qaap-work-hub-dialog';
 import {
     QAAP_GIT_REVIEW_API_PATH,
-    type QaapGitChangedFile,
     type QaapGitChangesResponse,
     type QaapGitCommitWorkflowAction,
     type QaapGitPushDestination,
@@ -151,15 +151,11 @@ export async function refreshComposerActivityGitFilesIfNeededExtracted(ctx: Mobi
         return;
     }
     try {
-        const response = await fetch(
-            `${QAAP_GIT_REVIEW_API_PATH}/changes?root=${encodeURIComponent(cwd)}`,
-            { credentials: 'include' },
-        );
+        const response = await readComposerGitChanges(`${QAAP_GIT_REVIEW_API_PATH}/changes?root=${encodeURIComponent(cwd)}`);
         if (!response.ok) {
             return;
         }
-        const body = await response.json() as { files?: QaapGitChangedFile[] };
-        const files = (body.files ?? []).map(file => ctx.mapGitChangedFileToComposerView(file));
+        const files = response.files.map(file => ctx.mapGitChangedFileToComposerView(file));
         // While the agent is still running, an empty snapshot usually means the edit hasn't
         // landed on disk yet — don't latch a false "clean tree" for the Changes row.
         if (files.length === 0 && conv?.status === 'streaming') {
