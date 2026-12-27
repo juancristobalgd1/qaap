@@ -743,12 +743,15 @@ interface MetricsSegmentEntry {
 
 const NO_DIFF_STATS = { added: 0, removed: 0 } as const;
 
+/** Replaced entries a scan queue may hold on top of twice the trace, so that short traces are not filtered all the time. */
+const PENDING_SLACK = 64;
+
 /**
  * The segments of one message together with the totals the metrics need. A long turn holds thousands of trace events and
  * asks for the metrics on each new one: {@link update} replaces only what reads differently and the totals follow, so
  * nothing but the comparison looks at the whole trace. Texts are scanned only when a metric asks for them.
  */
-class MetricsSegmentIndex {
+export class MetricsSegmentIndex {
     protected readonly entries: MetricsSegmentEntry[] = [];
     protected segmentCount = 0;
     protected thinkingCount = 0;
@@ -865,9 +868,19 @@ class MetricsSegmentIndex {
         this.entries[index] = entry;
         if (entry.segment) {
             this.count(entry.segment, 1);
-            this.diffPending.push(entry);
-            this.gitPending.push(entry);
+            this.diffPending = this.withPending(this.diffPending, entry);
+            this.gitPending = this.withPending(this.gitPending, entry);
         }
+    }
+
+    /**
+     * Queues `entry` for a scan. A metric that is answered without a scan never empties its queue, so entries that were
+     * replaced meanwhile (every earlier version of a growing text) are let go once they outnumber the trace.
+     */
+    protected withPending(pending: MetricsSegmentEntry[], entry: MetricsSegmentEntry): MetricsSegmentEntry[] {
+        const kept = pending.length > 2 * this.entries.length + PENDING_SLACK ? pending.filter(({ current }) => current) : pending;
+        kept.push(entry);
+        return kept;
     }
 
     protected drop(entry: MetricsSegmentEntry): void {

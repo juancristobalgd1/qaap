@@ -4,7 +4,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import { buildConversationListMetrics, type QaapAgentConversationListMetricsInput } from './qaap-agent-conversation-list-metrics';
+import { buildConversationListMetrics, MetricsSegmentIndex, type QaapAgentConversationListMetricsInput } from './qaap-agent-conversation-list-metrics';
 import { applyQaapAgUiEventToReducer, buildAgentMessageFromQaapAgUiReducer, createQaapAgUiTraceReducer, type QaapAgUiEvent } from './qaap-ag-ui-transcript-adapter';
 import type { QaapTranscriptTraceEventDTO } from './qaap-transcript-trace-model';
 
@@ -180,6 +180,24 @@ describe('qaap-agent-conversation-list-metrics turn cost', () => {
             });
         };
         expect(oneMoreEventAfter(300)).to.equal(oneMoreEventAfter(10));
+    });
+
+    it('lets go of the earlier versions of a growing text that no metric asks to scan', () => {
+        class Probe extends MetricsSegmentIndex {
+            get waiting(): number {
+                return Math.max(this.diffPending.length, this.gitPending.length);
+            }
+        }
+        const index = new Probe();
+        const events = [toolEvent('tool', '2 insertions(+)'), { type: 'assistant_text' as const, id: 'text', content: '', status: 'streaming' as const }];
+        let most = 0;
+        for (let version = 0; version < 1000; version++) {
+            index.update([events[0], { ...events[1], content: `text ${version}` } as QaapTranscriptTraceEventDTO]);
+            most = Math.max(most, index.waiting);
+        }
+        expect(most).to.be.below(100);
+        expect(index.diffStats()).to.deep.equal({ added: 2, removed: 0 });
+        expect(index.invokesGit()).to.equal(false);
     });
 
     it('does not mix two messages that follow the same message object', () => {
