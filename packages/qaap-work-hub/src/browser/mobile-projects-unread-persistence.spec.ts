@@ -22,6 +22,7 @@ import {
 } from '@theia/qaap-shared-core/lib/browser/mobile-projects-conversation-index-ui';
 import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
 import { MobileProjectsUnreadTrackerUi } from './mobile-projects-unread-tracker-ui';
+import { MobileProjectsOpenTranscriptWatch } from './mobile-projects-open-transcript-watch';
 
 disableImportJSDOM();
 
@@ -317,4 +318,26 @@ describe('Work Hub unread state persists per user', () => {
         expect(sent.map(request => request.keepalive)).to.deep.equal([undefined, true]);
         expect(serverMark()).to.equal(serverNow);
     });
+
+    for (const [how, leave] of [
+        ['the Work Hub is hidden mid-turn', (watch: MobileProjectsOpenTranscriptWatch) => watch.setVisible(false)],
+        ['another conversation replaces it without closing it', (_watch: MobileProjectsOpenTranscriptWatch, host: { transcriptOpenSummaryId?: string }) => {
+            host.transcriptOpenSummaryId = 'B';
+        }],
+    ] as const) {
+        it(`saves the held-back mark at once when ${how}`, async () => {
+            const { sent, tick, flags } = await watchStreaming();
+            const watch = new MobileProjectsOpenTranscriptWatch(() => undefined, id => flags.flushReadMark(id));
+            const host: { transcriptOpenSummaryId?: string } = {};
+            watch.install(host, { transcriptOpenSummaryId: undefined });
+            host.transcriptOpenSummaryId = 'A';
+            await tick();
+            await tick();
+            expect(sent).to.have.length(1);
+            leave(watch, host);
+            await new Promise<void>(resolve => setImmediate(resolve));
+            expect(sent).to.have.length(2);
+            expect(serverMark()).to.equal(serverNow);
+        });
+    }
 });
