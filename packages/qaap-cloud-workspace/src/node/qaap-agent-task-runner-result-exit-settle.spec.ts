@@ -30,7 +30,7 @@ describe('qaap-agent-task-runner result-exit settle', () => {
     afterEach(() => {
         clock?.restore();
         clock = undefined;
-        fs.rmSync(logDir, { recursive: true, force: true });
+        fs.rmSync(logDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 });
     });
 
     interface FakeChild extends EventEmitter {
