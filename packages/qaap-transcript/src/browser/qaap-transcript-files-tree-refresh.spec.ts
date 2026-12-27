@@ -408,6 +408,18 @@ describe('qaap-transcript-files-view refresh on file events', function (): void 
         view.dispose();
     });
 
+    it('reads an expanded folder again when it is deleted and recreated before the refresh', async () => {
+        const view = await openSample();
+        view.project.remove(`${ROOT}/src/a`, false);
+        view.deliver();
+        view.project.add(`${ROOT}/src/a`, true);
+        view.project.nodes.set(`${ROOT}/src/a/other.ts`, false);
+        view.deliver();
+        await view.settle();
+        expect(view.rows()).to.deep.equal(view.project.expectedRows(view.expanded));
+        view.dispose();
+    });
+
     it('keeps refreshing when the watcher reports the root under another path', async () => {
         const view = await harness(sample(), 'file:///link/repo');
         view.project.add(`${ROOT}/added.ts`);
@@ -473,6 +485,19 @@ describe('qaap-transcript-files-view refresh on file events', function (): void 
                 } else if (action === 14 && random(3) === 0) {
                     project.takeChanges();
                     view.emit(undefined);
+                } else if (action >= 16 && action < 18) {
+                    // A folder on screen is replaced by another one of the same name.
+                    const shown = view.rows().filter(path => path.endsWith('/')).map(path => path.slice(0, -1))
+                        .filter(path => project.nodes.get(path));
+                    if (shown.length) {
+                        const folder = pick(shown);
+                        project.remove(folder, random(2) === 0);
+                        if (random(2) === 0) {
+                            view.deliver();
+                        }
+                        project.add(folder, true);
+                        project.nodes.set(`${folder}/n${step}.ts`, false);
+                    }
                 } else if (action === 15 && random(2) === 0) {
                     filter = filter ? '' : pick(['x', 'src/', '.ts']);
                     await view.filter(filter);

@@ -133,19 +133,14 @@ export class TranscriptFilesTreeRefresh implements Disposable {
             this.burstSize++;
             this.host.forgetPreview(path);
             if (change.type !== 'updated') {
-                // A folder that appeared or went away: whatever was cached at or below it is from before.
-                for (const cached of Array.from(childrenByPath.keys())) {
+                // A folder that appeared or went away: whatever was cached at or below it is from before. Each such
+                // listing is kept to compare against what is on screen: the flush reads it again, or drops it.
+                for (const cached of [...childrenByPath.keys(), ...loadingPaths]) {
                     if (cached === path || cached.startsWith(`${path}/`)) {
-                        childrenByPath.delete(cached);
-                        this.host.failedPaths.delete(cached);
-                        if (this.running) {
-                            // A read in flight could put the old listing back.
-                            this.dirty.add(cached);
-                        }
+                        this.dirty.add(cached);
                     }
                 }
-            }
-            if (loadingPaths.has(path) || (change.type === 'updated' && childrenByPath.has(path))) {
+            } else if (childrenByPath.has(path) || loadingPaths.has(path)) {
                 this.dirty.add(path);
             }
             const parent = resource.parent.toString();
