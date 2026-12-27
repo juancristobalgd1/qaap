@@ -287,6 +287,9 @@ export const TRANSCRIPT_FILES_SKIP_DIRS = new Set([
     'coverage',
 ]);
 
+/** Rows a filter renders: one typed character can match the whole project. */
+export const TRANSCRIPT_FILES_FILTER_MAX_ROWS = 200;
+
 /** Binary formats the Files view never tries to read as text. */
 const TRANSCRIPT_BINARY_EXTENSIONS = new Set([
     'png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'bmp', 'ico', 'icns', 'tif', 'tiff', 'heic', 'psd',
@@ -1937,8 +1940,19 @@ export function mountTranscriptFilesView(
                 treeScroll.append(empty);
                 return;
             }
-            for (const row of rows) {
+            const limit = state.filter.trim() ? TRANSCRIPT_FILES_FILTER_MAX_ROWS : rows.length;
+            for (const row of rows.slice(0, limit)) {
                 treeScroll.append(createTreeRow(row.entry, row.depth));
+            }
+            if (rows.length > limit) {
+                const more = document.createElement('div');
+                more.className = 'theia-mobile-transcript-files-tree-empty';
+                more.textContent = services.localize(
+                    'qaap/mobileProjects/filesMoreMatches',
+                    '{0} more results. Refine the filter to see them.',
+                    String(rows.length - limit),
+                );
+                treeScroll.append(more);
             }
         } finally {
             renderTreeInFlight = false;

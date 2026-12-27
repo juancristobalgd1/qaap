@@ -11,6 +11,7 @@ import { FileChangeType } from '@theia/filesystem/lib/common/files';
 import { FileChangeCollection } from '@theia/filesystem/lib/node/file-change-collection';
 import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
 import {
+    TRANSCRIPT_FILES_FILTER_MAX_ROWS,
     mountTranscriptFilesView,
     shouldSkipTranscriptFilesDirectory,
     type TranscriptFileChange,
@@ -356,6 +357,27 @@ describe('qaap-transcript-files-view refresh on file events', function (): void 
         await view.click(`${ROOT}/src/a`);
         await view.settle();
         expect(view.rows()).to.deep.equal(view.project.expectedRows(view.expanded));
+        view.dispose();
+    });
+
+    it('renders a bounded number of filter results and says how many more there are', async () => {
+        const project = sample();
+        for (let i = 0; i < TRANSCRIPT_FILES_FILTER_MAX_ROWS + 50; i++) {
+            project.add(`${ROOT}/src/b/many${i}.ts`);
+        }
+        project.takeChanges();
+        const view = await harness(project);
+        view.rowBuilds = 0;
+        await view.filter('many');
+        await view.settle();
+        expect(view.rows()).to.have.length(TRANSCRIPT_FILES_FILTER_MAX_ROWS);
+        expect(view.rowBuilds).to.equal(TRANSCRIPT_FILES_FILTER_MAX_ROWS);
+        expect(view.host.querySelector('.theia-mobile-transcript-files-tree-empty')?.textContent)
+            .to.equal('50 more results. Refine the filter to see them.');
+        await view.filter('many1.');
+        await view.settle();
+        expect(view.rows()).to.deep.equal([`${ROOT}/src/b/many1.ts`]);
+        expect(view.host.querySelector('.theia-mobile-transcript-files-tree-empty')).to.be.null;
         view.dispose();
     });
 
