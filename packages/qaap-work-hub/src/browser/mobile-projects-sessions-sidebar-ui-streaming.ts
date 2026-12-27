@@ -908,11 +908,17 @@ interface SessionsSidebarProjectSortKeys {
 const sortKeysDuringSort = new WeakMap<MobileProjectsSessionsSidebarUiContext, SessionsSidebarProjectSortKeys>();
 
 export function sortSessionsSidebarProjectsExtracted(ctx: MobileProjectsSessionsSidebarUiContext, projects: readonly MobileProjectEntry[]): MobileProjectEntry[] {
+        // A sort started from inside another one (a comparator that renders) gets its own keys and hands them back.
+        const outer = sortKeysDuringSort.get(ctx);
         sortKeysDuringSort.set(ctx, { running: new Map(), createdAt: new Map(), lastMessageAt: new Map() });
         try {
             return [...projects].sort((a, b) => ctx.compareSessionsSidebarProjectOrder(a, b));
         } finally {
-            sortKeysDuringSort.delete(ctx);
+            if (outer) {
+                sortKeysDuringSort.set(ctx, outer);
+            } else {
+                sortKeysDuringSort.delete(ctx);
+            }
         }
 }
 

@@ -49,4 +49,44 @@ describe('sessions sidebar project sort', () => {
             }
         });
     }
+
+    it('leaves no keys behind when a comparison throws, or when a sort starts inside another', () => {
+        let calls = 0;
+        let failAt = 0;
+        let reenter = false;
+        const ui = new MobileProjectsSessionsSidebarUi({
+            conversationIndexUi: {
+                countRunningTasks: (project: MobileProjectEntry): number => {
+                    if (++calls === failAt) {
+                        throw new Error('boom');
+                    }
+                    if (reenter) {
+                        reenter = false;
+                        sortSessionsSidebarProjectsExtracted(ctx, projects.slice(0, 5));
+                    }
+                    return index(project) % 2;
+                },
+            },
+        } as unknown as MobileProjectsSessionsSidebarHost);
+        ui.getSessionsSidebarProjectSortMode = () => 'default';
+        const ctx = ui as unknown as MobileProjectsSessionsSidebarUiContext;
+        const readsOfOneComparison = (): number => {
+            calls = 0;
+            ui.compareSessionsSidebarProjectOrder(projects[0], projects[1]);
+            ui.compareSessionsSidebarProjectOrder(projects[0], projects[1]);
+            return calls;
+        };
+
+        failAt = 10;
+        expect(() => sortSessionsSidebarProjectsExtracted(ctx, projects)).to.throw('boom');
+        failAt = 0;
+        expect(readsOfOneComparison()).to.equal(4);
+
+        calls = 0;
+        reenter = true;
+        sortSessionsSidebarProjectsExtracted(ctx, projects);
+        // The inner sort reads its five projects once; the outer one still reads each of its own once.
+        expect(calls).to.equal(projects.length + 5);
+        expect(readsOfOneComparison()).to.equal(4);
+    });
 });
