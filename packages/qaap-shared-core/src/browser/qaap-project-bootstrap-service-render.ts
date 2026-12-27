@@ -332,7 +332,7 @@ export function reserveActivePreviewExtracted(ctx: QaapProjectBootstrapServiceCo
             root: workspaceRoot.toString(),
             conversationId: ctx.activePreviewConversationId,
             osProcessId,
-            ...(ctx.devRunTakeover ? { takeover: true } : {}),
+            ...(ctx.devRunTakeover !== undefined && ctx.devRunTakeover === ctx.activePreviewConversationId ? { takeover: true } : {}),
         });
 }
 

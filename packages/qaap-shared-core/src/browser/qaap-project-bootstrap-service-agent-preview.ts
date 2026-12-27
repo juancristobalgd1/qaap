@@ -98,8 +98,11 @@ export async function yieldToQaapAgentPreview(ctx: QaapProjectBootstrapServiceCo
     }
     if (intent === 'user') {
         followQaapAgentPreview(ctx, { userAsked: true, restart: !isQaapAgentPreviewAlive(state) });
-    } else if (state.status !== 'stopped') {
+    } else if (isQaapAgentPreviewAlive(state)) {
         followQaapAgentPreview(ctx);
+    } else if (state.status !== 'stopped' && ctx._phase !== 'run-failed') {
+        // Known to be dead: say so at once, instead of "starting" again on every automatic trigger.
+        followQaapAgentPreview(ctx, { dead: state });
     }
     return true;
 }
@@ -120,7 +123,7 @@ export function stopQaapAgentPreview(ctx: QaapProjectBootstrapServiceContext): v
  */
 export function followQaapAgentPreview(
     ctx: QaapProjectBootstrapServiceContext,
-    options: { readonly userAsked?: boolean; readonly restart?: boolean } = {},
+    options: { readonly userAsked?: boolean; readonly restart?: boolean; readonly dead?: QaapAgentPreviewState } = {},
 ): void {
     ctx.devRunCancelledByUser = false;
     const runId = ++ctx.devRunGeneration;
@@ -134,18 +137,23 @@ export function followQaapAgentPreview(
         ctx.cleanupDevTerminal();
     }
     ctx.devRunPlanKey = undefined;
+    ctx.devRunTakeover = undefined;
     ctx._previewUrl = undefined;
     ctx._previewReadiness = 'starting';
     ctx._previewWaitTimedOut = false;
     ctx._error = undefined;
-    ctx.setPhase('starting');
+    if (options.dead) {
+        reportQaapAgentPreviewStopped(ctx, options.dead);
+    } else {
+        ctx.setPhase('starting');
+    }
     void pollQaapAgentPreview(ctx, runId, options);
 }
 
 async function pollQaapAgentPreview(
     ctx: QaapProjectBootstrapServiceContext,
     runId: number,
-    options: { readonly userAsked?: boolean; readonly restart?: boolean },
+    options: { readonly userAsked?: boolean; readonly restart?: boolean; readonly dead?: QaapAgentPreviewState },
 ): Promise<void> {
     const root = agentPreviewRoot(ctx);
     const conversationId = ctx.activePreviewConversationId;
@@ -156,7 +164,7 @@ async function pollQaapAgentPreview(
     }
     let dead = 0;
     let missing = 0;
-    let reportedStopped = false;
+    let reportedStopped = !!options.dead;
     while (current()) {
         const state = await readQaapAgentPreview(ctx);
         if (!current()) {
@@ -185,14 +193,17 @@ async function pollQaapAgentPreview(
         } else if (++dead >= DEAD_ANSWERS_TO_STOP && !reportedStopped) {
             missing = 0;
             reportedStopped = true;
-            const reason = state.failure?.message;
-            ctx._previewReadiness = 'failed';
-            ctx._error = [reason, nls.localize('qaap/projectBootstrap/agentPreviewStopped',
-                'The preview the agent started is stopped. Retry to run the same command again.')].filter(Boolean).join(' ');
-            ctx.setPhase('run-failed');
+            reportQaapAgentPreviewStopped(ctx, state);
         }
         await qaapAgentPreviewDeps.delay(reportedStopped ? AGENT_PREVIEW_STOPPED_POLL_MS : AGENT_PREVIEW_POLL_MS);
     }
+}
+
+function reportQaapAgentPreviewStopped(ctx: QaapProjectBootstrapServiceContext, state: QaapAgentPreviewState): void {
+    ctx._previewReadiness = 'failed';
+    ctx._error = [state.failure?.message, nls.localize('qaap/projectBootstrap/agentPreviewStopped',
+        'The preview the agent started is stopped. Retry to run the same command again.')].filter(Boolean).join(' ');
+    ctx.setPhase('run-failed');
 }
 
 async function publishQaapAgentPreview(

@@ -157,6 +157,14 @@ describe('QaapProjectBootstrapService over a preview the agent started', () => {
         });
     }
 
+    it('goes straight to stopped, never "starting", on automatic starts over a dead preview', async () => {
+        const h = harness([agentState('exited')], { _phase: 'ready-to-run' });
+        await streaming.startDevServerExtracted(h.ctx, PLAN, DESCRIPTOR as never);
+        await streaming.startDevServerExtracted(h.ctx, PLAN, DESCRIPTOR as never);
+        await h.settle();
+        expect(h.phases).to.deep.equal(['run-failed']);
+    });
+
     it('runs the agent\'s command again when the user presses Run on a dead preview', async () => {
         const h = harness([agentState('exited'), agentState('ready')], { _phase: 'ready-to-run', devRunIntent: 'user' });
         await streaming.startDevServerExtracted(h.ctx, PLAN, DESCRIPTOR as never);

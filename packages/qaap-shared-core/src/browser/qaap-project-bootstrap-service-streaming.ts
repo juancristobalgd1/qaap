@@ -174,7 +174,7 @@ export async function startDevServerExtracted(ctx: QaapProjectBootstrapServiceCo
         descriptor: QaapProjectDescriptor,): Promise<void> {
         const intent = ctx.devRunIntent ?? 'auto';
         ctx.devRunIntent = undefined;
-        ctx.devRunTakeover = intent === 'user' || intent === 'explicit';
+        ctx.devRunTakeover = intent === 'user' || intent === 'explicit' ? ctx.activePreviewConversationId : undefined;
         if (intent === 'explicit' || !mayHaveQaapAgentPreview(ctx)) {
             return launchDevServer(ctx, plan, descriptor, intent);
         }
@@ -280,7 +280,7 @@ async function launchDevServer(ctx: QaapProjectBootstrapServiceContext,
             if (reservation.kind !== 'claimed' || reservation.port === undefined
                 || !reservation.previewId || !reservation.previewUrl) {
                 // The backend refuses to replace the agent's preview with a start nobody asked for.
-                if (!ctx.devRunTakeover && mayHaveQaapAgentPreview(ctx) && await yieldToQaapAgentPreview(ctx, intent)) {
+                if (ctx.devRunTakeover !== ctx.activePreviewConversationId && mayHaveQaapAgentPreview(ctx) && await yieldToQaapAgentPreview(ctx, intent)) {
                     return;
                 }
                 if (reservation.kind === 'conflict'

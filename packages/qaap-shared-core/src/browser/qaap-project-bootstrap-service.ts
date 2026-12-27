@@ -404,8 +404,8 @@ export class QaapProjectBootstrapService {
     public devRunPlanKey: string | undefined;
     /** Why the next `startDevServer` runs; consumed by it (see {@link QaapDevRunIntent}). */
     public devRunIntent: QaapDevRunIntent | undefined;
-    /** The current run was asked for by the user: its claim may replace a backend-held preview. */
-    public devRunTakeover = false;
+    /** Conversation whose current run the user asked for: its claims may replace a backend-held preview. */
+    public devRunTakeover: string | undefined;
     /** The start still asking the backend about its preview, so a duplicate request waits for it. */
     public devRunPreflight: { readonly key: string; readonly done: Promise<void> } | undefined;
     /** A stop of the backend preview still in flight. */

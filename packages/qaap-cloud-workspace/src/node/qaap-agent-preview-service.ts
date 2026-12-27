@@ -321,7 +321,8 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
                 current.lastUseAt = this.now();
                 return current;
             }
-            if (!current || !this.isLive(current)) {
+            // A declared command runs as asked: a server detected elsewhere must not stand in for it.
+            if (!declared && (!current || !this.isLive(current))) {
                 const shared = await this.findLiveUserPreview(caller, plan.runDir);
                 if (shared && !request.restart) {
                     return shared;
@@ -893,7 +894,12 @@ export class QaapAgentPreviewService implements BackendApplicationContribution {
             this.onExited(entry, snapshot?.exitCode, snapshot?.signal, snapshot?.exitedAt);
             return;
         }
-        entry.pid = snapshot.processId ?? entry.pid;
+        if (snapshot.processId && snapshot.processId !== entry.pid) {
+            // The supervisor restarted it: a claim that still finds the old pid takes the preview for dead and
+            // terminates whatever listens on its port.
+            this.registry.attachProcess(entry.identity.previewId, entry.ownerLogin, snapshot.processId);
+            entry.pid = snapshot.processId;
+        }
         const probe = await this.probe(entry, entry.port);
         if (probe.kind === 'answered') {
             this.onAnswered(entry, entry.port, probe.status);
