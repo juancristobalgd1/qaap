@@ -531,6 +531,7 @@ describe('QaapAgentTaskRunner worktree baseline', () => {
             // Simulate budget/git failure on the content fingerprint after the task started.
             Object.assign(runner, {
                 captureWorktreeFingerprint: () => undefined,
+                captureWorktreeFingerprintAsync: async () => undefined,
             });
 
             const task: QaapAgentTask = { ...TASK, cwd, ...baseline };

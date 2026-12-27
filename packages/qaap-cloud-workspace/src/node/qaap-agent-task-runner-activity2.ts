@@ -213,7 +213,7 @@ export async function verifySuccessfulAgentTaskExtracted(ctx: QaapAgentTaskRunne
             isTaskStillRunning: id => ctx.isTaskStillRunning(id),
             runVerificationScripts: (t, e, s, sa, n) => ctx.runVerificationScripts(t, e, s, sa, n),
             narrowVerificationScripts: (t, scripts, changedPaths) => resolveNarrowedVerificationScripts(t, scripts, changedPaths),
-            fingerprintWorktree: t => ctx.captureWorktreeFingerprint(t.cwd),
+            fingerprintWorktree: t => readWorktreeFingerprint(ctx, t.cwd),
             runAgentVerificationFixTurn: (t, e, c, r, a, sa, sp) => ctx.runAgentVerificationFixTurn(t, e, c, r, a, sa, sp),
             summarizeVerificationFailure: (c, r) => ctx.summarizeVerificationFailure(c, r),
             onFlakyVerification: (t, command) => ctx.appendAndFireOutput(
@@ -289,7 +289,7 @@ export async function hasEditedFilesForVerificationExtracted(ctx: QaapAgentTaskR
         // that porcelain cannot. Never fall back to "any dirty path" once a baseline was captured:
         // that re-attributes the user's pre-existing dirty files to the agent.
         if (task.worktreeBaselineFingerprint) {
-            const currentFingerprint = ctx.captureWorktreeFingerprint(task.cwd);
+            const currentFingerprint = await readWorktreeFingerprint(ctx, task.cwd, task.worktreeBaselineFingerprint);
             if (currentFingerprint) {
                 return currentFingerprint !== task.worktreeBaselineFingerprint;
             }
@@ -312,8 +312,16 @@ export async function hasEditedFilesForVerificationExtracted(ctx: QaapAgentTaskR
         return result.exitCode === 0 && result.stdout.trim().length > 0;
 }
 
-export function captureWorktreeBaselineExtracted(ctx: QaapAgentTaskRunnerContext, cwd: string): Pick<QaapAgentTask, 'worktreeBaselineFingerprint' | 'worktreeBaselineStatus' | 'sensitiveBaselineHashes'> {
-        const worktreeBaselineFingerprint = ctx.captureWorktreeFingerprint(cwd);
+/** Off the event loop when the context can; `baseline` selects the format to compare with. */
+async function readWorktreeFingerprint(ctx: QaapAgentTaskRunnerContext, cwd: string, baseline?: string): Promise<string | undefined> {
+        return ctx.captureWorktreeFingerprintAsync
+            ? ctx.captureWorktreeFingerprintAsync(cwd, baseline)
+            : ctx.captureWorktreeFingerprint(cwd, baseline);
+}
+
+export function captureWorktreeBaselineExtracted(ctx: QaapAgentTaskRunnerContext, cwd: string, precomputed?: { readonly fingerprint: string | undefined },
+): Pick<QaapAgentTask, 'worktreeBaselineFingerprint' | 'worktreeBaselineStatus' | 'sensitiveBaselineHashes'> {
+        const worktreeBaselineFingerprint = precomputed ? precomputed.fingerprint : ctx.captureWorktreeFingerprint(cwd);
         const worktreeBaselineStatus = ctx.captureWorktreeStatus(cwd);
         // Secrets files are gitignored, so the two git baselines above are blind to them.
         const sensitiveBaselineHashes = hashSensitiveFiles(cwd);

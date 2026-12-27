@@ -161,6 +161,7 @@ import {
     changedSensitiveFiles as changedSensitiveFilesHelper,
 } from './qaap-agent-task-runner-utils';
 import { parseCustomAgent as parseCustomAgentHelper, maxConcurrentAgents as maxConcurrentAgentsHelper, maxConcurrentAgentsPerUser as maxConcurrentAgentsPerUserHelper, maxConcurrentAgentsPerRepo as maxConcurrentAgentsPerRepoHelper, buildRepoTree as buildRepoTreeHelper, buildRecentlyChangedFiles as buildRecentlyChangedFilesHelper, readGitStatusSnapshot as readGitStatusSnapshotHelper, captureWorktreeStatus as captureWorktreeStatusHelper, captureWorktreeFingerprint as captureWorktreeFingerprintHelper, resolveVerificationScriptsForCwd as resolveVerificationScriptsForCwdHelper, appendBoundedCommandOutput as appendBoundedCommandOutputHelper, readUserSettingsFromDisk as readUserSettingsFromDiskHelper, listUnreadableSealedUserSettings as listUnreadableSealedUserSettingsHelper, preferenceReaderForOwner as preferenceReaderForOwnerHelper, stripSharedProviderEnv as stripSharedProviderEnvHelper, } from './qaap-agent-task-runner-utils2';
+import { runWorktreeFingerprintAsync, WORKTREE_FINGERPRINT_MAX_BUFFER, worktreeFingerprintCaches } from './qaap-worktree-fingerprint';
 import { QaapGitExecConfigChecker, type QaapGitExecCheckOptions } from './qaap-git-exec-config-checker';
 import { QaapShellPathContainmentChecker } from './qaap-shell-path-containment-checker';
 import {
@@ -1659,7 +1660,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         if (!task.worktreeBaselineFingerprint || !task.worktreeFinishedFingerprint) {
             return 'unknown';
         }
-        const current = this.captureWorktreeFingerprint(task.cwd);
+        const current = this.captureWorktreeFingerprint(task.cwd, task.worktreeBaselineFingerprint);
         if (!current) {
             return 'unknown';
         }
@@ -2125,8 +2126,8 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
     }
 
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
-    public captureWorktreeBaseline(cwd: string): Pick<QaapAgentTask, 'worktreeBaselineFingerprint' | 'worktreeBaselineStatus' | 'worktreeBaselinePaths' | 'worktreeBaselineHead' | 'sensitiveBaselineHashes'> {
-        const baseline = captureWorktreeBaselineExtracted(this, cwd);
+    public captureWorktreeBaseline(cwd: string, precomputed?: { readonly fingerprint: string | undefined }): Pick<QaapAgentTask, 'worktreeBaselineFingerprint' | 'worktreeBaselineStatus' | 'worktreeBaselinePaths' | 'worktreeBaselineHead' | 'sensitiveBaselineHashes'> {
+        const baseline = captureWorktreeBaselineExtracted(this, cwd, precomputed);
         const baselineChanges = this.listWorktreeChanges(cwd);
         const head = this.readWorktreeHead(cwd);
         return {
@@ -2212,8 +2213,21 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
     }
 
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
-    public captureWorktreeFingerprint(cwd: string): string | undefined {
-        return captureWorktreeFingerprintHelper(cwd, this.readGitSync.bind(this));
+    public captureWorktreeFingerprint(cwd: string, baseline?: string): string | undefined {
+        return captureWorktreeFingerprintHelper(cwd, this.readGitSync.bind(this), undefined, baseline);
+    }
+
+    /**
+     * {@link captureWorktreeFingerprint} without blocking the event loop. `usePrefetched` is for the pre-spawn
+     * step only: it takes the results the turn-context prefetch has just stored.
+     * @internal Used by the extracted qaap-agent-task-runner-* modules.
+     */
+    public captureWorktreeFingerprintAsync(cwd: string, baseline?: string, usePrefetched = false): Promise<string | undefined> {
+        return runWorktreeFingerprintAsync(cwd, args => {
+            const call: TurnPrefetchCall = { kind: 'git', cwd, file: 'git', args, maxBuffer: WORKTREE_FINGERPRINT_MAX_BUFFER };
+            const prefetched = usePrefetched ? turnContextPrefetchCache.take(turnPrefetchKey(call)) : undefined;
+            return prefetched ? Promise.resolve(prefetched) : this.runPrefetchCall(call);
+        }, worktreeFingerprintCaches(), baseline);
     }
 
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */

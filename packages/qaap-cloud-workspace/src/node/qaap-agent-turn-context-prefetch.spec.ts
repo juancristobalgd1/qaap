@@ -191,9 +191,10 @@ describe('turn-context prefetch equivalence', () => {
         expect(readGitStatusSnapshot(dir, prefetchedGitRead)).to.equal(expectedStatus);
         expect(captureWorktreeStatus(dir, prefetchedGitRead)).to.equal(expectedBaseline);
         expect(syncReads).to.equal(0);
-        // The fingerprint hashes the untracked file's contents, which stays synchronous: one hash-object read.
+        // What the fingerprint hashes depends on the listings, so those reads stay synchronous here (the pre-spawn
+        // step makes them off the event loop): core.autocrlf, the attributes of the changed file and one hash-object.
         expect(captureWorktreeFingerprint(dir, prefetchedGitRead)).to.equal(expectedFingerprint);
-        expect(syncReads).to.equal(1);
+        expect(syncReads).to.equal(3);
     });
 
     it('gives the same relevant-files hint with the prefetched search, which the reader then does not run again', async function (): Promise<void> {
