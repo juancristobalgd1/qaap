@@ -204,6 +204,7 @@ export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobilePro
         composerCwd: cwd,
         surface: 'task',
         agentLocked: isLegacyTheiaChat,
+        conversationId: summary.id,
         changesPill: renderStickyComposerChangesPill(activityOptions),
         getContext: () => ctx.host.transcriptComposerContext,
         clearContext: () => {
