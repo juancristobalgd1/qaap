@@ -20,6 +20,7 @@ import {
     parseNpmrcPackageManager,
     parsePnpmWorkspaceYaml,
 } from './qaap-project-bootstrap-pm-detect';
+import { QaapProjectFilesSnapshot } from './qaap-project-files-snapshot';
 import {
     QAAP_STATIC_DEV_PORT,
     QAAP_THEIA_DEV_PORT,
@@ -92,6 +93,9 @@ const MAX_SUBFOLDER_PREVIEW_PLAN_SCAN = 50;
 /** Extra `index.html` folders nested under {@link STATIC_ROOT_CANDIDATE_DIRS} (e.g. `docs/demo`). */
 const NESTED_STATIC_INDEX_SEGMENTS = ['demo', 'public', 'dist'] as const;
 
+/** Folders asked about at the same time while a detection scans many of them. */
+const FOLDER_LOOKAHEAD = 32;
+
 /** Fallback directories scanned when no explicit workspaces config exists ("implicit" layout). */
 const IMPLICIT_MONOREPO_DIRS = [
     'apps', 'packages', 'examples', 'sites', 'services', 'artifacts', 'projects', 'frontends', 'backends',
@@ -157,6 +161,46 @@ export class QaapProjectBootstrapDetector {
     protected readonly workspaceService?: WorkspaceService;
 
     async detect(rootUri: URI): Promise<QaapProjectDescriptor | undefined> {
+        return this.withFilesSnapshot(rootUri).detectProject(rootUri);
+    }
+
+    /**
+     * This detector reading through a fresh {@link QaapProjectFilesSnapshot}: a detection asks about dozens to hundreds
+     * of paths one after another, which took seconds over a mobile connection. Two detections share nothing.
+     */
+    protected withFilesSnapshot(rootUri: URI): this {
+        const files = new QaapProjectFilesSnapshot(this.fileService, rootUri);
+        files.start([rootUri.resolve(QAAP_PREVIEW_CONFIG_PATH)]);
+        return Object.create(this, { fileService: { value: files } });
+    }
+
+    /** Asks about `uris` together, so that asking one by one afterwards does not wait for each. */
+    protected lookAhead(uris: readonly URI[]): void {
+        for (const uri of uris) {
+            this.fileService.exists(uri).catch(() => undefined);
+        }
+    }
+
+    /** Reads the package manifest of each folder together, and lists the folders that can be started. */
+    protected lookAheadPackages(folders: readonly URI[]): void {
+        for (const folder of folders) {
+            this.lookAheadPackage(folder).catch(() => undefined);
+        }
+    }
+
+    /** Whether `folder` has a package manifest. */
+    protected async lookAheadPackage(folder: URI): Promise<boolean> {
+        if (!await this.fileService.exists(folder.resolve('package.json'))) {
+            return false;
+        }
+        const { scripts } = await this.readPackageJson(folder);
+        if (scripts && typeof scripts === 'object' && this.pickDevScript(scripts)) {
+            await this.fileService.resolve(folder);
+        }
+        return true;
+    }
+
+    protected async detectProject(rootUri: URI): Promise<QaapProjectDescriptor | undefined> {
         const configured = await this.detectConfiguredPreview(rootUri);
         if (configured) {
             return configured;
@@ -460,6 +504,7 @@ export class QaapProjectBootstrapDetector {
         } catch {
             return found;
         }
+        this.lookAhead(folders.map(folder => folder.resource.resolve(QAAP_PREVIEW_CONFIG_PATH)));
         for (const folder of folders) {
             const configUri = folder.resource.resolve(QAAP_PREVIEW_CONFIG_PATH);
             try {
@@ -490,6 +535,7 @@ export class QaapProjectBootstrapDetector {
             const children = (resolved.children ?? [])
                 .filter(child => child.isDirectory && !SCAFFOLD_SUBFOLDER_SKIP.has(child.name))
                 .slice(0, MAX_SCAFFOLD_SUBFOLDER_APPS);
+            children.forEach(child => this.fileService.resolve(child.resource).catch(() => undefined));
             for (const child of children) {
                 const detected = await this.detectNativeProjectAt(workspaceRoot, child.resource);
                 if (detected) {
@@ -729,6 +775,8 @@ export class QaapProjectBootstrapDetector {
             return '.';
         }
         const docsDir = 'docs';
+        this.lookAhead(STATIC_ROOT_CANDIDATE_DIRS.flatMap(dir => ['', ...NESTED_STATIC_INDEX_SEGMENTS]
+            .map(nested => rootUri.resolve(dir).resolve(nested).resolve(STATIC_INDEX_FILE))));
         for (const nested of NESTED_STATIC_INDEX_SEGMENTS) {
             const rel = `${docsDir}/${nested}`;
             if (await this.fileService.exists(rootUri.resolve(rel).resolve(STATIC_INDEX_FILE))) {
@@ -773,15 +821,11 @@ export class QaapProjectBootstrapDetector {
     protected async findStaticRootInChildFolders(rootUri: URI): Promise<string | undefined> {
         try {
             const stat = await this.fileService.resolve(rootUri);
-            let scanned = 0;
-            for (const child of stat.children ?? []) {
-                if (!child.isDirectory || child.name.startsWith('.') || STATIC_ROOT_SCAN_SKIP.has(child.name)) {
-                    continue;
-                }
-                if (scanned >= MAX_SCAFFOLD_SUBFOLDER_APPS) {
-                    break;
-                }
-                scanned += 1;
+            const folders = (stat.children ?? [])
+                .filter(child => child.isDirectory && !child.name.startsWith('.') && !STATIC_ROOT_SCAN_SKIP.has(child.name))
+                .slice(0, MAX_SCAFFOLD_SUBFOLDER_APPS);
+            this.lookAhead(folders.map(child => child.resource.resolve(STATIC_INDEX_FILE)));
+            for (const child of folders) {
                 // A scaffolded app (`create-vite` puts `index.html` next to `package.json`) is not a
                 // static site: serving its raw `index.html` skips the dev server, and it would shadow
                 // `detectScaffoldedSubfolder`, which runs after this scan.
@@ -827,7 +871,7 @@ export class QaapProjectBootstrapDetector {
      * agents scaffold with `create-vite` / `npm create` into a subfolder instead of the workspace root.
      */
     async listScaffoldSubfolderCandidates(workspaceRoot: URI): Promise<QaapMonorepoAppCandidate[]> {
-        return this.enumerateScaffoldSubfolderApps(workspaceRoot);
+        return this.withFilesSnapshot(workspaceRoot).enumerateScaffoldSubfolderApps(workspaceRoot);
     }
 
     /** Human-readable hint when preview cannot run because the workspace root has no manifest. */
@@ -909,20 +953,41 @@ export class QaapProjectBootstrapDetector {
         } catch {
             return;
         }
-        for (const child of children) {
+        const folders = this.scaffoldFolders(children);
+        for (let index = 0; index < folders.length; index++) {
             if (apps.length >= MAX_SCAFFOLD_SUBFOLDER_APPS) {
                 return;
             }
-            if (!child.isDirectory || child.name.startsWith('.') || SCAFFOLD_SUBFOLDER_SKIP.has(child.name)) {
-                continue;
+            if (index % FOLDER_LOOKAHEAD === 0) {
+                this.lookAheadScaffoldFolders(folders.slice(index, index + FOLDER_LOOKAHEAD), depth);
             }
-            const pm = await this.detectPackageManager(child.resource, await this.readPackageJson(child.resource));
-            const candidate = await this.toAppCandidate(workspaceRoot, child.resource, pm);
-            if (candidate) {
-                apps.push(candidate);
-                continue;
+            const child = folders[index];
+            // Without a manifest it is no app, whatever its package manager.
+            if (await this.fileService.exists(child.resource.resolve('package.json'))) {
+                const pm = await this.detectPackageManager(child.resource, await this.readPackageJson(child.resource));
+                const candidate = await this.toAppCandidate(workspaceRoot, child.resource, pm);
+                if (candidate) {
+                    apps.push(candidate);
+                    continue;
+                }
             }
             await this.collectScaffoldSubfolderApps(workspaceRoot, child.resource, depth + 1, apps);
+        }
+    }
+
+    protected scaffoldFolders(children: readonly FileStat[]): FileStat[] {
+        return children.filter(child => child.isDirectory && !child.name.startsWith('.') && !SCAFFOLD_SUBFOLDER_SKIP.has(child.name));
+    }
+
+    /** The manifests of `folders`, and the ones a level below the folders without any, which are searched next. */
+    protected lookAheadScaffoldFolders(folders: readonly FileStat[], depth: number): void {
+        for (const folder of folders) {
+            this.lookAheadPackage(folder.resource).then(async found => {
+                if (!found && depth + 1 < MAX_SCAFFOLD_DISCOVERY_DEPTH) {
+                    const { children } = await this.fileService.resolve(folder.resource);
+                    this.lookAheadPackages(this.scaffoldFolders(children ?? []).slice(0, FOLDER_LOOKAHEAD).map(child => child.resource));
+                }
+            }).catch(() => undefined);
         }
     }
 
@@ -974,10 +1039,14 @@ export class QaapProjectBootstrapDetector {
         const candidateUris = await this.resolveWorkspacePatterns(rootUri, patterns);
         const workspaceMember = flavor !== undefined && PACKAGE_MANAGER_WORKSPACE_FLAVORS.has(flavor);
         const apps: QaapMonorepoAppCandidate[] = [];
-        for (const appUri of candidateUris) {
+        for (let index = 0; index < candidateUris.length; index++) {
             if (apps.length >= MAX_MONOREPO_APPS) {
                 break;
             }
+            if (index % FOLDER_LOOKAHEAD === 0) {
+                this.lookAheadPackages(candidateUris.slice(index, index + FOLDER_LOOKAHEAD));
+            }
+            const appUri = candidateUris[index];
             const candidate = await this.toAppCandidate(rootUri, appUri, pm, workspaceMember, buildPolicy);
             if (candidate) {
                 apps.push(candidate);
@@ -1000,6 +1069,7 @@ export class QaapProjectBootstrapDetector {
             let workspaceBins: Promise<ReadonlySet<string>> | undefined;
             const scanWorkspaceBins = async (): Promise<ReadonlySet<string>> => {
                 const bins = new Set<string>();
+                candidateUris.forEach(memberUri => readMember(memberUri));
                 for (const memberUri of candidateUris) {
                     const member = await readMember(memberUri);
                     // Workspace packages' bins (a `fixture-serve` tool package) are install output too.
