@@ -1276,7 +1276,10 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
         console.warn(`[qaap-tenant-proxy] ${req?.method ?? 'HTTP'} ${pathname} tenant=${tenantLogin ?? '-'} failed: ${code ? `${code} ` : ''}${message.slice(0, 200)}`);
         this.drainUnreadRequestBody(req);
         if (res.headersSent) {
-            res.end();
+            // Ending normally would pass a cut body off as complete, and the browser may store it.
+            if (!res.writableEnded) {
+                res.destroy();
+            }
             return;
         }
         this.writeJson(res, 502, { error: 'Tenant backend unavailable', detail: message.slice(0, 240) });

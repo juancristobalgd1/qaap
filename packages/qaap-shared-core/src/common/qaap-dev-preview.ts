@@ -313,6 +313,8 @@ function buildDiagnosticsScript(html: string): string {
     return `<script ${QAAP_PREVIEW_DIAGNOSTICS_MARKER}>(function(){
 var root=globalThis;
 if(root.__qaapPreviewDiagnostics){return;}
+// Back/forward reuses stored modules without revalidating them: reload so edits always show.
+try{var nav=performance.getEntriesByType('navigation')[0];if(nav&&nav.type==='back_forward'){location.reload();}}catch(e){}
 try{
 if(navigator.serviceWorker){
 if(typeof navigator.serviceWorker.getRegistrations==='function'){

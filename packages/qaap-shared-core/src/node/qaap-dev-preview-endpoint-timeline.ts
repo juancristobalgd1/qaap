@@ -7,6 +7,7 @@ import { resolveQaapPublicOrigin } from './qaap-github-oauth-config';
 import type { QaapDevPreviewRecord } from './qaap-dev-preview-port-registry';
 import { buildQaapPreviewUpstreamHeaders, sanitizeQaapPreviewResponseHeaders } from './qaap-dev-preview-forward-headers';
 import { buildQaapPreviewBridgeLoaderScript } from '@theia/qaap-adapters/lib/common/qaap-preview-bridge-protocol';
+import { applyQaapPreviewRequestConditionals, applyQaapPreviewRevalidation } from './qaap-dev-preview-revalidation';
 import { QaapDevPreviewStreamingRewriter, type QaapDevPreviewRewriteRule } from './qaap-dev-preview-streaming-rewriter';
 import {
     QAAP_DEV_PREVIEW_PREFIX,
@@ -38,9 +39,13 @@ export async function forwardHttpExtracted(ctx: QaapDevPreviewEndpointContext, i
         const headers = buildQaapPreviewUpstreamHeaders(incoming.headers, `localhost:${targetPort}`, cookieScope);
         headers['accept-encoding'] = 'identity';
         delete headers.connection;
-        // Never allow conditional 304 revalidation to serve stale assets on live dev previews.
-        delete headers['if-none-match'];
-        delete headers['if-modified-since'];
+        // Referer-routed URLs serve whichever preview the page came from: never stored, never conditional.
+        const refererRouted = !!incoming.headers['x-qaap-preview-referer-id'];
+        if (refererRouted) {
+            delete headers['if-none-match'];
+            delete headers['if-modified-since'];
+        }
+        const forwardedConditional = !refererRouted && applyQaapPreviewRequestConditionals(incoming.method, headers);
 
         // The path-based preview can run after global Express JSON parsers. Piping an
         // exhausted stream with its original Content-Length stalls upstream form submits.
@@ -76,7 +81,7 @@ export async function forwardHttpExtracted(ctx: QaapDevPreviewEndpointContext, i
             // anti-frame headers and scope frame-ancestors to this Qaap origin for identity,
             // legacy-port, and isolated-host preview routes alike.
             ctx.rewritePreviewFrameHeaders(responseHeaders, previewParentOrigin(ctx, incoming, publicPrefix));
-            if (incoming.headers['x-qaap-preview-referer-id']) {
+            if (refererRouted) {
                 responseHeaders['cache-control'] = 'private, no-store';
                 const vary = String(responseHeaders.vary ?? '').split(',').map(value => value.trim()).filter(Boolean);
                 if (!vary.some(value => value.toLowerCase() === 'referer')) {
@@ -108,7 +113,9 @@ export async function forwardHttpExtracted(ctx: QaapDevPreviewEndpointContext, i
                 outgoing.end('export {};\n');
                 return;
             }
-            if (statusCode >= 200 && statusCode < 300) {
+            const revalidatable = !refererRouted
+                && applyQaapPreviewRevalidation(incoming.method, statusCode, proxyRes.headers, responseHeaders, forwardedConditional);
+            if (!revalidatable && statusCode >= 200 && statusCode < 300) {
                 // Live dev previews must never serve stale HTTP-cached HTML/JS/CSS after an agent edit.
                 responseHeaders['cache-control'] = 'private, no-store, no-cache, must-revalidate';
                 responseHeaders['pragma'] = 'no-cache';
@@ -202,8 +209,9 @@ export async function forwardHttpExtracted(ctx: QaapDevPreviewEndpointContext, i
             ctx.invalidateTargetHost(targetPort);
             if (!outgoing.headersSent) {
                 sendDevPreviewUnavailable(incoming, outgoing, targetPort);
-            } else {
-                outgoing.end();
+            } else if (!outgoing.writableEnded) {
+                // Ending normally would pass a cut body off as complete, and the browser would store it.
+                outgoing.destroy();
             }
         });
         // Browser went away (reload, closed tab) before the response finished. `incoming` 'aborted' does not fire
