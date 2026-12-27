@@ -1488,7 +1488,15 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
             if (!owner) {
                 const runAs = this.ownerlessAgentRunAs();
                 if (runAs && !runAs.identity) {
-                    return { file: bin, args, env: childProcessEnv() };
+                    const env = childProcessEnv();
+                    if (typeof this.resolveAgentCliPrefix === 'function') {
+                        const localCwd = typeof this.resolveOwnerCwd === 'function' ? this.resolveOwnerCwd(undefined) : resolveQaapReposRoot();
+                        const prefix = this.resolveAgentCliPrefix(localCwd);
+                        if (canExposeAgentCliBinToChild(prefix, () => typeof this.isTenantPrivilegeDropActive === 'function' && this.isTenantPrivilegeDropActive(localCwd))) {
+                            prependAgentCliBinToPath(env, prefix);
+                        }
+                    }
+                    return { file: bin, args, env };
                 }
                 // Agents drop privileges: the listing runs as the agent uid in the agent HOME, or not at all (curated list).
                 const dropped = buildQaapOwnerlessAgentInvocation(bin, args, runAs, NATIVE_MODEL_DISCOVERY_DEADLINE_MS, () => this.ownerlessSetpriv());
@@ -1505,7 +1513,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
             }
             // Listings run as the agent uid, which the backend cannot signal: `timeout` enforces their deadline.
             const deadline = withSelfEnforcedDeadline(bin, args, NATIVE_MODEL_DISCOVERY_DEADLINE_MS);
-            const wrapped = this.tenantSpawn.wrapArgvForTenant(tenantCwd, deadline.file, deadline.args);
+            const wrapped = this.tenantSpawn.wrapArgvForTenant(tenantCwd, deadline.file, deadline.args, env);
             return { file: wrapped.file, args: wrapped.args, cwd: existingTenantCwd(tenantCwd), env };
         };
     }

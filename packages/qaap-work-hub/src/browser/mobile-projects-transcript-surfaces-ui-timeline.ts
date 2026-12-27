@@ -349,13 +349,14 @@ export async function fetchCurrentProjectClaimStateExtracted(ctx: MobileProjects
         }
         // Scope to the open section so this surface never adopts another section's live claim.
         // Do not fall back to unscoped `/api/current`: that returns the newest project claim,
-        // which can belong to a sibling section of the same project.
-        const current = await fetchQaapCurrentDevPreview([
-            cwdUri,
-            project.uri?.toString(),
-            project.id,
-            openThreadWorktreeUriExtracted(ctx, project),
-        ], ctx.previewScopeId());
+        // which can belong to a sibling section of the same project. For an isolated worktree
+        // thread (such as a moved-to-cloud handoff worktree), query ONLY that worktree root so
+        // `/api/current` never returns the main repository's live preview.
+        const worktreeUri = openThreadWorktreeUriExtracted(ctx, project);
+        const projectCandidates = worktreeUri
+            ? [worktreeUri]
+            : [cwdUri, project.uri?.toString(), project.id];
+        const current = await fetchQaapCurrentDevPreview(projectCandidates, ctx.previewScopeId());
         const claim = pickScopedPreviewClaim(current, ctx.previewScopeId());
         if (!claim?.ready || !claim.previewUrl) {
             // A claim within its start grace answers `ready: false` with its URL; scope it like a ready one.
@@ -387,6 +388,11 @@ export async function reconcileSupersededProjectPreviewUrlExtracted(ctx: MobileP
 }
 
 export function adoptReconciledProjectPreviewUrlExtracted(ctx: MobileProjectsTranscriptSurfacesUiContext, project: MobileProjectEntry, previewUrl: string): MobileProjectEntry {
+        const isWorktree = !!openThreadWorktreeUriExtracted(ctx, project);
+        ctx.setProbeReadyPreviewUrl(ctx.previewScopeId(), previewUrl);
+        if (isWorktree) {
+            return project;
+        }
         const updated = { ...project, previewUrl };
         ctx.host.projects = ctx.host.projects.map(candidate => candidate.id === updated.id
             ? updated
@@ -394,7 +400,6 @@ export function adoptReconciledProjectPreviewUrlExtracted(ctx: MobileProjectsTra
         if (ctx.host.transcriptOpenProject?.id === updated.id) {
             ctx.host.transcriptOpenProject = updated;
         }
-        ctx.setProbeReadyPreviewUrl(ctx.previewScopeId(), previewUrl);
         void ctx.host.projectsService.recordProjectPreviewUrl(updated, previewUrl).catch(() => undefined);
         return updated;
 }

@@ -16,7 +16,7 @@ import {
     type TranscriptPreviewPortProbeResult,
     type TranscriptPreviewProbeScope,
 } from '../common/qaap-transcript-preview-offer';
-import { resolveThreadPreviewRoot } from '../common/qaap-thread-preview-root';
+import { resolveThreadPreviewRoot, resolveThreadPreviewWorktree } from '../common/qaap-thread-preview-root';
 import { Disposable, DisposableCollection } from '@theia/core/lib/common/disposable';
 import { fetchQaapCurrentDevPreview, probeQaapDevPreviewPort, probeQaapIdentityPreview, waitForQaapDevPreviewPort } from './qaap-dev-preview-client';
 import { QaapProjectBootstrapService } from './qaap-project-bootstrap-service';
@@ -227,18 +227,25 @@ async function ensureTranscriptDevPreviewExtracted(
     bootstrap: QaapProjectBootstrapService,
     options: EnsureTranscriptDevPreviewOptions = {},
 ): Promise<string | undefined> {
+    const worktreeRoot = resolveThreadPreviewWorktree(options.conversation);
     const projectRoot = options.workspaceRoot ?? resolveThreadPreviewRoot(options.conversation);
+    const effectiveProjectId = worktreeRoot ?? options.projectId;
     if (projectRoot) {
-        await bootstrap.refreshFromProjectRoot(projectRoot, options.projectId ?? projectRoot);
+        await bootstrap.refreshFromProjectRoot(projectRoot, effectiveProjectId ?? projectRoot);
     }
 
     const conversationId = options.conversationId ?? options.conversation?.id;
-    if (conversationId && (projectRoot || options.projectId)) {
+    if (conversationId && (projectRoot || effectiveProjectId)) {
         bootstrap.bindPreviewConversation(conversationId);
         // A worktree thread's claim is registered under its worktree root, not the Work Hub project
-        // id: also look it up by the root the managed launch claims with (the detected descriptor).
+        // id: never include the main project's shared id when looking up a worktree claim, or
+        // `/api/current` will hand back the main repository's live preview instead of starting the
+        // worktree's own server.
+        const projectCandidates = worktreeRoot
+            ? [projectRoot, bootstrap.descriptor?.rootUri.toString()]
+            : [effectiveProjectId, projectRoot, bootstrap.descriptor?.rootUri.toString()];
         const current = await fetchQaapCurrentDevPreview(
-            [options.projectId, projectRoot, bootstrap.descriptor?.rootUri.toString()],
+            projectCandidates,
             conversationId,
         );
         if (current?.ready && current.previewUrl) {

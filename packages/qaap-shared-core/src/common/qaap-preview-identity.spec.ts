@@ -132,6 +132,22 @@ describe('qaap-preview-identity', () => {
             threadRootUri: worktree,
             projectName: 'site',
         })).to.equal(true);
+        // When the open thread runs in an isolated worktree (e.g. moved-to-cloud handoff worktree),
+        // the main repository's live preview must NEVER match that thread.
+        expect(claimedPreviewCoordinatesMatchProject({
+            probeProjectId: canonical,
+            projectId: `ws:${canonical}`,
+            cwdUri: canonical,
+            threadRootUri: worktree,
+            projectName: 'site',
+        })).to.equal(false);
+        expect(claimedPreviewCoordinatesMatchProject({
+            probeProjectId: `ws:${canonical}`,
+            projectId: `ws:${canonical}`,
+            cwdUri: canonical,
+            threadRootUri: worktree,
+            projectName: 'site',
+        })).to.equal(false);
         expect(claimedPreviewCoordinatesMatchProject({
             probeProjectId: undefined,
             projectId: canonical,

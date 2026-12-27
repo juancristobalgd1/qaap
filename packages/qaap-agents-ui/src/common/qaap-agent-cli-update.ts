@@ -8,7 +8,11 @@
  * Keep the HTTP path in sync with `@theia/qaap-cloud-workspace` agent-task endpoint.
  */
 
-import { QAAP_AGENT_TASK_API_PATH } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
+import {
+    invalidateAgentModelsCache,
+    invalidateAgentTaskListAllCache,
+    QAAP_AGENT_TASK_API_PATH,
+} from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
 
 /** GET list / POST update under the agent-tasks API. */
 export const QAAP_AGENT_CLI_UPDATES_PATH = `${QAAP_AGENT_TASK_API_PATH}/cli-updates`;
@@ -403,12 +407,18 @@ export async function requestAgentCliUpdate(
                     : `Update failed (${response.status})`,
         };
     }
-    return {
+    const result: QaapAgentCliUpdateResult = {
         ok: !!body.ok,
         id: typeof body.id === 'string' ? body.id : agentId,
         installedVersion: typeof body.installedVersion === 'string' ? body.installedVersion : undefined,
         message: typeof body.message === 'string' ? body.message : undefined,
     };
+    if (result.ok) {
+        // Drop cached browser model and harness catalogs so the picker queries the updated CLI immediately.
+        invalidateAgentModelsCache(result.id);
+        invalidateAgentTaskListAllCache();
+    }
+    return result;
 }
 
 function isAgentCliUpdateInfo(value: unknown): value is QaapAgentCliUpdateInfo {

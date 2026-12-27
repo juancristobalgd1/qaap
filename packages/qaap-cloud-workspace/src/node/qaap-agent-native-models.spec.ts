@@ -17,6 +17,7 @@ import {
     expireNativeAgentModels,
     PI_NATIVE_MODEL_CACHE_TTL_MS,
     invalidateNativeAgentModels,
+    isNativeAgentModelsLive,
     listNativeAgentModels,
     NATIVE_MODEL_CACHE_TTL_MS,
     type NativeAgentModelsChangedEvent,
@@ -636,6 +637,74 @@ describe('qaap-agent-native-models', () => {
             const errorAnswer = JSON.stringify({ type: 'control_response', response: { subtype: 'error', request_id: 'qaap-model-list', error: 'unsupported' } });
             fs.writeFileSync(claudeBin, `#!/bin/sh\nread -r request\necho '${errorAnswer}'\nexit 0\n`, { mode: 0o755 });
             expect(await prepareNativeAgentModels('claude', { spawner: claudeSpawner(claudeBin) })).to.deep.equal(listStaticNativeAgentModels('claude'));
+            expect(isNativeAgentModelsLive('claude')).to.equal(false);
+        });
+
+        it('keeps owner-scoped Claude catalogs isolated and never poisons them from an unspawned lookup', async () => {
+            const oldBin = path.join(sandbox, 'old-claude');
+            const newBin = path.join(sandbox, 'new-claude');
+            const oldAnswer = JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: 'qaap-model-list', response: { models: [{ value: 'opus', displayName: 'Opus 5.5' }] } } });
+            const newAnswer = JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: 'qaap-model-list', response: { models: [{ value: 'opus', displayName: 'Opus 5.6' }] } } });
+            fs.writeFileSync(claudeBin, `#!/bin/sh\nread -r request\necho '${oldAnswer}'\nexit 0\n`, { mode: 0o755 });
+            fs.writeFileSync(oldBin, `#!/bin/sh\nread -r request\necho '${oldAnswer}'\nexit 0\n`, { mode: 0o755 });
+            fs.writeFileSync(newBin, `#!/bin/sh\nread -r request\necho '${newAnswer}'\nexit 0\n`, { mode: 0o755 });
+
+            // An owner-scoped cold lookup without spawner returns static fallback and does NOT poison alice's cache.
+            expect(listNativeAgentModels('claude', 'alice')).to.deep.equal(listStaticNativeAgentModels('claude'));
+            expect(isNativeAgentModelsLive('claude', 'alice')).to.equal(false);
+
+            // When the endpoint probes with alice's spawner (pointing at her updated CLI), alice gets Opus 5.6.
+            const aliceModels = await prepareNativeAgentModels('claude', { ownerLogin: 'alice', spawner: claudeSpawner(newBin) });
+            expect(aliceModels.map(m => m.label)).to.deep.equal(['Opus 5.6']);
+            expect(isNativeAgentModelsLive('claude', 'alice')).to.equal(true);
+            expect(listNativeAgentModels('claude', 'alice').map(m => m.label)).to.deep.equal(['Opus 5.6']);
+
+            // Another tenant keeps their own isolated catalog.
+            const bobModels = await prepareNativeAgentModels('claude', { ownerLogin: 'bob', spawner: claudeSpawner(oldBin) });
+            expect(bobModels.map(m => m.label)).to.deep.equal(['Opus 5.5']);
+            expect(listNativeAgentModels('claude', 'alice').map(m => m.label)).to.deep.equal(['Opus 5.6']);
+        });
+
+        it('prefers live `codex debug models` via spawner over a stale on-disk models_cache.json', async () => {
+            const codexHome = path.join(sandbox, 'codex-home-live');
+            fs.mkdirSync(codexHome);
+            fs.writeFileSync(path.join(codexHome, 'models_cache.json'), JSON.stringify({
+                models: [{ slug: 'gpt-old', display_name: 'GPT Old', visibility: 'list' }],
+            }));
+            const codexBin = path.join(sandbox, 'codex-live');
+            fs.writeFileSync(codexBin, `#!/bin/sh\necho '${JSON.stringify({ models: [{ slug: 'gpt-fresh', display_name: 'GPT Fresh', visibility: 'list' }] })}'\n`, { mode: 0o755 });
+            const originalCodexHome = process.env.CODEX_HOME;
+            process.env.CODEX_HOME = codexHome;
+            try {
+                const models = await prepareNativeAgentModels('codex', {
+                    ownerLogin: 'alice',
+                    spawner: (bin, args) => ({ file: bin === 'codex' ? codexBin : bin, args: [...args] }),
+                });
+                expect(models.map(m => m.modelId)).to.deep.equal(['gpt-fresh']);
+                expect(isNativeAgentModelsLive('codex', 'alice')).to.equal(true);
+            } finally {
+                if (originalCodexHome === undefined) {
+                    delete process.env.CODEX_HOME;
+                } else {
+                    process.env.CODEX_HOME = originalCodexHome;
+                }
+            }
+        });
+
+        it('scans the updated Claude binary on the spawner PATH during bundle fallback', async () => {
+            const tenantBinDir = path.join(sandbox, 'tenant-bin');
+            fs.mkdirSync(tenantBinDir);
+            // System PATH has old 5.5 binary; tenant PATH has updated 5.6 binary.
+            fs.writeFileSync(claudeBin, '#!/bin/sh\n# claude-opus-5-5 claude-sonnet-5-5\nexit 0\n', { mode: 0o755 });
+            fs.writeFileSync(path.join(tenantBinDir, 'claude'), '#!/bin/sh\n# claude-opus-5-6 claude-sonnet-5-6\nexit 0\n', { mode: 0o755 });
+            const tenantPath = `${tenantBinDir}${path.delimiter}${process.env.PATH ?? ''}`;
+            const tenantSpawner: NativeModelDiscoverySpawner = (bin, args) => ({
+                file: bin,
+                args: [...args],
+                env: { ...process.env, PATH: tenantPath },
+            });
+            const models = await prepareNativeAgentModels('claude', { ownerLogin: 'alice', spawner: tenantSpawner });
+            expect(models.map(m => m.modelId)).to.deep.equal(['claude-opus-5-6', 'claude-sonnet-5-6']);
         });
     });
 

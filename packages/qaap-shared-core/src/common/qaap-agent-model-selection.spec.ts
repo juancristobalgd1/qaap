@@ -378,4 +378,25 @@ describe('qaap-agent-model-selection', () => {
         setAgentModelStorageUserLogin('alice');
         expect(readStoredAgentModel(cwd, QAIQ_AGENT_ID)?.modelId).to.equal(modelA.modelId);
     });
+
+    it('pickDefaultAgentModel matches Pi openrouter-prefixed curated defaults ahead of alphabetical free slugs', () => {
+        const piCatalog = [
+            { provider: 'openai' as const, vendor: 'openrouter', modelId: 'openrouter/cohere/north-mini-code:free', label: 'cohere/north-mini-code:free' },
+            { provider: 'openai' as const, vendor: 'openrouter', modelId: 'openrouter/dots-studio/dots-3-note-preview:free', label: 'dots-studio/dots-3-note-preview:free' },
+            { provider: 'openai' as const, vendor: 'openrouter', modelId: `openrouter/${OPENROUTER_DEFAULT_FREE_MODELS[0]}`, label: OPENROUTER_DEFAULT_FREE_MODELS[0] },
+        ];
+        expect(pickDefaultAgentModel(piCatalog)?.modelId).to.equal(`openrouter/${OPENROUTER_DEFAULT_FREE_MODELS[0]}`);
+    });
+
+    it('ensureStoredAgentModel upgrades an auto-seeded non-preferred free default while keeping an explicit user pick', () => {
+        const cwd = '/repo-pi-upgrade';
+        const alphaFree = { provider: 'openai' as const, vendor: 'openrouter', modelId: 'openrouter/cohere/north-mini-code:free', label: 'north-mini-code' };
+        const curatedFree = { provider: 'openai' as const, vendor: 'openrouter', modelId: `openrouter/${OPENROUTER_DEFAULT_FREE_MODELS[0]}`, label: 'nemotron' };
+        // Seeded automatically (no userChosen marker): upgrades to the curated default.
+        storage.set(scopedAgentModelStorageKey(cwd, 'pi'), JSON.stringify({ provider: alphaFree.provider, vendor: alphaFree.vendor, modelId: alphaFree.modelId }));
+        expect(ensureStoredAgentModel(cwd, 'pi', [alphaFree, curatedFree])?.modelId).to.equal(curatedFree.modelId);
+        // Explicit user choice stays untouched.
+        writeStoredAgentModel(cwd, 'pi', alphaFree);
+        expect(ensureStoredAgentModel(cwd, 'pi', [alphaFree, curatedFree])?.modelId).to.equal(alphaFree.modelId);
+    });
 });

@@ -10,10 +10,15 @@ const disableJSDOM = enableJSDOM();
 
 import { expect } from 'chai';
 import * as sinon from 'sinon';
+import URI from '@theia/core/lib/common/uri';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import type { QaapAgentConversationDTO, QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import type { MobileProjectsTranscriptSurfacesUiContext } from './mobile-projects-transcript-surfaces-ui-context';
-import { syncTranscriptPreviewFromConversationExtracted } from './mobile-projects-transcript-surfaces-ui-thought-brief';
+import {
+    resolveTranscriptPreviewUrlExtracted,
+    syncTranscriptPreviewFromConversationExtracted,
+} from './mobile-projects-transcript-surfaces-ui-thought-brief';
+import { bootstrapAppliesToProjectExtracted } from './mobile-projects-transcript-surfaces-ui-render';
 
 disableJSDOM();
 
@@ -89,5 +94,77 @@ describe('syncTranscriptPreviewFromConversationExtracted — request chip flags'
 
         expect(host.transcriptPreviewRequestPending).to.equal(true);
         expect(refreshComposer.callCount).to.equal(0);
+    });
+});
+
+describe('isolated worktree (moved-to-cloud) preview isolation', () => {
+    let disableSuiteJSDOM: (() => void) | undefined;
+    before(() => { disableSuiteJSDOM = enableJSDOM(); });
+    after(() => { disableSuiteJSDOM?.(); });
+
+    const MAIN_REPO = '/workspace/repos/users/alice/juancristobalgd1/DOMINIQ';
+    const HANDOFF_WORKTREE = '/tmp/qaap-worktrees/alice/handoff-1234';
+
+    const makeDominiqProject = (previewUrl: string): MobileProjectEntry => ({
+        id: 'github:juancristobalgd1/DOMINIQ',
+        name: 'DOMINIQ',
+        previewUrl,
+        isCurrent: true,
+    } as unknown as MobileProjectEntry);
+
+    const handoffConv = {
+        id: 'conv-handoff',
+        cwd: HANDOFF_WORKTREE,
+        parallelBaseCwd: MAIN_REPO,
+        worktreeBranch: 'qaap/handoff/conv-handoff',
+        status: 'idle',
+        messages: [],
+    } as unknown as QaapAgentConversationDTO;
+
+    it('never inherits project.previewUrl (main repo old preview) for a moved-to-cloud handoff worktree', () => {
+        const origin = window.location.origin;
+        const oldMainPreview = `${origin}/qaap-preview/u-alice-w-main-p-dominiq-x-1-oldoldold/`;
+        const newWorktreePreview = `${origin}/qaap-preview/u-alice-w-wt-p-handoff-x-2-newnewnew/`;
+        const dominiqProject = makeDominiqProject(oldMainPreview);
+        let verifiedWorktreeUrl: string | undefined;
+        const ctx = {
+            host: {
+                transcriptOpenProject: dominiqProject,
+                transcriptOpenSummary: handoffConv,
+                transcriptPreviewRequestPending: false,
+                projectBootstrap: undefined,
+            },
+            previewScopeId: () => 'conv-handoff',
+            bootstrapRunningPreviewUrl: () => undefined,
+            bootstrapAppliesToProject: () => false,
+            probeReadyPreviewUrl: () => verifiedWorktreeUrl,
+            mountedPreviewUrl: () => undefined,
+        } as unknown as MobileProjectsTranscriptSurfacesUiContext;
+
+        // Before the handoff worktree starts its own preview, the old main-repo URL must NOT be returned.
+        expect(resolveTranscriptPreviewUrlExtracted(ctx, dominiqProject, handoffConv)).to.equal(undefined);
+
+        // Once the handoff worktree has its own verified preview URL, that URL is returned.
+        verifiedWorktreeUrl = newWorktreePreview;
+        expect(resolveTranscriptPreviewUrlExtracted(ctx, dominiqProject, handoffConv)).to.equal(newWorktreePreview);
+    });
+
+    it('bootstrapAppliesToProject matches the handoff worktree root, never the main repository root', () => {
+        const dominiqProject = makeDominiqProject(`${window.location.origin}/qaap-preview/u-alice-w-main-p-dominiq-x-1-oldoldold/`);
+        const makeCtx = (bootstrapRoot: string): MobileProjectsTranscriptSurfacesUiContext => ({
+            host: {
+                transcriptOpenProject: dominiqProject,
+                transcriptOpenSummary: handoffConv,
+                preparedCwdByProjectId: new Map(),
+                projectsService: { getProjectCwd: () => MAIN_REPO },
+                projectBootstrap: { descriptor: { rootUri: URI.fromFilePath(bootstrapRoot) } },
+            },
+            pathsEqual: (a: string, b: string) => a === b,
+        } as unknown as MobileProjectsTranscriptSurfacesUiContext);
+
+        // Bootstrap running the main repo (old code) does NOT apply to the moved handoff worktree.
+        expect(bootstrapAppliesToProjectExtracted(makeCtx(MAIN_REPO), dominiqProject)).to.equal(false);
+        // Bootstrap running the handoff worktree DOES apply.
+        expect(bootstrapAppliesToProjectExtracted(makeCtx(HANDOFF_WORKTREE), dominiqProject)).to.equal(true);
     });
 });

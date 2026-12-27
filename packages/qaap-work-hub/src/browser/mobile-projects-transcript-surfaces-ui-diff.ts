@@ -15,6 +15,7 @@ import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snac
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import { clearQaapPreviewDismissedByUser, qaapProjectPreviewDirectory } from '@theia/qaap-shared-core/lib/browser/qaap-preview-user-dismissal';
 import { sendQaapPreviewFailureToAgent } from './qaap-preview-failure-agent-handoff';
+import { resolveThreadPreviewWorktree } from '@theia/qaap-shared-core/lib/common/qaap-thread-preview-root';
 import { isStalledPreviewAgentFallback, TRANSCRIPT_PREVIEW_AGENT_FALLBACK_TIMEOUT_MS } from './transcript-preview-liveness';
 
 export async function requestTranscriptPreviewExtracted(ctx: MobileProjectsTranscriptSurfacesUiContext, project: MobileProjectEntry,
@@ -152,10 +153,12 @@ export async function requestTranscriptPreviewExtracted(ctx: MobileProjectsTrans
                 revealPreviewTab();
             }
             ctx.updateTranscriptPreviewRunButtonState();
+            const worktreeRoot = resolveThreadPreviewWorktree(summary);
+            const previewProjectId = worktreeRoot ?? project.id;
             let detected: ReturnType<typeof bootstrap.getStateSnapshot>;
             let readyUrl: string | undefined;
             try {
-                await bootstrap.refreshFromProjectRoot(projectRoot, project.id);
+                await bootstrap.refreshFromProjectRoot(projectRoot, previewProjectId);
                 detected = bootstrap.getStateSnapshot();
                 if (detected.descriptor && detected.descriptor.apps.length > 1 && !detected.selectedApp) {
                     const selectedApp = await ctx.pickTranscriptPreviewApp(detected.descriptor.apps);
@@ -180,7 +183,7 @@ export async function requestTranscriptPreviewExtracted(ctx: MobileProjectsTrans
                 }
                 readyUrl = await ensureTranscriptDevPreview(bootstrap, {
                     conversationId: summary.id,
-                    projectId: project.id,
+                    projectId: previewProjectId,
                     userInitiated: options?.automatic !== true,
                     // `refreshFromProjectRoot` above already selected the authoritative Work Hub
                     // project. Refreshing again after an app choice discards the live transition and
@@ -385,14 +388,19 @@ export function adoptReadyTranscriptPreviewExtracted(ctx: MobileProjectsTranscri
             bootstrap: ctx.host.projectBootstrap,
             appliesToProject: ctx.bootstrapAppliesToProject(refreshed),
         });
-        const readyProject = { ...refreshed, previewUrl: effectiveUrl };
-        ctx.host.projects = ctx.host.projects.map(candidate => candidate.id === refreshed.id
-            ? readyProject
-            : candidate);
-        if (ctx.host.transcriptOpenProject?.id === readyProject.id) {
-            ctx.host.transcriptOpenProject = readyProject;
+        const isWorktree = !!resolveThreadPreviewWorktree(summary);
+        const readyProject = isWorktree ? refreshed : { ...refreshed, previewUrl: effectiveUrl };
+        if (!isWorktree) {
+            ctx.host.projects = ctx.host.projects.map(candidate => candidate.id === refreshed.id
+                ? readyProject
+                : candidate);
+            if (ctx.host.transcriptOpenProject?.id === readyProject.id) {
+                ctx.host.transcriptOpenProject = readyProject;
+            }
+            void ctx.host.projectsService.recordProjectPreviewUrl(readyProject, effectiveUrl);
+        } else {
+            ctx.setProbeReadyPreviewUrl(ctx.previewScopeId(summary), effectiveUrl);
         }
-        void ctx.host.projectsService.recordProjectPreviewUrl(readyProject, effectiveUrl);
         ctx.host.transcriptPreviewRequestRunning = false;
         ctx.host.transcriptPreviewRequestPending = false;
         const previewTabActive = ctx.host.executionSurfaceTabsUi.activeExecutionTab(project) === 'preview';

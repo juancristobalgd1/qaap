@@ -18,7 +18,7 @@ import {
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { type ComposerGitActionDisplayMetadata } from '@theia/qaap-shared-core/lib/common/qaap-composer-git-action-display';
 import { buildGitCommitActionDisplayMetadata, type QaapGitCommitActionFacts } from '@theia/qaap-shared-core/lib/common/qaap-git-commit-action-record';
-import { resolveThreadPreviewRoot } from '@theia/qaap-shared-core/lib/common/qaap-thread-preview-root';
+import { resolveThreadPreviewRoot, resolveThreadPreviewWorktree } from '@theia/qaap-shared-core/lib/common/qaap-thread-preview-root';
 import { formatCommitFeedback } from '@theia/qaap-diff-review/lib/common/qaap-commit-feedback';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
@@ -432,10 +432,12 @@ export async function launchComposerDevPreviewExtracted(ctx: MobileProjectsTrans
     clearQaapPreviewDismissedByUser(projectRoot);
     ctx.host.beginTranscriptDevPreviewRequest(project, summary);
     ctx.host.executionSurfaceTabsUi.selectTranscriptTab('preview', project, summary);
-    await bootstrap.refreshFromProjectRoot(projectRoot, project.id);
+    const worktreeRoot = resolveThreadPreviewWorktree(summary);
+    const previewProjectId = worktreeRoot ?? project.id;
+    await bootstrap.refreshFromProjectRoot(projectRoot, previewProjectId);
     const readyUrl = await ensureTranscriptDevPreview(bootstrap, {
         conversationId: summary.id,
-        projectId: project.id,
+        projectId: previewProjectId,
         workspaceRoot: projectRoot,
         skipConversationPortProbe: true,
         userInitiated: true,
@@ -449,14 +451,16 @@ export async function launchComposerDevPreviewExtracted(ctx: MobileProjectsTrans
         return;
     }
     const refreshed = ctx.host.projects.find(candidate => candidate.id === project.id) ?? project;
-    const readyProject = { ...refreshed, previewUrl: readyUrl };
-    ctx.host.projects = ctx.host.projects.map(candidate => candidate.id === refreshed.id
-        ? readyProject
-        : candidate);
-    if (ctx.host.transcriptOpenProject?.id === project.id) {
-        ctx.host.transcriptOpenProject = readyProject;
+    const readyProject = worktreeRoot ? refreshed : { ...refreshed, previewUrl: readyUrl };
+    if (!worktreeRoot) {
+        ctx.host.projects = ctx.host.projects.map(candidate => candidate.id === refreshed.id
+            ? readyProject
+            : candidate);
+        if (ctx.host.transcriptOpenProject?.id === project.id) {
+            ctx.host.transcriptOpenProject = readyProject;
+        }
+        void ctx.host.projectsService.recordProjectPreviewUrl(readyProject, readyUrl);
     }
-    void ctx.host.projectsService.recordProjectPreviewUrl(readyProject, readyUrl);
     ctx.host.executionSurfaceTabsUi.selectTranscriptTab('preview', readyProject, summary);
 }
 

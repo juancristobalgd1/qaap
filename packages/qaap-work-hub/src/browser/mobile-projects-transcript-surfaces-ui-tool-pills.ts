@@ -12,7 +12,7 @@ import {
     type QaapAgentConversationSummaryDTO,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { isAgentsHubIdleConversationSummary } from '@theia/qaap-shared-core/lib/common/qaap-agents-hub-landing';
-import { resolveThreadPreviewRoot } from '@theia/qaap-shared-core/lib/common/qaap-thread-preview-root';
+import { resolveThreadPreviewRoot, resolveThreadPreviewWorktree } from '@theia/qaap-shared-core/lib/common/qaap-thread-preview-root';
 import { resolveTranscriptWorkspaceCwd, isTranscriptWorkspaceFilesystemPath } from '@theia/qaap-transcript/lib/common/qaap-transcript-workspace-cwd';
 import { isQaapWorkspaceContainerPath } from '@theia/qaap-adapters/lib/common/qaap-workspace-container-path';
 import { probeQaapDevPreviewPort, probeQaapIdentityPreview, waitForQaapDevPreviewPort } from '@theia/qaap-shared-core/lib/browser/qaap-dev-preview-client';
@@ -140,6 +140,8 @@ export function ensureTranscriptPreviewServingExtracted(ctx: MobileProjectsTrans
         if (!allowBootstrap) {
             return;
         }
+        const worktreeRoot = resolveThreadPreviewWorktree(summary);
+        const workspaceRoot = resolveThreadPreviewRoot(summary, ctx.host.projectsService.getProjectCwd(project) ?? summary.cwd);
         const readyUrl = await ensureTranscriptDevPreview(bootstrap, {
             previewUrlHint: previewUrl,
             portHint: port,
@@ -147,8 +149,8 @@ export function ensureTranscriptPreviewServingExtracted(ctx: MobileProjectsTrans
                 ? ctx.host.transcriptLastConv
                 : undefined,
             conversationId: summary.id,
-            projectId: project.id,
-            workspaceRoot: resolveThreadPreviewRoot(summary, ctx.host.projectsService.getProjectCwd(project) ?? summary.cwd),
+            projectId: worktreeRoot ?? project.id,
+            workspaceRoot,
         });
         if (!readyUrl || !ctx.matchesActivePreviewSummary(summary)) {
             return;
@@ -157,6 +159,13 @@ export function ensureTranscriptPreviewServingExtracted(ctx: MobileProjectsTrans
             return;
         }
         const latestProject = ctx.host.projects.find(candidate => candidate.id === project.id) ?? project;
+        if (worktreeRoot) {
+            ctx.setProbeReadyPreviewUrl(ctx.previewScopeId(summary), readyUrl);
+            ctx.host.transcriptPreviewRequestPending = false;
+            ctx.host.transcriptPreviewRequestRunning = false;
+            ctx.renderPreviewTab(latestProject, summary);
+            return;
+        }
         ctx.host.projects = ctx.host.projects.map(candidate => candidate.id === latestProject.id
             ? { ...candidate, previewUrl: readyUrl }
             : candidate);
