@@ -107,8 +107,8 @@ export interface MobileProjectsPanelFactoryDeps {
     fileUploadService: FileUploadService;
     fileSearchService: FileSearchService;
     fileService: FileService;
-    /** Lets the Files view read its folders again: file events of a dropped connection are lost. */
-    onDidReconnectBackend?: Event<unknown>;
+    /** Each lets the Files view read its folders again: file events of a dropped connection are lost. */
+    backendReconnectEvents?: ReadonlyArray<Event<unknown>>;
     workspaceService: WorkspaceService;
     editorManager: EditorManager;
     monacoEditorProvider: MonacoEditorProvider;
@@ -317,7 +317,7 @@ export class MobileProjectsPanelFactory {
                         deps.markdownPreviewHandler,
                         deps.decorationsService,
                         deps.colorRegistry,
-                        deps.onDidReconnectBackend,
+                        deps.backendReconnectEvents,
                     );
                 },
                 createTranscriptTerminalViewServices: () => !deps.terminalService

@@ -110,7 +110,11 @@ export function initProjectsPanelFactoryExtracted(ctx: MobileOneColumnShellContr
             fileUploadService: ctx.fileUploadService,
             fileSearchService: ctx.fileSearchService,
             fileService: ctx.fileService,
-            onDidReconnectBackend: (ctx.fileSystemServer as RpcProxy<RemoteFileSystemServer>).onDidOpenConnection,
+            // A short drop only reopens the socket (same channel); a long one opens a new channel.
+            backendReconnectEvents: [
+                ctx.connectionSource.onSocketDidOpen,
+                (ctx.fileSystemServer as RpcProxy<RemoteFileSystemServer>).onDidOpenConnection,
+            ],
             workspaceService: ctx.workspaceService,
             editorManager: ctx.editorManager,
             monacoEditorProvider: ctx.monacoEditorProvider,

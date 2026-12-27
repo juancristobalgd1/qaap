@@ -179,7 +179,7 @@ export function createTranscriptFilesViewServices(
     markdownPreviewHandler?: MarkdownPreviewHandler,
     decorationsService?: DecorationsService,
     colorRegistry?: ColorRegistry,
-    onDidReconnectBackend?: Event<unknown>,
+    backendReconnectEvents: ReadonlyArray<Event<unknown>> = [],
 ): TranscriptFilesViewServices {
     const mobileMode = matchesMobileOneColumnLayout();
     return {
@@ -267,8 +267,8 @@ export function createTranscriptFilesViewServices(
                 type: change.type === FileChangeType.ADDED ? 'added' : change.type === FileChangeType.DELETED ? 'deleted' : 'updated',
             })))));
             // Events of a dropped connection are lost.
-            if (onDidReconnectBackend) {
-                toDispose.push(onDidReconnectBackend(() => onChange()));
+            for (const onDidReconnect of backendReconnectEvents) {
+                toDispose.push(onDidReconnect(() => onChange()));
             }
             return toDispose;
         },
