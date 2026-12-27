@@ -66,13 +66,14 @@ export async function fetchConversationReadMarks(): Promise<Record<string, numbe
 }
 
 /** Records the conversation as read (now, or at `readAt` when importing an older mark). */
-export async function putConversationReadMark(conversationId: string, readAt?: number): Promise<number> {
+export async function putConversationReadMark(conversationId: string, readAt?: number, keepalive?: boolean): Promise<number> {
     const request: QaapPutConversationReadMarkRequest = readAt === undefined ? {} : { readAt };
     const response = await fetch(`${QAAP_CONVERSATION_READ_MARKS_API_PATH}/${encodeURIComponent(conversationId)}`, {
         method: 'PUT',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(request),
+        keepalive,
     });
     if (!response.ok) {
         throw await QaapUserFacingErrors.fromResponse(response);

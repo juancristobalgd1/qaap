@@ -5,9 +5,15 @@
 
 import { expect } from 'chai';
 import type { QaapAgentConversationSummaryDTO } from './qaap-agent-conversation-client';
+import type { QaapDerivedMap } from './qaap-derived-map';
 import { QaapThreadStore, sortConversationSummaries } from './qaap-thread-store';
 
 type Summary = QaapAgentConversationSummaryDTO;
+
+/** The fields the indexes are built from. An edit in place would go unnoticed, so this stops compiling if one loses `readonly`. */
+type IndexedSummary = Pick<Summary, 'id' | 'status' | 'updatedAt' | 'parentConversationId' | 'parallelBaseCwd' | 'linkedWorktreeSourceCwd'>;
+type Identical<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
+const INDEXED_FIELDS_ARE_READONLY: Identical<IndexedSummary, Readonly<IndexedSummary>> = true;
 
 function normalizeCwd(cwd: string): string {
     let normalized = cwd.replace(/\\/g, '/');
@@ -55,6 +61,11 @@ class OracleStore extends QaapThreadStore {
 
     ids(): string[] {
         return [...this.summariesById.keys()];
+    }
+
+    /** A writer added later, which knows nothing about the indexes. */
+    write(): QaapDerivedMap<string, Summary, unknown> {
+        return this.summariesById;
     }
 }
 
@@ -143,6 +154,29 @@ describe('qaap-thread-store summary indexes', () => {
             }
         }
         expect(helpersSeen).to.be.greaterThan(1000);
+    });
+
+    it('cannot be left stale by a writer that only writes the map', () => {
+        expect(INDEXED_FIELDS_ARE_READONLY).to.equal(true);
+        const store = new OracleStore();
+        const random = randomizer(11);
+        for (let i = 0; i < 20; i++) {
+            store.upsertSummary(randomSummary(random, `c${i}`));
+        }
+        const check = (): void => {
+            expect(store.listAllSummaries()).to.deep.equal(store.scanAll());
+            for (const cwd of [...PROJECTS, ...WORKTREES]) {
+                expect(store.getVariantsForBaseCwd(cwd)).to.deep.equal(store.scanVariants(cwd));
+            }
+        };
+        check();
+        store.write().set('late', { ...randomSummary(random, 'late'), parallelBaseCwd: PROJECTS[0], updatedAt: 99 });
+        check();
+        store.write().delete('late');
+        check();
+        store.write().clear();
+        check();
+        expect(store.listAllSummaries()).to.deep.equal([]);
     });
 
     it('hands out copies a caller may reorder or empty', () => {

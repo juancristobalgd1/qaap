@@ -13,6 +13,7 @@ import {
 import { applyAgentMessageWireDelta } from './qaap-agent-message-wire-delta';
 import { advanceQaapLiveDocumentSeq } from './qaap-live-feed-cursor';
 import { qaapCloneRootIdentity } from './qaap-project-clone-identity';
+import { QaapDerivedMap } from './qaap-derived-map';
 import type { QaapAgentMessageWireDelta } from './qaap-agent-message-wire-delta';
 import {
     computeSummaryChangedFields,
@@ -43,8 +44,8 @@ export interface QaapThreadStoreSnapshot {
     readonly document: QaapAgentConversationDTO | undefined;
 }
 
-/** Views derived from all the summaries, built on first use and dropped on every change of `summariesById`. */
-interface QaapThreadSummaryIndex {
+/** Views derived from all the summaries; owned by `summariesById`, which drops them on every write. */
+export interface QaapThreadSummaryIndex {
     readonly sorted: readonly QaapAgentConversationSummaryDTO[];
     /** Normalized source repo cwd → its worktree conversations, newest first. */
     readonly bySourceCwd: ReadonlyMap<string, readonly QaapAgentConversationSummaryDTO[]>;
@@ -68,12 +69,10 @@ interface QaapThreadSubscriber<T> {
  * Summaries are always resident; full documents and live reducers are lazy/ephemeral.
  */
 export class QaapThreadStore {
-    protected readonly summariesById = new Map<string, QaapAgentConversationSummaryDTO>();
+    protected readonly summariesById = new QaapDerivedMap<string, QaapAgentConversationSummaryDTO, QaapThreadSummaryIndex>(buildSummaryIndex);
     protected readonly idsByCwd = new Map<string, string[]>();
     /** `github:owner/repo` → the clone-root cwds with conversations; rebuilt lazily when a cwd appears or goes. */
     protected cwdsByCloneIdentity: Map<string, string[]> | undefined;
-    /** Cache over {@link summariesById}; every method that writes that map must reset it. Summaries are never mutated in place. */
-    protected summaryIndex: QaapThreadSummaryIndex | undefined;
     protected readonly documents = new Map<string, QaapAgentConversationDTO>();
     protected readonly liveReducers = new Map<string, QaapAgUiTraceReducerState>();
     protected readonly globalSubscribers = new Set<QaapThreadSubscriber<unknown>>();
@@ -86,7 +85,6 @@ export class QaapThreadStore {
         this.summariesById.clear();
         this.idsByCwd.clear();
         this.cwdsByCloneIdentity = undefined;
-        this.summaryIndex = undefined;
         for (const group of groups) {
             const cwd = normalizeCwd(group.cwd);
             const sorted = sortConversationSummaries([...group.conversations]);
@@ -132,7 +130,6 @@ export class QaapThreadStore {
         for (const entry of sorted) {
             this.summariesById.set(entry.id, entry);
         }
-        this.summaryIndex = undefined;
         // Sync status/updatedAt to cached document so non-active conversations
         // don't show stale streaming/idle state when the user returns.
         this.syncDocumentStatusFromSummary(next.id, next);
@@ -223,7 +220,6 @@ export class QaapThreadStore {
             return undefined;
         }
         this.summariesById.delete(conversationId);
-        this.summaryIndex = undefined;
         const ids = (this.idsByCwd.get(normalized) ?? []).filter(id => id !== conversationId);
         if (ids.length === 0) {
             this.idsByCwd.delete(normalized);
@@ -258,7 +254,7 @@ export class QaapThreadStore {
      * `linkedWorktreeSourceCwd` instead. Both belong to the source repo's card.
      */
     getVariantsForBaseCwd(baseCwd: string): QaapAgentConversationSummaryDTO[] {
-        return [...this.getSummaryIndex().bySourceCwd.get(normalizeCwd(baseCwd)) ?? []];
+        return [...this.summariesById.derived.bySourceCwd.get(normalizeCwd(baseCwd)) ?? []];
     }
 
     /**
@@ -267,7 +263,7 @@ export class QaapThreadStore {
      * that parent, in the next one otherwise. Ties in the card's own ordering keep this order.
      */
     listDelegatedHelpersOf(conversations: readonly QaapAgentConversationSummaryDTO[]): QaapAgentConversationSummaryDTO[] {
-        const { helpersByParentId, rankById } = this.getSummaryIndex();
+        const { helpersByParentId, rankById } = this.summariesById.derived;
         if (helpersByParentId.size === 0) {
             return [];
         }
@@ -287,34 +283,6 @@ export class QaapThreadStore {
             }
         }
         return found.sort((a, b) => a.pass - b.pass || a.rank - b.rank).map(entry => entry.summary);
-    }
-
-    protected getSummaryIndex(): QaapThreadSummaryIndex {
-        if (this.summaryIndex) {
-            return this.summaryIndex;
-        }
-        const sorted = sortConversationSummaries([...this.summariesById.values()]);
-        const rankById = new Map<string, number>();
-        const helpersByParentId = new Map<string, QaapAgentConversationSummaryDTO[]>();
-        sorted.forEach((summary, rank) => {
-            rankById.set(summary.id, rank);
-            if (summary.parallelBaseCwd && summary.parentConversationId) {
-                appendToBucket(helpersByParentId, summary.parentConversationId, summary);
-            }
-        });
-        // From the map, not from `sorted`: equal sort keys keep the map's insertion order.
-        const bySourceCwd = new Map<string, QaapAgentConversationSummaryDTO[]>();
-        for (const summary of this.summariesById.values()) {
-            const source = summary.parallelBaseCwd ?? summary.linkedWorktreeSourceCwd;
-            if (source) {
-                appendToBucket(bySourceCwd, normalizeCwd(source), summary);
-            }
-        }
-        for (const [cwd, variants] of bySourceCwd) {
-            bySourceCwd.set(cwd, sortConversationSummaries(variants));
-        }
-        this.summaryIndex = { sorted, bySourceCwd, helpersByParentId, rankById };
-        return this.summaryIndex;
     }
 
     /**
@@ -338,7 +306,7 @@ export class QaapThreadStore {
 
     /** A copy: callers may sort or splice it. */
     listAllSummaries(): QaapAgentConversationSummaryDTO[] {
-        return [...this.getSummaryIndex().sorted];
+        return [...this.summariesById.derived.sorted];
     }
 
     listStreamingSummaries(): QaapAgentConversationSummaryDTO[] {
@@ -500,6 +468,30 @@ export class QaapThreadStore {
             document: conversationId ? this.documents.get(conversationId) : undefined,
         };
     }
+}
+
+function buildSummaryIndex(summariesById: ReadonlyMap<string, QaapAgentConversationSummaryDTO>): QaapThreadSummaryIndex {
+    const sorted = sortConversationSummaries([...summariesById.values()]);
+    const rankById = new Map<string, number>();
+    const helpersByParentId = new Map<string, QaapAgentConversationSummaryDTO[]>();
+    sorted.forEach((summary, rank) => {
+        rankById.set(summary.id, rank);
+        if (summary.parallelBaseCwd && summary.parentConversationId) {
+            appendToBucket(helpersByParentId, summary.parentConversationId, summary);
+        }
+    });
+    // From the map, not from `sorted`: equal sort keys keep the map's insertion order.
+    const bySourceCwd = new Map<string, QaapAgentConversationSummaryDTO[]>();
+    for (const summary of summariesById.values()) {
+        const source = summary.parallelBaseCwd ?? summary.linkedWorktreeSourceCwd;
+        if (source) {
+            appendToBucket(bySourceCwd, normalizeCwd(source), summary);
+        }
+    }
+    for (const [cwd, variants] of bySourceCwd) {
+        bySourceCwd.set(cwd, sortConversationSummaries(variants));
+    }
+    return { sorted, bySourceCwd, helpersByParentId, rankById };
 }
 
 function appendToBucket<T>(buckets: Map<string, T[]>, key: string, value: T): void {

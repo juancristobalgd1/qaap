@@ -51,3 +51,19 @@ export function nextStreamSmoothRevealLength(
     const step = Math.max(1, Math.round(charsPerSecond * Math.max(0, elapsedMs) / 1000));
     return Math.min(targetLength, revealed + step);
 }
+
+/** Smoothing renders at most this often (~30 a second): each render lays out the tail and rescans the message. */
+export const STREAM_SMOOTH_FRAME_MS = 33;
+
+/** The slowest cadence a device that cannot keep up is backed off to. */
+export const STREAM_SMOOTH_MAX_FRAME_MS = 100;
+
+/** A first frame arriving later than this after a render means that render did not fit the budget. */
+const STREAM_SMOOTH_SLOW_RENDER_MS = 50;
+
+/** Time between smoothing renders, given how long the previous one kept the next frame waiting. */
+export function nextStreamSmoothFrameMs(blockedMs: number): number {
+    return blockedMs > STREAM_SMOOTH_SLOW_RENDER_MS
+        ? Math.min(STREAM_SMOOTH_MAX_FRAME_MS, blockedMs * 2)
+        : STREAM_SMOOTH_FRAME_MS;
+}

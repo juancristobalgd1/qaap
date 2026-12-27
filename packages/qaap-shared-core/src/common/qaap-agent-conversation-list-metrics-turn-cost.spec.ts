@@ -114,4 +114,30 @@ describe('qaap-agent-conversation-list-metrics turn cost', () => {
         tool.result = '3 insertions(+)';
         expect(build()).to.include({ linesAdded: 3, linesRemoved: 0 });
     });
+
+    const liveTurn = (messages: Message[], traceEvents: QaapTranscriptTraceEventDTO[]) => (): void => {
+        buildConversationListMetrics({ status: 'streaming', messages: [...messages, { role: 'agent', content: '', createdAt: 10, traceEvents }] });
+    };
+
+    it('keeps both of two events that share an id', () => {
+        const build = liveTurn([{ role: 'user', content: 'go', createdAt: 1 }], [toolEvent('same', `${MARK} one`), toolEvent('same', `${MARK} two`)]);
+        countScans(build);
+        expect(countScans(build)).to.equal(0);
+    });
+
+    it('lets go of the events a shorter trace no longer has', () => {
+        const user: Message = { role: 'user', content: 'go', createdAt: 1 };
+        const events = [0, 1, 2].map(i => toolEvent(`gone-${i}`, `${MARK} output ${i}`));
+        countScans(liveTurn([user], events));
+        countScans(liveTurn([user], events.slice(0, 1)));
+        // Nothing of the two dropped events was held on to, so they are read again.
+        expect(countScans(liveTurn([user], events))).to.be.greaterThan(0);
+    });
+
+    it('does not let the first message of a conversation share what is remembered of the second', () => {
+        const first: Message = { role: 'agent', content: '', createdAt: 1, traceEvents: [toolEvent('first', `${MARK} one`)] };
+        const build = liveTurn([first], [toolEvent('second', `${MARK} two`)]);
+        countScans(build);
+        expect(countScans(build)).to.equal(0);
+    });
 });

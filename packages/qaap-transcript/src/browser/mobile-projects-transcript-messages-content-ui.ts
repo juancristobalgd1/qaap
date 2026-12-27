@@ -26,7 +26,7 @@ import {
 } from '@theia/qaap-shared-core/lib/common/qaap-dev-preview';
 import { collapseExactRepeatedText } from '@theia/qaap-shared-core/lib/common/qaap-qaiq-stream';
 import { prefersReducedMotion } from '@theia/qaap-transcript-overlay/lib/common/qaap-prefers-reduced-motion';
-import { nextStreamSmoothRevealLength } from '../common/qaap-transcript-stream-smooth';
+import { nextStreamSmoothFrameMs, nextStreamSmoothRevealLength, STREAM_SMOOTH_FRAME_MS } from '../common/qaap-transcript-stream-smooth';
 import {
     hydrateDeferredTranscriptMarkdown,
     registerDeferredTranscriptMarkdown,
@@ -192,6 +192,10 @@ interface TranscriptStreamSmoothEntry {
     revealed: number;
     lastTickAt: number;
     rafHandle: number | undefined;
+    /** When the last smoothing render ran, until the next frame reports how long it blocked. */
+    renderedAt?: number;
+    /** Time between renders, stretched while renders do not fit the budget. */
+    frameMs?: number;
 }
 
 /** Settled markdown up to this size renders on the main thread (no raw-text first paint). */
@@ -557,6 +561,8 @@ export class MobileProjectsTranscriptMessagesContentUi {
             return;
         }
         entry.lastTickAt = Date.now();
+        // Frames were not being watched while idle, so the last render says nothing about this one.
+        entry.renderedAt = undefined;
         entry.rafHandle = window.requestAnimationFrame(() => this.runStreamSmoothTick(host));
     }
 
@@ -572,6 +578,15 @@ export class MobileProjectsTranscriptMessagesContentUi {
         }
         const now = Date.now();
         const elapsedMs = now - entry.lastTickAt;
+        if (entry.renderedAt !== undefined) {
+            entry.frameMs = nextStreamSmoothFrameMs(now - entry.renderedAt);
+            entry.renderedAt = undefined;
+        }
+        // Wait for the frame on which the next render is due; the 4ms absorbs display-clock jitter.
+        if (elapsedMs < (entry.frameMs ?? STREAM_SMOOTH_FRAME_MS) - 4 && !this.shouldBypassStreamSmoothing()) {
+            entry.rafHandle = window.requestAnimationFrame(() => this.runStreamSmoothTick(host));
+            return;
+        }
         entry.lastTickAt = now;
         if (this.shouldBypassStreamSmoothing()) {
             entry.revealed = entry.target.length;
@@ -580,6 +595,7 @@ export class MobileProjectsTranscriptMessagesContentUi {
         }
         entry.revealed = nextStreamSmoothRevealLength(entry.revealed, entry.target.length, elapsedMs);
         this.renderTranscriptStreamingMarkdownNow(host, entry.target.slice(0, entry.revealed));
+        entry.renderedAt = now;
         if (entry.revealed < entry.target.length) {
             entry.rafHandle = window.requestAnimationFrame(() => this.runStreamSmoothTick(host));
         }

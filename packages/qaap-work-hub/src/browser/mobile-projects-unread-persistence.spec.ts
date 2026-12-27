@@ -22,6 +22,7 @@ import {
 } from '@theia/qaap-shared-core/lib/browser/mobile-projects-conversation-index-ui';
 import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
 import { MobileProjectsUnreadTrackerUi } from './mobile-projects-unread-tracker-ui';
+import { MobileProjectsOpenTranscriptWatch } from './mobile-projects-open-transcript-watch';
 
 disableImportJSDOM();
 
@@ -242,4 +243,101 @@ describe('Work Hub unread state persists per user', () => {
         currentUser = 'bob';
         expect((await loadWorkHub()).unread('A')).to.equal(true);
     });
+
+    /** A watched streaming task with a long save interval, so only the forced sends can pass it. */
+    async function watchStreaming(): Promise<{
+        flags: MobileProjectsConversationFlags;
+        tracker: MobileProjectsUnreadTrackerUi;
+        tick(status?: 'streaming' | 'idle'): Promise<void>;
+        sent: { keepalive?: boolean }[];
+    }> {
+        const sent: { keepalive?: boolean }[] = [];
+        globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+            if (init?.method === 'PUT') {
+                sent.push({ keepalive: init.keepalive });
+            }
+            return fakeReadMarksServer(input, init as { method?: string; body?: unknown });
+        }) as typeof globalThis.fetch;
+        class LongInterval extends MobileProjectsConversationFlags {
+            protected override readonly readMarkSaveIntervalMs = 3_600_000;
+        }
+        const flags = new LongInterval();
+        let activity = 100;
+        task('A', activity);
+        const tracker = new MobileProjectsUnreadTrackerUi({
+            conversationFlags: flags,
+            conversations: { findSummaryById: id => store.get(id) },
+            transcriptOpenSummaryId: 'A',
+            transcriptOpenSummary: undefined,
+            visible: true,
+        });
+        const settle = () => new Promise<void>(resolve => setImmediate(resolve));
+        return {
+            flags,
+            tracker,
+            sent,
+            async tick(status: 'streaming' | 'idle' = 'streaming'): Promise<void> {
+                activity += 10;
+                serverNow = activity;
+                store.set('A', { ...task('A', activity), status });
+                tracker.syncOpenConversationRead('A');
+                await settle();
+            },
+        };
+    }
+
+    const serverMark = () => serverMarks.get('alice')!.get('A');
+
+    it('saves one mark for a hundred streamed ticks, then the last one when the turn ends', async () => {
+        const { sent, tick } = await watchStreaming();
+        for (let index = 0; index < 100; index++) {
+            await tick();
+        }
+        expect(sent).to.have.length(1);
+        await tick('idle');
+        expect(sent).to.have.length(2);
+        expect(serverMark()).to.equal(serverNow);
+    });
+
+    it('saves the held-back mark at once when the user leaves the conversation', async () => {
+        const { sent, tick, tracker } = await watchStreaming();
+        await tick();
+        await tick();
+        tracker.markOpenConversationClosed();
+        await new Promise<void>(resolve => setImmediate(resolve));
+        expect(sent).to.have.length(2);
+        expect(serverMark()).to.equal(serverNow);
+    });
+
+    it('sends the held-back mark in a request that outlives the page when it is hidden', async () => {
+        const { sent, tick, flags } = await watchStreaming();
+        await tick();
+        await tick();
+        (flags as unknown as { sendReadMarksBeforeHiding(): void }).sendReadMarksBeforeHiding();
+        await new Promise<void>(resolve => setImmediate(resolve));
+        expect(sent.map(request => request.keepalive)).to.deep.equal([undefined, true]);
+        expect(serverMark()).to.equal(serverNow);
+    });
+
+    for (const [how, leave] of [
+        ['the Work Hub is hidden mid-turn', (watch: MobileProjectsOpenTranscriptWatch) => watch.setVisible(false)],
+        ['another conversation replaces it without closing it', (_watch: MobileProjectsOpenTranscriptWatch, host: { transcriptOpenSummaryId?: string }) => {
+            host.transcriptOpenSummaryId = 'B';
+        }],
+    ] as const) {
+        it(`saves the held-back mark at once when ${how}`, async () => {
+            const { sent, tick, flags } = await watchStreaming();
+            const watch = new MobileProjectsOpenTranscriptWatch(() => undefined, id => flags.flushReadMark(id));
+            const host: { transcriptOpenSummaryId?: string } = {};
+            watch.install(host, { transcriptOpenSummaryId: undefined });
+            host.transcriptOpenSummaryId = 'A';
+            await tick();
+            await tick();
+            expect(sent).to.have.length(1);
+            leave(watch, host);
+            await new Promise<void>(resolve => setImmediate(resolve));
+            expect(sent).to.have.length(2);
+            expect(serverMark()).to.equal(serverNow);
+        });
+    }
 });
