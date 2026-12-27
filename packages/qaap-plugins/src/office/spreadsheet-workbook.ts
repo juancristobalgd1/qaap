@@ -195,6 +195,33 @@ function recalculate(book: Workbook): void {
     book.calcProperties.fullCalcOnLoad = true;
 }
 
+const DEFAULT_WIDTH = 8.43;
+const MAX_FITTED_WIDTH = 42;
+
+/** Widens (never narrows) a column so the numbers of some rows, and optionally their texts, are not cut. */
+function fitColumn(sheet: Worksheet, column: number, top: number, bottom: number, texts: boolean): void {
+    let width = 0;
+    for (let row = top; row <= bottom; row++) {
+        const line = sheet.findRow(row);
+        const cell = line?.findCell(column);
+        const value = cell?.type === ValueType.Formula ? cell.result : cell?.value;
+        if (!cell || value === null || value === undefined || cell.isMerged || cell.alignment?.wrapText) {
+            continue;
+        }
+        const number = typeof value === 'number';
+        // A lone text in its row is a title or a note: it runs over the empty cells instead.
+        if (!number && (!texts || line!.actualCellCount < 2)) {
+            continue;
+        }
+        const length = (number ? formattedNumber(value, cell.numFmt ?? 'General') : cell.text).length;
+        width = Math.max(width, (length * (cell.font?.bold ? 1.12 : 1) + 1.5) * (cell.font?.size ?? 11) / 11);
+    }
+    const target = sheet.getColumn(column);
+    if (width > (target.width ?? sheet.properties.defaultColWidth ?? DEFAULT_WIDTH)) {
+        target.width = Math.min(MAX_FITTED_WIDTH, Math.ceil(width));
+    }
+}
+
 /** Apply to a private candidate. The viewer publishes it only after the workspace save succeeds. */
 export function applySpreadsheetEdit(book: Workbook, edit: SpreadsheetEdit | SpreadsheetUserEdit): void {
     restoreTextRules(book);
@@ -235,11 +262,14 @@ export function applySpreadsheetEdit(book: Workbook, edit: SpreadsheetEdit | Spr
             for (let row = box.top; row <= box.bottom; row++) {
                 formatCell(sheet.getCell(row, col), edit.format, box);
             }
+            if (edit.format.width === undefined) {
+                fitColumn(sheet, col, box.top, box.bottom, false);
+            }
         }
         return;
     }
     const start = parseCellAddress(edit.cell);
-    if (!start || start.row + edit.values.length - 1 > SPREADSHEET_MAX_ROWS || start.column + edit.values[0].length - 1 > SPREADSHEET_MAX_COLUMNS) {
+    if (!start || start.row + edit.values.length - 1 > SPREADSHEET_MAX_ROWS || start.column + Math.max(...edit.values.map(row => row.length)) - 1 > SPREADSHEET_MAX_COLUMNS) {
         throw new Error('Invalid cell range.');
     }
     edit.values.forEach((row, r) => row.forEach((value, c) => {
@@ -254,4 +284,9 @@ export function applySpreadsheetEdit(book: Workbook, edit: SpreadsheetEdit | Spr
         }
     }));
     recalculate(book);
+    // A block of data gets columns that show it whole. One typed cell only widens its column for a number, as in Excel.
+    const block = edit.values.some(row => row.length > 1);
+    for (let column = 0; column < Math.max(...edit.values.map(row => row.length)); column++) {
+        fitColumn(sheet, start.column + column, start.row, start.row + edit.values.length - 1, block);
+    }
 }

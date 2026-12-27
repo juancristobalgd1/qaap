@@ -65,8 +65,23 @@ describe('spreadsheet edits', () => {
         expect(book.worksheets[0].getCell('D3').value).to.equal('AAPL');
     });
 
-    it('refuses oversized or ragged ranges, invalid styles and writes beyond Excel limits', () => {
-        for (const values of [[], [[]], [[1], [2, 3]], [Array(2001).fill(0)], [[{ formula: 'A1' }]]]) {
+    it('writes a title over a table in one edit and fits the columns to the data, not to the title', () => {
+        const values = [['A long title for this whole table'], [], ['Company', 'Market value (USD)'], ['Alphabet Incorporated', 5023000]];
+        expect(parseSpreadsheetEdit('write_cells', { sheet, cell: 'A1', values })).to.not.equal(undefined);
+        const target = book.worksheets[0];
+        applySpreadsheetEdit(book, { op: 'write_cells', sheet, cell: 'A1', values });
+        expect(target.getColumn(1).width).to.be.within(21, 26);
+        expect(target.getColumn(2).width).to.be.within(18, 22);
+        applySpreadsheetEdit(book, { op: 'write_cells', sheet, cell: 'C1', values: [['A single typed text keeps the width']] });
+        expect(target.getColumn(3).width).to.equal(undefined);
+        applySpreadsheetEdit(book, { op: 'write_cells', sheet, cell: 'D4', values: [[123456789012]] });
+        expect(target.getColumn(4).width).to.be.within(12, 15);
+        applySpreadsheetEdit(book, { op: 'write_cells', sheet, cell: 'A3', values: [['Name'], ['x', 'y']] });
+        expect(target.getCell('B3').value).to.equal('Market value (USD)');
+    });
+
+    it('refuses oversized or empty ranges, invalid styles and writes beyond Excel limits', () => {
+        for (const values of [[], [[]], [[], []], [Array(2001).fill(0)], [[{ formula: 'A1' }]]]) {
             expect(parseSpreadsheetEdit('write_cells', { sheet, cell: 'A1', values })).to.equal(undefined);
         }
         expect(parseSpreadsheetEdit('format_cells', { sheet, range: 'C2', format: { fill: 'url(file)' } })).to.equal(undefined);

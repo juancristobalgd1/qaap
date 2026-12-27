@@ -102,7 +102,6 @@ function inputValue(text: string): SpreadsheetValue {
 interface SpreadsheetEditor {
     sync(): void;
     renderTabs(): void;
-    editing(): boolean;
     /** Puts the pointed cells in the formula being typed; false when the pointer should select as usual. */
     point(range: GridRange, start: boolean): boolean;
     dispose(): void;
@@ -385,13 +384,14 @@ export function installSpreadsheetEditor(viewport: HTMLElement, scroller: HTMLEl
     }
     footer.append(list, tabs);
 
+    let editing = false;
     const sync = (): void => {
         const position = host.active();
         const cell = cellOf(position);
         if (document.activeElement !== address) {
             address.value = cellAddress(position);
         }
-        if (document.activeElement !== formula) {
+        if (!editing && document.activeElement !== formula) {
             formula.value = cell?.formula ? `=${cell.formula}` : cell?.text ?? '';
             formulaBox.paint();
         }
@@ -408,7 +408,6 @@ export function installSpreadsheetEditor(viewport: HTMLElement, scroller: HTMLEl
             sync();
         }
     };
-    let editing = false;
     let typing: { readonly field: HTMLInputElement; readonly paint: () => void } | undefined;
     /** The reference the pointer wrote last: a drag or another click replaces it until something is typed. */
     let pointed: { start: number; end: number } | undefined;
@@ -741,5 +740,5 @@ export function installSpreadsheetEditor(viewport: HTMLElement, scroller: HTMLEl
     };
     tools.append(ask);
     viewport.append(tools);
-    return { sync, renderTabs, status, editing: () => editing, point, dispose: () => menus.dispose() };
+    return { sync, renderTabs, status, point, dispose: () => menus.dispose() };
 }

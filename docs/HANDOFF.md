@@ -1,5 +1,13 @@
 # Handoff
 
+## 2026-12-28 — Hojas de cálculo editables en Work Hub (rama `feat/office-live-sheets`)
+
+**Hecho:** editor estilo app de Claude dentro del visor Spreadsheets (barra de fórmulas con referencias en color, herramientas flotantes, menús, pestañas de hojas, notas, formato condicional, insertar/eliminar filas y columnas, arrastre de relleno, deshacer) y tools `office_create`, `office_write_cells`, `office_format_cells`, `office_manage_sheets`. Los resultados llevan `link` a la celda.
+
+**Validado:** suites completas de los paquetes tocados y Electron con un agente real (OpenCode, modelo gratuito): crear, enlace, romper el total a mano y reparación.
+
+**Limitaciones:** ExcelJS no conserva gráficos: los libros con gráficos se abren en solo lectura y no hay «Insertar gráfico». Las fórmulas admiten un subconjunto de funciones. Insertar o eliminar filas se rechaza en hojas con tablas, filtros, validaciones o nombres definidos. Sin probar en la nube (VPS) ni en móvil.
+
 ## 2026-12-23 — Control remoto móvil → PC y velocidad en el móvil
 
 **En producción (#844–#848):** los chats nuevos salen de la rama por defecto cuando es seguro; Parar mata también los comandos con grupo de procesos propio; un mensaje enviado al PC no se pierde (decide el lease más reciente); abrir conversaciones largas es hasta 12 veces más rápido (`scripts/qaap-mobile-open-perf.mjs`); la cabecera sigue visible al escribir en iOS.

@@ -75,9 +75,10 @@ export function parseSpreadsheetEdit(op: SpreadsheetEdit['op'], args: Record<str
             return only() ? { op, sheet } : undefined;
         case 'write_cells':
             if (only('cell', 'values') && typeof cell === 'string' && /^[a-z]{1,3}[1-9]\d{0,6}$/i.test(cell)
-                && Array.isArray(values) && values.length && Array.isArray(values[0]) && values[0].length
-                && values.length * values[0].length <= 2000
-                && values.every(row => Array.isArray(row) && row.length === values[0].length && row.every(isSpreadsheetValue))) {
+                && Array.isArray(values) && values.length && values.length <= 2000
+                // Rows may differ in length, such as a title, an empty line and a table: the cells a short row does not name stay as they are.
+                && values.every(row => Array.isArray(row) && row.every(isSpreadsheetValue)) && values.some(row => row.length)
+                && values.reduce((count: number, row: unknown[]) => count + row.length, 0) <= 2000) {
                 return { op, sheet, cell, values };
             }
             return undefined;

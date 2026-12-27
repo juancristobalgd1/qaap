@@ -5,7 +5,7 @@ import { parseSpreadsheetEdit, type SpreadsheetDetail, type SpreadsheetEdit } fr
 import { applySpreadsheetEdit, editableWorkbook, formattedNumber, loadSpreadsheet, spreadsheetDetail } from './spreadsheet-workbook';
 import { highlightOf, noteText, type SpreadsheetUserEdit } from './spreadsheet-structure';
 import { installSpreadsheetEditor, installWorkbookPicker, workbookRequest } from './spreadsheet-editor';
-import { type Cell, ValueType, Workbook, type Worksheet } from 'exceljs';
+import { type Border, type Cell, type Row, ValueType, Workbook, type Worksheet } from 'exceljs';
 import {
     cellAddress, extentFor, GridAxis, GridCell, GridIndexRange, GridMerges, GridRange, GRID_COLUMN_HEADER_HEIGHT,
     fillTarget, GRID_GROW_COLUMNS, GRID_GROW_ROWS, GRID_ROW_HEADER_WIDTH, growExtent, initialExtent, mergedFrame, parseRange, rangeAddress, rangeBetween, rangeText, spillWidth,
@@ -31,6 +31,7 @@ const GROW_THRESHOLD_ROWS = 40;
 const GROW_THRESHOLD_COLUMNS = 8;
 const SCROLL_END_MS = 150;
 const MAX_UNDO = 20;
+const MAX_FITTED_ROW = 180;
 const pixelsPerPoint = 96 / 72;
 /** The default 11 pt font is drawn at 13 px, the size of the viewer's own text. */
 const FONT_PIXELS_PER_POINT = 13 / 11;
@@ -52,6 +53,43 @@ function columnPixels(width: number): number {
     return Math.min(1000, Math.max(12, width * 7 + 13));
 }
 
+/** Height a row without one of its own needs for its wrapped or large text. Widths are estimated, so no layout is forced. */
+function fittedRow(row: Row | undefined, columns: Float64Array, merges: readonly GridRange[]): number {
+    let height = 0;
+    row?.eachCell((cell, column) => {
+        const size = (cell.font?.size ?? 11) * FONT_PIXELS_PER_POINT;
+        const wraps = !!cell.alignment?.wrapText;
+        if (cell.type === ValueType.Merge || (!wraps && size <= 14)) {
+            return;
+        }
+        const merge = merges.find(box => box.top === row.number && box.left === column);
+        if (merge && merge.bottom !== merge.top) {
+            return;
+        }
+        const width = columns.subarray(column - 1, merge?.right ?? column).reduce((sum, value) => sum + value, 0) - CELL_PADDING_X;
+        const perLine = Math.max(1, Math.floor(width / (size * (cell.font?.bold ? 0.6 : 0.55))));
+        let lines = 1;
+        if (wraps) {
+            lines = 0;
+            for (const paragraph of valueText(cell).split('\n')) {
+                let used = 0;
+                lines++;
+                for (const word of paragraph.split(' ')) {
+                    if (used && used + 1 + word.length > perLine) {
+                        lines++;
+                        used = 0;
+                    }
+                    used += (used ? 1 : 0) + word.length;
+                    lines += Math.ceil(used / perLine) - 1;
+                    used = used > perLine ? used % perLine : used;
+                }
+            }
+        }
+        height = Math.max(height, lines * size * 1.15 + 8);
+    });
+    return Math.min(MAX_FITTED_ROW, height);
+}
+
 function layoutOf(sheet: Worksheet): SheetLayout {
     const usedRows = Math.min(SPREADSHEET_MAX_ROWS, sheet.rowCount);
     const usedColumns = Math.min(SPREADSHEET_MAX_COLUMNS, Math.max(sheet.columnCount, sheet.columns?.length ?? 0));
@@ -60,11 +98,6 @@ function layoutOf(sheet: Worksheet): SheetLayout {
     const defaultColumnWidth = sheet.properties.defaultColWidth ?? DEFAULT_COLUMN_WIDTH;
     const defaultColumn = columnPixels(defaultColumnWidth);
     const rowSizes = new Float64Array(usedRows);
-    for (let row = 1; row <= usedRows; row++) {
-        const data = sheet.findRow(row);
-        rowSizes[row - 1] = data?.hidden ? 0 : Math.max(CELL_MIN_HEIGHT, data?.height === undefined ? defaultRow
-            : data.height >= DEFAULT_ROW_POINTS ? Math.max(ROW_HEIGHT, data.height * pixelsPerPoint) : data.height * pixelsPerPoint);
-    }
     const columnSizes = new Float64Array(usedColumns);
     for (let column = 1; column <= usedColumns; column++) {
         const properties = sheet.columns?.[column - 1];
@@ -75,6 +108,11 @@ function layoutOf(sheet: Worksheet): SheetLayout {
     const boxes = Object.values(merged)
         .map(merge => parseRange(merge.range))
         .filter((box): box is GridRange => box !== undefined);
+    for (let row = 1; row <= usedRows; row++) {
+        const data = sheet.findRow(row);
+        rowSizes[row - 1] = data?.hidden ? 0 : Math.max(CELL_MIN_HEIGHT, data?.height === undefined ? Math.max(defaultRow, fittedRow(data, columnSizes, boxes))
+            : data.height >= DEFAULT_ROW_POINTS ? Math.max(ROW_HEIGHT, data.height * pixelsPerPoint) : data.height * pixelsPerPoint);
+    }
     // exceljs types the frozen split on a different view shape than the normal one; read both split counts through one type.
     const frozen = sheet.views?.find(view => view.state === 'frozen') as { xSplit?: number; ySplit?: number } | undefined;
     return {
@@ -139,15 +177,26 @@ function spills(cell: Cell): boolean {
 
 const BORDER_WIDTHS: Readonly<Record<string, number>> = { medium: 2, thick: 3, double: 3, mediumDashed: 2, mediumDashDot: 2, mediumDashDotDot: 2 };
 
-/** Borders are inset shadows, so they add no size and sit over the grid lines. */
-function borderShadow(cell: Cell): string {
+/**
+ * The right and bottom borders take the place of the grid lines. The top and left ones belong to the cells above and
+ * before, so they are drawn inside this cell only when those cells have none of their own.
+ */
+function styleBorders(element: HTMLElement, cell: Cell, above: Cell | undefined, before: Cell | undefined): void {
     const { top, right, bottom, left } = cell.border ?? {};
-    return ([[top, 0, 1], [right, -1, 0], [bottom, 0, -1], [left, 1, 0]] as const).flatMap(([side, x, y]) => {
-        if (!side?.style) {
-            return [];
-        }
-        const width = BORDER_WIDTHS[side.style] ?? 1;
-        return [`inset ${x * width}px ${y * width}px 0 0 ${color(side.color?.argb) || 'currentColor'}`];
+    const paint = (side: Partial<Border>): string => color(side.color?.argb) || 'var(--office-text)';
+    if (right?.style) {
+        element.style.borderInlineEndColor = paint(right);
+    }
+    if (bottom?.style) {
+        element.style.borderBottomColor = paint(bottom);
+    }
+    const sides = [
+        [top?.style && above?.border?.bottom?.style ? undefined : top, 0, 1, 0], [left?.style && before?.border?.right?.style ? undefined : left, 1, 0, 0],
+        [right, -1, 0, 1], [bottom, 0, -1, 1],
+    ] as const;
+    element.style.boxShadow = sides.flatMap(([side, x, y, drawn]) => {
+        const width = side?.style ? (BORDER_WIDTHS[side.style] ?? 1) - drawn : 0;
+        return side && width > 0 ? [`inset ${x * width}px ${y * width}px 0 0 ${paint(side)}`] : [];
     }).join(', ');
 }
 
@@ -415,7 +464,7 @@ startOfficeViewer({
                 }
                 element.append(text);
                 if (value) {
-                    element.style.boxShadow = borderShadow(value);
+                    styleBorders(element, value, sheet.findRow(cell.row - 1)?.findCell(cell.column), cell.column > 1 ? sheet.findRow(cell.row)?.findCell(cell.column - 1) : undefined);
                     const note = noteText(value);
                     if (note) {
                         element.classList.add('office-grid-note');
@@ -793,8 +842,9 @@ startOfficeViewer({
                 if (!editable) {
                     throw new Error('This workbook is read-only. Files with drawings, charts or protection cannot be safely rewritten.');
                 }
-                if (!args.request || typeof args.request !== 'object' || editor.editing()) {
-                    throw new Error('Finish the current cell edit first.');
+                // A cell the person is typing in stays open: its text is written to its own cell and sheet when they finish.
+                if (!args.request || typeof args.request !== 'object') {
+                    throw new Error('Invalid workbook edit.');
                 }
                 const edit = parseSpreadsheetEdit(args.op as SpreadsheetEdit['op'], args.request as Record<string, unknown>);
                 if (!edit || edit.op === 'create') {
