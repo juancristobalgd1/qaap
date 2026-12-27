@@ -14,7 +14,7 @@ import {
     type QaapGithubPullRequestSummary,
 } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import { QaapExpressRouteOrder } from './qaap-express-route-order';
-import { fetchGithubPullRequestFiles, fetchGithubRepositories } from './qaap-github-api';
+import { fetchGithubPullRequestFiles, listGithubRepositories } from './qaap-github-api';
 import { QaapGithubAuthGuard } from './qaap-github-auth-guard';
 import { QaapGithubInboxHub } from './qaap-github-inbox-hub';
 import { QaapGithubSessionStore } from './qaap-github-session-store';
@@ -189,7 +189,7 @@ export class QaapGithubInboxEndpoint implements BackendApplicationContribution {
             return;
         }
         const allowedRepos = new Set(
-            (await fetchGithubRepositories(auth.session.accessToken).catch(() => []))
+            (await listGithubRepositories(auth.session.accessToken).catch(() => []))
                 .map(repo => repo.fullName.toLowerCase()),
         );
         res.status(200).set({
