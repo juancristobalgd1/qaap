@@ -69,6 +69,20 @@ describe('qaap agent task verification reuse of passing scripts', () => {
         expect(runs).to.deep.equal([['compile', 'build'], ['compile', 'build']]);
     });
 
+    it('runs no script when a Stop arrives while the worktree is being read', async () => {
+        const { runs, deps } = harness({ fixChangesWorktree: false });
+        let running = true;
+        await verifySuccessfulAgentTask(TASK, {
+            ...deps,
+            isTaskStillRunning: () => running,
+            fingerprintWorktree: async () => {
+                running = false;
+                return 'state-0';
+            },
+        });
+        expect(runs).to.deep.equal([]);
+    });
+
     it('reruns every script when the worktree fingerprint is unavailable', async () => {
         const { runs, deps } = harness({ fingerprint: false, fixChangesWorktree: false });
         const result = await verifySuccessfulAgentTask(TASK, deps);

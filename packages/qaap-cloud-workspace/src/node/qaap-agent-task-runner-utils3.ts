@@ -857,7 +857,7 @@ export interface VerifySuccessfulAgentTaskDeps {
      * Fingerprint of the task's worktree state (HEAD, tracked diff, untracked files); `undefined`
      * when it cannot be read, which disables the reuse of earlier passes.
      */
-    fingerprintWorktree?(task: QaapAgentTask): string | undefined;
+    fingerprintWorktree?(task: QaapAgentTask): string | undefined | Promise<string | undefined>;
     runAgentVerificationFixTurn(task: QaapAgentTask, env: NodeJS.ProcessEnv, failedCommand: string, failure: QaapGenericCommandResult, attempt: number, startedAt: number, scopePaths: readonly string[]): Promise<QaapGenericCommandResult | undefined>;
     summarizeVerificationFailure(command: string, result: QaapGenericCommandResult): string;
     /** A test script failed and then passed on an identical rerun: reported, never attributed to the task. */
@@ -1020,7 +1020,11 @@ export async function verifySuccessfulAgentTask(
         && !!scopePaths
         && !scopePaths.some(isVerificationDependencyInput);
     while (deps.isTaskStillRunning(task.id) && Date.now() - startedAt < QAAP_AGENT_VERIFY_WALL_CLOCK_MS) {
-        const fingerprint = deps.fingerprintWorktree?.(task);
+        const fingerprint = await deps.fingerprintWorktree?.(task);
+        // A Stop can arrive while the worktree is read.
+        if (!deps.isTaskStillRunning(task.id)) {
+            break;
+        }
         const pendingScripts = scripts.filter(script => !preexistingScripts.has(script)
             && (fingerprint === undefined || passedOnFingerprint.get(script) !== fingerprint));
         // CI=1: test runners (jest, react-scripts, vitest) otherwise may start in watch mode and only stop at the wall clock.

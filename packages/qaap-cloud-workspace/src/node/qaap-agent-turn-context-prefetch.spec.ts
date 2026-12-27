@@ -155,6 +155,8 @@ describe('turn-context prefetch equivalence', () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-turn-prefetch-'));
         repos.push(dir);
         git(dir, ['init', '-q']);
+        // Git for Windows turns line ending conversion on system-wide, which changes which reads a fingerprint makes.
+        git(dir, ['config', 'core.autocrlf', 'false']);
         fs.writeFileSync(path.join(dir, 'tracked.txt'), 'one\n');
         git(dir, ['add', 'tracked.txt']);
         git(dir, ['-c', 'user.name=Qaap Test', '-c', 'user.email=qaap-test@example.invalid', 'commit', '-q', '-m', 'init']);
@@ -191,9 +193,10 @@ describe('turn-context prefetch equivalence', () => {
         expect(readGitStatusSnapshot(dir, prefetchedGitRead)).to.equal(expectedStatus);
         expect(captureWorktreeStatus(dir, prefetchedGitRead)).to.equal(expectedBaseline);
         expect(syncReads).to.equal(0);
-        // The fingerprint hashes the untracked file's contents, which stays synchronous: one hash-object read.
+        // What the fingerprint hashes depends on the listings, so those reads stay synchronous here (the pre-spawn
+        // step makes them off the event loop): core.autocrlf, the attributes of the changed file and one hash-object.
         expect(captureWorktreeFingerprint(dir, prefetchedGitRead)).to.equal(expectedFingerprint);
-        expect(syncReads).to.equal(1);
+        expect(syncReads).to.equal(3);
     });
 
     it('gives the same relevant-files hint with the prefetched search, which the reader then does not run again', async function (): Promise<void> {

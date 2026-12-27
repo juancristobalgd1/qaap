@@ -11,8 +11,8 @@ import * as os from 'os';
 import * as path from 'path';
 import { captureWorktreeFingerprint, QaapGitReadSync, WORKTREE_FINGERPRINT_HASH_BATCH_SIZE } from './qaap-agent-task-runner-utils2';
 import {
-    TURN_GIT_FINGERPRINT_DIFF_ARGS,
     TURN_GIT_FINGERPRINT_HEAD_ARGS,
+    TURN_GIT_FINGERPRINT_PATCH_ARGS,
     TURN_GIT_FINGERPRINT_UNTRACKED_ARGS,
 } from './qaap-agent-turn-context-prefetch';
 import { QaapUntrackedHashCache } from './qaap-untracked-hash-cache';
@@ -26,7 +26,7 @@ function uncachedFingerprint(cwd: string): string | undefined {
         return result.status === 0 && !result.error ? result.stdout : undefined;
     };
     const head = run(TURN_GIT_FINGERPRINT_HEAD_ARGS);
-    const diff = run(TURN_GIT_FINGERPRINT_DIFF_ARGS);
+    const diff = run(TURN_GIT_FINGERPRINT_PATCH_ARGS);
     const untracked = run(TURN_GIT_FINGERPRINT_UNTRACKED_ARGS);
     if (head === undefined || diff === undefined || untracked === undefined) {
         return undefined;
@@ -76,8 +76,11 @@ describe('untracked file hash cache', function (): void {
     };
     const check = (cache: QaapUntrackedHashCache) => {
         hashed = [];
-        const actual = captureWorktreeFingerprint(dir, countingGitRead, cache);
+        // 'old-format' selects the full-patch format this oracle reproduces.
+        const actual = captureWorktreeFingerprint(dir, countingGitRead, cache, 'old-format');
         expect(actual).to.be.a('string').and.equal(uncachedFingerprint(dir));
+        const current = captureWorktreeFingerprint(dir, gitRead, cache);
+        expect(current).to.be.a('string').and.equal(captureWorktreeFingerprint(dir, gitRead, new QaapUntrackedHashCache()));
     };
 
     beforeEach(() => {

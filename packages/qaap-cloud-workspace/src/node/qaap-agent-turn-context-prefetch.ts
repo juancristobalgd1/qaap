@@ -33,9 +33,12 @@ export const TURN_GIT_STATUS_ARGS: readonly string[] = ['status', '--porcelain']
 export const TURN_GIT_LOG_ARGS: readonly string[] = ['log', '--oneline', '-5'];
 /** `captureWorktreeStatus`: baseline porcelain listing with untracked files expanded. */
 export const TURN_GIT_WORKTREE_STATUS_ARGS: readonly string[] = ['status', '--porcelain', '--untracked-files=all'];
-/** `captureWorktreeFingerprint`: the three single git calls. Hashing untracked contents (`hash-object`) depends on the `ls-files` output, so it stays synchronous. */
+/** `captureWorktreeFingerprint`: the three calls it always makes. What it hashes afterwards depends on their output. */
 export const TURN_GIT_FINGERPRINT_HEAD_ARGS: readonly string[] = ['rev-parse', '--verify', 'HEAD'];
-export const TURN_GIT_FINGERPRINT_DIFF_ARGS: readonly string[] = ['diff', '--no-ext-diff', '--no-textconv', '--binary', 'HEAD', '--'];
+export const TURN_GIT_FINGERPRINT_DIFF_ARGS: readonly string[] =
+    ['diff', '--no-ext-diff', '--no-textconv', '--raw', '-z', '--no-renames', '--no-abbrev', 'HEAD', '--'];
+/** Patch of the paths whose raw bytes do not say what git would compare; not prefetched. */
+export const TURN_GIT_FINGERPRINT_PATCH_ARGS: readonly string[] = ['diff', '--no-ext-diff', '--no-textconv', '--binary', 'HEAD', '--'];
 export const TURN_GIT_FINGERPRINT_UNTRACKED_ARGS: readonly string[] = ['ls-files', '--others', '--exclude-standard', '-z'];
 
 // ─── Calls, keys and results ─────────────────────────────────────────────────

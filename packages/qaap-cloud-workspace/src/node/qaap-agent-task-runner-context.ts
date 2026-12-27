@@ -331,7 +331,7 @@ export interface QaapAgentTaskRunnerContext {
     reviewSuccessfulAgentTask(task: QaapAgentTask, verification: QaapAgentTaskVerification | undefined): Promise<QaapAgentTaskReview | undefined>;
     resolveReviewerCandidates(task: QaapAgentTask): string[];
     hasEditedFilesForVerification(task: QaapAgentTask, env: NodeJS.ProcessEnv): Promise<boolean>;
-    captureWorktreeBaseline(cwd: string): Pick<QaapAgentTask, 'worktreeBaselineFingerprint' | 'worktreeBaselineStatus' | 'worktreeBaselinePaths' | 'worktreeBaselineHead' | 'sensitiveBaselineHashes'>;
+    captureWorktreeBaseline(cwd: string, precomputed?: { readonly fingerprint: string | undefined }): Pick<QaapAgentTask, 'worktreeBaselineFingerprint' | 'worktreeBaselineStatus' | 'worktreeBaselinePaths' | 'worktreeBaselineHead' | 'sensitiveBaselineHashes'>;
     /** Optional: starts the one-time tenant-backend workspace access sweep in the background during `/warm`. */
     warmTenantWorkspaceAccess?(cwd: string): void;
     /** Optional: starts the turn's git and search reads in parallel (see qaap-agent-turn-context-prefetch.ts). */
@@ -342,7 +342,8 @@ export interface QaapAgentTaskRunnerContext {
     changedSensitiveFiles(task: QaapAgentTask): string[];
     restoreBaselineSensitiveFiles(task: QaapAgentTask): string[];
     captureWorktreeStatus(cwd: string): string | undefined;
-    captureWorktreeFingerprint(cwd: string): string | undefined;
+    captureWorktreeFingerprint(cwd: string, baseline?: string): string | undefined;
+    captureWorktreeFingerprintAsync?(cwd: string, baseline?: string, usePrefetched?: boolean): Promise<string | undefined>;
     /** Reason when the effective git config in `cwd` could make git run a program; `undefined` when safe. */
     checkGitExecConfig(cwd: string): string | undefined;
     /** Reason when a shell path argument resolves (through symlinks) outside `cwd`; `undefined` when all stay inside. */

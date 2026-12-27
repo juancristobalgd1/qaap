@@ -6,13 +6,9 @@
 // Pure helpers extracted from QaapAgentTaskRunner (batch 2).
 // These functions operate only on their parameters and do not access instance state.
 
-import { createHash } from 'crypto';
 import { spawnSync, SpawnSyncReturns } from 'child_process';
 import {
     TURN_GIT_BRANCH_ARGS,
-    TURN_GIT_FINGERPRINT_DIFF_ARGS,
-    TURN_GIT_FINGERPRINT_HEAD_ARGS,
-    TURN_GIT_FINGERPRINT_UNTRACKED_ARGS,
     TURN_GIT_LOG_ARGS,
     TURN_GIT_STATUS_ARGS,
     TURN_GIT_WORKTREE_STATUS_ARGS,
@@ -41,7 +37,12 @@ import {
     resolveQaapProjectVerificationScripts,
     type QaapProjectVerifyConfig,
 } from './qaap-agent-verification';
-import { QaapUntrackedHashCache, untrackedStatSignature, type QaapUntrackedHashEntry } from './qaap-untracked-hash-cache';
+import type { QaapUntrackedHashCache } from './qaap-untracked-hash-cache';
+import { runWorktreeFingerprintSync, worktreeFingerprintCache, WORKTREE_FINGERPRINT_MAX_BUFFER } from './qaap-worktree-fingerprint';
+
+export {
+    WORKTREE_FINGERPRINT_HASH_BATCH_SIZE, WORKTREE_FINGERPRINT_MAX_BUFFER, WORKTREE_FINGERPRINT_MAX_UNTRACKED_BYTES,
+} from './qaap-worktree-fingerprint';
 import { QAIQ_AGENT_ID } from './qaap-agent-task-runner';
 import type { AgentCandidate } from './qaap-agent-task-runner-types';
 import { qaapGitReadEnv } from './qaap-child-process-env';
@@ -79,10 +80,6 @@ export const MAX_CONCURRENT_AGENTS_PER_USER_ENV = 'QAAP_MAX_CONCURRENT_AGENTS_PE
 export const MAX_CONCURRENT_AGENTS_PER_REPO_ENV = 'QAAP_MAX_CONCURRENT_AGENTS_PER_REPO';
 
 // ─── Fingerprint constants ───────────────────────────────────────────────────
-
-export const WORKTREE_FINGERPRINT_MAX_BUFFER = 64 * 1024 * 1024;
-export const WORKTREE_FINGERPRINT_MAX_UNTRACKED_BYTES = 512 * 1024 * 1024;
-export const WORKTREE_FINGERPRINT_HASH_BATCH_SIZE = 128;
 
 // ─── Custom agent parsing ────────────────────────────────────────────────────
 
@@ -294,103 +291,19 @@ export function captureWorktreeStatus(cwd: string, gitRead: QaapGitReadSync = lo
         .join('\n');
 }
 
-const untrackedHashCache = new QaapUntrackedHashCache();
-
 /**
- * Hash the complete tracked diff plus the identity and contents of untracked files without
- * changing the index. Git streams untracked contents in bounded path batches; repositories
- * above the explicit byte budget return undefined so callers can use the porcelain baseline
- * instead of a bare "any dirty path" probe.
+ * See qaap-worktree-fingerprint.ts. Returns undefined when git fails or a byte budget is exceeded, so callers
+ * can use the porcelain baseline instead of a bare "any dirty path" probe.
  */
 export function captureWorktreeFingerprint(
     cwd: string,
     gitRead: QaapGitReadSync = localGitReadSync,
-    hashCache: QaapUntrackedHashCache = untrackedHashCache,
+    hashCache?: QaapUntrackedHashCache,
+    baseline?: string,
 ): string | undefined {
-    if (!fs.existsSync(path.join(cwd, '.git'))) {
-        return undefined;
-    }
-    const runGit = (args: readonly string[]): string | undefined => {
-        const result = gitRead(cwd, args, WORKTREE_FINGERPRINT_MAX_BUFFER);
-        return result.status === 0 && !result.error && typeof result.stdout === 'string'
-            ? result.stdout
-            : undefined;
-    };
-    const head = runGit(TURN_GIT_FINGERPRINT_HEAD_ARGS);
-    const diff = runGit(TURN_GIT_FINGERPRINT_DIFF_ARGS);
-    const untracked = runGit(TURN_GIT_FINGERPRINT_UNTRACKED_ARGS);
-    if (head === undefined || diff === undefined || untracked === undefined) {
-        return undefined;
-    }
-    const root = path.resolve(cwd);
-    const hash = createHash('sha256');
-    hash.update('head\0').update(head).update('\0diff\0').update(diff).update('\0untracked\0');
-    const regularUntrackedFiles: { relativePath: string; signature: string; settled: boolean }[] = [];
-    const scanStartedAt = hashCache.now();
-    let untrackedBytes = 0n;
-    try {
-        for (const relativePath of untracked.split('\0')) {
-            if (!relativePath) {
-                continue;
-            }
-            const absolutePath = path.resolve(root, relativePath);
-            const relativeToRoot = path.relative(root, absolutePath);
-            if (relativeToRoot === '..' || relativeToRoot.startsWith(`..${path.sep}`) || path.isAbsolute(relativeToRoot)) {
-                return undefined;
-            }
-            const stat = fs.lstatSync(absolutePath, { bigint: true });
-            hash.update(relativePath).update('\0');
-            hash.update(`${stat.mode}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`).update('\0');
-            if (stat.isFile()) {
-                untrackedBytes += stat.size;
-                if (untrackedBytes > BigInt(WORKTREE_FINGERPRINT_MAX_UNTRACKED_BYTES)) {
-                    return undefined;
-                }
-                regularUntrackedFiles.push({ relativePath, signature: untrackedStatSignature(stat), settled: hashCache.isSettled(stat, scanStartedAt) });
-            } else if (stat.isSymbolicLink()) {
-                hash.update(fs.readlinkSync(absolutePath)).update('\0');
-            }
-        }
-    } catch {
-        return undefined;
-    }
-    // Only files whose identity changed since the last scan of this directory are read again.
-    const cached = hashCache.entries(root);
-    const nextCached = new Map<string, QaapUntrackedHashEntry>();
-    const oidLength = head.trim().length;
-    const oids = new Array<string>(regularUntrackedFiles.length);
-    const misses: number[] = [];
-    regularUntrackedFiles.forEach(({ relativePath, signature }, index) => {
-        const entry = cached?.get(relativePath);
-        if (entry?.signature === signature && entry.oid.length === oidLength) {
-            oids[index] = entry.oid;
-            nextCached.set(relativePath, entry);
-        } else {
-            misses.push(index);
-        }
-    });
-    for (let offset = 0; offset < misses.length; offset += WORKTREE_FINGERPRINT_HASH_BATCH_SIZE) {
-        const batch = misses.slice(offset, offset + WORKTREE_FINGERPRINT_HASH_BATCH_SIZE);
-        const output = runGit(['hash-object', '--no-filters', '--', ...batch.map(index => regularUntrackedFiles[index].relativePath)]);
-        const lines = output?.split('\n').filter(Boolean);
-        if (lines?.length !== batch.length) {
-            return undefined;
-        }
-        batch.forEach((index, position) => {
-            const { relativePath, signature, settled } = regularUntrackedFiles[index];
-            oids[index] = lines[position];
-            if (settled) {
-                nextCached.set(relativePath, { signature, oid: lines[position] });
-            }
-        });
-    }
-    hashCache.replace(root, nextCached);
-    for (let offset = 0; offset < oids.length; offset += WORKTREE_FINGERPRINT_HASH_BATCH_SIZE) {
-        // Same bytes as one `git hash-object` run per batch of files.
-        const contentHashes = oids.slice(offset, offset + WORKTREE_FINGERPRINT_HASH_BATCH_SIZE).map(oid => `${oid}\n`).join('');
-        hash.update('content\0').update(contentHashes).update('\0');
-    }
-    return hash.digest('hex');
+    return runWorktreeFingerprintSync(
+        cwd, args => gitRead(cwd, args, WORKTREE_FINGERPRINT_MAX_BUFFER), hashCache ?? worktreeFingerprintCache, baseline,
+    );
 }
 
 // ─── Verification scripts & per-project closing rules ────────────────────────

@@ -775,6 +775,9 @@ async function spawnProcessWhenReadyStepsExtracted(ctx: QaapAgentTaskRunnerConte
         ctx.recordTaskLatencyMark(task.id, 'turn_context_prefetch_start');
         await prefetchTurnContextBounded(ctx, task.cwd, request.userQuery);
         ctx.recordTaskLatencyMark(task.id, 'turn_context_prefetch_end');
+        // The baseline fingerprint hashes changed files: off the event loop, and before the Stop check below.
+        const baselineFingerprint = ctx.captureWorktreeFingerprintAsync && await ctx.captureWorktreeFingerprintAsync(task.cwd, undefined, true)
+            .then(fingerprint => ({ fingerprint }), () => undefined);
         // A Stop can land while the prefetch is pending (up to its bound). cancel() has already settled the
         // task, so end here exactly as the spawn gate does: keep the state, write nothing, spawn nothing. The
         // markedTask snapshot is taken only after this check, so the write-back below cannot restore 'running'.
@@ -784,7 +787,7 @@ async function spawnProcessWhenReadyStepsExtracted(ctx: QaapAgentTaskRunnerConte
         }
         const markedTask = ctx.tasks.get(task.id) ?? task;
         progress.stage = 'worktree-baseline';
-        const baseline = ctx.captureWorktreeBaseline(task.cwd);
+        const baseline = ctx.captureWorktreeBaseline(task.cwd, baselineFingerprint);
         // Private disk copy of secrets — hashes alone cannot restore a destroyed `.env`.
         progress.stage = 'sensitive-files-snapshot';
         const sensitiveSnapshotDir = path.join(path.dirname(ctx.logPath(task.id)), task.id, 'sensitive-snapshot');
