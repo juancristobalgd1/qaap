@@ -11,9 +11,10 @@ import { expect } from 'chai';
 import * as fs from 'fs';
 import * as path from 'path';
 import { buildConversationListMetrics, type QaapAgentConversationListMetricsInput } from './qaap-agent-conversation-list-metrics';
+import { applyQaapAgUiEventToReducer, buildAgentMessageFromQaapAgUiReducer, createQaapAgUiTraceReducer, type QaapAgUiEvent } from './qaap-ag-ui-transcript-adapter';
 import { computeAgentMessageWireDelta, type QaapAgentMessageWireSnapshot } from './qaap-agent-message-wire-delta';
 import { createAgentStreamAccumulator, type QaapAgentStreamAccumulator } from './qaap-cli-transcript-stream';
-import type { QaapTranscriptTraceEventDTO } from './qaap-transcript-trace-model';
+import { resolveAgentMessageDisplayContent, type QaapTranscriptTraceEventDTO } from './qaap-transcript-trace-model';
 
 type Message = QaapAgentConversationListMetricsInput['messages'][number];
 
@@ -168,6 +169,57 @@ describe('qaap agent stream caches', () => {
                 messages = [{ role: 'user', content: 'go', createdAt: step }];
             }
             expect(cached(input()), `step ${step}`).to.deep.equal(uncached(input()));
+        }
+    });
+
+    it('the reply text and tool arguments an AG-UI turn carries along match the whole trace', () => {
+        let seed = 11;
+        const random = (n: number): number => {
+            seed = (seed * 48271) % 2147483647;
+            return seed % n;
+        };
+        const texts = ['Hello', ' ', '\n\n', 'the end.', '', ' git push', '{"command":"ls"}'];
+        const text = (): string => texts[random(texts.length)];
+        let state = createQaapAgUiTraceReducer('a');
+        // The arguments of each tool, by the same rule the reducer follows but in one plain record.
+        const args: { [id: string]: string } = {};
+        for (let step = 0; step < 1500; step++) {
+            // Few ids for the texts, so that events share one; many tools, so that their arguments move out of the recent ones.
+            const messageId = `m${random(40)}`;
+            const toolCallId = `t${random(200)}`;
+            const events: QaapAgUiEvent[] = [
+                { type: 'TEXT_MESSAGE_START', messageId },
+                { type: 'TEXT_MESSAGE_CONTENT', messageId, delta: text() },
+                { type: 'TEXT_MESSAGE_CONTENT', messageId, delta: text() },
+                { type: 'TEXT_MESSAGE_END', messageId },
+                { type: 'TOOL_CALL_START', toolCallId, toolCallName: 'Bash' },
+                { type: 'TOOL_CALL_ARGS', toolCallId, delta: text() },
+                { type: 'TOOL_CALL_RESULT', toolCallId, result: text() },
+                { type: 'REASONING_START', messageId: `r${step}` },
+                { type: 'RUN_ERROR', message: text() },
+            ];
+            // Rarely, the agent replaces the whole trace.
+            const event: QaapAgUiEvent = random(300) === 0
+                ? {
+                    type: 'ACTIVITY_SNAPSHOT', messageId: 'trace', activityType: 'qaap-agent-trace',
+                    content: {
+                        events: [
+                            { type: 'assistant_text', id: 'm1', content: text(), status: 'streaming' },
+                            { type: 'tool_call', id: 't1', name: 'Bash', args: '', status: 'running' },
+                        ],
+                    },
+                }
+                : events[random(events.length)];
+            state = applyQaapAgUiEventToReducer(state, event);
+            const message = buildAgentMessageFromQaapAgUiReducer(state, 1);
+            expect(message.content, `step ${step}`).to.equal(resolveAgentMessageDisplayContent({ ...message, content: '' }));
+            if (event.type === 'TOOL_CALL_START') {
+                args[toolCallId] = '';
+            } else if (event.type === 'TOOL_CALL_ARGS' && event.delta) {
+                args[toolCallId] = `${args[toolCallId] ?? ''}${event.delta}`;
+                const tool = state.traceEvents.find(candidate => candidate.type === 'tool_call' && candidate.id === toolCallId);
+                expect(tool?.type === 'tool_call' ? tool.args : args[toolCallId], `step ${step}`).to.equal(args[toolCallId]);
+            }
         }
     });
 });

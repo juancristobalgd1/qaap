@@ -401,7 +401,9 @@ export function resolveAgentMessageDisplayContent(
     if (message.content?.trim()) {
         return message.content.trim();
     }
-    const text = resolveQaapTranscriptTrace(message as QaapAgentMessageDTO).events
+    // The stored trace itself: `resolveQaapTranscriptTrace` would also turn all of it into segments nobody reads here.
+    const events = message.traceEvents?.length ? message.traceEvents : resolveQaapTranscriptTrace(message as QaapAgentMessageDTO).events;
+    const text = events
         .filter((event): event is Extract<QaapTranscriptTraceEventDTO, { type: 'assistant_text' }> => event.type === 'assistant_text')
         .map(event => event.content.trim())
         .filter(Boolean)

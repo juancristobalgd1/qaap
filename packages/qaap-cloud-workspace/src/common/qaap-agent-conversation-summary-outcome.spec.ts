@@ -43,4 +43,20 @@ describe('conversation summary of a settled turn', () => {
         expect(summary.lastMessageError).to.contain('reached its quota');
         expect(summary.status).to.equal('failed');
     });
+
+    it('previews the last text of a turn that said several, and the whole text otherwise', () => {
+        const preview = (content: string, texts: string[]): string | undefined => toConversationSummary({
+            id: 'c', cwd: '/w', agentId: 'claude', title: 't', status: 'idle', createdAt: 1, updatedAt: 1,
+            messages: [{
+                id: 'a', role: 'agent', content, createdAt: 1,
+                traceEvents: texts.flatMap((text, index) => [
+                    { type: 'assistant_text' as const, id: `m${index}`, content: text, status: 'completed' as const },
+                    { type: 'tool_call' as const, id: `t${index}`, name: 'Bash', args: '{}', status: 'completed' as const },
+                ]),
+            }],
+        }).lastMessagePreview;
+        expect(preview('Looking.\n\nAll done.', ['Looking.', ' All done.\n', '  '])).to.equal('All done.');
+        expect(preview('Only this.', ['', 'Only this.', ' '])).to.equal('Only this.');
+        expect(preview('Something else.', ['Looking.', 'All done.'])).to.equal('Something else.');
+    });
 });

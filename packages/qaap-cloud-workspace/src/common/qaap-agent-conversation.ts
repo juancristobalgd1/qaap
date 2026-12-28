@@ -1272,9 +1272,18 @@ function finalTextOf(message: QaapAgentMessage): string | undefined {
     if (message.role !== 'agent') {
         return undefined;
     }
-    const texts = (message.traceEvents ?? []).flatMap(event => event.type === 'assistant_text' && event.content?.trim() ? [event.content.trim()] : []);
-    const last = texts[texts.length - 1];
-    return texts.length > 1 && message.content.trimEnd().endsWith(last) ? last : undefined;
+    // From the end: only the last two texts matter, and a long turn asks for this on every event.
+    const events = message.traceEvents ?? [];
+    let last: string | undefined;
+    for (let index = events.length - 1; index >= 0; index--) {
+        const event = events[index];
+        const text = event.type === 'assistant_text' ? event.content?.trim() : undefined;
+        if (text && last !== undefined) {
+            return message.content.trimEnd().endsWith(last) ? last : undefined;
+        }
+        last ??= text || undefined;
+    }
+    return undefined;
 }
 
 function excerpt(text: string): string {
