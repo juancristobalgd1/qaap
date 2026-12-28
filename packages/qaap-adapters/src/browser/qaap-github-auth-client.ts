@@ -1377,7 +1377,7 @@ export async function completeQaapGithubOAuthReturn(): Promise<boolean> {
         return false;
     }
     invalidateQaapAuthConfigCache();
-    const ok = await syncQaapAuthSessionFromServer();
+    const ok = await syncQaapAuthSessionFromServer().catch(() => false);
     consumeQaapOAuthReturnFromUrl();
     if (ok) {
         revealQaapWorkbenchAfterAuth();

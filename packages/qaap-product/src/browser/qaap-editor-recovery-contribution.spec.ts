@@ -199,10 +199,54 @@ describe('IDE draft recovery in the page', () => {
         expect(stored()).to.equal(null);
     });
 
+    /** What this tab sees when another one empties the shared sign-in. */
+    const otherTabForgetsUser = (): void => {
+        const key = Object.keys(window.localStorage).find(name => name.includes('qaap.auth'))!;
+        window.localStorage.clear();
+        window.dispatchEvent(new window.StorageEvent('storage', { key }));
+    };
+
+    it('keeps the text when another tab forgets the user because the server fails, and deletes it when it was a sign-out', async () => {
+        const typed = model(PROJECT + '/b.ts', 'typed');
+        await start(new TestWorkspace(PROJECT), typed);
+        answer(500);
+        otherTabForgetsUser();
+        await new Promise(resolve => setTimeout(resolve, 10));
+        leavePage();
+        expect(stored()).to.contain('typed');
+        answer(200, { signedIn: false });
+        await new Promise(resolve => setTimeout(resolve, 20));
+        leavePage();
+        expect(stored()).to.equal(null);
+    });
+
+    it('never stores the text of one account under another one before the server answers', async () => {
+        answer(500);
+        const pending = start(new TestWorkspace(PROJECT), model(PROJECT + '/b.ts', 'typed'));
+        writeQaapAuthSession('github', { ...alice, login: 'bob' });
+        leavePage();
+        expect(stored()).to.equal(null);
+        await pending;
+    });
+
+    it('waits for the sign-in screen to close before it asks', async () => {
+        seed();
+        const gate = document.createElement('div');
+        gate.id = 'qaap-login-host';
+        document.body.append(gate);
+        window.localStorage.clear();
+        const { offers } = await start(new TestWorkspace(PROJECT));
+        expect(offers).to.deep.equal([]);
+        gate.remove();
+        writeQaapAuthSession('github', alice);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(offers).to.deep.equal(['precious']);
+    });
+
     it('works in local mode, where the browser stores a placeholder user', async () => {
         writeQaapAuthSession('gitlab', placeholderQaapAuthUser('gitlab'));
         answer(200, { signedIn: true, user: { provider: 'gitlab', login: 'dev', name: 'Dev' } });
-        seed('gitlab:dev');
+        seed('gitlab:local');
         const { offers } = await start(new TestWorkspace(PROJECT), model(PROJECT + '/b.ts', 'typed'));
         window.dispatchEvent(new window.CustomEvent('qaap-auth-session-changed'));
         leavePage();

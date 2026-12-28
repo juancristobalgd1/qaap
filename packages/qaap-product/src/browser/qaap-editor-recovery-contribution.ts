@@ -8,15 +8,17 @@ import { environment } from '@theia/core/shared/@theia/application-package/lib/e
 import { FrontendApplicationContribution } from '@theia/core/lib/browser/frontend-application-contribution';
 import { ConfirmSaveDialog } from '@theia/core/lib/browser/dialogs';
 import { open, OpenerService } from '@theia/core/lib/browser/opener-service';
+import { CommandRegistry } from '@theia/core/lib/common/command';
 import { Disposable, DisposableCollection } from '@theia/core/lib/common/disposable';
 import { MessageService } from '@theia/core/lib/common/message-service';
 import { nls } from '@theia/core/lib/common/nls';
 import { UntitledResourceResolver } from '@theia/core/lib/common/resource';
 import URI from '@theia/core/lib/common/uri';
 import { MonacoTextModelService } from '@theia/monaco/lib/browser/monaco-text-model-service';
-import { fetchQaapAuthSession } from '@theia/qaap-adapters/lib/browser/qaap-github-auth-client';
+import { fetchQaapAuthSession, invalidateQaapAuthSessionCache } from '@theia/qaap-adapters/lib/browser/qaap-github-auth-client';
 import { readQaapAuthUser } from '@theia/qaap-adapters/lib/browser/qaap-auth-session';
 import { WorkspaceService } from '@theia/workspace/lib/browser/workspace-service';
+import { QAAP_MOBILE_OPEN_DESKTOP_IDE_COMMAND } from '@theia/qaap-work-hub/lib/browser/qaap-workbench-account-menu';
 import { EditorDraft, QaapEditorRecovery } from './qaap-editor-recovery';
 
 const PRUNE_INTERVAL_MS = 10 * 60 * 1000;
@@ -34,12 +36,13 @@ export class QaapEditorRecoveryContribution implements FrontendApplicationContri
     @inject(WorkspaceService) protected readonly workspace: WorkspaceService;
     @inject(UntitledResourceResolver) protected readonly untitled: UntitledResourceResolver;
     @inject(OpenerService) protected readonly opener: OpenerService;
+    @inject(CommandRegistry) protected readonly commands: CommandRegistry;
     @inject(MessageService) protected readonly messages: MessageService;
 
     protected recovery?: QaapEditorRecovery;
-    /** The user the browser had stored at the start. In local mode it is a placeholder, not the login the server gives. */
-    protected initialUser?: string;
+    /** Whose text this page holds: the user the browser had stored when it started, confirmed by the server later. */
     protected account?: string;
+    protected confirmed = false;
     protected dialog?: EditorRecoveryDialog;
     protected offering = false;
     /** Already asked on this page: "Ask on next reload" means it. */
@@ -53,7 +56,7 @@ export class QaapEditorRecoveryContribution implements FrontendApplicationContri
     }
 
     protected async initializeRecovery(): Promise<void> {
-        this.initialUser = this.storedUser();
+        this.account = this.storedUser();
         // From the start, with or without a workspace or an answer of the server: none of them may cost the user's text.
         for (const type of ['qaap-auth-session-changed', 'storage']) {
             window.addEventListener(type, this.checkAccount);
@@ -66,12 +69,12 @@ export class QaapEditorRecoveryContribution implements FrontendApplicationContri
         if (this.toDispose.disposed) {
             return;
         }
-        if (!account) {
-            QaapEditorRecovery.clear(window.sessionStorage);
-            this.onStop();
+        if (!account || this.account && this.account !== account) {
+            this.forgetAll();
             return;
         }
         this.account = account;
+        this.confirmed = true;
         const recovery = this.recovery = new QaapEditorRecovery(window.sessionStorage, account);
         const timer = window.setInterval(() => recovery.prune(), PRUNE_INTERVAL_MS);
         this.toDispose.push(Disposable.create(() => window.clearInterval(timer)));
@@ -104,7 +107,8 @@ export class QaapEditorRecoveryContribution implements FrontendApplicationContri
     }
 
     protected accountOf(user: { readonly provider: string; readonly login: string }): string {
-        return user.provider + ':' + user.login;
+        // Local mode has one user: the browser stores a placeholder for it, the server gives it another login.
+        return user.provider === 'gitlab' ? 'gitlab:local' : user.provider + ':' + user.login;
     }
 
     protected storedUser(): string | undefined {
@@ -121,25 +125,57 @@ export class QaapEditorRecoveryContribution implements FrontendApplicationContri
             return;
         }
         const user = this.storedUser();
-        // Until the server has named the account, only a sign-out is certain.
-        if (user ? this.account && user !== this.account && user !== this.initialUser : this.initialUser || this.account) {
-            QaapEditorRecovery.clear(window.sessionStorage);
-            this.onStop();
+        if (user) {
+            if (this.account && user !== this.account) {
+                this.forgetAll();
+            } else {
+                this.account = user;
+                this.offerDrafts();
+            }
+        } else if (this.account) {
+            if (event instanceof StorageEvent) {
+                this.confirmSignOut();
+            } else {
+                this.forgetAll();
+            }
         }
     };
 
-    protected readonly capture = (event: PageTransitionEvent): void => {
-        if (event.persisted) {
+    /** Another tab forgets the user also when the server fails its session check: only the server knows if it was a sign-out. */
+    protected async confirmSignOut(): Promise<void> {
+        if (!this.confirmed) {
+            return; // The answer is already on its way.
+        }
+        this.confirmed = false;
+        invalidateQaapAuthSessionCache();
+        const account = await this.requestAccount();
+        if (this.toDispose.disposed) {
             return;
         }
+        if (account !== this.account) {
+            this.forgetAll();
+            return;
+        }
+        this.confirmed = true;
+        await this.offerDrafts();
+    }
+
+    protected forgetAll(): void {
+        QaapEditorRecovery.clear(window.sessionStorage);
+        this.onStop();
+    }
+
+    protected readonly capture = (event: PageTransitionEvent): void => {
         const stored = this.storedUser();
-        const recovery = this.recovery ?? (stored ? new QaapEditorRecovery(window.sessionStorage, stored) : undefined);
-        recovery?.capture(this.models.models, this.currentWorkspace());
+        if (!event.persisted && this.account && (!stored || stored === this.account)) {
+            new QaapEditorRecovery(window.sessionStorage, this.account).capture(this.models.models, this.currentWorkspace());
+        }
     };
 
     protected async offerDrafts(): Promise<void> {
         const recovery = this.recovery;
-        if (!recovery || this.offering) {
+        // Theia makes everything outside a dialog inert, the sign-in screen too. It fires the session event when it is done.
+        if (!recovery || !this.confirmed || this.offering || document.getElementById('qaap-login-host')) {
             return;
         }
         this.offering = true;
@@ -184,6 +220,10 @@ export class QaapEditorRecoveryContribution implements FrontendApplicationContri
             try {
                 const resource = await this.untitled.createUntitledResource(draft.text, uri.path.ext);
                 if (await open(this.opener, resource.uri) && recovery.confirmCopy(draft, this.models.get(resource.uri.toString()))) {
+                    // Over the Work Hub the copy would open behind it. The command is off while the IDE is in front.
+                    if (this.commands.isEnabled(QAAP_MOBILE_OPEN_DESKTOP_IDE_COMMAND)) {
+                        await this.commands.executeCommand(QAAP_MOBILE_OPEN_DESKTOP_IDE_COMMAND);
+                    }
                     return;
                 }
             } catch {
@@ -197,5 +237,6 @@ export class QaapEditorRecoveryContribution implements FrontendApplicationContri
         this.toDispose.dispose();
         this.dialog?.close();
         this.recovery = undefined;
+        this.account = undefined;
     }
 }
