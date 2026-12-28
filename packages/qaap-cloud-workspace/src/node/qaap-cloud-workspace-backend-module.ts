@@ -240,6 +240,7 @@ import { QaapTenantBackendImageRefresher } from './qaap-tenant-backend-refresher
 import { QaapTenantRuntimeEndpoint } from './qaap-tenant-runtime-endpoint';
 import { QaapTenantUpdateEndpoint } from './qaap-tenant-update-endpoint';
 import { QaapFrontendConnectionReleaseEndpoint } from './qaap-frontend-connection-release-endpoint';
+import { QaapResumableSocketChannel } from './qaap-resumable-socket-channel';
 import { QaapWebsocketFrontendConnectionService } from './qaap-websocket-frontend-connection-service';
 import { WebsocketFrontendConnectionService } from '@theia/core/lib/node/messaging/websocket-frontend-connection-service';
 import { QaapTenantEgressAllowlist } from './qaap-tenant-egress-allowlist';
@@ -341,6 +342,8 @@ export default new ContainerModule((bind, _unbind, isBound, rebind, _unbindAsync
     // A reloaded / closed page frees its connection context (plugin host, language servers) at once, not after the
     // 10-min reconnect grace: `pagehide` beacon -> release endpoint -> markForClose closes an already-dropped socket.
     rebind(WebsocketFrontendConnectionService).to(QaapWebsocketFrontendConnectionService).inSingletonScope();
+    // Transient, as Theia binds its own channel: one per page.
+    bind(QaapResumableSocketChannel).toSelf();
     bind(QaapFrontendConnectionReleaseEndpoint).toSelf().inSingletonScope();
     bind(BackendApplicationContribution).toService(QaapFrontendConnectionReleaseEndpoint);
     bind(QaapTenantEgressAllowlist).toSelf().inSingletonScope();

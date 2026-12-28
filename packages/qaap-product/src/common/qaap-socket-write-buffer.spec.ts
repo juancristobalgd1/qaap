@@ -18,4 +18,20 @@ describe('QaapSocketWriteBuffer', () => {
         buffer.buffer(new Uint8Array(QaapSocketWriteBuffer.MAX_DISCONNECTED_BUFFER_SIZE));
         expect(() => buffer.buffer(new Uint8Array(1))).to.throw('Max disconnected buffer size exceeded');
     });
+
+    it('sends every buffered message in its own frame, once and in order', () => {
+        const buffer = new QaapSocketWriteBuffer();
+        const frames: number[][] = [];
+        const socket = { send: (data: Uint8Array) => frames.push([...data]) } as never;
+        buffer.buffer(new Uint8Array([1, 2]));
+        buffer.buffer(new Uint8Array([3]));
+        buffer.flush(socket);
+        buffer.flush(socket);
+        expect(frames).to.deep.equal([[1, 2], [3]]);
+        buffer.buffer(new Uint8Array([4]));
+        buffer.drain();
+        buffer.buffer(new Uint8Array([5, 6]));
+        buffer.flush(socket);
+        expect(frames).to.deep.equal([[1, 2], [3], [5, 6]]);
+    });
 });
