@@ -30,8 +30,8 @@ describe('agent tool context budget', () => {
         'preview-dive': 14500,
         'preview': 10900,
         'preview-server': 5400,
-        // Five viewer tools plus the four that create and edit workbooks.
-        'office': 4900,
+        // Five viewer tools plus the five that create and edit workbooks.
+        'office': 5300,
         'terminal': 3400,
         'automations': 2400,
     };

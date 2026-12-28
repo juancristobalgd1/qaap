@@ -5,7 +5,9 @@ import { expect } from 'chai';
 import { Workbook } from 'exceljs';
 import JSZip = require('jszip');
 import { parseSpreadsheetEdit } from '@theia/qaap-shared-core/lib/common/qaap-spreadsheet-edit';
-import { applySpreadsheetEdit, editableWorkbook, formattedNumber, loadSpreadsheet, spreadsheetDetail } from './spreadsheet-workbook';
+import { applySpreadsheetEdit, editableWorkbook, formattedNumber, spreadsheetDetail } from './spreadsheet-workbook';
+import { drawingsOf } from './spreadsheet-chart';
+import { openWorkbook, saveWorkbook } from './spreadsheet-package';
 
 describe('spreadsheet edits', () => {
     let book: Workbook;
@@ -33,19 +35,31 @@ describe('spreadsheet edits', () => {
         expect(formattedNumber(24, '$#,##0.00')).to.equal('$24.00');
     });
 
-    it('opens the cell data from an openpyxl-style drawing without enabling destructive round trips', async () => {
+    it('keeps an openpyxl-style chart ExcelJS cannot read when the workbook is edited', async () => {
         book.worksheets[0].getCell('C5').value = 'AAPL';
         const archive = await JSZip.loadAsync(await book.xlsx.writeBuffer());
-        const drawing = '<wsDr xmlns="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"><oneCellAnchor/></wsDr>';
+        const path = 'xl/worksheets/sheet1.xml';
+        const relationship = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+        const rels = (target: string, kind: string): string => `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${relationship}/${kind}" Target="${target}"/></Relationships>`;
+        archive.file(path, (await archive.file(path)!.async('string')).replace('</worksheet>', `<drawing xmlns:r="${relationship}" r:id="rId1"/></worksheet>`));
+        archive.file('xl/worksheets/_rels/sheet1.xml.rels', rels('/xl/drawings/drawing1.xml', 'drawing'));
+        const drawing = '<wsDr xmlns="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"><oneCellAnchor><from><col>0</col><colOff>0</colOff><row>14</row><rowOff>0</rowOff></from><ext cx="6480000" cy="3240000"/>'
+            + `<graphicFrame><nvGraphicFramePr><cNvPr id="1" name="Chart 1"/></nvGraphicFramePr><a:graphic xmlns:a="a"><c:chart xmlns:c="c" xmlns:r="${relationship}" r:id="rId1"/></a:graphic></graphicFrame><clientData/></oneCellAnchor></wsDr>`;
         archive.file('xl/drawings/drawing1.xml', drawing);
-        archive.file('xl/drawings/_rels/drawing1.xml.rels',
-            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="chart" Target="/xl/charts/chart1.xml"/></Relationships>');
-        const data = await archive.generateAsync({ type: 'arraybuffer' });
-        const entries = Object.keys(archive.files);
-        const opened = await loadSpreadsheet(data, entries);
-        expect(opened.worksheets[0].getCell('C5').value).to.equal('AAPL');
-        expect(editableWorkbook(entries, opened)).to.equal(false);
-        expect(await (await JSZip.loadAsync(data)).file('xl/drawings/drawing1.xml')!.async('string')).to.equal(drawing);
+        archive.file('xl/drawings/_rels/drawing1.xml.rels', rels('/xl/charts/chart1.xml', 'chart'));
+        archive.file('xl/charts/chart1.xml', `<chartSpace xmlns="c"><chart><plotArea><barChart><barDir val="col"/><grouping val="clustered"/><ser><cat><strRef><f>'${sheet.replace('&', '&amp;')}'!$A$5:$A$9</f></strRef></cat>`
+            + `<val><numRef><f>'${sheet.replace('&', '&amp;')}'!$C$5:$C$9</f></numRef></val></ser></barChart></plotArea></chart></chartSpace>`);
+        const opened = await openWorkbook(await archive.generateAsync({ type: 'arraybuffer' }));
+        expect(opened.book.worksheets[0].getCell('C5').value).to.equal('AAPL');
+        expect(editableWorkbook(opened.entries)).to.equal(true);
+        applySpreadsheetEdit(opened.book, { op: 'shift', sheet, axis: 'row', at: 1, count: 1 });
+        applySpreadsheetEdit(opened.book, { op: 'manage_sheets', action: 'rename', sheet, newName: 'Top' });
+        const again = await openWorkbook(await saveWorkbook(opened.book));
+        const [chart] = drawingsOf(again.book.worksheets[0]);
+        expect(again.book.worksheets[0].getCell('C6').value).to.equal('AAPL');
+        expect(chart.chart?.kind).to.equal('column');
+        expect(chart.anchor.fromRow).to.equal(16);
+        expect(chart.chart?.series[0].values).to.deep.equal({ sheet: 'Top', range: { top: 6, left: 3, bottom: 10, right: 3 } });
     });
 
     it('handles forward references, cycles and arithmetic errors without evaluating external functions', () => {
@@ -75,7 +89,7 @@ describe('spreadsheet edits', () => {
         applySpreadsheetEdit(book, { op: 'write_cells', sheet, cell: 'C1', values: [['A single typed text keeps the width']] });
         expect(target.getColumn(3).width).to.equal(undefined);
         applySpreadsheetEdit(book, { op: 'write_cells', sheet, cell: 'D4', values: [[123456789012]] });
-        expect(target.getColumn(4).width).to.be.within(12, 15);
+        expect(target.getColumn(4).width).to.be.within(13, 15);
         applySpreadsheetEdit(book, { op: 'write_cells', sheet, cell: 'A3', values: [['Name'], ['x', 'y']] });
         expect(target.getCell('B3').value).to.equal('Market value (USD)');
     });

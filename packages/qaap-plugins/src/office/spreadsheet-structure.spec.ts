@@ -86,8 +86,8 @@ describe('spreadsheet structure', () => {
         applySpreadsheetEdit(book, { op: 'highlight', sheet, range: 'B2:B4', condition: 'greaterThan', value: '1', fill: '#ffe699' });
         applySpreadsheetEdit(book, { op: 'highlight', sheet, range: 'A2:A4', condition: 'containsText', value: 'C', fill: '#c6e0b4' });
         const entries = await reload();
-        expect(editableWorkbook(entries, book)).to.equal(true);
-        expect(editableWorkbook([...entries, 'xl/drawings/drawing1.xml'], book)).to.equal(false);
+        expect(editableWorkbook(entries)).to.equal(true);
+        expect(editableWorkbook([...entries, 'xl/drawings/drawing1.xml'])).to.equal(false);
         expect(noteText(data().getCell('A2'))).to.equal('Source');
         expect(highlightOf(data(), data().getCell('B2'))).to.equal(undefined);
         expect(highlightOf(data(), data().getCell('B3'))?.fill).to.equal('FFFFE699');

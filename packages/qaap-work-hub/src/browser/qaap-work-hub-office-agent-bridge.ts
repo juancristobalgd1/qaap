@@ -207,6 +207,21 @@ export class QaapWorkHubOfficeAgentBridge {
             doc.revision = await this.save(conversationId, doc.path, doc.revision, data.bytes);
             return true;
         }
+        if (data.action === 'path') {
+            const doc = this.documents.get(frame);
+            if (!doc?.path || doc.conversationId !== conversationId || doc.token !== data.token) {
+                throw new Error('The active workbook changed.');
+            }
+            return doc.path;
+        }
+        if (data.action === 'open-link') {
+            // The frame cannot open windows. Only web and mail addresses leave it, and never with access back to this page.
+            if (typeof data.url !== 'string' || !/^(?:https?:\/\/|mailto:)/i.test(data.url) || data.url.length > 2048) {
+                throw new Error('Invalid link.');
+            }
+            window.open(data.url, '_blank', 'noopener,noreferrer');
+            return true;
+        }
         if (data.action === 'list') {
             const response = await this.fetchImpl(`${this.fileUrl(conversationId, '')}&list=xlsx`, { credentials: 'same-origin' });
             if (response.ok) {

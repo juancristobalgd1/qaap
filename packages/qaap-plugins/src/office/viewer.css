@@ -1277,6 +1277,7 @@ summary:hover {
 
 .office-sheet-address {
     flex: none;
+    text-overflow: ellipsis;
     width: 58px;
     color: var(--office-muted);
 }
@@ -1450,6 +1451,11 @@ summary:hover {
     font-size: 13px;
 }
 
+.office-sheet-menu-list {
+    display: flex;
+    flex-direction: column;
+}
+
 .office-sheet-menu hr {
     width: calc(100% - 20px);
     margin: 4px 10px;
@@ -1457,7 +1463,7 @@ summary:hover {
     border-top: 1px solid light-dark(#e6e2dc, #4a4a4a);
 }
 
-.office-sheet-menu > button {
+.office-sheet-menu-list > button {
     display: flex;
     flex: none;
     align-items: center;
@@ -1470,23 +1476,23 @@ summary:hover {
     text-align: start;
 }
 
-.office-sheet-menu > button:disabled {
+.office-sheet-menu-list > button:disabled {
     color: var(--office-muted);
 }
 
-.office-sheet-menu > button:enabled:hover,
-.office-sheet-menu > button:focus-visible {
+.office-sheet-menu-list > button:enabled:hover,
+.office-sheet-menu-list > button:focus-visible {
     background: color-mix(in srgb, var(--office-text) 11%, transparent);
     outline: none;
 }
 
-.office-sheet-menu > button > i {
+.office-sheet-menu-list > button > i {
     display: flex;
     flex: none;
     width: 18px;
 }
 
-.office-sheet-menu > button > span {
+.office-sheet-menu-list > button > span {
     flex: 1;
     min-width: 0;
     overflow: hidden;
@@ -1512,7 +1518,7 @@ summary:hover {
     letter-spacing: 1.5px;
 }
 
-.office-sheet-menu > button > svg {
+.office-sheet-menu-list > button > svg {
     flex: none;
     color: var(--office-muted);
 }
@@ -1548,6 +1554,13 @@ summary:hover {
     color: #ffffff;
 }
 
+.office-sheet-panel > button {
+    flex: none;
+    min-height: 30px;
+    border-color: transparent;
+    border-radius: 8px;
+}
+
 .office-sheet-panel label {
     display: flex;
     align-items: center;
@@ -1573,4 +1586,372 @@ summary:hover {
     padding: 0;
     border: 1px solid light-dark(#cfcac1, #5a5a5a);
     border-radius: 5px;
+}
+
+.office-sheet-menu-field {
+    flex: none;
+    margin: -6px -6px 6px;
+    padding: 11px 16px 10px;
+    border: 0;
+    border-bottom: 1px solid light-dark(#e6e2dc, #4a4a4a);
+    border-radius: 14px 14px 0 0;
+    background: transparent;
+    outline: none;
+}
+
+.office-sheet-menu-field::placeholder {
+    color: var(--office-muted);
+}
+
+.office-sheet-menu:has(.office-sheet-menu-field) {
+    width: 312px;
+}
+
+.office-sheet-menu-list > p {
+    margin: 4px 10px;
+    color: var(--office-muted);
+}
+
+.office-sheet-menu-grid {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 2px;
+    justify-items: center;
+    padding: 2px 4px;
+}
+
+.office-sheet-menu-grid button {
+    display: flex;
+    padding: 5px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+}
+
+.office-sheet-menu-list > button.office-sheet-danger {
+    color: light-dark(#b3322b, #e27a73);
+}
+
+.office-sheet-menu-list > button.office-sheet-danger:disabled {
+    color: light-dark(#b3322b88, #e27a7388);
+}
+
+.office-sheet-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 28px;
+}
+
+.office-sheet-row > span {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.office-sheet-row button {
+    display: inline-flex;
+    padding: 4px 8px;
+    border: 0;
+    border-radius: 7px;
+}
+
+.office-sheet-checks {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-height: 210px;
+    overflow-y: auto;
+}
+
+.office-sheet-checks label {
+    justify-content: flex-start;
+    gap: 8px;
+}
+
+.office-sheet-panel .office-sheet-checks input {
+    flex: none;
+    width: auto;
+}
+
+.office-sheet-panel label > select {
+    width: 62%;
+}
+
+.office-sheet-swatches button[aria-pressed="true"] {
+    outline: 2px solid var(--office-accent);
+    outline-offset: 1px;
+}
+
+.office-formula .office-sheet-export {
+    padding-inline: 8px;
+}
+
+.office-sheet-export > span {
+    display: none;
+}
+
+@media (min-width: 540px) {
+    .office-sheet-export > span {
+        display: inline;
+    }
+
+    .office-sheet-address {
+        width: 74px;
+    }
+}
+
+.office-sheet-lock {
+    display: flex;
+    color: var(--office-muted);
+}
+
+.office-sheet-tools .office-sheet-split {
+    min-width: 16px;
+    margin-inline-start: -4px;
+    padding: 0 2px;
+}
+
+.office-sheet-tools button[aria-pressed="true"] {
+    color: var(--office-text);
+}
+
+/* Text over empty cells hides their grid lines with its own background, which would cover the selection. */
+.office-grid-spill[aria-selected="true"] > span {
+    background: none !important;
+}
+
+/* The first cell of a larger selection keeps its own outline; the selection around it is a thin line. */
+.office-grid-selection-range {
+    border-width: 1px;
+}
+
+.office-grid-active {
+    position: absolute;
+    z-index: 3;
+    box-sizing: border-box;
+    border: 2px solid var(--office-accent);
+    pointer-events: none;
+}
+
+.office-grid-resize {
+    position: absolute;
+    z-index: 70;
+    background: var(--office-accent);
+    pointer-events: none;
+}
+
+.office-grid-resize[data-axis="row"] {
+    height: 2px;
+}
+
+.office-grid-resize[data-axis="column"] {
+    width: 2px;
+}
+
+.office-no-gridlines .office-grid-cell {
+    border-color: transparent;
+}
+
+.office-cell-check {
+    display: inline-block;
+    width: 15px;
+    height: 15px;
+    box-sizing: border-box;
+    border: 1.5px solid var(--office-muted);
+    border-radius: 4px;
+    vertical-align: middle;
+    cursor: pointer;
+}
+
+.office-cell-check[data-checked="true"] {
+    border-color: var(--office-accent);
+    background: var(--office-accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='white' stroke-width='2'%3E%3Cpath d='m2.5 6.2 2.4 2.4 4.6-5'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+.office-cell-choice > span {
+    padding-inline-end: 14px;
+}
+
+.office-cell-arrow {
+    position: absolute;
+    inset-block: 0;
+    right: 0;
+    width: 20px;
+    cursor: pointer;
+}
+
+.office-cell-arrow::after {
+    content: "";
+    position: absolute;
+    top: calc(50% - 4px);
+    right: 7px;
+    width: 5px;
+    height: 5px;
+    border: solid var(--office-muted);
+    border-width: 0 1.5px 1.5px 0;
+    transform: rotate(45deg);
+}
+
+.office-grid-cell:has(> .office-cell-filter) {
+    padding-inline-end: 23px;
+}
+
+.office-cell-filter {
+    position: absolute;
+    right: 3px;
+    top: calc(50% - 9px);
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border-radius: 5px;
+    background: light-dark(#ffffffcc, #2f2f2fcc);
+    color: light-dark(#444444, #dddddd);
+}
+
+.office-cell-filter::before {
+    content: "";
+    position: absolute;
+    inset: 5px 4px;
+    background: linear-gradient(currentColor, currentColor) top / 100% 1.5px no-repeat, linear-gradient(currentColor, currentColor) center / 65% 1.5px no-repeat,
+        linear-gradient(currentColor, currentColor) bottom / 30% 1.5px no-repeat;
+}
+
+.office-drawings {
+    position: absolute;
+    z-index: 5;
+    top: 0;
+    left: 0;
+}
+
+.office-drawing {
+    position: absolute;
+    box-sizing: border-box;
+    border: 1px solid var(--office-line);
+    border-radius: 10px;
+    background: light-dark(#ffffff, #202020);
+    cursor: grab;
+    touch-action: none;
+}
+
+.office-drawing > svg,
+.office-drawing > img {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+.office-drawing-image {
+    border-color: transparent;
+    border-radius: 0;
+    background: none;
+}
+
+.office-drawing > p {
+    padding: 12px;
+    color: var(--office-muted);
+}
+
+.office-drawing-selected {
+    border-color: transparent;
+    outline: 2px solid var(--office-accent);
+}
+
+.office-drawing-delete,
+.office-drawing-resize {
+    position: absolute;
+    display: none;
+}
+
+.office-drawing-selected > .office-drawing-delete,
+.office-drawing-selected > .office-drawing-resize {
+    display: block;
+}
+
+.office-drawing-delete {
+    top: 6px;
+    right: 6px;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+}
+
+.office-drawing-resize {
+    right: -6px;
+    bottom: -6px;
+    width: 12px;
+    height: 12px;
+    border: 2px solid var(--office-cell);
+    border-radius: 50%;
+    background: var(--office-accent);
+    cursor: nwse-resize;
+}
+
+.office-chart text {
+    fill: var(--office-text);
+    font: 11px system-ui, sans-serif;
+}
+
+.office-chart .office-chart-label {
+    fill: var(--office-muted);
+}
+
+.office-chart .office-chart-title {
+    font-size: 13px;
+    font-weight: 650;
+}
+
+.office-chart .office-chart-number {
+    font-size: 20px;
+    font-weight: 650;
+}
+
+.office-chart .office-chart-change {
+    font-weight: 600;
+}
+
+.office-chart .office-chart-inside {
+    fill: #ffffff;
+    font-weight: 600;
+}
+
+.office-chart-grid {
+    stroke: var(--office-line);
+}
+
+.office-chart-axis {
+    stroke: var(--office-muted);
+}
+
+.office-chart-slice {
+    stroke: var(--office-raised);
+    stroke-width: 2;
+}
+
+.office-chart-track,
+.office-chart-card {
+    fill: color-mix(in srgb, var(--office-text) 8%, transparent);
+}
+
+/* The fold button of a group of rows or columns. */
+.office-grid-row-header[data-group]::before,
+.office-grid-column-header[data-group]::before {
+    content: "−";
+    position: absolute;
+    left: 3px;
+    width: 12px;
+    height: 12px;
+    border: 1px solid var(--office-muted);
+    border-radius: 3px;
+    font: 11px/11px system-ui, sans-serif;
+    text-align: center;
+    cursor: pointer;
+}
+
+.office-grid-row-header[data-group="folded"]::before,
+.office-grid-column-header[data-group="folded"]::before {
+    content: "+";
 }

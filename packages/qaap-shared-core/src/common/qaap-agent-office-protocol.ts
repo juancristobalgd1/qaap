@@ -69,6 +69,7 @@ export const QAAP_AGENT_OFFICE_ROUTES: Readonly<Record<QaapAgentOfficeOperation,
     write_cells: '/write-cells',
     format_cells: '/format-cells',
     manage_sheets: '/manage-sheets',
+    add_chart: '/add-chart',
 };
 
 /** MCP tool name → operation. The shim lists exactly these tools for the `office` toolset. */
@@ -82,6 +83,7 @@ export const QAAP_AGENT_OFFICE_TOOLS: Readonly<Record<string, QaapAgentOfficeOpe
     'office_write_cells': 'write_cells',
     'office_format_cells': 'format_cells',
     'office_manage_sheets': 'manage_sheets',
+    'office_add_chart': 'add_chart',
 };
 
 /** Operations that never move the view or change anything: allowed in plan mode, read-only turns and delegated children. */
@@ -392,6 +394,7 @@ export const QAAP_AGENT_OFFICE_PARSERS: Readonly<Record<QaapAgentOfficeOperation
     write_cells: spreadsheetParser('write_cells'),
     format_cells: spreadsheetParser('format_cells'),
     manage_sheets: spreadsheetParser('manage_sheets'),
+    add_chart: spreadsheetParser('add_chart'),
 };
 
 /** Toolset name of the office tools (`QAAP_AGENT_MCP_TOOLSETS`). Its token scope is `office`. */
@@ -423,7 +426,7 @@ export function isQaapAgentOfficeToolCall(toolName: string | undefined, serverNa
 }
 
 export function isSpreadsheetMutation(op: QaapAgentOfficeOperation): op is SpreadsheetEdit['op'] {
-    return op === 'create' || op === 'write_cells' || op === 'format_cells' || op === 'manage_sheets';
+    return op === 'create' || op === 'write_cells' || op === 'format_cells' || op === 'manage_sheets' || op === 'add_chart';
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -638,6 +641,7 @@ export const QAAP_AGENT_OFFICE_RESULT_NOTES: Readonly<Record<QaapAgentOfficeOper
     write_cells: 'The workbook was saved in the project.',
     format_cells: 'The workbook was saved in the project.',
     manage_sheets: 'The workbook was saved in the project.',
+    add_chart: 'The chart was saved in the workbook.',
     open: 'The document is open in the Office viewer.',
     state: 'The current view of the open document.',
     read: QAAP_AGENT_OFFICE_UNTRUSTED_NOTE,

@@ -8,6 +8,8 @@ type SelectionText = string | (() => string | Promise<string>);
 type SelectionAnchor = HTMLElement | Range;
 
 export interface OfficeSelection {
+    /** Sends a question about a selection straight to the conversation. */
+    ask(anchor: HTMLElement, label: string, text: string, question: string): void;
     show(anchor: SelectionAnchor, selection: string, context: SelectionText): void;
     hide(): void;
     /** True while the menu is shown, so a viewer can decide whether to bring it back after a scroll. */
@@ -290,6 +292,11 @@ export function createOfficeSelection(viewport: HTMLElement, scroller: HTMLEleme
         actions.hidden = true;
     };
     return {
+        ask(next, selection, text, value) {
+            this.show(next, selection, text);
+            asking = true;
+            void submit(value);
+        },
         show(next, selection, text) {
             hide();
             anchor = next;

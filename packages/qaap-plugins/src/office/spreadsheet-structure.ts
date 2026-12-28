@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 
 import { type Cell, type CellValue, type ConditionalFormattingRule, ValueType, type Workbook, type Worksheet } from 'exceljs';
+import { mapDrawingReferences, parseReference, printReference } from './spreadsheet-chart';
+import { extrasOf } from './spreadsheet-package';
 import { columnLabel, type GridRange, parseCellAddress, parseRange, rangeAddress, SPREADSHEET_MAX_COLUMNS, SPREADSHEET_MAX_ROWS } from './spreadsheet-grid';
 
 export type SheetAxis = 'row' | 'column';
@@ -20,7 +22,7 @@ export type SpreadsheetUserEdit =
 type Sheet = Worksheet & {
     _merges?: Record<string, { range: string }>;
     conditionalFormattings?: { ref: string; rules: ConditionalFormattingRule[] }[];
-    dataValidations?: { model?: Record<string, unknown> };
+    dataValidations?: { model: Record<string, unknown> };
     tables?: Record<string, unknown>;
 };
 
@@ -105,12 +107,30 @@ export function shiftFormula(formula: string, own: boolean, name: string, axis: 
     });
 }
 
+/** Rewrites references after lines changed places. `place` says where each line went; `span` is the block of lines involved. */
+export function moveFormula(formula: string, own: boolean, name: string, axis: SheetAxis, span: readonly [number, number], place: (line: number) => number): string {
+    return rewrite(formula, (sheet, first, last) => {
+        if (sheet === undefined ? !own : sheet.toLowerCase() !== name.toLowerCase()) {
+            return [first, last];
+        }
+        if (!last) {
+            return [{ ...first, [axis]: place(first[axis]) }, undefined];
+        }
+        // A range over the whole block holds the same cells in another order.
+        if (first[axis] <= span[0] && last[axis] >= span[1]) {
+            return [first, last];
+        }
+        const ends = [place(first[axis]), place(last[axis])].sort((a, b) => a - b);
+        return [{ ...first, [axis]: ends[0] }, { ...last, [axis]: ends[1] }];
+    });
+}
+
 function shiftRange(range: GridRange, axis: SheetAxis, at: number, count: number): GridRange | undefined {
     const span = axis === 'row' ? shiftSpan(range.top, range.bottom, at, count) : shiftSpan(range.left, range.right, at, count);
     return span && (axis === 'row' ? { ...range, top: span[0], bottom: span[1] } : { ...range, left: span[0], right: span[1] });
 }
 
-function eachFormula(book: Workbook, visit: (cell: Cell, sheet: Worksheet) => void): void {
+export function eachFormula(book: Workbook, visit: (cell: Cell, sheet: Worksheet) => void): void {
     book.eachSheet(sheet => sheet.eachRow(row => row.eachCell(cell => {
         if (cell.type === ValueType.Formula) {
             visit(cell, sheet);
@@ -118,11 +138,15 @@ function eachFormula(book: Workbook, visit: (cell: Cell, sheet: Worksheet) => vo
     })));
 }
 
-function setNote(cell: Cell, text: string | undefined): void {
+export function clearNote(cell: Cell): void {
+    (cell as unknown as { _comment?: unknown })._comment = undefined;
+}
+
+export function setNote(cell: Cell, text: string | undefined): void {
     if (text) {
         cell.note = text;
     } else {
-        (cell as unknown as { _comment?: unknown })._comment = undefined;
+        clearNote(cell);
     }
 }
 
@@ -131,7 +155,11 @@ export function noteText(cell: Cell | undefined): string {
     return typeof note === 'string' ? note : note?.texts?.map(part => part.text).join('') ?? '';
 }
 
-function mergesOf(sheet: Sheet): GridRange[] {
+function filterText(filter: unknown): GridRange | undefined {
+    return typeof filter === 'string' ? parseRange(filter) : undefined;
+}
+
+export function mergesOf(sheet: Sheet): GridRange[] {
     return Object.values(sheet._merges ?? {}).map(merge => parseRange(merge.range)).filter((box): box is GridRange => !!box);
 }
 
@@ -141,9 +169,8 @@ function shift(book: Workbook, sheet: Sheet, axis: SheetAxis, at: number, count:
     if (!Number.isInteger(at) || !Number.isInteger(count) || !count || at < 1 || Math.abs(count) > 500 || at + Math.abs(count) - 1 > limit) {
         throw new Error('Invalid rows or columns.');
     }
-    const names = (book.definedNames as unknown as { model?: unknown[] }).model;
-    if (Object.keys(sheet.dataValidations?.model ?? {}).length || Object.keys(sheet.tables ?? {}).length || names?.length || sheet.autoFilter) {
-        throw new Error('Cannot safely move cells in a sheet with tables, filters, validations or named ranges.');
+    if (Object.keys(sheet.tables ?? {}).length) {
+        throw new Error('Cannot safely move cells in a sheet with tables.');
     }
     eachFormula(book, cell => {
         if (WHOLE_LINES.test(cell.formula.replace(/"(?:[^"]|"")*"/g, ''))) {
@@ -154,6 +181,11 @@ function shift(book: Workbook, sheet: Sheet, axis: SheetAxis, at: number, count:
     eachFormula(book, (cell, owner) => {
         cell.value = { formula: shiftFormula(cell.formula, owner === sheet, sheet.name, axis, at, count), result: cell.result };
     });
+    // ExcelJS moves named ranges as loose cells and can split them, so they are moved here too.
+    const names = book.definedNames as unknown as { model: { name: string; ranges: string[] }[] };
+    const movedNames = names.model.map(item => ({ ...item, ranges: item.ranges.map(range => shiftFormula(range, false, sheet.name, axis, at, count)).filter(range => !range.includes('#REF!')) }))
+        .filter(item => item.ranges.length);
+    const filter = filterText(sheet.autoFilter);
     const merges = mergesOf(sheet);
     for (const box of merges) {
         sheet.unMergeCells(rangeAddress(box));
@@ -173,6 +205,20 @@ function shift(book: Workbook, sheet: Sheet, axis: SheetAxis, at: number, count:
     } else {
         sheet.spliceColumns(at, removed, ...blank);
     }
+    names.model = movedNames;
+    const movedFilter = filter && shiftRange(filter, axis, at, count);
+    sheet.autoFilter = (movedFilter ? rangeAddress(movedFilter) : undefined) as Worksheet['autoFilter'];
+    const validations = sheet.dataValidations;
+    if (validations) {
+        validations.model = Object.fromEntries(Object.entries(validations.model).flatMap(([key, rule]) => {
+            const whole = key.startsWith('range:');
+            const box = parseRange(whole ? key.slice(6) : key);
+            const moved = box && shiftRange(box, axis, at, count);
+            return moved ? [[whole ? `range:${rangeAddress(moved)}` : rangeAddress(moved), rule]] : [];
+        }));
+    }
+    book.eachSheet(other => mapDrawingReferences(other, formula => shiftFormula(formula, false, sheet.name, axis, at, count),
+        other === sheet ? (lines, index) => lines === axis ? shiftSpan(index, index, at, count)?.[0] ?? at : index : undefined));
     for (const box of merges) {
         const moved = shiftRange(box, axis, at, count);
         if (moved && (moved.top !== moved.bottom || moved.left !== moved.right)) {
@@ -197,6 +243,12 @@ function shift(book: Workbook, sheet: Sheet, axis: SheetAxis, at: number, count:
             return ref ? [{ ref, rules }] : [];
         });
     }
+}
+
+/** Points a chart's reference to another sheet name. */
+export function renameReference(formula: string, from: string, to: string): string {
+    const reference = parseReference(formula);
+    return reference && reference.sheet.toLowerCase() === from.toLowerCase() ? printReference({ ...reference, sheet: to }) : formula;
 }
 
 function duplicate(book: Workbook, source: Sheet, name: string): void {
@@ -225,6 +277,11 @@ function duplicate(book: Workbook, source: Sheet, name: string): void {
         copy.mergeCells(rangeAddress(box));
     }
     copy.conditionalFormattings = structuredClone(source.conditionalFormattings ?? []);
+    if (copy.dataValidations && source.dataValidations) {
+        copy.dataValidations.model = structuredClone(source.dataValidations.model);
+    }
+    Object.assign(extrasOf(copy), extrasOf(source));
+    mapDrawingReferences(copy, formula => renameReference(formula, source.name, name));
 }
 
 function fill(sheet: Worksheet, from: GridRange, to: GridRange): void {
@@ -317,6 +374,93 @@ function highlight(sheet: Sheet, edit: Extract<SpreadsheetUserEdit, { op: 'highl
         }
         : { type: 'cellIs', operator: edit.condition, formulae: [number ? value : `"${value.replace(/"/g, '""')}"`], style, priority };
     sheet.addConditionalFormatting({ ref: rangeAddress(range), rules: [rule as unknown as ConditionalFormattingRule] });
+}
+
+export interface HighlightRule { readonly ref: string; readonly rule: ConditionalFormattingRule; readonly priority: number }
+
+export function highlightRules(sheet: Worksheet): HighlightRule[] {
+    return ((sheet as Sheet).conditionalFormattings ?? []).flatMap(({ ref, rules }) => rules.map(rule => ({ ref, rule, priority: rule.priority ?? 0 })));
+}
+
+/** The numbers of a rule's cells, read once per drawn sheet: scales and bars compare each cell with all of them. */
+const ranges = new WeakMap<object, number[]>();
+
+function numbersOf(sheet: Worksheet, ref: string, rule: object): number[] {
+    let numbers = ranges.get(rule);
+    if (!numbers) {
+        numbers = [];
+        for (const box of ref.split(' ').map(parseRange)) {
+            for (let row = box?.top ?? 1; box && row <= Math.min(box.bottom, sheet.rowCount); row++) {
+                for (let column = box.left; column <= box.right; column++) {
+                    const cell = sheet.findRow(row)?.findCell(column);
+                    const raw = cell?.type === ValueType.Formula ? cell.result : cell?.value;
+                    if (typeof raw === 'number') {
+                        numbers.push(raw);
+                    }
+                }
+            }
+        }
+        numbers.sort((a, b) => a - b);
+        ranges.set(rule, numbers);
+    }
+    return numbers;
+}
+
+interface ScalePoint { type: string; value?: number | string }
+
+function threshold(point: ScalePoint, numbers: number[], first: boolean): number {
+    const low = numbers[0];
+    const high = numbers[numbers.length - 1];
+    const value = Number(point.value);
+    switch (point.type) {
+        case 'num': return value;
+        case 'percent': return low + (high - low) * value / 100;
+        case 'percentile': {
+            const place = (numbers.length - 1) * value / 100;
+            return numbers[Math.floor(place)] + (numbers[Math.ceil(place)] - numbers[Math.floor(place)]) * (place % 1);
+        }
+        case 'min': case 'autoMin': return low;
+        case 'max': case 'autoMax': return high;
+        default: return first ? low : high;
+    }
+}
+
+/** The color a color scale gives a cell, or the length (0 to 1) of its data bar. */
+export function scaleOf(sheet: Worksheet, cell: Cell): { readonly fill?: string; readonly bar?: number; readonly color?: string } | undefined {
+    const raw = cell.type === ValueType.Formula ? cell.result : cell.value;
+    const entries = (sheet as Sheet).conditionalFormattings;
+    if (typeof raw !== 'number' || !entries) {
+        return undefined;
+    }
+    const row = Number(cell.row);
+    const column = Number(cell.col);
+    let result: { fill?: string; bar?: number; color?: string } | undefined;
+    for (const { ref, rules } of entries) {
+        for (const item of rules) {
+            const rule = item as unknown as { type: string; cfvo?: ScalePoint[]; color?: { argb?: string } | { argb?: string }[] };
+            if ((rule.type !== 'colorScale' && rule.type !== 'dataBar') || !rule.cfvo
+                || !ref.split(' ').map(parseRange).some(box => !!box && row >= box.top && row <= box.bottom && column >= box.left && column <= box.right)) {
+                continue;
+            }
+            const numbers = numbersOf(sheet, ref, item);
+            const points = rule.cfvo.map((point, index) => threshold(point, numbers, !index));
+            const colors = [rule.color ?? []].flat().map(value => value.argb?.slice(-6));
+            if (rule.type === 'dataBar') {
+                const low = Math.min(0, points[0]);
+                const share = (raw - low) / ((points[points.length - 1] - low) || 1);
+                result = { ...result, bar: Math.max(0, Math.min(1, share)), color: colors[0] ?? '638EC6' };
+                continue;
+            }
+            const index = Math.max(1, points.findIndex((point, at) => at > 0 && raw <= point) < 0 ? points.length - 1 : points.findIndex((point, at) => at > 0 && raw <= point));
+            const share = Math.max(0, Math.min(1, (raw - points[index - 1]) / ((points[index] - points[index - 1]) || 1)));
+            const [from, to] = [colors[index - 1], colors[index]];
+            if (from && to) {
+                const mix = [0, 2, 4].map(at => Math.round(parseInt(from.slice(at, at + 2), 16) * (1 - share) + parseInt(to.slice(at, at + 2), 16) * share).toString(16).padStart(2, '0')).join('');
+                result = { ...result, fill: mix };
+            }
+        }
+    }
+    return result;
 }
 
 /** The fill and text color the sheet's simple rules give a cell. Rules the viewer does not know stay in the file and are not drawn. */

@@ -20,7 +20,10 @@ export interface SpreadsheetFormat {
     readonly numberFormat?: string;
     readonly width?: number;
 }
+export const SPREADSHEET_CHARTS = ['column', 'line', 'bar', 'stacked', 'percent', 'area', 'doughnut', 'pie', 'scatter', 'timeline', 'status', 'kpi', 'funnel', 'progress', 'waterfall'] as const;
+export type SpreadsheetChart = typeof SPREADSHEET_CHARTS[number];
 export type SpreadsheetEdit =
+    | { op: 'add_chart'; sheet: string; range: string; type: SpreadsheetChart; title?: string }
     | { op: 'create'; sheet: string }
     | { op: 'write_cells'; sheet: string; cell: string; values: SpreadsheetValue[][] }
     | { op: 'format_cells'; sheet: string; range: string; format: SpreadsheetFormat }
@@ -85,6 +88,12 @@ export function parseSpreadsheetEdit(op: SpreadsheetEdit['op'], args: Record<str
         case 'format_cells':
             return only('range', 'format') && typeof range === 'string' && /^[a-z]{1,3}[1-9]\d{0,6}(?::[a-z]{1,3}[1-9]\d{0,6})?$/i.test(range)
                 && validFormat(format) ? { op, sheet, range, format } : undefined;
+        case 'add_chart': {
+            const { type, title } = args;
+            const kind = SPREADSHEET_CHARTS.find(item => item === type);
+            return only('range', 'type', 'title') && kind && typeof range === 'string' && /^[a-z]{1,3}[1-9]\d{0,6}:[a-z]{1,3}[1-9]\d{0,6}$/i.test(range)
+                && (title === undefined || (typeof title === 'string' && title.length <= 200)) ? { op, sheet, range, type: kind, ...(title ? { title } : {}) } : undefined;
+        }
         case 'manage_sheets':
             if (action === 'add' && only('action')) {
                 return { op, sheet, action };

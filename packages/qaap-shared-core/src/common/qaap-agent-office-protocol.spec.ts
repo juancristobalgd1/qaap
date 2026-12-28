@@ -47,6 +47,7 @@ describe('qaap-agent-office-protocol', () => {
                 'office_write_cells': 'write_cells',
                 'office_format_cells': 'format_cells',
                 'office_manage_sheets': 'manage_sheets',
+                'office_add_chart': 'add_chart',
             });
         });
 
