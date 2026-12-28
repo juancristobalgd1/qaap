@@ -290,6 +290,10 @@ export class QaapQaiqAgUiStreamEmitter implements QaapCliAgUiStreamEmitter {
         if (!trimmed) {
             return [];
         }
+        const closed = this.closeUnframedText(trimmed);
+        if (closed) {
+            return closed;
+        }
         const existingId = this.findTextIdWithContent(trimmed);
         if (existingId) {
             return [];
@@ -318,10 +322,64 @@ export class QaapQaiqAgUiStreamEmitter implements QaapCliAgUiStreamEmitter {
         ];
     }
 
+    /** Whether the CLI marks where this message starts and ends. The ACP bridge only sends deltas and then the whole message. */
+    protected isFramed(messageId: string): boolean {
+        for (const block of this.blockByIndex.values()) {
+            if (block.messageId === messageId) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Ends the live text of a CLI that does not mark blocks, once `snapshot` (its whole text) arrives or, without one,
+     * whatever comes after it. Left open, it would take the texts that follow, which are then added again on their own.
+     */
+    protected closeUnframedText(snapshot?: string): QaapAgUiEvent[] | undefined {
+        const messageId = this.liveTextId;
+        if (!messageId || this.isFramed(messageId)) {
+            return undefined;
+        }
+        const missing = missingTail(this.textContentById.get(messageId) ?? '', snapshot);
+        if (missing === undefined) {
+            return undefined;
+        }
+        this.textContentById.set(messageId, snapshot ?? this.liveText.trim());
+        this.clearLiveTextIfCurrent(messageId);
+        return [
+            ...(missing ? [{ type: 'TEXT_MESSAGE_CONTENT' as const, messageId, delta: missing }] : []),
+            { type: 'TEXT_MESSAGE_END', messageId },
+        ];
+    }
+
+    /** {@link closeUnframedText} for a thought. */
+    protected closeUnframedThought(snapshot?: string): QaapAgUiEvent[] | undefined {
+        const messageId = this.liveThoughtId;
+        if (!messageId || this.isFramed(messageId)) {
+            return undefined;
+        }
+        const missing = missingTail(this.thoughtContentById.get(messageId) ?? '', snapshot);
+        if (missing === undefined) {
+            return undefined;
+        }
+        this.thoughtContentById.set(messageId, snapshot ?? this.liveThinking.trim());
+        this.liveThoughtId = undefined;
+        this.liveThinking = '';
+        return [
+            ...(missing ? [{ type: 'REASONING_MESSAGE_CONTENT' as const, messageId, delta: missing }] : []),
+            { type: 'REASONING_MESSAGE_END', messageId },
+        ];
+    }
+
     protected syncSnapshotThought(content: string): QaapAgUiEvent[] {
         const trimmed = content.trim();
         if (!trimmed) {
             return [];
+        }
+        const closed = this.closeUnframedThought(trimmed);
+        if (closed) {
+            return closed;
         }
         const priorId = this.liveThoughtId ?? this.findPartialThoughtId(trimmed);
         if (priorId) {
@@ -357,6 +415,7 @@ export class QaapQaiqAgUiStreamEmitter implements QaapCliAgUiStreamEmitter {
         if (!this.startedTools.has(toolCallId)) {
             this.startedTools.add(toolCallId);
             this.toolArgsById.set(toolCallId, args);
+            events.push(...this.closeUnframedThought() ?? [], ...this.closeUnframedText() ?? []);
             events.push({
                 type: 'TOOL_CALL_START',
                 toolCallId,
@@ -422,7 +481,11 @@ export class QaapQaiqAgUiStreamEmitter implements QaapCliAgUiStreamEmitter {
         if (!trimmed) {
             return [];
         }
-        const priorId = this.liveTextId ?? this.findPartialTextId(trimmed);
+        const closed = this.closeUnframedText(trimmed);
+        if (closed) {
+            return closed;
+        }
+        const priorId = this.liveTextId ?? this.findTextIdWithContent(trimmed) ?? this.findPartialTextId(trimmed);
         if (priorId) {
             const prior = this.textContentById.get(priorId) ?? '';
             const wasLiveText = this.liveTextId === priorId;
@@ -508,4 +571,14 @@ export class QaapQaiqAgUiStreamEmitter implements QaapCliAgUiStreamEmitter {
         this.seq += 1;
         return `${prefix}-${this.seq}`;
     }
+}
+
+/** What `snapshot` has after the `streamed` text; `undefined` when it is another text. Without a snapshot nothing is missing. */
+function missingTail(streamed: string, snapshot: string | undefined): string | undefined {
+    if (snapshot === undefined) {
+        return '';
+    }
+    // Snapshots come trimmed, what was streamed does not.
+    const known = streamed.trimStart();
+    return snapshot.startsWith(known) ? snapshot.slice(known.length) : snapshot === known.trimEnd() ? '' : undefined;
 }

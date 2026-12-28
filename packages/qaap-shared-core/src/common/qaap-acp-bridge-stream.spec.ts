@@ -7,6 +7,7 @@ import { expect } from 'chai';
 import { classifyQaapAcpBridgeLine, decideQaapAcpBridgeLine, isQaapAcpBridgeLog, QaapAcpSniffingStreamAccumulator } from './qaap-acp-bridge-stream';
 import { filterQaiqStreamProcessLogLines } from './qaap-qaiq-stream';
 import { QaapPlainTextStreamAccumulator } from './qaap-plain-text-stream';
+import { applyQaapAgUiEventToReducer, createQaapAgUiTraceReducer } from './qaap-ag-ui-transcript-adapter';
 import { createAgUiCliStreamEmitter } from './qaap-cli-ag-ui-stream';
 import { createAgentStreamAccumulator, parseAgentLogForTranscript } from './qaap-cli-transcript-stream';
 import { QaapOpencodeStreamAccumulator } from './qaap-opencode-stream';
@@ -145,6 +146,56 @@ describe('qaap-acp-bridge-stream', () => {
         const events = emitter.push(BRIDGE_LOG);
         expect(events.length).to.be.greaterThan(0);
         expect(JSON.stringify(events)).to.contain('Hello from ACP');
+    });
+
+    describe('a turn that says several texts', () => {
+        const delta = (type: 'text' | 'thinking', text: string): object => ({
+            type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: `${type}_delta`, [type]: text } },
+        });
+        const message = (...content: object[]): object => ({ type: 'assistant', message: { role: 'assistant', content } });
+        const tool = (id: string): object[] => [
+            message({ type: 'tool_use', id, name: 'Bash', input: { command: 'ls' } }),
+            { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'a.ts' }] } },
+        ];
+        const trace = (...lines: object[]): string[] => {
+            const emitter = createAgUiCliStreamEmitter('opencode')!;
+            let state = createQaapAgUiTraceReducer('m');
+            for (const line of [{ type: 'system', subtype: 'init', qaap_transport: 'acp' }, ...lines]) {
+                for (const event of emitter.push(`${JSON.stringify(line)}\n`)) {
+                    state = applyQaapAgUiEventToReducer(state, event);
+                }
+            }
+            return state.traceEvents.map(event => event.type === 'tool_call' ? event.id
+                : event.type === 'assistant_text' || event.type === 'thought' ? `${event.type} ${event.status}: ${event.content}` : event.type);
+        };
+
+        it('keeps each text once and apart, since the bridge does not mark where a block starts and ends', () => {
+            expect(trace(
+                delta('thinking', 'Look'), delta('thinking', ' first.'), delta('text', 'I will '), delta('text', 'look.\n'),
+                message({ type: 'thinking', thinking: 'Look first.' }, { type: 'text', text: 'I will look.\n' }),
+                ...tool('t1'),
+                delta('thinking', 'Again.'), delta('text', 'Once more.'),
+                message({ type: 'thinking', thinking: 'Again.' }, { type: 'text', text: 'Once more.' }),
+                ...tool('t2'),
+                delta('text', 'Done: '), delta('text', 'a.ts'),
+                message({ type: 'text', text: 'Done: a.ts' }),
+                { type: 'result', subtype: 'success', result: 'Done: a.ts' },
+            )).to.deep.equal([
+                'thought completed: Look first.', 'assistant_text completed: I will look.\n', 't1',
+                'thought completed: Again.', 'assistant_text completed: Once more.', 't2',
+                'assistant_text completed: Done: a.ts',
+            ]);
+        });
+
+        it('ends a text at the tool that follows it, also when its whole message comes later or never', () => {
+            expect(trace(delta('text', 'Looking.\n'), ...tool('t1'), message({ type: 'text', text: 'Looking.' }), delta('text', 'Looking. Found it.')))
+                .to.deep.equal(['assistant_text completed: Looking.\n', 't1', 'assistant_text streaming: Looking. Found it.']);
+        });
+
+        it('adds what the stream missed, and nothing else', () => {
+            expect(trace(delta('text', 'One, '), message({ type: 'text', text: 'One, two.' }), delta('text', 'Three.'), message({ type: 'text', text: 'Three.' })))
+                .to.deep.equal(['assistant_text completed: One, two.', 'assistant_text completed: Three.']);
+        });
     });
 
     describe('Copilot and Grok through the ACP bridge', () => {
