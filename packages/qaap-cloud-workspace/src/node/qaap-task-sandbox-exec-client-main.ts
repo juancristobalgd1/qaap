@@ -88,12 +88,14 @@ async function main(): Promise<void> {
 
     let exited = false;
     const decoder = new QaapSandboxFrameDecoder();
+    // One listener for the whole run: a chunk can hold many frames, and a listener per blocked frame makes Node
+    // print a MaxListenersExceededWarning into the stderr of the command.
+    process.stdout.on('drain', () => socket.resume());
     socket.on('data', (chunk: Buffer) => {
         for (const { type, payload } of decoder.push(chunk)) {
             if (type === QaapSandboxFrame.Stdout) {
                 if (!process.stdout.write(payload)) {
                     socket.pause();
-                    process.stdout.once('drain', () => socket.resume());
                 }
             } else if (type === QaapSandboxFrame.Stderr) {
                 process.stderr.write(payload);
