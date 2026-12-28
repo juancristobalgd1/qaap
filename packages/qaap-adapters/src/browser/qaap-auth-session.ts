@@ -184,9 +184,17 @@ export function writeQaapSignedIn(provider: QaapAuthProvider): void {
     writeQaapAuthSession(provider);
 }
 
+/** `sessionStorage` key of the unsaved IDE text kept for the next reload. The login gate removes it by the same name. */
+export const QAAP_EDITOR_RECOVERY_STORAGE_KEY = 'qaap.editorRecovery.v1';
+
 export function clearQaapAuthSession(): void {
     if (typeof window === 'undefined' || !window.localStorage) {
         return;
+    }
+    try {
+        window.sessionStorage.removeItem(QAAP_EDITOR_RECOVERY_STORAGE_KEY);
+    } catch {
+        // Storage can be disabled by browser policy.
     }
     // The login gate paints this user's project names from it on the next load.
     clearQaapWorkHubShellSnapshot();

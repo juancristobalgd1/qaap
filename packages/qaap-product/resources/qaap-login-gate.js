@@ -417,7 +417,11 @@
         return false;
     }
 
-    function clearStaleAuthLocalStorage() {
+    /** @param err why the session check failed: 'unsigned' when the server answered that nobody is signed in. */
+    function clearStaleAuthLocalStorage(err) {
+        if (err && err.message === 'unsigned') {
+            forgetUnsavedEditorText();
+        }
         try {
             var keysToRemove = [];
             var k, storageKey;
@@ -895,6 +899,16 @@
         } catch (e) {
             return undefined;
         }
+    }
+
+    /**
+     * Unsaved IDE text kept for the next reload (QAAP_EDITOR_RECOVERY_STORAGE_KEY). Only when the session really
+     * ended: a server that restarts fails the session check of the very reload this text is kept for.
+     */
+    function forgetUnsavedEditorText() {
+        try {
+            window.sessionStorage.removeItem('qaap.editorRecovery.v1');
+        } catch (e) { /* ignore */ }
     }
 
     function forgetWorkHubShellSnapshot() {
@@ -1967,6 +1981,7 @@
             }
         } catch (e) { /* ignore */ }
         forgetWorkHubShellSnapshot();
+        forgetUnsavedEditorText();
         try {
             var logoutParams = new URLSearchParams(window.location.search);
             logoutParams.delete('qaapLogout');
@@ -2097,9 +2112,9 @@
                     }
                     loadBundleForVerifiedSession();
                 })
-                .catch(function () {
+                .catch(function (err) {
                     stripOAuthQueryParams();
-                    clearStaleAuthLocalStorage();
+                    clearStaleAuthLocalStorage(err);
                     if (document.body) {
                         showGateAndLoadBundle();
                     } else {
@@ -2225,9 +2240,9 @@
                 }
                 throw new Error('unsigned');
             })
-            .catch(function () {
+            .catch(function (err) {
                 if (isSignedIn()) {
-                    clearStaleAuthLocalStorage();
+                    clearStaleAuthLocalStorage(err);
                 }
                 trySkipAuthDevMode().then(function (skipped) {
                     if (skipped !== true) {

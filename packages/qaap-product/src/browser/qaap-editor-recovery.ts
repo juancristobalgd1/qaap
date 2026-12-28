@@ -4,23 +4,25 @@
 // *****************************************************************************
 
 import type { MonacoEditorModel } from '@theia/monaco/lib/browser/monaco-editor-model';
+import { QAAP_EDITOR_RECOVERY_STORAGE_KEY as key } from '@theia/qaap-adapters/lib/browser/qaap-auth-session';
 
 export interface EditorDraft {
     readonly uri: string;
     readonly text: string;
     readonly at: number;
+    /** The workspace that was open, '' for none. Only that workspace offers the draft. */
+    readonly workspace: string;
 }
 
-const key = 'qaap.editorRecovery.v1';
-const maxAge = 60 * 60 * 1000;
+/** An automatic reload can happen at night: the text has to be there the next day. The tab's storage ends with the tab. */
+const maxAge = 24 * 60 * 60 * 1000;
 const maxChars = 1024 * 1024;
 const maxDrafts = 20;
 
-/** One tab, one account. Only the IDE which captured a draft can offer it for recovery. */
+/** Unsaved text of one tab and one account. */
 export class QaapEditorRecovery {
 
-    constructor(protected readonly storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>,
-        protected readonly account: string, protected readonly workspace: string) { }
+    constructor(protected readonly storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>, protected readonly account: string) { }
 
     static clear(storage: Pick<Storage, 'removeItem'>): void {
         try {
@@ -30,7 +32,12 @@ export class QaapEditorRecovery {
         }
     }
 
-    read(): EditorDraft[] {
+    /** The drafts of a workspace. Drafts of another account and expired ones are deleted from the storage. */
+    read(workspace: string): EditorDraft[] {
+        return this.readAll().filter(draft => draft.workspace === workspace);
+    }
+
+    protected readAll(): EditorDraft[] {
         try {
             const raw = this.storage.getItem(key);
             if (!raw) {
@@ -43,20 +50,25 @@ export class QaapEditorRecovery {
             }
             const now = Date.now();
             const drafts = value.drafts.filter((draft: EditorDraft) => typeof draft?.uri === 'string'
-                && /^(file|untitled):/.test(draft.uri) && typeof draft.text === 'string'
+                && /^(file|untitled):/.test(draft.uri) && typeof draft.text === 'string' && typeof draft.workspace === 'string'
                 && typeof draft.at === 'number' && draft.at <= now && now - draft.at < maxAge);
-            if (!drafts.length) {
-                QaapEditorRecovery.clear(this.storage);
+            if (drafts.length !== value.drafts.length) {
+                this.write(drafts);
             }
-            return value.workspace === this.workspace ? drafts : [];
+            return drafts;
         } catch {
             QaapEditorRecovery.clear(this.storage);
             return [];
         }
     }
 
-    /** Called synchronously on pagehide, never on a keystroke. Preserve unanswered offers across a second reload. */
-    capture(models: readonly MonacoEditorModel[]): void {
+    /** Deletes the expired drafts. */
+    prune(): void {
+        this.readAll();
+    }
+
+    /** Called synchronously on pagehide, never on a keystroke. Keeps the unanswered drafts, also those of other workspaces. */
+    capture(models: readonly MonacoEditorModel[], workspace: string): void {
         const drafts: EditorDraft[] = [];
         let remaining = maxChars;
         for (const model of models) {
@@ -67,7 +79,7 @@ export class QaapEditorRecovery {
                 if (!model.isDisposed() && model.dirty && /^(file|untitled):/.test(model.uri)
                     && model.textEditorModel.getValueLength() <= remaining) {
                     const text = model.getText();
-                    drafts.push({ uri: model.uri, text, at: Date.now() });
+                    drafts.push({ uri: model.uri, text, at: Date.now(), workspace });
                     remaining -= text.length;
                 }
             } catch {
@@ -75,19 +87,15 @@ export class QaapEditorRecovery {
             }
         }
         if (drafts.length) {
-            for (const old of this.read()) {
+            for (const old of this.readAll()) {
                 if (drafts.length < maxDrafts && old.text.length <= remaining
-                    && !drafts.some(draft => draft.uri === old.uri && draft.text === old.text)) {
+                    && !drafts.some(draft => draft.uri === old.uri && draft.text === old.text && draft.workspace === old.workspace)) {
                     drafts.push(old);
                     remaining -= old.text.length;
                 }
             }
             this.write(drafts);
         }
-    }
-
-    contains(draft: EditorDraft): boolean {
-        return this.read().some(item => this.matches(item, draft));
     }
 
     /** Only release a backup once the new editor can be captured on the next reload. */
@@ -106,13 +114,9 @@ export class QaapEditorRecovery {
         return true;
     }
 
-    protected matches(item: EditorDraft, draft: EditorDraft): boolean {
-        return item.uri === draft.uri && item.at === draft.at && item.text === draft.text;
-    }
-
     forget(draft: EditorDraft): void {
-        const drafts = this.read();
-        const index = drafts.findIndex(item => this.matches(item, draft));
+        const drafts = this.readAll();
+        const index = drafts.findIndex(item => item.uri === draft.uri && item.at === draft.at && item.text === draft.text);
         if (index >= 0) {
             drafts.splice(index, 1);
             this.write(drafts);
@@ -120,14 +124,19 @@ export class QaapEditorRecovery {
     }
 
     protected write(drafts: EditorDraft[]): void {
+        // Over the browser quota the longest text goes first, so that one large file does not cost all the others.
+        const kept = [...drafts];
+        while (kept.length) {
+            try {
+                this.storage.setItem(key, JSON.stringify({ account: this.account, drafts: kept }));
+                return;
+            } catch {
+                const longest = kept.reduce((most, draft, index) => draft.text.length > kept[most].text.length ? index : most, 0);
+                kept.splice(longest, 1);
+            }
+        }
         if (!drafts.length) {
             QaapEditorRecovery.clear(this.storage);
-            return;
-        }
-        try {
-            this.storage.setItem(key, JSON.stringify({ account: this.account, workspace: this.workspace, drafts }));
-        } catch {
-            // Best effort. Keep any earlier backup if this one exceeds the browser quota.
         }
     }
 }

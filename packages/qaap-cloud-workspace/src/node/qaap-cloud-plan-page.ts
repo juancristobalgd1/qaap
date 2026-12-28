@@ -109,7 +109,7 @@ ${QAAP_BILLING_PLANS.filter(plan => isQaapPaidPlanId(plan.id)).map(plan => this.
             say(t.failed, true);
         });
     }
-    document.getElementById('signout').addEventListener('click', () => post(t.signout, {}).finally(() => location.assign('/')));
+    document.getElementById('signout').addEventListener('click', () => post(t.signout, {}).finally(() => location.assign('/?qaapLogout=1')));
     // Coming back from the back button must not leave the buttons disabled.
     addEventListener('pageshow', event => { if (event.persisted) { buttons.forEach(button => { button.disabled = false; }); say(''); } });
     const query = new URLSearchParams(location.search);
