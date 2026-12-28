@@ -244,6 +244,8 @@ export class QaapWorkHubAuxPanel {
     protected readonly deviceView: HTMLElement;
     protected readonly pluginsHost: QaapWorkHubAuxPluginsHost;
     protected readonly pluginApps = new Map<string, QaapWorkHubPluginApp>();
+    /** The open workbook of a spreadsheet tab, shown as the tab's title. */
+    protected readonly workbookNames = new Map<string, string>();
     /** The pane the launcher shows; the last one chosen in this session (Views by default). */
     protected launcherSegment: QaapWorkHubAuxLauncherSegment = QaapWorkHubAuxPanel.readLauncherSegment();
     /** The track that holds the views and plugins panes; rendered only while the plugin feature is on. */
@@ -352,7 +354,16 @@ export class QaapWorkHubAuxPanel {
         bar.append(this.menuButton, this.tabStrip, addButton, spacer, this.maximizeButton, closeToggle);
 
         this.pluginsHost = host.plugins ?? QAAP_WORK_HUB_NO_AUX_PLUGINS;
-        this.pluginView = new QaapWorkHubAuxPluginView(this.pluginsHost, host.useOfficeSelection);
+        this.pluginView = new QaapWorkHubAuxPluginView(this.pluginsHost, host.useOfficeSelection, (key, name) => {
+            if (this.workbookNames.get(key) !== name) {
+                if (name) {
+                    this.workbookNames.set(key, name);
+                } else {
+                    this.workbookNames.delete(key);
+                }
+                this.renderTabs();
+            }
+        });
         this.toDispose.push(this.pluginView);
         const body = document.createElement('div');
         body.className = 'qaap-work-hub-aux-panel-body';
@@ -1101,7 +1112,7 @@ export class QaapWorkHubAuxPanel {
     /** The label and icon of a tab: a plugin tab carries its plugin's name, every other kind its own view spec. */
     protected specOf(kind: QaapWorkHubAuxPanelViewKind, key?: string): ViewSpec {
         return key !== undefined
-            ? { label: this.pluginApps.get(key)?.title ?? key, description: '', icon: 'codicon-extensions' }
+            ? { label: this.workbookNames.get(key) ?? this.pluginApps.get(key)?.title ?? key, description: '', icon: 'codicon-extensions' }
             : viewSpec(kind);
     }
 

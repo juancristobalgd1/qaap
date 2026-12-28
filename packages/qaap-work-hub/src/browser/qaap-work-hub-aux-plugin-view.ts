@@ -7,7 +7,7 @@ import { Disposable } from '@theia/core/lib/common/disposable';
 import { Event } from '@theia/core/lib/common/event';
 import { nls } from '@theia/core/lib/common/nls';
 import {
-    isQaapOfficeAppName, isQaapOfficeContextRequest, isQaapOfficePickRequest, QAAP_OFFICE_APPEARANCE, QAAP_OFFICE_CONTEXT_RESULT,
+    isQaapOfficeAppName, isQaapOfficeContextRequest, isQaapOfficeDocumentNotice, isQaapOfficePickRequest, QAAP_OFFICE_APPEARANCE, QAAP_OFFICE_CONTEXT_RESULT,
     QAAP_OFFICE_FORMATS, QAAP_OFFICE_MARKETPLACE, QAAP_OFFICE_PICK_AVAILABLE, QAAP_OFFICE_PICK_RESULT, QAAP_OFFICE_VIEWER_ID,
     type QaapOfficeContextRequest, type QaapOfficePickRequest, type QaapOfficePickResult,
 } from '@theia/qaap-plugins/lib/common/qaap-office-apps';
@@ -65,6 +65,8 @@ export class QaapWorkHubAuxPluginView implements Disposable {
     constructor(
         protected readonly host: QaapWorkHubAuxPluginsHost,
         protected readonly useOfficeSelection?: (request: QaapOfficeContextRequest) => boolean | Promise<boolean>,
+        /** A spreadsheet app now shows this file: its tab takes the workbook's name. */
+        protected readonly showWorkbookName?: (key: string, name: string | undefined) => void,
     ) {
         this.element.className = 'qaap-work-hub-aux-plugin';
         this.element.setAttribute('aria-label', nls.localize('qaap/workHubAuxPanel/pluginApp', 'Plugin app'));
@@ -77,6 +79,7 @@ export class QaapWorkHubAuxPluginView implements Disposable {
                 frame.bridge?.dispose();
                 frame.content.remove();
                 this.frames.delete(key);
+                this.showWorkbookName?.(key, undefined);
             }
         }
     }
@@ -120,7 +123,8 @@ export class QaapWorkHubAuxPluginView implements Disposable {
             if (state && app.plugin.bundled && app.plugin.id === `${name}@${QAAP_OFFICE_MARKETPLACE}`
                 && app.id === QAAP_OFFICE_VIEWER_ID && isQaapOfficeAppName(name)) {
                 frame.dataset.qaapOfficeApp = name;
-                state.bridge = this.connectOfficeFrame(frame, content, QAAP_OFFICE_FORMATS[name]);
+                state.bridge = this.connectOfficeFrame(frame, content, QAAP_OFFICE_FORMATS[name],
+                    name === 'spreadsheets' ? file => this.showWorkbookName?.(app.key, file.replace(/\.xlsx$/i, '')) : undefined);
             }
         } catch {
             if (this.frames.get(app.key)?.content !== content) {
@@ -136,7 +140,7 @@ export class QaapWorkHubAuxPluginView implements Disposable {
         }
     }
 
-    protected connectOfficeFrame(frame: HTMLIFrameElement, content: HTMLElement, extension: string): Disposable {
+    protected connectOfficeFrame(frame: HTMLIFrameElement, content: HTMLElement, extension: string, showName?: (file: string) => void): Disposable {
         const handles = new Map<number, FileSystemFileHandle>();
         const topWindow = window as Window & {
             showOpenFilePicker?(options: { types: { accept: Record<string, string[]> }[] }): Promise<FileSystemFileHandle[]>;
@@ -186,6 +190,10 @@ export class QaapWorkHubAuxPluginView implements Disposable {
         const listener = async (event: MessageEvent): Promise<void> => {
             const source = frame.contentWindow;
             if (!source || event.source !== source || event.origin !== 'null' || !content.isConnected) {
+                return;
+            }
+            if (showName && isQaapOfficeDocumentNotice(event.data)) {
+                showName(event.data.name);
                 return;
             }
             const visible = !content.hidden && !this.element.hidden && this.element.getClientRects().length > 0;

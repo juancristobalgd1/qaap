@@ -36,6 +36,7 @@ export type OfficeAgentReadRange =
     | { readonly kind: 'cells'; readonly sheet?: string; readonly first: string; readonly last: string };
 
 export interface OfficeAgentRead {
+    readonly cells?: readonly import('@theia/qaap-shared-core/lib/common/qaap-spreadsheet-edit').SpreadsheetDetail[];
     readonly text?: string;
     readonly tsv?: string;
     readonly truncated: boolean;
@@ -47,7 +48,7 @@ export interface OfficeAgentRead {
  */
 export interface OfficeAgentAdapter {
     location(): OfficeAgentLocation | undefined;
-    counts(): { readonly pages?: number; readonly slides?: number; readonly sheets?: number };
+    counts(): { readonly pages?: number; readonly slides?: number; readonly sheets?: number; readonly editable?: boolean };
     read(range: OfficeAgentReadRange | undefined): Promise<OfficeAgentRead>;
     /** Moves the view there and returns the destination's rectangle for the cursor. */
     goto(target: QaapAgentOfficeGotoRequest): Promise<OfficeAgentRect | undefined>;
@@ -283,7 +284,7 @@ export async function runOfficeAgentOp(
         }
         const read = await agent.read(range.value);
         await officeAgentGlide(agent.viewRect(), false, label);
-        return { ...(read.text !== undefined ? { text: read.text } : {}), ...(read.tsv !== undefined ? { tsv: read.tsv } : {}),
+        return { ...(read.cells ? { cells: read.cells } : {}), ...(read.text !== undefined ? { text: read.text } : {}), ...(read.tsv !== undefined ? { tsv: read.tsv } : {}),
             truncated: read.truncated, ...locationBody(view) };
     }
     if (op === 'goto') {

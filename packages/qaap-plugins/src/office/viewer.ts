@@ -17,6 +17,8 @@ export type OfficeMatch = (signal: AbortSignal) => void | Promise<void>;
 
 export interface OfficeDocument {
     dispose(): void;
+    reload?(): Promise<void>;
+    edit?(args: Readonly<Record<string, unknown>>): Promise<void>;
     /** What the agent operations need from this format: location, pages/slides/sheets, reads and moves. */
     readonly agent?: OfficeAgentAdapter;
     setFit?(mode: OfficeFit): void;
@@ -34,7 +36,8 @@ const FLOATING_HIDE_DELAY = 1500;
 const FLOATING_REVEAL_EDGE = 80;
 
 export interface OfficeViewer {
-    open(file: ArrayBuffer, viewport: HTMLElement, controls: HTMLElement): Promise<OfficeDocument>;
+    blank?(sheet: string): Promise<ArrayBuffer>;
+    open(file: ArrayBuffer, viewport: HTMLElement, controls: HTMLElement, workspaceToken?: number, entries?: readonly string[]): Promise<OfficeDocument>;
 }
 
 function element<T extends HTMLElement>(id: string): T {
@@ -258,10 +261,8 @@ export function startOfficeViewer(viewer: OfficeViewer): void {
         content.append(candidate);
         try {
             const data = await file.arrayBuffer();
-            if (input.accept !== '.pdf') {
-                checkOfficeArchive(data);
-            }
-            const newView = await viewer.open(data, candidate, candidateControls);
+            const entries = input.accept !== '.pdf' ? checkOfficeArchive(data) : [];
+            const newView = await viewer.open(data, candidate, candidateControls, source === 'agent' ? documentToken + 1 : undefined, entries);
             setSearchView(newView);
             view?.dispose();
             view = newView;
@@ -349,6 +350,10 @@ export function startOfficeViewer(viewer: OfficeViewer): void {
             return;
         }
         error.textContent = '';
+        if (reload && view?.reload) {
+            void view.reload().catch(() => { error.textContent = error.dataset.open ?? ''; });
+            return;
+        }
         // Only "Reload from disk" of a file that has a stored host handle uses the native handle round trip.
         const handle = reload && nativePicker && currentFile ? handles.get(currentFile) : undefined;
         if (handle === undefined || pendingPicker !== undefined) {
@@ -489,6 +494,22 @@ export function startOfficeViewer(viewer: OfficeViewer): void {
             return;
         }
         try {
+            if (command.op === 'blank') {
+                if (!viewer.blank || typeof command.args?.sheet !== 'string') {
+                    throw new Error('Expected a spreadsheet viewer.');
+                }
+                replyAgent(command.requestId, { ok: true, result: await viewer.blank(command.args.sheet) });
+                return;
+            }
+            if (command.op === 'edit') {
+                if (!view?.edit || active || command.args?.token !== documentToken) {
+                    throw new Error('Open the editable workspace workbook first.');
+                }
+                await view.edit(command.args);
+                resetOfficeAgentFind();
+                replyAgent(command.requestId, { ok: true, result: await runOfficeAgentOp(view, 'state', {}, command.label) });
+                return;
+            }
             if (command.op === 'load') {
                 if (active || !command.file) {
                     throw new Error('The viewer is busy opening another file.');
@@ -569,7 +590,9 @@ export function addOfficePager(
 }
 
 /** Inspect the ZIP central directory before handing an Office file to a renderer. */
-function checkOfficeArchive(data: ArrayBuffer): void {
+function checkOfficeArchive(data: ArrayBuffer): string[] {
+    const names: string[] = [];
+    const decoder = new TextDecoder();
     const view = new DataView(data);
     let footer = view.byteLength - 22;
     const searchLimit = Math.max(0, footer - 65535);
@@ -591,6 +614,7 @@ function checkOfficeArchive(data: ArrayBuffer): void {
         if (offset + 46 > end || view.getUint32(offset, true) !== 0x02014b50) {
             throw new Error('Invalid ZIP entry');
         }
+        names.push(decoder.decode(new Uint8Array(data, offset + 46, view.getUint16(offset + 28, true))));
         expanded += view.getUint32(offset + 24, true);
         if (expanded > 128 * 1024 * 1024) {
             throw new Error('Expanded Office file is too large');
@@ -600,4 +624,5 @@ function checkOfficeArchive(data: ArrayBuffer): void {
     if (offset !== end) {
         throw new Error('Invalid ZIP size');
     }
+    return names;
 }

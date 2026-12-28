@@ -51,7 +51,7 @@ function labels(name: QaapOfficeAppName): { title: string; description: string }
         };
         case 'spreadsheets': return {
             title: nls.localize('qaap/office/spreadsheets', 'Spreadsheets'),
-            description: nls.localize('qaap/office/spreadsheetsDesc', 'Read Excel workbooks and switch between sheets.'),
+            description: nls.localize('qaap/office/spreadsheetsDesc', 'Create and edit Excel workbooks in your project.'),
         };
         case 'documents': return {
             title: nls.localize('qaap/office/documents', 'Documents'),
@@ -124,6 +124,301 @@ export function officeAppIconFile(name: string): string | undefined {
     return isQaapOfficeAppName(name) ? packageFile(`src/icons/${QAAP_OFFICE_MARKETPLACE}/${name}.png`) : undefined;
 }
 
+/** The texts of the sheet editor's menus, sent to the viewer as one JSON attribute. */
+function bookLabels(): Record<string, string> {
+    return {
+        files: nls.localize('qaap/office/book/menu/files', 'Files'),
+        openFile: nls.localize('qaap/office/book/menu/openFile', 'Open file…'),
+        goTo: nls.localize('qaap/office/book/menu/goTo', 'Go to'),
+        firstCell: nls.localize('qaap/office/book/menu/firstCell', 'First cell'),
+        lastCell: nls.localize('qaap/office/book/menu/lastCell', 'Last cell with data'),
+        typeHere: nls.localize('qaap/office/book/menu/typeHere', 'Type a value, or = for a formula'),
+        note: nls.localize('qaap/office/book/menu/note', 'Note'),
+        notePlaceholder: nls.localize('qaap/office/book/menu/notePlaceholder', 'Write a note for this cell'),
+        save: nls.localize('qaap/office/book/menu/save', 'Save'),
+        notes: nls.localize('qaap/office/book/menu/notes', 'Notes in this sheet'),
+        noNotes: nls.localize('qaap/office/book/menu/noNotes', 'No notes in this sheet'),
+        fileActions: nls.localize('qaap/office/book/menu/fileActions', 'File actions'),
+        download: nls.localize('qaap/office/book/menu/download', 'Download a copy'),
+        find: nls.localize('qaap/office/book/menu/find', 'Find in file'),
+        reload: nls.localize('qaap/office/book/menu/reload', 'Reload from disk'),
+        rename: nls.localize('qaap/office/book/menu/rename', 'Rename'),
+        duplicate: nls.localize('qaap/office/book/menu/duplicate', 'Duplicate sheet'),
+        deleteSheet: nls.localize('qaap/office/book/menu/deleteSheet', 'Delete sheet'),
+        sheetActions: nls.localize('qaap/office/book/menu/sheetActions', 'Sheet actions'),
+        allSheets: nls.localize('qaap/office/book/menu/allSheets', 'All sheets'),
+        addSheet: nls.localize('qaap/office/book/menu/addSheet', 'Add sheet'),
+        blankSheet: nls.localize('qaap/office/book/menu/blankSheet', 'Blank sheet'),
+        alignment: nls.localize('qaap/office/book/menu/alignment', 'Alignment and text'),
+        left: nls.localize('qaap/office/book/menu/left', 'Left'),
+        center: nls.localize('qaap/office/book/menu/center', 'Center'),
+        right: nls.localize('qaap/office/book/menu/right', 'Right'),
+        automatic: nls.localize('qaap/office/book/menu/automatic', 'Automatic'),
+        automaticHint: nls.localize('qaap/office/book/menu/automaticHint', 'Based on each cell’s content'),
+        top: nls.localize('qaap/office/book/menu/top', 'Top'),
+        middle: nls.localize('qaap/office/book/menu/middle', 'Middle'),
+        bottom: nls.localize('qaap/office/book/menu/bottom', 'Bottom'),
+        fontSize: nls.localize('qaap/office/book/menu/fontSize', 'Font size'),
+        wrapping: nls.localize('qaap/office/book/menu/wrapping', 'Text wrapping'),
+        overflow: nls.localize('qaap/office/book/menu/overflow', 'Overflow'),
+        wrap: nls.localize('qaap/office/book/menu/wrap', 'Wrap'),
+        customColor: nls.localize('qaap/office/book/menu/customColor', 'Custom color'),
+        number: nls.localize('qaap/office/book/menu/number', 'Number'),
+        integer: nls.localize('qaap/office/book/menu/integer', 'Whole number'),
+        currency: nls.localize('qaap/office/book/menu/currency', 'Currency'),
+        percent: nls.localize('qaap/office/book/menu/percent', 'Percent'),
+        date: nls.localize('qaap/office/book/menu/date', 'Date'),
+        plainText: nls.localize('qaap/office/book/menu/plainText', 'Plain text'),
+        more: nls.localize('qaap/office/book/menu/more', 'More'),
+        conditional: nls.localize('qaap/office/book/menu/conditional', 'Conditional formatting'),
+        greaterThan: nls.localize('qaap/office/book/menu/greaterThan', 'Greater than'),
+        lessThan: nls.localize('qaap/office/book/menu/lessThan', 'Less than'),
+        equal: nls.localize('qaap/office/book/menu/equal', 'Equal to'),
+        containsText: nls.localize('qaap/office/book/menu/containsText', 'Text contains'),
+        value: nls.localize('qaap/office/book/menu/value', 'Value'),
+        apply: nls.localize('qaap/office/book/menu/apply', 'Apply color'),
+        removeRules: nls.localize('qaap/office/book/menu/removeRules', 'Remove rules here'),
+        insertRows: nls.localize('qaap/office/book/menu/insertRows', 'Insert rows'),
+        insertColumns: nls.localize('qaap/office/book/menu/insertColumns', 'Insert columns'),
+        above: nls.localize('qaap/office/book/menu/above', 'Above'),
+        below: nls.localize('qaap/office/book/menu/below', 'Below'),
+        leftSide: nls.localize('qaap/office/book/menu/leftSide', 'To the left'),
+        rightSide: nls.localize('qaap/office/book/menu/rightSide', 'To the right'),
+        underline: nls.localize('qaap/office/book/menu/underline', 'Underline'),
+        strikethrough: nls.localize('qaap/office/book/menu/strikethrough', 'Strikethrough'),
+        borders: nls.localize('qaap/office/book/menu/borders', 'Borders'),
+        allBorders: nls.localize('qaap/office/book/menu/allBorders', 'All borders'),
+        outerBorder: nls.localize('qaap/office/book/menu/outerBorder', 'Outer border'),
+        noBorder: nls.localize('qaap/office/book/menu/noBorder', 'No border'),
+        moreActions: nls.localize('qaap/office/book/menu/moreActions', 'More actions'),
+        undo: nls.localize('qaap/office/book/menu/undo', 'Undo'),
+        redo: nls.localize('qaap/office/book/menu/redo', 'Redo'),
+        clear: nls.localize('qaap/office/book/menu/clear', 'Clear contents'),
+        deleteRows: nls.localize('qaap/office/book/menu/deleteRows', 'Delete rows'),
+        deleteColumns: nls.localize('qaap/office/book/menu/deleteColumns', 'Delete columns'),
+        textColor: nls.localize('qaap/office/book/menu/textColor', 'Text color'),
+        defaultColor: nls.localize('qaap/office/book/menu/defaultColor', 'Default color'),
+        noFill: nls.localize('qaap/office/book/menu/noFill', 'No fill'),
+        export: nls.localize('qaap/office/book/menu/export', 'Export'),
+        protectedSheet: nls.localize('qaap/office/book/menu/protectedSheet', 'This sheet is protected'),
+        black: nls.localize('qaap/office/book/menu/black', 'Black'),
+        gray: nls.localize('qaap/office/book/menu/gray', 'Gray'),
+        white: nls.localize('qaap/office/book/menu/white', 'White'),
+        red: nls.localize('qaap/office/book/menu/red', 'Red'),
+        orange: nls.localize('qaap/office/book/menu/orange', 'Orange'),
+        green: nls.localize('qaap/office/book/menu/green', 'Green'),
+        blue: nls.localize('qaap/office/book/menu/blue', 'Blue'),
+        purple: nls.localize('qaap/office/book/menu/purple', 'Purple'),
+        thin: nls.localize('qaap/office/book/menu/thin', 'Thin'),
+        medium: nls.localize('qaap/office/book/menu/medium', 'Medium'),
+        thick: nls.localize('qaap/office/book/menu/thick', 'Thick'),
+        dashed: nls.localize('qaap/office/book/menu/dashed', 'Dashed'),
+        gridlines: nls.localize('qaap/office/book/menu/gridlines', 'Show gridlines'),
+        color: nls.localize('qaap/office/book/menu/color', 'Color'),
+        thickness: nls.localize('qaap/office/book/menu/thickness', 'Thickness'),
+        innerBorders: nls.localize('qaap/office/book/menu/innerBorders', 'Inner borders'),
+        horizontalBorders: nls.localize('qaap/office/book/menu/horizontalBorders', 'Horizontal borders'),
+        verticalBorders: nls.localize('qaap/office/book/menu/verticalBorders', 'Vertical borders'),
+        leftBorder: nls.localize('qaap/office/book/menu/leftBorder', 'Left border'),
+        topBorder: nls.localize('qaap/office/book/menu/topBorder', 'Top border'),
+        rightBorder: nls.localize('qaap/office/book/menu/rightBorder', 'Right border'),
+        bottomBorder: nls.localize('qaap/office/book/menu/bottomBorder', 'Bottom border'),
+        highlightRule: nls.localize('qaap/office/book/menu/highlightRule', 'Highlight rule'),
+        addRule: nls.localize('qaap/office/book/menu/addRule', 'Add rule'),
+        colorScale: nls.localize('qaap/office/book/menu/colorScale', 'Color scale'),
+        dataBars: nls.localize('qaap/office/book/menu/dataBars', 'Data bars'),
+        rules: nls.localize('qaap/office/book/menu/rules', 'Rules in this sheet'),
+        noRules: nls.localize('qaap/office/book/menu/noRules', 'This sheet has no rules'),
+        deleteRule: nls.localize('qaap/office/book/menu/deleteRule', 'Delete rule'),
+        addHighlight: nls.localize('qaap/office/book/menu/addHighlight', 'Add highlight rule'),
+        addScale: nls.localize('qaap/office/book/menu/addScale', 'Add color scale rule'),
+        addBars: nls.localize('qaap/office/book/menu/addBars', 'Add data bars rule'),
+        showRules: nls.localize('qaap/office/book/menu/showRules', 'Show rules'),
+        scaleBlue: nls.localize('qaap/office/book/menu/scaleBlue', 'White to blue'),
+        scaleTraffic: nls.localize('qaap/office/book/menu/scaleTraffic', 'Red, yellow, green'),
+        scaleTrafficReverse: nls.localize('qaap/office/book/menu/scaleTrafficReverse', 'Green, yellow, red'),
+        scaleHeat: nls.localize('qaap/office/book/menu/scaleHeat', 'Light to orange'),
+        askRule: nls.localize('qaap/office/book/menu/askRule', 'Ask the agent for a rule'),
+        askRulePrefix: nls.localize('qaap/office/book/menu/askRulePrefix', 'In the open spreadsheet, add conditional formatting for the selected cells:'),
+        askChart: nls.localize('qaap/office/book/menu/askChart', 'Ask the agent for a chart'),
+        askChartPrefix: nls.localize('qaap/office/book/menu/askChartPrefix', 'In the open spreadsheet, add a chart from the selected cells:'),
+        insertChart: nls.localize('qaap/office/book/menu/insertChart', 'Insert chart'),
+        dataRange: nls.localize('qaap/office/book/menu/dataRange', 'Data range, such as B2:F2'),
+        sparkline: nls.localize('qaap/office/book/menu/sparkline', 'Sparkline'),
+        sparklines: nls.localize('qaap/office/book/menu/sparklines', 'Sparklines'),
+        line: nls.localize('qaap/office/book/menu/line', 'Line'),
+        columns: nls.localize('qaap/office/book/menu/columns', 'Columns'),
+        columnChart: nls.localize('qaap/office/book/menu/columnChart', 'Column chart'),
+        lineChart: nls.localize('qaap/office/book/menu/lineChart', 'Line chart'),
+        moreTypes: nls.localize('qaap/office/book/menu/moreTypes', 'More types'),
+        barChart: nls.localize('qaap/office/book/menu/barChart', 'Bar chart'),
+        stackedChart: nls.localize('qaap/office/book/menu/stackedChart', 'Stacked columns'),
+        percentChart: nls.localize('qaap/office/book/menu/percentChart', '100% stacked columns'),
+        areaChart: nls.localize('qaap/office/book/menu/areaChart', 'Area chart'),
+        doughnutChart: nls.localize('qaap/office/book/menu/doughnutChart', 'Pie chart'),
+        timeline: nls.localize('qaap/office/book/menu/timeline', 'Timeline'),
+        statusBoard: nls.localize('qaap/office/book/menu/statusBoard', 'Status board'),
+        kpiCards: nls.localize('qaap/office/book/menu/kpiCards', 'KPI cards'),
+        funnel: nls.localize('qaap/office/book/menu/funnel', 'Funnel'),
+        progressBars: nls.localize('qaap/office/book/menu/progressBars', 'Progress bars'),
+        waterfall: nls.localize('qaap/office/book/menu/waterfall', 'Waterfall'),
+        heatmap: nls.localize('qaap/office/book/menu/heatmap', 'Heatmap'),
+        quickChart: nls.localize('qaap/office/book/menu/quickChart', 'Quick chart'),
+        dropdown: nls.localize('qaap/office/book/menu/dropdown', 'Dropdown menu'),
+        options: nls.localize('qaap/office/book/menu/options', 'Options'),
+        optionsHint: nls.localize('qaap/office/book/menu/optionsHint', 'One option per line'),
+        person: nls.localize('qaap/office/book/menu/person', 'Person'),
+        personName: nls.localize('qaap/office/book/menu/personName', 'Name'),
+        checkbox: nls.localize('qaap/office/book/menu/checkbox', 'Checkbox'),
+        progressBar: nls.localize('qaap/office/book/menu/progressBar', 'Progress bar'),
+        removeType: nls.localize('qaap/office/book/menu/removeType', 'Remove cell type'),
+        customFormat: nls.localize('qaap/office/book/menu/customFormat', 'Custom format'),
+        searchFormat: nls.localize('qaap/office/book/menu/searchFormat', 'Search a type or format'),
+        dateTime: nls.localize('qaap/office/book/menu/dateTime', 'Date and time'),
+        link: nls.localize('qaap/office/book/menu/link', 'Link'),
+        linkText: nls.localize('qaap/office/book/menu/linkText', 'Text to show'),
+        addLink: nls.localize('qaap/office/book/menu/addLink', 'Add link'),
+        editLink: nls.localize('qaap/office/book/menu/editLink', 'Edit link'),
+        openLink: nls.localize('qaap/office/book/menu/openLink', 'Open link'),
+        nameRange: nls.localize('qaap/office/book/menu/nameRange', 'Name this range'),
+        rangeName: nls.localize('qaap/office/book/menu/rangeName', 'Name, such as sales'),
+        namedRanges: nls.localize('qaap/office/book/menu/namedRanges', 'Named ranges'),
+        deleteName: nls.localize('qaap/office/book/menu/deleteName', 'Delete a name'),
+        summarySheet: nls.localize('qaap/office/book/menu/summarySheet', 'Add summary sheet'),
+        summaryName: nls.localize('qaap/office/book/menu/summaryName', 'Summary'),
+        summaryNeedsTable: nls.localize('qaap/office/book/menu/summaryNeedsTable', 'Select a table with a header row and at least two columns.'),
+        groupBy: nls.localize('qaap/office/book/menu/groupBy', 'Group by'),
+        summarize: nls.localize('qaap/office/book/menu/summarize', 'Summarize by'),
+        sum: nls.localize('qaap/office/book/menu/sum', 'Sum'),
+        count: nls.localize('qaap/office/book/menu/count', 'Count'),
+        average: nls.localize('qaap/office/book/menu/average', 'Average'),
+        total: nls.localize('qaap/office/book/menu/total', 'Total'),
+        create: nls.localize('qaap/office/book/menu/create', 'Create'),
+        importCsv: nls.localize('qaap/office/book/menu/importCsv', 'Import CSV'),
+        csvTooLarge: nls.localize('qaap/office/book/menu/csvTooLarge', 'This file is larger than 10 MB.'),
+        history: nls.localize('qaap/office/book/menu/history', 'Version history'),
+        restore: nls.localize('qaap/office/book/menu/restore', 'Restore'),
+        current: nls.localize('qaap/office/book/menu/current', 'Current'),
+        rowAbove: nls.localize('qaap/office/book/menu/rowAbove', 'Row above'),
+        rowBelow: nls.localize('qaap/office/book/menu/rowBelow', 'Row below'),
+        columnLeft: nls.localize('qaap/office/book/menu/columnLeft', 'Column to the left'),
+        columnRight: nls.localize('qaap/office/book/menu/columnRight', 'Column to the right'),
+        moreStyles: nls.localize('qaap/office/book/menu/moreStyles', 'More text styles'),
+        clearFormat: nls.localize('qaap/office/book/menu/clearFormat', 'Clear formatting'),
+        freeze: nls.localize('qaap/office/book/menu/freeze', 'Freeze'),
+        freezeRow: nls.localize('qaap/office/book/menu/freezeRow', 'First row'),
+        freezeColumn: nls.localize('qaap/office/book/menu/freezeColumn', 'First column'),
+        freezeUpTo: nls.localize('qaap/office/book/menu/freezeUpTo', 'Up to'),
+        unfreeze: nls.localize('qaap/office/book/menu/unfreeze', 'Unfreeze'),
+        comment: nls.localize('qaap/office/book/menu/comment', 'Comment'),
+        askAgent: nls.localize('qaap/office/book/menu/askAgent', 'Ask the agent'),
+        cut: nls.localize('qaap/office/book/menu/cut', 'Cut'),
+        copy: nls.localize('qaap/office/book/menu/copy', 'Copy'),
+        paste: nls.localize('qaap/office/book/menu/paste', 'Paste'),
+        pasteHint: nls.localize('qaap/office/book/menu/pasteHint', 'Press the paste shortcut to paste here.'),
+        insertLines: nls.localize('qaap/office/book/menu/insertLines', 'Insert rows or columns'),
+        erase: nls.localize('qaap/office/book/menu/erase', 'Clear'),
+        contents: nls.localize('qaap/office/book/menu/contents', 'Contents'),
+        formatOnly: nls.localize('qaap/office/book/menu/formatOnly', 'Formatting'),
+        notesOnly: nls.localize('qaap/office/book/menu/notesOnly', 'Notes'),
+        everything: nls.localize('qaap/office/book/menu/everything', 'Everything'),
+        deleteLines: nls.localize('qaap/office/book/menu/deleteLines', 'Delete rows or columns'),
+        deleteRow: nls.localize('qaap/office/book/menu/deleteRow', 'Delete row'),
+        deleteColumn: nls.localize('qaap/office/book/menu/deleteColumn', 'Delete column'),
+        sort: nls.localize('qaap/office/book/menu/sort', 'Sort'),
+        ascending: nls.localize('qaap/office/book/menu/ascending', 'A to Z'),
+        descending: nls.localize('qaap/office/book/menu/descending', 'Z to A'),
+        filter: nls.localize('qaap/office/book/menu/filter', 'Filter'),
+        removeFilter: nls.localize('qaap/office/book/menu/removeFilter', 'Remove filter'),
+        unprotect: nls.localize('qaap/office/book/menu/unprotect', 'Unprotect sheet'),
+        protectCells: nls.localize('qaap/office/book/menu/protectCells', 'Protect cells'),
+        protectSheet: nls.localize('qaap/office/book/menu/protectSheet', 'Protect sheet'),
+        cellType: nls.localize('qaap/office/book/menu/cellType', 'Cell type'),
+        format: nls.localize('qaap/office/book/menu/format', 'Format'),
+        blank: nls.localize('qaap/office/book/menu/blank', '(Blank)'),
+        selectAll: nls.localize('qaap/office/book/menu/selectAll', 'Select all'),
+        copyLink: nls.localize('qaap/office/book/menu/copyLink', 'Copy link to sheet'),
+        linkCopied: nls.localize('qaap/office/book/menu/linkCopied', 'Link copied.'),
+        copyFailed: nls.localize('qaap/office/book/menu/copyFailed', 'Could not copy the link.'),
+        hideSheet: nls.localize('qaap/office/book/menu/hideSheet', 'Hide sheet'),
+        hiddenSheets: nls.localize('qaap/office/book/menu/hiddenSheets', 'Show hidden sheet'),
+        freezeRows: nls.localize('qaap/office/book/menu/freezeRows', 'Freeze rows'),
+        freezeColumns: nls.localize('qaap/office/book/menu/freezeColumns', 'Freeze columns'),
+        insertRowAbove: nls.localize('qaap/office/book/menu/insertRowAbove', 'Insert row above'),
+        insertRowBelow: nls.localize('qaap/office/book/menu/insertRowBelow', 'Insert row below'),
+        insertColumnLeft: nls.localize('qaap/office/book/menu/insertColumnLeft', 'Insert column to the left'),
+        insertColumnRight: nls.localize('qaap/office/book/menu/insertColumnRight', 'Insert column to the right'),
+        moveUp: nls.localize('qaap/office/book/menu/moveUp', 'Move row up'),
+        moveDown: nls.localize('qaap/office/book/menu/moveDown', 'Move row down'),
+        moveLeft: nls.localize('qaap/office/book/menu/moveLeft', 'Move column left'),
+        moveRight: nls.localize('qaap/office/book/menu/moveRight', 'Move column right'),
+        resizeRow: nls.localize('qaap/office/book/menu/resizeRow', 'Resize row'),
+        resizeColumn: nls.localize('qaap/office/book/menu/resizeColumn', 'Resize column'),
+        pixels: nls.localize('qaap/office/book/menu/pixels', 'Size in pixels'),
+        fitContent: nls.localize('qaap/office/book/menu/fitContent', 'Fit to content'),
+        hideRow: nls.localize('qaap/office/book/menu/hideRow', 'Hide row'),
+        hideColumn: nls.localize('qaap/office/book/menu/hideColumn', 'Hide column'),
+        showRows: nls.localize('qaap/office/book/menu/showRows', 'Show hidden rows'),
+        showColumns: nls.localize('qaap/office/book/menu/showColumns', 'Show hidden columns'),
+        groupRow: nls.localize('qaap/office/book/menu/groupRow', 'Group row'),
+        groupColumn: nls.localize('qaap/office/book/menu/groupColumn', 'Group column'),
+        ungroup: nls.localize('qaap/office/book/menu/ungroup', 'Ungroup'),
+        merge: nls.localize('qaap/office/book/menu/merge', 'Merge cells'),
+        unmerge: nls.localize('qaap/office/book/menu/unmerge', 'Unmerge cells'),
+    };
+}
+
+/** Why an edit was refused, by the English text of its error. Errors missing here show a general message. */
+export function editProblems(): Record<string, string> {
+    return {
+        'A link starts with https:// or mailto:.': nls.localize('qaap/office/book/problem/link-address', 'A link starts with https:// or mailto:.'),
+        'A list takes options without commas, up to 255 characters in total.': nls.localize('qaap/office/book/problem/list-options', 'A list takes options without commas, up to 255 characters in total.'),
+        'A name starts with a letter, has no spaces and does not look like a cell.': nls.localize('qaap/office/book/problem/range-name', 'A name starts with a letter, has no spaces and does not look like a cell.'),
+        'A workbook needs one visible sheet.': nls.localize('qaap/office/book/problem/last-sheet', 'A workbook needs one visible sheet.'),
+        'Another sheet uses this one in a formula.': nls.localize('qaap/office/book/problem/sheet-in-use', 'Another sheet uses this one in a formula.'),
+        'Cannot fill merged cells.': nls.localize('qaap/office/book/problem/fill-merged', 'Cannot fill merged cells.'),
+        'Cannot move lines that cross merged cells.': nls.localize('qaap/office/book/problem/move-merged', 'Cannot move lines that cross merged cells.'),
+        'Cannot safely move cells in a sheet with tables.': nls.localize('qaap/office/book/problem/move-tables', 'Cannot safely move cells in a sheet with tables.'),
+        'Cannot safely move cells used by whole-row or whole-column formulas.': nls.localize('qaap/office/book/problem/move-whole-lines', 'Cannot safely move cells used by whole-row or whole-column formulas.'),
+        'Cannot sort merged cells.': nls.localize('qaap/office/book/problem/sort-merged', 'Cannot sort merged cells.'),
+        'Edit the top-left cell of the merged range.': nls.localize('qaap/office/book/problem/edit-merged', 'Edit the top-left cell of the merged range.'),
+        'Formula calculation limit exceeded.': nls.localize('qaap/office/book/problem/formula-limit', 'Formula calculation limit exceeded.'),
+        'Formula range too large.': nls.localize('qaap/office/book/problem/formula-range', 'Formula range too large.'),
+        'Select fewer rows or columns.': nls.localize('qaap/office/book/problem/select-fewer', 'Select fewer rows or columns.'),
+        'The table needs a header and between 1 and 2000 groups.': nls.localize('qaap/office/book/problem/summary-groups', 'The table needs a header and between 1 and 2000 groups.'),
+        'These cells are protected. Unprotect the sheet first.': nls.localize('qaap/office/book/problem/protected', 'These cells are protected. Unprotect the sheet first.'),
+        'These cells share a rule with a larger range.': nls.localize('qaap/office/book/problem/shared-rule', 'These cells share a rule with a larger range.'),
+        'These lines cannot move further.': nls.localize('qaap/office/book/problem/move-end', 'These lines cannot move further.'),
+        'This file has too many cells.': nls.localize('qaap/office/book/problem/file-cells', 'This file has too many cells.'),
+        'This sheet is protected with a password.': nls.localize('qaap/office/book/problem/password', 'This sheet is protected with a password.'),
+        'This workbook is read-only.': nls.localize('qaap/office/book/problem/read-only', 'This workbook is read-only.'),
+        'Too many cells to fill.': nls.localize('qaap/office/book/problem/fill-cells', 'Too many cells to fill.'),
+        'Unsupported spreadsheet formula.': nls.localize('qaap/office/book/problem/formula', 'Unsupported spreadsheet formula.'),
+        'A timeline needs a name, a start and a duration column.': nls.localize('qaap/office/book/problem/timeline', 'A timeline needs a name, a start and a duration column.'),
+        'Select a table with at least one column of numbers.': nls.localize('qaap/office/book/problem/chart-numbers', 'Select a table with at least one column of numbers.'),
+    };
+}
+
+/** What each saved version changed, by edit. */
+function changeLabels(): Record<string, string> {
+    return {
+        'open': nls.localize('qaap/office/book/change/open', 'Opened'),
+        'write_cells': nls.localize('qaap/office/book/change/write_cells', 'Edited cells'),
+        'format_cells': nls.localize('qaap/office/book/change/format_cells', 'Changed format'),
+        'border': nls.localize('qaap/office/book/change/border', 'Changed borders'),
+        'shift': nls.localize('qaap/office/book/change/shift', 'Inserted or deleted cells'),
+        'erase': nls.localize('qaap/office/book/change/erase', 'Cleared cells'),
+        'fill': nls.localize('qaap/office/book/change/fill', 'Filled cells'),
+        'chart': nls.localize('qaap/office/book/change/chart', 'Added a chart'),
+        'drawing': nls.localize('qaap/office/book/change/drawing', 'Changed a chart'),
+        'sort': nls.localize('qaap/office/book/change/sort', 'Sorted'),
+        'filter-rows': nls.localize('qaap/office/book/change/filter-rows', 'Filtered'),
+        'restore': nls.localize('qaap/office/book/change/restore', 'Restored a version'),
+        'move': nls.localize('qaap/office/book/change/move', 'Moved rows or columns'),
+        'other': nls.localize('qaap/office/book/change/other', 'Changed the sheet'),
+    };
+}
+
 export function renderOfficeApp(name: QaapOfficeAppName): string | undefined {
     const app = appFor(name);
     if (!app) {
@@ -132,7 +427,7 @@ export function renderOfficeApp(name: QaapOfficeAppName): string | undefined {
     const extension = QAAP_OFFICE_FORMATS[name];
     const titles: Record<QaapOfficeAppName, string> = {
         documents: nls.localize('qaap/office/openWord', 'Open your Word file'),
-        spreadsheets: nls.localize('qaap/office/openExcel', 'Open your Excel file'),
+        spreadsheets: nls.localize('qaap/office/openExcel', 'Excel workbooks'),
         presentations: nls.localize('qaap/office/openPowerPoint', 'Open your PowerPoint file'),
         pdf: nls.localize('qaap/office/openPdf', 'Open your PDF file'),
     };
@@ -160,6 +455,21 @@ export function renderOfficeApp(name: QaapOfficeAppName): string | undefined {
         <div id="office-controls" class="office-view-controls"
             data-previous="${html(label.previous)}"
             data-next="${html(label.next)}"
+            ${name === 'spreadsheets' ? `data-book="${html(JSON.stringify(bookLabels()))}" data-changes="${html(JSON.stringify(changeLabels()))}"
+            data-problems="${html(JSON.stringify(editProblems()))}"
+            data-no-chart="${html(nls.localize('qaap/office/book/no-chart', 'This drawing is kept in the file but not shown here.'))}"
+            data-delete-chart="${html(nls.localize('qaap/office/book/delete-chart', 'Delete chart'))}"
+            data-filter-by="${html(nls.localize('qaap/office/book/filter-by', 'Filter this column'))}"` : ''}
+            data-cell="${html(nls.localize('qaap/office/book/cell', 'Cell address'))}"
+            data-formula="${html(nls.localize('qaap/office/book/formula', 'Formula or value'))}"
+            data-save-failed="${html(nls.localize('qaap/office/book/save-failed', 'Save failed. Check the edit or reopen the file.'))}"
+            data-book-failed="${html(nls.localize('qaap/office/book/book-failed', 'Could not open or create this workbook. Choose a unique name in an existing project folder.'))}"
+            data-drawings="${html(nls.localize('qaap/office/book/drawings', 'Charts and drawings hidden'))}"
+            data-view-only="${html(nls.localize('qaap/office/book/view-only', 'Read only'))}"
+            data-bold="${html(nls.localize('qaap/office/book/bold', 'Bold'))}"
+            data-italic="${html(nls.localize('qaap/office/book/italic', 'Italic'))}"
+            data-fill="${html(nls.localize('qaap/office/book/fill', 'Fill color'))}"
+            data-number="${html(nls.localize('qaap/office/book/number', 'Number format'))}"
             data-sheets="${html(nls.localize('qaap/office/chooseSheet', 'Worksheet'))}"
             data-page="${html(nls.localize('qaap/office/page', 'Page'))}"
             data-page-number="${html(nls.localize('qaap/office/pageNumber', 'Page number'))}"
@@ -218,7 +528,14 @@ export function renderOfficeApp(name: QaapOfficeAppName): string | undefined {
     data-open="${html(nls.localize('qaap/office/openFailed', 'This file could not be opened. Check that it is readable and unprotected.'))}"></div>
 <section id="office-drop">
     <h1>${html(titles[name])}</h1>
-    <p>${html(nls.localize('qaap/office/openAlongside', 'Read a local file alongside your conversation.'))}</p>
+    ${name === 'spreadsheets' ? `<div id="office-new-book">
+        <input id="office-book-name" required maxlength="200" value="${html(nls.localize('qaap/office/bookName', 'Workbook.xlsx'))}"
+            aria-label="${html(nls.localize('qaap/office/bookPath', 'Workbook path in project'))}">
+        <button type="button" id="office-create-book">${html(nls.localize('qaap/office/createBook', 'Create workbook'))}</button>
+    </div>
+    <select id="office-books" hidden aria-label="${html(nls.localize('qaap/office/projectBooks', 'Project workbooks'))}">
+        <option value="">${html(nls.localize('qaap/office/openBook', 'Open from project…'))}</option>
+    </select>` : `<p>${html(nls.localize('qaap/office/openAlongside', 'Read a local file alongside your conversation.'))}</p>`}
     <button id="office-pick" type="button">${folder}${html(label.openFile)}</button>
     <small>${html(nls.localize('qaap/office/chooseOrDrop', 'Choose or drop a {0} file', extension))}</small>
 </section>

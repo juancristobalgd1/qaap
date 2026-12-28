@@ -196,11 +196,26 @@ describe('QaapAgentOfficeEndpoint', () => {
         expect(endpoint.dispatches).to.have.lengthOf(0);
     });
 
+    it('checks a workbook edit before dispatch and requires the viewer to confirm the same file', async () => {
+        const { endpoint, token } = setup();
+        const edit = { path: 'report.xlsx', sheet: 'Data', cell: 'B3', values: [['=SUM(B1:B2)']] };
+        expect((await endpoint.agent('write_cells', token, { ...edit, path: '../other.xlsx' })).status).to.equal(400);
+        expect((await endpoint.agent('write_cells', token, { ...edit, values: [[{}]] })).status).to.equal(400);
+        expect(endpoint.dispatches).to.have.lengthOf(0);
+        endpoint.outcome = { ok: true, result: { app: 'spreadsheets', workspacePath: 'another.xlsx' } };
+        expect((await endpoint.agent('write_cells', token, edit)).status).to.equal(422);
+        endpoint.outcome = { ok: true, result: { app: 'spreadsheets', workspacePath: edit.path } };
+        expect((await endpoint.agent('write_cells', token, edit)).status).to.equal(200);
+        expect(endpoint.dispatches[1].command.request).to.deep.equal(edit);
+    });
+
     it('lets a plan-mode turn read the viewer but never open a file in it', async () => {
         const { endpoint, token } = setup({ cwd: '', readOnlyWorkspace: true });
         const refused = await endpoint.agent('open', token, { path: 'reports/review.pdf' });
         expect(refused.status).to.equal(403);
         expect(refused.json.code).to.equal('read-only');
+        expect((await endpoint.agent('create', token, { path: 'a.xlsx' })).status).to.equal(403);
+        expect((await endpoint.agent('write_cells', token, { path: 'a.xlsx', sheet: 'Data', cell: 'A1', values: [[1]] })).status).to.equal(403);
         expect(endpoint.dispatches).to.have.lengthOf(0);
 
         endpoint.outcome = { ok: true, result: { app: 'pdf', truncated: false, note: '' } };

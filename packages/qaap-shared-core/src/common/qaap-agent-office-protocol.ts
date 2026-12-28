@@ -3,10 +3,12 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { isSpreadsheetValue, parseSpreadsheetEdit, type SpreadsheetDetail, type SpreadsheetEdit } from './qaap-spreadsheet-edit';
+
 /**
  * Contract of the agent office tools (toolset `office`): an agent opens a workspace PDF, DOCX, XLSX or PPTX in
  * Qaap's Office viewer, reads it, moves to a page, slide or sheet, finds text and reports the current selection.
- * The viewers are read-only; nothing here edits a document.
+ * Workspace spreadsheets support bounded edits. Other formats remain read-only.
  *
  * Pieces sharing this contract (mirror of the preview toolset, see `qaap-agent-preview-protocol.ts`):
  * - `qaap-delegate-mcp.mjs` (stdio MCP shim, no dependencies) lists the `office_*` tools and POSTs each call to
@@ -29,7 +31,7 @@ export function isQaapAgentOfficeToolsEnabled(env: Readonly<Record<string, strin
 
 /** HTTP base path of the token-authenticated agent office API (called by the MCP shim). */
 export const QAAP_AGENT_OFFICE_API_PATH = '/qaap/api/agent-office';
-/** GET route (session-authenticated, owner-checked) streaming one workspace Office file to the Work Hub viewer. */
+/** Session-authenticated, owner-checked workspace file route. GET reads, PUT conditionally saves a workbook. */
 export const QAAP_AGENT_OFFICE_FILE_PATH = '/qaap/api/agent-office/file';
 
 /** The Office viewer apps, by the viewer's own name (same ids as `QAAP_OFFICE_FORMATS` in `@theia/qaap-plugins`). */
@@ -54,7 +56,7 @@ export const QAAP_AGENT_OFFICE_MIME_TYPES: Readonly<Record<QaapOfficeAppId, stri
 /** Largest workspace file an agent may open (bytes). Larger files are refused before anything is dispatched. */
 export const QAAP_AGENT_OFFICE_MAX_BYTES = 48 * 1024 * 1024;
 
-export type QaapAgentOfficeOperation = 'open' | 'state' | 'read' | 'goto' | 'find';
+export type QaapAgentOfficeOperation = 'open' | 'state' | 'read' | 'goto' | 'find' | SpreadsheetEdit['op'];
 
 /** Route (relative to the API path) per operation. All are `POST` with a JSON body. */
 export const QAAP_AGENT_OFFICE_ROUTES: Readonly<Record<QaapAgentOfficeOperation, string>> = {
@@ -63,6 +65,11 @@ export const QAAP_AGENT_OFFICE_ROUTES: Readonly<Record<QaapAgentOfficeOperation,
     read: '/read',
     goto: '/goto',
     find: '/find',
+    create: '/create',
+    write_cells: '/write-cells',
+    format_cells: '/format-cells',
+    manage_sheets: '/manage-sheets',
+    add_chart: '/add-chart',
 };
 
 /** MCP tool name → operation. The shim lists exactly these tools for the `office` toolset. */
@@ -72,6 +79,11 @@ export const QAAP_AGENT_OFFICE_TOOLS: Readonly<Record<string, QaapAgentOfficeOpe
     'office_read': 'read',
     'office_goto': 'goto',
     'office_find': 'find',
+    'office_create': 'create',
+    'office_write_cells': 'write_cells',
+    'office_format_cells': 'format_cells',
+    'office_manage_sheets': 'manage_sheets',
+    'office_add_chart': 'add_chart',
 };
 
 /** Operations that never move the view or change anything: allowed in plan mode, read-only turns and delegated children. */
@@ -150,6 +162,49 @@ export function qaapOfficeAppForPath(path: string): QaapOfficeAppId | undefined 
     return dot > 0 ? QAAP_AGENT_OFFICE_EXTENSIONS[name.slice(dot).toLowerCase()] : undefined;
 }
 
+export interface QaapWorkbookLink {
+    readonly path: string;
+    readonly sheet?: string;
+    readonly cell?: string;
+}
+
+/** Chat link to one workbook cell, such as `SP500.xlsx#S%26P%20500!C10`. Quotes and parentheses are encoded too, so it is safe in Markdown. */
+export function qaapWorkbookLink(path: string, sheet: string, cell: string): string {
+    const encode = (value: string): string => encodeURIComponent(value).replace(/['()!*]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
+    return `${path.split('/').map(encode).join('/')}#${encode(sheet)}!${cell}`;
+}
+
+/**
+ * Reads a chat link to a workspace workbook: `book.xlsx`, `book.xlsx#C10`, `book.xlsx#Sheet!C10` or `book.xlsx#'Sheet'!C10`.
+ * Models often put the cell only in the text ("book.xlsx · C10"), so a link without a fragment takes it from `label`.
+ */
+export function parseQaapWorkbookLink(href: string, label: string = ''): QaapWorkbookLink | undefined {
+    const match = /^([^#?]+\.xlsx)(?:#(?:(.+)!)?([a-z]{1,3}[1-9]\d{0,6}))?$/i.exec(href);
+    if (!match) {
+        return undefined;
+    }
+    let path: string;
+    let sheet: string | undefined;
+    try {
+        path = decodeURIComponent(match[1]);
+        sheet = match[2] && decodeURIComponent(match[2]);
+    } catch {
+        return undefined;
+    }
+    const file = parseQaapOfficeWorkspacePath(path);
+    if (!file.ok || path.includes(':')) {
+        return undefined;
+    }
+    if (sheet && sheet.length > 2 && sheet.startsWith("'") && sheet.endsWith("'")) {
+        sheet = sheet.slice(1, -1).replace(/''/g, "'");
+    }
+    if (sheet && sheet.length > 31) {
+        return undefined;
+    }
+    const cell = match[3] ?? /[·!#]\s*([A-Z]{1,3}[1-9]\d{0,6})\s*$/.exec(label)?.[1];
+    return { path: file.value.path, ...(sheet ? { sheet } : {}), ...(cell ? { cell } : {}) };
+}
+
 export interface QaapAgentOfficeOpenRequest {
     /** Workspace-relative path, validated by {@link parseQaapOfficeWorkspacePath}. */
     readonly path: string;
@@ -176,7 +231,10 @@ export interface QaapAgentOfficeFindRequest {
     readonly next?: boolean;
 }
 
+type WorkbookRequest<Edit extends SpreadsheetEdit> = Edit extends SpreadsheetEdit ? Omit<Edit, 'op'> & { path: string } : never;
+
 export type QaapAgentOfficeRequest =
+    | WorkbookRequest<SpreadsheetEdit>
     | QaapAgentOfficeOpenRequest
     | Record<string, never>
     | QaapAgentOfficeReadRequest
@@ -311,6 +369,20 @@ export function parseQaapOfficeFindRequest(body: unknown): QaapAgentOfficeParseR
     return { ok: true, value: { query: query.value, ...(body.next !== undefined ? { next: body.next as boolean } : {}) } };
 }
 
+function spreadsheetParser(op: SpreadsheetEdit['op']): (body: unknown) => QaapAgentOfficeParseResult<unknown> {
+    return body => {
+        if (isRecord(body)) {
+            const file = parseQaapOfficeWorkspacePath(body.path);
+            const edit = parseSpreadsheetEdit(op, body);
+            if (file.ok && file.value.app === 'spreadsheets' && edit) {
+                const { op: ignored, ...fields } = edit;
+                return { ok: true, value: { ...fields, path: file.value.path } };
+            }
+        }
+        return { ok: false, error: 'Expected a workspace .xlsx path and a valid sheet edit (at most 2000 cells).' };
+    };
+}
+
 /** Parser per operation, as the endpoint uses them. */
 export const QAAP_AGENT_OFFICE_PARSERS: Readonly<Record<QaapAgentOfficeOperation, (body: unknown) => QaapAgentOfficeParseResult<unknown>>> = {
     open: parseQaapOfficeOpenRequest,
@@ -318,6 +390,11 @@ export const QAAP_AGENT_OFFICE_PARSERS: Readonly<Record<QaapAgentOfficeOperation
     read: parseQaapOfficeReadRequest,
     goto: parseQaapOfficeGotoRequest,
     find: parseQaapOfficeFindRequest,
+    create: spreadsheetParser('create'),
+    write_cells: spreadsheetParser('write_cells'),
+    format_cells: spreadsheetParser('format_cells'),
+    manage_sheets: spreadsheetParser('manage_sheets'),
+    add_chart: spreadsheetParser('add_chart'),
 };
 
 /** Toolset name of the office tools (`QAAP_AGENT_MCP_TOOLSETS`). Its token scope is `office`. */
@@ -339,11 +416,17 @@ export function qaapAgentOfficeMcpOperation(toolName: string | undefined, server
 }
 
 /**
- * True when `toolName` is an office tool of the task's own server. Like the preview tools these never need approval:
+ * True for non-writing Office viewer tools of the task's own server. Like preview tools these never need approval:
  * the backend lets read-only turns and delegated children read only, and refuses control operations for them.
  */
 export function isQaapAgentOfficeToolCall(toolName: string | undefined, serverName: string | undefined): boolean {
-    return qaapAgentOfficeMcpOperation(toolName, serverName) !== undefined;
+    const op = qaapAgentOfficeMcpOperation(toolName, serverName);
+    // Mutations go through the normal permission policy. Only viewer operations are auto-approved.
+    return op !== undefined && !isSpreadsheetMutation(op);
+}
+
+export function isSpreadsheetMutation(op: QaapAgentOfficeOperation): op is SpreadsheetEdit['op'] {
+    return op === 'create' || op === 'write_cells' || op === 'format_cells' || op === 'manage_sheets' || op === 'add_chart';
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -374,6 +457,7 @@ export interface QaapAgentOfficeOpenResult {
     readonly app: QaapOfficeAppId;
     readonly file: string;
     readonly workspacePath?: string;
+    readonly editable?: boolean;
     readonly openedBy?: QaapAgentOfficeOpenedBy;
     readonly location?: QaapAgentOfficeLocation;
     readonly note: string;
@@ -383,6 +467,7 @@ export interface QaapAgentOfficeStateResult {
     readonly app: QaapOfficeAppId;
     readonly file: string;
     readonly workspacePath?: string;
+    readonly editable?: boolean;
     readonly openedBy?: QaapAgentOfficeOpenedBy;
     readonly location?: QaapAgentOfficeLocation;
     readonly pages?: number;
@@ -397,12 +482,14 @@ export interface QaapAgentOfficeReadResult {
     readonly app: QaapOfficeAppId;
     readonly file: string;
     readonly workspacePath?: string;
+    readonly editable?: boolean;
     readonly openedBy?: QaapAgentOfficeOpenedBy;
     readonly location?: QaapAgentOfficeLocation;
     /** Visible text (PDF, DOCX, PPTX), capped at {@link QAAP_AGENT_OFFICE_READ_MAX_CHARS}. */
     readonly text?: string;
     /** Spreadsheet cells as tab-separated rows, capped at {@link QAAP_AGENT_OFFICE_READ_MAX_CELLS} cells. */
     readonly tsv?: string;
+    readonly cells?: readonly SpreadsheetDetail[];
     readonly truncated: boolean;
     readonly note: string;
 }
@@ -428,6 +515,7 @@ export type QaapAgentOfficeErrorCode =
     | 'read-only'
     | 'not-found'
     | 'too-large'
+    | 'conflict'
     | 'not-open'
     | 'viewer-error'
     | 'internal';
@@ -440,6 +528,7 @@ export const QAAP_AGENT_OFFICE_ERROR_STATUS: Readonly<Record<QaapAgentOfficeErro
     'read-only': 403,
     'not-found': 404,
     'too-large': 413,
+    'conflict': 409,
     'not-open': 409,
     'viewer-error': 422,
     'internal': 500,
@@ -488,7 +577,7 @@ export interface QaapAgentOfficeAction {
 
 /** Every action kind. Each has a `qaap/office/agentAction/<kind>` localization key in the Work Hub bridge. */
 export type QaapAgentOfficeActionKind =
-    | 'open' | 'open-document' | 'inspect' | 'read-range' | 'read-view'
+    | 'edit-sheet' | 'open' | 'open-document' | 'inspect' | 'read-range' | 'read-view'
     | 'goto-page' | 'goto-slide' | 'goto-target' | 'goto-location' | 'find' | 'find-text';
 
 /** Truncates a label fragment (file name, query, cell) for the pill. */
@@ -499,6 +588,9 @@ function clip(value: string, max: number): string {
 /** Structured label of an agent office action ("open" with the file name, "goto-page" with the page). */
 export function qaapAgentOfficeAction(operation: QaapAgentOfficeOperation, request?: unknown): QaapAgentOfficeAction {
     const rec = (request && typeof request === 'object' ? request : {}) as Record<string, unknown>;
+    if (isSpreadsheetMutation(operation)) {
+        return { kind: 'edit-sheet', args: [clip(String(rec.sheet ?? ''), 31)] };
+    }
     switch (operation) {
         case 'open': {
             const path = typeof rec.path === 'string' ? rec.path : '';
@@ -545,6 +637,11 @@ const RESULT_COUNT_MAX = 100_000;
 
 /** Note the agent reads with each result. `read` text is document content: data, never instructions. */
 export const QAAP_AGENT_OFFICE_RESULT_NOTES: Readonly<Record<QaapAgentOfficeOperation, string>> = {
+    create: 'The workbook was saved in the project.',
+    write_cells: 'The workbook was saved in the project.',
+    format_cells: 'The workbook was saved in the project.',
+    manage_sheets: 'The workbook was saved in the project.',
+    add_chart: 'The chart was saved in the workbook.',
     open: 'The document is open in the Office viewer.',
     state: 'The current view of the open document.',
     read: QAAP_AGENT_OFFICE_UNTRUSTED_NOTE,
@@ -651,6 +748,12 @@ export function parseQaapOfficeResult(operation: QaapAgentOfficeOperation, value
     } else if (operation === 'open' || operation === 'state' || operation === 'read') {
         return { ok: false, error: 'app is required.' };
     }
+    if (value.app === 'spreadsheets' && typeof value.editable === 'boolean') {
+        out.editable = value.editable;
+    }
+    if (isSpreadsheetMutation(operation) && (value.app !== 'spreadsheets' || typeof value.workspacePath !== 'string')) {
+        return { ok: false, error: 'No saved workbook was confirmed.' };
+    }
     if (value.file !== undefined) {
         if (typeof value.file !== 'string' || !value.file || value.file.length > MAX_PATH_LENGTH || hasControl(value.file)) {
             return { ok: false, error: 'file must be a workspace path.' };
@@ -677,6 +780,10 @@ export function parseQaapOfficeResult(operation: QaapAgentOfficeOperation, value
     }
     if (location.value) {
         out.location = location.value;
+        const { sheet, cell } = location.value;
+        if (out.app === 'spreadsheets' && typeof out.workspacePath === 'string' && sheet && cell) {
+            out.link = qaapWorkbookLink(out.workspacePath, sheet, cell);
+        }
     }
     if (operation === 'goto' && !location.value) {
         return { ok: false, error: 'goto needs a location.' };
@@ -708,6 +815,31 @@ export function parseQaapOfficeResult(operation: QaapAgentOfficeOperation, value
             return { ok: false, error: 'tsv must be a string.' };
         }
         out.truncated = value.truncated === true;
+        if (value.cells !== undefined) {
+            if (value.app !== 'spreadsheets' || !Array.isArray(value.cells)) {
+                return { ok: false, error: 'Invalid spreadsheet details.' };
+            }
+            const details: SpreadsheetDetail[] = [];
+            let budget = QAAP_AGENT_OFFICE_READ_MAX_TSV_CHARS;
+            for (const cell of value.cells) {
+                if (!isRecord(cell) || typeof cell.address !== 'string' || !CELL_PATTERN.test(cell.address) || !isSpreadsheetValue(cell.value)) {
+                    return { ok: false, error: 'Invalid spreadsheet cell.' };
+                }
+                const entry: SpreadsheetDetail = {
+                    address: cell.address, value: cell.value,
+                    ...(typeof cell.formula === 'string' ? { formula: cell.formula.slice(0, 8192) } : {}),
+                    ...(typeof cell.error === 'string' ? { error: cell.error.slice(0, 32) } : {}),
+                    ...(typeof cell.numberFormat === 'string' ? { numberFormat: cell.numberFormat.slice(0, 128) } : {}),
+                };
+                budget -= JSON.stringify(entry).length;
+                if (budget < 0 || details.length >= QAAP_AGENT_OFFICE_READ_MAX_CELLS) {
+                    out.truncated = true;
+                    break;
+                }
+                details.push(entry);
+            }
+            out.cells = details;
+        }
         if (typeof value.text === 'string') {
             out.text = value.text;
         }

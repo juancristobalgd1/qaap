@@ -176,3 +176,13 @@
         animation: none;
     }
 }
+
+/* The sheet editor has its own bar at the top and names the agent's action at its cursor: keep the pill for screen readers only. */
+.qaap-work-hub-aux-plugin-app iframe[data-qaap-office-app="spreadsheets"] ~ .qaap-office-agent-pill {
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}

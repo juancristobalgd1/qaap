@@ -5,8 +5,8 @@
 
 import { expect } from 'chai';
 import {
-    cellAddress, clipBox, columnLabel, extentFor, GridAxis, GridMerges, GRID_GROW_ROWS, growExtent, initialExtent, mergedFrame, parseCellAddress,
-    parseRange, rangeBetween, rangeText, selectionLabel, SPREADSHEET_MAX_COLUMNS, SPREADSHEET_MAX_ROWS, visibleIndexes,
+    cellAddress, clipBox, fillTarget, columnLabel, extentFor, GridAxis, GridMerges, GRID_GROW_ROWS, growExtent, initialExtent, mergedFrame, parseCellAddress,
+    parseRange, rangeBetween, rangeText, selectionLabel, spillWidth, SPREADSHEET_MAX_COLUMNS, SPREADSHEET_MAX_ROWS, visibleIndexes,
 } from './spreadsheet-grid';
 
 describe('spreadsheet-grid', () => {
@@ -42,6 +42,21 @@ describe('spreadsheet-grid', () => {
             expect(parseRange('C3')).to.deep.equal({ top: 3, left: 3, bottom: 3, right: 3 });
             expect(parseRange('A1:nonsense')).to.be.undefined;
         });
+    });
+
+    it('grows a fill along one axis and keeps its source inside', () => {
+        const from = { top: 5, left: 2, bottom: 6, right: 2 };
+        expect(fillTarget(from, { row: 9, column: 3 })).to.deep.equal({ top: 5, left: 2, bottom: 9, right: 2 });
+        expect(fillTarget(from, { row: 6, column: 5 })).to.deep.equal({ top: 5, left: 2, bottom: 6, right: 5 });
+        expect(fillTarget(from, { row: 5, column: 2 })).to.deep.equal(from);
+    });
+
+    it('runs a long text over the empty cells to its right only', () => {
+        const axis = new GridAxis(new Float64Array([50, 60, 0, 70]), 40);
+        expect(spillWidth(1, 5, axis, () => true)).to.equal(170);
+        expect(spillWidth(1, 5, axis, column => column !== 4)).to.equal(60);
+        expect(spillWidth(1, 5, axis, () => false)).to.equal(0);
+        expect(spillWidth(2, 2, axis, () => true)).to.equal(0);
     });
 
     describe('menu label and copy text', () => {

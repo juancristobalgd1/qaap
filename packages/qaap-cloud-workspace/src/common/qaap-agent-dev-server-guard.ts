@@ -34,9 +34,67 @@ function splitShellSegments(text: string): string[] {
     return text.split(/&&|\|\||;|\||\n|(?<![>&])&(?![&>])/).map(segment => segment.trim()).filter(segment => segment.length > 0);
 }
 
+/** Keep command syntax separate from literal data (e.g. Python source containing "S&P" and start=1). */
+function shellLaunchText(command: string): string {
+    const output: string[] = [];
+    const documents: { end: string; tabs: boolean; literal: boolean }[] = [];
+    let code = '';
+    let quote: string | undefined;
+    let quoted = '';
+    for (const raw of command.split(/\r?\n/)) {
+        const doc = documents[0];
+        if (doc) {
+            if ((doc.tabs ? raw.replace(/^\t+/, '') : raw) === doc.end) {
+                documents.shift();
+            } else if (!doc.literal && /\$\(|`/.test(raw)) {
+                output.push(raw);
+            }
+            continue;
+        }
+        for (let i = 0; i < raw.length; i++) {
+            const char = raw[i];
+            if (quote) {
+                if (char === quote) {
+                    // Quoted executables, shell -c payloads and substitutions can still launch servers.
+                    const executable = /(?:^|[;&|])\s*$|\b(?:ba|z|da)?sh\s+-\w*c\s+$/.test(code)
+                        || (quote === '"' && /\$\(|`/.test(quoted));
+                    code += executable || /^[\w./:-]+$/.test(quoted) ? quoted : '_';
+                    quote = undefined;
+                    quoted = '';
+                } else {
+                    quoted += char;
+                    if (quote === '"' && char === '\\') {
+                        quoted += raw[++i] ?? '';
+                    }
+                }
+            } else if (char === '\\') {
+                code += raw[++i] === '&' ? '_' : raw[i] ?? '';
+            } else if (char === '"' || char === "'") {
+                quote = char;
+            } else if (char === '<' && !raw.startsWith('<<<', i) && raw[i - 1] !== '<') {
+                const match = /^<<(-?)\s*(['"]?)([\w.-]+)\2/.exec(raw.slice(i));
+                if (match && !/\b(?:ba|z|da)?sh\b/.test(raw)) {
+                    documents.push({ end: match[3], tabs: !!match[1], literal: !!match[2] });
+                    i += match[0].length - 1;
+                }
+                code += '<';
+            } else {
+                code += char;
+            }
+        }
+        if (quote) {
+            quoted += '\n';
+        } else {
+            output.push(code);
+            code = '';
+        }
+    }
+    return output.concat(code + quoted).join('\n').trim();
+}
+
 /** True for shell commands that start a long-lived dev server (background variants included). */
 export function isLongLivedDevServerShellCommand(command: string | undefined): boolean {
-    const text = command?.trim();
+    const text = shellLaunchText(command ?? '');
     if (!text) {
         return false;
     }

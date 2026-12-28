@@ -1,5 +1,15 @@
 # Handoff
 
+## 2026-12-28 — Hojas de cálculo editables en Work Hub (rama `feat/office-live-sheets`)
+
+**Hecho:** editor estilo app de Claude dentro del visor Spreadsheets: barra adaptable, menús contextuales de celda, fila y columna, tipos de celda (casilla, lista, persona, fecha, progreso, minigráfico), bordes, reglas de color, ordenar, filtrar, inmovilizar, proteger, nombres, combinar, agrupar, CSV, hoja resumen, historial de la sesión y 15 tipos de gráfico. Tools: `office_create`, `office_write_cells`, `office_format_cells`, `office_manage_sheets`, `office_add_chart`.
+
+**Cómo:** `spreadsheet-package.ts` aparta gráficos, imágenes y minigráficos antes de ExcelJS y los reinserta al guardar, así los libros con gráficos son editables. Cronograma, tablero, KPI, embudo, progreso y cascada los dibuja Qaap; en Excel salen como barras o columnas.
+
+**Validado:** suites de los paquetes tocados, 13 recorridos en Chromium contra el `.xlsx` guardado, `openpyxl`, y Electron con un agente real (OpenCode, modelo gratuito).
+
+**Limitaciones:** sin hoja conectada ni configuración regional. Siguen en solo lectura los libros con tablas dinámicas, macros o enlaces externos. No se insertan ni eliminan filas en hojas con tablas de Excel. Sin probar en Microsoft Excel, en la nube (VPS) ni en móvil.
+
 ## 2026-12-23 — Control remoto móvil → PC y velocidad en el móvil
 
 **En producción (#844–#848):** los chats nuevos salen de la rama por defecto cuando es seguro; Parar mata también los comandos con grupo de procesos propio; un mensaje enviado al PC no se pierde (decide el lease más reciente); abrir conversaciones largas es hasta 12 veces más rápido (`scripts/qaap-mobile-open-perf.mjs`); la cabecera sigue visible al escribir en iOS.

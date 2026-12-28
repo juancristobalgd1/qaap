@@ -76,9 +76,10 @@ export const QAAP_OFFICE_AGENT_RESULT = 'qaap.office.agent.result.v1';
 /** Viewer -> host: the viewer script is running and can take agent commands. */
 export const QAAP_OFFICE_AGENT_READY = 'qaap.office.agent.ready.v1';
 
-export type QaapOfficeAgentOp = 'load' | 'state' | 'read' | 'goto' | 'find' | 'aura';
+export const QAAP_WORKBOOK_REQUEST = 'qaap.office.workbook.v1';
+export type QaapOfficeAgentOp = 'blank' | 'edit' | 'load' | 'state' | 'read' | 'goto' | 'find' | 'aura';
 
-const QAAP_OFFICE_AGENT_OPS: ReadonlySet<string> = new Set<QaapOfficeAgentOp>(['load', 'state', 'read', 'goto', 'find', 'aura']);
+const QAAP_OFFICE_AGENT_OPS: ReadonlySet<string> = new Set<QaapOfficeAgentOp>(['blank', 'edit', 'load', 'state', 'read', 'goto', 'find', 'aura']);
 /** Longest `args` object a command may carry (characters once serialized in the request); the viewers never need more. */
 const QAAP_OFFICE_AGENT_ARGS_MAX = 2_000;
 
@@ -102,7 +103,7 @@ export function isQaapOfficeAgentCommand(data: unknown): data is QaapOfficeAgent
         return false;
     }
     if (value.args !== undefined && (typeof value.args !== 'object' || value.args === null || Array.isArray(value.args)
-        || JSON.stringify(value.args).length > QAAP_OFFICE_AGENT_ARGS_MAX)) {
+        || JSON.stringify(value.args).length > (value.op === 'edit' ? 65536 : QAAP_OFFICE_AGENT_ARGS_MAX))) {
         return false;
     }
     if (value.label !== undefined && (typeof value.label !== 'string' || value.label.length > 120)) {

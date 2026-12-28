@@ -77,6 +77,20 @@ const validator = new TestValidator();
         expect(validator.allowRequest(request('POST', '/qaap/api/agent-tasks', WINDOW_COOKIE))).to.equal(true);
     });
 
+    it('admits only task-token POSTs and keeps workspace files behind the window cookie', () => {
+        const validator = new TestValidator();
+        for (const suffix of ['office/open', 'office/read', 'terminal/list', 'automations/list', 'threads/list', 'question/ask', 'secret/request']) {
+            const url = `/qaap/api/agent-${suffix}`;
+            expect(validator.allowRequest(request('POST', url)), url).to.equal(true);
+            expect(validator.allowRequest(request('GET', url)), url).to.equal(false);
+        }
+        for (const path of ['file', 'file?path=a.xlsx', 'open/../file', '%6fpen', 'unknown']) {
+            for (const method of ['GET', 'POST', 'PUT']) {
+                expect(validator.allowRequest(request(method, `/qaap/api/agent-office/${path}`))).to.equal(false);
+            }
+        }
+    });
+
     it('never exempts a WebSocket upgrade', () => {
         const validator = new TestValidator();
         expect(validator.allowWsUpgrade(request('GET', '/qaap/api/tool-gate/health'))).to.equal(false);

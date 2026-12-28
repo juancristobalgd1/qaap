@@ -124,6 +124,7 @@ export class QaapWorkHubPreviewLiveClient implements Disposable {
         protected readonly deps: QaapWorkHubPreviewLiveClientDeps = {},
     ) {
         this.office = new QaapWorkHubOfficeAgentBridge({
+            conversation: () => this.host.isVisible() ? this.host.getActiveTarget()?.summary.id : undefined,
             openApp: app => this.host.openOfficeApp?.(app) ?? Promise.resolve(false),
         }, deps.fetchImpl);
     }

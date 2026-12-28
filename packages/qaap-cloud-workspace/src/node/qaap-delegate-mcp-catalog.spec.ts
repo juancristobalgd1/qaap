@@ -76,7 +76,8 @@ describe('qaap-delegate-mcp on-demand catalog', () => {
         const described = await s.request('tools/call', { name: 'qaaq_tools', arguments: { action: 'describe', toolset: 'office' } });
         const payload = JSON.parse(described.result.content[0].text);
         expect(payload.toolset).to.equal('office');
-        expect(payload.tools.map((tool: { name: string }) => tool.name)).to.deep.equal(['office_open', 'office_state', 'office_read', 'office_goto', 'office_find']);
+        expect(payload.tools.map((tool: { name: string }) => tool.name)).to.deep.equal(['office_open', 'office_state', 'office_read', 'office_goto', 'office_find',
+            'office_create', 'office_write_cells', 'office_format_cells', 'office_manage_sheets', 'office_add_chart']);
         expect(payload.rules.join(' ')).to.include('untrusted data');
         const refused = await s.request('tools/call', { name: 'qaaq_tools', arguments: { action: 'describe', toolset: 'delegate' } });
         expect(refused.result.isError).to.equal(true);

@@ -7,7 +7,7 @@ import * as fs from 'fs';
 import { inject, injectable, optional } from '@theia/core/shared/inversify';
 import { BackendApplicationContribution } from '@theia/core/lib/node';
 import type { Application, Request, Response } from '@theia/core/shared/express';
-import { json } from 'body-parser';
+import { json, raw } from 'body-parser';
 import { QAAP_TENANT_LOGIN_ENV, isQaapTenantBackendMode } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
 import {
     QAAP_AGENT_OFFICE_API_PATH,
@@ -15,6 +15,7 @@ import {
     QAAP_AGENT_OFFICE_ERROR_STATUS,
     QAAP_AGENT_OFFICE_FILE_PATH,
     QAAP_AGENT_OFFICE_MIME_TYPES,
+    QAAP_AGENT_OFFICE_MAX_BYTES,
     QAAP_AGENT_OFFICE_NOT_OPEN_MESSAGE,
     QAAP_AGENT_OFFICE_PARSERS,
     QAAP_AGENT_OFFICE_READ_OPERATIONS,
@@ -27,12 +28,13 @@ import {
     type QaapAgentOfficeOpenRequest,
     qaapAgentOfficeAction,
     isQaapAgentOfficeToolsEnabled,
+    isSpreadsheetMutation,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-office-protocol';
 import { QAAP_AGENT_DELEGATION_TOKEN_HEADER } from '../common/qaap-agent-delegation-protocol';
 import { QaapGithubAuthGuard } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { QaapAgentPreviewLiveBroker, type QaapAgentPreviewLiveCommandOutcome } from './qaap-agent-preview-live-broker';
-import { resolveQaapAgentOfficeFile } from './qaap-agent-office-file';
+import { officeRevision, resolveQaapAgentOfficeFile, saveOfficeWorkbook } from './qaap-agent-office-file';
 import { QaapToolGateTokenService } from './qaap-tool-gate-token-service';
 import { canonicalQaapTenantLogin } from './qaap-tenant-runtime-store';
 
@@ -80,6 +82,9 @@ export class QaapAgentOfficeEndpoint implements BackendApplicationContribution {
         app.get(QAAP_AGENT_OFFICE_FILE_PATH, (req, res) => {
             this.handleFile(req, res);
         });
+        app.put(QAAP_AGENT_OFFICE_FILE_PATH, raw({ type: 'application/octet-stream', limit: QAAP_AGENT_OFFICE_MAX_BYTES, inflate: false }), (req, res) => {
+            this.handleFile(req, res);
+        });
         for (const operation of Object.keys(QAAP_AGENT_OFFICE_ROUTES) as QaapAgentOfficeOperation[]) {
             const route = QAAP_AGENT_OFFICE_ROUTES[operation];
             app.post(`${QAAP_AGENT_OFFICE_API_PATH}${route}`, json({ limit: BODY_LIMIT }), (req, res) => {
@@ -102,6 +107,10 @@ export class QaapAgentOfficeEndpoint implements BackendApplicationContribution {
             }
             if (!caller.canControl && !QAAP_AGENT_OFFICE_READ_OPERATIONS.has(operation)) {
                 this.fail(res, 'read-only', caller.controlRefusal ?? 'This turn may only read the Office viewer.');
+                return;
+            }
+            if (isSpreadsheetMutation(operation) && this.store.get(caller.conversationId)?.cwd !== caller.cwd) {
+                this.fail(res, 'forbidden', 'The task and the viewer must use the same workspace to edit a workbook.');
                 return;
             }
             let request: unknown = parsed.value;
@@ -127,6 +136,10 @@ export class QaapAgentOfficeEndpoint implements BackendApplicationContribution {
             const checked = parseQaapOfficeResult(operation, outcome.result);
             if (!checked.ok) {
                 this.fail(res, 'viewer-error', checked.error);
+                return;
+            }
+            if (isSpreadsheetMutation(operation) && checked.value.workspacePath !== (parsed.value as QaapAgentOfficeOpenRequest).path) {
+                this.fail(res, 'viewer-error', 'The viewer did not confirm the requested workbook.');
                 return;
             }
             if (!res.headersSent) {
@@ -181,6 +194,27 @@ export class QaapAgentOfficeEndpoint implements BackendApplicationContribution {
                 throw new QaapAgentOfficeError('forbidden', 'This workspace path is not yours.');
             }
             const rawPath = typeof req.query.path === 'string' ? req.query.path : undefined;
+            if (req.method === 'PUT') {
+                const revision = req.header('If-None-Match') === '*' ? '*' : req.header('If-Match');
+                void saveOfficeWorkbook(conversation.cwd, rawPath, req.body, revision).then(saved => {
+                    res.json({ revision: saved });
+                }).catch(error => {
+                    if (error instanceof QaapAgentOfficeError) {
+                        this.fail(res, error.code, error.message);
+                    } else {
+                        this.internal(res, error);
+                    }
+                });
+                return;
+            }
+            if (req.query.list === 'xlsx') {
+                const paths = fs.readdirSync(conversation.cwd, { withFileTypes: true })
+                    .filter(entry => entry.isFile() && /\.xlsx$/i.test(entry.name) && !entry.name.startsWith('~$'))
+                    .slice(0, 200).map(entry => entry.name).sort();
+                res.setHeader('Cache-Control', 'no-store');
+                res.json({ paths });
+                return;
+            }
             const file = resolveQaapAgentOfficeFile(conversation.cwd, rawPath);
             if (!file.ok) {
                 throw new QaapAgentOfficeError(
@@ -195,6 +229,11 @@ export class QaapAgentOfficeEndpoint implements BackendApplicationContribution {
             res.setHeader('Cache-Control', 'no-store');
             res.setHeader('X-Content-Type-Options', 'nosniff');
             const stream = fs.createReadStream(file.absolutePath);
+            stream.once('open', fd => {
+                if (file.app === 'spreadsheets') {
+                    res.setHeader('ETag', officeRevision(fs.fstatSync(fd)));
+                }
+            });
             stream.on('error', () => {
                 if (!res.headersSent) {
                     this.fail(res, 'not-found', 'The file could not be read.');

@@ -3,10 +3,12 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
     QAAP_AGENT_OFFICE_MAX_BYTES,
+    QaapAgentOfficeError,
     type QaapOfficeAppId,
     parseQaapOfficeWorkspacePath,
     qaapOfficeAppForPath,
@@ -68,4 +70,48 @@ export function resolveQaapAgentOfficeFile(
         return { ok: false, refusal: 'too-large', message: `${parsed.value.path} is larger than ${Math.floor(maxBytes / (1024 * 1024))} MB.` };
     }
     return { ok: true, absolutePath: realFile, size: stat.size, app };
+}
+
+/** Revision of the opened inode. Atomic replacement always invalidates an outstanding revision. */
+export function officeRevision(stat: fs.Stats): string {
+    return `"${stat.dev}-${stat.ino}-${stat.size}-${stat.mtimeMs}-${stat.ctimeMs}"`;
+}
+
+/** Publish a complete workbook in one step. A create uses link (no overwrite), an edit must match the opened revision. */
+export async function saveOfficeWorkbook(root: string, value: unknown, data: Buffer, revision: string | undefined): Promise<string> {
+    const parsed = parseQaapOfficeWorkspacePath(value);
+    if (!parsed.ok || parsed.value.app !== 'spreadsheets' || !Buffer.isBuffer(data) || data.length < 22 || data.length > QAAP_AGENT_OFFICE_MAX_BYTES
+        || data.readUInt32LE(0) !== 0x04034b50 || !revision) {
+        throw new QaapAgentOfficeError('invalid-request', 'Expected workbook bytes, a project .xlsx path and a revision.');
+    }
+    const base = fs.realpathSync(root);
+    const target = path.join(base, parsed.value.path);
+    const directory = path.dirname(target);
+    if (!fs.existsSync(directory) || fs.realpathSync(directory) !== directory || parsed.value.path.includes(':')) {
+        throw new QaapAgentOfficeError('forbidden', 'Use an existing project directory without symlinks.');
+    }
+    const temporary = path.join(directory, `.qaap-${randomUUID()}.tmp`);
+    const handle = await fs.promises.open(temporary, 'wx', 0o600);
+    try {
+        try {
+            await handle.writeFile(data);
+        } finally {
+            await handle.close();
+        }
+        // Keep the check and publish together, without yielding between competing Work Hub saves.
+        const stat = fs.lstatSync(target, { throwIfNoEntry: false });
+        if (fs.realpathSync(directory) !== directory || (revision === '*' ? !!stat : !stat?.isFile() || revision !== officeRevision(stat))) {
+            throw new QaapAgentOfficeError('conflict', 'The workbook already exists or changed on disk. Reopen it before editing.');
+        }
+        if (stat) {
+            fs.chmodSync(temporary, stat.mode & 0o777);
+            fs.renameSync(temporary, target);
+        } else {
+            fs.linkSync(temporary, target);
+            fs.unlinkSync(temporary);
+        }
+        return officeRevision(fs.statSync(target));
+    } finally {
+        fs.rmSync(temporary, { force: true });
+    }
 }

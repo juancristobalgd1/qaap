@@ -4,8 +4,8 @@
 /** Excel's sheet limits; the grid never extends past them. */
 export const SPREADSHEET_MAX_ROWS = 1048576;
 export const SPREADSHEET_MAX_COLUMNS = 16384;
-export const GRID_ROW_HEADER_WIDTH = 42;
-export const GRID_COLUMN_HEADER_HEIGHT = 22;
+export const GRID_ROW_HEADER_WIDTH = 48;
+export const GRID_COLUMN_HEADER_HEIGHT = 28;
 /** Cells rendered beyond the visible window on every side, so small scrolls never show a blank edge. */
 export const GRID_OVERSCAN = 4;
 export const GRID_GROW_ROWS = 200;
@@ -89,6 +89,18 @@ export function mergedFrame(box: GridRange, rows: GridIndexRange, columns: GridI
     };
 }
 
+/**
+ * How far (px) a text may run past its cell over the empty cells to its right, as in Excel. Stops at the first cell that
+ * is not empty and after `last`, the last column of the same pane or window.
+ */
+export function spillWidth(column: number, last: number, columnAxis: GridAxis, isEmpty: (column: number) => boolean): number {
+    let next = column + 1;
+    while (next <= last && isEmpty(next)) {
+        next++;
+    }
+    return columnAxis.offset(next) - columnAxis.offset(column + 1);
+}
+
 /** The range between an anchor and an active cell, normalised so top-left comes first. */
 export function rangeBetween(anchor: GridCell, active: GridCell): GridRange {
     return {
@@ -97,6 +109,16 @@ export function rangeBetween(anchor: GridCell, active: GridCell): GridRange {
         bottom: Math.max(anchor.row, active.row),
         right: Math.max(anchor.column, active.column),
     };
+}
+
+/** The block a drag of the fill handle covers: `from` grown towards the cell, along the axis the drag went further on. */
+export function fillTarget(from: GridRange, over: GridCell): GridRange {
+    const rows = over.row > from.bottom ? over.row - from.bottom : Math.min(0, over.row - from.top);
+    const columns = over.column > from.right ? over.column - from.right : Math.min(0, over.column - from.left);
+    if (Math.abs(rows) >= Math.abs(columns)) {
+        return { ...from, top: Math.min(from.top, over.row), bottom: Math.max(from.bottom, over.row) };
+    }
+    return { ...from, left: Math.min(from.left, over.column), right: Math.max(from.right, over.column) };
 }
 
 export function rangeAddress(range: GridRange): string {
