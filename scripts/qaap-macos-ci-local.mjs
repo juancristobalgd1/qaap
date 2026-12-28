@@ -247,6 +247,8 @@ function main() {
         const legEnv = {
             ...baseEnv,
             PATH: `${nodeBinDir}${path.delimiter}${baseEnv.PATH ?? ''}`,
+            // npm sets it for `npm test`; the shell specs of packages/process do not load without it.
+            npm_node_execpath: resolved.bin,
         };
         const legStart = Date.now();
         let legOk = true;
