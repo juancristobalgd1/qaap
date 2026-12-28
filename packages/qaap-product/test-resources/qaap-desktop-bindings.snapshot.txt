@@ -290,6 +290,7 @@ Symbol(CommandContribution) -> bind.toService(QaapWorkHubComposerPromptContribut
 Symbol(ContributionProvider) -> bind.toDynamicValue(fn).inSingletonScope().whenTargetNamed(Symbol(QaapSidebarNoticeContribution))
 Symbol(ContributionProvider) -> bind.toDynamicValue(fn).inSingletonScope().whenTargetNamed(Symbol(QaapWidgetStylesheetContribution))
 Symbol(DockPanelRendererFactory) -> rebind.toFactory(fn)
+Symbol(FrontendApplicationContribution) -> bind.to(QaapEditorRecoveryContribution).inSingletonScope()
 Symbol(FrontendApplicationContribution) -> bind.toService(LongPressContextMenuContribution)
 Symbol(FrontendApplicationContribution) -> bind.toService(MobileChatSessionRestoreContribution)
 Symbol(FrontendApplicationContribution) -> bind.toService(MobileConnectionStatusContribution)

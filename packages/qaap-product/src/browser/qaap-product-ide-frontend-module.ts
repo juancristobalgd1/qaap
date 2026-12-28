@@ -15,6 +15,7 @@ import { QaapPluginCompatibilityPreferenceContribution } from './qaap-plugin-com
 import { QaapTextmateRegistry } from './qaap-textmate-registry';
 import { QaapGettingStartedWidget } from './qaap-getting-started-widget';
 import { QaapPluginViewWelcomePolicy } from './qaap-plugin-view-welcome-policy';
+import { QaapEditorRecoveryContribution } from './qaap-editor-recovery-contribution';
 import { QaapHostedPluginSupport } from './qaap-hosted-plugin-support';
 
 /**
@@ -28,6 +29,8 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind) => {
 
     bind(QaapMonacoEmbeddedLanguageContribution).toSelf().inSingletonScope();
     bind(FrontendApplicationContribution).toService(QaapMonacoEmbeddedLanguageContribution);
+
+    bind(FrontendApplicationContribution).to(QaapEditorRecoveryContribution).inSingletonScope();
 
     bind(QaapTextmateRegistry).toSelf().inSingletonScope();
     rebind(TextmateRegistry).toService(QaapTextmateRegistry);
