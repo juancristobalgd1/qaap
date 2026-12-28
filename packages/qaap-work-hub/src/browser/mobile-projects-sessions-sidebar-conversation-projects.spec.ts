@@ -9,7 +9,9 @@ import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/li
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import { QaapThreadStore } from '@theia/qaap-shared-core/lib/common/qaap-thread-store';
 import { MobileProjectsConversationIndexUi, type MobileProjectsConversationIndexHost } from '@theia/qaap-shared-core/lib/browser/mobile-projects-conversation-index-ui';
-import { conversationCwdProjectId, mergeConversationCwdProjects } from './mobile-projects-sessions-sidebar-conversation-projects';
+import {
+    conversationCwdProjectId, mergeConversationCwdProjects, resolveConversationProjectSources, worktreeSourceCwdOf,
+} from './mobile-projects-sessions-sidebar-conversation-projects';
 
 const BASE = '/workspace/repos/alice/claude-of-duty';
 const WT1 = '/tmp/qaap-worktrees/alice/e895ac21';
@@ -35,7 +37,61 @@ const baseProject = (name: string): MobileProjectEntry => ({
     lastActive: '—', tokens: '—', cost: '—', pinned: false, isCurrent: false,
 });
 
+describe('resolveConversationProjectSources', () => {
+    it('resolves external helpers sharing a cwd through their own parents even when the input has no helpers', () => {
+        const sources = resolveConversationProjectSources([summary('one', BASE, 1), summary('two', '/other', 2)]);
+        expect(sources.sourceOf(summary('a', WT1, 3, { parentConversationId: 'one' }))).to.equal(BASE);
+        expect(sources.sourceOf(summary('b', WT1, 4, { parentConversationId: 'two' }))).to.equal('/other');
+        expect(sources.sourceOf(summary('c', WT1, 5))).to.equal(undefined);
+    });
+
+    it('follows a shared cwd through an archived linked worktree even without a source on the live conversation', () => {
+        const live = summary('live', `${WT2.toUpperCase()}/`, 1);
+        const summaries = [
+            live,
+            summary('linked', WT2, 2, { linkedWorktreeSourceCwd: WT1, archived: true }),
+            summary('task', WT1, 3, { parallelBaseCwd: BASE, archived: true }),
+        ];
+        expect(worktreeSourceCwdOf(FileUri.create(live.cwd), summaries)).to.equal(WT1);
+        expect(resolveConversationProjectSources(summaries).sourceOf(live)).to.equal(BASE);
+        expect(mergeConversationCwdProjects([baseProject('base')], summaries).map(card => card.name)).to.deep.equal(['base']);
+        expect(mergeConversationCwdProjects([], summaries, () => false, new Set(['github:alice/claude-of-duty']))).to.deep.equal([]);
+    });
+
+    it('stops at the last unvisited parent when helpers point to each other', () => {
+        const first = summary('one', WT1, 1, { parentConversationId: 'two' });
+        const second = summary('two', WT2, 2, { parentConversationId: 'one' });
+        const sources = resolveConversationProjectSources([first, second]);
+        expect(sources.sourceOf(first)).to.equal(WT2);
+        expect(sources.sourceOf(second)).to.equal(WT1);
+    });
+
+    it('resolves a worktree cycle independently from each starting path', () => {
+        const first = summary('one', WT1, 1, { linkedWorktreeSourceCwd: WT2 });
+        const second = summary('two', WT2, 2, { parallelBaseCwd: WT1 });
+        const sources = resolveConversationProjectSources([first, second]);
+        expect(sources.resolvePath(WT1)).to.equal(WT1);
+        expect(sources.resolvePath(WT2)).to.equal(WT2);
+        expect(sources.sourceOf(first)).to.equal(WT2);
+        expect(sources.sourceOf(second)).to.equal(WT1);
+    });
+});
+
 describe('mergeConversationCwdProjects', () => {
+    it('retries a pending cwd with its original URI and keeps the first accepted spelling only', () => {
+        const cwd = '/tmp/Repo #1%';
+        const alias = `${cwd.toLowerCase()}/`;
+        const attempts: string[][] = [];
+        const cards = mergeConversationCwdProjects([], [
+            summary('one', cwd, 1), summary('two', alias, 2), summary('three', cwd, 3),
+        ], (id, uri) => {
+            attempts.push([id, uri.toString()]);
+            return attempts.length === 1;
+        });
+        expect(attempts).to.deep.equal([cwd, alias].map(path => [conversationCwdProjectId(path), FileUri.create(path).toString()]));
+        expect(cards.map(card => card.id)).to.deep.equal([conversationCwdProjectId(alias)]);
+    });
+
     it('lists a desktop clone open right now once: its GitHub card becomes the current one', () => {
         const desktopClone = '/Users/me/.qaap/workspaces/users/_dev/esorjs/esor-vite';
         const githubCard: MobileProjectEntry = { ...baseProject('esor-vite'), id: 'github:esorjs/esor-vite', uri: undefined, github: { owner: 'esorjs', name: 'esor-vite' } } as MobileProjectEntry;
