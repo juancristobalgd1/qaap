@@ -24,6 +24,11 @@ export interface QaapTenantProcessExecutor {
             env: NodeJS.ProcessEnv;
             stdio: ('pipe' | 'ignore')[];
             detached?: boolean;
+            /**
+             * A command that ends by itself in moments (git, `rm`): it may run over a connection instead of a local
+             * process. The result then has no `pid`; stop it with `kill()`, which ends the whole remote process tree.
+             */
+            shortLived?: boolean;
         },
     ): Promise<ChildProcess>;
     resolveProcessEnv(cwd: string, base: NodeJS.ProcessEnv): NodeJS.ProcessEnv;

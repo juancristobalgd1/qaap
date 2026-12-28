@@ -478,6 +478,26 @@ describe('QaapDockerOrchestrator', () => {
         });
     });
 
+    it('passes the switch that turns direct sandbox commands off to the tenant backends, and nothing while it is on', () => {
+        const saved = { sandbox: process.env.QAAP_TASK_SANDBOX, direct: process.env.QAAP_SANDBOX_DIRECT_EXEC };
+        const sandboxEnv = (): string[] => (new QaapDockerOrchestrator() as unknown as { tenantBackendTaskSandboxEnv(): string[] }).tenantBackendTaskSandboxEnv();
+        try {
+            process.env.QAAP_TASK_SANDBOX = '1';
+            process.env.QAAP_SANDBOX_DIRECT_EXEC = '';
+            expect(sandboxEnv()).to.deep.equal(['QAAP_TASK_SANDBOX=1']);
+            process.env.QAAP_SANDBOX_DIRECT_EXEC = '0';
+            expect(sandboxEnv()).to.deep.equal(['QAAP_TASK_SANDBOX=1', 'QAAP_SANDBOX_DIRECT_EXEC=0']);
+        } finally {
+            for (const [key, value] of [['QAAP_TASK_SANDBOX', saved.sandbox], ['QAAP_SANDBOX_DIRECT_EXEC', saved.direct]] as const) {
+                if (value === undefined) {
+                    delete process.env[key];
+                } else {
+                    process.env[key] = value;
+                }
+            }
+        }
+    });
+
     describe('tenantBackendHarnessAcpEnv', () => {
 
         interface HarnessAcpAccess {

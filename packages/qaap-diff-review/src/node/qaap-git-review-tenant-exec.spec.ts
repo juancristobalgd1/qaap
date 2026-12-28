@@ -109,6 +109,23 @@ describe('qaap-git-review-endpoint git execution in a per-tenant backend', funct
         expect(spawned[0].args).to.include('core.hooksPath=/dev/null');
     });
 
+    it('marks its git and helper commands as short, so a task sandbox answers them without a local process each', async () => {
+        process.env.QAAP_TENANT_BACKEND_MODE = '1';
+        const endpoint = new TenantExecGitReviewEndpoint();
+        const marks: unknown[] = [];
+        endpoint.setTenantProcessForTest({
+            ...tenantProcess,
+            spawnArgvPreparedAsync: (file: string, args: readonly string[], options: Parameters<typeof tenantProcess.spawnArgvPreparedAsync>[2] & { shortLived?: boolean }) => {
+                marks.push(options.shortLived);
+                return tenantProcess.spawnArgvPreparedAsync(file, args, options);
+            },
+        });
+        await endpoint.gitForTest(repo, ['status', '--porcelain']);
+        await endpoint.gitStdinForTest(repo, ['hash-object', '--stdin'], 'probe\n');
+        await endpoint.runTenantCommandForTest(repo, 'git', ['--version'], 5_000);
+        expect(marks).to.deep.equal([true, true, true]);
+    });
+
     it('keeps running git as this process in a plain local backend', async () => {
         const endpoint = new TenantExecGitReviewEndpoint();
         endpoint.setTenantProcessForTest(tenantProcess);

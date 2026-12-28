@@ -1562,15 +1562,25 @@ export class QaapTenantSpawnService {
         });
     }
 
-    /** Async variant that makes Docker create/inspect part of the spawn lifecycle. */
+    /**
+     * Async variant that makes Docker create/inspect part of the spawn lifecycle. `shortLived` commands may be answered
+     * without a local process (and without a `pid`) when a task sandbox owns `cwd`: see `QaapTenantProcessExecutor`.
+     */
     async spawnArgvPreparedAsync(
         file: string,
         args: readonly string[],
-        options: { cwd: string; env: NodeJS.ProcessEnv; stdio?: QaapSpawnStdio; detached?: boolean },
+        options: { cwd: string; env: NodeJS.ProcessEnv; stdio?: QaapSpawnStdio; detached?: boolean; shortLived?: boolean },
     ): Promise<ChildProcess> {
         const cwd = this.canonicalizeCwd(options.cwd);
         this.enforceIsolationPolicy();
         await this.prepareTenantIsolationAsync(cwd);
+        const sandbox = options.shortLived ? this.taskSandboxFor(cwd) : undefined;
+        if (sandbox) {
+            const command = await this.taskSandbox!.execInSandboxDirectly(sandbox, file, this.withDroppedGitTrust(cwd, file, args), { ...options, cwd });
+            if (command) {
+                return command;
+            }
+        }
         return this.spawnArgvPrepared(file, args, { ...options, cwd });
     }
 

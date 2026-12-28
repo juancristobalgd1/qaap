@@ -40,6 +40,7 @@ import {
     QAAP_AGENT_PREVIEW_TOOLS_ENV,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
 import { QAAP_TENANT_PUSH_OUTBOX_PATH, QAAP_TENANT_RUNTIME_API_PATH, QAAP_TENANT_SELF_REPAIR_OUTBOX_PATH, type QaapTenantBackendUpdateStatus } from '../common/qaap-cloud-api-types';
+import { isQaapSandboxDirectExecEnabled, QAAP_SANDBOX_DIRECT_EXEC_ENV } from './qaap-task-sandbox-direct-exec';
 import { QAAP_TENANT_BUSY_PROBE_HEADER, QaapTenantBusyProbe, type QaapTenantBusyStatus } from './qaap-tenant-busy-probe';
 import { computeTenantBackendUpdateStatus } from './qaap-tenant-backend-update';
 import { QaapTenantRuntimeMetrics } from './qaap-tenant-runtime-metrics';
@@ -1479,7 +1480,9 @@ export class QaapDockerOrchestrator {
      * plane for them over the sandbox link, so it only gets the flag when the broker runs here.
      */
     protected tenantBackendTaskSandboxEnv(): string[] {
-        return /^(1|true)$/i.test(process.env.QAAP_TASK_SANDBOX?.trim() ?? '') ? ['QAAP_TASK_SANDBOX=1'] : [];
+        return /^(1|true)$/i.test(process.env.QAAP_TASK_SANDBOX?.trim() ?? '')
+            ? ['QAAP_TASK_SANDBOX=1', ...(isQaapSandboxDirectExecEnabled() ? [] : [`${QAAP_SANDBOX_DIRECT_EXEC_ENV}=0`])]
+            : [];
     }
 
     /**
@@ -2795,6 +2798,8 @@ export class QaapDockerOrchestrator {
             && expectedEnv.every(entry => env.has(entry))
             // Turning the broker off must also recreate backends that still ask for sandboxes.
             && (this.tenantBackendTaskSandboxEnv().length > 0 || ![...env].some(entry => entry.startsWith('QAAP_TASK_SANDBOX=')))
+            // And lifting the switch that turned direct sandbox commands off.
+            && (!isQaapSandboxDirectExecEnabled() || !env.has(`${QAAP_SANDBOX_DIRECT_EXEC_ENV}=0`))
             // Delegation: turning the flag off (or dropping a limit) must recreate backends still carrying it.
             && this.tenantBackendDelegationEnvIsCurrent(env)
             && this.tenantBackendPreviewToolsEnvIsCurrent(env)

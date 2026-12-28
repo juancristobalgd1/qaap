@@ -1450,6 +1450,7 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
             env: this.tenantProcess.resolveProcessEnv(root, { PATH: process.env.PATH ?? '/usr/bin:/bin' }),
             stdio: ['ignore', 'ignore', 'pipe'],
             detached: true,
+            shortLived: true,
         });
         await new Promise<void>((resolve, reject) => {
             let stderr = '';
@@ -1955,6 +1956,7 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
             env: this.tenantProcess.resolveProcessEnv(root, { ...baseEnv, ...extraEnv }),
             stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
             detached: true,
+            shortLived: true,
         });
         return new Promise((resolve, reject) => {
             let stdout = '';
