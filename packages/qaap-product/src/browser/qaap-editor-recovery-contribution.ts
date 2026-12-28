@@ -21,6 +21,7 @@ import { WorkspaceService } from '@theia/workspace/lib/browser/workspace-service
 import { QAAP_MOBILE_OPEN_DESKTOP_IDE_COMMAND } from '@theia/qaap-work-hub/lib/browser/qaap-workbench-account-menu';
 import { EditorDraft, QaapEditorRecovery } from './qaap-editor-recovery';
 
+const GATE_RETRY_MS = 1000;
 const PRUNE_INTERVAL_MS = 10 * 60 * 1000;
 
 // Pressing Enter without clicking a button must never discard a backup.
@@ -45,6 +46,7 @@ export class QaapEditorRecoveryContribution implements FrontendApplicationContri
     protected confirmed = false;
     protected dialog?: EditorRecoveryDialog;
     protected offering = false;
+    protected gateTimer?: number;
     /** Already asked on this page: "Ask on next reload" means it. */
     protected readonly asked = new Set<string>();
     protected readonly toDispose = new DisposableCollection();
@@ -125,13 +127,9 @@ export class QaapEditorRecoveryContribution implements FrontendApplicationContri
             return;
         }
         const user = this.storedUser();
-        if (user) {
-            if (this.account && user !== this.account) {
-                this.forgetAll();
-            } else {
-                this.account = user;
-                this.offerDrafts();
-            }
+        if (user && (!this.account || user === this.account)) {
+            this.account = user;
+            this.offerDrafts();
         } else if (this.account) {
             if (event instanceof StorageEvent) {
                 this.confirmSignOut();
@@ -141,7 +139,10 @@ export class QaapEditorRecoveryContribution implements FrontendApplicationContri
         }
     };
 
-    /** Another tab forgets the user also when the server fails its session check: only the server knows if it was a sign-out. */
+    /**
+     * Another tab forgets the user also when the server fails its session check, and writes the next one key by key, so this
+     * one sees a half-written user: only the server knows whether the account changed. Nothing is captured under another user.
+     */
     protected async confirmSignOut(): Promise<void> {
         if (!this.confirmed) {
             return; // The answer is already on its way.
@@ -174,8 +175,13 @@ export class QaapEditorRecoveryContribution implements FrontendApplicationContri
 
     protected async offerDrafts(): Promise<void> {
         const recovery = this.recovery;
-        // Theia makes everything outside a dialog inert, the sign-in screen too. It fires the session event when it is done.
-        if (!recovery || !this.confirmed || this.offering || document.getElementById('qaap-login-host')) {
+        if (!recovery || !this.confirmed || this.offering) {
+            return;
+        }
+        // Theia makes everything outside a dialog inert, the sign-in screen too.
+        if (document.getElementById('qaap-login-host')) {
+            window.clearTimeout(this.gateTimer);
+            this.gateTimer = window.setTimeout(() => this.offerDrafts(), GATE_RETRY_MS);
             return;
         }
         this.offering = true;
@@ -235,6 +241,7 @@ export class QaapEditorRecoveryContribution implements FrontendApplicationContri
 
     onStop(): void {
         this.toDispose.dispose();
+        window.clearTimeout(this.gateTimer);
         this.dialog?.close();
         this.recovery = undefined;
         this.account = undefined;

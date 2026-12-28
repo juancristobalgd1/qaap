@@ -220,6 +220,31 @@ describe('IDE draft recovery in the page', () => {
         expect(stored()).to.equal(null);
     });
 
+    it('keeps the text while another tab signs the same user in again, key by key, and deletes it for another user', async () => {
+        const signInFromOtherTab = async (login: string): Promise<void> => {
+            const before = Object.entries(window.localStorage);
+            writeQaapAuthSession('github', { ...alice, login });
+            const written = Object.entries(window.localStorage).filter(([key]) => key.includes('qaap.auth.'));
+            window.localStorage.clear();
+            before.forEach(([key, value]) => window.localStorage.setItem(key, value));
+            for (const [key, value] of written.sort(([a], [b]) => Number(a.endsWith('user')) - Number(b.endsWith('user')))) {
+                window.localStorage.setItem(key, value);
+                window.dispatchEvent(new window.StorageEvent('storage', { key }));
+            }
+            await new Promise(resolve => setTimeout(resolve, 10));
+        };
+        await start(new TestWorkspace(PROJECT), model(PROJECT + '/b.ts', 'typed'));
+        window.removeEventListener('qaap-auth-session-changed', contribution!['checkAccount']);
+        window.localStorage.clear();
+        await signInFromOtherTab('alice');
+        leavePage();
+        expect(stored()).to.contain('typed');
+        answer(200, { signedIn: true, user: { ...alice, login: 'bob' } });
+        await signInFromOtherTab('bob');
+        leavePage();
+        expect(stored()).to.equal(null);
+    });
+
     it('never stores the text of one account under another one before the server answers', async () => {
         answer(500);
         const pending = start(new TestWorkspace(PROJECT), model(PROJECT + '/b.ts', 'typed'));
@@ -237,9 +262,10 @@ describe('IDE draft recovery in the page', () => {
         window.localStorage.clear();
         const { offers } = await start(new TestWorkspace(PROJECT));
         expect(offers).to.deep.equal([]);
-        gate.remove();
         writeQaapAuthSession('github', alice);
-        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(offers).to.deep.equal([]);
+        gate.remove();
+        await new Promise(resolve => setTimeout(resolve, 1100));
         expect(offers).to.deep.equal(['precious']);
     });
 
