@@ -191,5 +191,5 @@ describe('untracked file hash cache', function (): void {
             }
             check(cache);
         }
-    });
+    }).timeout(120_000); // About 420 git processes: close to 30 s on the Windows runners.
 });
