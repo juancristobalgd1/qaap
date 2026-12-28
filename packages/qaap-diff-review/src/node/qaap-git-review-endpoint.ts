@@ -71,18 +71,20 @@ const GIT_MAX_BUFFER = 16 * 1024 * 1024;
 const GIT_OPERATION_TIMEOUT_MS = 120_000;
 /** After a timed-out git is killed, how long its pipes may stay open before the caller gives up on them. */
 const GIT_KILL_GRACE_MS = 5_000;
+/** How long a stopped command may take to end by itself: a sandbox wrapper uses it to end the command inside the container. */
+const GIT_TERMINATE_GRACE_MS = 2_000;
 
 /** SIGKILL the process group of a child spawned with `detached: true` (pgid = pid); falls back to the child alone. */
-function killProcessGroup(child: { readonly pid?: number; kill(signal: NodeJS.Signals): boolean }): void {
+function signalProcessGroup(child: { readonly pid?: number; kill(signal: NodeJS.Signals): boolean }, signal: NodeJS.Signals): void {
     if (child.pid !== undefined && process.platform !== 'win32') {
         try {
-            process.kill(-child.pid, 'SIGKILL');
+            process.kill(-child.pid, signal);
             return;
         } catch {
             // The group is already gone; the child may still be alive on its own.
         }
     }
-    child.kill('SIGKILL');
+    child.kill(signal);
 }
 /** A read of the task's changes may reuse a worktree snapshot taken this recently (the Changes list debounces). */
 const TASK_SNAPSHOT_REUSE_MS = 1000;
@@ -1945,6 +1947,7 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
             let settled = false;
             let stopping: Error | undefined;
             let grace: ReturnType<typeof setTimeout> | undefined;
+            let force: ReturnType<typeof setTimeout> | undefined;
             const complete = (error?: Error): void => {
                 if (settled) {
                     return;
@@ -1953,6 +1956,7 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
                 signal?.removeEventListener('abort', onTimeout);
                 clearTimeout(timeout);
                 clearTimeout(grace);
+                clearTimeout(force);
                 const failure = stopping ?? error;
                 if (failure) {
                     reject(failure);
@@ -1972,7 +1976,23 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
                     child.stdin?.destroy();
                     complete();
                 }, GIT_KILL_GRACE_MS);
-                killProcessGroup(child);
+                if (child.pid === undefined) {
+                    // No local process: the exec server of the sandbox ends the whole remote tree.
+                    signalProcessGroup(child, 'SIGKILL');
+                    return;
+                }
+                // Once the command itself has ended, what it started gets no more time: it may ignore the request for ever.
+                const end = (): void => {
+                    clearTimeout(force);
+                    signalProcessGroup(child, 'SIGKILL');
+                };
+                if (typeof child.exitCode === 'number' || typeof child.signalCode === 'string') {
+                    end();
+                    return;
+                }
+                child.once('exit', end);
+                signalProcessGroup(child, 'SIGTERM');
+                force = setTimeout(end, GIT_TERMINATE_GRACE_MS);
             };
             const onTimeout = (): void => stop(new Error(
                 `${helper ?? 'Git operation'} timed out after ${Math.ceil(timeoutMs / 1000)} seconds.`));

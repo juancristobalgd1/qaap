@@ -519,4 +519,6 @@ const stop = (): void => {
     process.exit(0);
 };
 process.on('SIGTERM', stop);
+// By default Node opens its debugger on this signal, and the project's code runs as the same user.
+process.on('SIGUSR1', () => undefined);
 process.on('SIGINT', stop);

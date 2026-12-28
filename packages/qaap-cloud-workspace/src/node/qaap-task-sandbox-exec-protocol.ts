@@ -17,6 +17,10 @@
  * toolchain volume; `qaap-task-sandbox-exec.spec.ts` checks the two stay compatible.
  */
 
+/* eslint-disable no-null/no-null */
+
+import * as os from 'os';
+
 /** Port the exec server listens on inside every sandbox (reached by container name on the tenant network). */
 export const QAAP_SANDBOX_EXEC_PORT = 7391;
 export const QAAP_SANDBOX_EXEC_READY_MARKER = 'QAAP_SANDBOX_EXEC_READY';
@@ -71,15 +75,57 @@ export function encodeQaapSandboxFrame(type: QaapSandboxFrame, payload: Buffer |
     return Buffer.concat([header, body]);
 }
 
+export interface QaapSandboxExitReport {
+    readonly code: number | null;
+    readonly signal: NodeJS.Signals | null;
+}
+
+/** Signals that do not end a process: no process ends by them, and taking one for an end would stop or ignore it here. */
+const SIGNALS_THAT_END_NOTHING: ReadonlySet<string> = new Set([
+    'SIGCHLD', 'SIGCONT', 'SIGINFO', 'SIGSTOP', 'SIGTSTP', 'SIGTTIN', 'SIGTTOU', 'SIGURG', 'SIGWINCH',
+]);
+
+/** The end of a process as Node reports it: an exit code or a signal, never both, never neither. */
+export function parseQaapSandboxExitReport(text: string): QaapSandboxExitReport {
+    const report = JSON.parse(text) as Partial<Record<keyof QaapSandboxExitReport, unknown>> | null;
+    const { code, signal } = report && typeof report === 'object' ? report : {} as Partial<QaapSandboxExitReport>;
+    if (signal === null && typeof code === 'number' && Number.isInteger(code) && code >= 0 && code <= 255) {
+        return { code, signal };
+    }
+    if (code === null && typeof signal === 'string' && Object.prototype.hasOwnProperty.call(os.constants.signals, signal)
+        && !SIGNALS_THAT_END_NOTHING.has(signal)) {
+        return { code, signal: signal as NodeJS.Signals };
+    }
+    throw new Error('unknown exit report');
+}
+
+export function parseQaapSandboxErrorReport(text: string): string {
+    const report = JSON.parse(text) as { message?: unknown } | null;
+    if (!report || typeof report.message !== 'string') {
+        throw new Error('unknown error report');
+    }
+    return report.message;
+}
+
+/**
+ * The largest frame a sandbox may announce. The exec server sends what one pipe read gives (64 KB at most) and short
+ * reports. The other end of the connection runs the project's own code, so the length it claims is not to be trusted.
+ */
+export const QAAP_SANDBOX_MAX_FRAME_BYTES = 1024 * 1024;
+
 /** Incremental frame parser: feed socket chunks, get whole frames back. */
 export class QaapSandboxFrameDecoder {
     protected buffer: Buffer = Buffer.alloc(0);
 
+    /** Throws on a frame over {@link QAAP_SANDBOX_MAX_FRAME_BYTES}, before any of it is gathered. */
     push(chunk: Buffer): Array<{ type: QaapSandboxFrame; payload: Buffer }> {
         this.buffer = this.buffer.length ? Buffer.concat([this.buffer, chunk]) : chunk;
         const frames: Array<{ type: QaapSandboxFrame; payload: Buffer }> = [];
         while (this.buffer.length >= 5) {
             const length = this.buffer.readUInt32BE(1);
+            if (length > QAAP_SANDBOX_MAX_FRAME_BYTES) {
+                throw new Error(`frame of ${length} bytes`);
+            }
             if (this.buffer.length < 5 + length) {
                 break;
             }
